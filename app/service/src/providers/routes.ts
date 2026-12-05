@@ -109,7 +109,7 @@ const modelView = z.object({
   /** Only its owner's word (the form); what was learned on `via` is `learnedTools`, the catalogue's word `reportedTools`. */
   tools: z.boolean().optional(),
   ...abilitiesView,
-  /** The interface stored for it, and whose choice that is (design §3): the owner's, or migration 083's pin. */
+  /** The interface stored for it, and whose choice that is (design §3): the owner's, or migration 085's pin. */
   interface: protocolEnum.optional(),
   interfaceBy: z.enum(["owner", "migration"]).optional(),
   /** How it is called now (`modelRoute`): `via` and why, or why it cannot be. */

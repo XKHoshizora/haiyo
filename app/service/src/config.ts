@@ -130,7 +130,7 @@ const judgeSchema = z.strictObject({
     .min(1)
     .max(2),
   timeoutMs: z.number().int().min(500).max(30_000).default(4000),
-  dailyLimit: z.number().int().min(1).max(10_000_000).default(20_000),
+  dailyLimit: z.number().int().min(1).max(10_000_000).default(40_000),
 });
 
 /** What the proactive replies are tuned by (`PROACTIVE`); every number is a site setting with this default. */
@@ -284,12 +284,17 @@ export const WEB_ENGINE_DEFAULTS: Readonly<Record<WebEngineName, { baseUrl: stri
   deepseek_messages: { baseUrl: "https://api.deepseek.com", apiKeyEnv: "WEB_SEARCH_DEEPSEEK_API_KEY", costMicroUsdPerSearch: 2_000, pointsMicroPerSearch: 770_350 },
 };
 
-/** A key of `TOOLS.web` that is gone: refused at start, saying so and why (strict, as every setting: an operator who set a limit must not believe it still holds). */
-const removedKey = (key: string, why: string) =>
+/**
+ * A key that is gone (of `TOOLS.web` unless `where` says otherwise): refused at start, saying so and why (strict, as every setting: an
+ * operator who set a limit must not believe it still holds).
+ */
+const removedKey = (key: string, why: string, where: { by: string; from: string } = { by: "lane websearch2", from: "TOOLS" }) =>
   z
     .unknown()
     .optional()
-    .refine((v) => v === undefined, `${key} was removed (lane websearch2): ${why}; remove it from TOOLS`);
+    .refine((v) => v === undefined, `${key} was removed (${where.by}): ${why}; remove it from ${where.from}`);
+/** Where an errands key went (milestone 2). */
+const ERRANDS_REMOVED = { by: "errands milestone 2", from: "ERRANDS" } as const;
 
 const webSearchSchema = z
   .strictObject({
@@ -461,7 +466,7 @@ export interface ErrandsConfig {
   crossOwner: boolean;
   /** Principal ids of the owners who may start one; empty: every owner. */
   onlyOwners: string[];
-  /** Messages a side, at most, in one thread (M1: 1). */
+  /** Messages a side, at most, in one thread: the far fuse (milestone 1 shipped 1; I3's flip 20). */
   turnsPerSide: number;
   /** How long a thread lives, in hours. */
   lifetimeHours: number;
@@ -470,8 +475,6 @@ export interface ErrandsConfig {
   /** Threads one owner may start a site day, and toward one other owner. */
   threadsPerDay: number;
   threadsPerTargetOwnerDay: number;
-  /** Turns of the asking side a site day. */
-  askerTurnsPerDay: number;
   /** The share of the asker's daily number a thread may use, and of it the turns. */
   askerShare: number;
   askerTurnShare: number;
@@ -504,8 +507,6 @@ export interface ErrandsConfig {
   holdSeconds: number;
   /** The quiet window of a phone's errand pushes, in minutes. */
   pushQuietMinutes: number;
-  /** A name given or changed within this many days is held back from matching a recipient. */
-  nameQuarantineDays: number;
   /** The most characters the reveals check reads; the most notes a tie may name. */
   revealsMax: number;
   tieMaxNotes: number;
@@ -527,9 +528,19 @@ export interface ErrandsConfig {
   namedAt: number | null;
   relatedAt: number | null;
   revealsAt: number | null;
-  waitsYesAt: number | null;
-  waitsNoAt: number | null;
-  settledYesAt: number | null;
+  /**
+   * Milestone 2, D2: the routing thresholds of J1 (`next`: reply, its "confidently not" bound, owner, done, circles) and J2 (`consults`);
+   * defaults J1's tuning half (shipped by I3's flip); null closes a rule, so a post only it would decide is unsure (bounded continuation).
+   * `routeReplyNoAt` is below `routeReplyAt` (both set). (`waitsYesAt`, `waitsNoAt`, `settledYesAt` were removed with them: refused at start.)
+   */
+  routeReplyAt: number | null;
+  routeReplyNoAt: number | null;
+  routeOwnerAt: number | null;
+  routeDoneAt: number | null;
+  routeCirclesAt: number | null;
+  consultsAt: number | null;
+  /** D2: unsure posts answered past the first before a thread settles provisionally (`routeGrace` + 2 consecutive unsure posts end it). */
+  routeGrace: number;
 }
 
 /** A whole number from `min` to `max`, `fallback` when absent. */
@@ -542,16 +553,29 @@ const threshold = (measured: number | null = null) => z.number().min(0).max(1).n
 // it off: `crossOwner`, when absent, follows `enabled` (so `{"enabled": false}` alone turns the whole feature off and starts).
 // The owner's ruling of 2026-11-29 (later the same day) raised the daily numbers: `threadsPerDay` 10 → 50, `threadsPerTargetOwnerDay`
 // 2 → 20, `judgePerOwnerDay` 700 → 3500 (50 errands at 68 judge calls = 3400; README, Errands, Configuration).
-const errandsSchema = z.strictObject({
+// Milestone 2, I3's flip (plan §5, "Numbers proposed"): `turnsPerSide` 1 → 20, `judgePerOwnerDay` 3500 → 6000 (50 threads × 120),
+// `judgeShare` 0.2 → 0.3 (with `judge.dailyLimit` 20 000 → 40 000 and MEMORY's `judgeShare` 0.5 → 0.25), `threadSearchesPerSide`
+// 3 → 10, the six route thresholds from J1's tuning half, `askerTurnsPerDay` removed.
+/**
+ * `nameQuarantineDays` held a name given or changed within that many days back from matching a recipient — a rule nobody could know
+ * of, removed (the owner's rule, 2026-12-05). A setting that still names it starts, and it is read as nothing.
+ */
+const retiredErrandsKeys = (v: unknown): unknown => {
+  if (typeof v !== "object" || v === null || Array.isArray(v) || !Object.hasOwn(v, "nameQuarantineDays")) return v;
+  const { nameQuarantineDays: _retired, ...rest } = v as Record<string, unknown>;
+  return rest;
+};
+
+const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
   enabled: z.boolean().default(true),
   crossOwner: z.boolean().optional(),
   onlyOwners: z.array(z.uuid()).max(100).default([]),
-  turnsPerSide: whole(1, 1, 20),
+  turnsPerSide: whole(20, 1, 20),
   lifetimeHours: whole(72, 1, 720),
   extensions: whole(2, 0, 20),
   threadsPerDay: whole(50, 1, 1000),
   threadsPerTargetOwnerDay: whole(20, 1, 1000),
-  askerTurnsPerDay: whole(8, 1, 1000),
+  askerTurnsPerDay: removedKey("askerTurnsPerDay", "a thread is bounded by turnsPerSide, its fuses and the asker's points, not by a daily count of turns", ERRANDS_REMOVED),
   askerShare: probability(0.5),
   askerTurnShare: probability(0.85),
   notesUse: whole(8, 0, 50),
@@ -567,18 +591,17 @@ const errandsSchema = z.strictObject({
   stepThreadWeight: whole(6000, 1, 200_000),
   stepOutputTokens: whole(600, 1, 100_000),
   stepSearches: whole(1, 0, 10),
-  threadSearchesPerSide: whole(3, 0, 20),
+  threadSearchesPerSide: whole(10, 0, 20),
   reportOutputTokens: whole(600, 1, 100_000),
   endReportOutputTokens: whole(300, 1, 100_000),
   interimReports: whole(3, 0, 20),
   lateReports: whole(2, 0, 20),
   holdSeconds: whole(10, 0, 600),
   pushQuietMinutes: whole(10, 0, 1440),
-  nameQuarantineDays: whole(7, 0, 365),
   revealsMax: whole(300, 1, 5000),
   tieMaxNotes: whole(2, 1, 20),
-  judgePerOwnerDay: whole(3500, 1, 100_000),
-  judgeShare: probability(0.2),
+  judgePerOwnerDay: whole(6000, 1, 100_000),
+  judgeShare: probability(0.3),
   notesLeaseSeconds: whole(120, 10, 3600),
   sweepMs: whole(60_000, 1000, 3_600_000),
   vaultNamed: z.enum(["release", "ask"]).default("release"),
@@ -589,10 +612,20 @@ const errandsSchema = z.strictObject({
   namedAt: threshold(0.75),
   relatedAt: threshold(),
   revealsAt: threshold(0.5),
-  waitsYesAt: threshold(),
-  waitsNoAt: threshold(),
-  settledYesAt: threshold(),
-}).transform((e) => ({ ...e, crossOwner: e.crossOwner ?? e.enabled }));
+  // Milestone 2 (plan revision 3, D2): J1's tuning half of 2026-12-04 (docs/acceptance/errands/calibration.md, route), shipped by
+  // I3's flip. An operator's explicit null still closes a rule (it never holds).
+  routeReplyAt: threshold(0.85),
+  routeReplyNoAt: threshold(0.7),
+  routeOwnerAt: threshold(0.05),
+  routeDoneAt: threshold(0.3),
+  routeCirclesAt: threshold(0.25),
+  consultsAt: threshold(0.85),
+  routeGrace: whole(2, 0, 5),
+  // Milestone 1's waiting / settling thresholds, read by nothing: routing (D1) replaced them.
+  waitsYesAt: removedKey("waitsYesAt", "routing replaced it (routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt)", ERRANDS_REMOVED),
+  waitsNoAt: removedKey("waitsNoAt", "routing replaced it (routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt)", ERRANDS_REMOVED),
+  settledYesAt: removedKey("settledYesAt", "routing replaced it (routeDoneAt, routeCirclesAt)", ERRANDS_REMOVED),
+}).transform(({ waitsYesAt: _y, waitsNoAt: _n, settledYesAt: _s, askerTurnsPerDay: _a, ...e }) => ({ ...e, crossOwner: e.crossOwner ?? e.enabled })));
 
 /** How a reply that failed for a passing reason is tried again by the system (`AGENTS`; README "Agents and runs", Automatic retry). */
 export interface AgentsConfig {
@@ -802,11 +835,11 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   napAt: probability(0.8),
   faithfulAt: probability(0.6),
   judgePerOwnerDay: positive(300, 1_000_000),
-  judgeShare: probability(0.5),
+  judgeShare: probability(0.25),
   // Above 0: at 0 every answer would be a yes. 0.7 as calibrated on the real judgement model (memory/sort.ts `ownerAsked`).
   explicitAt: probability(0.7).refine((p) => p > 0),
   // 0.4 as calibrated on the real judgement model (memory/persona-aid.ts, docs/acceptance/memory/calibration.md).
-  personaFactAt: probability(0.4),
+  personaFactAt: probability(0.38),
   // A review's merge op joins the notes verbatim (the product owner's decision of 2026-11-21): no model text, no judge question.
   mergeAuto: z.enum(["off", "on"]).default("on"),
   roomNotes: positive(150, 100_000),
@@ -1377,8 +1410,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       `Invalid configuration: ERRANDS: judgeShare (${e.ERRANDS.judgeShare}) and MEMORY's judgeShare (${e.MEMORY.judgeShare}) together are more than 1`,
     );
   }
-  if (e.ERRANDS.waitsNoAt !== null && e.ERRANDS.waitsYesAt !== null && e.ERRANDS.waitsNoAt > e.ERRANDS.waitsYesAt) {
-    throw new Error(`Invalid configuration: ERRANDS: waitsNoAt (${e.ERRANDS.waitsNoAt}) is above waitsYesAt (${e.ERRANDS.waitsYesAt})`);
+  // D2: a confident `circles`, `owner` or `done` needs P(reply) ≤ routeReplyNoAt, a `reply` P(reply) ≥ routeReplyAt: strictly below, so
+  // the two never both hold.
+  if (e.ERRANDS.routeReplyNoAt !== null && e.ERRANDS.routeReplyAt !== null && e.ERRANDS.routeReplyNoAt >= e.ERRANDS.routeReplyAt) {
+    throw new Error(`Invalid configuration: ERRANDS: routeReplyNoAt (${e.ERRANDS.routeReplyNoAt}) is not below routeReplyAt (${e.ERRANDS.routeReplyAt})`);
   }
   // The per-upload deadlines govern uploads: the server-wide timeouts must never cut one off first.
   const httpRequestTimeoutMs = e.HTTP_REQUEST_TIMEOUT_MS ?? e.UPLOAD_TOTAL_TIMEOUT_MS + 60_000;

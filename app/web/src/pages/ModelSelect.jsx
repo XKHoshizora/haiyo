@@ -36,7 +36,8 @@ const rowsOf = (shown) => [...shown.lead, ...shown.groups.flatMap((g) => g.optio
  *   (then `placeholder`).
  * - `lead`: rows before the groups; `groups`: [{id, label, options, empty}] — `empty` is what a group without rows says.
  *   A row: {key, name, brand, marks, terms (lower-case words it is found by), disabled, reason (why it cannot be chosen)}.
- * - `id`, `labelledBy` (the field's label: the button reads "label value"), `label` (its own name instead), `describedBy`.
+ * - `id`, `labelledBy` (the field's label: the button reads "label value"), `label` (its own name instead), `describedBy`,
+ *   `required` (a form that cannot be sent without a choice: `aria-required`).
  * - `status`: a line shown instead of the list (it is being read); `footer`: what stands under the list; `note`: one quiet
  *   line at its top (what choosing here means beyond this place).
  * - `onOpen()` when it opens; `onChange(key, row)` when another row is chosen.
@@ -46,6 +47,7 @@ export function ModelSelect({
   labelledBy,
   label,
   describedBy,
+  required = false,
   value = null,
   current = null,
   placeholder = "请选择模型",
@@ -257,6 +259,7 @@ export function ModelSelect({
         aria-labelledby={labelledBy ? `${labelledBy} ${valueId}` : undefined}
         aria-label={labelledBy ? undefined : label}
         aria-describedby={describedBy}
+        aria-required={required || undefined}
         aria-disabled={busy || undefined}
         aria-busy={busy || undefined}
         title={current?.name}

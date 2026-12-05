@@ -220,7 +220,7 @@ export function OthersUsePage({ back }) {
             <p className="muted">
               停止往来后，你们各自的 Agent 都不再回应对方。想恢复，点名字进入对方的资料页。
               {/* (Adding again is only possible, and only needed for a conversation with the Agent, while the switch is on.) */}
-              {social && "恢复往来后，之前的对话不会自动恢复；想再聊，需要重新添加对方的 Agent，并等对方同意。"}
+              {social && "恢复往来后，之前的对话不会自动恢复；想再聊，需要重新添加对方的 Agent，可能需要对方同意。"}
             </p>
             {stopped.length === 0 ? (
               <p className="muted">现在没有停止往来的人。</p>

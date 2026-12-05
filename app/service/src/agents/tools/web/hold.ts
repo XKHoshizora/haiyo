@@ -25,8 +25,12 @@ import { WEB_LANE_BUDGET, WEB_NO_MONEY, WEB_REPLY_CAP, WEB_SITE_DAY, WEB_UNAVAIL
  * budget of its lane (`lane_budget`: the others' daily, the proactive daily, the chain budget), the owner's points
  * (`no_points`: the source cannot cover the price), the site's money fuse (`site_fuse`); `unavailable`: the run is not one
  * a search can be held for.
+ * Errands milestone 2 (R6, D11; `errandSearch`), an errand run's search once steps are built: `errand` — the errand no longer admits
+ * the run (an End committed meanwhile, the run interrupted, its revision no longer the errand's); `step_searches` — the run's own
+ * searches reached `ERRANDS.stepSearches`; `thread_searches` — its side's searches in the thread reached `ERRANDS.threadSearchesPerSide`.
+ * Their words for the model say the situation only (the bound stays in the metric), as the lane budget's do.
  */
-export type RefusedBy = "reply_cap" | "lane_budget" | "no_points" | "site_fuse" | "unavailable";
+export type RefusedBy = "reply_cap" | "lane_budget" | "no_points" | "site_fuse" | "unavailable" | "errand" | "step_searches" | "thread_searches";
 
 const REFUSED_WORDS: Readonly<Record<RefusedBy, string>> = {
   reply_cap: WEB_REPLY_CAP,
@@ -34,6 +38,9 @@ const REFUSED_WORDS: Readonly<Record<RefusedBy, string>> = {
   no_points: WEB_NO_MONEY,
   site_fuse: WEB_SITE_DAY,
   unavailable: WEB_UNAVAILABLE,
+  errand: WEB_UNAVAILABLE,
+  step_searches: WEB_LANE_BUDGET,
+  thread_searches: WEB_LANE_BUDGET,
 };
 
 /** A refusal of the pre-hold: by which bound, and its plain words for the model (`{error}`). Thrown inside the transaction, so it rolls back. */
@@ -202,6 +209,38 @@ export async function holdSearch(
     [o.run.id, price.toString()],
   );
   return { day, estimateMicroUsd: estimate, at80: taken.at80, runId: o.run.id, priceMicro: price };
+}
+
+/**
+ * Errands milestone 2 (R6, D11): an errand run's search counted on its errand, in the pre-hold's transaction, under the caller's
+ * `lockRun` (the errand's row and the run's are held: nothing is locked here) and AFTER the caller re-read that the errand still admits
+ * the run (port-impl.ts `holdSearch`) — before the money (`holdSearch` above), so that a refusal of the money, thrown in the same
+ * transaction, gives this count back:
+ * 1. the act's searches so far (`agent_runs.web_searches` of this run and of every earlier attempt at the same turn: the same errand,
+ *    Agent, kind, turn and revision) below `stepSearches` — else `step_searches`;
+ * 2. its side's searches in the thread (`errands.initiator_searches` / `target_searches`) below `threadSearchesPerSide`, raised by one
+ *    in the same statement — else `thread_searches`.
+ * Throws `SearchRefused` for a refusal (the caller's transaction then rolls back). Nothing logged here.
+ */
+export async function errandSearch(
+  t: Tx,
+  o: { runId: string; errandId: string; side: "initiator" | "target"; stepSearches: number; threadSearchesPerSide: number },
+): Promise<void> {
+  // (Fix round 1, finding 3: every attempt at the same act — the same errand, Agent, kind, turn and revision: a turn requeued after a
+  // failure is a new run — shares one `stepSearches`.)
+  const { rows } = await t.query<{ n: string }>(
+    `select coalesce(sum(o.web_searches), 0)::text as n
+       from agent_runs r
+       join agent_runs o on o.errand_id = r.errand_id and o.agent_id = r.agent_id and o.errand_step is not distinct from r.errand_step
+                        and o.errand_report is not distinct from r.errand_report and o.errand_turn is not distinct from r.errand_turn
+                        and o.errand_revision is not distinct from r.errand_revision
+      where r.id = $1`,
+    [o.runId],
+  );
+  if (Number(rows[0]?.n ?? 0) >= o.stepSearches) throw new SearchRefused("step_searches");
+  const column = o.side === "initiator" ? "initiator_searches" : "target_searches";
+  const { rowCount } = await t.query(`update errands set ${column} = ${column} + 1 where id = $1 and ${column} < $2::int`, [o.errandId, o.threadSearchesPerSide]);
+  if (rowCount !== 1) throw new SearchRefused("thread_searches");
 }
 
 /** How many site days of counts are kept: today and the 7 before it. */

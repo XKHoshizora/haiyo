@@ -23,6 +23,7 @@ import {
   RunStatusLine,
   StreamBubble,
   forgetRevealed,
+  greetingLine,
   isReplying,
   seesImages,
   thinkingLeftOpen,
@@ -36,6 +37,7 @@ import { placeWhispers, searchHitView } from "../data/viewmodel.js";
 import { Whisper } from "./Whisper.jsx";
 import { Search, Menu, ChevronLeft, X, Users } from "../icons.js";
 import { usePhone } from "../ui/pointer.js";
+import { afterListResize, listGeometry } from "../ui/listFollow.js";
 
 import { Composer } from "./Composer.jsx";
 import { droppedFiles, useStageFiles } from "./useSendFiles.js";
@@ -206,6 +208,8 @@ export function ChatView({ conv }) {
   const run = agentChat && !detached ? conv.run : null;
   const replying = isReplying(run);
   const failedRun = run?.status === "failed" ? run : null;
+  // Its greeting being written while nothing is in the conversation yet (`greetingLine`).
+  const greeting = agentChat && !detached && replying && run.greets === true && messages.length === 0 && !hasOlder;
   const paused = agentChat && !block && Boolean(agent ? agent.paused : conv.agent?.paused);
   // A reply whose stored message came while its bubble still had some of what it had received to reveal: the bubble
   // stays and finishes (within REVEAL_FINISH_MS: StreamBubble `finishing`), and the stored message waits meanwhile —
@@ -373,14 +377,34 @@ export function ChatView({ conv }) {
     lastTop.current = list.scrollTop;
   };
 
-  // Whatever changes the list's own height — the header's title growing to a second line after the chat is open (a rename, a late load), the
-  // search bar — keeps a list that was at the newest message there.
-  const keepRef = useRef(keepNewestInView);
-  keepRef.current = keepNewestInView;
+  // Whatever changes the list's own height — the keyboard (the chat's height taken and given back), the header's title growing to a second line after
+  // the chat is open (a rename, a late load), the search bar — keeps a list that was at the newest message there, its last message right above the
+  // composer in the same frame; a list scrolled up keeps its first rows where they were (ui/listFollow.js: a grown list at its end is moved by a real
+  // change of position, which iPhone Safari's scroller is sent — the end written again was not).
+  const listGeom = useRef(null);
+  const followResize = () => {
+    const list = listRef.current;
+    if (!list) return;
+    const was = listGeom.current;
+    const now = listGeometry(list);
+    // (A hidden list — no box — is no reading to compare the next one with.)
+    if (now.client > 0) listGeom.current = now;
+    if (detached || showHits) return;
+    const to = afterListResize(was, now, atBottom.current);
+    if (!to) return;
+    if (to.nudge) list.scrollTop = to.top - 1;
+    list.scrollTop = to.top;
+    lastTop.current = list.scrollTop;
+    if (to.end) atBottom.current = true;
+    if (now.client > 0) listGeom.current = { ...now, top: list.scrollTop };
+  };
+  const followRef = useRef(followResize);
+  followRef.current = followResize;
   useEffect(() => {
     const list = listRef.current;
     if (!list || typeof ResizeObserver === "undefined") return undefined;
-    const watcher = new ResizeObserver(() => keepRef.current());
+    listGeom.current = list.clientHeight > 0 ? listGeometry(list) : null;
+    const watcher = new ResizeObserver(() => followRef.current());
     watcher.observe(list);
     return () => watcher.disconnect();
   }, [conv.id]);
@@ -519,6 +543,9 @@ export function ChatView({ conv }) {
       else if (bottom) atBottom.current = true;
     }
     lastTop.current = top;
+    // Where it is before its box changes (`followResize`) — read only where the heights were read anyway: the list's own follow (still following) needs
+    // no reading, and its box did not change with it.
+    if (!own && list.clientHeight > 0) listGeom.current = listGeometry(list);
     if (top <= TOP_SLACK_PX) loadOlder({ byScroll: true });
     if (bottom) loadNewer({ byScroll: true });
   }
@@ -654,6 +681,14 @@ export function ChatView({ conv }) {
        <GrowContext.Provider value={keepNewestInView}>
         <MarkdownView listRef={listRef} newest={newestAgentTexts} onChange={keepNewestInView}>
           <ol className="messages" data-testid="message-list" ref={listRef} onScroll={onScroll} style={showHits ? { display: "none" } : undefined}>
+            {/* A new Agent greeting its owner (owner, 2026-12-04): one quiet line of the page above the reply being written — never a
+                message, never the Agent speaking; gone with the first message, and once the greeting is no longer being written
+                (a failed set-up greeting then shows the failed-reply line instead). */}
+            {greeting && (
+              <li className="msg-system greeting-wait" role="status">
+                <span>{greetingLine(convTitle(state, conv))}</span>
+              </li>
+            )}
             {rows.map(({ msg, whisper, bubble }) =>
               bubble ? (
                 // One key wherever it is in the list: from written to finishing it is the same bubble, never made again.

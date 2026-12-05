@@ -299,12 +299,12 @@ export const PROVIDERS_PAGE = { section: "settings", settingsPage: "providers", 
 /**
  * The model field of the Agent form: the picker (`ModelSelect`) with its two groups, 站点提供 (each model 免费 or 需余额)
  * and 我的供应商 (provider → its models); a notice leading to Settings › 模型供应商 when nothing at all can be chosen; the
- * privacy notice beside it. `options`: `choiceList(sources, …)`; `value`: the chosen key; `onChange(key)`. (No
+ * privacy notice beside it. `required`: the form cannot be sent without a model (said to assistive technology). `options`: `choiceList(sources, …)`; `value`: the chosen key; `onChange(key)`. (No
  * 管理供应商 under its list: leaving for it would drop what the form holds.) `focus`: the picker takes the focus once it
  * is shown (`openModelChoice` sent me here), then `onFocused()` — called too when what can be chosen is read and no picker
  * is shown (nothing to choose), so the asked focus never waits for a later form.
  */
-export function ModelPicker({ sources, options, value, onChange, focus = false, onFocused }) {
+export function ModelPicker({ sources, options, value, onChange, required = false, focus = false, onFocused }) {
   const { dispatch } = useStore();
   const id = useId();
   const chosen = options.find((o) => o.key === value) ?? null;
@@ -334,6 +334,7 @@ export function ModelPicker({ sources, options, value, onChange, focus = false, 
         id={id}
         labelledBy={`${id}-label`}
         describedBy={chosen?.paid ? `${id}-paid` : undefined}
+        required={required}
         value={chosen ? value : null}
         current={shown && { name: shown.name, brand: shown.brand }}
         placeholder="请选择模型"

@@ -164,7 +164,7 @@ describe("the routes store what the rule says", () => {
 
   it("a provider stored before the rule keeps its address: nothing rewrites it, and an edit without baseUrl leaves it", async () => {
     const { owner, res } = await create({ baseUrl: "https://api.example.com/v1" });
-    // Such a row as migration 083 left it: its URL is the main address, used as typed, and its key is for that origin.
+    // Such a row as migration 085 left it: its URL is the main address, used as typed, and its key is for that origin.
     await db.query("update providers set base_url = 'https://api.deepseek.com', base_as_typed = true, key_origins = '{https://api.deepseek.com}' where id = $1", [res.json.id]);
     const before = await storedRow(res.json.id);
     // The view shows it with the # that says "as typed"; it is still called at exactly that URL.
@@ -176,7 +176,7 @@ describe("the routes store what the rule says", () => {
     await roundTrip(owner, res.json.id);
   });
 
-  it("every row as migration 083 leaves it is called at its old URL, and saving the view back changes nothing", async () => {
+  it("every row as migration 085 leaves it is called at its old URL, and saving the view back changes nothing", async () => {
     // [protocol, the old stored URL (also one stored before the rule, with no version and no #)]
     const olds: Array<[string, string]> = [
       ["openai_chat", "https://api.deepseek.com/v1"],

@@ -11,11 +11,14 @@ import type { Owed } from "../src/errands/types.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { seedErrand, type SeededErrand, pinMilestone1 } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands lane B, B9 (T9, T10): X's report run — a run of its own kind in S, for its owner alone. Its request is the persona, the
@@ -122,7 +125,7 @@ describe("B9: X's report run", () => {
     await app.realtime.idle();
     expect(await reportsOf(e.errand.id)).toEqual([{ side: "initiator", n: 1, kind: "final", text: "对方说周六下午三点以后可以。" }]);
     const deliveries = await db.query<{ owner_id: string; kind: string; code: string; n: number }>(
-      "select owner_id, kind, code, n from errand_deliveries where errand_id = $1 order by kind, code",
+      "select owner_id, kind, code, n::int as n from errand_deliveries where errand_id = $1 order by kind, code",
       [e.errand.id],
     );
     expect(deliveries.rows).toEqual([

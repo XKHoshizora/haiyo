@@ -788,7 +788,7 @@ describe("an Agent's provider model", () => {
     const insert = async (name: string, models: string) =>
       (
         await db.query<{ id: string }>(
-          // One interface, OpenAI Chat, at https://api.example.com/v1 (migration 083's shape).
+          // One interface, OpenAI Chat, at https://api.example.com/v1 (migration 085's shape).
           `with p as (insert into providers (owner_id, name, base_url, key_cipher, key_last4, models)
                       values ($1, $2, 'https://api.example.com', '\\x00', 'abcd', $3::jsonb) returning id),
                 e as (insert into provider_endpoints (provider_id, protocol) select id, 'openai_chat' from p)

@@ -519,6 +519,7 @@ function plausibleBody(route: RouteEntry, fx: Fixture): Record<string, unknown> 
     case "POST /api/errands/:id/end":
       return {};
     case "POST /api/errands/:id/send":
+    case "POST /api/errands/:id/summary":
       return { version: 0 };
     case "POST /api/errands/:id/notes":
     case "POST /api/errands/:id/notes/:kind/:noteId":

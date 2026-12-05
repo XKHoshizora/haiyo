@@ -11,7 +11,7 @@ import { createAskTool } from "../src/errands/ask.ts";
 import { runEnded } from "../src/errands/engine.ts";
 import { errandsNotBuilt, type AskTool, type ErrandsDeps } from "../src/errands/seams.ts";
 import { createErrands } from "../src/errands/service.ts";
-import { queueTurn } from "../src/errands/store.ts";
+import { owedSql, queueTurn } from "../src/errands/store.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -191,7 +191,7 @@ describe("the opening run over the real acceptOpening", () => {
 
   const after = async (e: SeededErrand) => ({
     runs: (await db.query<{ status: string; error: string | null }>("select status, error from agent_runs where errand_id = $1 order by created_at, id", [e.errand.id])).rows,
-    errand: (await db.query("select state, opening_text, requeued, initiator_owed as owed from errands where id = $1", [e.errand.id])).rows[0],
+    errand: (await db.query(`select state, opening_text, requeued, ${owedSql("initiator", "errands")} as owed from errands where id = $1`, [e.errand.id])).rows[0],
     deliveries: (await db.query("select kind from errand_deliveries where errand_id = $1", [e.errand.id])).rowCount,
     own: (await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [e.own, e.x])).rowCount,
   });

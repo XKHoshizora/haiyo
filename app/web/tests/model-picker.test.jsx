@@ -568,8 +568,9 @@ describe("one provider, several interfaces", () => {
     await click(row);
     expect(listbox()).not.toBeNull();
     expect(modelBox().textContent).toBe("请选择模型");
-    // What is asked of the owner is a model that can be chosen; the rows say why this one cannot.
-    expect(reasonText()).toBe("请先选择一个模型，否则不会回复");
+    // What is asked of the owner is a model that can be chosen (the form names what is still missing, the model among it); the rows say
+    // why this one cannot.
+    expect(reasonText()).toBe("还差：名称、模型");
   });
 
   it("an Agent whose model became unavailable: one row for it — the current one, disabled, with its sentence; the keyboard passes over it, and saving another field leaves the model alone", async () => {

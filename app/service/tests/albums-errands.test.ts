@@ -8,10 +8,12 @@ import type { RunScope } from "../src/agents/tools/index.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { createAskTool } from "../src/errands/ask.ts";
-import { runEnded } from "../src/errands/engine.ts";
+import { BUILT, queueClamp } from "../src/errands/basis.ts";
+import { deliver } from "../src/errands/deliver.ts";
+import { runEnded, takeFinals } from "../src/errands/engine.ts";
 import { unreadInThread } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { addReport, queueTurn, settleErrand } from "../src/errands/store.ts";
+import { settleErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
@@ -152,25 +154,31 @@ describe("a report reads file messages (§7.2, S28)", () => {
     return { gateway, worker };
   }
 
-  /** A settled one-exchange thread of A's X with B's Y, its final report written (the run that wrote it covering the thread so far). */
-  async function settled(a: Actor, b: Actor): Promise<SeededErrand & { covered: number }> {
+  /**
+   * A settled one-exchange thread of A's X with B's Y, both finals written: settling owes them and queues them (milestone 2: reports go by
+   * obligation), and the rig's own worker makes them. `covered`: the endpoint X's final was written to.
+   */
+  async function settled(a: Actor, b: Actor, r = rig()): Promise<SeededErrand & { covered: number }> {
     const e = await seedErrand(app, { a, b, state: "open" });
     await db.query("update agents set model_source = 'site', site_model_id = 'fast', provider_id = null, provider_model = null where principal_id = any($1::uuid[])", [[e.x, e.y]]);
-    const covered = await db.tx(async (t) => {
+    const { turnsPerSide, lifetimeHours } = app.deps.config.errands;
+    await db.tx(async (t) => {
       await lockConversation(t, e.s!);
       await insertMessage(t, e.s!, e.x, "text", { text: OPENING }, `errand:${e.errand.id}:opening`);
       await insertMessage(t, e.s!, e.y, "text", { text: ANSWER }, `y-answer-${e.errand.id}`);
       await t.query("update errands set initiator_turns = 1, target_turns = 1, thread_seq = 2, opening_text = $2, opened_at = now() - interval '1 hour' where id = $1", [e.errand.id, OPENING]);
-      await settleErrand(t, e.errand.id, 72);
-      const q = await queueTurn(t, e.errand.id, "initiator", "final");
-      if (q === "deferred") throw new Error("deferred");
-      const run = await t.query<{ covers: number }>(
-        "update agent_runs set status = 'done', started_at = now(), finished_at = now(), errand_thread_seq = covers_seq where id = $1 returning covers_seq::int as covers",
-        [q.run.id],
-      );
-      await addReport(t, { errandId: e.errand.id, side: "initiator", kind: "final", text: "对方说周六下午可以。" });
-      return run.rows[0]!.covers;
+      await settleErrand(t, e.errand.id, lifetimeHours, { built: BUILT });
+      await takeFinals(t, e.errand.id, queueClamp(turnsPerSide, BUILT, lifetimeHours));
     });
+    for (let i = 0; i < 2; i++) {
+      r.gateway.reply("对方说周六下午可以。");
+      expect(await r.worker.runOnce()).toBe(true);
+    }
+    expect((await db.query("select side, kind from errand_reports where errand_id = $1 order by side", [e.errand.id])).rows).toEqual([
+      { side: "initiator", kind: "final" },
+      { side: "target", kind: "final" },
+    ]);
+    const covered = (await db.query<{ upto: number }>("select upto_seq::int as upto from errand_reports where errand_id = $1 and side = 'initiator'", [e.errand.id])).rows[0]!.upto;
     return { ...e, covered };
   }
   const reportData = (call: { system: string }): { thread: Array<Record<string, unknown>> } => JSON.parse(call.system.split(`${REPORT_DATA}\n`)[1]!.split("\n")[0]!);
@@ -184,7 +192,7 @@ describe("a report reads file messages (§7.2, S28)", () => {
   it("B's album with a caption: a late report is given {from, caption, files: N}, never a file's name", async () => {
     const r = rig();
     const b = await signUp(app, "rab");
-    const e = await settled(await signUp(app, "raa"), b);
+    const e = await settled(await signUp(app, "raa"), b, r);
     await album(b, e.s!, ["route-secret-a.png", "ticket-secret-b.txt"], "这是周日的路线图和车票");
     r.gateway.reply("对方发来了周日的路线图和车票。");
     expect(await r.worker.runOnce()).toBe(true);
@@ -200,11 +208,13 @@ describe("a report reads file messages (§7.2, S28)", () => {
   it("B's captionless album, and B's captionless single file: each is something to report — {from, files: N}, no caption", async () => {
     const r = rig();
     const b = await signUp(app, "rbb");
-    const e = await settled(await signUp(app, "rba"), b);
+    const e = await settled(await signUp(app, "rba"), b, r);
     await album(b, e.s!, ["a.txt", "b.txt", "c.txt"]);
     r.gateway.reply("对方发来了三个文件。");
     expect(await r.worker.runOnce()).toBe(true);
     expect(reportData(r.gateway.calls.at(-1)!).thread).toEqual([{ from: "their_owner", files: 3 }]);
+    // The outbox puts that report in A's chat (its obligation is met by its message): only then is a later line something new to report.
+    await deliver({ db, log, built: BUILT }, e.errand.id);
 
     await oneFile(b, e.s!, "map.txt");
     r.gateway.reply("对方又发来一个文件。");

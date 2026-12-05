@@ -198,7 +198,9 @@ describe("turns", () => {
     const own = (now: Date) =>
       systemPrompt({ name: agent.name, persona: PERSONA, ownerAppellation: null }, { displayName: "own" }, now, "normal", app.deps.config.siteTimezone);
     expect([own(before), own(after)]).toContain(prepared.call.system);
-    expect(prepared.call.system).not.toContain("称呼");
+    // No sentence of what to call the owner (the set-up's rules name the 称呼 since the user test of 2026-12-04: the no-他/她 rule, the
+    // proposal's 称呼 line).
+    expect(prepared.call.system).not.toContain("称呼你的主人为");
     expect(prepared.call.messages).toEqual([{ role: "user", parts: [{ type: "text", text: "你好" }] }]);
     await app.agentPort.finish(ticket, { status: "cancelled" }, null, NOTHING);
 
@@ -220,7 +222,9 @@ describe("turns", () => {
       systemPrompt({ name: agent.name, persona: PERSONA, ownerAppellation }, { displayName: "named" }, now, "normal", app.deps.config.siteTimezone);
     expect([own(before, "老〔板｜"), own(after, "老〔板｜")]).toContain(prepared.call.system);
     expect(prepared.call.system).toContain("现在和你对话的是你的主人 named。称呼你的主人为「老板」。\n今天是");
-    expect([own(before, null), own(after, null)]).toContain(prepared.call.system.replace("称呼你的主人为「老板」。", ""));
+    // Besides that sentence, only the proposal's 称呼 line differs: a card asks for none once one is set (user test of 2026-12-04).
+    const callLine = "\n<af-call>主人想让你怎么称呼，不超过20字；主人没说过就省略这一行</af-call>";
+    expect([own(before, null), own(after, null)].map((text) => text.replace(callLine, ""))).toContain(prepared.call.system.replace("称呼你的主人为「老板」。", ""));
     await app.agentPort.finish(ticket, { status: "cancelled" }, null, NOTHING);
   });
 
@@ -531,9 +535,10 @@ describe("a reply with no call", () => {
   });
 
   it("the conversation must have room for the owner's newest message whole, or for 200 tokens of it", async () => {
-    // A 2 000-token context, 200 of them for the output, and a persona that leaves under 200 for the conversation (the
-    // system text without the persona is about 500 characters).
-    const { owner, conv } = await owned("roomy", "tiny", { persona: "简".repeat(1_230) });
+    // A 2 000-token context, 200 of them for the output, and a persona that leaves under 200 for the conversation: what the system
+    // text without the persona leaves, less 130 (a 简 is one token), so the test holds whatever the fixed sentences weigh.
+    const bare = estimateTokens(systemPrompt({ name: "roomy_x", persona: "", ownerAppellation: null }, { displayName: "roomy" }, new Date(), "normal", app.deps.config.siteTimezone));
+    const { owner, conv } = await owned("roomy", "tiny", { persona: "简".repeat(2000 - 200 - bare - 130) });
     await say(owner, conv, "你好");
     await answer("好。");
     const budget = 2000 - 200 - estimateTokens(lastCall().system);

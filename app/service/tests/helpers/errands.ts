@@ -1,12 +1,38 @@
 import type { FastifyInstance } from "fastify";
 import { ensureSocial } from "../../src/conversations/store.ts";
-import { readErrand } from "../../src/errands/store.ts";
-import type { ErrandRow, ErrandState, Side } from "../../src/errands/types.ts";
+import type { Db, Queryable, Tx } from "../../src/db.ts";
+import { refuseReport, refuseReports } from "../../src/errands/engine.ts";
+import { lockErrand, owedSql, readErrand } from "../../src/errands/store.ts";
+import { BUILT, type Built, type QueueClamp } from "../../src/errands/basis.ts";
+import type { ErrandRow, ErrandState, Owed, Side } from "../../src/errands/types.ts";
 import type { Actor } from "./actors.ts";
 import { mustCreateAgent } from "./agents.ts";
 
-// Errands fixtures (plan, Step 0, Task 0.2). FROZEN from Step 0's merge: both errands lanes seed their errands through this function, so
-// a change here is a change of what every lane's tests stand on.
+// Errands fixtures (plan, Step 0, Task 0.2; milestone 2's S0a added `owedColumn` and `setOwed`). FROZEN from Step 0's merge: both errands
+// lanes seed their errands through this function, so a change here is a change of what every lane's tests stand on.
+
+/**
+ * I3's flip: milestone 1's clamp, which no longer ships (basis.ts `STEPS_BUILT` and `EXTENSIONS_BUILT` are true) but whose code still
+ * exists — one exchange, no extension. A test of milestone 1's behaviour passes it as `built` (a service's, a port's, a queue's) or as
+ * `errandsBuilt` (the app's), with milestone 1's numbers where they matter (`M1_ERRANDS`).
+ */
+export const CLAMPED: Readonly<Built> = { steps: false, extensions: false };
+
+/** Milestone 1's shipped numbers, which I3's flip raised: a test pinned to the clamp passes those its assertion stands on. */
+export const M1_ERRANDS = { turnsPerSide: 1, threadSearchesPerSide: 3 } as const;
+
+/** The queue's clamp as milestone 1 queued (store.ts `queueTurn`, `takeOwed`; basis.ts `QueueClamp`): `CLAMPED`, one turn a side. */
+export const M1_QUEUE: QueueClamp = { built: CLAMPED, turnsPerSide: 1 };
+
+/**
+ * For a whole suite of milestone 1 (lane A's `errands-a-*`, lane B's `errands-b-*`: written against the constants as they were shipped,
+ * the clamp, through hundreds of calls that leave `built` out): called once at the top of the file, before its app is built, it makes
+ * that file's `BUILT` — what every `built` left out reads at its call, and what app.ts passes — `CLAMPED`. One file only: vitest gives each
+ * test file its own modules. The lifted rules are milestone 2's suites' (`errands-m2-*`), which name `built` wherever they lift.
+ */
+export function pinMilestone1(): void {
+  Object.assign(BUILT as Built, CLAMPED);
+}
 
 export interface SeededErrand {
   errand: ErrandRow;
@@ -60,4 +86,70 @@ export async function seedErrand(
   );
   const errand = await readErrand(db, rows[0]!.id);
   return { errand: errand!, x, y, own, s };
+}
+
+// ---------- what an errand owes (milestone 2's migration 084: `errand_owed` rows, where milestone 1 had the columns `initiator_owed` and
+// `target_owed`). Fixtures that set or read a marker go through these two, so they say what they said before.
+
+/**
+ * SQL, a select-list item of a statement on the table `errands` (unaliased; `alias` when it has one): what `side` owes, as the column
+ * `<side>_owed` (the store's rule, `owedSql`: the side's highest-ranked obligation, null for none) — the dropped marker column, read the
+ * same way.
+ */
+export const owedColumn = (side: Side, alias = "errands"): string => `${owedSql(side, alias)} as ${side}_owed`;
+
+/**
+ * Sets what `side` of errand `errandId` owes, as `update errands set <side>_owed = <kind>` did: `kind` replaces whatever that side owed
+ * (null: it owes nothing). The row's revision is the errand's (+ 1 for an `extension`). No state check (a fixture writes what it means to).
+ */
+export async function setOwed(q: Queryable, errandId: string, side: Side, kind: Owed | null): Promise<void> {
+  await q.query(
+    `with gone as (delete from errand_owed where errand_id = $1 and side = $2 and kind is distinct from $3::text)
+     insert into errand_owed (errand_id, side, kind, revision)
+     select id, $2, $3::text, revision + case when $3::text = 'extension' then 1 else 0 end from errands where id = $1 and $3::text is not null
+     on conflict do nothing`,
+    [errandId, side, kind],
+  );
+}
+
+/**
+ * I3 step 1 (the lanes joined): report run `runId` refused as production records it — on its obligation, TOLD with its side's line
+ * (engine.ts `refuseReport`; migration 084 admits no untold refusal). True iff the run is a report run of a party to its errand.
+ */
+export async function refuseRun(t: Tx, runId: string): Promise<boolean> {
+  const { rows } = await t.query<{ errand_id: string; report: "final" | "late"; side: "initiator" | "target" }>(
+    `select r.errand_id, r.errand_report as report, case when r.agent_id = e.initiator_id then 'initiator' else 'target' end as side
+       from agent_runs r join errands e on e.id = r.errand_id
+      where r.id = $1 and r.errand_step = 'report' and r.errand_report is not null and r.agent_id in (e.initiator_id, e.target_id)`,
+    [runId],
+  );
+  const run = rows[0];
+  if (!run) return false;
+  const e = await lockErrand(t, run.errand_id);
+  if (!e) return false;
+  await refuseReport(t, e, { id: runId, report: run.report, side: run.side });
+  return true;
+}
+
+/**
+ * I3 step 3: `sides`' finals of errand `errandId` refused as production records a refusal — on the obligation row, TOLD with its side's
+ * line (engine.ts `refuseReports`; migration 084 admits no bare `refused_at`). Only finals that are owed, unless `create` (then a side
+ * that owes none is first made to owe it at the frozen endpoint, else 0).
+ */
+export async function refuseFinal(db: Db, errandId: string, sides: readonly Side[] = ["initiator", "target"], o: { create?: boolean } = {}): Promise<void> {
+  await db.tx(async (t) => {
+    const e = await lockErrand(t, errandId);
+    if (!e) throw new Error("refuseFinal: no errand");
+    for (const side of sides) {
+      if (o.create) {
+        await t.query(
+          `insert into errand_owed (errand_id, side, kind, revision, upto_seq)
+           select e.id, $2, 'final', e.revision, coalesce(e.end_seq, 0) from errands e
+            where e.id = $1 and not exists (select 1 from errand_obligations x where x.errand_id = e.id and x.side = $2 and x.kind = 'final')`,
+          [errandId, side],
+        );
+      }
+      await refuseReports(t, e, undefined, side);
+    }
+  });
 }

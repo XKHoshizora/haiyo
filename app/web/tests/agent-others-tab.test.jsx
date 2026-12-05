@@ -36,8 +36,9 @@ const watched = (n, agentId, other = ANN, fields = {}) => ({
   ...fields,
 });
 const subject = (id, name, handle) => ({ id, handle, displayName: name, avatarVersion: 0, kind: "human" });
+// (An Agent as the service makes it since 083: 「我的好友可以直接添加」, nobody picked.)
 const contactsOf = (over = {}) => ({
-  policy: "ask",
+  policy: "contacts",
   picked: false,
   picks: [],
   rows: [
@@ -50,11 +51,12 @@ const contactsOf = (over = {}) => ({
 });
 
 const rail = (name) => within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name });
-async function openTab({ contacts = contactsOf(), convs = [], api = {}, friends = [], agentContacts = () => ({ mine: [], waiting: [] }) } = {}) {
-  const agents = [agentOf(AG1, { intro: "陪你规划旅行", model: { source: "site", id: "free-1" } })];
-  const principals = [...PRINCIPALS, agentPrincipal(AG1)];
+async function openTab({ contacts = contactsOf(), convs = [], api = {}, friends = [], agentContacts = () => ({ mine: [], waiting: [] }), more = [] } = {}) {
+  // `more`: other Agents of mine on the list ({agent, principal}); `contacts` may answer per Agent (a function of its id).
+  const agents = [agentOf(AG1, { intro: "陪你规划旅行", model: { source: "site", id: "free-1" } }), ...more.map((m) => m.agent)];
+  const principals = [...PRINCIPALS, agentPrincipal(AG1), ...more.map((m) => m.principal)];
   const lane = {
-    getAgentContacts: vi.fn(async () => structuredClone(contacts)),
+    getAgentContacts: vi.fn(async (id) => structuredClone(typeof contacts === "function" ? contacts(id) : contacts)),
     putContactPolicy: vi.fn(async () => ({ ends: 0 })),
     approveAgentContact: vi.fn(async () => ({ state: "live", conversationId: sid(2) })),
     declineAgentContact: vi.fn(async () => ({ ok: true })),
@@ -86,12 +88,26 @@ describe("the question", () => {
     expect(radio("需要我同意").checked).toBe(false);
   });
 
+  it("a new Agent (the service's default since 083, `contacts` with no picks): 「我的好友可以直接添加」 is chosen, 「只让其中几位好友」 is not, nothing to save; 「需要我同意」 is still one press away", async () => {
+    const { lane } = await openTab({ contacts: contactsOf({ rows: [] }) });
+    expect(radio("我的好友可以直接添加").checked).toBe(true);
+    expect([radio("需要我同意").checked, radio("不让别人添加").checked]).toEqual([false, false]);
+    expect(screen.getByLabelText("只让其中几位好友").checked).toBe(false);
+    expect(screen.queryByRole("list", { name: "可以直接添加的好友" })).toBeNull();
+    expect(button("保存").disabled).toBe(true);
+    fireEvent.click(radio("需要我同意"));
+    await flush();
+    await click(button("保存"));
+    expect(lane.putContactPolicy).toHaveBeenNthCalledWith(1, AG1, { policy: "ask", picked: false, picks: [], dryRun: true });
+    expect(lane.putContactPolicy).toHaveBeenNthCalledWith(2, AG1, { policy: "ask", picked: false, picks: [] });
+  });
+
   it("under 「我的好友可以直接添加」, 「只让其中几位好友」 opens the checklist of my friends; the picks are sent", async () => {
     const friends = [
       { id: ANN, handle: "ann", displayName: "小安", avatarVersion: 0 },
       { id: BO, handle: "bob", displayName: "阿波", avatarVersion: 0 },
     ];
-    const { lane } = await openTab({ friends });
+    const { lane } = await openTab({ friends, contacts: contactsOf({ policy: "ask" }) });
     expect(screen.queryByLabelText("只让其中几位好友")).toBeNull();
     fireEvent.click(radio("我的好友可以直接添加"));
     await flush();
@@ -103,6 +119,53 @@ describe("the question", () => {
     await click(button("保存"));
     expect(lane.putContactPolicy).toHaveBeenNthCalledWith(1, AG1, { policy: "contacts", picked: true, picks: [ANN], dryRun: true });
     expect(lane.putContactPolicy).toHaveBeenNthCalledWith(2, AG1, { policy: "contacts", picked: true, picks: [ANN] });
+  });
+});
+
+describe("review #5 (friends-default): the tab is the Agent's own", () => {
+  const AGX_ROW = { agent: agentOf(AGX, { handle: "writer", name: "小书" }), principal: agentPrincipal(AGX, "writer", "小书") };
+  const listRow = (name) => within(document.querySelector(".list-col")).getByText(name, { selector: ".row-name" });
+  const radioOf = (agentName, label) => within(inMain().getByRole("group", { name: policyQuestion(agentName) })).getByRole("radio", { name: label });
+
+  it("from a default Agent's 「别人」 to another Agent's on 需要我同意, then on 不让别人添加: each shows ITS setting, and 保存 waits for a change", async () => {
+    let other = "ask";
+    const { lane } = await openTab({ more: [AGX_ROW], contacts: (id) => (id === AGX ? contactsOf({ policy: other, rows: [] }) : contactsOf()) });
+    expect(radio("我的好友可以直接添加").checked).toBe(true);
+    expect(button("保存").disabled).toBe(true);
+    await click(listRow("小书"));
+    await flush();
+    expect(lane.getAgentContacts).toHaveBeenLastCalledWith(AGX);
+    expect(radioOf("小书", "需要我同意").checked).toBe(true);
+    expect(radioOf("小书", "我的好友可以直接添加").checked).toBe(false);
+    expect(button("保存").disabled).toBe(true);
+    // Back to the first, and to the second once its setting is 不让别人添加.
+    await click(listRow("小助手"));
+    await flush();
+    expect(radio("我的好友可以直接添加").checked).toBe(true);
+    other = "none";
+    await click(listRow("小书"));
+    await flush();
+    expect(radioOf("小书", "不让别人添加").checked).toBe(true);
+    expect(button("保存").disabled).toBe(true);
+    expect(lane.putContactPolicy).not.toHaveBeenCalled();
+  });
+
+  it("an unedited form follows a new value from the service (the tab's reload after the social fetch)", async () => {
+    const until = new Date(NOW + 90_000).toISOString();
+    const base = contactsOf();
+    const rows = base.rows.map((r) => (r.state === "requested" ? { ...r, until } : r));
+    let waiting = [{ agentId: AG1, subject: subject(BO, "阿波", "bob"), since: "2026-11-16T00:00:00Z", until }];
+    const { lane } = await openTab({ contacts: { ...base, rows }, agentContacts: () => ({ mine: [], waiting }) });
+    expect(radio("我的好友可以直接添加").checked).toBe(true);
+    // Set elsewhere (another device) to 需要我同意 meanwhile; the next load brings it.
+    lane.getAgentContacts.mockImplementation(async () => structuredClone({ ...base, policy: "ask", rows: rows.filter((r) => r.state !== "requested") }));
+    const loads = lane.getAgentContacts.mock.calls.length;
+    waiting = [];
+    await elapse(2 * 60_000);
+    await flush();
+    expect(lane.getAgentContacts.mock.calls.length).toBe(loads + 1);
+    expect(radio("需要我同意").checked).toBe(true);
+    expect(button("保存").disabled).toBe(true);
   });
 });
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Where the focus goes when a dialog's own action ends it (fix round 1, I1 + I2): never on <body>, and the person hears one thing.
-// - The action changes the page (退出群聊 › 确认退出, 放弃新头像？ › 放弃): the focus goes where the new page puts it, and the page is said
+// - The action changes the page (退出群聊 › 确认退出): the focus goes where the new page puts it, and the page is said
 //   once — by its heading taking the focus, or else by the page announcer.
 // - The page stays but the control that opened the dialog went with the action (删除供应商, 移除成员, 解除好友): the focus goes to the
 //   nearest place left of where that control was; the action's own toast is the one thing said, the page announcer says nothing.

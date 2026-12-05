@@ -208,7 +208,15 @@ test("while an Agent acknowledges and looks, the list shows no unread and no new
   // Ann reads another conversation while her Agent works; its row in the list is what is looked at.
   const dm = bo.displayName;
   await sendApi(bo, directId, `你好 ${uniq(4)}`);
+  const row = listRow(ann.page, agent.name).first();
   await openChat(ann.page, agent.name);
+  // The new Agent's hello (agentApi waits until it has ended) is a new message, unread until its conversation has been on screen a
+  // moment (ChatView's READ_DELAY_MS): Ann reads it first, so the badge looked at below is only what this round brings. (On the page, and
+  // stored: the service's own count, which a later refresh of the row reads.)
+  await expect(row.locator(".badge")).toHaveCount(0);
+  await expect
+    .poll(async () => (await (await ann.request.get(`/api/conversations/${agent.conversationId}`)).json()).unread, { message: "the hello is read" })
+    .toBe(0);
   const tag = uniq(4);
   const ack = `我去翻翻聊天记录。${tag}`;
   const part = `翻到了，周五晚上七点`;
@@ -219,7 +227,6 @@ test("while an Agent acknowledges and looks, the list shows no unread and no new
   await sendText(ann.page, agent.name, question);
   await modelStub.holding(1);
   await openChat(ann.page, dm);
-  const row = listRow(ann.page, agent.name).first();
   await expect(row.locator(".row-preview")).toContainText(question);
 
   // The first round goes on: the acknowledgement is posted, the tool runs, the answer is being written (held).

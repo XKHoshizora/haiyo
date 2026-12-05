@@ -309,6 +309,31 @@ describe("decline, the cooldown, and a stop", () => {
     await db.query(`insert into agent_contacts (agent_id, subject_id, person_id, state, end_reason) values ($1, $2, $2, 'ended', 'left')`, [agent.id, w.id]);
     expect((await add(w, agent.id)).json.state).toBe("live");
   });
+
+  it("review #4 (friends-default): a friend the owner removed from a default Agent needs the owner's yes until it is given — a request that expires, is withdrawn or declined (its wait over) leaves the next add a request; only an approval clears it", async () => {
+    const { owner, agent } = await world("owed");
+    const v = await signUp(app, "owedfriend");
+    await befriend(app, owner, v);
+    expect((await add(v, agent.id)).json.state).toBe("live");
+    expect((await remove(owner, agent.id, v)).status).toBe(200);
+    expect((await add(v, agent.id)).json.state).toBe("requested");
+    // It expires unanswered.
+    await ageRow(agent.id, v.id, 8 * DAY);
+    expect((await add(v, agent.id)).json.state).toBe("requested");
+    // The friend withdraws it.
+    expect((await remove(v, agent.id, v)).status).toBe(200);
+    expect(await rowOf(agent.id, v.id)).toMatchObject({ state: "ended", end_reason: "left" });
+    expect((await add(v, agent.id)).json.state).toBe("requested");
+    // The owner declines it, and the cooldown runs out.
+    expect((await decline(owner, agent.id, v)).status).toBe(200);
+    await ageRow(agent.id, v.id, (app.deps.config.others.cooldownDays + 1) * DAY);
+    expect((await add(v, agent.id)).json.state).toBe("requested");
+    // The owner's yes clears it: after the friend leaves on their own, the default lets them in again.
+    expect((await approve(owner, agent.id, v)).status).toBe(200);
+    expect(await rowOf(agent.id, v.id)).toMatchObject({ state: "live", basis: "approved" });
+    expect((await remove(v, agent.id, v)).status).toBe(200);
+    expect(await add(v, agent.id)).toMatchObject({ status: 201, json: { state: "live" } });
+  });
 });
 
 describe("remove and leave", () => {

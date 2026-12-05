@@ -14,8 +14,9 @@ import { handleOf } from "../principals/store.ts";
 import { closedBySubject, discoverable, discoverableSql, reach } from "../social/reach.ts";
 import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord } from "./askback.ts";
 import { intentScored, reserveIntent } from "./judge.ts";
-import { threadsReached } from "./limits.ts";
+import { askerAdmissible, threadsReached } from "./limits.ts";
 import { ownerMayErrand } from "./owners.ts";
+import { type FriendNamed, friendsAgents, friendsNamed, PERSON_HANDLES_MAX, vetoIsFriends } from "./person.ts";
 import { circleOf, flagsNow } from "./recipient.ts";
 import {
   answersAskBack,
@@ -39,8 +40,10 @@ import {
   type Verdict,
 } from "./resolve.ts";
 import type { AskTool } from "./seams.ts";
+import { BUILT, extensionsBuilt, type Built } from "./basis.ts";
 import { storeAskNames } from "./deliver.ts";
-import { addDelivery } from "./store.ts";
+import { continuationOf, latestReportOf, stageExtension } from "./extension.ts";
+import { addDelivery, lockErrand } from "./store.ts";
 import type { StoredOutcome, ToolState } from "./types.ts";
 
 /**
@@ -62,7 +65,21 @@ export interface AskDeps {
   push?: Pick<Notifier, "requestWaiting">;
   /** After an ask that made a request to B has committed: A and B refetch their lists. */
   social?: Pick<SocialEvents, "emit">;
+  /**
+   * Milestone 2 (basis.ts; absent: the constants): once extensions are built, A's ask on X's own open thread is an extension (S3, D9).
+   * As shipped every ask is milestone 1's, statement for statement.
+   */
+  built?: Built;
+  /**
+   * Milestone 2 (S3 fix round 1, #1; D9, R10, §4): the continuation judgement — whether A's unnamed turn `said` answers the report `report`
+   * (as delivered to A) X brought from its open thread. Its one call is reserved by the caller first (`reserveIntent`; `reserved`). Absent
+   * (J's wording is not built yet): no unnamed turn is taken as an extension — `unavailable`, never a binding on structure alone.
+   */
+  continues?: ContinuationJudge;
 }
+
+/** S3 fix round 1, #1: the continuation judgement's shape (J builds the wording; service.ts wires it). Fails closed: `unavailable`. */
+export type ContinuationJudge = (ownerId: string, state: { said: string; report: string }, o: { reserved: true }) => Promise<"yes" | "no" | "unavailable">;
 
 /** One ask, as the tool resolved it: who asks (A, through X), whom (Y), from which instruction (the asking run's calls in A's own conversation). */
 export interface Ask {
@@ -89,6 +106,11 @@ export interface Ask {
   redecide?: (t: Tx) => Promise<Decision>;
   /** What the instruction stores beside its row (askback.ts), written with it. */
   record?: AskRecord;
+  /**
+   * Milestone 2 (S3, D9): an UNNAMED turn bound to X's open thread `errandId` by the report it answers (extension.ts `continuationOf`):
+   * it may only extend that thread — never start one. That thread no longer X's own open one with Y → `not_named`, nothing written.
+   */
+  continuation?: { errandId: string; reportId: string };
 }
 
 /**
@@ -135,10 +157,18 @@ interface AgentFacts {
  *     `too_often`;
  *  5. a live thread on the pair, either direction → `busy` (A14, M2, makes X's own open one an extension) — unless every live one is
  *     another owner's not yet posted (`drafting`, `holding`): then `unavailable`, what step 3 answers (fix round 4, A7);
- *  6. the errand `drafting`, `strong` as resolved, no S, the opening owed (`initiator_owed = 'opening'`), its four names as they are now
+ *  6. the errand `drafting`, `strong` as resolved, no S, the opening owed (an `errand_owed` row, 084), its four names as they are now
  *     (deliver.ts `storeAskNames`); the instruction `started` at revision 0; A's card into the outbox.
  * After commit, `started` → `deps.started(errandId)` (the notes pass). Only step 6 writes, and step 2's request with its instruction
  * (`needs_approval`, stored in the same transaction: finding 11 of the block 2 review).
+ *
+ * Milestone 2 (S3, D9), only once extensions are built (`deps.built`; as shipped not one statement differs): X's OWN open thread with Y,
+ * read after step 1, is CONTINUED — steps 2 and 4 read no daily number of threads for it (an extension is no new thread, O1); its row is
+ * locked after both Agents and before the accounts; and instead of step 5 its extension is staged at R + 1 (extension.ts
+ * `stageExtension`: one not yet posted → `unavailable`), bound to `ask.continuation`'s report or else to the thread's latest delivered one
+ * (`latestReportOf`), its instruction stored `extended` at R + 1 → `extended`, and after commit `deps.started` (the extension's pass). Step
+ * 5's `busy` is then only for a live thread that is not X's own open one (Y's toward X, or X's own before its post). An unnamed turn
+ * (`ask.continuation`) extends its bound thread or nothing: `not_named` otherwise.
  */
 export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
   const { config } = deps;
@@ -161,6 +191,8 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
   let requestMade = false as boolean;
   /** This transaction started the errand (a copy that found it stored did not: only the first starts the notes pass). */
   let created = false as boolean;
+  /** This transaction staged an extension (S3): its notes pass starts after commit, as a new errand's does. */
+  let extended = false as boolean;
   /** The strength decided in the transaction (R-k). */
   let strong = ask.strong ?? false;
   const out = await deps.db.tx(async (t): Promise<AskOutcome> => {
@@ -182,6 +214,7 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
   async function inTx(t: Tx): Promise<AskOutcome> {
     requestMade = false;
     created = false;
+    extended = false;
     // Every writer of this instruction's outcome, one after the other (fix round 1, I-3): a copy that stores a refusal (`keep`) cannot
     // commit between this transaction's lookup of a stored outcome and its insert. Taken first: only copies of this instruction take it.
     await lockInstruction(t, ask.ownConversationId, ask.maxSeq);
@@ -214,6 +247,20 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     if (!x || x.deleted || x.paused || x.owner_id !== ask.ownerId) throw new Error("errands: the asking Agent cannot ask now");
     if (!y || y.deleted) return { state: "not_named" };
     if (cross && !((await discoverable(t, y.id, ask.ownerId, config)) && (await discoverable(t, y.id, x.id, config)))) return { state: "not_named" };
+    // Milestone 2 (S3, D9), only once extensions are built: X's OWN open thread with Y — this ask extends it instead of starting one (no
+    // new thread: A's daily numbers of threads are not read for it, O1). Read under the pair locks and S's row, which every ending of the
+    // thread takes first; locked below, before the accounts. As shipped no statement is added.
+    const continuing = extensionsBuilt(deps.built)
+      ? ((
+          await t.query<{ id: string }>("select id from errands where initiator_id = $1 and target_id = $2 and owner_id = $3 and state = 'open'", [
+            x.id,
+            y.id,
+            ask.ownerId,
+          ])
+        ).rows[0]?.id ?? null)
+      : null;
+    // An unnamed turn bound to a thread extends that thread or nothing: never a new errand from words that named nobody.
+    if (ask.continuation !== undefined && continuing !== ask.continuation.errandId) return { state: "not_named" };
 
     // R-k: Y's relationship with A and X read again HERE, under the pair locks, and the selection's eligibility and strength decided from it
     // (resolve.ts `eligibility`, `strength`): a friendship, a live row or history gone since the decision refuses (whose), or asks first
@@ -240,7 +287,7 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
       // from the ask what B's settings are.
       const closed = async (): Promise<AskOutcome> => ((await closedBySubject(t, x.id, y.id)) ? { state: "declined" } : { state: "unavailable" });
       if (r === "blocked" || r === "barred") return closed();
-      if (await threadsReached(t, config, ask.ownerId, targetOwner, new Date())) return { state: "limit" };
+      if (continuing === null && (await threadsReached(t, config, ask.ownerId, targetOwner, new Date()))) return { state: "limit" };
       if (r === "no_access") {
         const given = await policyGives(t, config, x.id, y.id);
         if (given === "not_named") return { state: given };
@@ -256,28 +303,70 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     const model = agentModelOf(y);
     if (model === null || !(await modelUsable(t, config, { ownerId: y.owner_id, model }))) return { state: "unavailable" };
 
+    // The thread extended, locked here (S3): after both Agents' rows, before the accounts — the errand-then-account order a run's admission
+    // holds (agents/port-impl.ts `begin`).
+    const thread = continuing === null ? null : await lockErrand(t, continuing);
     await lockAccounts(t, [ask.ownerId, targetOwner]);
     // A's daily numbers again, now under A's account row (every ask of A's takes it before its draft; ruling h): two asks on different
     // pairs cannot both take the day's last unit (the draft this transaction writes counts as promised for the next).
-    if (cross && (await threadsReached(t, config, ask.ownerId, targetOwner, new Date()))) return { state: "limit" };
+    if (cross && continuing === null && (await threadsReached(t, config, ask.ownerId, targetOwner, new Date()))) return { state: "limit" };
+    // Milestone 2 (S5, §5), once steps are built: B's answer threshold read at the ask, under both accounts' rows — while A's use of B's
+    // others' points today is at it (`askerAdmissible`, an answer), Y could not answer: no thread is started that would only end at Y's first
+    // turn → `limit` (stored, said so), nothing written. An extension of X's open thread is not refused here (fix round 1 #5): it is X's, on
+    // A's points, and an answer of Y's admitted below the threshold may still be running — the share is read where Y's next answer is
+    // admitted, which stops the thread saying so (`stopByLimit`, `share`). As shipped no statement is added.
+    if (cross && thread?.state !== "open" && (deps.built?.steps ?? BUILT.steps) && (await askerAdmissible(t, config, { ownerId: ask.ownerId, targetOwnerId: targetOwner }, new Date(), { built: deps.built ?? BUILT })) !== "ok") {
+      return { state: "limit" };
+    }
     if (cross ?(await calledLastMinute(t, ask.ownerId)) >= config.agentCallerRunsPerMinute : await overLaneLimit(t, ask.ownerId, "own", config)) {
       return { state: "too_often" };
     }
 
+    // Milestone 2 (S3, D9): the extension of X's own open thread — `busy` is only for a live thread that is not it (below). Its row staged
+    // at R + 1 WITH the ask, bound to the report the turn answers (an unnamed turn's, `continuation`) or else to the latest report the
+    // thread delivered to A; the instruction stored at R + 1 beside it (staged until the post raises the revision, D7). One not yet posted
+    // → `unavailable`: said so, not stored, tried again by 重试.
+    if (thread !== null && thread.state === "open") {
+      const reportId = ask.continuation !== undefined ? ask.continuation.reportId : await latestReportOf(t, thread.id);
+      if ((await stageExtension(t, thread, { callSeqs: ask.callSeqs, reportId })) === "pending") return { state: "unavailable" };
+      const row = await t.query<{ id: string }>(
+        `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, errand_id, revision, matched_id)
+         values ($1, $2, $3::bigint[], $4, 'extended', $5, $6, $7) returning id`,
+        [ask.ownConversationId, ask.maxSeq, ask.callSeqs, ask.runId, thread.id, thread.revision + 1, y.id],
+      );
+      if (ask.record) await storeRecord(t, row.rows[0]!.id, { ...ask.record, strong });
+      extended = true;
+      return { state: "extended", errandId: thread.id };
+    }
+    if (ask.continuation !== undefined) return { state: "not_named" };
+
     // A live thread on the pair, either direction → `busy`, but (fix round 4, A7) another owner's errand that has not reached its post
     // (`drafting`, `holding`) is nothing this owner may learn of: nothing of it exists yet beyond its owner's own conversation. The answer
     // is then exactly what a pair with no errand gets when Y cannot be asked now — `unavailable` (step 3's), not stored, tried again by 重试.
-    const live = await t.query<{ hidden: boolean }>(
-      `select bool_and(owner_id <> $3 and state in ('drafting', 'holding')) as hidden from errands
-        where least(initiator_id, target_id) = $1 and greatest(initiator_id, target_id) = $2 and state in ('drafting', 'holding', 'open')
-       having count(*) > 0`,
-      [lo, hi, ask.ownerId],
-    );
+    // Milestone 2 (S3 fix round 1, #9), once extensions are built: `busy` only for ANOTHER pair's thread — X's own thread with Y before
+    // its post (`drafting`, `holding`) is no competing thread but this one in its window: `unavailable` too (not stored; 重试 once it is
+    // open extends it). As shipped the statement is milestone 1's.
+    const live = extensionsBuilt(deps.built)
+      ? await t.query<{ hidden: boolean }>(
+          `select bool_and(state in ('drafting', 'holding') and (owner_id <> $3 or (initiator_id = $4 and target_id = $5))) as hidden from errands
+            where least(initiator_id, target_id) = $1 and greatest(initiator_id, target_id) = $2 and state in ('drafting', 'holding', 'open')
+           having count(*) > 0`,
+          [lo, hi, ask.ownerId, x.id, y.id],
+        )
+      : await t.query<{ hidden: boolean }>(
+          `select bool_and(owner_id <> $3 and state in ('drafting', 'holding')) as hidden from errands
+            where least(initiator_id, target_id) = $1 and greatest(initiator_id, target_id) = $2 and state in ('drafting', 'holding', 'open')
+           having count(*) > 0`,
+          [lo, hi, ask.ownerId],
+        );
     if (live.rows[0]) return { state: live.rows[0].hidden ? "unavailable" : "busy" };
 
+    // The errand and its opening owed (084: an `errand_owed` row, was the marker `initiator_owed`), in one statement.
     const inserted = await t.query<{ id: string }>(
-      `insert into errands (owner_id, initiator_id, target_id, target_owner_id, own_conversation_id, strong, state, initiator_owed)
-       values ($1, $2, $3, $4, $5, $6, 'drafting', 'opening') returning id`,
+      `with e as (insert into errands (owner_id, initiator_id, target_id, target_owner_id, own_conversation_id, strong, state)
+                  values ($1, $2, $3, $4, $5, $6, 'drafting') returning id, revision),
+            owed as (insert into errand_owed (errand_id, side, kind, revision) select id, 'initiator', 'opening', revision from e)
+       select id from e`,
       [ask.ownerId, x.id, y.id, targetOwner, ask.ownConversationId, strong],
     );
     const errandId = inserted.rows[0]!.id;
@@ -293,7 +382,7 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     created = true;
     return { state: "started", errandId };
   }
-  if (created && out.errandId !== undefined) deps.started?.(out.errandId);
+  if ((created || extended) && out.errandId !== undefined) deps.started?.(out.errandId);
   if (requestMade) {
     deps.push?.requestWaiting({ agentId: ask.targetId, subjectId: ask.agentId });
     deps.social?.emit([ask.ownerId, targetOwner], deps.log);
@@ -377,9 +466,11 @@ async function typedBy(deps: AskDeps, conversationId: string, ownerId: string, s
  * What the tool answers: the seam's states (types.ts `ToolState`) and `with_files` (design 2026-12-01 §7.2) — the asking run's calls hold
  * the owner's messages with files and no text message: nothing is read, decided or stored (a 重试 answers it again). `with_files` belongs
  * in `ToolState` (types.ts, not this file's: the T6 report's written need); until it is there, `createAskTool` hands it through the seam's
- * narrower type.
+ * narrower type. `person` (user test 2026-12-04, person.ts): no Agent was read and the words name the owner's friend, a person — stored
+ * as a `not_named` row with the record's reason `person` (079's outcome check is frozen), answered `person` with `handles` (at most
+ * `PERSON_HANDLES_MAX` of that friend's Agents the asking Agent could be sent to).
  */
-export type AskState = ToolState | "with_files";
+export type AskState = ToolState | "with_files" | "person";
 type ToolAnswer = Omit<Awaited<ReturnType<AskTool>>, "state"> & { state: AskState; reason?: string };
 type Run = Parameters<AskTool>[0];
 
@@ -413,6 +504,8 @@ export function createAskTool(deps: AskToolDeps): AskTool {
     }
     const { reason, ...answer } = await decideOnce(deps, run, r.call_seqs.map(Number));
     deps.log.info({ metric: "errand_gate", state: answer.state, ...(reason ? { reason } : {}) }, "an errand was asked for");
+    // An errand asked of a person (person.ts): counted, with how many Agents of the friend were listed — no name, no text.
+    if (answer.state === "person") deps.log.info({ metric: "errand_ask_person", listed: answer.handles?.length ?? 0 }, "an errand was asked of a person");
     // R-a: a first contact reaches the asking Agent as such, so that it asks in its own words whether to contact that Agent (the seam's
     // `AskTool` type has no field for it yet — the lane report's need; the object carries it). (`with_files` is not in the seam's
     // `ToolState` yet: `AskState`.)
@@ -457,7 +550,19 @@ async function storedAnswer(deps: AskToolDeps, run: Run, row: StoredRow): Promis
     // R-a: a first contact is answered as such on a retry too.
     return record?.reason === "first_contact" ? { state: row.outcome, handles, reason: "first_contact" } : { state: row.outcome, handles };
   }
+  if (row.outcome === "not_named" && deps.config.errands.crossOwner) {
+    // An errand asked of a person (person.ts): answered `person` again, the friend's Agents of its record rendered now (cross-owner errands
+    // off since: plain `not_named`, as a fresh ask answers then).
+    const record = await readRecord(deps.db, row.id);
+    if (record?.reason === "person") return personAnswer(deps, run, { among: record.asked.map((a) => a.id) });
+  }
   return { state: row.outcome };
+}
+
+/** `person` (person.ts) with the handles of the friend's Agents the asking Agent could be sent to now, the first `PERSON_HANDLES_MAX`. */
+async function personAnswer(deps: AskToolDeps, run: Run, which: { of: readonly string[] } | { among: readonly string[] }): Promise<ToolAnswer> {
+  const agents = await friendsAgents(deps.db, deps.config, { ownerId: run.ownerId, agentId: run.agentId, ...which });
+  return { state: "person", handles: agents.slice(0, PERSON_HANDLES_MAX).map((a) => a.handle) };
 }
 
 /**
@@ -583,16 +688,17 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
 
   /**
    * Stores a terminal outcome for this instruction, with its record, under its lock (`lockInstruction`) — the copy whose insert wins keeps
-   * its outcome (the unique row decides) — and answers what is stored, whole.
+   * its outcome (the unique row decides) — and answers what is stored, whole. `outcome`: what the row stores, when the answer's state is
+   * not one (`person` is stored `not_named`, its record saying `person`).
    */
-  const keep = async (answer: ToolAnswer, record: Omit<AskRecord, "v" | "saidSha256" | "turns">, matchedId: string | null = null): Promise<ToolAnswer> => {
-    if (!isStored(answer.state)) return answer;
+  const keep = async (answer: ToolAnswer, record: Omit<AskRecord, "v" | "saidSha256" | "turns">, matchedId: string | null = null, outcome: AskState = answer.state): Promise<ToolAnswer> => {
+    if (!isStored(outcome)) return answer;
     const row = await deps.db.tx(async (t) => {
       await lockInstruction(t, run.conversationId, maxSeq);
       const inserted = await t.query<{ id: string }>(
         `insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, matched_id)
          values ($1, $2, $3::bigint[], $4, $5, $6) on conflict (own_conversation_id, max_seq) do nothing returning id`,
-        [run.conversationId, maxSeq, instruction, run.runId, answer.state, matchedId],
+        [run.conversationId, maxSeq, instruction, run.runId, outcome, matchedId],
       );
       if (inserted.rows[0]) await storeRecord(t, inserted.rows[0].id, { v: 2, saidSha256: saidSha256(said), turns, ...record });
       return { won: inserted.rows[0] !== undefined, row: (await t.query<StoredRow>(STORED_ROW, [run.conversationId, maxSeq])).rows[0]! };
@@ -694,10 +800,61 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   };
   let d = decide(reading, verdicts, clarify);
 
+  /**
+   * User test 2026-12-04 (person.ts): where no Agent was read, the owner's friends the read text names — answered `person` and stored as a
+   * `not_named` row whose record says `person` and holds the friend's Agents the asking Agent could be sent to. Null: no friend named.
+   */
+  const asPerson = async (friends: readonly FriendNamed[]): Promise<ToolAnswer | null> => {
+    if (friends.length === 0) return null;
+    const agents = await friendsAgents(deps.db, config, { ownerId: run.ownerId, agentId: run.agentId, of: friends.map((f) => f.id) });
+    const answer: ToolAnswer = { state: "person", handles: agents.slice(0, PERSON_HANDLES_MAX).map((a) => a.handle) };
+    return keep(answer, { reason: "person", strong: null, asked: agents.map(({ id, keys }) => ({ id, keys })), mapped: [], keys: [] }, null, "not_named");
+  };
+
   for (let attempt = 1; ; attempt++) switch (d.outcome) {
-    case "veto":
+    case "veto": {
+      // A veto made only by a named friend's `@handle` (a person with no Agent in the circle), with no Agent key read: a person.
+      const friends = config.errands.crossOwner && reading.keys.length === 0 ? await friendsNamed(deps.db, run.ownerId, reading.folded) : [];
+      const person = vetoIsFriends(reading, friends) ? await asPerson(friends) : null;
+      if (person !== null) return person;
       return keep({ state: "not_named", reason: "veto" }, { reason: "veto", strong: null, asked: [], mapped: [], keys: [] });
+    }
     case "none": {
+      // Milestone 2 (S3, D9), once extensions are built: a turn that names nobody continues X's open thread only when it answers a report
+      // of it A saw — replying to it, or directly after the thread's latest one with no word of A's between (`continuationOf`) — AND the
+      // continuation judgement reads it as that report's answer (fix round 1, #1; R10: "only when the existing intent/continuation judgement
+      // reads it as the answer"; §4: one that cannot reserve its call is `unavailable`, not an extension). Several such threads → `ambiguous`
+      // with their recipients (fix round 1, #4: never the incoming peer). A thread bound and judged → extended, or nothing; a turn bound
+      // to no thread, or judged no answer, is read as before — the incoming peer below stays a NEW ask's answer.
+      if (extensionsBuilt(deps.built)) {
+        const bound = await continuationOf(deps.db, { ownerId: run.ownerId, agentId: run.agentId, conversationId: run.conversationId, seqs });
+        if (bound !== null && "many" in bound) {
+          const handles = await visibleHandles(deps, run.ownerId, bound.many);
+          return keep({ state: "ambiguous", handles, reason: "many" }, { reason: "many", strong: null, asked: [], mapped: [], keys: [] });
+        }
+        let answers = false;
+        if (bound !== null) {
+          if (deps.continues === undefined || !(await reserveIntent(deps, run.ownerId, 1))) return { state: "unavailable", reason: "judge" };
+          const v = await deps.continues(run.ownerId, { said, report: bound.report }, { reserved: true });
+          if (v === "unavailable") return { state: "unavailable", reason: "judge" };
+          answers = v === "yes";
+        }
+        if (bound !== null && answers) {
+          const out = await askAgent(deps, {
+            ownerId: run.ownerId,
+            agentId: run.agentId,
+            targetId: bound.targetId,
+            ownConversationId: run.conversationId,
+            runId: run.runId,
+            maxSeq,
+            callSeqs: instruction,
+            continuation: { errandId: bound.errandId, reportId: bound.reportId },
+            record: { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, asked: [], mapped: [], keys: [] },
+          });
+          if (out.state === "extended") return { state: "extended" };
+          return keep({ state: out.state, reason: "none" }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] });
+        }
+      }
       const peer = await deps.db.query<{ id: string; handle: string }>(
         `select p.id, ${handleOf("p")} as handle from errands e join principals p on p.id = e.initiator_id
           where e.target_id = $1 and e.state = 'open' order by e.opened_at desc, e.id limit 1`,
@@ -705,6 +862,9 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       );
       // (The peer is kept as the instruction's `matched_id`: a retry answers it again.)
       if (peer.rows[0]) return keep({ state: "in_thread", peer: peer.rows[0].handle }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] }, peer.rows[0].id);
+      // Cross-owner errands off: no friend is looked up, the answer stays `not_named` (as for a selected Agent of another owner).
+      const person = config.errands.crossOwner ? await asPerson(await friendsNamed(deps.db, run.ownerId, reading.folded)) : null;
+      if (person !== null) return person;
       return keep({ state: "not_named", reason: "none" }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] });
     }
     case "unavailable":
@@ -746,6 +906,8 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         continue;
       }
       if (out.state === "started") return { state: "started" };
+      // (Milestone 2, S3: stored with its extension in `askAgent`'s transaction.)
+      if (out.state === "extended") return { state: "extended" };
       if (out.state === "needs_approval") return { state: "needs_approval" };
       return keep({ state: out.state }, { reason: null, strong: d.strong, asked: askedOf([y]), mapped: mappedBesides([y]), keys: keyRecord() }, y);
     }

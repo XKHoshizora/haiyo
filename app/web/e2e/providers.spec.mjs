@@ -12,7 +12,7 @@
 import { randomBytes } from "node:crypto";
 import { test, expect } from "./support/fixtures.mjs";
 import { uniq } from "./support/accounts.mjs";
-import { chatPane, chooseModelUi, chooseOptionUi, createAgentUi, expectStored, goTo, openAgentDetail, openChat, sendText } from "./support/app.mjs";
+import { chatPane, chooseModelUi, chooseOptionUi, createAgentUi, expectStored, goTo, openAgentDetail, openChat, openSettingsCard, sendText } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
 import { pinAsMigrated } from "./support/db.mjs";
 import { STUB_MODELS, modelStub } from "./support/model-stub.mjs";
@@ -349,6 +349,8 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
   await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
   const agentForm = page.getByRole("region", { name: "创建 Agent" });
   const offered = async () => {
+    // (思考程度 is in 回复方式, closed on a phone; nothing to open at this size.)
+    await openSettingsCard(agentForm, "回复方式");
     await agentForm.getByLabel("思考程度", { exact: true }).click();
     const list = page.getByRole("listbox", { name: "思考程度", exact: true });
     const texts = await list.getByRole("option").allTextContents();
@@ -371,6 +373,7 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
   const detail = await openAgentDetail(page, agentName);
   await detail.getByRole("button", { name: "编辑" }).click();
   const agentEdit = page.getByRole("region", { name: "编辑 Agent" });
+  await openSettingsCard(agentEdit, "回复方式");
   await expect(agentEdit.getByLabel("思考程度", { exact: true })).toContainText("很高");
 });
 

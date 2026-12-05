@@ -50,6 +50,8 @@ async function start(models: ModelGateway, blobs: BlobStore = store.blobs, lines
       agentWorker: false,
       answerFloor: NO_ANSWER_FLOOR,
       staleRunSweep: false,
+      // No greeting, as the harness's apps (an Agent created with a persona greets too since 2026-12-04): the runs here are the scripted ones.
+      greeting: false,
       ...(lines ? { logStream: { write: (l: string) => void lines.push(l) } } : {}),
     },
   );

@@ -296,13 +296,13 @@ describe("the owner's allowance", () => {
     expect(await ownerUsed()).toBe(1);
   });
 
-  it("memory's checks stop at judgeShare of the site's daily limit (by default half of it): past it each caller's no-answer behaviour, no call", async () => {
-    expect(app.deps.config.memory.judgeShare).toBe(0.5);
+  it("memory's checks stop at judgeShare of the site's daily limit (by default a quarter of it, since I3's flip): past it each caller's no-answer behaviour, no call", async () => {
+    expect(app.deps.config.memory.judgeShare).toBe(0.25);
     judge.answer(() => ({ sort: 0.9, "faithful*": 0.9, d0: 0.9 }));
-    const site = { judge: { ...JUDGE, dailyLimit: 10 } };
+    const site = { judge: { ...JUDGE, dailyLimit: 20 } };
     await db.query("insert into judge_usage (day, calls) values ($1::date, 4) on conflict (day) do update set calls = 4", [today()]);
     expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: false, unsure: false });
-    // 5 of 10: half of the site's day is used, memory asks no more.
+    // 5 of 20: a quarter of the site's day is used, memory asks no more.
     const before = judge.calls.length;
     expect(await sortNote(deps({}, site), "x", "owner", "auto")).toEqual({ vault: true, unsure: false });
     expect(await resortNote(deps({}, site), "x", "owner")).toBeNull();
@@ -587,10 +587,10 @@ describe("askAllOutcome: the answers, or why there are none", () => {
     await db.query("update memory_judge_usage set calls = 2 where owner_id = $1", [ownerId]);
     expect((await ask(deps({}, withMemory({ judgePerOwnerDay: 5 })), undefined, { ceiling: 0.5 })).answers).not.toBeNull();
     expect(await ask(deps({}, withMemory({ judgePerOwnerDay: 5 })), undefined, { ceiling: 0.5 })).toEqual({ answers: null, why: "owner_limit", started: false });
-    // The site: memory's share of 10 is 5, half of it 2.5.
+    // The site: memory's share (0.25 since I3's flip) of 20 is 5, half of it 2.5.
     await db.query("delete from memory_judge_usage");
     await db.query("insert into judge_usage (day, calls) values ($1::date, 3) on conflict (day) do update set calls = 3", [today()]);
-    const site = { judge: { ...JUDGE, dailyLimit: 10 } };
+    const site = { judge: { ...JUDGE, dailyLimit: 20 } };
     expect(await ask(deps({}, site), undefined, { ceiling: 0.5 })).toEqual({ answers: null, why: "site_share", started: false });
     expect((await ask(deps({}, site))).answers).not.toBeNull();
   });

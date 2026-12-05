@@ -9,9 +9,10 @@ import { createProvider, listProviders, loadProviderForCall } from "../src/provi
 import { signUp } from "./helpers/actors.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
+import { migrationBefore } from "./helpers/migrations.ts";
 
 /**
- * Migration 083 (one provider, several interfaces: docs/design/2026-12-04-provider-endpoints.md §1). Up gives every old row one
+ * Migration 085 (one provider, several interfaces: docs/design/2026-12-04-provider-endpoints.md §1). Up gives every old row one
  * interface, its old protocol, with NO stored override, and a main address from which that interface derives the old URL byte
  * for byte; pins every model to it as the migration's (`interfaceBy: "migration"`), moves a `tools` to what was learned there,
  * and keys token ratios by interface. Down writes back the first interface at its effective URL as it is then, and refuses
@@ -21,8 +22,8 @@ import { useApp } from "./helpers/harness.ts";
 const { app, db } = useApp({ agentWorker: false });
 const url = testDatabaseUrl();
 const sure = { quiet: true, confirmed: true } as const;
-const NAME = "083_provider_endpoints";
-const BEFORE = "081_message_files";
+const NAME = "085_provider_endpoints";
+const BEFORE = migrationBefore(NAME);
 const secret = () => app.deps.config.providerKeySecret;
 const FORCE = "-c app.provider_endpoints_force=on";
 
@@ -35,7 +36,7 @@ const last = async () => (await db.query<{ name: string }>("select name from pgm
 const column = async (table: string, name: string) =>
   (await db.query("select 1 from information_schema.columns where table_schema = 'public' and table_name = $1 and column_name = $2", [table, name])).rowCount === 1;
 const relation = async (name: string) => (await db.query<{ t: string | null }>("select to_regclass($1)::text as t", [`public.${name}`])).rows[0]!.t !== null;
-/** What 083 adds and takes, as one comparable picture. */
+/** What 085 adds and takes, as one comparable picture. */
 const picture = async () => ({
   endpoints: await relation("provider_endpoints"),
   protocol: await column("providers", "protocol"),
@@ -47,7 +48,7 @@ const picture = async () => ({
 const UP = { endpoints: true, protocol: false, asTyped: true, keyOrigins: true, listing: true, listingRev: true };
 const DOWN = { endpoints: false, protocol: true, asTyped: false, keyOrigins: false, listing: false, listingRev: false };
 
-/** A provider row as the code before 083 wrote it (its key sealed for it, as `createProvider` sealed it). */
+/** A provider row as the code before 085 wrote it (its key sealed for it, as `createProvider` sealed it). */
 async function oldRow(ownerId: string, name: string, protocol: Protocol, baseUrl: string, models: unknown = []): Promise<string> {
   const id = (await db.query<{ id: string }>("select gen_random_uuid()::text as id")).rows[0]!.id;
   await db.query(
@@ -69,7 +70,7 @@ const oldOf = async (id: string) =>
   (await db.query<{ protocol: string; base_url: string; models: unknown }>("select protocol, base_url, models from providers where id = $1", [id])).rows[0]!;
 const ratios = async () => (await db.query<{ key: string; samples: number }>("select key, samples from token_ratios order by key")).rows;
 
-/** Old rows as the code before 083 stored them: a `/v1`, a `/v1beta`, a `/api/paas/v4`, as-typed ones, and the edge cases of §1. */
+/** Old rows as the code before 085 stored them: a `/v1`, a `/v1beta`, a `/api/paas/v4`, as-typed ones, and the edge cases of §1. */
 const OLD: ReadonlyArray<readonly [Protocol, string]> = [
   ["openai_chat", "https://h1.example.com/v1"],
   ["openai_responses", "https://h2.example.com/v1"],
@@ -86,7 +87,7 @@ const OLD: ReadonlyArray<readonly [Protocol, string]> = [
   ["openai_responses", "https://h10.example.com/v2beta3"],
 ];
 
-describe("083: one provider, several interfaces", () => {
+describe("085: one provider, several interfaces", () => {
   it("is the last migration and has added everything; its Down is declared (refusal, force, what is lost)", async () => {
     expect(await last()).toBe(NAME);
     expect(await picture()).toEqual(UP);

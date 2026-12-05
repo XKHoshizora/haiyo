@@ -23,7 +23,6 @@ function agent(id: string, name: string, part: string, owner: Owner, flags: Part
     own: owner.ownerId === "A",
     discX: true,
     only: true,
-    fresh: false,
     friend: false,
     rowLive: false,
     history: false,
@@ -181,8 +180,12 @@ describe("A8: a selected Agent outside S — the failed handle and eligibility c
   test("an outsider not eligible is `whose`; one eligible is asked about", () => {
     const lin = agent("L1", "Amo", "amo", LIN, { history: true });
     const bea = agent("B1", "Amo", "amo", BEA, { history: true });
-    const fresh = agent("K1", "团子", "tz", { ownerId: "K", ownerName: "Kai", ownerHandle: "kai" }, { friend: true, fresh: true });
-    expect(summary(clarified(["问问Amo"], ["算了，问问团子"], [lin, bea, fresh], ["L1", "B1"]).decision)).toBe("whose not_eligible [K1]");
+    // A friend's Agent named bare (its owner's name not typed): not eligible by name.
+    const friends = agent("K1", "团子", "tz", { ownerId: "K", ownerName: "Kai", ownerHandle: "kai" }, { friend: true });
+    expect(summary(clarified(["问问Amo"], ["算了，问问团子"], [lin, bea, friends], ["L1", "B1"]).decision)).toBe("whose not_eligible [K1]");
+    // The same Agent with history: eligible by name, asked about as an outsider.
+    const known = agent("K1", "团子", "tz", { ownerId: "K", ownerName: "Kai", ownerHandle: "kai" }, { friend: true, history: true });
+    expect(summary(clarified(["问问Amo"], ["算了，问问团子"], [lin, bea, known], ["L1", "B1"]).decision)).toBe("ambiguous outside [K1]");
     const own = agent("A2", "团子", "tz", ANN);
     expect(summary(clarified(["问问Amo"], ["算了，问问团子"], [lin, bea, own], ["L1", "B1"]).decision)).toBe("ambiguous outside [A2]");
   });

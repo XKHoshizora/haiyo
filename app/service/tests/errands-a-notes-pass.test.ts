@@ -9,7 +9,7 @@ import { leaseNotesPass, readErrand, takeOwed } from "../src/errands/store.ts";
 import type { ErrandRow, QueuedTurn } from "../src/errands/types.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand } from "./helpers/errands.ts";
+import { seedErrand, setOwed } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
@@ -86,7 +86,7 @@ beforeEach(async () => {
   x = seeded.x;
   own = seeded.own;
   // The ask left the opening owed; the asking reply has ended.
-  await db.query("update errands set initiator_owed = 'opening' where id = $1", [seeded.errand.id]);
+  await setOwed(db, seeded.errand.id, "initiator", "opening");
   errand = (await readErrand(db, seeded.errand.id))!;
 });
 

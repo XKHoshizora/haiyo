@@ -54,7 +54,7 @@ export interface ProviderModel {
   tools?: boolean;
   /**
    * The interface it is called through when chosen (providers/interfaces.ts `modelRoute`): with `interfaceBy: "owner"` the
-   * owner's choice; with `"migration"` migration 083's pin, which holds only while the provider has one interface. Absent: 自动.
+   * owner's choice; with `"migration"` migration 085's pin, which holds only while the provider has one interface. Absent: 自动.
    */
   interface?: Protocol;
   interfaceBy?: "owner" | "migration";
@@ -178,7 +178,7 @@ export interface ProviderRow {
   listingRev: number;
   /**
    * Its first interface in `ENDPOINT_ORDER` and that interface's effective address: for a provider with one interface (every
-   * provider migration 083 made) the one protocol and the one URL it had before — what the routes and resolution read until
+   * provider migration 085 made) the one protocol and the one URL it had before — what the routes and resolution read until
    * they route per model.
    */
   protocol: Protocol;
@@ -313,7 +313,7 @@ export interface OverrideInput {
 /**
  * A new provider. Either its main address (base-url.ts `rootUrl`), the interfaces it has (1–4) and their own addresses; or the
  * shorthand of one `protocol` and the URL `providerBaseUrl` stores for it, which means that one interface and the main address
- * migration 083 would give such a row (interfaces.ts `legacyMainAddress`): it is called at exactly that URL.
+ * migration 085 would give such a row (interfaces.ts `legacyMainAddress`): it is called at exactly that URL.
  */
 export type NewProvider = { name: string; apiKey: string; models: ModelPatch[] } & (
   | { protocol: Protocol; baseUrl: string; main?: undefined; interfaces?: undefined; overrides?: undefined }
@@ -419,7 +419,7 @@ export interface ProviderPatch {
   main?: RootAddress;
   /**
    * The shorthand of a provider with one protocol: the URL `providerBaseUrl` stores for what the owner typed, given the
-   * provider's first interface. Its main address becomes what migration 083 would give that URL (`legacyMainAddress`), so that
+   * provider's first interface. Its main address becomes what migration 085 would give that URL (`legacyMainAddress`), so that
    * interface is called at exactly it. Ignored when `main` is given.
    */
   baseUrl?: (protocol: Protocol) => string;

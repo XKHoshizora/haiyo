@@ -76,6 +76,21 @@ describe("B's card", () => {
     expect(within(li(3)).getByRole("link", { name: "查看对话" })).toBeTruthy();
   });
 
+  it("Y's end report in my conversation with Y (milestone 2): labelled by who came — 「转述 · 阿波 的 小米 来谈的事 ›」, a link to S — and its text plain", async () => {
+    const report = { ...wire(A1, 4, AG1, "小米来说了周末的安排，我答应转告你。"), report: true, errand: { id: E1, conversationId: S1 } };
+    await openOwn([...BASE, received(3, { state: "done" }), report]);
+    const label = li(4).querySelector(".errand-report-label");
+    expect(label.textContent).toBe("转述 · 阿波 的 小米 来谈的事 ›");
+    expect(label.querySelector("a")).toBeTruthy();
+    expect(li(4).querySelector(".errand-report-text").textContent).toBe("小米来说了周末的安排，我答应转告你。");
+  });
+
+  it("a report whose errand has no card held here keeps the word alone: 转述", async () => {
+    const report = { ...wire(A1, 3, AG1, "说完了。"), report: true, errand: { id: E1, conversationId: S1 } };
+    await openOwn([...BASE, report]);
+    expect(li(3).querySelector(".errand-report-label").textContent).toBe("转述");
+  });
+
   it("ended: the head still says who came (to a screen reader too), no body line, no link", async () => {
     await openOwn([...BASE, received(3, { state: "ended", endedBy: "you" })]);
     expect(li(3).querySelector(".errand-head").getAttribute("aria-hidden")).toBeNull();

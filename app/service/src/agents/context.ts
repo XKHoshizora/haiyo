@@ -12,6 +12,7 @@ import type { Resolved } from "../models/resolve.ts";
 import { handleOf } from "../principals/store.ts";
 import { renderProposalBlock } from "./persona.ts";
 import {
+  GREETING_TURN,
   GROUP_AGENTS_NAMED,
   GROUP_PEOPLE_NAMED,
   labelName,
@@ -512,10 +513,14 @@ interface MessageRow {
   answers: string | null;
   /** Not an acknowledgement (`notAcknowledgement`): a message a summary is made of. */
   placed: boolean;
+  /** Posted by a new Agent's greeting (`agent_runs.greets`): it answers the creation (covers 0), not a message. */
+  greeting: boolean;
   /** The persona proposal the Agent's reply made, if any (`persona_proposals` by `message_id`). */
   proposal_persona: string | null;
   proposal_intro: string | null;
   proposal_field: string | null;
+  proposal_appellation: string | null;
+  proposal_about: string[] | null;
   /**
    * Only for a run with `ContextRun.replay`, and only of the Agent's own messages: what its replay is built from — the
    * message's id, when it was posted, and its body's `toolCalls`, `webSources` and `webCites` as stored. Null otherwise.
@@ -701,8 +706,8 @@ async function loadPage(
                                      where sm.conversation_id = m.conversation_id and sm.principal_id = m.sender_id and ${inGroupNow("sm")}) as sender_present,
             m.body ->> 'text' as text, ${attachmentsSql("m")} as attachments,
             case when $14::boolean and m.seq > $3 and m.kind = 'file' then ${ownFilesSql("m")} end as own_files,
-            m.body -> 'replyToSeq' as reply_to, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed,
-            pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field,
+            m.body -> 'replyToSeq' as reply_to, r.covers_seq::text as answers, ${notAcknowledgement("m")} as placed, r.greets is true as greeting,
+            pp.persona as proposal_persona, pp.intro as proposal_intro, pp.field as proposal_field, pp.appellation as proposal_appellation, pp.about as proposal_about,
             case when $11::boolean and m.sender_id = $1 then m.id::text end as message_id,
             case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id,
             case when $11::boolean and m.sender_id = $1 then m.created_at end as created_at,
@@ -715,7 +720,7 @@ async function loadPage(
        left join persona_proposals pp on pp.message_id = m.id and pp.agent_id = $1 and m.sender_id = $1 and not $8::boolean
       where m.conversation_id = $2 and ($4::bigint is null or m.seq < $4::bigint)
         and m.kind in ('text', 'file') and (m.body -> 'fixed') is distinct from 'true'::jsonb and ${notReport("m")}
-        and ((m.seq > $3 and coalesce(r.covers_seq, m.seq) > $3) or m.seq = any($9::bigint[]))
+        and ((m.seq > $3 and (coalesce(r.covers_seq, m.seq) > $3 or r.greets is true)) or m.seq = any($9::bigint[]))
         and (m.sender_id = $6 or ($8::boolean and m.sender_id <> $1) or coalesce(r.covers_seq, m.seq) <= $5)
         and ($10::bigint is null or m.seq <= $10::bigint or (m.sender_id = $1 and r.covers_seq is not null and r.covers_seq <= $10::bigint))
         and ($12::bigint[] is null or m.seq = any($12::bigint[]))
@@ -773,7 +778,7 @@ async function loadPage(
     const quotedText = replyTo === null ? undefined : quotes.get(replyTo);
     const quotedFile = replyTo === null ? undefined : quotedFiles.get(replyTo);
     const seq = Number(r.seq);
-    const block = role === "assistant" && r.proposal_persona !== null ? renderProposalBlock({ persona: r.proposal_persona, intro: r.proposal_intro, field: r.proposal_field }) : null;
+    const block = role === "assistant" && r.proposal_persona !== null ? renderProposalBlock({ persona: r.proposal_persona, intro: r.proposal_intro, field: r.proposal_field, appellation: r.proposal_appellation, about: r.proposal_about }) : null;
     // An earlier reply that looked something up, with visible text, in a run that replays: its calls (harness design §3),
     // and an acknowledgement marked as one, so that it heads its answer's turn after the results (runtime/context.ts).
     const scope = run.replay;
@@ -830,7 +835,14 @@ async function loadPage(
             called: calls?.has(seq) ?? false,
           }
         : null;
-    return [{ entry: build(null), build, excerpt, real: false, ask, asked: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden }];
+    const loadedOne: Loaded = { entry: build(null), build, excerpt, real: false, ask, asked: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden };
+    if (!r.greeting || role !== "assistant") return [loadedOne];
+    // A new Agent's greeting (fix round, review #6): what it said is shown to every later call of the first topic, paired with the turn
+    // its own call was shown (`GREETING_TURN`, what is so, in the system's voice: a call never starts with the Agent's turn) — both
+    // placed before anything its owner wrote (it answers the creation, covers 0), also when the owner wrote while it was being written.
+    // The creation's turn is no message of the owner's (`ContextEntry.created`): it answers nothing and is never "something to answer".
+    const created: ContextEntry = { role: "user", text: GREETING_TURN, attachments: [], created: true };
+    return [{ ...loadedOne, entry: created, build: () => created, excerpt: false, ask: false, reply: false, placed: false, hidden: null }, loadedOne];
   });
   const older = rows[rows.length - 1]?.unread ?? null;
   return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit, unread: older === null ? null : unreadCoverage(run, older) };
@@ -1133,7 +1145,7 @@ function leftOutTo(ordered: readonly Loaded[], shownAt: readonly number[], from:
 }
 
 /** Whether there is anything to answer: an owner's message among what may be shown (in a group, anyone else's). */
-export const hasOwnerTurn = (loaded: LoadedContext): boolean => loaded.entries.some((e) => e.role === "user");
+export const hasOwnerTurn = (loaded: LoadedContext): boolean => loaded.entries.some((e) => e.role === "user" && e.created !== true);
 
 /**
  * What `loadGroupScene` read of a group: its scene but for the roster, which waits for who spoke (`withRoster`), and

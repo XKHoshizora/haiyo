@@ -334,7 +334,7 @@ describe("停止往来 and 恢复往来 on a person's profile", () => {
     await openCard();
     await click(inMain().getByRole("button", { name: "停止往来" }));
     expect(inDialog().getByText("你的 Agent 不再回应阿波，阿波的 Agent 也不再回应你。")).toBeTruthy();
-    expect(inDialog().getByText("恢复往来后，之前的对话不会自动恢复；想再聊，需要重新添加对方的 Agent，并等对方同意。")).toBeTruthy();
+    expect(inDialog().getByText("恢复往来后，之前的对话不会自动恢复；想再聊，需要重新添加对方的 Agent，可能需要对方同意。")).toBeTruthy();
     expect(inDialog().getByText("以后想恢复：在“设置 › 别人怎么用我的 Agent”里找到对方，进入资料页点“恢复往来”。")).toBeTruthy();
     expect(dialog().textContent).not.toContain("对方的主人");
   });

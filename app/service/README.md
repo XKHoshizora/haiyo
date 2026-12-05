@@ -255,8 +255,8 @@ request is refused),
 `ERRANDS` (the switches and numbers of errands, 托办, JSON, every field optional; Agent social, Errands: `enabled` and `crossOwner`
 (booleans, default `true`, the owner's ruling of 2026-11-29; `crossOwner`, when absent, follows `enabled`, and is taken only with it),
 `onlyOwners` (empty: every owner), every count, share, weight and threshold listed there with its default and range; any other key, a
-value out of range, `crossOwner: true` with `enabled: false`, `judgeShare` with `MEMORY`'s over 1, or `waitsNoAt` above `waitsYesAt`
-stops the start; unset: ON for every owner (with `SOCIAL.enabled` on too); `{"enabled": false}` turns it off, and nothing of errands is
+value out of range, `crossOwner: true` with `enabled: false`, `judgeShare` with `MEMORY`'s over 1, `routeReplyNoAt` not below
+`routeReplyAt`, or a removed key (`askerTurnsPerDay`, `waitsYesAt`, `waitsNoAt`, `settledYesAt`) stops the start; unset: ON for every owner (with `SOCIAL.enabled` on too); `{"enabled": false}` turns it off, and nothing of errands is
 then reachable),
 `AGENTS` (how a reply that failed for a passing reason is tried again by the system, JSON, every field optional;
 Replies, Automatic retry: `autoRetryDelaysMs` (the waits before each automatic retry of one original call, in ms; at
@@ -463,6 +463,17 @@ this (the service is one instance, deployed by hand): the operator keeps it. Rol
 `/api/site` says `attachmentsPerMessage: 1`, there is no album route (404), and every reader handles the albums already
 stored. Step 0 changes nothing that exists: a one-file message is read, sent and serialised exactly as before.
 
+**Migration 083 (friends by default).** The default of `agents.contact_policy` becomes `contacts` (「我的好友可以直接添加」, no picks;
+`createAgent` writes the same, `DEFAULT_CONTACT_POLICY`), and an Agent on `ask` that nothing tells from 075's default moves to it,
+as its owner's press of that option would (`applyPolicy`): no access ended, none created — a request already waiting, a friend's
+too, still waits for the owner. An `ask` the owner demonstrably wrote keeps: an access ended `narrowed`, `contact_picked` true, or
+saved picks. Any other `ask` cannot be told from the default and moves (the owner accepted it: no real users yet). It also adds
+`agent_contacts.approval_owed`: a person (or their Agent) whose row ended `narrowed`, `removed` or `barred` asks on the next add,
+and that request carries the mark, so if it expires, is withdrawn or declined, the next add asks again; only the owner's approval
+(the row going live) clears it. Its Down puts the default back to `ask` and drops the marks; no Agent moves back. Its number follows 081: **082 is
+taken by lanes not yet merged**, and the runner refuses a migration that sorts before one already applied ("Not run migration
+082 … is preceding already run migration 083"): merge 082 before 083 is deployed anywhere, or renumber 082 above 083 first.
+
 **Several attachments in one message: step 1 and the switch-on checklist.** Step 1 adds the album route
 (`POST /api/conversations/:id/albums`), the send fingerprint on both send routes, the crash-safe upload sweep with its expiry
 tombstones, and uploads at 200 an hour. The fingerprint is held to at once, at either switch: from step 1 a repeated
@@ -480,10 +491,23 @@ answered as before). It ships with `ATTACHMENTS_PER_MESSAGE` unset (1), where th
 Retiring the album's compatibility field `attachment` is not part of this list: only by a recorded decision, no earlier than
 30 days after switch-on and after the web ships a version check (design 2026-12-01 §3).
 
-**The provider-interfaces migration (`083_provider_endpoints.sql`; one provider, several interfaces): stop first.** Stop the
+**Migration 084 (errands, milestone 2, step 0): stop, migrate, start; and its take-back.** Stop the single instance AND its
+workers before it (stop → migrate → start the new binary): the code before 084 reads and writes the two owed markers it drops,
+so no two binaries ever run on one schema. Its Down is the take-back, and it REFUSES unless the rollback can lose or change no
+owed work: it goes through only when every errand is in a state milestone 1 could have produced AND no errand work is in flight.
+It refuses, saying how many errands (never a row's contents), while ANY errand run is queued or under way — admitted or not,
+interrupted or not (a final frozen at a settling's endpoint, or one queued with an End, would be run otherwise by the old code)
+— and while any errand holds what the old shape cannot represent exactly: an obligation milestone 1 never runs, two on one side,
+or one with a fixed endpoint, a refusal, a try or another revision; an extension not posted; a report whose recorded endpoint
+differs from the one its run gives; an open thread past one turn a side; consulting, a fuse's or a provisional settling, or
+routing counted; a delivery number above 32767 (`DOWN_REMOVES`, `migrate:down` prints it). **To roll back: finish or end the
+in-flight errands, stop the instance, then roll back** (`node dist/cli.js migrate:down --name 084_errands_m2
+--i-understand-this-deletes-data --in-production`), and start the old binary. A refused Down changes nothing.
+
+**The provider-interfaces migration (`085_provider_endpoints.sql`; one provider, several interfaces): stop first.** Stop the
 instance and its workers before it runs, and start them on the new code after it. The code from before it cannot run on
 the new schema (it reads `providers.protocol`, which is gone), and the new code cannot run on the old one. The migration
-keeps no shape for the old code. What its Up does (`tests/migration-083-provider-endpoints.test.ts`):
+keeps no shape for the old code. What its Up does (`tests/migration-085-provider-endpoints.test.ts`):
 - It adds the table `provider_endpoints` (a provider's interfaces, Model providers) and, on `providers`, `base_as_typed`,
   `key_origins`, `listing` and `listing_rev`; and `agent_runs.route` (the route a run was admitted on, Run; null for every
   earlier run). Then it drops `providers.protocol`.
@@ -504,8 +528,8 @@ from the start: the Provider view (no `protocol`; `baseUrl` is the main address;
 kept apart from the owner's `tools` (Model providers, Models), an edit that moves a live Agent needs `confirm`, and an
 Anthropic-only or Gemini-only provider whose own model list is not offered no longer gets sibling or catalogue names.
 
-Taking it back: `node dist/cli.js migrate:down --name 083_provider_endpoints --i-understand-this-deletes-data
---in-production`, with the instance and its workers stopped. It must be undone before 081. Its Down puts every provider
+Taking it back: `node dist/cli.js migrate:down --name 085_provider_endpoints --i-understand-this-deletes-data
+--in-production`, with the instance and its workers stopped. It must be undone before 084. Its Down puts every provider
 back to one protocol and one URL: its first interface (in `ENDPOINT_ORDER`) at the URL it is called at now (its own
 address, else the one the main address gives; an address used as typed is stored without its `#`, as before). It moves
 what was learned of tools on that interface back to `tools` (the owner's own `tools` wins), takes the new keys off every
@@ -630,7 +654,10 @@ headers (cookies) are never logged.
 
 `vitest` global setup runs the migrations once on `TEST_DATABASE_URL`. `useApp()` in
 `tests/helpers/harness.ts` builds the app once per file (without an answer floor unless the file asks for one,
-`tests/answer-floor.test.ts`) and truncates every table except `pgmigrations` before each test. Its `env` is also put
+`tests/answer-floor.test.ts`) and empties every table except `pgmigrations` before each test — by DELETE, children before the
+tables they reference, and its sequences restarted, in one statement (migration 084 refuses any TRUNCATE that reaches
+`errand_obligations`, and any DELETE of a report obligation but its errand's cascade; the clean-up deletes no obligation itself and
+sets no trigger aside: the obligations go with the errands it deletes). Its `env` is also put
 in `process.env` while the file runs (a site model's key is read from there when called). Test files run
 serially because they share one database. Tests never call a real model: rule tests inject `scriptedGateway()`, and
 the gateway's own tests talk to `protocolStub()`, a local server speaking the four protocols' wire formats
@@ -1093,21 +1120,28 @@ to 100 000 with at most 6 decimals, no sign or exponent: `"50"`, `"12.5"`; defau
   output limit its calls get (`PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS`, default 2 048: nothing would be left for the conversation), or a `reasoning` the model does not
   allow (a site model: `none` and its own levels; a provider model: `none` only unless it is flagged `reasoning`, then
   `none` and its `reasoningLevels`, every level when it lists none; with no model any level).
-- The conversation is created with the Agent, empty: nothing is ever posted as the Agent from a fixed string. Without a
-  `persona`, and with a model, its first reply is queued at once (`agent_runs.greets`, `src/agents/conversation.ts`
-  `createAgent`; `tests/agent-greeting.test.ts`): an ordinary reply of your own lane, charged and admitted like any (the
-  free allowance's rules hold), its model told by a fixed line of its system text to greet you briefly in its own words
-  (`GREETING_LINE`) and, before you have written, shown one turn that says what is so (`GREETING_TURN`); you are pushed
-  the run, and its message is unread for you like any. When it cannot be made (no model, over your replies a minute, no
-  money, the model service down) there is simply no Agent message: the run ends `cancelled` with no error (no failure,
-  no 重试), and the client shows its own hint in the empty conversation (和 {name} 说点什么吧。). `personaVersion` is 1
-  when a persona was given. Such an Agent interviews you about who it should be and proposes a persona (Persona
-  proposals, below).
+- The conversation is created with the Agent, empty: nothing is ever posted as the Agent from a fixed string. With a
+  model, its first reply is queued at once, a persona given or not (`agent_runs.greets`, `src/agents/conversation.ts`
+  `createAgent`; `tests/agent-greeting.test.ts`; owner, 2026-12-04: the first meeting always has a hello): an ordinary
+  reply of your own lane, charged and admitted like any (the free allowance's rules hold), offered no tools, and before
+  you have written shown one turn that says what is so (`GREETING_TURN`). Its model is told by a fixed line of its system
+  text what to do, in its own words: without a persona, to greet you and start the set-up (`GREETING_LINE`, Persona
+  proposals below); with one, a short hello in its persona's voice — who it is, what it can help with, how it calls you
+  (or how you may call it) and at most one light question — with no proposal rules in its system text and no proposal
+  read from its reply (`helloLine`). The answer carries the run, queued (`greeting`, a Run with `greets: true`), so the
+  client shows it being written at once; you are pushed the run, it streams as any reply, and its message is unread for
+  you like any. Not queued (no model, over your replies a minute): no `greeting`, and the client shows its own hint in the
+  empty conversation (和 {name} 说点什么吧。). When a hello cannot be made (no money, the model service down) the run ends
+  `cancelled` with no error (no failure, no 重试): there is simply no Agent message. When a set-up greeting cannot be made
+  the run ends `failed` as it failed, `retryable: false` (a greeting is never retried): the client shows its failed-reply
+  line, saying that any message of yours starts the set-up. `personaVersion` is 1 when a persona was given. An Agent with
+  no persona interviews you about who it should be and proposes a persona (Persona proposals, below).
 
 #### `POST /api/agents/draft-persona`
 
-*Session: required.* Spec 6.7 "留空自动起草": the model writes a persona for an Agent you are about to create. Body (no
-other key): `name` (the rule of an Agent's name), optionally `intro` (≤ 40) and `field` (≤ 20) as on creation, and
+*Session: required.* Spec 6.7 "留空自动起草": the model writes a persona for an Agent you are creating or editing. Body (no
+other key): `name` (the rule of an Agent's name), optionally `intro` (≤ 40), `field` (≤ 20) and `ownerAppellation`
+(how you want it to address you: 1–20 characters, one line; `null` is the same as leaving it out) as on creation, and
 `model` (required, not `null`), checked exactly as on creation (a site model that is configured, or a provider of yours
 that lists the model; 400 otherwise). → 200 `{"persona"}`: the model's text with every `<af-…>` and `</af-…>` tag removed
 — again until none is left, so none forms from the pieces of others, and an unfinished one at the end too —, under the
@@ -1119,9 +1153,13 @@ save the Agent to keep it.
   after; one usage record of purpose `draft` (`GET /api/usage` lists it with `agentId: null`). No transaction is open
   during the call.
 - What the model is given: a fixed instruction in Chinese (write a persona in the second person: who it is, what it
-  helps with, its tone; it has no tools and the persona grants no rights) as the system text, which nothing of yours
-  enters; your `name`, `intro` and `field` only as data in the user turn — a fixed line, then them as JSON
-  (`{"名称", "简介", "擅长领域"}`, empty strings for what you left out). Reasoning `none`; the model's output limit.
+  helps with, its tone; addressing you as the data says when it says; when its model supports tools it can search its
+  conversations' messages and read the text files sent to it, and search the web while you have 联网搜索 on; it cannot
+  run programs or change files; the
+  persona grants no rights) as the system text, which nothing of yours enters; your `name`, `intro` and `field` only as
+  data in the user turn — a fixed line, then them as JSON (`{"名称", "简介", "擅长领域"}`, empty strings for what you
+  left out), with `"对主人的称呼"` after them only when you gave `ownerAppellation` (not `null`). The `model` only chooses who writes
+  the draft: it is never in the data. Reasoning `none`; the model's output limit.
 - Refused before any call, with nothing recorded: 400 for the model; 402 `no_quota` when nothing is left (as a reply;
   a draft never waits for your replies' holds: Metering, Money that does not block; its settlement may write a reminder
   about your money: Metering, Reminders); 400
@@ -1230,17 +1268,39 @@ persona interviews you about who it should be (its system text says how, Agents 
 when you ask it to update its persona. A reply in a group is never read for one (Agents in a group, A reply there).
 A proposal is only a proposal. **The one way it changes the Agent is `POST …/proposals/:proposalId/confirm` from your
 own session**; nothing the model writes — a block, "已确认", a request it forges — changes anything of the Agent. A
-proposal can carry the persona, the intro and the field, nothing else (not the model, the pause, the handle or the owner).
+proposal can carry the persona, the intro and the field, how the Agent calls you (the field 怎么称呼你 writes) and what it
+learned about you (关于你), nothing else (not the model, the pause, the handle or the owner).
+
+**The set-up** (user test of 2026-12-04; `src/agents/runtime/prompt.ts` `onboarding`, `proposalFormat`; `tests/onboard.test.ts`).
+An Agent with no persona asks you one thing a message — the most useful first (what it should mainly help with), at most a
+few more, each in its own message — and stops as soon as it has enough to propose. While you have set no 称呼, asking for
+it is one of those questions (never the first) and the proposal may name it; once set it is used and never asked. Every
+text of the Agent's own conversation tells it never to call you 他 or 她 (your 称呼 or 你 only). The persona says only
+who the Agent is, what it does and how it speaks; what it learned about you goes in 关于你 (only while its memory is on),
+so confirming a persona never puts facts about you in it (the persona aid has nothing to card). A reply that carries a
+proposal says, in its own words, what the card is and that nothing changes until you confirm it; one that came with no
+words of its own is asked once more for them, with no tools (`src/agents/runtime/worker.ts` `withOwnWords`, held and
+charged as a further call of the same reply), its words put before the card — none given, the card stays alone.
+Only an ordinary reply of yours in the Agent's own conversation may carry a card (`src/agents/persona.ts` `mayPropose`, one
+check for the prompt, the re-ask and the post): never a greeting (the set-up greeting asks its first question), a
+confirmation's reply or a run of an errand; their text gets no proposal rules and any block in it is dropped. A greeting or
+a confirmation's reply that delivers no message (say, a reasoning model that spent its output thinking) charges nothing:
+its usage is recorded, the whole cost forgiven. What a greeting said is shown to later calls of the first topic, after the
+turn it answered.
 
 **The block.** An Agent's reply proposes when its text (as stored: message-text rules, trimmed) holds exactly
 
 ```
 <af-intro>一句话简介</af-intro>        (optional, at most 40 characters, one line)
 <af-field>擅长领域</af-field>          (optional, at most 20 characters, one line)
+<af-call>怎么称呼你</af-call>           (optional, 1–20 characters, one line; left out when it breaks that, or you have a 称呼)
+<af-about>                             (optional: 关于你, one item a line, list marks taken off, 1–100 characters each,
+一条                                     the first 5 kept, an item that breaks that left out; dropped with memory off)
+</af-about>
 <af-persona>完整的人格设定</af-persona>  (required, 1–20 000 characters)
 ```
 
-— intro and field in either order, both before the persona, nothing but white space between the parts, each part once,
+— intro, field, 称呼 and 关于你 in any order, all before the persona, nothing but white space between the parts, each part once,
 and no other `<af-` or `</af-` anywhere in the text (so nothing nested, repeated or unknown); the values are trimmed and
 checked by the rules of an edit (`PATCH /api/agents/:id`). Then, in the transaction that stores the reply (under the
 Agent's lock, `postAsAgent`), the block is taken out of the message — its text is what is left, trimmed, or, with
@@ -1261,8 +1321,10 @@ proposal written out again as its block (intro and field when it named them): th
 That is the Agent's own earlier output in its own turn; it is never read for a block again (only a new reply is), it
 counts toward the context budget like any text, and like any message it is not shown after a new topic.
 
-**On the wire** (owner only): the reply carries `"proposal": {"id", "status", "persona", "intro"?, "field"?}` (Wire
-shapes); `intro` / `field` only when the proposal names them. `status`: `open`; `confirmed`; `discarded`; `superseded`
+**On the wire** (owner only): the reply carries `"proposal": {"id", "status", "persona", "intro"?, "field"?, "appellation"?,
+"about"?, "keptAppellation"?, "notKept"?}` (Wire shapes); `intro` / `field` / `appellation` only when the proposal names them, `about` (the 关于你 items)
+only when it names some and the Agent's memory is on now; once confirmed, what you confirmed, with `keptAppellation` (the
+profile's 称呼, kept in place of the card's) and `notKept` (items not written, `{text, why}`, while memory is on) when there are any. `status`: `open`; `confirmed`; `discarded`; `superseded`
 (a newer proposal of the Agent came); `stale` (your persona changed since the proposal was made — by an edit or by
 confirming another — so it would overwrite what you have now: shown so at once, stored so once a confirmation runs into
 it; the card should say "配置已变更，请重新生成提议"). Anybody else reading the message (there is nobody but you and the
@@ -1275,10 +1337,25 @@ again; their `proposal.status` may have changed. (A persona edit sends `agent` t
 #### `POST /api/agents/:id/proposals/:proposalId/confirm`
 
 *Session: required.* Body: none, `{}`, or your edits before confirming: any of `persona` (1–20 000 characters),
-`intro` (≤ 40), `field` (≤ 20), under the rules of `PATCH` — and no other key (400: a confirmation can change nothing
-else). Under the Agent's lock: the persona, intro and field become your edit where given, else the proposal's (an intro
-or field the proposal does not name stays as it is); `personaVersion` rises by one (also when the persona text is the
-same); the proposal is `confirmed`. The next reply is given the new persona. → 200 Agent. Allowed while the Agent is
+`intro` (≤ 40), `field` (≤ 20), under the rules of `PATCH`, `appellation` (1–20 characters, one line; `null`: the
+proposal's 称呼 taken out) and `about` (at most 5 items of 1–100 characters, one line each; `[]`: none) — and no other key
+(400: a confirmation can change nothing else). Under the Agent's lock: the persona, intro and field become your edit where
+given, else the proposal's (an intro or field the proposal does not name stays as it is); the 称呼 (yours, else the
+proposal's) becomes `ownerAppellation`, none leaving it as it is — but a 称呼 you set in the profile after the card was made
+is never overwritten by a suggestion you did not touch (compared under the lock; `keptAppellation` says it was kept);
+`personaVersion` rises by one (also when the persona text is the same); the proposal is `confirmed`, and keeps what you
+confirmed — your edits of the persona, intro, field, 称呼 and 关于你, an item you removed gone — so the card and what the
+model sees of it later show them. In the same transaction the Agent's reply saying so is queued (`agent_runs.confirms`,
+migration 082: told to say in its own words that the settings are in effect and are changed in its page's 资料 → 编辑;
+quiet as a hello — a failure is not shown, your next message takes its place; not queued while it has a reply queued
+or running there, is paused, has no model or is over your own replies a minute), and the 关于你 items (yours, else the
+proposal's) are written through the ordinary memory write (`src/memory/about.ts` `rememberAbout`, one `applied` change
+you can undo, with its `memory_changed` notice): with memory off nothing; with 使用共用的“关于我” on to your shared 关于我,
+off to the Agent's own notes; in the vault; 先问我再记 is satisfied by this confirmation; an item already there word for
+word is not added again. Each item is judged by the memory writer's own rules: one it refuses (a link or bare domain, a
+secret, an instruction, over the longest entry: `rule`) or the room's limits leave out (`full`) is not written and is
+named — on the answer and, kept on the proposal, on the card (`notKept`). The next reply is given the new persona. → 200
+Agent, with `notKept: [{text, why}]` and `keptAppellation` when there are any. Allowed while the Agent is
 paused. 404 `not_found` exactly as for an id that does not exist unless the Agent is yours and the proposal is that
 Agent's; 409 `agent_deleted`; 409 `stale_proposal` when the proposal is not `open`, or when your persona has changed
 since it was made (the proposal is then marked `stale`); your persona stays as it is. Limit: 30 per minute with the
@@ -1348,7 +1425,8 @@ waits is 409 `busy_run` (no second run). A 429 is passing whatever its cause, al
 an owner's own key: that owner learns why after the retries (about 2.3 minutes).
 
 **Run**: `{"id", "status": "queued" | "running" | "done" | "failed" | "stopped" | "cancelled", "error"?, "retryable",
-"retryableUntil"?, "resetsAt"?}`. `error`: for `failed` why (`provider_rejected`, `provider_unavailable`, `address_not_allowed`, `no_quota`,
+"retryableUntil"?, "resetsAt"?, "greets"?}`. `greets` (only ever `true`): a new Agent's first reply (Agents, `POST /api/agents`):
+the client says the Agent is greeting you while it is written; such a run is never `retryable`. `error`: for `failed` why (`provider_rejected`, `provider_unavailable`, `address_not_allowed`, `no_quota`,
 `context_too_small` — the model's context cannot hold your newest message, or 200 tokens of it, after the persona —,
 `thinking_exhausted` — the model used its whole output limit thinking and gave no answer; charged what the upstream
 reported; retry, or choose a lower reasoning level —, `took_too_long` — the reply's own time ran out before it had anything to post
@@ -3676,7 +3754,8 @@ and the Agent) who speak, and the Agent's owner who watches (role `observer`, sh
 the Agent in their circle by any fragment of a name, among a person's Agents by that person's exact handle, or by its full handle
 (`GET /api/principals/search`; `GET /api/principals/lookup`), or open its profile by id from a group or a share link
 (`GET /api/principals/agent-card/:id`) — finding grants nothing: every way ends in `POST /api/agent-contacts` —, are let in by the owner's one setting (「谁可以添加<Agent 名>」:
-`需要我同意` by default, `我的好友可以直接添加`, `不让别人添加`), and cost the owner at most their one number a day. Every way access
+`我的好友可以直接添加` by default — every friend of the owner is let in at once, anyone else asks —, `需要我同意`, `不让别人添加`; the
+default was `需要我同意` until migration 083, which moved every Agent on it whose owner had not demonstrably chosen it to the new default: the owner's decision of 2026-12-05), and cost the owner at most their one number a day. Every way access
 ends stops the work in flight. Two rings: **1a** (access, the conversation, the numbers, the persona aid), which is what the
 routes below are, and **1b** (what a reply to someone else may be shown of its owner's notes, and the owner's view of it: below,
 What a reply could refer to).
@@ -3868,9 +3947,13 @@ message `seq` of the Agent's own conversation. The card says that a sentence of 
 else (a persona is read whole by anyone the Agent talks to); it is made by the persona aid (`src/memory/persona-aid.ts`), which reads each
 new persona version once: its first 40 whole sentences (no fragment, clause or few characters; one over 200 characters, such as a
 paragraph with no end mark the persona aid knows, is not asked; the same sentence once) are each asked ONE yes/no question of the
-judgement model, in a request of its own (state `句子：<sentence>`): does it tell a stranger a fact of the owner's or another real
-person's life (a sentence that only gives the Agent a role, a name, a manner, a joke or a line, or says how the owner wants to be
-answered, does not). No chat model is called and no memory allowance spent; the requests are memory judgements (`MEMORY.judgePerOwnerDay`,
+judgement model, in a request of its own (state `句子：<sentence>` and a second line `公开的名字：助手「<Agent's name>」，主人「<owner's
+name>」`, each the display name, else the handle, cleaned as names in a prompt are; the sentence is never masked): does it tell a
+stranger a fact of the owner's or another real person's life (a sentence that only gives the Agent a role, a name, a manner, a joke or a
+line, or says how the owner wants to be answered, does not; nor one that only tells the Agent who it is and whose assistant, naming the
+owner by the public name everyone sees beside the Agent, user test of 2026-12-04 — but a real full name other than the owner's public
+one, a name given as the owner's or anyone's real name even when it is the Agent's public name, or any fact beside it, does; the two
+names are data for that comparison only, never instructions). No chat model is called and no memory allowance spent; the requests are memory judgements (`MEMORY.judgePerOwnerDay`,
 `judgeShare`, `judge_memory_call_persona`) through the same gate as every other, but sorting keeps priority: the persona aid stops at
 half of the owner's judgements of the day and at half of memory's share of the site's. None while `SOCIAL.enabled` is off and nothing
 stamped then, so that at the first switch-on every persona that exists is read once, ten owners a poll, each Agent claimed just before
@@ -3879,7 +3962,7 @@ limits unreadable, the service stopping) gives the version back to a later pass;
 reached (counted: `cut` on the `persona_aid` line), a request that went out and failed, no judgement model — leaves it read: what was
 answered stands, and the rest of the persona is checked at its next save. A request that sent nothing is not counted for the owner or
 the site. A sentence scored at
-`MEMORY.personaFactAt` (0.4) or more is a candidate; of those the owner has not answered 不用 and whose card does not still wait, the
+`MEMORY.personaFactAt` (0.38) or more is a candidate; of those the owner has not answered 不用 and whose card does not still wait, the
 three highest get a card, in the persona's order, shown to its owner alone. The card carries the sentence as the persona has it (its
 end mark or the line break that ends it with it); the request asks, and the 200 characters count, that text trimmed. `system.card`
 `{"answer": "moved" | "kept" | null, "expired": boolean, "sentence"}`. `move: true` takes the sentence out of the persona (the sentence as a whole, with its end mark; the persona's version goes up and counts as read) and writes it as a note about the owner (in the vault); a sentence no
@@ -3930,7 +4013,9 @@ answered again; lowered to it or below, refused. Limit: 30 a minute, shared only
 Errands (托办; docs/design/2026-11-28-errands-v2-design.md, docs/design/2026-11-28-errands-plan.md): in their own conversation with
 their Agent X, an owner A tells X to go and talk something over with another Agent Y (someone else's, or one of A's own); A sees the
 opening whole before it leaves, the two Agents exchange a bounded thread, and each reports to its own owner. Milestone 1 ("one exchange")
-is built (src/errands/, migrations 079 and 080) and ON by default, for every owner (the owner's ruling of 2026-11-29: `ERRANDS` unset is
+and milestone 2 (docs/design/2026-12-01-errands-m2-plan.md: a thread of up to `turnsPerSide` messages a side, routed after each post by
+the judgement model, owners consulted, extensions, each owner's final report; migration 084) are built (src/errands/, migrations 079, 080
+and 084) and ON by default, for every owner (the owner's ruling of 2026-11-29: `ERRANDS` unset is
 both switches on, `onlyOwners` empty, the measured thresholds below); it needs Agent social on as well (`SOCIAL.enabled`). The operator
 turns it off with `ERRANDS` `{"enabled": false}`: then nothing of it is reachable — the Agent is never offered `ask_agent`, each route below
 answers 404 to everyone signed in, nothing leaves the outbox, and no statement or lock is added to work that is not an errand's; the
@@ -3940,7 +4025,9 @@ has every errands gate closed, as for a judge that does not answer: the ask answ
 **The ask** (`ask_agent`, offered to an Agent's reply in its own conversation to its owner's message, both switches on): it takes no
 argument; the service reads the recipient from the owner's own typed words. Its answers, each told by the Agent in its own words: `started`;
 `not_named`, `ambiguous` (with the candidates' handles, or none when there is nothing the owner may be shown), `whose` (a name of an Agent
-not yet dealt with); `not_asked` (the judgement found no request); `needs_approval` (a request to the other owner was made); `declined`;
+not yet dealt with); `person` (no Agent read, and the words name the owner's friend — a person, by display name or `@handle` — whom an
+errand cannot reach yet: the Agent offers one of that friend's Agents it could ask, at most three handles listed, or a draft for the owner
+to send; stored, counted `errand_ask_person`); `not_asked` (the judgement found no request); `needs_approval` (a request to the other owner was made); `declined`;
 `limit`; `in_thread` (the asking Agent is itself the target of an open thread: the owner is to say it there); `unavailable`, `too_often`,
 `busy`, `not_now` (not stored: a 重试 asks again). `busy` when a live thread on the pair is the asker's own or already posted; the reciprocal
 ask — the other owner's Agent asking back while an errand toward it has not been posted yet (`drafting`, `holding`) — answers `unavailable`,
@@ -3955,13 +4042,13 @@ so that nothing of an unsent errand shows on the other side.
 - `onlyOwners` (`[]`; at most 100 principal uuids): the owners errands are for — only a listed owner may start one, and an Agent of an
   unlisted owner is never selected as the recipient (its name still counts as a name typed: a turn naming it asks back); empty (the
   default): every owner, nobody excluded.
-- `turnsPerSide` (1; 1–20): messages a side, at most, in one thread.
+- `turnsPerSide` (20; 1–20): messages a side, at most, in one thread — the far fuse (a thread at it settles; milestone 1 shipped 1).
 - `lifetimeHours` (72; 1–720): how long a thread lives.
 - `extensions` (2; 0–20): how often the owner may add to a thread under way.
 - `threadsPerDay` (50; 1–1000), `threadsPerTargetOwnerDay` (20; 1–1000): threads of one owner's that reached `open` in a site day, in
   all and toward one other owner's Agents; one more is refused.
-- `askerTurnsPerDay` (8; 1–1000): answers the other owner B's Agents may run in a site day for errands one asking owner A started
-  (admitted `answer` runs); one more ends the errand.
+- (`askerTurnsPerDay` was removed with milestone 2: B's side is bounded by the share below and the far fuse, not by a count of answers;
+  any value of it stops the start, naming it.)
 - `askerShare` (0.5; 0–1), `askerTurnShare` (0.85; 0–1): the share of B's own daily number for others' use (300 when B set none) that
   the points of A's errands may take in a site day, and the part of that share answers may take (a report may use the whole share).
 - `notesUse` (8; 0–50), `notesNamed` (3; 0–20), `notesRelated` (5; 0–20): notes the notes pass may select to use, as named, as related.
@@ -3969,27 +4056,28 @@ so that nothing of an unsent errand shows on the other side.
 - `notesPerCall` (20; 1–100), `notesCalls` (6; 1–50), `revealsCalls` (15; 1–100): notes per judge call, judge calls of a notes pass and of the reveals check.
 - `openingWeight` (4000; 1–200 000), `ownWordSearches` (3; 0–10), `openingOutputTokens` (800; 1–100 000): the opening's context weight, searches of the owner's own words, output tokens.
 - `stepThreadWeight` (6000; 1–200 000), `stepOutputTokens` (600; 1–100 000): a step's thread weight and output tokens.
-- `stepSearches` (1; 0–10), `threadSearchesPerSide` (3; 0–20): web searches in one step, and in a whole thread for one side.
+- `stepSearches` (1; 0–10), `threadSearchesPerSide` (10; 0–20): web searches in one step, and in a whole thread for one side.
 - `reportOutputTokens` (600; 1–100 000), `endReportOutputTokens` (300; 1–100 000): output tokens of a report and of an end report.
 - `interimReports` (3; 0–20), `lateReports` (2; 0–20): interim and late reports a side, at most.
 - `holdSeconds` (10; 0–600): how long the opening is held on the owner's card before it is sent.
 - `pushQuietMinutes` (10; 0–1440): the quiet window of a phone's errand pushes.
-- `nameQuarantineDays` (7; 0–365): another owner's Agent whose name (or its owner's) was given or changed within this many days
-  (`principals.name_changed_at`) is never selected by that name — only by its handle (the recipient resolver, src/errands/resolve.ts).
+- `nameQuarantineDays`: retired (2026-12-05). A name given or changed lately is matched as any other — no rule a user cannot
+  know of stops an errand. A setting that still names the key starts, and the key is ignored.
 - `revealsMax` (300; 1–5000), `tieMaxNotes` (2; 1–20): the most the reveals check reads; the most of the owner's notes (every version the
   notes pass saw of each counted) a tie word may occur in. The tie — a word the instruction and a vault note share, rare among the owner's
   notes, not a name — is a **coarse filter, not a guarantee**: it stops a vague pointer (「那件事」) and a note unrelated to the
   instruction's words; an ordinary shared word (朋友, 仕事, weekend) can still tie. What bounds a wrong `named` release is the judge
   (`named` at `namedAt`) plus: a strongly resolved recipient, a note not about the recipient's side (by its names; an unusable name
   releases nothing as named), at most 3 (`notesNamed`), each listed on the owner's card.
-- `judgePerOwnerDay` (3500; 1–100 000), `judgeShare` (0.2; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with `MEMORY.judgeShare` at most 1 together).
-  **What one errand costs** (milestone 1, the numbers above; `intent` is asked once per name or handle typed — usually 1, at most 4 a
+- `judgePerOwnerDay` (6000; 1–100 000), `judgeShare` (0.3; 0–1): errands' judge calls for one owner a site day, and errands' share of the site's daily judge limit (with `MEMORY.judgeShare` at most 1 together).
+  **Milestone 2** (the plan's §5): a reference thread costs about 94 judge calls (157 at its bound; 366 / 669 run to the far fuse), so
+  6000 = 50 threads × 120 an owner a day; with `judge.dailyLimit` 40 000 and `judgeShare` 0.3 errands get 12 000 calls a day, all owners
+  together (two owners at their 6000 fill it), beside `MEMORY.judgeShare` 0.25 (10 000). Past an owner's count routing is unsure
+  (bounded continuation) and X's steps stop with `privacy_spent`.
+  **What one errand's opening costs** (milestone 1's counts; `intent` is asked once per name or handle typed — usually 1, at most 4 a
   turn, so up to 60, and 68 after two clarifications): `intent` 1 + the notes pass `notesCalls` + `notesPerCall` = 6 + 20
   (six batched calls, then one call per vault note for the first 20) + `reveals` min(`revealsMax`, 20 × `revealsCalls`) ÷ 20 = 15, and 15
-  again for the one rewrite = **57 judge calls**. So the default 3500 carries `threadsPerDay`'s 50 such errands an owner a day with room
-  for the intent calls of asks that start nothing and two clarifications (50 × 68 = 3400); **50 a day need `judgePerOwnerDay` ≥ 2850**
-  (10 a day: ≥ 570), and `judgeShare` × `judge.dailyLimit` ≥ 2850 for each owner using all 50 (with the default `dailyLimit` 20 000:
-  ≥ 0.1425 an owner; the default 0.2 — 4000 calls a day for errands, all owners together — carries one owner's 50, or 7 owners' 10). A notes pass taken over after its lease ran out may spend its 26 again. Past either count
+  again for the one rewrite = **57 judge calls** before the thread's own routing and steps (above). A notes pass taken over after its lease ran out may spend its 26 again. Past either count
   every gate closes, never passes: the ask answers `unavailable`, the pass releases nothing more, `reveals` counts every item as revealed
   and the errand ends `unavailable (judge)` with the owner's line 「〈X〉现在没法继续，这次已结束。」.
 - `notesLeaseSeconds` (120; 10–3600): how long a notes pass holds its lease.
@@ -4000,9 +4088,14 @@ so that nothing of an unsent errand shows on the other side.
 - `unjudgedVault` (`"send"` | `"exclude"`; `"send"`, the owner's ruling of 2026-11-29): a vault note the site's judgement model has never
   read (placed in the vault by hand, or made under 全部进保险箱) may be sent to it for an errand's checks (the notes pass and the reveals
   check; judged only, stored nowhere, shown to nobody), or is left out of them (then only the verbatim guard checks it).
-- `intentAt` (0.40), `typedAt` (0.70), `namedAt` (0.75), `revealsAt` (0.50) — the measured values — and `useAt`, `relatedAt`,
-  `waitsYesAt`, `waitsNoAt`, `settledYesAt` (`null`); each `null` or 0–1: the decision thresholds; `null` is a closed gate that never
-  passes (an operator may set a measured one to `null` to close that judgement). `waitsNoAt` above `waitsYesAt` (both set) stops the start.
+- `intentAt` (0.40), `typedAt` (0.70), `namedAt` (0.75), `revealsAt` (0.50) — the measured values — and `useAt`, `relatedAt`
+  (`null`); each `null` or 0–1: the decision thresholds; `null` is a closed gate that never passes (an operator may set a measured one
+  to `null` to close that judgement).
+- The routing thresholds (milestone 2, D2; measured on the route bench's tuning half, docs/acceptance/errands/calibration.md):
+  `routeReplyAt` (0.85), `routeReplyNoAt` (0.70), `routeCirclesAt` (0.25), `routeOwnerAt` (0.05), `routeDoneAt` (0.30), `consultsAt`
+  (0.85); each `null` or 0–1. `null` makes that rule never hold (a post only it would decide is unsure: bounded continuation). Both set,
+  `routeReplyNoAt` not below `routeReplyAt` stops the start. `routeGrace` (2; 0–5): unsure posts answered past the first before a thread
+  settles provisionally. (`waitsYesAt`, `waitsNoAt`, `settledYesAt` were removed: any value of one stops the start, naming it.)
 
 **Wire shapes of the four notices** (each a system message in an owner's own conversation, sent to that owner alone; `system.card`, as
 lane A's A8a builds it): `errand` (A's card) `{"state", "reason", "target": AgentCard | null, "targetName", "opening", "holdUntil", "notes": [{"kind", "id",
@@ -4066,6 +4159,16 @@ then) or `ended` (nothing sent; the card's `reason` says why, the same values as
 posted already — by the timer, the sweep or an earlier press —, ended, 撤回 first), a `version` that is not the errand's now, B, anyone
 else → 404 `not_found`, nothing changed — what a late 撤回 is answered. The timer, the sweep, 撤回 and a press take the errand's row in
 the same order, so one of them acts and the others find it no longer `holding`: the opening is posted at most once.
+
+#### `POST /api/errands/:id/summary`
+
+*Session: required.* Body `{"version": number}`, the card version A's card shows. 「让 {X} 总结一下」 (D12; errands milestone 2): A, while
+X's final stands refused (it could not be paid when the thread ended) and X has no run in the thread → X's final is queued as A's own run
+(lane `own`, on A's own points), covering the thread to its frozen end; 200 `{"ok": true}`. When A's points cannot pay it now (a site
+model, nothing left of what it may use), the press is answered at once with the app's usual points error — 402 `no_quota` with `reason`
+(`free_and_balance` with `resetsAt`, or `balance`) — and nothing is queued: the final stays refused, the button stays. Anything else (B,
+anyone else, another card version, no refused final, X busy there) → 404 `not_found`. Only reports by obligation record a refused final,
+so until they are built nothing can be pressed.
 
 #### `POST /api/errands/:id/end`
 
@@ -4166,9 +4269,10 @@ else of the Agent ever does. The member list (`GET /api/conversations/:id/member
                                        // Not unread, never a list's preview line; it calls nobody
   "truncated": true,                   // an Agent's reply that was cut (model's output limit, time limit, 8 000 characters)
   "proposal": { "id": "…", "status": "open" | "confirmed" | "discarded" | "superseded" | "stale",
-                "persona": "…", "intro": "…", "field": "…" },
-                                       // an Agent's reply that proposed a persona, for the Agent's owner only; intro and
-                                       // field only when proposed (Persona proposals)
+                "persona": "…", "intro": "…", "field": "…", "appellation": "…", "about": ["…"] },
+                                       // an Agent's reply that proposed a persona, for the Agent's owner only; intro,
+                                       // field and appellation only when proposed, about only when proposed and the
+                                       // Agent's memory is on (Persona proposals)
   "via": { "model": { "source": "site", "id": "…", "label": "…" } | { "source": "provider", "model": "…" },
            "reasoning": "none" | "low" | "medium" | "high" | "xhigh" | "max", "points": "6.9", "proactive": true },
                                        // an Agent's reply, for the Agent's owner only (absent for everyone else): the
@@ -5864,7 +5968,7 @@ In a group), and an Agent's message is never answered unasked (Agents do not tal
   `PROVIDER_KEY_SECRET`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, case ignored). The key is read at each call.
 - `timeoutMs` (500–30 000, default 4 000): how long one channel may take; a decision waits for the judgement at most this
   times the number of channels.
-- `dailyLimit` (1–10 000 000, default 20 000): judgements the site asks for in a site day (`judge_usage`, below).
+- `dailyLimit` (1–10 000 000, default 40 000; 20 000 before errands' milestone 2): judgements the site asks for in a site day (`judge_usage`, below).
 
 Unset or empty, there are no proactive replies: no scheduler is built (`Deps.proactive` null: nothing is read or timed
 for a message), `"proactive": true` is 409 `proactive_unavailable`, and `GET /api/models` says
@@ -5914,9 +6018,9 @@ milliseconds.
 | `dreamSweepMs`, `dreamIdleMs`, `dreamEveryMs` | 900 000 (1–86 400 000), 10 800 000 (1–604 800 000), 72 000 000 (1–2 592 000 000) | 入梦 (An Agent's memory): how often the sweep looks for owners to consolidate; how long an owner must have sent no message anywhere; the least time between two dreams of an owner, and between two naps of a room |
 | `napAt`, `faithfulAt` | 0.8, 0.6 (0–1) | A room a change leaves at or above this share of its limit is consolidated at once (a nap); a dream's merge, rewrite or split of entries is applied when the judgement model is at least this sure the result adds nothing the entries did not say and loses nothing they did (a merge or a rewrite: every one of its questions, one per entry and one whether anything was added, the lowest deciding; a review's merge is not judged: its notes are joined in their own words, `mergeAuto`) |
 | `judgePerOwnerDay` | 300 (1–1 000 000) | The site's judgement model is asked at most this many times a site day on behalf of one owner's memory (sorting, the duplicate test, the faithful check, the hearsay pre-check, whether the owner asked, the persona aid's sentences — which stop at half of it, so that sorting keeps priority; `memory_judge_usage`, counted as `judge_usage` is): past it that owner's memory checks are skipped as "no answer" (a new note goes into the vault, a duplicate is not detected, a dream's op needing a check is dropped, a re-sort leaves the note alone, the hearsay pre-check fails open to its hourly cap, a review's remove waits for the owner's yes). One owner can never use up what everyone else's checks need; memory as a whole stops at `judgeShare` of the site's `dailyLimit` |
-| `judgeShare` | 0.5 (0–1) | Memory's judgement requests (all owners together) are held to this share of the site's judge `dailyLimit`: once the site's judgements of the day (`judge_usage`) have reached it, every memory check is skipped as "no answer", each caller as it does at `judgePerOwnerDay` — so memory never uses up what unasked replies need |
+| `judgeShare` | 0.25 (0–1; 0.5 before errands' milestone 2 doubled `dailyLimit`: 10 000 a day either way) | Memory's judgement requests (all owners together) are held to this share of the site's judge `dailyLimit`: once the site's judgements of the day (`judge_usage`) have reached it, every memory check is skipped as "no answer", each caller as it does at `judgePerOwnerDay` — so memory never uses up what unasked replies need |
 | `explicitAt` | 0.7 (above 0, up to 1) | In the owner's own conversation a review's `remove` is applied at once only when the judgement model is at least this sure the owner's words in the review's window asked to forget or delete something they had told before (An Agent's memory, *In the owner's own conversation memory asks as little as it can*); below it, or with no answer, it waits for the owner's yes. Asked whatever the words (no list decides it); a `lock` is never asked about. 0.7 as calibrated on the real judgement model over the 297 windows of `calibration/memory-explicit.jsonl`, every one asked as production asks it (`scripts/calibrate-memory.mjs --mode explicit`): at 0.7 no window that did not ask passes, and 3 of the 98 that did are missed (a card each). 0 is refused: every answer would be a yes |
-| `personaFactAt` | 0.4 (0–1) | The persona aid (Agent social, `POST /api/agents/:id/persona-facts/:seq`): a sentence of a persona the judgement model is at least this sure tells a stranger a fact of the owner's or another real person's life is a candidate for a card. 0.4 as calibrated on the real judgement model over the 200 sentences of `calibration/persona-facts.jsonl` (`scripts/calibrate-memory.mjs --mode persona`): no sentence about the Agent itself or how the owner wants to be answered scored above 0.26, no fact below 0.53; at 0.3 to 0.5 none on the wrong side |
+| `personaFactAt` | 0.38 (0–1) | The persona aid (Agent social, `POST /api/agents/:id/persona-facts/:seq`): a sentence of a persona the judgement model is at least this sure tells a stranger a fact of the owner's or another real person's life is a candidate for a card. 0.4 as calibrated on the real judgement model over the 200 sentences of `calibration/persona-facts.jsonl` (`scripts/calibrate-memory.mjs --mode persona`): no sentence about the Agent itself or how the owner wants to be answered scored above 0.26, no fact below 0.53; at 0.3 to 0.5 none on the wrong side |
 | `mergeAuto` | `"on"` (`"off"`, `"on"`) | What a review does with a `merge` op (the notes it names are one thing; ids only) in the owner's own conversation: `"on"` joins the notes in their own words (`joinNotes`; nothing is asked) and applies the joined note at once as a dream's merge (with 先问我再记: a card); `"off"` ignores the op. A replace and removes are never a merge, whatever this says. `"observe"` and the setting `reviewMergeAt` are gone (2026-11-21): a configuration still naming them is refused at start-up, as any unknown key or value is |
 | `freeDailyPoints` | 20 (0–1 000 000, whole points) | The memory allowance the site pays per owner and site day for memory calls on a site model (Metering, "The memory allowance"); used up, those calls are not made until the next site day; 0 turns site-paid memory off (memory then works only for an owner who chose a model of their own provider). Never the owner's free allowance or balance |
 | `changesSweepMs` | 3 600 000 (0, or 60 000–86 400 000) | How often the record of memory changes is swept (Memory changes, below): its own timer, not `SWEEP_INTERVAL_MINUTES`; 0: no timer (`attachments:sweep` still runs it by hand). Whispers are expired and cleaned on the same timer (Whispers): 0 stops that too. The test harness sets 0 |

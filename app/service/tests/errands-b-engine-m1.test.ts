@@ -9,10 +9,13 @@ import { queueTurn, readErrand } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands lane B, B7a (T13): the engine at M1 — one exchange. Y's one answer posted under its claim brings both sides to their cap
@@ -109,7 +112,7 @@ describe("B7a: one exchange", () => {
     const { worker, gateway } = rig();
     const due = await answerDue(await signUp(app, "Fa"));
     // X busy in S (an interim report of its own, queued: an active run there).
-    await db.query("update errands set initiator_owed = 'interim' where id = $1", [due.errand.id]);
+    await setOwed(db, due.errand.id, "initiator", "interim");
     const interim = await db.tx((t) => queueTurn(t, due.errand.id, "initiator", "interim"));
     expect(interim).not.toBe("deferred");
     gateway.reply("周六可以。");

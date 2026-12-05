@@ -10,9 +10,12 @@ import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { seedErrand, type SeededErrand, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands lane B, B8a (T12): late reports while a `done` thread listens. A message an owner writes in S while its `done` errand listens
@@ -101,7 +104,7 @@ describe("B8a: late reports while a done thread listens", () => {
     ]);
     // The late report reached the request: B's words are in it.
     expect(JSON.stringify(gateway.calls.at(-1)!.system)).toContain("周日上午也可以");
-    const delivered = await db.query<{ owner_id: string; n: number }>("select owner_id, n from errand_deliveries where errand_id = $1 and kind = 'report' order by n", [e.errand.id]);
+    const delivered = await db.query<{ owner_id: string; n: number }>("select owner_id, n::int as n from errand_deliveries where errand_id = $1 and kind = 'report' order by n", [e.errand.id]);
     expect(delivered.rows).toEqual([
       { owner_id: a.id, n: 1 },
       { owner_id: a.id, n: 2 },

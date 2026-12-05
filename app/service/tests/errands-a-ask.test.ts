@@ -9,6 +9,10 @@ import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
+import { pinMilestone1 } from "./helpers/errands.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, A3 (docs/design/2026-11-28-errands-plan.md; "The opening run in A's own conversation", 1): `askAgent`, the one
@@ -118,7 +122,7 @@ describe("askAgent", () => {
     expect((await db.query("select outcome, revision, errand_id, matched_id, max_seq::int as max_seq from errand_instructions")).rows).toEqual([
       { outcome: "started", revision: 0, errand_id: e.id, matched_id: y.id, max_seq: expect.any(Number) },
     ]);
-    expect((await db.query("select owner_id, agent_id, kind, code, n from errand_deliveries")).rows).toEqual([
+    expect((await db.query("select owner_id, agent_id, kind, code, n::int as n from errand_deliveries")).rows).toEqual([
       { owner_id: a.id, agent_id: x.id, kind: "card", code: "", n: 0 },
     ]);
     expect({

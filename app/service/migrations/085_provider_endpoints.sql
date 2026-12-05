@@ -6,7 +6,7 @@
 
 -- The rules of §2 as SQL, for this migration only (session-temporary, dropped at the end). They mirror
 -- src/providers/base-url.ts `namesVersion` and src/providers/interfaces.ts `legacyMainAddress` / `derivedBaseUrl`, which
--- tests/migration-083-provider-endpoints.test.ts holds them to.
+-- tests/migration-085-provider-endpoints.test.ts holds them to.
 --   path: what the URL parser calls the pathname (no query, no fragment); null for a text that is no URL.
 create function pg_temp.pe_path(url text) returns text language sql immutable as $$
   select substring(url from '^[A-Za-z][A-Za-z0-9+.-]*://[^/?#]*([^?#]*)')
@@ -109,7 +109,7 @@ begin
     select 1 from pe_ratios s left join token_ratios r on r.key = s.key
      where r.key is null or r.ratio is distinct from s.ratio or r.samples is distinct from s.samples or r.updated_at is distinct from s.updated_at
   ) then
-    raise exception '083_provider_endpoints: a token ratio was not carried to its new key; nothing was changed';
+    raise exception '085_provider_endpoints: a token ratio was not carried to its new key; nothing was changed';
   end if;
 end $$;
 drop table pe_ratios;
@@ -135,7 +135,7 @@ begin
       or pg_temp.pe_derived(p.base_url, p.base_as_typed, o.protocol) is distinct from o.old_url
       or (select count(*) from provider_endpoints x where x.provider_id = o.id) <> 1;
   if bad > 0 then
-    raise exception '083_provider_endpoints: % provider(s) would not keep their request URL; nothing was changed', bad;
+    raise exception '085_provider_endpoints: % provider(s) would not keep their request URL; nothing was changed', bad;
   end if;
 end $$;
 
@@ -184,13 +184,13 @@ begin
     return;
   end if;
   if exists (select 1 from provider_endpoints group by provider_id having count(*) > 1) then
-    raise exception '083_provider_endpoints Down refused: a provider has more than one interface (the others would be lost). Nothing was undone. To undo anyway: PGOPTIONS=''-c app.provider_endpoints_force=on''';
+    raise exception '085_provider_endpoints Down refused: a provider has more than one interface (the others would be lost). Nothing was undone. To undo anyway: PGOPTIONS=''-c app.provider_endpoints_force=on''';
   end if;
   if exists (
     select 1 from provider_endpoints e join providers p on p.id = e.provider_id
      where e.base_url is not null and e.base_url is distinct from pg_temp.pe_derived(p.base_url, p.base_as_typed, e.protocol)
   ) then
-    raise exception '083_provider_endpoints Down refused: an interface has its own address (it would be lost). Nothing was undone. To undo anyway: PGOPTIONS=''-c app.provider_endpoints_force=on''';
+    raise exception '085_provider_endpoints Down refused: an interface has its own address (it would be lost). Nothing was undone. To undo anyway: PGOPTIONS=''-c app.provider_endpoints_force=on''';
   end if;
   if exists (
     select 1
@@ -202,7 +202,7 @@ begin
             or (jsonb_typeof(e -> 'sources') = 'array' and jsonb_array_length(e -> 'sources') > 0)
             or (jsonb_typeof(e -> 'learned') = 'object' and exists (select 1 from jsonb_object_keys(e -> 'learned') as k where k <> f.protocol)))
   ) then
-    raise exception '083_provider_endpoints Down refused: a model has an interface chosen by its owner, a declaration, or something learned on another interface (they would be lost). Nothing was undone. To undo anyway: PGOPTIONS=''-c app.provider_endpoints_force=on''';
+    raise exception '085_provider_endpoints Down refused: a model has an interface chosen by its owner, a declaration, or something learned on another interface (they would be lost). Nothing was undone. To undo anyway: PGOPTIONS=''-c app.provider_endpoints_force=on''';
   end if;
 end $$;
 
@@ -256,7 +256,7 @@ begin
     select 1 from pe_ratios s left join token_ratios r on r.key = s.key
      where r.key is null or r.ratio is distinct from s.ratio or r.samples is distinct from s.samples or r.updated_at is distinct from s.updated_at
   ) then
-    raise exception '083_provider_endpoints Down: a token ratio was not carried back to its old key; nothing was undone';
+    raise exception '085_provider_endpoints Down: a token ratio was not carried back to its old key; nothing was undone';
   end if;
 end $$;
 drop table pe_ratios;

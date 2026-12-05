@@ -2,13 +2,17 @@ import type { EndedRuns } from "../agents/group-leave.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import type { Notifier } from "../push/notify.ts";
 import { createAskTool, type AskToolDeps } from "./ask.ts";
-import { deliver, type DeliverDeps } from "./deliver.ts";
-import { runEnded } from "./engine.ts";
+import type { Built } from "./basis.ts";
+import { endDeferred } from "./deferred.ts";
+import { deliver, republishCards, type DeliverDeps } from "./deliver.ts";
+import { reportsBuilt, runEnded } from "./engine.ts";
+import { acceptExtension } from "./extension.ts";
 import { createGuardText } from "./guard.ts";
 import { askerAdmissible } from "./limits.ts";
 import { startNotesPass } from "./notes.ts";
 import { acceptOpening, postOpening, withdraw, type PostDeps, type PostOutcome } from "./opening.ts";
-import { errandsNotBuilt, type ErrandsDeps } from "./seams.ts";
+import { createAskRoute, createRouteChecks } from "./route.ts";
+import { errandsNotBuilt, type AskRoute, type ErrandsDeps } from "./seams.ts";
 import { sweep } from "./sweep.ts";
 import type { QueuedTurn } from "./types.ts";
 
@@ -31,6 +35,10 @@ export type ErrandsServiceDeps = Omit<AskToolDeps, "started" | "push"> & {
   ended?: (ended: EndedRuns) => void;
   /** The service's clock (ms): the hold window's. Default `Date.now`. */
   now?: () => number;
+  /** Milestone 2, S0b (basis.ts): what is built — default the constants, which app.ts passes; the sweep queues under its clamp. */
+  built?: Built;
+  /** Milestone 2, S1: the routing judgement (`AskRoute`); default J1's `createAskRoute` over the service's judge (tests give a double). */
+  askRoute?: AskRoute;
 };
 
 /** How long a post found early (its `hold_until` not reached on this clock) waits before it is tried again. */
@@ -59,11 +67,32 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     ...(deps.conversations ? { conversations: deps.conversations } : {}),
     ...(deps.realtime ? { realtime: deps.realtime } : {}),
     ...(deps.push ? { push: deps.push } : {}),
+    // Milestone 2 (S2 fix round 2, #7): the outbox reads and pushes the cards of what is built.
+    ...(deps.built ? { built: deps.built } : {}),
   };
+  // I3-4 (design v3), once reports go by obligation: an ending a caller without S's row handed on (store.ts `endOrHalt`) is made here,
+  // before the outbox — `endDeferred`, its own transaction; one read and nothing more when the errand carries no mark. A failure leaves
+  // the mark for the sweep. Clamped: the two lines below as they were.
+  const deferring = reportsBuilt(deps.built);
   const afterCommit: ErrandsDeps["afterCommit"] = (errandId, o) => {
     if (o?.queued) deps.announce?.(o.queued);
     if (o?.ended) deps.ended?.(o.ended);
-    track(deliver(deliverDeps, errandId).catch(() => deps.log.error({ metric: "errand_deliver_failed" }, "an errand's delivery failed; the sweep delivers it")));
+    const failed = () => deps.log.error({ metric: "errand_deliver_failed" }, "an errand's delivery failed; the sweep delivers it");
+    if (!deferring) {
+      track(deliver(deliverDeps, errandId).catch(failed));
+      return;
+    }
+    track(
+      endDeferred(deps, errandId)
+        .then(async (ended) => {
+          if (ended === null) return;
+          deps.ended?.(ended);
+          await republishCards(deliverDeps, errandId);
+        })
+        .catch(() => deps.log.error({ metric: "errand_deferred_end_failed" }, "an errand's deferred ending failed; the sweep ends it"))
+        .then(() => deliver(deliverDeps, errandId))
+        .catch(failed),
+    );
   };
   const postDeps: PostDeps = {
     db: deps.db,
@@ -75,6 +104,7 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     ...(deps.realtime ? { realtime: deps.realtime } : {}),
     ...(deps.push ? { push: deps.push } : {}),
     ...(deps.social ? { social: deps.social } : {}),
+    ...(deps.built ? { built: deps.built } : {}),
   };
   /** The hold timer: the post of a held opening at its `hold_until` on the service's clock; one found early is tried again shortly. */
   const held = (errandId: string, holdUntil: Date): void => {
@@ -97,8 +127,18 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
     // (Assigned whole: the seam's `o` — an answer, or B9y's report — reaches it.)
     askerAdmissible,
     guardText: createGuardText(deps),
+    // Milestone 2, S3 (I3's flip): X's extension, posted under the same guard as the opening.
+    acceptExtension: (runId, cleanedText, cited) =>
+      acceptExtension(
+        { ...deps, afterCommit, ...(deps.conversations ? { conversations: deps.conversations } : {}), ...(deps.realtime ? { realtime: deps.realtime } : {}), ...(deps.built ? { built: deps.built } : {}) },
+        runId,
+        cleanedText,
+        cited,
+      ),
     acceptOpening: (runId, cleanedText) => acceptOpening({ ...deps, afterCommit, held, now, ...(deps.realtime ? { realtime: deps.realtime } : {}) }, runId, cleanedText),
     afterCommit,
+    // Milestone 2, S1 (D2): a post's routing, for R3's post; over J1's judgement when given.
+    routeChecks: createRouteChecks({ db: deps.db, config: deps.config, log: deps.log, askRoute: deps.askRoute ?? createAskRoute(deps) }),
     withdraw: (errandId, byId) => withdraw(postDeps, errandId, byId),
     idle: async () => {
       while (pending.size > 0) await Promise.allSettled([...pending]);
@@ -125,6 +165,7 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
       post: (errandId) => postOpening(postDeps, errandId),
       notesPass: started,
       now,
+      ...(deps.built ? { built: deps.built } : {}),
       ...(deps.conversations ? { conversations: deps.conversations } : {}),
       ...(deps.realtime ? { realtime: deps.realtime } : {}),
       ...(deps.push ? { push: deps.push } : {}),

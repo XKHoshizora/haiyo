@@ -274,7 +274,6 @@ export function typedRange(f: Folded, o: Occurrence): [number, number] {
 /** What the rules read of an Agent (A0): flags are the statement's; `circle`: in C (else only in U, read by its handle). */
 export interface Flags {
   own: boolean;
-  fresh: boolean;
   friend: boolean;
   rowLive: boolean;
   history: boolean;
@@ -522,7 +521,7 @@ export function eligibility(f: Flags, s: Pick<Selection, "by" | "co" | "untainte
   if (s.by === "handle") return f.own || f.history || f.friend || f.rowLive || s.confirmed ? "ok" : "first_contact";
   if (!s.untainted) return "not_eligible";
   if (f.own) return "ok";
-  if (f.fresh || f.comemberOnly) return "not_eligible";
+  if (f.comemberOnly) return "not_eligible";
   return f.history || ((f.friend || f.rowLive) && s.co) ? "ok" : "not_eligible";
 }
 

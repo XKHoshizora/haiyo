@@ -55,13 +55,13 @@ export const cardNames = (state, conv, card) => ({
  * for a line, the vault card and a report: their frozen shapes carry no name (`errand_line` `{code}`, `errand_vault` `{notes, open}`, a
  * report's `errand` `{id, conversationId}`), so with the card paged out they say the service's own sentence or no name at all.
  */
-export function errandCardOf(conv, errandId) {
+export function errandCardOf(conv, errandId, event = "errand") {
   if (typeof errandId !== "string") return null;
   const lists = [conv.window?.messages, conv.messages].filter(Array.isArray);
   for (const list of lists) {
     for (let i = list.length - 1; i >= 0; i -= 1) {
       const m = list[i];
-      if (m.kind === "system" && m.system?.event === "errand" && m.system.errandId === errandId && m.system.card) return m.system.card;
+      if (m.kind === "system" && m.system?.event === event && m.system.errandId === errandId && m.system.card) return m.system.card;
     }
   }
   return null;

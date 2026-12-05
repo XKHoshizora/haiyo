@@ -61,19 +61,75 @@ export function testClock(): TestClock {
  */
 const HARNESS_STATEMENT_TIMEOUT = "110s";
 
-/** Empties every table but the migrations', taking them in name order (a known order: tests/harness.test.ts). */
+/** The first words of the clean-up's one statement (tests/harness.test.ts finds it at work by them). */
+export const CLEAN_UP_MARK = "/* harness clean-up */";
+
+/**
+ * Every table but the migrations', children before the tables they reference (foreign keys; ties in name order) — the order a DELETE of
+ * each, whole, is allowed in. Read once per process: the schema does not change under a test run.
+ */
+let deleteOrder: Promise<string[]> | null = null;
+async function tablesChildrenFirst(c: Pick<Db, "query">): Promise<string[]> {
+  const tables = (
+    await c.query<{ t: string }>("select tablename as t from pg_tables where schemaname = 'public' and tablename <> $1 order by tablename", [MIGRATIONS_TABLE])
+  ).rows.map((r) => r.t);
+  const fks = (
+    await c.query<{ child: string; parent: string }>(
+      `select ch.relname as child, pa.relname as parent from pg_constraint k
+         join pg_class ch on ch.oid = k.conrelid join pg_class pa on pa.oid = k.confrelid
+        where k.contype = 'f' and k.connamespace = 'public'::regnamespace and k.conrelid <> k.confrelid`,
+    )
+  ).rows;
+  const out: string[] = [];
+  const left = new Set(tables);
+  while (left.size > 0) {
+    // A table goes once no table still left references it.
+    const next = [...left].filter((t) => !fks.some((f) => f.parent === t && left.has(f.child)));
+    if (next.length === 0) throw new Error("harness: a cycle of foreign keys between tables; no DELETE order");
+    for (const t of next) {
+      out.push(t);
+      left.delete(t);
+    }
+  }
+  return out;
+}
+
+/** Tables the clean-up never deletes from itself: their rows go by the stated cascade of a parent it deletes (R2S D5). */
+const BY_CASCADE: ReadonlySet<string> = new Set(["errand_obligations"]);
+
+/**
+ * Empties every table but the migrations' by DELETE, children first (`tablesChildrenFirst`), and restarts every sequence — in ONE
+ * statement (several in one simple query), in one transaction. Not TRUNCATE (R2 fix round 2, F1): migration 084 refuses every TRUNCATE
+ * that reaches `errand_owed` — and a TRUNCATE of `errands`, `errand_reports`, `errand_deliveries` or any table they reference reaches it by
+ * its cascade. A report obligation (`errand_obligations`) is refused its own DELETE too ("a report obligation ends only by its report or
+ * a told refusal") but for its errand's cascade (R2S D5): the clean-up deletes no obligation itself and sets no trigger aside — it deletes
+ * the errands, and every obligation goes with its errand (`errand_id … on delete cascade`, which the trigger lets through once the errand
+ * is gone). Its other references (the outbox row, the report, the message it names) are deferred to the commit, so the children-first
+ * order deletes those before the errands, as it does every other table.
+ */
 async function truncateAll(db: Db): Promise<void> {
   await db.tx(async (c) => {
     await c.query(`set local statement_timeout = '${HARNESS_STATEMENT_TIMEOUT}'`);
-    const { rows } = await c.query<{ t: string }>(
-      `select format('%I.%I', schemaname, tablename) as t
-         from pg_tables
-        where schemaname = 'public' and tablename <> $1
-        order by tablename`,
-      [MIGRATIONS_TABLE],
-    );
-    if (rows.length === 0) return;
-    await c.query(`truncate ${rows.map((r) => r.t).join(", ")} restart identity cascade`);
+    deleteOrder ??= tablesChildrenFirst(c).catch((e: unknown) => {
+      deleteOrder = null;
+      throw e;
+    });
+    const tables = await deleteOrder;
+    if (tables.length === 0) return;
+    // (The sequences OWNED by the tables emptied — what `restart identity` restarted: never the migrations table's.)
+    const sequences = (
+      await c.query<{ s: string }>(
+        `select format('%I.%I', n.nspname, s.relname) as s
+           from pg_class s join pg_namespace n on n.oid = s.relnamespace
+           join pg_depend d on d.classid = 'pg_class'::regclass and d.objid = s.oid and d.refclassid = 'pg_class'::regclass and d.deptype in ('a', 'i')
+           join pg_class tb on tb.oid = d.refobjid
+          where s.relkind = 'S' and n.nspname = 'public' and tb.relname = any($1::text[])`,
+        [tables],
+      )
+    ).rows;
+    const q = (t: string): string => `"${t.replace(/"/g, '""')}"`;
+    const statements = tables.filter((t) => !BY_CASCADE.has(t)).map((t) => `delete from public.${q(t)}`);
+    await c.query(`${CLEAN_UP_MARK} ${[...statements, ...sequences.map((r) => `alter sequence ${r.s} restart`)].join("; ")}`);
   });
 }
 
@@ -172,7 +228,7 @@ export const NO_ANSWER_FLOOR = { ms: 0, jitterMs: 0 } as const;
  * runs outside the app's statement timeout.
  */
 export function useApp(
-  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "apns" | "errands">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "noteJudgeTimer" | "errandsSweepTimer"> & {
+  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "apns" | "errands" | "built">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "noteJudgeTimer" | "errandsSweepTimer"> & {
       memory?: boolean;
       tools?: boolean;
       greeting?: boolean;
@@ -180,7 +236,7 @@ export function useApp(
       errandsSweepTimer?: boolean;
     } = {},
 ): { app: FastifyInstance; db: Db; clock: TestClock } {
-  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, ...overrides } =
+  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, errandsBuilt, ...overrides } =
     extra;
   const clock = testClock();
   const options: BuildOptions = {
@@ -207,6 +263,8 @@ export function useApp(
     noteJudgeTimer: false,
     // Nor the errands' sweep by itself, unless the file asks (`app.errandsSweep.run()` by hand).
     ...(errandsSweepTimer ? {} : { errandsSweepTimer: false as const }),
+    // What errands milestone 2 has built, when a file lifts it (default the constants).
+    ...(errandsBuilt ? { errandsBuilt } : {}),
   };
   let instance: FastifyInstance | undefined;
   let database: Db | undefined;
@@ -251,7 +309,9 @@ export function useApp(
     // names AGENTS or its config `agents`: a test that scripts a failure sees the failure.
     const config = env?.AGENTS !== undefined || configured?.agents !== undefined ? swept : { ...swept, agents: { autoRetryDelaysMs: [] } };
     database = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
-    instance = await buildApp({ config, db: database, ...overrides }, options);
+    // (I3's flip: a file's `errandsBuilt` is the whole app's world — the app's `built` too, which the social routes' endings and recovery
+    // read — unless the file gives `built` itself; one built for the errands and another for the routes would end nothing either way.)
+    instance = await buildApp({ config, db: database, ...(errandsBuilt && overrides.built === undefined ? { built: errandsBuilt } : {}), ...overrides }, options);
     await instance.ready();
   });
 

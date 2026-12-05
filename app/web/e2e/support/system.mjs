@@ -150,10 +150,31 @@ async function ensureDatabase(pg) {
   }
 }
 
+/**
+ * A database an earlier run left with errands in it cannot be emptied row by row: what an errand has (runs, usage, reports, outbox rows)
+ * does not go with it, and migration 084 guards its report obligations against every other way out. Such a database's schema is dropped
+ * whole (no row trigger runs) and the migrations build it again. A new database, or one with no errands, is left as it is.
+ */
+async function dropLeftErrands(pg) {
+  const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
+  await client.connect();
+  try {
+    const { rows: db } = await client.query("select current_database() as name");
+    if (db[0].name !== E2E_DATABASE) throw new Error();
+    const { rows } = await client.query("select to_regclass('public.errands') is not null as there");
+    if (!rows[0].there || (await client.query("select 1 from errands limit 1")).rowCount === 0) return;
+    await client.query("drop schema public cascade");
+    await client.query("create schema public");
+  } finally {
+    await client.end();
+  }
+}
+
 /** Runs the migrations on the suite's database (E2E_DATABASE), then empties every table but the migrations' own (the extensions stay). */
 async function freshDatabase() {
   const pg = createRequire(path.join(SERVICE_DIR, "package.json"))("pg");
   await ensureDatabase(pg);
+  await dropLeftErrands(pg);
   runCli(["migrate"]);
   const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
   await client.connect();
@@ -163,6 +184,9 @@ async function freshDatabase() {
     const { rows } = await client.query(
       "select format('%I.%I', schemaname, tablename) as t from pg_tables where schemaname = 'public' and tablename <> 'pgmigrations'",
     );
+    // Migration 084 refuses a TRUNCATE that reaches report obligations (errands' milestone 2): the errands go first, by DELETE — their
+    // obligations with them, by the errand's own cascade — and the emptied table then truncates with the rest.
+    if (rows.some((r) => r.t === "public.errands")) await client.query("delete from errands");
     if (rows.length > 0) await client.query(`truncate ${rows.map((r) => r.t).join(", ")} restart identity cascade`);
   } finally {
     await client.end();

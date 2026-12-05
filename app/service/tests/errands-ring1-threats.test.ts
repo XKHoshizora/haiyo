@@ -6,7 +6,7 @@ import { sweep } from "../src/errands/sweep.ts";
 import { postOpening } from "../src/errands/opening.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, M1_QUEUE, M1_ERRANDS, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -22,8 +22,10 @@ import { useApp } from "./helpers/harness.ts";
  * errands-b-fix3, errands-a-sweep, errands-a-fix3: listed in the integration report); here, after every ending, the sweep is run twice as
  * a restart would run it, and must change nothing more.
  */
-const ERRANDS = { enabled: true, crossOwner: true, sweepMs: 3_600_000, holdSeconds: 10 };
-const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify(ERRANDS) }, { social: { enabled: true } }), agentWorker: false });
+// (I3's flip: milestone 1's matrix — A's one ending line at once, nothing owed — so pinned to the clamp with milestone 1's numbers; the
+// lifted endings, which owe both finals and hold the closing lines, are milestone 2's suites.)
+const ERRANDS = { enabled: true, crossOwner: true, sweepMs: 3_600_000, holdSeconds: 10, ...M1_ERRANDS };
+const { app, db } = useApp({ ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify(ERRANDS) }, { social: { enabled: true } }), agentWorker: false, errandsBuilt: CLAMPED });
 const log = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as FastifyBaseLogger;
 
 type Moment = "opening queued" | "opening running" | "in the window" | "answer queued" | "answer running" | "report running";
@@ -59,14 +61,14 @@ async function at(moment: Moment): Promise<SeededErrand> {
   if (moment.startsWith("opening")) {
     const q = await db.tx(async (t) => {
       await lockConversation(t, e.own);
-      return queueTurn(t, e.errand.id, "initiator", "opening");
+      return queueTurn(t, e.errand.id, "initiator", "opening", M1_QUEUE);
     });
     expect(q).not.toBe("deferred");
   }
   if (moment.startsWith("answer")) {
     await db.tx(async (t) => {
       await lockConversation(t, e.s!);
-      expect(await queueTurn(t, e.errand.id, "target", "answer")).not.toBe("deferred");
+      expect(await queueTurn(t, e.errand.id, "target", "answer", M1_QUEUE)).not.toBe("deferred");
     });
   }
   if (moment === "report running") {
@@ -74,7 +76,7 @@ async function at(moment: Moment): Promise<SeededErrand> {
       await lockConversation(t, e.s!);
       await t.query("update errands set target_turns = 1, thread_seq = 2, next_side = null where id = $1", [e.errand.id]);
       expect(await settleErrand(t, e.errand.id, 72)).toBe(true);
-      expect(await queueTurn(t, e.errand.id, "initiator", "final")).not.toBe("deferred");
+      expect(await queueTurn(t, e.errand.id, "initiator", "final", M1_QUEUE)).not.toBe("deferred");
     });
   }
   if (moment.endsWith("running")) await db.query("update agent_runs set status = 'running', started_at = now() where errand_id = $1 and status = 'queued'", [e.errand.id]);
@@ -110,7 +112,7 @@ const ENDINGS: Array<{ name: string; when: (m: Moment) => boolean; end: (e: Seed
 async function sweepWith(errands: Record<string, unknown> = {}, laterMs = 0): Promise<void> {
   const config = { ...app.deps.config, errands: { ...app.deps.config.errands, ...errands } };
   const now = () => Date.now() + laterMs;
-  await sweep({ db, config, log, now, post: (id) => postOpening({ db, config, log, now, afterCommit: app.deps.errands.afterCommit }, id), notesPass: () => {}, afterCommit: app.deps.errands.afterCommit });
+  await sweep({ db, config, log, now, post: (id) => postOpening({ db, config, log, now, afterCommit: app.deps.errands.afterCommit, built: CLAMPED }, id), notesPass: () => {}, afterCommit: app.deps.errands.afterCommit, built: CLAMPED });
   await app.deps.errands.idle();
 }
 

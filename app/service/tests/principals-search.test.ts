@@ -286,7 +286,7 @@ describe("the circle: what is hidden, and its order", () => {
     await addToGroup(gus, g, gx.id);
     await addToGroup(amy, g, fa.id); // a friend's Agent in my group too: listed once, as a friend's
     expect((await api(app, me, "POST", "/api/agent-contacts", { agentId: ct.id })).status).toBe(202);
-    expect((await api(app, me, "POST", "/api/agent-contacts", { agentId: fb.id })).status).toBe(202); // a friend's, added too
+    expect((await api(app, me, "POST", "/api/agent-contacts", { agentId: fb.id })).status).toBe(201); // a friend's, added too (let in at once: friends directly, 083)
     const r = await search(me, "ord");
     expect((r.json.circle as Array<{ id: string; via?: string }>).map((c) => [c.id, c.via])).toEqual([
       [amy.id, undefined],

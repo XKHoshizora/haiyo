@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentPort, staleAfterMs, type DbAgentPort, type Toolbox } from "../src/agents/port-impl.ts";
 import { contextBudget } from "../src/agents/runtime/context.ts";
 import { isRunEnd, type Prepared, type ToolOutcome } from "../src/agents/runtime/port.ts";
-import { NO_TOOLS, REPLY_LANGUAGE_FOR, toolsPassage } from "../src/agents/runtime/prompt.ts";
+import { NO_TOOLS, REPLY_LANGUAGE_FOR, systemPrompt, toolsPassage } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import type { Config } from "../src/config.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR } from "../src/metering/tokens.ts";
@@ -320,14 +320,16 @@ describe("the money of a reply that offers tools", () => {
     // Held for it: what the first round cost, and the most this call can send at its bytes and its whole output.
     const hold = (2000n + 300n) * 1000n + dearMax(nextInput(call, 100_000, 4096));
     expect(await holdOf(run.id)).toBe(hold);
-    const text = "a".repeat(20_000);
+    // (30 000 letters: what its input's estimate is under its bytes grew with the own conversation's fixed sentences, user test of
+    // 2026-12-04; the output's overshoot must still pass it.)
+    const text = "a".repeat(30_000);
     last.release(text, { usage: null });
     await running;
 
     const [record] = await recordsOf(run.id);
     expect(record).toMatchObject({ estimated: true, source: "site" });
     // Settled on the first round's report and this call's estimate: its input (the conversation, the tools and the
-    // step it carried, in weight) and what it wrote — 6 667 tokens by weight, 2 571 past its output limit.
+    // step it carried, in weight) and what it wrote — 10 000 tokens by weight, 5 904 past its output limit.
     const input = estimateTokens(call.system) + textsOf(call).reduce((n, t) => n + estimateTokens(t), 0) + estimateTokens(JSON.stringify(call.tools) + JSON.stringify(call.steps));
     expect([record.input, record.output]).toEqual([2000 + input, 300 + estimateTokens(text)]);
     const cost = BigInt(record.input + record.output) * 1000n;
@@ -743,6 +745,25 @@ describe("the money of a reply that offers tools", () => {
   });
 });
 
+/**
+ * What the own conversation's fixed sentences gained with the set-up's rules (user test of 2026-12-04, lane fix-onboard: the no-他/她
+ * rule, the proposal's 称呼 and 关于你 lines, the persona about the Agent alone, the card never bare), in tokens, for these Agents
+ * (memory on, no 称呼): the personas below were measured before it, so each is that much shorter now and leaves the conversation what it
+ * left then. Measured on the text itself: the part between the proposal rule and the memory sentence, against what it was.
+ */
+const SETUP_GROWTH = (() => {
+  const text = systemPrompt({ name: "小", persona: "", ownerAppellation: null, memory: true }, { displayName: "x" }, new Date(), "normal", "UTC");
+  const from = text.indexOf("主人没有这样要求时，不要写设定提议。") + "主人没有这样要求时，不要写设定提议。".length;
+  const was = [
+    "\n\n设定提议的写法：放在回复的最后，标记原样照写，整段只写一次，标记里面不要再写标记；简介和擅长领域两行可以省略。",
+    "<af-intro>一句话简介，不超过40字</af-intro>",
+    "<af-field>擅长领域，不超过20字</af-field>",
+    "<af-persona>完整的人格设定正文</af-persona>",
+    "主人会看到一张卡片。只有主人点了确认，这份设定才会生效；在那之前，不要说你的设定已经改好或已经生效。\n\n",
+  ].join("\n");
+  return estimateTokens(text.slice(from, text.indexOf("你有记忆："))) - estimateTokens(was);
+})();
+
 describe("the tools' definitions, and room for what they bring back, in the context plan", () => {
   /**
    * The system text's line saying the reply has no tools, with the line break before it: a reply offered tools is told
@@ -764,7 +785,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     const model = await smallModel(owner);
     // A persona that leaves the conversation about 465 tokens of the 8 192 − 2 048 (as the review's case: 10 % of what
     // the system text leaves is about that much).
-    const agent = await mustCreateAgent(app, owner, { name: "小", model, persona: "简".repeat(5120) });
+    const agent = await mustCreateAgent(app, owner, { name: "小", model, persona: "简".repeat(5120 - SETUP_GROWTH) });
     const gateway = scriptedGateway().reply("去吃川菜。", { usage: U(6000, 10) });
     await say(owner, agent.conversationId, "附近有什么好吃的？");
     expect(await toolWorker(gateway, big).worker.runOnce()).toBe(true);
@@ -817,17 +838,19 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     // The newest message, then older ones, newest first, while they fit what the plan leaves them. Reserved: the
     // definitions and what providers add around them; the last call's line; and room for what the tools bring back —
     // two results of `resultMaxWeight`, but at most a third of what the plan would give the conversation beside the
-    // definitions (about 3 710 tokens here, its system text with the tools' passage and the language line: 1 239 are kept (1 236 with the abstract language line, 8 tokens heavier than the Chinese concrete one)).
+    // definitions (about 3 480 tokens here, its system text with the tools' passage and the language line: 1 161 are kept — 1 239 before
+    // the set-up's rules made the own conversation's fixed sentences `SETUP_GROWTH` heavier, user test of 2026-12-04).
     const definitions = estimateTokens(JSON.stringify([BIG]), TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
     const conversation = contextBudget(8192, a.maxOutputTokens, { rest: a.system, passage: "" }, 1, definitions);
     const results = Math.min(Math.ceil(2 * app.deps.config.tools.resultMaxWeight * TOOL_TEXT_FACTOR), Math.floor(conversation / 3));
-    expect(results).toBe(1239);
+    expect(results).toBe(1161);
     const reserved = definitions + estimateTokens(`\n\n${FINAL_LINE}`) + results;
     const shown = (budget: number) => 1 + Math.min(older.length, Math.floor((budget - estimateTokens("附近有什么好吃的？")) / 310));
     const plans = [contextBudget(8192, b.maxOutputTokens, { rest: b.system, passage: "" }), contextBudget(8192, a.maxOutputTokens, { rest: a.system, passage: "" }, 1, reserved)];
     expect([textsOf(b).length, textsOf(a).length]).toEqual(plans.map(shown));
-    // 16 older messages and 8: the definitions and the results' room are planned at 1.5 tokens a weight.
-    expect([textsOf(b).length, textsOf(a).length]).toEqual([17, 9]);
+    // 15 older messages and 7 (16 and 8 before the set-up's heavier fixed sentences): the definitions and the results' room are planned
+    // at 1.5 tokens a weight.
+    expect([textsOf(b).length, textsOf(a).length]).toEqual([16, 8]);
     expect(textsOf(a).at(-1)).toBe("附近有什么好吃的？");
     expect(textsOf(a)).toEqual(textsOf(b).slice(8));
   });
@@ -837,7 +860,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     // weight fill what the definitions alone left the conversation to within about 200 tokens (the review's case: the
     // conversation filling its plan).
     // (The persona is as much shorter as the language line a reply offered tools has: lane prompt2.)
-    const { owner, conv } = await owned("fullplan", PAID, { persona: "简".repeat(4480 - estimateTokens(`\n${REPLY_LANGUAGE_FOR.zh}`)) });
+    const { owner, conv } = await owned("fullplan", PAID, { persona: "简".repeat(4480 - SETUP_GROWTH - estimateTokens(`\n${REPLY_LANGUAGE_FOR.zh}`)) });
     await grant(db, owner.id, 100n * POINT);
     // 32 older messages of 3 000 weight each, then the question: more than either plan holds.
     const older = Array.from({ length: 32 }, (_, i) => `${String(i).padStart(2, "0")}${"字".repeat(2999)}`);
@@ -936,7 +959,7 @@ describe("the tools' definitions, and room for what they bring back, in the cont
     // A persona that leaves the conversation about 260 tokens beside the search tool's definitions: enough for the
     // newest message's 200 alone, not once the line and a third of it for results are kept too. (Planned with the
     // system text a reply offered tools has: the tools' passage in place of its line saying there are none.)
-    const agent = await mustCreateAgent(app, owner, { name: "小", model, persona: "简".repeat(4892 + estimateTokens(NO_TOOLS_LINE) - estimateTokens(PASSAGE_LINES)) });
+    const agent = await mustCreateAgent(app, owner, { name: "小", model, persona: "简".repeat(4892 - SETUP_GROWTH + estimateTokens(NO_TOOLS_LINE) - estimateTokens(PASSAGE_LINES)) });
     const question = `附近有什么好吃的？${"我想吃辣的。".repeat(40)}`;
     const gateway = scriptedGateway().reply("去吃川菜。", { usage: U(6000, 10) });
     await say(owner, agent.conversationId, question);

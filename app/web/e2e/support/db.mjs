@@ -99,9 +99,9 @@ export function accountFromBeforeStepL(principalId) {
 }
 
 /**
- * Makes the names of `principalIds` (people or Agents) as if given `days` whole days ago (`principals.name_changed_at`, migration 080): the
- * errands resolver holds a name given within `ERRANDS.nameQuarantineDays` (7 by default) back from matching a recipient by name, and every
- * name a spec gives is given that minute. What app/service/tests/errands-ring1-walks.test.ts `settle()` does. Resolves with how many rows changed.
+ * Makes the names of `principalIds` (people or Agents) as if given `days` whole days ago (`principals.name_changed_at`, migration 080; read
+ * by the errands notes pass for a rename since the instruction — no longer by the resolver, whose 7-day rule was removed 2026-12-05). What
+ * app/service/tests/errands-ring1-walks.test.ts `settle()` does. Resolves with how many rows changed.
  */
 export function settleNames(principalIds, days = 30) {
   if (!Array.isArray(principalIds) || principalIds.length === 0 || !Number.isSafeInteger(days) || days < 1) throw new Error("principal ids and a whole number of days");
@@ -112,8 +112,8 @@ export function settleNames(principalIds, days = 30) {
 }
 
 /**
- * Makes provider `providerId`'s models as migration 083 leaves those of a provider of before (app/service migrations
- * 083_provider_endpoints.sql): each pinned to `protocol`, its one interface then, with `interfaceBy: "migration"` (design
+ * Makes provider `providerId`'s models as migration 085 leaves those of a provider of before (app/service migrations
+ * 085_provider_endpoints.sql): each pinned to `protocol`, its one interface then, with `interfaceBy: "migration"` (design
  * 2026-12-04 §1, §3: the pin counts only while it is the provider's one interface). Resolves with how many rows changed.
  */
 export function pinAsMigrated(providerId, protocol) {

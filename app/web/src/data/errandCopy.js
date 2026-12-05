@@ -18,6 +18,21 @@ export const LINE_CODES = Object.freeze([
   "too_long",
   "said",
   "asks_you",
+  // Milestone 2 (plan revision 3, §4).
+  "provisional",
+  "provisional_b",
+  "fuse_turns",
+  "fuse_hours",
+  "done_b",
+  "ended_b",
+  "points_self",
+  "share_self",
+  "privacy_spent",
+  "peer_stopped",
+  "stopped_b",
+  "no_summary",
+  "no_summary_b",
+  "late_spent",
 ]);
 
 /** Each line's sentence, as the service stores it (conversations/system.ts `ERRAND_LINES`; tests/errand-copy.test.js compares the two). */
@@ -35,6 +50,20 @@ const LINES = Object.freeze({
   too_long: (n) => `要转达的话太长，${n.x} 没法完整带过去，这次已结束。`,
   said: (n) => `${n.x} 补充了一句`,
   asks_you: (n) => `${n.y} 说要先问问你。`,
+  provisional: (n) => `先谈到这里，还有没定的，${n.x} 在总结里写了。`,
+  provisional_b: (n) => `先谈到这里，还有没定的，${n.y} 在总结里写了。`,
+  fuse_turns: () => "已经来回谈了 20 轮，先停在这里（这是防止谈个没完的上限，平时碰不到）。",
+  fuse_hours: () => "已经谈了 3 天，先停在这里（这是防止谈个没完的上限，平时碰不到）。",
+  done_b: () => "已谈完",
+  ended_b: (n) => `${n.a} 结束了这次对话。`,
+  points_self: () => "你今天的点数用完了，这次先停在这里。",
+  share_self: (n) => `你今天能用 ${n.y} 的额度用完了，这次先停在这里。`,
+  privacy_spent: (n) => `今天的隐私核对次数用完了，${n.x} 先不发新内容，这次先停在这里。`,
+  peer_stopped: () => "对方今天没法继续，这次先停在这里。",
+  stopped_b: (n) => `${n.y} 没能继续回复，这次先停在这里。`,
+  no_summary: (n) => `对话已结束，今天的额度不够 ${n.x} 写总结了。`,
+  no_summary_b: (n) => `对话已结束，今天的额度不够 ${n.y} 写总结了。`,
+  late_spent: (n) => `${n.y} 那边后来又说了几句，这次不再转述了。`,
 });
 /** A line whose code this web does not know. */
 export const LINE_OTHER = "托办有了新进展";

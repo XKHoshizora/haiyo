@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { CLAMPED, M1_ERRANDS, seedErrand, type SeededErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -12,9 +12,12 @@ import { useApp } from "./helpers/harness.ts";
  * who unfriended reads `declined` and the other reads `unavailable` (`unavailable_other`); and an ending that cancels an errand's queued run
  * ends that errand. The sweep is not run here: whatever is delivered is the route's.
  */
+// (I3's flip: milestone 1's endings — A's line at once, nothing owed — so pinned to the clamp; lifted, an ending owes both finals and
+// holds each closing line until its side's final, errands-m2-i3-* and the M2 suites.)
 const { app, db } = useApp({
-  ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true, sweepMs: 3_600_000 }) }, { social: { enabled: true } }),
+  ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify({ enabled: true, crossOwner: true, sweepMs: 3_600_000, ...M1_ERRANDS }) }, { social: { enabled: true } }),
   agentWorker: false,
+  errandsBuilt: CLAMPED,
 });
 
 let a: Actor;

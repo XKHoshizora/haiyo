@@ -320,7 +320,7 @@ describe("resolveModel through a provider's interfaces", () => {
   /** A provider of `owner`'s on `MAIN` with `interfaces` (and `overrides`), made through the store as T5's route will. */
   const make = (owner: Actor, interfaces: Protocol[], models: ProviderModel[], overrides: Array<{ protocol: Protocol; baseUrl: string }> = []) =>
     db.tx((t) => createProvider(t, owner.id, { name: "relay", apiKey: "sk-relay-key-0000WXYZ", main: { url: MAIN, asTyped: false }, interfaces, overrides, models }, config().providerKeySecret));
-  /** Stores fields the server keeps (`sources`, a migration pin) on the named entries, as a sync or migration 083 would have. */
+  /** Stores fields the server keeps (`sources`, a migration pin) on the named entries, as a sync or migration 085 would have. */
   const stamp = async (id: string, fields: Record<string, Record<string, unknown>>) => {
     const { rows } = await db.query<{ models: Array<Record<string, unknown>> }>("select models from providers where id = $1", [id]);
     const models = rows[0]!.models.map((m) => ({ ...m, ...fields[m.name as string] }));

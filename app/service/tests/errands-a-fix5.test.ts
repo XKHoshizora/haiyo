@@ -15,10 +15,13 @@ import { blockPrincipal } from "../src/social/blocks.ts";
 import { unfriend } from "../src/social/friends.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, fix round 5 (the review of block 4, findings 1, 4, 5, 8).
@@ -314,7 +317,7 @@ const notesDeps = (j: Judge): NotesDeps => ({ db, judge: j, config: notesConfig(
 /** A drafting errand with the opening owed, an ordinary note and a vault note of A's (each would be listed: `use`, `related` with a vault card). */
 async function drafting(): Promise<SeededErrand> {
   const s = await seedErrand(app, { a, b });
-  await db.query("update errands set initiator_owed = 'opening' where id = $1", [s.errand.id]);
+  await setOwed(db, s.errand.id, "initiator", "opening");
   await db.query("insert into owner_notes (owner_id, text, vault, updated_at) values ($1, '周六有空', false, now() - interval '1 day')", [a.id]);
   await db.query("insert into owner_notes (owner_id, text, vault, updated_at) values ($1, '第一件事', true, now() - interval '1 day')", [a.id]);
   return s;
@@ -369,7 +372,8 @@ describe("3. a notes pass that finishes after the errand ended writes nothing", 
 
   test("the sweep: an open thread past its lifetime with Y's answer owed and Y idle → expired, and no run is ever made for it", async () => {
     const s = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
-    await db.query("update errands set target_owed = 'answer', opened_at = $2 where id = $1", [s.errand.id, new Date(T0 - 72 * 3_600_000)]);
+    await db.query("update errands set opened_at = $2 where id = $1", [s.errand.id, new Date(T0 - 72 * 3_600_000)]);
+    await setOwed(db, s.errand.id, "target", "answer");
     const told: unknown[] = [];
     const swept = await sweep({ db, config: notesConfig(), log, now: () => clockMs, post: async () => {}, notesPass: () => {}, afterCommit: (_id, o) => void told.push(o?.queued) });
     expect(swept).toMatchObject({ expired: 1, owed: 0 });

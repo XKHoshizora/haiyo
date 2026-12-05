@@ -297,11 +297,15 @@ describe("avatar", () => {
     await goSettings();
     const mine = () => [...document.querySelectorAll(".rail-me img, .settings-me img, .avatar-editor img")].map((i) => i.getAttribute("src"));
     expect(mine().every((src) => src === `/api/principals/${ME_ID}/avatar`)).toBe(true);
+    const opener = button("更换头像");
+    opener.focus();
     const file = png(15 * 1024 * 1024);
     await choose(file);
     expect(uploadAvatar).not.toHaveBeenCalled();
     await saveInDialog();
     expect(uploadAvatar).toHaveBeenCalledTimes(1);
+    // The dialog is gone: the focus is back on the button that opened it, not on the page's heading.
+    expect(document.activeElement).toBe(opener);
     const sent = uploadAvatar.mock.calls[0][0];
     expect(sent).not.toBe(file);
     expect(sent.type).toBe("image/webp");
@@ -344,6 +348,30 @@ describe("avatar", () => {
     expect(uploadAvatar).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(opener);
     expect(fake.images.every((image) => image.close.mock.calls.length === 1)).toBe(true);
+  });
+
+  it("the picker may leave the focus on another field: 保存 gives it back to 更换头像", async () => {
+    await openApp({ sync: baseSync, api: { uploadAvatar: vi.fn(async () => ({ ok: true })) } });
+    await goSettings();
+    // (On a phone the tap on the button does not move the DOM focus: the field that had it still has it when the picker closes.)
+    nameBox().focus();
+    await choose(png());
+    await saveInDialog();
+    expect(document.activeElement).toBe(button("更换头像"));
+  });
+
+  it("the dialog's 保存 leaves an unsaved nickname alone: the avatar is the only write", async () => {
+    const updateMe = vi.fn();
+    const uploadAvatar = vi.fn(async () => ({ ok: true }));
+    await openApp({ sync: baseSync, api: { updateMe, uploadAvatar } });
+    await goSettings();
+    fireEvent.change(nameBox(), { target: { value: "没保存的昵称" } });
+    await choose(png());
+    await saveInDialog();
+    expect(uploadAvatar).toHaveBeenCalledTimes(1);
+    expect(updateMe).not.toHaveBeenCalled();
+    expect(nameBox().value).toBe("没保存的昵称");
+    expect(toastText()).toBe("头像已更新");
   });
 
   it("a refusal says why in the dialog, which stays; saving again works once the service accepts", async () => {

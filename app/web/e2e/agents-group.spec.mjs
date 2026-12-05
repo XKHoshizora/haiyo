@@ -14,6 +14,7 @@ import {
   createGroupUi,
   expectStored,
   goTo,
+  greetingSettled,
   messageList,
   messagesWith,
   openAgentDetail,
@@ -51,7 +52,10 @@ async function agentApi(owner, { name, intro, field, persona, model = FREE, reas
   if (othersReasoning) data.othersReasoning = othersReasoning;
   const res = await owner.request.post("/api/agents", { data });
   expect(res.status(), await res.text()).toBe(201);
-  return res.json();
+  // (Once its greeting has ended: support/app.mjs `greetingSettled`.)
+  const created = await res.json();
+  await greetingSettled(owner.request, created);
+  return created;
 }
 
 /** A group of `creator` and `members` (the creator's friends), made through the API: `{id, title}`. */
@@ -216,14 +220,15 @@ test("a member calls the Agent with @ (its account name goes in); both see 正�
   const [call] = await modelStub.calls();
   expect(JSON.stringify(call.body.messages)).toContain(question);
 
-  // Ann pays: the free model's allowance (20 tokens in, 10 out: 0.1002 points), one reply of her Agent's.
+  // Ann pays: the free model's allowance (20 tokens in, 10 out: 0.1002 points) for this reply of her Agent's — beside its hello in
+  // their own conversation when it was made (owner, 2026-12-04; the same usage, the same price): two replies.
   await goTo(ann.page, "设置");
   await ann.page.getByRole("button", { name: /用量与余额/ }).click();
   const usage = ann.page.getByRole("region", { name: "用量与余额" });
-  await expect(usage.locator(".kv-row").filter({ hasText: "已用 / 每日额度" })).toContainText("0.1002 / 1 点");
+  await expect(usage.locator(".kv-row").filter({ hasText: "已用 / 每日额度" })).toContainText("0.2004 / 1 点");
   const row = usage.getByRole("list", { name: "最近用量" }).getByRole("listitem").filter({ hasText: agent.name });
   await expect(row).toContainText("演示快速模型（本站）");
-  await expect(row).toContainText("0.1002 点 · 1 次回复");
+  await expect(row).toContainText("0.2004 点 · 2 次回复");
   await shot(ann.page, "group-usage-owner");
   // Bo, who called it, pays nothing.
   await goTo(bo.page, "设置");

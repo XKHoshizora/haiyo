@@ -5,7 +5,7 @@ import type { Config } from "../src/config.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
-import { seedErrand } from "./helpers/errands.ts";
+import { CLAMPED, M1_ERRANDS, seedErrand } from "./helpers/errands.ts";
 import { hermetic } from "./errands-b-config.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
@@ -24,7 +24,8 @@ import { scriptedGateway } from "./helpers/models.ts";
  * (With `ERRANDS` unset the whole suite is green: the full-suite run of the integration report.)
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 2000, dailyLimit: 100_000 };
-const ERRANDS = { enabled: true, crossOwner: true, holdSeconds: 0, sweepMs: 3_600_000, intentAt: 0.5, useAt: 0.5, typedAt: 0.5, namedAt: 0.5, relatedAt: 0.5, revealsAt: 0.5 };
+// (I3's flip: milestone 1's money — the opening, Y's one answer, X's final — pinned to the clamp with milestone 1's numbers.)
+const ERRANDS = { enabled: true, crossOwner: true, holdSeconds: 0, sweepMs: 3_600_000, intentAt: 0.5, useAt: 0.5, typedAt: 0.5, namedAt: 0.5, relatedAt: 0.5, revealsAt: 0.5, ...M1_ERRANDS };
 const gateway = scriptedGateway();
 const judge = scriptedJudge();
 const { app, db } = useApp({
@@ -33,6 +34,7 @@ const { app, db } = useApp({
   judge,
   agentWorker: false,
   tools: true,
+  errandsBuilt: CLAMPED,
 });
 
 const PAID = { source: "site", id: "meter_paid" } as const;

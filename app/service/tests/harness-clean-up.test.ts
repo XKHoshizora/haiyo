@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ModelEvent, ModelGateway } from "../src/models/gateway.ts";
 import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 
 /**
@@ -69,5 +70,34 @@ describe("the truncate waits for the app's background work", () => {
     expect(replyEnded).toBe(true);
     expect((await db.query("select count(*)::int n from agent_runs")).rows[0].n).toBe(0);
     expect((await db.query("select count(*)::int n from messages")).rows[0].n).toBe(0);
+  });
+});
+
+/** Every trigger row of `errand_obligations`, with its tuple's `xmin`: an `alter table … disable/enable trigger` writes a new version. */
+const obligationTriggers = async () =>
+  (
+    await db.query<{ name: string; enabled: string; xmin: string }>(
+      "select tgname as name, tgenabled as enabled, xmin::text as xmin from pg_trigger where tgrelid = 'errand_obligations'::regclass and not tgisinternal order by tgname",
+    )
+  ).rows;
+let triggersBefore: Awaited<ReturnType<typeof obligationTriggers>> = [];
+
+describe("R2S D5: the clean-up removes report obligations only by their errand's cascade — it never sets the table's trigger aside", () => {
+  it("(setup) a test ends leaving an errand that owes a final report — a row the trigger refuses a DELETE of its own", async () => {
+    const a = await signUp(app, "d5owner");
+    const seeded = await seedErrand(app, { a, state: "open" });
+    await db.query("insert into errand_obligations (errand_id, side, kind, revision, upto_seq) values ($1, 'initiator', 'final', 0, 1)", [seeded.errand.id]);
+    await expect(db.query("delete from errand_obligations where errand_id = $1", [seeded.errand.id])).rejects.toThrow(/a report obligation ends only by its report or a told refusal/);
+    expect((await db.query("select count(*)::int n from errand_obligations")).rows[0].n).toBe(1);
+    triggersBefore = await obligationTriggers();
+    expect(triggersBefore.map((t) => t.name)).toContain("errand_owed_discharge");
+  });
+
+  it("starts with the obligation gone with its errand, and every trigger of the table untouched (the same tuple: never disabled and enabled)", async () => {
+    expect((await db.query("select count(*)::int n from errand_obligations")).rows[0].n).toBe(0);
+    expect((await db.query("select count(*)::int n from errands")).rows[0].n).toBe(0);
+    const after = await obligationTriggers();
+    expect(after).toEqual(triggersBefore);
+    expect(after.every((t) => t.enabled === "O")).toBe(true);
   });
 });

@@ -132,6 +132,11 @@ export function initial() {
     memoryCatchUp: null,
     /** conversation id → its latest run (see the header), or null when there is none to show. */
     runs: {},
+    /**
+     * conversation id → a new Agent's greeting run as the create answer named it, while that conversation is not held yet: placed as
+     * its run the moment a sync brings the conversation (`noteGreeting`), so the chat shows it from its first frame.
+     */
+    greetings: {},
     /** conversation id → the id of the failed run I dismissed (see the header). */
     dismissed: {},
     /** run id → {text, reasoning, cut?, reasoningCut?} streamed so far, each up to STREAM_CHARS (see the header). */
@@ -615,6 +620,7 @@ export function applySync(state, sync) {
     whispers: answeredWhispers(state.whispers ?? {}, conversations),
   };
   next = putWhispers(next, sync.whispers);
+  next = placeGreetings(next, state.greetings);
   for (const id of Object.keys(next.groupRuns)) next = pruneGroupSlots(next, id);
   // The Agent's reply may have come with this snapshot (its push then reads as a duplicate).
   for (const id of new Set([...Object.keys(runs), ...Object.keys(next.groupRuns)])) next = notePosted(next, id, windows.get(id) ?? [], false);
@@ -1609,6 +1615,8 @@ const runRank = (status) => RUN_RANK[status] ?? 2;
 
 function wireRun(run) {
   const out = { id: run.id, status: run.status, retryable: Boolean(run.retryable) };
+  // A new Agent's first reply (owner, 2026-12-04): the chat says it is being greeted.
+  if (run.greets === true) out.greets = true;
   if (typeof run.error === "string") out.error = run.error;
   if (typeof run.resetsAt === "string") out.resetsAt = run.resetsAt;
   // A told reply's 重试 is offered until then (its whisper's day): the view stops offering it at that moment (viewmodel.js).
@@ -1657,6 +1665,7 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
   if (next && prev && prev.id === next.id) {
     if (runRank(next.status) < runRank(prev.status)) return state;
     if (prev.posted) next.posted = true;
+    if (prev.greets) next.greets = true;
     if (ordered && prev.joined) placed = true; // from now on in order with the pushes
     else if (prev.joined) next.joined = true;
     else next.since = prev.since;
@@ -1673,6 +1682,34 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
   if (prev && prev.id !== next?.id) streams = without(streams, prev.id);
   if (next && (next.status !== "running" || next.joined)) streams = without(streams, next.id);
   return { ...state, runs: { ...state.runs, [conversationId]: next }, streams };
+}
+
+/**
+ * A new Agent's greeting run, as the create answer named it (`greeting`; owner, 2026-12-04): its chat shows it being written from its
+ * first frame, never waiting for a `run` push that came before the conversation was held, nor for `GET …/run`. Its conversation held:
+ * its run at once, as an answer is (not ordered: a push of it already applied wins, and a later push puts it in order, so it streams).
+ * Not held yet: kept (`greetings`) until a sync brings it (`placeGreetings`). Anything that is no run changes nothing.
+ */
+export function noteGreeting(state, conversationId, run) {
+  if (typeof conversationId !== "string" || !(run && typeof run.id === "string" && typeof run.status === "string")) return state;
+  if (state.conversations[conversationId]) return applyRun(state, conversationId, run, { ordered: false });
+  return { ...state, greetings: { ...(state.greetings ?? {}), [conversationId]: run } };
+}
+
+/**
+ * The greetings kept for conversations a sync has just brought (`noteGreeting`): each placed as its conversation's run when the
+ * conversation has nothing in it yet (lastSeq 0: its greeting has not posted) and no run is held for it; dropped either way. Those of
+ * conversations still not held stay.
+ */
+function placeGreetings(state, kept = {}) {
+  let next = state;
+  const left = {};
+  for (const [id, run] of Object.entries(kept)) {
+    const conv = next.conversations[id];
+    if (!conv) left[id] = run;
+    else if (conv.lastSeq === 0 && !next.runs[id]) next = applyRun(next, id, run, { ordered: false });
+  }
+  return { ...next, greetings: left };
 }
 
 /**

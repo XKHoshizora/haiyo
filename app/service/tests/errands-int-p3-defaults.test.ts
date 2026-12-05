@@ -16,7 +16,7 @@ const count = async (sql: string) => (await db.query<{ n: number }>(`select coun
 
 describe("item 4: on by default; no judge → closed", () => {
   it("ERRANDS unset: both switches on, every owner (onlyOwners empty), the measured thresholds", () => {
-    expect(app.deps.config.errands).toMatchObject({ enabled: true, crossOwner: true, onlyOwners: [], intentAt: 0.4, typedAt: 0.7, namedAt: 0.75, revealsAt: 0.5, judgePerOwnerDay: 3500 });
+    expect(app.deps.config.errands).toMatchObject({ enabled: true, crossOwner: true, onlyOwners: [], intentAt: 0.4, typedAt: 0.7, namedAt: 0.75, revealsAt: 0.5, judgePerOwnerDay: 6000 });
     expect(app.deps.config.judge).toBeNull();
   });
 

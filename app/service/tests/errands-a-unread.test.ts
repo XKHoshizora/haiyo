@@ -9,9 +9,12 @@ import { createNotifier, PUSH_BODY } from "../src/push/notify.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { fakeApns, type FakeApns } from "./helpers/apns.ts";
-import { seedErrand } from "./helpers/errands.ts";
+import { seedErrand, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, A8b (docs/design/2026-11-28-errands-plan.md; T11; X11, X13): in an own conversation B's card, a line and the vault card

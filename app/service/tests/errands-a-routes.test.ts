@@ -9,10 +9,13 @@ import { addDelivery, disclosedSet } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { owedColumn, type SeededErrand, seedErrand, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, A11 (docs/design/2026-11-28-errands-plan.md, A11 and its added sentences; fix round 3, need 7): the four routes — 撤回
@@ -56,7 +59,7 @@ const post = async (who: Actor, path: string, body: unknown) => {
   return { status: r.status, json: r.json };
 };
 const row = async (id: string) =>
-  (await db.query("select state, end_reason, ended_by, opening_text, opening_attempt, initiator_owed, hold_until, revision from errands where id = $1", [id])).rows[0];
+  (await db.query(`select state, end_reason, ended_by, opening_text, opening_attempt, ${owedColumn("initiator")}, hold_until, revision from errands where id = $1`, [id])).rows[0];
 const deliverAll = (id: string) => deliver({ db, log, conversations: app.deps.conversations }, id);
 const cardsOf = async (who: Actor, conversationId: string) =>
   (await api(app, who, "GET", `/api/conversations/${conversationId}/messages?limit=100`)).json.messages.filter((m: { system?: { event: string } }) => m.system?.event?.startsWith("errand"));

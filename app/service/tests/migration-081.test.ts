@@ -6,6 +6,7 @@ import { signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
+import { lastMigration, undoAfter } from "./helpers/migrations.ts";
 
 /**
  * Migration 081 (several attachments in one message, design 2026-12-01 §2): `message_file_names(body)` and its trigram index (built
@@ -17,13 +18,15 @@ const { app, db } = useApp({ agentWorker: false });
 const url = testDatabaseUrl();
 const sure = { quiet: true, confirmed: true } as const;
 const NAME = "081_message_files";
-/** The last migration applied (one provider, several interfaces): taken back first, before 081 can be. */
-const LAST = "083_provider_endpoints";
+/** The migration applied after it (the errands' milestone 2): taken back first, put back with it. */
+const AFTER = "084_errands_m2";
 afterAll(async () => {
   await runMigrations(url, { quiet: true });
 });
 
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
+/** The two last migrations applied, the last first. */
+const lastTwo = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 2")).rows.map((r) => r.name);
 const column = async (table: string, name: string) =>
   (await db.query<{ data_type: string; is_nullable: string }>("select data_type, is_nullable from information_schema.columns where table_schema = 'public' and table_name = $1 and column_name = $2", [table, name])).rows[0] ?? null;
 const relation = async (name: string) => (await db.query<{ t: string | null }>("select to_regclass($1)::text as t", [`public.${name}`])).rows[0]!.t !== null;
@@ -47,8 +50,8 @@ const upSql = (): string => {
 };
 
 describe("081: the files' names, the coverage record, the fingerprint and the tombstones", () => {
-  it("is applied, under the last migration, and has added everything; its Down is declared (the lines, the fingerprints, the tombstones)", async () => {
-    expect(await last()).toBe(LAST);
+  it("is applied, under the migrations after it (082, 083, …: the folder's), and has added everything; its Down is declared (the lines, the fingerprints, the tombstones)", async () => {
+    expect(await last()).toBe(lastMigration());
     expect((await db.query("select 1 from pgmigrations where name = $1", [NAME])).rowCount).toBe(1);
     expect(await picture()).toEqual(UP);
     const removes = DOWN_REMOVES[NAME] ?? "";
@@ -75,7 +78,8 @@ describe("081: the files' names, the coverage record, the fingerprint and the to
     const conv = agent.conversationId;
     const att = (n: number) => ({ id: `00000000-0000-4000-8000-00000000000${n}`, name: `doc-${n}.pdf`, size: n, inline: false, mime: "application/pdf" });
     try {
-      await undoMigration(url, LAST, sure);
+      // What was applied after it, taken back first, newest first.
+      await undoAfter(url, NAME);
       expect(await last()).toBe(NAME);
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe("080_name_changed_at");
@@ -102,7 +106,7 @@ describe("081: the files' names, the coverage record, the fingerprint and the to
       expect(await picture()).toEqual(DOWN);
 
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe(LAST);
+      expect(await last()).toBe(lastMigration());
       expect(await picture()).toEqual(UP);
       const names = await db.query<{ seq: string; names: string | null }>(
         "select seq::text, message_file_names(body) as names from messages where conversation_id = $1 and seq = any($2::bigint[]) order by seq",

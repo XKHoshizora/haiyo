@@ -5,7 +5,7 @@ import type { ModelCall } from "../src/models/gateway.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { seedErrand } from "./helpers/errands.ts";
+import { CLAMPED, M1_ERRANDS, seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -39,6 +39,8 @@ const ERRANDS = {
   namedAt: 0.5,
   relatedAt: 0.5,
   revealsAt: 0.5,
+  // (I3's flip: milestone 1's walks — one exchange, X's final alone — pinned to the clamp with milestone 1's numbers.)
+  ...M1_ERRANDS,
 };
 const gateway = scriptedGateway();
 const judge = scriptedJudge();
@@ -48,6 +50,7 @@ const { app, db } = useApp({
   judge,
   agentWorker: false,
   tools: true,
+  errandsBuilt: CLAMPED,
 });
 
 const ALLERGY = "我对花生和虾过敏";

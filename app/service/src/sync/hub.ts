@@ -6,6 +6,7 @@ import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { currentMemberIds, peekConversation } from "../conversations/store.ts";
 import type { Db } from "../db.ts";
+import type { Built } from "../errands/basis.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
 import { toWireForReaders, type ReadEvents, type ReadMarker } from "../messages/read.ts";
 import { handleOf } from "../principals/store.ts";
@@ -84,8 +85,12 @@ type Task =
   | { kind: "membership"; principalIds: string[] }
   | { kind: "read"; marker: ReadMarker }
   | { kind: "push"; principalId: string; event: PushEvent; wanted?: () => boolean }
-  /** The Agent's reply at `seq`, again, to `principalId` (its run's owner) once its run is charged. */
-  | { kind: "charged"; principalId: string; seq: number }
+  /**
+   * The Agent's reply at `seq`, again, to `principalId` (its run's owner) once its run is charged. `done` (`pushNoticeAgain`): told once
+   * the task has run to its end (true) — rendered and sent, or nothing to send — or did not (false: its render failed, or the hub stopped
+   * before it ran).
+   */
+  | { kind: "charged"; principalId: string; seq: number; done?: (completed: boolean) => void }
   /** Whisper `whisperId` of `principalId`'s, as it is when delivered (`pushWhisper`). */
   | { kind: "whisper"; principalId: string; whisperId: string }
   /** `principalId`'s whispers that point into `conversationId`, found and pushed when delivered (`pushWhispersPointingInto`). */
@@ -109,6 +114,11 @@ export interface HubDeps {
   social: SocialEvents;
   reads: ReadEvents;
   log: Pick<FastifyBaseLogger, "error">;
+  /**
+   * Errands milestone 2 (errands/basis.ts; absent: the constants): which milestone's errand cards every message it pushes carries — the
+   * same as the outbox, sync and the pages (app.ts `Deps.built`; S2 fix round 2, #7).
+   */
+  built?: Built;
 }
 
 /**
@@ -194,6 +204,8 @@ export class Hub {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     for (const off of this.unsubscribe.splice(0)) off();
+    // A push waited on that will never run now (`pushNoticeAgain`) is told so at once: not complete.
+    for (const queue of this.queues.values()) for (const task of queue.tasks.splice(0)) if (task.kind === "charged") task.done?.(false);
   }
 
   /** Tells `principalId`'s sockets that Agent `agentId` changed (config, pause, delete, avatar): refetch it. */
@@ -302,10 +314,16 @@ export class Hub {
 
   /**
    * A memory notice of the owner's whose status changed, pushed to them again as they may read it now (`toWireForReaders`
-   * sends it to its owner only); nobody else is pushed anything.
+   * sends it to its owner only); nobody else is pushed anything. Resolves once that push has COMPLETED (errands milestone 2, S4 K1):
+   * true when its task ran to its end — rendered and sent to the owner's sockets, or nothing to send (the owner not connected, or not
+   * allowed to read it now) —, false when it did not (its render failed, or the hub stopped before it ran). Never rejects. What is sent
+   * is what it always was; a caller that does not wait for it (milestone 1's) changes nothing.
    */
-  pushNoticeAgain(conversationId: string, ownerId: string, seq: number): void {
-    this.enqueue(conversationId, { kind: "charged", principalId: ownerId, seq });
+  pushNoticeAgain(conversationId: string, ownerId: string, seq: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (this.stopped) return resolve(false);
+      this.enqueue(conversationId, { kind: "charged", principalId: ownerId, seq, done: resolve });
+    });
   }
 
   /**
@@ -521,12 +539,17 @@ export class Hub {
     queue.running = true;
     while (!this.stopped && queue.tasks.length > 0) {
       const task = queue.tasks.shift()!;
+      let completed = true;
       try {
         await this.run(conversationId, task);
       } catch (err) {
+        completed = false;
         this.deps.log.error({ err, conversationId }, "realtime delivery failed");
       }
+      if (task.kind === "charged") task.done?.(completed);
     }
+    // Stopped meanwhile: what never ran is told so (a push waited on is not complete; `stop` told those queued then).
+    if (this.stopped) for (const task of queue.tasks.splice(0)) if (task.kind === "charged") task.done?.(false);
     queue.running = false;
     if (queue.tasks.length === 0) this.queues.delete(conversationId);
   }
@@ -603,7 +626,7 @@ export class Hub {
     );
     if (!rows[0]) return;
     const stored = toStored(rows[0]);
-    const [message] = (await toWireForReaders(this.deps.db, [reader], [stored], this.deps.config)).get(reader) ?? [];
+    const [message] = (await toWireForReaders(this.deps.db, [reader], [stored], this.deps.config, this.deps.built)).get(reader) ?? [];
     // An errand's card or line by its notice's event; a report by its stored body (`report`: the wire carries it only to its owner, as the
     // errands' read adds it) — and only once the reader may read it at all (`message`).
     const errand = message !== undefined && ((message.system !== undefined && ERRAND_EVENTS.has(message.system.event)) || (stored.body as { report?: unknown }).report === true);
@@ -680,7 +703,7 @@ export class Hub {
           where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 order by m.seq`,
         [conversationId, after, toSeq],
       );
-      const perReader = await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config);
+      const perReader = await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config, this.deps.built);
       for (const [reader, messages] of perReader) for (const message of messages) this.push(reader, { type: "message", message });
     }
     this.fanned.delete(conversationId);

@@ -19,7 +19,7 @@ export const ASK_AGENT = "ask_agent";
 export const askSpec: ToolSpec = {
   name: ASK_AGENT,
   description:
-    "主人在这条消息里明确让你去找另一个 Agent 说一件事、转告或商量时用。不需要参数：找谁、说什么，由系统从主人亲手写的话里读出来。结果里的 state 是这次的状态，note 是它的意思。",
+    "主人在这条消息里明确让你去找一个点了名的对象说一件事、转告或商量时用：对方是另一个 Agent，或者你看不出对方是 Agent 还是人，都可以用，系统会答复是哪种。不需要参数：找谁、说什么，由系统从主人亲手写的话里读出来。结果里的 state 是这次的状态，note 是它的意思。",
   // No property: an input the model sends anyway is not refused (it would turn the call into a garbled one) and is never read.
   parameters: { type: "object", properties: {} },
 };
@@ -50,6 +50,9 @@ export const ASK_NOTES: Readonly<Record<AskState, string>> = {
   // Design 2026-12-01 §7.2: the owner's words came with files, and a message with files is not an errand instruction.
   with_files:
     "主人这次的话是和文件一起发的。带着文件的消息现在不能用来托办（文件带不过去）。用你自己的话告诉主人：想让你去找别的 Agent，就不带文件、单独说一次。",
+  // User test 2026-12-04 (errands/person.ts): no Agent read, the owner's friend — a person — named.
+  person:
+    "主人话里说到的是主人的好友，是人，不是 Agent。现在你可以替主人去找别的 Agent 商量事情，但还不能替主人联系一个人。如实告诉主人这一点，再说你现在能做的：handles 里列出的账号属于主人提到的好友的 Agent，有的话可以问主人想找哪一个；你也可以帮主人把想说的话写好，由主人自己发出去。",
 };
 
 /**

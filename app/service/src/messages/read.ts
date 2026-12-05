@@ -3,6 +3,7 @@ import { formatPoints } from "../accounts/store.ts";
 import type { Config, ReasoningLevel } from "../config.ts";
 import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
+import type { Built } from "../errands/basis.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
@@ -114,6 +115,13 @@ interface ProposalRow {
   persona: string;
   intro: string | null;
   field: string | null;
+  appellation: string | null;
+  /** Its 关于你: null when it names none, or the Agent's memory is off now (then it is not offered: memory/about.ts). */
+  about: string[] | null;
+  /** Confirmed: the 称呼 set in the profile after the card was made, kept in place of its suggestion (null: none). */
+  kept_appellation: string | null;
+  /** Confirmed: its 关于你 items not written, and why (null: none; or the Agent's memory is off now, as `about`). */
+  not_kept: Array<{ text: string; why: "rule" | "full" }> | null;
   /** Open, but the Agent's persona has moved past the version it was made against. */
   stale: boolean;
 }
@@ -132,7 +140,8 @@ async function proposalsOf(q: Queryable, msgs: StoredMessage[]): Promise<Map<str
   const ids = [...new Set(msgs.map(proposalIdOf).filter((id): id is string => id !== null))];
   if (ids.length === 0) return new Map();
   const { rows } = await q.query<ProposalRow>(
-    `select pp.id, pp.message_id::text, p.owner_id, pp.status, pp.persona, pp.intro, pp.field,
+    `select pp.id, pp.message_id::text, p.owner_id, pp.status, pp.persona, pp.intro, pp.field, pp.appellation, case when a.memory then pp.about end as about,
+            pp.kept_appellation, case when a.memory then pp.not_kept end as not_kept,
             (pp.status = 'open' and pp.base_persona_version <> a.persona_version) as stale
        from persona_proposals pp
        join agents a on a.principal_id = pp.agent_id
@@ -150,6 +159,10 @@ function toWireProposal(r: ProposalRow): WireProposal {
     persona: r.persona,
     ...(r.intro === null ? {} : { intro: r.intro }),
     ...(r.field === null ? {} : { field: r.field }),
+    ...(r.appellation === null ? {} : { appellation: r.appellation }),
+    ...(r.about === null || r.about.length === 0 ? {} : { about: r.about }),
+    ...(r.kept_appellation === null ? {} : { keptAppellation: r.kept_appellation }),
+    ...(r.not_kept === null || r.not_kept.length === 0 ? {} : { notKept: r.not_kept }),
   };
 }
 
@@ -444,6 +457,7 @@ export async function toWireForReaders(
   readerIds: string[],
   stored: StoredMessage[],
   config: ReadConfig,
+  built?: Built,
 ): Promise<Map<string, WireMessage[]>> {
   const msgs = stored.map(withObjectBody);
   const readers = [...new Set(readerIds.map((id) => id.toLowerCase()))];
@@ -581,6 +595,8 @@ export async function toWireForReaders(
       : await (await import("../errands/deliver.ts")).errandWireOf(q, errandMsgs, {
           errandsOn: config.errands?.enabled === true,
           socialOn: config.social?.enabled === true,
+          // What of errands milestone 2 is built (absent: the constants): the cards of one milestone in every payload (S2 fix round 2, #7).
+          ...(built ? { built } : {}),
         });
 
   for (const reader of readers) {
@@ -672,8 +688,8 @@ export async function toWireForReaders(
 }
 
 /** `toWireForReaders` for one reader: the subset of `msgs` they can see, quotes resolved for them. */
-export async function toWireFor(q: Queryable, readerId: string, msgs: StoredMessage[], config: ReadConfig): Promise<WireMessage[]> {
-  return (await toWireForReaders(q, [readerId], msgs, config)).get(readerId.toLowerCase())!;
+export async function toWireFor(q: Queryable, readerId: string, msgs: StoredMessage[], config: ReadConfig, built?: Built): Promise<WireMessage[]> {
+  return (await toWireForReaders(q, [readerId], msgs, config, built)).get(readerId.toLowerCase())!;
 }
 
 export interface MessagePage {
@@ -696,6 +712,7 @@ export async function listMessages(
   conversationId: string,
   { before, limit }: { before?: number; limit: number },
   config: ReadConfig,
+  built?: Built,
 ): Promise<MessagePage | null> {
   const { rows } = await q.query<MessageRow | { [K in keyof MessageRow]: null }>(
     `select ${MESSAGE_COLUMNS}
@@ -712,7 +729,7 @@ export async function listMessages(
   if (rows.length === 0) return null; // not a current member
   const found = rows.filter((r): r is MessageRow => r.id !== null);
   const page = found.slice(0, limit).reverse().map(toStored);
-  const messages = await toWireFor(q, readerId, page, config);
+  const messages = await toWireFor(q, readerId, page, config, built);
   return {
     messages,
     nextBefore: found.length > limit ? page[0]!.seq : null,
@@ -721,13 +738,13 @@ export async function listMessages(
 }
 
 /** One visible message, or null (not a member, not visible, or not there — indistinguishable). */
-export async function getMessage(q: Queryable, readerId: string, conversationId: string, seq: number, config: ReadConfig): Promise<WireMessage | null> {
+export async function getMessage(q: Queryable, readerId: string, conversationId: string, seq: number, config: ReadConfig, built?: Built): Promise<WireMessage | null> {
   const { rows } = await q.query<MessageRow>(
     `select ${MESSAGE_COLUMNS} from messages m ${VISIBLE_JOIN} where m.conversation_id = $2 and m.seq = $3`,
     [readerId, conversationId, seq],
   );
   if (!rows[0]) return null;
-  const [wire] = await toWireFor(q, readerId, [toStored(rows[0])], config);
+  const [wire] = await toWireFor(q, readerId, [toStored(rows[0])], config, built);
   return wire ?? null;
 }
 

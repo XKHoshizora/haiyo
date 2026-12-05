@@ -86,7 +86,11 @@ describe("web search x automatic retry", () => {
     await say(owner, own, "北京今天天气怎么样？");
     gateway.callTools([{ name: SEARCH_WEB, input: { query: QUERY } }]).fail("provider_unavailable", { status: 503 });
     expect(await worker.runOnce()).toBe(true);
-    expect(await runsOf(own)).toEqual([{ status: "failed", auto_attempt: 0, web_searches: 1, progressed: true, greets: false }]);
+    // (Its hello, queued at creation — a persona given, owner 2026-12-04 — gave way to the owner's message, quietly.)
+    expect(await runsOf(own)).toEqual([
+      { status: "cancelled", auto_attempt: 0, web_searches: 0, progressed: false, greets: true },
+      { status: "failed", auto_attempt: 0, web_searches: 1, progressed: true, greets: false },
+    ]);
     expect(engine.queries).toEqual([QUERY]);
     expect(gateway.pending()).toBe(0);
   });
@@ -99,8 +103,13 @@ describe("web search x automatic retry", () => {
     gateway.fail("provider_unavailable", { status: 503 });
     expect(await worker.runOnce()).toBe(true);
     const runs = await runsOf(own);
-    expect(runs.map((r) => r.status)).toEqual(["failed", "queued"]);
-    expect(runs[1]!.auto_attempt).toBe(1);
+    // (The first: its hello, given way to the owner's message.)
+    expect(runs.map((r) => [r.status, r.greets])).toEqual([
+      ["cancelled", true],
+      ["failed", false],
+      ["queued", false],
+    ]);
+    expect(runs[2]!.auto_attempt).toBe(1);
   });
 });
 
