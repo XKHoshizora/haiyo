@@ -541,6 +541,17 @@ for good: the other interfaces, every per-model choice, every declaration, the l
 other interfaces, and the recorded routes of runs (a run its model's interface refused can no longer be told from one
 whose model was switched since). `DOWN_REMOVES` (`src/migrate.ts`) says the same when the command prints it.
 
+**Migration 086 (an errand to a person: `086_errand_person.sql`).** It adds `errands.target_kind` (`agent`, the default every
+existing errand reads, or `person`: an Agent asking one of its owner's friends, whose target is then its own target owner),
+a unique index of one live person errand per owner and person, the end causes `unreachable`, `declined` and `no_reply`
+(the end-cause check extended, nothing loosened), and `messages.errand_reply_of` (the errand a message of a person thread
+belongs to) with its index (`tests/migration-086-errand-person.test.ts`). Nothing writes any of it while an errand to a
+person is not built (`BUILT.toPerson`, `src/errands/built.ts`), so it needs no stop of its own. Its Down **refuses**,
+saying how many and changing nothing, while a person errand exists, a message is tagged with an errand, or an errand ended
+with one of the three new causes (the old code cannot read them): end and remove those first, then
+`node dist/cli.js migrate:down --name 086_errand_person --i-understand-this-deletes-data --in-production`. It must be undone
+before 085.
+
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
 then answer "the last migration applied is 073_others_columns_and_social_skeleton, not 076_others_reasoning: nothing was

@@ -9,7 +9,7 @@ import { createProvider, listProviders, loadProviderForCall } from "../src/provi
 import { signUp } from "./helpers/actors.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
-import { migrationBefore } from "./helpers/migrations.ts";
+import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.ts";
 
 /**
  * Migration 085 (one provider, several interfaces: docs/design/2026-12-04-provider-endpoints.md §1). Up gives every old row one
@@ -32,6 +32,11 @@ afterAll(async () => {
   await runMigrations(url, { quiet: true });
 });
 
+/** 085 undone: whatever the folder holds after it taken back first (migration 086's test is its own), then 085's Down. */
+const undo085 = async (): Promise<void> => {
+  await undoAfter(url, NAME);
+  await undoMigration(url, NAME, sure);
+};
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
 const column = async (table: string, name: string) =>
   (await db.query("select 1 from information_schema.columns where table_schema = 'public' and table_name = $1 and column_name = $2", [table, name])).rowCount === 1;
@@ -88,8 +93,8 @@ const OLD: ReadonlyArray<readonly [Protocol, string]> = [
 ];
 
 describe("085: one provider, several interfaces", () => {
-  it("is the last migration and has added everything; its Down is declared (refusal, force, what is lost)", async () => {
-    expect(await last()).toBe(NAME);
+  it("is applied (the last migration or under the folder's later ones) and has added everything; its Down is declared (refusal, force, what is lost)", async () => {
+    expect(await last()).toBe(lastMigration());
     expect(await picture()).toEqual(UP);
     const removes = DOWN_REMOVES[NAME] ?? "";
     expect(removes).toMatch(/provider_endpoints_force/);
@@ -101,7 +106,7 @@ describe("085: one provider, several interfaces", () => {
   it("Up: every old URL reproduced byte for byte with no override; key origins; pins marked migration; tools moved to learned; ratios rekeyed; the store reads what it read", async () => {
     const owner = await signUp(app, "m83_up");
     try {
-      await undoMigration(url, NAME, sure);
+      await undo085();
       expect(await last()).toBe(BEFORE);
       expect(await picture()).toEqual(DOWN);
 
@@ -119,7 +124,7 @@ describe("085: one provider, several interfaces", () => {
       );
 
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe(NAME);
+      expect(await last()).toBe(lastMigration());
       expect(await picture()).toEqual(UP);
 
       for (const [i, [protocol, old]] of OLD.entries()) {
@@ -207,7 +212,7 @@ describe("085: one provider, several interfaces", () => {
     ]);
     await db.query("insert into token_ratios (key, ratio, samples, updated_at) values ($1, 1.3, 6, now())", [`provider:${gem.id}:gemini:g1`]);
     try {
-      await undoMigration(url, NAME, sure);
+      await undo085();
       expect(await picture()).toEqual(DOWN);
       expect(await oldOf(typed.id)).toMatchObject({ protocol: "anthropic", base_url: "https://a.example.com/openai" });
       expect(await oldOf(paas.id)).toMatchObject({ protocol: "openai_chat", base_url: "https://open.bigmodel.example.cn/api/paas/v4" });
@@ -224,7 +229,7 @@ describe("085: one provider, several interfaces", () => {
       expect(await ratios()).toEqual([{ key: `provider:${gem.id}:g1`, samples: 6 }]);
 
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe(NAME);
+      expect(await last()).toBe(lastMigration());
       const back = async (id: string) => {
         const r = await rowOf(id);
         return { main: r.base_url, asTyped: r.base_as_typed, endpoints: await endpointsOf(id) };
@@ -263,6 +268,8 @@ describe("085: one provider, several interfaces", () => {
       expect(await picture()).toEqual(UP);
     };
     try {
+      // (Once: what the folder holds after 085 is taken back, so each refusal below meets 085 as the last migration applied.)
+      await undoAfter(url, NAME);
       await refused(/more than one interface/);
       await db.query("delete from provider_endpoints where provider_id = $1 and protocol = 'anthropic'", [two.id]);
       await refused(/its own address/);
@@ -310,16 +317,16 @@ describe("085: one provider, several interfaces", () => {
     const owner = await signUp(app, "m83_ratios");
     const values = async () => (await db.query<{ key: string; ratio: number; samples: number }>("select key, ratio::float8 as ratio, samples from token_ratios order by key")).rows;
     try {
-      await undoMigration(url, NAME, sure);
+      await undo085();
       const id = await oldRow(owner.id, "meet", "openai_chat", "https://meet.example.com/v1");
       await db.query("insert into token_ratios (key, ratio, samples, updated_at) values ($1, 1.25, 7, now()), ($2, 0.75, 3, now())", [`provider:${id}:m`, `provider:${id}:openai_chat:m`]);
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe(NAME);
+      expect(await last()).toBe(lastMigration());
       expect(await values()).toEqual([
         { key: `provider:${id}:openai_chat:m`, ratio: 1.25, samples: 7 },
         { key: `provider:${id}:openai_chat:openai_chat:m`, ratio: 0.75, samples: 3 },
       ]);
-      await undoMigration(url, NAME, sure);
+      await undo085();
       expect(await values()).toEqual([
         { key: `provider:${id}:m`, ratio: 1.25, samples: 7 },
         { key: `provider:${id}:openai_chat:m`, ratio: 0.75, samples: 3 },
@@ -333,7 +340,7 @@ describe("085: one provider, several interfaces", () => {
   it("Up raises, and changes nothing, when a provider ends without its interface row", async () => {
     const owner = await signUp(app, "m83_missing");
     try {
-      await undoMigration(url, NAME, sure);
+      await undo085();
       await oldRow(owner.id, "kept", "openai_chat", "https://kept.example.com/v1");
       await oldRow(owner.id, "lost", "openai_chat", "https://lost.example.com/v1");
       // A fault only a test makes: the row's interface goes as Up rewrites the row.

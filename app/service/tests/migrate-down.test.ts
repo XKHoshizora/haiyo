@@ -37,6 +37,7 @@ const PROPOSAL = "082_proposal_about";
 const FILES = "081_message_files";
 const M2 = "084_errands_m2";
 const INTERFACES = "085_provider_endpoints";
+const PERSON = "086_errand_person";
 const NAMES = "080_name_changed_at";
 const ERRANDS = "079_errands";
 const DEFERRED = "078_deferred_calls";
@@ -52,7 +53,7 @@ const hasLevels = async () => ((await db.query("select 1 from information_schema
 
 describe("what a Down removes is declared", () => {
   it("for 073 to 084, in words an operator can weigh: 075's names the stops, the reports and the policies, 076's the two thinking levels, 077's the senders' lines, 078's the waiting calls, 079's the errands' tables, 080's the names' dates, 081's the coverage lines, the retry fingerprints and the expiry tombstones, 082's the proposals' 称呼 and 关于你 and the confirmation replies, 083's the default it puts back and the Agents it leaves where they are", () => {
-    for (const name of ["073_others_columns_and_social_skeleton", "074_others_step_l", ACCESS, LEVELS, CALLS, DEFERRED, ERRANDS, NAMES, FILES, PROPOSAL, FRIENDS, M2, INTERFACES]) expect(DOWN_REMOVES[name]?.length ?? 0, name).toBeGreaterThan(40);
+    for (const name of ["073_others_columns_and_social_skeleton", "074_others_step_l", ACCESS, LEVELS, CALLS, DEFERRED, ERRANDS, NAMES, FILES, PROPOSAL, FRIENDS, M2, INTERFACES, PERSON]) expect(DOWN_REMOVES[name]?.length ?? 0, name).toBeGreaterThan(40);
     expect(DOWN_REMOVES[ACCESS]).toMatch(/停止往来|stop/);
     expect(DOWN_REMOVES[ACCESS]).toMatch(/report/);
     expect(DOWN_REMOVES[ACCESS]).toMatch(/polic/);
@@ -70,6 +71,8 @@ describe("what a Down removes is declared", () => {
     expect(DOWN_REMOVES[FRIENDS]).toMatch(/contact_policy/);
     expect(DOWN_REMOVES[FRIENDS]).toMatch(/stay/);
     expect(DOWN_REMOVES[INTERFACES]).toMatch(/interface/);
+    expect(DOWN_REMOVES[PERSON]).toMatch(/REFUSES/);
+    expect(DOWN_REMOVES[PERSON]).toMatch(/errand_reply_of/);
     expect(DOWN_REMOVES[M2]).toMatch(/REFUSES/);
     expect(DOWN_REMOVES[M2]).toMatch(/errand_owed/);
     expect(DOWN_REMOVES[M2]).toMatch(/Stop the instance and its workers/);
