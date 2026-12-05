@@ -69,9 +69,22 @@ function memoryAnswer(state, question) {
  * Errands (托办; app/service/src/errands/judge.ts, errands.spec.mjs): each question recognised by a distinctive phrase of its wording, and
  * answered as a calibrated judge would for a plain request — the owner asks to contact the name (`intent`: `ask_contact`); a vault note
  * holding `ERRAND_POINTED` is pointed at by the instruction (`note`: `pointed`), any other is unrelated; a note outside the vault is used;
- * nothing is related; the opening reveals nothing (`reveals`); the routing checks (M2) say neither waits nor settled. Null for any other.
+ * nothing is related; the opening reveals nothing (`reveals`); the routing checks (M2) say neither waits nor settled; the route question
+ * (M2, `ROUTE`: one post, state JSON `{topic, previous, text}`) picks `done` when the thread's latest line before the post (the last of
+ * `previous`) holds `ERRAND_SETTLED` — the post answers a side that has closed the matter —, and is otherwise left to the rules below it
+ * (as before this rule: no usable answer, an unsure post); its `consults` is no. Null for any other.
  */
 export const ERRAND_POINTED = "过敏";
+export const ERRAND_SETTLED = "就这么说定了";
+/** The latest line of a route question's thread before the post: the last of its state's `previous` ("" when there is none). */
+const routeLatest = (state) => {
+  try {
+    const previous = JSON.parse(String(state ?? "")).previous;
+    return Array.isArray(previous) && previous.length > 0 ? String(previous[previous.length - 1]) : "";
+  } catch {
+    return "";
+  }
+};
 function errandAnswer(state, question) {
   const text = String(question?.instructions ?? "");
   const choice = (names, pick) => {
@@ -84,6 +97,7 @@ function errandAnswer(state, question) {
     const note = String(state ?? "").split("助手笔记里的一条：\n").pop() ?? "";
     return choice(names, note.includes(ERRAND_POINTED) ? "pointed" : "unrelated");
   }
+  if (question?.type === "choice" && text.includes("就 text 这一条来说") && routeLatest(state).includes(ERRAND_SETTLED)) return choice(names, "done");
   if (question?.type !== "noul") return null;
   if (text.includes("要办好 instruction 交代的这件事")) return { noul: SURE };
   if (text.includes("对方知道了会对这件事有帮助")) return { noul: 0.05 };
