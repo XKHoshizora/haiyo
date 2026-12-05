@@ -911,7 +911,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   const [open, setOpen] = useState(() => new Set());
   /** 各接口地址 open (folded to its summary otherwise). */
   const [interfacesOpen, setInterfacesOpen] = useState(false);
-  /** What 检测接口 found for the addresses and key as they are now (`[{protocol, result}]`), or null. */
+  /** What 检测接口 found (`found`: `[{protocol, result}]`) and what it was asked about (`inputs`, `detectionInputs()`), or null. */
   const [detection, setDetection] = useState(null);
   /** Why a save stopped at detection, or why detection could not be asked: the next step, in a sentence. */
   const [detectStop, setDetectStop] = useState("");
@@ -944,6 +944,8 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     edits.current += 1;
   };
   useEffect(() => edited, []);
+  /** How many times the key was edited: what a detection was asked with, without the key. */
+  const keyEdits = useRef(0);
 
   const address = f.baseUrl.trim();
   const addressChanged = editing && address !== provider.baseUrl;
@@ -1046,6 +1048,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   const onKey = (event) => {
     const value = event.target.value;
     edited();
+    keyEdits.current += 1;
     remember(value);
     setKey({ given: value.trim() !== "", problem: value.trim() ? keyFormatProblem(value) : "" });
     setKeyCleared(false);
@@ -1122,6 +1125,9 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       return [];
     });
 
+  /** What a detection when adding is asked about, the key as the count of its edits (never the key itself). */
+  const detectionInputs = () => JSON.stringify([address, typedOwnAddresses(), keyEdits.current]);
+
   /**
    * 检测接口 (design §4): adding, or editing with a new key typed, the typed key to the typed addresses only; editing without
    * one, the saved key, with what was typed over the saved addresses. What is present is ticked when adding. Resolves with
@@ -1139,25 +1145,29 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       editing && !apiKey
         ? { providerId: provider.id, ...(addressChanged ? { baseUrl: address } : {}), overrides: ownOverSaved() }
         : { baseUrl: address, apiKey, overrides: typedOwnAddresses() };
+    const inputs = detectionInputs();
     setDetectStop("");
     const asked = edits.current;
     const res = await run("detect", () => settled(actions.detectInterfaces(request)), () => "");
     // Edited (or left) meanwhile: the answer is about what is no longer typed, and is dropped.
     if (edits.current !== asked) return null;
+    if (res.ok || res.error?.code !== "busy_here") {
+      // This detection's answer replaces the last one's, ticks included (the owner's own ticks stay), also when it failed.
+      const present = res.ok ? (res.value?.detected ?? []).filter((d) => d.result === "present").map((d) => d.protocol) : [];
+      setDetection(res.ok ? { found: res.value?.detected ?? [], inputs } : null);
+      if (!editing) {
+        setF((cur) => {
+          const own = cur.ticks.filter((p) => !cur.autoTicks.includes(p));
+          const added = present.filter((p) => !own.includes(p));
+          return { ...cur, ticks: inOrder([...own, ...added]), autoTicks: added };
+        });
+      }
+    }
     if (!res.ok) {
       if (res.error?.code !== "busy_here") setDetectStop(refusalText(res.error));
       return null;
     }
-    const found = res.value?.detected ?? [];
-    setDetection(found);
-    if (!editing) {
-      const present = found.filter((d) => d.result === "present").map((d) => d.protocol);
-      setF((cur) => {
-        const added = present.filter((p) => !cur.ticks.includes(p));
-        return { ...cur, ticks: inOrder([...cur.ticks, ...added]), autoTicks: [...cur.autoTicks, ...added] };
-      });
-    }
-    return found;
+    return res.value?.detected ?? [];
   };
 
   const addModel = () => {
@@ -1197,17 +1207,21 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     // The save is of the form as it is now: what is sent is taken here, and an edit while detection is asked stops it.
     const asked = edits.current;
     const typed = { name: f.name.trim(), baseUrl: address, apiKey: keyRef.current.value.trim() };
+    // Detection runs once for what is typed (§4, §11), unless it already ran for exactly that; what it finds present is added to
+    // the ticks made by hand. Nothing ticked then stops the save with the next step (§4: nothing is saved as Chat by default).
     let ticks = inOrder(f.ticks);
-    // Nothing ticked: detection decides (pressed before, or now); nothing present stops the save with the next step (§4: nothing is saved as Chat by default).
+    let found = detection?.inputs === detectionInputs() ? detection.found : null;
+    if (found === null) {
+      found = await detect();
+      if (edits.current !== asked) return;
+      const own = f.ticks.filter((p) => !f.autoTicks.includes(p));
+      ticks = inOrder([...new Set([...own, ...(found ?? []).filter((d) => d.result === "present").map((d) => d.protocol)])]);
+    }
     if (ticks.length === 0) {
-      const found = detection ?? (await detect());
-      if (edits.current !== asked || !found) return;
-      ticks = inOrder(found.filter((d) => d.result === "present").map((d) => d.protocol));
-      if (ticks.length === 0) {
-        setDetectStop(found.some((d) => d.result === "key_refused") ? KEY_REFUSED_ON_DETECT : NONE_DETECTED);
-        setInterfacesOpen(true);
-        return;
-      }
+      // (Detection refused: its own sentence is already shown.)
+      if (found) setDetectStop(found.some((d) => d.result === "key_refused") ? KEY_REFUSED_ON_DETECT : NONE_DETECTED);
+      setInterfacesOpen(true);
+      return;
     }
     const overrides = ticks.filter((p) => ownOf(p) !== null).map((p) => ({ protocol: p, baseUrl: ownOf(p) }));
     const body = { ...typed, interfaces: ticks, ...(overrides.length > 0 ? { overrides } : {}) };
@@ -1377,7 +1391,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   };
 
   const ticked = inOrder(f.ticks);
-  const detectionLine = detection?.map((d) => `${protocolLabel(d.protocol)} ${DETECTION_WORDS[d.result]}`).join(" · ");
+  const detectionLine = detection?.found.map((d) => `${protocolLabel(d.protocol)} ${DETECTION_WORDS[d.result]}`).join(" · ");
 
   return (
     <section className="page" aria-label={editing ? "编辑模型供应商" : "添加模型供应商"}>
@@ -1436,7 +1450,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
                   own={f.own[p]}
                   ownError={touched ? (ownErrors[p] ?? "") : ""}
                   address={rowAddress(p)}
-                  detected={detection?.find((d) => d.protocol === p)?.result ?? null}
+                  detected={detection?.found.find((d) => d.protocol === p)?.result ?? null}
                   test={editing && savedTicks.includes(p) ? { providerId: provider.id, model: testModelFor(p), run, busy, disabled: unsaved } : null}
                   stamp={testStamp}
                   onTick={() => toggleTick(p)}

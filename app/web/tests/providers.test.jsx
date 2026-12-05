@@ -367,7 +367,9 @@ describe("adding a provider", () => {
     expect(keyBox().value).toBe("");
     expect(mainText()).toContain("…6789");
     expect(document.documentElement.outerHTML).not.toContain(KEY);
-    expect(occurrences(sentAnywhere(app.api), KEY)).toBe(1);
+    // Once per request: the first save's detection (design §11: a tick by hand does not skip it), and the save.
+    expect(app.api.detectInterfaces).toHaveBeenCalledTimes(1);
+    expect(occurrences(sentAnywhere(app.api), KEY)).toBe(2);
     await click(within(dialog()).getByRole("button", { name: "关闭" }));
     await click(inMain().getByRole("button", { name: /返回/ }));
     expect(providerRow("我的 Claude").textContent).toContain("…6789");
@@ -2451,6 +2453,67 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
         await click(inMain().getByRole("button", { name: "检测接口" }));
         expect(app.api.detectInterfaces.mock.calls[0][0].overrides).toEqual([{ protocol: "anthropic", baseUrl: "https://other.example/custom#" }]);
+      });
+    });
+
+    describe("6. the first save detects once for what is typed; a new detection replaces the ticks the last one made", () => {
+      it("a tick made by hand does not skip it: it is kept, and what is present is added", async () => {
+        const detectInterfaces = vi.fn(async () => detected("present", "not_detected", "not_detected", "not_detected"));
+        const app = await startAdding({ detectInterfaces });
+        await tickInterface("Gemini API");
+        await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+        expect(detectInterfaces).toHaveBeenCalledTimes(1);
+        expect(app.api.createProvider).toHaveBeenCalledWith({ name: "中转站", baseUrl: "https://relay.example/v1", apiKey: KEY, interfaces: ["openai_chat", "gemini"] });
+      });
+
+      it("detected already for exactly what is typed: not asked again (a tick by hand since changes nothing it was asked)", async () => {
+        const detectInterfaces = vi.fn(async () => detected("present", "not_detected", "not_detected", "not_detected"));
+        const app = await startAdding({ detectInterfaces });
+        await click(inMain().getByRole("button", { name: "检测接口" }));
+        await tickInterface("Gemini API");
+        await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+        expect(detectInterfaces).toHaveBeenCalledTimes(1);
+        expect(app.api.createProvider.mock.calls[0][0].interfaces).toEqual(["openai_chat", "gemini"]);
+      });
+
+      it("detected for an address since changed: asked again for the new one", async () => {
+        const detectInterfaces = vi.fn(async () => detected("present", "not_detected", "not_detected", "not_detected"));
+        const app = await startAdding({ detectInterfaces });
+        await click(inMain().getByRole("button", { name: "检测接口" }));
+        await tickInterface("Gemini API");
+        type("地址", "https://relay.example/v2");
+        await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+        expect(detectInterfaces).toHaveBeenCalledTimes(2);
+        expect(app.api.createProvider.mock.calls[0][0].interfaces).toEqual(["openai_chat", "gemini"]);
+      });
+
+      it("检测接口 again: the ticks the last detection made are replaced by this one's, also when it fails; the owner's stay", async () => {
+        const detectInterfaces = vi.fn(async () => detected("not_detected", "not_detected", "present", "not_detected"));
+        detectInterfaces.mockResolvedValueOnce(detected("present", "present", "not_detected", "not_detected"));
+        await startAdding({ detectInterfaces });
+        await openInterfaces();
+        await click(interfaceBox("Gemini API"));
+        await click(inMain().getByRole("button", { name: "检测接口" }));
+        expect(ticks()).toEqual([true, true, false, true]);
+        await click(inMain().getByRole("button", { name: "检测接口" }));
+        expect(ticks()).toEqual([false, false, true, true]);
+        detectInterfaces.mockRejectedValueOnce(apiError(429, "rate_limited"));
+        await click(inMain().getByRole("button", { name: "检测接口" }));
+        expect(ticks()).toEqual([false, false, false, true]);
+        expect(detectLine()).toBeNull();
+      });
+
+      it("the first save's detection refused (not answered): ticks made by hand are saved; with none, it stops with why", async () => {
+        const detectInterfaces = vi.fn(async () => {
+          throw apiError(429, "rate_limited");
+        });
+        const app = await startAdding({ detectInterfaces });
+        await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+        expect(app.api.createProvider).not.toHaveBeenCalled();
+        expect(inMain().getAllByRole("alert").length).toBeGreaterThan(0);
+        await tickInterface("Anthropic Messages");
+        await click(inMain().getByRole("button", { name: "保存并选择模型" }));
+        expect(app.api.createProvider.mock.calls[0][0].interfaces).toEqual(["anthropic"]);
       });
     });
 
