@@ -231,12 +231,21 @@ const formModel = (m) => ({
   reported: m.reasoning ? modelLevels(m.reportedLevels) : null,
   ...(typeof m.tools === "boolean" ? { tools: m.tools, loadedTools: m.tools } : {}),
   ...reportedOf(m),
+  // What replies through its interface learned of tools (design §8, read-only, never sent): beside the owner's `tools`, which wins.
+  ...(typeof m.learnedTools === "boolean" ? { learnedTools: m.learnedTools } : {}),
   // 高级 › 接口 (design §3, §10): the interface its owner chose (null: 自动; a migration's pin is no choice of theirs), sent only
   // when changed from what was loaded; and how it is called now, as the service said, for its row.
   iface: ownChoice(m),
   loadedIface: ownChoice(m),
   route: { via: m.via ?? null, basis: m.basis ?? null, unavailable: m.unavailable ?? null, declared: m.declared ?? [], interfaceBy: m.interfaceBy ?? null },
 });
+/**
+ * A model as its 工具 mark reads it (design §8: the owner's `tools`, else what was learned on its interface, else the catalogue's
+ * word): learned, without an owner's word, it stands in for `tools` — for the mark only, never sent.
+ */
+const withLearnedTools = (m) => (typeof m.tools !== "boolean" && typeof m.learnedTools === "boolean" ? { ...m, tools: m.learnedTools } : m);
+/** The 会用工具 helper of a model learned unable on its interface, with no word of its owner's. */
+const LEARNED_TOOLS_OFF = "用的时候发现它不会用工具，现在不让它用。确定会用就勾上。";
 /** The interface a saved model's owner chose for it, or null (自动). */
 const ownChoice = (m) => (m.interfaceBy === "owner" && typeof m.interface === "string" ? m.interface : null);
 /** A model new to the form (typed by hand, or from the list): 自动, and nothing said yet of how it is called. */
@@ -359,9 +368,19 @@ function useConnectionTest(providerId, model, run, protocol = undefined, key = "
   return { result, test, clear };
 }
 
+/**
+ * The saved model 测试 says hi to through `protocol` (none: through the interface a reply would use): the first whose `via` is that (or
+ * any) interface. A model that cannot be called (no `via`) never is (design §11); none: undefined, and the model list is asked for.
+ * An answer of before several interfaces (no `endpoints`) says nothing of `via`: its first model, through its one interface.
+ */
+function testModelOf(provider, protocol = undefined) {
+  if (!Array.isArray(provider?.endpoints)) return provider?.models[0]?.name;
+  return provider.models.find((m) => typeof m.via === "string" && (protocol === undefined || m.via === protocol))?.name;
+}
+
 function ProviderRow({ provider, onEdit, onDelete }) {
   const { busy, run } = useAction();
-  const { result, test } = useConnectionTest(provider.id, provider.models[0]?.name, run);
+  const { result, test } = useConnectionTest(provider.id, testModelOf(provider), run);
   const count = provider.models.length;
   return (
     <li>
@@ -466,7 +485,7 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
   const after = shownContext !== null ? [`上下文 ${grouped(shownContext)}${context === null ? "（默认）" : ""}`] : [];
   // What it can do is the marks' (the picker's own); what they cannot say stays here: the thinking levels it is used with, its context.
   const thinking = model.reasoning ? `思考档位：${model.levels ? model.levels.map(levelLabel).join("、") : "全部"}` : null;
-  const marks = abilityMarks(model);
+  const marks = abilityMarks(withLearnedTools(model));
   // A box of the unknown model's levels: ticked while the level is in use (no list: every level). All five ticked is every level again
   // (nothing stored); the last ticked one stays (a model that thinks has a level — none at all is 支持思考 unticked).
   const levelUsed = (level) => model.levels === null || model.levels.includes(level);
@@ -527,7 +546,9 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
   // what the row already shows: for a model the catalogue reports — marked 工具 as it is — that word is "it cannot" (unticked,
   // as its helper says), and yes on the click after; for a model nothing is reported of it is yes. By mouse, touch or Space alike.
   const toolsKnown = typeof model.tools === "boolean";
-  const clickTools = () => onChange({ ...model, tools: toolsKnown ? !model.tools : model.reportedTools !== true });
+  // Learned unable on its interface: not offered tools now, so the first click says yes (the owner's word, which wins).
+  const learnedOff = !toolsKnown && model.learnedTools === false;
+  const clickTools = () => onChange({ ...model, tools: toolsKnown ? !model.tools : learnedOff || model.reportedTools !== true });
   const route = routeLine(model.route);
   // 高级 › 接口: 自动, or one of the interfaces ticked in the form; the one chosen before stays offered when it is no longer ticked.
   const choices = [...interfaces, ...(model.iface && !interfaces.includes(model.iface) ? [model.iface] : [])];
@@ -594,7 +615,11 @@ function ModelRow({ model, open, error, defaults, interfaces, onToggle, onChange
               </label>
               {!toolsKnown && (
                 <small id={`${panelId}-tools-unknown`} className="tools-unknown">
-                  {model.reportedTools === true ? "资料显示它会用工具，会先让它试着用。确定不会就点一下取消。" : "还不确定，会先让它试着用。确定会用就勾上，确定不会就取消。"}
+                  {learnedOff
+                    ? LEARNED_TOOLS_OFF
+                    : model.reportedTools === true
+                      ? "资料显示它会用工具，会先让它试着用。确定不会就点一下取消。"
+                      : "还不确定，会先让它试着用。确定会用就勾上，确定不会就取消。"}
                 </small>
               )}
             </fieldset>
@@ -631,7 +656,7 @@ function SyncRow({ model, added, stored, full, onAdd, onRemove }) {
   const label = model.label && model.label.toLowerCase() !== model.name.toLowerCase() ? model.label : null;
   // What the list says the model can do: the picker's own marks (工具 here is only what the catalogue reports: a listed row stores nothing).
   // One it is already saved as (`stored`: the form's model) adds what is stored of its tools, so a model turned off shows no 工具 here either.
-  const marks = abilityMarks(typeof stored?.tools === "boolean" ? { ...model, tools: stored.tools } : model);
+  const marks = abilityMarks(stored ? withLearnedTools({ ...model, tools: stored.tools, learnedTools: stored.learnedTools }) : model);
   return (
     <li>
       <div className="member-body">
@@ -1123,11 +1148,8 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       return { ...cur, own };
     });
   };
-  /** The first saved model a reply sends through `p` (an answer of before several interfaces: its one interface's), for its 测试. */
-  const testModelFor = (p) => {
-    const only = saved.length === 1 ? saved[0].protocol : null;
-    return provider?.models.find((m) => (m.via ?? only) === p)?.name;
-  };
+  /** The first saved model a reply sends through `p`, for its 测试 (`testModelOf`). */
+  const testModelFor = (p) => testModelOf(provider, p);
 
   /**
    * The own addresses of the ticked interfaces, for a detection with the typed key (§4: to the typed addresses only), each as its row

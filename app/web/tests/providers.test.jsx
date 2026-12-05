@@ -2635,6 +2635,59 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       });
     });
 
+    describe("8. 测试 never calls a model that cannot be called", () => {
+      it("the list's 测试连接: the first saved model that has an interface, else the model list", async () => {
+        const testProvider = vi.fn(async (_id, model) => (model === undefined ? { ok: true, mode: "list", latencyMs: 300 } : { ok: true, mode: "chat", latencyMs: 812 }));
+        const off = m("o9-pro", { unavailable: "interface_off", declared: ["openai_responses"] });
+        await openProviders({ providers: [relayOf({ models: [off, m("claude-x", { via: "anthropic", basis: "family" })] })], api: { testProvider } });
+        await click(inRow("中转站").getByRole("button", { name: "测试连接" }));
+        expect(testProvider.mock.calls[0].slice(0, 2)).toEqual([P1, "claude-x"]);
+        cleanup();
+        const listOnly = vi.fn(async () => ({ ok: true, mode: "list", latencyMs: 300 }));
+        await openProviders({ providers: [relayOf({ models: [off] })], api: { testProvider: listOnly } });
+        await click(inRow("中转站").getByRole("button", { name: "测试连接" }));
+        expect(listOnly.mock.calls[0].slice(0, 2)).toEqual([P1, undefined]);
+      });
+
+      it("a row's 测试 on a provider of one interface: an unavailable model is not called; its model list is asked for", async () => {
+        const testProvider = vi.fn(async () => ({ ok: true, mode: "list", protocol: "anthropic", latencyMs: 300 }));
+        await openEdit(relayOf({ models: [m("o9-pro", { unavailable: "address_changed" })] }), { testProvider });
+        await openInterfaces();
+        await click(inMain().getByRole("button", { name: "测试：Anthropic Messages" }));
+        expect(testProvider.mock.calls[0]).toEqual([P1, undefined, "anthropic"]);
+      });
+    });
+
+    it("9. what a reply learned of tools on a model's interface (learnedTools: false) hides the catalogue's 工具; the owner's own word stays apart", async () => {
+      const LEARNED_OFF = "用的时候发现它不会用工具，现在不让它用。确定会用就勾上。";
+      const app = await openEdit(
+        relayOf({
+          endpoints: [ep("openai_chat")],
+          models: [
+            m("deepseek-chat", { via: "openai_chat", basis: "family", reportedTools: true, learnedTools: false }),
+            m("deepseek-reasoner", { via: "openai_chat", basis: "family", tools: true, reportedTools: true, learnedTools: false }),
+          ],
+        }),
+        { listProviderModels: vi.fn(async () => ({ ok: true, listed: [{ name: "deepseek-chat", vision: false, pdf: false, reasoning: false, chat: true, known: true, reportedTools: true, added: true, via: "openai_chat" }], listingRev: 1 })) },
+      );
+      const marks = (name) => [...modelRow(name).querySelectorAll(".model-mark")].map((x) => x.querySelector(".model-mark-text")?.textContent ?? x.textContent);
+      expect(marks("deepseek-chat")).toEqual([]);
+      expect(marks("deepseek-reasoner")).toEqual(["工具"]);
+      await click(within(modelRow("deepseek-chat")).getByRole("button", { name: "高级设置：deepseek-chat" }));
+      const box = within(modelRow("deepseek-chat")).getByLabelText("会用工具（查聊天记录、看文件）");
+      expect([box.checked, box.indeterminate]).toEqual([false, true]);
+      expect(within(modelRow("deepseek-chat")).getByText(LEARNED_OFF)).toBeTruthy();
+      await click(inMain().getByRole("button", { name: "同步模型" }));
+      const syncMarks = [...within(dialog()).getByText("deepseek-chat", { selector: "strong" }).closest("li").querySelectorAll(".model-mark")];
+      expect(syncMarks.map((x) => x.textContent)).not.toContain("工具");
+      await click(within(dialog()).getByRole("button", { name: "关闭" }));
+      fireEvent.click(within(modelRow("deepseek-chat")).getByLabelText("会用工具（查聊天记录、看文件）"));
+      await flush();
+      expect(within(modelRow("deepseek-chat")).getByLabelText("会用工具（查聊天记录、看文件）").checked).toBe(true);
+      await save();
+      expect(app.api.patchProvider.mock.calls[0][1].models[0]).toEqual({ name: "deepseek-chat", vision: false, pdf: false, reasoning: false, contextTokens: 64000, tools: true });
+    });
+
     it("4. a key brought back by Back and Forward is in the field only; the question's 取消 drops it everywhere: the field, the page, the draft", async () => {
       const stepHistory = (move) =>
         act(async () => {
