@@ -125,7 +125,7 @@ describe("ERRANDS", () => {
     expect(Object.keys(RANGES).length + 5).toBe(Object.keys(DEFAULTS).length);
   });
 
-  test("the ten measured thresholds default to their measured values, the others read null (a closed gate); each takes null or a number from 0 to 1", () => {
+  test("the eleven measured thresholds default to their measured values, the others read null (a closed gate); each takes null or a number from 0 to 1", () => {
     const c = loadConfig({ ...base }).errands;
     const MEASURED = {
       intentAt: 0.4,
@@ -139,6 +139,8 @@ describe("ERRANDS", () => {
       routeDoneAt: 0.3,
       routeCirclesAt: 0.25,
       consultsAt: 0.85,
+      // J2, measured by the controller (calibration.md, continues).
+      continuesAt: 0.95,
     } as const;
     for (const k of THRESHOLDS) expect(c[k], k).toBe(k in MEASURED ? MEASURED[k as keyof typeof MEASURED] : null);
     expect(errands({ intentAt: 0.7, routeReplyNoAt: 0.2, routeReplyAt: 0.6 })).toMatchObject({ intentAt: 0.7, routeReplyNoAt: 0.2, routeReplyAt: 0.6 });

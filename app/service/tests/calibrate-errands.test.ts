@@ -867,11 +867,11 @@ describe("calibrate-errands --check", () => {
     expect(unrecorded.out).toContain("[threshold] config.ts 的 routeReplyAt 默认值是 0.73");
     expect(unrecorded.out).toContain("（ROUTE，hash ");
     expect(unrecorded.status).toBe(1);
-    // The real config.ts: its ten measured thresholds (the routing six since I3's flip) are read from the schema and compared with
-    // calibration.md.
+    // The real config.ts: its eleven measured thresholds (the routing six since I3's flip, continuesAt since J2's measurement) are
+    // read from the schema and compared with calibration.md.
     const real = run(join(SERVICE, "..", ".."), "--check");
     expect(real.out, real.out).toContain(
-      "[threshold] config.ts 设定了 intentAt, typedAt, namedAt, revealsAt, routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt。",
+      "[threshold] config.ts 设定了 intentAt, typedAt, namedAt, revealsAt, routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt, continuesAt。",
     );
     expect(real.status, real.out).toBe(0);
   });
@@ -2616,8 +2616,9 @@ describe("the continuation bench (J2)", () => {
         done({ code: e ? Number(e.code ?? 1) : 0, out: `${stdout}${stderr}` }),
       );
     });
-  /** A whole CONTINUES answer as tags for the scripted judge: P(answer) = p, the rest on ack_only. */
-  const tags = (p: number) => `continues.answer=${p} continues.ack_only=${Math.round((1 - p) * 100) / 100} continues.to_assistant=0 continues.new_topic=0 continues.forbid=0`;
+  /** A whole CONTINUES answer as tags for the scripted judge: P(answer) = p, the rest on ack_only — all seven options. */
+  const tags = (p: number) =>
+    `continues.answer=${p} continues.ack_only=${Math.round((1 - p) * 100) / 100} continues.to_assistant=0 continues.new_topic=0 continues.forbid=0 continues.other_person=0 continues.later=0`;
 
   it("--measure continues: one call per item, the CONTINUES choice over { report, said }, tuning part only; a cut-off answer is no answer; continuesAt the lowest step with zero wrong pass; the placeholder replaced; the held-out part waits for C1, C2", async () => {
     const { root, c } = checkout();
