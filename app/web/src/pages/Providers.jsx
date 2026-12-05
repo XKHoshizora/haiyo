@@ -1088,6 +1088,27 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   };
 
   /**
+   * The own addresses of the ticked interfaces, for a detection with the typed key (§4: to the typed addresses only), each as its row
+   * shows it: a saved one untouched is its effective address used as typed (`#`: as stored, no version appended again).
+   */
+  const typedOwnAddresses = () =>
+    inOrder(f.ticks)
+      .filter((p) => ownOf(p) !== null)
+      .map((p) => ({ protocol: p, baseUrl: f.own[p] === savedOwn[p] ? `${savedOwn[p]}#` : ownOf(p) }));
+  /**
+   * For a detection with the saved key, what differs from the saved own addresses: a new or changed one as typed, and none
+   * (null: the interface's derived address) where a saved one was cleared or its row unticked, so it is not asked there.
+   */
+  const ownOverSaved = () =>
+    ENDPOINT_ORDER.flatMap((p) => {
+      const on = f.ticks.includes(p);
+      const own = on ? ownOf(p) : null;
+      if (own !== null && own !== (savedOwn[p] ?? null)) return [{ protocol: p, baseUrl: own }];
+      if (own === null && savedOwn[p] !== undefined) return [{ protocol: p, baseUrl: null }];
+      return [];
+    });
+
+  /**
    * 检测接口 (design §4): adding, or editing with a new key typed, the typed key to the typed addresses only; editing without
    * one, the saved key, with what was typed over the saved addresses. What is present is ticked when adding. Resolves with
    * what was found, or null (nothing asked: a field is wrong, or the request was refused, which is said).
@@ -1100,11 +1121,10 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       focusInvalid(formRef.current);
       return null;
     }
-    const typedOwn = inOrder(f.ticks).filter((p) => ownOf(p) !== null).map((p) => ({ protocol: p, baseUrl: ownOf(p) }));
     const request =
       editing && !apiKey
-        ? { providerId: provider.id, ...(addressChanged ? { baseUrl: address } : {}), overrides: ownChanges.map((p) => ({ protocol: p, baseUrl: ownOf(p) })) }
-        : { baseUrl: address, apiKey, overrides: typedOwn };
+        ? { providerId: provider.id, ...(addressChanged ? { baseUrl: address } : {}), overrides: ownOverSaved() }
+        : { baseUrl: address, apiKey, overrides: typedOwnAddresses() };
     setDetectStop("");
     const asked = edits.current;
     const res = await run("detect", () => settled(actions.detectInterfaces(request)), () => "");

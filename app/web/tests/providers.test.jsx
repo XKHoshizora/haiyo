@@ -2389,5 +2389,49 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         expect(app.api.createProvider).not.toHaveBeenCalled();
       });
     });
+
+    describe("2–3. what detection is sent of the own addresses", () => {
+      const withOwn = () => relayOf({ endpoints: [ep("openai_chat"), ep("anthropic", "https://other.example/custom", true), ep("gemini", "https://g.example/v1beta", true)] });
+
+      it("with a new key, a saved own address goes as the row shows it (used as typed: no version added)", async () => {
+        const app = await openEdit(withOwn());
+        await openInterfaces();
+        expect(addressOf("Anthropic Messages")).toBe("https://other.example/custom/messages");
+        fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
+        await click(inMain().getByRole("button", { name: "检测接口" }));
+        expect(app.api.detectInterfaces).toHaveBeenCalledWith({
+          baseUrl: RELAY,
+          apiKey: NEW_KEY,
+          overrides: [
+            { protocol: "anthropic", baseUrl: "https://other.example/custom#" },
+            { protocol: "gemini", baseUrl: "https://g.example/v1beta#" },
+          ],
+        });
+      });
+
+      it("with the saved key, an own address cleared, or its row unticked, is sent as none (null): it is not asked there", async () => {
+        const app = await openEdit(withOwn());
+        await openInterfaces();
+        await click(within(interfaceRow("Anthropic Messages")).getByRole("button", { name: "清除：Anthropic Messages" }));
+        await click(interfaceBox("Anthropic Messages"));
+        await click(interfaceBox("Gemini API"));
+        await click(inMain().getByRole("button", { name: "检测接口" }));
+        expect(app.api.detectProviderInterfaces).toHaveBeenLastCalledWith(P1, {
+          overrides: [
+            { protocol: "anthropic", baseUrl: null },
+            { protocol: "gemini", baseUrl: null },
+          ],
+        });
+      });
+
+      it("with a new key, an unticked row's own address is not sent", async () => {
+        const app = await openEdit(withOwn());
+        await openInterfaces();
+        await click(interfaceBox("Gemini API"));
+        fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
+        await click(inMain().getByRole("button", { name: "检测接口" }));
+        expect(app.api.detectInterfaces.mock.calls[0][0].overrides).toEqual([{ protocol: "anthropic", baseUrl: "https://other.example/custom#" }]);
+      });
+    });
   });
 });
