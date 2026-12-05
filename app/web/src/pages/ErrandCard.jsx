@@ -31,10 +31,11 @@ import {
   notesChipText,
   openingLead,
   sentLine,
+  supplementLead,
   vaultChipText,
 } from "../data/errandCopy.js";
 import { readErrandHint, writeErrandHint } from "../data/errandHint.js";
-import { personTargetOf } from "../data/personErrand.js";
+import { personTargetOf, supplementOf } from "../data/personErrand.js";
 import { Check, ChevronRight, Info, Lock, X } from "../icons.js";
 import { isMyAgent, nameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
@@ -366,6 +367,10 @@ export function ErrandCard({ msg, conv }) {
   const left = useSecondsLeft(card.state === "holding" ? card.holdUntil : null);
   // An ending held for the errand (its line) stands over a copy of the card that did not follow: nothing is offered again.
   const ended = card.state === "ended" || errandEnded(conv, errandId);
+  // X's supplement held on an open card to a friend (the integrated fix round, C): its own preview — X's words, the countdown, the bar,
+  // 撤回 and 立即发送 (the opening's routes) — while its window runs.
+  const supplement = card.state === "open" && !ended ? supplementOf(card) : null;
+  const supplementLeft = useSecondsLeft(supplement ? supplement.holdUntil : null);
   // The window runs: the countdown, 撤回 and 这次别说 (none once it is over: the service posts the opening now).
   const holding = !ended && card.state === "holding" && left > 0;
   const drawn = (card.target && typeof card.target === "object") || typeof card.targetName === "string";
@@ -392,6 +397,10 @@ export function ErrandCard({ msg, conv }) {
   // 立即发送 (the owner's request of 2026-11-30): beside 撤回, the row's one primary action; it names the card version shown.
   const sendOffered = holding && offered && pressed !== "withdraw" && Number.isSafeInteger(card.version);
   const endOffered = sentTo !== null && card.state === "open" && !ended && offered && pressed !== "end";
+  // (A press on a supplement is keyed by its window: a later supplement is offered its own buttons.)
+  const supplementKey = supplement ? `supplement:${supplement.holdUntil}` : null;
+  const supplementHeld = supplement !== null && supplementLeft > 0;
+  const supplementOffered = supplementHeld && offered && pressed !== supplementKey && Number.isSafeInteger(card.version);
   // The service keeps the window and settles a race (two tabs): a press made past the window by its clock sends nothing, and a refused one
   // — whatever the reason — fetches the card's true state, so no stale control is left (fix round 1, finding 4).
   const refresh = () => actions.refreshMessage(conv.id, msg.seq);
@@ -420,13 +429,32 @@ export function ErrandCard({ msg, conv }) {
   };
   // 立即发送: the answer carries A's card now (posted: sent; redrafting: being written again; ended: how it ended), put in place of this
   // copy by the action before the re-publish arrives; with no card in it, or on a refusal, the card's true state is fetched.
-  const sendNow = () => {
-    setTried("send");
+  const sendNow = (key = "send") => {
+    setTried(key);
     return decide(
-      "send",
+      key,
       actions.sendErrandNow(conv.id, msg.seq, errandId, card.version).then(
         (res) => {
+          if (key !== "send") setPressed(supplementKey);
           if (!res?.card) refresh();
+          cardRef.current?.focus();
+          return { ok: true };
+        },
+        (err) => {
+          refresh();
+          return { ok: false, text: socialErrorText(err) };
+        },
+      ),
+    );
+  };
+  // 撤回 of a held supplement: nothing is posted and the card stays as it was; its button goes with the answer.
+  const withdrawSupplement = () => {
+    setTried("withdraw-supplement");
+    return decide(
+      "withdraw-supplement",
+      actions.withdrawErrand(errandId).then(
+        () => {
+          setPressed(supplementKey);
           cardRef.current?.focus();
           return { ok: true };
         },
@@ -474,7 +502,7 @@ export function ErrandCard({ msg, conv }) {
           </Btn>
         )}
         {sendOffered && (
-          <Btn variant="primary" disabled={busy !== null} aria-busy={busy === "send" ? "true" : undefined} onClick={sendNow}>
+          <Btn variant="primary" disabled={busy !== null} aria-busy={busy === "send" ? "true" : undefined} onClick={() => sendNow()}>
             {busy === "send" ? "处理中…" : SEND_NOW}
           </Btn>
         )}
@@ -522,6 +550,38 @@ export function ErrandCard({ msg, conv }) {
         )}
         {listOpen && <NoteList id={listId} notes={notes} conv={conv} errandId={errandId} holding={holding} offered={offered} />}
         {holding && <HoldBar key={card.holdUntil} errandId={errandId} until={card.holdUntil} left={left} />}
+        {supplementHeld && (
+          <div className="errand-supplement">
+            <div className="errand-body">
+              <span className="sr-only errand-lead">{supplementLead(names)}</span>
+              <p className="errand-opening">{supplement.text}</p>
+            </div>
+            <HoldBar key={supplement.holdUntil} errandId={errandId} until={supplement.holdUntil} left={supplementLeft} />
+            <div className="errand-foot">
+              <span className="errand-foot-state errand-countdown">{holdingLine(supplementLeft)}</span>
+              {supplementOffered && (
+                <div className="errand-foot-actions">
+                  <Btn disabled={busy !== null} onClick={withdrawSupplement}>
+                    {busy === "withdraw-supplement" ? "处理中…" : WITHDRAW}
+                  </Btn>
+                  <Btn
+                    variant="primary"
+                    disabled={busy !== null}
+                    aria-busy={busy === "send-supplement" ? "true" : undefined}
+                    onClick={() => sendNow("send-supplement")}
+                  >
+                    {busy === "send-supplement" ? "处理中…" : SEND_NOW}
+                  </Btn>
+                </div>
+              )}
+            </div>
+            {refusal && supplementOffered && (tried === "withdraw-supplement" || tried === "send-supplement") && (
+              <p className="field-msg" role="alert">
+                {refusal}
+              </p>
+            )}
+          </div>
+        )}
         {(footState || footActions) && (
           <div className="errand-foot">
             {footState ?? <span className="errand-foot-state" />}

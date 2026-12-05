@@ -497,3 +497,46 @@ describe("(review 9) A's preview card for a friend", () => {
     expect(li(2).querySelector(".errand-head").textContent).not.toMatch(/Agent|好友/);
   });
 });
+
+// The integrated fix round, C: X's supplement to a friend held on A's open card (`card.supplement`, `{text, holdUntil}`), its own preview.
+const SUPPLEMENT = "Mei 说油钱她出一半，周六见？";
+const openCard = (supplement) =>
+  personCard({ state: "open", holdUntil: null, conversationId: SA, version: 5, supplement });
+const held = () => ({ text: SUPPLEMENT, holdUntil: new Date(NOW + 10_000).toISOString() });
+const supplementBox = (seq) => li(seq).querySelector(".errand-supplement");
+
+describe("(INT C) a held supplement on A's card to a friend", () => {
+  it("draws X's exact words, the countdown and the bar, with 撤回 and 立即发送 — the card's opening and 结束 as they were", async () => {
+    await openAX([ASK, cardMsg(2, openCard(held()))]);
+    const box = supplementBox(2);
+    expect(box).not.toBeNull();
+    expect(box.querySelector(".errand-opening").textContent).toBe(SUPPLEMENT);
+    expect(box.querySelector(".errand-countdown").textContent).toBe("10 秒后发出");
+    expect(box.querySelector(".errand-hold-bar")).not.toBeNull();
+    expect(within(box).getByRole("button", { name: "撤回" })).toBeTruthy();
+    expect(within(box).getByRole("button", { name: "立即发送" })).toBeTruthy();
+    expect(within(li(2)).getByRole("button", { name: "结束" })).toBeTruthy();
+  });
+
+  it("立即发送 sends the card's version; 撤回 withdraws the errand's supplement; each button goes with its answer", async () => {
+    const app = await openAX([ASK, cardMsg(2, openCard(held()))]);
+    await click(within(supplementBox(2)).getByRole("button", { name: "立即发送" }));
+    expect(app.api.sendErrandNow).toHaveBeenCalledWith(E1, 5);
+    expect(within(supplementBox(2)).queryByRole("button", { name: "立即发送" })).toBeNull();
+  });
+
+  it("撤回 calls the withdraw route for the errand", async () => {
+    const app = await openAX([ASK, cardMsg(2, openCard(held()))]);
+    await click(within(supplementBox(2)).getByRole("button", { name: "撤回" }));
+    expect(app.api.withdrawErrand).toHaveBeenCalledWith(E1);
+    expect(within(supplementBox(2)).queryByRole("button", { name: "撤回" })).toBeNull();
+  });
+
+  it("none held (null, absent, out of shape) or the window over → no supplement drawn", async () => {
+    for (const s of [null, undefined, { text: "", holdUntil: held().holdUntil }, { text: SUPPLEMENT, holdUntil: "soon" }, { text: SUPPLEMENT, holdUntil: new Date(NOW - 1000).toISOString() }]) {
+      cleanup();
+      await openAX([ASK, cardMsg(2, openCard(s))]);
+      expect(supplementBox(2)).toBeNull();
+    }
+  });
+});

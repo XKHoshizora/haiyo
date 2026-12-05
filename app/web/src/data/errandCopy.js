@@ -211,6 +211,8 @@ export const REPLY_TEXT_ONLY = "回复问题时只能发文字，附件请去掉
 /** The quiet tag on a message of the thread (`errandReplyOf`): whose question it belongs to; A reads 你的问题. */
 export const threadTag = (n) => `${n.a} 的问题`;
 export const THREAD_TAG_MINE = "你的问题";
+/** A's open card to a friend while X's supplement is held (its own preview, R2-6): who will add it, before X's own words. */
+export const supplementLead = (n) => `${n.x} 要补充：`;
 
 // ── Contacts
 export const CONTACTS_SENT_TITLE = "我的 Agent 发出的申请";

@@ -5,7 +5,9 @@
 //   `expiresAt` (ISO or null) and `consulting`; an Agent errand has no `targetKind` (and adds nothing here);
 // - a message of S: the opening is X's text whose wire carries `errand: { id }` (a report carries `errand` too, with `report: true`: not an
 //   opening); every message of the thread carries `errandReplyOf: <errand id>`;
-// - A's card (`system.card` of an `errand` event): `target` for a person is `{ kind: "person", id, name, handle }` (or null);
+// - A's card (`system.card` of an `errand` event): `target` for a person is `{ kind: "person", id, name, handle }` (or null); an open
+//   person card carries `supplement`: X's held supplement `{ text, holdUntil }` while its preview runs, else null (撤回 / 立即发送 are the
+//   opening's routes, 立即发送 with the card's `version`);
 // - the send request takes an optional `errandReplyOf`; a reply or a decline to a card that is not open is refused `errand_closed`;
 // - `POST /api/errands/:id/decline` (P only; its path is built in api/routes.js `declineErrand`, where every path is).
 
@@ -69,6 +71,16 @@ export function personTargetOf(card) {
   const t = card?.target;
   if (!t || typeof t !== "object" || t.kind !== "person" || typeof t.id !== "string") return null;
   return { id: t.id, name: typeof t.name === "string" ? t.name : "", handle: typeof t.handle === "string" ? t.handle : "" };
+}
+
+/**
+ * X's supplement held on A's card to a friend (the integrated fix round, C: `card.supplement`, `{ text, holdUntil }` while its preview
+ * runs, else null or absent): `{text, holdUntil}`, or null for anything out of that shape.
+ */
+export function supplementOf(card) {
+  const s = card?.supplement;
+  if (!s || typeof s !== "object" || text(s.text) === null || text(s.holdUntil) === null || Number.isNaN(Date.parse(s.holdUntil))) return null;
+  return { text: s.text, holdUntil: s.holdUntil };
 }
 
 /** A send request's body with the chip's errand (`errandReplyOf`), or the body as it was when there is none. */
