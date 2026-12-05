@@ -17,6 +17,7 @@ import { bumpCard, deliverCardIn, m2Wire, publishDelivered, republishCards, VAUL
 import { takeFinals } from "./engine.ts";
 import { endLostExtension, latestReportOf, recoverExtension, stageExtension } from "./extension.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
+import { personReach } from "./person-reach.ts";
 import type { AfterCommit } from "./seams.ts";
 import {
   addDelivery,
@@ -24,6 +25,7 @@ import {
   countMessage,
   endErrand,
   errandOfRun,
+  isPerson,
   lockErrand,
   owe,
   passExtension,
@@ -189,6 +191,7 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
       await end(t, "private");
       return "private";
     }
+    if (isPerson(e)) return postToPerson(t, e);
     const agents = await t.query<{ id: string; paused: boolean; deleted: boolean; disabled: boolean }>(
       "select principal_id as id, paused, deleted_at is not null as deleted, disabled_at is not null as disabled from agents where principal_id = any($1::uuid[])",
       [[e.initiatorId, e.targetId]],
@@ -260,6 +263,55 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
     published = { s, messages };
     return "posted";
   });
+  /**
+   * P2 (N1, N4, N9): the post of an errand to a PERSON P, after the basis and the guard as for an Agent, under the same locks (`lockForPost`
+   * took the pairs (A, P) and (X, P), S's row when P and X have one, and X's row — P has no `agents` row; `lockContacts` took nothing):
+   *  - X deleted → `unavailable (deleted)`; X disabled → `declined` (X's side); X paused → `unavailable (paused)` — as for an Agent;
+   *  - `personReach(A, X, P)` not `ok` → `endErrand(unavailable, cause unreachable, side target)`: A reads 「联系不上 {P}」 (line
+   *    `unreachable`), whatever failed;
+   *  - S = `ensureSocial(P, X)` (as it stands, or new: P and X speakers, A observer, `social_opened`) → `open`, `opened_at` → the
+   *    opening as X's text message in S (`client_txn` `errand:<id>:opening`, body `{ text, errand: { id } }`, `errand_reply_of` the errand's
+   *    id: the tag P's reply is matched by, P3) → `countMessage(initiator, next: target)` → `posted`.
+   * NOTHING is queued for the target (no turn: P answers by hand), no `received` delivery (P sees the message in S), no contact row read or
+   * written, no `agents` row required of P. `stopListening` is the Agent pair's (an older thread of X and P: none can be listening).
+   */
+  async function postToPerson(t: Tx, e: ErrandRow): Promise<PostOutcome> {
+    const x = (
+      await t.query<{ paused: boolean; deleted: boolean; disabled: boolean }>(
+        "select paused, deleted_at is not null as deleted, disabled_at is not null as disabled from agents where principal_id = $1",
+        [e.initiatorId],
+      )
+    ).rows[0];
+    if (!x || x.deleted) {
+      await end(t, "unavailable", { cause: "deleted", side: "initiator" });
+      return "unavailable";
+    }
+    if (x.disabled) {
+      await end(t, "declined", { side: "initiator" });
+      return "declined";
+    }
+    if (x.paused) {
+      await end(t, "unavailable", { cause: "paused", side: "initiator" });
+      return "unavailable";
+    }
+    if ((await personReach(t, { ownerId: e.ownerId, agentId: e.initiatorId, personId: e.targetId })) !== "ok") {
+      await end(t, "unavailable", { cause: "unreachable", side: "target" });
+      return "unavailable";
+    }
+    const social = await ensureSocial(t, e.targetId, e.initiatorId);
+    const s = social.conversationId;
+    await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
+    await t.query("update errands set conversation_id = $2, state = 'open', opened_at = now() where id = $1", [errandId, s]);
+    await touchErrand(t, errandId);
+    const opening = await insertMessage(t, s, e.initiatorId, "text", { text: e.openingText!, errand: { id: errandId } }, `errand:${errandId}:opening`, null);
+    await t.query("update messages set errand_reply_of = $2 where id = $1", [opening.id, errandId]);
+    await countMessage(t, errandId, "initiator", "target");
+    const messages = social.created
+      ? (await t.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 order by m.seq`, [s])).rows.map(toStored)
+      : [opening];
+    published = { s, messages };
+    return "posted";
+  }
   const owners = [...new Set([head.ownerId, head.targetOwnerId])];
   if (outcome === "posted" && published !== null) {
     const p: { s: string; messages: StoredMessage[] } = published;

@@ -73,7 +73,26 @@ export interface SyncConversation {
    * Errands (A8b): of an errand's thread S, to an owner observing it, its newest errand and where it stands (only while errands are on).
    * `consulting` (milestone 2, S2; D4): whose owner the thread is consulting now — only once milestone 2's wire is built (deliver.ts `m2Wire`).
    */
-  errand?: { id: string; state: ErrandState; initiatorId: string; targetId: string; nextSide: Side | null; idle: boolean; listening: boolean; consulting?: Side | null };
+  errand?: {
+    id: string;
+    state: ErrandState;
+    initiatorId: string;
+    targetId: string;
+    nextSide: Side | null;
+    idle: boolean;
+    listening: boolean;
+    consulting?: Side | null;
+    /**
+     * P2, an errand to a person only (absent for an Agent's): `targetKind` "person"; A (`ownerId`, `ownerName` as asked); X's name as asked
+     * (`agentName`); `expiresAt`, the opening's post + `ERRANDS.lifetimeHours` (null before the post); `consulting` (whose owner is asked).
+     * Shown to A (observer) and to P (a speaker of S, the target owner).
+     */
+    targetKind?: "person";
+    ownerId?: string;
+    ownerName?: string;
+    agentName?: string;
+    expiresAt?: string | null;
+  };
   /** Errands (A8b): of an own conversation, to its owner, the errands asked from it that are still live (only while errands are on). */
   errands?: Array<{ id: string; targetId: string; state: "drafting" | "holding" | "open" }>;
 }
@@ -222,7 +241,7 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
   const socialIds = conversations.rows.filter((c) => c.type === "agent_social").map((c) => c.id);
   const socialOf = await socialShapes(t, socialIds);
   const socialVerdicts = await socialCanSendMany(t, socialIds, config);
-  const errandsOf = config.errands.enabled ? await errandFields(t, me, conversations.rows.map((c) => c.id), m2Wire(built)) : { thread: new Map(), own: new Map() };
+  const errandsOf = config.errands.enabled ? await errandFields(t, me, conversations.rows.map((c) => c.id), m2Wire(built), config.errands.lifetimeHours) : { thread: new Map(), own: new Map() };
   return conversations.rows.map((c) => {
     const thread = errandsOf.thread.get(c.id);
     const own = errandsOf.own.get(c.id);
@@ -264,22 +283,62 @@ async function conversationEntries(t: Tx, me: string, config: Pick<Config, "whis
  * either. `m2` (milestone 2, S2; deliver.ts `m2Wire`): S's `errand` also says whose owner is being consulted (`consulting`, D4; only while
  * open — an End leaves the column, fix round 1, finding 4); without it the statement and the field are milestone 1's.
  */
-async function errandFields(t: Tx, me: string, ids: readonly string[], m2 = false): Promise<{ thread: Map<string, NonNullable<SyncConversation["errand"]>>; own: Map<string, NonNullable<SyncConversation["errands"]>> }> {
+async function errandFields(
+  t: Tx,
+  me: string,
+  ids: readonly string[],
+  m2 = false,
+  lifetimeHours = 0,
+): Promise<{ thread: Map<string, NonNullable<SyncConversation["errand"]>>; own: Map<string, NonNullable<SyncConversation["errands"]>> }> {
   const thread = new Map<string, NonNullable<SyncConversation["errand"]>>();
   const own = new Map<string, NonNullable<SyncConversation["errands"]>>();
   if (ids.length === 0) return { thread, own };
-  const threads = await t.query<{ conversation_id: string; id: string; state: ErrandState; initiator_id: string; target_id: string; next_side: Side | null; idle: boolean; listening: boolean; consulting?: Side | null }>(
+  // P2: an errand to a person is shown to its person P too — P is a speaker of S (not an observer) and the errand's target owner.
+  const threads = await t.query<{
+    conversation_id: string;
+    id: string;
+    state: ErrandState;
+    initiator_id: string;
+    target_id: string;
+    next_side: Side | null;
+    idle: boolean;
+    listening: boolean;
+    consulting?: Side | null;
+    person: { ownerId: string; ownerName: string; agentName: string; openedAt: string | null; consulting: Side | null } | null;
+  }>(
     `select distinct on (e.conversation_id) e.conversation_id, e.id, e.state, e.initiator_id, e.target_id, e.next_side,
-            (e.state = 'open' and e.idle_since is not null) as idle, (e.state = 'done' and coalesce(e.listening_until > now(), false)) as listening${m2 ? ", case when e.state = 'open' then e.consulting end as consulting" : ""}
+            (e.state = 'open' and e.idle_since is not null) as idle, (e.state = 'done' and coalesce(e.listening_until > now(), false)) as listening${m2 ? ", case when e.state = 'open' then e.consulting end as consulting" : ""},
+            case when e.target_kind = 'person' then json_build_object('ownerId', e.owner_id, 'ownerName', coalesce(e.owner_name, pa.display_name),
+                 'agentName', coalesce(e.initiator_name, px.display_name), 'openedAt', e.opened_at, 'consulting', case when e.state = 'open' then e.consulting end) end as person
        from errands e
-       join memberships me on me.conversation_id = e.conversation_id and me.principal_id = $1 and me.left_seq is null and me.role = 'observer'
+       join memberships me on me.conversation_id = e.conversation_id and me.principal_id = $1 and me.left_seq is null
+            and (me.role = 'observer' or (e.target_kind = 'person' and e.target_id = $1))
+       join principals pa on pa.id = e.owner_id
+       join principals px on px.id = e.initiator_id
       where e.conversation_id = any($2::uuid[]) and $1 in (e.owner_id, e.target_owner_id)
       order by e.conversation_id, e.created_at desc, e.id desc`,
     [me, ids],
   );
   for (const r of threads.rows) {
     const fields = { id: r.id, state: r.state, initiatorId: r.initiator_id, targetId: r.target_id, nextSide: r.next_side, idle: r.idle, listening: r.listening };
-    thread.set(r.conversation_id, m2 ? { ...fields, consulting: r.consulting ?? null } : fields);
+    const base = m2 ? { ...fields, consulting: r.consulting ?? null } : fields;
+    // P2: a person errand's fields (an Agent's errand: none of them — its field byte for byte as before): `targetKind`, A, X's name as
+    // asked, when it expires (the opening's post + the lifetime) and whose owner is being consulted.
+    const p = r.person;
+    thread.set(
+      r.conversation_id,
+      p === null
+        ? base
+        : {
+            ...base,
+            targetKind: "person",
+            ownerId: p.ownerId,
+            ownerName: p.ownerName,
+            agentName: p.agentName,
+            expiresAt: p.openedAt === null ? null : new Date(Date.parse(p.openedAt) + lifetimeHours * 3_600_000).toISOString(),
+            consulting: p.consulting,
+          },
+    );
   }
   const live = await t.query<{ own_conversation_id: string; id: string; target_id: string; state: "drafting" | "holding" | "open" }>(
     `select e.own_conversation_id, e.id, e.target_id, e.state from errands e

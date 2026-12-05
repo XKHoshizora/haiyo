@@ -16,6 +16,7 @@ import { acceptOpening, postOpening, withdraw, type PostDeps, type PostOutcome }
 import { createAskRoute, createRouteChecks } from "./route.ts";
 import { errandsNotBuilt, type AskRoute, type ErrandsDeps } from "./seams.ts";
 import { sweep } from "./sweep.ts";
+import { askPerson } from "./to-person.ts";
 import type { QueuedTurn } from "./types.ts";
 
 /**
@@ -158,7 +159,8 @@ export function createErrands(deps: ErrandsServiceDeps): Errands {
   };
   // J2: the continuation judgement over the service's judge (judge.ts `continues`; closed while `continuesAt` is null); a test's own kept.
   const continuation: ContinuationJudge = deps.continues ?? ((ownerId, state, o) => continues(deps, ownerId, state, o));
-  errands.ask = createAskTool({ ...deps, started, continues: continuation });
+  // P2: the real errand to a person (to-person.ts `askPerson`; only called once `BUILT.toPerson`), a test's own kept.
+  errands.ask = createAskTool({ ...deps, started, continues: continuation, askPerson: deps.askPerson ?? askPerson });
   // The sweep (A12): what a crash, a restart or a lost timer left — passes started again (tracked, not waited for), owed runs queued,
   // due holds posted, lost drafts and turns ended or queued again once, expired threads ended, the outbox healed; with either switch off,
   // only the switch condition (errands off: nothing else).

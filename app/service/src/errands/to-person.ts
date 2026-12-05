@@ -1,7 +1,18 @@
+import { calledLastMinute, lockAccounts } from "../agents/runs.ts";
+import { lockAgents } from "../agents/store.ts";
+import { lockConversation, lockConversationKeys } from "../conversations/store.ts";
 import type { Tx } from "../db.ts";
-import type { AskDeps } from "./ask.ts";
+import { lockPairs, orderedPair } from "../social/pair.ts";
+import { type AskDeps, lockInstruction } from "./ask.ts";
 import { type AskRecord, storeRecord } from "./askback.ts";
+import { extensionsBuilt } from "./basis.ts";
+import { storeAskNames } from "./deliver.ts";
+import { latestReportOf, stageExtension } from "./extension.ts";
+import { threadsReached } from "./limits.ts";
+import { personReach } from "./person-reach.ts";
 import type { Decision } from "./resolve.ts";
+import { addDelivery, lockErrand } from "./store.ts";
+import type { StoredOutcome } from "./types.ts";
 
 /**
  * Errands (托办): an errand to a PERSON — one of the owner's friends (docs/design/2026-12-04-errand-to-person.md, Revision 2). P1 built the
@@ -37,14 +48,129 @@ export interface PersonAsk {
  * (not stored, 重试 tries again). `redecided`: as `askAgent`'s — the decision made again no longer selects P; nothing was written.
  */
 export interface PersonOutcome {
-  state: "started" | "extended" | "unreachable" | "unavailable";
+  /**
+   * P2 adds: `busy` — another of A's Agents (`busyAgentId`) is asking P already (A's one live person errand to P, migration 086's index):
+   * nothing written, not stored (重试 asks again); the Agent tells its owner that that Agent is already asking P and the owner can add to it
+   * there. `limit` — A's daily numbers reached (`threadsReached`, P the target owner): nothing written, the tool stores it. `too_often` —
+   * A's calls a minute on others reached: nothing written, not stored.
+   */
+  state: "started" | "extended" | "unreachable" | "unavailable" | "busy" | "limit" | "too_often";
   redecided?: Decision;
+  /** `started` / `extended`: the errand. */
+  errandId?: string;
+  /** `busy`: the Agent of A's whose errand to P is live. */
+  busyAgentId?: string;
 }
 
 export type AskPerson = (deps: AskDeps, ask: PersonAsk) => Promise<PersonOutcome>;
 
-/** P2 replaces this. Until then an errand to a person is not built: it throws (never reached while `BUILT.toPerson` is false). */
+/** What P1 shipped behind the seam: it throws. `createErrands` passes the real one (`askPerson`); a caller that passes none gets this. */
 export const askPersonNotBuilt: AskPerson = () => Promise.reject(new Error("errands: an errand to a person is not built (P2)"));
+
+/**
+ * `askPerson` (P2; design Revision 2, R2-3, R2-6, R2-8; build notes N4, N9): A's ask, through X, of person P — built beside `askAgent`
+ * (ask.ts) and sharing its pieces (the instruction's lock, the pair locks, `threadsReached`, `stageExtension`, `storeAskNames`, the card).
+ * ONE transaction, THE LOCK ORDER:
+ *   1. the instruction's lock (`lockInstruction`: only copies of this instruction take it);
+ *   2. the pair advisory locks of (A, P) and (X, P) (`lockPairs`, in their own order — what an unfriending, a block or a bar between them
+ *      holds while it ends A's person errands, person-reach.ts `endUnreachable`);
+ *   3. A's own conversation `for key share` (the inserts' foreign keys, as `askAgent`);
+ *   4. S's row `for update`, when P and X have one (`social_pairs`);
+ *   5. X's `agents` row `for update` (P has none: a person);
+ *   6. an extended errand's row (`lockErrand`), after the Agent's row and before the account;
+ *   7. A's account (`lockAccounts`).
+ * Then:
+ *  - an instruction stored already → its outcome, nothing written;
+ *  - X deleted, paused or not A's → throws (as `askAgent`);
+ *  - R-k: the decision made again HERE (`ask.redecide`) no longer P → `unavailable` with `redecided`, nothing written;
+ *  - `personReach(A, X, P)` not `ok` → `unreachable`, whatever failed (no reason leaves it; the tool stores it);
+ *  - A's live person errand to P (at most one, 086): X's `open` one, extensions built → the extension (`extended`: staged at R + 1, bound to
+ *    the latest report it delivered to A; one not yet posted → `unavailable`); X's before its post (`drafting`, `holding`) → `unavailable`
+ *    (not stored, 重试 extends it once open); another Agent's → `busy` with that Agent;
+ *  - a new errand: A's daily numbers (`threadsReached`, P as the target owner) → `limit`, read again under A's account row; A's calls a
+ *    minute on others (`calledLastMinute`) → `too_often`;
+ *  - the errand `drafting`, `target_kind` person, `target_id = target_owner_id = P`, `strong` (A named the friend), no S, the opening owed,
+ *    its four names (`storeAskNames`: P twice), the instruction `started` (`storePersonInstruction`), A's card into the outbox.
+ * No `agent_contacts` row is read as a ground or written; nothing of P's side exists until the post. After commit, `started` / `extended`
+ * → `deps.started` (the notes pass; the acceptance holds it 10 s, the target owner not A — opening.ts `acceptOpening`). Nothing logged here.
+ */
+export const askPerson: AskPerson = async (deps, ask) => {
+  const { config } = deps;
+  let wrote = false as boolean;
+  const out = await deps.db.tx(async (t): Promise<PersonOutcome> => {
+    wrote = false;
+    await lockInstruction(t, ask.ownConversationId, ask.maxSeq);
+    await lockPairs(t, [
+      [ask.ownerId, ask.personId],
+      [ask.agentId, ask.personId],
+    ]);
+    await lockConversationKeys(t, [ask.ownConversationId]);
+    const [lo, hi] = orderedPair(ask.agentId, ask.personId);
+    const social = await t.query<{ conversation_id: string }>("select conversation_id from social_pairs where a_id = $1 and b_id = $2", [lo, hi]);
+    if (social.rows[0]) await lockConversation(t, social.rows[0].conversation_id);
+    await lockAgents(t, [ask.agentId]);
+
+    const stored = await t.query<{ outcome: StoredOutcome; errand_id: string | null }>(
+      "select outcome, errand_id from errand_instructions where own_conversation_id = $1 and max_seq = $2",
+      [ask.ownConversationId, ask.maxSeq],
+    );
+    const was = stored.rows[0];
+    if (was) {
+      if (was.outcome === "started" || was.outcome === "extended") return { state: was.outcome, ...(was.errand_id ? { errandId: was.errand_id } : {}) };
+      return { state: was.outcome === "limit" ? "limit" : "unreachable" };
+    }
+    const x = (
+      await t.query<{ owner_id: string; paused: boolean; deleted: boolean }>(
+        "select p.owner_id, a.paused, a.deleted_at is not null as deleted from agents a join principals p on p.id = a.principal_id where a.principal_id = $1",
+        [ask.agentId],
+      )
+    ).rows[0];
+    if (!x || x.deleted || x.paused || x.owner_id !== ask.ownerId) throw new Error("errands: the asking Agent cannot ask now");
+
+    const d = await ask.redecide(t);
+    if (d.outcome !== "person" || d.id !== ask.personId) return { state: "unavailable", redecided: d };
+    if ((await personReach(t, { ownerId: ask.ownerId, agentId: ask.agentId, personId: ask.personId })) !== "ok") return { state: "unreachable" };
+
+    const live = (
+      await t.query<{ id: string; initiator_id: string; state: string }>(
+        "select id, initiator_id, state from errands where owner_id = $1 and target_id = $2 and target_kind = 'person' and state in ('drafting', 'holding', 'open')",
+        [ask.ownerId, ask.personId],
+      )
+    ).rows[0];
+    if (live !== undefined && live.initiator_id !== ask.agentId) return { state: "busy", busyAgentId: live.initiator_id };
+    if (live !== undefined && (live.state !== "open" || !extensionsBuilt(deps.built))) return { state: "unavailable" };
+    const now = new Date();
+    if (live === undefined && (await threadsReached(t, config, ask.ownerId, ask.personId, now))) return { state: "limit" };
+
+    const thread = live === undefined ? null : await lockErrand(t, live.id);
+    await lockAccounts(t, [ask.ownerId]);
+    if (thread !== null) {
+      if (thread.state !== "open") return { state: "unavailable" };
+      if ((await stageExtension(t, thread, { callSeqs: ask.callSeqs, reportId: await latestReportOf(t, thread.id) })) === "pending") return { state: "unavailable" };
+      await storePersonInstruction(t, ask, { outcome: "extended", errandId: thread.id, revision: thread.revision + 1 });
+      wrote = true;
+      return { state: "extended", errandId: thread.id };
+    }
+    if (await threadsReached(t, config, ask.ownerId, ask.personId, now)) return { state: "limit" };
+    if ((await calledLastMinute(t, ask.ownerId)) >= config.agentCallerRunsPerMinute) return { state: "too_often" };
+
+    const inserted = await t.query<{ id: string }>(
+      `with e as (insert into errands (owner_id, initiator_id, target_id, target_owner_id, own_conversation_id, strong, state, target_kind)
+                  values ($1, $2, $3, $3, $4, true, 'drafting', 'person') returning id, revision),
+            owed as (insert into errand_owed (errand_id, side, kind, revision) select id, 'initiator', 'opening', revision from e)
+       select id from e`,
+      [ask.ownerId, ask.agentId, ask.personId, ask.ownConversationId],
+    );
+    const errandId = inserted.rows[0]!.id;
+    await storeAskNames(t, errandId);
+    await storePersonInstruction(t, ask, { outcome: "started", errandId, revision: 0 });
+    await addDelivery(t, { errandId, ownerId: ask.ownerId, agentId: ask.agentId, kind: "card" });
+    wrote = true;
+    return { state: "started", errandId };
+  });
+  if (wrote && out.errandId !== undefined) deps.started?.(out.errandId);
+  return out;
+};
 
 /**
  * The instruction of a person's ask as `askAgent` stores a selected Agent's, in the caller's transaction (P2's `askPerson`, under the

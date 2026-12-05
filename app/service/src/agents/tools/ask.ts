@@ -109,11 +109,15 @@ export const ASK_ONE_CHOICE =
 export const ASK_SEVERAL =
   "主人这次提到了不止一个要找的对象，named 里是每一个的名字和是谁。一次只能替主人去找一个，这次什么都还没发。用你自己的话告诉主人这一点，把 named 里的每一个说出来，问主人先找哪一个；其余的之后可以再让你去找。";
 
-/** P1: what `started` and `extended` mean when they went to a person (one `好友` in `named`). */
-export const ASK_NOTES_PERSON: Readonly<Record<"started" | "extended", string>> = {
+/**
+ * P1: what `started` and `extended` mean when they went to a person (one `好友` in `named`). P2: `busy` — another of the owner's Agents
+ * (the `Agent` in `named`) is asking that friend already; nothing was sent, and the owner can add to it there.
+ */
+export const ASK_NOTES_PERSON: Readonly<Record<"started" | "extended" | "busy", string>> = {
   started:
     "已经开始办了：你要替主人去问 named 里的那位好友，对方是人，不是 Agent。接下来你会另外写一段要发给对方的话，主人会先看到全文，发出前可以撤回。现在用你自己的话告诉主人，你这就去问对方（说出对方的名字），不要在这条回复里写要发的话，也不要说已经发出去了。",
   extended: "这是给正在问 named 里那位好友的那件事的补充，主人这句话会带给对方。用你自己的话告诉主人你会转告对方（说出对方的名字）。",
+  busy: "named 里的那个 Agent 已经在替主人问 named 里的那位好友了，这次什么都还没发。用你自己的话告诉主人：那个 Agent 正在问对方（说出两边的名字），想补充什么，可以去跟那个 Agent 说。",
 };
 
 /** Who an answer is about (P1; errands/ask.ts `Named`). */
@@ -137,7 +141,7 @@ function noteOf(answer: { state: AskState; reason?: string; named?: Named[] }, l
   const choices = answer.named?.length ?? 0;
   // (P1 fix round 1, A: a list is answered as the number it holds — several only while two or more are left to name.)
   if (answer.state === "ambiguous" && answer.reason === "several" && choices >= 2) return ASK_SEVERAL;
-  if ((answer.state === "started" || answer.state === "extended") && answer.named?.some((n) => n.type === "好友")) return ASK_NOTES_PERSON[answer.state];
+  if ((answer.state === "started" || answer.state === "extended" || answer.state === "busy") && answer.named?.some((n) => n.type === "好友")) return ASK_NOTES_PERSON[answer.state];
   if (answer.state === "ambiguous" && !listed) return toPerson ? ASK_AMBIGUOUS_UNLISTED_TO_PERSON : ASK_AMBIGUOUS_UNLISTED;
   if (answer.state === "ambiguous" && toPerson && choices === 1) return ASK_ONE_CHOICE;
   if (answer.state === "not_named" && answer.reason === "own_only") return ASK_NOT_NAMED_OWN;

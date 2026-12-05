@@ -110,9 +110,11 @@ export async function lockForPost(t: Tx, e: Pick<ErrandRow, "ownerId" | "targetO
 /**
  * The contacts before the errand (the plan's lock order, ruling 5), for a cross-owner errand only: the row for X on Y and Y's row for A,
  * as the add flow locks them (`for update`, by subject id). Nothing for the same owner's errand.
+ * (An errand to a person, P2: nothing either — no `agent_contacts` row is its ground, read or written (R2-2); its target is no Agent, so
+ * there is no row "of the target's" to lock. `lockForPost` locks the pairs (A, P) and (X, P), S, and X's row — P has no `agents` row.)
  */
-export async function lockContacts(t: Tx, e: Pick<ErrandRow, "ownerId" | "targetOwnerId" | "initiatorId" | "targetId">): Promise<void> {
-  if (e.targetOwnerId === e.ownerId) return;
+export async function lockContacts(t: Tx, e: Pick<ErrandRow, "ownerId" | "targetOwnerId" | "initiatorId" | "targetId"> & { targetKind?: ErrandRow["targetKind"] }): Promise<void> {
+  if (e.targetOwnerId === e.ownerId || e.targetKind === "person") return;
   await t.query("select 1 from agent_contacts where agent_id = $1 and subject_id = any($2::uuid[]) order by subject_id for update", [
     e.targetId,
     [e.initiatorId, e.ownerId],

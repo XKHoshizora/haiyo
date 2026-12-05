@@ -8,6 +8,7 @@ import type { Db, Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageBody, type MessageRow, type StoredMessage, type SystemEvent } from "../messages/model.ts";
 import { AGENT_CARD_COLUMNS, agentCardOf, type AgentCard, type AgentCardRow } from "../principals/store.ts";
+import { personReachSql } from "./person-reach.ts";
 import { discoverableSql } from "../social/reach.ts";
 import { BUILT, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
@@ -65,6 +66,8 @@ const ENDING: ReadonlySet<string> = new Set<LineCode>([
   "needs_approval",
   "unavailable_other",
   "unavailable_self",
+  // An errand to a person (P2): the person could not be reached.
+  "unreachable",
 ]);
 
 /**
@@ -738,7 +741,9 @@ export async function addAsksYou(t: Tx, errandId: string, seq: number, built: Bu
 export async function closeOpenedErrand(t: Tx, errandId: string, o: { line: TargetLineCode | null; built?: Built }): Promise<boolean> {
   const built = o.built ?? BUILT;
   if (!m2Wire(built)) return false;
-  const { rows } = await t.query<{ two: boolean }>("select target_owner_id <> owner_id as two from errands where id = $1 and opened_at is not null", [errandId]);
+  // (An errand to a person, migration 086: its target owner is the person — no second owner's final or line, N1. Read as store.ts
+  // `personSql`, target_id = target_owner_id, so that this runs on a schema before 086 too.)
+  const { rows } = await t.query<{ two: boolean }>("select target_owner_id <> owner_id and target_id <> target_owner_id as two from errands where id = $1 and opened_at is not null", [errandId]);
   const e = rows[0];
   if (!e) return false;
   // S5 K2 (S4 re-review #7): the statement that ended or settled the errand (store.ts `endErrand` / `settleErrand`) raised the card version
@@ -759,10 +764,21 @@ export async function closeOpenedErrand(t: Tx, errandId: string, o: { line: Targ
 export const ERRAND_EVENTS: ReadonlySet<string> = new Set(["errand", "errand_received", "errand_vault", "errand_line"]);
 
 /** A's card (`errand`): README "Errands", Wire shapes of the four notices. */
+/**
+ * An errand to a person's target on A's card (P2): the friend P — id, display name, handle (no `@`) — while X may still reach P (person-reach.ts
+ * `personReach`, the one rule), else null and `targetName` names P as asked.
+ */
+export interface PersonCard {
+  kind: "person";
+  id: string;
+  name: string;
+  handle: string;
+}
+
 export interface ErrandCardWire {
   state: ErrandState;
   reason: EndReason | null;
-  target: AgentCard | null;
+  target: AgentCard | PersonCard | null;
   /** Y's display name as stored with the errand (`storeAskNames`; the name now for an errand with no record; 某人 once Y is deleted). */
   targetName: string;
   opening: string | null;
@@ -957,7 +973,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
   if (notices.length === 0) return out;
   const ids = [...new Set(notices.map((m) => String(m.body.errandId)).filter((id) => UUID.test(id)))];
   if (ids.length === 0) return out;
-  const facts = await q.query<ErrandFacts & { card: AgentCardRow | null }>(
+  const facts = await q.query<ErrandFacts & { card: AgentCardRow | null; person: PersonCard | null }>(
     `select e.id, e.owner_id, e.initiator_id, e.target_id, e.target_owner_id, e.conversation_id, e.state, e.end_reason, e.end_cause, e.end_side,
             e.ended_by, e.opening_text, e.hold_until, e.revision,
             not exists (select 1 from errands o where o.owner_id = e.owner_id and (o.created_at, o.id) < (e.created_at, e.id)) as first,
@@ -971,7 +987,10 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             -- the card's stored text names Y as it was when the card was delivered.
             case when e.target_owner_id = e.owner_id or ${discoverableSql({ agent: "e.target_id", viewer: "e.owner_id", socialOn })} then
             (select row_to_json(c) from (select ${AGENT_CARD_COLUMNS} from principals ag join principals o on o.id = ag.owner_id
-                                          join agents a on a.principal_id = ag.id where ag.id = e.target_id) c) end as card${m2 ? M2_FACTS : ""}
+                                          join agents a on a.principal_id = ag.id where ag.id = e.target_id) c) end as card,
+            -- An errand to a person (P2): P's card while X may still reach P (person-reach.ts, the one rule); an Agent's errand: null.
+            case when e.target_kind = 'person' and ${personReachSql({ owner: "e.owner_id", agent: "e.initiator_id", person: "e.target_id" })} = 'ok'
+                 then json_build_object('kind', 'person', 'id', py.id, 'name', py.display_name, 'handle', py.handle::text) end as person${m2 ? M2_FACTS : ""}
        from errands e
        join principals pa on pa.id = e.owner_id
        join principals px on px.id = e.initiator_id
@@ -992,7 +1011,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
         const card: ErrandCardWire = {
           state: e.state,
           reason: shownReason(e),
-          target: e.card ? agentCardOf(e.card) : null,
+          target: e.person ?? (e.card ? agentCardOf(e.card) : null),
           // Y's name as stored with the errand (seam 5; 某人 once Y is deleted): what names Y where `target` is null.
           targetName: e.y_gone ? "某人" : (e.asked_y ?? e.y_name),
           opening: e.opening_text,

@@ -1174,7 +1174,15 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       }
       // Counted, with its state only — no name, no handle, no text.
       deps.log.info({ metric: "errand_to_person", state: out.state }, "an errand to a person was asked for");
-      if (out.state === "unavailable") return { state: "unavailable" };
+      if (out.state === "unavailable" || out.state === "too_often") return { state: out.state };
+      // P2: A's daily numbers — stored, as an Agent's `limit` (nothing about P is said).
+      if (out.state === "limit") return keep({ state: "limit" }, { reason: null, strong: true, asked: askedOf([p]), mapped: mappedBesides([p]), keys: keyRecord() }, p);
+      // P2: another of A's Agents is asking P already — not stored (重试 asks again); the Agent tells its owner who (P and that Agent, named)
+      // and that the owner can add to it there.
+      if (out.state === "busy") {
+        const both = out.busyAgentId === undefined ? [] : await choicesOf(deps, run.ownerId, [p, out.busyAgentId]);
+        return both.length === 2 ? { state: "busy", named: both } : { state: "unavailable" };
+      }
       // P1 fix round 1, A: the person read NOW under a candidate's rule — one who no longer is one (a block either way, no friendship,
       // cross-owner errands off) is not named nor confirmed: `not_named`, what a turn naming nobody reachable gets, whatever the cause.
       const named = await personNow(deps, run.ownerId, p);
