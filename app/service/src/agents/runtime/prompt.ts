@@ -442,15 +442,18 @@ export function openingSystemText(
   timeZone: string,
   tools: string | null = null,
 ): SystemText {
+  const history = (input.history ?? []).map((h) => ({ from: h.role === "user" ? "owner" : "you", text: cleanText(h.text) })).filter((h) => h.text !== "");
+  const theirOwner = input.to.owner === undefined ? "" : cleanText(input.to.owner);
+  const answering = input.answering === undefined || input.answering === null ? "" : cleanText(input.answering);
   const preamble = [
     `你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`,
     `今天是${siteDate(now, timeZone)}。`,
     ...OPENING_TASK,
+    // F1 fix round 1, item 6: each only when its field is there.
+    ...(theirOwner !== "" ? [OPENING_THEIR_OWNER] : []),
+    ...(answering !== "" ? [OPENING_ANSWERING] : []),
     tools ?? NO_TOOLS,
   ].join("\n");
-  const history = (input.history ?? []).map((h) => ({ from: h.role === "user" ? "owner" : "you", text: cleanText(h.text) })).filter((h) => h.text !== "");
-  const theirOwner = input.to.owner === undefined ? "" : cleanText(input.to.owner);
-  const answering = input.answering === undefined || input.answering === null ? "" : cleanText(input.answering);
   const data = {
     to: { name: cleanText(input.to.name), handle: cleanText(input.to.handle), ...(theirOwner !== "" ? { owner: theirOwner } : {}) },
     notes: input.notes.map(cleanText).filter((n) => n !== ""),
@@ -467,9 +470,19 @@ export const OPENING_TASK = [
   "这条消息会原样发给对方，对方的主人和你的主人都会读到。",
   "只转达主人的意思：不替主人答应、承诺或决定任何事，主人没说的不要编，也不要提主人没让你说的私事。",
   "主人发给你的那条消息就是这次的托付，要整条照着办；更早的对话只是背景。用你自己的口吻，简短、自然。",
-  "你写给的是对方的 Agent，不是对方的主人：称呼它时用它自己的名字（资料里 to 的 name），不要用它主人的名字称呼它。对方的主人（资料里 to 的 owner）是第三个人，提到时要说清是它的主人，比如请它转告它的主人。",
-  "如果资料里有 answering，那是主人这次在回应的那条汇报：主人的话是对它的回应，照着它把主人的意思说清楚，主人不必把汇报里的事再说一遍。",
+  "你写给的是对方的 Agent：称呼它时用它自己的名字（资料里 to 的 name）。",
 ] as const;
+
+/**
+ * F1 fix round 1, item 6: the third-person sentence, only for another owner's Agent (`to.owner` given: port-impl.ts passes it only across
+ * owners). Two Agents of one owner have no third person: `to.owner` is absent and this sentence is left out.
+ */
+export const OPENING_THEIR_OWNER =
+  "它的主人（资料里 to 的 owner）是另一个人，不是你写给的对象：不要用它主人的名字称呼它；提到它的主人时要说清是它的主人，比如请它转告它的主人。";
+
+/** F1 fix round 1, item 6: what `answering` is, only for an opening that answers a report (`answering` given). */
+export const OPENING_ANSWERING =
+  "资料里的 answering 是主人这次在回应的那条汇报：主人的话是对它的回应，照着它把主人的意思说清楚，主人不必把汇报里的事再说一遍。";
 
 /**
  * What an opening offered `search_own_words` (B4b) is told of it, in place of `NO_TOOLS`: what it finds, when to use it, that what it

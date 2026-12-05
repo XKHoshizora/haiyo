@@ -4,6 +4,7 @@ import { attachmentsSql } from "../messages/model.ts";
 import { cutToWeight, lastToWeight, weight } from "../metering/tokens.ts";
 import { handleOf } from "../principals/store.ts";
 import { readRecord } from "./askback.ts";
+import { BUILT, type Built } from "./built.ts";
 import { disclosedSet } from "./store.ts";
 import { withoutLinksAndCalls, withoutQuoted } from "./text.ts";
 import type { Disclosed, Side } from "./types.ts";
@@ -662,7 +663,7 @@ async function answeringOf(q: Queryable, errandId: string, ownConversationId: st
  */
 export async function loadOpening(
   q: Queryable,
-  o: { errandId: string; revision: number; attempt: 1 | 2; ownConversationId: string; ownerId: string; agentId: string; maxWeight: number },
+  o: { errandId: string; revision: number; attempt: 1 | 2; ownConversationId: string; ownerId: string; agentId: string; maxWeight: number; built?: Pick<Built, "extensions"> },
 ): Promise<OpeningLoad> {
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
   const seqs = await q.query<{ seq: string }>(
@@ -673,7 +674,9 @@ export async function loadOpening(
   const instructionSeqs = seqs.rows.map((r) => Number(r.seq));
   const instructionSeq = instructionSeqs.length === 0 ? 0 : Math.max(...instructionSeqs);
   const instruction = disclosed.instructions.filter((t) => t !== "").join("\n");
-  const answering = await answeringOf(q, o.errandId, o.ownConversationId);
+  // F1 fix round 1, item 6: only an errand an unnamed turn started answers a report, and only once extensions are built (the binding is
+  // theirs) — until then no statement is added to an opening's load.
+  const answering = (o.built ?? BUILT).extensions ? await answeringOf(q, o.errandId, o.ownConversationId) : null;
   const none = { disclosed, instruction, instructionSeq, history: [], replies: { read: 0, skipped: 0 }, answering };
   if (o.attempt === 2 || instructionSeq === 0) return none;
   const topic = (await stayOf(q, o.agentId, o.ownConversationId))?.topic ?? 0;

@@ -30,6 +30,7 @@ import {
   judged,
   JUDGED_MAX,
   keyId,
+  keysOf,
   namedByStoredKeys,
   read,
   type Reading,
@@ -127,8 +128,12 @@ export interface Ask {
    * thread no longer the newest of the pair (`newestOfPair`), or the asking Agent's own open thread with the target there → `unavailable`
    * (not stored: a retry binds again from the rows as they are). `messageId`: the report's message, kept in the instruction's record
    * (`AskRecord.answers`) for the opening's input.
+   * Fix round 1: the allowlist (`onlyOwners`) read for both owners under the locks (item 4: the speaker not listed → `not_named`, the other
+   * side's owner not listed → `whose` `not_eligible`, what a named ask to a not-eligible Agent gets); `grounded` (item 7): the thread
+   * answered is the other Agent's errand to this one, its report delivered to this side — the target's policy asking for approval
+   * (`no_access`) does not hold the answer (no request is made, no row written; ground.ts `errandReach` passes it at the post).
    */
-  answering?: { errandId: string; messageId: string };
+  answering?: { errandId: string; messageId: string; grounded: boolean };
 }
 
 /**
@@ -286,6 +291,9 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     // F1: an answer to an ended thread's report starts a new errand only while that thread is still the newest of the pair, and never
     // extends an open thread that appeared since (the binding is read again by a retry).
     if (ask.answering !== undefined && (continuing !== null || !(await newestOfPair(t, ask.answering.errandId)))) return { state: "unavailable" };
+    // Fix round 1, item 4: the allowlist for both owners, under the locks, as a named ask's eligibility reads it (resolve.ts `eligibility`).
+    if (ask.answering !== undefined && !ownerMayErrand(config.errands.onlyOwners, ask.ownerId)) return { state: "not_named" };
+    if (ask.answering !== undefined && !ownerMayErrand(config.errands.onlyOwners, targetOwner)) return { state: "whose", reason: "not_eligible" };
 
     // R-k: Y's relationship with A and X read again HERE, under the pair locks, and the selection's eligibility and strength decided from it
     // (resolve.ts `eligibility`, `strength`): a friendship, a live row or history gone since the decision refuses (whose), or asks first
@@ -313,7 +321,8 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
       const closed = async (): Promise<AskOutcome> => ((await closedBySubject(t, x.id, y.id)) ? { state: "declined" } : { state: "unavailable" });
       if (r === "blocked" || r === "barred") return closed();
       if (continuing === null && (await threadsReached(t, config, ask.ownerId, targetOwner, new Date()))) return { state: "limit" };
-      if (r === "no_access") {
+      // Fix round 1, item 7: an answer to the other Agent's errand delivered to this side goes on without asking the target's owner.
+      if (r === "no_access" && ask.answering?.grounded !== true) {
         const given = await policyGives(t, config, x.id, y.id);
         if (given === "not_named") return { state: given };
         if (given === "declined") return closed();
@@ -664,6 +673,25 @@ async function choicesOf(deps: AskDeps, ownerId: string, ids: readonly string[])
 }
 
 /**
+ * F1 fix round 1, items 4 and 5: Agents `ids` with their keys now (resolve.ts `keysOf`: name, handle, owner's name and handle), in the order
+ * given, deleted ones left out — what an ask-back the binding answers stores as its S (`AskRecord.asked`). One statement.
+ */
+async function askedAgentsOf(deps: AskDeps, ids: readonly string[]): Promise<AskedAgent[]> {
+  if (ids.length === 0) return [];
+  const { rows } = await deps.db.query<{ id: string; name: string; handle: string; owner_name: string; owner_handle: string }>(
+    `select p.id, p.display_name as name, ${handleOf("p")} as handle, w.display_name as owner_name, w.handle::text as owner_handle
+       from principals p join agents ag on ag.principal_id = p.id and ag.deleted_at is null join principals w on w.id = p.owner_id
+      where p.id = any($1::uuid[]) and p.kind = 'agent'`,
+    [ids],
+  );
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return ids.flatMap((id) => {
+    const r = byId.get(id);
+    return r ? [{ id, keys: keysOf({ name: r.name, handle: r.handle, ownerName: r.owner_name, ownerHandle: r.owner_handle }) }] : [];
+  });
+}
+
+/**
  * P1 fix round 1, A: principal `id` — whether it is a human, and as `Named` while it is a person candidate now (A's friend with no block
  * either way, cross-owner errands on, `toPerson` built), else null. One statement.
  */
@@ -988,12 +1016,20 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       // reads it as the answer"; §4: one that cannot reserve its call is `unavailable`, not an extension). Several such threads → `ambiguous`
       // with their recipients (fix round 1, #4: never the incoming peer). A thread bound and judged → extended, or nothing; a turn bound
       // to no thread, or judged no answer, is read as before — the incoming peer below stays a NEW ask's answer.
-      if (extensionsBuilt(deps.built)) {
-        const bound = await continuationOf(deps.db, { ownerId: run.ownerId, agentId: run.agentId, conversationId: run.conversationId, seqs });
+      // F1 fix round 1, item 3: a turn that names a current friend of the owner's is no continuation — it takes the person path as before
+      // F1 (the incoming peer, then the person). With an errand to a person built a friend read is decided by the reading already (`person`
+      // never reaches here; a friend's key the judgement failed is as if not there, P1 fix round 1, B); without it, the interim's reading
+      // (`friendsNamed`), read here once and kept for the person answer below.
+      let friends: FriendNamed[] | null = null;
+      const friendsRead = async (): Promise<FriendNamed[]> => (friends ??= !toPerson && config.errands.crossOwner ? await friendsNamed(deps.db, run.ownerId, reading.folded) : []);
+      if (extensionsBuilt(deps.built) && (await friendsRead()).length === 0) {
+        const bound = await continuationOf(deps.db, { ownerId: run.ownerId, agentId: run.agentId, conversationId: run.conversationId, seqs, socialOn: config.social.enabled });
         if (bound !== null && "many" in bound) {
           const handles = await visibleHandles(deps, run.ownerId, bound.many);
           const named = toPerson ? { named: await choicesOf(deps, run.ownerId, bound.many) } : {};
-          return keep({ state: "ambiguous", handles, ...named, reason: "many" }, { reason: "many", strong: null, asked: [], mapped: [], keys: [] });
+          // Fix round 1, item 5: the choices stored (S, with their keys now), so a retry answers the same list and a reply can answer it.
+          const choices = await askedAgentsOf(deps, bound.many);
+          return keep({ state: "ambiguous", handles, ...named, reason: "many" }, { reason: "many", strong: null, asked: choices, mapped: [], keys: [] });
         }
         let answers = false;
         if (bound !== null) {
@@ -1036,11 +1072,19 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
             runId: run.runId,
             maxSeq,
             callSeqs: instruction,
-            answering: { errandId: bound.errandId, messageId: bound.messageId },
+            // (Fix round 1, item 7: B answering X's errand, its report delivered to B — the binding read it so.)
+            answering: { errandId: bound.errandId, messageId: bound.messageId, grounded: bound.side === "target" },
             record,
           });
           deps.log.info({ metric: "errand_answer_back", side: bound.side, state: out.state }, "an owner's answer to a report was asked back");
           if (out.state === "started" || out.state === "needs_approval") return { state: out.state };
+          // Fix round 1, item 4: the other side's owner not on the allowlist — what a named ask to a not-eligible Agent gets (`whose`, S the
+          // other Agent with its keys, so a retry answers the same).
+          if (out.state === "whose") {
+            const handles = await visibleHandles(deps, run.ownerId, [bound.otherId]);
+            const choice = await askedAgentsOf(deps, [bound.otherId]);
+            return keep({ state: "whose", handles, reason: "not_eligible" }, { reason: "not_eligible", strong: null, asked: choice, mapped: [], keys: [], answers: bound.messageId }, bound.otherId);
+          }
           return keep({ state: out.state, reason: "none" }, { reason: "none", strong: null, asked: [], mapped: [], keys: [], answers: bound.messageId }, bound.otherId);
         }
       }
@@ -1053,7 +1097,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       if (peer.rows[0]) return keep({ state: "in_thread", peer: peer.rows[0].handle }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] }, peer.rows[0].id);
       // Cross-owner errands off: no friend is looked up, the answer stays `not_named` (as for a selected Agent of another owner). Once an
       // errand to a person is built the friends were candidates of the reading already: none named → `not_named`.
-      const person = !toPerson && config.errands.crossOwner ? await asPerson(await friendsNamed(deps.db, run.ownerId, reading.folded)) : null;
+      const person = !toPerson && config.errands.crossOwner ? await asPerson(await friendsRead()) : null;
       if (person !== null) return person;
       return keep({ state: "not_named", reason: "none" }, { reason: "none", strong: null, asked: [], mapped: [], keys: [] });
     }

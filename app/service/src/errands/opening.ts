@@ -11,6 +11,7 @@ import type { Notifier } from "../push/notify.ts";
 import { addContact } from "../social/agent-contacts.ts";
 import type { SocialEvents } from "../social/events.ts";
 import { closedBySubject, reach } from "../social/reach.ts";
+import { errandReach } from "./ground.ts";
 import { acceptedPrefix, basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "./basis.ts";
 import { bumpCard, deliverCardIn, m2Wire, publishDelivered, republishCards, VAULT_OFFER, vaultOfferKey, vaultOfferPrefix, type DeliverDeps } from "./deliver.ts";
 import { takeFinals } from "./engine.ts";
@@ -211,7 +212,8 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
       return "unavailable";
     }
     if (e.targetOwnerId !== e.ownerId) {
-      let r = await reach(t, e.initiatorId, e.targetId, "social", deps.config);
+      // F1 fix round 1, item 7: an answer errand passes a policy that would ask (ground.ts `errandReach`); nothing else changes.
+      let r = await errandReach(t, e, deps.config);
       if (r === "no_access") {
         // In a savepoint: a let-in that `reach` then refuses leaves nothing behind (no S, no row); a request is kept.
         await t.query("savepoint errand_post_add");

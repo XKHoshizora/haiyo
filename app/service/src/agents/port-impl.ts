@@ -9,6 +9,7 @@ import { AppError } from "../errors.ts";
 import { admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
 import { placeOf, type Place } from "../social/place.ts";
 import { reach } from "../social/reach.ts";
+import { errandReach } from "../errands/ground.ts";
 import { OthersLimit, othersLimitOf, othersWanted } from "../metering/others.ts";
 import { assertCount, costMicro, isCount, maxCostMicro, type Price } from "../metering/prices.ts";
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
@@ -946,7 +947,8 @@ async function errandAccess(
   const admitted = await t.query(lifted ? ADMITTED_BY_OBLIGATION : ADMITTED, [run.id, e.id, read, effectiveTurns(config.errands.turnsPerSide, built), extensionsBuilt(built)]);
   if ((admitted.rowCount ?? 0) === 0) return "no_access";
   if (!config.errands.enabled || !config.social.enabled) return "switch";
-  if (e.conversationId !== null && (await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok") return "reach";
+  // (F1 fix round 1, item 7: an answer errand's way, errands/ground.ts `errandReach`.)
+  if (e.conversationId !== null && (await errandReach(t, e, config)) !== "ok") return "reach";
   return "ok";
 }
 
@@ -2165,6 +2167,8 @@ export class DbAgentPort implements AgentPort {
       ownerId: errand.ownerId,
       agentId: agent.id,
       maxWeight: config.errands.openingWeight,
+      // (F1 fix round 1, item 6: the report answered is read only once extensions are built.)
+      ...(this.deps.built ? { built: this.deps.built } : {}),
     });
     log.info({ metric: "errand_opening_replies", read: input.replies.read, skipped: input.replies.skipped }, "errand opening: the Agent's earlier replies it reads");
     if (input.instruction === "") return { end: BUSY };
@@ -2689,7 +2693,7 @@ export class DbAgentPort implements AgentPort {
       // marked `access_ended` and the errand gets the one outcome of an access ending — a live one ends (`unavailable (switch)` or
       // `declined`) here; a `done` one stops listening and, for X's final, closes on A's screen with the done line at the run's end
       // (errands/engine.ts `runEnded`). A report written and delivered before is history and stays.
-      const access = !config.errands.enabled || !config.social.enabled ? "switch" : (await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok" ? "reach" : null;
+      const access = !config.errands.enabled || !config.social.enabled ? "switch" : (await errandReach(t, e, config)) !== "ok" ? "reach" : null;
       if (access !== null) {
         await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
         const closing = closingOf(this.deps.built);

@@ -7,6 +7,7 @@ import { basisHash, BUILT, effectiveTurns, lockContacts, lockForPost, lockMemory
 import { closingOf, fuseReached, pastLifetime, takeFinals, postTurn, routeCounters, settleAtPost, type RoutedPost, type ThreadTurns, type TurnPosted } from "../errands/engine.ts";
 import { guardHit, guardState } from "../errands/guard.ts";
 import type { Route, RouteChecks } from "../errands/seams.ts";
+import { errandReach } from "../errands/ground.ts";
 import { claimTurn, endClosed, endErrand, errandOfRun, lockErrand } from "../errands/store.ts";
 import type { ErrandStep, QueuedTurn } from "../errands/types.ts";
 import type { EndedRuns } from "./group-leave.ts";
@@ -844,7 +845,8 @@ async function errandRefusal(
     await mark("access_ended");
     return { refused: "access_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "unavailable", { cause: "switch", ...closingOf(built) }) } };
   }
-  if ((await reach(t, e.initiatorId, e.targetId, "social", config)) !== "ok") {
+  // (F1 fix round 1, item 7: an answer errand's way, errands/ground.ts `errandReach`.)
+  if ((await errandReach(t, e, config)) !== "ok") {
     await mark("access_ended");
     // Integration part 3, item 2: the side by whose setting closed the way (`endClosed`).
     return { refused: "access_ended", ended: { errandId: e.id, ended: await endClosed(t, e, closingOf(built).built) } };

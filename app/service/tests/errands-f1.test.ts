@@ -1,7 +1,11 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
 import { CONSULT_OWNER, runTool, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
-import { OPENING_DATA, OPENING_TASK, openingSystemText } from "../src/agents/runtime/prompt.ts";
+import { OPENING_ANSWERING, OPENING_DATA, OPENING_TASK, OPENING_THEIR_OWNER, openingSystemText } from "../src/agents/runtime/prompt.ts";
+import { errandReach } from "../src/errands/ground.ts";
+import { postOpening, recordAccepted } from "../src/errands/opening.ts";
+import { readErrand as readErrandRow } from "../src/errands/store.ts";
+import { befriend } from "./helpers/actors.ts";
 import type { Config } from "../src/config.ts";
 import { createAskTool, type ContinuationJudge } from "../src/errands/ask.ts";
 import { readRecord } from "../src/errands/askback.ts";
@@ -222,8 +226,8 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     const s = await thread("done");
     await yReachesX();
     await report(s.errand.id, "target", "阿哲让你明天过去一趟");
-    // A newer errand of the pair (any direction, any state) since: here A's, withdrawn.
-    await seedErrand(app, { a, b, state: "ended", x: x.id, y: y.id });
+    // A newer errand of the pair (either direction) that OPENED since (fix round 1, item 2: a never-posted draft supersedes nothing).
+    await seedErrand(app, { a, b, state: "done", opened: true, x: x.id, y: y.id });
     expect((await turn(b, y, "告诉对方我明天去")).got.state).toBe("not_named");
     expect(asked).toEqual([]);
     expect((await errandsOf(y.id)).rows).toEqual([]);
@@ -266,13 +270,13 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     expect((await errandsOf(y.id)).rows).toEqual([]);
   });
 
-  test("blocked, barred, deleted → what an ask answers today; nothing made", async () => {
+  test("blocked, barred, deleted → the thread is no candidate (fix round 1, item 5): read as before, not_named; nothing judged, nothing made", async () => {
     const s = await thread("done");
     await yReachesX();
     await report(s.errand.id, "target", "阿哲让你明天过去一趟");
-    // B's stop on A (B's side closed the way): `declined`.
+    // B's stop on A: Y cannot be sent to X now — no candidate (was `declined` before fix round 1).
     await db.query("insert into access_bars (setter_id, other_id, kind) values ($1, $2, 'stop')", [b.id, a.id]);
-    expect((await turn(b, y, "告诉对方我明天去")).got.state).toBe("declined");
+    expect((await turn(b, y, "告诉对方我明天去")).got.state).toBe("not_named");
     await db.query("delete from access_bars");
     // A's block of B: X hidden from B → `not_named`.
     await message(y.own, y.id, "好");
@@ -285,6 +289,7 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     await report(s.errand.id, "target", "阿哲再说一句", "interim");
     await db.query("update agents set deleted_at = now() where principal_id = $1", [x.id]);
     expect((await turn(b, y, "告诉对方我明天去")).got.state).toBe("not_named");
+    expect(asked).toEqual([]);
     expect((await errandsOf(y.id)).rows).toEqual([]);
   });
 
@@ -298,6 +303,259 @@ describe("F1: an owner's answer to a report goes back (binding, both sides, afte
     expect((await errandsOf(y.id)).rows).toHaveLength(1);
     expect(asked).toHaveLength(1);
     expect(started).toHaveLength(1);
+  });
+});
+
+describe("F1 fix round 1", () => {
+  /** An opened, settled errand `from` → `to` of `owner`'s (S made, `to`'s row for `from` live): a newer thread of the pair. */
+  const settled = (owner: Actor, other: Actor, from: string, to: string) => seedErrand(app, { a: owner, b: other, state: "done", opened: true, x: from, y: to });
+  const handlesOf = (got: { handles?: readonly string[] }) => [...(got.handles ?? [])].sort();
+
+  test("2: a quote of a superseded report is not bound by adjacency to another thread — unbound, read as before, no judgement", async () => {
+    const s = await thread("done");
+    await yReachesX();
+    const old = await report(s.errand.id, "target", "阿哲问你明天来不来");
+    // A newer thread of the pair, opened (X → Y again): the old report is superseded.
+    await settled(a, b, x.id, y.id);
+    // Another owner's thread with Y, settled, its report the latest above B's turn.
+    const c = await signUp(app, "chenw");
+    const w = await agentOf(c, "wu", "阿吴");
+    const t3 = await settled(c, b, w.id, y.id);
+    await report(t3.errand.id, "target", "阿吴问你明天来不来");
+    const { got } = await turn(b, y, "明天可以", { extra: { replyToSeq: old.seq } });
+    expect(got.state).toBe("not_named");
+    expect(asked).toEqual([]);
+    expect((await errandsOf(y.id)).rows).toEqual([]);
+  });
+
+  test("2: a quote of an ended thread's older report (not its latest) is not bound by adjacency either", async () => {
+    const s = await thread("done");
+    await yReachesX();
+    const older = await report(s.errand.id, "target", "阿哲先问了一句", "interim");
+    await report(s.errand.id, "target", "阿哲让你明天过去一趟");
+    const { got } = await turn(b, y, "好", { extra: { replyToSeq: older.seq } });
+    expect(got.state).toBe("not_named");
+    expect(asked).toEqual([]);
+  });
+
+  test("2: a withdrawn, never-posted newer draft of the pair supersedes nothing — the report still binds (binding and the locked recheck)", async () => {
+    const s = await thread("done");
+    await yReachesX();
+    await report(s.errand.id, "target", "阿哲让你明天过去一趟");
+    await seedErrand(app, { a, b, state: "ended", x: x.id, y: y.id });
+    expect((await turn(b, y, "告诉对方我明天去")).got).toEqual({ state: "started" });
+    expect(asked).toHaveLength(1);
+  });
+
+  test("8: the newest-pair recheck under the locks — a newer opened errand appearing between the binding and the transaction → unavailable, nothing written, not stored", async () => {
+    const s = await thread("done");
+    await yReachesX();
+    await report(s.errand.id, "target", "阿哲让你明天过去一趟");
+    const before = continues;
+    let injected = false;
+    const c = config();
+    const racing = createAskTool({
+      db,
+      judge,
+      config: c,
+      log,
+      built: LIFTED,
+      continues: async (owner, state, o) => {
+        // After the binding read the rows, before askAgent's transaction: a newer errand of the pair opens.
+        if (!injected) {
+          injected = true;
+          await settled(a, b, x.id, y.id);
+        }
+        return continuesDouble(owner, state, o);
+      },
+    });
+    const seq = await message(y.own, b.id, "告诉对方我明天去");
+    const { rows } = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, started_at)
+       values ('reply', 'running', $1, $2, $3, $3, 'own', 'human', $4, $5::bigint[], now()) returning id`,
+      [y.own, y.id, b.id, seq, [seq]],
+    );
+    const got = await racing({ runId: rows[0]!.id, agentId: y.id, ownerId: b.id, conversationId: y.own });
+    expect(got.state).toBe("unavailable");
+    expect(injected).toBe(true);
+    expect((await errandsOf(y.id)).rows).toEqual([]);
+    expect(await count("errand_instructions")).toBe(0);
+    continues = before;
+  });
+
+  test("3: a turn that names a friend of the owner's (toPerson not built) takes the person path as before F1 — no binding, no judgement", async () => {
+    const s = await thread("done");
+    await yReachesX();
+    await report(s.errand.id, "target", "阿哲让你明天过去一趟");
+    const carol = await signUp(app, "carolf");
+    await db.query("update principals set display_name = '陈卡罗' where id = $1", [carol.id]);
+    await befriend(app, b, carol);
+    const { got } = await turn(b, y, "告诉陈卡罗我能来");
+    expect(got.state).toBe("person");
+    expect(asked).toEqual([]);
+    expect((await errandsOf(y.id)).rows).toEqual([]);
+  });
+
+  test("3: toPerson built — a friend read is decided by the reading (the person path), never bound", async () => {
+    const s = await thread("done");
+    await yReachesX();
+    await report(s.errand.id, "target", "阿哲让你明天过去一趟");
+    const carol = await signUp(app, "carolg");
+    await db.query("update principals set display_name = '陈卡罗' where id = $1", [carol.id]);
+    await befriend(app, b, carol);
+    const persons: string[] = [];
+    const built = createAskTool({
+      db,
+      judge,
+      config: config(),
+      log,
+      built: { ...LIFTED, toPerson: true },
+      continues: continuesDouble,
+      askPerson: async (_deps, p) => {
+        persons.push(p.personId);
+        return { state: "unavailable" };
+      },
+    });
+    const seq = await message(y.own, b.id, "告诉陈卡罗我能来");
+    const { rows } = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, started_at)
+       values ('reply', 'running', $1, $2, $3, $3, 'own', 'human', $4, $5::bigint[], now()) returning id`,
+      [y.own, y.id, b.id, seq, [seq]],
+    );
+    await built({ runId: rows[0]!.id, agentId: y.id, ownerId: b.id, conversationId: y.own });
+    expect(persons).toEqual([carol.id]);
+    expect(asked).toEqual([]);
+  });
+
+  test("4: the allowlist under the locks — the other side's owner not listed → what a named ask to a not-eligible Agent gets (whose); the speaker not listed → not_named; nothing made", async () => {
+    const s = await thread("done");
+    await yReachesX();
+    await report(s.errand.id, "target", "阿哲让你明天过去一趟");
+    const got = (await turn(b, y, "告诉对方我明天去", { c: config({ onlyOwners: [b.id] }) })).got;
+    expect(got.state).toBe("whose");
+    expect((await errandsOf(y.id)).rows).toEqual([]);
+    await message(y.own, y.id, "好");
+    await report(s.errand.id, "target", "阿哲又说了一句", "interim");
+    expect((await turn(b, y, "告诉对方我明天去", { c: config({ onlyOwners: [a.id] }) })).got.state).toBe("not_named");
+    expect((await errandsOf(y.id)).rows).toEqual([]);
+  });
+
+  test("5: two reports, one of a peer B's Agent can no longer be sent to (blocked) → the other binds", async () => {
+    const s = await thread("done");
+    await yReachesX();
+    const c = await signUp(app, "chenx");
+    const w = await agentOf(c, "wu", "阿吴");
+    const t2 = await settled(c, b, w.id, y.id);
+    await report(s.errand.id, "target", "阿哲让你明天过去一趟");
+    await report(t2.errand.id, "target", "阿吴问你借书");
+    await db.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [c.id, b.id]);
+    expect((await turn(b, y, "告诉对方我明天去")).got).toEqual({ state: "started" });
+    expect((await errandsOf(y.id)).rows.map((e) => e.target_id)).toEqual([x.id]);
+  });
+
+  test("5: one report alone of a peer deleted, barred or hidden → unbound, NO judgement call; read as before", async () => {
+    const s = await thread("done");
+    await yReachesX();
+    await report(s.errand.id, "target", "阿哲让你明天过去一趟");
+    await db.query("insert into access_bars (setter_id, other_id, kind) values ($1, $2, 'stop')", [b.id, a.id]);
+    expect((await turn(b, y, "告诉对方我明天去")).got.state).toBe("not_named");
+    await db.query("delete from access_bars");
+    await message(y.own, y.id, "好");
+    await report(s.errand.id, "target", "阿哲又说了一句", "interim");
+    await db.query("update agents set contact_policy = 'none' where principal_id = $1", [x.id]);
+    expect((await turn(b, y, "告诉对方我明天去")).got.state).toBe("not_named");
+    await db.query("update agents set contact_policy = 'contacts' where principal_id = $1", [x.id]);
+    await message(y.own, y.id, "好");
+    await report(s.errand.id, "target", "阿哲再说一句", "interim");
+    await db.query("update agents set deleted_at = now() where principal_id = $1", [x.id]);
+    expect((await turn(b, y, "告诉对方我明天去")).got.state).toBe("not_named");
+    expect(asked).toEqual([]);
+    expect((await errandsOf(y.id)).rows).toEqual([]);
+  });
+
+  test("5: two real candidates → ambiguous storing its choices (asked): a retry answers the same list", async () => {
+    const s = await thread("done");
+    const c = await signUp(app, "cheny");
+    const w = await agentOf(c, "wu", "阿吴");
+    const t2 = await settled(c, b, w.id, y.id);
+    await report(s.errand.id, "target", "阿哲让你明天过去一趟");
+    await report(t2.errand.id, "target", "阿吴问你借书");
+    const first = await turn(b, y, "好的，都行");
+    expect(first.got.state).toBe("ambiguous");
+    expect(handlesOf(first.got)).toEqual([x.handle, w.handle].sort());
+    const again = await first.ask();
+    expect(again.state).toBe("ambiguous");
+    expect(handlesOf(again)).toEqual([x.handle, w.handle].sort());
+    const row = (await db.query<{ id: string }>("select id from errand_instructions")).rows[0]!;
+    expect((await readRecord(db, row.id))?.asked.map((g) => g.id).sort()).toEqual([x.id, w.id].sort());
+    expect(asked).toEqual([]);
+  });
+
+  test("6: two Agents of one owner — the opening's prompt calls nobody a third person (to.owner absent, the third-person sentence left out); with another owner's it is there", () => {
+    const own = openingSystemText({ name: "阿默", persona: "" }, { displayName: "小周" }, { to: { name: "小记", handle: "xzhou.xa" }, notes: [] }, new Date(), "Asia/Shanghai");
+    expect(own.text).not.toContain('"owner"');
+    expect(own.text).not.toContain(OPENING_THEIR_OWNER);
+    expect(own.text).not.toMatch(/第三个人|另一个人/);
+    const cross = openingSystemText({ name: "阿默", persona: "" }, { displayName: "小周" }, { to: { name: "小记", handle: "azhe.xa", owner: "阿哲" }, notes: [] }, new Date(), "Asia/Shanghai");
+    expect(cross.text).toContain(OPENING_THEIR_OWNER);
+    // The `answering` sentence only when there is a report answered.
+    expect(own.text).not.toContain(OPENING_ANSWERING);
+    const answering = openingSystemText({ name: "阿默", persona: "" }, { displayName: "小周" }, { to: { name: "小记", handle: "azhe.xa", owner: "阿哲" }, notes: [], answering: "阿哲让你明天过去一趟" }, new Date(), "Asia/Shanghai");
+    expect(answering.text).toContain(OPENING_ANSWERING);
+  });
+
+  test("6: with extensions not built an opening's load makes no read it did not make before F1 (no answering read)", async () => {
+    const s = await thread("done");
+    await yReachesX();
+    await report(s.errand.id, "target", "阿哲让你明天过去一趟");
+    expect((await turn(b, y, "告诉对方我明天去")).got).toEqual({ state: "started" });
+    const made = (await errandsOf(y.id)).rows[0]!;
+    const seen: string[] = [];
+    const spy = { query: (text: string, params?: unknown[]) => (seen.push(text), db.query(text, params)) } as unknown as typeof db;
+    const o = { errandId: made.id, revision: 0, attempt: 1 as const, ownConversationId: y.own, ownerId: b.id, agentId: y.id, maxWeight: 4000 };
+    const off = await loadOpening(spy, { ...o, built: { extensions: false } });
+    expect(off.answering).toBeNull();
+    expect(seen.some((q) => /outcome = 'started' and revision = 0|errand-ask:|'report'\) = 'true'/.test(q))).toBe(false);
+    const on = await loadOpening(db, { ...o, built: LIFTED });
+    expect(on.answering).toContain("让你明天过去一趟");
+  });
+
+  test("7: an answer needs no approval — X's owner asks approval of new contacts, the errand X sent is the ground: started, no request, no contact row; the post passes; reach still decides the rest", async () => {
+    const s = await thread("done");
+    // X takes approval-asked contacts (A and B are no friends): today a request, `needs_approval`.
+    await db.query("update agents set contact_policy = 'ask' where principal_id = $1", [x.id]);
+    await report(s.errand.id, "target", "阿哲让你明天过去一趟");
+    const contacts = () => count("agent_contacts where agent_id = $1", [x.id]);
+    const requests = () => count("agent_contacts where agent_id = $1 and state <> 'live'", [x.id]);
+    expect((await turn(b, y, "告诉对方我明天中午去")).got).toEqual({ state: "started" });
+    expect(await contacts()).toBe(0);
+    expect(await requests()).toBe(0);
+    const made = (await errandsOf(y.id)).rows[0]!;
+    const e = (await readErrandRow(db, made.id))!;
+    expect(await errandReach(db, e, config())).toBe("ok");
+    // The post: held, accepted, posted — still no row for Y on X.
+    const T0 = Date.now();
+    await db.query("update errands set state = 'holding', opening_text = $2, hold_until = $3, notes_revision = 0 where id = $1", [made.id, "小记你好，小周说明天中午过去。", new Date(T0 - 1000)]);
+    await db.tx((t) => recordAccepted(t, made.id, new Date(T0 - 2000)));
+    expect(await postOpening({ db, config: config(), log, now: () => T0, conversations: app.deps.conversations, social: app.deps.social }, made.id)).toBe("posted");
+    expect(await contacts()).toBe(0);
+    // Not ground: an unrelated errand Y → X (no report answered) still needs X's owner's approval.
+    const plain = await seedErrand(app, { a: b, b: a, state: "ended", x: y.id, y: x.id });
+    expect(await errandReach(db, plain.errand, config())).toBe("no_access");
+    // Reach still decides the rest: A's block of B.
+    await db.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [a.id, b.id]);
+    expect(await errandReach(db, e, config())).toBe("blocked");
+  });
+
+  test("8: the preview is the delivered card message in B's own conversation (not only an outbox row)", async () => {
+    const s = await thread("done");
+    await yReachesX();
+    await report(s.errand.id, "target", "阿哲让你明天过去一趟");
+    expect((await turn(b, y, "告诉对方我明天去")).got).toEqual({ state: "started" });
+    const made = (await errandsOf(y.id)).rows[0]!;
+    await deliver({ db, config: config(), log }, made.id);
+    const cards = await db.query<{ conversation_id: string }>("select conversation_id from messages where body ->> 'event' = 'errand' and body ->> 'errandId' = $1", [made.id]);
+    expect(cards.rows).toEqual([{ conversation_id: y.own }]);
   });
 });
 
@@ -359,7 +617,10 @@ describe("F1: the opening names the right one", () => {
     expect(OPENING_DATA).toMatch(/name 是它自己的名字/);
     expect(OPENING_DATA).toMatch(/owner 是它的主人/);
     expect(OPENING_DATA).toMatch(/answering/);
-    expect(OPENING_TASK.join("")).toMatch(/不要用它主人的名字称呼它/);
+    expect(OPENING_TASK.join("")).toMatch(/用它自己的名字/);
+    // (Fix round 1, item 6: the third-person sentence only when there is another owner — `OPENING_THEIR_OWNER`.)
+    expect(OPENING_THEIR_OWNER).toMatch(/不要用它主人的名字称呼它/);
+    expect(text).toContain(OPENING_THEIR_OWNER);
     // Without an owner or a report: neither field.
     const plain = openingSystemText({ name: "阿默", persona: "" }, { displayName: "小周" }, { to: { name: "小记", handle: "azhe.xa" }, notes: [] }, new Date(), "Asia/Shanghai");
     expect(plain.text).not.toContain('"owner"');
