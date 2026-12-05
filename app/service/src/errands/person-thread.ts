@@ -1,0 +1,239 @@
+import type { EndedRuns } from "../agents/group-leave.ts";
+import { lockAgents } from "../agents/store.ts";
+import type { Config } from "../config.ts";
+import type { WriteLock } from "../conversations/store.ts";
+import type { Tx } from "../db.ts";
+import { AppError } from "../errors.ts";
+import type { StoredMessage } from "../messages/model.ts";
+import { lockPairs } from "../social/pair.ts";
+import { BUILT, lockForPost, queueClamp, toPersonBuilt, type Built } from "./basis.ts";
+import { republishCards } from "./deliver.ts";
+import { pastLifetime, takeFinals } from "./engine.ts";
+import type { PostDeps } from "./opening.ts";
+import { personReach } from "./person-reach.ts";
+import { countMessage, endErrand, isPerson, lockErrand, owe, personSql, readErrand, takeOwed } from "./store.ts";
+import type { ErrandRow, QueuedTurn } from "./types.ts";
+
+/**
+ * Errands (托办): the thread of an errand to a PERSON in S, the P–X conversation (docs/design/2026-12-04-errand-to-person.md, Revision 2:
+ * R2-1, R2-2, R2-7, R2-9; build notes N3, N5, N6, N10) — who may write in S while a card is open, the tag every message of the thread
+ * carries (`messages.errand_reply_of`), P's tagged reply and what it owes, and P's 不回答. Nothing here logs a name, a handle or a word.
+ *
+ * THE thread of a person errand is its tagged messages and nothing else (N3): X's opening (opening.ts `postToPerson`), X's later posts and
+ * supplements (P4, through `tagMessage`), P's replies sent with the card's id, and A's own messages in S while the card is open (tagged by
+ * the service, never by the client).
+ */
+
+/** 409 `errand_closed`: a reply to a card that is not open to its sender now — one answer for every cause (P cannot tell them apart). */
+export const errandClosed = (): AppError => new AppError(409, "errand_closed");
+
+/**
+ * Whether a send reads the person thread's rules at all: errands and Agent social on, and errands to a person built (`BUILT.toPerson`).
+ * Off, a send makes no statement of this module (an `errandReplyOf` is then refused `errand_closed`, still before anything is stored).
+ */
+export const personThreadOn = (config: { errands: { enabled: boolean }; social: { enabled: boolean } }, built?: Built): boolean =>
+  config.errands.enabled && config.social.enabled && toPersonBuilt(built);
+
+/**
+ * THE tagging of a message of a person thread (N3): `messages.errand_reply_of` = the errand's id, in the caller's transaction (which wrote
+ * the message under S's row). The opening's post uses it; so must every later post of X's in S (P4).
+ */
+export async function tagMessage(t: Tx, messageId: string, errandId: string): Promise<void> {
+  await t.query("update messages set errand_reply_of = $2 where id = $1", [messageId, errandId]);
+}
+
+/** Whether an OPEN card is still inside its lifetime (`opened_at` + `ERRANDS.lifetimeHours`) on `now` (ms). */
+const insideLifetime = (e: Pick<ErrandRow, "openedAt">, lifetimeHours: number, now: number): boolean => e.openedAt !== null && !pastLifetime(e, lifetimeHours, now);
+
+/** What a send of a person thread did, for the route: the errand, whether it was P's reply (no trigger then), the step it queued. */
+export interface ThreadSent {
+  errandId: string;
+  reply: boolean;
+  queued: QueuedTurn | null;
+}
+
+/**
+ * The person thread's part of one send (messages/send.ts `SendGate`; the route makes it before `sendMessage`):
+ *  - `admit`, under the send's locks, after its duplicate check: the errand's id to tag the message with — then the message is stored
+ *    WITHOUT the write rule (no contact row, no visitor policy, no others-budget: R2-1, R2-2) —, or null for today's rule; or it throws
+ *    `errand_closed`, nothing stored.
+ *  - `after`, once the message is stored: the tag and what the message owes (`ThreadSent`), or null for an untagged one.
+ *  - `lost`, after a refused send rolled back: the errand found with P's way lost, for the route to end (`endPersonUnreachable`).
+ */
+export interface PersonSend {
+  admit(t: Tx, lock: WriteLock): Promise<string | null>;
+  after(t: Tx, message: StoredMessage): Promise<ThreadSent | null>;
+  lost(): string | null;
+}
+
+export interface PersonSendDeps {
+  config: Pick<Config, "errands" | "social">;
+  built?: Built;
+  /** The service's clock (ms) for the card's lifetime. Default `Date.now`. */
+  now?: () => number;
+}
+
+/**
+ * The person thread's part of a send by `senderId` in `conversationId` (N5, N6), made in the send's transaction BEFORE `sendMessage`
+ * takes S's row. Null — nothing of it, no statement — when the send carries no `errandReplyOf` and the rules are off (`personThreadOn`).
+ *
+ * With `errandReplyOf` (P's reply, R2-1): the errand read once unlocked; when it is a person errand whose target is the sender and whose S
+ * is this conversation, the pair locks (A, P) and (X, P) are taken now — the post's lock order: pairs → S (`lockForWrite`) → X's row →
+ * the errand. Under them (`admit`): the errand open, inside its lifetime, `personReach` ok → the message is stored tagged; anything else
+ * (closed, expired, another person's, another conversation's, an Agent errand's, no errand, the rules off) → `errand_closed`. P's way
+ * lost is remembered for the route, which ends the card after the rollback (`lost`).
+ *
+ * Without it (the rules on): A's own message in S (`admit` finds the sender an observer of a social conversation, and A's OPEN person
+ * card there, inside its lifetime, `personReach` ok) is stored tagged and the write rule is not asked; anyone else's, or A's with no such
+ * card, goes by today's rule (no statement for anyone but an observer of a social conversation). A's pairs are not taken: P's way is read
+ * under S's row, X's and the errand's, and an ending from outside that is under way waits for the errand's row and then ends the card.
+ *
+ * `after`:
+ *  - P's reply: thread bookkeeping as an Agent thread's incoming turn has (`countMessage`: the target's count and fuse, `thread_seq`, the
+ *    turn passed to X); then, unless the errand is `consulting` (N8: stored, nothing owed), X owes a `step` (initiator side, beside what it
+ *    owes) and it is taken (`takeOwed`: lane `own`, owner and payer A, covering S's last seq). When X already has a run in S, a queued step
+ *    of this errand covers the later reply instead (its `covers_seq` moved; a running one is P4's staleness). Never the visitor path: the
+ *    route runs no trigger for it.
+ *  - A's message: an owner's interjection (N6) — counted on X's side and the turn passed to P (`next_side` target, so X's interrupted step
+ *    is not owed again at its end), X's owed step removed; the trigger's interjection (agents/runs.ts) cancels X's queued step and
+ *    interrupts a running one. X does not answer it.
+ */
+export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationId: string; senderId: string; errandReplyOf?: string }): Promise<PersonSend | null> {
+  const on = personThreadOn(deps.config, deps.built);
+  if (o.errandReplyOf === undefined && !on) return null;
+  const E = deps.config.errands;
+  const now = deps.now ?? Date.now;
+  let admitted: ErrandRow | null = null;
+  let lostId: string | null = null;
+  let candidate: ErrandRow | null = null;
+  const reply = o.errandReplyOf !== undefined;
+  if (reply && on) {
+    const head = await readErrand(t, o.errandReplyOf!);
+    if (head !== null && isPerson(head) && head.targetId === o.senderId && head.conversationId === o.conversationId) {
+      candidate = head;
+      await lockPairs(t, [
+        [head.ownerId, head.targetId],
+        [head.initiatorId, head.targetId],
+      ]);
+    }
+  }
+  /** The errand under its locks (X's row, then the errand's): open in this S, inside its lifetime; else null. */
+  const lockOpen = async (t: Tx, id: string, initiatorId: string, lock: WriteLock): Promise<ErrandRow | null> => {
+    await lockAgents(t, [initiatorId]);
+    const e = await lockErrand(t, id);
+    if (!e || !isPerson(e) || e.state !== "open" || e.conversationId !== lock.conversation.id || !insideLifetime(e, E.lifetimeHours, now())) return null;
+    return e;
+  };
+  return {
+    async admit(t, lock) {
+      if (reply) {
+        if (candidate === null) throw errandClosed();
+        const e = await lockOpen(t, candidate.id, candidate.initiatorId, lock);
+        if (e === null || e.targetId !== o.senderId) throw errandClosed();
+        if ((await personReach(t, { ownerId: e.ownerId, agentId: e.initiatorId, personId: e.targetId })) !== "ok") {
+          lostId = e.id;
+          throw errandClosed();
+        }
+        admitted = e;
+        return e.id;
+      }
+      if (lock.conversation.type !== "agent_social" || lock.membership.role !== "observer") return null;
+      const found = await t.query<{ id: string; initiator_id: string }>(
+        `select e.id, e.initiator_id from errands e
+          where e.conversation_id = $1 and e.owner_id = $2 and ${personSql("e")} and e.state = 'open'
+          order by e.created_at desc, e.id desc limit 1`,
+        [lock.conversation.id, o.senderId],
+      );
+      const row = found.rows[0];
+      if (row === undefined) return null;
+      const e = await lockOpen(t, row.id, row.initiator_id, lock);
+      if (e === null || e.ownerId !== o.senderId) return null;
+      if ((await personReach(t, { ownerId: e.ownerId, agentId: e.initiatorId, personId: e.targetId })) !== "ok") return null;
+      admitted = e;
+      return e.id;
+    },
+    async after(t, message) {
+      const e: ErrandRow | null = admitted;
+      if (e === null) return null;
+      await tagMessage(t, message.id, e.id);
+      if (!reply) {
+        await countMessage(t, e.id, "initiator", "target");
+        await t.query("delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'step'", [e.id]);
+        return { errandId: e.id, reply: false, queued: null };
+      }
+      await countMessage(t, e.id, "target", "initiator");
+      if (e.consulting !== null) return { errandId: e.id, reply: true, queued: null };
+      const clamp = queueClamp(E.turnsPerSide, deps.built ?? BUILT, E.lifetimeHours);
+      await owe(t, e.id, "initiator", "step", { keep: true, ...clamp });
+      const queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: message.conversationId }, clamp);
+      if (queued === null) {
+        await t.query(
+          `update agent_runs set covers_seq = $3
+            where errand_id = $1 and agent_id = $2 and errand_step = 'step' and status = 'queued' and covers_seq < $3`,
+          [e.id, e.initiatorId, message.seq],
+        );
+      }
+      return { errandId: e.id, reply: true, queued };
+    },
+    lost: () => lostId,
+  };
+}
+
+/**
+ * A card found at a reply with P's way lost (`personSend`'s `lost`), ended in its own transaction once the refused send rolled back, as
+ * the endings from outside end it (person-reach.ts `endUnreachable`): the post's locks (pairs → S → X's row) → the errand → still live and
+ * `personReach` still not ok → `unavailable`, cause `unreachable`, side `target` (A reads 「联系不上 {P}」); nothing owed. After commit A's
+ * card drawn again and the ending to `AfterCommit`.
+ */
+export async function endPersonUnreachable(deps: PostDeps, errandId: string): Promise<boolean> {
+  const head = await readErrand(deps.db, errandId);
+  if (!head || !isPerson(head)) return false;
+  let ended: EndedRuns | null = null;
+  await deps.db.tx(async (t) => {
+    ended = null;
+    await lockForPost(t, head);
+    const e = await lockErrand(t, errandId);
+    if (!e || !(e.state === "drafting" || e.state === "holding" || e.state === "open")) return;
+    if ((await personReach(t, { ownerId: e.ownerId, agentId: e.initiatorId, personId: e.targetId })) === "ok") return;
+    ended = await endErrand(t, errandId, "unavailable", { cause: "unreachable", side: "target" });
+  });
+  if (ended === null) return false;
+  await republishCards(deps, errandId);
+  deps.afterCommit?.(errandId, { ended });
+  return true;
+}
+
+/**
+ * 不回答 (R2-9; N10): P's one tap on the card — and P's 结束 on a person card (opening.ts `endThread`), the same function. By P only (the
+ * errand's target, a person errand), while it is `open` and inside its lifetime, under the post's locks (pairs → S → X's row → the
+ * errand): ended `declined`, cause `declined`, side `target`, by P — its owed rows and its runs ended with it (`endErrand`: a queued step
+ * cancelled, a running one interrupted); A reads `declined_by_person` 「{P} 没有回答。」. A final is owed only when P had replied (a tagged
+ * message of P's in S: something to summarise) — then X's, queued under S's row (`takeFinals`); never anything for P, and nothing is told
+ * to P. Anyone else, another state, past the lifetime → `closed`, nothing changed.
+ */
+export async function declineErrand(deps: PostDeps, errandId: string, byId: string): Promise<"declined" | "closed"> {
+  const head = await readErrand(deps.db, errandId);
+  if (!head || !isPerson(head) || head.targetId !== byId || head.conversationId === null) return "closed";
+  const s = head.conversationId;
+  const E = deps.config.errands;
+  let ended: EndedRuns | null = null;
+  let queued: QueuedTurn | null = null;
+  const outcome = await deps.db.tx(async (t): Promise<"declined" | "closed"> => {
+    ended = null;
+    queued = null;
+    await lockForPost(t, head);
+    const e = await lockErrand(t, errandId);
+    if (!e || e.state !== "open" || e.conversationId !== s || e.targetId !== byId || !insideLifetime(e, E.lifetimeHours, (deps.now ?? Date.now)())) return "closed";
+    const replied = await t.query("select 1 from messages where conversation_id = $1 and errand_reply_of = $2 and sender_id = $3 limit 1", [s, errandId, byId]);
+    const built = deps.built ?? BUILT;
+    const owesFinal = (replied.rowCount ?? 0) > 0;
+    ended = await endErrand(t, errandId, "declined", { by: byId, cause: "declined", side: "target", ...(owesFinal ? { built } : {}) });
+    if (owesFinal) queued = await takeFinals(t, errandId, queueClamp(E.turnsPerSide, built, E.lifetimeHours));
+    return "declined";
+  });
+  if (outcome === "declined") {
+    await republishCards(deps, errandId);
+    deps.afterCommit?.(errandId, { ended, queued });
+  }
+  return outcome;
+}

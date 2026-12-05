@@ -8,6 +8,7 @@ import { requirePrincipal } from "../session.ts";
 import { m2Wire, ownerCardOf } from "./deliver.ts";
 import { summaryPress } from "./limits.ts";
 import { answerVault, endThread, postOpening, withdraw, type PostDeps, type VaultConsent } from "./opening.ts";
+import { declineErrand, errandClosed } from "./person-thread.ts";
 
 // Errands (托办), lane A's route plugin (docs/design/2026-11-28-errands-plan.md, Step 0, Task 0.4; A11). Every route asks for a session
 // first, then answers 404 while either switch (`ERRANDS.enabled`, `SOCIAL.enabled`) is off — exactly what Step 0's stubs answered —, then
@@ -106,10 +107,21 @@ export function registerErrandRoutes(app: FastifyInstance): void {
     });
   }
 
-  /** 结束: A or B, while the thread is `open` (opening.ts `endThread`). */
+  /** 结束: A or B, while the thread is `open` (opening.ts `endThread`); P on a person card: 不回答's own ending (404 when refused). */
   api.post("/api/errands/:id/end", { schema: { params: errandParams, querystring: empty, body: empty } }, async (req) => {
     const me = await admit(req);
     if ((await endThread(deps(), req.params.id, me)) !== "ended") throw notFound();
+    return { ok: true as const };
+  });
+
+  /**
+   * 不回答 (an errand to a person, P3; R2-9, N10): P, the person asked, while the card is `open` and inside its lifetime → 200 `{ok: true}`
+   * (person-thread.ts `declineErrand`: ended `declined`, A reads `declined_by_person`). Anyone else, an Agent's errand, any other state,
+   * past the lifetime → 409 `errand_closed` (the send route's one answer for a card not open to its sender), nothing changed.
+   */
+  api.post("/api/errands/:id/decline", { schema: { params: errandParams, querystring: empty, body: empty } }, async (req) => {
+    const me = await admit(req);
+    if ((await declineErrand(deps(), req.params.id, me)) !== "declined") throw errandClosed();
     return { ok: true as const };
   });
 

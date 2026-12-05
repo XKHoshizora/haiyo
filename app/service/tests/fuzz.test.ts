@@ -517,6 +517,8 @@ function plausibleBody(route: RouteEntry, fx: Fixture): Record<string, unknown> 
     // Errands (Step 0): the four stubs (404 to everyone signed in until errands are built).
     case "POST /api/errands/:id/withdraw":
     case "POST /api/errands/:id/end":
+    // An errand to a person (P3): 不回答.
+    case "POST /api/errands/:id/decline":
       return {};
     case "POST /api/errands/:id/send":
     case "POST /api/errands/:id/summary":

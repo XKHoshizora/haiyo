@@ -18,6 +18,7 @@ import { takeFinals } from "./engine.ts";
 import { endLostExtension, latestReportOf, recoverExtension, stageExtension } from "./extension.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
 import { personReach } from "./person-reach.ts";
+import { declineErrand, tagMessage } from "./person-thread.ts";
 import type { AfterCommit } from "./seams.ts";
 import {
   addDelivery,
@@ -304,7 +305,7 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
     await t.query("update errands set conversation_id = $2, state = 'open', opened_at = now() where id = $1", [errandId, s]);
     await touchErrand(t, errandId);
     const opening = await insertMessage(t, s, e.initiatorId, "text", { text: e.openingText!, errand: { id: errandId } }, `errand:${errandId}:opening`, null);
-    await t.query("update messages set errand_reply_of = $2 where id = $1", [opening.id, errandId]);
+    await tagMessage(t, opening.id, errandId);
     await countMessage(t, errandId, "initiator", "target");
     const messages = social.created
       ? (await t.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 order by m.seq`, [s])).rows.map(toStored)
@@ -369,9 +370,11 @@ export async function withdraw(deps: PostDeps, errandId: string, byId: string): 
  * runs: a queued answer cancelled, a running one marked). A's line says who ended it (`ended_self` / `ended_other`); B's card says it by
  * `endedBy`. Anyone else, any other state (before the post, done, ended), an unknown errand → `not_found`, nothing changed. After commit
  * both cards drawn again and the ending's runs and line to `AfterCommit`.
+ * An errand to a person (P3, N10): P's 结束 is P's 不回答 — one implementation, person-thread.ts `declineErrand` (`closed` → `not_found`).
  */
 export async function endThread(deps: PostDeps, errandId: string, byId: string): Promise<"ended" | "not_found"> {
   const head = await readErrand(deps.db, errandId);
+  if (head !== null && isPerson(head) && byId === head.targetId) return (await declineErrand(deps, errandId, byId)) === "declined" ? "ended" : "not_found";
   if (!head || (byId !== head.ownerId && byId !== head.targetOwnerId) || head.conversationId === null) return "not_found";
   const s = head.conversationId;
   let ended: EndedRuns | null = null;
