@@ -999,6 +999,30 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     return keep(answer, { reason: "person", strong: null, asked: agents.map(({ id, keys }) => ({ id, keys })), mapped: [], keys: [] }, null, "not_named");
   };
 
+  /**
+   * What `askPerson` answered, as the tool answers it (P2; moved here unchanged by P4 so the bound turn shares it): `base` — what the stored
+   * record carries besides its reason and strength (S, the mapping, the keys; a bound turn's `answers`).
+   */
+  const personAnswered = async (out: PersonOutcome, p: string, base: Omit<AskRecord, "v" | "saidSha256" | "turns" | "reason" | "strong">): Promise<ToolAnswer> => {
+    // Counted, with its state only — no name, no handle, no text.
+    deps.log.info({ metric: "errand_to_person", state: out.state }, "an errand to a person was asked for");
+    if (out.state === "unavailable" || out.state === "too_often") return { state: out.state };
+    // P2: A's daily numbers — stored, as an Agent's `limit` (nothing about P is said).
+    if (out.state === "limit") return keep({ state: "limit" }, { reason: null, strong: true, ...base }, p);
+    // P2: another of A's Agents is asking P already — not stored (重试 asks again); the Agent tells its owner who (P and that Agent, named)
+    // and that the owner can add to it there.
+    if (out.state === "busy") {
+      const both = out.busyAgentId === undefined ? [] : await choicesOf(deps, run.ownerId, [p, out.busyAgentId]);
+      return both.length === 2 ? { state: "busy", named: both } : { state: "unavailable" };
+    }
+    // P1 fix round 1, A: the person read NOW under a candidate's rule — one who no longer is one (no friendship, cross-owner errands
+    // off) is not named nor confirmed: `not_named`, what a turn naming nobody reachable gets, whatever the cause. P2 fix round 1, C: a
+    // current friend whose way is lost (a block either way A–P or P–X, a bar) is `unreachable`, named — one answer for every lost way.
+    const named = await personNow(deps, run.ownerId, p);
+    if (out.state === "started" || out.state === "extended") return named === null ? { state: "not_named" } : { state: out.state, named: [named] };
+    return keep(named === null ? { state: "not_named" } : { state: "unreachable", named: [named] }, { reason: "unreachable", strong: null, ...base }, p, "not_named");
+  };
+
   for (let attempt = 1; ; attempt++) switch (d.outcome) {
     case "veto": {
       // A veto made only by a named friend's `@handle` (a person with no Agent in the circle), with no Agent key read: a person.
@@ -1039,6 +1063,26 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
           const v = await deps.continues(run.ownerId, { said, report: bound.report }, { reserved: true });
           if (v === "unavailable") return { state: "unavailable", reason: "judge" };
           answers = v === "yes";
+        }
+        // P4 (the brief's item 5): A's answer to the report of X's errand to a PERSON — through `askPerson` (P's way read there, `personReach`,
+        // under the pair locks: lost → `unreachable`, as a named ask): open → the card extended (A's live person errand to P is this one);
+        // ended → a new person errand to P, the report kept in the record (`answers`) for its opening's input. P is never re-selected: the
+        // decision made again is the binding's person.
+        if (bound !== null && answers && bound.person === true) {
+          const p = bound.otherId;
+          const base = { asked: [], mapped: [], keys: [], ...(bound.open ? {} : { answers: bound.messageId }) };
+          const asked = await (deps.askPerson ?? askPersonNotBuilt)(deps, {
+            ownerId: run.ownerId,
+            agentId: run.agentId,
+            personId: p,
+            ownConversationId: run.conversationId,
+            runId: run.runId,
+            maxSeq,
+            callSeqs: instruction,
+            redecide: async () => ({ outcome: "person", id: p }),
+            record: { v: 2, reason: "none", strong: null, saidSha256: saidSha256(said), turns, ...base },
+          });
+          return personAnswered(asked.redecided !== undefined ? { state: "unreachable" } : asked, p, base);
         }
         if (bound !== null && answers && bound.open && bound.side === "initiator") {
           const out = await askAgent(deps, {
@@ -1169,29 +1213,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       // P2 fix round 1, A (review 2): a person once selected is never re-selected — the decision made again no longer P ends the ask with
       // the neutral answer below (`unreachable`: P named while a current friend, else `not_named`), never back through recipient selection,
       // where a namesake could inherit P's verdict.
-      const out: PersonOutcome = asked.redecided !== undefined ? { state: "unreachable" } : asked;
-      // Counted, with its state only — no name, no handle, no text.
-      deps.log.info({ metric: "errand_to_person", state: out.state }, "an errand to a person was asked for");
-      if (out.state === "unavailable" || out.state === "too_often") return { state: out.state };
-      // P2: A's daily numbers — stored, as an Agent's `limit` (nothing about P is said).
-      if (out.state === "limit") return keep({ state: "limit" }, { reason: null, strong: true, asked: askedOf([p]), mapped: mappedBesides([p]), keys: keyRecord() }, p);
-      // P2: another of A's Agents is asking P already — not stored (重试 asks again); the Agent tells its owner who (P and that Agent, named)
-      // and that the owner can add to it there.
-      if (out.state === "busy") {
-        const both = out.busyAgentId === undefined ? [] : await choicesOf(deps, run.ownerId, [p, out.busyAgentId]);
-        return both.length === 2 ? { state: "busy", named: both } : { state: "unavailable" };
-      }
-      // P1 fix round 1, A: the person read NOW under a candidate's rule — one who no longer is one (no friendship, cross-owner errands
-      // off) is not named nor confirmed: `not_named`, what a turn naming nobody reachable gets, whatever the cause. P2 fix round 1, C: a
-      // current friend whose way is lost (a block either way A–P or P–X, a bar) is `unreachable`, named — one answer for every lost way.
-      const named = await personNow(deps, run.ownerId, p);
-      if (out.state === "started" || out.state === "extended") return named === null ? { state: "not_named" } : { state: out.state, named: [named] };
-      return keep(
-        named === null ? { state: "not_named" } : { state: "unreachable", named: [named] },
-        { reason: "unreachable", strong: null, asked: askedOf([p]), mapped: mappedBesides([p]), keys: keyRecord() },
-        p,
-        "not_named",
-      );
+      return personAnswered(asked.redecided !== undefined ? { state: "unreachable" } : asked, p, { asked: askedOf([p]), mapped: mappedBesides([p]), keys: keyRecord() });
     }
   }
 }

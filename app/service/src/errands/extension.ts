@@ -5,12 +5,13 @@ import type { Queryable, Tx } from "../db.ts";
 import { insertMessage, type StoredMessage } from "../messages/model.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { discoverableSql, reachSql } from "../social/reach.ts";
-import { errandReach } from "./ground.ts";
+import { endWayClosed, errandReach } from "./ground.ts";
+import { tagMessage } from "./person-thread.ts";
 import { basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, type Built } from "./basis.ts";
 import { markCardPush, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
 import { guardHit, guardState, reveals, type GuardDeps } from "./guard.ts";
 import type { AcceptExtension, AfterCommit, ExtensionCited } from "./seams.ts";
-import { addDelivery, addExtension, endClosed, endErrand, errandOfRun, lockErrand, personSql, postExtension, queueTurn, readErrand, settleErrand } from "./store.ts";
+import { addDelivery, addExtension, endErrand, errandOfRun, isPerson, lockErrand, personSql, postExtension, queueTurn, readErrand, settleErrand } from "./store.ts";
 import type { ErrandRow, Fuse, QueuedTurn } from "./types.ts";
 
 /**
@@ -55,6 +56,8 @@ export interface Bound {
   messageId: string;
   /** The report's text AS DELIVERED to its owner (the message's body: links and calls stripped, deliver.ts) — what the judgement reads. */
   report: string;
+  /** P4 (item 5): a thread of an errand to a PERSON — `otherId` is that person; ask.ts binds the turn through `askPerson`. */
+  person?: true;
 }
 
 /**
@@ -73,9 +76,10 @@ export interface Bound {
  * 1, item 2). EXACTLY ONE thread → that thread, bound to its latest report delivered before the owner spoke (D9: "the latest delivered
  * report", whichever report the quote pointed at; fix round 1, #4); MORE than one → `many` with their other Agents (ask.ts answers
  * `ambiguous`, never a guess and never the incoming peer); none → null (the turn is a new ask, read as before). One statement.
- * (An errand to a person, P2: its thread is no candidate — a person's answer is P3's, never a binding here. P2 fix round 1, B: but its
- * report stops adjacency — a quote of a person thread's report, or its report nearest above an unquoted turn, binds the turn to NOTHING,
- * never to an older Agent thread behind it. A person thread is told by store.ts `personSql`, readable before 086 too.)
+ * (An errand to a person, P4 — the brief's item 5, in place of P2's "no candidate": its thread binds the speaker's own turn (as initiator
+ * only: P is no Agent) when the turn quotes its report alone, or its report is the nearest above an unquoted turn — never as one of `many`,
+ * never by adjacency to an older thread behind it (P2 fix round 1, B). An ended person thread binds while no newer person errand of this
+ * owner's Agent to the same person opened since. P's way is read by the ask (`askPerson`), not here. Told by store.ts `personSql`.)
  */
 export async function continuationOf(
   q: Queryable,
@@ -120,8 +124,12 @@ export async function continuationOf(
               case when l.open then exists (select 1 from reports r where r.errand_id = l.errand_id and r.seq in (select seq from replied))
                    else l.seq in (select seq from replied) end as replied
          from latest l
-        where l.person
-           or ((l.open
+        where (l.person
+               and (l.open
+                    or not exists (select 1 from errands n
+                                    where n.owner_id = $2 and n.initiator_id = $3 and n.target_id = l.other_id and ${personSql("n")}
+                                      and n.id <> l.errand_id and n.opened_at is not null and n.created_at > l.created_at)))
+           or (not l.person and (l.open
                 or not exists (select 1 from errands n
                                 where least(n.initiator_id, n.target_id) = least($3::uuid, l.other_id)
                                   and greatest(n.initiator_id, n.target_id) = greatest($3::uuid, l.other_id)
@@ -138,21 +146,31 @@ export async function continuationOf(
       order by b.errand_id`,
     [o.conversationId, o.ownerId, o.agentId, o.seqs],
   );
-  // P2 fix round 1, B (review 3): a person thread is no candidate, but its report is not invisible — a quote of it, or (unquoted) its report
-  // nearest above the turn, binds the turn to nothing, never to an older Agent thread behind it.
-  if (rows.some((r) => r.replied && r.person)) return null;
+  const toBound = (r: (typeof rows)[number]): Bound => ({
+    errandId: r.errand_id,
+    side: r.side,
+    open: r.open,
+    otherId: r.other_id,
+    reportId: r.report_id,
+    messageId: r.message_id,
+    report: r.report ?? "",
+    ...(r.person ? { person: true as const } : {}),
+  });
   const replied = rows.filter((r) => r.replied);
+  // P4 (the brief's item 5; P2 fix round 1, B kept): a person thread binds — a quote of its report alone, or (unquoted) its report nearest
+  // above the turn — and only so: a person thread is never one of `many` (an ambiguity is between Agents), and a quote that names a person
+  // thread beside another binds nothing.
+  if (replied.some((r) => r.person)) return replied.length === 1 ? toBound(replied[0]!) : null;
   // A quote of a report whose thread is not bound here: bound to nothing (never to an adjacent thread).
   if (replied.length === 0 && rows.some((r) => r.quoted)) return null;
   if (replied.length === 0) {
     const nearest = rows.reduce<(typeof rows)[number] | null>((n, r) => (n === null || Number(r.seq) > Number(n.seq) ? r : n), null);
-    if (nearest?.person) return null;
+    if (nearest?.person) return toBound(nearest);
   }
   const threads = (replied.length > 0 ? replied : rows).filter((r) => !r.person);
   if (threads.length === 0) return null;
   if (threads.length > 1) return { many: threads.map((r) => r.other_id) };
-  const r = threads[0]!;
-  return { errandId: r.errand_id, side: r.side, open: r.open, otherId: r.other_id, reportId: r.report_id, messageId: r.message_id, report: r.report ?? "" };
+  return toBound(threads[0]!);
 }
 
 /**
@@ -335,9 +353,10 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
         ended = await endErrand(t, e.id, "unavailable", { cause: "switch", built });
         return "ended";
       }
+      // (P4, N9: a person's way is `personReach` — lost → `unavailable`, `unreachable`; ground.ts `endWayClosed`.)
       if ((await errandReach(t, e, deps.config)) !== "ok") {
         await markRun(t, runId, "access_ended");
-        ended = await endClosed(t, e, built);
+        ended = await endWayClosed(t, e, built);
         return "ended";
       }
       // R7x, finding 2 (D6): the basis the run wrote its text against, compared with revision R's as it stands under these locks — moved →
@@ -363,10 +382,14 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       await markCardPush(t, e.id, built);
       // (R7x, finding 9: with what its text cites, as a step's post stores it — agents/conversation.ts `citedFields`, the port's.)
       const message = await insertMessage(t, s, e.initiatorId, "text", { text: cleanedText, ...cited }, runId, null);
+      const person = isPerson(e);
+      // (P4, N3: a person thread's supplement carries the errand's tag, as every post of X's there.)
+      if (person) await tagMessage(t, message.id, e.id);
       await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "said", n: message.seq });
+      // (P4, N8: on a person thread the consultation ends with the supplement whoever was consulting — P's replies owe X's steps again.)
       await t.query(
         `with step as (delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'step')
-         update errands set next_side = 'target', idle_since = null where id = $1`,
+         update errands set next_side = 'target', idle_since = null${person ? ", consulting = null" : ""} where id = $1`,
         [e.id],
       );
       // S4 K4 (S3 #5): this post took a side to its fuse (X's fuse counts the extension, store.ts `postExtension`) → the thread settles by the
@@ -376,6 +399,11 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
         // S6 K6 (S5 re-review #11, S4 #7): one version raise a commit, and only one MOVE — the post raised it (`postExtension`); the settling
         // is store.ts `settleErrand` told the version is raised (`raised`), never a second raise set back.
         await settleErrand(t, e.id, E.lifetimeHours, { fuse: "turns", built, raised: true });
+        posted = message;
+        return "posted";
+      }
+      // P4 (N7): P owes nothing and is never queued — P's next tagged reply owes X's step (person-thread.ts `personSend`).
+      if (person) {
         posted = message;
         return "posted";
       }

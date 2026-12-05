@@ -449,7 +449,8 @@ describe("endings from outside: A's live person errand to P ends at once, in the
   });
 });
 
-describe("continuationOf (F1's binding): a person thread is no candidate", () => {
+// (P4, the brief's item 5, changed the last test from "bound to nothing": an unnamed turn under a person report binds to that person errand.)
+describe("continuationOf (F1's binding): a person thread binds as its own kind", () => {
   async function reported(errandId: string): Promise<void> {
     const rep = (await db.query<{ id: string }>("insert into errand_reports (errand_id, side, n, kind, text) values ($1, 'initiator', 1, 'interim', '对方说周六可以') returning id", [errandId])).rows[0]!.id;
     const m = await message(x.own, x.id, "对方说周六可以");
@@ -466,10 +467,10 @@ describe("continuationOf (F1's binding): a person thread is no candidate", () =>
     expect(await bind()).toMatchObject({ errandId: s.errand.id, side: "initiator", open: true });
   });
 
-  test("the same for a person thread: bound to nothing", async () => {
+  test("the same for a person thread: bound to it, marked a person's (the person its other side)", async () => {
     const open = await personErrand({ state: "open" });
     await reported(open.id);
-    expect(await bind()).toBeNull();
+    expect(await bind()).toMatchObject({ errandId: open.id, side: "initiator", open: true, otherId: zhou.id, person: true });
   });
 });
 
