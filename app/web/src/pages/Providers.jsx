@@ -901,14 +901,19 @@ const noRun = async () => ({ ok: false, error: { code: "busy_here" } });
 
 /** The one question before a save that would send a live Agent's next turns elsewhere (409 `route_change`, design §6, §9). */
 function RouteChangeModal({ changes, saving, onConfirm, onCancel }) {
+  // While its 保存 is on its way the save may still commit: nothing closes the question then (取消, 关闭, the backdrop; Escape and
+  // Back are held by `locked`).
+  const dismiss = () => {
+    if (!saving) onCancel();
+  };
   return (
     <Modal
       title="确认保存"
-      onClose={onCancel}
+      onClose={dismiss}
       locked={saving}
       footer={
         <>
-          <Btn data-autofocus onClick={onCancel}>取消</Btn>
+          <Btn data-autofocus disabled={saving} onClick={dismiss}>取消</Btn>
           <Btn variant="primary" disabled={saving} onClick={onConfirm}>
             {saving ? "保存中…" : "保存"}
           </Btn>
@@ -1423,6 +1428,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   };
   /** The question's 取消: nothing is saved; a key it held is not kept (the field asks for it again), a listing waits for 保存. */
   const cancelQuestion = () => {
+    if (busy === "confirm") return;
     const held = pendingSave.current;
     pendingSave.current = null;
     setQuestion(null);

@@ -2722,6 +2722,32 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       });
     });
 
+    it("15. while the question's 保存 is on its way, nothing closes it (取消, 关闭, Escape, the backdrop) and nothing is sent twice", async () => {
+      const answer = deferred();
+      const patchProvider = vi.fn(() => answer.promise);
+      patchProvider.mockRejectedValueOnce(apiError(409, "route_change", null, { changes: [{ model: "gpt-6-sol", agents: [{ id: AG1, name: "Sol" }], from: null, to: null }] }));
+      await openEdit(relayOf(), { patchProvider });
+      await tickInterface("OpenAI Chat Completions");
+      await save();
+      await click(within(dialog()).getByRole("button", { name: "保存" }));
+      expect(patchProvider).toHaveBeenCalledTimes(2);
+      const cancelButton = within(dialog()).getByRole("button", { name: "取消" });
+      expect(cancelButton.disabled).toBe(true);
+      fireEvent.click(cancelButton);
+      await click(within(dialog()).getByRole("button", { name: "关闭" }));
+      fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+      fireEvent.mouseDown(document.querySelector(".modal-backdrop"));
+      await flush();
+      expect(dialog()).not.toBeNull();
+      fireEvent.click(within(dialog()).getByRole("button", { name: "保存中…" }));
+      await flush();
+      expect(patchProvider).toHaveBeenCalledTimes(2);
+      await act(async () => answer.resolve(relayOf({ endpoints: [ep("openai_chat"), ep("anthropic")] })));
+      await flush();
+      expect(dialog()).toBeNull();
+      expect(toastText()).toBe("供应商已保存");
+    });
+
     it("4. a key brought back by Back and Forward is in the field only; the question's 取消 drops it everywhere: the field, the page, the draft", async () => {
       const stepHistory = (move) =>
         act(async () => {
