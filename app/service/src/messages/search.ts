@@ -132,6 +132,12 @@ export interface SearchRowsOptions {
   answering?: { runId: string; conversationId: string; shownFrom: number | null } | null;
   /** Errands: never a message that is a report (`body.report`, messages/model.ts `notReport`). Absent or false: reports are found as any message. */
   withoutReports?: boolean;
+  /**
+   * An errand to a person (the integrated fix round, G; P3 fix round 1, A's rule): never a message of a person thread (`errand_reply_of` set:
+   * an open or closed card's opening, P's tagged replies, X's posts and supplements there, A's words there). Absent or false: the statement's
+   * text is exactly what it was.
+   */
+  withoutThreads?: boolean;
   /** Errands: only messages this principal sent (`messages.sender_id`). Absent: any sender (as `from` says). */
   sentBy?: string;
   /**
@@ -265,7 +271,7 @@ export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOp
                                 or (a.above is not null and m.sender_id <> a.agent_id and m.seq > a.above and m.seq <= a.covers_seq)))${
       // Errands' two options: absent, the statement's text is exactly what it was without them.
       o.withoutReports ? `\n        and ${notReport("m")}` : ""
-    }${o.sentBy !== undefined ? "\n        and m.sender_id = $16::uuid" : ""}${o.textOnly ? "\n        and m.kind = 'text'" : ""}
+    }${o.withoutThreads ? "\n        and m.errand_reply_of is null" : ""}${o.sentBy !== undefined ? "\n        and m.sender_id = $16::uuid" : ""}${o.textOnly ? "\n        and m.kind = 'text'" : ""}
       order by m.created_at desc, m.conversation_id desc, m.seq desc
       limit $11`,
     [

@@ -1,4 +1,5 @@
 import type { Tx } from "../../db.ts";
+import { toPersonBuilt } from "../../errands/built.ts";
 import type { MessageRef } from "../../messages/lookups.ts";
 import { inSearchBudget, searchRows, type MatchedSearchRow } from "../../messages/search.ts";
 import { cutToWeight, lastToWeight, weight } from "../../metering/tokens.ts";
@@ -299,7 +300,21 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; f
   // match itself (item E). Left out in the same statement, so the page and `more` count what is left.
   const answering = { runId: scope.id, conversationId: scope.conversationId, shownFrom: scope.shownFrom ?? null };
   // Never an errand's report (`withoutReports`): a report is inert and in no Agent search (errands B3, T9).
-  const rows = await searchRows(t, scope.agentId, { conversationIds, ...o, timeZone: deps.config.siteTimezone, window, answering, withoutReports: true, matched: true, limit: SEARCH_RESULTS_MAX + 1 });
+  // An errand to a person (the integrated fix round, G): in a social conversation never a message of a person thread (`withoutThreads`,
+  // open or closed card), as no ordinary run's context holds one (agents/context.ts `notThread`). No errand run of a person thread is
+  // offered this tool: its thread is its loader's (errands/loaders.ts). Until errands to a person are built, the statement is as it was.
+  const withoutThreads = scope.place === "social" && toPersonBuilt() ? { withoutThreads: true } : {};
+  const rows = await searchRows(t, scope.agentId, {
+    conversationIds,
+    ...o,
+    timeZone: deps.config.siteTimezone,
+    window,
+    answering,
+    withoutReports: true,
+    ...withoutThreads,
+    matched: true,
+    limit: SEARCH_RESULTS_MAX + 1,
+  });
   let ownerAsked = false;
   if (scope.place === "group" && rows.length === 0) {
     const asked = await t.query<{ only: boolean | null }>("select coalesce(asker_ids, '{}') = array[$2::uuid] as only from agent_runs where id = $1", [scope.id, scope.ownerId]);
