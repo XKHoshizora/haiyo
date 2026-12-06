@@ -20,7 +20,8 @@ export const LOOK_SIZES = { full: 1536, card: 768 } as const;
 export type LookSize = keyof typeof LOOK_SIZES;
 // The far limit of a description is the persona's (agents/persona.ts PERSONA_MAX; owner's ruling 2026-12-07: no fixed short cap, text
 // over it refused at save with the persona's message, nothing cut). Migration 089's check says the same number
-// (tests/migration-089-agent-looks.test.ts holds the two together); the save (task L2) validates with the persona's own schema.
+// (tests/migration-089-agent-looks.test.ts holds the two together); the save (`PATCH /api/agents/:id` `lookDescription`) validates with
+// the persona's own schema.
 /** The upload's types, from its bytes (never the declared type). */
 const LOOK_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const SNIFF_BYTES = 4100;
@@ -146,6 +147,23 @@ export async function dropLook(t: Tx, agentId: string): Promise<string[] | null>
     [agentId],
   );
   return previous;
+}
+
+/**
+ * The owner's text for revision `revision` of the look of `agentId` (the Agent locked by the caller; `text` already checked with the
+ * persona's rule, agents/persona.ts `agentPersona`): written as given, the source `owner` (none for an empty text), and a writer's job
+ * still queued or out dropped (`idle`: the owner's text wins, a late result finds no running job). False — nothing written — when the
+ * picture changed since (another revision) or there is none: the route answers 409 `look_changed`.
+ */
+export async function saveLookDescription(t: Tx, agentId: string, revision: number, text: string): Promise<boolean> {
+  const { rowCount } = await t.query(
+    `update agent_looks set description = $3, description_source = case when $3 = '' then null else 'owner' end,
+            job = case when job in ('queued', 'running') then 'idle' else job end,
+            job_lease_until = case when job in ('queued', 'running') then null else job_lease_until end, updated_at = now()
+      where agent_id = $1 and revision = $2 and state <> 'none'`,
+    [agentId, revision, text],
+  );
+  return (rowCount ?? 0) > 0;
 }
 
 /** Deletes held files nothing references any more (after the transaction that dropped them committed). Never throws. */

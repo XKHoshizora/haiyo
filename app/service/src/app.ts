@@ -27,6 +27,7 @@ import { announceEnded, leaveGroupsOfDeleted } from "./agents/group-leave.ts";
 import { endMemoryCalls } from "./memory/call.ts";
 import { startNoteJudge, type NoteJudge } from "./memory/judge.ts";
 import { runSummary } from "./agents/summary/job.ts";
+import { createLookWriter, type LookWriter } from "./agents/look-writer.ts";
 import { runDreamJob } from "./memory/dream.ts";
 import { runCatchUp } from "./memory/catchup.ts";
 import { runFlags } from "./memory/hearsay.ts";
@@ -177,6 +178,8 @@ declare module "fastify" {
     push: Notifier;
     /** The Agent social worker (src/memory/judge.ts): the persona aid, and in ring 1b the notes judge; `runOnce()` does one pass. Does nothing until lane A. */
     noteJudge: NoteJudge;
+    /** The look's description writer (src/agents/look-writer.ts): `runOnce()` does one job; woken by an upload. */
+    lookWriter: LookWriter;
   }
 }
 
@@ -252,6 +255,11 @@ export interface BuildOptions {
    * for the same reason as `heartbeat`.
    */
   noteJudgeTimer?: false;
+  /**
+   * The look's description writer working by itself (woken by an upload, and a poll every minute). Tests: `false` — as the harness
+   * does — and `app.lookWriter.runOnce()` does a job by hand.
+   */
+  lookWriter?: false;
   /**
    * The errands' sweep by itself (its first run after start and its timer, every `ERRANDS.sweepMs`). Tests: `false` turns both off
    * whatever `ERRANDS.enabled` says (`app.errandsSweep.run()` by hand), as the harness does unless a file asks, for the same reason as
@@ -678,6 +686,17 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     options.noteJudgeTimer === false ? { timer: false } : {},
   );
   app.decorate("noteJudge", noteJudge);
+  // The look's description writer: the site's vision model, woken by an upload; its outcome goes to the owner's tabs.
+  const lookWriter = createLookWriter({
+    db: deps.db,
+    config,
+    models: deps.models,
+    blobs: deps.blobs,
+    log: app.log,
+    changed: (ownerId, agentId) => app.realtime.pushAgentChanged(ownerId, agentId),
+    background: options.lookWriter !== false,
+  });
+  app.decorate("lookWriter", lookWriter);
   // The persona drafts this process is working on, by run id: the stale-run sweep leaves them alone, as it does the
   // worker's runs.
   const draftRuns = new Set<string>();
@@ -728,6 +747,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     const left = await leaveGroupsOfDeleted({ db: deps.db, conversations: deps.conversations, log: app.log, realtime: app.realtime });
     if (left > 0) app.log.info({ left }, "deleted Agents left the groups they were still in");
     agentWorker.start();
+    // Descriptions still queued (or claimed by the previous start and never started) are written now.
+    lookWriter.wake();
     if (options.staleRunSweep !== false) staleTimer = startStaleRunSweep(() => staleRunSweep.run(), app.log, options.staleRunSweep ?? {});
     if (errandsSweepsItself) {
       errandsTimer = setInterval(sweepErrands, config.errands.sweepMs);
@@ -790,6 +811,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
         if (!ended) app.log.warn(`persona drafts not ended within ${SHUTDOWN_GRACE_MS} ms of the stop; their runs stay running until the stale-run sweep or the next start releases them`);
       }),
       agentWorker.stop(),
+      // The look's writer: a call under way is abandoned and its job ends `failed` (or, if that cannot be written, by a later pass).
+      within(lookWriter.close(), SHUTDOWN_GRACE_MS),
       memory ? within(memory.idle(), SHUTDOWN_GRACE_MS) : undefined,
       within(endMemoryCalls(), SHUTDOWN_GRACE_MS).then((ended) => {
         if (!ended) app.log.warn(`memory calls not ended within ${SHUTDOWN_GRACE_MS} ms of the stop; their runs stay running until the stale-run sweep or the next start releases them`);

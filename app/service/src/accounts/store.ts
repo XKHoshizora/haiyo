@@ -167,6 +167,8 @@ export async function freshAccountingDay(q: Queryable, now: Date, timezone: stri
   const day = siteDay(now, timezone);
   let rows = 0;
   for (const table of PERSON_DAY_COUNTERS) rows += (await q.query(`delete from ${table} where day >= $1::date`, [day])).rowCount ?? 0;
+  // The look writer's budget (agents/look-writer.ts): each owner's day is a person's counter; the site's own (`site`) is a fuse, left.
+  rows += (await q.query("delete from look_days where day >= $1::date and scope <> 'site'", [day])).rowCount ?? 0;
   return { rows };
 }
 
