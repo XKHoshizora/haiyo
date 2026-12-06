@@ -34,9 +34,9 @@ npm run migrate:down -- --name <migration> [--i-understand-this-deletes-data] [-
 npm run dev          # tsx watch src/server.ts
 npm test             # vitest, against TEST_DATABASE_URL
 npm run typecheck    # tsc --noEmit (src and tests)
-npm run invite:create -- [--ttl-hours <n>] [--uses <n>]   # prints a new invite code once (default 72 h, default 1 sign-up; --uses 1-1000 lets that many people sign up with the one code)
+npm run invite:create -- --reason <category> [--case <ref>] [--ttl-hours <n>] [--uses <n>]   # signs in to the back office (ADMIN_ORIGIN) as an operator, then prints a new invite code once (default 72 h, at most 2160; default 1 sign-up; --uses 1-1000); Back office, The dispatcher
 npm run invite:list                                 # every code by the first 8 characters of its hash (never the code): sign-ups taken / allowed, expiry, created, state
-npm run invite:revoke -- --prefix <hash prefix>     # closes that code to further sign-ups (accounts already made stay); refused when the prefix matches none or several
+npm run invite:revoke -- --prefix <hash prefix> --reason <category> [--case <ref>]   # signs in likewise; closes that code to further sign-ups (accounts already made stay); refused when the prefix matches none or several
 npm run inbox:list -- [--to <email>]                # the mail outbox
 npm run mail:status                                 # per day: mails queued, sent, failed, expired, retries (counts only)
 npm run attachments:sweep -- [--older-than <min>]   # unsent uploads and abandoned blobs (by hand; the server does it itself)
@@ -58,7 +58,7 @@ npm run build                    # tsc -p tsconfig.build.json: src/ → dist/ (g
 npm run migrate:prod             # node dist/cli.js migrate (finds migrations/ next to dist/)
 node dist/cli.js migrate:down --name <migration> [--i-understand-this-deletes-data] [--in-production]   # the same on a built service (Deployment)
 npm start                        # node dist/server.js
-npm run invite:create:prod -- [--ttl-hours <n>] [--uses <n>]   # likewise invite:list:prod, invite:revoke:prod
+npm run invite:create:prod -- --reason <category> [--ttl-hours <n>] [--uses <n>]   # likewise invite:list:prod, invite:revoke:prod (create and revoke sign in to ADMIN_ORIGIN; no database credential)
 npm run inbox:list:prod -- [--to <email>]
 npm run attachments:sweep:prod -- [--older-than <min>]
 npm run credits:grant:prod -- --handle <h> --points <n> [--note <text>]   # likewise credits:show:prod, tier:set:prod, models:list:prod
@@ -376,6 +376,8 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `POST /api/admin/auth/sign-out` | Ends the session |
 | `GET /api/admin/session` | Any operator session, enrolment-only included: `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt}` |
 | `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
+| `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error}` |
+| `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below) |
 
 `tests/admin-host.test.ts` keeps this table equal to what the app serves with `ADMIN_ORIGIN` set.
 
@@ -398,8 +400,47 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
   operator's sessions.
 - **Throttles**: the people's limiter (10 a minute per address + account, 60 per address) and 10 a minute per operator
   account alone, for passwords and codes, whatever address they come from. Better Auth's own lockout (10 failed codes,
-  15 minutes) stays on. Every refusal is one log line with its code only (a security-log row once A3's `security_log`
-  exists); no line ever holds an e-mail, a password, a code, a link or a cookie.
+  15 minutes) stays on. Every refusal is one log line with its code only and one `security_log` row (below); no line
+  ever holds an e-mail, a password, a code, a link or a cookie.
+
+**The dispatcher** (task A3, `src/admin/commands.ts`, `operations.ts`, `audit.ts`). Every operator action is one named command
+of the registry `COMMANDS`, declared once: its one permission, a strict zod schema of its input (unknown fields refused), its
+danger (`normal`, `money`, `stops-someone`), the reason categories it takes, its target, its audit field list and
+`run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
+`{prefix}` (permission `invites.manage`, `normal`; ordinary invites only). The admin app and the CLI both send
+`POST /api/admin/commands/<name>` with `{operationId (a UUID made when the dialog first submits, kept until a receipt is
+shown), input, reasonCategory (trial | compensation | test | other), caseRef? ([A-Za-z0-9-]{1,32})}`; the actor and role
+come from the session, never from the request.
+- **One transaction**: the operation id is bound to operator + command + target + the hash of the validated input
+  (`admin_operations`); a `money` / `stops-someone` command spends a factor proof made for that operation id within 5
+  minutes (`consumeProof`); `run`; its audit row; its receipt; its security-log row. They commit together or not at all.
+- **Answers**: 200 `{receipt: {operationId, command, at, auditId, result}, replayed: false, once?}` — `once` (a new invite
+  code) is answered this one time, never stored, audited or logged. The same id and input again (a lost answer): 200
+  `{receipt, replayed: true}`, the same receipt, no second effect, the permission checked again first. Refusals `{error}`:
+  401 `unauthenticated` / `session_expired`, 403 `enrolment_required`, 404 `unknown_command`, 400 `invalid_request` (the
+  envelope, or a reason the command does not take), 403 `forbidden` (the role lacks the permission), 400 `invalid_input`
+  (the command's schema), 409 `operation_mismatch` (the id is bound to something else), 403 `proof_required`, 429
+  `rate_limited` (10 commands a minute per operator account), and the command's own (`invite.revoke`: 404 `not_found`, 409
+  `ambiguous`).
+- **The audit** (`admin_audit`): one row per attempt — id, time, operation id, actor (operator id or `maintenance`),
+  role, command, outcome (`ok`, `replayed` or the refusal's code), target ids (`invite:3fa9c2e1`), reason category, case
+  reference, the command's declared fields (numbers, flags, id tokens: `invite.create` `{uses, ttlHours}`,
+  `invite.revoke` `{alreadyRevoked}`) and the row's SHA-256 over all of these. A refusal is a row with its code only, in a
+  transaction of its own. Never free text, an e-mail, a message, a code or a key: the database's checks refuse a value
+  with a space or an `@`. **Insert-only by a trigger** (update, delete, truncate refused): the design's named interim
+  until the service runs as a non-owner role; whoever holds the database owner credential can still set it aside.
+- **The witness**: every row is also one log line (`metric: "admin_audit"`, the same fields and hash), and once each UTC
+  day closes the sweep timer mails every active owner a checkpoint — the day's row count and the SHA-256 over its rows'
+  hashes (`mail_outbox`, kind `admin_checkpoint`; a day without rows is mailed too), with the day's reconciliation.
+- **Reconciliation** (with each checkpoint, and `GET /api/admin/reconciliation`): audit money events naming a ledger
+  entry that does not exist, accounts whose balance differs from their ledger, audit rows whose hash does not recompute,
+  receipts without their `ok` audit row. Manual ledger entries without an audit id are checked once the ledger has
+  `audit_id` (the money commands, B1): until then that finding is `null`.
+- **`security_log`**: each sign-in failure and command attempt with its code, the address and a coarse browser family
+  (`chrome`, `edge`, `firefox`, `safari`, `cli`, `other`, `none`), kept 30 days (the sweep). Never an e-mail.
+- **The CLI** (`invite:create`, `invite:revoke`): signs in to `ADMIN_ORIGIN` as a named operator — e-mail, password and
+  code typed and never echoed (read from stdin when it is not a terminal) — sends the command, and signs out; it needs no
+  database credential. The rest of the CLI moves in C1.
 
 ## Deployment
 
@@ -645,6 +686,20 @@ may only finish enrolment) and `role_day_ceilings` (written by the money command
 people's site never reads any of it, so it needs no stop of its own. Its Down drops all of it — every operator login and
 session; no one can sign in to the back office until 094 is applied again and `operator:bootstrap` is run:
 `node dist/cli.js migrate:down --name 094_operators --i-understand-this-deletes-data --in-production`.
+
+**Migration 095 (the back office's audit and operations: `095_admin_audit.sql`).** It creates `admin_audit` (one row per
+operator command attempt, its declared fields only, its own hash) with the trigger that refuses every update, delete and
+truncate of it — the design's named interim until the service runs as a non-owner role —, `admin_checkpoints` (each UTC
+day's count and hash, mailed once; insert-only too), `admin_operations` (operation ids bound to operator, command, target
+and input, with their receipts) and `security_log` (30 days of sign-in failures and command attempts with address and
+browser family), plus the functions the audit's checks use (Back office, The dispatcher; `tests/migration-095-admin-audit.test.ts`).
+The ledger's part of the design's "migration N+1" (`balance_ledger.audit_id`, `reverses_id`, the reason `reverse`) is not
+in it: it comes with the money commands (B1). The people's site never reads any of it, so it needs no stop of its own. Its
+Down **refuses**, saying how many and changing nothing, while an audit row exists: keep the rows (an export), the log lines
+and the checkpoint mails first, then force it with `PGOPTIONS='-c app.admin_audit_force=on'` — every audit row,
+checkpoint, receipt and security-log row is then gone for good:
+`node dist/cli.js migrate:down --name 095_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
+before 094.
 
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
