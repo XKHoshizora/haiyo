@@ -263,13 +263,16 @@ The intent carries the sender (and in a group its name, picture and size: `membe
 the person, at least 1), never the message text: the system's donation keeps who wrote, not what. Donations put the senders' names
 and avatars into the phone's own Siri and share-sheet suggestions (on the device only; Settings › Haiyo › Siri turns it
 off, deleting the app removes them). In a group the system shows the sender on its own line above the group's name, so
-the extension takes the service's 「{name}：」 off the front of the body (exactly that, nothing else). The extension
+the extension takes the service's 「{name}：」 off the front of the body (exactly that, nothing else). The picture of a
+group's notification is the group's own; a group without one would show the app's icon, so the sender's avatar
+stands in. The extension
 stores nothing and logs only how a push went (`plain`, `communication`, `kept`, `expired`; subsystem
 `org.haiyo.app.notification-service`), never a name, a text or a link.
 
 It needs the Communication Notifications entitlement (`com.apple.developer.usernotifications.communication`) and
 `INSendMessageIntent` in `NSUserActivityTypes`. Without the entitlement the system drops the style ("messaging
-notifications are not allowed", SpringBoard's log), so the simulator build has it too (`Support/Haiyo-Simulator.entitlements`).
+notifications are not allowed", SpringBoard's log), so the simulator build has it too (`Support/Haiyo-Simulator.entitlements`), with `aps-environment` (development):
+without it a simulator gets no APNs token (`push.register` answers `registration_failed` at once) and no real push.
 
 Checked on the simulator (2026-12-06): `xcrun simctl push` does not run service extensions (the simulator hands the
 request to SpringBoard directly), so the look was checked with a temporary probe build (not committed) that schedules
@@ -352,7 +355,7 @@ The App Store build is an Archive of the scheme (Store) once the production host
 - `Shared/` — the notification avatar logic, compiled into the app and into the extension.
 - `NotificationService/` — the notification service extension.
 - `Support/Info.plist`, `Support/NotificationService-Info.plist`, `Support/Haiyo.entitlements` (device),
-  `Support/Haiyo-Simulator.entitlements` (simulator: Communication Notifications only) — read through build settings,
+  `Support/Haiyo-Simulator.entitlements` (simulator: Communication Notifications and the APNs sandbox only) — read through build settings,
   not copied into the bundle.
 - `Haiyo/PrivacyInfo.xcprivacy` — no tracking; collected data types as in the App Privacy answers; of the APIs that
   need a reason only UserDefaults (CA92.1: `PushStatus` keeps the last notification-permission answer).

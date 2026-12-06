@@ -174,6 +174,16 @@ final class NotificationIdentityTests: XCTestCase {
         XCTAssertNil(intent.sender?.image)
     }
 
+    /// A group without a picture of its own would show the app's icon (measured with a real push, 2026-12-06): the
+    /// sender's avatar stands in for it, so the notification still shows who wrote.
+    func testAGroupWithoutAPictureShowsTheSender() throws {
+        let group = NotificationIdentity.Group(name: "周末出游计划", avatar: nil, members: 3)
+        let sender = Data([7])
+        let intent = CommunicationIntent.make(identity(group: group), senderImage: sender, groupImage: nil)
+        XCTAssertNotNil(intent.image(forParameterNamed: \.speakableGroupName))
+        XCTAssertNil(CommunicationIntent.make(identity(group: group), senderImage: nil, groupImage: nil).image(forParameterNamed: \.speakableGroupName))
+    }
+
     func testAMentionInADirectMessage() throws {
         let metadata = try XCTUnwrap(CommunicationIntent.make(identity(mention: true), senderImage: nil, groupImage: nil).donationMetadata as? INSendMessageIntentDonationMetadata)
         XCTAssertTrue(metadata.mentionsCurrentUser)

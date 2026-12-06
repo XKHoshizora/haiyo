@@ -24,8 +24,10 @@ enum CommunicationIntent {
             metadata.mentionsCurrentUser = identity.mention
             intent.donationMetadata = metadata
         }
-        if identity.group != nil, let groupImage {
-            intent.setImage(INImage(imageData: groupImage), forParameterNamed: \.speakableGroupName)
+        // A group's notification shows the group's picture, or the app's icon when there is none (a real push, 2026-12-06):
+        // without a picture of its own the sender's avatar stands in, so it still shows who wrote.
+        if identity.group != nil, let picture = groupImage ?? senderImage {
+            intent.setImage(INImage(imageData: picture), forParameterNamed: \.speakableGroupName)
         }
         return intent
     }
