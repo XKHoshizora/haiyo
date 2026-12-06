@@ -9,6 +9,7 @@ import { assertModelChoice } from "../agents/store.ts";
 import { paidSiteChoice } from "../memory/call.ts";
 import { MEMORY_LANGUAGE_CODES } from "../memory/language.ts";
 import { setDream, setMemoryLanguage, setMemoryModel, setNewNotes } from "../memory/store.ts";
+import { NOTIFICATION_DETAILS, setNotificationDetail } from "../push/detail.ts";
 import { requirePrincipal } from "../session.ts";
 import { defaultAvatarSvg } from "./avatar.ts";
 import { AVATAR_HEADERS, avatarBudget, readStoredAvatar, registerAvatarPut, storeAvatar } from "./avatar-upload.ts";
@@ -63,11 +64,18 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
             memoryModel: chosenModel(uuidParam).nullable().optional(),
             dream: z.boolean().optional(),
             memoryLanguage: z.enum(MEMORY_LANGUAGE_CODES).nullable().optional(),
+            notificationDetail: z.enum(NOTIFICATION_DETAILS).optional(),
           })
           .refine(
             (b) =>
-              b.displayName !== undefined || b.handle !== undefined || b.newNotes !== undefined || b.memoryModel !== undefined || b.dream !== undefined || b.memoryLanguage !== undefined,
-            "displayName, handle, newNotes, memoryModel, dream or memoryLanguage",
+              b.displayName !== undefined ||
+              b.handle !== undefined ||
+              b.newNotes !== undefined ||
+              b.memoryModel !== undefined ||
+              b.dream !== undefined ||
+              b.memoryLanguage !== undefined ||
+              b.notificationDetail !== undefined,
+            "displayName, handle, newNotes, memoryModel, dream, memoryLanguage or notificationDetail",
           ),
         response: { 200: publicPrincipal },
       },
@@ -75,7 +83,7 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
     async (req) => {
       const me = await requirePrincipal(req);
       await renameLimit(req, me.id);
-      const { displayName: name, handle, newNotes, memoryModel, dream, memoryLanguage } = req.body;
+      const { displayName: name, handle, newNotes, memoryModel, dream, memoryLanguage, notificationDetail } = req.body;
       // All or nothing: a model or a handle that is refused changes nothing, the name and the setting included.
       const renamed = await db.tx(async (t): Promise<{ agents: Array<{ id: string; deleted: boolean }> } | null> => {
         // As an Agent's model is chosen: a site model that exists, or a model on the list of the owner's own provider. Memory the site
@@ -94,6 +102,8 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
         if (memoryModel !== undefined) await setMemoryModel(t, me.id, memoryModel);
         if (dream !== undefined) await setDream(t, me.id, dream);
         if (memoryLanguage !== undefined) await setMemoryLanguage(t, me.id, memoryLanguage);
+        // What a notification shows (push/detail.ts): read at each push, so it takes effect at the next.
+        if (notificationDetail !== undefined) await setNotificationDetail(t, me.id, notificationDetail);
         // The Agents' ids are read here, in the change's own transaction: nothing after it commits may turn it into an error.
         if (!changed) return null;
         const agents = await t.query<{ id: string; deleted: boolean }>(
