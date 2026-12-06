@@ -215,7 +215,7 @@ const graphemes = (text: string): string[] => Array.from(GRAPHEMES.segment(text)
 /** How many characters a person sees in `text`. */
 export const seenLength = (text: string): number => graphemes(text).length;
 /** The bytes `text` takes inside the payload's JSON (as `JSON.stringify` writes it, UTF-8). */
-const jsonBytes = (text: string): number => Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
+export const jsonBytes = (text: string): number => Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
 const ELLIPSIS = "\u2026";
 
 /**

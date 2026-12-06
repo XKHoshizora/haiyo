@@ -15,6 +15,23 @@ export interface Alert {
 /** The body of the `sender` form: who it is from is the title. */
 export const SENDER_BODY = "发来一条消息";
 
+/** What `from.name` is cut at (characters a person sees, and bytes): the iOS app's contract (NOTIF-AV). */
+export const PUSH_FROM_CHARS = 64;
+export const PUSH_FROM_BYTES = 512;
+
+/**
+ * A NAMED alert (NOTIF-AV): the alert, and who it names for the iOS app's communication notification — read at the same moment, under the
+ * same checks. `prefix`: the start of the body that is never cut (「{from.name}：」 in a group, 「{owner} 想问：」 of a question card; the whole
+ * body when it is a fixed sentence). The avatars are blob keys here, of a custom picture only; the notifier makes them signed links
+ * (push/avatar-link.ts) — or leaves them out.
+ */
+export interface NamedAlert extends Alert {
+  prefix: string;
+  from: { id: string; name: string; avatarKey: string | null };
+  group: { id: string; name: string; members: number; avatarKey: string | null } | null;
+  mention: boolean;
+}
+
 type SenderRow = { display_name: string; handle: string; kind: string; owner_name: string | null };
 
 /** A name as compared with the product's: what a person sees of it (`plainLine`: trimmed, no controls), width and case folded. */
@@ -51,6 +68,22 @@ export function shownName(name: string, handle: string): string {
  * Nothing is logged here.
  */
 export async function messageAlert(q: Queryable, read: ReadConfig, readerId: string, conversationId: string, seq: number, detail: Exclude<NotificationDetail, "none">): Promise<Alert | null> {
+  const named = await namedMessage(q, read, readerId, conversationId, seq, detail);
+  return named === null ? null : { title: named.title, body: named.body };
+}
+
+/**
+ * `messageAlert`, with who it names (NOTIF-AV, `NamedAlert`) — given exactly when the alert names its sender, of the same reading:
+ *  - `from`: the sender (a question card's: the asking Agent), its id, and its name as the alert says it, cut at 64 (`PUSH_FROM_CHARS`) —
+ *    the very string of the title in a direct chat and of the body's 「{name}：」 in a group; its picture's key when it has a custom one (and
+ *    is no deleted Agent);
+ *  - `group` (a group with a name only — the alert's title, already cut at 60, within the contract's 100): its id, the current member
+ *    count (the real number, fewer than 3 included), its picture's key when it has one and the reader is a current member (as
+ *    conversations/groups.ts `groupAvatarKey` reads it);
+ *  - `mention`: the message's stored mentions (decided by the service at the send: what the web's `namesAgent` reads) name the reader — not
+ *    where the reader's app draws mentions inert (an Agent's social conversation, a report).
+ */
+export async function namedMessage(q: Queryable, read: ReadConfig, readerId: string, conversationId: string, seq: number, detail: Exclude<NotificationDetail, "none">): Promise<NamedAlert | null> {
   const stored = await q.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 and m.seq = $2`, [conversationId, seq]);
   if (!stored.rows[0]) return null;
   const message = toStored(stored.rows[0]);
@@ -59,9 +92,14 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
   if (!wire) return null;
   // A block either way between the reader and the sender — an Agent's own, or its owner's (as agents/runs.ts and the push's targets
   // read an Agent's) — read now: nothing of the sender then, as before this setting existed (today's payload).
-  const facts = await q.query<SenderRow & { type: string; title: string | null; blocked: boolean }>(
+  const facts = await q.query<SenderRow & { type: string; title: string | null; blocked: boolean; sender_avatar: string | null; group_avatar: string | null; members: number | null }>(
     `select c.type, c.title, p.display_name, p.handle, p.kind, o.display_name as owner_name,
-            ${blockedEitherWay("$3::uuid", "p.id, coalesce(p.owner_id, p.id)")} as blocked
+            ${blockedEitherWay("$3::uuid", "p.id, coalesce(p.owner_id, p.id)")} as blocked,
+            case when exists (select 1 from agents da where da.principal_id = p.id and da.deleted_at is not null) then null else p.avatar_key end as sender_avatar,
+            case when c.type = 'group' and c.closed_at is null
+                  and exists (select 1 from memberships rm where rm.conversation_id = c.id and rm.principal_id = $3 and rm.left_seq is null)
+                 then c.avatar_key end as group_avatar,
+            case when c.type = 'group' then (select count(*)::int from memberships cm where cm.conversation_id = c.id and cm.left_seq is null) end as members
        from conversations c
        join principals p on p.id = $2
        left join principals o on o.id = p.owner_id
@@ -72,11 +110,13 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
   if (!f || f.blocked) return null;
   // Names and texts cut by what a person sees (push/preview.ts `cutText`, `bodyText`): a name at 40, a title at 60, a body — its
   // 「{sender}：」 included — at 120, each in bytes too.
-  const who = shownName(f.display_name, f.handle);
+  // The sender's name is ONE string — the title in a direct chat, the body's 「{who}：」 in a group and `from.name` — cut at 64 too (the
+  // contract's bound for `from.name`; a name is cut at 40 already, so only a name with its handle added can reach it).
+  const fromName = (name: string): string => cutText(name, PUSH_FROM_CHARS, false, PUSH_FROM_BYTES);
+  const who = fromName(shownName(f.display_name, f.handle));
   const groupName = f.type === "group" && f.title ? cutText(f.title, PUSH_TITLE_CHARS, false, PUSH_TITLE_BYTES) : "";
   const title = groupName || who;
   const prefix = groupName ? `${who}：` : "";
-  const said = (text: string, cut = false): Alert => ({ title, body: bodyText(prefix, text, cut) || bodyText(prefix, SENDER_BODY) });
 
   // A system card — an errand's card to an Agent's owner (B's 「收到」 card), a preview, a vault offer, any notice — is no one's own
   // message: never named, at any setting (today's payload).
@@ -89,18 +129,36 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
   const question = f.type === "agent_social" && fromAgent && wire.kind === "text" && wire.report !== true && typeof wire.errand?.id === "string" ? wire.errand.id : null;
   const asked = question === null ? null : await questionNames(q, conversationId, readerId, question, { agent: f.display_name, owner: f.owner_name });
   const opening = asked ? cutText(asked.owner, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "";
-  const askedBy = asked ? shownName(asked.agent, f.handle) : "";
+  const askedBy = asked ? fromName(shownName(asked.agent, f.handle)) : "";
   if (asked && (!opening || !askedBy)) return null;
-
-  if (detail === "sender") return opening ? { title: askedBy, body: `替 ${opening} 来问你一件事` } : said(SENDER_BODY);
 
   // A mention as the reader's app draws it (data/viewmodel.js `messageView`): in an Agent's social conversation (an errand's thread S:
   // what is said there is drawn inert) and in a report (转述) as it was written; elsewhere `@` and the name of a member of this
   // conversation now, as written when it is no member (never looked up among everyone).
   const inert = f.type === "agent_social" || wire.report === true;
+  // Who it names (NOTIF-AV): the sender — a question card's Agent, by the name its card says —, the group, and whether the reader is mentioned.
+  const named = (alert: Alert, keep: string): NamedAlert => ({
+    ...alert,
+    prefix: keep,
+    from: { id: message.senderId, name: opening ? askedBy : who, avatarKey: f.sender_avatar },
+    group: groupName ? { id: conversationId, name: groupName, members: f.members ?? 0, avatarKey: f.group_avatar } : null,
+    mention: !inert && (wire.mentions ?? []).some((m) => m.id.toLowerCase() === reader),
+  });
+  const said = (text: string, cut = false): NamedAlert => named({ title, body: bodyText(prefix, text, cut) || bodyText(prefix, SENDER_BODY) }, prefix);
+  const asking = (): NamedAlert => {
+    const body = `替 ${opening} 来问你一件事`;
+    return named({ title: askedBy, body }, body);
+  };
+
+  if (detail === "sender") return opening ? asking() : said(SENDER_BODY);
+
   const names = inert ? new Map<string, string>() : await mentionedNames(q, conversationId, wire.mentions?.map((m) => m.id) ?? []);
   const line = messageLine(inert ? { ...wire, mentions: [] } : wire, { fromAgent, known: (id) => names.get(id.toLowerCase()) ?? null });
-  if (opening) return { title: askedBy, body: bodyText(`${opening} 想问：`, line.text, line.cut) || `替 ${opening} 来问你一件事` };
+  if (opening) {
+    const keep = `${opening} 想问：`;
+    const body = bodyText(keep, line.text, line.cut);
+    return body ? named({ title: askedBy, body }, keep) : asking();
+  }
   return said(line.text, line.cut);
 }
 

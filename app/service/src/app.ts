@@ -74,6 +74,7 @@ import { registerSync } from "./sync/routes.ts";
 import { registerWebClient } from "./web.ts";
 import { registerAppLinks } from "./app-links.ts";
 import { createApnsClient, type ApnsClient } from "./push/apns.ts";
+import { createPushAvatars } from "./push/avatar-link.ts";
 import { createNotifier, type Notifier } from "./push/notify.ts";
 import { registerPushRoutes } from "./push/routes.ts";
 import { pushWhispers, registerWhisperRoutes } from "./whispers/routes.ts";
@@ -360,7 +361,11 @@ export function redactUrl(url: string, route?: string): string {
     return `${path.slice(0, cut)}/${last}${q < 0 ? "" : redacted.slice(q)}`;
   }
   // (Any other path under the attachments prefix, or under the lookup's — a 404 — by its pattern: never a name, never a retry key.)
-  return redacted.replace(/^(\/api\/attachments\/[^/?]+)\/[^?]*/, "$1/[name]").replace(/^(\/api\/conversations\/[^/?]+\/sent)\/[^?]*/, "$1/[key]");
+  // A signed avatar link (push/avatar-link.ts), whatever follows its prefix, as its prefix alone: never a signature, nor whose picture.
+  return redacted
+    .replace(/^(\/api\/attachments\/[^/?]+)\/[^?]*/, "$1/[name]")
+    .replace(/^(\/api\/conversations\/[^/?]+\/sent)\/[^?]*/, "$1/[key]")
+    .replace(/^\/api\/push\/avatar\/[^?]*/i, "/api/push/avatar/[link]");
 }
 
 /** Fastify's default request serializer, minus the query string and a file name. */
@@ -525,7 +530,10 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // someone's answer (the friend-request and Agent-add routes call `app.push.requestWaiting` after their commit); the hub says
   // whose session has a socket and whether it answers. Closed before the hub and the database (hooks run last-in first-out):
   // the stop closes the sender first (its retry waits end at once), then waits a bounded time for what is under way.
-  const push = createNotifier({ db: deps.db, apns: deps.apns, presence: app.realtime, conversations: deps.conversations, log: app.log, missing: config.apple.missing, malformed: config.apple.malformed, links: config.apple.app !== null, errandQuietMs: config.errands.pushQuietMinutes * 60_000, errandsEnabled: config.errands.enabled, read: config, ...(options.pushTimer === false ? { everyMs: 0 } : {}), ...(options.pushNow ? { now: options.pushNow } : {}) });
+  // A named push's avatars are signed links on the site's own origin (push/avatar-link.ts) — only an https one: the app's extension
+  // fetches nothing else.
+  const avatars = config.appOrigin.startsWith("https://") ? createPushAvatars({ blobs: deps.blobs, origin: config.appOrigin, secret: config.authSecret }) : undefined;
+  const push = createNotifier({ db: deps.db, apns: deps.apns, presence: app.realtime, conversations: deps.conversations, log: app.log, missing: config.apple.missing, malformed: config.apple.malformed, links: config.apple.app !== null, errandQuietMs: config.errands.pushQuietMinutes * 60_000, errandsEnabled: config.errands.enabled, read: config, ...(avatars ? { avatars } : {}), ...(options.pushTimer === false ? { everyMs: 0 } : {}), ...(options.pushNow ? { now: options.pushNow } : {}) });
   app.decorate("push", push);
   app.addHook("onClose", () => push.close());
 

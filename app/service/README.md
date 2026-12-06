@@ -834,6 +834,7 @@ ones the route then refuses. Over a limit: 429 `rate_limited`. Only
 | `POST /api/sync/catchup` | 60 | principal |
 | `POST /api/ws-ticket` | 30 | principal |
 | `POST /api/push/devices` + `DELETE /api/push/devices/current` | 30 together | principal |
+| `GET /api/push/avatar/:kind/:id/:exp/:sig` | 60 (a link that does not serve counts too) | client address |
 | WebSockets | at most 5 open; a 6th closes the oldest (code 4002) | principal |
 
 Everything else is not rate limited.
@@ -3787,6 +3788,22 @@ Errors: 400 `invalid_request` (a field missing or malformed), 401 `unauthenticat
 by itself (the session's row is deleted, and the device with it); the page calls this first so that nothing is pushed in
 between.
 
+#### `GET /api/push/avatar/:kind/:id/:exp/:sig`
+
+*Session: none — the signature is the permission.* The signed avatar link a named push's `from.avatar` / `group.avatar` points at
+(Push notifications, Who a named push names; `src/push/avatar-link.ts`), fetched by the iOS app's notification service extension
+without a cookie. `kind` `p` (a person or an Agent) or `g` (a group), `id` its id (lower case), `exp` the end of the link's
+validity in Unix seconds (a day's boundary, 48 to 72 hours after the push), `sig` the HMAC-SHA-256 (base64url, 43 characters) of
+`v1`, `kind`, `id`, the subject's CURRENT avatar blob key and `exp`, NUL-separated, under the key HKDF-SHA-256 derives from
+`AUTH_SECRET` with the label `agent-family/push-avatar-link/v1`. → 200, the picture as stored, `Content-Type` `image/jpeg` or
+`image/png`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private,
+max-age=<seconds the link has left>`, no cookie set. Only a picture the contract with the app can carry is served — JPEG or PNG,
+square, at most 512 pixels a side and 1 MB: the service has no image codec to resize or convert one, so a WebP or a larger picture
+has no link (the push leaves its `avatar` out). Errors: 404 `not_found` — the same answer as a path that is not there — for a
+malformed field, any query, a segment more, an expired link, a signature that is not the one for the subject's picture now (the
+picture changed or removed), a principal that is gone or a deleted Agent, a closed group, a picture the link cannot serve; 429
+`rate_limited` (60 a minute per client address, a 404 counted too). The request log writes the path as `/api/push/avatar/[link]`.
+
 ### Agent social
 
 People other than an Agent's owner reach it in a conversation of its own kind, `agent_social`: two participants (a person
@@ -4727,6 +4744,20 @@ change takes effect at the next). The phone's own "hide previews" setting still 
   「替 {owner} 来问你一件事」).
 - `none` — 只提示有新消息: `{"title": "Haiyo", "body": "你有新消息"}`, the payload of before byte for byte.
 A sender whose name reads as the product's (any case or width) or as nothing is titled 「{name}（@{handle}）」.
+
+**Who a named push names** (NOTIF-AV: the iOS app's communication notifications; the contract agreed with the app). A push whose
+alert names its sender — the setting `full` or `sender`, the message readable, no block: the same reading, at the same moment, for
+every attempt — also carries `"mutable-content": 1` in `aps`, and:
+`"from": {"id": "<sender's principal id>", "name": "<the alert's name for the sender>", "avatar"?: "<signed link>"}`,
+in a group `"group": {"name": "<the alert's title>", "avatar"?: "<signed link>", "members": <current member count>}`, and
+`"mention": true` when the message's stored mentions name the reader (never in an Agent's social conversation or a report, where
+the app draws mentions inert). `from` of a question card is the asking Agent. `from.name` is cut at 64 characters a person sees and is
+the very string of the title in a direct chat and of the body's 「{name}：」 in a group (the app strips exactly that). `members` is
+the real number (fewer than 3 if members have left). An `avatar` is there only for a custom picture the signed link can serve
+(`GET /api/push/avatar/…`: JPEG or PNG, square, ≤ 512 px, ≤ 1 MB), never for a generated one, a deleted Agent's, nor while
+`APP_ORIGIN` is not https. Within 4 KB always: if it would not fit, `group.avatar` goes, then `from.avatar`, then the body is cut
+further (its prefix kept whole), and if even that cannot fit, the `none` payload. A push that does not name its sender — `none`,
+every fallback above, a system card, a request — carries none of it: its bytes are those of before.
 
 **What a push says is decided when it is sent**: the APNs client asks for the payload once it holds a place, right before
 each attempt — the first and every retry — and the notifier reads everything then: that the phone is still the one the push was

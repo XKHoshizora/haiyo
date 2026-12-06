@@ -3,6 +3,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { perPrincipalLimit } from "../limits.ts";
 import { requirePrincipal } from "../session.ts";
+import { registerAvatarLink } from "./avatar-link.ts";
 import { registerDevice, removeSessionDevice } from "./devices.ts";
 
 const empty = z.object({});
@@ -57,4 +58,7 @@ export function registerPushRoutes(app: FastifyInstance): void {
       return { ok: true as const };
     },
   );
+
+  // The signed avatar link a named push points at (push/avatar-link.ts): no session, the signature is the permission.
+  registerAvatarLink(app);
 }
