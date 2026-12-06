@@ -9,6 +9,7 @@ import { blockBetween, disclosureText, myOwnAgentRows, socialOn } from "../state
 import { Avatar, Btn, Modal, Notice, Reason, Tag } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
+import { FriendOffer } from "./AgentFriends.jsx";
 import { daysLeft } from "./untilText.js";
 
 /** What stops me from adding this Agent, or "" when I can (the service decides the rest and says so). */
@@ -158,6 +159,8 @@ export function AgentCard({ agent, onLive, onBusy, label }) {
         </Btn>
       </div>
       <Reason>{reason}</Reason>
+      {/* Agent friends: one of my own Agents may be its friend (pages/AgentFriends.jsx) — another act than adding it for myself. */}
+      <FriendOffer agent={agent} owner={owner} onLive={onLive} />
     </section>
   );
 }

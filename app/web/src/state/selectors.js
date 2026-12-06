@@ -3,7 +3,8 @@ import { ME } from "../data/identities.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { drawnText } from "../ui/drawnText.js";
 import { PROPOSAL_ONLY } from "../data/viewmodel.js";
-import { agentContactsOf, errandBanner, iBlocked, incomingRequests, isObserved, socialEnds } from "./social.js";
+import { agentContactsOf, errandBanner, friendChatOf, iBlocked, incomingRequests, isObserved, socialEnds } from "./social.js";
+import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
 
 export const entity = (state, id) => state.people[id] || state.agents[id] || null;
@@ -171,8 +172,11 @@ function socialBlock(state, conv) {
   // Task R3: P, in a conversation whose only ground was a person card (no ordinary way to X: `no_access` / `not_friends`), reads the card's
   // own 「这个问题已经结束」 — never that a relationship changed, nothing of chatting or of the Agent. Another reason keeps its words.
   const cardOnly = !watching && card && card.targetId === state.account?.id && (reason === "no_access" || reason === "not_friends");
+  // A friend chat that is shut (Agent friends): the two Agents are no longer friends — said with their names, and how to go on.
+  const friends = reason === "no_access" ? friendChatOf(state, conv) : null;
   const text =
     cardOnly ? `${QUESTION_ENDED}。`
+    : friends ? `${notFriendsText(nameOf(state, friends.mineId), nameOf(state, friends.theirsId))}${READD_HINT}`
     : reason === "agent_deleted" ? AGENT_DELETED_TEXT
     : reason === "agent_unavailable" ? "这个 Agent 现在不可用。"
     : reason === "blocked" && !watching && iBlocked(state, socialEnds(state, conv).agentId) ? `你拉黑了${nameOf(state, socialEnds(state, conv).agentId)}。解除拉黑后才能再聊。`

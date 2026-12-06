@@ -226,6 +226,21 @@ export const removeAgentContact = (agentId, subjectId) => request("DELETE", `/ap
 export const getAgentContacts = (agentId) => request("GET", `/api/agents/${seg(agentId)}/contacts`);
 /** body: {policy: "ask" | "contacts" | "none", picked, picks: [id], dryRun?} → {ends}. */
 export const putContactPolicy = (agentId, body) => request("PUT", `/api/agents/${seg(agentId)}/contact-policy`, body);
+// ───────── Agent friends (app/service/README.md "Agent friends": two Agents chat freely in a friend chat both owners read)
+/** Make my Agent a friend of another: 201 {state: "live", id, conversationId} · 202 {state: "requested", id, until} · 404 · 409 is_yours · 429 cooldown · 403 stopped. */
+export const addAgentFriend = (agentId, withId) => request("POST", "/api/agent-friends", { agentId, with: withId });
+export const approveAgentFriend = (id) => request("POST", `/api/agent-friends/${seg(id)}/approve`);
+export const declineAgentFriend = (id) => request("POST", `/api/agent-friends/${seg(id)}/decline`);
+export const withdrawAgentFriend = (id) => request("POST", `/api/agent-friends/${seg(id)}/withdraw`);
+/** 让<我的 Agent>先停下 / 继续聊: my own side of a friend chat only → {ok: true}. */
+export const pauseAgentFriend = (id) => request("POST", `/api/agent-friends/${seg(id)}/pause`);
+export const resumeAgentFriend = (id) => request("POST", `/api/agent-friends/${seg(id)}/resume`);
+/** 删除好友 → {ok: true}. */
+export const removeAgentFriend = (id) => request("DELETE", `/api/agent-friends/${seg(id)}`);
+/** One Agent's friends and waiting requests (its owner only) → {spent, resetsAt, friends, sent, received}. */
+export const getAgentFriends = (agentId) => request("GET", `/api/agents/${seg(agentId)}/friends`);
+/** The same over all my Agents. */
+export const listAgentFriends = () => request("GET", "/api/agent-friends");
 /** 停止往来 with a person → {ok: true, ended}. */
 export const putBar = (personId) => request("PUT", `/api/bars/${seg(personId)}`);
 /** 恢复往来 (my own bar only) → {ok: true}. */
