@@ -94,7 +94,9 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
     return { status: 404, body: { error: "unknown_command" } };
   }
   const given = (body ?? {}) as Record<string, unknown>;
-  let operationId: string | null = typeof given.operationId === "string" && UUID.test(given.operationId) ? given.operationId : null;
+  // The operation id in ONE spelling, the database's (lower case), everywhere: bound, hashed into the audit row, witnessed, in the receipt.
+  // (A uuid column stores `ABC…` as `abc…`; a hash made over the other spelling would never recompute.)
+  let operationId: string | null = typeof given.operationId === "string" && UUID.test(given.operationId.toLowerCase()) ? given.operationId.toLowerCase() : null;
 
   const refuse = async (status: number, code: string): Promise<DispatchOutcome> => {
     const row = await env.db.tx(async (t) => {
@@ -108,7 +110,7 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
 
   const envelope = ENVELOPE.safeParse(body);
   if (!envelope.success) return refuse(400, "invalid_request");
-  operationId = envelope.data.operationId;
+  operationId = envelope.data.operationId.toLowerCase();
   const { reasonCategory } = envelope.data;
   const caseRef = envelope.data.caseRef ?? null;
   if (!command.reasons.includes(reasonCategory)) return refuse(400, "invalid_request");

@@ -151,6 +151,22 @@ describe("reconciliation (daily on the sweep timer, and on demand)", () => {
     expect(found.ledgerWithoutAudit).toBeNull();
   });
 
+  it("checks EVERY row past the first thousand: the pages go on in the id's numeric order (2 comes before 1000)", async () => {
+    // 2,000 rows written whole in one statement, each with its true hash — but row 2, whose hash is another's.
+    const at = new Date("2026-12-01T00:00:00.000Z");
+    const rows = Array.from({ length: 2000 }, (_, i) => {
+      const r = { ...entry({ operationId: null }), id: String(i + 1), at };
+      return { ...r, hash: auditHash(i + 1 === 2 ? { ...r, outcome: "forbidden" } : r) };
+    });
+    await db.query(
+      `insert into admin_audit (id, at, operation_id, actor, role, command, outcome, target_ids, reason_category, case_ref, fields, hash)
+       select x.id, $2, null, 'maintenance', null, 'invite.create', 'ok', '{invite:3fa9c2e1}', 'test', null, '{"uses": 1, "ttlHours": 1}', x.hash
+         from unnest($1::bigint[], $3::text[]) as x(id, hash)`,
+      [rows.map((r) => r.id), at, rows.map((r) => r.hash)],
+    );
+    expect((await reconcile(db)).hashMismatch).toEqual(["2"]);
+  });
+
   it("finds a receipt whose audit row is not an ok row of the same operation", async () => {
     const owner = await enrolledOwner(app, db);
     const refusal = await db.tx((t) => writeAudit(t, entry({ actor: owner.operatorId, role: "owner", outcome: "forbidden", targetIds: [], fields: {}, reasonCategory: null })));

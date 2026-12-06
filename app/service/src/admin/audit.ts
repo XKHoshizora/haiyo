@@ -225,7 +225,8 @@ export async function reconcile(q: Queryable): Promise<Reconciliation> {
   let after = "0";
   for (;;) {
     const { rows } = await q.query<{ id: string; at: Date; operation_id: string | null; actor: string; role: Role | null; command: string; outcome: string; target_ids: string[]; reason_category: ReasonCategory | null; case_ref: string | null; fields: Record<string, FieldValue>; hash: string }>(
-      "select id::text, at, operation_id, actor, role, command, outcome, target_ids, reason_category, case_ref, fields, hash from admin_audit where id > $1::bigint order by id limit 1000",
+      // (`order by a.id`, the bigint: a bare `id` would name the OUTPUT column, the text, and sort 1000 before 2 — pages would skip rows.)
+      "select a.id::text as id, at, operation_id, actor, role, command, outcome, target_ids, reason_category, case_ref, fields, hash from admin_audit a where a.id > $1::bigint order by a.id limit 1000",
       [after],
     );
     for (const r of rows) {

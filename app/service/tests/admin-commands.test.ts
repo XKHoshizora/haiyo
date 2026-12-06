@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { z } from "zod";
-import { auditHash } from "../src/admin/audit.ts";
+import { auditHash, reconcile } from "../src/admin/audit.ts";
 import { COMMANDS, CommandRefused, REASON_CATEGORIES, dispatch, type Registry } from "../src/admin/commands.ts";
 import { PERMISSIONS, ROLES } from "../src/admin/permissions.ts";
 import { requireOperator } from "../src/admin/sessions.ts";
@@ -54,6 +54,20 @@ describe("the registry: one entry per named command", () => {
 });
 
 describe("invite.create", () => {
+  it("an operation id in upper case is the same operation: stored, hashed, witnessed and replayed in the database's spelling (no false alarm in the reconciliation)", async () => {
+    const owner = await enrolledOwner(app, db);
+    const body = createBody();
+    const loud = { ...body, operationId: body.operationId.toUpperCase() };
+    const r = await send(owner.b, "invite.create", loud);
+    expect(r.status).toBe(200);
+    expect(r.json.receipt.operationId).toBe(body.operationId);
+    expect((await reconcile(db)).hashMismatch).toEqual([]);
+    expect(witnesses().at(-1)!.audit.operationId).toBe(body.operationId);
+    // The same operation in the other spelling: its receipt, not a second invite.
+    expect(await send(owner.b, "invite.create", body)).toMatchObject({ status: 200, json: { replayed: true } });
+    expect(await invites()).toHaveLength(1);
+  });
+
   it("the owner: one invite, the code returned ONCE beside the receipt, never in the receipt, the audit row or the log; exact audit fields; the witness line equals the row", async () => {
     const owner = await enrolledOwner(app, db);
     const body = createBody();
