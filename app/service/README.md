@@ -204,10 +204,12 @@ replies, Configuration), `PROACTIVE` (their tunings, JSON, every field optional;
 `MEMORY` (an Agent's memory tunings, JSON, every field optional; Memory calls, Configuration),
 `IMAGES` (pictures in chat, JSON, every field optional; Agents and runs, Pictures in chat: `enabled` (default false: no reply is
 offered `generate_image`, and no statement, prompt or wire differs from before the feature), `model` (the one site image model:
-`id`, `label`, `vendor`, `baseUrl` (https), `apiKeyEnv` (fixed: `IMAGES_API_KEY`), `model`, `size`, `quality`, and what ONE picture
+`id`, `label`, `vendor`, `baseUrl` (https, with its version segment) and `apiKeyEnv` — configured exactly as a site model's are
+(`SITE_MODELS[]`): the OpenAI-compatible gateway the site already uses and the NAME of the variable holding its key; both unset by
+default —, `model` (default `gpt-image-2.6-sunburst`), `size`, `quality`, `safetyIdentifier` (default false), and what ONE picture
 costs — `pointsMicro` for its owner, `costMicroUsd` for the site's fuse — both UNSET by default, with `priceVersion`),
 `timeoutMs` (default 100 000), `finalWordsMs` (15 000), `minTimeMs` (30 000), `siteUsdPerDay` (the daily money fuse, unset by
-default) and `breaker`; while the price, the cost or the fuse is unset the tool is not offered),
+default) and `breaker`; while the address, the key variable, the price, the cost or the fuse is unset the tool is not offered),
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply's tool rounds may spend before it must answer — its first round is bounded by
@@ -594,7 +596,7 @@ before the migration right under it in `migrations/`.
 
 **Migration 093 (pictures in chat: `093_image_generations.sql`).** It adds `image_generations` (the durable record of one picture:
 keyed by the owner's message it is for — Agent, conversation, `trigger_seq` — with its state, what was reserved and what was
-charged; Agents and runs, Pictures in chat) and `image_days` (the site's money fuse for pictures, a row a site day)
+charged, and the vendor's `output_tokens` when it reported them; Agents and runs, Pictures in chat) and `image_days` (the site's money fuse for pictures, a row a site day)
 (`tests/migration-093-image-generations.test.ts`). It changes no existing table and needs no stop: the code before it never
 reads these tables, and the code with it reads them only while `IMAGES.enabled` (and once at each start, to close what an earlier
 run left open). Its Down **refuses, changing nothing, while any record is `reserved`, `dispatched` or `stored`** — start the
@@ -6163,12 +6165,15 @@ in their own conversation, or addressing the Agent in a group (`runs.ts` `ownerC
 or a member's reply (whose system text says, in one line, that the Agent draws only for its owner — `DRAW_OWNER_ONLY`), an errand's
 run, a greeting, a told reply, a confirmation, a reply nobody asked for, a social conversation, or to a model that cannot use
 tools. There is no per-Agent switch. The service sends the prompt — and nothing else — to **one site image model**
-(`IMAGES.model`: OpenAI's Image API, `POST {baseUrl}/images/generations`, one size and one quality tier), gets one still back,
+(`IMAGES.model`: the OpenAI Images API shape, `POST {baseUrl}/images/generations` with `{model, prompt, size, quality, n: 1}`, through
+the OpenAI-compatible gateway the site's chat models use; one size and one quality tier asked — the picture's real dimensions are
+read from its bytes, never trusted from the request), gets one still back as base64,
 re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata, long side ≤ 1536, WebP; the original is not
 stored) and posts it as the reply's `attachment` (Wire shapes, A reply's picture).
 - **Off by default, and unpriced.** `IMAGES.enabled` false: no statement, prompt or wire differs from before. On, the tool is
   offered only once `model.pointsMicro` (what one picture costs its owner), `model.costMicroUsd` (its estimated cost to the site)
-  and `siteUsdPerDay` (the fuse, at least one picture's estimate) are set and `IMAGES_API_KEY` holds a key — otherwise one WARN
+  and `siteUsdPerDay` (the fuse, at least one picture's estimate) are set, with `model.baseUrl` and `model.apiKeyEnv`, and that
+  variable holds a key — otherwise one WARN
   at start (`images_off`, naming what is missing) and the feature refuses to draw.
 - **One picture per owner message.** The record's key is the message (Agent, conversation, `trigger_seq`: the newest owner-written
   call of the reply's assignment), not the run: a second call in the same reply, an automatic retry and the owner's 重试 are
@@ -6205,8 +6210,8 @@ stored) and posts it as the reply's `attachment` (Wire shapes, A reply's picture
   held to the pure verbatim guard (`vault/verbatim.ts` `guardHit`, moved out of `errands/guard.ts` unchanged) over the owner's
   vault notes and this Agent's; a note is let through only when the owner's own triggering message says it. **A paraphrase of a
   vault note is not caught**, and whatever else the chat model writes into the prompt (the persona, other notes, the
-  conversation, names) reaches the vendor: what 用量 says names the vendor (「画图描述会发给 OpenAI」). Vendor calls carry a
-  hashed `safety_identifier` (an HMAC of the owner's id), never an id of ours.
+  conversation, names) reaches the vendor: what 用量 says names the vendor (「画图描述会发给 OpenAI」). With
+  `model.safetyIdentifier` on, calls carry a hashed `safety_identifier` (an HMAC of the owner's id), never an id of ours.
 - **Abuse.** Moderation is the vendor's default. A site **breaker** on the shared key (in memory, one instance): when more than
   `breaker.share` of the last `breaker.window` dispatches were refused or failed, or `breaker.refusals` safety refusals came
   within `breaker.refusalsWithinMs`, drawing goes off for everyone for `breaker.openMs` (WARN, metric `image_breaker_open`). The
@@ -6229,7 +6234,7 @@ pictures on, in this order:
    code running: a web tab older than build 2 shows such a reply's words only and must have had time to be reloaded (the iOS
    shell's web view keeps a page as such a tab).
 2. **Measure the price** (below) and decide the three numbers: `model.pointsMicro`, `model.costMicroUsd`, `siteUsdPerDay`.
-3. Set `IMAGES_API_KEY` and `IMAGES='{"enabled":true,"model":{"pointsMicro":…,"costMicroUsd":…,"priceVersion":"…"},"siteUsdPerDay":…}'`
+3. Set `IMAGES='{"enabled":true,"model":{"baseUrl":"<the gateway's, as in SITE_MODELS>","apiKeyEnv":"<its key variable>","pointsMicro":…,"costMicroUsd":…,"priceVersion":"…"},"siteUsdPerDay":…}'`
    and restart. The restart closes every socket; every signed-in tab reconnects, re-reads `/api/site` (`minWebBuild: 2`) and an
    older tab reloads itself. Check the start-up log for `images_off` (it must not be there) and `GET /api/models` for
    `picturesAvailable`.
@@ -6243,13 +6248,14 @@ ledger once — a run lost with its picture stored posts and captures it, and re
 and `priceVersion` together (each record keeps the version it was quoted at).
 
 **Pictures in chat: measuring the price.** The vendor prices by image token, so one picture's cost depends on the model, the size
-and the quality tier; the service ships with NO price. With the key in `IMAGES_API_KEY`, make a few real generations exactly as
+and the quality tier; the service ships with NO price. With the gateway's address in `$BASE` (as in `SITE_MODELS`, with `/v1`) and
+its key in `$KEY`, make a few real generations exactly as
 the service will (the same model, size and quality as `IMAGES.model`), with prompts of the length owners write and of the
 longest length (1 000 characters):
 
-    curl -sS https://api.openai.com/v1/images/generations \
-      -H "authorization: Bearer $IMAGES_API_KEY" -H "content-type: application/json" \
-      -d '{"model":"gpt-image-2.5-sunburst","prompt":"一只淋雨的橘猫，水彩风格","n":1,"size":"1024x1024","quality":"low","safety_identifier":"price-test"}' \
+    curl -sS "$BASE/images/generations" \
+      -H "authorization: Bearer $KEY" -H "content-type: application/json" \
+      -d '{"model":"gpt-image-2.6-sunburst","prompt":"一只淋雨的橘猫，水彩风格","size":"1024x1024","quality":"low","n":1}' \
       | jq '{usage, bytes: (.data[0].b64_json | length)}'
 
 Read `usage.input_tokens`, `usage.output_tokens` (and their text / image split when given) from each answer, and the same
@@ -6257,7 +6263,8 @@ requests' cost on the vendor's usage page (or `usage` × the published per-token
 one picture seen, in USD: `costMicroUsd` = that × 1 000 000, rounded up; `pointsMicro` = the owner's price (1 point is $0.001 of
 the upstream's list price: a $0.006 picture is 6 points, `6000000`), covering the longest prompt's input tokens; `siteUsdPerDay`
 = the most the site may spend on pictures a day. Once the switch is on, every dispatch logs the vendor's own counts
-(`image_request`: `inputTokens`, `outputTokens`, `ms`), so the price can be checked against real use and retuned.
+(`image_request`: `inputTokens`, `outputTokens`, `ms`) and each stored picture's record keeps `output_tokens`, so the price can be
+checked against real bills and retuned.
 
 **The port boundary.** Everything under `src/agents/runtime/` — the worker, the stream (`stream.ts`), the system text
 (`prompt.ts`), the tool rounds' rules (`loop.ts`) — reaches the rest of the service only through `AgentPort`

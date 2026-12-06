@@ -22,9 +22,9 @@ import { grant } from "./helpers/metering.ts";
  * in the transaction that links it to the reply's message, and released on every other way it can end. No vendor is called here: the
  * states are driven by the ledger's own functions, as the pipeline (T3) and the tool (T4) will drive them.
  */
-const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "10", SITE_TIMEZONE: "Asia/Shanghai", IMAGES: JSON.stringify({ enabled: true, model: { pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 }) };
+const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "10", SITE_TIMEZONE: "Asia/Shanghai", IMAGES: JSON.stringify({ enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 }) };
 const { app, db } = useApp({ agentWorker: false, env: ENV });
-const QUOTE = { pointsMicro: 6_000_000n, costMicroUsd: 6000n, model: "gpt-image-2.5-sunburst", priceVersion: "1" };
+const QUOTE = { pointsMicro: 6_000_000n, costMicroUsd: 6000n, model: "gpt-image-2.6-sunburst", priceVersion: "1" };
 const FUSE = 1_000_000n;
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const NOON = new Date("2026-12-07T04:00:00Z"); // 12:00 in Shanghai

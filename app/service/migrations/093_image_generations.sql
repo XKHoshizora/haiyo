@@ -35,6 +35,8 @@ create table image_generations (
   subject text not null default '' check (char_length(subject) <= 30),
   refusal_class text check (refusal_class is null or char_length(refusal_class) <= 60),
   attachment_id uuid references attachments (id) on delete set null,
+  -- The vendor's own output-token count for the picture, when it reported one (what the price a picture is measured from).
+  output_tokens integer check (output_tokens is null or output_tokens >= 0),
   created_at timestamptz not null default now(),
   dispatched_at timestamptz,
   stored_at timestamptz,

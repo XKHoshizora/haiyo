@@ -29,13 +29,13 @@ function vendor(answer: Answer) {
   return { fetch, calls };
 }
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-const made = (bytes: Buffer = PNG) => json(200, { created: 1, data: [{ b64_json: bytes.toString("base64"), revised_prompt: "REVISED-zq7" }], usage: { input_tokens: 12, output_tokens: 272, total_tokens: 284 } });
+const made = (bytes: Buffer = PNG) => json(200, { created: 1, data: [{ b64_json: bytes.toString("base64"), revised_prompt: "REVISED-zq7" }], usage: { input_tokens: 12, output_tokens: 272, input_tokens_details: { text_tokens: 12, image_tokens: 0 } } });
 
 function engineWith(answer: Answer, over: Partial<Parameters<typeof openaiImages>[0]> = {}) {
   const lines: Array<Record<string, unknown>> = [];
   const log = { info: (d: Record<string, unknown>) => void lines.push(d), warn: (d: Record<string, unknown>) => void lines.push(d) };
   const v = vendor(answer);
-  const engine = openaiImages({ baseUrl: "https://api.openai.com/v1", apiKey: "sk-test-KEY-zq7", model: "gpt-image-2.5-sunburst", size: "1024x1024", quality: "low", log, fetch: v.fetch, ...over });
+  const engine = openaiImages({ baseUrl: "https://gateway.example.test/v1", apiKey: "sk-test-KEY-zq7", model: "gpt-image-2.6-sunburst", size: "1024x1024", quality: "low", log, fetch: v.fetch, ...over });
   const draw = (o: Partial<{ timeoutMs: number; signal: AbortSignal }> = {}): Promise<ImageOutcome> => engine.generate(PROMPT, { timeoutMs: 5000, signal: new AbortController().signal, safetyId: "abc123", ...o });
   return { draw, calls: v.calls, lines };
 }
@@ -45,19 +45,19 @@ describe("the request", () => {
     const { draw, calls, lines } = engineWith(() => made());
     const out = await draw();
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.url).toBe("https://api.openai.com/v1/images/generations");
+    expect(calls[0]!.url).toBe("https://gateway.example.test/v1/images/generations");
     expect(calls[0]!.init.method).toBe("POST");
     expect(calls[0]!.init.redirect).toBe("error");
     const headers = calls[0]!.init.headers as Record<string, string>;
     expect(headers.authorization).toBe("Bearer sk-test-KEY-zq7");
     expect(headers["content-type"]).toBe("application/json");
-    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ model: "gpt-image-2.5-sunburst", prompt: PROMPT, n: 1, size: "1024x1024", quality: "low", safety_identifier: "abc123" });
+    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({ model: "gpt-image-2.6-sunburst", prompt: PROMPT, size: "1024x1024", quality: "low", n: 1 });
     expect(out).toMatchObject({ kind: "made", usage: { inputTokens: 12, outputTokens: 272, totalTokens: 284 } });
     if (out.kind !== "made") throw new Error("not made");
     expect(out.bytes.equals(PNG)).toBe(true);
     // One line: the model, the outcome class, the time, the vendor's token counts — never the prompt, the revised prompt or the key.
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ metric: "image_request", model: "gpt-image-2.5-sunburst", outcome: "made", inputTokens: 12, outputTokens: 272 });
+    expect(lines[0]).toMatchObject({ metric: "image_request", model: "gpt-image-2.6-sunburst", outcome: "made", inputTokens: 12, outputTokens: 272 });
     expect(JSON.stringify(lines)).not.toMatch(/zq7/);
   });
 
@@ -66,6 +66,10 @@ describe("the request", () => {
     await draw();
     expect(calls[0]!.url).toBe("https://proxy.example.test/v1/images/generations");
     expect(JSON.parse(calls[0]!.init.body as string)).toMatchObject({ quality: "max", size: "1536x1024" });
+    // The hashed safety identifier goes out only when configured.
+    const withId = engineWith(() => made(), { safetyIdentifier: true });
+    await withId.draw();
+    expect(JSON.parse(withId.calls[0]!.init.body as string).safety_identifier).toBe("abc123");
   });
 });
 

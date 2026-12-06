@@ -14,8 +14,8 @@ import { grant } from "./helpers/metering.ts";
  * history, never image content — a label with the run's file number and the owner's own words it was drawn for (the record's
  * `subject`), no stored prompt and no captioning call. Never 「[图片]」 alone.
  */
-const IMAGES = { enabled: true, model: { pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
-const engine: ImageEngine = { model: "gpt-image-2.5-sunburst", generate: async () => ({ kind: "made", bytes: await plainPng(32, 32) }) };
+const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
+const engine: ImageEngine = { model: "gpt-image-2.6-sunburst", generate: async () => ({ kind: "made", bytes: await plainPng(32, 32) }) };
 const gateway = scriptedGateway();
 const { app, db } = useApp({ env: { ...SITE_ENV, IMAGES: JSON.stringify(IMAGES) }, models: gateway, agentWorker: false, tools: true, imageEngine: engine });
 

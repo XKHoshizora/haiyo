@@ -50,6 +50,8 @@ export interface OpenAiImagesOptions {
   id?: string;
   size: string;
   quality: string;
+  /** Send `safety_identifier` (default false: a gateway may not take it). */
+  safetyIdentifier?: boolean;
   log: ImageEngineLog;
   /** The transport (default the global `fetch`). Tests give a fake. */
   fetch?: typeof globalThis.fetch;
@@ -128,9 +130,11 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
  * The adapter for OpenAI's Image API. The request, as documented for its image models:
  *   POST {baseUrl}/images/generations
  *   authorization: Bearer {key} · content-type: application/json
- *   {"model", "prompt", "n": 1, "size", "quality", "safety_identifier"}
- * (moderation is left at the vendor's default, `auto`; the output format at its default — the service re-encodes whatever comes).
- * The answer: `{"data": [{"b64_json": "…"}], "usage": {"input_tokens", "output_tokens", "total_tokens"}}`; an error:
+ *   {"model", "prompt", "size", "quality", "n": 1}   (+ "safety_identifier" only when configured)
+ * (moderation and the output format are left at the vendor's defaults — the service re-encodes whatever comes, and reads the picture's
+ * real dimensions from its bytes: the controller's probe of 2026-12-07 asked 1024x1024 and was sent 1536x1024).
+ * The answer, as that probe saw it: `{"created", "data": [{"b64_json": "…"}], "usage": {"input_tokens", "output_tokens",
+ * "input_tokens_details"}}` (`total_tokens` is read when given); an error:
  * `{"error": {"code", "message", "moderation_details": {"categories": […]}}}` with an error status.
  */
 export function openaiImages(o: OpenAiImagesOptions): ImageEngine {
@@ -151,7 +155,7 @@ export function openaiImages(o: OpenAiImagesOptions): ImageEngine {
         const res = await fetch(url, {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${o.apiKey}` },
-          body: JSON.stringify({ model: o.model, prompt, n: 1, size: o.size, quality: o.quality, safety_identifier: safetyId }),
+          body: JSON.stringify({ model: o.model, prompt, size: o.size, quality: o.quality, n: 1, ...(o.safetyIdentifier === true ? { safety_identifier: safetyId } : {}) }),
           signal: AbortSignal.any([signal, timeout]),
           redirect: "error",
         });

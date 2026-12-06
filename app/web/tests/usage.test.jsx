@@ -298,7 +298,7 @@ describe("在每条回复下显示消耗的点数", () => {
 // Pictures in chat (design 2026-12-07 §6): the days' pictures are a line of their own per Agent, and the page says which model draws,
 // about what a picture costs and who the description is sent to — only while the site draws.
 describe("pictures", () => {
-  const DRAWS = { ...MODELS, picturesAvailable: true, picturePoints: "6", pictureModel: "gpt-image-2.5-sunburst", pictureVendor: "OpenAI" };
+  const DRAWS = { ...MODELS, picturesAvailable: true, picturePoints: "6", pictureModel: "gpt-image-2.6-sunburst", pictureVendor: "OpenAI" };
 
   it("lists the days' pictures after the models and the searches: 画图, how many, what they cost", async () => {
     const usage = usageOf({ recent: [{ agentId: AG1, purpose: "reply", source: "site", model: "free-1", points: "2", replies: 3 }], recentPictures: [{ agentId: AG1, pictures: 2, points: "12" }] });
@@ -308,7 +308,7 @@ describe("pictures", () => {
 
   it("says the settings line while the site draws, naming the vendor; nothing of it otherwise", async () => {
     await openUsage({ models: DRAWS });
-    expect(mainText()).toContain("画图：站点的 gpt-image-2.5-sunburst · 每张约 6 点");
+    expect(mainText()).toContain("画图：站点的 gpt-image-2.6-sunburst · 每张约 6 点");
     expect(mainText()).toContain("画图描述会发给 OpenAI");
     cleanup();
     await openUsage();

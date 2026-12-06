@@ -369,12 +369,13 @@ export function imageEngineOf(
     return null;
   }
   const { model } = config.images;
+  if (model.baseUrl === null || model.apiKeyEnv === null) return null; // (`notReady` said so above.)
   const apiKey = process.env[model.apiKeyEnv];
   if (apiKey === undefined || apiKey.trim() === "") {
     log.warn({ metric: "images_off", missing: "key", apiKeyEnv: model.apiKeyEnv }, "pictures: IMAGES.enabled is on but its key variable is not set; no reply is offered the tool");
     return null;
   }
-  return openaiImages({ baseUrl: model.baseUrl, apiKey: apiKey.trim(), model: model.model, id: model.id, size: model.size, quality: model.quality, log });
+  return openaiImages({ baseUrl: model.baseUrl, apiKey: apiKey.trim(), model: model.model, id: model.id, size: model.size, quality: model.quality, safetyIdentifier: model.safetyIdentifier, log });
 }
 
 export function redactQuery(url: string): string {

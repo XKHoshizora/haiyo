@@ -202,7 +202,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
     attachment = await req.locked(async (t, state) => {
       if (state.interrupted !== null) throw new NotStorable();
       const ref = await storeGenerated(t, { conversationId: req.run.conversationId, uploaderId: req.run.agentId, blobKey, name: PICTURE_NAME, size: still.data.length, mime: still.mime }, p.config.attachmentQuotaBytes);
-      if (!(await markStored(t, record.id, ref.id))) throw new NotStorable();
+      if (!(await markStored(t, record.id, ref.id, outcome.usage?.outputTokens ?? null))) throw new NotStorable();
       return ref;
     });
   } catch (err) {
@@ -211,6 +211,6 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
     if (!gone) p.log.error({ failure: err instanceof Error ? err.name : typeof err, code: (err as { code?: string }).code }, "pictures: the picture could not be stored");
     return gone ? end("unknown", { kind: "not_made" }) : end("failed", { kind: "unavailable" });
   }
-  p.log.info({ metric: "image_generation", model: p.quote.model, outcome: "stored", ms: Date.now() - started, bytes: still.data.length }, "pictures: a picture was made and stored");
+  p.log.info({ metric: "image_generation", model: p.quote.model, outcome: "stored", ms: Date.now() - started, bytes: still.data.length, width: still.width, height: still.height }, "pictures: a picture was made and stored");
   return { kind: "made", recordId: record.id, attachment };
 }

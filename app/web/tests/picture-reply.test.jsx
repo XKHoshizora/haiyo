@@ -160,8 +160,8 @@ describe("the owner-facing lines", () => {
 
   it("the models' answer says whether the site draws, at about how many points, with which model and vendor; anything else is no", () => {
     const base = { siteModels: [], providerDefaults: { contextTokens: 1, maxOutputTokens: 1 } };
-    const on = applyModels(M.initial(), { ...base, picturesAvailable: true, picturePoints: "6", pictureModel: "gpt-image-2.5-sunburst", pictureVendor: "OpenAI" });
-    expect([on.picturesAvailable, on.picturePoints, on.pictureModel, on.pictureVendor]).toEqual([true, "6", "gpt-image-2.5-sunburst", "OpenAI"]);
+    const on = applyModels(M.initial(), { ...base, picturesAvailable: true, picturePoints: "6", pictureModel: "gpt-image-2.6-sunburst", pictureVendor: "OpenAI" });
+    expect([on.picturesAvailable, on.picturePoints, on.pictureModel, on.pictureVendor]).toEqual([true, "6", "gpt-image-2.6-sunburst", "OpenAI"]);
     const off = applyModels(M.initial(), base);
     expect([off.picturesAvailable, off.picturePoints, off.pictureModel, off.pictureVendor]).toEqual([false, null, null, null]);
     expect(applyModels(M.initial(), { ...base, picturesAvailable: true, picturePoints: 6 }).picturePoints).toBeNull();

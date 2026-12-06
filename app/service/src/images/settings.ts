@@ -36,8 +36,9 @@ export const fuseMicroUsd = (images: Pick<ImagesConfig, "siteUsdPerDay">): bigin
  * the price of one picture (`model.pointsMicro`) and its estimated cost (`model.costMicroUsd`), which ship UNSET and are set only after
  * real generations were measured; the fuse (`siteUsdPerDay`), which must hold at least one picture's estimate.
  */
-export function notReady(images: ImagesConfig): "off" | "no_price" | "no_cost" | "no_fuse" | "fuse_below_one" | null {
+export function notReady(images: ImagesConfig): "off" | "no_endpoint" | "no_price" | "no_cost" | "no_fuse" | "fuse_below_one" | null {
   if (!images.enabled) return "off";
+  if (images.model.baseUrl === null || images.model.apiKeyEnv === null) return "no_endpoint";
   if (images.model.pointsMicro === null) return "no_price";
   if (images.model.costMicroUsd === null) return "no_cost";
   const fuse = fuseMicroUsd(images);

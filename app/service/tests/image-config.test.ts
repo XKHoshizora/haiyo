@@ -16,7 +16,7 @@ describe("IMAGES", () => {
     const c = loadConfig(base).images;
     expect(c).toEqual(DEFAULT_IMAGES);
     expect(c.enabled).toBe(false);
-    expect(c.model).toMatchObject({ id: "gpt-image-2.5-sunburst", model: "gpt-image-2.5-sunburst", vendor: "OpenAI", baseUrl: "https://api.openai.com/v1", apiKeyEnv: "IMAGES_API_KEY", size: "1024x1024", quality: "low", pointsMicro: null, costMicroUsd: null });
+    expect(c.model).toMatchObject({ id: "gpt-image-2.6-sunburst", model: "gpt-image-2.6-sunburst", vendor: "OpenAI", baseUrl: null, apiKeyEnv: null, safetyIdentifier: false, size: "1024x1024", quality: "low", pointsMicro: null, costMicroUsd: null });
     expect([c.timeoutMs, c.finalWordsMs, c.siteUsdPerDay]).toEqual([100_000, 15_000, null]);
     expect(c.breaker).toEqual({ window: 50, share: 0.2, refusals: 10, refusalsWithinMs: 600_000, openMs: 1_800_000 });
     expect(notReady(c)).toBe("off");
@@ -26,25 +26,28 @@ describe("IMAGES", () => {
   });
 
   it("on without a price refuses to draw, and says which setting is missing; ready only with the price, the cost and a fuse that holds one picture", () => {
-    expect(notReady(images({ enabled: true }))).toBe("no_price");
-    expect(notReady(images({ enabled: true, model: { pointsMicro: 6_000_000 } }))).toBe("no_cost");
-    expect(notReady(images({ enabled: true, model: { pointsMicro: 6_000_000, costMicroUsd: 6000 } }))).toBe("no_fuse");
-    expect(notReady(images({ enabled: true, model: { pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 0.001 }))).toBe("fuse_below_one");
-    const ready = images({ enabled: true, model: { pointsMicro: 6_000_000, costMicroUsd: 6000, priceVersion: "2026-12" }, siteUsdPerDay: 5 });
+    // Where it is called and with which key is configured as a site model's is: the gateway's address and the NAME of its key variable.
+    expect(notReady(images({ enabled: true }))).toBe("no_endpoint");
+    expect(notReady(images({ enabled: true, model: { baseUrl: "https://gateway.example.test/v1" } }))).toBe("no_endpoint");
+    expect(notReady(images({ enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY" } }))).toBe("no_price");
+    expect(notReady(images({ enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000 } }))).toBe("no_cost");
+    expect(notReady(images({ enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 } }))).toBe("no_fuse");
+    expect(notReady(images({ enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 0.001 }))).toBe("fuse_below_one");
+    const ready = images({ enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000, priceVersion: "2026-12" }, siteUsdPerDay: 5 });
     expect(notReady(ready)).toBeNull();
-    expect(quoteOf(ready)).toEqual({ pointsMicro: 6_000_000n, costMicroUsd: 6000n, model: "gpt-image-2.5-sunburst", priceVersion: "2026-12" });
+    expect(quoteOf(ready)).toEqual({ pointsMicro: 6_000_000n, costMicroUsd: 6000n, model: "gpt-image-2.6-sunburst", priceVersion: "2026-12" });
     expect(fuseMicroUsd(ready)).toBe(5_000_000n);
     expect(ledgerOn({ images: ready })).toBe(true);
   });
 
-  it("is strict: an unknown key, a key variable of another name, a plain-http address, a quality or size the model has not stop the start", () => {
-    for (const bad of [{ image: true }, { model: { apiKeyEnv: "DATABASE_URL" } }, { model: { baseUrl: "http://api.openai.com/v1" } }, { model: { quality: "ultra" } }, { model: { size: "512x512" } }, { model: { pointsMicro: 0 } }, { breaker: { share: 0 } }]) {
+  it("is strict: an unknown key, a key variable that is no variable name, a plain-http address, a quality or size the model has not stop the start", () => {
+    for (const bad of [{ image: true }, { model: { apiKeyEnv: "not a variable" } }, { model: { baseUrl: "http://gateway.example.test/v1" } }, { model: { quality: "ultra" } }, { model: { size: "512x512" } }, { model: { pointsMicro: 0 } }, { breaker: { share: 0 } }]) {
       expect(() => images(bad), JSON.stringify(bad)).toThrow(/IMAGES/);
     }
     // A key pasted where the variable's name goes is never printed back.
-    expect(() => images({ model: { apiKeyEnv: "sk_live_SECRETSECRET" } })).toThrow(/IMAGES/);
+    expect(() => images({ model: { apiKeyEnv: "sk-live-SECRETSECRET" } })).toThrow(/IMAGES/);
     try {
-      images({ model: { apiKeyEnv: "sk_live_SECRETSECRET" } });
+      images({ model: { apiKeyEnv: "sk-live-SECRETSECRET" } });
     } catch (err) {
       expect(String(err)).not.toContain("SECRETSECRET");
     }

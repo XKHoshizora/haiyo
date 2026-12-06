@@ -17,13 +17,13 @@ import { closeAllSockets } from "./helpers/ws.ts";
  * owner message, what the model is told and what the owner alone is shown, and a picture that is a reply by itself — posted and
  * charged once however the reply ends.
  */
-const IMAGES = { enabled: true, model: { pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
+const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
 const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "20", SITE_TIMEZONE: "Asia/Shanghai", IMAGES: JSON.stringify(IMAGES) };
 
 /** The fake engine: what it answers next (default: a picture), and every prompt it was sent. */
 const vendor = { answer: null as ImageOutcome | null, prompts: [] as string[] };
 const engine: ImageEngine = {
-  model: "gpt-image-2.5-sunburst",
+  model: "gpt-image-2.6-sunburst",
   async generate(prompt) {
     vendor.prompts.push(prompt);
     return vendor.answer ?? { kind: "made", bytes: await plainPng(64, 48) };
@@ -134,7 +134,7 @@ describe("what the site says of drawing", () => {
   it("GET /api/models: that it draws, about what a picture costs, with which model, sent to whom", async () => {
     const owner = await signUp(app, "it_models");
     const models = (await api(app, owner, "GET", "/api/models")).json;
-    expect([models.picturesAvailable, models.picturePoints, models.pictureModel, models.pictureVendor]).toEqual([true, "6", "gpt-image-2.5-sunburst", "OpenAI"]);
+    expect([models.picturesAvailable, models.picturePoints, models.pictureModel, models.pictureVendor]).toEqual([true, "6", "gpt-image-2.6-sunburst", "OpenAI"]);
     expect(JSON.stringify(models)).not.toMatch(/IMAGES_API_KEY|api\.openai\.com/);
   });
 });

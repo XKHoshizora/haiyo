@@ -200,8 +200,9 @@ export async function markDispatched(q: Queryable, id: string): Promise<boolean>
  * `dispatched` → `stored`, naming the unlinked attachment row, in the transaction that inserted that row (under the run's locks, the
  * run still running). False: it is no longer `dispatched` (reconciliation closed it): the caller's transaction must roll back.
  */
-export async function markStored(t: Tx, id: string, attachmentId: string): Promise<boolean> {
-  const res = await t.query("update image_generations set state = 'stored', stored_at = now(), attachment_id = $2 where id = $1 and state = 'dispatched'", [id, attachmentId]);
+export async function markStored(t: Tx, id: string, attachmentId: string, outputTokens: number | null = null): Promise<boolean> {
+  // (`output_tokens`: the vendor's own count for this picture, when it gave one — what the price is measured from.)
+  const res = await t.query("update image_generations set state = 'stored', stored_at = now(), attachment_id = $2, output_tokens = $3 where id = $1 and state = 'dispatched'", [id, attachmentId, outputTokens]);
   return res.rowCount === 1;
 }
 

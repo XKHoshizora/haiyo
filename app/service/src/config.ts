@@ -267,9 +267,16 @@ export interface ImageModelConfig {
   label: string;
   /** Who the prompt is sent to, named to owners (「画图描述会发给 {vendor}」). */
   vendor: string;
-  /** The Image API's address (https; `{baseUrl}/images/generations` is posted to) and the variable that holds its key. */
-  baseUrl: string;
-  apiKeyEnv: string;
+  /**
+   * Where it is called and with which key, configured exactly as a site model is (`SITE_MODELS[]`): the address of an OpenAI-compatible
+   * API including its version segment (https; `{baseUrl}/images/generations` is posted to — the gateway the site's chat models already
+   * go through) and the NAME of the environment variable holding the key (the same variable those models name). Both null by default:
+   * not set — the tool is not offered.
+   */
+  baseUrl: string | null;
+  apiKeyEnv: string | null;
+  /** Whether requests carry `safety_identifier` (a hash standing for the owner). Default false: the probed gateway was not sent one. */
+  safetyIdentifier: boolean;
   /** The upstream model name. */
   model: string;
   /** One size and one quality: a price a picture is honest for one of each (other sizes: design §15, Later). */
@@ -421,25 +428,23 @@ const webSearchSchema = z
     };
   });
 
-/** The image model's own address (the vendor the owner chose: OpenAI's Image API) and the one variable its key is read from. */
-const IMAGES_BASE_URL = "https://api.openai.com/v1";
-const IMAGES_KEY_ENV = "IMAGES_API_KEY";
-
 const imagesSchema = z.strictObject({
   enabled: z.boolean().default(false),
   model: z
     .strictObject({
-      id: z.string().min(1).max(64).default("gpt-image-2.5-sunburst"),
-      label: z.string().min(1).max(100).default("gpt-image-2.5-sunburst"),
+      id: z.string().min(1).max(64).default("gpt-image-2.6-sunburst"),
+      label: z.string().min(1).max(100).default("gpt-image-2.6-sunburst"),
       vendor: z.string().min(1).max(40).default("OpenAI"),
       baseUrl: z
         .url()
         .refine((u) => u.startsWith("https://"), "must be an https address")
-        .default(IMAGES_BASE_URL),
-      // Fixed, as the web search's: no setting can name another variable (a service secret, the database's address) and have it
-      // sent as the key. What was written is not repeated.
-      apiKeyEnv: keyVariable.refine((v) => v === IMAGES_KEY_ENV, `is fixed: the key is read from ${IMAGES_KEY_ENV} only`).default(IMAGES_KEY_ENV),
-      model: z.string().min(1).max(200).default("gpt-image-2.5-sunburst"),
+        .nullable()
+        .default(null),
+      // As a site model's (`SITE_MODELS[].apiKeyEnv`): the NAME of the environment variable that holds the key — the operator names
+      // the one the site's gateway already uses.
+      apiKeyEnv: keyVariable.nullable().default(null),
+      model: z.string().min(1).max(200).default("gpt-image-2.6-sunburst"),
+      safetyIdentifier: z.boolean().default(false),
       size: z.enum(["1024x1024", "1024x1536", "1536x1024"]).default("1024x1024"),
       quality: z.enum(["low", "medium", "high", "max"]).default("low"),
       pointsMicro: z.number().int().min(1).max(1_000_000_000_000).nullable().default(null),

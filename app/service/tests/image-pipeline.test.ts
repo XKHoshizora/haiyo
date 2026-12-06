@@ -18,7 +18,7 @@ import { GPS_MARK, jpegWithGps, plainPng, pngClaiming, twoFrameGif } from "./hel
  * A picture is reserved before the one request, re-encoded (one clean still, no metadata), written through the pending-blob journal,
  * and stored with its unlinked attachment row under the run's locks; every other ending closes the record and leaves nothing behind.
  */
-const IMAGES = { enabled: true, model: { pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
+const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
 const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "10", SITE_TIMEZONE: "Asia/Shanghai", IMAGES: JSON.stringify(IMAGES) };
 const { app, db } = useApp({ agentWorker: false, env: ENV });
 const PROMPT = "一只淋雨的橘猫 SECRET-PROMPT-zq7";
@@ -44,7 +44,7 @@ async function world(name: string): Promise<World> {
 function fakeEngine(answer: ImageOutcome | (() => ImageOutcome | Promise<ImageOutcome>)) {
   const calls: Array<{ prompt: string; timeoutMs: number; safetyId: string }> = [];
   const engine: ImageEngine = {
-    model: "gpt-image-2.5-sunburst",
+    model: "gpt-image-2.6-sunburst",
     async generate(prompt, o) {
       calls.push({ prompt, timeoutMs: o.timeoutMs, safetyId: o.safetyId });
       return typeof answer === "function" ? answer() : answer;
@@ -116,6 +116,8 @@ describe("a picture made", () => {
     expect(calls[0]!.safetyId).not.toContain(w.owner.id.replaceAll("-", "").slice(0, 12));
     const record = await recordOf(w);
     expect(record).toMatchObject({ id: out.recordId, state: "stored", attachmentId: out.attachment.id, reservedMicro: 6_000_000n });
+    // The vendor's own output-token count is kept on the record (what the price is measured from).
+    expect((await db.query("select output_tokens from image_generations where id = $1", [out.recordId])).rows).toEqual([{ output_tokens: 200 }]);
     const rows = await attachmentsOf(w);
     expect(rows).toEqual([{ id: out.attachment.id, uploader_id: w.agentId, name: PICTURE_NAME, mime: "image/webp", inline: true, message_id: null, size: out.attachment.size, blob_key: expect.stringMatching(/^att-/) }]);
     expect(out.attachment).toEqual({ id: rows[0].id, name: PICTURE_NAME, size: rows[0].size, inline: true, mime: "image/webp" });
