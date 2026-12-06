@@ -8,6 +8,7 @@ import { LOOK_TEXT, agentErrorText, lookReportErrorText } from "../src/data/erro
 import { lookRevisionFor } from "../src/state/selectors.js";
 import { LOOK_SIDE, MAX_LOOK_BYTES, lookShrinkPlan, pictureKind } from "../src/ui/avatarCrop.js";
 import { AG1, AG2, ANN, PRINCIPALS, agentOf, agentPrincipal, syncOf } from "./fixtures.js";
+import { parseCss, read, rulesFor } from "./css-rules.js";
 
 const LOOK = (revision, fields = {}) => ({ revision, state: "shown", description: "", source: null, job: "idle", held: false, ...fields });
 const withLook = (id, handle, name, lookRevision) => ({ ...agentPrincipal(id, handle, name), ...(lookRevision ? { lookRevision } : {}) });
@@ -127,6 +128,19 @@ describe("what a refusal of the look says", () => {
   it("the report: a picture gone is said so", () => {
     expect(lookReportErrorText(e("not_found"))).toBe("这张形象已经不在了，不用再举报。");
     expect(lookReportErrorText(e("rate_limited"))).toBe("举报太频繁了，请稍等一分钟再试。");
+  });
+});
+
+describe("the look's stylesheet", () => {
+  const z = (rules, selector) => Number(Object.assign({}, ...rulesFor(rules, selector, null).map((r) => r.decl))["z-index"]);
+  it("a dialog opened from the viewer (举报这张形象) stands above the viewer, and under the toast", () => {
+    const rules = parseCss(`${read("src/styles.css")}\n${read("src/styles/look.css")}`);
+    expect(z(rules, ".viewer ~ .modal-backdrop")).toBeGreaterThan(z(rules, ".viewer"));
+    expect(z(rules, ".viewer ~ .modal-backdrop")).toBeLessThan(z(rules, ".toast-region"));
+    expect(z(rules, ".modal-backdrop")).toBeLessThan(z(rules, ".viewer"));
+  });
+  it("is loaded with the app's others", () => {
+    expect(read("src/main.jsx")).toContain('import "./styles/look.css";');
   });
 });
 

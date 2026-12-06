@@ -33,6 +33,10 @@
 .look-avatar { display: inline-flex; flex: none; padding: 0; border: 0; border-radius: 50%; background: none; cursor: zoom-in; }
 @media (max-width: 860px) { .chat-head > .look-avatar { transform: scale(0.8); margin: -6px; } }
 
+/* A dialog opened from the viewer (举报这张形象) is drawn after it in the body: it stands above it (the viewer is above every other layer,
+   styles.css), and still under the toast. */
+.viewer ~ .modal-backdrop { z-index: 85; }
+
 /* 举报这张形象 in the viewer's dark bar: a plain text button there. */
 .viewer .viewer-text-btn {
   flex: none; min-height: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: none; color: var(--viewer-ink-2); font: inherit; font-size: 13px; cursor: pointer;
