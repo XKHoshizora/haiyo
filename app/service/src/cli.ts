@@ -4,7 +4,8 @@ import { applyConnectTuning } from "./net-tuning.ts";
 import { DEFAULT_UNSENT_AFTER_MINUTES, runSweep } from "./attachments/sweeper.ts";
 import { applyLedger, ensureAccount, formatPoints, lockAccount, parsePoints } from "./accounts/store.ts";
 import { mailCounts } from "./auth/mail-sender.ts";
-import { MAX_INVITE_USES, createInvite, listInvites, revokeInvite } from "./auth/invites.ts";
+import { INVITE_PREFIX, MAX_INVITE_USES, listInvites } from "./auth/invites.ts";
+import { MAX_INVITE_TTL_HOURS } from "./admin/commands/invites.ts";
 import { loadConfig } from "./config.ts";
 import { createDb, type Db } from "./db.ts";
 import { configureStats, formatStats, readStats } from "./memory/stats.ts";
@@ -18,7 +19,7 @@ loadDotenv({ quiet: true });
 applyConnectTuning(); // the sweep reaches an S3 endpoint and every command a database: the same allowance as the service
 
 const USAGE =
-  "usage: cli.ts migrate | migrate:down --name <the last migration applied> [--i-understand-this-deletes-data] [--in-production] (the take-back of a deploy: README, Deployment) | invite:create [--ttl-hours <n>] [--uses <n>] | invite:list | invite:revoke --prefix <hash prefix> | inbox:list [--to <email>] | mail:status | attachments:sweep [--older-than <minutes>] | " +
+  "usage: cli.ts migrate | migrate:down --name <the last migration applied> [--i-understand-this-deletes-data] [--in-production] (the take-back of a deploy: README, Deployment) | invite:create --reason trial|compensation|test|other [--case <ref>] [--ttl-hours <n>] [--uses <n>] | invite:list | invite:revoke --prefix <hash prefix> --reason trial|compensation|test|other [--case <ref>] (create and revoke sign in to ADMIN_ORIGIN as an operator: e-mail, password, code) | inbox:list [--to <email>] | mail:status | attachments:sweep [--older-than <minutes>] | " +
   "credits:grant --handle <h> --points <n> [--note <text>] | credits:show --handle <h> | tier:set --handle <h> --tier <name> | models:list | memory:stats [--days <n>] | " +
   "demo:seed --email <address> [--handle <h>] [--name <text>] (password from DEMO_PASSWORD or asked) | " +
   "agent:disable <full handle> | agent:enable <full handle> | reports:list [--open] | reports:close <id prefix> --outcome disabled|dismissed (disabled also disables the Agent, as agent:disable) | " +
@@ -75,19 +76,63 @@ if (command === "migrate") {
   console.log(DOWN_REMOVES[name] ?? `what ${name}'s Down removes is not declared here: read the Down part of migrations/${name}.sql before going on`);
   await undoMigration(databaseUrl(), name, { confirmed: args.includes(CONFIRM_FLAG), nodeEnv: process.env.NODE_ENV, inProduction: args.includes(PRODUCTION_FLAG) });
   console.log(`undone: ${name}`);
-} else if (command === "invite:create") {
-  const ttlHours = Number(flag(args, "--ttl-hours") ?? 72);
-  if (!Number.isFinite(ttlHours) || ttlHours <= 0) throw new Error("--ttl-hours must be a positive number");
-  const usesText = flag(args, "--uses") ?? "1";
-  const uses = /^[0-9]+$/.test(usesText) ? Number(usesText) : Number.NaN;
-  if (!Number.isInteger(uses) || uses < 1 || uses > MAX_INVITE_USES) {
-    throw new Error(`--uses must be a whole number from 1 to ${MAX_INVITE_USES}`);
+} else if (command === "invite:create" || command === "invite:revoke") {
+  // Routine commands of the back office (docs/design/2026-12-07-admin-foundation.md §2d): the CLI signs in as a named operator over
+  // HTTPS to ADMIN_ORIGIN and sends the command to the same dispatcher as the admin app (one permission, the operation id and its
+  // receipt, the audit row). Every argument is checked before the sign-in; no database credential is used.
+  const { REASON_CATEGORIES, CASE_REF } = await import("./admin/audit.ts");
+  const reason = requiredFlag(args, "--reason");
+  if (!(REASON_CATEGORIES as readonly string[]).includes(reason)) throw new Error(`--reason must be one of ${REASON_CATEGORIES.join(", ")} (the audit's reason category)`);
+  const caseRef = flag(args, "--case");
+  if (caseRef !== undefined && !CASE_REF.test(caseRef)) throw new Error("--case must be 1 to 32 letters, digits or hyphens (a case reference, never a message)");
+  let input: Record<string, unknown>;
+  if (command === "invite:create") {
+    const ttlText = flag(args, "--ttl-hours") ?? "72";
+    const ttlHours = /^[0-9]+$/.test(ttlText) ? Number(ttlText) : Number.NaN;
+    if (!Number.isInteger(ttlHours) || ttlHours < 1 || ttlHours > MAX_INVITE_TTL_HOURS) throw new Error(`--ttl-hours must be a whole number from 1 to ${MAX_INVITE_TTL_HOURS}`);
+    const usesText = flag(args, "--uses") ?? "1";
+    const uses = /^[0-9]+$/.test(usesText) ? Number(usesText) : Number.NaN;
+    if (!Number.isInteger(uses) || uses < 1 || uses > MAX_INVITE_USES) {
+      throw new Error(`--uses must be a whole number from 1 to ${MAX_INVITE_USES}`);
+    }
+    input = { uses, ttlHours };
+  } else {
+    const prefix = requiredFlag(args, "--prefix").toLowerCase();
+    if (!INVITE_PREFIX.test(prefix)) throw new Error("--prefix must be at least 6 hex characters (see invite:list)");
+    input = { prefix };
   }
-  const db = createDb(databaseUrl());
+  const { RemoteRefused, adminOriginFromEnv, credentialsAsker, runRemoteCommand } = await import("./admin/cli-client.ts");
+  const origin = adminOriginFromEnv();
   try {
-    console.log(await createInvite(db, { ttlHours, uses }));
-  } finally {
-    await db.close();
+    const r = await runRemoteCommand(origin, credentialsAsker(), { name: command === "invite:create" ? "invite.create" : "invite.revoke", input, reasonCategory: reason, ...(caseRef === undefined ? {} : { caseRef }) });
+    const result = r.receipt.result as { hashPrefix: string; maxUses?: number; expiresAt?: string; alreadyRevoked?: boolean };
+    if (command === "invite:create") {
+      if (r.once?.code === undefined) {
+        // The first answer was lost and this is the receipt alone: the code is never shown again (§2g).
+        console.error(`the invite ${result.hashPrefix} was made but its answer was lost, and its code is never shown again: revoke it (invite:revoke --prefix ${result.hashPrefix}) and create another (operation ${r.receipt.operationId})`);
+        process.exitCode = 1;
+      } else {
+        console.log(r.once.code);
+        console.error(`made invite ${result.hashPrefix}: ${result.maxUses} sign-up(s), until ${result.expiresAt}; the code above is shown this once (operation ${r.receipt.operationId}, audit ${r.receipt.auditId})`);
+      }
+    } else {
+      console.log(
+        result.alreadyRevoked
+          ? `${result.hashPrefix} was revoked already (operation ${r.receipt.operationId})`
+          : `revoked ${result.hashPrefix}: no more sign-ups; accounts already made are untouched (operation ${r.receipt.operationId}, audit ${r.receipt.auditId})`,
+      );
+    }
+  } catch (err) {
+    if (!(err instanceof RemoteRefused)) throw err;
+    const said: Record<string, string> = {
+      not_found: "no code starts with that prefix",
+      ambiguous: "more than one code starts with that prefix; give more of it",
+      forbidden: "your operator role may not manage invites",
+      rate_limited: "too many commands this minute; try again shortly",
+      session_expired: "the session ended; run the command again",
+    };
+    console.error(`${command} refused: ${said[err.code] ?? err.message}`);
+    process.exitCode = 1;
   }
 } else if (command === "invite:list") {
   const db = createDb(databaseUrl());
@@ -100,22 +145,6 @@ if (command === "migrate") {
       const state = r.revoked ? "revoked" : r.expiresAt.getTime() <= now ? "expired" : r.uses >= r.maxUses ? "used up" : "open";
       console.log([r.hashPrefix, `${r.uses}/${r.maxUses}`, r.expiresAt.toISOString(), r.createdAt.toISOString(), state].join("\t"));
     }
-  } finally {
-    await db.close();
-  }
-} else if (command === "invite:revoke") {
-  const prefix = requiredFlag(args, "--prefix").toLowerCase();
-  const db = createDb(databaseUrl());
-  try {
-    const result = await revokeInvite(db, prefix);
-    if (!result.ok) {
-      throw new Error(
-        result.reason === "ambiguous" ? "more than one code starts with that prefix; give more of it"
-        : result.reason === "not_found" ? "no code starts with that prefix"
-        : "--prefix must be at least 6 hex characters (see invite:list)",
-      );
-    }
-    console.log(`revoked ${result.hashPrefix}: no more sign-ups; accounts already made are untouched`);
   } finally {
     await db.close();
   }

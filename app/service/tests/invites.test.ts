@@ -368,14 +368,11 @@ describe("invite codes good for several sign-ups", () => {
     expect(JSON.stringify(rows)).not.toContain(hashInviteCode(code));
   });
 
-  test("the commands: create --uses prints the code once; list and revoke by prefix; bad input refused", async () => {
-    const made = await cli("invite:create", "--uses", "100", "--ttl-hours", "5");
-    expect(made.stderr.slice(0, 400)).toBe("");
-    expect(made.code).toBe(0);
-    const code = made.stdout.trim();
-    expect(code).toMatch(/^[A-Za-z0-9_-]{20}$/);
-    expect((await row(code)).maxUses).toBe(100);
-
+  // invite:create and invite:revoke sign in to the back office's dispatcher as a named operator since A3 (docs/design/2026-12-07-admin-
+  // foundation.md §2d): tests/admin-cli.test.ts runs them end to end. Here: list (still maintenance, until C1), and the refusals made before
+  // any sign-in.
+  test("the commands: list by prefix, never a code; create and revoke check their arguments before anything and need the back office", async () => {
+    const code = await createInvite(db, { ttlHours: 5, uses: 100 });
     const list = await cli("invite:list");
     expect(list.code).toBe(0);
     expect(list.stdout).toContain(hashInviteCode(code).slice(0, 8));
@@ -384,17 +381,14 @@ describe("invite codes good for several sign-ups", () => {
     expect(list.stdout).not.toContain(hashInviteCode(code));
 
     for (const bad of ["0", "1001", "abc", "2.5"]) {
-      const r = await cli("invite:create", "--uses", bad);
+      const r = await cli("invite:create", "--uses", bad, "--reason", "trial");
       expect(r.code).not.toBe(0);
       expect(r.stderr).toContain("--uses");
     }
-
-    const revoked = await cli("invite:revoke", "--prefix", hashInviteCode(code).slice(0, 8));
-    expect(revoked.code).toBe(0);
-    expect(revoked.stdout + revoked.stderr).not.toContain(code);
-    expect((await row(code)).revokedAt).not.toBeNull();
-    const missing = await cli("invite:revoke", "--prefix", "ffffffffff");
-    expect(missing.code).not.toBe(0);
-    expect((await cli("invite:revoke")).code).not.toBe(0);
+    expect((await cli("invite:revoke", "--reason", "other")).code).not.toBe(0);
+    const unset = await cli("invite:create", "--reason", "trial");
+    expect(unset.code).not.toBe(0);
+    expect(unset.stderr).toMatch(/ADMIN_ORIGIN/);
+    expect((await row(code)).revokedAt).toBeNull();
   }, 120_000);
 });
