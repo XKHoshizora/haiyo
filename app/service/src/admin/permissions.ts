@@ -1,0 +1,39 @@
+/**
+ * The back office's permissions and role presets (docs/design/2026-12-07-admin-foundation.md §2d). One permission per consequence; a
+ * command (A3) declares exactly one. Roles are presets in code, never edited in the database: only 所有者 (`owner`) is enabled in the first
+ * release — 客服, 审核, 财务 and 只读 get their sets with operator management (§4.4), and until then hold none.
+ */
+export const PERMISSIONS = [
+  "people.read",
+  "people.disable",
+  "points.grant",
+  "points.takeBack",
+  "points.reverse",
+  "invites.manage",
+  "reports.read",
+  "reports.material",
+  "agents.moderate",
+  "errands.end",
+  "tiers.set",
+  "audit.read",
+  "site.incident",
+  "operators.manage",
+] as const;
+
+export type Permission = (typeof PERMISSIONS)[number];
+
+/** The roles `operators.role` may hold (migration 091's check names the same five). */
+export const ROLES = ["owner", "support", "moderator", "finance", "readonly"] as const;
+export type Role = (typeof ROLES)[number];
+
+export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
+  owner: PERMISSIONS,
+  support: [],
+  moderator: [],
+  finance: [],
+  readonly: [],
+};
+
+export function can(role: Role, permission: Permission): boolean {
+  return ROLE_PERMISSIONS[role].includes(permission);
+}

@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { TIME_ZONE_HEADER } from "../src/accounts/zone.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { EXCERPT_NOTE, MESSAGES_NOTE, REFUSAL_NOTE, replayId, TIME_NOTE } from "../src/agents/replay.ts";
 import { partText } from "../src/agents/runtime/context.ts";
@@ -85,8 +86,14 @@ const say = async (who: Actor, conv: string, text: string): Promise<number> => {
   return sent.json.message.seq as number;
 };
 
+/**
+ * The owners' zone, which their client says (task TZ): a replay's dates are the person's the reply answers — here the owner's — never the
+ * accounting day's (this file's SITE_TIMEZONE is Shanghai). Los Angeles is a calendar day behind Shanghai for most of each day.
+ */
+const OWNER_ZONE = "America/Los_Angeles";
 async function owned(name: string) {
   const owner = await signUp(app, name);
+  expect((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: owner.cookie, [TIME_ZONE_HEADER]: OWNER_ZONE } })).statusCode).toBe(200);
   const agent = await mustCreateAgent(app, owner, { handle: `${name}_bot`, name: "小助手", model: PAID, persona: "简短地回答。" });
   await grant(db, owner.id, 20_000_000n);
   return { owner, agent, own: agent.conversationId as string };
@@ -100,7 +107,7 @@ const replies = async (conv: string, agentId: string) =>
       [conv, agentId],
     )
   ).rows;
-const dayOf = (at: Date): string => siteDateTime(at, app.deps.config.siteTimezone).date;
+const dayOf = (at: Date): string => siteDateTime(at, OWNER_ZONE).date;
 
 /** A call's turns as the model is shown them: each part its text, or what a replayed call and result are. */
 const shape = (call: Pick<ModelCall, "messages">) =>

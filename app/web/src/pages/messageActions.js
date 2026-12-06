@@ -70,6 +70,8 @@ export function messageActions({ state, dispatch, msg, onReply }) {
     });
   }
   if (msg.kind === "image" && msg.src) out.push({ id: "save", label: "保存图片", icon: Download, run: () => save(msg.src, msg.text) });
+  // An Agent's reply that carries a picture keeps both: 复制 its words (above) and 保存图片 its picture.
+  if (msg.kind === "text" && msg.picture?.url) out.push({ id: "save", label: "保存图片", icon: Download, run: () => save(msg.picture.url, msg.picture.name) });
   if (msg.kind === "file" && msg.attachment?.url && !msg.upload) out.push({ id: "download", label: "下载", icon: Download, run: () => save(msg.attachment.url, msg.text) });
   if (msg.kind === "album") {
     for (const item of msg.attachments) out.push({ id: `download:${item.index}`, label: `下载 ${item.name}`, icon: Download, run: () => save(item.url, item.name) });

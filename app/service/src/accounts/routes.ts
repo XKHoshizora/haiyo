@@ -3,6 +3,8 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { agentLimit, countLiveAgents } from "../agents/store.ts";
 import { perPrincipalLimit } from "../limits.ts";
+import { recentPictures } from "../images/records.ts";
+import { ledgerOn } from "../images/settings.ts";
 import { classOfCall } from "../metering/admit.ts";
 import { requirePrincipal } from "../session.ts";
 import { formatPoints, freeUsedToday, memoryUsedToday, nextSiteMidnight, siteDayStart } from "./store.ts";
@@ -52,6 +54,11 @@ const usageResponse = z.object({
    * back (`adjust` entries). A deploy's overlap, the third cause, leaves no mark of its own.
    */
   recentDebt: z.object({ overruns: z.string(), adjustments: z.string() }).optional(),
+  /**
+   * Present only when pictures were drawn in the same days (pictures in chat, design 2026-12-07 §6): per Agent, how many, and what they
+   * were charged (the allowance and the balance) — a line of its own, never in a model's `points` (a picture is no usage record).
+   */
+  recentPictures: z.array(z.object({ agentId: z.string(), pictures: z.number(), points: z.string() })).optional(),
 });
 
 /** Read-only: nothing under /api/usage changes a balance; credits are granted only by the operator's CLI. */
@@ -77,7 +84,7 @@ export function registerAccountRoutes(app: FastifyInstance): void {
       const now = new Date();
       // One connection, one read-only snapshot (taken at its first read): a settlement committing meanwhile is seen
       // whole or not at all — never a usage record without its charge.
-      const { account, agentCount, used, memoryUsed, recent, web, debt } = await db.tx(async (t) => {
+      const { account, agentCount, used, memoryUsed, recent, web, debt, pictures } = await db.tx(async (t) => {
         await t.query("set transaction isolation level repeatable read, read only");
         const account = await t.query<{ tier: string; balance_micro: string }>("select tier, balance_micro::text from accounts where principal_id = $1", [me.id]);
         const agentCount = await countLiveAgents(t, me.id);
@@ -111,7 +118,9 @@ export function registerAccountRoutes(app: FastifyInstance): void {
                   (select coalesce(-sum(delta_micro), 0) from balance_ledger where owner_id = $1 and created_at >= $2 and reason = 'adjust' and delta_micro < 0)::text as adjustments`,
           [me.id, since],
         );
-        return { account, agentCount, used, memoryUsed, recent, web, debt: debt.rows[0]! };
+        // The days' pictures (images/records.ts): read only while the picture ledger is (`IMAGES.enabled`).
+        const pictures = ledgerOn(config) ? await recentPictures(t, me.id, since) : [];
+        return { account, agentCount, used, memoryUsed, recent, web, debt: debt.rows[0]!, pictures };
       });
       // An account with no row yet is a free-tier account with nothing in it; reading never creates one.
       const tier = account.rows[0]?.tier ?? "free";
@@ -149,6 +158,7 @@ export function registerAccountRoutes(app: FastifyInstance): void {
         ...(BigInt(debt.overruns) > 0n || BigInt(debt.adjustments) > 0n
           ? { recentDebt: { overruns: formatPoints(BigInt(debt.overruns)), adjustments: formatPoints(BigInt(debt.adjustments)) } }
           : {}),
+        ...(pictures.length > 0 ? { recentPictures: pictures.map((p) => ({ agentId: p.agentId, pictures: p.pictures, points: formatPoints(p.pointsMicro) })) } : {}),
       };
     },
   );

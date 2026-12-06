@@ -110,7 +110,8 @@ export interface AttachmentRef {
  * `text`. An Agent's reply (`postAsAgent`) may add `reasoning` (non-empty), `stopped: true`, `truncated: true` and
  * `proposalId` (the `persona_proposals` row it made), what its tools looked up (messages/lookups.ts: `lookups`,
  * `found`, and in its own conversation `queries` — never sent as stored: messages/read.ts) and its citations, beside its
- * text (`cites`, messages/lookups.ts `Cite`: its text holds none); its greeting `fixed: true`.
+ * text (`cites`, messages/lookups.ts `Cite`: its text holds none); its greeting `fixed: true`; and ONE picture, `attachment`, an inline
+ * still (`replyPictureOf`; pictures in chat, design 2026-12-07 §10) — its `kind` stays `text`.
  * Later kinds (task cards...) add fields, so readers must not assume more than this.
  */
 export type MessageBody = MessageBodyFields & (OneFileBody | AlbumBody);
@@ -169,6 +170,19 @@ export function attachmentsOf(body: MessageBody): AttachmentRef[] {
   const { attachments, attachment } = b as { attachments?: unknown; attachment?: unknown };
   if (attachments !== undefined) return Array.isArray(attachments) ? attachments.filter(isFile) : [];
   return isFile(attachment) ? [attachment] : [];
+}
+
+/**
+ * The ONE picture an Agent's text reply carries (pictures in chat, design 2026-12-07 §10), or null: a text body's `attachment` when it
+ * is a well-formed file AND an inline still (the server's own re-encoded picture: attachments/reencode.ts); never `attachments`, never
+ * a file that is not shown inline. Written by `postAsAgent` alone — a person's send with a file is a `file` message (messages/send.ts)
+ * — and read by every reader through messages/read.ts `filesOf`.
+ */
+export function replyPictureOf(body: MessageBody): AttachmentRef | null {
+  const b: unknown = body;
+  if (typeof b !== "object" || b === null || Array.isArray(b)) return null;
+  const { attachments, attachment } = b as { attachments?: unknown; attachment?: unknown };
+  return attachments === undefined && isFile(attachment) && attachment.inline ? attachment : null;
 }
 
 /**
@@ -278,6 +292,17 @@ export type AlbumCoverage = z.infer<typeof albumCoverageSchema>;
  */
 export const attachmentCoverageSchema = z.array(albumCoverageSchema);
 export type AttachmentCoverage = z.infer<typeof attachmentCoverageSchema>;
+
+/**
+ * What an Agent's owner alone is shown of a picture that was not made (stored in the reply's body as `pictureNote`, written by the
+ * tool: agents/tools/image.ts, which re-exports this).
+ */
+export const pictureNoteSchema = z.union([
+  z.object({ status: z.enum(["vault", "unavailable", "not_made"]) }),
+  z.object({ status: z.literal("no_points"), quote: z.string(), freeLeft: z.string(), balance: z.string(), resetsAt: z.string() }),
+  z.object({ status: z.literal("refused"), category: z.string().optional() }),
+]);
+export type PictureNote = z.infer<typeof pictureNoteSchema>;
 
 /** A count: an integer, 0 or more. */
 const count = () => z.number().int().min(0);
@@ -460,7 +485,10 @@ const wireShape = {
    * reader that knows only `attachment` (a reader that knows albums shows `caption`, never this).
    */
   text: z.string(),
-  /** A one-file message's file. (On an album: the compatibility first file, see `wireAlbumSchema`.) */
+  /**
+   * A one-file message's file. (On an album: the compatibility first file, see `wireAlbumSchema`.) On an Agent's TEXT reply: the one
+   * picture it carries, an inline still (`replyPictureOf`); a reader from before pictures in chat shows such a reply's words only.
+   */
   attachment: wireAttachmentSchema.optional(),
   /** An album's files: see `wireAlbumSchema`. Never on any other message. */
   attachments: z.never().optional(),
@@ -520,6 +548,14 @@ const wireShape = {
    * `agent_runs.attachment_coverage`, design §6.4). Shown as one quiet line under the reply.
    */
   coverage: coverageWireSchema.optional(),
+  /**
+   * An Agent's reply, to the Agent's owner only (absent for everyone else): a picture its run was asked for was NOT made, and why —
+   * the fact alone, as the service recorded it with the reply (agents/tools/image.ts `PictureNote`; pictures in chat, design 2026-12-07
+   * §3): `vault` (the description held a locked note and was not sent), `no_points` (with the quote, what was left of the day's free
+   * allowance and the balance, in points, and when the allowance resets), `refused` (the vendor refused it; `category` when known),
+   * `unavailable`, `not_made`.
+   */
+  pictureNote: pictureNoteSchema.optional(),
   /** An Agent's reply that proposed a persona (agents/persona.ts): shown to the Agent's owner only. */
   proposal: z
     .object({
@@ -556,6 +592,11 @@ const wireShape = {
       proactive: z.literal(true).optional(),
       /** Present only when its run searched the web (agents/tools/web): how many searches its `points` include. */
       webSearches: z.number().optional(),
+      /**
+       * Present only on a reply that carries a picture the owner was charged for (pictures in chat): what the picture cost, in points —
+       * its own amount, NOT in `points` (which is the reply's model and searches).
+       */
+      picture: z.object({ points: z.string() }).optional(),
     })
     .optional(),
   /**

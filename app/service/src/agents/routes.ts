@@ -22,7 +22,7 @@ import { expireOfAgent } from "../whispers/store.ts";
 import { rememberAbout } from "../memory/about.ts";
 import { createAgent, queueConfirmation, resetTopic } from "./conversation.ts";
 import { leaveGroupsOfDeleted } from "./group-leave.ts";
-import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, lookFileFor, lookFilesOf, lookViewOf, lookViewsOf, readLookFile, saveLookDescription, storeLookFiles, swapLook, type LookSize, type LookView } from "./look-store.ts";
+import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, LOOK_SIZES, lookFileFor, lookFilesOf, lookViewOf, lookViewsOf, readLookFile, saveLookDescription, storeLookFiles, swapLook, type LookSize, type LookView } from "./look-store.ts";
 import { draftLookDescription, lookWriterReady } from "./look-writer.ts";
 import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona, recordNotKept } from "./persona.ts";
 import { endWhatPauseMissed, interruptRuns, wireRunSchema } from "./runs.ts";
@@ -805,24 +805,30 @@ export function registerAgentRoutes(
     "cache-control": "private, no-store",
     "content-security-policy": "default-src 'none'; sandbox",
   } as const;
-  const lookFileSchema = { params: z.object({ id: z.string(), size: z.string() }), querystring: z.object({ rev: z.string().optional() }) };
+  // `:size` is one of two fixed words, never anything a person wrote (the request log keeps the path: tests/logging.test.ts). A size
+  // the schema refuses is attached, not thrown, so it gets the same 404 as everything else rather than the schema's 400.
+  const lookFileSchema = {
+    params: z.object({ id: z.string(), size: z.enum(Object.keys(LOOK_SIZES) as [LookSize, ...LookSize[]]) }),
+    querystring: z.object({ rev: z.string().optional() }),
+  };
   const REVISION = /^[1-9][0-9]{0,9}$/;
-  const lookFileKey = async (req: { params: { id: string; size: string }; query: { rev?: string | undefined } }, viewerId: string): Promise<string> => {
+  const lookFileKey = async (req: { validationError?: Error; params: { id: string; size: LookSize }; query: { rev?: string | undefined } }, viewerId: string): Promise<string> => {
+    if (req.validationError) throw notFound();
     const id = uuidParam.safeParse(req.params.id);
     const { size } = req.params;
     const rev = req.query.rev;
-    if (!id.success || (size !== "card" && size !== "full") || rev === undefined || !REVISION.test(rev) || Number(rev) > 2_147_483_647) throw notFound();
-    const key = await lookFileFor(db, { agentId: id.data, viewerId, size: size as LookSize, revision: Number(rev), socialOn: socialOnSql(config) });
+    if (!id.success || rev === undefined || !REVISION.test(rev) || Number(rev) > 2_147_483_647) throw notFound();
+    const key = await lookFileFor(db, { agentId: id.data, viewerId, size, revision: Number(rev), socialOn: socialOnSql(config) });
     if (!key) throw notFound();
     return key;
   };
   // Declared before the GET, so Fastify does not derive a HEAD from it (that one would read the whole file).
-  api.head("/api/agents/:id/look/:size", { schema: lookFileSchema }, async (req, reply) => {
+  api.head("/api/agents/:id/look/:size", { schema: lookFileSchema, attachValidation: true }, async (req, reply) => {
     const me = await requirePrincipal(req);
     await lookFileKey(req, me.id);
     return reply.headers(LOOK_HEADERS).type(LOOK_MIME).send();
   });
-  api.get("/api/agents/:id/look/:size", { schema: lookFileSchema }, async (req, reply) => {
+  api.get("/api/agents/:id/look/:size", { schema: lookFileSchema, attachValidation: true }, async (req, reply) => {
     const me = await requirePrincipal(req);
     const body = await readLookFile(app.deps.blobs, await lookFileKey(req, me.id));
     if (!body) throw notFound();

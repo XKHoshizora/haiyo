@@ -78,7 +78,7 @@ export function pushPayload(conversationId: string, alert: Alert = { title: PROD
 /**
  * Who a named push names, as the payload carries it (NOTIF-AV, the contract agreed with the iOS app): `from` (the sender's id and name,
  * its picture's signed link), `group` (its name, its picture's link, how many members), `mention`. A link is null when there is none to
- * give (no custom picture, one the link cannot serve, push/avatar-link.ts).
+ * give (no custom picture, one that cannot be decoded, push/avatar-link.ts).
  */
 export interface Identity {
   from: { id: string; name: string; avatar: string | null };

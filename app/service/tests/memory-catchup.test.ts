@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { siteDay } from "../src/accounts/store.ts";
 import { decideProactive } from "../src/agents/proactive/decide.ts";
 import { runCatchUp } from "../src/memory/catchup.ts";
 import type { PipelineDeps } from "../src/memory/pipeline.ts";
@@ -94,8 +95,10 @@ const storedOnly = async (w: World) => {
 };
 /** The listener questions a catch-up asked (its requests carry no pick). */
 const catchUpCalls = () => scripted.calls.filter((c) => !c.questions.some((q) => q.key === "pick"));
+/** Today on the accounting day the service counts by (task TZ: the config's, UTC unless SITE_TIMEZONE says otherwise). */
+const accountingDay = () => siteDay(new Date(), app.deps.config.siteTimezone);
 const spend = (ownerId: string) =>
-  db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 900000000000) on conflict (owner_id, day) do update set used_micro = excluded.used_micro", [ownerId]);
+  db.query("insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = excluded.used_micro", [ownerId, accountingDay()]);
 
 describe("也回顾一下 in a group: what members said while memory was off", () => {
   it("off, members speak (judged meanwhile for another owner's Agent), on with catchUp: this Agent hears from those lines; the other Agent's state and the group's judged position are as they were, to the byte", async () => {
@@ -293,7 +296,7 @@ describe("也回顾一下 in a group: what members said while memory was off", (
     const w = await world("cu9");
     await switched(w, { memory: false });
     await say(w.mia, w.g, "小李下周去北京出差");
-    const day = (await db.query<{ d: string }>("select to_char(now() at time zone 'Asia/Shanghai', 'YYYY-MM-DD') as d")).rows[0]!.d;
+    const day = accountingDay();
     await db.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = $2", [day, JUDGE.dailyLimit]);
     try {
       await switched(w, { memory: true, catchUp: true });

@@ -4,6 +4,7 @@ import type { Tx } from "../db.ts";
 import type { ChargeTo } from "./admit.ts";
 import { excessRule, settle as settlePool, type Charge, type PayClass } from "./pool.ts";
 import { assertCount, costMicro, isCount } from "./prices.ts";
+import { ledgerOn } from "../images/settings.ts";
 import { learnRatio } from "./tokens.ts";
 import { lockPots, partsOf, readParts, rowOf, type PoolColumns } from "./wallet.ts";
 
@@ -110,7 +111,7 @@ interface Taken {
  */
 export async function settle(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "siteModels" | "memory">,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "siteModels" | "memory"> & Partial<Pick<Config, "images">>,
   runId: string,
   usage: Usage | null,
   fallback: { inputChars: number; outputChars: number },
@@ -189,7 +190,7 @@ async function takeMemory(t: Tx, config: Pick<Config, "siteTimezone" | "memory">
 }
 
 /** Grows the free allowance's use of the site day it is now by `micro`. */
-async function useFree(t: Tx, config: Pick<Config, "siteTimezone">, ownerId: string, micro: bigint, now: Date): Promise<void> {
+export async function useFree(t: Tx, config: Pick<Config, "siteTimezone">, ownerId: string, micro: bigint, now: Date): Promise<void> {
   if (micro <= 0n) return;
   await t.query(
     `insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, $3)
@@ -204,7 +205,7 @@ async function useFree(t: Tx, config: Pick<Config, "siteTimezone">, ownerId: str
  * other running run's parts, under the account lock. A run holding nothing on the pots (not admitted, a provider run
  * without searches) charges nothing and takes no lock.
  */
-async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory">, run: SettleRow, modelCost: bigint, now: Date, forgiveAll: boolean): Promise<Taken> {
+async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory"> & Partial<Pick<Config, "images">>, run: SettleRow, modelCost: bigint, now: Date, forgiveAll: boolean): Promise<Taken> {
   const webCharge = BigInt(run.web_charge);
   const nothing: Taken = { freeMicro: 0n, balanceMicro: 0n, memoryMicro: 0n, debtMicro: 0n, webMicro: webCharge, after: null };
   if (run.charge_to === "memory") {
@@ -214,7 +215,7 @@ async function settlePooled(t: Tx, config: Pick<Config, "freeDailyMicro" | "site
   const mine = partsOf(rowOf(run));
   if (mine.length === 0) return nothing;
   const { pots, freeUsedMicro } = await lockPots(t, config, run.owner_id, now);
-  const others = await readParts(t, run.owner_id, run.id);
+  const others = await readParts(t, run.owner_id, run.id, ledgerOn(config));
   const modelPart = run.charge_to === null ? null : mine[0]!;
   const modelCharge = forgiveAll || modelPart === null ? 0n : min(modelCost, modelPart.promised + modelPart.over);
   const searches = forgiveAll ? 0n : webCharge;

@@ -39,6 +39,20 @@ export function ianaZone(v: unknown): string | null {
   }
 }
 
+/**
+ * The instant `at` as the web writes a date (`M月D日 HH:MM`, app/web/src/data/errorTexts.js `resetTimeText`) on the clock of `timeZone`:
+ * how a reset is written for a person to read (a whisper, metering/reminders.ts) or for an Agent to tell (agents/tools/ask.ts) — never
+ * "明天", which is a different day for each person and goes stale.
+ */
+export function dateWords(at: Date, timeZone: string): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+      .formatToParts(at)
+      .map((p) => [p.type, p.value]),
+  );
+  return `${Number(parts.month)}月${Number(parts.day)}日 ${parts.hour}:${parts.minute}`;
+}
+
 /** The stored zone of each of `ids` (people); UTC for one not known. Read on `q` (a run's transaction, a snapshot, the pool). */
 export async function personZones(q: Queryable, ids: readonly string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>(ids.map((id) => [id, UNKNOWN_ZONE]));

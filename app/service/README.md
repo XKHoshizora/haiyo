@@ -34,9 +34,9 @@ npm run migrate:down -- --name <migration> [--i-understand-this-deletes-data] [-
 npm run dev          # tsx watch src/server.ts
 npm test             # vitest, against TEST_DATABASE_URL
 npm run typecheck    # tsc --noEmit (src and tests)
-npm run invite:create -- [--ttl-hours <n>] [--uses <n>]   # prints a new invite code once (default 72 h, default 1 sign-up; --uses 1-1000 lets that many people sign up with the one code)
+npm run invite:create -- --reason <category> [--case <ref>] [--ttl-hours <n>] [--uses <n>]   # signs in to the back office (ADMIN_ORIGIN) as an operator, then prints a new invite code once (default 72 h, at most 2160; default 1 sign-up; --uses 1-1000); Back office, The dispatcher
 npm run invite:list                                 # every code by the first 8 characters of its hash (never the code): sign-ups taken / allowed, expiry, created, state
-npm run invite:revoke -- --prefix <hash prefix>     # closes that code to further sign-ups (accounts already made stay); refused when the prefix matches none or several
+npm run invite:revoke -- --prefix <hash prefix> --reason <category> [--case <ref>]   # signs in likewise; closes that code to further sign-ups (accounts already made stay); refused when the prefix matches none or several
 npm run inbox:list -- [--to <email>]                # the mail outbox
 npm run mail:status                                 # per day: mails queued, sent, failed, expired, retries (counts only)
 npm run attachments:sweep -- [--older-than <min>]   # unsent uploads and abandoned blobs (by hand; the server does it itself)
@@ -45,6 +45,8 @@ npm run credits:show -- --handle <h>                # a person's tier and points
 npm run tier:set -- --handle <h> --tier <name>      # a tier named in AGENT_TIERS
 npm run models:list                                 # the site models: id, label, tier, protocol, prices (never the key)
 npm run demo:seed -- --email <address> [--handle <h>] [--name <text>]   # the App Review account, made or put back; asks for its password (Demo account, below)
+npx tsx src/cli.ts operator:bootstrap --email <address> [--name <text>]   # the back office's first owner, once (only when no operator exists); mails a setup link (Back office, below)
+npx tsx src/cli.ts operator:recover --email <the owner's address>        # the sole owner who lost password, phone and backup codes: sessions end, factors and password void, a new setup link
 npm run catalog:update [-- <models.json> <api.json>] # downloads models.dev (or reads saved copies) into src/providers/model-catalog.json; commit it (CI does it daily once its trigger is on master: Model providers, The daily catalogue update)
 ```
 
@@ -56,11 +58,12 @@ npm run build                    # tsc -p tsconfig.build.json: src/ → dist/ (g
 npm run migrate:prod             # node dist/cli.js migrate (finds migrations/ next to dist/)
 node dist/cli.js migrate:down --name <migration> [--i-understand-this-deletes-data] [--in-production]   # the same on a built service (Deployment)
 npm start                        # node dist/server.js
-npm run invite:create:prod -- [--ttl-hours <n>] [--uses <n>]   # likewise invite:list:prod, invite:revoke:prod
+npm run invite:create:prod -- --reason <category> [--ttl-hours <n>] [--uses <n>]   # likewise invite:list:prod, invite:revoke:prod (create and revoke sign in to ADMIN_ORIGIN; no database credential)
 npm run inbox:list:prod -- [--to <email>]
 npm run attachments:sweep:prod -- [--older-than <min>]
 npm run credits:grant:prod -- --handle <h> --points <n> [--note <text>]   # likewise credits:show:prod, tier:set:prod, models:list:prod
 npm run demo:seed:prod -- --email <address>      # asks for the password, not shown (Demo account, below)
+node dist/cli.js operator:bootstrap --email <address>   # likewise operator:recover (Back office); maintenance, with the database owner credential
 ```
 
 Deploy `dist/`, `migrations/`, `package.json` and `package-lock.json` together: the build looks for
@@ -207,6 +210,14 @@ that sees images, and with none the owner writes by hand), `perOwnerDay` and `si
 and the whole site, may make an accounting day, 1–100 000 and 1–10 000 000, default 10 and 300), `timeoutMs` (one call,
 1 000–120 000, default 30 000), `maxOutputTokens` (100–8 000, default 1 000; an answer cut at it is a failure)),
 `MEMORY` (an Agent's memory tunings, JSON, every field optional; Memory calls, Configuration),
+`IMAGES` (pictures in chat, JSON, every field optional; Agents and runs, Pictures in chat: `enabled` (default false: no reply is
+offered `generate_image`, and no statement, prompt or wire differs from before the feature), `model` (the one site image model:
+`id`, `label`, `vendor`, `baseUrl` (https, with its version segment) and `apiKeyEnv` — configured exactly as a site model's are
+(`SITE_MODELS[]`): the OpenAI-compatible gateway the site already uses and the NAME of the variable holding its key; both unset by
+default —, `model` (default `gpt-image-2.6-sunburst`), `size`, `quality`, `safetyIdentifier` (default false), and what ONE picture
+costs — `pointsMicro` for its owner, `costMicroUsd` for the site's fuse — both UNSET by default, with `priceVersion`),
+`timeoutMs` (default 100 000), `finalWordsMs` (15 000), `minTimeMs` (30 000), `siteUsdPerDay` (the daily money fuse, unset by
+default) and `breaker`; while the address, the key variable, the price, the cost or the fuse is unset the tool is not offered),
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply's tool rounds may spend before it must answer — its first round is bounded by
@@ -342,6 +353,117 @@ At most 8 decisions are in flight at once, all groups together, and the judgemen
 (Proactive replies, When a message is judged). In
 memory, in this process; built only when the judgement model is configured (`JUDGE`), else null and nothing is read or
 timed for it. `proactive` (tests only): `false` builds none, `{ delayMs }` waits less.
+
+`ADMIN_ORIGIN` and `ADMIN_AUTH_SECRET` (the back office, Back office below; both or neither, else start-up fails naming them):
+`ADMIN_ORIGIN` is the back office's own address, an origin alone (scheme, host, port; no path), https (plain http only on
+this machine: `localhost`, `*.localhost`, `127.0.0.1`) and on another host NAME than `APP_ORIGIN` — another port of the
+same name is refused, since cookies ignore the port — e.g. `https://test-admin.haiyo.org`; `ADMIN_AUTH_SECRET` (a secret like `AUTH_SECRET`: >= 32 characters, and
+never `AUTH_SECRET` itself) signs the operators' login. **Unset (the default): nothing of the back office exists** — no
+admin route, no operators' login, no host check — and the people's site answers exactly as before
+(`tests/admin-host.test.ts` compares a set of answers).
+
+## Back office (`src/admin/`)
+
+The operators' side of the same service (docs/design/2026-12-07-admin-foundation.md), only with `ADMIN_ORIGIN`. It is not
+part of the people's HTTP API below, and its routes are listed here, not there.
+
+**Two hosts, one process** (task A1, `src/admin/host.ts`). Before any route runs, the request's `Host` decides: exactly
+`APP_ORIGIN`'s host answers the people's routes, files, the web client's wildcard, `/api/auth/*` and the WebSocket;
+exactly `ADMIN_ORIGIN`'s host answers `/api/admin/*` (with the operators' login under `/api/admin/auth/*`); `GET` / `HEAD
+/api/health` answers on any host (the image's HEALTHCHECK calls `127.0.0.1`); anything else — another host, Railway's
+`*.up.railway.app` alias, a route on the wrong host — is a 404 `not_found`. A write on the admin host needs `Origin`
+exactly `ADMIN_ORIGIN`; a missing one is refused there (403), unlike on the user host. CORS is off everywhere. The admin
+app's own files (`app/admin`, task A4) are not served yet: `src/admin/host.ts` names the seam.
+
+**The operators' login** (task A2, `src/admin/auth.ts`). A second Better Auth instance in the schema `operator_auth`
+(migration 091) on a pool of its own (`search_path=operator_auth`, 2 connections), with its own secret, base path
+`/api/admin/auth`, trusted origin (`ADMIN_ORIGIN` alone) and cookies `haiyo-admin.*` (`__Secure-haiyo-admin.*` on https;
+host-only, HttpOnly, SameSite=Strict), and TOTP with 10 offline backup codes. It shares nothing with the people's.
+Endpoints let through (everything else under the mount is 404; no sign-up, no self-service reset request, no 2FA
+disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are dropped):
+
+| Route | What it does |
+| --- | --- |
+| `POST /api/admin/auth/sign-in/email` `{email, password}` | Without an authenticator: an **enrolment-only** session. With one: `{twoFactorRedirect: true}` and a challenge cookie, no session |
+| `POST /api/admin/auth/two-factor/enable` `{password}` | Enrolment-only session only: `{totpURI, backupCodes}` — the 10 codes are shown this once, to be kept offline |
+| `POST /api/admin/auth/two-factor/verify-totp` `{code, operationId?}` | Finishes enrolment (the session is replaced, keeping its original login), or answers the sign-in's challenge with a new session; `operationId` binds this proof to one command (below) |
+| `POST /api/admin/auth/two-factor/verify-backup-code` `{code}` | Lost phone: password + one backup code give an enrolment-only session and end every other session of the operator. The login still asks everyone for a code, so only this session can enrol the new authenticator; the old one and the other codes are void from that enrolment's start (`two-factor/enable`). Left unfinished, nothing has changed |
+| `POST /api/admin/auth/reset-password` `{token, newPassword}` | Uses a setup link (one hour, once): sets the password, ends every session, voids the authenticator and codes, and mails a notice |
+| `POST /api/admin/auth/sign-out` | Ends the session |
+| `GET /api/admin/session` | Any operator session, enrolment-only included: `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt}` |
+| `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
+| `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error}` |
+| `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below) |
+
+`tests/admin-host.test.ts` keeps this table equal to what the app serves with `ADMIN_ORIGIN` set.
+
+- **Operators** (`operators`): a stable id of our own, separate from the login's id; name; role (`owner` only in the first
+  release; 客服, 审核, 财务 and 只读 hold no permission until operator management). No e-mail there: that lives in
+  `operator_auth` alone. No content of people's conversations anywhere in it.
+- **Bootstrap**: `operator:bootstrap --email` (maintenance) succeeds only when no operator exists, in one transaction that
+  first locks `operators` against every insert: the owner, a login without a password, and a setup link mailed (kind
+  `operator_setup`, `mail_outbox`). It prints the operator's id, never the address. Like `operator:recover` it writes one
+  audit row in that transaction (actor `maintenance`, command `operator.bootstrap` / `operator.recover`, the operator's id)
+  and prints the row's witness line; and it is refused, with nothing made or changed, when the setup mail cannot be queued
+  for delivery (the hourly cap per address: `setup_mail_not_queued`) — that link is the only way in.
+- **Three clocks per session**, on the database's clock (`src/admin/sessions.ts`): the original login ends it after 12
+  hours (kept across every replacement); 30 minutes without deliberate activity end it — a request with the header
+  `x-admin-background` (the admin app's own refreshes) does not count; the last factor proof: a dangerous command needs a
+  password + code sign-in made for its operation id within 5 minutes, used once (`consumeProof`, for the dispatcher, A3).
+  A proof is a fresh sign-in inside the dialog: it replaces the session and voids the old one.
+- **Recovery**: lost phone, above. The sole owner who lost everything: `operator:recover --email`, with the database owner
+  credential — every session ends, the authenticator, backup codes and password are void, a new setup link and a notice
+  are mailed. Only for an active owner (an owner resets other operators, later).
+- **The last active owner** can never be disabled or demoted (`changeOperator`: the owners' rows are locked in the
+  same transaction, so two changes at once leave one owner). Nobody changes their own role. Disabling ends the
+  operator's sessions.
+- **Throttles**: the people's limiter (10 a minute per address + account, 60 per address) and 10 a minute per operator
+  account alone, for passwords and codes, whatever address they come from. Better Auth's own lockout (10 failed codes,
+  15 minutes) stays on. Every refusal is one log line with its code only and one `security_log` row (below); no line
+  ever holds an e-mail, a password, a code, a link or a cookie.
+
+**The dispatcher** (task A3, `src/admin/commands.ts`, `operations.ts`, `audit.ts`). Every operator action is one named command
+of the registry `COMMANDS`, declared once: its one permission, a strict zod schema of its input (unknown fields refused), its
+danger (`normal`, `money`, `stops-someone`), the reason categories it takes, its target, its audit field list and
+`run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
+`{prefix}` (permission `invites.manage`, `normal`; ordinary invites only). The admin app and the CLI both send
+`POST /api/admin/commands/<name>` with `{operationId (a UUID made when the dialog first submits, kept until a receipt is
+shown), input, reasonCategory (trial | compensation | test | other), caseRef? ([A-Za-z0-9-]{1,32})}`; the actor and role
+come from the session, never from the request.
+- **One transaction**: the session, its operator and the role are read again (a session ended, an operator disabled or a
+  permission taken away since the request came in is refused here: 401 / 403, nothing made, no receipt handed out); the
+  operation id (one spelling, lower case) is bound to operator + command + target + the hash of the validated input
+  (`admin_operations`); a `money` / `stops-someone` command spends a factor proof made for that operation id within 5
+  minutes (`consumeProof`); `run`; its audit row; its receipt; its security-log row. They commit together or not at all.
+- **Answers**: 200 `{receipt: {operationId, command, at, auditId, result}, replayed: false, once?}` — `once` (a new invite
+  code) is answered this one time, never stored, audited or logged. The same id and input again (a lost answer): 200
+  `{receipt, replayed: true}`, the same receipt, no second effect, the permission checked again first. Refusals `{error}`:
+  401 `unauthenticated` / `session_expired`, 403 `enrolment_required`, 404 `unknown_command`, 400 `invalid_request` (the
+  envelope, or a reason the command does not take), 403 `forbidden` (the role lacks the permission), 400 `invalid_input`
+  (the command's schema), 409 `operation_mismatch` (the id is bound to something else), 403 `proof_required`, 429
+  `rate_limited` (10 commands a minute per operator account), and the command's own (`invite.revoke`: 404 `not_found`, 409
+  `ambiguous`).
+- **The audit** (`admin_audit`): one row per attempt — id, time, operation id, actor (operator id or `maintenance`),
+  role, command, outcome (`ok`, `replayed` or the refusal's code), target ids (`invite:3fa9c2e1`), reason category, case
+  reference, the command's declared fields (numbers, flags, id tokens: `invite.create` `{uses, ttlHours}`,
+  `invite.revoke` `{alreadyRevoked}`) and the row's SHA-256 over all of these. A refusal is a row with its code only, in a
+  transaction of its own. Never free text, an e-mail, a message, a code or a key: the database's checks refuse a value
+  with a space or an `@`. **Insert-only by a trigger** (update, delete, truncate refused): the design's named interim
+  until the service runs as a non-owner role; whoever holds the database owner credential can still set it aside.
+- **The witness**: every row is also one log line (`metric: "admin_audit"`, the same fields and hash), and once each UTC
+  day closes the sweep timer mails every active owner a checkpoint — the day's row count and the SHA-256 over its rows'
+  hashes (`mail_outbox`, kind `admin_checkpoint`; a day without rows is mailed too), with the day's reconciliation. The
+  checkpoint waits for every transaction that has written an audit row and not yet committed (one advisory lock, shared by
+  writers and taken before a row's time is), so no row of a closed day commits behind it.
+- **Reconciliation** (with each checkpoint, and `GET /api/admin/reconciliation`): audit money events naming a ledger
+  entry that does not exist, accounts whose balance differs from their ledger, audit rows whose hash does not recompute,
+  receipts without their `ok` audit row. Manual ledger entries without an audit id are checked once the ledger has
+  `audit_id` (the money commands, B1): until then that finding is `null`.
+- **`security_log`**: each sign-in failure and command attempt with its code, the address and a coarse browser family
+  (`chrome`, `edge`, `firefox`, `safari`, `cli`, `other`, `none`), kept 30 days (the sweep). Never an e-mail.
+- **The CLI** (`invite:create`, `invite:revoke`): signs in to `ADMIN_ORIGIN` as a named operator — e-mail, password and
+  code typed and never echoed (read from stdin when it is not a terminal) — sends the command, and signs out; it needs no
+  database credential. It speaks https only (plain http to this machine alone) and follows no redirect. The rest of the CLI moves in C1.
 
 ## Deployment
 
@@ -583,6 +705,7 @@ every look file in `pending_blobs` (the sweep then deletes them), turns each ope
 (`agent_reports`, reason `other`; an open one the reporter already has on that Agent wins) and drops the three tables — every
 look and description is lost: `node dist/cli.js migrate:down --name 089_agent_looks --i-understand-this-deletes-data
 --in-production`. It must be undone before 088.
+
 **Migration 090 (the account's time zone: `090_account_timezone.sql`).** It adds `accounts.time_zone` (an IANA name, 1–64
 characters, null for every existing account until its client next says one; The account's time zone)
 (`tests/migration-090-account-timezone.test.ts`). It needs no stop of its own: the code before it never reads the column, and
@@ -591,16 +714,64 @@ says it again every Agent tells that person the time in UTC:
 `node dist/cli.js migrate:down --name 090_account_timezone --i-understand-this-deletes-data --in-production`. It must be undone
 before the migration right under it in `migrations/`.
 
+**Migration 093 (pictures in chat: `093_image_generations.sql`).** It adds `image_generations` (the durable record of one picture:
+keyed by the owner's message it is for — Agent, conversation, `trigger_seq` — with its state, what was reserved and what was
+charged, and the vendor's `output_tokens` when it reported them; Agents and runs, Pictures in chat) and `image_days` (the site's money fuse for pictures, a row a site day)
+(`tests/migration-093-image-generations.test.ts`). It changes no existing table and needs no stop: the code before it never
+reads these tables, and the code with it reads them only while `IMAGES.enabled` (and once at each start, to close what an earlier
+run left open). Its Down **refuses, changing nothing, while any record is `reserved`, `dispatched` or `stored`** — start the
+service once with this code (its start-up reconciliation closes every open record), then:
+`node dist/cli.js migrate:down --name 093_image_generations --i-understand-this-deletes-data --in-production`. It then drops both
+tables: every picture's record is lost (what it cost, the usage page's recent pictures, the 画图 line under a reply, the label a
+later reply reads); the pictures stay as attachments of their messages and the charges stay in `free_usage` and
+`balance_ledger`. It must be undone before the migration right under it in `migrations/`.
+
 **The accounting day changes with `SITE_TIMEZONE` (task TZ: its default is now `UTC`).** A deploy that changes the effective
 value (a site that had no `SITE_TIMEZONE` set ran on `Asia/Shanghai`) moves the boundary of the accounting day; the operator
-checks the deployed variable first. From `Asia/Shanghai` to `UTC`: deployed between 00:00 and 16:00 UTC, the day's date stays
-the same and lasts 8 hours longer on one allowance (counted generously nowhere, at worst a refill 8 hours late); deployed
-between 16:00 and 24:00 UTC, the date goes back one, so the Shanghai day already spent is read again until 24:00 UTC (a person
-who used up the day waits up to 8 hours more), and the range counters (others' use, errand limits) count up to 8 hours twice.
-`node dist/cli.js accounting:fresh-day` right after such a deploy deletes the per-person counters of the current accounting day
-(`free_usage`, `memory_usage`, `memory_judge_usage`, `errand_judge_usage`; days before it are left alone), so everyone starts the
-new day with its whole allowance. It does not reset the site's own fuses (`judge_usage`, `web_search_days`) nor the range
-counters, which read settled runs.
+checks the deployed variable first. From `Asia/Shanghai` to `UTC`, without anything else:
+- deployed between 00:00 and 16:00 UTC, the day's date stays the same, so its counters run on to 24:00 UTC: one allowance for up
+  to 32 hours, and a person who had used it up waits up to 8 hours longer for the refill. The range counters (others' use of an
+  Agent, the errand limits, an Agent's daily budgets: they sum settled runs over the day's hours) start the day at 00:00 UTC
+  instead of 16:00 UTC the day before — up to 8 hours of use drop out of them, the generous side;
+- deployed between 16:00 and 24:00 UTC, the date goes back one: until 24:00 UTC the counters read the Shanghai day already
+  spent, and then the next date's row, which already holds what was spent since 16:00 UTC (the Shanghai day that had begun). A
+  person who used up both waits until the FOLLOWING 24:00 UTC — 28 hours from a 20:00 UTC deploy, 8 more than Shanghai's own
+  refill —, and until 24:00 UTC the range counters count the 16 hours from 00:00 to 16:00 UTC again (a limit can be met early).
+
+So deploy it between 00:00 and 16:00 UTC, and run `node dist/cli.js accounting:fresh-day` right after: in ONE transaction it
+deletes the per-person counters of the current accounting day and later (`memory_usage`, `free_usage`, `memory_judge_usage`; days
+before it are left alone) and that day's allowance reminders (`warn`, `empty`: one not said yet would tell a refilled owner the
+allowance is used up), so everyone starts the new day with its whole allowance, and no range counter is stricter than before. An
+interruption leaves everything as it was, and running it again is the first run; it is meant to run once (a second run also forgives
+what was spent since the first). It leaves the site's own fuses (`judge_usage`, `web_search_days`) and `errand_judge_usage` — whose
+sum is errands' share of the site's judgement budget, and what memory's share is told apart from — and the range counters, which read
+settled runs.
+
+**Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
+operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and
+`user."twoFactorEnabled"`), reached only by the operators' instance (Back office, below) — and, in public, `operators` (a
+stable id separate from the login's id, name, role, the linked personal account, disabled at), `operator_sessions` (each
+operator session's three clocks and whether it may only finish enrolment) and `role_day_ceilings` (written by the money
+commands later) (`tests/admin-auth-proof.test.ts`: Better Auth's own planner finds the schema complete;
+`tests/admin-auth.test.ts`). The people's site never reads any of it, so it needs no stop of its own. Its Down drops all of
+it — every operator login and session; no one can sign in to the back office until 091 is applied again and
+`operator:bootstrap` is run:
+`node dist/cli.js migrate:down --name 091_operators --i-understand-this-deletes-data --in-production`. It must be undone
+before 090.
+
+**Migration 092 (the back office's audit and operations: `092_admin_audit.sql`).** It creates `admin_audit` (one row per
+operator command attempt, its declared fields only, its own hash) with the trigger that refuses every update, delete and
+truncate of it — the design's named interim until the service runs as a non-owner role —, `admin_checkpoints` (each UTC
+day's count and hash, mailed once; insert-only too), `admin_operations` (operation ids bound to operator, command, target
+and input, with their receipts) and `security_log` (30 days of sign-in failures and command attempts with address and
+browser family), plus the functions the audit's checks use (Back office, The dispatcher; `tests/migration-092-admin-audit.test.ts`).
+The ledger's part of the design's "migration N+1" (`balance_ledger.audit_id`, `reverses_id`, the reason `reverse`) is not
+in it: it comes with the money commands (B1). The people's site never reads any of it, so it needs no stop of its own. Its
+Down **refuses**, saying how many and changing nothing, while an audit row exists: keep the rows (an export), the log lines
+and the checkpoint mails first, then force it with `PGOPTIONS='-c app.admin_audit_force=on'` — every audit row,
+checkpoint, receipt and security-log row is then gone for good:
+`node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
+before 091.
 
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
@@ -943,7 +1114,8 @@ free-plus-balance figure (`via.points`, Wire shapes).
 *Session: required.* Your own account, and nothing else: the route takes no parameter (any query string is 400
 `invalid_request`). → 200 `{"tier", "agentLimit", "agentCount", "balance", "free": {"allowance", "used", "resetsAt"},
 "canStartFreeReply", "memory": {"allowance", "used", "resetsAt"}, "recent": [{"agentId", "purpose", "model", "source", "points",
-"replies", "paidBy"?}], "recentWeb"?: [{"agentId", "searches", "points"}], "recentDebt"?: {"overruns", "adjustments"}}`.
+"replies", "paidBy"?}], "recentWeb"?: [{"agentId", "searches", "points"}], "recentDebt"?: {"overruns", "adjustments"},
+"recentPictures"?: [{"agentId", "pictures", "points"}]}`.
 
 - `tier` is the account's tier (`free` until the operator sets another); `agentLimit` is what `AGENT_TIERS` allows it
   (a tier the configuration no longer names gets the `free` limit); `agentCount` is your Agents that are not deleted.
@@ -963,6 +1135,9 @@ free-plus-balance figure (`via.points`, Wire shapes).
   points; `points` is then what that allowance paid, and no other row has the key), `replies` how many were
   replies; `agentId` is `null` for persona drafts and memory calls. Largest first. Runs that never reached a model (no model recorded)
   are not listed. What web searches were charged is never in a model's `points`:
+- `recentPictures` (present only when pictures were drawn in these days; Agents and runs, Pictures in chat): per Agent, how many
+  pictures and what they were charged (the allowance and the balance) — a line of its own: a picture is no usage record, so it
+  is in no model's `points`. Read only while `IMAGES.enabled`.
 - `recentWeb` (present only when replies of these days searched the web; Agents and runs, Web search): per Agent, its
   replies' `searches` and what they were charged for them (`points`: a record's `web_micro` is its searches' charge —
   their actual by the pool's rule, their price by the old one — always covered by what was held for them, so each record
@@ -3109,6 +3284,10 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
   counted, never charged: what the form says for such a model.
 - `proactiveAvailable`: whether the judgement model is configured (`JUDGE`); turning an Agent's `proactive` on is refused (409 `proactive_unavailable`) when it is not.
 - `webSearchAvailable`: present (`true`) only while the site offers web search (`TOOLS.web.enabled` and its key there, and `TOOLS.enabled`; Agents and runs, Web search): the Agent form then shows 联网搜索, and an Agent's view carries `webSearch`. Absent otherwise: the answer is exactly as before.
+- `picturesAvailable`: present (`true`) only while the site draws pictures (`IMAGES.enabled`, one picture priced, the fuse set and the
+  key there; Agents and runs, Pictures in chat), with `picturePoints` (about what one picture costs, as `webSearchPoints` is
+  written), `pictureModel` (the image model's label) and `pictureVendor` (who a picture's description is sent to): what 用量 says
+  of drawing. Absent otherwise: the answer is exactly as before.
 - `webSearchPoints`: with it, about what one search costs in points — `TOOLS.web.pointsMicroPerSearch` rounded half up to one decimal at most, no trailing zero, never `"0"` for a price above 0 (770 350 micro-points: `"0.8"`; Exa's default: `"13"`) — what the form says under 联网搜索 (每次约 n 点).
 - `memoryCatchUp`: how far back turning an Agent's memory on again with `catchUp` may look in its groups (An Agent's
   memory): at most the last `days` days (`MEMORY.catchUpDays`), at most the latest `lines` lines of each group
@@ -3126,7 +3305,10 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 
 #### `GET /api/site`
 
-*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number}`.
+*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number, "minWebBuild"?: number}`.
+`minWebBuild`: present only while pictures in chat are on (`IMAGES.enabled`): the oldest web build that draws a reply's picture
+(`2`; the web's own number is `app/web/src/build.js`). A signed-in tab reads `/api/site` on every connection, and one whose build is
+older reloads itself (at most once in 30 s). Absent otherwise: the answer is exactly as before.
 `attachmentsPerMessage`: how many files one message may carry on this server — the switch `ATTACHMENTS_PER_MESSAGE`, `1` (the
 default: one file, sent by `POST …/messages`) or `10` (albums of 2 to 10 by `POST …/albums`; design 2026-12-01 §3). A signed-in web
 reads it on every (re)connect of its sync layer and on any refusal of the album route, and assumes 1 until it has an answer. `termsRequired`: whether registration asks
@@ -3917,13 +4099,17 @@ between.
 without a cookie. `kind` `p` (a person or an Agent) or `g` (a group), `id` its id (lower case), `exp` the end of the link's
 validity in Unix seconds (a day's boundary, 48 to 72 hours after the push), `sig` the HMAC-SHA-256 (base64url, 43 characters) of
 `v1`, `kind`, `id`, the subject's CURRENT avatar blob key and `exp`, NUL-separated, under the key HKDF-SHA-256 derives from
-`AUTH_SECRET` with the label `agent-family/push-avatar-link/v1`. → 200, the picture as stored, `Content-Type` `image/jpeg` or
-`image/png`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private,
-max-age=<seconds the link has left>`, no cookie set. Only a picture the contract with the app can carry is served — JPEG or PNG,
-square, at most 512 pixels a side and 1 MB: the service has no image codec to resize or convert one, so a WebP or a larger picture
-has no link (the push leaves its `avatar` out). Errors: 404 `not_found` — the same answer as a path that is not there — for a
-malformed field, any query, a segment more, an expired link, a signature that is not the one for the subject's picture now (the
-picture changed or removed), a principal that is gone or a deleted Agent, a closed group, a picture the link cannot serve; 429
+`AUTH_SECRET` with the label `agent-family/push-avatar-link/v1`. → 200, the picture converted to what the contract with the app
+carries: `Content-Type: image/jpeg`, square (the centre square of the stored picture), at most 512 pixels a side, well under 1 MB,
+the first frame of an animated one, upright, no metadata (no EXIF or GPS) — from any stored PNG, JPEG or WebP, through the same
+decode step as the Agent's look (`src/attachments/reencode.ts`, its 40-megapixel limit). The converted bytes are kept in memory by
+blob key (at most 16 MB, 2,000 pictures, least recently used out), so a burst of pushes decodes a picture once. Headers:
+`X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private,
+max-age=<seconds the link has left>`, no cookie set. A picture that cannot be decoded (damaged, over the pixel limit) has no link:
+whether it decodes is decided when the push is built, so the push leaves its `avatar` out. Errors: 404 `not_found` — the same answer
+as a path that is not there — for a malformed field, any query, a segment more, an expired link, a signature that is not the one for
+the subject's picture now (the picture changed or removed), a principal that is gone or a deleted Agent, a closed group, a picture
+that cannot be decoded; 429
 `rate_limited` (60 a minute per client address, a 404 counted too). The request log writes the path as `/api/push/avatar/[link]`.
 
 ### Agent social
@@ -4516,6 +4702,19 @@ the sender's message, the refused Agents' names before it: “「小助手」：
 (“「小助手」和另外 1 个 Agent：…”), and with none known the reason stands alone. A copy older than one that carries a refusal (the
 send's answer after a later push) never takes a line away: the lines are merged by Agent.
 
+**A reply's picture** (pictures in chat, design `docs/design/2026-12-07-image-generation-in-chat.md` §10). An Agent's reply stays a
+`"kind": "text"` message and may carry ONE `attachment` — `{"id", "name", "size", "inline": true, "mime"?}`, an inline still the
+service made and re-encoded — beside its `text` (which may be `""`: a picture alone is a reply) and everything a reply carries
+(`reasoning`, `via`, `cites`, `stopped`, `lookups`…). Only `postAsAgent` writes one; a person's send with a file is a `file`
+message as ever. Every reader gives the same projection (`messages/read.ts` `filesOf`): the list, one message, sync and the socket
+carry `attachment`; a quote of it carries `attachmentName` with `"kind": "text"` and its words; both searches return it; the
+conversation list's line and a push at `full` say `[图片] {words}` (`[图片]` for a picture alone), at `sender` 发来一条消息; its
+bytes are served by `GET /api/attachments/:id` to whoever can read the reply. To the Agent's OWNER alone such a reply's `via` adds
+`"picture": {"points": "6"}` — the picture's own charge, not in `via.points` — and a reply whose picture was NOT made carries
+`"pictureNote"`: `{"status": "vault" | "unavailable" | "not_made"}`, `{"status": "refused", "category"?}` or
+`{"status": "no_points", "quote", "freeLeft", "balance", "resetsAt"}` (the fact, for one quiet line under the reply). A reader from
+before this (a web build below 2) shows such a reply's words only.
+
 **Albums** (several attachments in one message, design `docs/design/2026-12-01-multi-attachment-messages-design.md`; step 0 reads
 them, nothing writes one yet): a `file` message holding 2 to 10 files is stored with `attachments` (in the sender's order) and no
 `attachment` (`messages/model.ts` `attachmentsOf`, `attachmentsSql`: the only way a reader reaches a message's files). On the wire it
@@ -4658,8 +4857,8 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // a group: another member's Agent `agentId` is replying, cannot reply now, or
                                         // shows nothing (Replies, In a group)
                                         // any of the three, while a reply runs tools: also "activity": "search" | "file"
-                                        // | "time" — what the tool now running does — or null once the model writes again
-                                        // (below)
+                                        // | "time" | "web" | "ask" | "image" — what the tool now running does — or null once
+                                        // the model writes again; "picture" once a picture is stored (below)
 { "type": "delta", "conversationId": "…", "runId": "…", "text"?: "…", "reasoning"?: "…" }
                                         // the next piece of the reply being generated: append it to the "replying"
                                         // bubble; the posted `message` replaces the bubble
@@ -4690,8 +4889,10 @@ reconnect, `GET /api/conversations/:id/run` (an Agent's own conversation) says w
 text so far is not sent again; the posted message follows), and `GET /api/conversations/:id/runs` what a group shows.
 
 While a reply runs tools (Agents and runs, Tools in a reply) its `run` comes again whenever what it is doing changes, with
-`activity`: as a tool starts, the kind of its work — `"search"` (the chat history), `"file"`, `"time"`, `"web"` (the web search) —, and `null` as
-soon as the model is called again (and once the reply ends, if a tool was the last thing shown). The Agent's owner gets
+`activity`: as a tool starts, the kind of its work — `"search"` (the chat history), `"file"`, `"time"`, `"web"` (the web search), `"ask"` (an errand),
+`"image"` (a picture being made) —, and `null` as soon as the model is called again (and once the reply ends, if a tool was the
+last thing shown) — but once a picture is stored, `"picture"` (made, the reply not posted yet) instead of that `null`, until the reply
+ends or another tool's kind replaces it: a reader keeps the picture's place. The Agent's owner gets
 it with the Run (`running`), in its own conversation and in a group alike (where nothing else of the reply streams); in a
 group every other current member gets it with `agentId` and `"state": "replying"` — only while that is the Agent's state
 there. Only the kind: never which tool, its words, its input or what it gave. A frame without `activity` says nothing of
@@ -4878,8 +5079,9 @@ in a group `"group": {"name": "<the alert's title>", "avatar"?: "<signed link>",
 `"mention": true` when the message's stored mentions name the reader (never in an Agent's social conversation or a report, where
 the app draws mentions inert). `from` of a question card is the asking Agent. `from.name` is cut at 64 characters a person sees and is
 the very string of the title in a direct chat and of the body's 「{name}：」 in a group (the app strips exactly that). `members` is
-the real number (fewer than 3 if members have left). An `avatar` is there only for a custom picture the signed link can serve
-(`GET /api/push/avatar/…`: JPEG or PNG, square, ≤ 512 px, ≤ 1 MB), never for a generated one, a deleted Agent's, nor while
+the real number (fewer than 3 if members have left). An `avatar` is there for any custom picture that decodes (the signed link
+`GET /api/push/avatar/…` serves it as a square JPEG of at most 512 px, converted; whether it decodes is decided when the push is
+built), never for one that does not, a generated one, a deleted Agent's, nor while
 `APP_ORIGIN` is not https. Within 4 KB always: if it would not fit, `group.avatar` goes, then `from.avatar`, then the body is cut
 further (its prefix kept whole), and if even that cannot fit, the `none` payload. A push that does not name its sender — `none`,
 every fallback above, a system card, a request — carries none of it: its bytes are those of before.
@@ -5725,7 +5927,8 @@ comes, a later round's after a paragraph break, and is posted as one reply — b
 first tool call, which is posted at once as its acknowledgement (below); reasoning likewise, cut at 32 000 characters
 as always. While a tool runs, the reply's status says what kind of work it
 is (`activity`, its kind from the offer, `ToolRun.kinds`: told as the tool starts, again only when it changes, and none as
-soon as the model is called again; a tool with no kind shows none and clears what was shown: Wire shapes, Pushes); what
+soon as the model is called again; a tool with no kind shows none and clears what was shown — but a stored picture's `picture`,
+which only another tool's kind replaces: Wire shapes, Pushes); what
 the calls that ran and answered with something usable looked up goes with the posted reply (`lookups`, `found`,
 `queries`: Wire shapes, What a reply looked up — a reply whose tools ran none is posted as one offered none). One settlement for the reply: the rounds'
 summed usage, or, with any round unreported (the record then says `estimated`), the sum, per round, of its reported usage
@@ -6163,6 +6366,123 @@ for a run whose process died while another instance kept running). Until then it
 conversation shows it replying and the Agent answers nothing more there (an Agent has one queued or running run per
 conversation at most), it occupies one of the owner's `AGENT_MAX_CONCURRENT_RUNS` slots, and, if it was admitted, its
 hold still counts against the owner's allowance, balance or (a memory call) memory allowance.
+
+**Pictures in chat** (`src/images/`: `settings.ts`, `records.ts`, `engine.ts`, `breaker.ts`, `pipeline.ts`; `tools/image.ts`;
+`vault/verbatim.ts`; migration `093_image_generations.sql`; design `docs/design/2026-12-07-image-generation-in-chat.md`, revision 2).
+An Agent's chat model may be offered ONE more tool, `generate_image {prompt}`, **only in a reply to a message its owner wrote** —
+in their own conversation, or addressing the Agent in a group (`runs.ts` `ownerCallOf`, read BEFORE the offer): never in a visitor's
+or a member's reply (whose system text says, in one line, that the Agent draws only for its owner — `DRAW_OWNER_ONLY`), an errand's
+run, a greeting, a told reply, a confirmation, a reply nobody asked for, a social conversation, or to a model that cannot use
+tools. There is no per-Agent switch. The service sends the prompt — and nothing else — to **one site image model**
+(`IMAGES.model`: the OpenAI Images API shape, `POST {baseUrl}/images/generations` with `{model, prompt, size, quality, n: 1}`, through
+the OpenAI-compatible gateway the site's chat models use; one size and one quality tier asked — the picture's real dimensions are
+read from its bytes, never trusted from the request), gets one still back as base64,
+re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata, long side ≤ 1536, WebP; the original is not
+stored) and posts it as the reply's `attachment` (Wire shapes, A reply's picture).
+- **Off by default, and unpriced.** `IMAGES.enabled` false: no statement, prompt or wire differs from before. On, the tool is
+  offered only once `model.pointsMicro` (what one picture costs its owner), `model.costMicroUsd` (its estimated cost to the site)
+  and `siteUsdPerDay` (the fuse, at least one picture's estimate) are set, with `model.baseUrl` and `model.apiKeyEnv`, and that
+  variable holds a key — otherwise one WARN
+  at start (`images_off`, naming what is missing) and the feature refuses to draw.
+- **One picture per owner message.** The record's key is the message (Agent, conversation, `trigger_seq`: the newest owner-written
+  call of the reply's assignment), not the run: a second call in the same reply, an automatic retry and the owner's 重试 are
+  answered from that record, whatever they ask, and **nothing is ever sent to the vendor twice** (no idempotency key is
+  documented). The loop hands the tool its own repeats (`ToolRun.repeatsToTool`; 3 calls a reply at most). 「再来一张」 is a new
+  message, so a new picture.
+- **The record** (`image_generations.state`): `reserved` (the quote fits the owner's pots and the site's fuse) → `dispatched`
+  (written just before the one request) → `stored` (the re-encoded bytes are in the blob store, written through the pending-blob
+  journal, with an unlinked attachment row of the Agent's, under the run's locks) → `captured` (the reply's post linked it and
+  charged it, in ONE transaction with the message). The other endings are final, release the reservation and charge nothing:
+  `void` (reserved, never sent), `refused` (the vendor's moderation; `refusal_class`), `failed` (the vendor answered with an
+  error or nothing usable, or the picture could not be decoded or stored), `unknown` (no answer in time, an abort, a crash after
+  the request left — never asked again), `discarded` (stored, but its reply could not be posted). Situations that reserve nothing
+  — a vault hit, not enough points, the breaker, the fuse, too little time left — make NO record, so the same message may be
+  tried again.
+- **Money.** The quote is its OWN promise on the owner's pots (`AB`: the allowance first, then the balance), beside every running
+  reply's hold: `wallet.ts` `readParts` adds every open record of a running run, admitted whole or refused (`pool.ts` `tool`). It
+  is not the reply's hold, not `web_micro`, and outside `TOOLS.maxPoints`. It is charged once, by `capture`, inside
+  `postAsAgent`'s transaction — the allowance of the site day AT CAPTURE (the post's clock read once the owner's account row is
+  locked: a post that waited for its locks across midnight pays from the new day) first, then the balance, which may go below zero as in
+  settlement — writing `free_usage` and `balance_ledger` (reason `usage`, no usage record, note `image:<id>`); it is **not** a
+  `usage_records` row. The database holds `captured ⇔ charged exactly what was reserved`. The owner sees it on the reply
+  (`via.picture`), on `GET /api/usage` (`recentPictures`) and in what 用量 says of drawing (`GET /api/models`).
+- **A picture is a reply by itself.** Once it is stored, the reply is posted with it however it ends: its last call failed, was
+  cut off, ran out of time, said nothing, or its owner stopped it (`ToolOutcome.carries`; the run ends `done`, or `stopped`). A
+  post refused for access (the Agent paused, deleted or removed, the owner's call no longer standing) discards the picture and
+  releases it. **Recovery resumes the record**: a run lost with its picture stored — a crash, a stop of the service, the
+  stale-run sweep — posts the picture alone as its reply and captures it (`postPictureAlone`); every other open record of a run
+  that ends is closed under the run's locks (`closeOfRun`), and a **reconciliation** pass (at start, and with the stale-run
+  sweep) closes what is open of runs that are gone. The attachment sweep leaves a picture a `stored` record still names.
+- **Time.** One request may take the shortest of `IMAGES.timeoutMs` (100 s), the worker's tool timer less `finalWordsMs`
+  (`AGENT_RUN_TIMEOUT_MS` − 15 s) and the reply's remaining time less `finalWordsMs`; with less than `minTimeMs` (30 s) nothing is
+  reserved or sent. The worker's tool timer does not change.
+- **The vault.** Before anything is reserved or sent the prompt (at most 1 000 characters; a longer one is refused, never cut) is
+  held to the pure verbatim guard (`vault/verbatim.ts`: `guardHit`, moved out of `errands/guard.ts` unchanged, and beside it
+  `guardHitBeyond`, which pictures use) over the owner's vault notes and this Agent's; only what the owner's own triggering message
+  itself contains is let through, piece by piece — typing one fact of a note (a date) releases that fact, never the rest of the
+  note (a number in it the owner did not type is still a hit). **A paraphrase of a
+  vault note is not caught**, and whatever else the chat model writes into the prompt (the persona, other notes, the
+  conversation, names) reaches the vendor: what 用量 says names the vendor (「画图描述会发给 OpenAI」). With
+  `model.safetyIdentifier` on, calls carry a hashed `safety_identifier` (an HMAC of the owner's id), never an id of ours.
+- **Abuse.** Moderation is the vendor's default. A site **breaker** on the shared key (in memory, one instance): when more than
+  `breaker.share` of the last `breaker.window` dispatches were refused or failed, or `breaker.refusals` safety refusals came
+  within `breaker.refusalsWithinMs`, drawing goes off for everyone for `breaker.openMs` (WARN, metric `image_breaker_open`). The
+  money fuse (`IMAGES.siteUsdPerDay`, table `image_days`) counts every reservation at `model.costMicroUsd`, one of unknown
+  outcome included (WARN `image_fuse_80` at 80 %).
+- **What the model is told** is material, never a sentence to post (`tools/image.ts`): the picture's number in the run and that it
+  cannot see it; that the description held a locked note; that the owner's points do not cover it (in a group, nothing of the
+  owner's money); the vendor's refusal with its category; that drawing is unavailable; that it was not made. **What the owner
+  alone is shown** of a picture not made is the reply's `pictureNote` — in their own conversation also when the reply then says
+  nothing or is stopped (a message with no text and the note, no words put in the Agent's mouth; the run ends `done` or `stopped`);
+  a reply that then fails still fails, with its 重试, and in a group a reply with no words still posts nothing (its members would
+  read an empty message). While a picture is made the run's `activity` is `image`; once the picture is stored it is `picture` (made,
+  the reply not posted yet) instead of `null`, until the reply ends or another tool's kind replaces it — the same number of frames as
+  before, so nothing more is read for it (each run frame reads its audience once, `announceRun`).
+- **Later turns.** The Agent's own earlier picture is TEXT in its history, never image content:
+  `[图片 〔f3〕：按主人的话「…」画的]` — the run's file number and the first 30 characters of the owner's message (the record's
+  `subject`) — only for a reader who may see that message: in a group, a run whose asker joined after it reads
+  `[图片 〔f3〕：你画的一张图]`, the number alone. No model prompt is stored and nothing is captioned.
+- **Logs** (`image_request`, `image_generation`, `image_refused`, `image_reconciled`, `images_off`, `image_breaker_open`,
+  `image_fuse_80`): counts, outcome classes, status codes, times, the vendor's token counts and the model's id. Never the prompt,
+  the vendor's revised prompt or error text, the subject, a name or a byte.
+
+**Pictures in chat: rollout, the switch-on checklist, rollback.** The readers and the ledger ship with the switch off. Turning
+pictures on, in this order:
+1. This release (readers, ledger, migration 093) has been deployed for at least **7 days** with `IMAGES` unset, and is the only
+   code running: a web tab older than build 2 shows such a reply's words only and must have had time to be reloaded (the iOS
+   shell's web view keeps a page as such a tab).
+2. **Measure the price** (below) and decide the three numbers: `model.pointsMicro`, `model.costMicroUsd`, `siteUsdPerDay`.
+3. Set `IMAGES='{"enabled":true,"model":{"baseUrl":"<the gateway's, as in SITE_MODELS>","apiKeyEnv":"<its key variable>","pointsMicro":…,"costMicroUsd":…,"priceVersion":"…"},"siteUsdPerDay":…}'`
+   and restart. The restart closes every socket; every signed-in tab reconnects, re-reads `/api/site` (`minWebBuild: 2`) and an
+   older tab reloads itself. Check the start-up log for `images_off` (it must not be there) and `GET /api/models` for
+   `picturesAvailable`.
+4. Draw one picture as an owner on the acceptance site; check the reply, its 画图 line, 用量, and the log's `image_request` line.
+5. **From now on the rollback floor holds: never run code older than this release.** Older code shows a picture reply's words
+   only, cannot see open reservations (an owner may be over-admitted by at most one quote), captures nothing, and its sweep
+   deletes unlinked pictures after 60 minutes.
+Rolling back by setting `enabled` false (and restarting) is safe: nothing is dispatched or offered, and the start still reads the
+ledger once — a run lost with its picture stored posts and captures it, and reconciliation closes every other open record
+(`reserved` → `void`, `dispatched` → `unknown`, `stored` → `discarded`) and releases it. Changing the price: change `pointsMicro`
+and `priceVersion` together (each record keeps the version it was quoted at).
+
+**Pictures in chat: measuring the price.** The vendor prices by image token, so one picture's cost depends on the model, the size
+and the quality tier; the service ships with NO price. With the gateway's address in `$BASE` (as in `SITE_MODELS`, with `/v1`) and
+its key in `$KEY`, make a few real generations exactly as
+the service will (the same model, size and quality as `IMAGES.model`), with prompts of the length owners write and of the
+longest length (1 000 characters):
+
+    curl -sS "$BASE/images/generations" \
+      -H "authorization: Bearer $KEY" -H "content-type: application/json" \
+      -d '{"model":"gpt-image-2.6-sunburst","prompt":"一只淋雨的橘猫，水彩风格","size":"1024x1024","quality":"low","n":1}' \
+      | jq '{usage, bytes: (.data[0].b64_json | length)}'
+
+Read `usage.input_tokens`, `usage.output_tokens` (and their text / image split when given) from each answer, and the same
+requests' cost on the vendor's usage page (or `usage` × the published per-token prices of the model). Take the highest cost of
+one picture seen, in USD: `costMicroUsd` = that × 1 000 000, rounded up; `pointsMicro` = the owner's price (1 point is $0.001 of
+the upstream's list price: a $0.006 picture is 6 points, `6000000`), covering the longest prompt's input tokens; `siteUsdPerDay`
+= the most the site may spend on pictures a day. Once the switch is on, every dispatch logs the vendor's own counts
+(`image_request`: `inputTokens`, `outputTokens`, `ms`) and each stored picture's record keeps `output_tokens`, so the price can be
+checked against real bills and retuned.
 
 **The port boundary.** Everything under `src/agents/runtime/` — the worker, the stream (`stream.ts`), the system text
 (`prompt.ts`), the tool rounds' rules (`loop.ts`) — reaches the rest of the service only through `AgentPort`

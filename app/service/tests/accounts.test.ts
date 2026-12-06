@@ -206,7 +206,8 @@ describe("GET /api/usage", () => {
 
   it("canStartFreeReply: allowance left or balance above zero", async () => {
     const a = await signUp(app, "usagecan");
-    const today = siteDay(new Date(), "Asia/Shanghai");
+    // The accounting day (task TZ: UTC unless SITE_TIMEZONE says otherwise), the one the free allowance is counted by.
+    const today = siteDay(new Date(), app.deps.config.siteTimezone);
     await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2, 200000000)", [a.id, today]);
     const spent = await api(app, a, "GET", "/api/usage");
     expect(spent.json.free.used).toBe("200");

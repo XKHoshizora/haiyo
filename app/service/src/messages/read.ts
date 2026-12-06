@@ -7,6 +7,7 @@ import type { Built } from "../errands/basis.ts";
 import { toPersonBuilt } from "../errands/built.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
+import { picturesByAttachment } from "../images/records.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
 import { exactTs } from "../memory/write.ts";
 import { citesOf, foundOf, handedWebPages, lookupsOf, queriesOf, webCitesOf, webSourcesOf, type Cite, type MessageRef } from "./lookups.ts";
@@ -18,6 +19,8 @@ import {
   isAlbum,
   isAlbumFiles,
   MESSAGE_COLUMNS,
+  pictureNoteSchema,
+  replyPictureOf,
   toStored,
   type AlbumFiles,
   type AttachmentRef,
@@ -57,8 +60,12 @@ const wireText = (m: StoredMessage): string => (typeof m.body.text === "string" 
  * A file message's files by T0's one rule (`attachmentsOf`: only well-formed files; `attachments`, when present, alone decides): an
  * album (`isAlbum`: 2 to 10) as `album`, else at most its one file as `one`. A one-file message's well-formed `attachment` is read
  * exactly as before albums, so its bytes on the wire are unchanged; a file that is not well formed is no file (never a failed read).
+ * A TEXT message — an Agent's reply, the only writer (agents/conversation.ts `postAsAgent`; pictures in chat, design 2026-12-07 §10) —
+ * may hold ONE picture: its well-formed `attachment` when that is an inline still (`replyPictureOf`), as `one`. THE projection every
+ * reader shares: the wire, a quote of it (`attachmentName`), both searches (they render through here), the push's line.
  */
 const filesOf = (m: StoredMessage): { album: AlbumFiles | null; one: AttachmentRef | null } => {
+  if (m.kind === "text") return { album: null, one: replyPictureOf(m.body) };
   if (m.kind !== "file") return { album: null, one: null };
   const files = attachmentsOf(m.body);
   if (isAlbum(m.body) && isAlbumFiles(files)) return { album: files, one: null };
@@ -403,6 +410,11 @@ function toWire(
   if (msg.kind === "text") {
     // Only an Agent's reply carries these (postAsAgent); nobody can send them. Its reasoning only to whom it is for.
     if (withReasoning && typeof msg.body.reasoning === "string" && msg.body.reasoning !== "") wire.reasoning = msg.body.reasoning;
+    // What a picture that was not made came to (pictures in chat): to whom the reasoning is for — the owner of the Agent that sent it.
+    if (withReasoning && msg.body.pictureNote !== undefined) {
+      const note = pictureNoteSchema.safeParse(msg.body.pictureNote);
+      if (note.success) wire.pictureNote = note.data;
+    }
     if (msg.body.stopped === true) wire.stopped = true;
     if (msg.body.ack === true) wire.ack = true;
     if (msg.body.truncated === true) wire.truncated = true;
@@ -526,6 +538,23 @@ export async function toWireForReaders(
     if (r.refused && r.refused.length > 0) refusedFor.set(`${r.reader_id}|${r.id}`, r.refused);
     const coverage = coverageOf(r.coverage);
     if (coverage) coverageFor.set(`${r.reader_id}|${r.id}`, coverage);
+  }
+  // An Agent's reply that carries a picture (pictures in chat, design 2026-12-07 §6): what the picture cost, said in `via` to the owner
+  // of the Agent that drew it alone — read from the picture's record by its attachment, in one more query, only when a message here
+  // carries a picture at all (no message does until the switch has been on: the queries are otherwise the ones they were).
+  const pictured = msgs.flatMap((m) => {
+    const picture = m.kind === "text" && shownToAnyone.has(m.id) ? replyPictureOf(m.body) : null;
+    return picture === null ? [] : [{ id: m.id, attachmentId: picture.id }];
+  });
+  if (pictured.length > 0) {
+    const costs = await picturesByAttachment(q, pictured.map((p) => p.attachmentId));
+    for (const p of pictured) {
+      const cost = costs.get(p.attachmentId);
+      if (!cost) continue;
+      const key = `${cost.ownerId.toLowerCase()}|${p.id}`;
+      const via = viaFor.get(key);
+      if (via) viaFor.set(key, { ...via, picture: { points: formatPoints(cost.pointsMicro) } });
+    }
   }
   /** reader|message → what the run that posted a social reply could refer to, for the owner of the Agent that sent it. */
   const notesFor = await shownNotesOf(q, shown.rows, new Map(msgs.map((m) => [m.id, m.senderId])));

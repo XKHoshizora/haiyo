@@ -98,6 +98,17 @@ async function tablesChildrenFirst(c: Pick<Db, "query">): Promise<string[]> {
 const BY_CASCADE: ReadonlySet<string> = new Set(["errand_obligations"]);
 
 /**
+ * Insert-only tables (migration 092: the back office's audit and its checkpoints) and the trigger that refuses every update, delete and
+ * truncate of them — the design's named interim until the service runs as a non-owner role. No cascade reaches them, so the clean-up sets
+ * that one trigger aside around its own delete, INSIDE its transaction (an `alter table … disable trigger` is transactional: nothing else
+ * ever sees it off). What the test database's owner can do here, the site's owner credential can do too: the design says so plainly.
+ */
+const INSERT_ONLY: ReadonlyMap<string, string> = new Map([
+  ["admin_audit", "admin_audit_insert_only"],
+  ["admin_checkpoints", "admin_checkpoints_insert_only"],
+]);
+
+/**
  * Empties every table but the migrations' by DELETE, children first (`tablesChildrenFirst`), and restarts every sequence — in ONE
  * statement (several in one simple query), in one transaction. Not TRUNCATE (R2 fix round 2, F1): migration 084 refuses every TRUNCATE
  * that reaches `errand_owed` — and a TRUNCATE of `errands`, `errand_reports`, `errand_deliveries` or any table they reference reaches it by
@@ -131,7 +142,10 @@ export async function truncateAll(db: Db, once = false): Promise<void> {
     ).rows;
     const q = (t: string): string => `"${t.replace(/"/g, '""')}"`;
     const statements = tables.filter((t) => !BY_CASCADE.has(t)).map((t) => `delete from public.${q(t)}`);
-    await c.query(`${CLEAN_UP_MARK} ${[...statements, ...sequences.map((r) => `alter sequence ${r.s} restart`)].join("; ")}`);
+    const guarded = [...INSERT_ONLY].filter(([t]) => tables.includes(t));
+    const off = guarded.map(([t, trigger]) => `alter table public.${q(t)} disable trigger ${q(trigger)}`);
+    const on = guarded.map(([t, trigger]) => `alter table public.${q(t)} enable trigger ${q(trigger)}`);
+    await c.query(`${CLEAN_UP_MARK} ${[...off, ...statements, ...on, ...sequences.map((r) => `alter sequence ${r.s} restart`)].join("; ")}`);
   });
 }
 
@@ -230,7 +244,7 @@ export const NO_ANSWER_FLOOR = { ms: 0, jitterMs: 0 } as const;
  * runs outside the app's statement timeout.
  */
 export function useApp(
-  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "apns" | "errands" | "built">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "noteJudgeTimer" | "errandsSweepTimer" | "lookWriter"> & {
+  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "imageEngine" | "apns" | "errands" | "built">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "noteJudgeTimer" | "errandsSweepTimer" | "lookWriter"> & {
       memory?: boolean;
       tools?: boolean;
       greeting?: boolean;
@@ -334,9 +348,11 @@ export function useApp(
       const left = await database
         .query("select exists (select 1 from errands where target_id = target_owner_id) or exists (select 1 from messages where errand_reply_of is not null) as found")
         .then((r) => r.rows[0]?.found === true, () => false); // (a schema below 086 has no such column: nothing to do)
+      // So do audit rows the back office wrote: 092's Down refuses while one exists (a schema below 092 has no such table: nothing to do).
+      const audited = await database.query("select exists (select 1 from admin_audit) as found").then((r) => r.rows[0]?.found === true, () => false);
       // By the harness's own clean-up (children first): `truncate errands cascade` is refused by the obligations' guard, and a first
       // version of this swallowed that refusal and cleaned nothing (2026-12-07).
-      if (left) await truncateAll(database, true);
+      if (left || audited) await truncateAll(database, true);
     }
     await database?.close();
     for (const [name, value] of previous) {

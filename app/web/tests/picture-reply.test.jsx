@@ -1,0 +1,223 @@
+// @vitest-environment jsdom
+// Pictures in chat, T1 — the web's readers (design 2026-12-07 §10): an Agent's TEXT reply that carries one picture (`attachment`, an
+// inline still) is drawn inside the normal reply — the picture, its words under it —, steps with the conversation's other pictures in
+// the viewer, keeps both 复制 (the words) and 保存图片 (the picture), and reads 「[图片] {words}」 in the list, a quote and a search hit.
+import "./markdown-ready.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { A1, AG1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, wire } from "./fixtures.js";
+import { click, flush, installBrowser, openApp } from "./harness.jsx";
+import { messageActions } from "../src/pages/messageActions.js";
+import { viewerImages } from "../src/ui/ImageViewer.jsx";
+import { PICTURE_LABEL, searchHitView, toView } from "../src/data/viewmodel.js";
+import * as M from "../src/data/model.js";
+
+beforeEach(() => installBrowser());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const idOf = (n) => `00000000-0000-4000-8000-0000000d${String(n).padStart(4, "0")}`;
+const still = (n) => ({ id: idOf(n), name: "图片.webp", size: 900, inline: true, mime: "image/webp" });
+/** An Agent's reply with a picture, as the service sends it: kind `text`, its words, its `attachment`. */
+const drawn = (seq, text, n, extra = {}) => wire(A1, seq, AG1, text, { attachment: still(n), ...extra });
+const VIA = { model: { source: "site", id: "free-1", label: "小模型" }, reasoning: "none", points: "1.2" };
+
+async function openChat(messages) {
+  const record = agentOf(AG1, { model: { source: "site", id: "free-1" } });
+  const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
+  const conversation = agentConv(A1, AG1, { lastSeq, readSeq: lastSeq });
+  const app = await openApp({
+    sync: () => syncOf([conversation], messages, [...PRINCIPALS, agentPrincipal()]),
+    handlers: { agents: () => ({ agents: [record] }), agent: () => record, models: () => MODELS },
+    api: { listProviders: vi.fn(async () => ({ providers: [] })) },
+  });
+  await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+  return app;
+}
+const row = (seq) => document.querySelector(`ol.messages li[data-msg="m${seq}"]`);
+
+describe("the reply's bubble", () => {
+  it("draws the picture inside the reply with its words under it, and keeps what an owner is shown of a reply", async () => {
+    await openChat([wire(A1, 1, ME_ID, "画一只淋雨的橘猫"), drawn(2, "画好了，一只淋雨的橘猫。", 1, { via: VIA, reasoning: "想了想", stopped: true })]);
+    const li = row(2);
+    const button = within(li).getByRole("button", { name: "图片.webp" });
+    expect(button.querySelector("img").getAttribute("src")).toBe(`/api/attachments/${idOf(1)}`);
+    expect(li.querySelector(".bubble").textContent).toContain("画好了，一只淋雨的橘猫。");
+    // The picture comes before the words.
+    expect(button.compareDocumentPosition(li.querySelector(".bubble")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(li.querySelector(".msg-via").textContent).toContain("小模型");
+    expect(li.textContent).toContain("已停止");
+  });
+
+  it("a picture alone draws no empty bubble", async () => {
+    await openChat([wire(A1, 1, ME_ID, "再来一张"), drawn(2, "", 2)]);
+    const li = row(2);
+    expect(within(li).getByRole("button", { name: "图片.webp" })).toBeTruthy();
+    expect(li.querySelector(".bubble")).toBeNull();
+  });
+
+  it("a picture with a persona proposal and no words (review finding 12): the picture — the owner was charged for it — and the proposal's card, no empty bubble", async () => {
+    const proposal = { id: "00000000-0000-4000-8000-0000000f0001", status: "open", persona: "你是一位喜欢画猫的画家。" };
+    await openChat([wire(A1, 1, ME_ID, "画一只猫，顺便帮我改改设定"), drawn(2, "", 3, { proposal, via: { ...VIA, picture: { points: "6" } } })]);
+    const li = row(2);
+    expect(within(li).getByRole("button", { name: "图片.webp" })).toBeTruthy();
+    expect(li.querySelector(".proposal-card").textContent).toContain("你是一位喜欢画猫的画家。");
+    expect(li.querySelector(".msg-via").textContent).toMatch(/ · 画图 · 6 点$/);
+    expect(li.querySelector(".bubble")).toBeNull();
+  });
+
+  it("opens in the viewer, which steps through it with the conversation's other pictures", async () => {
+    const photo = wire(A1, 1, ME_ID, "", { kind: "file", attachment: { id: idOf(9), name: "照片.png", size: 10, inline: true } });
+    await openChat([photo, drawn(2, "画好了", 1), drawn(3, "", 2)]);
+    fireEvent.click(within(row(2)).getByRole("button", { name: "图片.webp" }));
+    await flush();
+    const viewer = document.querySelector(".viewer");
+    expect(viewer).not.toBeNull();
+    expect(viewer.querySelector(".viewer-img").getAttribute("src")).toBe(`/api/attachments/${idOf(1)}`);
+    expect(document.querySelector(".viewer-count").textContent).toMatch(/2\s*\/\s*3/);
+  });
+});
+
+describe("the views built from the wire", () => {
+  const model = (messages) =>
+    M.applyAgents(M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 3, readSeq: 3 })], messages, [...PRINCIPALS, agentPrincipal()])), [agentOf(AG1)]);
+
+  it("a reply with a picture stays kind `text` with `picture`; a reply without one, and a picture that is no inline still, have none", () => {
+    const view = toView(model([drawn(1, "画好了", 1), wire(A1, 2, AG1, "只有字"), wire(A1, 3, AG1, "附件", { attachment: { ...still(3), inline: false } })]), { now: Date.now() });
+    const [a, b, c] = view.convs[A1].messages;
+    expect(a.kind).toBe("text");
+    expect(a.picture).toEqual({ id: idOf(1), name: "图片.webp", size: 900, inline: true, url: `/api/attachments/${idOf(1)}`, mime: "image/webp" });
+    expect("picture" in b).toBe(false);
+    expect("picture" in c).toBe(false);
+    expect(viewerImages(view.convs[A1].messages).map((m) => [m.id, m.src, m.text])).toEqual([["m1", `/api/attachments/${idOf(1)}`, "图片.webp"]]);
+  });
+
+  it("its menu keeps 复制 for the words and 保存图片 for the picture; a picture alone offers no 复制", () => {
+    const view = toView(model([drawn(1, "画好了", 1), drawn(2, "", 2)]), { now: Date.now() });
+    const state = { people: {}, agents: { [AG1]: { name: "小助手" } }, account: { id: ME_ID } };
+    const [a, b] = view.convs[A1].messages;
+    expect(messageActions({ state, dispatch: () => {}, msg: a, onReply: () => {} }).map((x) => x.id)).toEqual(["reply", "copy", "save"]);
+    expect(messageActions({ state, dispatch: () => {}, msg: b, onReply: () => {} }).map((x) => x.id)).toEqual(["reply", "save"]);
+  });
+
+  it("a search hit and a quote of it say 「[图片]」 before its words", async () => {
+    expect(PICTURE_LABEL).toBe("[图片]");
+    expect(searchHitView(drawn(4, "一只橘猫", 1), { meId: ME_ID, now: Date.now() })).toMatchObject({ text: "一只橘猫", picture: true, file: false });
+    await openChat([
+      drawn(1, "一只橘猫", 1),
+      drawn(2, "", 2),
+      wire(A1, 3, ME_ID, "好看", { replyTo: { seq: 1, visible: true, senderId: AG1, text: "一只橘猫", kind: "text", attachmentName: "图片.webp" } }),
+      wire(A1, 4, ME_ID, "这张呢", { replyTo: { seq: 2, visible: true, senderId: AG1, text: "", kind: "text", attachmentName: "图片.webp" } }),
+    ]);
+    expect(row(3).querySelector("blockquote").textContent).toContain("[图片] 一只橘猫");
+    expect(row(4).querySelector("blockquote").textContent).toMatch(/\[图片\]$/);
+  });
+
+  it("my reply to a picture says 「[图片]」 in its quote while it is being sent, as the sent one does (review finding 17)", async () => {
+    const { api } = await openChat([drawn(1, "一只橘猫", 1), drawn(2, "", 2)]);
+    const input = () => screen.getByLabelText("消息内容");
+    for (const [seq, said] of [
+      [2, /\[图片\]$/],
+      [1, /\[图片\] 一只橘猫$/],
+    ]) {
+      fireEvent.click(within(row(seq)).getByRole("button", { name: /回复/ }));
+      fireEvent.change(input(), { target: { value: `回 ${seq}` } });
+      fireEvent.keyDown(input(), { key: "Enter" });
+      await flush();
+      const pending = screen.getByText(`回 ${seq}`, { selector: ".bubble" }).closest("li");
+      expect(pending.textContent).toContain("发送中");
+      expect(pending.querySelector("blockquote").textContent).toMatch(said);
+    }
+    expect(api.sendMessage).toHaveBeenCalledTimes(2);
+  });
+
+  it("the quote of a sending reply carries what the sent one's carries: the picture, its name, its words", () => {
+    let m = M.applyAgents(M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 })], [drawn(1, "一只橘猫", 1), drawn(2, "", 2)], [...PRINCIPALS, agentPrincipal()])), [agentOf(AG1)]);
+    m = M.markSending(m, { clientTxn: "t1", conversationId: A1, text: "好看", replyToSeq: 2, at: Date.now() });
+    m = M.markSending(m, { clientTxn: "t2", conversationId: A1, text: "这张呢", replyToSeq: 1, at: Date.now() });
+    // Sent ones quoting the same replies, as the service quotes a reply that carries a picture (other words: not taken for the two above).
+    m = M.applySync(m, syncOf([agentConv(A1, AG1, { lastSeq: 4, readSeq: 4 })], [
+      drawn(1, "一只橘猫", 1),
+      drawn(2, "", 2),
+      wire(A1, 3, ME_ID, "早先说的", { replyTo: { seq: 2, visible: true, senderId: AG1, text: "", kind: "text", attachmentName: "图片.webp" } }),
+      wire(A1, 4, ME_ID, "也是早先说的", { replyTo: { seq: 1, visible: true, senderId: AG1, text: "一只橘猫", kind: "text", attachmentName: "图片.webp" } }),
+    ], [...PRINCIPALS, agentPrincipal()]));
+    const view = toView(m, { now: Date.now() }).convs[A1].messages;
+    const sending = (txn) => view.find((x) => x.clientTxn === txn).quote;
+    const sent = (seq) => view.find((x) => x.seq === seq).quote;
+    const shape = ({ text, kind, attachmentName, picture }) => ({ text, kind, attachmentName, picture });
+    expect(shape(sending("t1"))).toEqual(shape(sent(3)));
+    expect(shape(sending("t2"))).toEqual(shape(sent(4)));
+    expect(sending("t1").picture).toBe(true);
+  });
+
+  it("the chat list's line says 「[图片] {words}」", async () => {
+    await openChat([wire(A1, 1, ME_ID, "画"), drawn(2, "画好了，**一只**橘猫", 1)]);
+    expect(document.querySelector(".list-col").textContent).toContain("[图片] 画好了，一只橘猫");
+  });
+});
+
+// ───────── T6: what the owner is shown of a picture's cost, of one that was not made, and of the drawing itself
+
+import { activityLine } from "../src/pages/AgentChatBits.jsx";
+import { pictureNoteLine } from "../src/data/viewmodel.js";
+import { applyModels } from "../src/data/model.js";
+import { usageOf } from "./fixtures.js";
+
+describe("the owner-facing lines", () => {
+  it("while the picture is made the status says 正在画图…", () => {
+    expect(activityLine("image")).toBe("正在画图…");
+  });
+
+  it("the reply's via line adds 「· 画图 · 6 点」 — the picture's own cost, whatever the reply's points show", async () => {
+    await openChat([wire(A1, 1, ME_ID, "画一只猫"), drawn(2, "画好了", 1, { via: { ...VIA, picture: { points: "6" } } })]);
+    expect(row(2).querySelector(".msg-via").textContent).toMatch(/ · 画图 · 6 点$/);
+    cleanup();
+    await openChat([wire(A1, 1, ME_ID, "画一只猫"), drawn(2, "画好了", 1, { via: VIA })]);
+    expect(row(2).querySelector(".msg-via").textContent).not.toContain("画图");
+  });
+
+  it("a picture that was not made: one quiet line under the reply, the fact only", () => {
+    const now = Date.parse("2026-11-16T03:00:00.000Z");
+    expect(pictureNoteLine({ status: "vault" }, now)).toBe("没发出：含锁起来的笔记");
+    expect(pictureNoteLine({ status: "refused", category: "色情" }, now)).toBe("服务商拒绝（色情）");
+    expect(pictureNoteLine({ status: "refused" }, now)).toBe("服务商拒绝");
+    expect(pictureNoteLine({ status: "unavailable" }, now)).toBe("画图暂时不可用");
+    expect(pictureNoteLine({ status: "not_made" }, now)).toBe("没画成");
+    expect(pictureNoteLine({ status: "no_points", quote: "6", freeLeft: "4.5", balance: "0", resetsAt: "2026-11-16T16:00:00.000Z" }, now, "Asia/Shanghai")).toBe("约 6 点：今日免费剩 4.5、余额 0，明天 00:00重置");
+    // Anything else says nothing.
+    for (const junk of [null, undefined, {}, { status: "drawn" }, { status: "no_points", quote: 6 }, "vault"]) expect(pictureNoteLine(junk, now)).toBeNull();
+  });
+
+  it("is drawn under my own Agent's reply, with the way to 用量 for a shortage of points", async () => {
+    await openChat([
+      wire(A1, 1, ME_ID, "画一只猫"),
+      wire(A1, 2, AG1, "今天的额度不够了。", { via: VIA, pictureNote: { status: "no_points", quote: "6", freeLeft: "4.5", balance: "0", resetsAt: "2026-11-16T16:00:00.000Z" } }),
+      wire(A1, 3, ME_ID, "那画个别的"),
+      wire(A1, 4, AG1, "这个画不了。", { via: VIA, pictureNote: { status: "vault" } }),
+    ]);
+    const short = row(2).querySelector(".msg-picture-note");
+    expect(short.textContent).toMatch(/^约 6 点：今日免费剩 4\.5、余额 0，.+重置 · 用量$/);
+    expect(within(short).getByRole("link", { name: "用量" })).toBeTruthy();
+    expect(row(4).querySelector(".msg-picture-note").textContent).toBe("没发出：含锁起来的笔记");
+    expect(row(1).querySelector(".msg-picture-note")).toBeNull();
+  });
+
+  it("the models' answer says whether the site draws, at about how many points, with which model and vendor; anything else is no", () => {
+    const base = { siteModels: [], providerDefaults: { contextTokens: 1, maxOutputTokens: 1 } };
+    const on = applyModels(M.initial(), { ...base, picturesAvailable: true, picturePoints: "6", pictureModel: "gpt-image-2.6-sunburst", pictureVendor: "OpenAI" });
+    expect([on.picturesAvailable, on.picturePoints, on.pictureModel, on.pictureVendor]).toEqual([true, "6", "gpt-image-2.6-sunburst", "OpenAI"]);
+    const off = applyModels(M.initial(), base);
+    expect([off.picturesAvailable, off.picturePoints, off.pictureModel, off.pictureVendor]).toEqual([false, null, null, null]);
+    expect(applyModels(M.initial(), { ...base, picturesAvailable: true, picturePoints: 6 }).picturePoints).toBeNull();
+  });
+
+  it("the usage view keeps the days' pictures, a line of their own per Agent", () => {
+    // (The model's own reader of the usage answer, called as the app calls it — never skipped: review, test that proved nothing.)
+    const state = M.applyUsage(M.initial(), usageOf({ recentPictures: [{ agentId: AG1, pictures: 2, points: "12" }, { agentId: AG1, pictures: 0, points: "0" }, "junk"] }));
+    expect(toView(state, { now: Date.now() }).usage.recentPictures).toEqual([{ agentId: AG1, pictures: 2, pointsText: "12" }]);
+  });
+});

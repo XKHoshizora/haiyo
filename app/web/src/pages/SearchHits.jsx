@@ -2,7 +2,7 @@ import React from "react";
 import { searchErrorText } from "../data/errorTexts.js";
 import { convTitle, drawnTextOf, senderName } from "../state/selectors.js";
 import { useStore } from "../data/store.jsx";
-import { hitText } from "../data/viewmodel.js";
+import { hitText, withPictureLabel } from "../data/viewmodel.js";
 import { Avatar, Btn, ConvAvatar } from "../ui/primitives.jsx";
 
 const escapePattern = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -72,7 +72,11 @@ export function SearchFooter({ search, emptyText }) {
  * caption — the caption drawn first with its mentions (ranges of the caption alone), then the names put in front (`hitText`).
  */
 function hitLine(state, hit, q) {
-  if (!Array.isArray(hit.files)) return drawnTextOf(state, { text: hitText(hit, q), mentions: hit.mentions, from: hit.from });
+  // (An Agent's reply that carries a picture: 「[图片]」 before its words as drawn — after its mentions are, whose ranges are the words'.)
+  if (!Array.isArray(hit.files)) {
+    const words = drawnTextOf(state, { text: hitText(hit, q), mentions: hit.mentions, from: hit.from });
+    return hit.picture ? withPictureLabel(words) : words;
+  }
   return hitText(hit, q, drawnTextOf(state, { text: hit.caption, mentions: hit.mentions, from: hit.from }));
 }
 

@@ -48,7 +48,7 @@ for (const [size, contextOptions] of SIZES) {
     await expect(points).toHaveValue("300");
     await expect(main).toContainText("你所有的 Agent 合在一起算，主动回复的也算。");
     await expect(main.getByText("今天别人花了 0 点").first()).toBeVisible();
-    await expect(main.getByText(/正常|今天给别人的额度用完了，明天恢复/).first()).toBeVisible();
+    await expect(main.getByText(/正常|今天给别人的额度用完了，(今天|明天) \d\d:\d\d 恢复/).first()).toBeVisible();
     await expect(main.getByText("别人在群里 @ 你的 Agent，花的点都算在你这里。")).toBeVisible();
     // No Agent-by-Agent estimate, no count of answers.
     await expect(main).not.toContainText("大约能回");

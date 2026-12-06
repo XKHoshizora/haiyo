@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { freeUsedToday, freshAccountingDay, memoryUsedToday, nextSiteMidnight, siteDay } from "../src/accounts/store.ts";
 import { TIME_ZONE_HEADER } from "../src/accounts/zone.ts";
+import type { Db, Queryable, Tx } from "../src/db.ts";
+import { siteAndErrandJudgementsOn } from "../src/errands/judge.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -80,5 +82,60 @@ describe("the day the default changes (Asia/Shanghai → UTC) on an existing dat
     await spend(p.id, "2026-12-01", 9n);
     await freshAccountingDay(db, new Date("2026-12-07T20:00:00Z"), "UTC");
     expect(await freeUsedToday(db, p.id, new Date("2026-12-01T12:00:00Z"), "UTC")).toBe(9n * POINT);
+  });
+
+  it("without the fresh day, case B costs a person who spent both Shanghai days 28 hours from a 20:00 UTC deploy (8 more than Shanghai's own refill)", async () => {
+    const p = await signUp(app, "acc_case_b_wait");
+    const deploy = new Date("2026-12-07T20:00:00Z");
+    await spend(p.id, "2026-12-07", 200n); // Shanghai's 2026-12-07, all spent
+    await spend(p.id, "2026-12-08", 200n); // Shanghai's 2026-12-08 since 16:00 UTC, all spent too
+    // Under Shanghai it would come back at 2026-12-08 16:00 UTC (20 hours). Under UTC both rows are read in turn: nothing left until 2026-12-09 00:00 UTC.
+    expect(nextSiteMidnight(deploy, "Asia/Shanghai").toISOString()).toBe("2026-12-08T16:00:00.000Z");
+    for (const at of ["2026-12-07T23:59:00Z", "2026-12-08T16:00:00Z", "2026-12-08T23:59:00Z"]) expect([at, await freeUsedToday(db, p.id, new Date(at), "UTC")]).toEqual([at, 200n * POINT]);
+    expect(await freeUsedToday(db, p.id, new Date("2026-12-09T00:00:00Z"), "UTC")).toBe(0n);
+  });
+
+  it("the fresh day leaves the errands' judgements: their sum is errands' share of the site's judge budget (as `judge_usage` is the site's), so memory's own count stays what it was", async () => {
+    const p = await signUp(app, "acc_errand_judge");
+    const day = "2026-12-07";
+    await db.query("insert into errand_judge_usage (owner_id, day, calls) values ($1, $2::date, 40)", [p.id, day]);
+    await db.query("insert into judge_usage (day, calls) values ($1::date, 100) on conflict (day) do update set calls = excluded.calls", [day]);
+    await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, 7)", [p.id, day]);
+    expect(await siteAndErrandJudgementsOn(db, day)).toEqual({ total: 100, errands: 40 });
+    await freshAccountingDay(db, new Date("2026-12-07T20:00:00Z"), "UTC");
+    // Memory's own judgements are the site's less errands': 60 before, 60 after (erasing errands' 40 would have made it 100).
+    expect(await siteAndErrandJudgementsOn(db, day)).toEqual({ total: 100, errands: 40 });
+    // The owner's own memory judgements of the day start afresh.
+    expect((await db.query("select count(*)::int as n from memory_judge_usage where owner_id = $1", [p.id])).rows[0].n).toBe(0);
+  });
+
+  it("one transaction: a failure part-way leaves every counter as it was — nobody is half refilled, and running it again is the first run", async () => {
+    const p = await signUp(app, "acc_atomic");
+    const deploy = new Date("2026-12-07T20:00:00Z");
+    await spend(p.id, "2026-12-07", 200n);
+    await spend(p.id, "2026-12-07", 4n, "memory_usage");
+    await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, '2026-12-07', 3)", [p.id]);
+    // A database that fails at the per-owner memory judgements, after the money counters.
+    const breaks = (sql: string) => /delete from memory_judge_usage/.test(sql);
+    const wrap = (q: Queryable) => ({
+      query: (sql: string, params?: unknown[]) => (breaks(sql) ? Promise.reject(new Error("interrupted")) : q.query(sql, params as unknown[])),
+    });
+    const flaky = { ...wrap(db), tx: <T>(fn: (t: Tx) => Promise<T>) => db.tx((t) => fn(wrap(t) as unknown as Tx)) };
+    await expect(freshAccountingDay(flaky as unknown as Db, deploy, "UTC")).rejects.toThrow("interrupted");
+    expect([await freeUsedToday(db, p.id, deploy, "UTC"), await memoryUsedToday(db, p.id, deploy, "UTC")]).toEqual([200n * POINT, 4n * POINT]);
+    await freshAccountingDay(db, deploy, "UTC");
+    expect([await freeUsedToday(db, p.id, deploy, "UTC"), await memoryUsedToday(db, p.id, deploy, "UTC")]).toEqual([0n, 0n]);
+  });
+
+  it("the day's allowance reminders start afresh with it: a used-up one not said yet is never said to a refilled owner, and the day's may be said again", async () => {
+    const p = await signUp(app, "acc_reminders");
+    const remind = (day: string, threshold: string, delivered: boolean) =>
+      db.query(`insert into allowance_reminders (owner_id, day, threshold, delivered_at) values ($1, $2::date, $3, ${delivered ? "now()" : "null"})`, [p.id, day, threshold]);
+    await remind("2026-12-07", "empty", false);
+    await remind("2026-12-07", "warn", true);
+    await remind("2026-12-07", "balance", true);
+    await freshAccountingDay(db, new Date("2026-12-07T20:00:00Z"), "UTC");
+    // (A balance crossing is no allowance of the day: it stays.)
+    expect((await db.query("select threshold from allowance_reminders where owner_id = $1 order by threshold", [p.id])).rows).toEqual([{ threshold: "balance" }]);
   });
 });
