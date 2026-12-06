@@ -76,26 +76,36 @@ export const NOTIFICATION_OPTIONS = [
 
 /**
  * 通知 in the settings list: one question, three answers, saved at once (a row that saves itself, as the memory settings are: the
- * account's own, `GET /api/me` read when the list is drawn, `PATCH /api/me` on a choice; nothing is toasted, a refusal is said under it
- * and the choice stays as the service holds it). The service reads it at the next push, on every phone of the account.
+ * account's own, `PATCH /api/me` on a choice; nothing is toasted, a refusal is said under it and the choice stays as the service holds
+ * it). The service reads it at the next push, on every phone of the account.
+ *
+ * What the page shows is what the account has (NOTIF fix round 1, G): `GET /api/me` is read when the list is opened, and again whenever
+ * the app learns the account anew — the sync's `me` (`state.account`, data/model.js `applySync`), replaced by every full sync, which
+ * the data layer runs on each (re)connection (data/sync.js `connect`), so also when the app comes back to the front. And choosing the
+ * answer already checked saves it again, so a page that was stale can always be made true.
  */
 function NotificationSetting() {
-  const { actions } = useStore();
+  const { state, actions } = useStore();
   const id = useId();
   const [detail, setDetail] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const { pending, error, write } = useRowWrite();
+  // A read that began before a save is not shown over it.
+  const saves = useRef(0);
+  const account = state.account;
   useEffect(() => {
     let alive = true;
+    const at = saves.current;
     actions.loadNotificationDetail().then((res) => {
-      if (alive) setDetail(res.ok ? res.value : "");
+      if (!alive || saves.current !== at) return;
+      setDetail((shown) => (res.ok ? res.value : shown === null || shown === "" ? "" : shown));
     });
     return () => {
       alive = false;
     };
-  }, [actions, attempt]);
+  }, [actions, attempt, account]);
   const choose = async (value) => {
-    if (value === detail) return;
+    saves.current += 1;
     if (await write(() => actions.setNotificationDetail(value))) setDetail(value);
   };
   const unread = detail === null || detail === "";
@@ -105,7 +115,17 @@ function NotificationSetting() {
         <legend id={`${id}-q`}>{NOTIFICATION_QUESTION}</legend>
         {NOTIFICATION_OPTIONS.map(([value, label]) => (
           <label key={value}>
-            <input type="radio" name={`${id}-detail`} value={value} checked={detail === value} onChange={() => choose(value)} />
+            {/* (A click on the answer already checked fires no change: it is saved again from its click.) */}
+            <input
+              type="radio"
+              name={`${id}-detail`}
+              value={value}
+              checked={detail === value}
+              onChange={() => choose(value)}
+              onClick={() => {
+                if (detail === value) choose(value);
+              }}
+            />
             <span>{label}</span>
           </label>
         ))}

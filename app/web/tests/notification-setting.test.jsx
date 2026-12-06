@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { ANN, D1, ME, apiError, direct, syncOf, wire } from "./fixtures.js";
 import { flush, installBrowser, openApp } from "./harness.jsx";
 
@@ -77,6 +77,35 @@ describe("通知里显示什么", () => {
     await goSettings();
     expect(radio("只提示有新消息").checked).toBe(true);
     expect(radio("谁发的，和消息内容").checked).toBe(false);
+  });
+
+  it("read again when the app learns the account anew (a full sync, as on every reconnect): a choice made on another device shows", async () => {
+    const api = service("none");
+    // Each sync's `me` is a fresh object, as the service's parsed answer is (the fixtures share one ME object).
+    const { transport, timers } = await openApp({ sync: () => ({ ...baseSync(), me: { ...ME } }), api });
+    await goSettings();
+    expect(radio("只提示有新消息").checked).toBe(true);
+    // Another phone chose 谁发的，和消息内容; this page learns of it at its next full sync (here: the socket drops and comes back).
+    api.held.detail = "full";
+    await act(async () => transport.socket.drop(1006));
+    await act(async () => timers.advance(60_000));
+    await flush();
+    expect(radio("谁发的，和消息内容").checked).toBe(true);
+    expect(radio("只提示有新消息").checked).toBe(false);
+  });
+
+  it("choosing the answer already checked saves it again (a page that was stale is made true)", async () => {
+    const api = service("none");
+    await openApp({ sync: baseSync, api });
+    await goSettings();
+    // Meanwhile another device chose full, and this page has not heard of it yet.
+    api.held.detail = "full";
+    fireEvent.click(radio("只提示有新消息"));
+    await flush();
+    expect(api.updateNotificationDetail).toHaveBeenCalledTimes(1);
+    expect(api.updateNotificationDetail).toHaveBeenLastCalledWith("none");
+    expect(api.held.detail).toBe("none");
+    expect(radio("只提示有新消息").checked).toBe(true);
   });
 
   it("a refusal is said under it and the answer stays as the service holds it; nothing is toasted", async () => {
