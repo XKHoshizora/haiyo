@@ -15,17 +15,26 @@ const isDetail = (v: unknown): v is NotificationDetail => (NOTIFICATION_DETAILS 
 const UNDEFINED_COLUMN = "42703";
 
 /**
- * The person's choice; `full` when they never chose, and for an account without a settings row. On a schema without the column (088
- * taken back, before the code from before it is started; the older migrations' tests run this code on such a schema) it reads as never
- * chosen: `GET /api/me` still answers.
+ * The person's choice; `full` when they never chose, and for an account without a settings row. Any failure to read it — a schema
+ * without the column (088 taken back while this code runs), a timeout — is thrown: a push then says the generic text (push/notify.ts
+ * `payloadOf`), never `full` for someone who may have chosen `none`.
  */
 export async function getNotificationDetail(q: Queryable, principalId: string): Promise<NotificationDetail> {
+  const { rows } = await q.query<{ notification_detail: string }>("select notification_detail from accounts where principal_id = $1", [principalId]);
+  const stored = rows[0]?.notification_detail;
+  return isDetail(stored) ? stored : DEFAULT_NOTIFICATION_DETAIL;
+}
+
+/**
+ * What `GET /api/me` says of it. On a schema without the column (088 taken back; the older migrations' tests run this code on such a
+ * schema) the pushes say the generic text (`getNotificationDetail` throws), so the page is told that — `none` — and `/api/me` still
+ * answers. Any other failure is thrown, as every read of `/api/me` is.
+ */
+export async function shownNotificationDetail(q: Queryable, principalId: string): Promise<NotificationDetail> {
   try {
-    const { rows } = await q.query<{ notification_detail: string }>("select notification_detail from accounts where principal_id = $1", [principalId]);
-    const stored = rows[0]?.notification_detail;
-    return isDetail(stored) ? stored : DEFAULT_NOTIFICATION_DETAIL;
+    return await getNotificationDetail(q, principalId);
   } catch (err) {
-    if ((err as { code?: string }).code === UNDEFINED_COLUMN) return DEFAULT_NOTIFICATION_DETAIL;
+    if ((err as { code?: string }).code === UNDEFINED_COLUMN) return "none";
     throw err;
   }
 }

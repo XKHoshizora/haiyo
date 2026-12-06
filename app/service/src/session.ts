@@ -10,7 +10,7 @@ import { memoryChoice, memoryModelUsable } from "./memory/call.ts";
 import { MEMORY_LANGUAGE_CODES } from "./memory/language.ts";
 import { getDream, getMemoryLanguage, getMemoryModel, getNewNotes } from "./memory/store.ts";
 import { handleChangeAvailableAt } from "./principals/store.ts";
-import { getNotificationDetail, NOTIFICATION_DETAILS } from "./push/detail.ts";
+import { NOTIFICATION_DETAILS, shownNotificationDetail } from "./push/detail.ts";
 import { perPrincipalLimit } from "./limits.ts";
 
 export interface Principal {
@@ -119,8 +119,9 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       const usable = await memoryModelUsable(db, config, p.id, memoryModel);
       const dream = await getDream(db, p.id);
       const memoryLanguage = await getMemoryLanguage(db, p.id);
-      // What a notification shows on their phones (push/detail.ts): `full` until they choose.
-      const notificationDetail = await getNotificationDetail(db, p.id);
+      // What a notification shows on their phones (push/detail.ts): `full` until they choose; `none` on a schema without the setting
+      // (what the pushes then say).
+      const notificationDetail = await shownNotificationDetail(db, p.id);
       // When the handle may be changed again (once a year); null: now.
       const handleChangeAt = await handleChangeAvailableAt(db, p.id);
       return {
