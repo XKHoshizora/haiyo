@@ -34,6 +34,10 @@
 	<string>用于录制视频后发送到聊天中。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于把聊天中的图片存储到你的照片图库。</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INSendMessageIntent</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

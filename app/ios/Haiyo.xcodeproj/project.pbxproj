@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		4A1100000000000000000520 /* HaiyoNotificationService.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4A1100000000000000000501 /* HaiyoNotificationService.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		4A1100000000000000000301 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -14,7 +18,28 @@
 			remoteGlobalIDString = 4A1100000000000000000100;
 			remoteInfo = Haiyo;
 		};
+		4A1100000000000000000522 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 4A1100000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4A1100000000000000000500;
+			remoteInfo = HaiyoNotificationService;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		4A1100000000000000000521 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				4A1100000000000000000520 /* HaiyoNotificationService.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		4A1100000000000000000401 /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
@@ -22,6 +47,7 @@
 		4A1100000000000000000403 /* Store.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Store.xcconfig; sourceTree = "<group>"; };
 		4A1100000000000000000101 /* Haiyo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Haiyo.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4A1100000000000000000201 /* HaiyoTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HaiyoTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4A1100000000000000000501 /* HaiyoNotificationService.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HaiyoNotificationService.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -38,6 +64,16 @@
 		4A1100000000000000000012 /* Support */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Support;
+			sourceTree = "<group>";
+		};
+		4A1100000000000000000013 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		4A1100000000000000000014 /* NotificationService */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = NotificationService;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -57,6 +93,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4A1100000000000000000503 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -66,6 +109,8 @@
 				4A1100000000000000000010 /* Haiyo */,
 				4A1100000000000000000011 /* HaiyoTests */,
 				4A1100000000000000000012 /* Support */,
+				4A1100000000000000000013 /* Shared */,
+				4A1100000000000000000014 /* NotificationService */,
 				4A1100000000000000000400 /* Config */,
 				4A1100000000000000000003 /* Products */,
 			);
@@ -86,6 +131,7 @@
 			children = (
 				4A1100000000000000000101 /* Haiyo.app */,
 				4A1100000000000000000201 /* HaiyoTests.xctest */,
+				4A1100000000000000000501 /* HaiyoNotificationService.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -101,13 +147,16 @@
 				4A1100000000000000000102 /* Sources */,
 				4A1100000000000000000103 /* Frameworks */,
 				4A1100000000000000000104 /* Resources */,
+				4A1100000000000000000521 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				4A1100000000000000000523 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				4A1100000000000000000010 /* Haiyo */,
+				4A1100000000000000000013 /* Shared */,
 			);
 			name = Haiyo;
 			packageProductDependencies = (
@@ -139,6 +188,29 @@
 			productReference = 4A1100000000000000000201 /* HaiyoTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		4A1100000000000000000500 /* HaiyoNotificationService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4A1100000000000000000510 /* Build configuration list for PBXNativeTarget "HaiyoNotificationService" */;
+			buildPhases = (
+				4A1100000000000000000502 /* Sources */,
+				4A1100000000000000000503 /* Frameworks */,
+				4A1100000000000000000504 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4A1100000000000000000014 /* NotificationService */,
+				4A1100000000000000000013 /* Shared */,
+			);
+			name = HaiyoNotificationService;
+			packageProductDependencies = (
+			);
+			productName = HaiyoNotificationService;
+			productReference = 4A1100000000000000000501 /* HaiyoNotificationService.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -155,6 +227,9 @@
 					4A1100000000000000000200 = {
 						CreatedOnToolsVersion = 27.2;
 						TestTargetID = 4A1100000000000000000100;
+					};
+					4A1100000000000000000500 = {
+						CreatedOnToolsVersion = 27.2;
 					};
 				};
 			};
@@ -174,6 +249,7 @@
 			targets = (
 				4A1100000000000000000100 /* Haiyo */,
 				4A1100000000000000000200 /* HaiyoTests */,
+				4A1100000000000000000500 /* HaiyoNotificationService */,
 			);
 		};
 /* End PBXProject section */
@@ -187,6 +263,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		4A1100000000000000000204 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4A1100000000000000000504 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -233,6 +316,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4A1100000000000000000502 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -240,6 +330,11 @@
 			isa = PBXTargetDependency;
 			target = 4A1100000000000000000100 /* Haiyo */;
 			targetProxy = 4A1100000000000000000301 /* PBXContainerItemProxy */;
+		};
+		4A1100000000000000000523 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4A1100000000000000000500 /* HaiyoNotificationService */;
+			targetProxy = 4A1100000000000000000522 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -305,6 +400,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = Support/Haiyo.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "Support/Haiyo-Simulator.entitlements";
 				ENABLE_PREVIEWS = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Support/Info.plist;
@@ -331,6 +427,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = Support/Haiyo.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "Support/Haiyo-Simulator.entitlements";
 				ENABLE_PREVIEWS = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Support/Info.plist;
@@ -357,6 +454,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_STYLE = Automatic;
 				"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = Support/Haiyo.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = "Support/Haiyo-Simulator.entitlements";
 				ENABLE_PREVIEWS = NO;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Support/Info.plist;
@@ -420,6 +518,75 @@
 			};
 			name = Store;
 		};
+		4A1100000000000000000511 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4A1100000000000000000402 /* Acceptance.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Support/NotificationService-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.haiyo.app.NotificationService;
+				PRODUCT_NAME = HaiyoNotificationService;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		4A1100000000000000000512 /* Acceptance */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4A1100000000000000000402 /* Acceptance.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Support/NotificationService-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.haiyo.app.NotificationService;
+				PRODUCT_NAME = HaiyoNotificationService;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Acceptance;
+		};
+		4A1100000000000000000513 /* Store */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 4A1100000000000000000403 /* Store.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "Support/NotificationService-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = org.haiyo.app.NotificationService;
+				PRODUCT_NAME = HaiyoNotificationService;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Store;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -449,6 +616,16 @@
 				4A1100000000000000000211 /* Debug */,
 				4A1100000000000000000212 /* Acceptance */,
 				4A1100000000000000000213 /* Store */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Acceptance;
+		};
+		4A1100000000000000000510 /* Build configuration list for PBXNativeTarget "HaiyoNotificationService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4A1100000000000000000511 /* Debug */,
+				4A1100000000000000000512 /* Acceptance */,
+				4A1100000000000000000513 /* Store */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Acceptance;

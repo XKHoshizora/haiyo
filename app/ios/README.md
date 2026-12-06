@@ -233,6 +233,49 @@ Requests for the web lanes (`docs/design/2026-11-24-store-app-draft.md`, S5, S6 
 Until then the shell works without them: no events are handled, `open` falls back to loading the URL, and nothing asks
 for notification permission.
 
+## Notifications with the sender's avatar
+
+A message's notification shows the sender's avatar, as a messaging app's does (the owner's request, 2026-12-06): the
+notification service extension (`NotificationService/`, target `HaiyoNotificationService`, bundle id
+`org.haiyo.app.NotificationService`) turns the push into a communication notification (Apple, "Implementing
+communication notifications"). Its logic is in `Shared/`, compiled into the app too, so `HaiyoTests` tests it.
+
+The service adds these to a message's push only for the "full" and "sender" settings and only when the person can see
+the message at that moment (fields agreed with the service on 2026-12-06); the "none" setting, requests and system
+cards carry none of them, and their notifications are as before:
+
+| Field | Value |
+|---|---|
+| `aps.mutable-content` | `1`, only with `from` |
+| `c` | the conversation's uuid (as before) |
+| `from` | `{ id, name, avatar? }`: `id` the sender's principal id (1–64 of `A–Z a–z 0–9 _ : -`, never changes); `name` the name the person sees (1–64 characters, the alert's title uses the same); `avatar` a signed `https://<the site>/…` link that needs no cookie, valid at least 48 h, a JPEG or PNG of at most 1 MB |
+| `group` | in a group chat only: `{ name, avatar?, members }`, `name` 1–100 characters, `members` everyone in it (3–100000) |
+| `mention` | `true` when the message @-mentions the person (absent otherwise) |
+
+Anything malformed — another host or `http` for an avatar, a bad id, a blank or multi-line name, a group of two —
+means no identity, and the notification shows exactly as the service wrote it (the app's icon). So does a direct
+message whose sender has no avatar, a group with neither avatar, a failed fetch, a refused donation, and the
+extension's time running out. An avatar is fetched without cookies or cache, no redirect followed, 8 s at most,
+`image/*` and at most 1 MB, then redrawn at 256 px as a PNG without the original's metadata, in memory only.
+
+The intent carries the sender (and in a group its name, picture and size, `members − 2` others besides the sender and
+the person), never the message text: the system's donation keeps who wrote, not what. Donations put the senders' names
+and avatars into the phone's own Siri and share-sheet suggestions (on the device only; Settings › Haiyo › Siri turns it
+off, deleting the app removes them). In a group the system shows the sender on its own line above the group's name, so
+the extension takes the service's 「{name}：」 off the front of the body (exactly that, nothing else). The extension
+stores nothing and logs only how a push went (`plain`, `communication`, `kept`, `expired`; subsystem
+`org.haiyo.app.notification-service`), never a name, a text or a link.
+
+It needs the Communication Notifications entitlement (`com.apple.developer.usernotifications.communication`) and
+`INSendMessageIntent` in `NSUserActivityTypes`. Without the entitlement the system drops the style ("messaging
+notifications are not allowed", SpringBoard's log), so the simulator build has it too (`Support/Haiyo-Simulator.entitlements`).
+
+Checked on the simulator (2026-12-06): `xcrun simctl push` does not run service extensions (the simulator hands the
+request to SpringBoard directly), so the look was checked with a temporary probe build (not committed) that schedules
+a local notification made by the same `Shared/` code: a direct message shows the avatar with the app's icon as a small
+badge, a group message the sender's name, then the group's name, then the body. The extension itself runs only with a
+real APNs push (a device, or a simulator registered with the APNs sandbox), still to be checked.
+
 ## Logging
 
 `ShellLog` is the only logger, and its rule is tested (`ShellLogTests`): nothing private reaches the log at any level —
@@ -295,7 +338,9 @@ xcodebuild -exportArchive -archivePath ~/Desktop/Haiyo/cache/ios-archives/Haiyo.
   -allowProvisioningUpdates
 ```
 
-Xcode registers `org.haiyo.app` with Push Notifications and Associated Domains from `Support/Haiyo.entitlements`.
+Xcode registers `org.haiyo.app` with Push Notifications, Associated Domains and Communication Notifications from
+`Support/Haiyo.entitlements`, and the notification service extension as `org.haiyo.app.NotificationService` (the first
+device or archive build after 2026-12-06 does both on the owner's account: with the owner present).
 The App Store build is an Archive of the scheme (Store) once the production host is set; check it as in
 "Configurations" above before submitting.
 
@@ -303,7 +348,11 @@ The App Store build is an Archive of the scheme (Store) once the production host
 
 - `Haiyo/` — the app (a synchronized folder: every file in it is part of the target).
 - `HaiyoTests/` — unit tests.
-- `Support/Info.plist`, `Support/Haiyo.entitlements` — read through build settings, not copied into the bundle.
-- `Haiyo/PrivacyInfo.xcprivacy` — no tracking; collected data types as in the App Privacy answers; no required-reason
-  APIs (the shell stores nothing natively).
+- `Shared/` — the notification avatar logic, compiled into the app and into the extension.
+- `NotificationService/` — the notification service extension.
+- `Support/Info.plist`, `Support/NotificationService-Info.plist`, `Support/Haiyo.entitlements` (device),
+  `Support/Haiyo-Simulator.entitlements` (simulator: Communication Notifications only) — read through build settings,
+  not copied into the bundle.
+- `Haiyo/PrivacyInfo.xcprivacy` — no tracking; collected data types as in the App Privacy answers; of the APIs that
+  need a reason only UserDefaults (CA92.1: `PushStatus` keeps the last notification-permission answer).
 - `Haiyo/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png` — a plain placeholder until the owner picks the icon.

@@ -1,0 +1,68 @@
+import Intents
+import UserNotifications
+
+/// The message intent a communication notification is made from (Apple, "Implementing communication notifications"):
+/// the sender with their avatar, the conversation, and in a group its name, picture and size. The message text is
+/// never put into it, so the system's donation holds who wrote, never what.
+enum CommunicationIntent {
+    static func make(_ identity: NotificationIdentity, senderImage: Data?, groupImage: Data?) -> INSendMessageIntent {
+        let sender = INPerson(personHandle: INPersonHandle(value: identity.sender.id, type: .unknown),
+                              nameComponents: nil, displayName: identity.sender.name,
+                              image: senderImage.map { INImage(imageData: $0) },
+                              contactIdentifier: nil, customIdentifier: identity.sender.id)
+        let intent = INSendMessageIntent(recipients: nil, outgoingMessageType: .outgoingMessageText, content: nil,
+                                         speakableGroupName: identity.group.map { INSpeakableString(spokenPhrase: $0.name) },
+                                         conversationIdentifier: identity.conversation, serviceName: nil, sender: sender,
+                                         attachments: nil)
+        if identity.group != nil || identity.mention {
+            let metadata = INSendMessageIntentDonationMetadata()
+            if let group = identity.group {
+                // The others besides the sender and the person: the system adds the person itself.
+                metadata.recipientCount = group.members - 2
+            }
+            metadata.mentionsCurrentUser = identity.mention
+            intent.donationMetadata = metadata
+        }
+        if identity.group != nil, let groupImage {
+            intent.setImage(INImage(imageData: groupImage), forParameterNamed: \.speakableGroupName)
+        }
+        return intent
+    }
+
+    /// Without a picture the notification keeps the system's own style (the app's icon): a direct message needs the
+    /// sender's avatar, a group either avatar.
+    static func shouldUse(_ identity: NotificationIdentity, senderImage: Data?, groupImage: Data?) -> Bool {
+        identity.group == nil ? senderImage != nil : (senderImage != nil || groupImage != nil)
+    }
+
+    /// The service writes a group message's body as 「{name}：…」 (full-width colon), the name exactly the sender's. A
+    /// communication notification shows the sender itself, so that prefix is taken off; nothing else is changed.
+    static func body(_ body: String, for identity: NotificationIdentity) -> String {
+        let prefix = identity.sender.name + "："
+        guard identity.group != nil, body.hasPrefix(prefix), body.count > prefix.count else { return body }
+        return String(body.dropFirst(prefix.count))
+    }
+
+    /// The notification as a communication notification, or nil to show it as the service wrote it: the avatars are
+    /// fetched, the interaction donated (incoming), and the content updated from the intent.
+    static func content(_ original: UNNotificationContent, identity: NotificationIdentity, fetch: AvatarFetch) async -> UNNotificationContent? {
+        async let senderFetch = fetch.png(from: identity.sender.avatar)
+        async let groupFetch = fetch.png(from: identity.group?.avatar)
+        let (senderImage, groupImage) = await (senderFetch, groupFetch)
+        guard shouldUse(identity, senderImage: senderImage, groupImage: groupImage) else { return nil }
+        let intent = make(identity, senderImage: senderImage, groupImage: groupImage)
+        let interaction = INInteraction(intent: intent, response: nil)
+        interaction.direction = .incoming
+        var base = original
+        if identity.group != nil, let mutable = original.mutableCopy() as? UNMutableNotificationContent {
+            mutable.body = body(original.body, for: identity)
+            base = mutable
+        }
+        do {
+            try await interaction.donate()
+            return try base.updating(from: intent)
+        } catch {
+            return nil
+        }
+    }
+}
