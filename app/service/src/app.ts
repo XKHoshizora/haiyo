@@ -32,6 +32,8 @@ import { endMemoryCalls } from "./memory/call.ts";
 import { startNoteJudge, type NoteJudge } from "./memory/judge.ts";
 import { runSummary } from "./agents/summary/job.ts";
 import { createLookWriter, type LookWriter } from "./agents/look-writer.ts";
+import { listenLookChanges } from "./agents/look-signal.ts";
+import pg from "pg";
 import { runDreamJob } from "./memory/dream.ts";
 import { runCatchUp } from "./memory/catchup.ts";
 import { runFlags } from "./memory/hearsay.ts";
@@ -783,6 +785,20 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     background: options.lookWriter !== false,
   });
   app.decorate("lookWriter", lookWriter);
+  // An operator's takedown or release of a look (cli.ts `look:hide`, `look:release`) is made by another process: it says so on a
+  // Postgres channel, heard here on a connection of its own, and pushed as the owner's own changes are — `agent` to the owner's tabs,
+  // and to whoever knows the Agent the revision they may see now (0: an open viewer closes). Ids only in its logs.
+  const lookChanges = listenLookChanges({
+    connect: () => new pg.Client(deps.db.pool.options as pg.ClientConfig),
+    onChange: async (agentId) => {
+      const { rows } = await deps.db.query<{ owner_id: string }>("select owner_id from principals where id = $1 and kind = 'agent'", [agentId]);
+      if (rows[0]) app.realtime.pushAgentChanged(rows[0].owner_id, agentId);
+      await app.realtime.pushLookChanged(agentId);
+    },
+    log: app.log,
+  });
+  await lookChanges.ready;
+  app.addHook("onClose", () => lookChanges.close());
   // The persona drafts this process is working on, by run id: the stale-run sweep leaves them alone, as it does the
   // worker's runs.
   const draftRuns = new Set<string>();

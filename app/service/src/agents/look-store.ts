@@ -150,6 +150,41 @@ export async function dropLook(t: Tx, agentId: string): Promise<string[] | null>
 }
 
 /**
+ * An operator's takedown of revision `revision` of the look of `agentId` (task L6, `look:hide`; the Agent locked by the caller): when
+ * that revision is still the current picture, it goes as a removal goes (`dropLook`: the next revision, no files, no text, the writer
+ * idle) and the Agent is `held`, so later uploads stay `private` until `releaseLook`. The files are held in `pending_blobs` in this
+ * transaction; their keys are returned, to be discarded after commit. When the revision is no longer the current picture (replaced or
+ * removed since) nothing changes — a replacement survives — and the answer says which revision is current.
+ */
+export async function takeDownLook(t: Tx, agentId: string, revision: number): Promise<{ taken: string[] } | { current: number }> {
+  const current = await lockLook(t, agentId);
+  if (!current || current.state === "none" || current.revision !== revision) return { current: current?.revision ?? 0 };
+  const taken = await holdFilesOf(t, current);
+  await t.query(
+    `update agent_looks set revision = revision + 1, state = 'none', full_key = null, card_key = null, description = '', description_source = null,
+            job = 'idle', job_lease_until = null, held = true, updated_at = now()
+      where agent_id = $1`,
+    [agentId],
+  );
+  return { taken };
+}
+
+/**
+ * Lifts an operator's hold on the look of `agentId` (task L6, `look:release`; the Agent locked by the caller): later uploads are shown
+ * again, and a `private` picture uploaded while held is shown now (its revision unchanged: others never had it). `wasHeld` false:
+ * there was no hold, and nothing changed. `shown`: a picture became visible to others.
+ */
+export async function releaseHeldLook(t: Tx, agentId: string): Promise<{ wasHeld: boolean; shown: boolean }> {
+  const current = await lockLook(t, agentId);
+  if (!current?.held) return { wasHeld: false, shown: false };
+  await t.query(
+    `update agent_looks set held = false, state = case when state = 'private' then 'shown' else state end, updated_at = now() where agent_id = $1`,
+    [agentId],
+  );
+  return { wasHeld: true, shown: current.state === "private" };
+}
+
+/**
  * The owner's text for revision `revision` of the look of `agentId` (the Agent locked by the caller; `text` already checked with the
  * persona's rule, agents/persona.ts `agentPersona`): written as given, the source `owner` (none for an empty text), and a writer's job
  * still queued or out dropped (`idle`: the owner's text wins, a late result finds no running job). False — nothing written — when the

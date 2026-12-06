@@ -14,6 +14,7 @@ import { toWireFor } from "../messages/read.ts";
 import { modelsUsable } from "../models/resolve.ts";
 import { avatarBudget, registerAvatarPut, registerRawImagePut, storeAvatar } from "../principals/avatar-upload.ts";
 import { socialOnSql } from "../social/reach.ts";
+import { REPORT_NOTE_MAX } from "../social/reports.ts";
 import { NAME_PART_PATTERN, swapAvatarKey } from "../principals/store.ts";
 import { agentName, userText, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -24,6 +25,7 @@ import { createAgent, queueConfirmation, resetTopic } from "./conversation.ts";
 import { leaveGroupsOfDeleted } from "./group-leave.ts";
 import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, LOOK_SIZES, lookFileFor, lookFilesOf, lookViewOf, lookViewsOf, readLookFile, saveLookDescription, storeLookFiles, swapLook, type LookSize, type LookView } from "./look-store.ts";
 import { draftLookDescription, lookWriterReady } from "./look-writer.ts";
+import { reportLook } from "./look-moderation.ts";
 import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona, recordNotKept } from "./persona.ts";
 import { endWhatPauseMissed, interruptRuns, wireRunSchema } from "./runs.ts";
 import { hasVerticalSpace } from "./runtime/prompt.ts";
@@ -791,6 +793,31 @@ export function registerAgentRoutes(
       } finally {
         drafts.delete(closing);
       }
+    },
+  );
+
+  // 举报这张形象 (design §5): a report of revision `revision` — the one the reporter was shown — of the look, with an optional note (the
+  // report's far limit, as POST /api/reports). Whoever may see that revision now may report it, the social switch on or off; anything
+  // else (another revision, no look, a look not theirs to see, no Agent) is the same 404, so a report tells nobody a look exists. One
+  // open report per reporter, Agent and revision: a repeat is answered with the first. Five a minute, as POST /api/reports. Never the note in a log.
+  const lookReportLimit = perPrincipalLimit(app, 5);
+  api.post(
+    "/api/agents/:id/look/report",
+    {
+      schema: {
+        params: idParams,
+        querystring: empty,
+        body: z.object({ revision: z.number().int().min(1).max(2_147_483_647), note: userText(0, REPORT_NOTE_MAX).optional() }),
+        response: { 201: z.object({ id: z.string() }) },
+      },
+    },
+    async (req, reply) => {
+      const me = await requirePrincipal(req);
+      await lookReportLimit(req, me.id);
+      const id = await reportLook(db, config, { reporterId: me.id, agentId: req.params.id, revision: req.body.revision, note: req.body.note ?? "" });
+      if (id === null) throw notFound();
+      req.log.info({ metric: "look_reported" }, "a look was reported");
+      return reply.code(201).send({ id });
     },
   );
 

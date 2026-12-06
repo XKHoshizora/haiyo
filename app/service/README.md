@@ -1574,6 +1574,41 @@ picture), `no_model` (no vision model to call), `no_budget` (the day's budget is
 deleted once it commits. Idempotent. → 200 `{"look": null}`; 409 `agent_deleted`; 404 `not_found` unless yours. Pushed
 as an upload is (`lookRevision` 0: close any viewer).
 
+#### `POST /api/agents/:id/look/report`
+
+*Session: required.* Body `{"revision": number, "note"?: string}`: 举报这张形象, of the revision you were shown
+(`lookRevision`) — a positive whole number — with an optional note of at most 500 characters (the far limit of every report's note,
+`REPORT_NOTE_MAX`; trimmed). Whoever may see that look now (the look-visibility rule, `lookSeenSql`: its owner, or someone who
+shares a conversation with the Agent now or to whom it is discoverable, with no block either way) may report it, whatever
+`SOCIAL.enabled` says. Everything else is the same 404, so a report tells nobody a look exists: a revision that is no longer the
+current one (replaced, removed, hidden), an Agent without a look, a look you may not see (a `private` one, a disabled Agent's, a
+blocked side's), no such Agent. One open report per reporter, Agent and revision: reporting the same revision again while the first
+waits for the operator adds no row and answers with that report's `id` (its note stays the first one); a new revision is a new
+report. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`; 400 `invalid_request` for a malformed body. Counter `look_reported`
+(never the note). The row is in `look_reports`.
+
+The operator works on the command line (it reads the database directly, as `reports:list` does):
+- `look:list [--open]`: one line per report, oldest first: the id's prefix, when, the Agent's full handle, the revision reported, the
+  look's revision and state now, the reporter's id prefix, the reported picture's file (its `full` key, while it is still the current
+  picture; `-` once it is not), the outcome (`open`, `hidden`, `superseded`) and, last, the reporter's note as one quoted field. The
+  note and the file are for the operator's eyes; no conversation is shown, and no log line carries either.
+- `look:list --held`: the Agents held by a takedown, with the look's revision and state.
+- `look:save <report id prefix> <dir>`: writes the reported picture (`full`, WebP) to `<dir>/look-<report>-r<revision>.webp`, never
+  over a file already there; refused once that revision is no longer the current picture (there is nothing of it left).
+- `look:hide <report id prefix>`: the takedown of the revision that report names, and of that revision only. Still the current
+  picture: its files are deleted (held in `pending_blobs` in the same transaction, then discarded), its description cleared, the
+  revision moves on with no picture, and the Agent is **held**: its later uploads are `private` (its owner alone sees them; the owner's
+  `look.held` is true) until released; every open report of that revision is closed `hidden`. No longer the current picture (the owner
+  replaced or removed it since): nothing changes and nothing is held — a replacement survives — and the open reports of that revision
+  are closed `superseded`.
+- `look:release <full handle>`: lifts the hold; a `private` picture uploaded meanwhile is shown now.
+
+The command line is another process, so the service hears of a takedown or a release through the database (`pg_notify` on
+`agent_look_changed`, sent in the change's transaction; the service listens on one connection of its own and listens again 5 seconds
+after losing it) and pushes as for the owner's own changes: `agent` to the owner's tabs, and `principal` with the revision each one
+may see now to whoever knows the Agent (0 after a takedown: an open viewer closes). A change made while the service was not listening
+is learnt at the next sync.
+
 #### `HEAD /api/agents/:id/look/:size`
 
 *Session: required.* What the GET answers, without the body (the file is not read).

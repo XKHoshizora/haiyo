@@ -10,6 +10,8 @@ import { interruptOthersRuns } from "./agent-contacts.ts";
 // operator's commands print ids and prefixes, never that note.
 
 export const REPORT_REASONS = ["spam", "harassment", "privacy", "other"] as const;
+/** The far limit of a report's note, in characters: an Agent's (`POST /api/reports`) and a look's (`POST /api/agents/:id/look/report`; migration 089's check says the same). */
+export const REPORT_NOTE_MAX = 500;
 export type ReportReason = (typeof REPORT_REASONS)[number];
 export type ReportOutcome = "disabled" | "dismissed";
 
@@ -49,7 +51,7 @@ export async function reportAgent(
 }
 
 /** The id of the live (not deleted) Agent with this full handle, `<owner's handle>.<name part>`, case ignored; null for anything else. */
-async function liveAgentByHandle(q: Queryable, handle: string): Promise<string | null> {
+export async function liveAgentByHandle(q: Queryable, handle: string): Promise<string | null> {
   const dot = handle.indexOf(".");
   if (dot < 1 || dot === handle.length - 1) return null;
   const { rows } = await q.query<{ id: string }>(

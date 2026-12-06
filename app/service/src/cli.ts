@@ -24,6 +24,7 @@ const USAGE =
   "credits:grant --handle <h> --points <n> [--note <text>] | credits:show --handle <h> | tier:set --handle <h> --tier <name> | models:list | memory:stats [--days <n>] | accounting:fresh-day (once, the day SITE_TIMEZONE changes) | " +
   "demo:seed --email <address> [--handle <h>] [--name <text>] (password from DEMO_PASSWORD or asked) | " +
   "agent:disable <full handle> | agent:enable <full handle> | reports:list [--open] | reports:close <id prefix> --outcome disabled|dismissed (disabled also disables the Agent, as agent:disable) | " +
+  "look:list [--open|--held] | look:save <report id prefix> <dir> (the reported picture, while it is the current one) | look:hide <report id prefix> (that revision only; later uploads private until released) | look:release <full handle> | " +
   "operator:bootstrap --email <address> [--name <text>] (only when no operator exists) | operator:recover --email <the owner's address> (the sole owner who lost everything)";
 
 function databaseUrl(): string {
@@ -342,6 +343,96 @@ if (command === "migrate") {
       r.disabled
         ? `closed ${r.closed.slice(0, 8)}: ${outcome}; disabled agent ${r.disabled.agentId.slice(0, 8)}: ${r.disabled.ended.cancelled.length} queued replies cancelled, ${r.disabled.ended.running.length} running replies interrupted`
         : `closed ${r.closed.slice(0, 8)}: ${outcome}`,
+    );
+  } finally {
+    await db.close();
+  }
+} else if (command === "look:list") {
+  // The reports of looks (design 2026-12-07 §5), oldest first; or, with --held, the Agents whose later uploads stay private. For the
+  // operator's eyes: the reporter's note (one quoted field, its line breaks and tabs escaped, last) and the reported picture's file while
+  // it is still the current one ("-" once replaced, removed or hidden: nothing of it is left). Never a conversation.
+  const { listHeldLooks, listLookReports } = await import("./agents/look-moderation.ts");
+  const { REPORT_PREFIX_MIN } = await import("./social/reports.ts");
+  const db = createDb(databaseUrl());
+  try {
+    if (args.includes("--held")) {
+      console.log("agent	id	revision	state");
+      for (const h of await listHeldLooks(db)) console.log([h.agentHandle, h.agentId.slice(0, 8), h.revision, h.state].join("	"));
+    } else {
+      console.log("id	created	agent	revision	now	reporter	file	state	note");
+      for (const r of await listLookReports(db, { open: args.includes("--open") })) {
+        console.log(
+          [
+            r.id.slice(0, REPORT_PREFIX_MIN),
+            r.createdAt.toISOString(),
+            r.agentHandle,
+            r.revision,
+            `${r.currentRevision} ${r.currentState}`,
+            r.reporterId.slice(0, 8),
+            r.fileKey ?? "-",
+            r.outcome ?? "open",
+            r.note === "" ? "-" : JSON.stringify(r.note),
+          ].join("	"),
+        );
+      }
+    }
+  } finally {
+    await db.close();
+  }
+} else if (command === "look:save" || command === "look:hide") {
+  const prefix = args[0];
+  if (prefix === undefined || prefix.startsWith("--")) throw new Error(`${command} needs the report's id (the prefix look:list prints)`);
+  const out = command === "look:save" ? args[1] : undefined;
+  if (command === "look:save" && (out === undefined || out.startsWith("--"))) throw new Error("look:save needs a directory to write the file to");
+  const { hideLook, reportedLookFile } = await import("./agents/look-moderation.ts");
+  const config = loadConfig(); // the blob store, as the server uses it
+  const blobs = createBlobStore(config);
+  const db = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
+  const refusal = (r: string): string =>
+    r === "short" ? "give at least 8 characters of the report's id (see look:list)"
+    : r === "not_found" ? "no look report starts with that"
+    : r === "ambiguous" ? "more than one look report starts with that; give more of it"
+    : r === "already" ? "that report is closed already"
+    : "the reported picture is no longer the current one (replaced, removed or hidden): there is nothing of it to save";
+  try {
+    if (command === "look:save") {
+      const r = await reportedLookFile(db, prefix);
+      if ("refused" in r) throw new Error(refusal(r.refused));
+      const { readLookFile } = await import("./agents/look-store.ts");
+      const bytes = await readLookFile(blobs, r.key);
+      if (bytes === null) throw new Error(refusal("not_current"));
+      const { writeFile } = await import("node:fs/promises");
+      const path = await import("node:path");
+      const file = path.join(out!, `look-${r.reportId.slice(0, 8)}-r${r.revision}.webp`);
+      await writeFile(file, bytes, { flag: "wx" }); // never over a file already there
+      console.log(`saved report ${r.reportId.slice(0, 8)}'s picture (agent ${r.agentId.slice(0, 8)}, revision ${r.revision}) to ${file}`);
+    } else {
+      // A file that could not be deleted now stays held and the sweep deletes it: said by its outcome code alone (no file name).
+      const log = { error: (what: Record<string, unknown>, msg: string) => console.error(`${msg} (outcome ${String(what.outcome)})`) };
+      const r = await hideLook({ db, blobs }, prefix, log);
+      if ("refused" in r) throw new Error(refusal(r.refused));
+      console.log(
+        "hidden" in r
+          ? `hid revision ${r.hidden.revision} of agent ${r.hidden.agentId.slice(0, 8)}: its files and text purged; later uploads stay private until look:release; ${r.hidden.closed} open report(s) closed hidden`
+          : `revision ${r.superseded.revision} of agent ${r.superseded.agentId.slice(0, 8)} is no longer its current picture (now revision ${r.superseded.current}): nothing hidden, no hold; ${r.superseded.closed} open report(s) closed superseded`,
+      );
+    }
+  } finally {
+    await db.close();
+  }
+} else if (command === "look:release") {
+  // By the Agent's full handle, as agent:enable.
+  const handle = args[0];
+  if (handle === undefined || handle.startsWith("--")) throw new Error("look:release needs the Agent's full handle (<owner>.<name>)");
+  const { releaseLook } = await import("./agents/look-moderation.ts");
+  const db = createDb(databaseUrl());
+  try {
+    const r = await releaseLook(db, handle);
+    if (r === null) throw new Error(`no such Agent: ${handle}`);
+    console.log(
+      !r.wasHeld ? `agent ${r.agentId.slice(0, 8)} was not held; nothing changed`
+      : r.shown ? `released agent ${r.agentId.slice(0, 8)}: later uploads are shown; its current picture is shown now`
+      : `released agent ${r.agentId.slice(0, 8)}: later uploads are shown`,
     );
   } finally {
     await db.close();
