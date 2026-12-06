@@ -135,7 +135,8 @@ describe("P's question card (R2-10)", () => {
   });
 
   for (const [label, errand] of [
-    ["answered and settled (done)", personErrand({ state: "done" })],
+    // (Task R1b: a card settled inside its lifetime stays answerable — errand-person-r.test.jsx; settled and past it, closed.)
+    ["answered and settled, its time passed (done)", personErrand({ state: "done", expiresAt: new Date(NOW - 1000).toISOString() })],
     ["declined, ended by A, or unreachable (ended)", personErrand({ state: "ended" })],
     ["expired (its time passed)", personErrand({ expiresAt: new Date(NOW - 1000).toISOString() })],
   ]) {

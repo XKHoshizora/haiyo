@@ -205,7 +205,8 @@ describe("ROOT — where a reply goes is a card's id, chosen once and kept", () 
   });
 
   it("(review 3) an opening pushed before S's word on it: a card with no state line and nothing to press, S fetched; then it opens", async () => {
-    const app = await openAsP(sOf({ errand: personErrand({ state: "done" }) }), [opening(1)]);
+    // (The first card ended: since task R1b a settled one inside its lifetime would still be answerable.)
+    const app = await openAsP(sOf({ errand: personErrand({ state: "ended" }) }), [opening(1)]);
     const fetched = deferred();
     app.transport.handlers.conversation = () => fetched.promise;
     await push(app.transport, { type: "message", message: opening(2, E2, "阿波还想问：下周呢？") });
@@ -284,10 +285,11 @@ describe("(review 2) a conversation closed to ordinary messages, with P's card o
     expect(api.sendMessage.mock.calls[0][1]).toMatchObject({ text: "先不说", errandReplyOf: E1 });
   });
 
-  it("once the card is closed there, the conversation reads closed as before", async () => {
+  it("once the card is closed there, the conversation reads closed — in the card's own words (task R3: never 「你现在不能和…聊天了」)", async () => {
     await openAsP(sOf({ canSend: { ok: false, reason: "not_friends" }, errand: personErrand({ state: "ended" }) }));
     expect(screen.queryByRole("textbox", { name: "消息内容" })).toBeNull();
-    expect(screen.getByText("你现在不能和小帮手聊天了。")).toBeTruthy();
+    expect(screen.queryByText("你现在不能和小帮手聊天了。")).toBeNull();
+    expect(screen.getByText("这个问题已经结束。")).toBeTruthy();
   });
 });
 
