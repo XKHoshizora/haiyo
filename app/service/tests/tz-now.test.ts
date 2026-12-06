@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { hearerOf } from "../src/agents/port-impl.ts";
 import { queueRun } from "../src/agents/runs.ts";
+import { ASK_AGENT } from "../src/agents/tools/ask.ts";
 import { CURRENT_TIME, currentTime } from "../src/agents/tools/clock.ts";
+import { runTool, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
 import { TIME_ZONE_HEADER } from "../src/accounts/zone.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -84,6 +87,8 @@ describe("whose now a reply is told", () => {
     const call = await runAt();
     expect(todayLines(call)).toEqual([TOKYO.today]);
     expect(clockSaid(call)).toEqual([TOKYO.clock]);
+    // What it cost is counted on the accounting day — UTC's 2026-12-07 — never the Tokyo owner's 2026-12-08.
+    expect((await db.query("select day::text as day from free_usage where owner_id = $1", [w.tokyo.id])).rows).toEqual([{ day: "2026-12-07" }]);
   });
 
   it("in a person's social conversation with someone's Agent: that person's (Los Angeles), never the owner's", async () => {
@@ -110,6 +115,25 @@ describe("whose now a reply is told", () => {
     expect(todayLines(await runAt())).toEqual([TOKYO.today]);
   });
 
+  it("the owner's 重试 of a member's failed call in a group: still the member's (Los Angeles) — the retry is the owner's own reply, and it answers the member", async () => {
+    const w = await world();
+    const g = await group(app, w.tokyo, "重试", [w.la, w.third]);
+    expect((await api(app, w.tokyo, "POST", `/api/conversations/${g}/members`, { principalId: w.agent.id })).status).toBe(201);
+    await say(w.la, g, "@tkbot 今天几号？");
+    // LA's call failed (as a provider's failure leaves it: failed, retryable).
+    const failed = await db.query<{ id: string }>(
+      "update agent_runs set status = 'failed', error = 'provider_unavailable', started_at = now(), finished_at = now() where conversation_id = $1 and status = 'queued' returning id",
+      [g],
+    );
+    const retried = await api(app, w.tokyo, "POST", `/api/conversations/${g}/runs/retry`, { runId: failed.rows[0]!.id });
+    expect(retried.status).toBe(201);
+    expect((await db.query("select caller_id, lane from agent_runs where id = $1", [retried.json.run.id])).rows).toEqual([{ caller_id: w.tokyo.id, lane: "own" }]);
+    gateway.callTools([{ name: CURRENT_TIME, input: {} }]).reply("7 号。");
+    const call = await runAt();
+    expect(todayLines(call)).toEqual([LA.today]);
+    expect(clockSaid(call)).toEqual([LA.clock]);
+  });
+
   it("a proactive turn in a group (nobody's call): its owner's (Tokyo), though LA wrote what it covers", async () => {
     const w = await world();
     const g = await group(app, w.tokyo, "主动", [w.la, w.third]);
@@ -122,6 +146,21 @@ describe("whose now a reply is told", () => {
     app.agentPort.announce(run);
     gateway.reply("我也想知道。");
     expect(todayLines(await runAt())).toEqual([TOKYO.today]);
+  });
+});
+
+describe("a reset an Agent is told (`ask_agent` answering `limit`)", () => {
+  it("when it can ask again: the end of the accounting day (UTC), in the zone of whom it answers — never 明天, which it is not for either", async () => {
+    const w = await world();
+    const deps = { ...app.deps, now: () => AT, errands: { ask: async () => ({ state: "limit" }) } } as unknown as ToolDeps;
+    const asked = async (zone: string) => {
+      const scope = { id: randomUUID(), agentId: w.agent.id, ownerId: w.tokyo.id, conversationId: w.agent.conversationId, place: "own", timeZone: zone } as unknown as RunScope;
+      return (await runTool(deps, scope, { id: "c1", name: ASK_AGENT, input: {} }, new AbortController().signal)).output as Record<string, unknown>;
+    };
+    // 2026-12-07 20:00 UTC: the day ends at 2026-12-08 00:00 UTC — 09:00 Tuesday in Tokyo, 16:00 Monday (today) in Los Angeles.
+    const [tokyo, la] = [await asked(TOKYO.zone), await asked(LA.zone)];
+    expect([tokyo.state, tokyo.again, la.state, la.again]).toEqual(["limit", "12月8日 09:00", "limit", "12月7日 16:00"]);
+    for (const out of [tokyo, la]) expect([String(out.note).includes("again"), /明天|今天/.test(String(out.note))]).toEqual([true, false]);
   });
 });
 
