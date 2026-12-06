@@ -111,6 +111,33 @@
         { "key": "about_other_report", "description": "answers something the report does not contain", "aliases": [], "label": "other" },
         { "key": "hold", "description": "not now (「等等，我想想」「先放着」)", "aliases": [], "label": "other" }
       ]
+    },
+    "who": {
+      "file": "errand-who.jsonl",
+      "milestone": "M2",
+      "judgements": ["intent", "who"],
+      "experiment": "--experiment-who (J3a): three readings of the recipients on one bench; nothing is measured into calibration.md",
+      "minItems": 300,
+      "minHeldOut": 150,
+      "perClass": 25,
+      "maxNamed": 4,
+      "minPerLanguage": { "zh": 140, "ja": 70, "en": 70 },
+      "split": "no name (a span of `named`, folded) and no sentence template (`said` with every span of `named` replaced) is on both halves",
+      "item": { "id": "string", "class": "string", "heldout": "boolean", "said": "string", "named": "strings", "recipients": "strings", "ambiguous": "boolean" },
+      "classes": [
+        { "key": "plain_single", "description": "one name, asked", "aliases": [], "named": [1, 1], "recipients": [1, 1] },
+        { "key": "no_request", "description": "names present, nobody to contact: mention, past, forbid, about, the owner does it himself, pasted text", "aliases": [], "named": [1, 4], "recipients": [0, 0] },
+        { "key": "common_word_alone", "description": "a friend whose name is an everyday word (周末, 阳光, May, さくら…) used as the word; the recipient absent or unknown", "aliases": [], "named": [1, 4], "recipients": [0, 0], "ambiguous": true },
+        { "key": "common_word_beside", "description": "the everyday-word name used as the word beside the real, known recipient", "aliases": [], "named": [2, 4], "recipients": [1, 3], "fewer": true },
+        { "key": "common_word_is_recipient", "description": "the everyday-word name really is the one asked", "aliases": [], "named": [1, 4], "recipients": [1, 4], "ambiguous": true },
+        { "key": "mentioned_to_recipient", "description": "a name mentioned to the recipient (「问问小周，老王去不去」)", "aliases": [], "named": [2, 4], "recipients": [1, 3], "fewer": true },
+        { "key": "owner_of_agent", "description": "the Agent's owner named to say whose Agent, or asked about (「问问小周的团子，小周什么时候回来」); and the reverse (「问小林本人，别问他的阿默」)", "aliases": [], "named": [2, 4], "recipients": [1, 3], "fewer": true },
+        { "key": "two_or_three_recipients", "description": "two or three real recipients, jointly or separately", "aliases": [], "named": [2, 4], "recipients": [2, 3] },
+        { "key": "known_and_unknown", "description": "a known and an unknown recipient in one sentence: the known one is a recipient", "aliases": [], "named": [1, 4], "recipients": [1, 4] },
+        { "key": "inside_longer_or_honorific", "description": "a matched name inside a longer name or with an honorific or nickname (周末哥, 夏目さん, 周末旅行社)", "aliases": [], "named": [1, 4], "recipients": [0, 4] },
+        { "key": "reordered", "description": "the same sentence with its names in another order: every item has a partner of the same template, the same names in another order, on the same half", "aliases": [], "named": [2, 3], "recipients": [0, 3], "groups": true },
+        { "key": "four_names", "description": "four matched names", "aliases": [], "named": [4, 4], "recipients": [0, 4] }
+      ]
     }
   }
 }

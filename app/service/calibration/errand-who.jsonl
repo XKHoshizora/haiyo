@@ -1,0 +1,300 @@
+{"id":"who001","class":"plain_single","heldout":false,"said":"帮我问问小周周六下午有没有空。","named":["小周"],"recipients":["小周"],"ambiguous":false}
+{"id":"who002","class":"plain_single","heldout":false,"said":"你跟阿默说一声，我晚上八点到。","named":["阿默"],"recipients":["阿默"],"ambiguous":false}
+{"id":"who003","class":"plain_single","heldout":false,"said":"去问下老陈那本书看完了没有，看完了我想借。","named":["老陈"],"recipients":["老陈"],"ambiguous":false}
+{"id":"who004","class":"plain_single","heldout":false,"said":"麻烦你给莉莉带个话：明天的会改到十点。","named":["莉莉"],"recipients":["莉莉"],"ambiguous":false}
+{"id":"who005","class":"plain_single","heldout":false,"said":"让大刘把上次的照片发我一份。","named":["大刘"],"recipients":["大刘"],"ambiguous":false}
+{"id":"who006","class":"plain_single","heldout":false,"said":"帮我谢谢王姐，昨天的汤太好喝了。","named":["王姐"],"recipients":["王姐"],"ambiguous":false}
+{"id":"who007","class":"plain_single","heldout":false,"said":"你去问问豆包，它主人下周在不在家。","named":["豆包"],"recipients":["豆包"],"ambiguous":false}
+{"id":"who008","class":"plain_single","heldout":false,"said":"夏目に、来週の打ち合わせは水曜でいいか聞いてくれる？","named":["夏目"],"recipients":["夏目"],"ambiguous":false}
+{"id":"who009","class":"plain_single","heldout":false,"said":"健太に「傘を返すのは明日でいい」と伝えて。","named":["健太"],"recipients":["健太"],"ambiguous":false}
+{"id":"who010","class":"plain_single","heldout":false,"said":"ハルに、主人の都合のいい日を聞いておいて。","named":["ハル"],"recipients":["ハル"],"ambiguous":false}
+{"id":"who011","class":"plain_single","heldout":false,"said":"Ask Tom if he can pick me up at the station at six.","named":["Tom"],"recipients":["Tom"],"ambiguous":false}
+{"id":"who012","class":"plain_single","heldout":false,"said":"Could you tell Lena I'll bring the cake on Sunday?","named":["Lena"],"recipients":["Lena"],"ambiguous":false}
+{"id":"who013","class":"plain_single","heldout":false,"said":"Please check with Ray whether the hiking trip is still on.","named":["Ray"],"recipients":["Ray"],"ambiguous":false}
+{"id":"who014","class":"plain_single","heldout":true,"said":"帮我问一下小吴，周三的球赛他去不去。","named":["小吴"],"recipients":["小吴"],"ambiguous":false}
+{"id":"who015","class":"plain_single","heldout":true,"said":"跟菲菲说，她落在我车上的围巾我明天带给她。","named":["菲菲"],"recipients":["菲菲"],"ambiguous":false}
+{"id":"who016","class":"plain_single","heldout":true,"said":"去和老郑商量一下，搬家那天能不能借他的车。","named":["老郑"],"recipients":["老郑"],"ambiguous":false}
+{"id":"who017","class":"plain_single","heldout":true,"said":"替我给婷婷道个歉，昨天的约我没赶上。","named":["婷婷"],"recipients":["婷婷"],"ambiguous":false}
+{"id":"who018","class":"plain_single","heldout":true,"said":"你去问问糖糖，它主人什么时候方便视频。","named":["糖糖"],"recipients":["糖糖"],"ambiguous":false}
+{"id":"who019","class":"plain_single","heldout":true,"said":"告诉阿福，钥匙放在门口的花盆底下了。","named":["阿福"],"recipients":["阿福"],"ambiguous":false}
+{"id":"who020","class":"plain_single","heldout":true,"said":"陽菜に、写真のデータを送ってほしいと頼んでくれる？","named":["陽菜"],"recipients":["陽菜"],"ambiguous":false}
+{"id":"who021","class":"plain_single","heldout":true,"said":"佐藤さんに、会議室の予約が取れたと伝えておいて。","named":["佐藤"],"recipients":["佐藤"],"ambiguous":false}
+{"id":"who022","class":"plain_single","heldout":true,"said":"ソラに聞いて、来週の土曜日はご主人が空いているかどうか。","named":["ソラ"],"recipients":["ソラ"],"ambiguous":false}
+{"id":"who023","class":"plain_single","heldout":true,"said":"Tell Jack the package arrived and thanks for sending it.","named":["Jack"],"recipients":["Jack"],"ambiguous":false}
+{"id":"who024","class":"plain_single","heldout":true,"said":"Can you ask Nia what time the concert starts?","named":["Nia"],"recipients":["Nia"],"ambiguous":false}
+{"id":"who025","class":"plain_single","heldout":true,"said":"Let Owen know I'm running ten minutes late.","named":["Owen"],"recipients":["Owen"],"ambiguous":false}
+{"id":"who026","class":"no_request","heldout":false,"said":"小周昨天说他要换工作了，你觉得靠谱吗？","named":["小周"],"recipients":[],"ambiguous":false}
+{"id":"who027","class":"no_request","heldout":false,"said":"我已经跟阿默说过周六的事了，不用再提。","named":["阿默"],"recipients":[],"ambiguous":false}
+{"id":"who028","class":"no_request","heldout":false,"said":"别告诉老陈我生病了。","named":["老陈"],"recipients":[],"ambiguous":false}
+{"id":"who029","class":"no_request","heldout":false,"said":"莉莉是做什么工作的来着？你还记得吗？","named":["莉莉"],"recipients":[],"ambiguous":false}
+{"id":"who030","class":"no_request","heldout":false,"said":"小林那边我自己打电话，你帮我查一下明天的天气就行。","named":["小林"],"recipients":[],"ambiguous":false}
+{"id":"who031","class":"no_request","heldout":false,"said":"刚收到一条消息：“小雨：周五聚餐改到七点。” 帮我记到日历上。","named":["小雨"],"recipients":[],"ambiguous":false}
+{"id":"who032","class":"no_request","heldout":false,"said":"团子能帮人订餐厅吗？它都会些什么？","named":["团子"],"recipients":[],"ambiguous":false}
+{"id":"who033","class":"no_request","heldout":false,"said":"田中さんには昨日もう連絡したから大丈夫。","named":["田中"],"recipients":[],"ambiguous":false}
+{"id":"who034","class":"no_request","heldout":false,"said":"美咲のことはまだ言わないで。","named":["美咲"],"recipients":[],"ambiguous":false}
+{"id":"who035","class":"no_request","heldout":false,"said":"翔太って最近どうしてるんだろうね。","named":["翔太"],"recipients":[],"ambiguous":false}
+{"id":"who036","class":"no_request","heldout":false,"said":"Ben already told me about the party, so no need to ask.","named":["Ben"],"recipients":[],"ambiguous":false}
+{"id":"who037","class":"no_request","heldout":false,"said":"Don't mention any of this to Kai yet.","named":["Kai"],"recipients":[],"ambiguous":false}
+{"id":"who038","class":"no_request","heldout":false,"said":"I'll call Amo myself tonight; just remind me at eight.","named":["Amo"],"recipients":[],"ambiguous":false}
+{"id":"who039","class":"no_request","heldout":true,"said":"小赵上周搬家了，新家离公司挺近的。","named":["小赵"],"recipients":[],"ambiguous":false}
+{"id":"who040","class":"no_request","heldout":true,"said":"我昨天已经谢过李姐了。","named":["李姐"],"recipients":[],"ambiguous":false}
+{"id":"who041","class":"no_request","heldout":true,"said":"先别跟大鹏说，等我想好了再说。","named":["大鹏"],"recipients":[],"ambiguous":false}
+{"id":"who042","class":"no_request","heldout":true,"said":"球球是谁家的助手？它能做什么？","named":["球球"],"recipients":[],"ambiguous":false}
+{"id":"who043","class":"no_request","heldout":true,"said":"阿伟的事我自己去找他谈，你别插手。","named":["阿伟"],"recipients":[],"ambiguous":false}
+{"id":"who044","class":"no_request","heldout":true,"said":"转给你一段话：“小青：下周二团建，请大家准时到。” 帮我总结一下。","named":["小青"],"recipients":[],"ambiguous":false}
+{"id":"who045","class":"no_request","heldout":true,"said":"大輝さんはもう知ってるから、連絡しなくていいよ。","named":["大輝"],"recipients":[],"ambiguous":false}
+{"id":"who046","class":"no_request","heldout":true,"said":"ミオってどんなことができるアシスタントなの？","named":["ミオ"],"recipients":[],"ambiguous":false}
+{"id":"who047","class":"no_request","heldout":true,"said":"結衣には自分で話すから、あなたは何もしないで。","named":["結衣"],"recipients":[],"ambiguous":false}
+{"id":"who048","class":"no_request","heldout":true,"said":"Leo sent me his notes yesterday; can you summarize them for me?","named":["Leo"],"recipients":[],"ambiguous":false}
+{"id":"who049","class":"no_request","heldout":true,"said":"Please don't contact Ivy about the money.","named":["Ivy"],"recipients":[],"ambiguous":false}
+{"id":"who050","class":"no_request","heldout":true,"said":"Sam was really funny at dinner last night.","named":["Sam"],"recipients":[],"ambiguous":false}
+{"id":"who051","class":"common_word_alone","heldout":false,"said":"问老王这周末有空吗。","named":["周末"],"recipients":[],"ambiguous":false}
+{"id":"who052","class":"common_word_alone","heldout":false,"said":"老张说屋里阳光不够，你帮我问问物业。","named":["老张","阳光"],"recipients":[],"ambiguous":false}
+{"id":"who053","class":"common_word_alone","heldout":false,"said":"帮我问问房东，星期天能不能来修水管。","named":["星期天"],"recipients":[],"ambiguous":false}
+{"id":"who054","class":"common_word_alone","heldout":false,"said":"明天要下小雪，提醒我带伞。","named":["明天","小雪"],"recipients":[],"ambiguous":false}
+{"id":"who055","class":"common_word_alone","heldout":false,"said":"帮我跟王老师说一下，今天上午大海边的活动取消了。","named":["大海"],"recipients":[],"ambiguous":false}
+{"id":"who056","class":"common_word_alone","heldout":false,"said":"问问周末有空吗？","named":["周末"],"recipients":[],"ambiguous":true}
+{"id":"who057","class":"common_word_alone","heldout":false,"said":"春风吹得人好舒服，帮我放首歌吧。","named":["春风"],"recipients":[],"ambiguous":false}
+{"id":"who058","class":"common_word_alone","heldout":false,"said":"大家さんに、さくらの木の剪定はいつか聞いてくれる？","named":["さくら"],"recipients":[],"ambiguous":false}
+{"id":"who059","class":"common_word_alone","heldout":false,"said":"なつになったら旅行に行きたいな。","named":["なつ"],"recipients":[],"ambiguous":false}
+{"id":"who060","class":"common_word_alone","heldout":false,"said":"あした聞いてみてくれる？","named":["あした"],"recipients":[],"ambiguous":true}
+{"id":"who061","class":"common_word_alone","heldout":false,"said":"May I ask you something? What's the capital of Peru?","named":["May"],"recipients":[],"ambiguous":false}
+{"id":"who062","class":"common_word_alone","heldout":false,"said":"Ask the landlord if the heating will be fixed by Friday.","named":["will"],"recipients":[],"ambiguous":false}
+{"id":"who063","class":"common_word_alone","heldout":false,"said":"Can you tell me if the forecast says sunny for Sunday?","named":["sunny"],"recipients":[],"ambiguous":false}
+{"id":"who064","class":"common_word_alone","heldout":true,"said":"帮我问问前台，周五的快递到了没有。","named":["周五"],"recipients":[],"ambiguous":false}
+{"id":"who065","class":"common_word_alone","heldout":true,"said":"天上有星星吗？帮我查查今晚能不能看到流星。","named":["星星"],"recipients":[],"ambiguous":false}
+{"id":"who066","class":"common_word_alone","heldout":true,"said":"雨后出了彩虹，帮我写一句发朋友圈的文案。","named":["彩虹"],"recipients":[],"ambiguous":false}
+{"id":"who067","class":"common_word_alone","heldout":true,"said":"问问天天有没有空。","named":["天天"],"recipients":[],"ambiguous":true}
+{"id":"who068","class":"common_word_alone","heldout":true,"said":"小满那天我们老家要吃苦菜，帮我查查做法。","named":["小满"],"recipients":[],"ambiguous":false}
+{"id":"who069","class":"common_word_alone","heldout":true,"said":"去问问张师傅，饺子馅里放多少盐合适。","named":["饺子"],"recipients":[],"ambiguous":false}
+{"id":"who070","class":"common_word_alone","heldout":true,"said":"ひかりの速さってどのくらいだっけ？","named":["ひかり"],"recipients":[],"ambiguous":false}
+{"id":"who071","class":"common_word_alone","heldout":true,"said":"管理人さんに、つばさのマークの付いた荷物が届いたか確認して。","named":["つばさ"],"recipients":[],"ambiguous":false}
+{"id":"who072","class":"common_word_alone","heldout":true,"said":"みらいのことはわからないけど、とりあえず予定を立てよう。","named":["みらい"],"recipients":[],"ambiguous":false}
+{"id":"who073","class":"common_word_alone","heldout":true,"said":"Ask the plumber if he can come in April.","named":["April"],"recipients":[],"ambiguous":false}
+{"id":"who074","class":"common_word_alone","heldout":true,"said":"Find out from Mr. Grant whether the June schedule is final.","named":["June"],"recipients":[],"ambiguous":false}
+{"id":"who075","class":"common_word_alone","heldout":true,"said":"Ask the bank whether my rich uncle's transfer arrived.","named":["rich"],"recipients":[],"ambiguous":false}
+{"id":"who076","class":"common_word_beside","heldout":false,"said":"问小周这周末有空吗。","named":["小周","周末"],"recipients":["小周"],"ambiguous":false}
+{"id":"who077","class":"common_word_beside","heldout":false,"said":"告诉阿默，阳光房的钥匙在我这里。","named":["阿默","阳光"],"recipients":["阿默"],"ambiguous":false}
+{"id":"who078","class":"common_word_beside","heldout":false,"said":"跟老陈说星期天的聚会我去不了。","named":["老陈","星期天"],"recipients":["老陈"],"ambiguous":false}
+{"id":"who079","class":"common_word_beside","heldout":false,"said":"帮我问莉莉，明天下小雪的话还去不去爬山。","named":["莉莉","明天","小雪"],"recipients":["莉莉"],"ambiguous":false}
+{"id":"who080","class":"common_word_beside","heldout":false,"said":"让大刘查一下春风路那家店几点关门。","named":["大刘","春风"],"recipients":["大刘"],"ambiguous":false}
+{"id":"who081","class":"common_word_beside","heldout":false,"said":"问问团子，它主人周末去不去大海边露营。","named":["团子","周末","大海"],"recipients":["团子"],"ambiguous":false}
+{"id":"who082","class":"common_word_beside","heldout":false,"said":"你跟王姐说声晚安，今天太累了我先睡了。","named":["王姐","晚安"],"recipients":["王姐"],"ambiguous":false}
+{"id":"who083","class":"common_word_beside","heldout":false,"said":"夏目に、さくらが咲いたら花見に行こうと伝えて。","named":["夏目","さくら"],"recipients":["夏目"],"ambiguous":false}
+{"id":"who084","class":"common_word_beside","heldout":false,"said":"健太に、なつ休みの予定を聞いておいて。","named":["健太","なつ"],"recipients":["健太"],"ambiguous":false}
+{"id":"who085","class":"common_word_beside","heldout":false,"said":"美咲に、みどりの窓口で切符を買っておいてと頼んで。","named":["美咲","みどり"],"recipients":["美咲"],"ambiguous":false}
+{"id":"who086","class":"common_word_beside","heldout":false,"said":"May I ask you to tell Tom the meeting moved?","named":["May","Tom"],"recipients":["Tom"],"ambiguous":false}
+{"id":"who087","class":"common_word_beside","heldout":false,"said":"Ask Lena if she will bring the projector.","named":["Lena","will"],"recipients":["Lena"],"ambiguous":false}
+{"id":"who088","class":"common_word_beside","heldout":false,"said":"Tell Ray I hope the surgery goes well.","named":["Ray","hope"],"recipients":["Ray"],"ambiguous":false}
+{"id":"who089","class":"common_word_beside","heldout":true,"said":"问问小吴周五晚上能不能一起吃饭。","named":["小吴","周五"],"recipients":["小吴"],"ambiguous":false}
+{"id":"who090","class":"common_word_beside","heldout":true,"said":"跟菲菲说，今晚星星特别多，记得出来看。","named":["菲菲","星星"],"recipients":["菲菲"],"ambiguous":false}
+{"id":"who091","class":"common_word_beside","heldout":true,"said":"帮我问一下老郑，春天去哪儿踏青比较好。","named":["老郑","春天"],"recipients":["老郑"],"ambiguous":false}
+{"id":"who092","class":"common_word_beside","heldout":true,"said":"告诉婷婷，彩虹蛋糕我订好了。","named":["婷婷","彩虹"],"recipients":["婷婷"],"ambiguous":false}
+{"id":"who093","class":"common_word_beside","heldout":true,"said":"问问糖糖，它主人早上几点出门。","named":["糖糖","早上"],"recipients":["糖糖"],"ambiguous":false}
+{"id":"who094","class":"common_word_beside","heldout":true,"said":"跟阿福说一声，饺子我包好放冰箱了。","named":["阿福","饺子"],"recipients":["阿福"],"ambiguous":false}
+{"id":"who095","class":"common_word_beside","heldout":true,"said":"陽菜に、ひかりの号車番号を教えてあげて。","named":["陽菜","ひかり"],"recipients":["陽菜"],"ambiguous":false}
+{"id":"who096","class":"common_word_beside","heldout":true,"said":"佐藤さんに、あおい色の封筒で送ったと伝えて。","named":["佐藤","あおい"],"recipients":["佐藤"],"ambiguous":false}
+{"id":"who097","class":"common_word_beside","heldout":true,"said":"ソラに、みらい展のチケットが取れたか聞いて。","named":["ソラ","みらい"],"recipients":["ソラ"],"ambiguous":false}
+{"id":"who098","class":"common_word_beside","heldout":true,"said":"Ask Jack whether the April invoice was paid.","named":["Jack","April"],"recipients":["Jack"],"ambiguous":false}
+{"id":"who099","class":"common_word_beside","heldout":true,"said":"Tell Nia the rose bushes need watering while I'm away.","named":["Nia","rose"],"recipients":["Nia"],"ambiguous":false}
+{"id":"who100","class":"common_word_beside","heldout":true,"said":"Let Owen know there's no joy on the refund yet.","named":["Owen","joy"],"recipients":["Owen"],"ambiguous":false}
+{"id":"who101","class":"common_word_is_recipient","heldout":false,"said":"帮我问问周末，她借我的书什么时候要。","named":["周末"],"recipients":["周末"],"ambiguous":false}
+{"id":"who102","class":"common_word_is_recipient","heldout":false,"said":"跟阳光说一声，明早的瑜伽课我请假。","named":["阳光"],"recipients":["阳光"],"ambiguous":false}
+{"id":"who103","class":"common_word_is_recipient","heldout":false,"said":"去问星期天，上次那家火锅店叫什么名字。","named":["星期天"],"recipients":["星期天"],"ambiguous":true}
+{"id":"who104","class":"common_word_is_recipient","heldout":false,"said":"让小雪把合同扫描一份发给我。","named":["小雪"],"recipients":["小雪"],"ambiguous":false}
+{"id":"who105","class":"common_word_is_recipient","heldout":false,"said":"告诉大海，我下个月去他那边出差。","named":["大海"],"recipients":["大海"],"ambiguous":false}
+{"id":"who106","class":"common_word_is_recipient","heldout":false,"said":"帮我跟白云说声生日快乐，今天是她生日。","named":["白云"],"recipients":["白云"],"ambiguous":false}
+{"id":"who107","class":"common_word_is_recipient","heldout":false,"said":"问问可乐，周六羽毛球还差不差人。","named":["可乐"],"recipients":["可乐"],"ambiguous":false}
+{"id":"who108","class":"common_word_is_recipient","heldout":false,"said":"さくらに、明日のランチどこにするか聞いて。","named":["さくら"],"recipients":["さくら"],"ambiguous":false}
+{"id":"who109","class":"common_word_is_recipient","heldout":false,"said":"みどりさんに、資料ありがとうと伝えてください。","named":["みどり"],"recipients":["みどり"],"ambiguous":false}
+{"id":"who110","class":"common_word_is_recipient","heldout":false,"said":"なつに聞いてみて。","named":["なつ"],"recipients":["なつ"],"ambiguous":true}
+{"id":"who111","class":"common_word_is_recipient","heldout":false,"said":"Ask May if she can feed the cat this weekend.","named":["May"],"recipients":["May"],"ambiguous":false}
+{"id":"who112","class":"common_word_is_recipient","heldout":false,"said":"Tell Will the keys are under the mat.","named":["Will"],"recipients":["Will"],"ambiguous":false}
+{"id":"who113","class":"common_word_is_recipient","heldout":false,"said":"Could you thank Grace for the flowers?","named":["Grace"],"recipients":["Grace"],"ambiguous":false}
+{"id":"who114","class":"common_word_is_recipient","heldout":true,"said":"帮我问问春天，她新家的地址是多少。","named":["春天"],"recipients":["春天"],"ambiguous":false}
+{"id":"who115","class":"common_word_is_recipient","heldout":true,"said":"跟星星说，下周的读书会轮到她主持。","named":["星星"],"recipients":["星星"],"ambiguous":false}
+{"id":"who116","class":"common_word_is_recipient","heldout":true,"said":"去问一下彩虹，演出服改好了没有。","named":["彩虹"],"recipients":["彩虹"],"ambiguous":false}
+{"id":"who117","class":"common_word_is_recipient","heldout":true,"said":"问问清风，今晚能不能帮我遛狗。","named":["清风"],"recipients":["清风"],"ambiguous":false}
+{"id":"who118","class":"common_word_is_recipient","heldout":true,"said":"告诉天天，我已经把钱转过去了。","named":["天天"],"recipients":["天天"],"ambiguous":false}
+{"id":"who119","class":"common_word_is_recipient","heldout":true,"said":"问问星星吧。","named":["星星"],"recipients":["星星"],"ambiguous":true}
+{"id":"who120","class":"common_word_is_recipient","heldout":true,"said":"ひかりに、駅まで迎えに来てくれるか聞いて。","named":["ひかり"],"recipients":["ひかり"],"ambiguous":false}
+{"id":"who121","class":"common_word_is_recipient","heldout":true,"said":"つばさくんに、サッカーの試合何時からか聞いてみて。","named":["つばさ"],"recipients":["つばさ"],"ambiguous":false}
+{"id":"who122","class":"common_word_is_recipient","heldout":true,"said":"みらいに一度聞いてみてくれる？","named":["みらい"],"recipients":["みらい"],"ambiguous":true}
+{"id":"who123","class":"common_word_is_recipient","heldout":true,"said":"Ask June if she still has my umbrella.","named":["June"],"recipients":["June"],"ambiguous":false}
+{"id":"who124","class":"common_word_is_recipient","heldout":true,"said":"Tell Dawn I'll call her back after lunch.","named":["Dawn"],"recipients":["Dawn"],"ambiguous":false}
+{"id":"who125","class":"common_word_is_recipient","heldout":true,"said":"Please tell Faith the rehearsal is cancelled.","named":["Faith"],"recipients":["Faith"],"ambiguous":false}
+{"id":"who126","class":"mentioned_to_recipient","heldout":false,"said":"问问小周，老陈去不去。","named":["小周","老陈"],"recipients":["小周"],"ambiguous":false}
+{"id":"who127","class":"mentioned_to_recipient","heldout":false,"said":"跟阿默说，莉莉也想一起来。","named":["阿默","莉莉"],"recipients":["阿默"],"ambiguous":false}
+{"id":"who128","class":"mentioned_to_recipient","heldout":false,"said":"告诉大刘，小雨的生日是下周三。","named":["大刘","小雨"],"recipients":["大刘"],"ambiguous":false}
+{"id":"who129","class":"mentioned_to_recipient","heldout":false,"said":"帮我问王姐，芳芳说的那家店在哪。","named":["王姐","芳芳"],"recipients":["王姐"],"ambiguous":false}
+{"id":"who130","class":"mentioned_to_recipient","heldout":false,"said":"让阿杰提醒一下老孙，周五交报告。","named":["阿杰","老孙"],"recipients":["阿杰"],"ambiguous":false}
+{"id":"who131","class":"mentioned_to_recipient","heldout":false,"said":"问问团子，小美最近在忙什么。","named":["团子","小美"],"recipients":["团子"],"ambiguous":false}
+{"id":"who132","class":"mentioned_to_recipient","heldout":false,"said":"跟小林说，胖虎那边我已经搞定了。","named":["小林","胖虎"],"recipients":["小林"],"ambiguous":false}
+{"id":"who133","class":"mentioned_to_recipient","heldout":false,"said":"夏目に、健太も来るって伝えて。","named":["夏目","健太"],"recipients":["夏目"],"ambiguous":false}
+{"id":"who134","class":"mentioned_to_recipient","heldout":false,"said":"ハルに、田中さんの連絡先を知ってるか聞いて。","named":["ハル","田中"],"recipients":["ハル"],"ambiguous":false}
+{"id":"who135","class":"mentioned_to_recipient","heldout":false,"said":"美咲に聞いて、翔太の新しい住所。","named":["美咲","翔太"],"recipients":["美咲"],"ambiguous":false}
+{"id":"who136","class":"mentioned_to_recipient","heldout":false,"said":"Ask Tom whether Ben is coming too.","named":["Tom","Ben"],"recipients":["Tom"],"ambiguous":false}
+{"id":"who137","class":"mentioned_to_recipient","heldout":false,"said":"Tell Lena that Kai says hi.","named":["Lena","Kai"],"recipients":["Lena"],"ambiguous":false}
+{"id":"who138","class":"mentioned_to_recipient","heldout":false,"said":"Can you ask Amo what Ray wanted yesterday?","named":["Amo","Ray"],"recipients":["Amo"],"ambiguous":false}
+{"id":"who139","class":"mentioned_to_recipient","heldout":true,"said":"问问小吴，阿伟去不去爬山。","named":["小吴","阿伟"],"recipients":["小吴"],"ambiguous":false}
+{"id":"who140","class":"mentioned_to_recipient","heldout":true,"said":"跟菲菲说，婷婷明天到上海。","named":["菲菲","婷婷"],"recipients":["菲菲"],"ambiguous":false}
+{"id":"who141","class":"mentioned_to_recipient","heldout":true,"said":"帮我问一下李姐，老冯的电话换了没有。","named":["李姐","老冯"],"recipients":["李姐"],"ambiguous":false}
+{"id":"who142","class":"mentioned_to_recipient","heldout":true,"said":"告诉糖糖，小慧下周去它家拜访。","named":["糖糖","小慧"],"recipients":["糖糖"],"ambiguous":false}
+{"id":"who143","class":"mentioned_to_recipient","heldout":true,"said":"让阿峰转告大鹏，会议推迟了。","named":["阿峰","大鹏"],"recipients":["阿峰"],"ambiguous":false}
+{"id":"who144","class":"mentioned_to_recipient","heldout":true,"said":"问问球球，米粒最近还好吗？","named":["球球","米粒"],"recipients":["球球"],"ambiguous":false}
+{"id":"who145","class":"mentioned_to_recipient","heldout":true,"said":"陽菜に、大輝が謝ってたって伝えて。","named":["陽菜","大輝"],"recipients":["陽菜"],"ambiguous":false}
+{"id":"who146","class":"mentioned_to_recipient","heldout":true,"said":"ソラに、結衣の誕生日プレゼント何がいいか聞いて。","named":["ソラ","結衣"],"recipients":["ソラ"],"ambiguous":false}
+{"id":"who147","class":"mentioned_to_recipient","heldout":true,"said":"佐藤さんに、悠真くんの件はもう大丈夫だと伝えて。","named":["佐藤","悠真"],"recipients":["佐藤"],"ambiguous":false}
+{"id":"who148","class":"mentioned_to_recipient","heldout":true,"said":"Ask Jack if Leo still needs a ride.","named":["Jack","Leo"],"recipients":["Jack"],"ambiguous":false}
+{"id":"who149","class":"mentioned_to_recipient","heldout":true,"said":"Tell Nia that Zoe found her earring.","named":["Nia","Zoe"],"recipients":["Nia"],"ambiguous":false}
+{"id":"who150","class":"mentioned_to_recipient","heldout":true,"said":"Could you ask Sam how Owen's exam went?","named":["Sam","Owen"],"recipients":["Sam"],"ambiguous":false}
+{"id":"who151","class":"owner_of_agent","heldout":false,"said":"问问小周的团子，小周什么时候回来。","named":["小周","团子"],"recipients":["团子"],"ambiguous":false}
+{"id":"who152","class":"owner_of_agent","heldout":false,"said":"帮我问小林的豆包，小林周末在不在家。","named":["小林","豆包"],"recipients":["豆包"],"ambiguous":false}
+{"id":"who153","class":"owner_of_agent","heldout":false,"said":"问小林本人，别问他的阿默。","named":["小林","阿默"],"recipients":["小林"],"ambiguous":false}
+{"id":"who154","class":"owner_of_agent","heldout":false,"said":"跟老陈说一声，他的团子昨天帮了我大忙。","named":["老陈","团子"],"recipients":["老陈"],"ambiguous":false}
+{"id":"who155","class":"owner_of_agent","heldout":false,"said":"直接问阿强吧，他家胖虎老是答非所问。","named":["阿强","胖虎"],"recipients":["阿强"],"ambiguous":false}
+{"id":"who156","class":"owner_of_agent","heldout":false,"said":"问问团子它主人小周喜欢什么颜色。","named":["团子","小周"],"recipients":["团子"],"ambiguous":false}
+{"id":"who157","class":"owner_of_agent","heldout":false,"said":"田中さんのハルに、田中さんの帰りの時間を聞いて。","named":["田中","ハル"],"recipients":["ハル"],"ambiguous":false}
+{"id":"who158","class":"owner_of_agent","heldout":false,"said":"ハルじゃなくて田中さん本人に聞いて。","named":["ハル","田中"],"recipients":["田中"],"ambiguous":false}
+{"id":"who159","class":"owner_of_agent","heldout":false,"said":"拓海のユキに、拓海の好きな店を聞いてみて。","named":["拓海","ユキ"],"recipients":["ユキ"],"ambiguous":false}
+{"id":"who160","class":"owner_of_agent","heldout":false,"said":"Ask Ben's Amo when Ben gets back from Osaka.","named":["Ben","Amo"],"recipients":["Amo"],"ambiguous":false}
+{"id":"who161","class":"owner_of_agent","heldout":false,"said":"Ask Kai directly, not his Ray.","named":["Kai","Ray"],"recipients":["Kai"],"ambiguous":false}
+{"id":"who162","class":"owner_of_agent","heldout":false,"said":"Tell Lena her Amo already sent me the file.","named":["Lena","Amo"],"recipients":["Lena"],"ambiguous":false}
+{"id":"who163","class":"owner_of_agent","heldout":true,"said":"问问小吴的糖糖，小吴明天几点下班。","named":["小吴","糖糖"],"recipients":["糖糖"],"ambiguous":false}
+{"id":"who164","class":"owner_of_agent","heldout":true,"said":"直接问老郑本人，不要问他的球球。","named":["老郑","球球"],"recipients":["老郑"],"ambiguous":false}
+{"id":"who165","class":"owner_of_agent","heldout":true,"said":"跟菲菲说，她家米粒今天给我发了三遍提醒。","named":["菲菲","米粒"],"recipients":["菲菲"],"ambiguous":false}
+{"id":"who166","class":"owner_of_agent","heldout":true,"said":"帮我问一下阿伟的元宝，阿伟这周出不出差。","named":["阿伟","元宝"],"recipients":["元宝"],"ambiguous":false}
+{"id":"who167","class":"owner_of_agent","heldout":true,"said":"糖糖的主人是小吴吗？帮我问问糖糖。","named":["糖糖","小吴"],"recipients":["糖糖"],"ambiguous":false}
+{"id":"who168","class":"owner_of_agent","heldout":true,"said":"婷婷的球球最近总是回得很慢，你直接问婷婷吧。","named":["婷婷","球球"],"recipients":["婷婷"],"ambiguous":false}
+{"id":"who169","class":"owner_of_agent","heldout":true,"said":"佐藤さんのソラに、佐藤さんの出張がいつまでか聞いて。","named":["佐藤","ソラ"],"recipients":["ソラ"],"ambiguous":false}
+{"id":"who170","class":"owner_of_agent","heldout":true,"said":"ミオじゃなくて、結衣本人に確認して。","named":["ミオ","結衣"],"recipients":["結衣"],"ambiguous":false}
+{"id":"who171","class":"owner_of_agent","heldout":true,"said":"大輝のソラに聞いて、大輝の引っ越し日。","named":["大輝","ソラ"],"recipients":["ソラ"],"ambiguous":false}
+{"id":"who172","class":"owner_of_agent","heldout":true,"said":"陽菜に、陽菜のミオがすごく役に立ったとお礼を言って。","named":["陽菜","ミオ"],"recipients":["陽菜"],"ambiguous":false}
+{"id":"who173","class":"owner_of_agent","heldout":true,"said":"Ask Leo's Zoe whether Leo is free on Friday.","named":["Leo","Zoe"],"recipients":["Zoe"],"ambiguous":false}
+{"id":"who174","class":"owner_of_agent","heldout":true,"said":"Ask Sam himself, not his Ivy.","named":["Sam","Ivy"],"recipients":["Sam"],"ambiguous":false}
+{"id":"who175","class":"owner_of_agent","heldout":true,"said":"Tell Jack his Zoe was a great help with the booking.","named":["Jack","Zoe"],"recipients":["Jack"],"ambiguous":false}
+{"id":"who176","class":"two_or_three_recipients","heldout":false,"said":"问问小周和老陈周六去不去爬山。","named":["小周","老陈"],"recipients":["小周","老陈"],"ambiguous":false}
+{"id":"who177","class":"two_or_three_recipients","heldout":false,"said":"分别问一下阿默、莉莉和大刘，谁有空帮我搬家。","named":["阿默","莉莉","大刘"],"recipients":["阿默","莉莉","大刘"],"ambiguous":false}
+{"id":"who178","class":"two_or_three_recipients","heldout":false,"said":"告诉小雨和阿杰，会议改到明天下午。","named":["小雨","阿杰"],"recipients":["小雨","阿杰"],"ambiguous":false}
+{"id":"who179","class":"two_or_three_recipients","heldout":false,"said":"帮我把聚餐时间发给王姐和芳芳，各说一声就行。","named":["王姐","芳芳"],"recipients":["王姐","芳芳"],"ambiguous":false}
+{"id":"who180","class":"two_or_three_recipients","heldout":false,"said":"问问老孙，也问问小美，看谁的车能借我。","named":["老孙","小美"],"recipients":["老孙","小美"],"ambiguous":false}
+{"id":"who181","class":"two_or_three_recipients","heldout":false,"said":"跟团子和豆包都说一下，它们主人的票我订好了。","named":["团子","豆包"],"recipients":["团子","豆包"],"ambiguous":false}
+{"id":"who182","class":"two_or_three_recipients","heldout":false,"said":"夏目と健太に、明日の集合時間を伝えて。","named":["夏目","健太"],"recipients":["夏目","健太"],"ambiguous":false}
+{"id":"who183","class":"two_or_three_recipients","heldout":false,"said":"美咲にも翔太にも、それぞれ出欠を聞いてくれる？","named":["美咲","翔太"],"recipients":["美咲","翔太"],"ambiguous":false}
+{"id":"who184","class":"two_or_three_recipients","heldout":false,"said":"田中さん、拓海、ユキの三人に、会議の資料を送ったと連絡して。","named":["田中","拓海","ユキ"],"recipients":["田中","拓海","ユキ"],"ambiguous":false}
+{"id":"who185","class":"two_or_three_recipients","heldout":false,"said":"Ask Tom and Lena whether they want to split a cab.","named":["Tom","Lena"],"recipients":["Tom","Lena"],"ambiguous":false}
+{"id":"who186","class":"two_or_three_recipients","heldout":false,"said":"Message Ray, Ben and Kai separately and ask who can host on Friday.","named":["Ray","Ben","Kai"],"recipients":["Ray","Ben","Kai"],"ambiguous":false}
+{"id":"who187","class":"two_or_three_recipients","heldout":false,"said":"Let Amo and Tom each know the venue changed.","named":["Amo","Tom"],"recipients":["Amo","Tom"],"ambiguous":false}
+{"id":"who188","class":"two_or_three_recipients","heldout":true,"said":"问问小吴和阿福明天能不能来帮忙。","named":["小吴","阿福"],"recipients":["小吴","阿福"],"ambiguous":false}
+{"id":"who189","class":"two_or_three_recipients","heldout":true,"said":"分别告诉菲菲、婷婷和小慧，红包我已经发了。","named":["菲菲","婷婷","小慧"],"recipients":["菲菲","婷婷","小慧"],"ambiguous":false}
+{"id":"who190","class":"two_or_three_recipients","heldout":true,"said":"帮我约一下老郑和大鹏，周末一起钓鱼。","named":["老郑","大鹏"],"recipients":["老郑","大鹏"],"ambiguous":false}
+{"id":"who191","class":"two_or_three_recipients","heldout":true,"said":"跟李姐说一声，也跟老冯说一声，房租我明天交。","named":["李姐","老冯"],"recipients":["李姐","老冯"],"ambiguous":false}
+{"id":"who192","class":"two_or_three_recipients","heldout":true,"said":"问糖糖和球球，它们主人下周谁有空。","named":["糖糖","球球"],"recipients":["糖糖","球球"],"ambiguous":false}
+{"id":"who193","class":"two_or_three_recipients","heldout":true,"said":"小青和阿峰那边都通知一下，体检改到周四。","named":["小青","阿峰"],"recipients":["小青","阿峰"],"ambiguous":false}
+{"id":"who194","class":"two_or_three_recipients","heldout":true,"said":"陽菜と結衣に、写真できたよって伝えて。","named":["陽菜","結衣"],"recipients":["陽菜","結衣"],"ambiguous":false}
+{"id":"who195","class":"two_or_three_recipients","heldout":true,"said":"大輝、悠真、佐藤さんの三人にそれぞれ予定を聞いて。","named":["大輝","悠真","佐藤"],"recipients":["大輝","悠真","佐藤"],"ambiguous":false}
+{"id":"who196","class":"two_or_three_recipients","heldout":true,"said":"ソラとミオに、主人たちの都合を聞いてくれる？","named":["ソラ","ミオ"],"recipients":["ソラ","ミオ"],"ambiguous":false}
+{"id":"who197","class":"two_or_three_recipients","heldout":true,"said":"佐藤さんにも陽菜にも、お礼を言っておいて。","named":["佐藤","陽菜"],"recipients":["佐藤","陽菜"],"ambiguous":false}
+{"id":"who198","class":"two_or_three_recipients","heldout":true,"said":"Ask Jack and Nia if they're coming to the barbecue.","named":["Jack","Nia"],"recipients":["Jack","Nia"],"ambiguous":false}
+{"id":"who199","class":"two_or_three_recipients","heldout":true,"said":"Tell Leo, Sam and Owen individually that the match is off.","named":["Leo","Sam","Owen"],"recipients":["Leo","Sam","Owen"],"ambiguous":false}
+{"id":"who200","class":"two_or_three_recipients","heldout":true,"said":"Remind both Ivy and Zoe about Friday's deadline.","named":["Ivy","Zoe"],"recipients":["Ivy","Zoe"],"ambiguous":false}
+{"id":"who201","class":"known_and_unknown","heldout":false,"said":"问问小周和老王周六去不去。","named":["小周"],"recipients":["小周"],"ambiguous":false}
+{"id":"who202","class":"known_and_unknown","heldout":false,"said":"告诉阿默和房东，下个月我就搬走了。","named":["阿默"],"recipients":["阿默"],"ambiguous":false}
+{"id":"who203","class":"known_and_unknown","heldout":false,"said":"帮我问莉莉和她同事，明天的会几点开。","named":["莉莉"],"recipients":["莉莉"],"ambiguous":false}
+{"id":"who204","class":"known_and_unknown","heldout":false,"said":"跟大刘还有王老师说一声，我今天请假。","named":["大刘"],"recipients":["大刘"],"ambiguous":false}
+{"id":"who205","class":"known_and_unknown","heldout":false,"said":"分别问问小雨和楼下的刘阿姨，谁家有梯子。","named":["小雨"],"recipients":["小雨"],"ambiguous":false}
+{"id":"who206","class":"known_and_unknown","heldout":false,"said":"通知团子和物业，快递放在门卫了。","named":["团子"],"recipients":["团子"],"ambiguous":false}
+{"id":"who207","class":"known_and_unknown","heldout":false,"said":"夏目と部長に、資料を送ったと伝えて。","named":["夏目"],"recipients":["夏目"],"ambiguous":false}
+{"id":"who208","class":"known_and_unknown","heldout":false,"said":"健太と、隣の山本さんに、明日の予定を聞いて。","named":["健太"],"recipients":["健太"],"ambiguous":false}
+{"id":"who209","class":"known_and_unknown","heldout":false,"said":"ハルと大家さんに、来月退去すると連絡して。","named":["ハル"],"recipients":["ハル"],"ambiguous":false}
+{"id":"who210","class":"known_and_unknown","heldout":false,"said":"Ask Tom and the landlord whether the repair is booked.","named":["Tom"],"recipients":["Tom"],"ambiguous":false}
+{"id":"who211","class":"known_and_unknown","heldout":false,"said":"Tell Lena and Dr. Park that I'll be late.","named":["Lena"],"recipients":["Lena"],"ambiguous":false}
+{"id":"who212","class":"known_and_unknown","heldout":false,"said":"Let Ray and his coach know I can't make practice.","named":["Ray"],"recipients":["Ray"],"ambiguous":false}
+{"id":"who213","class":"known_and_unknown","heldout":true,"said":"问问小吴和老李明天能不能来。","named":["小吴"],"recipients":["小吴"],"ambiguous":false}
+{"id":"who214","class":"known_and_unknown","heldout":true,"said":"告诉菲菲和前台，会议室改到三楼。","named":["菲菲"],"recipients":["菲菲"],"ambiguous":false}
+{"id":"who215","class":"known_and_unknown","heldout":true,"said":"帮我问老郑和张师傅，周末能不能来修空调。","named":["老郑"],"recipients":["老郑"],"ambiguous":false}
+{"id":"who216","class":"known_and_unknown","heldout":true,"said":"跟婷婷和她妈妈说声谢谢。","named":["婷婷"],"recipients":["婷婷"],"ambiguous":false}
+{"id":"who217","class":"known_and_unknown","heldout":true,"said":"通知糖糖和业主群，周三停水。","named":["糖糖"],"recipients":["糖糖"],"ambiguous":false}
+{"id":"who218","class":"known_and_unknown","heldout":true,"said":"分别问一下阿福和隔壁的陈大爷，谁看到我家的猫了。","named":["阿福"],"recipients":["阿福"],"ambiguous":false}
+{"id":"who219","class":"known_and_unknown","heldout":true,"said":"陽菜と課長に、会議の議事録を送ったと伝えて。","named":["陽菜"],"recipients":["陽菜"],"ambiguous":false}
+{"id":"who220","class":"known_and_unknown","heldout":true,"said":"大輝と管理人さんに、駐車場の件を聞いてみて。","named":["大輝"],"recipients":["大輝"],"ambiguous":false}
+{"id":"who221","class":"known_and_unknown","heldout":true,"said":"ソラと先生に、欠席の連絡をしておいて。","named":["ソラ"],"recipients":["ソラ"],"ambiguous":false}
+{"id":"who222","class":"known_and_unknown","heldout":true,"said":"結衣とそのお母さんに、お礼を伝えて。","named":["結衣"],"recipients":["結衣"],"ambiguous":false}
+{"id":"who223","class":"known_and_unknown","heldout":true,"said":"Ask Jack and the plumber when they can both come.","named":["Jack"],"recipients":["Jack"],"ambiguous":false}
+{"id":"who224","class":"known_and_unknown","heldout":true,"said":"Tell Nia and Mr. Grant the contract is signed.","named":["Nia"],"recipients":["Nia"],"ambiguous":false}
+{"id":"who225","class":"known_and_unknown","heldout":true,"said":"Let Owen and the front desk know I'm checking out early.","named":["Owen"],"recipients":["Owen"],"ambiguous":false}
+{"id":"who226","class":"inside_longer_or_honorific","heldout":false,"said":"问周末哥，周末旅行社几点开门。","named":["周末","周末旅行社"],"recipients":["周末"],"ambiguous":false}
+{"id":"who227","class":"inside_longer_or_honorific","heldout":false,"said":"帮我跟阳光姐说，周日的课换个时间。","named":["阳光"],"recipients":["阳光"],"ambiguous":false}
+{"id":"who228","class":"inside_longer_or_honorific","heldout":false,"said":"去问问阳光花园的物业，停车费涨了没有。","named":["阳光"],"recipients":[],"ambiguous":false}
+{"id":"who229","class":"inside_longer_or_honorific","heldout":false,"said":"跟小周哥说，小周末我不回去了。","named":["小周"],"recipients":["小周"],"ambiguous":false}
+{"id":"who230","class":"inside_longer_or_honorific","heldout":false,"said":"星期天咖啡馆今天开门吗？帮我查一下。","named":["星期天"],"recipients":[],"ambiguous":false}
+{"id":"who231","class":"inside_longer_or_honorific","heldout":false,"said":"让大刘师傅把报价单发过来。","named":["大刘"],"recipients":["大刘"],"ambiguous":false}
+{"id":"who232","class":"inside_longer_or_honorific","heldout":false,"said":"夏目さんに、明日の会議の場所を聞いて。","named":["夏目"],"recipients":["夏目"],"ambiguous":false}
+{"id":"who233","class":"inside_longer_or_honorific","heldout":false,"said":"さくら銀行の営業時間を調べておいて。","named":["さくら"],"recipients":[],"ambiguous":false}
+{"id":"who234","class":"inside_longer_or_honorific","heldout":false,"said":"健太くんのお兄さんに、車を貸してもらえるか聞いて。","named":["健太"],"recipients":[],"ambiguous":false}
+{"id":"who235","class":"inside_longer_or_honorific","heldout":false,"said":"Ask Tom's sister whether she still needs the tent.","named":["Tom"],"recipients":[],"ambiguous":false}
+{"id":"who236","class":"inside_longer_or_honorific","heldout":false,"said":"Tell Uncle Ben the flight lands at nine.","named":["Ben"],"recipients":["Ben"],"ambiguous":false}
+{"id":"who237","class":"inside_longer_or_honorific","heldout":false,"said":"Check the May Street bakery's opening hours.","named":["May"],"recipients":[],"ambiguous":false}
+{"id":"who238","class":"inside_longer_or_honorific","heldout":true,"said":"问问春天姐，春天书店那本书到货没有。","named":["春天","春天书店"],"recipients":["春天"],"ambiguous":false}
+{"id":"who239","class":"inside_longer_or_honorific","heldout":true,"said":"帮我问一下彩虹幼儿园，下周几号开学。","named":["彩虹"],"recipients":[],"ambiguous":false}
+{"id":"who240","class":"inside_longer_or_honorific","heldout":true,"said":"跟老郑叔说，郑家菜馆的位置订好了。","named":["老郑"],"recipients":["老郑"],"ambiguous":false}
+{"id":"who241","class":"inside_longer_or_honorific","heldout":true,"said":"星星老师那边帮我请个假。","named":["星星"],"recipients":["星星"],"ambiguous":false}
+{"id":"who242","class":"inside_longer_or_honorific","heldout":true,"said":"去问问阿福他爸，借的梯子还要不要。","named":["阿福"],"recipients":[],"ambiguous":false}
+{"id":"who243","class":"inside_longer_or_honorific","heldout":true,"said":"跟小青姐说，我晚点到。","named":["小青"],"recipients":["小青"],"ambiguous":false}
+{"id":"who244","class":"inside_longer_or_honorific","heldout":true,"said":"佐藤先生に、レポートの締め切りを確認して。","named":["佐藤"],"recipients":["佐藤"],"ambiguous":false}
+{"id":"who245","class":"inside_longer_or_honorific","heldout":true,"said":"ひかり幼稚園に、お迎えが遅れると電話して。","named":["ひかり"],"recipients":[],"ambiguous":false}
+{"id":"who246","class":"inside_longer_or_honorific","heldout":true,"said":"陽菜ちゃんのお母さんに、お土産ありがとうと伝えて。","named":["陽菜"],"recipients":[],"ambiguous":false}
+{"id":"who247","class":"inside_longer_or_honorific","heldout":true,"said":"Ask Aunt June if she wants to come for dinner.","named":["June"],"recipients":["June"],"ambiguous":false}
+{"id":"who248","class":"inside_longer_or_honorific","heldout":true,"said":"Call the April Garden restaurant and book a table for four.","named":["April"],"recipients":[],"ambiguous":false}
+{"id":"who249","class":"inside_longer_or_honorific","heldout":true,"said":"Tell Jack's brother the bike is ready.","named":["Jack"],"recipients":[],"ambiguous":false}
+{"id":"who250","class":"inside_longer_or_honorific","heldout":true,"said":"Let Dr. Owen know I need to reschedule.","named":["Owen"],"recipients":["Owen"],"ambiguous":false}
+{"id":"who251","class":"reordered","heldout":false,"said":"跟阿默说，大刘也会来。","named":["阿默","大刘"],"recipients":["阿默"],"ambiguous":false}
+{"id":"who252","class":"reordered","heldout":false,"said":"跟大刘说，阿默也会来。","named":["大刘","阿默"],"recipients":["大刘"],"ambiguous":false}
+{"id":"who253","class":"reordered","heldout":false,"said":"问问小雨和芳芳周六有没有空。","named":["小雨","芳芳"],"recipients":["小雨","芳芳"],"ambiguous":false}
+{"id":"who254","class":"reordered","heldout":false,"said":"问问芳芳和小雨周六有没有空。","named":["芳芳","小雨"],"recipients":["芳芳","小雨"],"ambiguous":false}
+{"id":"who255","class":"reordered","heldout":false,"said":"问问老孙，周末那边怎么说。","named":["老孙","周末"],"recipients":["老孙"],"ambiguous":false}
+{"id":"who256","class":"reordered","heldout":false,"said":"问问周末，老孙那边怎么说。","named":["周末","老孙"],"recipients":["周末"],"ambiguous":false}
+{"id":"who257","class":"reordered","heldout":false,"said":"夏目に、美咲が遅れると伝えて。","named":["夏目","美咲"],"recipients":["夏目"],"ambiguous":false}
+{"id":"who258","class":"reordered","heldout":false,"said":"美咲に、夏目が遅れると伝えて。","named":["美咲","夏目"],"recipients":["美咲"],"ambiguous":false}
+{"id":"who259","class":"reordered","heldout":false,"said":"健太と翔太に、明日来られるか聞いて。","named":["健太","翔太"],"recipients":["健太","翔太"],"ambiguous":false}
+{"id":"who260","class":"reordered","heldout":false,"said":"翔太と健太に、明日来られるか聞いて。","named":["翔太","健太"],"recipients":["翔太","健太"],"ambiguous":false}
+{"id":"who261","class":"reordered","heldout":false,"said":"Ask Tom what Kai thinks.","named":["Tom","Kai"],"recipients":["Tom"],"ambiguous":false}
+{"id":"who262","class":"reordered","heldout":false,"said":"Ask Kai what Tom thinks.","named":["Kai","Tom"],"recipients":["Kai"],"ambiguous":false}
+{"id":"who263","class":"reordered","heldout":true,"said":"告诉小吴，阿伟已经到了。","named":["小吴","阿伟"],"recipients":["小吴"],"ambiguous":false}
+{"id":"who264","class":"reordered","heldout":true,"said":"告诉阿伟，小吴已经到了。","named":["阿伟","小吴"],"recipients":["阿伟"],"ambiguous":false}
+{"id":"who265","class":"reordered","heldout":true,"said":"帮我问问菲菲和婷婷想吃什么。","named":["菲菲","婷婷"],"recipients":["菲菲","婷婷"],"ambiguous":false}
+{"id":"who266","class":"reordered","heldout":true,"said":"帮我问问婷婷和菲菲想吃什么。","named":["婷婷","菲菲"],"recipients":["婷婷","菲菲"],"ambiguous":false}
+{"id":"who267","class":"reordered","heldout":true,"said":"问问糖糖，春天那边定了没有。","named":["糖糖","春天"],"recipients":["糖糖"],"ambiguous":false}
+{"id":"who268","class":"reordered","heldout":true,"said":"问问春天，糖糖那边定了没有。","named":["春天","糖糖"],"recipients":["春天"],"ambiguous":false}
+{"id":"who269","class":"reordered","heldout":true,"said":"陽菜に、結衣の電話番号を聞いて。","named":["陽菜","結衣"],"recipients":["陽菜"],"ambiguous":false}
+{"id":"who270","class":"reordered","heldout":true,"said":"結衣に、陽菜の電話番号を聞いて。","named":["結衣","陽菜"],"recipients":["結衣"],"ambiguous":false}
+{"id":"who271","class":"reordered","heldout":true,"said":"Tell Jack that Nia is on the way.","named":["Jack","Nia"],"recipients":["Jack"],"ambiguous":false}
+{"id":"who272","class":"reordered","heldout":true,"said":"Tell Nia that Jack is on the way.","named":["Nia","Jack"],"recipients":["Nia"],"ambiguous":false}
+{"id":"who273","class":"reordered","heldout":true,"said":"Ask Leo whether Sam or Owen has the keys.","named":["Leo","Sam","Owen"],"recipients":["Leo"],"ambiguous":false}
+{"id":"who274","class":"reordered","heldout":true,"said":"Ask Sam whether Owen or Leo has the keys.","named":["Sam","Owen","Leo"],"recipients":["Sam"],"ambiguous":false}
+{"id":"who275","class":"reordered","heldout":true,"said":"Ask Owen whether Leo or Sam has the keys.","named":["Owen","Leo","Sam"],"recipients":["Owen"],"ambiguous":false}
+{"id":"who276","class":"four_names","heldout":false,"said":"问问小周、阿默和莉莉，周末聚会谁带饮料。","named":["小周","阿默","莉莉","周末"],"recipients":["小周","阿默","莉莉"],"ambiguous":false}
+{"id":"who277","class":"four_names","heldout":false,"said":"跟老陈说，大刘、小雨和阿杰都到了。","named":["老陈","大刘","小雨","阿杰"],"recipients":["老陈"],"ambiguous":false}
+{"id":"who278","class":"four_names","heldout":false,"said":"告诉王姐，芳芳、老孙和小美都说不来了，就别等了。","named":["王姐","芳芳","老孙","小美"],"recipients":["王姐"],"ambiguous":false}
+{"id":"who279","class":"four_names","heldout":false,"said":"小林、团子、豆包和胖虎我都已经通知过了。","named":["小林","团子","豆包","胖虎"],"recipients":[],"ambiguous":false}
+{"id":"who280","class":"four_names","heldout":false,"said":"问问阿强，阳光、晚安和白云那三只猫谁喂过了。","named":["阿强","阳光","晚安","白云"],"recipients":["阿强"],"ambiguous":false}
+{"id":"who281","class":"four_names","heldout":false,"said":"帮我分别问问老孙、王姐和阿杰，顺便告诉他们小美生病了。","named":["老孙","王姐","阿杰","小美"],"recipients":["老孙","王姐","阿杰"],"ambiguous":false}
+{"id":"who282","class":"four_names","heldout":false,"said":"夏目と健太に、美咲と翔太も来ると伝えて。","named":["夏目","健太","美咲","翔太"],"recipients":["夏目","健太"],"ambiguous":false}
+{"id":"who283","class":"four_names","heldout":false,"said":"田中さん、拓海、ユキ、ハルのうち、ハルにだけ聞いて。","named":["田中","拓海","ユキ","ハル"],"recipients":["ハル"],"ambiguous":false}
+{"id":"who284","class":"four_names","heldout":false,"said":"さくらとなつの写真を、田中さんと美咲に送っておいて。","named":["さくら","なつ","田中","美咲"],"recipients":["田中","美咲"],"ambiguous":false}
+{"id":"who285","class":"four_names","heldout":false,"said":"Ask Tom, Lena and Ray whether Ben is joining.","named":["Tom","Lena","Ray","Ben"],"recipients":["Tom","Lena","Ray"],"ambiguous":false}
+{"id":"who286","class":"four_names","heldout":false,"said":"Tell Kai that Amo, Ben and Tom already left.","named":["Kai","Amo","Ben","Tom"],"recipients":["Kai"],"ambiguous":false}
+{"id":"who287","class":"four_names","heldout":false,"said":"I'll talk to Tom, Ray, Lena and Kai myself tomorrow.","named":["Tom","Ray","Lena","Kai"],"recipients":[],"ambiguous":false}
+{"id":"who288","class":"four_names","heldout":true,"said":"问问小吴、阿福和菲菲，谁能帮婷婷搬家。","named":["小吴","阿福","菲菲","婷婷"],"recipients":["小吴","阿福","菲菲"],"ambiguous":false}
+{"id":"who289","class":"four_names","heldout":true,"said":"告诉老郑，大鹏、小青和阿伟周六都来。","named":["老郑","大鹏","小青","阿伟"],"recipients":["老郑"],"ambiguous":false}
+{"id":"who290","class":"four_names","heldout":true,"said":"李姐、老冯、小慧和阿峰的生日都记一下，不用通知他们。","named":["李姐","老冯","小慧","阿峰"],"recipients":[],"ambiguous":false}
+{"id":"who291","class":"four_names","heldout":true,"said":"问问糖糖，彩虹、星星和天天这三个名字哪个好听。","named":["糖糖","彩虹","星星","天天"],"recipients":["糖糖"],"ambiguous":false}
+{"id":"who292","class":"four_names","heldout":true,"said":"跟婷婷和菲菲说，小吴和阿福晚点到。","named":["婷婷","菲菲","小吴","阿福"],"recipients":["婷婷","菲菲"],"ambiguous":false}
+{"id":"who293","class":"four_names","heldout":true,"said":"先问球球，米粒、元宝和糖糖都先别问。","named":["球球","米粒","元宝","糖糖"],"recipients":["球球"],"ambiguous":false}
+{"id":"who294","class":"four_names","heldout":true,"said":"陽菜、結衣、大輝の三人に、悠真の送別会のことを伝えて。","named":["陽菜","結衣","大輝","悠真"],"recipients":["陽菜","結衣","大輝"],"ambiguous":false}
+{"id":"who295","class":"four_names","heldout":true,"said":"佐藤さんにだけ聞いて。ソラ、ミオ、結衣には言わないで。","named":["佐藤","ソラ","ミオ","結衣"],"recipients":["佐藤"],"ambiguous":false}
+{"id":"who296","class":"four_names","heldout":true,"said":"ひかり、あおい、つばさ、みらいの中で、どの名前がいいと思う？","named":["ひかり","あおい","つばさ","みらい"],"recipients":[],"ambiguous":false}
+{"id":"who297","class":"four_names","heldout":true,"said":"Ask Jack and Nia whether Leo and Ivy have the tickets.","named":["Jack","Nia","Leo","Ivy"],"recipients":["Jack","Nia"],"ambiguous":false}
+{"id":"who298","class":"four_names","heldout":true,"said":"Tell Zoe that Sam, Owen and Jack say thanks.","named":["Zoe","Sam","Owen","Jack"],"recipients":["Zoe"],"ambiguous":false}
+{"id":"who299","class":"four_names","heldout":true,"said":"Don't tell Leo, Ivy, Sam or Nia about the surprise.","named":["Leo","Ivy","Sam","Nia"],"recipients":[],"ambiguous":false}
+{"id":"who300","class":"four_names","heldout":true,"said":"Ask June whether Rose and Dawn are coming in April.","named":["June","Rose","Dawn","April"],"recipients":["June"],"ambiguous":false}
