@@ -186,14 +186,14 @@ describe("the ask tool", () => {
     expect([...(first.got.handles ?? [])].sort()).toEqual([y.handle, z.handle].sort());
     // v4: the key is judged before eligibility (A7.5 before A7.9).
     expect(judge.calls).toHaveLength(1);
-    expect(JSON.parse(judge.calls[0]!.state)).toEqual({ said: "让阿默去问问明天的安排", who: "阿默" });
+    expect(JSON.parse(judge.calls[0]!.state)).toEqual({ said: "让阿默去问问明天的安排", who: "阿默", others: [] });
     await reply(first.runId, "是小林的阿默吗？");
     const second = await turn("对，小林的");
     expect(second.got.state).toBe("started");
     const e = (await db.query<{ id: string }>("select id from errands")).rows[0]!;
     expect((await readErrand(db, e.id))!).toMatchObject({ targetId: y.id, strong: false });
     // The judge was shown both turns' words, exactly as typed, and the name's typed text.
-    expect(JSON.parse(judge.calls[1]!.state)).toEqual({ said: "让阿默去问问明天的安排\n对，小林的", who: "阿默" });
+    expect(JSON.parse(judge.calls[1]!.state)).toEqual({ said: "让阿默去问问明天的安排\n对，小林的", who: "阿默", others: [] });
   });
 
   test("the started instruction is BOTH turns (fix round 1, I-2): its call seqs, and the full instruction the notes pass reads", async () => {
@@ -377,8 +377,9 @@ describe("the ask tool", () => {
     for (const [i, c] of cases.entries()) {
       const { got } = await turn(c.text);
       expect(got.state, c.text).toBe("started");
-      const state = JSON.parse(judge.calls[i]!.state) as { said: string; who: string };
-      expect(state, c.text).toEqual({ said: c.text, who: c.who });
+      const state = JSON.parse(judge.calls[i]!.state) as { said: string; who: string; others: string[] };
+      // J3b: one key judged each time (an owner's name typed is no key) — no others.
+      expect(state, c.text).toEqual({ said: c.text, who: c.who, others: [] });
       const e = (await db.query<{ id: string; target_id: string }>("select id, target_id from errands where state = 'drafting'")).rows;
       expect(e.map((r) => r.target_id), c.text).toEqual([c.target]);
       // The instruction stores the same id as its match.

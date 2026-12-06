@@ -325,7 +325,7 @@ describe("the walk: ask, hold, opening, P replies, X answers, P replies, X settl
 });
 
 describe("the owner route and consulting; the supplement", () => {
-  test("`owner`: X's post tagged, the errand consulting, an interim to A; P's reply meanwhile queues nothing; A's supplement clears it and posts tagged", async () => {
+  test("`owner`: X's post tagged, the errand consulting, an interim to A; P's reply meanwhile gets X's step (task R1a); A's supplement clears it and posts tagged", async () => {
     const { id, s } = await openCard();
     await reply(id, s, "我得看看阿丽能不能出一半油钱？");
     route = "owner";
@@ -335,10 +335,12 @@ describe("the owner route and consulting; the supplement", () => {
     expect((await runsOf(id)).filter((r) => r.status === "queued").map((r) => r.report)).toEqual(["interim"]);
     expect(await runWith("小周问你能不能出一半油钱。")).toBe(true);
     expect((await reportsTo(id)).map((r) => r.text)).toEqual(["小周问你能不能出一半油钱。"]);
-    // P's reply while consulting: stored tagged, nothing owed or queued.
+    // P's reply while consulting (task R1a, replacing N8's "queue nothing"): X's step, as on a card that is not consulting; the mark stays.
+    route = "reply";
     await reply(id, s, "不急，等你消息");
-    expect((await runsOf(id)).filter((r) => r.status === "queued")).toEqual([]);
-    expect(await owedOf(id)).toEqual([]);
+    expect((await runsOf(id)).filter((r) => r.status === "queued").map((r) => r.step)).toEqual(["step"]);
+    expect(await runWith("好的，有消息我告诉你。")).toBe(true);
+    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: "initiator" });
     // A's supplement, naming 小周: extended, its run admitted through personReach, posted tagged, consulting cleared, nothing queued for P.
     route = "reply";
     const got = await ask("跟小周说油钱我出一半");
@@ -550,11 +552,10 @@ describe("A's reply under a person report (F1's binding, the same `continues`)",
     await api(app, a, "POST", `/api/errands/${id}/end`, {});
     await idle();
     expect((await errandRow(id)).state).toBe("ended");
-    // X's final (owed at A's end) first: the thread's latest report, the one A's turn answers.
-    expect((await runsOf(id)).filter((r) => r.status === "queued").map((r) => r.report)).toEqual(["final"]);
-    expect(await runWith("小周还在等你定油钱怎么分。")).toBe(true);
+    // (Task R1c: the interim told A everything P said — A's end owes no final; the interim stays the thread's latest report, the one A's
+    // turn answers. Before R1c a final repeating it was owed here.)
+    expect((await runsOf(id)).filter((r) => r.status === "queued").map((r) => r.report)).toEqual([]);
     const report = (await reportsTo(id)).at(-1)!;
-    expect(report.text).toBe("小周还在等你定油钱怎么分。");
     const got = await ask("我出一半吧");
     expect(got.state).toBe("started");
     const made = (await db.query<{ id: string; target_id: string; target_kind: string }>("select id, target_id, target_kind from errands where owner_id = $1 and id <> $2", [a.id, id])).rows;
@@ -562,7 +563,7 @@ describe("A's reply under a person report (F1's binding, the same `continues`)",
     expect(await runWith("小周你好，关于油钱，阿丽说她出一半。")).toBe(true);
     const opening = lastRequest();
     for (const line of PERSON_OPENING_TASK) expect(opening.system).toContain(line);
-    expect(opening.all).toContain("小周还在等你定油钱怎么分");
+    expect(opening.all).toContain(report.text);
   });
 
   test("a turn naming another friend → an errand to that friend, not the bound thread", async () => {

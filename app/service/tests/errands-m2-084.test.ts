@@ -13,7 +13,7 @@ import { signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { CLAMPED, seedErrand, setOwed } from "./helpers/errands.ts";
-import { useApp } from "./helpers/harness.ts";
+import { truncateAll, useApp } from "./helpers/harness.ts";
 import { migrationBefore, undoAfter } from "./helpers/migrations.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
@@ -39,7 +39,13 @@ const up = async (): Promise<void> => {
   await runMigrations(url, { quiet: true });
   await undoAfter(url, NAME);
 };
-beforeAll(up);
+beforeAll(async () => {
+  // Rows another file's last test left (the database is emptied BEFORE each test): an errand to a person, a tagged message or a held
+  // supplement would make 086's / 087's Down refuse this file's rollback. harness.ts clears them at a file's end; this file does not
+  // depend on every other file having done so (seen failing only inside the whole folder's run, 2026-12-07).
+  await truncateAll(db, true);
+  await up();
+});
 afterAll(async () => {
   await runMigrations(url, { quiet: true });
 });

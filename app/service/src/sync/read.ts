@@ -2,7 +2,7 @@ import { socialCanSendMany, VISIBLE_JOIN, type ConversationType } from "../conve
 import type { Config } from "../config.ts";
 import { BUILT, type Built } from "../errands/basis.ts";
 import { m2Wire } from "../errands/deliver.ts";
-import { personSql } from "../errands/store.ts";
+import { personSql, reopenedSql } from "../errands/store.ts";
 import type { ErrandState, Side } from "../errands/types.ts";
 import { onSnapshot, type Db, type Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, notAcknowledgement, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
@@ -307,12 +307,13 @@ async function errandFields(
     idle: boolean;
     listening: boolean;
     consulting?: Side | null;
-    person: { ownerId: string; ownerName: string; agentName: string; openedAt: string | null; consulting: Side | null } | null;
+    person: { ownerId: string; ownerName: string; agentName: string; openedAt: string | null; consulting: Side | null; again: boolean } | null;
   }>(
     `select distinct on (e.conversation_id) e.conversation_id, e.id, e.state, e.initiator_id, e.target_id, e.next_side,
             (e.state = 'open' and e.idle_since is not null) as idle, (e.state = 'done' and coalesce(e.listening_until > now(), false)) as listening${m2 ? ", case when e.state = 'open' then e.consulting end as consulting" : ""},
             case when ${personSql("e")} then json_build_object('ownerId', e.owner_id, 'ownerName', coalesce(e.owner_name, pa.display_name),
-                 'agentName', coalesce(e.initiator_name, px.display_name), 'openedAt', e.opened_at, 'consulting', case when e.state = 'open' then e.consulting end) end as person
+                 'agentName', coalesce(e.initiator_name, px.display_name), 'openedAt', e.opened_at, 'consulting', case when e.state = 'open' then e.consulting end,
+                 'again', ${reopenedSql("e")} and e.owner_id = $1) end as person
        from errands e
        join memberships me on me.conversation_id = e.conversation_id and me.principal_id = $1 and me.left_seq is null
             and (me.role = 'observer' or (${personSql("e")} and e.target_id = $1))
@@ -323,11 +324,15 @@ async function errandFields(
     [me, ids],
   );
   for (const r of threads.rows) {
-    const fields = { id: r.id, state: r.state, initiatorId: r.initiator_id, targetId: r.target_id, nextSide: r.next_side, idle: r.idle, listening: r.listening };
-    const base = m2 ? { ...fields, consulting: r.consulting ?? null } : fields;
+    const p = r.person;
+    // Task R1b: a person card A was told was done and P answered again reads, for A, as it did: done (deliver.ts, A's card, the same).
+    const again = p !== null && p.again === true;
+    const fields = again
+      ? { id: r.id, state: "done" as const, initiatorId: r.initiator_id, targetId: r.target_id, nextSide: null, idle: false, listening: false }
+      : { id: r.id, state: r.state, initiatorId: r.initiator_id, targetId: r.target_id, nextSide: r.next_side, idle: r.idle, listening: r.listening };
+    const base = m2 ? { ...fields, consulting: again ? null : (r.consulting ?? null) } : fields;
     // P2: a person errand's fields (an Agent's errand: none of them — its field byte for byte as before): `targetKind`, A, X's name as
     // asked, when it expires (the opening's post + the lifetime) and whose owner is being consulted.
-    const p = r.person;
     thread.set(
       r.conversation_id,
       p === null
@@ -339,7 +344,7 @@ async function errandFields(
             ownerName: p.ownerName,
             agentName: p.agentName,
             expiresAt: p.openedAt === null ? null : new Date(Date.parse(p.openedAt) + lifetimeHours * 3_600_000).toISOString(),
-            consulting: p.consulting,
+            consulting: again ? null : p.consulting,
           },
     );
   }

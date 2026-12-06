@@ -107,14 +107,16 @@ const BY_CASCADE: ReadonlySet<string> = new Set(["errand_obligations"]);
  * is gone). Its other references (the outbox row, the report, the message it names) are deferred to the commit, so the children-first
  * order deletes those before the errands, as it does every other table.
  */
-async function truncateAll(db: Db): Promise<void> {
+export async function truncateAll(db: Db, once = false): Promise<void> {
   await db.tx(async (c) => {
     await c.query(`set local statement_timeout = '${HARNESS_STATEMENT_TIMEOUT}'`);
-    deleteOrder ??= tablesChildrenFirst(c).catch((e: unknown) => {
-      deleteOrder = null;
-      throw e;
-    });
-    const tables = await deleteOrder;
+    // (`once`: the table list is read for this call and not remembered — for a caller about to change the schema, errands-m2-084.)
+    if (!once)
+      deleteOrder ??= tablesChildrenFirst(c).catch((e: unknown) => {
+        deleteOrder = null;
+        throw e;
+      });
+    const tables = once ? await tablesChildrenFirst(c) : await deleteOrder!;
     if (tables.length === 0) return;
     // (The sequences OWNED by the tables emptied — what `restart identity` restarted: never the migrations table's.)
     const sequences = (
@@ -326,10 +328,14 @@ export function useApp(
     // message or a held supplement makes 086's and 087's Down refuse — a migration test that rolls back in its beforeAll would be refused
     // by rows that are none of its business (seen in the cloud's shards, 2026-12-06). A file that leaves such rows empties the errands
     // (and what hangs on them) as it goes. One cheap look for every file; a schema below 086 has no such column: nothing to do.
-    await database
-      ?.query("select exists (select 1 from errands where target_id = target_owner_id) or exists (select 1 from messages where errand_reply_of is not null) as found")
-      .then((r) => (r.rows[0]?.found === true ? database!.query("truncate errands cascade") : undefined))
-      .catch(() => undefined);
+    if (database) {
+      const left = await database
+        .query("select exists (select 1 from errands where target_id = target_owner_id) or exists (select 1 from messages where errand_reply_of is not null) as found")
+        .then((r) => r.rows[0]?.found === true, () => false); // (a schema below 086 has no such column: nothing to do)
+      // By the harness's own clean-up (children first): `truncate errands cascade` is refused by the obligations' guard, and a first
+      // version of this swallowed that refusal and cleaned nothing (2026-12-07).
+      if (left) await truncateAll(database, true);
+    }
     await database?.close();
     for (const [name, value] of previous) {
       if (value === undefined) delete process.env[name];

@@ -3,7 +3,8 @@ import { ME } from "../data/identities.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { drawnText } from "../ui/drawnText.js";
 import { PROPOSAL_ONLY } from "../data/viewmodel.js";
-import { agentContactsOf, iBlocked, incomingRequests, isObserved, socialEnds } from "./social.js";
+import { agentContactsOf, errandBanner, iBlocked, incomingRequests, isObserved, socialEnds } from "./social.js";
+import { QUESTION_ENDED } from "../data/errandCopy.js";
 
 export const entity = (state, id) => state.people[id] || state.agents[id] || null;
 /** Any Agent: mine, or someone else's in a group I am in. */
@@ -162,8 +163,17 @@ function socialBlock(state, conv) {
   if (conv.canSend?.ok !== false) return null;
   const reason = conv.canSend.reason;
   const watching = conv.myRole === "observer";
+  // An errand to a person in this conversation (S): the write rule above is the pair's (P and X), and a card is a ground of its own.
+  const card = conv.errand?.targetKind === "person" ? conv.errand : null;
+  // Task R2: A, watching S, may write there whenever the banner says the card is open (consulting or not) — the service admits A's words
+  // while A's card is open and tags them (person-thread.ts). Closed, the rule's answer stands, and the banner invites nothing.
+  if (watching && card && errandBanner(state, conv)?.end === true) return null;
+  // Task R3: P, in a conversation whose only ground was a person card (no ordinary way to X: `no_access` / `not_friends`), reads the card's
+  // own 「这个问题已经结束」 — never that a relationship changed, nothing of chatting or of the Agent. Another reason keeps its words.
+  const cardOnly = !watching && card && card.targetId === state.account?.id && (reason === "no_access" || reason === "not_friends");
   const text =
-    reason === "agent_deleted" ? AGENT_DELETED_TEXT
+    cardOnly ? `${QUESTION_ENDED}。`
+    : reason === "agent_deleted" ? AGENT_DELETED_TEXT
     : reason === "agent_unavailable" ? "这个 Agent 现在不可用。"
     : reason === "blocked" && !watching && iBlocked(state, socialEnds(state, conv).agentId) ? `你拉黑了${nameOf(state, socialEnds(state, conv).agentId)}。解除拉黑后才能再聊。`
     : watching ? "这段对话已结束，不能再发送消息。"

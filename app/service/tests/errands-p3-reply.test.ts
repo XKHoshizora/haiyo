@@ -141,16 +141,14 @@ describe("P's tagged reply (the send route takes errandReplyOf)", () => {
     expect(await owed(id)).toEqual([]);
   });
 
-  test("consulting: the reply is stored tagged and nothing else changes (P3 fix round 1, D), nothing owed or queued", async () => {
+  test("consulting: the reply is stored tagged and gets X's step as on a card that is not consulting (task R1a, replacing P3 fix round 1, D); the mark stays", async () => {
     const { id, s } = await openCard();
     await db.query("update errands set consulting = 'initiator' where id = $1", [id]);
     const res = await say(zhou, s, "我得想想", { errandReplyOf: id });
     expect(res.status).toBe(201);
     expect(await count("messages where conversation_id = $1 and errand_reply_of = $2 and sender_id = $3", [s, id, zhou.id])).toBe(1);
-    // (Fix round 1, D, review 5: the turns, `next_side` and idle as before the reply — no sweep reads it as anybody's lost turn.)
-    expect(await errandRow(id)).toMatchObject({ target_turns: 0, next_side: "target", consulting: "initiator" });
-    expect(await runsOf(id)).toEqual([]);
-    expect(await owed(id)).toEqual([]);
+    expect(await errandRow(id)).toMatchObject({ target_turns: 1, next_side: "initiator", consulting: "initiator" });
+    expect((await runsOf(id)).map((r) => [r.status, r.errand_step])).toEqual([["queued", "step"]]);
   });
 
   test("the duplicate send (same clientTxn): 200 duplicate, one message, one run, one count", async () => {

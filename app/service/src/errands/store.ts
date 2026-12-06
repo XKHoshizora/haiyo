@@ -213,6 +213,63 @@ export async function personReplied(q: Queryable, errandId: string): Promise<boo
   return rows[0]?.replied === true;
 }
 
+/**
+ * Task R1c: whether person errand `errandId` has NEWS for A — a tagged message of P's in S newer than what X's reports to A cover (the
+ * greatest endpoint of the initiator's reports, `upto_seq`; none written: from the start). THE test of whether a closing owes A a report:
+ * an interim or a final that already told A everything is never told again (a card ended or expired right after it writes no second
+ * report). Only P's words count: X's own words and A's are A's side. Called for a person errand ONLY (086's column). One statement.
+ */
+export async function personNews(q: Queryable, errandId: string): Promise<boolean> {
+  const { rows } = await q.query<{ news: boolean }>(
+    `select exists (select 1 from errands e join messages m on m.conversation_id = e.conversation_id and m.errand_reply_of = e.id and m.sender_id = e.target_id
+                     where e.id = $1
+                       and m.seq > coalesce((select max(coalesce(p.upto_seq, 0)) from errand_reports p where p.errand_id = e.id and p.side = 'initiator'), -1)) as news`,
+    [errandId],
+  );
+  return rows[0]?.news === true;
+}
+
+/**
+ * Task R1b, R1c: a further report of person errand `errandId` owed to A — `late`, beside whatever X owes, fixed to S's last seq (the late
+ * report reads from where X's reports reached, loaders.ts `coveredSince`) — when it has news (`personNews`) and none is owed already. Not
+ * capped by `lateReports`: a person card's later reports are bounded by its lifetime and the turns' fuse (each needs a reply of P's). A
+ * late report runs on an open or a done errand (never an ended one: the caller does not owe it there). True iff owed now.
+ */
+export async function owePersonLate(t: Tx, errandId: string): Promise<boolean> {
+  if (!(await personNews(t, errandId))) return false;
+  const { rowCount } = await t.query(
+    `insert into errand_owed (errand_id, side, kind, revision, upto_seq)
+     select e.id, 'initiator', 'late', e.revision, (select coalesce(max(m.seq), 0) from messages m where m.conversation_id = e.conversation_id)
+       from errands e
+      where e.id = $1 and e.state in ('open', 'done')
+        and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'late')
+     on conflict do nothing`,
+    [errandId],
+  );
+  return (rowCount ?? 0) > 0;
+}
+
+/**
+ * Task R1b: SQL, true for errand row `e` (an alias) that is a person card A was already told was DONE and P answered again (person-thread.ts
+ * `reopenSettled`): open with its `end_seq` kept (an open errand has none otherwise). A's card and A's sync read it `done` (已办完): what
+ * came after reaches A as reports. Only for a person errand (`personSql`), so an Agent's errand never reads it.
+ */
+export const reopenedSql = (e = "e"): string => `(${personSql(e)} and ${e}.state = 'open' and ${e}.end_seq is not null)`;
+
+/**
+ * Task R1b: a settled person card opened again by P's tagged reply (person-thread.ts, in the reply's transaction, under the errand's row):
+ * `open`, X's turn next (`countMessage` passes it), not idle, its settling's marks (`provisional`, `fuse`) cleared. `end_seq` is KEPT: an
+ * open errand has none otherwise, so it marks the card as one A was already told was done (`reopenedSql`: A's card and A's sync read it
+ * `done`), and it stays where the first final ended — a later report (`late`) covers what came after it. The card's version is raised by
+ * the caller (`bumpCard`). Here, with every other write of an errand's state (I3 step 7).
+ */
+export async function reopenSettled(t: Tx, errandId: string): Promise<void> {
+  await t.query(
+    "update errands set state = 'open', next_side = null, idle_since = null, provisional = false, fuse = null where id = $1 and state = 'done' and target_id = target_owner_id",
+    [errandId],
+  );
+}
+
 /** A side as a column prefix: only these two literals are ever spliced into SQL. */
 function prefix(side: Side): "initiator" | "target" {
   if (side !== "initiator" && side !== "target") throw new Error("errands: not a side");
@@ -795,20 +852,24 @@ export async function settleErrand(
   lifetimeHours: number,
   o: { provisional?: boolean; fuse?: Fuse; built?: Built; targetLine?: TargetLineCode | null; raised?: boolean } = {},
 ): Promise<boolean> {
-  const { rows } = await t.query(
+  const { rows } = await t.query<{ id: string; again: boolean }>(
     // Only a report can still run on a done errand: anything else owed goes with the settling. (P5: an errand to a person never listens —
     // a tagged reply after its card closed is refused, anything else P writes in S is ordinary chat no errand ever reads, R2-5.)
-    `with settled as (
+    // (Task R1b: `end_seq` is frozen once — an open errand has none, except a person card settled before and answered again, whose first
+    // endpoint stands: its later report reads from there; `again` says it was one, read from the row before this statement changed it.)
+    `with prior as (select end_seq is not null as again from errands where id = $1),
+     settled as (
        update errands set state = 'done', next_side = null, idle_since = null,
               listening_until = case when ${PERSON_SQL} then null else opened_at + make_interval(hours => $2) end,
-              end_seq = ${S_END}, provisional = $3, fuse = $4, consulting = null
+              end_seq = coalesce(end_seq, ${S_END}), provisional = $3, fuse = $4, consulting = null
         where id = $1 and state = 'open'
         returning id),
      owed as (delete from errand_owed o using settled where o.errand_id = settled.id and o.kind not in ('final', 'late'))
-     select id from settled`,
+     select settled.id, coalesce((select again from prior), false) as again from settled`,
     [id, lifetimeHours, o.provisional === true, o.fuse ?? null],
   );
   if (rows.length === 0) return false;
+  const again = rows[0]!.again;
   // (`o.raised`, I3 step 7: the commit raised the card version already — an extension's post — so it moves once.)
   if (o.raised !== true) await bumpVersion(t, id);
   // I3 step 4 (as `endErrand`): the settling closes the thread — both finals owed, B's line by how it settled (the far fuse, provisionally,
@@ -818,7 +879,8 @@ export async function settleErrand(
     // A's closing line by how the thread settled, written here and held until X's final or its refusal (one line a side: the final's
     // post adds no `done` beside it, `addReport`). For an errand that opened only (as the closing).
     const a: LineCode = o.fuse === "turns" ? "fuse_turns" : o.fuse === "hours" ? "fuse_hours" : o.provisional === true ? "provisional" : "done";
-    await t.query(
+    // (Task R1b: a person card settled again after P answered it — A read its closing line the first time; what came after is a report.)
+    if (!again) await t.query(
       `insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n)
        select e.id, e.owner_id, e.initiator_id, 'line', $2, 0 from errands e where e.id = $1 and e.opened_at is not null
        on conflict (errand_id, owner_id, kind, code, n) do nothing`,

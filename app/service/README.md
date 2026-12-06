@@ -4120,7 +4120,7 @@ so that nothing of an unsent errand shows on the other side.
 - `unjudgedVault` (`"send"` | `"exclude"`; `"send"`, the owner's ruling of 2026-11-29): a vault note the site's judgement model has never
   read (placed in the vault by hand, or made under 全部进保险箱) may be sent to it for an errand's checks (the notes pass and the reveals
   check; judged only, stored nowhere, shown to nobody), or is left out of them (then only the verbatim guard checks it).
-- `intentAt` (0.40), `typedAt` (0.70), `namedAt` (0.75), `revealsAt` (0.50) — the measured values — and `useAt`, `relatedAt`
+- `intentAt` (0.50), `typedAt` (0.70), `namedAt` (0.75), `revealsAt` (0.50) — the measured values — and `useAt`, `relatedAt`
   (`null`); each `null` or 0–1: the decision thresholds; `null` is a closed gate that never passes (an operator may set a measured one
   to `null` to close that judgement).
 - The routing thresholds (milestone 2, D2; measured on the route bench's tuning half, docs/acceptance/errands/calibration.md):

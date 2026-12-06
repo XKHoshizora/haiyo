@@ -42,9 +42,10 @@ export function ErrandQuestion({ msg, conv }) {
   const left = open ? questionLeft(conv) : null;
   // P's alone (the person asked), never A's; no button whose route answers 404 while the Agent social switch is off.
   const mine = !owner && errand?.targetId === state.account?.id && socialOn(state);
-  const declineOffered = open && mine;
+  // (Task R1b: a settled card — `done`, still answerable — offers no 不回答: P has answered it already.)
+  const declineOffered = open && mine && errand?.state !== "done";
   // 「回复这个问题」: whenever the composer's chip is not on for this open card.
-  const replyOffered = declineOffered && state.replyTo?.[conv.id] !== msg.question;
+  const replyOffered = open && mine && state.replyTo?.[conv.id] !== msg.question;
   const undoOffered = status === "declining" && mine;
   const failed = state.questions?.[conv.id]?.declineError;
   const refusal = open && failed?.errandId === msg.question ? socialErrorText(failed.error) : null;
@@ -80,7 +81,7 @@ export function ErrandQuestion({ msg, conv }) {
           <span className={`errand-foot-state${open || status === "pending" ? "" : " errand-ending"}`} role={status === "declining" ? "status" : undefined}>
             {foot}
           </span>
-          {(declineOffered || undoOffered) && (
+          {(replyOffered || declineOffered || undoOffered) && (
             <div className="errand-foot-actions">
               {replyOffered && <Btn onClick={() => actions.setReplyTo(conv.id, msg.question, { pressed: true })}>{REPLY_THIS}</Btn>}
               {declineOffered && (

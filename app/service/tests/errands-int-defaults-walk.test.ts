@@ -99,7 +99,7 @@ describe("walk 2 under the shipped errands defaults (the browser spec's configur
     const e = app.deps.config.errands;
     const shipped = loadConfig({ DATABASE_URL: "postgres://x.invalid/x", AUTH_SECRET: "test-secret-test-secret-test-secret-0000", PROVIDER_KEY_SECRET: "test-provider-key-secret-0000000000", APP_ORIGIN: "http://localhost:5173" }).errands;
     expect({ ...e, holdSeconds: shipped.holdSeconds, sweepMs: shipped.sweepMs }).toEqual(shipped);
-    expect([e.enabled, e.crossOwner, e.onlyOwners, e.intentAt, e.typedAt, e.namedAt, e.revealsAt, e.useAt, e.relatedAt]).toEqual([true, true, [], 0.4, 0.7, 0.75, 0.5, null, null]);
+    expect([e.enabled, e.crossOwner, e.onlyOwners, e.intentAt, e.typedAt, e.namedAt, e.revealsAt, e.useAt, e.relatedAt]).toEqual([true, true, [], 0.5, 0.7, 0.75, 0.5, null, null]);
   });
 
   it("the vault note pointed at is named and released; posted; Y's answer; X's report; done", async () => {

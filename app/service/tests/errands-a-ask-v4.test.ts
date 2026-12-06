@@ -132,7 +132,13 @@ describe("the ask tool over resolver v4", () => {
     judge.answer((state) => ({ intent: intentIs((JSON.parse(state) as { who: string }).who === "小林" ? 0.1 : 0.9) }));
     const second = await turn("小林的阿默");
     expect(second.got.state).toBe("started");
-    expect(judge.calls.map((c) => JSON.parse(c.state)).sort((p, q) => (p.who < q.who ? -1 : 1))).toEqual([{ said: "小林的阿默", who: "小林" }, { said: "小林的阿默", who: "阿默" }].sort((p, q) => (p.who < q.who ? -1 : 1)));
+    // J3b: each judgement sees the other key as typed.
+    expect(judge.calls.map((c) => JSON.parse(c.state)).sort((p, q) => (p.who < q.who ? -1 : 1))).toEqual(
+      [
+        { said: "小林的阿默", who: "小林", others: ["阿默"] },
+        { said: "小林的阿默", who: "阿默", others: ["小林"] },
+      ].sort((p, q) => (p.who < q.who ? -1 : 1)),
+    );
     expect(y.id).toBeTruthy();
   });
 
@@ -240,7 +246,7 @@ describe("the ask tool over resolver v4", () => {
     const yes = await turn(`对，就联系 @${bot.handle}`);
     // Its owner's policy is `ask`: the request is made, the instruction stored with both turns.
     expect(yes.got.state).toBe("needs_approval");
-    expect(JSON.parse(judge.calls.at(-1)!.state)).toEqual({ said: `请联系 @${bot.handle}，把过敏情况告诉它\n对，就联系 @${bot.handle}`, who: `@${bot.handle}` });
+    expect(JSON.parse(judge.calls.at(-1)!.state)).toEqual({ said: `请联系 @${bot.handle}，把过敏情况告诉它\n对，就联系 @${bot.handle}`, who: `@${bot.handle}`, others: [] });
     const rec = await lastRecord();
     expect(rec).toMatchObject({ turns: 2, strong: false, asked: [{ id: bot.id }] });
   });

@@ -524,6 +524,17 @@ export function judged(r: Reading, c?: Clarify): KeyRead[] {
     .map((k) => ({ ...k, ids: k.mapped, who: k.first }));
 }
 
+/**
+ * J3b (docs/design/2026-12-06-recipient-list-check.md, "Measured": reading (c)): what INTENT is shown beside `k` — the typed text (`who`) of
+ * the OTHER keys of `keys` (the keys this decision judges: `judged`, at most `JUDGED_MAX`), in their order (first occurrence), without
+ * `k` and without any text equal to `k`'s own `who`, each text once. Typed spans only: nothing about whom a key denotes (R2-2).
+ */
+export function othersOf(keys: readonly KeyRead[], k: KeyRead): string[] {
+  const out: string[] = [];
+  for (const o of keys) if (keyId(o) !== keyId(k) && o.who !== k.who && o.who !== "" && !out.includes(o.who)) out.push(o.who);
+  return out;
+}
+
 // ---------- decide
 
 export type Verdict = "pass" | "fail" | "unavailable";

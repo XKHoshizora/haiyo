@@ -376,7 +376,28 @@ describe("an ask that names only Agents is decided as before", () => {
     await db.query("update principals set name_changed_at = now() - interval '30 days'");
     expect((await turn("帮我问问阿默周六行吗")).got).toEqual({ state: "started" });
     expect(whos()).toEqual(["阿默"]);
+    // J3b: one key judged — no others.
+    expect(JSON.parse(judge.calls[0]!.state)).toEqual({ said: "帮我问问阿默周六行吗", who: "阿默", others: [] });
     expect(calls).toHaveLength(0);
+  });
+
+  test("J3b: a friend's name and an Agent's in one turn — each judgement sees the other as typed, in order; nothing of who either is", async () => {
+    await befriend(app, a, zhou);
+    await agentOf(a, "amo", "阿默");
+    await db.query("update principals set name_changed_at = now() - interval '30 days'");
+    judgeSays(["小周"]);
+    const said = "帮我问问阿默，小周周六来不来";
+    await turn(said);
+    expect(judge.calls.map((c) => JSON.parse(c.state))).toEqual([
+      { said, who: "阿默", others: ["小周"] },
+      { said, who: "小周", others: ["阿默"] },
+    ]);
+    // No handle, no type word (好友), no id.
+    for (const c of judge.calls) {
+      expect(c.state).not.toContain(zhou.handle);
+      expect(c.state).not.toContain("好友");
+      expect(c.state).not.toContain(zhou.id);
+    }
   });
 
   test("an Agent of the friend by its full handle: the friend's @handle inside it is no key — one judgement", async () => {

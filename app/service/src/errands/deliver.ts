@@ -12,7 +12,7 @@ import { personReachSql } from "./person-reach.ts";
 import { discoverableSql } from "../social/reach.ts";
 import { BUILT, toPersonBuilt, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
-import { lockErrand, oweFinal, personReplied, personSql, takeOwed } from "./store.ts";
+import { lockErrand, oweFinal, owePersonLate, personNews, personSql, takeOwed } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
 import type { DeliveryKind, EndCause, EndReason, ErrandCardM2, ErrandState, Fuse, LineCode, ReceivedCardM2, ReportKind, Side, VaultCardWire as FrozenVaultCardWire } from "./types.ts";
 
@@ -765,18 +765,35 @@ export async function closeOpenedErrand(t: Tx, errandId: string, o: { line: Targ
   if (!m2Wire(built)) return false;
   // (An errand to a person, migration 086: its target owner is the person — no second owner's final or line, N1. Read as store.ts
   // `personSql`, target_id = target_owner_id, so that this runs on a schema before 086 too.)
-  const { rows } = await t.query<{ two: boolean; person: boolean }>(
+  // (Task R1b: for a person errand, whether X's final was owed before — a card settled, answered again, closing again — and whether it is
+  // `done` now.)
+  const { rows } = await t.query<{ two: boolean; person: boolean; final?: boolean; done?: boolean }>(
     `select target_owner_id <> owner_id and target_id <> target_owner_id as two, ${personSql()} as person from errands where id = $1 and opened_at is not null`,
     [errandId],
   );
+  if (rows[0]?.person === true) {
+    const more = await t.query<{ final: boolean; done: boolean }>(
+      `select exists (select 1 from errand_obligations o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'final') as final, e.state = 'done' as done
+         from errands e where e.id = $1`,
+      [errandId],
+    );
+    Object.assign(rows[0], more.rows[0]);
+  }
   const e = rows[0];
   if (!e) return false;
   // S5 K2 (S4 re-review #7): the statement that ended or settled the errand (store.ts `endErrand` / `settleErrand`) raised the card version
   // in this transaction: B's line and the closing mark the push without raising it again — one raise a commit.
   await versionRaised(t, errandId);
   // P5 (N10): an errand to a person owes X's final only when the person replied — with no reply there is nothing to summarise, and A
-  // reads the ending's line alone (store.ts `personReplied`, asked only of a person errand: its column is 086's).
-  if (!e.person || (await personReplied(t, errandId))) await oweFinal(t, errandId, "initiator");
+  // reads the ending's line alone. Task R1c: only when P said something no report of X's covers yet (store.ts `personNews`, asked only of
+  // a person errand: its column is 086's) — an interim or a final that told A everything is not told again. Task R1b: a card whose final
+  // was owed already (settled before, answered again) owes the news as a `late` report instead, on a settled card only (a late report
+  // never runs on an ended one: an ending of such a card is told by its line).
+  if (!e.person) await oweFinal(t, errandId, "initiator");
+  else if (await personNews(t, errandId)) {
+    if (!e.final) await oweFinal(t, errandId, "initiator");
+    else if (e.done) await owePersonLate(t, errandId);
+  }
   if (e.two) {
     await oweFinal(t, errandId, "target");
     if (o.line !== null) await addTargetLine(t, errandId, o.line, built);
@@ -918,6 +935,8 @@ interface ErrandFacts {
   m2?: M2Facts;
   /** The integrated fix round, C (only once errands to a person are built; absent otherwise): the held supplement, or null. */
   supplement?: { text: string; holdUntil: string } | null;
+  /** Task R1b (with `supplement`): a person card A was told was done and P answered again (store.ts `reopenedSql`) — A reads it done. */
+  again?: boolean;
 }
 
 /**
@@ -926,7 +945,10 @@ interface ErrandFacts {
  */
 const HELD_SUPPLEMENT = `,
             (select json_build_object('text', x.held_text, 'holdUntil', x.hold_until) from errand_extensions x
-              where x.errand_id = e.id and x.revision = e.revision + 1 and x.held_text is not null and e.state = 'open') as supplement`;
+              where x.errand_id = e.id and x.revision = e.revision + 1 and x.held_text is not null and e.state = 'open') as supplement,
+            (e.target_id = e.target_owner_id and e.state = 'open' and e.end_seq is not null) as again`;
+// (The `again` item is store.ts `reopenedSql("e")` written out: this constant is built as the module loads, before store.ts's exports in
+// the import cycle are.)
 
 /** What milestone 2's cards read of the errand (`M2_FACTS`, one `json` column): the counts, the routing state and the summaries. */
 interface M2Facts {
@@ -1052,8 +1074,11 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
     switch (m.body.event) {
       case "errand": {
         if (actor !== e.initiator_id) continue;
+        // Task R1b: a person card A was told was done, answered again by P, reads 已办完 for A while X answers P (no 结束, no turn, no
+        // consulting): what comes of it reaches A as reports — unless A's own supplement is held on it (its preview needs the open card).
+        const again = e.again === true && (e.supplement === undefined || e.supplement === null);
         const card: ErrandCardWire = {
-          state: e.state,
+          state: again ? "done" : e.state,
           reason: shownReason(e),
           target: e.person ?? (e.card ? agentCardOf(e.card) : null),
           // Y's name as stored with the errand (seam 5; 某人 once Y is deleted): what names Y where `target` is null.
@@ -1069,7 +1094,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             ? { supplement: live && e.supplement !== null ? { text: e.supplement.text, holdUntil: new Date(e.supplement.holdUntil).toISOString() } : null }
             : {}),
         };
-        out.set(m.id, { ownerId: e.owner_id, card: e.m2 ? { ...card, ...ownerCardM2(e.m2) } : card });
+        out.set(m.id, { ownerId: e.owner_id, card: e.m2 ? { ...card, ...ownerCardM2(e.m2), ...(again ? { nextSide: null, consulting: null } : {}) } : card });
         break;
       }
       case "errand_received": {

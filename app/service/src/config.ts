@@ -611,7 +611,11 @@ const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
   sweepMs: whole(60_000, 1000, 3_600_000),
   vaultNamed: z.enum(["release", "ask"]).default("release"),
   unjudgedVault: z.enum(["send", "exclude"]).default("send"),
-  intentAt: threshold(0.4),
+  // Measured for the current INTENT (J3b, reading (c), hash 7c45482b1fb74402; calibration.md, intent). J3c, the controller's rule:
+  // the lowest step with zero wrong pass on the intent bench whose false recipients on the recipient bench are at most 5% (tuning
+  // half: 0 / 120 wrong pass, 4 / 50 wrong refusal; 2 / 141 recipients lost, 5 / 111 false ones passed). The held-out half was read at
+  // 0.35: at 0.50 its wrong refusals (I2) are NOT MEASURED — calibration.md's held-out section says so and every --check repeats it.
+  intentAt: threshold(0.5),
   useAt: threshold(),
   typedAt: threshold(0.7),
   namedAt: threshold(0.75),
