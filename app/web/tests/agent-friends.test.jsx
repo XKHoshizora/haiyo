@@ -153,6 +153,33 @@ describe("my Agent's friends, on its 「别人」 tab", () => {
     expect(empty.lane.getAgentFriends).toHaveBeenCalled();
   });
 
+  it("打开聊天 on a friend chat the sync has not brought yet waits for it and opens it — never 「找不到这个会话」 (review #19)", async () => {
+    let arrived = false;
+    await openApp({
+      sync: () => ({ ...syncOf(arrived ? [agentConv(A1, AG1), friendChat()] : [agentConv(A1, AG1)], arrived ? [wire(CHAT, 1, TUAN, "你好呀")] : [], principals), social: { enabled: true } }),
+      api: {
+        getModels: vi.fn(async () => MODELS),
+        listProviders: vi.fn(async () => ({ providers: [] })),
+        getUsage: vi.fn(async () => usageOf()),
+        listAgents: vi.fn(() => new Promise(() => {})),
+        getAgentContacts: vi.fn(async () => ({ policy: "contacts", picked: false, picks: [], rows: [], conversations: [] })),
+        getAgentFriends: vi.fn(async () => structuredClone(friendsOf())),
+        listAgentFriends: vi.fn(async () => structuredClone(friendsOf())),
+      },
+      handlers: { agents: () => ({ agents: [agentOf(AG1, { intro: "陪你规划旅行", model: { source: "site", id: "free-1" } })] }), models: () => MODELS, agentContacts: () => ({ mine: [], waiting: [] }) },
+    });
+    fireEvent.click(rail(/^Agent/));
+    await flush();
+    await click(within(document.querySelector(".list-col")).getByText("小助手", { selector: ".row-name" }));
+    await click(inMain().getByRole("tab", { name: "别人" }));
+    arrived = true;
+    await click(within(inMain().getByRole("region", { name: "小助手的好友" })).getByRole("button", { name: "打开聊天" }));
+    await flush();
+    await flush();
+    expect(toastText() ?? "").not.toMatch(/找不到这个会话/);
+    expect(document.querySelector(".main-col").textContent).toContain("你好呀");
+  });
+
   it("a layer that does not know the friends routes draws nothing of them", async () => {
     await openOthersTab({ api: { getAgentFriends: undefined, listAgentFriends: undefined } });
     expect(inMain().queryByRole("region", { name: "小助手的好友" })).toBeNull();

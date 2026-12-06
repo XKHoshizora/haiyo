@@ -48,6 +48,18 @@ export function friendErrorText(error, owner) {
   return socialErrorText(error);
 }
 
+/**
+ * Opens friend chat `conversationId`, or — when this client does not hold it yet (a friendship that began a moment ago: the answer came
+ * before the sync) — waits for it to arrive (`nav.opening`, as a new group's) and asks the sync now (review #19).
+ */
+function openFriendChat(state, dispatch, actions, conversationId) {
+  if (state.convs?.[conversationId]) dispatch({ type: "nav/openConv", convId: conversationId });
+  else {
+    dispatch({ type: "nav", patch: { opening: { convId: conversationId } } });
+    actions.syncNow();
+  }
+}
+
 /** What the service holds of my Agents' friendships (`GET /api/agent-friends`, or one Agent's): null until it answered, or when it cannot. */
 function useFriends(agentId = null) {
   const { state, actions } = useStore();
@@ -89,7 +101,7 @@ export function FriendOffer({ agent, owner, onLive }) {
   const received = row(held.received);
   const open = (conversationId) => {
     onLive?.();
-    dispatch({ type: "nav/openConv", convId: conversationId });
+    openFriendChat(state, dispatch, actions, conversationId);
   };
   const add = async () => {
     const res = await run("friend", () => actions.addAgentFriend(me.id, agent.id), (e) => friendErrorText(e, owner));
@@ -169,7 +181,7 @@ export function FriendOffer({ agent, owner, onLive }) {
  * When today's friend chats are used up, it says so, with no number.
  */
 export function AgentFriends({ agent }) {
-  const { dispatch, actions } = useStore();
+  const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
   const now = useNow();
   const [held, reload] = useFriends(agent.id);
@@ -222,7 +234,7 @@ export function AgentFriends({ agent }) {
                 <p className="muted">{friendSubline(f.friend.ownerName, f.lastAt, f.spentTodayMicro, now)}</p>
               </div>
               <div className="member-actions">
-                <Btn small onClick={() => dispatch({ type: "nav/openConv", convId: f.conversationId })}>{OPEN_CHAT}</Btn>
+                <Btn small onClick={() => openFriendChat(state, dispatch, actions, f.conversationId)}>{OPEN_CHAT}</Btn>
                 <Btn small disabled={busy !== null} onClick={() => act(`remove:${f.id}`, () => actions.removeAgentFriend(f.id), UNFRIENDED_TOAST)}>
                   {busy === `remove:${f.id}` ? "处理中…" : UNFRIEND}
                 </Btn>
