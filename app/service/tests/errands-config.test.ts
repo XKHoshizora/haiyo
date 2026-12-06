@@ -128,6 +128,7 @@ describe("ERRANDS", () => {
   test("the eleven measured thresholds default to their measured values, the others read null (a closed gate); each takes null or a number from 0 to 1", () => {
     const c = loadConfig({ ...base }).errands;
     const MEASURED = {
+      // Measured for INTENT_V2; J3b's INTENT (with `others`) is NOT MEASURED yet — calibrate-errands `UNMEASURED` says so on every --check.
       intentAt: 0.4,
       typedAt: 0.7,
       namedAt: 0.75,

@@ -95,10 +95,15 @@ describe("intent", () => {
     expect(await siteCalls()).toBe(3);
   });
 
-  test("the state is { said, who }: A's words unmarked and verbatim, and the typed text of the key asked about; ONE choice question, INTENT's eight options", async () => {
+  test("the state is { said, who, others } (J3b, reading c): A's words unmarked and verbatim, the typed text of the key asked about, the other keys as given; ONE choice question, INTENT's eight options", async () => {
     judge.answer(() => ({ intent: intentIs(0.9) }));
     await intent(deps(), owner, TEXT, WHO);
-    expect(judge.calls[0]!.state).toBe(JSON.stringify({ said: TEXT, who: "阿默" }));
+    // No other key given: others is [].
+    expect(judge.calls[0]!.state).toBe(JSON.stringify({ said: TEXT, who: "阿默", others: [] }));
+    await intent(deps(), owner, TEXT, WHO, { others: ["小林"] });
+    expect(judge.calls[1]!.state).toBe(JSON.stringify({ said: TEXT, who: "阿默", others: ["小林"] }));
+    judge.calls.splice(0);
+    await intent(deps(), owner, TEXT, WHO);
     expect(judge.calls[0]!.questions).toEqual([{ key: "intent", type: "choice", instructions: INTENT, options: INTENT_QUESTION.options }]);
     expect(Object.keys(judge.calls[0]!.questions[0]!.type === "choice" ? judge.calls[0]!.questions[0]!.options : {})).toEqual([
       "ask_contact",
@@ -112,7 +117,7 @@ describe("intent", () => {
     ]);
     // The owner's own 【】 stays as typed: nothing is marked any more.
     await intent(deps(), owner, "【小林】让阿默去", "阿默");
-    expect(JSON.parse(judge.calls[1]!.state)).toEqual({ said: "【小林】让阿默去", who: "阿默" });
+    expect(JSON.parse(judge.calls[1]!.state)).toEqual({ said: "【小林】让阿默去", who: "阿默", others: [] });
   });
 
   test("a failed, cut-off or malformed choice answer is no answer: unavailable, never a pass nor a no", async () => {

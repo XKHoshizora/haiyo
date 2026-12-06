@@ -611,6 +611,9 @@ const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
   sweepMs: whole(60_000, 1000, 3_600_000),
   vaultNamed: z.enum(["release", "ask"]).default("release"),
   unjudgedVault: z.enum(["send", "exclude"]).default("send"),
+  // NOT MEASURED for the current INTENT (J3b, reading (c): `others` in its state): 0.4 was measured for the superseded INTENT_V2
+  // (calibration.md, hash ae77da28aa76af0e). The controller runs `--measure intent` and sets it before this ships;
+  // scripts/calibrate-errands.mjs `UNMEASURED` makes every --check say so until then.
   intentAt: threshold(0.4),
   useAt: threshold(),
   typedAt: threshold(0.7),

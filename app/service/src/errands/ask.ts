@@ -31,6 +31,7 @@ import {
   keyId,
   keysOf,
   namedByStoredKeys,
+  othersOf,
   read,
   type Reading,
   type RowKeys,
@@ -962,10 +963,11 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   if (!reading.veto && keys.length > 0 && keys.length <= JUDGED_MAX) {
     // No threshold, no call: nothing is reserved for calls that would not be made.
     if (config.errands.intentAt === null) return { state: "unavailable", reason: "judge" };
-    // R-k: every call of this decision reserved before any is sent; then one `intent` per key, `who` its typed text.
+    // R-k: every call of this decision reserved before any is sent; then one `intent` per key, `who` its typed text and (J3b, reading c)
+    // `others` the typed text of the other keys judged here.
     if (!(await reserveIntent(deps, run.ownerId, keys.length))) return { state: "unavailable", reason: "judge" };
     for (const k of keys) {
-      const v = await intentScored(deps, run.ownerId, said, k.who, { reserved: true });
+      const v = await intentScored(deps, run.ownerId, said, k.who, { reserved: true, others: othersOf(keys, k) });
       verdicts.set(keyId(k), v.verdict === "yes" ? "pass" : v.verdict === "no" ? "fail" : "unavailable");
       if (v.score !== null) scores.set(keyId(k), v.score);
       if (v.verdict === "unavailable") break;
