@@ -1,4 +1,5 @@
 import { nextSiteMidnight, siteDay } from "../accounts/store.ts";
+import { personZone } from "../accounts/zone.ts";
 import type { AgentRow } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import { resolveModel } from "../models/resolve.ts";
@@ -571,9 +572,11 @@ async function dreamRoom(deps: PipelineDeps, ctx: DreamContext, by: AgentRow, ro
   );
   const read = new Map(notes.map((n) => [n.note.id, n.updatedAt]));
   const now = new Date(deps.now());
+  // (Task TZ: the notes' dates and "today" in the owner's own zone — the memory is theirs —, never the accounting day's.)
+  const zone = await personZone(db, ownerId);
   const input = conversion
-    ? convertInput(notes, room.kind, conversion.language, now, config.siteTimezone)
-    : dreamInput(notes, room.kind, fresh, room.kind === "owner" ? config.memory.roomOwner : config.memory.roomSelf, now, config.siteTimezone, await getMemoryLanguage(db, ownerId));
+    ? convertInput(notes, room.kind, conversion.language, now, zone)
+    : dreamInput(notes, room.kind, fresh, room.kind === "owner" ? config.memory.roomOwner : config.memory.roomSelf, now, zone, await getMemoryLanguage(db, ownerId));
   if (input.refs.size === 0) return "done";
   if (conversion) conversion.tally.rooms++;
 

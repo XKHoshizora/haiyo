@@ -14,7 +14,7 @@ import { wireWhispers, type WireOptions, type WireWhisper } from "../whispers/wi
 
 /** What sync and catch-up read by: the site models' labels (messages), the site's time zone and `WHISPERS` (whispers). */
 export type SyncConfig = ReadConfig & Pick<Config, "siteTimezone" | "whispers" | "social" | "errands">;
-const wireOptions = (config: SyncConfig): WireOptions => ({ timeZone: config.siteTimezone, elsewhereTtlHours: config.whispers.elsewhereTtlHours });
+const wireOptions = (config: SyncConfig): WireOptions => ({ elsewhereTtlHours: config.whispers.elsewhereTtlHours });
 
 /** How many of the newest visible messages per conversation `GET /api/sync` returns. */
 export const SYNC_MESSAGES_PER_CONVERSATION = 30;
