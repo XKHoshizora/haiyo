@@ -93,8 +93,12 @@ export interface ToolRun {
   readonly limit: number;
 }
 
-/** The status a tool's work shows while a reply runs tools (`web`: the web search, only for a run offered it; `image`: a picture being made). */
-export type Activity = "search" | "file" | "time" | "web" | "ask" | "image";
+/**
+ * The status a tool's work shows while a reply runs tools (`web`: the web search, only for a run offered it; `image`: a picture being
+ * made). `picture` is no tool's kind: a picture is made and stored, the reply not posted yet — said by the worker once the picture's call
+ * ends carrying it, until the reply ends or another tool's kind replaces it (worker.ts).
+ */
+export type Activity = "search" | "file" | "time" | "web" | "ask" | "image" | "picture";
 
 /**
  * What a tool call gave: its output (JSON-serialisable), for the model; and, for what the reply keeps of it

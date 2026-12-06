@@ -23,9 +23,9 @@ export const PICTURE_BOX_AFTER_MS = 1000;
 export const PICTURE_WATCHED_MS = 300;
 
 /**
- * The box's fade when the drawing ends (the run's push says no tool runs any more), in ms: the reduced-motion arrival's length — long
- * enough not to read as a flash, short enough not to linger over the Agent's words. Until the service says whether a picture was made,
- * the box leaves either way; a picture that then lands takes its place again (`usePictureArrival`).
+ * The box's fade when the drawing ends without a picture (the run's push says no tool runs, not `picture`), in ms: the reduced-motion
+ * arrival's length — long enough not to read as a flash, short enough not to linger over the Agent's words. (A picture that lands anyway
+ * — a service that never says `picture` — takes the box's place again: `usePictureArrival`.)
  */
 export const PICTURE_BOX_LEAVE_MS = 200;
 

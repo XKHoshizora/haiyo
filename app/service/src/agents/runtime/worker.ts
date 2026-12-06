@@ -806,10 +806,13 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let carrying: boolean | "note" = false;
     /** What the tools that ran looked up, for the reply's message. */
     const looked = new LookedUp();
-    /** What the reply's status says now: the kind of the tool that is running, or nothing. */
+    /**
+     * What the reply's status says now: the kind of the tool that is running, or nothing — or `picture` once a picture is stored, which
+     * nothing quiets: it stays until the reply ends or another tool's kind replaces it (the reader keeps the picture's place).
+     */
     let shown: Activity | null = null;
     const quiet = (): void => {
-      if (shown === null) return;
+      if (shown === null || shown === "picture") return;
       shown = null;
       port.activity(run, null);
     };
@@ -980,6 +983,12 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
             } else {
               if (ran.outcome.carries === true) carrying = true;
               else if (ran.outcome.carries === "note" && carrying === false) carrying = "note";
+              // The picture's call ended with a picture stored: the status says so (`picture`) in place of the quiet the next call
+              // would bring — the frame it replaces, so a reply that draws is told as many frames as before.
+              if (ran.outcome.carries === true && kind === "image" && shown !== "picture") {
+                shown = "picture";
+                port.activity(run, "picture");
+              }
               const framing = estimateTokens(JSON.stringify({ id: toolCall.id, name: toolCall.name, output: "" }), toolRatio);
               try {
                 output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, weightWithin(Math.max(0, left - framing), toolRatio)));

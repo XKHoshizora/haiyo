@@ -70,6 +70,7 @@
   @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
   @media (prefers-reduced-motion: reduce) { .dots i { animation: none; } }
   .foot { margin-top: 26px; font-size: 13px; color: var(--ink-3); }
+  .note { margin: 0; font-size: 12.5px; color: var(--ink-3); }
 
   /* The picture's frame, as the app draws a picture in a reply (styles.css .attachment-image). */
   .attachment-image { width: 200px; max-width: 100%; border-radius: 12px; overflow: hidden; background: var(--surface-solid); margin: 0; }
@@ -107,14 +108,15 @@
 <body>
 <main>
   <h1>画图等待效果</h1>
-  <p class="intro">Agent 画图时，聊天里图片要出现的位置先放一个方框，里面的小圆点轻轻起伏；下面一行字说正在画。画图这一步结束时方框淡出（这时网页还不知道画没画成）；回复带着图片到达时，图片出现在原来方框的位置，圆点散开，图片从微微模糊变清楚。下面三种圆点效果同时演示：先等 6 秒，再显出图片。</p>
+  <p class="intro">Agent 画图时，聊天里图片要出现的位置先放一个方框，里面的小圆点轻轻起伏；下面一行字说正在画。画好后方框留着；回复带着图片到达时，图片就在方框里出现，圆点散开，图片从微微模糊变清楚。没画成时，画图一结束方框就淡出。下面三种圆点效果同时演示：先等 6 秒，再显出图片。</p>
   <div class="controls">
     <button type="button" id="replay">重播</button>
     <label><input type="checkbox" id="wide"> 图片是横的（演示形状和方框不一样时）</label>
     <label><input type="checkbox" id="reduced"> 减少动态效果（系统设置里开了时的样子）</label>
+    <label><input type="checkbox" id="notmade"> 演示没画成</label>
   </div>
   <div class="panels" id="panels"></div>
-  <p class="foot">真实使用中：画了 30 秒还没好时，那行字会改成「比平时久一点，还在画」；没画成时，方框同样在画图结束时淡出，回复里只留原来那行「没画成」的小字。</p>
+  <p class="foot">真实使用中：画了 30 秒还没好时，那行字会改成「比平时久一点，还在画」；没画成时，回复里只留原来那行「没画成」的小字。</p>
 </main>
 <script type="module">
 // ───── ui/dotField.js, verbatim ─────
@@ -331,7 +333,7 @@ export function drawDots(ctx, grid, { pattern, t, color, dpr = 1, away = null })
 // ───── the demo: one wait and one arrival per pattern, by the component's rules (app/web/src/ui/PictureWait.jsx) ─────
 /** How long the demo waits before the picture lands (the owner's ~6 s; a real picture takes about 15–30 s). */
 const WAIT_MS = 6000;
-/** When the drawing itself ends within the wait: the box fades away, and the reply's words are written (they come after the picture is made). */
+/** When the drawing itself ends within the wait: the reply's words are written (they come after the picture is made); the box stays if it was made. */
 const DRAWN_MS = 4800;
 /** The same caps as the component: at most 2 device pixels a CSS px; the box at a picture's size (280 px with columns). */
 const DPR_MAX = 2;
@@ -450,11 +452,11 @@ function dotsOn(canvas, shape) {
 }
 
 /**
- * One panel, as the chat does it: the reply's waiting box, its line and its bubble; when the drawing ends the box fades away (the web is
- * not told yet whether a picture was made) and the Agent's words are written; when the reply lands, its picture takes the box's place and
- * shape and, once decoded, shows through the dots.
+ * One panel, as the chat does it: the reply's waiting box, its line and its bubble; when the drawing ends the Agent's words are written —
+ * a picture made (the run says `picture`) keeps the box, and when the reply lands the picture takes its place and shape and, once decoded,
+ * shows through the dots; a picture not made fades the box away, and the reply lands with the quiet line of a picture not made.
  */
-function play(panel, spec, wide) {
+function play(panel, spec, wide, made) {
   panel.stop?.();
   panel.innerHTML = "";
   const head = document.createElement("div");
@@ -476,11 +478,13 @@ function play(panel, spec, wide) {
   const timers = [];
   const running = [dotsOn(box.querySelector("canvas"), shape)];
 
-  // The drawing ends: no stage line, the box fades out (PICTURE_BOX_LEAVE_MS, 200 ms) and goes; the reply's words are being written.
+  // The drawing ends: no stage line; the reply's words are being written. Made: the box stays. Not made: it fades out
+  // (PICTURE_BOX_LEAVE_MS, 200 ms) and goes.
   timers.push(setTimeout(() => {
     stage.remove();
-    box.setAttribute("data-leaving", "");
     bubble.innerHTML = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> 正在回复…';
+    if (made) return;
+    box.setAttribute("data-leaving", "");
     timers.push(setTimeout(() => {
       running[0].stop();
       box.remove();
@@ -490,12 +494,22 @@ function play(panel, spec, wide) {
   // The reply lands with its picture: in the box's place and shape, its dots breathing until it is decoded; then its own shape, and it
   // shows through the dots.
   timers.push(setTimeout(async () => {
+    if (!made) {
+      bubble.textContent = "这张没画成，换个说法再试试？";
+      const note = document.createElement("p");
+      note.className = "note";
+      note.textContent = "服务商拒绝";
+      reply.append(note);
+      return;
+    }
     const figure = document.createElement("figure");
     figure.className = "attachment-image";
     figure.setAttribute("data-arrival", "waiting");
     figure.style.width = `${BOX}px`;
     figure.innerHTML = `<div class="image-open" style="aspect-ratio: ${BOX} / ${BOX}"><img alt="一张示意图：雨后的山谷"><canvas class="picture-dots" aria-hidden="true"></canvas></div>`;
-    reply.insertBefore(figure, bubble);
+    // In the box's place: the same frame, and the dots go on (one clock).
+    box.replaceWith(figure);
+    running[0].stop();
     bubble.textContent = "画好了：雨后的山谷，太阳快落山了。";
     const frame = figure.querySelector(".image-open");
     const img = figure.querySelector("img");
@@ -535,11 +549,13 @@ for (const p of panels) p.className = "panel";
 const replay = () => {
   document.body.classList.toggle("reduced", document.getElementById("reduced").checked);
   const wide = document.getElementById("wide").checked;
-  PANELS.forEach((spec, i) => play(panels[i], spec, wide));
+  const made = !document.getElementById("notmade").checked;
+  PANELS.forEach((spec, i) => play(panels[i], spec, wide, made));
 };
 document.getElementById("replay").addEventListener("click", replay);
 document.getElementById("wide").addEventListener("change", replay);
 document.getElementById("reduced").addEventListener("change", replay);
+document.getElementById("notmade").addEventListener("change", replay);
 replay();
 </script>
 </body>

@@ -1,8 +1,8 @@
 // While an Agent draws a picture (pictures in chat), the place the picture will land: a box of the site picture's shape with dots
 // moving in it (ui/dotField.js), and under it the drawing's stage in the page's status style, a soft sheen crossing its words
-// (pages/AgentChatBits.jsx says which and when; the box fades away when the drawing ends). When the reply then lands with its picture, the
-// picture takes the box's place and shape until it is decoded and then shows through the dots (`usePictureArrival`, pages/Messages.jsx) —
-// only the picture whose waiting the reader watched.
+// (pages/AgentChatBits.jsx says which and when; the box stays once the picture is made, and fades away when the drawing ends without
+// one). When the reply lands with its picture, the picture takes the box's place and shape until it is decoded and then shows through
+// the dots (`usePictureArrival`, pages/Messages.jsx) — only the picture whose waiting the reader watched.
 // What it costs: one canvas, one value per dot per frame, at most 2 device pixels a CSS px; frames only while the box is on screen and the
 // tab is shown, none once the picture has settled, and none at all under reduced motion (a still grid; the picture then fades in).
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";

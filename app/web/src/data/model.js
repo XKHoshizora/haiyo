@@ -1747,8 +1747,11 @@ function wireRun(run) {
 
 const isActive = (status) => status === "queued" || status === "running";
 
-/** The kinds of a tool's work a running reply's status may say (a `run` push's `activity`; `ask`: an errand, 托办); anything else is none. */
-const ACTIVITIES = new Set(["search", "file", "time", "web", "ask", "image"]);
+/**
+ * The kinds of a tool's work a running reply's status may say (a `run` push's `activity`; `ask`: an errand, 托办; `image`: a picture being
+ * made; `picture`: no tool's — a picture is made and stored, the reply not posted yet); anything else is none.
+ */
+const ACTIVITIES = new Set(["search", "file", "time", "web", "ask", "image", "picture"]);
 const isActivity = (value) => typeof value === "string" && ACTIVITIES.has(value);
 
 /** Whether a message of the conversation's Agent after `since` is held (or shown in a detached window). */

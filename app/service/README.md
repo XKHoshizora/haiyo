@@ -4652,8 +4652,8 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // a group: another member's Agent `agentId` is replying, cannot reply now, or
                                         // shows nothing (Replies, In a group)
                                         // any of the three, while a reply runs tools: also "activity": "search" | "file"
-                                        // | "time" — what the tool now running does — or null once the model writes again
-                                        // (below)
+                                        // | "time" | "web" | "ask" | "image" — what the tool now running does — or null once
+                                        // the model writes again; "picture" once a picture is stored (below)
 { "type": "delta", "conversationId": "…", "runId": "…", "text"?: "…", "reasoning"?: "…" }
                                         // the next piece of the reply being generated: append it to the "replying"
                                         // bubble; the posted `message` replaces the bubble
@@ -4684,8 +4684,10 @@ reconnect, `GET /api/conversations/:id/run` (an Agent's own conversation) says w
 text so far is not sent again; the posted message follows), and `GET /api/conversations/:id/runs` what a group shows.
 
 While a reply runs tools (Agents and runs, Tools in a reply) its `run` comes again whenever what it is doing changes, with
-`activity`: as a tool starts, the kind of its work — `"search"` (the chat history), `"file"`, `"time"`, `"web"` (the web search) —, and `null` as
-soon as the model is called again (and once the reply ends, if a tool was the last thing shown). The Agent's owner gets
+`activity`: as a tool starts, the kind of its work — `"search"` (the chat history), `"file"`, `"time"`, `"web"` (the web search), `"ask"` (an errand),
+`"image"` (a picture being made) —, and `null` as soon as the model is called again (and once the reply ends, if a tool was the
+last thing shown) — but once a picture is stored, `"picture"` (made, the reply not posted yet) instead of that `null`, until the reply
+ends or another tool's kind replaces it: a reader keeps the picture's place. The Agent's owner gets
 it with the Run (`running`), in its own conversation and in a group alike (where nothing else of the reply streams); in a
 group every other current member gets it with `agentId` and `"state": "replying"` — only while that is the Agent's state
 there. Only the kind: never which tool, its words, its input or what it gave. A frame without `activity` says nothing of
@@ -5719,7 +5721,8 @@ comes, a later round's after a paragraph break, and is posted as one reply — b
 first tool call, which is posted at once as its acknowledgement (below); reasoning likewise, cut at 32 000 characters
 as always. While a tool runs, the reply's status says what kind of work it
 is (`activity`, its kind from the offer, `ToolRun.kinds`: told as the tool starts, again only when it changes, and none as
-soon as the model is called again; a tool with no kind shows none and clears what was shown: Wire shapes, Pushes); what
+soon as the model is called again; a tool with no kind shows none and clears what was shown — but a stored picture's `picture`,
+which only another tool's kind replaces: Wire shapes, Pushes); what
 the calls that ran and answered with something usable looked up goes with the posted reply (`lookups`, `found`,
 `queries`: Wire shapes, What a reply looked up — a reply whose tools ran none is posted as one offered none). One settlement for the reply: the rounds'
 summed usage, or, with any round unreported (the record then says `estimated`), the sum, per round, of its reported usage
@@ -6226,7 +6229,9 @@ stored) and posts it as the reply's `attachment` (Wire shapes, A reply's picture
   alone is shown** of a picture not made is the reply's `pictureNote` — in their own conversation also when the reply then says
   nothing or is stopped (a message with no text and the note, no words put in the Agent's mouth; the run ends `done` or `stopped`);
   a reply that then fails still fails, with its 重试, and in a group a reply with no words still posts nothing (its members would
-  read an empty message). While a picture is made the run's `activity` is `image`.
+  read an empty message). While a picture is made the run's `activity` is `image`; once the picture is stored it is `picture` (made,
+  the reply not posted yet) instead of `null`, until the reply ends or another tool's kind replaces it — the same number of frames as
+  before, so nothing more is read for it (each run frame reads its audience once, `announceRun`).
 - **Later turns.** The Agent's own earlier picture is TEXT in its history, never image content:
   `[图片 〔f3〕：按主人的话「…」画的]` — the run's file number and the first 30 characters of the owner's message (the record's
   `subject`) — only for a reader who may see that message: in a group, a run whose asker joined after it reads

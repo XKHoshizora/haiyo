@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 // Pictures in chat, the wait, over the real data layer with the fake transport: while my Agent's reply draws (`activity` image) its
-// waiting box shows in the bubble — after a second of drawing, its stage line under it —, leaves with a short fade when the drawing ends
-// (the run's push says no tool runs), and a picture that then lands takes the box's place and shows through its dots; a quick refusal
-// never shows a box, a picture not made leaves nothing of it, and a picture of history is simply there. (jsdom has no canvas: the dots
-// draw nothing here; tests/picture-wait.test.js tests them.)
+// waiting box shows in the bubble — after a second of drawing, its stage line under it —; once the run says the picture is made
+// (`picture`) the box stays until the reply lands in it, and the picture shows through its dots; a drawing that ends without one (the
+// run's push says no tool runs) fades the box away; a quick refusal never shows a box, a picture not made leaves nothing of it, and a
+// picture of history is simply there. (jsdom has no canvas: the dots draw nothing here; tests/picture-wait.test.js tests them.)
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen } from "@testing-library/react";
 import { A1, AG1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, runOf, syncOf, wire } from "./fixtures.js";
 import { click, elapse, flush, goChats, goContacts, installBrowser, openApp, push } from "./harness.jsx";
-import { forgetRevealed } from "../src/pages/AgentChatBits.jsx";
+import { activityLine, forgetRevealed } from "../src/pages/AgentChatBits.jsx";
+import * as M from "../src/data/model.js";
 import { REVEAL_MS } from "../src/ui/dotField.js";
 import { PICTURE_BOX_LEAVE_MS } from "../src/ui/pictureTiming.js";
 
@@ -56,7 +57,7 @@ const stored = (seq) => list().querySelector(`li[data-msg="m${seq}"]`);
 const runPush = (transport, fields = {}) => push(transport, { type: "run", conversationId: A1, run: runOf(R1, "running"), ...fields });
 
 describe("while a picture is drawn", () => {
-  it("the box shows after a second of drawing with its stage line, says when it takes longer, leaves when the drawing ends, and the picture that lands takes its place and shows through the dots", async () => {
+  it("the box shows after a second of drawing with its stage line, says when it takes longer, leaves when the drawing ends without `picture`, and a picture that lands anyway takes its place and shows through the dots", async () => {
     const { transport } = await openChat();
     await runPush(transport);
     await runPush(transport, { activity: "image" });
@@ -77,7 +78,7 @@ describe("while a picture is drawn", () => {
     expect(list().querySelector(".picture-sheen").getAttribute("aria-hidden")).toBe("true");
     await elapse(29_000);
     expect(stage()).toBe("比平时久一点，还在画");
-    // The drawing is over (the run's push says no tool runs: the model writes again), whether a picture was made or not: no stage any
+    // The drawing is over and the run does not say `picture` (the run's push says no tool runs: the model writes again): no stage any
     // more, and the box leaves with a short fade — it does not wait for the reply.
     await runPush(transport, { activity: null });
     expect(stage()).toBeNull();
@@ -97,6 +98,44 @@ describe("while a picture is drawn", () => {
     await elapse(REVEAL_MS + 300);
     expect(figure.hasAttribute("data-arrival")).toBe(false);
     expect(figure.querySelector("canvas")).toBeNull();
+  });
+
+  it("a picture made (the run says `picture`): the box stays, breathing, through the Agent's words and any other tool — no stage line — and the picture lands in it", async () => {
+    const { transport } = await openChat();
+    await runPush(transport);
+    await runPush(transport, { activity: "image" });
+    await elapse(12_000);
+    expect(stage()).toBe("正在画图… 一般十几秒到半分钟");
+    // The picture is stored, the reply not posted yet: no collapse, no fade.
+    await runPush(transport, { activity: "picture" });
+    expect(box()).not.toBeNull();
+    expect(box().hasAttribute("data-leaving")).toBe(false);
+    expect(stage()).toBeNull();
+    expect(bubble().querySelector(".bubble").textContent.trim()).toBe("正在回复…");
+    await push(transport, { type: "delta", conversationId: A1, runId: R1, text: "画好了，一只淋雨的橘猫。" });
+    await elapse(3000);
+    // Another tool after it, and its end: the box keeps its place.
+    await runPush(transport, { activity: "search" });
+    await runPush(transport, { activity: null });
+    await elapse(PICTURE_BOX_LEAVE_MS + 1000);
+    expect(box()).not.toBeNull();
+    expect(box().hasAttribute("data-leaving")).toBe(false);
+    // The reply lands: the picture takes the box's place, as the box gives way in the same moment — and shows through the dots.
+    await push(transport, { type: "message", message: wire(A1, 3, AG1, "画好了，一只淋雨的橘猫。", { attachment: still(3) }) });
+    expect(box()).toBeNull();
+    const figure = stored(3).querySelector("figure.attachment-image");
+    expect(figure.getAttribute("data-arrival")).not.toBeNull();
+    await flush();
+    expect(figure.getAttribute("data-arrival")).toBe("revealing");
+    await elapse(REVEAL_MS + 300);
+    expect(figure.hasAttribute("data-arrival")).toBe(false);
+  });
+
+  it("`picture` is a kind the page knows, and says nothing of its own in a bubble's line (a group's row reads 正在回复… as before)", () => {
+    expect(activityLine("picture")).toBeNull();
+    let m = M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 })], BASE, [...PRINCIPALS, agentPrincipal()]));
+    m = M.applyRun(m, A1, runOf(R1, "running"), { activity: "picture" });
+    expect(m.runs[A1].activity).toBe("picture");
   });
 
   it("a drawing refused within the first second never shows a box", async () => {
