@@ -145,10 +145,14 @@ describe("request logging", () => {
 
   it("every route with a path parameter takes an id or a number, except the attachment's name and the lookup's key (the log redacts those)", () => {
     const params = new Set(app.routeList.flatMap((r) => [...r.url.matchAll(/:([A-Za-z]+)/g)].map((m) => m[1]!)));
-    expect([...params].sort()).toEqual(["agentId", "changeId", "clientTxn", "decision", "hearsayId", "id", "kind", "name", "noteId", "personId", "principalId", "proposalId", "runId", "seq", "subjectId", "verb"].filter((p) => params.has(p)));
+    expect([...params].sort()).toEqual(["agentId", "changeId", "clientTxn", "decision", "exp", "hearsayId", "id", "kind", "name", "noteId", "personId", "principalId", "proposalId", "runId", "seq", "sig", "subjectId", "verb"].filter((p) => params.has(p)));
     // (decision, kind and verb are fixed words, not user text; clientTxn is a client-minted retry key, not user text, and redacted; the
-    // rest are ids and a sequence number.)
+    // rest are ids and a sequence number — but the signed avatar link's `exp` and `sig`, whose whole path the log writes as its prefix.)
     expect(app.routeList.filter((r) => r.url.includes(":clientTxn")).map((r) => r.url)).toEqual(["/api/conversations/:id/sent/:clientTxn", "/api/conversations/:id/sent/:clientTxn"]);
+    expect(app.routeList.filter((r) => r.url.includes(":sig")).map((r) => r.url)).toEqual(["/api/push/avatar/:kind/:id/:exp/:sig", "/api/push/avatar/:kind/:id/:exp/:sig"]);
+    expect(redactUrl("/api/push/avatar/p/00000000-0000-4000-8000-000000000001/1999999999/SIGNATURE?x=1", "/api/push/avatar/:kind/:id/:exp/:sig")).toBe("/api/push/avatar/[link]?[redacted]");
+    // (A path the router does not take — another case, a segment more — is written the same: a 404 logs no signature either.)
+    expect(redactUrl("/API/Push/Avatar/p/x/y/SIGNATURE/extra")).toBe("/api/push/avatar/[link]");
     expect(params.has("handle")).toBe(false);
     // Only the attachments route has a :name, and it is the one the log redacts.
     expect(app.routeList.filter((r) => r.url.includes(":name")).map((r) => r.url)).toEqual(["/api/attachments/:id/:name", "/api/attachments/:id/:name"]);
