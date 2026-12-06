@@ -188,7 +188,10 @@ export const questionHeadOwner = (n) => `${n.x} 替你问 ${n.y}`;
 /** While the card is open, how long P can still answer — rounded DOWN (49 hours left: 2 天), never a promise past its end. `ms`: what is left. */
 export function answerWithin(ms) {
   const hour = 3600_000;
-  if (ms >= 48 * hour) return `${Math.floor(ms / (24 * hour))} 天内可以回答`;
+  // Task R6: days are counted with a slack of one hour before flooring — a fresh card (71 h 59 m left) reads 3 天, 49 h reads 2 天; at most
+  // an hour more than is left is ever promised. Hours and minutes floor as before.
+  const days = Math.floor((ms + hour) / (24 * hour));
+  if (days >= 2) return `${days} 天内可以回答`;
   if (ms >= hour) return `${Math.floor(ms / hour)} 小时内可以回答`;
   return `${Math.max(1, Math.floor(ms / 60_000))} 分钟内可以回答`;
 }

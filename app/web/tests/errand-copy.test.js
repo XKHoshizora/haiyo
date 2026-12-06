@@ -90,10 +90,12 @@ describe("errandCopy", () => {
     expect(copy.cardTitlePerson({ ...n, yHandle: "" })).toBe("托办 · 小周");
     const H = 3600_000;
     expect(copy.answerWithin(72 * H)).toBe("3 天内可以回答");
-    // (Rounded DOWN, fix round 1 item 7: never a promise past the end — 49 hours left is 2 days.)
+    // (Rounded DOWN, fix round 1 item 7 — 49 hours left is 2 days; task R6: days with a slack of one hour before flooring, so a fresh card
+    // a minute old still reads 3 天 and at most an hour more than is left is promised.)
     expect(copy.answerWithin(49 * H)).toBe("2 天内可以回答");
     expect(copy.answerWithin(48 * H)).toBe("2 天内可以回答");
-    expect(copy.answerWithin(48 * H - 1)).toBe("47 小时内可以回答");
+    expect(copy.answerWithin(48 * H - 1)).toBe("2 天内可以回答");
+    expect(copy.answerWithin(47 * H - 1)).toBe("46 小时内可以回答");
     expect(copy.answerWithin(H + 1)).toBe("1 小时内可以回答");
     expect(copy.answerWithin(H)).toBe("1 小时内可以回答");
     expect(copy.answerWithin(H - 1)).toBe("59 分钟内可以回答");
