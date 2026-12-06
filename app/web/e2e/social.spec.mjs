@@ -31,6 +31,20 @@ async function targetsAre44(scope) {
   expect(small, "controls under 44px").toEqual([]);
 }
 const useOf = async (person) => (await person.request.get("/api/me/others-use")).json();
+/** The owner's browser zone in the use-page test: Tokyo (UTC+09:00, no daylight saving) — neither the suite's Shanghai nor the accounting day's UTC. */
+const OWNER_ZONE = "Asia/Tokyo";
+/** The end of the accounting day that holds `ms`: the next midnight UTC (the suite's service sets no SITE_TIMEZONE). */
+const accountingEnd = (ms) => (Math.floor(ms / 86_400_000) + 1) * 86_400_000;
+/**
+ * The day used up, as the owner's page words it from `ms` to `ms` + 2 min (a Tokyo midnight may pass meanwhile): the end of the accounting
+ * day on Tokyo's clock (09:00), 今天 or 明天 by Tokyo's date. `whole`: the text is exactly that; else it holds it.
+ */
+function usedUpInTokyo(ms, { whole }) {
+  const tokyoDay = (t) => Math.floor((t + 9 * 3600_000) / 86_400_000);
+  const words = (t) => `今天给别人的额度用完了，${tokyoDay(accountingEnd(t)) === tokyoDay(t) ? "今天" : "明天"} 09:00 恢复`;
+  const either = `(${[...new Set([words(ms), words(ms + 120_000)])].join("|")})`;
+  return new RegExp(whole ? `^${either}$` : either);
+}
 const limits = async (person, points) => expect((await person.request.put("/api/me/others-limits", { data: { points } })).status()).toBe(200);
 const openUsePage = async (page) => {
   await page.goto("/settings/others");
@@ -74,7 +88,7 @@ test.beforeEach(async () => {
 for (const [size, contextOptions] of SIZES) {
   test(`${size}: a visitor is answered while the owner watches; a group-only caller is stopped from their profile and resumed; the use page, its states and its stopped list`, async ({ people }) => {
     test.skip(!canControlService, "needs the Agent social switch on and the model stub, which only the local suite has");
-    const ann = await people.member("Ann", { contextOptions });
+    const ann = await people.member("Ann", { contextOptions: { ...contextOptions, timezoneId: OWNER_ZONE } });
     const bo = await people.member("Bo", { contextOptions });
     const cy = await people.member("Cy", { open: false });
     const dan = await people.member("Dan", { open: false });
@@ -179,16 +193,20 @@ for (const [size, contextOptions] of SIZES) {
     // seeded beside the replies, so that the number is certainly reached at its least, 1 point).
     await limits(ann, "1");
     await chargeOthersToday(ann.id, agent.id, agent.conversationId, 1_000_000);
-    expect((await useOf(ann)).reached).toBe(true);
+    // It comes back at the end of the accounting day (midnight UTC), which the page says on Ann's own clock: 09:00 in Tokyo.
+    const usedUpAt = Date.now();
+    const use = await useOf(ann);
+    expect([use.reached, use.resetsAt]).toEqual([true, new Date(accountingEnd(usedUpAt)).toISOString()]);
     main = await openUsePage(ann.page);
-    await expect(main.getByText("今天给别人的额度用完了，明天恢复").first()).toBeVisible();
+    await expect(main.getByText(usedUpInTokyo(usedUpAt, { whole: false })).first()).toBeVisible();
+    await expect(main.getByText("每天 09:00（你这里的时间）重新算。")).toBeVisible();
     expect(await noSideways(ann.page)).toBe(true);
     await shot(ann.page, "24-use-page-reached");
     // The list of her Agents says it ONCE above the list (the number is one for all of them); no card carries it, and the name is whole.
     await ann.page.goto("/agents");
     const row = ann.page.getByRole("button").filter({ has: ann.page.getByText(name, { exact: true }) }).first();
     const wholeName = async (r) => expect(await r.locator(".row-name").evaluate((el) => el.scrollWidth <= el.clientWidth), "the Agent's name is not cut").toBe(true);
-    await expect(ann.page.locator(".list-col .others-reached")).toHaveText("今天给别人的额度用完了，明天恢复");
+    await expect(ann.page.locator(".list-col .others-reached")).toHaveText(usedUpInTokyo(usedUpAt, { whole: true }));
     await expect(row).not.toContainText("用完");
     await wholeName(row);
     expect(await noSideways(ann.page)).toBe(true);

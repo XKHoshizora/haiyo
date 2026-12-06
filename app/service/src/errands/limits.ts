@@ -1,3 +1,4 @@
+import { ledgerOn } from "../images/settings.ts";
 import { lockAccount, MICRO_PER_POINT, nextSiteMidnight, siteDayStart } from "../accounts/store.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { lockAgent, lockAgents } from "../agents/store.ts";
@@ -161,7 +162,7 @@ export function pageInputTokens(config: Pick<Config, "errands">, stepHeld: numbe
 
 export async function stepCovered(
   t: Tx,
-  config: Pick<Config, "errands" | "freeDailyMicro" | "siteTimezone">,
+  config: Pick<Config, "errands" | "freeDailyMicro" | "siteTimezone"> & Partial<Pick<Config, "images">>,
   o: {
     ownerId: string;
     runId: string | null;
@@ -176,7 +177,7 @@ export async function stepCovered(
   if (!stepsBuilt(o.built) || o.resolved.source === "provider") return "ok";
   const cls: PayClass = o.resolved.tier === "free" ? "AB" : "B";
   const { pots } = await lockPots(t, config, o.ownerId, o.now);
-  const parts = await readParts(t, o.ownerId, o.runId);
+  const parts = await readParts(t, o.ownerId, o.runId, ledgerOn(config));
   const output = Math.min(o.resolved.call.maxOutputTokens, config.errands.reportOutputTokens);
   const input = pageInputTokens(config, o.stepHeldTokens, o.resolved.contextTokens, output);
   const page = maxCostMicro({ price: o.resolved.price, call: { ...o.resolved.call, maxOutputTokens: output } }, input);

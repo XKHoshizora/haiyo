@@ -15,7 +15,10 @@ import { closeViewerEntry, dropViewerKey, openViewerEntry, stepViewerEntry, useV
 import { FIT, clampPan, keyZoom, swipeOf, toggleZoom, wheelFactor, zoomAt } from "./imageZoom.js";
 
 const ViewerContext = createContext(null);
-/** `() => void` that the list of a conversation gives: a picture that grew (it is measured when it has loaded) asks it to keep the newest message in view. */
+/**
+ * `(keep?) => boolean` that the list of a conversation gives (pages/ChatView.jsx `keepNewestInView`): a picture that grew (it is measured when it has
+ * loaded), or what the reader opened, asks it to keep the newest message in view — never so far that `keep` leaves; true when it follows the newest.
+ */
 export const GrowContext = createContext(null);
 const NOTHING = { open() {} };
 
@@ -32,7 +35,8 @@ const sizeOf = (stage, img) => ({ stage: { w: stage?.clientWidth ?? 0, h: stage?
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /**
- * The pictures among `messages`, in message order, as the viewer steps through them: a picture message itself, and each picture of
+ * The pictures among `messages`, in message order, as the viewer steps through them: a picture message itself, the picture of an
+ * Agent's reply that carries one, and each picture of
  * an album (kind `album`) as an entry of its own, `m{seq}:{i}` (`i` its place in the album), named by its file and its message's sender
  * and time.
  */
@@ -40,6 +44,8 @@ export function viewerImages(messages) {
   return messages.flatMap((m) => {
     if (m.hidden) return [];
     if (m.kind === "image") return m.src ? [m] : [];
+    // An Agent's reply that carries a picture (`picture`, data/viewmodel.js): one entry under the message's own id, named by its file.
+    if (m.kind === "text" && m.picture?.url) return [{ id: m.id, kind: "image", from: m.from, at: m.at, atTitle: m.atTitle, createdAt: m.createdAt, src: m.picture.url, text: m.picture.name }];
     if (m.kind !== "album") return [];
     return m.attachments
       .filter((a) => a.inline && a.url)

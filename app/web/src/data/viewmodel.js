@@ -3,6 +3,7 @@
 // Every avatar URL carries its principal's version (`avatarUrl(id, version)`), so a changed avatar shows at once.
 import { attachmentUrl, avatarUrl, groupAvatarUrl } from "../api/routes.js";
 import { isPast } from "./deadline.js";
+import { resetTimeText } from "./errorTexts.js";
 import { ME } from "./identities.js";
 import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
@@ -59,6 +60,10 @@ const timeOf = (iso) => {
 
 /** What a reply that is only a persona proposal reads as wherever its text would be shown (it has none). */
 export const PROPOSAL_ONLY = "[设定提议]";
+/** What a one-line preview says of a picture, and before the words of an Agent's reply that carries one (the service's push says the same). */
+export const PICTURE_LABEL = "[图片]";
+/** `words` as a line names a reply that carries a picture: 「[图片] {words}」, the picture alone 「[图片]」. */
+export const withPictureLabel = (words) => (words ? `${PICTURE_LABEL} ${words}` : PICTURE_LABEL);
 
 function quoteView(replyTo, alias, proposalAt = () => false) {
   if (!replyTo) return null;
@@ -75,6 +80,8 @@ function quoteView(replyTo, alias, proposalAt = () => false) {
     text: replyTo.text || ((replyTo.kind ?? "text") === "text" && proposalAt(replyTo.seq) ? PROPOSAL_ONLY : replyTo.text ?? ""),
     kind: replyTo.kind ?? "text",
     attachmentName: replyTo.attachmentName ?? null,
+    // A quoted reply that carries a picture (a TEXT message the service names a file of): 「[图片]」 goes before its words.
+    ...((replyTo.kind ?? "text") === "text" && typeof replyTo.attachmentName === "string" ? { picture: true } : {}),
     // A quote of an album (2-10 files): how many it has (its `text` is then the caption alone); absent for one file.
     ...(albumCount(replyTo.attachmentCount) ? { attachmentCount: replyTo.attachmentCount } : {}),
     // The quoted message's mentions that lie inside the preview (the wire sends them, to whoever may see the quote), for the one drawn-text function.
@@ -130,6 +137,12 @@ function readFiles(m) {
   if (files.length === 1) return { m: { ...rest, attachment: files[0] }, files: null };
   return { m: { ...rest, kind: "text" }, files: null };
 }
+
+/**
+ * The ONE picture an Agent's TEXT reply carries (pictures in chat, design 2026-12-07 §10: the wire's `attachment` on a `text` message,
+ * an inline still — the service sends it for an Agent's reply alone), as a file's view; null for every other message.
+ */
+const pictureOf = (m) => (m.kind === "text" && m.attachments === undefined && isFile(m.attachment) && m.attachment.inline ? attachmentView(m.attachment) : null);
 
 /** An album's files (`readFiles`), else null. */
 const albumFiles = (m) => readFiles(m).files;
@@ -395,7 +408,31 @@ function viaView(via) {
     points: via.points,
     ...(via.proactive === true ? { proactive: true } : {}),
     ...(isCountAbove0(via.webSearches) ? { webSearches: via.webSearches } : {}),
+    // What its picture cost (pictures in chat): the picture's own amount, not in `points`.
+    ...(typeof via.picture?.points === "string" && POINTS_SHOWN.test(via.picture.points) ? { picture: { points: via.picture.points } } : {}),
   };
+}
+
+/** A number of points as the service writes one (`formatPoints`: digits, at most six decimals). */
+const POINTS_SHOWN = /^-?\d{1,12}(\.\d{1,6})?$/;
+
+/**
+ * The owner's ONE quiet line under a reply whose picture was not made (`pictureNote`, sent to the Agent's owner alone; pictures in
+ * chat, design 2026-12-07 §3): the fact only — 没发出：含锁起来的笔记 · 约 6 点：今日免费剩 x、余额 y，{when}重置 · 服务商拒绝（{类别}） ·
+ * 画图暂时不可用 · 没画成. Null for anything that is not one of them. `timeZone` is for tests (the page uses the browser's).
+ */
+export function pictureNoteLine(note, now = Date.now(), timeZone) {
+  if (!note || typeof note !== "object") return null;
+  if (note.status === "vault") return "没发出：含锁起来的笔记";
+  if (note.status === "unavailable") return "画图暂时不可用";
+  if (note.status === "not_made") return "没画成";
+  if (note.status === "refused") return typeof note.category === "string" && note.category !== "" ? `服务商拒绝（${note.category}）` : "服务商拒绝";
+  if (note.status === "no_points") {
+    if (![note.quote, note.freeLeft, note.balance].every((v) => typeof v === "string" && POINTS_SHOWN.test(v))) return null;
+    const when = resetTimeText(note.resetsAt, now, timeZone);
+    return `约 ${note.quote} 点：今日免费剩 ${note.freeLeft}、余额 ${note.balance}${when ? `，${when}重置` : ""}`;
+  }
+  return null;
 }
 
 const LOOKUP_KINDS = ["search", "file", "time", "web"];
@@ -716,6 +753,12 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   };
   // What a reply's model looked at of the files of my messages (`coverage`: the service sends it to the asker alone, §6.4): the ONE
   // quiet line under it (pages/Messages.jsx draws it under an Agent's reply). No key on any other message, so an old view is unchanged.
+  // What a picture that was not made came to (`pictureNote`: the service sends it to the Agent's owner alone): the fact, for the one
+  // quiet line under the reply (pages/Messages.jsx). No key on any other message.
+  if (m.kind === "text" && m.pictureNote !== undefined && keepsOwners(m.senderId)) {
+    const line = pictureNoteLine(m.pictureNote, now);
+    if (line !== null) view.pictureNote = { line, usage: m.pictureNote.status === "no_points" };
+  }
   if (m.kind === "text" && m.coverage !== undefined) {
     const line = coverageLine(m.coverage);
     if (line !== null) view.coverage = line;
@@ -756,6 +799,11 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   // An Agent's acknowledgement: shown as any message, but never the chat list's preview (state/selectors.js).
   if (m.ack === true) view.ack = true;
   if (kind === "image") view.src = attachment.url;
+  // An Agent's reply that carries a picture: still a `text` message, with `picture` (pages/Messages.jsx draws it inside the reply, over
+  // its words; ui/ImageViewer.jsx steps through it). Never in an errand's thread, where the other side's words are drawn inert. No key on
+  // any other message, so an old view is unchanged.
+  const picture = view.relayed || view.report ? null : pictureOf(m);
+  if (picture) view.picture = picture;
   return view;
 }
 
@@ -810,21 +858,26 @@ const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
 
 /**
  * One row of a group's Agent replies (model.js `groupRuns`), or null when there is nothing to show:
- * - `replying`: being written (its owner gets `run`, to stop it), and `activity` while its tool runs (what it looks at);
+ * - `replying`: being written (its owner gets `run`, to stop it), and `activity` while its tool runs (what it looks at); a reply
+ *   that draws also `reply: {key, since}` — what its picture's waiting box is kept by, and where the reply began (AgentChatBits);
  * - `status`: my Agent's reply failed, was halted, or its Agent was taken out — the status line, with `run`;
  * - `unavailable`: someone else's Agent could not reply (no reason is known, nor shown).
  */
-function groupRunRow(agentId, slot, offersAt) {
+function groupRunRow(conversationId, agentId, slot, offersAt) {
   // A reply being written that runs a tool now: what kind of thing it looks at (its status line); no key otherwise.
   const activity = slot.activity ? { activity: slot.activity } : {};
   if ("run" in slot) {
     const run = offerAsOf(slot.run, offersAt);
     if (!run) return null;
-    if (runActive(run.status)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity };
+    // A reply that draws (`drew`, model.js): what the page keeps its picture's waiting box by — its run, and where it began.
+    const reply = slot.drew ? { reply: { key: run.id, since: typeof slot.since === "number" ? slot.since : null } } : {};
+    if (runActive(run.status)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity, ...reply };
     if (run.status === "failed" || (run.status === "cancelled" && ENDED_IN_GROUP.has(run.error))) return { agentId, mine: true, kind: "status", run };
     return null;
   }
-  if (slot.state === "replying") return slot.posted || slot.unknown ? null : { agentId, mine: false, kind: "replying", ...activity };
+  // (Someone else's: no run id is ever sent — the conversation, the Agent and where its drawing was first seen stand for it.)
+  const reply = slot.drew && typeof slot.replyFrom === "number" ? { reply: { key: `${conversationId}:${agentId}:${slot.replyFrom}`, since: slot.replyFrom } } : {};
+  if (slot.state === "replying") return slot.posted || slot.unknown ? null : { agentId, mine: false, kind: "replying", ...activity, ...reply };
   if (slot.state === "unavailable") return { agentId, mine: false, kind: "unavailable" };
   return null;
 }
@@ -858,7 +911,7 @@ function groupRunRows(conv, slots, offersAt) {
   const at = new Map(conv.members.map((m, i) => [m.id, i]));
   const place = (id) => at.get(id) ?? Number.MAX_SAFE_INTEGER;
   return Object.entries(slots ?? {})
-    .map(([agentId, slot]) => groupRunRow(agentId, slot, offersAt))
+    .map(([agentId, slot]) => groupRunRow(conv.id, agentId, slot, offersAt))
     .filter(Boolean)
     .sort((a, b) => place(a.agentId) - place(b.agentId) || (a.agentId < b.agentId ? -1 : 1));
 }
@@ -944,6 +997,8 @@ function pendingBaseView(p, { held, alias, now }) {
           text: quoted.text ?? "",
           kind: quoted.kind === "file" ? "file" : "text",
           attachmentName: quotedAlbum ? quotedAlbum[0].name : quoted.attachment?.name ?? null,
+          // A quoted Agent reply that carries a picture (`pictureOf`): 「[图片]」 before its words, as the service's quote of it says once sent.
+          ...(pictureOf(quoted) ? { picture: true } : {}),
           // An album's: how many files, and its caption's mentions, so the quote reads as its bubble does (@name). A legacy message's
           // quote carries neither and reads exactly as before albums (its words as typed).
           ...(quotedAlbum
@@ -1121,6 +1176,10 @@ function usageView(u) {
     recentWeb: (Array.isArray(u.recentWeb) ? u.recentWeb : [])
       .filter((w) => w && typeof w === "object" && isCountAbove0(w.searches) && typeof w.points === "string")
       .map((w) => ({ agentId: typeof w.agentId === "string" ? w.agentId : null, searches: w.searches, pointsText: displayPoints(w.points) })),
+    // Pictures, a line of their own per Agent (pictures in chat): only entries with a count above 0.
+    recentPictures: (Array.isArray(u.recentPictures) ? u.recentPictures : [])
+      .filter((p) => p && typeof p === "object" && isCountAbove0(p.pictures) && typeof p.points === "string")
+      .map((p) => ({ agentId: typeof p.agentId === "string" ? p.agentId : null, pictures: p.pictures, pointsText: displayPoints(p.points) })),
   };
 }
 
@@ -1347,6 +1406,11 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     webSearchAvailable: model.webSearchAvailable === true,
     // About what one search costs, in points (`GET /api/models` `webSearchPoints`), for the form's line; null: not said.
     webSearchPoints: typeof model.webSearchPoints === "string" ? model.webSearchPoints : null,
+    // Whether the site draws pictures (`GET /api/models` `picturesAvailable`), about what one costs, with which model, sent to whom.
+    picturesAvailable: model.picturesAvailable === true,
+    picturePoints: typeof model.picturePoints === "string" ? model.picturePoints : null,
+    pictureModel: typeof model.pictureModel === "string" ? model.pictureModel : null,
+    pictureVendor: typeof model.pictureVendor === "string" ? model.pictureVendor : null,
     // What one reply to someone else on my own key counts toward my one number (`GET /api/models` `othersOwnKeyPoints`); null: not said.
     othersOwnKeyPoints: typeof model.othersOwnKeyPoints === "string" ? model.othersOwnKeyPoints : null,
     /** {days, lines}: how far back turning an Agent's memory on again looks, as the site says; null when not said. */
@@ -1463,6 +1527,8 @@ export function searchHitView(wireMessage, { meId, now }) {
     from: m.senderId === null || m.senderId === undefined ? null : m.senderId === meId ? ME : m.senderId,
     file: Boolean(attachment),
     text,
+    // An Agent's reply that carries a picture: the list says 「[图片]」 before its words (`text` stays the words: the mentions' ranges).
+    ...(pictureOf(m) ? { picture: true } : {}),
     // (Its stored mentions, so that the list can draw the words as the bubble does: a mention is @name, not the handle typed.)
     mentions: attachment ? [] : mentionsIn(m.text ?? "", m.mentions).map((x) => ({ ...x, id: x.id === meId ? ME : x.id })),
     at: formatAt(timeOf(m.createdAt), now),

@@ -39,6 +39,12 @@ const modelsResponse = z.object({
   webSearchAvailable: z.literal(true).optional(),
   /** With it: about what one search costs, in points (`aboutPoints` of `TOOLS.web.pointsMicroPerSearch`): the form's 每次约 n 点. */
   webSearchPoints: z.string().optional(),
+  /** Pictures in chat (design 2026-12-07 §6): present (`true`) only while the site draws (`IMAGES.enabled`, one picture priced, its key there). */
+  picturesAvailable: z.literal(true).optional(),
+  /** With it: about what one picture costs in points, the image model's label and the vendor its description is sent to. */
+  picturePoints: z.string().optional(),
+  pictureModel: z.string().optional(),
+  pictureVendor: z.string().optional(),
   memoryCatchUp: z.object({ days: z.number(), lines: z.number() }),
 });
 
@@ -97,6 +103,16 @@ export function registerModelRoutes(app: FastifyInstance): void {
         providerDefaults: { contextTokens: config.providerDefaultContextTokens, maxOutputTokens: config.providerDefaultMaxOutputTokens },
         proactiveAvailable: config.judge !== null,
         ...(web ? { webSearchAvailable: true as const, webSearchPoints: aboutPoints(searchMicro!) } : {}),
+        // Pictures in chat: only while the site draws — the pipeline is built (`deps.pictures`: the switch on, one picture priced, the
+        // key there). Then about what one costs, which model draws and who its description is sent to; absent otherwise.
+        ...(app.deps.pictures
+          ? {
+              picturesAvailable: true as const,
+              picturePoints: aboutPoints(app.deps.pictures.quote.pointsMicro),
+              pictureModel: config.images.model.label,
+              pictureVendor: config.images.model.vendor,
+            }
+          : {}),
         // How far back turning an Agent's memory on again may look (memory/catchup.ts): what its question says.
         memoryCatchUp: { days: config.memory.catchUpDays, lines: config.memory.catchUpLines },
       };

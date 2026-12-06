@@ -1504,3 +1504,44 @@ describe("a file page is credited only once a model call that carried it was ans
     expect(failed.credits).toEqual([]);
   });
 });
+
+describe("a picture's status (pictures in chat): once a picture is stored the run says `picture`, not nothing, until the reply ends", () => {
+  const DRAW: ToolSpec = {
+    name: "generate_image",
+    description: "画一张图。",
+    parameters: { type: "object", properties: { prompt: { type: "string" } }, required: ["prompt"], additionalProperties: false },
+  };
+  /** The offer of a reply that may draw: its kinds as tools/index.ts names them, and the picture tool answering its own repeats. */
+  const drawing = (tool: FakeOptions["tool"]) =>
+    fakePort({ tools: [DRAW, SEARCH], toolRun: { kinds: { generate_image: "image", search: "search" }, repeatsToTool: ["generate_image"] }, tool });
+  /** What the picture tool answers when it stored a picture (port-impl.ts `tool`: the outcome carries it), and when it did not. */
+  const stored: ToolOutcome = { output: { picture: "〔f1〕", note: "图已画好。" }, carries: true };
+  const refused: ToolOutcome = { output: { error: "画图服务没有画这张：它认为内容不合规。" }, carries: "note" };
+
+  it("a call that stored a picture: `image` while it runs, then `picture` — the model writing its words after it does not quiet it, nor does the reply's end", async () => {
+    const gateway = scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }]).reply("画好了。");
+    const fake = drawing(async () => stored);
+    await runOn(fake, gateway);
+    expect(fake.activities).toEqual(["image", "picture"]);
+    expect(fake.posted.map((p) => p.text)).toEqual(["画好了。"]);
+  });
+
+  it("a call that made no picture (refused, failed, the owner's note only) goes quiet as any tool's end: `image`, then null", async () => {
+    for (const outcome of [refused, { output: { error: "画图暂时用不了。" } }]) {
+      const gateway = scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }]).reply("这张没画成。");
+      const fake = drawing(async () => outcome);
+      await runOn(fake, gateway);
+      expect(fake.activities).toEqual(["image", null]);
+    }
+  });
+
+  it("another tool's kind after the picture replaces it, and that tool's end is quiet as ever", async () => {
+    const gateway = scriptedGateway()
+      .callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }])
+      .callTools([{ name: "search", input: { query: "猫" } }])
+      .reply("画好了，也查到了。");
+    const fake = drawing(async (call) => (call.name === "generate_image" ? stored : { output: { hits: [] } }));
+    await runOn(fake, gateway);
+    expect(fake.activities).toEqual(["image", "picture", "search", null]);
+  });
+});

@@ -503,6 +503,14 @@ test("the chat header's model switch (a 380 px popover on a desktop, a sheet on 
     await trigger.click();
     const list = page.getByRole("listbox", { name: "模型" });
     await expect(list).toBeVisible();
+    // The button again closes the list — on a phone too, where the dimmed page stands over the button: it is a live target after the
+    // sheet in the body, not an inert one a tap falls through (the owner's phone, 2026-12-07). Then it opens again for what follows.
+    const at = await trigger.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    if (width === 360) expect(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className, at)).toBe("model-scrim");
+    await page.mouse.click(at.x, at.y);
+    await expect(list).toBeHidden();
+    await trigger.click();
+    await expect(list).toBeVisible();
     // 380 px: narrow at either size, so icons and the key.
     await expectOneOfEach(list, true);
     await expectRowsFit(page, list);

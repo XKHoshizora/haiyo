@@ -152,6 +152,8 @@ export function UsagePage({ back }) {
     const recent = usage.recent ?? [];
     // Web searches: a line of their own per Agent, after the models' (lane websearch2), never in a model's points.
     const recentWeb = usage.recentWeb ?? [];
+    // Pictures: a line of their own per Agent, after the searches' (pictures in chat), never in a model's points.
+    const recentPictures = usage.recentPictures ?? [];
     const resetsAt = usage.free?.resetsAt ? localTime(usage.free.resetsAt) : "";
     body = (
       <>
@@ -189,7 +191,13 @@ export function UsagePage({ back }) {
           {state.webSearchAvailable === true || recentWeb.length > 0 ? "用你自己的供应商时，模型本身不扣点，联网搜索照样扣点。" : "用你自己的供应商不扣点。"}
           {recentWeb.length > 0 && "联网搜索单独列出。"}
         </p>
-        {recent.length === 0 && recentWeb.length === 0 ? (
+        {state.picturesAvailable === true && (
+          <p className="muted">
+            {`画图：站点的 ${state.pictureModel ?? "画图模型"}${state.picturePoints ? ` · 每张约 ${state.picturePoints} 点` : ""}，单独列出。`}
+            {state.pictureVendor ? `画图描述会发给 ${state.pictureVendor}。` : ""}
+          </p>
+        )}
+        {recent.length === 0 && recentWeb.length === 0 && recentPictures.length === 0 ? (
           <p className="muted">最近 7 天还没有用量。</p>
         ) : (
           <ul className="member-rows" aria-label="最近用量">
@@ -209,6 +217,15 @@ export function UsagePage({ back }) {
                   <p>联网搜索</p>
                 </div>
                 <span>{`${w.pointsText} 点 · ${w.searches} 次`}</span>
+              </li>
+            ))}
+            {recentPictures.map((p) => (
+              <li key={`picture|${p.agentId}`}>
+                <div className="member-body">
+                  <strong>{agentName(p.agentId, "reply")}</strong>
+                  <p>画图</p>
+                </div>
+                <span>{`${p.pointsText} 点 · ${p.pictures} 张`}</span>
               </li>
             ))}
           </ul>

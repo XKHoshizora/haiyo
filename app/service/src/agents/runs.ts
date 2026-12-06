@@ -846,19 +846,25 @@ async function standingSeqs(q: Queryable, runId: string): Promise<number[] | nul
  * redesign, Part 2); whose message called (`triggered_by`) follows the calls left (a person's while one is left; a reply nobody
  * asked for keeps its own). Asked only of a reply not admitted yet: once a reply is admitted its calls are what it was made for
  * (port-impl.ts `begin`, step 3), and an ending of access in flight is `standingCalls`'. The owner's own call is never dropped
- * (`refusedInGroup` never refuses the owner). Returns what the run now covers and answers (empty when nothing was dropped: one query),
- * or null when no call is left: its calls are stored as none, and the run ends (`cancelled`, no error: see port-impl.ts
- * `BLOCKED_SINCE`; `access_ended` is for social runs).
+ * (`refusedInGroup` never refuses the owner). Returns what the run now covers and answers (nothing more when nothing was dropped: one
+ * query) and, read in that same query, `answers`: the person behind the latest call left (`behindMessageSql`; null when nobody is, or no
+ * call is known) — whom the reply answers, whose clock it is told (task TZ, port-impl.ts `begin`: an owner's 重试 of a member's call is the
+ * owner's own reply, its lane and caller, yet it answers that member). Null when no call is left: its calls are stored as none, and the
+ * run ends (`cancelled`, no error: see port-impl.ts `BLOCKED_SINCE`; `access_ended` is for social runs).
  */
-export async function dropRefusedCalls(t: Tx, runId: string): Promise<{ covers_seq?: string | null; call_seqs?: string[] | null } | null> {
-  const { rows } = await t.query<CallRow & { refused: boolean }>(
+export async function dropRefusedCalls(
+  t: Tx,
+  runId: string,
+): Promise<{ covers_seq?: string | null; call_seqs?: string[] | null; answers: string | null } | null> {
+  const { rows } = await t.query<CallRow & { refused: boolean; answers: string | null }>(
     callRowsSql(
-      `${CALL_COLUMNS}, ${callRefusedSql("m", "p", "r.agent_id", "bh.caller_id")} as refused`,
+      `${CALL_COLUMNS}, ${callRefusedSql("m", "p", "r.agent_id", "bh.caller_id")} as refused, bh.caller_id as answers`,
       "\n      order by m.seq",
     ),
     [runId],
   );
-  if (!rows.some((r) => r.refused)) return {};
+  const answers = rows.filter((r) => !r.refused).at(-1)?.answers ?? null;
+  if (!rows.some((r) => r.refused)) return { answers };
   const left = rows.filter((r) => !r.refused);
   if (left.length === 0) {
     // The run ends in this transaction (each caller ends it), answering none: a refused call is not kept as one of its calls (an empty
@@ -876,7 +882,7 @@ export async function dropRefusedCalls(t: Tx, runId: string): Promise<{ covers_s
       where id = $1 returning covers_seq::text as covers_seq, call_seqs::text[] as call_seqs`,
     [runId, left.map((r) => Number(r.seq)), Number(left.at(-1)!.seq), by],
   );
-  return updated.rows[0]!;
+  return { ...updated.rows[0]!, answers };
 }
 
 /**
@@ -927,6 +933,25 @@ export async function ownerWroteACall(q: Queryable, runId: string): Promise<bool
     [runId],
   );
   return rows[0]?.wrote === true;
+}
+
+/**
+ * The newest call run `runId` answers that its Agent's owner WROTE (`ownerWroteACall`'s rule, in one statement: the run the owner's own,
+ * the message the owner's — never a relay, never someone else's call the owner retried), with its text: null when it answers none.
+ * Pictures in chat (design 2026-12-07 §4): what a reply may draw for — its seq is the picture's key (one per owner message, the same
+ * for a retry of the run: a retry keeps its assignment), its text what releases a vault note the owner typed. Reads only.
+ */
+export async function ownerCallOf(q: Queryable, runId: string): Promise<{ seq: number; text: string } | null> {
+  const { rows } = await q.query<{ seq: string; text: string | null }>(
+    `select m.seq::text as seq, m.body ->> 'text' as text
+       from agent_runs r
+       join messages m on m.conversation_id = r.conversation_id and m.seq = any(coalesce(r.call_seqs, array[r.covers_seq]))
+      where r.id = $1 and r.lane = 'own' and m.seq <= r.covers_seq and m.sender_id = r.owner_id and m.kind in ('text', 'file')
+      order by m.seq desc
+      limit 1`,
+    [runId],
+  );
+  return rows[0] ? { seq: Number(rows[0].seq), text: rows[0].text ?? "" } : null;
 }
 
 /** The model of Agent `agentId` as its `agents` row says now (`agentModelOf`); null for none, or no such Agent. */

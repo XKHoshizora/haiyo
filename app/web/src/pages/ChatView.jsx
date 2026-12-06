@@ -24,6 +24,7 @@ import {
   IMAGE_HINT,
   RunStatusLine,
   StreamBubble,
+  arrivingPicture,
   forgetRevealed,
   greetingLine,
   isReplying,
@@ -258,6 +259,9 @@ export function ChatView({ conv }) {
     agentChat && gone && gone.convId === conv.id && !detached && gone.runId !== showing && thinkingLeftOpen(gone.runId)
       ? newestFrom(conv.messages, conv.agentId)?.id ?? null
       : null;
+  // The same moment, for a picture: the stored reply carries the picture whose waiting box the reader watched in the bubble, and it
+  // shows through the box's dots (MessageItem `pictureArrives`, read when it is first shown) — any other picture is simply there.
+  const arrivalOf = agentChat && gone && gone.convId === conv.id && !detached && gone.runId !== showing ? arrivingPicture(gone.runId, newestFrom(conv.messages, conv.agentId)) : null;
   useLayoutEffect(() => {
     shownStream.current = replying && conv.stream ? { convId: conv.id, runId: run.id, stream: conv.stream } : null;
     // A bubble that gave way here (to its stored message, its end, a newer reply) is not made again: what it had shown
@@ -281,6 +285,20 @@ export function ChatView({ conv }) {
   // (A social conversation reads like a group where its Agent's replies are concerned: a row per Agent, and its state only.)
   const runsHeld = group || isSocialConv(conv);
   const groupRows = runsHeld && !detached ? conv.agentRuns ?? [] : [];
+  // The group rows of replies that draw (`reply`), as shown at the last commit: `{ convId, rows: [{ agentId, key }] }`, or null. One
+  // that gives way in this render (its reply is held) hands its picture over as the bubble does (`arrivalOf`): a picture whose box
+  // the reader watched shows through the dots — for every member, as every member saw the box.
+  const drawingShown = useRef(null);
+  const drawingRows = groupRows.filter((r) => r.kind === "replying" && r.reply).map((r) => ({ agentId: r.agentId, key: r.reply.key }));
+  const drew = drawingShown.current;
+  const groupArrivals = new Set(
+    drew && drew.convId === conv.id && !detached
+      ? drew.rows.filter((r) => !drawingRows.some((d) => d.key === r.key)).map((r) => arrivingPicture(r.key, newestFrom(conv.messages, r.agentId)))
+      : [],
+  );
+  useLayoutEffect(() => {
+    drawingShown.current = { convId: conv.id, rows: drawingRows };
+  });
   const hasAgents = runsHeld && (isSocialConv(conv) || conv.members.some((id) => isAgent(state, id)));
   const live = state.connection === "live";
   /** What changes at the end of the list besides messages: the bubble growing, the status lines coming or going. */
@@ -382,12 +400,16 @@ export function ChatView({ conv }) {
   // An Agent's text shown rich once its tree has come (or plain again), and a reply being revealed at every frame,
   // change its height: a list that was at the newest message stays there — one read of its height, then the scroll (its
   // position read back after it costs no layout). Scrolled up: nothing is read, and the browser keeps what is on screen
-  // in place.
-  const keepNewestInView = () => {
+  // in place. The same for what the reader opens (a reply's web pages, ReplyLookups.jsx; 显示全部): then `keep`, what
+  // they pressed or now have the focus, never leaves — the list goes down no further than puts its top at the list's top.
+  // Says whether the list follows the newest message (whether it was at it).
+  const keepNewestInView = (keep = null) => {
     const list = listRef.current;
-    if (!list || detached || !atBottom.current || showHits) return;
-    list.scrollTop = list.scrollHeight;
+    if (!list || detached || !atBottom.current || showHits) return false;
+    const end = list.scrollHeight;
+    list.scrollTop = keep ? Math.min(end, list.scrollTop + Math.max(0, keep.getBoundingClientRect().top - list.getBoundingClientRect().top)) : end;
     lastTop.current = list.scrollTop;
+    return true;
   };
 
   // Whatever changes the list's own height — the keyboard (the chat's height taken and given back), the header's title growing to a second line after
@@ -718,7 +740,7 @@ export function ChatView({ conv }) {
               ) : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : (
-                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
+                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={msg.id === arrivalOf || groupArrivals.has(msg.id)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
               ),
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}

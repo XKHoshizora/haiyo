@@ -243,6 +243,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     " as social",
     "task TZ: the run's state read also returns the zone of whom it answers (port-impl.ts `RUN_STATE`, `hearerOf`) — a column more, no statement more, no lock more (a subquery in the select list takes no row lock)",
   ],
+  [
+    " as refused, bh.caller_id as answers",
+    " as refused",
+    "task TZ fix round: a group reply's calls read at its start also return the person behind each (runs.ts `dropRefusedCalls` `answers`: whose clock it is told) — a column more, no statement more, no lock more",
+  ],
   ...ONBOARD_KNOWN,
   ...MULTIATTACH_KNOWN,
   ["case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id, ", "", "B11: the context's page read also returns the posting run's id"],

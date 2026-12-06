@@ -1747,8 +1747,11 @@ function wireRun(run) {
 
 const isActive = (status) => status === "queued" || status === "running";
 
-/** The kinds of a tool's work a running reply's status may say (a `run` push's `activity`; `ask`: an errand, 托办); anything else is none. */
-const ACTIVITIES = new Set(["search", "file", "time", "web", "ask"]);
+/**
+ * The kinds of a tool's work a running reply's status may say (a `run` push's `activity`; `ask`: an errand, 托办; `image`: a picture being
+ * made; `picture`: no tool's — a picture is made and stored, the reply not posted yet); anything else is none.
+ */
+const ACTIVITIES = new Set(["search", "file", "time", "web", "ask", "image", "picture"]);
 const isActivity = (value) => typeof value === "string" && ACTIVITIES.has(value);
 
 /** Whether a message of the conversation's Agent after `since` is held (or shown in a detached window). */
@@ -1999,12 +2002,20 @@ function ownerSlot(prev, run, ordered, from, heldReply, activity) {
     if (!slot.posted && heldReply(from)) slot.posted = true;
   }
   if (ordered && !slot.joined && next?.status === "running" && activity) slot.activity = activity;
+  // A reply that draws (`drew`, kept for its run): the page keeps its picture's waiting box by the run (viewmodel `groupRunRow`).
+  if (next && ((prev?.drew && prevRun?.id === next.id) || DRAWING.has(slot.activity))) slot.drew = true;
   return slot;
 }
 
+/** The kinds that say a reply draws: a picture being made, or made and not posted yet. */
+const DRAWING = new Set(["image", "picture"]);
+
 /**
  * Someone else's Agent's slot after `value` (there is no run id to tell runs apart: a push is the latest word), and what
- * its tool is doing while it is replying (`activity`, a push's).
+ * its tool is doing while it is replying (`activity`, a push's). For a reply that draws, what stands for its run: `replyFrom`
+ * — the lastSeq when this connection first saw it draw (its reply comes after it) — and `drew`, both kept across its pushes
+ * until its reply is held (a later reply starts afresh): the page keeps its picture's waiting box by them (viewmodel
+ * `groupRunRow`).
  */
 function memberSlot(prev, value, ordered, from, heldReply, activity) {
   if (!ordered && prev && !prev.joined && !prev.unknown) return prev;
@@ -2014,6 +2025,12 @@ function memberSlot(prev, value, ordered, from, heldReply, activity) {
     slot.since = from;
     if (value === "replying" && heldReply(from)) slot.posted = true;
     if (value === "replying" && activity) slot.activity = activity;
+    if (value === "replying") {
+      const same = prev && !prev.joined && !prev.posted && prev.state === "replying" && typeof prev.replyFrom === "number";
+      if (same && prev.drew) slot.drew = true;
+      if (DRAWING.has(slot.activity)) slot.drew = true;
+      if (slot.drew) slot.replyFrom = same ? prev.replyFrom : from;
+    }
   }
   return slot;
 }
@@ -2212,5 +2229,23 @@ export function applyModels(state, answer) {
   const webSearchPoints = typeof answer.webSearchPoints === "string" && /^\d{1,9}(\.\d)?$/.test(answer.webSearchPoints) ? answer.webSearchPoints : null;
   // What one reply to someone else on an owner's own key counts toward the owner's one number (decimal points).
   const othersOwnKeyPoints = typeof answer.othersOwnKeyPoints === "string" && POINTS_TEXT.test(answer.othersOwnKeyPoints) ? answer.othersOwnKeyPoints : null;
-  return { ...state, siteModels, providerDefaults, proactiveAvailable: answer.proactiveAvailable === true, memoryCatchUp, webSearchAvailable: answer.webSearchAvailable === true, webSearchPoints, othersOwnKeyPoints };
+  // Pictures in chat (`picturesAvailable`, only when the site draws): about what one picture costs (a number of points, one decimal at
+  // most), the image model's label and the vendor its description is sent to.
+  const picturesAvailable = answer.picturesAvailable === true;
+  const picturePoints = picturesAvailable && typeof answer.picturePoints === "string" && /^\d{1,9}(\.\d)?$/.test(answer.picturePoints) ? answer.picturePoints : null;
+  const named = (v) => (picturesAvailable && typeof v === "string" && v.trim() !== "" ? v : null);
+  return {
+    ...state,
+    siteModels,
+    providerDefaults,
+    proactiveAvailable: answer.proactiveAvailable === true,
+    memoryCatchUp,
+    webSearchAvailable: answer.webSearchAvailable === true,
+    webSearchPoints,
+    othersOwnKeyPoints,
+    picturesAvailable,
+    picturePoints,
+    pictureModel: named(answer.pictureModel),
+    pictureVendor: named(answer.pictureVendor),
+  };
 }

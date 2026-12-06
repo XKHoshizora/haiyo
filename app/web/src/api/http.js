@@ -77,6 +77,8 @@ export const ACCOUNT_HEADER = "X-Account";
  */
 export function setAccount(id) {
   account = typeof id === "string" ? id : null;
+  // (What the service was told was for the account before: this one's start calls tell it again.)
+  toldZone = null;
 }
 
 /** Registers the function called for a 409 `account_changed` of this session (see `setAccount`). Pass null to clear. */
@@ -87,7 +89,7 @@ export function setAccountChangedHandler(fn) {
 /**
  * The header that says this browser's IANA time zone (task TZ): the service keeps it on the account (app/service/src/accounts/zone.ts,
  * read on `GET /api/me` and `GET /api/sync`), so an Agent's "now" is the clock of the person it answers. Sent on every request — the
- * lightest start call carries it, and a changed zone is picked up at the next one.
+ * lightest start call carries it; a zone changed while the page stays open is told before the next write (`tellChangedZone`).
  */
 export const TIME_ZONE_HEADER = "X-Time-Zone";
 
@@ -104,6 +106,28 @@ const zoneHeaders = () => {
   const zone = browserZone();
   return zone ? { [TIME_ZONE_HEADER]: zone } : {};
 };
+
+/**
+ * The zone the service was last told for this page's account: the one a start call it answered carried (`GET /api/me`, `GET /api/sync`,
+ * which keep it); null — none yet, or that call carried none. A page left open while its browser's zone changes (a traveller) tells the
+ * service the new one before its next write (`tellChangedZone`), so a reply that write starts is in it. The service keeps it only at the
+ * start calls: no other request writes it.
+ */
+let toldZone = null;
+let telling = null;
+const START_CALL = /^\/api\/(?:me|sync)(?:\?|$)/;
+
+/** Before a write (anything but a GET): the service is told this browser's zone first when it is not the one last told — once, together. */
+async function tellChangedZone() {
+  const zone = browserZone();
+  if (account === null || toldZone === null || zone === null || zone === toldZone) return;
+  telling ??= request("GET", "/api/me")
+    .catch(() => {})
+    .finally(() => {
+      telling = null;
+    });
+  await telling;
+}
 
 /**
  * The headers naming the account (none when no account is set, or `anyAccount`: the sign-in gate's own reading of who is signed in),
@@ -182,6 +206,7 @@ const cut = () => {
  * @returns the parsed JSON body (null when empty)
  */
 export async function request(method, path, body, options) {
+  if (method !== "GET") await tellChangedZone();
   const init = { method, credentials: "same-origin", headers: { Accept: "application/json", ...accountHeaders(options) } };
   if (options?.signal) init.signal = options.signal;
   if (body !== undefined) {
@@ -200,7 +225,11 @@ export async function request(method, path, body, options) {
   readServerDate(res, sentAt);
 
   const data = await readJson(res);
-  if (res.ok) return data;
+  if (res.ok) {
+    // A start call answered for this page's account: the zone it carried is what the service keeps now.
+    if (method === "GET" && START_CALL.test(path) && account !== null && init.headers[ACCOUNT_HEADER] === account) toldZone = init.headers[TIME_ZONE_HEADER] ?? null;
+    return data;
+  }
   if (isAccountChanged(res.status, data)) return accountChanged(epoch);
 
   throw apiErrorOf(res.status, data, path, epoch);

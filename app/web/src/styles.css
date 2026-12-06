@@ -830,6 +830,36 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* A phone: at most 70% of the bubble column (82% of the list, which is padded 12px a side). */
 @media (max-width: 860px) { .attachment-image { max-width: min(280px, calc(0.574 * (100vw - 24px))); } }
 .attachment-image .image-open:focus-visible { outline-offset: -2px; }
+/* Pictures in chat (ui/PictureWait.jsx): the box a picture being drawn waits in — a picture's frame, the dots on a canvas filling it, in the
+   theme's colour — and its stage line under it, a soft sheen crossing the words (a copy of them in a window moving one way while they
+   move back: transforms only). The picture that lands in the box's place shows through the dots: from a little larger and blurred to
+   sharp and at rest, in REVEAL_MS on REVEAL_CURVE (ui/dotField.js; tests/picture-wait.test.js holds them equal). Only the picture moves,
+   never its frame. Reduced motion: a still grid, no sheen, the picture a plain 200 ms fade (ui/pictureTiming.js ARRIVE_FADE_MS).
+   The numbers: 6 % larger (the owner's 4–10 %: it reads as settling into place, not as a zoom); a 10 px blur (no detail left at a
+   picture's 280 px, so the dots carry the first moment); the sheen a band of a quarter of the line (38–62 % of its window) crossing every
+   2.6 s (calmer than the reply's dots, which blink every 1.2 s). */
+.picture-frame { position: relative; display: block; width: 100%; }
+/* The drawing ended: the box fades out in PICTURE_BOX_LEAVE_MS (ui/pictureTiming.js) — opacity only, so also under reduced motion. */
+.picture-wait[data-leaving] { animation: picture-wait-leave 200ms linear forwards; }
+@keyframes picture-wait-leave { to { opacity: 0; } }
+.picture-dots { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; color: var(--purple); }
+.attachment-image[data-arrival="waiting"] img { opacity: 0; }
+.attachment-image[data-arrival="revealing"] img { animation: picture-arrive 1300ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes picture-arrive { from { opacity: 0; transform: scale(1.06); filter: blur(10px); } }
+@keyframes picture-fade { from { opacity: 0; } }
+.picture-stage { position: relative; margin: 0; font-size: 12.5px; color: var(--ink-3); }
+.picture-sheen {
+  position: absolute; inset: 0; overflow: hidden; pointer-events: none; color: var(--purple-dark);
+  -webkit-mask-image: linear-gradient(90deg, transparent 38%, black 50%, transparent 62%); mask-image: linear-gradient(90deg, transparent 38%, black 50%, transparent 62%);
+  animation: picture-sheen 2.6s ease-in-out infinite;
+}
+.picture-sheen > span { display: block; animation: picture-sheen-back 2.6s ease-in-out infinite; }
+@keyframes picture-sheen { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@keyframes picture-sheen-back { from { transform: translateX(100%); } to { transform: translateX(-100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .attachment-image[data-arrival="revealing"] img { animation: picture-fade 200ms linear both; }
+  .picture-sheen { display: none; }
+}
 .card {
   padding: 12px 14px; border-radius: 12px; background: rgba(255, 255, 255, 0.85); border: 1px solid var(--line-strong);
   width: min(520px, 100%); font-size: 14px; text-align: left;
