@@ -4,7 +4,7 @@ import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts
 import { toWireForReaders, type ReadConfig } from "../messages/read.ts";
 import { blockedEitherWay } from "../social/relations.ts";
 import type { NotificationDetail } from "./detail.ts";
-import { cutText, messageLine, PUSH_NAME_CHARS, PUSH_TEXT_CHARS, PUSH_TITLE_CHARS } from "./preview.ts";
+import { bodyText, cutText, messageLine, PUSH_NAME_BYTES, PUSH_NAME_CHARS, PUSH_TITLE_BYTES, PUSH_TITLE_CHARS } from "./preview.ts";
 
 /** A push's alert: what the phone's system draws (`aps.alert`). */
 export interface Alert {
@@ -28,8 +28,8 @@ type SenderRow = { display_name: string; kind: string; owner_name: string | null
  *  - who: the sender's display name, as the conversation list names them (the app has no remark of its own); an Agent's its name;
  *  - title: the group's name in a group, else who;
  *  - `sender`: 「发来一条消息」 (in a group 「{who}：发来一条消息」);
- *  - `full`: the list's line for the message (push/preview.ts: the web's `lastPreview`), one line, cut at 120 characters with 「…」 (in a
- *    group 「{who}：{text}」); one with nothing to show is said in the `sender` form;
+ *  - `full`: the list's line for the message (push/preview.ts: the web's `lastPreview`), one line (in a group 「{who}：{text}」), the whole
+ *    body cut at 120 characters a person sees with 「…」 (push/preview.ts `bodyText`); one with nothing to show is said in the `sender` form;
  *  - a question card (X's opening of an errand to a person, as the reader's wire draws it): title X's name, 「替 {owner} 来问你一件事」 /
  *    「{owner} 想问：{question}」, the names as the posted card says them (`questionNames`).
  *
@@ -55,11 +55,14 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
   );
   const f = facts.rows[0];
   if (!f || f.blocked) return null;
-  const who = cutText(f.display_name, PUSH_NAME_CHARS);
+  // Names and texts cut by what a person sees (push/preview.ts `cutText`, `bodyText`): a name at 40, a title at 60, a body — its
+  // 「{sender}：」 included — at 120, each in bytes too.
+  const who = cutText(f.display_name, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES);
   if (!who) return null;
-  const groupName = f.type === "group" && f.title ? cutText(f.title, PUSH_TITLE_CHARS) : "";
+  const groupName = f.type === "group" && f.title ? cutText(f.title, PUSH_TITLE_CHARS, false, PUSH_TITLE_BYTES) : "";
   const title = groupName || who;
-  const said = (text: string): Alert => ({ title, body: groupName ? `${who}：${text}` : text });
+  const prefix = groupName ? `${who}：` : "";
+  const said = (text: string, cut = false): Alert => ({ title, body: bodyText(prefix, text, cut) || bodyText(prefix, SENDER_BODY) });
 
   // A system card — an errand's card to an Agent's owner (B's 「收到」 card), a preview, a vault offer, any notice — is no one's own
   // message: never named, at any setting (today's payload).
@@ -71,8 +74,8 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
   // errand (messages/read.ts: tagged with the errand it names). Named as the posted card names them (`questionNames`).
   const question = f.type === "agent_social" && fromAgent && wire.kind === "text" && wire.report !== true && typeof wire.errand?.id === "string" ? wire.errand.id : null;
   const asked = question === null ? null : await questionNames(q, conversationId, readerId, question, { agent: f.display_name, owner: f.owner_name });
-  const opening = asked ? cutText(asked.owner, PUSH_NAME_CHARS) : "";
-  const askedBy = asked ? cutText(asked.agent, PUSH_NAME_CHARS) : "";
+  const opening = asked ? cutText(asked.owner, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "";
+  const askedBy = asked ? cutText(asked.agent, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "";
   if (asked && (!opening || !askedBy)) return null;
 
   if (detail === "sender") return opening ? { title: askedBy, body: `替 ${opening} 来问你一件事` } : said(SENDER_BODY);
@@ -83,9 +86,8 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
   const inert = f.type === "agent_social" || wire.report === true;
   const names = inert ? new Map<string, string>() : await mentionedNames(q, conversationId, wire.mentions?.map((m) => m.id) ?? []);
   const line = messageLine(inert ? { ...wire, mentions: [] } : wire, { fromAgent, known: (id) => names.get(id.toLowerCase()) ?? null });
-  const text = cutText(line.text, PUSH_TEXT_CHARS, line.cut);
-  if (opening) return { title: askedBy, body: text ? `${opening} 想问：${text}` : `替 ${opening} 来问你一件事` };
-  return said(text || SENDER_BODY);
+  if (opening) return { title: askedBy, body: bodyText(`${opening} 想问：`, line.text, line.cut) || `替 ${opening} 来问你一件事` };
+  return said(line.text, line.cut);
 }
 
 /**
@@ -145,7 +147,7 @@ export async function requestAlert(q: Queryable, readerId: string, requests: rea
           where r.id = $1 and r.to_id = $2 and r.status = 'pending' and r.expires_at >= now() and not ${blockedEitherWay("r.to_id", "r.from_id")}`,
         [r.friendRequestId, readerId],
       );
-      const name = rows[0] ? cutText(rows[0].name, PUSH_NAME_CHARS) : "";
+      const name = rows[0] ? cutText(rows[0].name, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "";
       if (name) return { title: PRODUCT_NAME, body: `${name} 想加你为好友` };
     } else {
       const { rows } = await q.query<{ name: string; agent: string }>(
@@ -159,8 +161,8 @@ export async function requestAlert(q: Queryable, readerId: string, requests: rea
             and not ${blockedEitherWay("a.owner_id", "c.person_id, c.subject_id")} and not ${blockedEitherWay("c.agent_id", "c.person_id, c.subject_id")}`,
         [r.agentId, r.subjectId, readerId],
       );
-      const name = rows[0] ? cutText(rows[0].name, PUSH_NAME_CHARS) : "";
-      const agent = rows[0] ? cutText(rows[0].agent, PUSH_NAME_CHARS) : "";
+      const name = rows[0] ? cutText(rows[0].name, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "";
+      const agent = rows[0] ? cutText(rows[0].agent, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "";
       if (name && agent) return { title: PRODUCT_NAME, body: `${name} 想加你的 ${agent}` };
     }
   }

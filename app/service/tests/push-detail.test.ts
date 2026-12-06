@@ -235,7 +235,8 @@ describe("what a message's push says", () => {
       expect(Buffer.byteLength(r.body, "utf8")).toBeLessThan(1500);
       const { title, body } = (JSON.parse(r.body) as { aps: { alert: { title: string; body: string } } }).aps.alert;
       expect(title).toBe(`${"长".repeat(60)}…`);
-      expect(body).toBe(`nd_long_a：${"字".repeat(120)}…`);
+      // The 120 covers the whole body, 「nd_long_a：」 (10 characters) included.
+      expect(body).toBe(`nd_long_a：${"字".repeat(110)}…`);
       expect(body).not.toMatch(/\n/);
     }
     expect(requests()).toHaveLength(1);

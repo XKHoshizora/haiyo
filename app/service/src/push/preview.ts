@@ -202,11 +202,32 @@ export function messageLine(m: LineInput, o: { fromAgent: boolean; known: (id: s
 // ───────── a push's own
 
 /**
- * Every control and format character a lock screen should not be handed: C0 and C1, the Arabic letter mark, zero-width and
- * bidirectional marks (U+200B to U+200F, U+202A to U+202E, U+2060 to U+206F), the line and paragraph separators, the BOM, a lone
- * surrogate.
+ * Every control and format character a lock screen should not be handed: C0 and C1, the Arabic letter mark, the zero-width space and
+ * the bidirectional marks (U+200B, U+200E, U+200F, U+202A to U+202E, U+2060 to U+206F), the line and paragraph separators, the BOM, a
+ * lone surrogate. Not the zero-width joiner and non-joiner (U+200D, U+200C): they are part of what a person sees \u2014 \uD83D\uDC69\u200D\uD83D\uDCBB is three
+ * characters joined, and some scripts join or part letters with them.
  */
-const CONTROLS = /[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+const CONTROLS = /[\u0000-\u001F\u007F-\u009F\u061C\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\uFEFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** What a person sees as one character (a grapheme cluster: an emoji sequence, a flag, a letter with its marks). */
+const GRAPHEMES = new Intl.Segmenter("und", { granularity: "grapheme" });
+const graphemes = (text: string): string[] => Array.from(GRAPHEMES.segment(text), (s) => s.segment);
+/** How many characters a person sees in `text`. */
+export const seenLength = (text: string): number => graphemes(text).length;
+/** The bytes `text` takes inside the payload's JSON (as `JSON.stringify` writes it, UTF-8). */
+const jsonBytes = (text: string): number => Buffer.byteLength(JSON.stringify(text), "utf8") - 2;
+const ELLIPSIS = "\u2026";
+
+/**
+ * The most bytes each part of an alert may take in the payload: a name (40 characters), a title (60), a body (120). A character a person
+ * sees can be any number of code points (a letter with a thousand marks is one), so the counts alone bound nothing; with these the whole
+ * payload stays far under APNs' 4 KB (`PUSH_PAYLOAD_BYTES`).
+ */
+export const PUSH_NAME_BYTES = 400;
+export const PUSH_TITLE_BYTES = 800;
+export const PUSH_TEXT_BYTES = 2000;
+/** APNs' limit of a payload. */
+export const PUSH_PAYLOAD_BYTES = 4096;
 
 /** `text` on one line: a line break is a space, controls and the pipeline's marks out, white space runs one space, trimmed. */
 export function plainLine(text: string): string {
@@ -218,9 +239,35 @@ export function plainLine(text: string): string {
     .trim();
 }
 
-/** `text` on one line (`plainLine`), at most `max` code points: when longer (or `cut` already), the first `max` and 「…」. */
-export function cutText(text: string, max: number, cut = false): string {
-  const chars = Array.from(plainLine(text));
-  if (chars.length > max) return `${chars.slice(0, max).join("").trimEnd()}…`;
-  return cut && chars.length > 0 ? `${chars.join("")}…` : chars.join("");
+/**
+ * `text` on one line (`plainLine`), cut by what a person sees: at most `max` characters (grapheme clusters — never inside an emoji
+ * sequence, a flag or a letter's marks) taking at most `maxBytes` (with the 「…」); when longer (or `cut` already), what fits and 「…」.
+ */
+export function cutText(text: string, max: number, cut = false, maxBytes = Number.POSITIVE_INFINITY): string {
+  let out = "";
+  let taken = 0;
+  let bytes = 0;
+  let over = false;
+  for (const g of graphemes(plainLine(text))) {
+    const b = jsonBytes(g);
+    if (taken === max || bytes + b + jsonBytes(ELLIPSIS) > maxBytes) {
+      over = true;
+      break;
+    }
+    out += g;
+    taken += 1;
+    bytes += b;
+  }
+  if (over) return `${out.trimEnd()}${ELLIPSIS}`;
+  return cut && out !== "" ? `${out}${ELLIPSIS}` : out;
+}
+
+/**
+ * A body of `prefix` (「{sender}：」, 「{owner} 想问：」: whole, its names cut already) and `text` (cut as `cutText`), the 120 characters
+ * (`PUSH_TEXT_CHARS`) and the bytes (`PUSH_TEXT_BYTES`) covering the whole of it: the text is given what the prefix leaves. "" when
+ * nothing of the text is left to show (the caller says its `sender` form then).
+ */
+export function bodyText(prefix: string, text: string, cut = false): string {
+  const shown = cutText(text, Math.max(0, PUSH_TEXT_CHARS - seenLength(prefix)), cut, PUSH_TEXT_BYTES - jsonBytes(prefix));
+  return shown === "" ? "" : `${prefix}${shown}`;
 }
