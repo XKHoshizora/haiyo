@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { AVATAR_LINK_PATH, avatarLink, avatarLinkExpiry, signAvatarLink } from "../src/push/avatar-link.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
-import { mustCreateAgent, PNG } from "./helpers/agents.ts";
+import { mustCreateAgent } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
-import { jpegOf, pngOf, webpOf } from "./helpers/images.ts";
+import { jpegOf, plainPng, pngOf, webpOf } from "./helpers/images.ts";
+import sharp from "sharp";
 
 /**
  * NOTIF-AV: the signed avatar link (push/avatar-link.ts) — what a push's `from.avatar` / `group.avatar` point at. Anyone holding a link
@@ -16,6 +17,8 @@ const lines: string[] = [];
 const { app, db } = useApp({ config: { appOrigin: ORIGIN }, logStream: { write: (l) => void lines.push(l) } });
 const NOT_FOUND = { error: "not_found" };
 
+/** A picture that decodes (helpers/agents.ts `PNG` is a header only: the link now converts what it serves, NOTIF-AV2). */
+const PNG = await plainPng(8, 8);
 const putAvatar = async (who: Actor, url: string, body: Buffer = PNG) =>
   expect((await app.inject({ method: "PUT", url, headers: { cookie: who.cookie, "content-type": "image/png" }, payload: body })).statusCode).toBe(200);
 const keyOf = async (id: string) => (await db.query<{ avatar_key: string | null }>("select avatar_key from principals where id = $1", [id])).rows[0]?.avatar_key ?? null;
@@ -58,16 +61,17 @@ describe("a valid link", () => {
     const url = link("p", a.id, (await keyOf(a.id))!);
     const r = await get(pathOf(url));
     expect(r.statusCode).toBe(200);
-    expect(r.headers["content-type"]).toBe("image/png");
+    // NOTIF-AV2: always the contract's JPEG, converted from what is stored (tests/push-avatar-convert.test.ts).
+    expect(r.headers["content-type"]).toBe("image/jpeg");
     expect(r.headers["x-content-type-options"]).toBe("nosniff");
     expect(r.headers["set-cookie"]).toBeUndefined();
-    expect(r.rawPayload.equals(PNG)).toBe(true);
+    expect(r.rawPayload.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))).toBe(true);
     const maxAge = Number(/^private, max-age=(\d+)$/.exec(String(r.headers["cache-control"]))![1]);
     const exp = Number(url.split("/").at(-2));
     expect(maxAge).toBeGreaterThan(0);
     expect(maxAge).toBeLessThanOrEqual(exp - Math.floor(Date.now() / 1000) + 1);
     // A JPEG is served as a JPEG; HEAD answers the same headers.
-    await putAvatar(a, "/api/me/avatar", jpegOf(64, 64));
+    await putAvatar(a, "/api/me/avatar", await sharp({ create: { width: 64, height: 64, channels: 3, background: "#808080" } }).jpeg().toBuffer());
     const jpeg = await get(pathOf(link("p", a.id, (await keyOf(a.id))!)));
     expect([jpeg.statusCode, jpeg.headers["content-type"]]).toEqual([200, "image/jpeg"]);
     const head = await app.inject({ method: "HEAD", url: pathOf(link("p", a.id, (await keyOf(a.id))!)) });
@@ -136,7 +140,7 @@ describe("a link that does not serve", () => {
     const a = await signUp(app, "nl_changed");
     await putAvatar(a, "/api/me/avatar");
     const old = pathOf(link("p", a.id, (await keyOf(a.id))!));
-    await putAvatar(a, "/api/me/avatar", pngOf(32, 32));
+    await putAvatar(a, "/api/me/avatar", await plainPng(32, 32));
     await expectGone(old);
     const fresh = pathOf(link("p", a.id, (await keyOf(a.id))!));
     expect((await get(fresh)).statusCode).toBe(200);
@@ -169,9 +173,9 @@ describe("a link that does not serve", () => {
     await expectGone(pl);
   });
 
-  test("a picture the contract cannot carry (larger than 512, not square, WebP): not served", async () => {
+  test("a picture that cannot be decoded (only its header: no pixels behind it, of any type): not served", async () => {
     const a = await signUp(app, "nl_unfit");
-    for (const picture of [pngOf(513, 513), pngOf(512, 511), webpOf(64, 64)]) {
+    for (const picture of [pngOf(512, 512), jpegOf(64, 64), webpOf(64, 64)]) {
       await putAvatar(a, "/api/me/avatar", picture);
       await expectGone(pathOf(link("p", a.id, (await keyOf(a.id))!)));
     }

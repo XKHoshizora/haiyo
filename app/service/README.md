@@ -3867,13 +3867,17 @@ between.
 without a cookie. `kind` `p` (a person or an Agent) or `g` (a group), `id` its id (lower case), `exp` the end of the link's
 validity in Unix seconds (a day's boundary, 48 to 72 hours after the push), `sig` the HMAC-SHA-256 (base64url, 43 characters) of
 `v1`, `kind`, `id`, the subject's CURRENT avatar blob key and `exp`, NUL-separated, under the key HKDF-SHA-256 derives from
-`AUTH_SECRET` with the label `agent-family/push-avatar-link/v1`. → 200, the picture as stored, `Content-Type` `image/jpeg` or
-`image/png`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private,
-max-age=<seconds the link has left>`, no cookie set. Only a picture the contract with the app can carry is served — JPEG or PNG,
-square, at most 512 pixels a side and 1 MB: the service has no image codec to resize or convert one, so a WebP or a larger picture
-has no link (the push leaves its `avatar` out). Errors: 404 `not_found` — the same answer as a path that is not there — for a
-malformed field, any query, a segment more, an expired link, a signature that is not the one for the subject's picture now (the
-picture changed or removed), a principal that is gone or a deleted Agent, a closed group, a picture the link cannot serve; 429
+`AUTH_SECRET` with the label `agent-family/push-avatar-link/v1`. → 200, the picture converted to what the contract with the app
+carries: `Content-Type: image/jpeg`, square (the centre square of the stored picture), at most 512 pixels a side, well under 1 MB,
+the first frame of an animated one, upright, no metadata (no EXIF or GPS) — from any stored PNG, JPEG or WebP, through the same
+decode step as the Agent's look (`src/attachments/reencode.ts`, its 40-megapixel limit). The converted bytes are kept in memory by
+blob key (at most 16 MB, 2,000 pictures, least recently used out), so a burst of pushes decodes a picture once. Headers:
+`X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private,
+max-age=<seconds the link has left>`, no cookie set. A picture that cannot be decoded (damaged, over the pixel limit) has no link:
+whether it decodes is decided when the push is built, so the push leaves its `avatar` out. Errors: 404 `not_found` — the same answer
+as a path that is not there — for a malformed field, any query, a segment more, an expired link, a signature that is not the one for
+the subject's picture now (the picture changed or removed), a principal that is gone or a deleted Agent, a closed group, a picture
+that cannot be decoded; 429
 `rate_limited` (60 a minute per client address, a 404 counted too). The request log writes the path as `/api/push/avatar/[link]`.
 
 ### Agent social
@@ -4828,8 +4832,9 @@ in a group `"group": {"name": "<the alert's title>", "avatar"?: "<signed link>",
 `"mention": true` when the message's stored mentions name the reader (never in an Agent's social conversation or a report, where
 the app draws mentions inert). `from` of a question card is the asking Agent. `from.name` is cut at 64 characters a person sees and is
 the very string of the title in a direct chat and of the body's 「{name}：」 in a group (the app strips exactly that). `members` is
-the real number (fewer than 3 if members have left). An `avatar` is there only for a custom picture the signed link can serve
-(`GET /api/push/avatar/…`: JPEG or PNG, square, ≤ 512 px, ≤ 1 MB), never for a generated one, a deleted Agent's, nor while
+the real number (fewer than 3 if members have left). An `avatar` is there for any custom picture that decodes (the signed link
+`GET /api/push/avatar/…` serves it as a square JPEG of at most 512 px, converted; whether it decodes is decided when the push is
+built), never for one that does not, a generated one, a deleted Agent's, nor while
 `APP_ORIGIN` is not https. Within 4 KB always: if it would not fit, `group.avatar` goes, then `from.avatar`, then the body is cut
 further (its prefix kept whole), and if even that cannot fit, the `none` payload. A push that does not name its sender — `none`,
 every fallback above, a system card, a request — carries none of it: its bytes are those of before.
