@@ -1,0 +1,126 @@
+import { PRODUCT_NAME } from "../brand.ts";
+import type { Queryable } from "../db.ts";
+import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
+import { toWireForReaders, type ReadConfig } from "../messages/read.ts";
+import { blockedEitherWay } from "../social/relations.ts";
+import type { NotificationDetail } from "./detail.ts";
+import { cutText, messageLine, PUSH_NAME_CHARS, PUSH_TEXT_CHARS, PUSH_TITLE_CHARS } from "./preview.ts";
+
+/** A push's alert: what the phone's system draws (`aps.alert`). */
+export interface Alert {
+  title: string;
+  body: string;
+}
+
+/** The body of the `sender` form: who it is from is the title. */
+export const SENDER_BODY = "发来一条消息";
+
+/** The opening of an errand to a person (errands/opening.ts `postToPerson`): X's text in S, `client_txn` `errand:<id>:opening`. */
+const openingTxn = (errandId: string): string => `errand:${errandId}:opening`;
+
+type SenderRow = { display_name: string; kind: string; owner_name: string | null };
+
+/**
+ * What a message's push says to `readerId` at `detail` (`full` or `sender`; `none` never comes here: today's payload), read NOW — at the
+ * push's send — under the same visibility the app applies to that reader: the message as `toWireForReaders` gives it to them (THE
+ * visibility rule, and every owner-only rule of the wire — an errand's card or report, a memory notice, a persona card — as the app
+ * has them). Null — and the push says what it always said — when that reader is given nothing of it now (not there any more, not
+ * theirs to read), or when it is a system notice (never its internals; an errand's card B is pushed for says who sent it, as a message
+ * of a kind that cannot be named safely does).
+ *
+ *  - who: the sender's display name, as the conversation list names them (the app has no remark of its own); an Agent's its name;
+ *  - title: the group's name in a group, else who;
+ *  - `sender`: 「发来一条消息」 (in a group 「{who}：发来一条消息」);
+ *  - `full`: the list's line for the message (push/preview.ts: the web's `lastPreview`), one line, cut at 120 characters with 「…」 (in a
+ *    group 「{who}：{text}」); one with nothing to show is said in the `sender` form;
+ *  - the opening of an errand to a person (X's question card in S): title X's name, 「替 {owner} 来问你一件事」 / 「{owner} 想问：{question}」.
+ *
+ * Nothing is logged here.
+ */
+export async function messageAlert(q: Queryable, read: ReadConfig, readerId: string, conversationId: string, seq: number, detail: Exclude<NotificationDetail, "none">): Promise<Alert | null> {
+  const stored = await q.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 and m.seq = $2`, [conversationId, seq]);
+  if (!stored.rows[0]) return null;
+  const message = toStored(stored.rows[0]);
+  const reader = readerId.toLowerCase();
+  const wire = (await toWireForReaders(q, [reader], [message], read)).get(reader)?.[0];
+  if (!wire) return null;
+  const facts = await q.query<SenderRow & { type: string; title: string | null }>(
+    `select c.type, c.title, p.display_name, p.kind, o.display_name as owner_name
+       from conversations c
+       join principals p on p.id = $2
+       left join principals o on o.id = p.owner_id
+      where c.id = $1`,
+    [conversationId, message.senderId],
+  );
+  const f = facts.rows[0];
+  if (!f) return null;
+  const who = cutText(f.display_name, PUSH_NAME_CHARS);
+  if (!who) return null;
+  const groupName = f.type === "group" && f.title ? cutText(f.title, PUSH_TITLE_CHARS) : "";
+  const title = groupName || who;
+  const said = (text: string): Alert => ({ title, body: groupName ? `${who}：${text}` : text });
+
+  if (message.kind === "system") return message.body.event === "errand_received" ? said(SENDER_BODY) : null;
+
+  const fromAgent = f.kind === "agent";
+  const errand = message.body.errand as { id?: unknown } | undefined;
+  const opening =
+    f.type === "agent_social" && fromAgent && typeof errand?.id === "string" && message.clientTxn === openingTxn(errand.id) && f.owner_name ? cutText(f.owner_name, PUSH_NAME_CHARS) : "";
+
+  if (detail === "sender") return opening ? { title: who, body: `替 ${opening} 来问你一件事` } : said(SENDER_BODY);
+
+  const names = await mentionedNames(q, wire.mentions?.map((m) => m.id) ?? []);
+  const line = messageLine(wire, { fromAgent, known: (id) => names.get(id.toLowerCase()) ?? null });
+  const text = cutText(line.text, PUSH_TEXT_CHARS, line.cut);
+  if (opening) return { title: who, body: text ? `${opening} 想问：${text}` : `替 ${opening} 来问你一件事` };
+  return said(text || SENDER_BODY);
+}
+
+/** The names a message's mentions show (as the web draws a mention: `@` and the display name), by lower-case id. */
+async function mentionedNames(q: Queryable, ids: string[]): Promise<Map<string, string>> {
+  if (ids.length === 0) return new Map();
+  const { rows } = await q.query<{ id: string; display_name: string }>("select id, display_name from principals where id = any($1::uuid[])", [ids]);
+  return new Map(rows.map((r) => [r.id.toLowerCase(), r.display_name]));
+}
+
+/** A request a push stands for (push/notify.ts `WaitingRequest`). */
+export type AlertRequest = { friendRequestId: string } | { agentId: string; subjectId: string };
+
+/**
+ * What a request's push says to `readerId` at `full` or `sender` (the two are the same: a request has no words of its own), read NOW,
+ * of the newest of `requests` that still waits for that reader — under the conditions the push's own re-check reads (notify.ts
+ * `waitingSql`: not withdrawn, answered, expired, nor across a block) and the reader's own lists show:
+ *  - a friend request (通讯录's 「申请添加你为好友」, the asker named): 「{name} 想加你为好友」;
+ *  - an add of one of the reader's Agents that waits for them (通讯录's 「别人想添加我的 Agent」: the subject — a person, or an Agent — named,
+ *    and 「想加你的{Agent}」): 「{name} 想加你的 {Agent}」.
+ * Both name only what the reader's own list shows of that request. Null (today's sentence) when none still waits for them.
+ */
+export async function requestAlert(q: Queryable, readerId: string, requests: readonly AlertRequest[]): Promise<Alert | null> {
+  for (const r of [...requests].reverse()) {
+    if ("friendRequestId" in r) {
+      const { rows } = await q.query<{ name: string }>(
+        `select f.display_name as name from friend_requests r join principals f on f.id = r.from_id
+          where r.id = $1 and r.to_id = $2 and r.status = 'pending' and r.expires_at >= now() and not ${blockedEitherWay("r.to_id", "r.from_id")}`,
+        [r.friendRequestId, readerId],
+      );
+      const name = rows[0] ? cutText(rows[0].name, PUSH_NAME_CHARS) : "";
+      if (name) return { title: PRODUCT_NAME, body: `${name} 想加你为好友` };
+    } else {
+      const { rows } = await q.query<{ name: string; agent: string }>(
+        `select s.display_name as name, a.display_name as agent
+           from agent_contacts c
+           join principals a on a.id = c.agent_id and a.owner_id = $3
+           join agents ag on ag.principal_id = c.agent_id and ag.deleted_at is null
+           join principals s on s.id = c.subject_id
+          where c.agent_id = $1 and c.subject_id = $2 and c.state = 'requested' and c.until > now()
+            and not exists (select 1 from agents sa where sa.principal_id = c.subject_id and sa.deleted_at is not null)
+            and not ${blockedEitherWay("a.owner_id", "c.person_id, c.subject_id")} and not ${blockedEitherWay("c.agent_id", "c.person_id, c.subject_id")}`,
+        [r.agentId, r.subjectId, readerId],
+      );
+      const name = rows[0] ? cutText(rows[0].name, PUSH_NAME_CHARS) : "";
+      const agent = rows[0] ? cutText(rows[0].agent, PUSH_NAME_CHARS) : "";
+      if (name && agent) return { title: PRODUCT_NAME, body: `${name} 想加你的 ${agent}` };
+    }
+  }
+  return null;
+}

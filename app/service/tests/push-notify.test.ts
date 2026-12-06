@@ -21,7 +21,8 @@ import { APP_ORIGIN, closeAllSockets, connect, issueTicket, listen, type TestSoc
  * the shell's page closes its socket when the app goes to the background (`haiyo:pause`), so a phone in the background,
  * or one whose socket died, gets the push even while the same person has the web open elsewhere.
  *
- * Every push is content-free: the fixed system wording, the conversation's id (to open it), and a collapse id.
+ * What a push SAYS is the person's choice (tests/push-detail.test.ts); at 「只提示有新消息」 (`none`) it is content-free: the fixed system
+ * wording, the conversation's id (to open it), and a collapse id. The tests here that look at the words choose `none`.
  */
 
 const fake: { apns?: FakeApns } = {};
@@ -67,6 +68,8 @@ const say = async (who: Actor, conv: string, text: string) => {
 };
 /** `who` signs in once more: another session (another phone, or the web on a desktop). */
 const anotherSession = async (who: Actor): Promise<Actor> => ({ ...who, cookie: cookieHeaderFrom((await signIn(app, who.email, who.password)).headers["set-cookie"]) });
+/** `who` chooses 只提示有新消息: their pushes say what every push said before the choice existed. */
+const contentFree = async (who: Actor) => expect((await api(app, who, "PATCH", "/api/me", { notificationDetail: "none" })).status).toBe(200);
 /** Registers a phone for `who`'s session; returns its token. */
 const phone = async (who: Actor): Promise<string> => {
   const token = newToken();
@@ -143,9 +146,10 @@ async function untilGone(who: Actor): Promise<void> {
 }
 
 describe("what a push carries", () => {
-  test("a direct message: one push to the other person's phone, with nothing of the message, its sender or its conversation's name", async () => {
+  test("a direct message: one push to the other person's phone; at none nothing of the message, its sender or its conversation's name (at the default, who and what)", async () => {
     const a = await signUp(app, "CanarySender");
     const b = await signUp(app, "reader_b");
+    await contentFree(b);
     const { conversationId } = await befriend(app, a, b);
     const token = await phone(b);
     const text = "CANARY-MESSAGE-TEXT 晚上见";
@@ -157,13 +161,20 @@ describe("what a push carries", () => {
     expect(r.headers["apns-collapse-id"]).toBe(conversationId);
     const everything = JSON.stringify({ body: r.body, headers: r.headers });
     for (const canary of ["CANARY", "晚上见", "CanarySender", a.handle, a.id]) expect([canary, everything.includes(canary)]).toEqual([canary, false]);
+    // The default (full): who, and what.
+    expect((await api(app, b, "PATCH", "/api/me", { notificationDetail: "full" })).status).toBe(200);
+    fake.apns!.reset();
+    await say(a, conversationId, text);
+    expect(JSON.parse(requests()[0]!.body).aps.alert).toEqual({ title: "CanarySender", body: text });
   });
 
-  test("a group message: one push to each other member's phone, none to the sender's, nothing of the group's name", async () => {
+  test("a group message: one push to each other member's phone, none to the sender's; at none nothing of the group's name", async () => {
     const a = await signUp(app, "group_sender");
     const b = await signUp(app, "group_b");
     const c = await signUp(app, "group_c");
     const conv = await group(app, a, "CANARY-GROUP-TITLE", [b, c]);
+    await contentFree(b);
+    await contentFree(c);
     await phone(a);
     const tb = await phone(b);
     const tc = await phone(c);
@@ -365,6 +376,7 @@ describe("what is pushed and to whom", () => {
   test("an Agent's reply in its owner's own conversation is pushed to the owner; the owner's own message is not", async () => {
     const owner = await signUp(app, "agent_owner");
     const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "你是一个说话简洁的助手。" });
+    await contentFree(owner);
     const token = await phone(owner);
     await say(owner, agent.conversationId, "CANARY-QUESTION");
     expect(requests()).toEqual([]);

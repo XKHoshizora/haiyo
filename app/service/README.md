@@ -561,6 +561,13 @@ supplement is held on an open errand: post or withdraw it (or end the errand) fi
 `node dist/cli.js migrate:down --name 087_errand_person_hold --i-understand-this-deletes-data --in-production`. It must be
 undone before 086.
 
+**Migration 088 (what a notification shows: `088_notification_detail.sql`).** It adds `accounts.notification_detail` (`full`,
+the default every existing account reads, `sender` or `none`; Push notifications, What a push carries)
+(`tests/migration-088-notification-detail.test.ts`). It needs no stop of its own: the code before it never reads the column.
+Its Down drops the column — every account's choice is lost, and the code before 088 pushes 「你有新消息」 to everyone:
+`node dist/cli.js migrate:down --name 088_notification_detail --i-understand-this-deletes-data --in-production`. It must be
+undone before 087.
+
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
 then answer "the last migration applied is 073_others_columns_and_social_skeleton, not 076_others_reasoning: nothing was
@@ -3157,7 +3164,7 @@ accepted but not used: the mail links to the web app).
 
 #### `GET /api/me`
 
-*Session: required.* → 200 `{"id", "handle", "displayName", "avatarVersion", "email", "newNotes", "memoryModel", "memoryModelUsable", "dream", "memoryLanguage", "handleChangeAvailableAt", "termsAccepted"}`: the signed-in principal.
+*Session: required.* → 200 `{"id", "handle", "displayName", "avatarVersion", "email", "newNotes", "memoryModel", "memoryModelUsable", "dream", "memoryLanguage", "notificationDetail", "handleChangeAvailableAt", "termsAccepted"}`: the signed-in principal.
 `termsRequired` is whether the site requires the terms at all (`LEGAL.required`). `termsAccepted` is `false` when the
 account has not accepted the terms and the privacy policy in force (made before them, or a document has a new version
 since): while `termsRequired` is true the web app then asks once, before anything else (Terms, below); while it is false
@@ -3173,6 +3180,7 @@ cannot be opened or was not entered for the model's interface address, the model
 interface of the provider can call it, or it is no longer on the site; always `true` while `memoryModel` is `null`).
 `dream` (a boolean, `true` until chosen) says whether their notes are consolidated while they are away (An Agent's memory, 入梦).
 `memoryLanguage` (`null`, the default: automatic; else one of `zh-Hans`, `zh-Hant`, `ja`, `en`, `ko`, `fr`, `de`, `es`, `pt`, `ru`, `it`, `vi`, `th`, `id`) is the one language their notes are written in (An Agent's memory, *One language*).
+`notificationDetail` (`"full"`, the default until chosen, `"sender"` or `"none"`) is what a notification on their phones shows (Push notifications, What a push carries): who wrote and the words, who wrote only, or only that there is something new.
 
 **Terms** (`src/legal.ts`, migration `071_terms_and_demo.sql`, `tests/terms.test.ts`). The terms of service and the privacy
 policy are texts of the web app (`/terms`, `/privacy`, and the contact page `/contact`, all readable without signing in; the
@@ -3230,7 +3238,7 @@ signed-in person accepts the documents in force (Terms, above); accepting them a
   existing notes do not move) and `memoryModel` (`null` clears it; else a model as an Agent's `model` is written, checked as
   Agent creation checks it: a site model that is configured and of the free tier (memory the site pays for runs only on its free
   models), or a model on the list of one of your own providers whose context is larger than the default output limit — anything
-  else, a paid site model and another person's provider included, 400 `invalid_request`), `dream` (a boolean: whether your notes are consolidated while you are away), `memoryLanguage` (`null` clears it; else one of the codes `GET /api/me` lists, anything else 400 `invalid_request`: the one language your notes are written in; existing notes do not change until `POST /api/memory/language/convert`) and `handle` (above), each optional but at least one; `newNotes`, `memoryModel`, `dream` and `memoryLanguage` are read back with `GET /api/me`. The fields are written together or not at all: a refused `memoryModel`, `memoryLanguage` or `handle` leaves the name and `newNotes` as they were. `displayName`: format characters (`\p{Cf}`: bidi overrides and isolates U+202A–202E, U+2066–2069,
+  else, a paid site model and another person's provider included, 400 `invalid_request`), `dream` (a boolean: whether your notes are consolidated while you are away), `memoryLanguage` (`null` clears it; else one of the codes `GET /api/me` lists, anything else 400 `invalid_request`: the one language your notes are written in; existing notes do not change until `POST /api/memory/language/convert`), `notificationDetail` (`"full"`, `"sender"` or `"none"`, anything else 400 `invalid_request`: what a notification shows, from the next push on) and `handle` (above), each optional but at least one; `newNotes`, `memoryModel`, `dream`, `memoryLanguage` and `notificationDetail` are read back with `GET /api/me`. The fields are written together or not at all: a refused `memoryModel`, `memoryLanguage` or `handle` leaves the name and `newNotes` as they were. `displayName`: format characters (`\p{Cf}`: bidi overrides and isolates U+202A–202E, U+2066–2069,
   U+200E, U+200F, U+061C; zero-width space U+200B; word joiner U+2060; BOM U+FEFF; soft hyphen U+00AD; …)
   are removed, except the zero-width non-joiner and joiner (U+200C, U+200D: emoji sequences like 👩‍💻,
   Persian and Indic text) and the emoji tag characters (U+E0020–U+E007F: flags like 🏴󠁧󠁢󠁥󠁮󠁧󠁿), which stay.
@@ -3239,7 +3247,7 @@ signed-in person accepts the documents in force (Terms, above); accepting them a
   text (`POST /api/conversations/:id/messages`: not white space, a control, a default-ignorable code point such
   as a joiner, variation selector or Hangul filler, or the Braille blank); otherwise 400 `invalid_request`. The
   same rule applies on registration and, with 1–60 characters, to group titles.
-- 200 `{"id", "handle", "displayName", "avatarVersion"}` with the name and handle as stored (the current one when only `newNotes`, `memoryModel`, `dream` or `memoryLanguage` was sent). Other members see a new name the next time they
+- 200 `{"id", "handle", "displayName", "avatarVersion"}` with the name and handle as stored (the current one when only `newNotes`, `memoryModel`, `dream`, `memoryLanguage` or `notificationDetail` was sent). Other members see a new name the next time they
   load principals (`/api/sync`); system notices keep the name they were written with.
 - Limit: 10 per minute.
 
@@ -4699,10 +4707,30 @@ phone's row changed meanwhile (signed out, moved to another account, registered 
 read up to the message on another device (counted `stale`). "Present" is decided when the push is decided (after the
 recipients are read), in this process: the hub and the pushes are one instance (Sync and realtime, Single instance only).
 
-**What a push carries.** Content-free, always:
-`{"aps": {"alert": {"title": "Haiyo", "body": "你有新消息"}, "sound": "default", "thread-id": "<conversation id>"}, "c": "<conversation id>"}`
-— the product's name and fixed system wording, never a sender, a group's name or any text of a message. `c` is what the
-app opens (`/chat/<c>`); `thread-id` groups a conversation's pushes on the phone. Headers: `apns-topic` (the bundle id),
+**What a push carries.**
+`{"aps": {"alert": {"title": "<title>", "body": "<body>"}, "sound": "default", "thread-id": "<conversation id>"}, "c": "<conversation id>"}`.
+`c` is what the app opens (`/chat/<c>`); `thread-id` groups a conversation's pushes on the phone. The alert's two strings are
+**the person's choice** (the owner's rule, 2026-12-07: 设置 → 通知里显示什么; `notificationDetail` of `GET`/`PATCH /api/me`,
+`accounts.notification_detail`, migration 088; per account, so it follows the person to every phone; read at each push, so a
+change takes effect at the next). The phone's own "hide previews" setting still applies on top:
+- `full` — 谁发的，和消息内容 (**the default**, for every account, as the mainstream messengers have it): title who wrote — the
+  sender's display name, an Agent's name (the conversation list names them so; the app has no remark of its own) — or, in a
+  group, the group's name; body the message as the conversation list's line shows it (`src/push/preview.ts`, a port of the
+  web's `lastPreview` / `drawnText` / `previewOfMarkdown` held to them by `tests/push-preview.test.ts`: a mention as `@name`,
+  an Agent's Markdown marks and the pipeline's marks taken out, 「[图片]」「[文件]」, an album's 「[n 张图片]」「[n 个文件]」
+  「[n 个附件]」 and its caption, 「[设定提议]」), on one line without control characters, cut at 120 characters with 「…」; in a
+  group 「{sender}：{text}」. The opening of an errand to a person (X's question card in S): title X's name, body
+  「{owner} 想问：{question}」.
+- `sender` — 只显示是谁发的: the same titles, body 「发来一条消息」 (in a group 「{sender}：发来一条消息」; the question card
+  「替 {owner} 来问你一件事」).
+- `none` — 只提示有新消息: `{"title": "Haiyo", "body": "你有新消息"}`, the payload of before byte for byte.
+Names and words are read when the push is sent (after any probe), for that one reader, through the same reading the app gives
+them (`messages/read.ts` `toWireForReaders`: THE visibility rule and every owner-only rule of the wire). When that reader is given
+nothing of the message any more (deleted, not theirs to read, an errand's card or report that is not theirs), for a system
+notice (never its internals; B's errand card says who sent it in the `sender` form), or when the reading fails, the push says
+`你有新消息` as before. Whispers are never messages. A push already sent is not recalled. Nothing of a name or a text is ever
+logged (`push_detail_failed`: a failed reading, by its code). The cut keeps every payload far under APNs' 4 KB (a name at
+most 40 characters, a group's name 60, the text 120). Headers: `apns-topic` (the bundle id),
 `apns-push-type: alert`, `apns-priority: 10`, `apns-collapse-id` (the conversation's id: a later push of the same
 conversation replaces the earlier on the phone), `apns-expiration` (a day: an older push is no news). No badge yet: the
 service has no unread total (the per-conversation `unread` of `GET /api/sync` exists, a total for a person does not);
@@ -4718,9 +4746,13 @@ request itself (`waitingSql`: still pending and not past its deadline, an Agent 
 the two sides — what the request's own checks require) and then goes as a message's does: the recipient's phones whose
 session lasts, not while their own session is present, re-checked after a probe without an answer (the phone unchanged
 and a request it stands for still waiting, else `stale`), one push per phone for all requests at a time (`coalesced`), the
-same counters. It carries `{"aps": {"alert": {"title": "Haiyo", "body": "你有新的申请"}, "sound": "default", "thread-id":
-"requests"}}` with `apns-collapse-id: requests` (one notification for every request waiting): nothing of who asks, of whom
-or which Agent, and no `c` — the shell reads only `c` of a tapped notification, so a tap opens the app as it was.
+same counters. It carries `{"aps": {"alert": {"title": "Haiyo", "body": "<body>"}, "sound": "default", "thread-id":
+"requests"}}` with `apns-collapse-id: requests` (one notification for every request waiting), and no `c` — the shell reads
+only `c` of a tapped notification, so a tap opens the app as it was. The body by the person's choice (above): `none` —
+「你有新的申请」, the payload of before byte for byte; `full` and `sender` (a request has no words of its own) — of the newest
+request it stands for that still waits for them, read when it is sent (`push/alert.ts` `requestAlert`), what their own list
+shows of it: a friend request 「{name} 想加你为好友」, an add of one of their Agents 「{name} 想加你的 {Agent}」 (the subject, a
+person or an Agent, by its display name). None still waiting: 「你有新的申请」.
 **The quiet window:** once APNs took a request push for a phone (`sent`; not when it was present, no longer wanted, failed
 or its token dead), no other request push goes to that phone for `REQUEST_QUIET_MS` (10 minutes), whoever asks and
 whatever is asked — counted `coalesced`; the requests are listed in the app all the same. Without it a stranger could ring

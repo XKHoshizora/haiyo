@@ -83,13 +83,16 @@ async function receivedFor(): Promise<{ errandId: string; y: string; x: string; 
 }
 
 describe("unread and push", () => {
-  test("B's card: B's unread rises by one and one push, content-free; a second thread's card 9 min later is unread and coalesced; at 10 min it is pushed", async () => {
+  test("B's card: B's unread rises by one and one push, saying who sent it and nothing of the card (content-free at none); a second thread's card 9 min later is unread and coalesced; at 10 min it is pushed", async () => {
     await phone(b);
     const one = await receivedFor();
     const bOwn = await ownOf(one.y);
     expect(await unreadOf(b, bOwn)).toBe(1);
     expect(await pushes()).toBe(1);
-    expect(JSON.parse(fake.apns!.requests[0]!.body)).toEqual({ aps: { alert: { title: "Haiyo", body: PUSH_BODY }, sound: "default", "thread-id": bOwn }, c: bOwn });
+    // B's default (full): a system notice says no word of itself — who sent it (Y) in the `sender` form (push/alert.ts).
+    const yName = (await db.query<{ n: string }>("select display_name as n from principals where id = $1", [one.y])).rows[0]!.n;
+    expect(JSON.parse(fake.apns!.requests[0]!.body)).toEqual({ aps: { alert: { title: yName, body: "发来一条消息" }, sound: "default", "thread-id": bOwn }, c: bOwn });
+    expect(PUSH_BODY).toBe("你有新消息");
     expect(errandPushCounts()).toEqual(["sent"]);
 
     clock.advance(9 * 60_000);

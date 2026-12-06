@@ -13,7 +13,8 @@ import { closeAllSockets, connect, issueTicket, rawUpgrade, type RawSocket } fro
  * A phone is told when someone newly waits for its person's answer (src/push/notify.ts `requestWaiting`; README "Push
  * notifications"): a friend request sent to them, an add of one of their Agents that waits for their decision. Nothing else of a
  * request is pushed — not an accept, a reject, a withdrawal, a decline or an expiry, not an add let in at once, not asking again
- * while it waits. The same discipline as a message's push: content-free, the recipient's lasting phones only, not while their own
+ * while it waits. The same discipline as a message's push: content-free at 只提示有新消息 (what it says at the other settings is
+ * tests/push-detail.test.ts), the recipient's lasting phones only, not while their own
  * session is present, re-checked after a probe without an answer, one at a time per phone, counters only in the log. And one
  * more rule of their own: after one was sent to a phone, none more goes to it for `REQUEST_QUIET_MS` (its quiet window), so that
  * nobody can ring a phone again and again (send, withdraw, send). The windows run on the harness's clock (`clock.advance`).
@@ -101,6 +102,8 @@ describe("what is pushed, to whom, and what it carries", () => {
   test("a friend request: one push to the recipient's phone, the fixed wording and no `c`, nothing of who asks; the sender's phone gets nothing", async () => {
     const a = await signUp(app, "CanaryAsker");
     const b = await signUp(app, "req_b");
+    // b chooses 只提示有新消息: the fixed wording (what the other settings say is tests/push-detail.test.ts).
+    expect((await api(app, b, "PATCH", "/api/me", { notificationDetail: "none" })).status).toBe(200);
     const ta = await phone(a);
     const tb = await phone(b);
     const sent = await ask(a, b);
@@ -127,6 +130,7 @@ describe("what is pushed, to whom, and what it carries", () => {
     const owner = await signUp(app, "rqowner");
     const agentId = await agentOf(owner, "rqcanarybot");
     const visitor = await signUp(app, "rqvisitor");
+    expect((await api(app, owner, "PATCH", "/api/me", { notificationDetail: "none" })).status).toBe(200);
     const tOwner = await phone(owner);
     const tVisitor = await phone(visitor);
     await app.push.idle();

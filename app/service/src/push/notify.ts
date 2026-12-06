@@ -4,14 +4,21 @@ import type { ConversationEvents } from "../conversations/events.ts";
 import { visibleJoin } from "../conversations/store.ts";
 import type { Db } from "../db.ts";
 import type { StoredMessage } from "../messages/model.ts";
+import type { ReadConfig } from "../messages/read.ts";
 import { socialPlaceSql } from "../social/place.ts";
 import { blockedEitherWay } from "../social/relations.ts";
+import { messageAlert, requestAlert, type Alert } from "./alert.ts";
 import { CLOSE_GRACE_MS, CONFIGURATION_FAILURES, type ApnsClient, type ApnsFailure } from "./apns.ts";
+import { getNotificationDetail, type NotificationDetail } from "./detail.ts";
 import { removeDeadDevice, removeExpiredDevices, type PushDevice, type PushEnv } from "./devices.ts";
 
-/** The one thing a push says (system wording, never a sender, a group's name or a message's text). */
+/**
+ * What a message's push says when its person chose 「只提示有新消息」 (`notificationDetail` `none`), or when nothing more can be said of
+ * it to them (push/alert.ts `messageAlert` null): system wording, never a sender, a group's name or a message's text. At `full` and
+ * `sender` (the person's choice, push/detail.ts) the alert says who, and at `full` what (push/alert.ts).
+ */
 export const PUSH_BODY = "你有新消息";
-/** What a push about a request says (system wording, never who asks, for whom, or which Agent). */
+/** What a push about a request says at `none`, or when the request no longer waits (system wording, never who asks, for whom, or which Agent). */
 export const REQUEST_PUSH_BODY = "你有新的申请";
 /**
  * The collapse id (and `thread-id`) of every push about a request: the phone shows one notification for all the requests that
@@ -57,22 +64,23 @@ const CONFIGURATION_ADVICE: Readonly<Record<string, (host: string) => string>> =
 };
 
 /**
- * A push's payload, content-free always: the product's name and `PUSH_BODY` as the alert, the conversation's id to open it
- * (`c`, what the shell turns into `haiyo:open {path: "/chat/<c>"}`) and to group the conversation's pushes on the phone
- * (`thread-id`). No badge: the service has no unread total yet (S6); when it does, its number goes in `aps.badge`.
+ * A push's payload: the alert (by default the product's name and `PUSH_BODY`, content-free; at the person's `full` or `sender` what
+ * push/alert.ts `messageAlert` says), the conversation's id to open it (`c`, what the shell turns into `haiyo:open {path: "/chat/<c>"}`)
+ * and to group the conversation's pushes on the phone (`thread-id`). Only the alert's two strings differ between the settings; the
+ * rest is the same bytes. No badge: the service has no unread total yet (S6); when it does, its number goes in `aps.badge`.
  */
-export function pushPayload(conversationId: string): string {
-  return JSON.stringify({ aps: { alert: { title: PRODUCT_NAME, body: PUSH_BODY }, sound: "default", "thread-id": conversationId }, c: conversationId });
+export function pushPayload(conversationId: string, alert: Alert = { title: PRODUCT_NAME, body: PUSH_BODY }): string {
+  return JSON.stringify({ aps: { alert: { title: alert.title, body: alert.body }, sound: "default", "thread-id": conversationId }, c: conversationId });
 }
 
 /**
- * The payload of a push about a request, content-free like every push: the product's name and `REQUEST_PUSH_BODY`, nothing of
- * who asks, of whom or of which Agent, and no `c` — there is no conversation to open. The shell reads `c` alone of a tapped
- * notification, as a conversation's id (docs/reviews/2026-11-24-ios-shell-review.md), and documents no other address, so a tap
- * on this one opens the app as it was: no field is added that the shell would need a new build to read.
+ * The payload of a push about a request: the alert (by default the product's name and `REQUEST_PUSH_BODY`, nothing of who asks; at the
+ * person's `full` or `sender` what push/alert.ts `requestAlert` says), and no `c` — there is no conversation to open. The shell reads
+ * `c` alone of a tapped notification, as a conversation's id (docs/reviews/2026-11-24-ios-shell-review.md), and documents no other
+ * address, so a tap on this one opens the app as it was: no field is added that the shell would need a new build to read.
  */
-export function requestPushPayload(): string {
-  return JSON.stringify({ aps: { alert: { title: PRODUCT_NAME, body: REQUEST_PUSH_BODY }, sound: "default", "thread-id": REQUESTS_COLLAPSE_ID } });
+export function requestPushPayload(alert: Alert = { title: PRODUCT_NAME, body: REQUEST_PUSH_BODY }): string {
+  return JSON.stringify({ aps: { alert: { title: alert.title, body: alert.body }, sound: "default", "thread-id": REQUESTS_COLLAPSE_ID } });
 }
 
 /**
@@ -132,7 +140,7 @@ export interface Notifier {
   requestWaiting(request: WaitingRequest): void;
   /**
    * Errands (托办, A8b): B's card (`errand_received`, message `seq` of B's own conversation `conversationId`) was delivered, after its
-   * commit: B's phones are pushed `PUSH_BODY`, content-free, as a push of its own kind — present, re-checked after a probe, and one per
+   * commit: B's phones are pushed as a message's push says it (`PUSH_BODY` at B's `none`; at `full` or `sender` who sent the card, never what it says: push/alert.ts), as a push of its own kind — present, re-checked after a probe, and one per
    * phone within the errands' quiet window (`errandQuietMs`: `ERRANDS.pushQuietMinutes`), whichever errand; counted `errand_push {sent |
    * coalesced}`. Nothing else of errands' notices is pushed (a system notice is not `countsForPush`). Never throws, never waits.
    */
@@ -169,6 +177,11 @@ export interface NotifierDeps {
   errandQuietMs?: number;
   /** Errands: `ERRANDS.enabled`. False: `errandReceived` pushes nothing (fix round 3, ruling 9). Default true. */
   errandsEnabled?: boolean;
+  /**
+   * What a push reads a message with for its person (push/alert.ts `messageAlert`, through messages/read.ts `toWireForReaders`): the
+   * app's config. Default: no site model and errands and social off (a test's own notifier).
+   */
+  read?: ReadConfig;
 }
 
 /** The key of the errands' push on a phone: one quiet window for every errand's card (a constant: it names no person and no errand). */
@@ -190,7 +203,7 @@ async function errandTargets(db: Db, r: { conversationId: string; ownerId: strin
       order by d.id`,
     [r.conversationId, r.ownerId],
   );
-  return rows.map((p) => ({ ...phoneOf(p), conversationId: r.conversationId, newestSeq: r.seq }));
+  return rows.map((p) => ({ ...phoneOf(p), conversationId: r.conversationId, newestSeq: r.seq, pushSeq: r.seq }));
 }
 
 /** A phone to push, as it was read when its push was decided. */
@@ -223,14 +236,23 @@ const phoneParams = (p: Phone): string[] => [p.id, p.sessionId, p.principalId, p
 interface PushKind<T extends Phone> {
   key(t: T): string;
   collapseId(t: T): string;
+  /** The payload with today's content-free alert (the person's `none`, and whenever nothing more can be said). */
   payload(t: T): string;
+  /** What the alert says at the person's `full` or `sender`, read at the send (push/alert.ts); null: today's. */
+  alert(db: Db, read: ReadConfig, t: T, detail: Exclude<NotificationDetail, "none">): Promise<Alert | null>;
+  /** The payload with that alert: the same bytes as `payload` but the alert's two strings. */
+  withAlert(t: T, alert: Alert): string;
   absorb(out: T, later: T): void;
   stillWanted(db: Db, t: T): Promise<boolean>;
   quietMs?: number;
 }
 
-/** A message's push: a phone, and the conversation it is about (up to `newestSeq`, the newest message there it stands for). */
-type MessageTarget = Phone & { conversationId: string; newestSeq: number };
+/**
+ * A message's push: a phone, and the conversation it is about (up to `newestSeq`, the newest message there it stands for); `pushSeq`
+ * the newest of those it was pushed for (one its person did not send, from a sender with no block between them): what its alert
+ * says (push/alert.ts), read when it is sent.
+ */
+type MessageTarget = Phone & { conversationId: string; newestSeq: number; pushSeq: number };
 
 /**
  * A message's push, by conversation: the conversation's id is its collapse id (a later push of it replaces the earlier on the
@@ -241,8 +263,11 @@ const MESSAGE_PUSH: PushKind<MessageTarget> = {
   key: (t) => t.conversationId,
   collapseId: (t) => t.conversationId,
   payload: (t) => pushPayload(t.conversationId),
+  alert: (db, read, t, detail) => messageAlert(db, read, t.principalId, t.conversationId, t.pushSeq, detail),
+  withAlert: (t, alert) => pushPayload(t.conversationId, alert),
   absorb(out, later) {
     out.newestSeq = Math.max(out.newestSeq, later.newestSeq);
+    out.pushSeq = Math.max(out.pushSeq, later.pushSeq);
   },
   async stillWanted(db, t) {
     const { rowCount } = await db.query(
@@ -265,8 +290,10 @@ const MESSAGE_PUSH: PushKind<MessageTarget> = {
  * messages, not the visitor's, not their Agent's, not a supervisor's. Everyone else is, as in any conversation.
  */
 async function messageTargets(db: Db, messages: StoredMessage[]): Promise<MessageTarget[]> {
-  const { rows } = await db.query<PhoneRow & { conversation_id: string }>(
-    `select distinct ${PHONE_COLUMNS}, m.conversation_id
+  // One row per phone and conversation, as `distinct` gave before; `push_seq`: the newest message of the batch that phone is pushed for
+  // there (what its alert says, push/alert.ts).
+  const { rows } = await db.query<PhoneRow & { conversation_id: string; push_seq: string }>(
+    `select ${PHONE_COLUMNS}, m.conversation_id, max(m.seq)::text as push_seq
        from unnest($1::uuid[], $2::bigint[], $3::uuid[]) as m (conversation_id, seq, sender_id)
        join principals snd on snd.id = m.sender_id
        join (select ms.conversation_id, ms.principal_id as reader_id from memberships ms join conversations rc on rc.id = ms.conversation_id
@@ -276,12 +303,13 @@ async function messageTargets(db: Db, messages: StoredMessage[]): Promise<Messag
        join push_devices d on d.principal_id = r.reader_id
        ${LASTING_SESSION}
       where not ${blockedEitherWay("r.reader_id", "coalesce(snd.owner_id, snd.id)")}
+      group by d.id, d.principal_id, d.session_id, d.token, d.env, d.last_seen_at, m.conversation_id
       order by m.conversation_id, d.id`,
     [messages.map((m) => m.conversationId), messages.map((m) => m.seq), messages.map((m) => m.senderId)],
   );
   const newest = new Map<string, number>();
   for (const m of messages) newest.set(m.conversationId, Math.max(newest.get(m.conversationId) ?? 0, m.seq));
-  return rows.map((r) => ({ ...phoneOf(r), conversationId: r.conversation_id, newestSeq: newest.get(r.conversation_id) ?? 0 }));
+  return rows.map((r) => ({ ...phoneOf(r), conversationId: r.conversation_id, newestSeq: newest.get(r.conversation_id) ?? 0, pushSeq: Number(r.push_seq) }));
 }
 
 /** A request's push: a phone of the person the requests wait for, and the requests it stands for (those folded into it too). */
@@ -346,6 +374,9 @@ const REQUEST_PUSH: PushKind<RequestTarget> = {
   key: () => REQUESTS_COLLAPSE_ID,
   collapseId: () => REQUESTS_COLLAPSE_ID,
   payload: () => requestPushPayload(),
+  // A request has no words of its own: `full` and `sender` say the same (push/alert.ts `requestAlert`).
+  alert: (db, _read, t) => requestAlert(db, t.principalId, t.requests),
+  withAlert: (_t, alert) => requestPushPayload(alert),
   absorb(out, later) {
     out.requests.push(...later.requests);
   },
@@ -421,6 +452,24 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     }
   };
 
+  const read: ReadConfig = deps.read ?? { siteModels: [] };
+  /**
+   * What the push says, read now — after any probe, right before it is sent: the person's choice (push/detail.ts), and at `full` or
+   * `sender` what push/alert.ts says of it to them. Today's content-free payload at `none`, when nothing more can be said (null), and
+   * when the reading fails (said in the log by its code alone: never a name, a text or an id).
+   */
+  async function payloadOf<T extends Phone>(kind: PushKind<T>, t: T): Promise<string> {
+    try {
+      const detail = await getNotificationDetail(db, t.principalId);
+      if (detail === "none") return kind.payload(t);
+      const alert = await kind.alert(db, read, t, detail);
+      return alert === null ? kind.payload(t) : kind.withAlert(t, alert);
+    } catch (err) {
+      log.warn({ metric: "push_detail_failed", code: (err as { code?: string }).code }, "push: what a push says could not be read; it says 你有新消息");
+      return kind.payload(t);
+    }
+  }
+
   /**
    * One push of `kind` to its phone: skipped as present, dropped as no longer wanted after a probe, or sent and its outcome
    * counted. Whether APNs took it (`sent`).
@@ -438,7 +487,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
         return false;
       }
     }
-    const result = await client.send({ token: t.token, env: t.env, collapseId: kind.collapseId(t), payload: kind.payload(t) });
+    const result = await client.send({ token: t.token, env: t.env, collapseId: kind.collapseId(t), payload: await payloadOf(kind, t) });
     if (result.outcome === "sent") stats.sent++;
     else if (result.outcome === "gone") {
       if (await removeDeadDevice(db, t)) stats.removed++;
