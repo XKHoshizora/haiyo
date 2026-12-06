@@ -38,6 +38,7 @@ import { useJumpTo } from "./useJumpTo.js";
 import { useMessageSearch } from "./useMessageSearch.js";
 import { placeWhispers, searchHitView } from "../data/viewmodel.js";
 import { Whisper } from "./Whisper.jsx";
+import { LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { Search, Menu, ChevronLeft, X, Users } from "../icons.js";
 import { usePhone } from "../ui/pointer.js";
 import { afterListResize, listGeometry } from "../ui/listFollow.js";
@@ -622,7 +623,10 @@ export function ChatView({ conv }) {
     <section className={`chat${dropping ? " dropping" : ""}`} aria-label={convTitle(state, conv)} {...dropHandlers}>
       <header className="chat-head">
         <IconBtn label="返回列表" className="only-mobile" onClick={up}><ChevronLeft size={22} /></IconBtn>
-        <ConvAvatar conv={pictureConv(state, conv)} size={56} />
+        {/* An Agent's avatar with a look (形象) is the button that opens it large; anything else is drawn as it is. */}
+        <LookAvatarButton agentId={lookAgentOf(state, conv)}>
+          <ConvAvatar conv={pictureConv(state, conv)} size={56} />
+        </LookAvatarButton>
         <div className="chat-title">
           <h2>
             {convTitle(state, conv)}
