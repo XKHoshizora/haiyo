@@ -13,8 +13,7 @@ import { useMediaQuery } from "../ui/pointer.js";
 import { ChevronDown, ChevronLeft, Lock, Sparkles } from "../icons.js";
 import { AgentAppellations } from "./AgentAppellations.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
-import { LOOK_COPY, LookDescription, LookField } from "./LookEditor.jsx";
-import { LOOK_TEXT } from "../data/errorTexts.js";
+import { LookDescription, LookField, useLookDescription } from "./LookEditor.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
 import { LEVELS, ModelPicker, choiceList, effectiveLevel, modelKey, useModelSources } from "./ModelPicker.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
@@ -394,75 +393,8 @@ export function AgentForm({ agent = null }) {
   const refusalRef = useRef(null);
   const barRef = useRef(null);
 
-  // ── The look's description (形象, design 2026-12-07 §3-4): the form's own field, saved with 保存 together with the revision it is about.
-  // It is kept apart from the other settings: a new picture (a new revision) makes whatever was typed for the old one void.
-  const look = agent?.look ?? null;
-  const lookPicture = Boolean(look?.picture);
-  const [lookText, setLookText] = useState(look?.description ?? "");
-  const lookTextNow = useRef(lookText);
-  lookTextNow.current = lookText;
-  /** The owner typed (or 看图重写 filled) the box for the revision shown: only then is it sent. */
-  const lookTyped = useRef(false);
-  /** The revision and text of the look as this form last saw them. */
-  const lookSeen = useRef({ revision: look?.revision ?? 0, description: look?.description ?? "" });
-  /** This form's own 形象 field is changing the picture (its own change says nothing about the text typed). */
-  const lookOwn = useRef(false);
-  /** The line under the box: `{tone, text, undo?}`, or null (the job's own line then, when the box is empty). */
-  const [lookLine, setLookLine] = useState(null);
-  /** 看图重写 found no model that sees pictures: it is not offered any more. */
-  const [lookNoModel, setLookNoModel] = useState(false);
-  const lookRevision = look?.revision ?? 0;
-  const lookDescription = look?.description ?? "";
-  useEffect(() => {
-    if (!editing) return;
-    const before = lookSeen.current;
-    lookSeen.current = { revision: lookRevision, description: lookDescription };
-    if (lookRevision !== before.revision) {
-      // A new picture, or none: what was typed was about the old one. Said only when the change came from elsewhere.
-      if (lookTyped.current && !lookOwn.current) setLookLine({ tone: "warn", text: LOOK_TEXT.changed });
-      else if (lookOwn.current) setLookLine(null);
-      lookOwn.current = false;
-      lookTyped.current = false;
-      setLookNoModel(false);
-      setLookText(lookDescription);
-      return;
-    }
-    if (lookDescription === before.description) return;
-    // The writer's text came (it fills the box by itself), or a save elsewhere: a box I did not touch shows it; one I did keeps mine.
-    if (!lookTyped.current) setLookText(lookDescription);
-    else if (personaOf(lookTextNow.current) !== lookDescription) setChangedElsewhere(true);
-  }, [lookRevision, lookDescription, editing]);
-  const setLookDescription = (event) => {
-    lookTyped.current = true;
-    setLookText(event.target.value);
-    setLookLine(null);
-  };
-  /** 看图重写: a new draft only fills the box (保存 makes it the description); 撤销 puts back what was there. */
-  const rewriteLook = async () => {
-    const before = { text: lookText, typed: lookTyped.current, revision: lookRevision };
-    setLookLine(null);
-    const res = await run("lookDraft", () => settled(actions.draftAgentLook(agent.id)), () => "");
-    // (A picture changed meanwhile: the draft is of the old one, and the box already shows the new one's.)
-    if (lookSeen.current.revision !== before.revision) return;
-    if (!res.ok) {
-      if (res.error?.code === "busy_here") return;
-      if (res.error?.error?.code === "look_draft_unavailable" && res.error.error.reason === "no_model") setLookNoModel(true);
-      setLookLine({ tone: "warn", text: refusalText(res.error) });
-      return;
-    }
-    if (typeof res.value !== "string") {
-      setLookLine({ tone: "warn", text: LOOK_TEXT.failed });
-      return;
-    }
-    lookTyped.current = true;
-    setLookText(res.value);
-    const undo = () => {
-      lookTyped.current = before.typed;
-      setLookText(before.text);
-      setLookLine(null);
-    };
-    setLookLine({ tone: "hint", text: LOOK_COPY.filled, undo });
-  };
+  // The look's description (形象): the form's own field, saved with 保存 together with the revision it is about (LookEditor.jsx).
+  const look = useLookDescription({ agent, run, asSent: personaOf, onChangedElsewhere: () => setChangedElsewhere(true) });
 
   // The bar covers the foot of the form's scroll area: what the browser scrolls to (Tab, an error, the refusal) is kept clear of it by its
   // height as drawn — one line of status or two, the home indicator's room — and its distance from the foot, plus `BAR_FOCUS_GAP`. That
@@ -565,7 +497,7 @@ export function AgentForm({ agent = null }) {
     persona: chars(persona) > PERSONA_MAX ? `人格文档不超过 ${PERSONA_MAX} 个字` : "",
     chainBudget: budgetProblem(f.chainBudget),
     ownerAppellation: appellationProblem(f.ownerAppellation),
-    lookDescription: lookPicture && chars(personaOf(lookText)) > PERSONA_MAX ? LOOK_TOO_LONG : "",
+    lookDescription: look.picture && chars(look.sent) > PERSONA_MAX ? LOOK_TOO_LONG : "",
   };
   const invalid = Object.values(errors).some(Boolean);
   // A field's error shows once the form was submitted, or — for the fields a draft is written from — once 帮我起草 was pressed.
@@ -660,12 +592,7 @@ export function AgentForm({ agent = null }) {
     const code = error?.error?.code ?? "unknown";
     // The picture changed since the description was typed (nothing of the save was kept): said under the box, which shows the new one's
     // text once the Agent is read again; 保存 again sends the rest.
-    if (code === "look_changed") {
-      lookTyped.current = false;
-      setLookText(lookSeen.current.description);
-      setLookLine({ tone: "warn", text: LOOK_TEXT.changed });
-      return;
-    }
+    if (look.refused(code)) return;
     setRefusal({ code, text: refusalText(error) });
     if (code === "agent_limit") actions.loadUsage();
     if (code === "handle_taken") focusInvalid(formRef.current);
@@ -752,7 +679,7 @@ export function AgentForm({ agent = null }) {
     if (thinks && edited.current.has("othersReasoning") && othersReasoning !== record.othersReasoning) patch.othersReasoning = othersReasoning;
     if (thinks && proactiveAsked && edited.current.has("proactiveReasoning") && proactiveReasoning !== record.proactiveReasoning) patch.proactiveReasoning = proactiveReasoning;
     // The look's description, with the revision it was written for (a picture changed since refuses the whole save: `refused`).
-    if (lookPicture && lookTyped.current && personaOf(lookText) !== lookDescription) Object.assign(patch, { lookDescription: personaOf(lookText), lookRevision });
+    Object.assign(patch, look.patch());
     const changes = Object.keys(patch).length > 0;
     if (!changes) {
       back();
@@ -925,27 +852,11 @@ export function AgentForm({ agent = null }) {
               {agent && (
                 <div className="field">
                   <span className="field-label">形象</span>
-                  <LookField
-                    agent={agent}
-                    disabled={busy !== null}
-                    onOwnChange={(on) => {
-                      lookOwn.current = on;
-                    }}
-                  />
+                  <LookField agent={agent} disabled={busy !== null} onOwnChange={look.ownChange} />
                 </div>
               )}
-              {agent && lookPicture && (
-                <LookDescription
-                  agent={agent}
-                  value={lookText}
-                  onChange={setLookDescription}
-                  line={lookLine}
-                  onRewrite={rewriteLook}
-                  rewriting={busy === "lookDraft"}
-                  noModel={lookNoModel}
-                  disabled={busy !== null}
-                  error={shown("lookDescription")}
-                />
+              {agent && look.picture && (
+                <LookDescription agent={agent} {...look.box} rewriting={busy === "lookDraft"} disabled={busy !== null} error={shown("lookDescription")} />
               )}
               <Field label={agent ? `${agent.name}怎么称呼你` : "怎么称呼你"} hint="最多 20 个字。只影响怎么叫你，不影响谁是主人。" error={shown("ownerAppellation")}>
                 <input value={f.ownerAppellation} onChange={set("ownerAppellation")} autoComplete="off" placeholder="留空就用你的名字" />

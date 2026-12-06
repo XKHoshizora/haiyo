@@ -1,8 +1,8 @@
 // The owner's side of an Agent's look (形象, design 2026-12-07 §3), in the Agent form's card 「Agent 档案」 under 头像: the picture (pick, the
 // courtesy shrink, upload with its progress, replace, remove) and the description written for the Agent so it knows what it looks like
 // (the box and its states; 看图重写). The picture is stored at once, by itself, as the avatar is; the description is saved with the form's
-// 保存 (AgentForm.jsx holds its text). The look is added once the Agent exists: the 创建 form does not offer it.
-import React, { useEffect, useId, useState } from "react";
+// 保存 (AgentForm.jsx holds its text through `useLookDescription`). The look is added once the Agent exists: the 创建 form does not offer it.
+import React, { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { LOOK_TEXT } from "../data/errorTexts.js";
 import { Btn, Notice } from "../ui/primitives.jsx";
@@ -10,7 +10,7 @@ import { LOOK_SIDE, PICK_ACCEPT } from "../ui/avatarCrop.js";
 import { shrinkLook } from "../ui/avatarImage.js";
 import { AgentLook } from "./LookPicture.jsx";
 import { usePhotoPicker } from "./usePhotoPicker.js";
-import { settled, useAction } from "./useAction.js";
+import { refusalText, settled, useAction } from "./useAction.js";
 
 /** What the field and the box say (design §3), in the Agent's name. */
 export const LOOK_COPY = Object.freeze({
@@ -34,6 +34,113 @@ export const lookWriting = (look) => Boolean(look?.picture) && (look.job === "qu
 
 /** The line a job that ended without a text says (it invites the owner to write); null for none. */
 export const lookJobLine = (job) => (job === "failed" ? LOOK_TEXT.failed : job === "no_budget" ? LOOK_TEXT.noBudget : job === "no_model" ? LOOK_TEXT.noModel : null);
+
+/**
+ * The description as the Agent form holds it (design §3-4): its own field, saved with 保存 together with the revision it is about, and
+ * kept apart from the other settings — a new picture (a new revision) makes whatever was typed for the old one void. `agent`: the Agent
+ * edited (null: the create form, which has no look); `run`: the form's own action runner (看图重写 is one of its actions, as 帮我起草 is);
+ * `asSent(text)`: the text as it would be stored (the persona's rule); `onChangedElsewhere()`: the text I typed changed elsewhere meanwhile.
+ *
+ * Returns `{picture, revision, box, patch(), refused(code), ownChange(on)}`: whether there is a picture (only then is the box shown), the
+ * `LookDescription` props that are the description's (`value`, `onChange`, `line`, `onRewrite`, `noModel`), what 保存 sends of it (`{}` when
+ * nothing), whether a refusal of the save was the description's (`look_changed`: said under the box; the rest is sent again by 保存), and
+ * what the 形象 field calls around its own change of the picture.
+ */
+export function useLookDescription({ agent, run, asSent, onChangedElsewhere }) {
+  const { actions } = useStore();
+  const look = agent?.look ?? null;
+  const revision = look?.revision ?? 0;
+  const description = look?.description ?? "";
+  const [text, setText] = useState(description);
+  const now = useRef(text);
+  now.current = text;
+  /** The owner typed (or 看图重写 filled) the box for the revision shown: only then is it sent. */
+  const typed = useRef(false);
+  /** The revision and text of the look as this form last saw them. */
+  const seen = useRef({ revision, description });
+  /** This form's own 形象 field is changing the picture (its own change says nothing about the text typed). */
+  const own = useRef(false);
+  /** The line under the box: `{tone, text, undo?}`, or null (the job's own line then, when the box is empty). */
+  const [line, setLine] = useState(null);
+  /** 看图重写 found no model that sees pictures: it is not offered any more. */
+  const [noModel, setNoModel] = useState(false);
+  const elsewhere = useRef(onChangedElsewhere);
+  elsewhere.current = onChangedElsewhere;
+  const editing = agent !== null;
+
+  useEffect(() => {
+    if (!editing) return;
+    const before = seen.current;
+    seen.current = { revision, description };
+    if (revision !== before.revision) {
+      // A new picture, or none: what was typed was about the old one. Said only when the change came from elsewhere.
+      if (typed.current && !own.current) setLine({ tone: "warn", text: LOOK_TEXT.changed });
+      else if (own.current) setLine(null);
+      own.current = false;
+      typed.current = false;
+      setNoModel(false);
+      setText(description);
+      return;
+    }
+    if (description === before.description) return;
+    // The writer's text came (it fills the box by itself), or a save elsewhere: a box I did not touch shows it; one I did keeps mine.
+    if (!typed.current) setText(description);
+    else if (asSent(now.current) !== description) elsewhere.current?.();
+  }, [revision, description, editing, asSent]);
+
+  const onChange = (event) => {
+    typed.current = true;
+    setText(event.target.value);
+    setLine(null);
+  };
+
+  /** 看图重写: a new draft only fills the box (保存 makes it the description); 撤销 puts back what was there. */
+  const onRewrite = async () => {
+    const before = { text, typed: typed.current, revision };
+    setLine(null);
+    const res = await run("lookDraft", () => settled(actions.draftAgentLook(agent.id)), () => "");
+    // (A picture changed meanwhile: the draft is of the old one, and the box already shows the new one's.)
+    if (seen.current.revision !== before.revision) return;
+    if (!res.ok) {
+      if (res.error?.code === "busy_here") return;
+      if (res.error?.error?.code === "look_draft_unavailable" && res.error.error.reason === "no_model") setNoModel(true);
+      setLine({ tone: "warn", text: refusalText(res.error) });
+      return;
+    }
+    if (typeof res.value !== "string") {
+      setLine({ tone: "warn", text: LOOK_TEXT.failed });
+      return;
+    }
+    typed.current = true;
+    setText(res.value);
+    const undo = () => {
+      typed.current = before.typed;
+      setText(before.text);
+      setLine(null);
+    };
+    setLine({ tone: "hint", text: LOOK_COPY.filled, undo });
+  };
+
+  const picture = Boolean(look?.picture);
+  return {
+    picture,
+    revision,
+    box: { value: text, onChange, line, onRewrite, noModel },
+    /** The text as it would be stored, for the form's checks. */
+    sent: asSent(text),
+    patch: () => (picture && typed.current && asSent(text) !== description ? { lookDescription: asSent(text), lookRevision: revision } : {}),
+    refused: (code) => {
+      if (code !== "look_changed") return false;
+      typed.current = false;
+      setText(seen.current.description);
+      setLine({ tone: "warn", text: LOOK_TEXT.changed });
+      return true;
+    },
+    ownChange: (on) => {
+      own.current = on;
+    },
+  };
+}
 
 /**
  * The 形象 field: the picture at card size when there is one (it opens large), 「上传形象」 or 「更换形象」 and 「移除形象」, the progress
