@@ -31,6 +31,7 @@ import {
   keyId,
   keysOf,
   namedByStoredKeys,
+  onlyNames,
   othersOf,
   read,
   type Reading,
@@ -469,6 +470,8 @@ const isStored = (s: AskState): s is StoredOutcome => STORED.has(s as ToolState)
 
 /** How long an ask-back can be answered, from the delivery of the reply that asked (R-f). */
 export const ASK_BACK_MINUTES = 30;
+/** R2 A: the ask-backs whose reply is read alone first (when a person is among their choices): which of several / many. */
+const READ_ALONE: ReadonlySet<string> = new Set(["several", "many", "cap", "outside"]);
 /** At most this many earlier turns join one instruction (A8: the chain holds at most two earlier turns). */
 const EARLIER_TURNS_MAX = 2;
 
@@ -863,6 +866,27 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   let clarify: Clarify | undefined;
   /** R-f: the ask-back's mapping — every Agent it holds with its keys as shown — when this turn answers it. */
   let mapping = new Map<string, RowKeys>();
+  /** R2 A: a reply to an ask-back read alone selected one of its choices — the verdicts of that reading. */
+  let alone: { verdicts: Map<string, Verdict>; scores: Map<string, number> } | null = null;
+
+  /**
+   * One `intent` per judged key of `r` (A7.2–A7.4: none with a veto, nobody or over the cap), every call reserved first (R-k); `who` its
+   * typed text and (J3b, reading c) `others` the typed text of the other keys judged here. `unavailable`: no threshold or no reservation.
+   */
+  const judgeKeys = async (r: Reading, c: Clarify | undefined, text: string, into: Map<string, Verdict>, scored: Map<string, number>): Promise<"ok" | "unavailable"> => {
+    const keys = r.veto ? [] : judged(r, c);
+    if (r.veto || keys.length === 0 || keys.length > JUDGED_MAX) return "ok";
+    // No threshold, no call: nothing is reserved for calls that would not be made.
+    if (config.errands.intentAt === null) return "unavailable";
+    if (!(await reserveIntent(deps, run.ownerId, keys.length))) return "unavailable";
+    for (const k of keys) {
+      const v = await intentScored(deps, run.ownerId, text, k.who, { reserved: true, others: othersOf(keys, k) });
+      into.set(keyId(k), v.verdict === "yes" ? "pass" : v.verdict === "no" ? "fail" : "unavailable");
+      if (v.score !== null) scored.set(keyId(k), v.score);
+      if (v.verdict === "unavailable") break;
+    }
+    return "ok";
+  };
 
   /**
    * Stores a terminal outcome for this instruction, with its record, under its lock (`lockInstruction`) — the copy whose insert wins keeps
@@ -936,18 +960,33 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         said = joined.join(SEPARATOR);
         return keep({ state: "not_named", reason: "gone" }, { reason: "gone", strong: null, asked: [], mapped: [], keys: [] });
       }
-      reading = both;
-      clarify = c;
-      parts = joined;
-      said = joined.join(SEPARATOR);
-      mapping = stored;
-      instruction = [...new Set([...back.seqs, ...seqs])].sort((p1, p2) => p1 - p2);
-      turns = back.record.turns + 1;
+      // R2 A (tester s08): a reply to an ask-back that offered a person among several is read ALONE first, in the production form (INTENT
+      // with `others`) — 「那问问小周，阿哲周六去不去市集？」 asks 小周, though joined with 「帮我问问阿哲和小周…」 both read as recipients.
+      // Exactly one offered choice, a person, passing there is the recipient and the instruction is the reply's own words (it restates the
+      // ask). A reply of names alone (「小周」「好友小周」) carries no request: not read alone. Anything else — none or two passing, one
+      // not offered, an Agent — the joined reading below, as before (an Agent's ask-backs are read as before, statement for statement).
+      const offersPerson = [...c.asked].some((id) => both.rows.get(id)?.person === true);
+      if (offersPerson && READ_ALONE.has(back.record.reason ?? "") && !reading.veto && !onlyNames(reading)) {
+        const v = new Map<string, Verdict>();
+        const sc = new Map<string, number>();
+        if ((await judgeKeys(reading, undefined, said, v, sc)) === "unavailable") return { state: "unavailable", reason: "judge" };
+        const d0 = decide(reading, v);
+        if (d0.outcome === "person" && c.asked.has(d0.id)) alone = { verdicts: v, scores: sc };
+      }
+      if (alone === null) {
+        reading = both;
+        clarify = c;
+        parts = joined;
+        said = joined.join(SEPARATOR);
+        mapping = stored;
+        instruction = [...new Set([...back.seqs, ...seqs])].sort((p1, p2) => p1 - p2);
+        turns = back.record.turns + 1;
+      }
     }
   }
 
-  const verdicts = new Map<string, Verdict>();
-  const scores = new Map<string, number>();
+  const verdicts = new Map<string, Verdict>(alone?.verdicts ?? []);
+  const scores = new Map<string, number>(alone?.scores ?? []);
   const judgedKeys = (): ReturnType<typeof judged> => judged(reading, clarify);
   const keyRecord = (): KeyVerdict[] =>
     judgedKeys().map((k) => {
@@ -958,21 +997,8 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   const askedOf = (ids: readonly string[]): AskedAgent[] => ids.flatMap((id) => (reading.keysById.has(id) ? [{ id, keys: reading.keysById.get(id)! }] : []));
   const mappedBesides = (ids: readonly string[]): AskedAgent[] => askedOf([...new Set(judgedKeys().flatMap((k) => k.ids))].filter((id) => !ids.includes(id)));
 
-  // A7.2–A7.4 before any judge: a veto, nobody, the cap.
-  const keys = reading.veto ? [] : judgedKeys();
-  if (!reading.veto && keys.length > 0 && keys.length <= JUDGED_MAX) {
-    // No threshold, no call: nothing is reserved for calls that would not be made.
-    if (config.errands.intentAt === null) return { state: "unavailable", reason: "judge" };
-    // R-k: every call of this decision reserved before any is sent; then one `intent` per key, `who` its typed text and (J3b, reading c)
-    // `others` the typed text of the other keys judged here.
-    if (!(await reserveIntent(deps, run.ownerId, keys.length))) return { state: "unavailable", reason: "judge" };
-    for (const k of keys) {
-      const v = await intentScored(deps, run.ownerId, said, k.who, { reserved: true, others: othersOf(keys, k) });
-      verdicts.set(keyId(k), v.verdict === "yes" ? "pass" : v.verdict === "no" ? "fail" : "unavailable");
-      if (v.score !== null) scores.set(keyId(k), v.score);
-      if (v.verdict === "unavailable") break;
-    }
-  }
+  // A7.2–A7.4 before any judge: a veto, nobody, the cap. (R2 A: a reply read alone was judged already.)
+  if (alone === null && (await judgeKeys(reading, clarify, said, verdicts, scores)) === "unavailable") return { state: "unavailable", reason: "judge" };
   /**
    * R-k: the decision made again in the transaction that starts the errand — the rows read again there (with the same mapping), the
    * same typed text, the same verdicts and the same ask-back.
