@@ -12,7 +12,7 @@ import { bumpCard, republishCards } from "./deliver.ts";
 import { pastLifetime, takeFinals } from "./engine.ts";
 import type { PostDeps } from "./opening.ts";
 import { personReach } from "./person-reach.ts";
-import { countMessage, endErrand, isPerson, lockErrand, owe, personSql, readErrand, reopenSettled, settleErrand, takeOwed } from "./store.ts";
+import { closeSuperseded, countMessage, endErrand, isPerson, lockErrand, owe, personSql, readErrand, reopenSettled, settleErrand, takeOwed } from "./store.ts";
 import type { ErrandRow, QueuedTurn } from "./types.ts";
 
 /**
@@ -82,6 +82,99 @@ async function answerableAfterDone(q: Queryable, e: Pick<ErrandRow, "id" | "owne
 const insideLifetime = (e: Pick<ErrandRow, "openedAt">, lifetimeHours: number, now: number): boolean => e.openedAt !== null && !pastLifetime(e, lifetimeHours, now);
 
 /**
+ * Task R3 A3: A's posted person cards to P that are `open` or `done` and inside their lifetime on `now` — the cards P could still be
+ * answering — oldest first, each row LOCKED (in that order; `known`, a row the caller holds already, is not read again). The caller holds
+ * the (A, P) pair lock, which every writer of a reply target of A's to P takes first (a post, P's reply), so two callers never lock them in
+ * another order.
+ */
+async function liveTargets(t: Tx, o: { ownerId: string; targetId: string; lifetimeHours: number; now: number; known?: ErrandRow }): Promise<ErrandRow[]> {
+  const { rows } = await t.query<{ id: string }>(
+    `select o.id from errands o where o.owner_id = $1 and o.target_id = $2 and ${personSql("o")} and o.state in ('open', 'done') and o.opened_at is not null
+      order by o.created_at, o.id`,
+    [o.ownerId, o.targetId],
+  );
+  const out: ErrandRow[] = [];
+  for (const r of rows) {
+    const e = o.known !== undefined && r.id === o.known.id ? o.known : await lockErrand(t, r.id);
+    if (e !== null && (e.state === "open" || e.state === "done") && insideLifetime(e, o.lifetimeHours, o.now)) out.push(e);
+  }
+  return out;
+}
+
+/**
+ * Task R3 A3: THE reply target of A's to P now — of `liveTargets`, the NEWEST that is answerable (`open`, or settled and
+ * `answerableAfterDone`), or null when none is. The invariant: at most one card per (owner, friend) is answerable; should two ever stand,
+ * the newest wins.
+ */
+async function replyTarget(t: Tx, live: readonly ErrandRow[]): Promise<ErrandRow | null> {
+  for (let i = live.length - 1; i >= 0; i--) {
+    const e = live[i]!;
+    if (e.state === "open" || (e.state === "done" && (await answerableAfterDone(t, e)))) return e;
+  }
+  return null;
+}
+
+/**
+ * Task R3 A3, after a refused reply rolled back (`personSend`'s `superseded`): the settled cards of A's to P older than the reply target
+ * closed in a transaction of their own, under the post's locks of the card P answered (pairs → S → X's row) and then the cards'. After
+ * commit their cards are republished and their halted runs handed to `AfterCommit`. Returns how many were closed.
+ */
+export async function closeBesideTarget(deps: PostDeps, errandId: string): Promise<number> {
+  const head = await readErrand(deps.db, errandId);
+  if (!head || !isPerson(head)) return 0;
+  const E = deps.config.errands;
+  const closed = await deps.db.tx(async (t) => {
+    await lockForPost(t, head);
+    const at = (deps.now ?? Date.now)();
+    const target = await replyTarget(t, await liveTargets(t, { ownerId: head.ownerId, targetId: head.targetId, lifetimeHours: E.lifetimeHours, now: at }));
+    if (target === null) return [];
+    return closeSettledBeside(t, { ownerId: head.ownerId, targetId: head.targetId, keepId: target.id, lifetimeHours: E.lifetimeHours, now: at });
+  });
+  await afterSuperseded(deps, closed);
+  return closed.length;
+}
+
+/** Task R3 A: after the commit that closed `closed` (`closeSettledBeside`), each card republished and its halted runs handed to `AfterCommit`. */
+export async function afterSuperseded(deps: Pick<PostDeps, "db" | "realtime" | "config" | "conversations" | "log" | "afterCommit">, closed: readonly Superseded[]): Promise<void> {
+  for (const c of closed) {
+    await republishCards(deps, c.id);
+    deps.afterCommit?.(c.id, { ended: c.ended });
+  }
+}
+
+/** A card closed because a newer question to the same friend took its place: its id and the runs its closing halted. */
+export interface Superseded {
+  id: string;
+  ended: EndedRuns;
+}
+
+/**
+ * Task R3 A (one reply target per friend at any moment): every SETTLED (`done`) person card of A's to P inside its lifetime made before
+ * `keepId` is closed (store.ts `closeSuperseded`: no line, no report) — in the transaction that posts a newer card's opening (opening.ts
+ * `postToPerson`, rule 2) and where P's reply is admitted (`personSend`, rule 3). A card still `open` is never closed here (while one is
+ * open no newer card is made: the ask is its supplement, or `busy`). The caller holds the (A, P) pair lock; it republishes the cards and
+ * hands the halted runs to `AfterCommit` after commit.
+ */
+export async function closeSettledBeside(t: Tx, o: { ownerId: string; targetId: string; keepId: string; lifetimeHours: number; now: number; known?: ErrandRow[] }): Promise<Superseded[]> {
+  const out: Superseded[] = [];
+  const held = new Map((o.known ?? []).map((e) => [e.id, e]));
+  const { rows } = await t.query<{ id: string }>(
+    `select o.id from errands o join errands k on k.id = $3
+      where o.owner_id = $1 and o.target_id = $2 and ${personSql("o")} and o.state = 'done' and o.id <> k.id and o.opened_at is not null
+        and (o.created_at, o.id) < (k.created_at, k.id)
+      order by o.created_at, o.id`,
+    [o.ownerId, o.targetId, o.keepId],
+  );
+  for (const r of rows) {
+    const e = held.get(r.id) ?? (await lockErrand(t, r.id));
+    if (e === null || e.state !== "done" || !insideLifetime(e, o.lifetimeHours, o.now)) continue;
+    const ended = await closeSuperseded(t, e.id);
+    if (ended !== null) out.push({ id: e.id, ended });
+  }
+  return out;
+}
+
+/**
  * Task R2 B: whether person card `e` (read under its row's lock) is still open to P — `open`, or settled (`done`) and still answerable — and
  * inside its lifetime on `now`: what A's 结束 and A's words in S admit, as P's reply does.
  */
@@ -110,6 +203,8 @@ export interface ThreadSent {
   cancelled: Announced[];
   stopped: string[];
   changed: boolean;
+  /** Task R3 A3: the settled cards of A's to P closed at this reply because a newer card is the reply target (the route republishes them). */
+  superseded: Superseded[];
 }
 
 /**
@@ -124,6 +219,11 @@ export interface PersonSend {
   admit(t: Tx, lock: WriteLock): Promise<string | null>;
   after(t: Tx, message: StoredMessage): Promise<ThreadSent | null>;
   lost(): string | null;
+  /**
+   * Task R3 A3: after a refused reply rolled back, the card P answered when the reply target is another of A's cards in another S — the
+   * settled cards older than that target are then closed by the route in a transaction of their own (`closeBesideTarget`).
+   */
+  superseded(): string | null;
 }
 
 export interface PersonSendDeps {
@@ -142,6 +242,9 @@ export interface PersonSendDeps {
  * the errand. Under them (`admit`): the errand open, inside its lifetime, `personReach` ok → the message is stored tagged; anything else
  * (closed, expired, another person's, another conversation's, an Agent errand's, no errand, the rules off) → `errand_closed`. P's way
  * lost is remembered for the route, which ends the card after the rollback (`lost`).
+ * Task R3 A3: the card admitted is A's ONE reply target to P (`lockReply`): the newest answerable card; a settled card older than it that
+ * P answered is closed and the reply goes to the target in the same S (or, the target in another S, refused and closed after the rollback:
+ * `superseded`).
  *
  * Without it (the rules on): A's own message in S (`admit` finds the sender an observer of a social conversation, and A's OPEN person
  * card there, inside its lifetime, `personReach` ok) is stored tagged and the write rule is not asked; anyone else's, or A's with no such
@@ -188,11 +291,39 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
     if (e.state === "open") return e;
     return settled && e.state === "done" && (await answerableAfterDone(t, e)) ? e : null;
   };
+  let superseded: Superseded[] = [];
+  let supersededHead: string | null = null;
+  /**
+   * Task R3 A3 — P's reply, under its locks (X's row, then the card's): the card it is admitted to is A's ONE reply target to P
+   * (`replyTarget`: the newest answerable card; should two stand, the newest wins). The card P answered (the head) still open to P → it,
+   * as before. The target another card in THIS S (the head an older card, settled, still read answerable on A's side) → the reply goes to
+   * the target and every settled card older than it is closed here (`closeSettledBeside`, counted by the route) — never an error to P.
+   * The target in another S (another of A's Agents) → refused (the card P answered is no longer a question: 「这个问题已经结束」) and the
+   * older settled cards are closed after the rollback (`superseded`). No target → refused, as before.
+   */
+  const lockReply = async (t: Tx, head0: ErrandRow, lock: WriteLock): Promise<ErrandRow | null> => {
+    await lockAgents(t, [head0.initiatorId]);
+    const head = await lockErrand(t, head0.id);
+    if (!head || !isPerson(head) || head.conversationId !== lock.conversation.id) return null;
+    const at = now();
+    const live = await liveTargets(t, { ownerId: head.ownerId, targetId: head.targetId, lifetimeHours: E.lifetimeHours, now: at, known: head });
+    // (A card really closed — ended, past its lifetime — is refused as before: only a card still standing as a question is redirected.)
+    if (!live.includes(head)) return null;
+    const target = await replyTarget(t, live);
+    if (target === null) return null;
+    if (target.conversationId !== lock.conversation.id) {
+      // (`live` is oldest first: the cards before the target are older than it.)
+      if (live.slice(0, live.indexOf(target)).some((o) => o.state === "done")) supersededHead = head.id;
+      return null;
+    }
+    superseded = await closeSettledBeside(t, { ownerId: head.ownerId, targetId: head.targetId, keepId: target.id, lifetimeHours: E.lifetimeHours, now: at, known: live });
+    return target;
+  };
   return {
     async admit(t, lock) {
       if (reply) {
         if (candidate === null) throw errandClosed();
-        const e = await lockOpen(t, candidate.id, candidate.initiatorId, lock, true);
+        const e = await lockReply(t, candidate, lock);
         // (E: the switches read under the locks, after the errand's row — a switch turned off since the send began refuses it.)
         if (e === null || e.targetId !== o.senderId || !switchesOn(deps.config)) throw errandClosed();
         if ((await personReach(t, { ownerId: e.ownerId, agentId: e.initiatorId, personId: e.targetId })) !== "ok") {
@@ -225,7 +356,7 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
       await tagMessage(t, message.id, e.id);
       // (Task R2 B: A's word on a card X settled is of the thread — tagged, what X's next run reads — and changes nothing of the card: no
       // step of X's is pending to end, no turn to pass; it stays settled, still answerable by P.)
-      if (!reply && e.state === "done") return { errandId: e.id, reply: false, queued: null, cancelled: [], stopped: [], changed: false };
+      if (!reply && e.state === "done") return { errandId: e.id, reply: false, queued: null, cancelled: [], stopped: [], changed: false, superseded: [] };
       if (!reply) {
         // A's interjection (N6; P3 fix round 1, B): it ends THIS card's step and nothing else — X's queued step of this errand cancelled
         // (`owner_spoke`, not requeued), a running one interrupted; never an ordinary reply of X's in S, another errand's run or final, or
@@ -251,6 +382,7 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
           cancelled: cancelled.rows.map((r) => ({ ownerId: r.owner_id, conversationId: message.conversationId, run: toWireRun(r) })),
           stopped: running.rows.map((r) => r.id),
           changed: true,
+          superseded: [],
         };
       }
       // Task R1a: a card that is consulting A holds nothing — P's reply gets X's step exactly as on a card that is not consulting (the mark
@@ -273,9 +405,10 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
         queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: message.conversationId }, clamp);
       }
       await bumpCard(t, e.id, built);
-      return { errandId: e.id, reply: true, queued, cancelled: [], stopped: [], changed: true };
+      return { errandId: e.id, reply: true, queued, cancelled: [], stopped: [], changed: true, superseded };
     },
     lost: () => lostId,
+    superseded: () => supersededHead,
   };
 }
 
