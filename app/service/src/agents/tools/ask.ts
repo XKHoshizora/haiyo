@@ -120,6 +120,17 @@ export const ASK_NOTES_PERSON: Readonly<Record<"started" | "extended" | "busy", 
   busy: "named 里的那个 Agent 已经在替主人问 named 里的那位好友了，这次什么都还没发。用你自己的话告诉主人：那个 Agent 正在问对方（说出两边的名字），想补充什么，可以去跟那个 Agent 说。",
 };
 
+/**
+ * Task R4: what an answer to a person (`ASK_NOTES_PERSON`) adds once it carries `who` — X's own name, its owner's, and who reads this
+ * reply (the owner). An acceptance conversation showed X call its owner by X's own name here: nothing in the answer said who X or its
+ * owner was, only the friend's name was in it.
+ */
+export const ASK_WHO =
+  "who 说清了谁是谁：you 是你自己的名字，your_owner 是你主人的名字，reading 是读这条回复的人，就是主人。称呼主人时用 your_owner 的名字或直接用你，不要用你自己的名字称呼主人；named 里的好友是第三个人。";
+
+/** Who X and its owner are, by name (task R4): read for an answer to a person only. Null: not known. */
+export type WhoOf = () => Promise<{ you: string; your_owner: string } | null>;
+
 /** Who an answer is about (P1; errands/ask.ts `Named`). */
 type Named = { name: string; handle: string; type: "好友" | "Agent"; owner?: string };
 
@@ -128,11 +139,17 @@ type Named = { name: string; handle: string; type: "好友" | "Agent"; owner?: s
  * result; else the service's answer (`ErrandsDeps.ask`, given the run and nothing the model wrote), as `{about, state, note,
  * handles?, named?, peer?}`. With no errands (none built into the toolbox) the call cannot be run.
  */
-export async function askAgentTool(errands: ErrandsDeps | undefined, scope: RunScope): Promise<ToolOutcome> {
+export async function askAgentTool(errands: ErrandsDeps | undefined, scope: RunScope, whoOf?: WhoOf): Promise<ToolOutcome> {
   if (!errands) return { output: { error: UNUSABLE } };
   if ((scope.roundsWithResults ?? 0) > 0) return { output: shown({ state: "not_now" }) };
   const answer = await errands.ask({ runId: scope.id, agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId });
-  return { output: shown(answer) };
+  const out = shown(answer);
+  // Task R4: an answer to a person names who is who (X, its owner, the reader: the owner); an Agent errand's answer is as it was.
+  const named = (answer as { named?: Named[] }).named;
+  const toPerson = (answer.state === "started" || answer.state === "extended" || answer.state === "busy") && named?.some((n) => n.type === "好友") === true;
+  const who = toPerson && whoOf ? await whoOf() : null;
+  if (who === null) return { output: out };
+  return { output: { ...out, note: `${String(out.note)}${ASK_WHO}`, who: { you: who.you, your_owner: who.your_owner, reading: who.your_owner } } };
 }
 
 /** The note of an answer: a person's, `several`, the built variants (`BUILT.toPerson`), else the state's. */
