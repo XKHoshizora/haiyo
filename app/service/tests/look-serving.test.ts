@@ -379,6 +379,44 @@ describe("pushes carry lookRevision per recipient", () => {
     expect(avatar.statusCode).toBe(200);
     expect(await sc.next((e) => e.type === "principal" && (e as unknown as { avatarVersion: number }).avatarVersion === 1, { from: after })).toMatchObject({ lookRevision: 3 });
   });
+
+  // L1 fix round, finding 1: a look push names the Agent (its id and its owner-qualified handle). Discovery alone is no reason to be told
+  // of an Agent: only whoever already knows it is — its owner, a co-member, a blocker (agentSeenSql without discovery), and whoever was
+  // served its look while connected. The last ones also get the clearing 0 when the Agent is deleted, though discovery then fails.
+  it("an Agent discoverable to everyone: a connected stranger who never opened its look hears nothing of it; one who opened it hears each change, and 0 on the Agent's deletion", async () => {
+    const owner = await signUp(app, "lk_aud");
+    const [quiet, opener] = [await signUp(app, "lk_aud_q"), await signUp(app, "lk_aud_o")];
+    const agent = await mustCreateAgent(app, owner);
+    const [so, sq, sv] = [await connect(app, owner), await connect(app, quiet), await connect(app, opener)];
+    const isLook = (e: Push) => e.type === "principal" && (e as unknown as { id: string }).id === agent.id && "lookRevision" in e;
+    const named = (s: { events: Push[] }) => s.events.filter((e) => JSON.stringify(e).includes(agent.id));
+    // Everything pushed before the pong (one socket, in order) has arrived once the pong has.
+    const settled = async (s: typeof sq) => {
+      await app.realtime.idle();
+      const from = s.events.length;
+      s.send(JSON.stringify({ type: "ping" }));
+      await s.next((e) => e.type === "pong", { from });
+    };
+
+    expect((await put(owner, agent.id, await plainPng(20, 20), "image/png")).status).toBe(200);
+    expect(await so.next(isLook)).toMatchObject({ lookRevision: 1 });
+    await settled(sq);
+    await settled(sv);
+    expect([named(sq), named(sv)]).toEqual([[], []]);
+
+    // The opener is served the card (it is discoverable to them): from now on they hear of it.
+    expect((await fetchLook(opener, agent.id, "card", 1)).status).toBe(200);
+    expect((await put(owner, agent.id, await plainPng(30, 30), "image/png")).status).toBe(200);
+    expect(await sv.next(isLook)).toMatchObject({ id: agent.id, lookRevision: 2 });
+    await settled(sq);
+    expect(named(sq)).toEqual([]);
+
+    const from = sv.events.length;
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}`)).status).toBe(200);
+    expect(await sv.next(isLook, { from })).toMatchObject({ id: agent.id, lookRevision: 0 });
+    await settled(sq);
+    expect(named(sq)).toEqual([]);
+  });
 });
 
 describe("logs", () => {
@@ -395,6 +433,28 @@ describe("logs", () => {
     const text = lines.join("\n");
     expect(text.length).toBeGreaterThan(0);
     for (const secret of [DESCRIPTION_SECRET, GPS_MARK, "Exif", "pixel limit", "vips", "RIFF", "WEBP"]) expect([secret, text.includes(secret)]).toEqual([secret, false]);
+  });
+
+  // L1 fix round, finding 6: a storage error's message and stack can carry the store's path; a failed blob deletion logs the key and a
+  // fixed outcome code, in the discard and in the sweep alike.
+  it("a failed blob deletion logs the key and an outcome code, never the storage error's message or stack", async () => {
+    const { owner, agent, look } = await withLook("lk_log_del");
+    probe.failDelete.add(look.full_key!);
+    probe.failDelete.add(look.card_key!);
+    lines.length = 0;
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look`)).status).toBe(200);
+    const swept: Array<Record<string, unknown>> = [];
+    await db.query("update pending_blobs set created_at = now() - interval '1 day' where key = any($1::text[])", [[look.full_key, look.card_key]]);
+    await sweepPendingBlobs({ db, blobs }, 60_000, { error: (details) => void swept.push(details) });
+    probe.failDelete.clear();
+    const discard = lines.filter((l) => l.includes(look.full_key!) || l.includes(look.card_key!));
+    expect(discard.length).toBeGreaterThan(0);
+    const sweep = swept.filter((d) => d.key === look.full_key || d.key === look.card_key).map((d) => JSON.stringify(d));
+    expect(sweep.length).toBe(2);
+    for (const [line, code] of [...discard.map((l) => [l, "blob_delete_failed"] as const), ...sweep.map((l) => [l, "blob_sweep_failed"] as const)]) {
+      expect(line).toContain(`"outcome":"${code}"`);
+      for (const secret of ["simulated blob store outage", "EIO", "stack", "at "]) expect([secret, line.includes(secret)]).toEqual([secret, false]);
+    }
   });
 });
 

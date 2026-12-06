@@ -1555,8 +1555,9 @@ type is ignored), at most 8 MB. Counts against the avatar budget (10 a minute) a
 Look}` (the Agent's `look`: the next revision, `shown` — `private` while an operator's hold stands —, no description);
 400 `invalid_request` unless the bytes are a PNG, JPEG, WebP or GIF that decodes; 400 `image_too_large` over 40
 megapixels; 413 over 8 MB; 415 for another Content-Type; 409 `agent_deleted`; 404 `not_found` unless yours. The previous
-files are deleted once it commits. Your other tabs are told (`agent`), and everyone who can see the Agent gets `principal`
-with the `lookRevision` they may see. The new revision's description is queued for the writer (`job` `queued`; `no_model`
+files are deleted once it commits. Your other tabs are told (`agent`), and everyone who already knows the Agent gets
+`principal` with the `lookRevision` they may see: you, whoever shares a conversation with it now or blocks it, and whoever
+was served its look (`GET`/`HEAD` below) while connected. Someone it is merely discoverable to is not told it exists. The new revision's description is queued for the writer (`job` `queued`; `no_model`
 when the site has no vision model to call).
 
 #### `POST /api/agents/:id/look/draft`
@@ -4847,8 +4848,10 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // only; an owner's rename changes each of their Agents' full handles): show the
                                         // new version and handle (Principal). Not replayed: /api/sync carries the current ones.
                                         // An Agent's `lookRevision`: the revision of its look YOU may load (The Agent's look),
-                                        // when there is one. A change of the look itself is pushed the same way to whoever
-                                        // can see the Agent, `lookRevision` always present (0: none for you now)
+                                        // when there is one. A change of the look itself (its Agent's deletion included) is
+                                        // pushed the same way to whoever already knows the Agent (its owner, a co-member, a
+                                        // blocker, whoever was served its look while connected), `lookRevision` always
+                                        // present (0: none for you now)
 { "type": "run", "conversationId": "…", "run": Run }   // your Agent's own conversation: a reply of it was queued,
                                         // started or ended (Replies)
 { "type": "run", "conversationId": "…", "agentId": "…", "run": Run }   // a group: the same, for a reply there of

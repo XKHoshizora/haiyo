@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { RunNotRunning } from "../agents/runtime/port.ts";
 import { newBlobKey, type BlobStore } from "../attachments/blob.ts";
-import { discardBlob, holdBlob } from "../attachments/pending.ts";
+import { discardBlob, holdBlob, type BlobLog } from "../attachments/pending.ts";
 import { ReencodeRefused, reencodeImage } from "../attachments/reencode.ts";
 import type { Config } from "../config.ts";
 import type { Db, Tx } from "../db.ts";
@@ -188,7 +188,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   }
 
   const blobKey = newBlobKey("att");
-  const blobLog = { error: ({ err }: { err: unknown; key: string }, msg: string) => p.log.error({ failure: err instanceof Error ? err.name : typeof err }, msg) };
+  const blobLog: BlobLog = { error: ({ outcome }, msg) => p.log.error({ outcome }, msg) };
   await holdBlob(p.db, blobKey);
   try {
     await p.blobs.put(blobKey, still.data);

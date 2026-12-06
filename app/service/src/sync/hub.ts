@@ -9,7 +9,7 @@ import type { Db } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
 import { toWireForReaders, type ReadEvents, type ReadMarker } from "../messages/read.ts";
-import { agentSeenSql, handleOf } from "../principals/store.ts";
+import { agentKnownSql, handleOf } from "../principals/store.ts";
 import { liveSessions } from "../session.ts";
 import type { SocialEvents } from "../social/events.ts";
 import { lookRevisionSql, socialOnSql } from "../social/reach.ts";
@@ -167,6 +167,11 @@ export class Hub {
    * dropped one lets a very late, lower announcement through once, nothing worse). In this process only (see below).
    */
   private readonly announcedReads = new Map<string, Map<string, number>>();
+  /**
+   * Per connected (lower-cased) principal, the (lower-cased) Agents whose look they were served (`noteLookOpened`). Bounded by the
+   * sockets: a principal's entry goes with their last one (`forget`).
+   */
+  private readonly lookOpened = new Map<string, Set<string>>();
   private readonly unsubscribe: Array<() => void> = [];
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
@@ -256,23 +261,39 @@ export class Hub {
   }
 
   /**
+   * Records that `viewerId` was served Agent `agentId`'s look (`GET/HEAD …/look/:size`): from now on they know the Agent, and
+   * `pushLookChanged` tells them of its look, its deletion included, even when discovery alone brought them to it. Kept only while
+   * they have a socket here (nothing could reach them otherwise), and forgotten with their last one.
+   */
+  noteLookOpened(agentId: string, viewerId: string): void {
+    const viewer = viewerId.toLowerCase();
+    if (!this.byPrincipal.has(viewer)) return;
+    const opened = this.lookOpened.get(viewer) ?? new Set<string>();
+    opened.add(agentId.toLowerCase());
+    this.lookOpened.set(viewer, opened);
+  }
+
+  /**
    * After a committed change of Agent `agentId`'s look (an upload, a removal, its Agent's deletion; later a takedown): tells every
-   * connected person who can see the Agent (`agentSeenSql`: its owner, whoever shares a conversation with it now, whoever blocks it, and
-   * whoever it is discoverable to) the revision of its look THEY may see (`lookRevisionSql`; 0: none for them, so an open viewer
-   * closes), with its `avatarVersion` and `handle` as `principal` carries them. Decided per recipient, in one query at delivery.
+   * connected person who already knows the Agent — `agentKnownSql` (its owner, whoever shares a conversation with it now, whoever blocks
+   * it) and whoever was served its look while connected (`noteLookOpened`) — the revision of its look THEY may see (`lookRevisionSql`;
+   * 0: none for them, so an open viewer closes), with its `avatarVersion` and `handle` as `principal` carries them. Never someone the
+   * Agent is merely discoverable to: the push names it. Decided per recipient, in one query at delivery.
    * Never throws: the change is committed, and a client that missed it learns the revision at its next sync.
    */
   async pushLookChanged(agentId: string): Promise<void> {
     if (this.stopped || this.byPrincipal.size === 0) return;
     try {
       const social = socialOnSql(this.deps.config);
+      const agent = agentId.toLowerCase();
+      const openers = [...this.lookOpened].filter(([, opened]) => opened.has(agent)).map(([viewer]) => viewer);
       const { rows } = await this.deps.db.query<{ recipient: string; version: number; handle: string; look: number }>(
         `select v.id as recipient, p.avatar_version as version, ${handleOf("p")} as handle,
                 ${lookRevisionSql({ agent: "p.id", viewer: "v.id", socialOn: social })} as look
            from principals p
            cross join unnest($2::uuid[]) as v (id)
-          where p.id = $1 and p.kind = 'agent' and ${agentSeenSql("p", "v.id", this.deps.config)}`,
-        [agentId, [...this.byPrincipal.keys()]],
+          where p.id = $1 and p.kind = 'agent' and (v.id = any($3::uuid[]) or ${agentKnownSql("p", "v.id")})`,
+        [agentId, [...this.byPrincipal.keys()], openers],
       );
       for (const r of rows) {
         this.push(r.recipient, { type: "principal", id: agentId.toLowerCase(), avatarVersion: r.version, handle: r.handle, lookRevision: r.look });
@@ -792,7 +813,10 @@ export class Hub {
     if (list) {
       const i = list.indexOf(conn);
       if (i >= 0) list.splice(i, 1);
-      if (list.length === 0) this.byPrincipal.delete(conn.principalId);
+      if (list.length === 0) {
+        this.byPrincipal.delete(conn.principalId);
+        this.lookOpened.delete(conn.principalId);
+      }
     }
     const sessions = this.bySession.get(conn.sessionId);
     if (sessions) {

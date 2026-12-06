@@ -820,6 +820,8 @@ export function registerAgentRoutes(
     if (!id.success || rev === undefined || !REVISION.test(rev) || Number(rev) > 2_147_483_647) throw notFound();
     const key = await lookFileFor(db, { agentId: id.data, viewerId, size, revision: Number(rev), socialOn: socialOnSql(config) });
     if (!key) throw notFound();
+    // Served: the viewer knows the Agent now, so its look's changes reach them, its deletion's 0 included (`Hub.pushLookChanged`).
+    app.realtime.noteLookOpened(id.data, viewerId);
     return key;
   };
   // Declared before the GET, so Fastify does not derive a HEAD from it (that one would read the whole file).

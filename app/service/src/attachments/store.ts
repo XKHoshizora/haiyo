@@ -5,7 +5,7 @@ import { AppError, type AttachmentState } from "../errors.ts";
 import type { AttachmentRef } from "../messages/model.ts";
 import { socialPlaceSql } from "../social/place.ts";
 import type { BlobStore } from "./blob.ts";
-import { discardBlob, holdBlob, releaseBlob } from "./pending.ts";
+import { discardBlob, holdBlob, releaseBlob, type BlobOutcome } from "./pending.ts";
 
 /**
  * Class of the per-uploader quota lock. Two-key advisory locks live in a key space of their own, so this
@@ -179,7 +179,8 @@ export async function linkAttachments(t: Tx, ids: readonly string[], messageId: 
 export const EXPIRY_TOMBSTONE_DAYS = 7;
 
 export interface SweepLog {
-  error(details: { err: unknown; attachmentId: string }, msg: string): void;
+  /** `outcome`: a blob's failed deletion, as `BlobLog` says it (never the storage error); `err`: a database error. */
+  error(details: { err?: unknown; outcome?: BlobOutcome; attachmentId: string }, msg: string): void;
 }
 
 /**
@@ -230,7 +231,7 @@ async function retire(
     return row.blob_key;
   });
   if (key === undefined) return false;
-  await discardBlob(deps, key, { error: ({ err }, msg) => log.error({ err, attachmentId: id }, msg) });
+  await discardBlob(deps, key, { error: ({ outcome }, msg) => log.error({ outcome, attachmentId: id }, msg) });
   return true;
 }
 
