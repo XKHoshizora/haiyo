@@ -4401,7 +4401,11 @@ The items are the speaker's side's — every vault note of its owner, every vaul
 verbatim guard (`guardHit`, free), then `reveals` (the site judge, the errands' measured wording and `ERRANDS.revealsAt`), 20 items a
 call, at most `ERRANDS.revealsCalls` calls — so a line costs nothing, or ⌈items / 20⌉ calls. FAIL CLOSED: an item not answered, a failed
 call, a refused count, a null threshold and no judgement model are hits; under `ERRANDS.unjudgedVault` `exclude` a note the judge may
-never read is not sent and is still held verbatim. The post writes only the text that was checked. A hit: nothing is posted and the turn is
+never read is not sent and is still held verbatim. Before each call the turn must still stand (its friendship live at the run's revision,
+its side not stopped, the run not interrupted): else nothing more is sent and nothing is posted. The post writes only the text that was
+checked, holding the friendship's row to its commit (an ending from outside is ordered wholly before or after it) and, under the memory
+locks, only while the items are still those the guard started from (a note put in the vault, edited or taken out meanwhile: the line is
+drafted again, as after a hit, and nobody is told). A hit: nothing is posted and the turn is
 drafted ONCE more (`agent_friendships.turn_redraft`, `agent_runs.friend_redraft`; migration 095), told only
 「刚才那句碰到了不该说的事，换个话题」 — no word of the line or of what it touched. A second hit ends the turn: the exchange rests (CONTINUE is
 not asked) and the speaker's owner alone is told, by a notice in the Agent's own conversation (`friend_line_withheld`:
@@ -4409,11 +4413,11 @@ not asked) and the speaker's owner alone is told, by a notice in the Agent's own
 no summary, no cross-conversation whisper (all off for `agent_social`).
 
 **The friends' judge bucket** (`src/agents/friends/judge.ts`; `friend_judge_usage`, migration 095). Every judgement a friend chat asks —
-CONTINUE, the guard's `reveals`, START — is reserved atomically before it is sent (one lock a site day) and counted there and nowhere
-else: never in `errand_judge_usage`, never in `judge_usage`, so friend chats take nothing from the errands', memory's or the groups'
-judgements. Refused past the owner's `FRIENDS.judgePerOwnerDay` (1 500), past all friend chats' `FRIENDS.judgeShare` of `JUDGE.dailyLimit`
-(0.2: 8 000), for START past `FRIENDS.startShare` (0.05: 2 000), and when the site's own count with the friends' beside it would pass
-`JUDGE.dailyLimit`. Refused or failed: CONTINUE answers nobody, the guard a hit, START is not asked. Counters only in the log
+CONTINUE, the guard's `reveals`, START — is reserved atomically before it is sent (one lock a site day) and counted there AND, as an
+errand's call is, in the site's one daily total `judge_usage` (never in `errand_judge_usage`), so the site's `JUDGE.dailyLimit` holds
+over everyone's judgements; memory's own share is read without the friends' part, as without the errands'. Refused past the owner's
+`FRIENDS.judgePerOwnerDay` (1 500), past all friend chats' `FRIENDS.judgeShare` of `JUDGE.dailyLimit` (0.2: 8 000), for START past
+`FRIENDS.startShare` (0.05: 2 000), and when the site's total would pass `JUDGE.dailyLimit`. Refused or failed: CONTINUE answers nobody, the guard a hit, START is not asked. Counters only in the log
 (`friend_judge_refused {which, reason}`, `friend_guard {verdict, at}`, `friend_line_withheld {next}`).
 
 **CONTINUE and the far fuse** (`src/agents/friends/continue.ts`). After EVERY message in a friend chat — an Agent's post, an owner's
@@ -4452,8 +4456,9 @@ N (half: 150 of the default 300) — an INTERNAL split: no second number is ever
 other reply for others (admitted while settled use is below N, so a day may pass N by what is in flight), a friend chat's turn is
 admitted only while the share covers what is settled today PLUS what is reserved (`friendAdmissible`, `admitRun`'s hook for a run with a
 `friendship_id`, under the owner's account lock): settled friend-chat charges + the holds of the owner's other friend-chat runs in
-flight + this turn's own hold (a turn on the owner's own provider key counts `OWN_KEY_NOMINAL_MICRO`) ≤ the share, and the same against
-N with every lane's settled use. No other run's admission is changed. With one friend-chat run of an owner in flight, the cost is that a
+flight + this turn's own hold (a turn on the owner's own provider key counts `OWN_KEY_NOMINAL_MICRO`) ≤ the share, and against N every
+lane's settled use + the holds of EVERY reply others caused in flight (a visitor's too) + this turn's hold ≤ N: a friend chat never takes
+the headroom a running visitor's reply holds. No other run's admission is changed. With one friend-chat run of an owner in flight, the cost is that a
 paid-model chat stops up to one hold early. **Spent**: the turn ends quietly before any call (or is not queued at all, `friendSpent`), the
 owner ALONE is told once a site day by a notice in their Agent's own conversation (`friend_share_reached`:
 「今天朵朵和好友聊天的额度已经用完，明天恢复。」, with `resetsAt` for a client that says the hour), and the friend chat is told once a day

@@ -107,6 +107,23 @@ describe("the friend share: half of the one number, with what is in flight reser
     expect(await friendSpent(db, config, p.a.id, new Date())).toBe(true);
   });
 
+  it("N covers what every reply others caused holds in flight, not only friend chats' (review #8): a visitor's reply running with the last of N leaves no room for a hello", async () => {
+    const p = await friends();
+    const { config } = app.deps;
+    await setN(p.a, "40");
+    const mine = await runningTurn(p, 0n);
+    // Visitors used 30 of N 40 today, and a visitor's reply running now holds 8 more: 2 are left, whatever the friend share says.
+    await paidReply(db, { agentId: p.x.id, ownerId: p.a.id, conversationId: p.x.conversationId, lane: "others", micro: points(30) });
+    await db.query(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, started_at, lane, source, model, charge_to, hold_micro, admitted_at)
+       values ('reply', $1, $2, $3, 'running', now(), 'others', 'site', 'meter_paid', 'balance', $4, now())`,
+      [p.x.conversationId, p.x.id, p.a.id, points(8).toString()],
+    );
+    const ask = (hold: bigint) => db.tx((t) => friendAdmissible(t, config, { ownerId: p.a.id, runId: mine, holdMicro: hold }, new Date()));
+    expect(await ask(points(2))).toBe(true);
+    expect(await ask(points(2) + 1n)).toBe(false);
+  });
+
   it("two pairs of one owner racing for the last of the share: exactly one is admitted", async () => {
     const who = await people();
     const first = await friends(who);

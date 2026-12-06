@@ -129,7 +129,7 @@ describe("the verbatim guard: free, before anything is posted", () => {
 });
 
 describe("reveals: the site judge on the friends' count, fail closed", () => {
-  it("clean: one call per 20 items, counted for the speaker's owner in the friends' bucket and nowhere else; the text is what was judged", async () => {
+  it("clean: one call per 20 items, counted for the speaker's owner in the friends' bucket and in the site's one total, never the errands'; the text is what was judged", async () => {
     const p = await friends();
     for (let i = 0; i < 25; i++) await vault(p.a.id, `第${i}件不公开的事：${"甲乙丙丁戊己庚辛壬癸"[i % 10]}${i}号柜子`);
     judged(0.1);
@@ -144,9 +144,9 @@ describe("reveals: the site judge on the friends' count, fail closed", () => {
     expect(asked.map((c) => c.questions.length)).toEqual([20, 5]);
     expect(await usage(p.a.id)).toEqual({ continue_calls: 0, guard_calls: 2, start_calls: 0 });
     expect(await usage(p.b.id)).toBeNull();
-    // Never the errands' count, never the site's own counter.
+    // Never the errands' count; the site's one daily total holds them too (fix round, review #7: the site's limit holds over everyone's calls).
     expect((await db.query("select 1 from errand_judge_usage")).rowCount).toBe(0);
-    expect((await db.query("select 1 from judge_usage")).rowCount).toBe(0);
+    expect((await db.query<{ calls: number }>("select calls from judge_usage")).rows).toEqual([{ calls: 2 }]);
   });
 
   it("an item judged revealed, a question left unanswered, a failed call: each is a hit", async () => {

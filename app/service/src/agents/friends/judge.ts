@@ -1,22 +1,22 @@
 import type { FastifyBaseLogger } from "fastify";
 import { siteDay } from "../../accounts/store.ts";
 import type { Config } from "../../config.ts";
-import type { Db } from "../../db.ts";
+import type { Db, Queryable } from "../../db.ts";
 import type { Answer, Judge, Question } from "../../judge/client.ts";
 import { judgementsOn } from "../proactive/decide.ts";
 
 /**
  * Agent friends, step A (design §4.4): the friends' judge bucket. Every question a friend chat puts to the site's judgement model — who
  * speaks next (CONTINUE), whether a line reveals something private (the guard's `reveals`), whether a quiet pair opens an exchange
- * (START) — is counted BEFORE it is sent, in `friend_judge_usage` (migration 095) and nowhere else: never in `errand_judge_usage`, never
- * in `judge_usage` (which memory's share, the listeners' share and the groups' daily limit are read from). So friend chats take nothing
- * from the errands', memory's or the groups' judgements, and START — the one call nobody's message asked for — cannot use the chats'.
+ * (START) — is counted BEFORE it is sent, in `friend_judge_usage` (migration 095) AND in the site's one daily total `judge_usage`
+ * (review #7: as an errand's call is), never in `errand_judge_usage`. So the site's daily limit holds over everyone's calls (the
+ * errands', memory's and the groups' checks all read `judge_usage`); memory's own share is read without the friends' part, as without
+ * the errands' (memory/sort.ts), and START — the one call nobody's message asked for — cannot use the chats'.
  *
  * One atomic reservation a call (one lock per site day, as the errands' `reserve`): the owner's day (`FRIENDS.judgePerOwnerDay`), all
- * friend chats' day (`FRIENDS.judgeShare` of `JUDGE.dailyLimit`), for START its own part of that (`FRIENDS.startShare`), and — so that
- * friend chats never push the site's judgements of a day past its limit by themselves — the site's count with the friends' beside it at
- * `JUDGE.dailyLimit`. Refused: nothing is sent and nothing counted; every caller fails closed (CONTINUE: nobody; the guard: a hit;
- * START: not asked). Nothing logs a state, a question or an answer: counters only.
+ * friend chats' day (`FRIENDS.judgeShare` of `JUDGE.dailyLimit`), for START its own part of that (`FRIENDS.startShare`), and the site's
+ * total at `JUDGE.dailyLimit`. Refused: nothing is sent and nothing counted; every caller fails closed (CONTINUE: nobody; the guard: a
+ * hit; START: not asked). Nothing logs a state, a question or an answer: counters only.
  */
 
 export type FriendWhich = "continue" | "guard" | "start";
@@ -62,19 +62,27 @@ async function reserve(deps: FriendJudgeDeps, ownerId: string, n: number, which:
       if (u.mine + n > F.judgePerOwnerDay || (alsoOwner !== undefined && u.theirs + n > F.judgePerOwnerDay)) return "owner";
       if (u.all_calls + n > F.judgeShare * judgeConfig.dailyLimit) return "share";
       if (which === "start" && u.starts + n > F.startShare * judgeConfig.dailyLimit) return "start_share";
-      if ((await judgementsOn(t, day)) + u.all_calls + n > judgeConfig.dailyLimit) return "site";
+      // The site's one daily total (`judge_usage`) holds the friends' calls too (review #7): every other consumer's limit reads it.
+      if ((await judgementsOn(t, day)) + n > judgeConfig.dailyLimit) return "site";
       const column = COLUMN[which];
       await t.query(
         `insert into friend_judge_usage (owner_id, day, ${column}) values ($1, $2::date, $3)
          on conflict (owner_id, day) do update set ${column} = friend_judge_usage.${column} + $3`,
         [ownerId, day, n],
       );
+      await t.query("insert into judge_usage (day, calls) values ($1::date, $2) on conflict (day) do update set calls = judge_usage.calls + $2", [day, n]);
       return null;
     });
   } catch {
     // The limits could not be read or counted: not asked.
     return "unread";
   }
+}
+
+/** Friend chats' judgements of site day `day`, every owner's together (`friend_judge_usage`): their part of the site's total. */
+export async function friendJudgementsOn(q: Queryable, day: string): Promise<number> {
+  const { rows } = await q.query<{ n: number }>("select coalesce(sum(continue_calls + guard_calls + start_calls), 0)::int as n from friend_judge_usage where day = $1::date", [day]);
+  return rows[0]!.n;
 }
 
 /**

@@ -122,7 +122,8 @@ export async function friendSpent(q: Queryable, config: Pick<Config, "others" | 
  * THE admission rule of a friend chat's turn (`admitRun`'s hook, for a run with a `friendship_id`), under the owner's account lock
  * (taken here: a no-op when the caller holds it): admitted only while
  *   settled friend-chat use today + the holds of the owner's OTHER friend-chat runs in flight + this turn's hold ≤ the friend share, and
- *   settled others' use today (every lane others cause) + those holds + this turn's hold ≤ N.
+ *   settled others' use today (every lane others cause) + the holds of every reply others caused in flight (a visitor's too) + this
+ *   turn's hold ≤ N.
  * `holdMicro`: what admission is about to hold for it (the wallet's own `hold_micro`: the most its call can cost); a turn on the
  * owner's own provider key holds nothing and counts `OWN_KEY_NOMINAL_MICRO` instead, as it will once admitted. A run in flight whose
  * hold is not written yet (claimed, not admitted) reserves nothing: one friend-chat run of an owner is active at a time
@@ -135,15 +136,19 @@ export async function friendAdmissible(
   now: Date,
 ): Promise<boolean> {
   await lockAccount(t, turn.ownerId);
-  const held = await t.query<{ n: string }>(
-    `select coalesce(sum(case when r.source = 'provider' then 0 else r.hold_micro end), 0)::text as n
+  // What is in flight: the friend chats' holds (the share's), and the holds of every reply others caused (N's: a visitor's reply running
+  // with the last of N leaves none of it to a friend chat — review #8).
+  const held = await t.query<{ friends: string; others: string }>(
+    `select coalesce(sum(case when r.source = 'provider' then 0 else r.hold_micro end) filter (where r.friendship_id is not null), 0)::text as friends,
+            coalesce(sum(case when r.source = 'provider' then 0 else r.hold_micro end), 0)::text as others
        from agent_runs r
-      where r.owner_id = $1 and r.friendship_id is not null and r.status = 'running' and r.id <> $2`,
-    [turn.ownerId, turn.runId],
+      where r.owner_id = $1 and r.status = 'running' and r.id <> $2
+        and (r.friendship_id is not null or (r.purpose = 'reply' and r.lane = any($3::text[])))`,
+    [turn.ownerId, turn.runId, OTHERS_LANES],
   );
-  const reserved = BigInt(held.rows[0]!.n) + (turn.provider === true ? OWN_KEY_NOMINAL_MICRO : turn.holdMicro);
-  if ((await friendUseToday(t, config, turn.ownerId, now)) + reserved > (await friendShareOf(t, config, turn.ownerId))) return false;
-  return (await othersUseToday(t, config, turn.ownerId, now)) + reserved <= (await othersLimitOf(t, config, turn.ownerId));
+  const own = turn.provider === true ? OWN_KEY_NOMINAL_MICRO : turn.holdMicro;
+  if ((await friendUseToday(t, config, turn.ownerId, now)) + BigInt(held.rows[0]!.friends) + own > (await friendShareOf(t, config, turn.ownerId))) return false;
+  return (await othersUseToday(t, config, turn.ownerId, now)) + BigInt(held.rows[0]!.others) + own <= (await othersLimitOf(t, config, turn.ownerId));
 }
 
 /** A friend chat's turn refused at admission: the friend share (or the whole number) does not cover it. */

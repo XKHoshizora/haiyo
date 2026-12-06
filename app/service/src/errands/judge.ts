@@ -218,10 +218,12 @@ export async function errandJudgementsOn(q: Queryable, day: string): Promise<num
  * The site's judgements of day `day` and errands' part of them, read in ONE statement (one snapshot): what memory's share is held to
  * (memory/sort.ts). Read in two, an errand's call counted between them would make memory's own count one too low (fix round 1, I-4).
  */
-export async function siteAndErrandJudgementsOn(q: Queryable, day: string): Promise<{ total: number; errands: number }> {
-  const { rows } = await q.query<{ total: number; errands: number }>(
+export async function siteAndErrandJudgementsOn(q: Queryable, day: string): Promise<{ total: number; errands: number; friends: number }> {
+  // (Agent friends' calls are in the site's total too — review #7 — and are no more memory's than errands' are: their part, in the same snapshot.)
+  const { rows } = await q.query<{ total: number; errands: number; friends: number }>(
     `select coalesce((select calls from judge_usage where day = $1::date), 0)::int as total,
-            coalesce((select sum(calls) from errand_judge_usage where day = $1::date), 0)::int as errands`,
+            coalesce((select sum(calls) from errand_judge_usage where day = $1::date), 0)::int as errands,
+            coalesce((select sum(continue_calls + guard_calls + start_calls) from friend_judge_usage where day = $1::date), 0)::int as friends`,
     [day],
   );
   return rows[0]!;

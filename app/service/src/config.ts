@@ -672,10 +672,11 @@ export interface FriendsConfig {
   /** How long a START worker's lease on one pair lasts, in ms: 60 s, many times the judgement's own timeout (`JUDGE.timeoutMs`, 4 s). */
   startLeaseMs: number;
   /**
-   * The friends' judge bucket (migration 095), a count of its own: a friends' call is counted in `friend_judge_usage` alone and never in
-   * `judge_usage`, so it takes nothing from the errands', memory's or the groups' judgements (each of which reads `judge_usage`). Per
+   * The friends' judge bucket (migration 095), a count of its own in `friend_judge_usage`, and — as an errand's call — in the site's one
+   * daily total `judge_usage` (review #7), so the site's `JUDGE.dailyLimit` holds over everyone's calls; memory's own share is read
+   * without the friends' part (memory/sort.ts). Per
    * owner a site day: 1 500 calls (the default one number, 300 points, at about 0.85 points a free-tier turn is some 350 turns, each with
-   * about four calls: a CONTINUE and the guard's). All owners together: `judgeShare` of `JUDGE.dailyLimit` (0.2: 8 000 a day beside the
+   * about four calls: a CONTINUE and the guard's). All owners together: `judgeShare` of `JUDGE.dailyLimit` (0.2: 8 000 a day of the
    * site's 40 000); START within that at most `startShare` of the site's limit (0.05: 2 000 a day), so idle Agents can never use the
    * chats' judgements.
    */
