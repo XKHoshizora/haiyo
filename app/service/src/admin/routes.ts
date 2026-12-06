@@ -5,7 +5,9 @@ import { z } from "zod";
 import { sendMail } from "../auth/mailer.ts";
 import { AppError } from "../errors.ts";
 import { clientIp } from "../limits.ts";
+import { logSecurity } from "./audit.ts";
 import { ADMIN_AUTH_BASE_PATH, OPERATOR_COOKIE_PREFIX, OPERATOR_SESSION_SECONDS, type OperatorAuth } from "./auth.ts";
+import { registerCommandRoutes } from "./commands.ts";
 import { operatorNoticeMail } from "./mail.ts";
 import { voidFactors } from "./operators.ts";
 import { ROLE_PERMISSIONS } from "./permissions.ts";
@@ -333,15 +335,21 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
       }
     });
 
+    // Every failure: one line, its code only (never an address, a code or a cookie), and one security-log row with the address and the
+    // browser family (§2d "Every failure becomes a security-log row").
+    const refused = async (status: number, code: string) => {
+      req.log.warn({ metric: "operator_auth_refused", endpoint, status, code }, "an operator sign-in step was refused");
+      const userAgent = req.headers["user-agent"];
+      await logSecurity(db, { event: "auth", code, operatorId: valid?.operatorId ?? null, auditId: null, ip: clientIp(req), userAgent: typeof userAgent === "string" ? userAgent : undefined });
+    };
     if (outcome instanceof Refusal) {
-      req.log.warn({ metric: "operator_auth_refused", endpoint, status: outcome.status, code: outcome.code }, "an operator sign-in step was refused");
+      await refused(outcome.status, outcome.code);
       throw new AppError(outcome.status, outcome.code);
     }
     const response = outcome;
     if (response.status >= 400) {
       const text = await response.text();
-      // (A security-log row per failure is A3's `security_log`; until then one line, its code only: never an address, a code or a cookie.)
-      req.log.warn({ metric: "operator_auth_refused", endpoint, status: response.status, code: errorCodeOf(response.status, text) }, "an operator sign-in step was refused");
+      await refused(response.status, errorCodeOf(response.status, text));
       if (response.status >= 500) throw new Error(`the operators' Better Auth answered ${response.status}`);
       return reply.code(response.status).send({ error: errorCodeOf(response.status, text) });
     }
@@ -363,14 +371,23 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
     if (!exposed.has(endpoint)) throw new AppError(404, "not_found");
     const current = await currentOf(req);
     currents.set(req, current);
-    await throttle(req, await accountOf(endpoint, req, current));
-    const parsed = BODIES[endpoint].safeParse(req.body ?? undefined);
-    if (!parsed.success) throw new AppError(400, "invalid_request");
-    req.body = parsed.data;
-    // Enrolment starts from an enrolment-only session alone; a full session has nothing to enrol.
-    if (endpoint === "POST /two-factor/enable") {
-      if (current === null || current.over || current.operatorId === null) throw new AppError(401, "unauthenticated");
-      if (!current.enrolmentOnly) throw new AppError(403, "already_enrolled");
+    try {
+      await throttle(req, await accountOf(endpoint, req, current));
+      const parsed = BODIES[endpoint].safeParse(req.body ?? undefined);
+      if (!parsed.success) throw new AppError(400, "invalid_request");
+      req.body = parsed.data;
+      // Enrolment starts from an enrolment-only session alone; a full session has nothing to enrol.
+      if (endpoint === "POST /two-factor/enable") {
+        if (current === null || current.over || current.operatorId === null) throw new AppError(401, "unauthenticated");
+        if (!current.enrolmentOnly) throw new AppError(403, "already_enrolled");
+      }
+    } catch (err) {
+      // A throttled or malformed step is a failure too: its security-log row (a code, the address, the browser family).
+      if (err instanceof AppError) {
+        const userAgent = req.headers["user-agent"];
+        await logSecurity(db, { event: "auth", code: err.code, operatorId: current?.operatorId ?? null, auditId: null, ip: clientIp(req), userAgent: typeof userAgent === "string" ? userAgent : undefined });
+      }
+      throw err;
     }
   };
 
@@ -435,4 +452,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
       return { operatorId: s.operatorId, name: s.name, role: s.role, permissions: [...ROLE_PERMISSIONS[s.role]] };
     },
   );
+
+  // The dispatcher and the reconciliation on demand (A3, src/admin/commands.ts).
+  registerCommandRoutes(app, op, ADMIN_ROUTE);
 }
