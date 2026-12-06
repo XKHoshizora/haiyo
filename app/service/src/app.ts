@@ -81,6 +81,7 @@ import { pushWhispers, registerWhisperRoutes } from "./whispers/routes.ts";
 import { expireWhispers, removeOldWhispers } from "./whispers/store.ts";
 import { deliverReminders } from "./metering/reminders.ts";
 import { createOperatorAuth, type OperatorAuth } from "./admin/auth.ts";
+import { registerHostSplit } from "./admin/host.ts";
 import { registerAdminRoutes } from "./admin/routes.ts";
 import { mailPolicy } from "./auth/mailer.ts";
 
@@ -466,6 +467,9 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     }
   });
   app.decorate("routeList", routeList);
+
+  // The host split (src/admin/host.ts), only with `ADMIN_ORIGIN`: the first onRequest hook, so the Host decides before anything else.
+  registerHostSplit(app, config);
 
   // Every response: no content sniffing. API JSON is also never cached (a route that sets its own
   // Cache-Control, like attachments and avatars, keeps it). The web client's files set theirs in src/web.ts.
