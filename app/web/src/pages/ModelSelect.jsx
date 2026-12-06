@@ -194,7 +194,6 @@ export function ModelSelect({
     open &&
     createPortal(
       <>
-        <div className="model-scrim" aria-hidden="true" />
         <div ref={popRef} className={`model-pop${up ? " up" : ""}`} style={popStyle} tabIndex={-1}>
           {note && <p className="model-scope">{note}</p>}
           <div className="model-search">
@@ -241,6 +240,11 @@ export function ModelSelect({
           )}
           {footer && <div className="model-foot">{footer}</div>}
         </div>
+        {/* The dimmed page of a phone's sheet. AFTER the sheet in the body: the modal layer makes everything before its node inert
+            (ui/layers.js), and an inert scrim let a tap through to the inert page — a tap where the button is neither reached the
+            button nor counted as a press elsewhere, so the sheet stayed open (seen on a phone, 2026-12-07). Here it is a live
+            target: a tap anywhere on it, the button's place included, is a press outside the sheet and closes it. */}
+        <div className="model-scrim" aria-hidden="true" />
       </>,
       document.body,
     );
