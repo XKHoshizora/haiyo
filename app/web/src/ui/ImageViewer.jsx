@@ -15,7 +15,10 @@ import { closeViewerEntry, dropViewerKey, openViewerEntry, stepViewerEntry, useV
 import { FIT, clampPan, keyZoom, swipeOf, toggleZoom, wheelFactor, zoomAt } from "./imageZoom.js";
 
 const ViewerContext = createContext(null);
-/** `() => void` that the list of a conversation gives: a picture that grew (it is measured when it has loaded) asks it to keep the newest message in view. */
+/**
+ * `(keep?) => boolean` that the list of a conversation gives (pages/ChatView.jsx `keepNewestInView`): a picture that grew (it is measured when it has
+ * loaded), or what the reader opened, asks it to keep the newest message in view — never so far that `keep` leaves; true when it follows the newest.
+ */
 export const GrowContext = createContext(null);
 const NOTHING = { open() {} };
 

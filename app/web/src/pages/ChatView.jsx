@@ -400,12 +400,16 @@ export function ChatView({ conv }) {
   // An Agent's text shown rich once its tree has come (or plain again), and a reply being revealed at every frame,
   // change its height: a list that was at the newest message stays there — one read of its height, then the scroll (its
   // position read back after it costs no layout). Scrolled up: nothing is read, and the browser keeps what is on screen
-  // in place.
-  const keepNewestInView = () => {
+  // in place. The same for what the reader opens (a reply's web pages, ReplyLookups.jsx; 显示全部): then `keep`, what
+  // they pressed or now have the focus, never leaves — the list goes down no further than puts its top at the list's top.
+  // Says whether the list follows the newest message (whether it was at it).
+  const keepNewestInView = (keep = null) => {
     const list = listRef.current;
-    if (!list || detached || !atBottom.current || showHits) return;
-    list.scrollTop = list.scrollHeight;
+    if (!list || detached || !atBottom.current || showHits) return false;
+    const end = list.scrollHeight;
+    list.scrollTop = keep ? Math.min(end, list.scrollTop + Math.max(0, keep.getBoundingClientRect().top - list.getBoundingClientRect().top)) : end;
     lastTop.current = list.scrollTop;
+    return true;
   };
 
   // Whatever changes the list's own height — the keyboard (the chat's height taken and given back), the header's title growing to a second line after
