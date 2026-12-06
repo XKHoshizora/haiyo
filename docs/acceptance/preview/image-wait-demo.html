@@ -469,7 +469,7 @@ function play(panel, spec, wide, made) {
       <div class="picture-frame" style="aspect-ratio: ${BOX} / ${BOX}"><canvas class="picture-dots" aria-hidden="true"></canvas></div>
     </figure>
     <p class="picture-stage"><span>${STAGE}</span><span class="picture-sheen" aria-hidden="true"><span>${STAGE}</span></span></p>
-    <div class="bubble"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></div>`;
+    <div class="bubble" hidden></div>`;
   panel.append(head, reply);
   const box = reply.querySelector(".picture-wait");
   const stage = reply.querySelector(".picture-stage");
@@ -482,6 +482,8 @@ function play(panel, spec, wide, made) {
   // (PICTURE_BOX_LEAVE_MS, 200 ms) and goes.
   timers.push(setTimeout(() => {
     stage.remove();
+    // (While the box said it was drawing it was the one sign of the wait: the bubble comes now, for the words.)
+    bubble.hidden = false;
     bubble.innerHTML = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> 正在回复…';
     if (made) return;
     box.setAttribute("data-leaving", "");

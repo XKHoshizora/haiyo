@@ -68,11 +68,12 @@ describe("a picture drawn in a group", () => {
     await elapse(1000);
     const box = boxIn(row("安的助手"));
     expect(box).not.toBeNull();
-    // Where the reply's picture will land: after the name line, above the row's bubble — as a stored reply has its picture.
-    expect(box.compareDocumentPosition(row("安的助手").querySelector(".bubble")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Where the reply's picture will land: under the name line — as a stored reply has its picture.
+    expect(box.compareDocumentPosition(row("安的助手").querySelector(".msg-meta")) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(box.style.width).toBe("280px");
     expect(stageIn(row("安的助手"))).toBe("正在画图… 一般十几秒到半分钟");
-    expect(row("安的助手").querySelector(".bubble").textContent.trim()).toBe("");
+    // The box and its line are the one sign of the wait (round 5): no typing bubble under them.
+    expect(row("安的助手").querySelector(".bubble")).toBeNull();
     await elapse(29_000);
     expect(stageIn(row("安的助手"))).toBe("比平时久一点，还在画");
     // Made: the box stays, no stage line, 正在回复… under it.

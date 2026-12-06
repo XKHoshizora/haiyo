@@ -316,8 +316,8 @@ function StopButton({ conversationId, agentId = null, runId, disabled = false, o
  * announced instead (ChatView). While its tool runs (`run.activity`) it says what kind of thing it looks at
  * (`activityLine`: 正在查聊天记录…, 正在看文件…, 正在看时间…) — in place of 正在回复… / 正在思考… before any text, under the
  * text written so far after it. A picture being drawn (`image`) gets its waiting box above the words, where the stored reply has
- * its picture (`usePictureWait`, ui/PictureWait.jsx): the box's own line then says it is drawing, and the bubble keeps its dots
- * only — where the words will come. A picture made (`picture`) keeps the box until the reply lands in it; a drawing that ends without
+ * its picture (`usePictureWait`, ui/PictureWait.jsx): the box's own line then says it is drawing, and with nothing written yet there is
+ * no bubble under it — the box is the one sign of the wait (owner, round 5); words written before it stay in their bubble. A picture made (`picture`) keeps the box until the reply lands in it; a drawing that ends without
  * one fades it away.
  */
 export function StreamBubble({ conv, finishing = null, onReveal = null, onFinished = null }) {
@@ -345,7 +345,8 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
   // searched keeps them so, WebSources.jsx): this page may not have seen it search (a reload, another tab).
   const linksPlain = state.webSearchAvailable === true ? PLAIN_LINKS : null;
   // (While its thinking streams, the line heads it, folded: the bubble keeps the dots only; so it does for the frame before
-  // the first characters of the text of a reply that thought, and while a picture's box says it is drawing.)
+  // the first characters of the text of a reply that thought, and — under words written before a drawing — while a picture's box
+  // says it is drawing.)
   const waiting = <Writing text={doing ?? (picture.line ? "" : thinking ? (reasoning ? "" : line) : undefined)} />;
   return (
     <li className="msg theirs streaming" aria-busy="true">
@@ -357,37 +358,40 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
         </div>
         <LiveThinking key={run.id} text={reasoning} cut={stream?.reasoningCut} summary={summary} kept={clock} />
         {picture.shown && <PictureWaitBox line={picture.line} leaving={picture.leaving} />}
-        <div className="bubble">
-          {text ? (
-            <>
-              <CitesContext.Provider value={linksPlain}>
-                <StreamingAgentText
-                  key={run.id}
-                  text={text}
-                  paced
-                  ended={Boolean(stream.cut) || Boolean(finishing)}
-                  endWithin={stream.cut ? REVEAL_END_MS : REVEAL_FINISH_MS}
-                  all={stopped === run.id || (!finishing && run.status !== "running")}
-                  resumeAt={revealedSoFar.get(run.id) ?? 0}
-                  placeholder={thinks ? <Writing text="" /> : waiting}
-                  onShown={(upTo, length) => {
-                    noteRevealed(run.id, upTo);
-                    onReveal?.(run.id, upTo >= length);
-                    if (finishing && upTo >= length) onFinished?.();
-                  }}
-                />
-              </CitesContext.Provider>
-              {stream.cut && <StreamCutNote />}
-              {doing && (
-                <p className="muted">
-                  <Writing text={doing} />
-                </p>
-              )}
-            </>
-          ) : (
-            waiting
-          )}
-        </div>
+        {/* (While the box's line says it is drawing and nothing is written yet, the box is the one sign of the wait: no bubble.) */}
+        {!(picture.line && !text) && (
+          <div className="bubble">
+            {text ? (
+              <>
+                <CitesContext.Provider value={linksPlain}>
+                  <StreamingAgentText
+                    key={run.id}
+                    text={text}
+                    paced
+                    ended={Boolean(stream.cut) || Boolean(finishing)}
+                    endWithin={stream.cut ? REVEAL_END_MS : REVEAL_FINISH_MS}
+                    all={stopped === run.id || (!finishing && run.status !== "running")}
+                    resumeAt={revealedSoFar.get(run.id) ?? 0}
+                    placeholder={thinks ? <Writing text="" /> : waiting}
+                    onShown={(upTo, length) => {
+                      noteRevealed(run.id, upTo);
+                      onReveal?.(run.id, upTo >= length);
+                      if (finishing && upTo >= length) onFinished?.();
+                    }}
+                  />
+                </CitesContext.Provider>
+                {stream.cut && <StreamCutNote />}
+                {doing && (
+                  <p className="muted">
+                    <Writing text={doing} />
+                  </p>
+                )}
+              </>
+            ) : (
+              waiting
+            )}
+          </div>
+        )}
         <div className="msg-foot">
           <StopButton key={run.id} conversationId={conv.id} runId={run.id} disabled={Boolean(finishing)} onStopping={(on) => setStopped(on ? run.id : null)} />
         </div>
@@ -401,7 +405,8 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
  * (name, Agent tag, 主人：<name>), then 正在回复… only — or, while its tool runs (`row.activity`), what kind of thing it
  * looks at (`activityLine`) — nothing streams in a group, nor is any thinking shown. Its owner may stop it; nobody else
  * has a control. A reply that draws (`row.reply`) gets the same waiting box as in an Agent's own conversation, under its name
- * line where its stored reply has its picture (`usePictureWait`): every member who sees the row sees it.
+ * line where its stored reply has its picture (`usePictureWait`): every member who sees the row sees it — and while its line says it
+ * is drawing, no bubble under it.
  */
 export function GroupReplying({ conv, row }) {
   const { state } = useStore();
@@ -416,10 +421,12 @@ export function GroupReplying({ conv, row }) {
           <span className="owner">主人：{nameOf(state, ownerOf(state, row.agentId))}</span>
         </div>
         {picture.shown && <PictureWaitBox line={picture.line} leaving={picture.leaving} />}
-        <div className="bubble">
-          {/* (The box's line says it is drawing: the bubble keeps its dots only.) */}
-          <Writing text={picture.line ? "" : activityLine(row.activity) ?? undefined} />
-        </div>
+        {/* (While the box's line says it is drawing, the box is the one sign of the wait: no bubble.) */}
+        {!picture.line && (
+          <div className="bubble">
+            <Writing text={activityLine(row.activity) ?? undefined} />
+          </div>
+        )}
         {row.mine && (
           <div className="msg-foot">
             <StopButton key={row.run.id} conversationId={conv.id} agentId={row.agentId} runId={row.run.id} />
