@@ -411,7 +411,7 @@ export async function syncView(db: Db, me: string, config: SyncConfig, built: Bu
     const mentioned = new Set<string>([me.toLowerCase()]);
     for (const c of out) for (const m of c.members) mentioned.add(m.id);
     for (const m of messages) for (const id of mentionedIn(m)) mentioned.add(id);
-    const principals = await readPrincipals(t, mentioned);
+    const principals = await readPrincipals(t, mentioned, { id: me, config });
 
     return {
       social: { enabled: config.social.enabled },

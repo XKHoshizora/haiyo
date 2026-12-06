@@ -1,8 +1,8 @@
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
-import { discoverableSql } from "../social/reach.ts";
+import { discoverableSql, lookRevisionSql } from "../social/reach.ts";
 import {
-  AGENT_CARD_COLUMNS,
+  agentCardColumnsFor,
   AGENT_HANDLE_PATTERN,
   agentCardOf,
   findAgentByHandle,
@@ -44,7 +44,7 @@ const CARD_FROM = "principals ag join principals o on o.id = ag.owner_id join ag
  */
 export async function findAgentCard(q: Queryable, agentId: string | null, viewerId: string, config: Pick<Config, "social">): Promise<AgentCard | null> {
   const { rows } = await q.query<AgentCardRow>(
-    `select ${AGENT_CARD_COLUMNS} from ${CARD_FROM}
+    `select ${agentCardColumnsFor("$2::uuid", socialOn(config))} from ${CARD_FROM}
       where ag.id = $1::uuid and ag.kind = 'agent' and ${discoverableSql({ agent: "ag.id", viewer: "$2::uuid", socialOn: socialOn(config) })}`,
     [agentId, viewerId],
   );
@@ -62,7 +62,7 @@ export const personAgentsMax = (config: Pick<Config, "agentTiers">): number => M
 /** Person `ownerId`'s Agents that are discoverable to `viewerId`, by name: filtered in the statement, before its order and its limit. */
 async function personAgents(q: Queryable, ownerId: string, viewerId: string, config: Pick<Config, "social" | "agentTiers">): Promise<AgentCard[]> {
   const { rows } = await q.query<AgentCardRow>(
-    `select ${AGENT_CARD_COLUMNS} from ${CARD_FROM}
+    `select ${agentCardColumnsFor("$2::uuid", socialOn(config))} from ${CARD_FROM}
       where ag.owner_id = $1 and ag.kind = 'agent' and ${discoverableSql({ agent: "ag.id", viewer: "$2::uuid", socialOn: socialOn(config) })}
       order by ag.display_name, ag.id
       limit $3`,
@@ -139,7 +139,8 @@ export async function circleOf(q: Queryable, viewerId: string, term: string, con
          left join principals o on o.id = p.owner_id
          left join agents a on a.principal_id = p.id
      )
-     select n.* from named n
+     select n.*, (case when n.rank = 0 then 0 else ${lookRevisionSql({ agent: "n.id", viewer: "$1::uuid", socialOn: socialOn(config) })} end) as look_revision
+       from named n
       where (strpos(lower(n.display_name), lower($2::text)) > 0 or strpos(lower(n.handle), lower($2::text)) > 0
              or strpos(lower(coalesce(n.owner_name, '')), lower($2::text)) > 0)
         and (n.rank = 0 or ${discoverableSql({ agent: "n.id", viewer: "$1::uuid", socialOn: socialOn(config) })})

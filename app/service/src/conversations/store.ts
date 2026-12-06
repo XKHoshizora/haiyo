@@ -2,7 +2,7 @@ import type { Config } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { PairEvent, StoredMessage } from "../messages/model.ts";
-import { AGENT_PROFILE_COLUMNS, AGENT_PROFILE_JOIN, agentProfile, type AgentProfile, type AgentProfileRow } from "../messages/principals.ts";
+import { AGENT_PROFILE_JOIN, agentProfile, agentProfileColumnsFor, type AgentProfile, type AgentProfileRow } from "../messages/principals.ts";
 import { handleOf } from "../principals/store.ts";
 import { lockPair, orderedPair } from "../social/pair.ts";
 import { reachSql, type Reach, type ReachWhere } from "../social/reach.ts";
@@ -441,9 +441,9 @@ export interface MemberView extends Partial<AgentProfile> {
  * The current members, as `readerId` may see them: null unless the reader is a current member. One
  * statement, so the membership check and the list come from the same snapshot (a member removed
  * concurrently never receives the list as it is after their removal). An Agent comes with its `AgentProfile` (its owner,
- * intro and field) and nothing else of it.
+ * intro and field, and the revision of its look the reader may see: `lookRevision`) and nothing else of it.
  */
-export async function listMembers(q: Queryable, readerId: string, conversationId: string): Promise<MemberView[] | null> {
+export async function listMembers(q: Queryable, readerId: string, conversationId: string, config: Partial<Pick<Config, "social">> = {}): Promise<MemberView[] | null> {
   const { rows } = await q.query<
     {
       id: string;
@@ -455,7 +455,7 @@ export async function listMembers(q: Queryable, readerId: string, conversationId
     } & AgentProfileRow
   >(
     `select p.id, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.kind, ms.role,
-            (c.type = 'group' and c.creator_id = p.id) as is_creator, ${AGENT_PROFILE_COLUMNS}
+            (c.type = 'group' and c.creator_id = p.id) as is_creator, ${agentProfileColumnsFor({ id: "$2::uuid", config })}
        from memberships me
        join conversations c on c.id = me.conversation_id
        join memberships ms on ms.conversation_id = me.conversation_id and ms.left_seq is null

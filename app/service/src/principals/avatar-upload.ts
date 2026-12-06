@@ -92,18 +92,36 @@ export function registerAvatarPut(
   params: z.ZodType,
   handle: (req: FastifyRequest, body: Buffer) => Promise<void>,
 ): void {
+  registerRawImagePut(app, url, params, AVATAR_MAX_BYTES, z.object({ ok: z.literal(true) }), async (req, body) => {
+    await handle(req, body);
+    return { ok: true as const };
+  });
+}
+
+/**
+ * The rules of `registerAvatarPut` with a cap (`maxBytes`) and an answer (`response`, what `handle` returns) of the caller's: the
+ * Agent's look (`PUT /api/agents/:id/look`, 8 MB) takes its raw body so.
+ */
+export function registerRawImagePut<R extends z.ZodType>(
+  app: FastifyInstance,
+  url: string,
+  params: z.ZodType,
+  maxBytes: number,
+  response: R,
+  handle: (req: FastifyRequest, body: Buffer) => Promise<z.infer<R>>,
+): void {
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
     scope.addContentTypeParser(
       /^(image\/[\w.+-]+|application\/octet-stream)$/i,
-      { parseAs: "buffer", bodyLimit: AVATAR_MAX_BYTES },
+      { parseAs: "buffer", bodyLimit: maxBytes },
       (_req, body, done) => done(null, body),
     );
     scope.withTypeProvider<ZodTypeProvider>().put(
       url,
       {
-        bodyLimit: AVATAR_MAX_BYTES,
-        // Up to 2 MiB from a slow connection may take long: a signed-in person's upload is governed by the
+        bodyLimit: maxBytes,
+        // Up to the cap from a slow connection may take long: a signed-in person's upload is governed by the
         // server-wide timeouts, not the body deadline (body-deadline.ts). Anyone else's body stays under it; the
         // handler still gives every answer (the order of checks is unchanged).
         preParsing: async (req) => {
@@ -118,13 +136,11 @@ export function registerAvatarPut(
           params,
           querystring: z.object({}),
           body: z.instanceof(Buffer),
-          response: { 200: z.object({ ok: z.literal(true) }) },
+          response: { 200: response } as unknown as { 200: z.ZodUnknown },
         },
       },
-      async (req) => {
-        await handle(req, req.body);
-        return { ok: true as const };
-      },
+      // The type provider cannot follow the generic `response`: typed as unknown here, still serialized through it when sent.
+      async (req) => handle(req, req.body) as Promise<unknown>,
     );
   });
 }
