@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>画图等待效果</title>
+<!--
+  Haiyo 预览：Agent 画图时，聊天里图片位置上的等待效果，和图片到达时的显现。
+  自包含：没有网络请求、没有依赖；图片是这一页自己用 canvas 画的占位图。
+  点阵的图案和显现的代码，是 app/web/src/ui/dotField.js 原样复制（app/web/tests/picture-wait.test.js 检查两者一致）；
+  显现的 CSS 与 app/web/src/styles.css 里的 picture-arrive / picture-sheen 相同。
+  深色：网页本身还没有深色主题；这里的深色只把现有颜色换了位置预览一下（墨色当底、浅紫当点），不是定稿。
+-->
+<style>
+  :root {
+    /* The app's own tokens (app/web/src/styles.css :root). */
+    --ink: #1d1b2e;
+    --ink-2: #4a4763;
+    --ink-3: #585571;
+    --line: rgba(120, 110, 180, 0.18);
+    --purple: #5b4fd6;
+    --purple-dark: #4a3fc0;
+    --purple-soft: #ddd6ff;
+    --surface-solid: #ffffff;
+    --page: #f1effd;
+    --page-image: linear-gradient(135deg, #f4effd, #eef0ff 55%, #f8eefa);
+    --bubble: rgba(255, 255, 255, 0.78);
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      /* A preview only: the same token colours in dark roles. */
+      --ink: #ddd6ff;
+      --ink-2: color-mix(in srgb, #ddd6ff 80%, #1d1b2e);
+      --ink-3: color-mix(in srgb, #ddd6ff 68%, #1d1b2e);
+      --line: rgba(196, 186, 255, 0.18);
+      --purple: #ddd6ff;
+      --purple-dark: #ffffff;
+      --surface-solid: color-mix(in srgb, #4a4763 45%, #1d1b2e);
+      --page: #1d1b2e;
+      --page-image: none;
+      --bubble: color-mix(in srgb, #4a4763 35%, #1d1b2e);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-width: 320px; padding: 24px 16px 40px; color: var(--ink); background-color: var(--page); background-image: var(--page-image);
+    font: 14px/1.5 "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 980px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  .intro { margin: 0 0 16px; color: var(--ink-2); max-width: 46em; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-bottom: 22px; }
+  .controls button {
+    height: 34px; padding: 0 16px; border: 0; border-radius: 10px; background: var(--purple); color: #fff; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  @media (prefers-color-scheme: dark) { .controls button { color: #1d1b2e; } }
+  .controls label { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); cursor: pointer; }
+  .panels { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 28px 24px; }
+  .panel h2 { margin: 0 0 2px; font-size: 16px; }
+  .panel .what { margin: 0 0 12px; font-size: 13px; color: var(--ink-3); min-height: 2.6em; }
+  .reply { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
+  .who { font-weight: 700; font-size: 15px; }
+  .who small { margin-left: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 6px; font-size: 11px; font-weight: 500; color: var(--ink-2); }
+  .bubble { padding: 9px 15px; border-radius: 12px; font-size: 16px; line-height: 1.55; background: var(--bubble); border: 1px solid var(--line); }
+  .dots { display: inline-flex; gap: 4px; padding: 5px 0; vertical-align: middle; }
+  .dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); animation: blink 1.2s infinite; }
+  .dots i:nth-child(2) { animation-delay: 0.2s; }
+  .dots i:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: 0.25; } 40% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) { .dots i { animation: none; } }
+  .foot { margin-top: 26px; font-size: 13px; color: var(--ink-3); }
+
+  /* The picture's frame, as the app draws a picture in a reply (styles.css .attachment-image). */
+  .attachment-image { width: 200px; max-width: 100%; border-radius: 12px; overflow: hidden; background: var(--surface-solid); margin: 0; }
+  .attachment-image .image-open { position: relative; display: block; width: 100%; aspect-ratio: 3 / 2; padding: 0; border: 0; background: none; }
+  .attachment-image img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+
+  /* From app/web/src/styles.css, as it is. */
+  .picture-frame { position: relative; display: block; width: 100%; }
+  .picture-dots { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; color: var(--purple); }
+  .attachment-image[data-arrival="waiting"] img { opacity: 0; }
+  .attachment-image[data-arrival="revealing"] img { animation: picture-arrive 1300ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+  @keyframes picture-arrive { from { opacity: 0; transform: scale(1.06); filter: blur(10px); } }
+  @keyframes picture-fade { from { opacity: 0; } }
+  .picture-stage { position: relative; margin: 0; font-size: 12.5px; color: var(--ink-3); }
+  .picture-sheen {
+    position: absolute; inset: 0; overflow: hidden; pointer-events: none; color: var(--purple-dark);
+    -webkit-mask-image: linear-gradient(90deg, transparent 38%, black 50%, transparent 62%); mask-image: linear-gradient(90deg, transparent 38%, black 50%, transparent 62%);
+    animation: picture-sheen 2.6s ease-in-out infinite;
+  }
+  .picture-sheen > span { display: block; animation: picture-sheen-back 2.6s ease-in-out infinite; }
+  @keyframes picture-sheen { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+  @keyframes picture-sheen-back { from { transform: translateX(100%); } to { transform: translateX(-100%); } }
+  @media (prefers-reduced-motion: reduce) {
+    .attachment-image[data-arrival="revealing"] img { animation: picture-fade 200ms linear both; }
+    .picture-sheen { display: none; }
+  }
+  /* The page's own switch for reduced motion (the same rules, for a preview without changing the system setting). */
+  body.reduced .attachment-image[data-arrival="revealing"] img { animation: picture-fade 200ms linear both; }
+  body.reduced .picture-sheen { display: none; }
+  body.reduced .dots i { animation: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>画图等待效果</h1>
+  <p class="intro">Agent 画图时，聊天里图片要出现的位置先放一个方框，里面的小圆点轻轻起伏；下面一行字说正在画。图画好后，圆点散开，图片从微微模糊变清楚。下面三种圆点效果同时演示：先等 6 秒，再显出图片。</p>
+  <div class="controls">
+    <button type="button" id="replay">重播</button>
+    <label><input type="checkbox" id="wide"> 图片是横的（演示形状和方框不一样时）</label>
+    <label><input type="checkbox" id="reduced"> 减少动态效果（系统设置里开了时的样子）</label>
+  </div>
+  <div class="panels" id="panels"></div>
+  <p class="foot">真实使用中：画了 30 秒还没好时，那行字会改成「比平时久一点，还在画」；没画成时，方框直接消失，只留原来那行「没画成」的小字。</p>
+</main>
+<script type="module">
+// ───── ui/dotField.js, verbatim ─────
+// The dots a picture being drawn waits behind (pictures in chat; ui/PictureWait.jsx): a square grid of dots in the picture's box, each
+// dot's size and strength following ONE value a frame — a pattern's value at the dot's place and the time, computed once per dot,
+// never per pixel — dimmer toward the box's edge. Then the reveal: the dots grow and fade away, from the middle out, while the picture
+// sharpens under them (its CSS: styles.css `picture-arrive`). Pure but for `drawDots`, which draws one frame on a 2D context it is
+// handed. The standalone demo (docs/acceptance/preview/image-wait-demo.html) carries this file verbatim (tests/picture-wait.test.js).
+
+/** Between two dots' centres, in CSS px: a 280 px box holds 20 × 20 = 400 dots — fine enough to read as a texture, few enough that a frame is 400 small arcs. */
+export const DOT_GAP = 14;
+/** The smallest and largest dot's radius, as a share of the gap: the largest leaves a third of the gap clear (neighbours never touch), the smallest still shows. */
+const RADIUS_MIN = 0.1;
+const RADIUS_MAX = 0.34;
+/** A dot's opacity from value 0 to value 1: the faintest stays visible on the box, the strongest stays short of solid (the dots are a texture, not a picture). */
+const ALPHA_MIN = 0.12;
+const ALPHA_MAX = 0.85;
+/** The soft vignette: within this share of the box from an edge a dot dims, down to this share of its strength at the very edge. */
+const EDGE_FADE = 0.25;
+const EDGE_FLOOR = 0.15;
+
+/** The reveal's length, in ms (the owner's 1.2–1.4 s): the picture's CSS animation lasts as long (styles.css `picture-arrive`). */
+export const REVEAL_MS = 1300;
+/** The reveal's curve, as CSS writes it (styles.css): fast out of the box, a long soft landing. */
+export const REVEAL_CURVE = [0.16, 1, 0.3, 1];
+/** How much of the reveal the dots' leaving is spread over by their distance from the middle: the middle leaves first, the corners up to this share later. */
+const LEAVE_SPREAD = 0.3;
+/** How much a dot grows as it leaves (its radius times 1 + this): enough to read as "grows away", not so much that dots merge into blobs. */
+const LEAVE_GROW = 0.8;
+
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
+const smoothstep = (a, b, x) => {
+  const t = clamp01((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+
+/** A lattice point's value in [0, 1): an integer hash of its coordinates and `seed` (no state, no random source: the same point, the same value). */
+function latticeValue(ix, iy, seed) {
+  let h = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263) ^ Math.imul(seed, 1440662683);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+
+/** Smooth value noise at (x, y), in [0, 1): the lattice's values blended with a smoothstep between its four corners. */
+export function valueNoise(x, y, seed = 0) {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = latticeValue(ix, iy, seed);
+  const b = latticeValue(ix + 1, iy, seed);
+  const c = latticeValue(ix, iy + 1, seed);
+  const d = latticeValue(ix + 1, iy + 1, seed);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
+
+/** The whole field's slow breath, in s a breath: about a resting breath, so it reads as calm, not as a pulse. */
+const BREATH_S = 5;
+
+/**
+ * `breath` (the default): two layers of smooth value noise drifting slowly in different directions — 3 and 6 cells across the box (the
+ * broad shapes weigh 0.6, the finer 0.4), a cell crossed in 10–25 s, slow enough to read as breathing rather than flowing — their sum's
+ * contrast stretched from 0.2–0.8 (where a blend of two noises mostly lies) to the whole range, under one slow breath of ±15 %.
+ * `u`, `v`: the dot's place in the box (0..1); `t`: the time in s. In [0, 1], the same for the same arguments.
+ */
+export function breath(u, v, t) {
+  const n = 0.6 * valueNoise(u * 3 + t * 0.06, v * 3 - t * 0.04, 1) + 0.4 * valueNoise(u * 6 - t * 0.1, v * 6 + t * 0.07, 2);
+  const swell = 0.85 + 0.15 * Math.sin((t / BREATH_S) * 2 * Math.PI);
+  return clamp01(smoothstep(0.2, 0.8, n) * swell);
+}
+
+/**
+ * `ripple`: rings from the middle, this many across from the middle to an edge (a ring every 4 dots of a 20-dot box: read as rings, too
+ * few to flicker), one new ring every RIPPLE_S s, a third weaker at the edge — plus faint noise (a fifth of the value: enough that the
+ * rings are not machine-perfect).
+ */
+const RIPPLE_RINGS = 2.5;
+const RIPPLE_S = 3;
+export function ripple(u, v, t) {
+  const d = Math.hypot(u - 0.5, v - 0.5) * 2;
+  const wave = 0.5 + 0.5 * Math.cos(2 * Math.PI * (d * RIPPLE_RINGS - t / RIPPLE_S));
+  const n = valueNoise(u * 4 + t * 0.05, v * 4 - t * 0.03, 3);
+  return clamp01(0.8 * wave * (1 - 0.3 * Math.min(1, d)) + 0.2 * n);
+}
+
+/**
+ * `band`: a soft diagonal light band crossing the box every BAND_S s ("every few seconds"), BAND_WIDTH of the diagonal wide (about a fifth:
+ * soft, not a stripe) — over a floor of 0.2 (the box is never empty between two crossings), plus faint noise (under a fifth of the value).
+ */
+const BAND_S = 4;
+const BAND_WIDTH = 0.18;
+export function band(u, v, t) {
+  const s = (u + v) / 2;
+  const phase = (((t % BAND_S) + BAND_S) % BAND_S) / BAND_S;
+  const at = -BAND_WIDTH + phase * (1 + 2 * BAND_WIDTH);
+  const light = Math.exp(-(((s - at) / BAND_WIDTH) ** 2));
+  const n = valueNoise(u * 4 - t * 0.05, v * 4 + t * 0.03, 4);
+  return clamp01(0.2 + 0.62 * light + 0.18 * n);
+}
+
+/** The patterns by name (the `pattern` prop): each `(u, v, t) → [0, 1]`. */
+export const PATTERNS = { breath, ripple, band };
+
+/**
+ * The grid for a box `width` × `height` CSS px: the dots on a square lattice DOT_GAP apart, centred in the box, each with what never
+ * changes while the box keeps its size — its centre (`x`, `y`), its place (`u`, `v`, 0..1), its distance from the middle (`d`, 0..1)
+ * and its vignette (`edge`, EDGE_FLOOR..1).
+ */
+export function dotGrid(width, height) {
+  const cols = Math.max(1, Math.floor(width / DOT_GAP));
+  const rows = Math.max(1, Math.floor(height / DOT_GAP));
+  const x0 = (width - (cols - 1) * DOT_GAP) / 2;
+  const y0 = (height - (rows - 1) * DOT_GAP) / 2;
+  const dots = [];
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      const x = x0 + c * DOT_GAP;
+      const y = y0 + r * DOT_GAP;
+      const u = width > 0 ? x / width : 0.5;
+      const v = height > 0 ? y / height : 0.5;
+      const edge = EDGE_FLOOR + (1 - EDGE_FLOOR) * smoothstep(0, EDGE_FADE, Math.min(u, 1 - u, v, 1 - v));
+      dots.push({ x, y, u, v, d: Math.min(1, Math.hypot(u - 0.5, v - 0.5) * Math.SQRT2), edge });
+    }
+  }
+  return { width, height, dots };
+}
+
+/**
+ * An easing `x → y` for the CSS `cubic-bezier(x1, y1, x2, y2)`, solved as browsers solve it (WebKit's UnitBezier: 8 Newton steps from x,
+ * then bisection when the slope is too flat — 40 halvings at most, EPSILON is reached in about 20), so a dot and the picture's CSS follow
+ * the same curve.
+ */
+export function cubicBezier(x1, y1, x2, y2) {
+  const cx = 3 * x1;
+  const bx = 3 * (x2 - x1) - cx;
+  const ax = 1 - cx - bx;
+  const cy = 3 * y1;
+  const by = 3 * (y2 - y1) - cy;
+  const ay = 1 - cy - by;
+  const xAt = (s) => ((ax * s + bx) * s + cx) * s;
+  const yAt = (s) => ((ay * s + by) * s + cy) * s;
+  const slopeAt = (s) => (3 * ax * s + 2 * bx) * s + cx;
+  const EPSILON = 1e-6;
+  return (x) => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let s = x;
+    for (let i = 0; i < 8; i += 1) {
+      const err = xAt(s) - x;
+      if (Math.abs(err) < EPSILON) return yAt(s);
+      const slope = slopeAt(s);
+      if (Math.abs(slope) < EPSILON) break;
+      s -= err / slope;
+    }
+    let lo = 0;
+    let hi = 1;
+    s = x;
+    for (let i = 0; i < 40 && hi - lo > EPSILON; i += 1) {
+      if (xAt(s) < x) lo = s;
+      else hi = s;
+      s = (lo + hi) / 2;
+    }
+    return yAt(s);
+  };
+}
+
+export const revealEase = cubicBezier(...REVEAL_CURVE);
+
+/** How far one dot has left (0: in place, 1: gone) at `progress` of the reveal (0..1), by its distance `d` from the middle. */
+export const dotAway = (progress, d) => revealEase(clamp01((progress - LEAVE_SPREAD * d) / (1 - LEAVE_SPREAD)));
+
+/**
+ * One frame of `grid` on `ctx` (a 2D context whose canvas is the box at `dpr` device pixels a CSS px): each dot's value from `pattern` at
+ * time `t` (s), its radius and opacity from that value, its opacity times its vignette; `away` (0..1, or null while waiting): the
+ * reveal's progress — each dot grows and fades by `dotAway`. `color`: any CSS colour (the theme's, read from the page).
+ */
+export function drawDots(ctx, grid, { pattern, t, color, dpr = 1, away = null }) {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, grid.width, grid.height);
+  ctx.fillStyle = color;
+  for (const dot of grid.dots) {
+    const value = pattern(dot.u, dot.v, t);
+    let radius = DOT_GAP * (RADIUS_MIN + (RADIUS_MAX - RADIUS_MIN) * value);
+    let alpha = (ALPHA_MIN + (ALPHA_MAX - ALPHA_MIN) * value) * dot.edge;
+    if (away !== null) {
+      const gone = dotAway(away, dot.d);
+      radius *= 1 + LEAVE_GROW * gone;
+      alpha *= 1 - gone;
+    }
+    if (alpha <= 0) continue;
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(dot.x, dot.y, radius, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+// ───── end of ui/dotField.js ─────
+
+// ───── the demo: one wait and one arrival per pattern, by the component's rules (app/web/src/ui/PictureWait.jsx) ─────
+/** How long the demo waits before the picture lands (the owner's ~6 s; a real picture takes about 15–30 s). */
+const WAIT_MS = 6000;
+/** When the drawing itself ends within the wait, and the reply is being finished (its words come after the picture is made). */
+const DRAWN_MS = 4800;
+/** The same caps as the component: at most 2 device pixels a CSS px; the box at a picture's size (280 px with columns). */
+const DPR_MAX = 2;
+const BOX = 280;
+const STAGE = "正在画图… 一般十几秒到半分钟";
+const PANELS = [
+  { pattern: "breath", title: "呼吸（默认）", what: "几层柔和的起伏慢慢飘动，像在呼吸。" },
+  { pattern: "ripple", title: "波纹", what: "一圈圈从中间往外荡开，带一点细微的起伏。" },
+  { pattern: "band", title: "光带", what: "一条柔和的斜光带，每隔几秒扫过一次。" },
+];
+
+const reducedMedia = matchMedia("(prefers-reduced-motion: reduce)");
+const reduced = () => reducedMedia.matches || document.getElementById("reduced").checked;
+
+/** A stand-in picture: a valley after rain, drawn here (no network), `w` × `h`. */
+function scene(w, h) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const g = c.getContext("2d");
+  const sky = g.createLinearGradient(0, 0, 0, h);
+  sky.addColorStop(0, "#2d3a7c");
+  sky.addColorStop(0.45, "#c86b8a");
+  sky.addColorStop(0.7, "#f3b37a");
+  sky.addColorStop(1, "#fbe3b4");
+  g.fillStyle = sky;
+  g.fillRect(0, 0, w, h);
+  const sun = g.createRadialGradient(w * 0.66, h * 0.58, 0, w * 0.66, h * 0.58, h * 0.22);
+  sun.addColorStop(0, "rgba(255, 244, 214, 1)");
+  sun.addColorStop(0.35, "rgba(255, 214, 160, 0.9)");
+  sun.addColorStop(1, "rgba(255, 214, 160, 0)");
+  g.fillStyle = sun;
+  g.fillRect(0, 0, w, h);
+  const ridge = (base, amp, waves, color, seed) => {
+    g.beginPath();
+    g.moveTo(0, h);
+    for (let x = 0; x <= w; x += 8) {
+      const u = x / w;
+      const y = base + amp * (Math.sin(u * waves * Math.PI + seed) * 0.6 + Math.sin(u * waves * 2.3 * Math.PI + seed * 2) * 0.25 + valueNoise(u * 6, seed, 9) * 0.3);
+      g.lineTo(x, h * y);
+    }
+    g.lineTo(w, h);
+    g.closePath();
+    g.fillStyle = color;
+    g.fill();
+  };
+  ridge(0.62, 0.08, 2.2, "rgba(92, 74, 140, 0.85)", 1.3);
+  ridge(0.7, 0.07, 3.1, "rgba(60, 50, 110, 0.92)", 2.1);
+  ridge(0.8, 0.06, 1.7, "#2a2450", 0.4);
+  const mist = g.createLinearGradient(0, h * 0.6, 0, h);
+  mist.addColorStop(0, "rgba(255, 230, 220, 0)");
+  mist.addColorStop(1, "rgba(255, 230, 220, 0.25)");
+  g.fillStyle = mist;
+  g.fillRect(0, 0, w, h);
+  return c.toDataURL("image/png");
+}
+
+const pictures = {};
+const pictureOf = (wide) => (pictures[wide] ??= scene(wide ? 1536 : 1024, 1024));
+
+/** One panel: its reply (the box, its line, the bubble), then the picture through the dots. */
+function play(panel, spec, wide) {
+  panel.stop?.();
+  panel.innerHTML = "";
+  const head = document.createElement("div");
+  head.innerHTML = `<h2>${spec.title}</h2><p class="what">${spec.what}</p>`;
+  const reply = document.createElement("div");
+  reply.className = "reply";
+  reply.innerHTML = `
+    <div class="who">小助手<small>Agent</small></div>
+    <figure class="attachment-image" data-arrival="waiting" style="width: ${BOX}px">
+      <div class="image-open" style="aspect-ratio: ${BOX} / ${BOX}">
+        <img alt="一张示意图：雨后的山谷">
+        <canvas class="picture-dots" aria-hidden="true"></canvas>
+      </div>
+    </figure>
+    <p class="picture-stage"><span>${STAGE}</span><span class="picture-sheen" aria-hidden="true"><span>${STAGE}</span></span></p>
+    <div class="bubble"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></div>`;
+  panel.append(head, reply);
+  const figure = reply.querySelector("figure");
+  const frame = reply.querySelector(".image-open");
+  const img = reply.querySelector("img");
+  const canvas = reply.querySelector("canvas");
+  const stage = reply.querySelector(".picture-stage");
+  const bubble = reply.querySelector(".bubble");
+  const ctx = canvas.getContext("2d");
+  const shape = PATTERNS[spec.pattern];
+  let grid = dotGrid(0, 0);
+  let dpr = 1;
+  let color = "";
+  let leaving = null;
+  let frameId = null;
+  let done = false;
+  const timers = [];
+
+  const measure = () => {
+    dpr = Math.min(DPR_MAX, devicePixelRatio || 1);
+    canvas.width = Math.round(canvas.clientWidth * dpr);
+    canvas.height = Math.round(canvas.clientHeight * dpr);
+    grid = dotGrid(canvas.clientWidth, canvas.clientHeight);
+    color = getComputedStyle(canvas).color;
+  };
+  const draw = (at) => {
+    const away = leaving === null ? null : Math.min(1, Math.max(0, (at - leaving) / REVEAL_MS));
+    drawDots(ctx, grid, { pattern: shape, t: reduced() ? 0 : at / 1000, color, dpr, away });
+    if (away === 1) done = true;
+  };
+  const tick = (at) => {
+    frameId = null;
+    draw(at);
+    if (!done) frameId = requestAnimationFrame(tick);
+  };
+  const update = () => {
+    const running = !reduced() && !done && document.visibilityState !== "hidden";
+    if (running && frameId === null) frameId = requestAnimationFrame(tick);
+    else if (!running && frameId !== null) {
+      cancelAnimationFrame(frameId);
+      frameId = null;
+    }
+  };
+  const settle = () => {
+    figure.removeAttribute("data-arrival");
+    canvas.remove();
+    done = true;
+    update();
+  };
+
+  measure();
+  draw(performance.now());
+  update();
+  document.addEventListener("visibilitychange", update);
+
+  img.src = pictureOf(wide);
+  // The drawing ends; the reply's words are being written.
+  timers.push(setTimeout(() => {
+    stage.remove();
+    bubble.innerHTML = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> 正在回复…';
+  }, DRAWN_MS));
+  // The reply lands: the picture, once decoded, takes its own shape and shows through the dots.
+  timers.push(setTimeout(async () => {
+    try {
+      await img.decode();
+    } catch {
+      return settle();
+    }
+    // (Its own shape at the same width: a 1536 × 1024 picture is 280 × 187, as the app's thumbSize draws it.)
+    const h = wide ? Math.round((BOX * 1024) / 1536) : BOX;
+    frame.style.aspectRatio = `${BOX} / ${h}`;
+    bubble.textContent = "画好了：雨后的山谷，太阳快落山了。";
+    figure.setAttribute("data-arrival", "revealing");
+    measure();
+    if (reduced()) canvas.remove();
+    leaving = performance.now();
+    draw(leaving);
+    update();
+    img.addEventListener("animationend", settle, { once: true });
+    timers.push(setTimeout(settle, (reduced() ? 200 : REVEAL_MS) + 200));
+  }, WAIT_MS));
+
+  panel.stop = () => {
+    for (const t of timers) clearTimeout(t);
+    if (frameId !== null) cancelAnimationFrame(frameId);
+    document.removeEventListener("visibilitychange", update);
+  };
+}
+
+const host = document.getElementById("panels");
+const panels = PANELS.map(() => host.appendChild(document.createElement("section")));
+for (const p of panels) p.className = "panel";
+const replay = () => {
+  document.body.classList.toggle("reduced", document.getElementById("reduced").checked);
+  const wide = document.getElementById("wide").checked;
+  PANELS.forEach((spec, i) => play(panels[i], spec, wide));
+};
+document.getElementById("replay").addEventListener("click", replay);
+document.getElementById("wide").addEventListener("change", replay);
+document.getElementById("reduced").addEventListener("change", replay);
+replay();
+</script>
+</body>
+</html>

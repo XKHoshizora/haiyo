@@ -13,6 +13,7 @@ import { MediaBody } from "../ui/MediaBody.jsx";
 import { FileCard } from "../ui/FileCard.jsx";
 import { useGrowOnSize } from "../ui/useGrowOnSize.js";
 import { thumbMaxWidth, thumbSize } from "../ui/thumbSize.js";
+import { DotField, usePictureArrival } from "../ui/PictureWait.jsx";
 import { useTapToOpen } from "../ui/tapOpen.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
 import { canReply, messageActions, replyTarget } from "./messageActions.js";
@@ -82,32 +83,45 @@ function UnavailableCard({ name }) {
  * A picture: only the picture (its file name is its accessible name); pressing it opens the viewer (ui/ImageViewer.jsx). It is
  * drawn in its own shape inside a box (ui/thumbSize.js; only an extreme shape is cut, from the middle). The wire carries no
  * width and height, so the box is reserved from the picture's natural size as soon as it is known (at once for a cached one);
- * until then the placeholder (3:2, styles.css) holds the place. What opens it: ui/tapOpen.js.
+ * until then the placeholder (3:2, styles.css) holds the place. What opens it: ui/tapOpen.js. An Agent's picture whose waiting
+ * box the reader just watched (`arrives`, read when it is first shown; ui/PictureWait.jsx `usePictureArrival`) holds that box's
+ * place and shape, its dots breathing, until it is decoded; then its own box, and it shows through the dots as they leave.
  */
-function ImageBody({ msg }) {
+function ImageBody({ msg, arrives = false }) {
   const [broken, setBroken] = useState(false);
   const [box, setBox] = useState(null);
   const img = useRef(null);
   const viewer = useImageViewer();
   const tap = useTapToOpen((node) => viewer.open(msg.id, node));
   const measure = (node) => setBox(thumbSize({ width: node.naturalWidth, height: node.naturalHeight }, { maxWidth: thumbMaxWidth(window.innerWidth) }));
+  const arrival = usePictureArrival(arrives, img, measure);
+  const frame = arrival.size ?? box;
   useLayoutEffect(() => {
     if (img.current?.complete && img.current.naturalWidth) measure(img.current);
   }, [msg.src]);
   // (The box is its final size now: a list that was at its newest message stays there; scrolled up, nothing moves.)
-  useGrowOnSize(box?.width, box?.height);
+  useGrowOnSize(frame?.width, frame?.height);
   if (broken) return <UnavailableCard name={msg.text} />;
   return (
-    <figure className="attachment-image" data-sized={box ? "" : undefined} style={box ? { width: box.width } : undefined}>
+    <figure className="attachment-image" data-sized={box ? "" : undefined} data-arrival={arrival.phase ?? undefined} style={frame ? { width: frame.width } : undefined}>
       <button
         type="button"
         className="image-open"
         aria-haspopup="dialog"
         data-image={msg.id}
-        style={box ? { aspectRatio: `${box.width} / ${box.height}` } : undefined}
+        style={frame ? { aspectRatio: `${frame.width} / ${frame.height}` } : undefined}
         {...tap}
       >
-        <img ref={img} src={msg.src} alt={msg.text} loading="lazy" onLoad={(e) => measure(e.currentTarget)} onError={() => setBroken(true)} />
+        <img
+          ref={img}
+          src={msg.src}
+          alt={msg.text}
+          loading={arrival.phase ? "eager" : "lazy"}
+          onLoad={(e) => measure(e.currentTarget)}
+          onError={() => setBroken(true)}
+          onAnimationEnd={arrival.settle}
+        />
+        {arrival.dots && <DotField leaving={arrival.leaving} />}
       </button>
     </figure>
   );
@@ -172,7 +186,7 @@ function CitingAgentText({ msg, onJump }) {
   );
 }
 
-function Body({ msg, conv, agent, onJump }) {
+function Body({ msg, conv, agent, onJump, arrives = false }) {
   // An errand's report (托办, W3): the 转述 label, then the Agent's text drawn inert — never as the Agent's own words with live links.
   if (msg.report) return <ErrandReportBody msg={msg} conv={conv} />;
   // What is said in an errand's thread S (viewmodel's `relayed`): plain text, as a report — nothing in it opens, fetches or names anyone.
@@ -198,8 +212,8 @@ function Body({ msg, conv, agent, onJump }) {
       </>
     );
   // An Agent's reply that carries a picture (`msg.picture`; pictures in chat): the picture inside the reply, its words under it — and no
-  // empty bubble for a picture alone.
-  const picture = agent && msg.picture ? <ImageBody msg={{ id: msg.id, src: msg.picture.url, text: msg.picture.name }} /> : null;
+  // empty bubble for a picture alone. (`arrives`: its waiting box was just watched, ChatView.)
+  const picture = agent && msg.picture ? <ImageBody msg={{ id: msg.id, src: msg.picture.url, text: msg.picture.name }} arrives={arrives} /> : null;
   if (picture && !msg.text && !msg.quote) return picture;
   return (
     <>
@@ -302,9 +316,10 @@ function OthersReachedNotice({ msg }) {
 
 /**
  * One message of `conv`; `onJump(conversationId, seq)`: the chat's jump (to a message an Agent's reply found);
- * `thinkingOpen`: it takes the place of a bubble whose thinking the reader had open (read when it is first shown).
+ * `thinkingOpen`: it takes the place of a bubble whose thinking the reader had open (read when it is first shown);
+ * `pictureArrives`: it takes the place of a bubble whose picture's waiting box the reader watched (read when it is first shown).
  */
-export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkingOpen = false }) {
+export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkingOpen = false, pictureArrives = false }) {
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
   const bubbleMenu = useBubbleMenu(() => messageActions({ state, dispatch, msg, onReply }));
@@ -395,7 +410,7 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         </div>
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}
         {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. */}
-        {!(ownChat && msg.proposal && !msg.text && !msg.quote) && <Body msg={msg} conv={conv} agent={agent} onJump={onJump} />}
+        {!(ownChat && msg.proposal && !msg.text && !msg.quote) && <Body msg={msg} conv={conv} agent={agent} onJump={onJump} arrives={pictureArrives} />}
         {/* What the reply looked up with its tools: one quiet line, for whoever reads the reply (its own per conversation);
             the web pages it was handed open from it (folded until the reader opens them). */}
         {agent && !msg.relayed && <ReplyLookups key={`${conv.id}:${msg.id}`} msg={msg} conv={conv} onJump={onJump} />}
