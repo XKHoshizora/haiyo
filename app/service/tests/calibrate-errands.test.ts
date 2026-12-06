@@ -17,7 +17,19 @@ const SERVICE = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCRIPT = join(SERVICE, "scripts", "calibrate-errands.mjs");
 const REAL_CLASSES = JSON.parse(readFileSync(join(SERVICE, "calibration", "errand-classes.json"), "utf8")) as Classes;
 
-type ClassEntry = { key: string; description: string; aliases: string[]; property?: string; labels?: { next: string[]; consults: boolean[] }; label?: string };
+type ClassEntry = {
+  key: string;
+  description: string;
+  aliases: string[];
+  property?: string;
+  labels?: { next: string[]; consults: boolean[] };
+  label?: string;
+  named?: [number, number];
+  recipients?: [number, number];
+  fewer?: boolean;
+  ambiguous?: boolean;
+  groups?: boolean;
+};
 type Bench = {
   file: string;
   judgements?: string[];
@@ -32,7 +44,7 @@ type Bench = {
   minTruePairs?: number;
   itemsPerOpening?: number;
 };
-type Classes = { fixtureHandles: string[]; fixtureSources: string[]; benches: Record<"intent" | "vault" | "reveals" | "route" | "continues", Bench> };
+type Classes = { fixtureHandles: string[]; fixtureSources: string[]; benches: Record<"intent" | "vault" | "reveals" | "route" | "continues" | "who", Bench> };
 type Item = Record<string, unknown>;
 
 const roots: string[] = [];
@@ -61,7 +73,33 @@ function smallClasses(): Classes {
   c.benches.continues.minHeldOut = 12;
   c.benches.continues.perClass = 2;
   c.benches.continues.minPerLanguage = { zh: 0, ja: 0, en: 0 };
+  // The recipient bench (J3a): every class four items, two held out (a reordered class is two pairs, one on each half).
+  c.benches.who.minItems = 48;
+  c.benches.who.minHeldOut = 24;
+  c.benches.who.perClass = 4;
+  c.benches.who.minPerLanguage = { zh: 0, ja: 0, en: 0 };
   return c;
+}
+
+/**
+ * A good recipient bench (J3a) for the small table: every class four items, the last two held out; each item's names its own (so no
+ * name and no template is on both halves), as many as its class's least, the recipients its least (one fewer than the names where the
+ * class wants a name that is not one); a reordered class's two pairs each one sentence with its two names swapped.
+ */
+function goodWhoBench(c: Classes): Item[] {
+  const out: Item[] = [];
+  c.benches.who.classes.forEach((cls, k) => {
+    for (let j = 0; j < 4; j++) {
+      const heldout = j >= 2;
+      const r = cls.recipients![0];
+      const n = Math.max(cls.named![0], cls.fewer ? r + 1 : r, 1);
+      const unit = cls.groups ? `${k}-${j >> 1}` : `${k}-${j}`;
+      const names = Array.from({ length: n }, (_, m) => `测名${unit}号${"甲乙丙丁"[m]}`);
+      const named = cls.groups && j % 2 === 1 ? [...names].reverse() : names;
+      out.push({ id: `w${k}-${j}`, class: cls.key, heldout, said: `合成句子${unit}：请联系${named.join("和")}。`, named, recipients: named.slice(0, r), ambiguous: false });
+    }
+  });
+  return out;
 }
 
 /**
@@ -129,7 +167,9 @@ function checkout(opts: { without?: (keyof Classes["benches"])[] } = {}): { root
   writeClassesFile(root, c);
   writeFileSync(join(root, "app", "service", "tests", "helpers", "people.ts"), 'export const owner = { handle: "zz_fixture_owner" };\n');
   writeContinuesClassesFile(root, c);
+  writeFileSync(join(root, "app", "service", "calibration", "errand-who.jsonl.classes.txt"), c.benches.who.classes.map((x) => `${x.key}\t${x.description}`).join("\n") + "\n");
   for (const name of ["intent", "vault", "reveals", "route", "continues"] as const) if (!opts.without?.includes(name)) writeBench(root, c, name, goodBench(name, c));
+  if (!opts.without?.includes("who")) writeBench(root, c, "who", goodWhoBench(c));
   return { root, c };
 }
 
