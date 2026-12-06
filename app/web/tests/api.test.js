@@ -320,6 +320,36 @@ describe("the account a request is made for (T2 fix 3, S1)", () => {
     expect(fetchMock.mock.calls.at(-1)[1].headers).not.toHaveProperty("X-Time-Zone");
   });
 
+  it("task TZ: a page left open while its browser's zone changed tells the service the new zone (GET /api/me) before its next write — so the reply that write may start is in it; once, and never before a read", async () => {
+    const at = (tz) => vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ timeZone: tz });
+    setAccount("p-ann");
+    let spy = at("Asia/Tokyo");
+    await routes.getSync();
+    spy.mockRestore();
+    // Landed in Los Angeles, the page still open: a read goes as it is; the next message is preceded by the start call that keeps the zone.
+    spy = at("America/Los_Angeles");
+    await routes.listMessages(ID);
+    await routes.sendMessage(ID, { text: "到了", clientTxn: "tx_tz1" });
+    await routes.sendMessage(ID, { text: "还在", clientTxn: "tx_tz2" });
+    spy.mockRestore();
+    const sent = fetchMock.mock.calls.map(([path, init]) => `${init.method} ${path} ${init.headers["X-Time-Zone"]}`);
+    expect(sent).toEqual([
+      "GET /api/sync Asia/Tokyo",
+      `GET /api/conversations/${ID}/messages America/Los_Angeles`,
+      "GET /api/me America/Los_Angeles",
+      `POST /api/conversations/${ID}/messages America/Los_Angeles`,
+      `POST /api/conversations/${ID}/messages America/Los_Angeles`,
+    ]);
+    // A page that never made a start call (nothing told yet), or another account's page: nothing before its writes.
+    setAccount("p-bob");
+    fetchMock.mockClear();
+    spy = at("Europe/Paris");
+    await routes.sendMessage(ID, { text: "hi", clientTxn: "tx_tz3" });
+    spy.mockRestore();
+    setAccount(null);
+    expect(fetchMock.mock.calls.map(([path, init]) => `${init.method} ${path}`)).toEqual([`POST /api/conversations/${ID}/messages`]);
+  });
+
   it("an answer for another account (409 account_changed) reaches the handler and never settles: nothing of it is returned, no error either", async () => {
     const handler = vi.fn();
     setAccount("p-ann");

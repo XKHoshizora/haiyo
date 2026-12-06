@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
+import { nextSiteMidnight } from "../../accounts/store.ts";
 import type { BlobStore } from "../../attachments/blob.ts";
 import type { Config } from "../../config.ts";
 import type { Place } from "../../social/place.ts";
@@ -89,7 +90,8 @@ export interface ToolDeps {
   blobs: BlobStore;
   /** The searches in progress (app `Deps.searches`): an Agent's take a slot as a person's do, under its own principal. */
   searches: Slots;
-  config: Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands">;
+  /** (`siteTimezone`: the accounting day — when an errand's day numbers start again, `ask_agent`'s `again`.) */
+  config: Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone">;
   log: Pick<FastifyBaseLogger, "error" | "warn" | "info">;
   /** The clock (`current_time`); default the wall clock. */
   now?: () => Date;
@@ -203,14 +205,20 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
       return readFile(deps, scope, input as { file: string; from?: number }, signal);
     case ASK_AGENT:
       // Nothing of `input` is read: the tool takes no argument (ask.ts).
-      // (Task R4, task R2 C: X's and its owner's names, for every answer the Agent words for its owner — ask.ts `WhoOf`.)
-      return askAgentTool(deps.errands, scope, async () => {
-        const { rows } = await deps.db.query<{ you: string; your_owner: string }>(
-          "select x.display_name as you, o.display_name as your_owner from principals x, principals o where x.id = $1 and o.id = $2",
-          [scope.agentId, scope.ownerId],
-        );
-        return rows[0] ?? null;
-      });
+      // (Task R4, task R2 C: X's and its owner's names, for every answer the Agent words for its owner — ask.ts `WhoOf`. Task TZ: when the
+      // day's numbers start again, for a `limit` — the end of the accounting day.)
+      return askAgentTool(
+        deps.errands,
+        scope,
+        async () => {
+          const { rows } = await deps.db.query<{ you: string; your_owner: string }>(
+            "select x.display_name as you, o.display_name as your_owner from principals x, principals o where x.id = $1 and o.id = $2",
+            [scope.agentId, scope.ownerId],
+          );
+          return rows[0] ?? null;
+        },
+        nextSiteMidnight(deps.now?.() ?? new Date(), deps.config.siteTimezone),
+      );
     case SEARCH_OWN_WORDS:
       return searchOwnWords(deps, scope, input as { query: string }, signal);
     case CONSULT_OWNER:

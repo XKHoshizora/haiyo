@@ -843,19 +843,25 @@ async function standingSeqs(q: Queryable, runId: string): Promise<number[] | nul
  * redesign, Part 2); whose message called (`triggered_by`) follows the calls left (a person's while one is left; a reply nobody
  * asked for keeps its own). Asked only of a reply not admitted yet: once a reply is admitted its calls are what it was made for
  * (port-impl.ts `begin`, step 3), and an ending of access in flight is `standingCalls`'. The owner's own call is never dropped
- * (`refusedInGroup` never refuses the owner). Returns what the run now covers and answers (empty when nothing was dropped: one query),
- * or null when no call is left: its calls are stored as none, and the run ends (`cancelled`, no error: see port-impl.ts
- * `BLOCKED_SINCE`; `access_ended` is for social runs).
+ * (`refusedInGroup` never refuses the owner). Returns what the run now covers and answers (nothing more when nothing was dropped: one
+ * query) and, read in that same query, `answers`: the person behind the latest call left (`behindMessageSql`; null when nobody is, or no
+ * call is known) — whom the reply answers, whose clock it is told (task TZ, port-impl.ts `begin`: an owner's 重试 of a member's call is the
+ * owner's own reply, its lane and caller, yet it answers that member). Null when no call is left: its calls are stored as none, and the
+ * run ends (`cancelled`, no error: see port-impl.ts `BLOCKED_SINCE`; `access_ended` is for social runs).
  */
-export async function dropRefusedCalls(t: Tx, runId: string): Promise<{ covers_seq?: string | null; call_seqs?: string[] | null } | null> {
-  const { rows } = await t.query<CallRow & { refused: boolean }>(
+export async function dropRefusedCalls(
+  t: Tx,
+  runId: string,
+): Promise<{ covers_seq?: string | null; call_seqs?: string[] | null; answers: string | null } | null> {
+  const { rows } = await t.query<CallRow & { refused: boolean; answers: string | null }>(
     callRowsSql(
-      `${CALL_COLUMNS}, ${callRefusedSql("m", "p", "r.agent_id", "bh.caller_id")} as refused`,
+      `${CALL_COLUMNS}, ${callRefusedSql("m", "p", "r.agent_id", "bh.caller_id")} as refused, bh.caller_id as answers`,
       "\n      order by m.seq",
     ),
     [runId],
   );
-  if (!rows.some((r) => r.refused)) return {};
+  const answers = rows.filter((r) => !r.refused).at(-1)?.answers ?? null;
+  if (!rows.some((r) => r.refused)) return { answers };
   const left = rows.filter((r) => !r.refused);
   if (left.length === 0) {
     // The run ends in this transaction (each caller ends it), answering none: a refused call is not kept as one of its calls (an empty
@@ -873,7 +879,7 @@ export async function dropRefusedCalls(t: Tx, runId: string): Promise<{ covers_s
       where id = $1 returning covers_seq::text as covers_seq, call_seqs::text[] as call_seqs`,
     [runId, left.map((r) => Number(r.seq)), Number(left.at(-1)!.seq), by],
   );
-  return updated.rows[0]!;
+  return { ...updated.rows[0]!, answers };
 }
 
 /**

@@ -1,9 +1,11 @@
+import { dateWords } from "../../accounts/zone.ts";
 import type { AskState } from "../../errands/ask.ts";
 import { toPersonBuilt } from "../../errands/built.ts";
 import type { ErrandsDeps } from "../../errands/seams.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
+import { zoneOf } from "./clock.ts";
 import type { RunScope } from "./index.ts";
 
 /**
@@ -64,7 +66,9 @@ export const ASK_NOTES: Readonly<Record<AskState, string>> = {
     "现在是 peer 里的这个 Agent 在找你谈事情，主人这句话没有点名要找谁。用你自己的话告诉主人：想对那边说什么，可以直接到你和那个 Agent 的那段对话里去说；想让你去找别人，就说出要找谁。",
   needs_approval: "对方那边要先同意才能找，已经替主人发了请求。用你自己的话告诉主人：等对方同意了，再让你去问一次就行；不想等的话，主人也可以自己去问。",
   declined: "这次联系不上那边，办不了。用你自己的话如实告诉主人这次没办成，不要猜原因；主人想说的话，可以自己去跟对方说。",
-  limit: "今天能替主人去找的次数已经用完了。用你自己的话告诉主人这次没办成：明天可以再让你去找，急的话主人也可以自己去问。",
+  // Task TZ: when it can ask again is `again` (the end of the accounting day on the clock of whom it answers) — not 明天, which it is
+  // only for some.
+  limit: "能替主人去找的次数已经用完了。用你自己的话告诉主人这次没办成：到了 again 里的时间（主人那边的时间）就可以再让你去找，急的话主人也可以自己去问。",
   unavailable: "现在办不了：暂时联系不上那边。用你自己的话告诉主人这次没办成：可以过一会儿再让你试，急的话主人也可以自己去问。",
   too_often: "刚才找得太频繁了。告诉主人稍等一会儿再试。",
   busy: "那边和你之间还有一件事没谈完，要等那件事结束后才能再找。用你自己的话告诉主人：等一会儿再让你去找就行，急的话主人也可以自己去问。",
@@ -149,14 +153,17 @@ type Named = { name: string; handle: string; type: "好友" | "Agent"; owner?: s
 /**
  * One call of `ask_agent` for `scope`'s reply: `not_now` without asking the service when an earlier round of the reply had a tool
  * result; else the service's answer (`ErrandsDeps.ask`, given the run and nothing the model wrote), as `{about, state, note,
- * handles?, named?, peer?}`. With no errands (none built into the toolbox) the call cannot be run.
+ * handles?, named?, peer?, again?}` — `again` with `limit`: when the day's numbers start again (`resetsAt`, the end of the accounting
+ * day), written on the clock of whom the run answers (`zoneOf(scope)`, task TZ). With no errands (none built into the toolbox) the call
+ * cannot be run.
  */
-export async function askAgentTool(errands: ErrandsDeps | undefined, scope: RunScope, whoOf?: WhoOf): Promise<ToolOutcome> {
+export async function askAgentTool(errands: ErrandsDeps | undefined, scope: RunScope, whoOf?: WhoOf, resetsAt?: Date): Promise<ToolOutcome> {
   if (!errands) return { output: { error: UNUSABLE } };
+  const answer = (scope.roundsWithResults ?? 0) > 0 ? null : await errands.ask({ runId: scope.id, agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId });
   const out =
-    (scope.roundsWithResults ?? 0) > 0
+    answer === null
       ? shown({ state: "not_now" })
-      : shown(await errands.ask({ runId: scope.id, agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId }));
+      : { ...shown(answer), ...(answer.state === "limit" && resetsAt !== undefined ? { again: dateWords(resetsAt, zoneOf(scope)) } : {}) };
   // Task R4, task R2 C: every answer the Agent words for its owner names who is who (X, its owner, the reader: the owner) — a person's
   // and an Agent errand's alike (an acceptance run showed X call its owner by X's own name after `several`).
   const who = whoOf ? await whoOf() : null;

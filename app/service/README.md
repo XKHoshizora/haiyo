@@ -703,14 +703,24 @@ before the migration right under it in `migrations/`.
 
 **The accounting day changes with `SITE_TIMEZONE` (task TZ: its default is now `UTC`).** A deploy that changes the effective
 value (a site that had no `SITE_TIMEZONE` set ran on `Asia/Shanghai`) moves the boundary of the accounting day; the operator
-checks the deployed variable first. From `Asia/Shanghai` to `UTC`: deployed between 00:00 and 16:00 UTC, the day's date stays
-the same and lasts 8 hours longer on one allowance (counted generously nowhere, at worst a refill 8 hours late); deployed
-between 16:00 and 24:00 UTC, the date goes back one, so the Shanghai day already spent is read again until 24:00 UTC (a person
-who used up the day waits up to 8 hours more), and the range counters (others' use, errand limits) count up to 8 hours twice.
-`node dist/cli.js accounting:fresh-day` right after such a deploy deletes the per-person counters of the current accounting day
-(`free_usage`, `memory_usage`, `memory_judge_usage`, `errand_judge_usage`; days before it are left alone), so everyone starts the
-new day with its whole allowance. It does not reset the site's own fuses (`judge_usage`, `web_search_days`) nor the range
-counters, which read settled runs.
+checks the deployed variable first. From `Asia/Shanghai` to `UTC`, without anything else:
+- deployed between 00:00 and 16:00 UTC, the day's date stays the same, so its counters run on to 24:00 UTC: one allowance for up
+  to 32 hours, and a person who had used it up waits up to 8 hours longer for the refill. The range counters (others' use of an
+  Agent, the errand limits, an Agent's daily budgets: they sum settled runs over the day's hours) start the day at 00:00 UTC
+  instead of 16:00 UTC the day before — up to 8 hours of use drop out of them, the generous side;
+- deployed between 16:00 and 24:00 UTC, the date goes back one: until 24:00 UTC the counters read the Shanghai day already
+  spent, and then the next date's row, which already holds what was spent since 16:00 UTC (the Shanghai day that had begun). A
+  person who used up both waits until the FOLLOWING 24:00 UTC — 28 hours from a 20:00 UTC deploy, 8 more than Shanghai's own
+  refill —, and until 24:00 UTC the range counters count the 16 hours from 00:00 to 16:00 UTC again (a limit can be met early).
+
+So deploy it between 00:00 and 16:00 UTC, and run `node dist/cli.js accounting:fresh-day` right after: in ONE transaction it
+deletes the per-person counters of the current accounting day and later (`memory_usage`, `free_usage`, `memory_judge_usage`; days
+before it are left alone) and that day's allowance reminders (`warn`, `empty`: one not said yet would tell a refilled owner the
+allowance is used up), so everyone starts the new day with its whole allowance, and no range counter is stricter than before. An
+interruption leaves everything as it was, and running it again is the first run; it is meant to run once (a second run also forgives
+what was spent since the first). It leaves the site's own fuses (`judge_usage`, `web_search_days`) and `errand_judge_usage` — whose
+sum is errands' share of the site's judgement budget, and what memory's share is told apart from — and the range counters, which read
+settled runs.
 
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
 operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and

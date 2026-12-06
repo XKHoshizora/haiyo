@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Queryable, Tx } from "../db.ts";
+import type { Db, Queryable, Tx } from "../db.ts";
 
 /** Micro-points in one point. Money is `bigint` micro-points everywhere; on the wire it is a decimal string of points. */
 export const MICRO_PER_POINT = 1_000_000n;
@@ -150,24 +150,32 @@ export async function freeUsedToday(q: Queryable, ownerId: string, now: Date, ti
 }
 
 /**
- * The per-person daily counters, keyed by the accounting day's date: what `freshAccountingDay` starts afresh. (The site's own fuses —
- * `judge_usage`, `web_search_days` — are not a person's allowance and are left as they are.)
+ * The per-person daily counters, keyed by the accounting day's date: what `freshAccountingDay` starts afresh — in the order a settlement
+ * writes them (metering/settle.ts: `memory_usage`, then `free_usage`), so the two never wait on each other the other way round. Left as
+ * they are: the site's own fuses (`judge_usage`, `web_search_days`), and `errand_judge_usage`, whose sum is errands' share of the site's
+ * judge budget (errands/judge.ts `reserve`) and what memory's share is told apart from (memory/sort.ts: the site's less errands') —
+ * erasing it would hand errands a second share of the day and count their calls as memory's.
  */
-const PERSON_DAY_COUNTERS = ["free_usage", "memory_usage", "memory_judge_usage", "errand_judge_usage"] as const;
+const PERSON_DAY_COUNTERS = ["memory_usage", "free_usage", "memory_judge_usage"] as const;
 
 /**
  * The operator's fresh day (`cli.ts accounting:fresh-day`), for the day `SITE_TIMEZONE` changes — the default's change from Asia/Shanghai
  * to UTC (task TZ) above all: the day boundary moves once, and a counter keyed by a date either runs on past its 24 hours (the same date)
  * or reads a spent earlier day again (an earlier date). Deleting every person's counter of today's accounting date in `timezone` (the new
  * zone) and of any later date makes the change the generous one: each starts at nothing at `now`, and nobody waits past the new boundary
- * for an allowance. Earlier dates are history and are left. What was spent stays in `usage_records` and the ledger; only the day's
- * counters go. Returns how many rows went.
+ * for an allowance. The day's allowance reminders (`warn`, `empty`) start afresh with them: one recorded and not said yet would tell a
+ * refilled owner the allowance is used up, and one said would keep the fresh day's from being said. Earlier dates are history and are
+ * left. What was spent stays in `usage_records` and the ledger; only the day's counters go. ONE transaction: an interruption leaves
+ * everything as it was, and running it again is the first run. Returns how many counter rows went.
  */
-export async function freshAccountingDay(q: Queryable, now: Date, timezone: string): Promise<{ rows: number }> {
+export async function freshAccountingDay(db: Pick<Db, "tx">, now: Date, timezone: string): Promise<{ rows: number }> {
   const day = siteDay(now, timezone);
-  let rows = 0;
-  for (const table of PERSON_DAY_COUNTERS) rows += (await q.query(`delete from ${table} where day >= $1::date`, [day])).rowCount ?? 0;
-  return { rows };
+  return db.tx(async (t) => {
+    let rows = 0;
+    for (const table of PERSON_DAY_COUNTERS) rows += (await t.query(`delete from ${table} where day >= $1::date`, [day])).rowCount ?? 0;
+    await t.query("delete from allowance_reminders where day >= $1::date and threshold in ('warn', 'empty')", [day]);
+    return { rows };
+  });
 }
 
 /** What the owner's memory allowance (paid by the site, `MEMORY.freeDailyPoints`) has used on the current site day (0 if nothing). */

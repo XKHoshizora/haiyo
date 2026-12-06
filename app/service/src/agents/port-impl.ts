@@ -1580,7 +1580,7 @@ export class DbAgentPort implements AgentPort {
       // Task TZ: the ONE zone this run is told "now" in, and its tools give dates in — the person it answers (`hearerOf`), read once here:
       // from the run's state read when that is its caller (or its owner), else (an errand's turn to a person) with one read of its own.
       const hearer = hearerOf(agent.ownerId, state, errand);
-      const zone = hearer === (state.caller_id ?? agent.ownerId) ? (ianaZone(state.hearer_zone) ?? UNKNOWN_ZONE) : await personZone(t, hearer);
+      let zone = hearer === (state.caller_id ?? agent.ownerId) ? (ianaZone(state.hearer_zone) ?? UNKNOWN_ZONE) : await personZone(t, hearer);
       // A run that serves an errand: exactly the turn its errand is at (`errandAccess`, wherever it is), recording what it read; anything
       // else ends it before any call, unread. A social run otherwise: its one visitor may still reach the Agent (`runAccess`).
       if (state.errand_id !== null) {
@@ -1612,7 +1612,11 @@ export class DbAgentPort implements AgentPort {
       if (group && !state.told && !originOnly(state)) {
         const kept = await dropRefusedCalls(t, run.id);
         if (kept === null) return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, BLOCKED_SINCE) };
-        Object.assign(state, kept);
+        const { answers, ...left } = kept;
+        Object.assign(state, left);
+        // Task TZ: a group reply is told the clock of the person behind the latest call it answers (`answers`, read with its calls) — the
+        // caller's, as a rule (no read more); not when the owner's 重试 made a member's call the owner's own reply (its lane and caller).
+        if (answers !== null && answers !== hearer) zone = await personZone(t, answers);
       }
       // A reply somebody other than its owner caused: every social run (its caller is never the owner: `runAccess`), and any other run
       // not in lane `own` (fixed as its row was made). Decided here by the place, so no social run is the owner's own whatever its row
@@ -1914,7 +1918,9 @@ export class DbAgentPort implements AgentPort {
       if (this.flags.get(run.id)?.place === "group" && !first.told && !originOnly(state)) {
         const kept = await dropRefusedCalls(t, run.id);
         if (kept === null) return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, BLOCKED_SINCE) };
-        Object.assign(state, kept);
+        // (Whom the calls left answer is step 1's to read: a call taken out since makes the plan stale, and it is made again.)
+        const { answers: _answers, ...left } = kept;
+        Object.assign(state, left);
       }
       if (!sameBasis(first.basis, basisOf(state, agent, levelOf(agent, state.lane, first.forOthers)))) {
         log.info({ metric: "stale_plan" }, "agent run: its calls or its Agent's settings changed while it was prepared; its plan is made again");
