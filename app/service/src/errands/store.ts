@@ -251,13 +251,15 @@ export async function owePersonLate(t: Tx, errandId: string): Promise<boolean> {
 
 /**
  * Task R2 B: SQL on errand row `e` (an alias), for a person card — whether, once it closes, it closed after an answer: a report of X's
- * reached A and nothing but A's 结束 or the lifetime ended it (`end_reason` none, `cancelled` or `expired`). A's card and A's sync read
- * it (the web says 已办完 for a card closed so; any other ending says its own line). (R1b's `reopenedSql`, the mark A's side was masked
- * by, is gone with the masking.)
+ * reached A and only its lifetime closed it (`end_reason` none — settled, then past its lifetime — or `expired`). A's card and A's sync
+ * read it (the web says 已办完 for a card closed so; any other ending says its own line). (R1b's `reopenedSql`, the mark A's side was
+ * masked by, is gone with the masking.)
+ * Task R3 B (tester's s11): a card its owner ENDED (`cancelled`: A's 结束, or a newer question that took its place) is never `answered`,
+ * whatever state preceded it — it reads the ended wording its line uses (「已结束。」), never 已办完.
  */
 export function answeredSql(e: string): string {
   return `(exists (select 1 from errand_reports ar where ar.errand_id = ${e}.id and ar.side = 'initiator')
-              and (${e}.end_reason is null or ${e}.end_reason in ('cancelled', 'expired')))`;
+              and (${e}.end_reason is null or ${e}.end_reason = 'expired'))`;
 }
 
 /**
@@ -273,6 +275,29 @@ export async function reopenSettled(t: Tx, errandId: string): Promise<void> {
     "update errands set state = 'open', next_side = null, idle_since = null, provisional = false, fuse = null where id = $1 and state = 'done' and target_id = target_owner_id",
     [errandId],
   );
+}
+
+/**
+ * Task R3 A (tester's s07: one reply target per friend at any moment): person card `errandId`, SETTLED (`done`) and still inside its
+ * lifetime, is closed because a newer question to the same friend takes its place — a newer card of the owner's posted (opening.ts
+ * `postToPerson`), or a newer card found answerable where P's reply is admitted (person-thread.ts `personSend`). `ended`, reason
+ * `cancelled`, ended by its owner (A's card reads the ended wording; P's card 「这个问题已经结束」); everything owed dropped and its runs
+ * halted (a final or late report not yet written is not written: the new question takes its place). NO line and NO report for it, `end_seq`
+ * kept (no new endpoint: nothing more is reported). The caller holds the errand's row and the (A, P) pair lock; the cards are republished
+ * after commit by the caller. Null, writing nothing, when it is not a settled person card.
+ */
+export async function closeSuperseded(t: Tx, errandId: string): Promise<EndedRuns | null> {
+  const { rows } = await t.query<{ id: string }>(
+    `update errands set state = 'ended', end_reason = 'cancelled', end_cause = null, end_side = null, ended_by = owner_id, ended_at = now(),
+            next_side = null, listening_until = null, consulting = null
+      where id = $1 and state = 'done' and ${PERSON_SQL}
+      returning id`,
+    [errandId],
+  );
+  if (rows.length === 0) return null;
+  await t.query("delete from errand_owed where errand_id = $1", [errandId]);
+  await bumpVersion(t, errandId);
+  return haltRuns(t, errandId);
 }
 
 /** A side as a column prefix: only these two literals are ever spliced into SQL. */

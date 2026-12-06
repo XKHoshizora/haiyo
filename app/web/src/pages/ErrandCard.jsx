@@ -412,7 +412,10 @@ export function ErrandCard({ msg, conv }) {
   // longer to be found, whoever it is) the head names them as asked and says no kind — neither 「Agent」 nor 「好友」.
   const person = personTargetOf(card) !== null;
   // The ending's own sentence (its line held here, else the card's reason when that is a line's code), said in the footer.
-  const endingCode = ended ? (endingCodeOf(conv, errandId) ?? (ENDING_LINES.has(card.reason) ? card.reason : null)) : null;
+  // (Task R3: a card to a friend its owner ended — `cancelled`: A's 结束, or a newer question that took its place, which writes no line —
+  // reads the ended wording A's own line uses, 「已结束。」.)
+  const ownerEnded = ended && personTargetOf(card) !== null && card.reason === "cancelled";
+  const endingCode = ended ? (endingCodeOf(conv, errandId) ?? (ENDING_LINES.has(card.reason) ? card.reason : ownerEnded ? "ended_self" : null)) : null;
   const hasOpening = typeof card.opening === "string" && card.opening !== "";
   const sentTo = (SENT.has(card.state) || card.state === "ended") && typeof card.conversationId === "string" ? card.conversationId : null;
   // No button whose route answers 404 while the site's Agent social switch is off.
@@ -422,8 +425,9 @@ export function ErrandCard({ msg, conv }) {
   const sendOffered = holding && offered && pressed !== "withdraw" && Number.isSafeInteger(card.version);
   // (Task R2 B: a card to a friend offers 结束 whenever P can still answer — after X settled it too.)
   const endOffered = sentTo !== null && (person ? personOpen : card.state === "open") && !ended && offered && pressed !== "end";
-  // Task R2 B: a card to a friend closed after an answer (`answered`: settled and past its lifetime, or A ended it after a report): 已办完.
-  const personDone = person && sentTo !== null && !personOpen && (card.state === "done" || (card.state === "ended" && card.answered === true));
+  // Task R2 B: a card to a friend closed after an answer (`answered`): 已办完. Task R3 B (tester's s11): only one its lifetime closed —
+  // settled then past it, or expired after a report; a card its owner ended reads as ended (`ownerEnded`), whatever preceded it.
+  const personDone = person && sentTo !== null && !personOpen && !ownerEnded && (card.state === "done" || (card.state === "ended" && card.answered === true));
   // (A press on a supplement is keyed by its window: a later supplement is offered its own buttons.)
   const supplementKey = supplement ? `supplement:${supplement.holdUntil}` : null;
   const supplementHeld = supplement !== null && supplementLeft > 0;

@@ -437,13 +437,13 @@ test("closed, 402x874: A ends the errand while P has typed a reply; P's send is 
 });
 
 // ── 5. A's reply to X's report, with no name.
-test("A's reply to the report, 402x874: 「那就改到周日」 under X's report goes to P again, with its own preview card", async ({ people }) => {
+test("A's reply to the report, 402x874: 「那就改到周日」 under X's report is a supplement on the same card, with its own preview there", async ({ people }) => {
   test.setTimeout(180_000);
   const { ann, pat } = await threeOf(people, PHONE_402);
   const { chat, card } = await askAndPreview(ann);
   await modelStub.reply(STEP, SMALL);
   await modelStub.reply(REPORT, SMALL);
-  await sendNow(card);
+  const s = await sendNow(card);
   await openQuestion(pat);
   await sendText(pat.page, X_NAME, ANSWER);
   await expect(messageList(chat)).toContainText(REPORT, { timeout: 60_000 });
@@ -451,8 +451,9 @@ test("A's reply to the report, 402x874: 「那就改到周日」 under X's repor
   await expect(card).toContainText(OPEN_FOR_P);
   await modelStub.quiet(3_000);
 
-  // A answers the report, naming nobody. The continuation question reads it as an answer (judge-stub.mjs `ERRAND_ANSWERS`); the thread
-  // has ended (settled), so the service starts a new errand to P (an open one would be extended instead: P4, `askPerson`).
+  // A answers the report, naming nobody. The continuation question reads it as an answer (judge-stub.mjs `ERRAND_ANSWERS`). (Task R3 A1,
+  // tester's s07: the card X settled is still answerable by P — A's one reply target to P — so A's answer is a SUPPLEMENT on that card,
+  // which reopens; never a second card telling A that P can still reply. Only a card really closed would start a new errand.)
   const again = `${P_NAME}你好，${A_NAME}想把时间改到周日，可以吗？`;
   await modelStub.callTools([{ name: "ask_agent", input: {} }], SMALL);
   await modelStub.reply(`好，我去跟${P_NAME}说改到周日。`, SMALL);
@@ -463,14 +464,19 @@ test("A's reply to the report, 402x874: 「那就改到周日」 under X's repor
   await expect
     .poll(async () => (await judgeStub.requests()).some((r) => r.answer?.answers?.continues?.choice === "answer"), { message: "A's words read as an answer to the report", timeout: 30_000 })
     .toBe(true);
-  await expect(cards).toHaveCount(before + 1, { timeout: 30_000 });
-  const next = cards.last();
-  await expect(next).toContainText(again);
-  await expect(next).toContainText(/\d+ 秒后发出/);
-  await expectPersonPreview(next, pat);
-  // Withdrawn: nothing more reaches P.
-  await next.getByRole("button", { name: "撤回" }).click();
-  await expect(messageList(chat)).toContainText("已撤回，没有发出。");
+  // The supplement's own preview, on the same card: X's words, the countdown, 撤回 and 立即发送. No new card.
+  const supplement = card.locator(".errand-supplement");
+  await expect(supplement).toContainText(again, { timeout: 30_000 });
+  await expect(supplement).toContainText(/\d+ 秒后发出/);
+  await expect(supplement.getByRole("button", { name: "撤回" })).toBeVisible();
+  await expect(supplement.getByRole("button", { name: "立即发送" })).toBeVisible();
+  await expect(cards).toHaveCount(before);
+  await expect(card).toContainText(OPEN_FOR_P);
+  // Withdrawn: nothing more reaches P; the card stays as it was (P can still answer it).
+  await supplement.getByRole("button", { name: "撤回" }).click();
+  await expect(card.locator(".errand-supplement")).toHaveCount(0);
+  await expect(card).toContainText(OPEN_FOR_P);
+  expect((await historyOf(pat, s)).some((m) => m.text === again)).toBe(false);
 });
 
 // ── 6. Unreachable: P blocks X before the post.

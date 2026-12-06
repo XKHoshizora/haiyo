@@ -235,15 +235,28 @@ describe("R2 B: the wire A reads of a person card while P can still answer", () 
     expect(await reportsTo(id)).toHaveLength(2);
   });
 
-  test("A's 结束 on a card X settled closes it for P — no repeated report; once closed it reads `answered` (已办完 on the web)", async () => {
+  // (Task R3 B, tester's s11: was `answered: true` — 已办完 beside the line 「已结束。」. A card its owner ended reads as ended, whatever
+  // preceded it; 已办完 stays for a card closed by its lifetime after an answer — the last test below.)
+  test("A's 结束 on a card X settled closes it for P — no repeated report; once closed it reads ended (not `answered`: no 已办完)", async () => {
     const { id, s } = await settled();
     expect(await end(id)).toBe(200);
     expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "cancelled" });
     expect(await queuedIn(s)).toEqual([]);
     expect(await reportsTo(id)).toHaveLength(1);
     expect(await send(id, s, "还在吗")).toBe(409);
-    expect(await cardOf(id)).toMatchObject({ state: "ended", answered: true });
-    expect(await syncOf(a, s)).toMatchObject({ state: "ended", answered: true });
+    expect(await cardOf(id)).toMatchObject({ state: "ended", reason: "cancelled", answered: false });
+    expect(await syncOf(a, s)).toMatchObject({ state: "ended", answered: false });
+    expect(await linesTo(id)).toContain("ended_self");
+  });
+
+  test("R3 B: A's 结束 on a card P answered again after X settled it (reopened): ended, not `answered`", async () => {
+    const { id, s } = await settled();
+    await reply(id, s, "对了，我带帐篷");
+    expect((await errandRow(id)).state).toBe("open");
+    expect(await end(id)).toBe(200);
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status = 'queued'", [s]);
+    expect(await cardOf(id)).toMatchObject({ state: "ended", answered: false });
+    expect(await syncOf(a, s)).toMatchObject({ state: "ended", answered: false });
   });
 
   test("A's 结束 on an open card before any report: closed, not `answered` (its own line 已结束 stands)", async () => {
