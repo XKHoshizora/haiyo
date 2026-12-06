@@ -172,7 +172,8 @@ export async function friendFacts(q: Queryable, friendId: string): Promise<Frien
  * ONE redraft — the same turn again for the same Agent (an opener stays an opener, with a key of its own), marked `turn_redraft`, due
  * now; it is queued once the refused run has ended (`queueTurn`: waits while that run is active). Returns `redraft`. A redraft's refusal
  * writes nothing here: the turn ends and the exchange rests (`tell`: the caller tells the speaker's owner, alone). `gone`: the friendship
- * is no longer the run's (ended, another revision, the side stopped): nothing is written and nobody is told.
+ * is no longer the run's (ended, another revision, the side stopped), or the run was interrupted (its owner spoke): nothing is written
+ * and nobody is told.
  * In the lock order: the chat's row → the Agent's → the friendship's.
  */
 export async function lineWithheld(
@@ -185,8 +186,14 @@ export async function lineWithheld(
   const row = await t.query<{ revision: number }>("select revision from agent_friendships where id = $1 for update", [friend.friendshipId]);
   if (!row.rows[0]) return "gone";
   if ((await friendSpeaks(t, config, { conversationId: run.conversationId, agentId: run.agentId, friendshipId: friend.friendshipId, revision: friend.revision })) !== null) return "gone";
-  const mine = await t.query<{ opener: "hello" | "start" | null; friend_redraft: boolean | null }>("select opener, friend_redraft from agent_runs where id = $1 and agent_id = $2", [run.id, run.agentId]);
+  const mine = await t.query<{ opener: "hello" | "start" | null; friend_redraft: boolean | null; status: string; interrupted: string | null }>(
+    "select opener, friend_redraft, status, interrupted from agent_runs where id = $1 and agent_id = $2",
+    [run.id, run.agentId],
+  );
   if (!mine.rows[0]) return "gone";
+  // The run was stopped meanwhile — its owner wrote in the chat or stopped it, the friendship was removed (each marks it under the
+  // friendship's row, held here): the interruption stands, no redraft brings the turn back (review #9).
+  if (mine.rows[0].status !== "running" || mine.rows[0].interrupted !== null) return "gone";
   if (mine.rows[0].friend_redraft === true) return "tell";
   await t.query(
     `update agent_friendships

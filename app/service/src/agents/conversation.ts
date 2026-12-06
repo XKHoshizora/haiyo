@@ -1,4 +1,5 @@
 import { friendSpeaks } from "../social/friend-chat.ts";
+import { friendBasisNow } from "./friends/guard.ts";
 import { randomUUID } from "node:crypto";
 import { lockAccount } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
@@ -390,10 +391,11 @@ export async function postAsAgent(
   /**
    * Agent friends (step A §3.1): the run is a friend chat's turn — its friendship and revision as its row names them (the port's copy,
    * read at `begin`). Its post is held to the friendship as it is NOW (`friendSpeaks`), in place of a visitor's access, and posts only
-   * `text`, the text its guard was run on. Absent: every other reply, exactly as before.
+   * `text`, the text its guard was run on, and only while the guard's items are still `basis` (the guard's record of them). Absent:
+   * every other reply, exactly as before.
    */
-  friend?: { friendshipId: string; revision: number; text?: string },
-): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended" }> {
+  friend?: { friendshipId: string; revision: number; text?: string; basis?: string },
+): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended"; friendBasis?: true }> {
   if (!(built ?? BUILT).steps) routed = undefined;
   // A run that serves an errand (`errand_id`, written once with its row): its post takes the conversation's row, then BOTH of its
   // Agents' rows in one statement (`lockAgentsOf`: the lock order of a post in S), in place of `lockAgent`'s one, then the errand's.
@@ -479,6 +481,8 @@ export async function postAsAgent(
   if (social && claim === null) {
     if (ack) return null;
     const refusal = friend === undefined ? await socialRefusal(t, agent, runId, run.rows[0].caller_id, config) : await friendRefusal(t, agent, runId, conversationId, friend, config);
+    // (A friend chat's line whose guard items moved: nothing marked, the port redrafts it — `friendBasis`.)
+    if (refusal === "friend_basis") return { refused: "access_ended", friendBasis: true };
     if (refusal !== null) return { refused: refusal };
   }
   // A person refused after `begin` dropped what it dropped (a block, a stop, a removal arriving while the reply was written): the
@@ -1011,11 +1015,24 @@ async function socialRefusal(t: Tx, agent: AgentRow, runId: string, callerId: st
  * `friendSpeaks`: an ending from outside holds an Agent's row of the friendship until it commits, so what is read here stands). Refused:
  * the run is marked (`access_ended`; the mark commits), nothing is posted, nobody is told why — as a visitor's reply whose access ended.
  */
-async function friendRefusal(t: Tx, agent: AgentRow, runId: string, conversationId: string, friend: { friendshipId: string; revision: number }, config: Pick<Config, "social">): Promise<"access_ended" | null> {
-  const refused = await friendSpeaks(t, config, { conversationId, agentId: agent.id, friendshipId: friend.friendshipId, revision: friend.revision });
-  if (refused === null) return null;
-  await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [runId]);
-  return "access_ended";
+async function friendRefusal(
+  t: Tx,
+  agent: AgentRow,
+  runId: string,
+  conversationId: string,
+  friend: { friendshipId: string; revision: number; basis?: string },
+  config: Pick<Config, "social">,
+): Promise<"access_ended" | "friend_basis" | null> {
+  // The friendship's row held to the commit (review #1): an ending from outside is ordered wholly before this post or wholly after it.
+  const refused = await friendSpeaks(t, config, { conversationId, agentId: agent.id, friendshipId: friend.friendshipId, revision: friend.revision }, true);
+  if (refused !== null) {
+    await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [runId]);
+    return "access_ended";
+  }
+  // The items the guard checked the line against, as they are now under the memory locks (review #2): moved → not posted, nothing
+  // marked here — the port treats it as the guard's refusal (`friendWithheld`: drafted once more, against the items as they are now).
+  if (friend.basis !== undefined && (await friendBasisNow(t, { ownerId: agent.ownerId, agentId: agent.id })) !== friend.basis) return "friend_basis";
+  return null;
 }
 
 /** `p` as `withoutUnfinishedBlock` leaves its text: cut at its first `<af-` (the cites after it gone), its end trimmed. */

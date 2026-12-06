@@ -3449,6 +3449,11 @@ export class DbAgentPort implements AgentPort {
       // The access ended meanwhile (a social reply), or an errand's turn was refused at its post: the run was marked in that
       // transaction, which committed.
       if (posted !== null && "refused" in posted) {
+        // A friend chat's line whose guard items moved before its post (review #2): as the guard's refusal, without telling anyone.
+        if ("friendBasis" in posted && posted.friendBasis === true && flags?.friend !== undefined) {
+          await this.friendWithheld(run, flags.friend, false);
+          return "refused";
+        }
         if ("stale" in posted && posted.stale) this.deps.log.info({ metric: "errand_stale_post" }, "errand run: its claim found the turn gone; nothing was posted");
         else this.deps.log.info({ metric: "social_post_refused", reason: posted.refused }, "agent run: a social reply was not posted (its access ended before the post)");
         // (Its `thread`, when the refusal finished the thread at a fuse, is logged by `afterErrand`.)
@@ -3522,15 +3527,40 @@ export class DbAgentPort implements AgentPort {
    * written again, marked, and queued when this run has ended), a redraft's refusal ends the turn and tells the speaker's owner alone, in
    * the Agent's own conversation (`friend_line_withheld`: no word of the line or of what it touched). Nothing of the text is logged.
    */
-  private async friendChecks(run: RunTicket, reply: AgentReply, mark: string | null, friend: FriendTurn): Promise<{ friendshipId: string; revision: number; text: string } | "withheld" | null> {
+  private async friendChecks(
+    run: RunTicket,
+    reply: AgentReply,
+    mark: string | null,
+    friend: FriendTurn,
+  ): Promise<{ friendshipId: string; revision: number; text: string; basis: string } | "withheld" | null> {
     const text = turnText(reply, mark);
     if (text === null) return null;
     const { db, config, log } = this.deps;
-    const verdict = await friendGuard({ db, judge: this.deps.judge ?? null, config, log }, { ownerId: run.ownerId, agentId: run.agentId }, text);
-    if (verdict === "clean") return { friendshipId: friend.friendshipId, revision: friend.revision, text };
+    // Before each of the guard's calls (review #4): the turn still stands — its friendship live at the run's revision, its side not
+    // stopped, and the run not interrupted (a removal, its owner's stop or message) — or nothing more is sent.
+    const stands = (): Promise<boolean> =>
+      db.tx(async (t) => {
+        const live = await t.query("select 1 from agent_runs where id = $1 and status = 'running' and interrupted is null", [run.id]);
+        if ((live.rowCount ?? 0) === 0) return false;
+        return (await friendSpeaks(t, config, { conversationId: run.conversationId, agentId: run.agentId, friendshipId: friend.friendshipId, revision: friend.revision })) === null;
+      });
+    const { verdict, basis } = await friendGuard({ db, judge: this.deps.judge ?? null, config, log }, { ownerId: run.ownerId, agentId: run.agentId }, text, stands);
+    if (verdict === "clean") return { friendshipId: friend.friendshipId, revision: friend.revision, text, basis };
+    if (verdict === "gone") return "withheld";
+    await this.friendWithheld(run, friend, true);
+    return "withheld";
+  }
+
+  /**
+   * A friend chat's line not posted because the guard refused it (`tell`) or the items it was checked against moved before its post
+   * (review #2: not `tell` — nothing hit): `lineWithheld` writes the one redraft, or ends the turn; a redraft the guard refused is told
+   * to the speaker's owner alone.
+   */
+  private async friendWithheld(run: RunTicket, friend: FriendTurn, tell: boolean): Promise<void> {
+    const { db, config, log } = this.deps;
     const next = await db.tx((t) => lineWithheld(t, config, run, friend));
-    log.info({ metric: "friend_line_withheld", next }, "a friend chat's line was not posted");
-    if (next === "tell") {
+    log.info({ metric: "friend_line_withheld", next, moved: !tell }, "a friend chat's line was not posted");
+    if (next === "tell" && tell) {
       // The owner's line, in a transaction of its own (one conversation row a transaction): the Agent's own conversation, its owner's alone.
       try {
         const notice = await db.tx(async (t) => {
@@ -3542,7 +3572,6 @@ export class DbAgentPort implements AgentPort {
         log.error({ metric: "friend_line_notice_failed", code: (err as { code?: string } | null)?.code ?? null }, "the owner's line about a friend chat's withheld line could not be written");
       }
     }
-    return "withheld";
   }
 
   /** D3 (R4, carried K1): a thread finished — its counts, after commit, numbers only (`errand_thread_turns {outcome, x, y}`). */

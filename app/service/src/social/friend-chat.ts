@@ -120,10 +120,13 @@ export interface FriendChat {
   fused: boolean;
 }
 
-/** The pair chat `conversationId` as Agent `agentId` is in it; null when it is no pair chat, or not this Agent's. A plain read. */
-export async function friendChatOf(q: Queryable, conversationId: string, agentId: string): Promise<FriendChat | null> {
+/**
+ * The pair chat `conversationId` as Agent `agentId` is in it; null when it is no pair chat, or not this Agent's. A plain read, or — `lock`
+ * — the friendship's row taken `for update` (the post's: friendSpeaks).
+ */
+export async function friendChatOf(q: Queryable, conversationId: string, agentId: string, lock = false): Promise<FriendChat | null> {
   const { rows } = await q.query<{ id: string; revision: number; state: FriendState; lo_id: string; hi_id: string; paused_lo: Date | null; paused_hi: Date | null; fused_at: Date | null }>(
-    "select id, revision, state, lo_id, hi_id, paused_lo, paused_hi, fused_at from agent_friendships where conversation_id = $1 and $2::uuid in (lo_id, hi_id)",
+    `select id, revision, state, lo_id, hi_id, paused_lo, paused_hi, fused_at from agent_friendships where conversation_id = $1 and $2::uuid in (lo_id, hi_id)${lock ? " for update" : ""}`,
     [conversationId, agentId],
   );
   const r = rows[0];
@@ -147,12 +150,22 @@ export type FriendRefusal = "ended" | "revision" | "paused" | "fused" | "closed"
 /**
  * Whether Agent `agentId`'s turn made for friendship `friendshipId` at `revision` may still speak in pair chat `conversationId`: read
  * again at both admissions of its run and at its post (design §3.1), in the caller's transaction, which holds the conversation's row and
- * the Agent's (every ending of a friendship holds an Agent's row of it until it commits, so what is read here is what stands). The
+ * the Agent's. The
  * friendship is the one the run names, live at that very revision; the Agent's own side is not stopped by its owner; the far fuse does
  * not stand; and the pair chat may be written in (`friendChatsCanSend`).
+ *
+ * `lock` (the post, review #1): the friendship's row is taken `for update` first and held to the commit. An ending from outside (an
+ * Agent's deletion, a block, a 停止往来) holds the OTHER Agent's row, not this one's, and writes the friendship's row: holding that row,
+ * the post is ordered wholly before such an ending or wholly after it — never published after one committed between its read and its
+ * commit. (The lock order: the chat's row → the Agent's → the friendship's, as every change of a friendship takes them.)
  */
-export async function friendSpeaks(t: Tx, config: Pick<Config, "social">, turn: { conversationId: string; agentId: string; friendshipId: string; revision: number }): Promise<FriendRefusal | null> {
-  const chat = await friendChatOf(t, turn.conversationId, turn.agentId);
+export async function friendSpeaks(
+  t: Tx,
+  config: Pick<Config, "social">,
+  turn: { conversationId: string; agentId: string; friendshipId: string; revision: number },
+  lock = false,
+): Promise<FriendRefusal | null> {
+  const chat = await friendChatOf(t, turn.conversationId, turn.agentId, lock);
   if (chat === null || chat.friendshipId !== turn.friendshipId || chat.state !== "live") return "ended";
   if (chat.revision !== turn.revision) return "revision";
   if (chat.paused) return "paused";
