@@ -251,13 +251,15 @@ export async function owePersonLate(t: Tx, errandId: string): Promise<boolean> {
 
 /**
  * Task R2 B: SQL on errand row `e` (an alias), for a person card — whether, once it closes, it closed after an answer: a report of X's
- * reached A and nothing but A's 结束 or the lifetime ended it (`end_reason` none, `cancelled` or `expired`). A's card and A's sync read
- * it (the web says 已办完 for a card closed so; any other ending says its own line). (R1b's `reopenedSql`, the mark A's side was masked
- * by, is gone with the masking.)
+ * reached A and only its lifetime closed it (`end_reason` none — settled, then past its lifetime — or `expired`). A's card and A's sync
+ * read it (the web says 已办完 for a card closed so; any other ending says its own line). (R1b's `reopenedSql`, the mark A's side was
+ * masked by, is gone with the masking.)
+ * Task R3 B (tester's s11): a card its owner ENDED (`cancelled`: A's 结束, or a newer question that took its place) is never `answered`,
+ * whatever state preceded it — it reads the ended wording its line uses (「已结束。」), never 已办完.
  */
 export function answeredSql(e: string): string {
   return `(exists (select 1 from errand_reports ar where ar.errand_id = ${e}.id and ar.side = 'initiator')
-              and (${e}.end_reason is null or ${e}.end_reason in ('cancelled', 'expired')))`;
+              and (${e}.end_reason is null or ${e}.end_reason = 'expired'))`;
 }
 
 /**
