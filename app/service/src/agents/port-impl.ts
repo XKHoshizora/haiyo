@@ -78,7 +78,7 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, lookPassage, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
@@ -402,13 +402,40 @@ interface RunState {
    * statement more, no lock more), through `to_jsonb`, so that it is null on a schema without the column rather than an error.
    */
   hearer_zone: string | null;
+  /**
+   * The Agent's look (task L3; agents/look-store.ts): its state and description, null with no picture (no row, or state `none`). Read in
+   * this same statement (no statement more, no lock more); whether its reply is told of it is `lookHere`'s.
+   */
+  look: { state: "private" | "shown"; description: string } | null;
 }
 const RUN_STATE =
   "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, confirms, retry_of, auto_attempt, progressed, " +
   "errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq, " +
   "case when auto_attempt > 0 then (select o.created_at from agent_runs o where o.id = agent_runs.retry_of) end as original_at, " +
   "coalesce((select sc.type = 'agent_social' from conversations sc where sc.id = agent_runs.conversation_id), false) as social, " +
-  "(select to_jsonb(za) ->> 'time_zone' from accounts za where za.principal_id = coalesce(agent_runs.caller_id, agent_runs.owner_id)) as hearer_zone";
+  "(select to_jsonb(za) ->> 'time_zone' from accounts za where za.principal_id = coalesce(agent_runs.caller_id, agent_runs.owner_id)) as hearer_zone, " +
+  "(select jsonb_build_object('state', lk.state, 'description', lk.description) from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> 'none') as look";
+
+/**
+ * Whether a reply is told of its Agent's look (task L3; design docs/design/2026-12-07-agent-look.md §4, with the controller's ruling of
+ * 2026-12-07), decided once at its preparation: ONLY a human-facing reply — its owner's own conversation, a person's one-to-one chat with
+ * it, a group reply that answers at least one person's call (`triggered_by` is `human` while any is left: runs.ts; a reply nobody asked
+ * for is queued on a person's message alone). Never a greeting, a hello or a confirmation's reply (nobody asked anything), a told reply
+ * (its owner's tell, answering no one), any errand run (its row names an errand: opening, step, answer, extension, report, end report —
+ * whose own plans never read it either), an Agent↔Agent chat, nor a group reply only Agents called. A `private` look (a held Agent's
+ * upload) is its owner's alone: their own conversation only. Nothing of another Agent's look is ever read.
+ */
+function lookHere(
+  state: Pick<RunState, "look" | "errand_id" | "greets" | "confirms" | "told" | "triggered_by">,
+  place: "own" | "group" | "social",
+  told: boolean,
+  other: "human" | "agent" | null,
+): boolean {
+  if (state.look === null || state.errand_id !== null || state.greets || state.confirms || state.told || told) return false;
+  if (place === "own") return true;
+  if (state.look.state !== "shown") return false;
+  return place === "group" ? state.triggered_by === "human" : other === "human";
+}
 
 /**
  * How a run its mark `interrupted` ended is recorded: `cancelled` with the mark as its reason. One exception (Controller ruling
@@ -1709,6 +1736,9 @@ export class DbAgentPort implements AgentPort {
       // Whether the reply may carry a proposal's card (persona.ts `mayPropose`, the one check; fix round, review #3): else its system text
       // has no proposal rules.
       const proposes = mayPropose(state, run.conversationId === agent.conversationId);
+      // The Agent's look (task L3): its passage after the persona, for a human-facing reply alone (`lookHere`); else nothing — the text
+      // byte-identical to what it was.
+      const look = lookHere(state, place, told !== null, socialScene?.other.kind ?? null) ? lookPassage(state.look) : "";
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
@@ -1716,11 +1746,11 @@ export class DbAgentPort implements AgentPort {
           // Y's answer in an errand's conversation is offered no `read_file` (B6b): its passage does not name it.
           const tools: ToolsPrompt = offered && answering ? { ...(typeof said === "object" ? said : {}), noFile: true, ...(consulting ? { consult: true as const } : {}) } : said;
           const text = scene
-            ? groupSystemText({ ...agent, bare }, { displayName }, withRoster(scene, speakers), now, zone, mark, unasked, notes, told === null ? tools : "told", replyLanguage, calls.length)
+            ? groupSystemText({ ...agent, bare }, { displayName }, withRoster(scene, speakers), now, zone, mark, unasked, notes, told === null ? tools : "told", replyLanguage, calls.length, look)
 
             : socialScene
-              ? socialSystemText(agent, socialScene.owners, socialScene.other, now, zone, mark, notes, tools, replyLanguage, askedBy ?? undefined)
-              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", zone, notes, tools, replyLanguage, proposes);
+              ? socialSystemText(agent, socialScene.owners, socialScene.other, now, zone, mark, notes, tools, replyLanguage, askedBy ?? undefined, look)
+              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", zone, notes, tools, replyLanguage, proposes, look);
           // A new Agent's first reply greets its owner in its own words (`greets`): the fixed instruction last — with no persona yet
           // the set-up's start (`GREETING_LINE`), with one a hello in its persona's voice (`helloLine`; owner, 2026-12-04).
           if (state.greets && place === "own") {
