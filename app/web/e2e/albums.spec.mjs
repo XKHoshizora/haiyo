@@ -116,14 +116,17 @@ async function dropFiles(chat, files) {
 /**
  * Holds all `count` (3) real server upload slots for `person` in `conversationId` using open streaming multipart requests,
  * verified without sleeps by polling until a probe upload receives HTTP 429 `{error: "rate_limited", reason: "busy"}`.
+ * The server takes a slot only once it has read the request's session (attachments/routes.ts), so the first probe, sent a
+ * few milliseconds after the holds, can be let in before one of them: that hold is answered 429 `busy` at once and holds
+ * nothing, and every later probe would get a slot (201) until the poll gives up. So a hold answered before `release()` is
+ * opened again and the probe waits for the next round, and a probe's 429 counts only while every hold is still open.
  * Calling `release()` finishes every open request cleanly (HTTP 201) so the server logs no errors.
  */
 async function holdUploadSlots(person, conversationId, count = 3) {
   const cookies = await person.context.cookies(BASE_URL);
   const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
   const target = new URL(`/api/conversations/${conversationId}/attachments`, BASE_URL);
-  const open = [];
-  for (let i = 0; i < count; i += 1) {
+  const openHold = (i) => {
     const boundary = `----af-e2e-hold-${uniq(8)}-${i}`;
     let resolveRes;
     const status = new Promise((resolve, reject) => {
@@ -147,24 +150,37 @@ async function holdUploadSlots(person, conversationId, count = 3) {
     );
     req.on("error", (err) => resolveRes.reject(err));
     req.write(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="hold-${i}.txt"\r\nContent-Type: text/plain\r\n\r\nholding-${i}`);
-    open.push({ req, boundary, status });
-  }
-  const release = async () => {
-    const statuses = await Promise.all(
-      open.map(({ req, boundary, status }) => {
-        if (!req.writableEnded) req.end(`\r\n--${boundary}--\r\n`);
-        return status.catch(() => null);
-      }),
+    const hold = { req, boundary, status, answered: null };
+    // Answered before release: it holds no slot (429 when a probe was let in first; any other answer shows in the poll's value).
+    status.then(
+      (code) => (hold.answered = code),
+      (err) => (hold.answered = err.code ?? "error"),
     );
-    return statuses;
+    return hold;
   };
+  const finish = ({ req, boundary, status }) => {
+    if (!req.writableEnded && !req.destroyed) req.end(`\r\n--${boundary}--\r\n`);
+    return status.catch(() => null);
+  };
+  const holds = Array.from({ length: count }, (_, i) => openHold(i));
+  const release = () => Promise.all(holds.map(finish));
   try {
     await expect
       .poll(
         async () => {
+          const early = holds.filter((h) => h.answered !== null).map((h) => h.answered);
+          if (early.length > 0) {
+            holds.forEach((h, i) => {
+              if (h.answered === null) return;
+              void finish(h);
+              holds[i] = openHold(i);
+            });
+            return `holds answered before release (${early.join(", ")}): opened again`;
+          }
           const probe = await person.request.post(`/api/conversations/${conversationId}/attachments`, {
             multipart: { file: { name: "probe.txt", mimeType: "text/plain", buffer: Buffer.from("probe") } },
           });
+          if (holds.some((h) => h.answered !== null)) return "a hold was answered during the probe";
           if (probe.status() !== 429) return probe.status();
           const body = await probe.json().catch(() => ({}));
           return `${probe.status()}:${body.reason ?? ""}`;
