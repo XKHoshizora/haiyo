@@ -44,16 +44,19 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
   const reader = readerId.toLowerCase();
   const wire = (await toWireForReaders(q, [reader], [message], read)).get(reader)?.[0];
   if (!wire) return null;
-  const facts = await q.query<SenderRow & { type: string; title: string | null }>(
-    `select c.type, c.title, p.display_name, p.kind, o.display_name as owner_name
+  // A block either way between the reader and the sender — an Agent's own, or its owner's (as agents/runs.ts and the push's targets
+  // read an Agent's) — read now: nothing of the sender then, as before this setting existed (today's payload).
+  const facts = await q.query<SenderRow & { type: string; title: string | null; blocked: boolean }>(
+    `select c.type, c.title, p.display_name, p.kind, o.display_name as owner_name,
+            ${blockedEitherWay("$3::uuid", "p.id, coalesce(p.owner_id, p.id)")} as blocked
        from conversations c
        join principals p on p.id = $2
        left join principals o on o.id = p.owner_id
       where c.id = $1`,
-    [conversationId, message.senderId],
+    [conversationId, message.senderId, readerId],
   );
   const f = facts.rows[0];
-  if (!f) return null;
+  if (!f || f.blocked) return null;
   const who = cutText(f.display_name, PUSH_NAME_CHARS);
   if (!who) return null;
   const groupName = f.type === "group" && f.title ? cutText(f.title, PUSH_TITLE_CHARS) : "";
