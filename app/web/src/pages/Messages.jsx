@@ -240,7 +240,9 @@ function ReplyVia({ via, agentId = null }) {
   }
   // Its web searches (their price is in its points): only when its run made any.
   const searched = via.webSearches > 0 ? ` · 联网搜索 ${via.webSearches} 次` : "";
-  const rest = ` · ${levelWords(via.reasoning)}${points}${searched}${via.proactive ? " · 主动回复" : ""}`;
+  // Its picture's own cost (pictures in chat): said whatever the reply's points show — the cost of a picture is always visible.
+  const drew = via.picture && replyPoints(via.picture.points) ? ` · 画图 · ${replyPoints(via.picture.points)} 点` : "";
+  const rest = ` · ${levelWords(via.reasoning)}${points}${searched}${via.proactive ? " · 主动回复" : ""}${drew}`;
   if (agentId) {
     return (
       <p className="msg-via">
@@ -253,6 +255,28 @@ function ReplyVia({ via, agentId = null }) {
     <p className="msg-via">
       <LabLogo lab={lab} size={14} />
       {`${name}${rest}`}
+    </p>
+  );
+}
+
+/** The owner's quiet line under a reply whose picture was not made (data/viewmodel.js `pictureNoteLine`); a shortage of points links to 用量. */
+function PictureNote({ note }) {
+  const { dispatch } = useStore();
+  const open = (event) => {
+    event.preventDefault();
+    dispatch({ type: "nav", patch: { section: "settings", settingsPage: "usage", pane: "main" } });
+  };
+  return (
+    <p className="muted msg-coverage msg-picture-note">
+      {note.line}
+      {note.usage && (
+        <>
+          {" · "}
+          <TextLink href="/settings/usage" onClick={open}>
+            用量
+          </TextLink>
+        </>
+      )}
     </p>
   );
 }
@@ -382,6 +406,9 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         {/* What the reply's model looked at of the files of my messages (`coverage`, sent to me alone when they were mine): ONE quiet
             line for the whole reply, however many of my files it covers (styles/album.css), above the foot's row. */}
         {agent && typeof msg.coverage === "string" && <p className="muted msg-coverage">{msg.coverage}</p>}
+        {/* A picture my own Agent was asked for and did not make (`pictureNote`, sent to me alone): the fact, one quiet line — with the
+            way to 用量 when my points did not cover it. */}
+        {thinking && msg.pictureNote && <PictureNote note={msg.pictureNote} />}
         <div className="msg-foot">
           {agent && msg.stopped && <Tag tone="muted">已停止</Tag>}
           {agent && msg.truncated && <Tag tone="muted">已截断</Tag>}

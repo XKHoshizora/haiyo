@@ -84,8 +84,8 @@ function Writing({ text = "正在回复…" }) {
 }
 
 /** What a reply says while its tool runs, by the kind of the tool's work (a run's `activity`; `ask`: an errand, 托办, data/errandCopy.js). */
-const ACTIVITY_LINES = { search: "正在查聊天记录…", file: "正在看文件…", time: "正在看时间…", web: "正在上网查找…", ask: ACTIVITY_ASK };
-/** The line for `activity` (`search`, `file`, `time`, `web`, `ask`), or null for none — or for a kind this page does not know. */
+const ACTIVITY_LINES = { search: "正在查聊天记录…", file: "正在看文件…", time: "正在看时间…", web: "正在上网查找…", ask: ACTIVITY_ASK, image: "正在画图…" };
+/** The line for `activity` (`search`, `file`, `time`, `web`, `ask`, `image`: a picture being made), or null for none — or for a kind this page does not know. */
 export const activityLine = (activity) => (typeof activity === "string" && Object.hasOwn(ACTIVITY_LINES, activity) ? ACTIVITY_LINES[activity] : null);
 
 /** Whole seconds as the thinking lines say them: `59 秒`, and from a minute on `2 分 05 秒` (a model may think for many). */

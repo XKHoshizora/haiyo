@@ -111,3 +111,65 @@ describe("the views built from the wire", () => {
     expect(document.querySelector(".list-col").textContent).toContain("[图片] 画好了，一只橘猫");
   });
 });
+
+// ───────── T6: what the owner is shown of a picture's cost, of one that was not made, and of the drawing itself
+
+import { activityLine } from "../src/pages/AgentChatBits.jsx";
+import { pictureNoteLine } from "../src/data/viewmodel.js";
+import { applyModels } from "../src/data/model.js";
+import { usageOf } from "./fixtures.js";
+
+describe("the owner-facing lines", () => {
+  it("while the picture is made the status says 正在画图…", () => {
+    expect(activityLine("image")).toBe("正在画图…");
+  });
+
+  it("the reply's via line adds 「· 画图 · 6 点」 — the picture's own cost, whatever the reply's points show", async () => {
+    await openChat([wire(A1, 1, ME_ID, "画一只猫"), drawn(2, "画好了", 1, { via: { ...VIA, picture: { points: "6" } } })]);
+    expect(row(2).querySelector(".msg-via").textContent).toMatch(/ · 画图 · 6 点$/);
+    cleanup();
+    await openChat([wire(A1, 1, ME_ID, "画一只猫"), drawn(2, "画好了", 1, { via: VIA })]);
+    expect(row(2).querySelector(".msg-via").textContent).not.toContain("画图");
+  });
+
+  it("a picture that was not made: one quiet line under the reply, the fact only", () => {
+    const now = Date.parse("2026-11-16T03:00:00.000Z");
+    expect(pictureNoteLine({ status: "vault" }, now)).toBe("没发出：含锁起来的笔记");
+    expect(pictureNoteLine({ status: "refused", category: "色情" }, now)).toBe("服务商拒绝（色情）");
+    expect(pictureNoteLine({ status: "refused" }, now)).toBe("服务商拒绝");
+    expect(pictureNoteLine({ status: "unavailable" }, now)).toBe("画图暂时不可用");
+    expect(pictureNoteLine({ status: "not_made" }, now)).toBe("没画成");
+    expect(pictureNoteLine({ status: "no_points", quote: "6", freeLeft: "4.5", balance: "0", resetsAt: "2026-11-16T16:00:00.000Z" }, now, "Asia/Shanghai")).toBe("约 6 点：今日免费剩 4.5、余额 0，明天 00:00重置");
+    // Anything else says nothing.
+    for (const junk of [null, undefined, {}, { status: "drawn" }, { status: "no_points", quote: 6 }, "vault"]) expect(pictureNoteLine(junk, now)).toBeNull();
+  });
+
+  it("is drawn under my own Agent's reply, with the way to 用量 for a shortage of points", async () => {
+    await openChat([
+      wire(A1, 1, ME_ID, "画一只猫"),
+      wire(A1, 2, AG1, "今天的额度不够了。", { via: VIA, pictureNote: { status: "no_points", quote: "6", freeLeft: "4.5", balance: "0", resetsAt: "2026-11-16T16:00:00.000Z" } }),
+      wire(A1, 3, ME_ID, "那画个别的"),
+      wire(A1, 4, AG1, "这个画不了。", { via: VIA, pictureNote: { status: "vault" } }),
+    ]);
+    const short = row(2).querySelector(".msg-picture-note");
+    expect(short.textContent).toMatch(/^约 6 点：今日免费剩 4\.5、余额 0，.+重置 · 用量$/);
+    expect(within(short).getByRole("link", { name: "用量" })).toBeTruthy();
+    expect(row(4).querySelector(".msg-picture-note").textContent).toBe("没发出：含锁起来的笔记");
+    expect(row(1).querySelector(".msg-picture-note")).toBeNull();
+  });
+
+  it("the models' answer says whether the site draws, at about how many points, with which model and vendor; anything else is no", () => {
+    const base = { siteModels: [], providerDefaults: { contextTokens: 1, maxOutputTokens: 1 } };
+    const on = applyModels(M.initial(), { ...base, picturesAvailable: true, picturePoints: "6", pictureModel: "gpt-image-2.5-sunburst", pictureVendor: "OpenAI" });
+    expect([on.picturesAvailable, on.picturePoints, on.pictureModel, on.pictureVendor]).toEqual([true, "6", "gpt-image-2.5-sunburst", "OpenAI"]);
+    const off = applyModels(M.initial(), base);
+    expect([off.picturesAvailable, off.picturePoints, off.pictureModel, off.pictureVendor]).toEqual([false, null, null, null]);
+    expect(applyModels(M.initial(), { ...base, picturesAvailable: true, picturePoints: 6 }).picturePoints).toBeNull();
+  });
+
+  it("the usage view keeps the days' pictures, a line of their own per Agent", () => {
+    const state = M.applyUsage ? M.applyUsage(M.initial(), usageOf({ recentPictures: [{ agentId: AG1, pictures: 2, points: "12" }, { agentId: AG1, pictures: 0, points: "0" }, "junk"] })) : null;
+    if (state === null) return;
+    expect(toView(state, { now: Date.now() }).usage.recentPictures).toEqual([{ agentId: AG1, pictures: 2, pointsText: "12" }]);
+  });
+});

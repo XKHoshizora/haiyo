@@ -3,6 +3,7 @@
 // Every avatar URL carries its principal's version (`avatarUrl(id, version)`), so a changed avatar shows at once.
 import { attachmentUrl, avatarUrl, groupAvatarUrl } from "../api/routes.js";
 import { isPast } from "./deadline.js";
+import { resetTimeText } from "./errorTexts.js";
 import { ME } from "./identities.js";
 import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
@@ -407,7 +408,31 @@ function viaView(via) {
     points: via.points,
     ...(via.proactive === true ? { proactive: true } : {}),
     ...(isCountAbove0(via.webSearches) ? { webSearches: via.webSearches } : {}),
+    // What its picture cost (pictures in chat): the picture's own amount, not in `points`.
+    ...(typeof via.picture?.points === "string" && POINTS_SHOWN.test(via.picture.points) ? { picture: { points: via.picture.points } } : {}),
   };
+}
+
+/** A number of points as the service writes one (`formatPoints`: digits, at most six decimals). */
+const POINTS_SHOWN = /^-?\d{1,12}(\.\d{1,6})?$/;
+
+/**
+ * The owner's ONE quiet line under a reply whose picture was not made (`pictureNote`, sent to the Agent's owner alone; pictures in
+ * chat, design 2026-12-07 §3): the fact only — 没发出：含锁起来的笔记 · 约 6 点：今日免费剩 x、余额 y，{when}重置 · 服务商拒绝（{类别}） ·
+ * 画图暂时不可用 · 没画成. Null for anything that is not one of them. `timeZone` is for tests (the page uses the browser's).
+ */
+export function pictureNoteLine(note, now = Date.now(), timeZone) {
+  if (!note || typeof note !== "object") return null;
+  if (note.status === "vault") return "没发出：含锁起来的笔记";
+  if (note.status === "unavailable") return "画图暂时不可用";
+  if (note.status === "not_made") return "没画成";
+  if (note.status === "refused") return typeof note.category === "string" && note.category !== "" ? `服务商拒绝（${note.category}）` : "服务商拒绝";
+  if (note.status === "no_points") {
+    if (![note.quote, note.freeLeft, note.balance].every((v) => typeof v === "string" && POINTS_SHOWN.test(v))) return null;
+    const when = resetTimeText(note.resetsAt, now, timeZone);
+    return `约 ${note.quote} 点：今日免费剩 ${note.freeLeft}、余额 ${note.balance}${when ? `，${when}重置` : ""}`;
+  }
+  return null;
 }
 
 const LOOKUP_KINDS = ["search", "file", "time", "web"];
@@ -728,6 +753,12 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   };
   // What a reply's model looked at of the files of my messages (`coverage`: the service sends it to the asker alone, §6.4): the ONE
   // quiet line under it (pages/Messages.jsx draws it under an Agent's reply). No key on any other message, so an old view is unchanged.
+  // What a picture that was not made came to (`pictureNote`: the service sends it to the Agent's owner alone): the fact, for the one
+  // quiet line under the reply (pages/Messages.jsx). No key on any other message.
+  if (m.kind === "text" && m.pictureNote !== undefined && keepsOwners(m.senderId)) {
+    const line = pictureNoteLine(m.pictureNote, now);
+    if (line !== null) view.pictureNote = { line, usage: m.pictureNote.status === "no_points" };
+  }
   if (m.kind === "text" && m.coverage !== undefined) {
     const line = coverageLine(m.coverage);
     if (line !== null) view.coverage = line;
@@ -1138,6 +1169,10 @@ function usageView(u) {
     recentWeb: (Array.isArray(u.recentWeb) ? u.recentWeb : [])
       .filter((w) => w && typeof w === "object" && isCountAbove0(w.searches) && typeof w.points === "string")
       .map((w) => ({ agentId: typeof w.agentId === "string" ? w.agentId : null, searches: w.searches, pointsText: displayPoints(w.points) })),
+    // Pictures, a line of their own per Agent (pictures in chat): only entries with a count above 0.
+    recentPictures: (Array.isArray(u.recentPictures) ? u.recentPictures : [])
+      .filter((p) => p && typeof p === "object" && isCountAbove0(p.pictures) && typeof p.points === "string")
+      .map((p) => ({ agentId: typeof p.agentId === "string" ? p.agentId : null, pictures: p.pictures, pointsText: displayPoints(p.points) })),
   };
 }
 
@@ -1364,6 +1399,11 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     webSearchAvailable: model.webSearchAvailable === true,
     // About what one search costs, in points (`GET /api/models` `webSearchPoints`), for the form's line; null: not said.
     webSearchPoints: typeof model.webSearchPoints === "string" ? model.webSearchPoints : null,
+    // Whether the site draws pictures (`GET /api/models` `picturesAvailable`), about what one costs, with which model, sent to whom.
+    picturesAvailable: model.picturesAvailable === true,
+    picturePoints: typeof model.picturePoints === "string" ? model.picturePoints : null,
+    pictureModel: typeof model.pictureModel === "string" ? model.pictureModel : null,
+    pictureVendor: typeof model.pictureVendor === "string" ? model.pictureVendor : null,
     // What one reply to someone else on my own key counts toward my one number (`GET /api/models` `othersOwnKeyPoints`); null: not said.
     othersOwnKeyPoints: typeof model.othersOwnKeyPoints === "string" ? model.othersOwnKeyPoints : null,
     /** {days, lines}: how far back turning an Agent's memory on again looks, as the site says; null when not said. */

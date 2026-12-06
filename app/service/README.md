@@ -202,6 +202,12 @@ latest 80 messages, files included, by the service's estimate, plus the system t
 another variable that holds its key; unset or empty, the default: there are no proactive replies at all — Proactive
 replies, Configuration), `PROACTIVE` (their tunings, JSON, every field optional; same section),
 `MEMORY` (an Agent's memory tunings, JSON, every field optional; Memory calls, Configuration),
+`IMAGES` (pictures in chat, JSON, every field optional; Agents and runs, Pictures in chat: `enabled` (default false: no reply is
+offered `generate_image`, and no statement, prompt or wire differs from before the feature), `model` (the one site image model:
+`id`, `label`, `vendor`, `baseUrl` (https), `apiKeyEnv` (fixed: `IMAGES_API_KEY`), `model`, `size`, `quality`, and what ONE picture
+costs — `pointsMicro` for its owner, `costMicroUsd` for the site's fuse — both UNSET by default, with `priceVersion`),
+`timeoutMs` (default 100 000), `finalWordsMs` (15 000), `minTimeMs` (30 000), `siteUsdPerDay` (the daily money fuse, unset by
+default) and `breaker`; while the price, the cost or the fuse is unset the tool is not offered),
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply's tool rounds may spend before it must answer — its first round is bounded by
@@ -586,6 +592,18 @@ says it again every Agent tells that person the time in UTC:
 `node dist/cli.js migrate:down --name 090_account_timezone --i-understand-this-deletes-data --in-production`. It must be undone
 before the migration right under it in `migrations/`.
 
+**Migration 093 (pictures in chat: `093_image_generations.sql`).** It adds `image_generations` (the durable record of one picture:
+keyed by the owner's message it is for — Agent, conversation, `trigger_seq` — with its state, what was reserved and what was
+charged; Agents and runs, Pictures in chat) and `image_days` (the site's money fuse for pictures, a row a site day)
+(`tests/migration-093-image-generations.test.ts`). It changes no existing table and needs no stop: the code before it never
+reads these tables, and the code with it reads them only while `IMAGES.enabled` (and once at each start, to close what an earlier
+run left open). Its Down **refuses, changing nothing, while any record is `reserved`, `dispatched` or `stored`** — start the
+service once with this code (its start-up reconciliation closes every open record), then:
+`node dist/cli.js migrate:down --name 093_image_generations --i-understand-this-deletes-data --in-production`. It then drops both
+tables: every picture's record is lost (what it cost, the usage page's recent pictures, the 画图 line under a reply, the label a
+later reply reads); the pictures stay as attachments of their messages and the charges stay in `free_usage` and
+`balance_ledger`. It must be undone before the migration right under it in `migrations/`.
+
 **The accounting day changes with `SITE_TIMEZONE` (task TZ: its default is now `UTC`).** A deploy that changes the effective
 value (a site that had no `SITE_TIMEZONE` set ran on `Asia/Shanghai`) moves the boundary of the accounting day; the operator
 checks the deployed variable first. From `Asia/Shanghai` to `UTC`: deployed between 00:00 and 16:00 UTC, the day's date stays
@@ -938,7 +956,8 @@ free-plus-balance figure (`via.points`, Wire shapes).
 *Session: required.* Your own account, and nothing else: the route takes no parameter (any query string is 400
 `invalid_request`). → 200 `{"tier", "agentLimit", "agentCount", "balance", "free": {"allowance", "used", "resetsAt"},
 "canStartFreeReply", "memory": {"allowance", "used", "resetsAt"}, "recent": [{"agentId", "purpose", "model", "source", "points",
-"replies", "paidBy"?}], "recentWeb"?: [{"agentId", "searches", "points"}], "recentDebt"?: {"overruns", "adjustments"}}`.
+"replies", "paidBy"?}], "recentWeb"?: [{"agentId", "searches", "points"}], "recentDebt"?: {"overruns", "adjustments"},
+"recentPictures"?: [{"agentId", "pictures", "points"}]}`.
 
 - `tier` is the account's tier (`free` until the operator sets another); `agentLimit` is what `AGENT_TIERS` allows it
   (a tier the configuration no longer names gets the `free` limit); `agentCount` is your Agents that are not deleted.
@@ -958,6 +977,9 @@ free-plus-balance figure (`via.points`, Wire shapes).
   points; `points` is then what that allowance paid, and no other row has the key), `replies` how many were
   replies; `agentId` is `null` for persona drafts and memory calls. Largest first. Runs that never reached a model (no model recorded)
   are not listed. What web searches were charged is never in a model's `points`:
+- `recentPictures` (present only when pictures were drawn in these days; Agents and runs, Pictures in chat): per Agent, how many
+  pictures and what they were charged (the allowance and the balance) — a line of its own: a picture is no usage record, so it
+  is in no model's `points`. Read only while `IMAGES.enabled`.
 - `recentWeb` (present only when replies of these days searched the web; Agents and runs, Web search): per Agent, its
   replies' `searches` and what they were charged for them (`points`: a record's `web_micro` is its searches' charge —
   their actual by the pool's rule, their price by the old one — always covered by what was held for them, so each record
@@ -3059,6 +3081,10 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
   counted, never charged: what the form says for such a model.
 - `proactiveAvailable`: whether the judgement model is configured (`JUDGE`); turning an Agent's `proactive` on is refused (409 `proactive_unavailable`) when it is not.
 - `webSearchAvailable`: present (`true`) only while the site offers web search (`TOOLS.web.enabled` and its key there, and `TOOLS.enabled`; Agents and runs, Web search): the Agent form then shows 联网搜索, and an Agent's view carries `webSearch`. Absent otherwise: the answer is exactly as before.
+- `picturesAvailable`: present (`true`) only while the site draws pictures (`IMAGES.enabled`, one picture priced, the fuse set and the
+  key there; Agents and runs, Pictures in chat), with `picturePoints` (about what one picture costs, as `webSearchPoints` is
+  written), `pictureModel` (the image model's label) and `pictureVendor` (who a picture's description is sent to): what 用量 says
+  of drawing. Absent otherwise: the answer is exactly as before.
 - `webSearchPoints`: with it, about what one search costs in points — `TOOLS.web.pointsMicroPerSearch` rounded half up to one decimal at most, no trailing zero, never `"0"` for a price above 0 (770 350 micro-points: `"0.8"`; Exa's default: `"13"`) — what the form says under 联网搜索 (每次约 n 点).
 - `memoryCatchUp`: how far back turning an Agent's memory on again with `catchUp` may look in its groups (An Agent's
   memory): at most the last `days` days (`MEMORY.catchUpDays`), at most the latest `lines` lines of each group
@@ -3076,7 +3102,10 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 
 #### `GET /api/site`
 
-*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number}`.
+*Session: none.* → 200 `{"mailDelivered": boolean, "termsRequired": boolean, "attachmentsPerMessage": number, "minWebBuild"?: number}`.
+`minWebBuild`: present only while pictures in chat are on (`IMAGES.enabled`): the oldest web build that draws a reply's picture
+(`2`; the web's own number is `app/web/src/build.js`). A signed-in tab reads `/api/site` on every connection, and one whose build is
+older reloads itself (at most once in 30 s). Absent otherwise: the answer is exactly as before.
 `attachmentsPerMessage`: how many files one message may carry on this server — the switch `ATTACHMENTS_PER_MESSAGE`, `1` (the
 default: one file, sent by `POST …/messages`) or `10` (albums of 2 to 10 by `POST …/albums`; design 2026-12-01 §3). A signed-in web
 reads it on every (re)connect of its sync layer and on any refusal of the album route, and assumes 1 until it has an answer. `termsRequired`: whether registration asks
@@ -4465,6 +4494,19 @@ the sender's message, the refused Agents' names before it: “「小助手」：
 “「小助手」：太频繁，稍后再试” (`too_often`); an Agent whose name the client does not know is counted instead
 (“「小助手」和另外 1 个 Agent：…”), and with none known the reason stands alone. A copy older than one that carries a refusal (the
 send's answer after a later push) never takes a line away: the lines are merged by Agent.
+
+**A reply's picture** (pictures in chat, design `docs/design/2026-12-07-image-generation-in-chat.md` §10). An Agent's reply stays a
+`"kind": "text"` message and may carry ONE `attachment` — `{"id", "name", "size", "inline": true, "mime"?}`, an inline still the
+service made and re-encoded — beside its `text` (which may be `""`: a picture alone is a reply) and everything a reply carries
+(`reasoning`, `via`, `cites`, `stopped`, `lookups`…). Only `postAsAgent` writes one; a person's send with a file is a `file`
+message as ever. Every reader gives the same projection (`messages/read.ts` `filesOf`): the list, one message, sync and the socket
+carry `attachment`; a quote of it carries `attachmentName` with `"kind": "text"` and its words; both searches return it; the
+conversation list's line and a push at `full` say `[图片] {words}` (`[图片]` for a picture alone), at `sender` 发来一条消息; its
+bytes are served by `GET /api/attachments/:id` to whoever can read the reply. To the Agent's OWNER alone such a reply's `via` adds
+`"picture": {"points": "6"}` — the picture's own charge, not in `via.points` — and a reply whose picture was NOT made carries
+`"pictureNote"`: `{"status": "vault" | "unavailable" | "not_made"}`, `{"status": "refused", "category"?}` or
+`{"status": "no_points", "quote", "freeLeft", "balance", "resetsAt"}` (the fact, for one quiet line under the reply). A reader from
+before this (a web build below 2) shows such a reply's words only.
 
 **Albums** (several attachments in one message, design `docs/design/2026-12-01-multi-attachment-messages-design.md`; step 0 reads
 them, nothing writes one yet): a `file` message holding 2 to 10 files is stored with `attachments` (in the sender's order) and no
@@ -6113,6 +6155,109 @@ for a run whose process died while another instance kept running). Until then it
 conversation shows it replying and the Agent answers nothing more there (an Agent has one queued or running run per
 conversation at most), it occupies one of the owner's `AGENT_MAX_CONCURRENT_RUNS` slots, and, if it was admitted, its
 hold still counts against the owner's allowance, balance or (a memory call) memory allowance.
+
+**Pictures in chat** (`src/images/`: `settings.ts`, `records.ts`, `engine.ts`, `breaker.ts`, `pipeline.ts`; `tools/image.ts`;
+`vault/verbatim.ts`; migration `093_image_generations.sql`; design `docs/design/2026-12-07-image-generation-in-chat.md`, revision 2).
+An Agent's chat model may be offered ONE more tool, `generate_image {prompt}`, **only in a reply to a message its owner wrote** —
+in their own conversation, or addressing the Agent in a group (`runs.ts` `ownerCallOf`, read BEFORE the offer): never in a visitor's
+or a member's reply (whose system text says, in one line, that the Agent draws only for its owner — `DRAW_OWNER_ONLY`), an errand's
+run, a greeting, a told reply, a confirmation, a reply nobody asked for, a social conversation, or to a model that cannot use
+tools. There is no per-Agent switch. The service sends the prompt — and nothing else — to **one site image model**
+(`IMAGES.model`: OpenAI's Image API, `POST {baseUrl}/images/generations`, one size and one quality tier), gets one still back,
+re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata, long side ≤ 1536, WebP; the original is not
+stored) and posts it as the reply's `attachment` (Wire shapes, A reply's picture).
+- **Off by default, and unpriced.** `IMAGES.enabled` false: no statement, prompt or wire differs from before. On, the tool is
+  offered only once `model.pointsMicro` (what one picture costs its owner), `model.costMicroUsd` (its estimated cost to the site)
+  and `siteUsdPerDay` (the fuse, at least one picture's estimate) are set and `IMAGES_API_KEY` holds a key — otherwise one WARN
+  at start (`images_off`, naming what is missing) and the feature refuses to draw.
+- **One picture per owner message.** The record's key is the message (Agent, conversation, `trigger_seq`: the newest owner-written
+  call of the reply's assignment), not the run: a second call in the same reply, an automatic retry and the owner's 重试 are
+  answered from that record, whatever they ask, and **nothing is ever sent to the vendor twice** (no idempotency key is
+  documented). The loop hands the tool its own repeats (`ToolRun.repeatsToTool`; 3 calls a reply at most). 「再来一张」 is a new
+  message, so a new picture.
+- **The record** (`image_generations.state`): `reserved` (the quote fits the owner's pots and the site's fuse) → `dispatched`
+  (written just before the one request) → `stored` (the re-encoded bytes are in the blob store, written through the pending-blob
+  journal, with an unlinked attachment row of the Agent's, under the run's locks) → `captured` (the reply's post linked it and
+  charged it, in ONE transaction with the message). The other endings are final, release the reservation and charge nothing:
+  `void` (reserved, never sent), `refused` (the vendor's moderation; `refusal_class`), `failed` (the vendor answered with an
+  error or nothing usable, or the picture could not be decoded or stored), `unknown` (no answer in time, an abort, a crash after
+  the request left — never asked again), `discarded` (stored, but its reply could not be posted). Situations that reserve nothing
+  — a vault hit, not enough points, the breaker, the fuse, too little time left — make NO record, so the same message may be
+  tried again.
+- **Money.** The quote is its OWN promise on the owner's pots (`AB`: the allowance first, then the balance), beside every running
+  reply's hold: `wallet.ts` `readParts` adds every open record of a running run, admitted whole or refused (`pool.ts` `tool`). It
+  is not the reply's hold, not `web_micro`, and outside `TOOLS.maxPoints`. It is charged once, by `capture`, inside
+  `postAsAgent`'s transaction — the allowance of the site day AT CAPTURE first, then the balance, which may go below zero as in
+  settlement — writing `free_usage` and `balance_ledger` (reason `usage`, no usage record, note `image:<id>`); it is **not** a
+  `usage_records` row. The database holds `captured ⇔ charged exactly what was reserved`. The owner sees it on the reply
+  (`via.picture`), on `GET /api/usage` (`recentPictures`) and in what 用量 says of drawing (`GET /api/models`).
+- **A picture is a reply by itself.** Once it is stored, the reply is posted with it however it ends: its last call failed, was
+  cut off, ran out of time, said nothing, or its owner stopped it (`ToolOutcome.carries`; the run ends `done`, or `stopped`). A
+  post refused for access (the Agent paused, deleted or removed, the owner's call no longer standing) discards the picture and
+  releases it. **Recovery resumes the record**: a run lost with its picture stored — a crash, a stop of the service, the
+  stale-run sweep — posts the picture alone as its reply and captures it (`postPictureAlone`); every other open record of a run
+  that ends is closed under the run's locks (`closeOfRun`), and a **reconciliation** pass (at start, and with the stale-run
+  sweep) closes what is open of runs that are gone. The attachment sweep leaves a picture a `stored` record still names.
+- **Time.** One request may take the shortest of `IMAGES.timeoutMs` (100 s), the worker's tool timer less `finalWordsMs`
+  (`AGENT_RUN_TIMEOUT_MS` − 15 s) and the reply's remaining time less `finalWordsMs`; with less than `minTimeMs` (30 s) nothing is
+  reserved or sent. The worker's tool timer does not change.
+- **The vault.** Before anything is reserved or sent the prompt (at most 1 000 characters; a longer one is refused, never cut) is
+  held to the pure verbatim guard (`vault/verbatim.ts` `guardHit`, moved out of `errands/guard.ts` unchanged) over the owner's
+  vault notes and this Agent's; a note is let through only when the owner's own triggering message says it. **A paraphrase of a
+  vault note is not caught**, and whatever else the chat model writes into the prompt (the persona, other notes, the
+  conversation, names) reaches the vendor: what 用量 says names the vendor (「画图描述会发给 OpenAI」). Vendor calls carry a
+  hashed `safety_identifier` (an HMAC of the owner's id), never an id of ours.
+- **Abuse.** Moderation is the vendor's default. A site **breaker** on the shared key (in memory, one instance): when more than
+  `breaker.share` of the last `breaker.window` dispatches were refused or failed, or `breaker.refusals` safety refusals came
+  within `breaker.refusalsWithinMs`, drawing goes off for everyone for `breaker.openMs` (WARN, metric `image_breaker_open`). The
+  money fuse (`IMAGES.siteUsdPerDay`, table `image_days`) counts every reservation at `model.costMicroUsd`, one of unknown
+  outcome included (WARN `image_fuse_80` at 80 %).
+- **What the model is told** is material, never a sentence to post (`tools/image.ts`): the picture's number in the run and that it
+  cannot see it; that the description held a locked note; that the owner's points do not cover it (in a group, nothing of the
+  owner's money); the vendor's refusal with its category; that drawing is unavailable; that it was not made. **What the owner
+  alone is shown** of a picture not made is the reply's `pictureNote`. While a picture is made the run's `activity` is `image`.
+- **Later turns.** The Agent's own earlier picture is TEXT in its history, never image content:
+  `[图片 〔f3〕：按主人的话「…」画的]` — the run's file number and the first 30 characters of the owner's message (the record's
+  `subject`). No model prompt is stored and nothing is captioned.
+- **Logs** (`image_request`, `image_generation`, `image_refused`, `image_reconciled`, `images_off`, `image_breaker_open`,
+  `image_fuse_80`): counts, outcome classes, status codes, times, the vendor's token counts and the model's id. Never the prompt,
+  the vendor's revised prompt or error text, the subject, a name or a byte.
+
+**Pictures in chat: rollout, the switch-on checklist, rollback.** The readers and the ledger ship with the switch off. Turning
+pictures on, in this order:
+1. This release (readers, ledger, migration 093) has been deployed for at least **7 days** with `IMAGES` unset, and is the only
+   code running: a web tab older than build 2 shows such a reply's words only and must have had time to be reloaded (the iOS
+   shell's web view keeps a page as such a tab).
+2. **Measure the price** (below) and decide the three numbers: `model.pointsMicro`, `model.costMicroUsd`, `siteUsdPerDay`.
+3. Set `IMAGES_API_KEY` and `IMAGES='{"enabled":true,"model":{"pointsMicro":…,"costMicroUsd":…,"priceVersion":"…"},"siteUsdPerDay":…}'`
+   and restart. The restart closes every socket; every signed-in tab reconnects, re-reads `/api/site` (`minWebBuild: 2`) and an
+   older tab reloads itself. Check the start-up log for `images_off` (it must not be there) and `GET /api/models` for
+   `picturesAvailable`.
+4. Draw one picture as an owner on the acceptance site; check the reply, its 画图 line, 用量, and the log's `image_request` line.
+5. **From now on the rollback floor holds: never run code older than this release.** Older code shows a picture reply's words
+   only, cannot see open reservations (an owner may be over-admitted by at most one quote), captures nothing, and its sweep
+   deletes unlinked pictures after 60 minutes.
+Rolling back by setting `enabled` false (and restarting) is safe: nothing is dispatched or offered, and the start still reads the
+ledger once — a run lost with its picture stored posts and captures it, and reconciliation closes every other open record
+(`reserved` → `void`, `dispatched` → `unknown`, `stored` → `discarded`) and releases it. Changing the price: change `pointsMicro`
+and `priceVersion` together (each record keeps the version it was quoted at).
+
+**Pictures in chat: measuring the price.** The vendor prices by image token, so one picture's cost depends on the model, the size
+and the quality tier; the service ships with NO price. With the key in `IMAGES_API_KEY`, make a few real generations exactly as
+the service will (the same model, size and quality as `IMAGES.model`), with prompts of the length owners write and of the
+longest length (1 000 characters):
+
+    curl -sS https://api.openai.com/v1/images/generations \
+      -H "authorization: Bearer $IMAGES_API_KEY" -H "content-type: application/json" \
+      -d '{"model":"gpt-image-2.5-sunburst","prompt":"一只淋雨的橘猫，水彩风格","n":1,"size":"1024x1024","quality":"low","safety_identifier":"price-test"}' \
+      | jq '{usage, bytes: (.data[0].b64_json | length)}'
+
+Read `usage.input_tokens`, `usage.output_tokens` (and their text / image split when given) from each answer, and the same
+requests' cost on the vendor's usage page (or `usage` × the published per-token prices of the model). Take the highest cost of
+one picture seen, in USD: `costMicroUsd` = that × 1 000 000, rounded up; `pointsMicro` = the owner's price (1 point is $0.001 of
+the upstream's list price: a $0.006 picture is 6 points, `6000000`), covering the longest prompt's input tokens; `siteUsdPerDay`
+= the most the site may spend on pictures a day. Once the switch is on, every dispatch logs the vendor's own counts
+(`image_request`: `inputTokens`, `outputTokens`, `ms`), so the price can be checked against real use and retuned.
 
 **The port boundary.** Everything under `src/agents/runtime/` — the worker, the stream (`stream.ts`), the system text
 (`prompt.ts`), the tool rounds' rules (`loop.ts`) — reaches the rest of the service only through `AgentPort`
