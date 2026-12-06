@@ -13,7 +13,8 @@ import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { acceptOpening, postOpening, recordAccepted, withdraw, type OpeningDeps, type PostDeps } from "../src/errands/opening.ts";
 import { personReach } from "../src/errands/person-reach.ts";
 import type { AfterCommit } from "../src/errands/seams.ts";
-import { addDelivery, cardVersion, oweFinal, readErrand } from "../src/errands/store.ts";
+import { endDeferred } from "../src/errands/deferred.ts";
+import { addDelivery, cardVersion, isHalted, oweFinal, readErrand } from "../src/errands/store.ts";
 import { askPerson, type PersonAsk } from "../src/errands/to-person.ts";
 import { errandsNotBuilt } from "../src/errands/seams.ts";
 import { setBar } from "../src/social/agent-contacts.ts";
@@ -426,6 +427,10 @@ describe("endings from outside: A's live person errand to P ends at once, in the
     expect(drafting).toBeNull();
     const ended = await db.tx((t) => change(t));
     expect(ended.errands).toContain(open.id);
+    // (One life, §1: the change holds no S row — the open card is halted in its transaction and closed by the caller's AfterCommit,
+    // deferred.ts `endDeferred`, made here as the app's AfterCommit makes it.)
+    expect(await isHalted(db, open.id)).toBe(true);
+    await endDeferred({ db, built: BUILT }, open.id);
     expect(await errandRow(open.id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "unreachable", end_side: "target" });
     expect((await db.query("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line'", [open.id])).rows).toEqual([{ owner_id: a.id, code: "unreachable" }]);
     expect(await count("errand_owed where errand_id = $1", [open.id])).toBe(0);
@@ -445,6 +450,8 @@ describe("endings from outside: A's live person errand to P ends at once, in the
     const agentErrand = await seedErrand(app, { a, b, state: "open" });
     const open = await personErrand({ state: "open" });
     await db.tx((t) => blockPrincipal(t, zhou.id, x.id));
+    // (One life: halted here, closed by the AfterCommit's `endDeferred`.)
+    await endDeferred({ db, built: BUILT }, open.id);
     expect((await errandRow(agentErrand.errand.id))?.state).toBe("open");
     expect((await errandRow(open.id))?.end_cause).toBe("unreachable");
   });

@@ -18,7 +18,8 @@ import { takeFinals } from "./engine.ts";
 import { endLostExtension, latestReportOf, postHeldSupplement, recoverExtension, stageExtension, withdrawSupplement } from "./extension.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
 import { personReach } from "./person-reach.ts";
-import { afterSuperseded, closeSettledBeside, declineErrand, tagMessage, type Superseded } from "./person-thread.ts";
+import { closePerson, personOpen, type Closed } from "./person-close.ts";
+import { declineErrand, tagMessage } from "./person-thread.ts";
 import type { AfterCommit } from "./seams.ts";
 import {
   addDelivery,
@@ -143,7 +144,6 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
   let queued: QueuedTurn | null = null;
   let requestMade = false as boolean;
   let published: { s: string; messages: StoredMessage[] } | null = null;
-  let superseded: Superseded[] = [];
   const end = async (t: Tx, reason: EndReason, o: { cause?: EndCause; side?: Side } = {}): Promise<void> => {
     ended = await endErrand(t, errandId, reason, o);
     await t.query("delete from errand_marks where starts_with(key, $1)", [acceptedPrefix(errandId)]);
@@ -152,7 +152,6 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
     requestMade = false;
     published = null;
     ended = null;
-    superseded = [];
     const existing = await lockForPost(t, head);
     // The contacts before the errand (the plan's lock order, ruling 5): the row for X on Y and Y's row for A, as the add flow locks them
     // (a cross-owner errand's only: basis.ts `lockContacts`).
@@ -311,10 +310,7 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
     const opening = await insertMessage(t, s, e.initiatorId, "text", { text: e.openingText!, errand: { id: errandId } }, `errand:${errandId}:opening`, null);
     await tagMessage(t, opening.id, errandId);
     await countMessage(t, errandId, "initiator", "target");
-    // Task R3 A2 (tester's s07): this card is now A's one reply target to P — a card of A's Agents to P settled and still inside its
-    // lifetime closes in this commit (no line, no report: the new question takes its place; P's card reads 「这个问题已经结束」). One still
-    // open never stands beside a new card (the ask is its supplement, or `busy`). Under the (A, P) pair lock `lockForPost` took.
-    superseded = await closeSettledBeside(t, { ownerId: e.ownerId, targetId: e.targetId, keepId: errandId, lifetimeHours: E.lifetimeHours, now: (deps.now ?? Date.now)() });
+    // (One life, §5: one card per pair is migration 086's index — a closed card stays closed; nothing is superseded here.)
     const messages = social.created
       ? (await t.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 order by m.seq`, [s])).rows.map(toStored)
       : [opening];
@@ -328,11 +324,6 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
     deps.social?.emit(owners, deps.log);
     await republishCards(deps, errandId);
     deps.afterCommit?.(errandId, { queued });
-    // (Task R3 A2: the settled cards this post closed, drawn again — counted, with no name or word.)
-    if (superseded.length > 0) {
-      deps.log.info({ metric: "errand_person_superseded", at: "post", n: superseded.length }, "older person cards closed by a new card's post");
-      await afterSuperseded(deps, superseded);
-    }
   } else if (outcome === "redrafted") {
     // The rewrite owed is queued in A's own conversation, in a transaction of its own (L1: never under S's row): its row, then `takeOwed`.
     // A crash before leaves the marker for the next run end there or the sweep (A12).
@@ -394,12 +385,30 @@ export async function endThread(deps: PostDeps, errandId: string, byId: string):
   const s = head.conversationId;
   let ended: EndedRuns | null = null;
   let queued: QueuedTurn | null = null;
+  let changed = false;
   const outcome = await deps.db.tx(async (t): Promise<"ended" | "not_found"> => {
+    ended = null;
+    queued = null;
+    changed = false;
     await lockConversation(t, s);
     await lockAgents(t, [head.initiatorId, head.targetId]);
     const e = await lockErrand(t, errandId);
-    // (One life: a settled person card is a closed card — R2 B's `settled` ending is gone with `endErrand`'s option.)
-    if (!e || e.conversationId !== s || e.state !== "open") return "not_found";
+    if (!e || e.conversationId !== s) return "not_found";
+    // One life (§1): A's 结束 on a person card asks R-open under these locks — open → THE close (cancelled by A; one final iff P said
+    // something unreported; a supplement not yet posted told); due to close otherwise (its deadline, …) → closed as R-open says, and A's
+    // 结束 finds it closed; closed → nothing.
+    if (isPerson(e)) {
+      const open = await personOpen(t, e, (deps.now ?? Date.now)(), deps);
+      const how = open === "ok" ? { reason: "cancelled" as const, by: byId } : "close" in open ? open.close : null;
+      const closed: Closed | null = how === null || byId !== e.ownerId ? null : await closePerson(t, e, how, { built: deps.built ?? BUILT });
+      if (closed !== null) {
+        ended = closed.ended;
+        queued = closed.queued;
+        changed = true;
+      }
+      return open === "ok" && closed !== null ? "ended" : "not_found";
+    }
+    if (e.state !== "open") return "not_found";
     ended = await endErrand(t, errandId, "cancelled", { by: byId, ...(deps.built ? { built: deps.built } : {}) });
     // Milestone 2 (D12; S2 fix round 2, #1): the closing's obligations and B's line in End's own transaction — nothing until built. B's line
     // is the actor's (S4 K3): A pressed → `ended_b` (「{A} 结束了这次对话。」); B pressed → `ended_self` (「已结束。」, as A reads its own).
@@ -408,7 +417,7 @@ export async function endThread(deps: PostDeps, errandId: string, byId: string):
     queued = await takeFinals(t, errandId, queueClamp(deps.config.errands.turnsPerSide, deps.built ?? BUILT, deps.config.errands.lifetimeHours));
     return "ended";
   });
-  if (outcome === "ended") {
+  if (outcome === "ended" || changed) {
     await republishCards(deps, errandId);
     deps.afterCommit?.(errandId, { ended, queued });
   }

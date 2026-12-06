@@ -5,14 +5,13 @@ import type { Tx } from "../db.ts";
 import { lockPairs, orderedPair } from "../social/pair.ts";
 import { type AskDeps, lockInstruction } from "./ask.ts";
 import { type AskRecord, storeRecord } from "./askback.ts";
-import { BUILT, extensionsBuilt } from "./basis.ts";
-import { bumpCard, storeAskNames } from "./deliver.ts";
+import { extensionsBuilt } from "./basis.ts";
+import { storeAskNames } from "./deliver.ts";
 import { latestReportOf, stageExtension } from "./extension.ts";
 import { threadsReached } from "./limits.ts";
 import { personReach } from "./person-reach.ts";
-import { openToPerson } from "./person-thread.ts";
 import type { Decision } from "./resolve.ts";
-import { addDelivery, lockErrand, reopenSettled } from "./store.ts";
+import { addDelivery, lockErrand } from "./store.ts";
 import type { StoredOutcome } from "./types.ts";
 
 /**
@@ -158,29 +157,12 @@ export const askPerson: AskPerson = async (deps, ask) => {
     if (live !== undefined && (live.state === "drafting" || live.state === "holding")) return { state: "held" };
     if (live !== undefined && (live.state !== "open" || !extensionsBuilt(deps.built))) return { state: "unavailable" };
     const now = new Date();
-    // Task R3 A1 (tester's s07): a turn bound to the report of X's card to P that X SETTLED and P can still answer (`openToPerson`: inside
-    // its lifetime, A's one reply target to P — the predicate P's reply route uses) is a SUPPLEMENT on that card, never a new card: the card
-    // is reopened (`reopenSettled`, as P's reply reopens it) and the supplement staged on it, held for its preview as every supplement to a
-    // person. Only a card really closed (ended, past its lifetime, no longer the reply target) leads to a new card, below.
-    const settled =
-      live === undefined && ask.bound !== undefined && extensionsBuilt(deps.built) ? await lockErrand(t, ask.bound.errandId) : null;
-    const reopen =
-      settled !== null && settled.state === "done" && settled.ownerId === ask.ownerId && settled.initiatorId === ask.agentId && settled.targetId === ask.personId &&
-      (await openToPerson(t, settled, config.errands.lifetimeHours, now.getTime()));
-    if (live === undefined && !reopen && (await threadsReached(t, config, ask.ownerId, ask.personId, now))) return { state: "limit" };
+    // (One life, §5: a card is open or it is closed — a closed card is never reopened by a turn bound to its report: that turn makes a new
+    // card, below. R3 A1's reopen is gone.)
+    if (live === undefined && (await threadsReached(t, config, ask.ownerId, ask.personId, now))) return { state: "limit" };
 
-    const thread = live === undefined ? (reopen ? settled : null) : await lockErrand(t, live.id);
+    const thread = live === undefined ? null : await lockErrand(t, live.id);
     await lockAccounts(t, [ask.ownerId]);
-    if (thread !== null && reopen) {
-      if ((await stageExtension(t, thread, { callSeqs: ask.callSeqs, reportId: await latestReportOf(t, thread.id) })) === "pending") return { state: "held" };
-      await reopenSettled(t, thread.id);
-      await bumpCard(t, thread.id, deps.built ?? BUILT);
-      // (The record says what it answers only for a NEW card's opening: a supplement is of the card itself.)
-      const { answers: _answers, ...record } = ask.record;
-      await storePersonInstruction(t, { ...ask, record }, { outcome: "extended", errandId: thread.id, revision: thread.revision + 1 });
-      wrote = true;
-      return { state: "extended", errandId: thread.id };
-    }
     if (thread !== null) {
       if (thread.state !== "open") return { state: "unavailable" };
       // (Task R2 D: a supplement not yet posted — held for the owner's look — is `held` too.)

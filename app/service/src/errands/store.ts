@@ -264,43 +264,7 @@ export function answeredSql(e: string): string {
               and (${e}.end_reason is null or ${e}.end_reason = 'expired'))`;
 }
 
-/**
- * Task R1b: a settled person card opened again by P's tagged reply (person-thread.ts, in the reply's transaction, under the errand's row):
- * `open`, X's turn next (`countMessage` passes it), not idle, its settling's marks (`provisional`, `fuse`) cleared. `end_seq` is KEPT: an
- * open errand has none otherwise, so it marks the card as one X settled before (a later post owes a `late` report, engine.ts; 不回答
- * settles it again), and it stays where the first final ended — a later report (`late`) covers what came after it. (Task R2 B: A's side
- * reads the card as it is — open.) The card's version is raised by
- * the caller (`bumpCard`). Here, with every other write of an errand's state (I3 step 7).
- */
-export async function reopenSettled(t: Tx, errandId: string): Promise<void> {
-  await t.query(
-    "update errands set state = 'open', next_side = null, idle_since = null, provisional = false, fuse = null where id = $1 and state = 'done' and target_id = target_owner_id",
-    [errandId],
-  );
-}
-
-/**
- * Task R3 A (tester's s07: one reply target per friend at any moment): person card `errandId`, SETTLED (`done`) and still inside its
- * lifetime, is closed because a newer question to the same friend takes its place — a newer card of the owner's posted (opening.ts
- * `postToPerson`), or a newer card found answerable where P's reply is admitted (person-thread.ts `personSend`). `ended`, reason
- * `cancelled`, ended by its owner (A's card reads the ended wording; P's card 「这个问题已经结束」); everything owed dropped and its runs
- * halted (a final or late report not yet written is not written: the new question takes its place). NO line and NO report for it, `end_seq`
- * kept (no new endpoint: nothing more is reported). The caller holds the errand's row and the (A, P) pair lock; the cards are republished
- * after commit by the caller. Null, writing nothing, when it is not a settled person card.
- */
-export async function closeSuperseded(t: Tx, errandId: string): Promise<EndedRuns | null> {
-  const { rows } = await t.query<{ id: string }>(
-    `update errands set state = 'ended', end_reason = 'cancelled', end_cause = null, end_side = null, ended_by = owner_id, ended_at = now(),
-            next_side = null, listening_until = null, consulting = null
-      where id = $1 and state = 'done' and ${PERSON_SQL}
-      returning id`,
-    [errandId],
-  );
-  if (rows.length === 0) return null;
-  await t.query("delete from errand_owed where errand_id = $1", [errandId]);
-  await bumpVersion(t, errandId);
-  return haltRuns(t, errandId);
-}
+// (One life, §7: R1b's `reopenSettled` and R3's `closeSuperseded` are gone — a person card is never reopened nor superseded.)
 
 /**
  * One life (docs/design/2026-12-08-person-card-one-life.md §1, §6): SQL on errand row `e` (an alias) of a PERSON card — how it closed, the

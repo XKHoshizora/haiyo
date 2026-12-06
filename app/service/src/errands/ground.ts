@@ -4,8 +4,9 @@ import type { Queryable, Tx } from "../db.ts";
 import { reach, type Reach } from "../social/reach.ts";
 import { readRecord } from "./askback.ts";
 import type { Built } from "./built.ts";
+import { closePerson } from "./person-close.ts";
 import { personReach } from "./person-reach.ts";
-import { endClosed, endErrand } from "./store.ts";
+import { endClosed, lockErrand } from "./store.ts";
 import type { ErrandRow } from "./types.ts";
 
 /**
@@ -59,6 +60,12 @@ export async function errandReach(
  * cause `unreachable`, side `target` (A reads the neutral 「联系不上 {P}」, whatever failed), as every lost way to P ends.
  */
 export async function endWayClosed(t: Tx, e: Pick<ErrandRow, "id" | "initiatorId" | "targetId" | "targetKind">, built?: Built): Promise<EndedRuns | null> {
-  if (e.targetKind === "person") return endErrand(t, e.id, "unavailable", { cause: "unreachable", side: "target", ...(built ? { built } : {}) });
+  if (e.targetKind === "person") {
+    // (One life, §1: a person card closes through THE close — its supplement told, one final iff P said something unreported. The
+    // caller holds S's row, X's and the errand's.)
+    const row = await lockErrand(t, e.id);
+    if (row === null) return null;
+    return (await closePerson(t, row, { reason: "unavailable", cause: "unreachable", side: "target" }, built ? { built } : {}))?.ended ?? null;
+  }
   return endClosed(t, e, built);
 }

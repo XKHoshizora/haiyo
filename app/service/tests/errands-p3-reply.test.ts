@@ -406,7 +406,8 @@ describe("不回答 (POST /api/errands/:id/decline)", () => {
     const late = await openCard({ person: lin });
     await db.query("update errands set opened_at = now() - make_interval(hours => $2 + 1), person_last_at = now() - make_interval(hours => $2 + 1) where id = $1", [late.id, app.deps.config.errands.lifetimeHours]);
     expect((await decline(lin, late.id)).json).toEqual({ error: "errand_closed" });
-    expect((await errandRow(late.id)).state).toBe("open");
+    // (One life, §1/§9: past its deadline the card is closed to every act — and the act that finds it closes it by its deadline.)
+    expect(await errandRow(late.id)).toMatchObject({ state: "ended", end_reason: "expired", end_cause: "no_reply" });
     // An Agent errand, by its target owner.
     const b = await signUp(app, "bob");
     await befriend(app, a, b);

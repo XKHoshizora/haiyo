@@ -7,6 +7,7 @@ import type { EndedRuns } from "../agents/group-leave.ts";
 import { discoverableSql, reachSql } from "../social/reach.ts";
 import { pastLifetime } from "./engine.ts";
 import { endWayClosed, errandReach } from "./ground.ts";
+import { closePerson, personOpen } from "./person-close.ts";
 import { personReplyNewer, tagMessage } from "./person-thread.ts";
 import { basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, toPersonBuilt, type Built } from "./basis.ts";
 import { bumpCard, markCardPush, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
@@ -347,6 +348,11 @@ async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string
     // (R7x, finding 8: `reveals` that could not run is no hit — `unavailable (judge)`, A reading §4's `privacy_spent`, as a step's
     // `no_count` (agents/conversation.ts `errandRefusal`). The closing is the base action's (`built`: both finals owed, B told
     // `peer_stopped` — store.ts `targetLineOf` for both endings), so no second `closeOpenedErrand` here.)
+    // (One life: a person card's privacy stop is a real close — §1's table, through `closePerson`.)
+    if (isPerson(e)) {
+      const how = cause === "hit" ? { reason: "private" as const } : { reason: "unavailable" as const, cause: "judge" as const, line: "privacy_spent" as const };
+      return { ended: (await closePerson(t, e, how, { built }))?.ended ?? null };
+    }
     const out =
       cause === "hit"
         ? await endErrand(t, e.id, "private", { built })
@@ -422,6 +428,16 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       const { s, e } = await lockPost(t, head);
       if (!e || e.state !== "open" || s === null || e.conversationId !== s || e.revision !== revision) return "refused";
       if (!(await stillRunning(t, runId, e, s, revision))) return "refused";
+      // One life (§1, ⚠ task 3): a supplement to a PERSON is held only while R-open says so — halted: nothing; due to close: closed here.
+      if (isPerson(e)) {
+        const open = await personOpen(t, e, Date.now(), deps);
+        if (open !== "ok") {
+          await markRun(t, runId, "errand_ended");
+          if (!("close" in open)) return "refused";
+          ended = (await closePerson(t, e, open.close, { built }))?.ended ?? null;
+          return "ended";
+        }
+      }
       // Fix round 1, #2: the switches and X's way to Y, under the locks (as every post of the thread: conversation.ts `errandRefusal`).
       if (!E.enabled || !deps.config.social.enabled || (e.targetOwnerId !== e.ownerId && !E.crossOwner)) {
         await markRun(t, runId, "access_ended");
@@ -581,6 +597,14 @@ export async function postHeldSupplement(
       if ((await cardVersion(t, e.id)) !== press.version) return "not_holding";
     } else if (held.until.getTime() > now) return "early";
     const revision = e.revision;
+    // One life (§1, ⚠ task 3): the held supplement posts only while R-open says so — halted: nothing (its close removes it); due to close
+    // (its deadline, P's way, X's side, a switch): closed here through `closePerson`, the supplement removed and told.
+    const open = await personOpen(t, e, now, deps);
+    if (open !== "ok") {
+      if (!("close" in open)) return "not_holding";
+      ended = (await closePerson(t, e, open.close, { built }))?.ended ?? null;
+      return "unavailable";
+    }
     if (!E.enabled || !deps.config.social.enabled) {
       ended = await endErrand(t, e.id, "unavailable", { cause: "switch", built });
       return "unavailable";

@@ -8,6 +8,7 @@ import { closingOf, fuseReached, pastLifetime, takeFinals, postTurn, routeCounte
 import { guardHit, guardState } from "../errands/guard.ts";
 import type { Route, RouteChecks } from "../errands/seams.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
+import { closePerson, personOpen } from "../errands/person-close.ts";
 import { personReplyNewer, tagMessage } from "../errands/person-thread.ts";
 import { claimTurn, endErrand, errandOfRun, isPerson, lockErrand, personSql } from "../errands/store.ts";
 import type { ErrandStep, QueuedTurn } from "../errands/types.ts";
@@ -856,6 +857,17 @@ async function errandRefusal(
     await mark("errand_ended");
     return { refused: "errand_ended" };
   }
+  // One life (§1, ⚠ task 3): X's post on a PERSON card asks R-open under the post's locks (S, X, the errand), the clock read after them —
+  // a halted card posts nothing (whatever its run was told); one due to close (its deadline, P's way, X's side, a switch) is closed here
+  // through `closePerson` and nothing is posted.
+  if (isPerson(e)) {
+    const open = await personOpen(t, e, Date.now(), { config });
+    if (open !== "ok") {
+      await mark("errand_ended");
+      const closed = "close" in open ? await closePerson(t, e, open.close, built ? { built } : {}) : null;
+      return closed === null ? { refused: "errand_ended" } : { refused: "errand_ended", ended: { errandId: e.id, ended: closed.ended, queued: closed.queued } };
+    }
+  }
   if (!config.errands.enabled || !config.social.enabled || (e.targetOwnerId !== e.ownerId && !config.errands.crossOwner)) {
     await mark("access_ended");
     return { refused: "access_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "unavailable", { cause: "switch", ...closingOf(built) }) } };
@@ -923,6 +935,12 @@ async function errandRefusal(
     }
     if (step.verdict !== "clean" || guardHit(step.text, held.items)) {
       await mark("errand_ended");
+      // (One life: a person card's privacy stop is a real close — §1's table, through `closePerson`.)
+      if (isPerson(e)) {
+        const how = step.verdict === "no_count" ? { reason: "unavailable" as const, cause: "judge" as const, line: "privacy_spent" as const } : { reason: "private" as const };
+        const closed = await closePerson(t, e, how, built ? { built } : {});
+        return { refused: "errand_ended", ended: { errandId: e.id, ended: closed?.ended ?? null, queued: closed?.queued ?? null } };
+      }
       // (R2 fix round 2, F3: A's judge count used up — §4: A is told `privacy_spent`, the reason and cause milestone 1's opening ends with.)
       const ended =
         step.verdict === "no_count"

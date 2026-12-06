@@ -120,6 +120,7 @@ import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { stepCovered } from "../errands/limits.ts";
+import { closePerson, personOpen } from "../errands/person-close.ts";
 import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, personSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
 import { onSnapshot } from "../db.ts";
@@ -1387,6 +1388,18 @@ export class DbAgentPort implements AgentPort {
    * `ended`: what that ending did, for after commit (`afterErrand`).
    */
   private async errandAdmits(t: Tx, run: RunTicket, state: RunState, errand: ErrandRow | null, read: boolean): Promise<{ end: RunEnd; ended: ErrandNext | null } | null> {
+    // One life (§1): work on an OPEN person card in its S (a step, a supplement, an interim) is admitted only while R-open says so — a
+    // halted card admits nothing; one due to close (its deadline, P's way, X's side, a switch) is closed here, under the run's locks (S,
+    // X, the errand), through `closePerson`. (A final runs on a closed card: never asked.)
+    if (errand !== null && isPerson(errand) && errand.state === "open" && errand.conversationId === run.conversationId) {
+      const open = await personOpen(t, errand, Date.now(), this.deps);
+      if (open !== "ok") {
+        await t.query("update agent_runs set interrupted = coalesce(interrupted, 'errand_ended') where id = $1", [run.id]);
+        const closed = "close" in open ? await closePerson(t, errand, open.close, this.deps.built ? { built: this.deps.built } : {}) : null;
+        this.deps.log.info({ metric: "errand_access_ended", at: "begin", why: "closed" }, "errand run: refused at its begin; the person card is closed");
+        return { end: { status: "cancelled", error: "errand_ended" }, ended: closed === null ? null : { errandId: errand.id, ended: closed.ended, queued: closed.queued } };
+      }
+    }
     const access = await errandAccess(t, this.deps.config, run, state, errand, read, this.deps.built);
     if (access === "ok") return this.fuseAtAdmission(t, run, state, errand);
     if (access === "no_access" || errand === null) return { end: ACCESS_ENDED, ended: null };

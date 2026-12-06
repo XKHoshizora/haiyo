@@ -3,6 +3,7 @@ import { dropRefusedCalls, dropWaiting, lockActiveRuns, RUN_COLUMNS, standingCal
 import { refusedInGroup } from "../agents/refusal.ts";
 import type { Built } from "../errands/basis.ts";
 import { reportsBuilt } from "../errands/engine.ts";
+import { haltPerson } from "../errands/person-close.ts";
 import { endUnreachable } from "../errands/person-reach.ts";
 import { endOrHalt } from "../errands/store.ts";
 import type { Config } from "../config.ts";
@@ -381,6 +382,16 @@ export async function interruptOthersRuns(t: Tx, agentId: string, built?: Built)
       [agentId],
     )
   ).rows.map((r) => r.id);
+  // One life (H1): every live card of this Agent to a PERSON, locked with them (before any run row) — halted below (`haltPerson`: X's
+  // own side, `declined`, as opening.ts ends a disabled X's card; A reads `unavailable_self`) and closed after commit, or by the sweep.
+  const persons = (
+    await t.query<{ id: string }>(
+      `select e.id from errands e
+        where e.initiator_id = $1 and e.target_id = e.target_owner_id and e.state in ('drafting', 'holding', 'open') and not (e.id = any($2::uuid[]))
+        order by e.id for update of e`,
+      [agentId, errandsHit],
+    )
+  ).rows.map((r) => r.id);
   // Those rows only: a run made active after the lock meets the disable at its begin (`refusedInGroup`, `runAccess`; T2 fix 3, S2).
   const ids = await lockActiveRuns(t, "r.agent_id = $1 and r.purpose = 'reply' and r.lane in ('others', 'proactive')", [agentId]);
   const queued = await t.query<RunRow & { conversation_id: string; owner_id: string; errand_id: string | null }>(
@@ -398,10 +409,18 @@ export async function interruptOthersRuns(t: Tx, agentId: string, built?: Built)
   );
   // Someone else's calls waiting for it go (A-4 review m2); the owner's own wait on. After the run rows, in their key's order.
   await dropWaiting(t, "r.agent_id = $1 and r.lane <> 'own'", [agentId]);
-  const idle = [...queued.rows.map((r) => ({ agentId, conversationId: r.conversation_id })), ...(errandEnded.idle ?? [])];
+  const halted: EndedRuns = { cancelled: [], running: [], idle: [] };
+  for (const id of persons) {
+    const h = await haltPerson(t, id, { reason: "declined", side: "initiator" });
+    if (h === null) continue;
+    halted.cancelled.push(...h.cancelled);
+    halted.running.push(...h.running);
+    halted.idle!.push(...(h.idle ?? []));
+  }
+  const idle = [...queued.rows.map((r) => ({ agentId, conversationId: r.conversation_id })), ...(errandEnded.idle ?? []), ...halted.idle!];
   return {
-    cancelled: [...queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId: r.conversation_id, run: toWireRun(r) })), ...errandEnded.cancelled],
-    running: [...running.rows.map((r) => r.id), ...errandEnded.running],
+    cancelled: [...queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId: r.conversation_id, run: toWireRun(r) })), ...errandEnded.cancelled, ...halted.cancelled],
+    running: [...running.rows.map((r) => r.id), ...errandEnded.running, ...halted.running],
     ...(idle.length > 0 ? { idle } : {}),
   };
 }

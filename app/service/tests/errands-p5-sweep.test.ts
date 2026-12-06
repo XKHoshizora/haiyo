@@ -280,13 +280,16 @@ describe("3. every cross-owner extra is off for a person — at each ending", ()
     await nothingForP(id, s, inS);
   });
 
-  test("unreachable (P unfriends A, after a reply): no final, A reads unreachable; nothing for P", async () => {
+  // (One life, §1 and H5: every close owes one final iff P said something no report covers — an unreachable close after P's reply too.
+  // The unfriending halts the card; its AfterCommit closes it.)
+  test("unreachable (P unfriends A, after a reply): X's final only, A reads unreachable; nothing for P", async () => {
     const { id, s } = await openCard();
     await reply(id, s);
     const inS = await count("messages where conversation_id = $1", [s]);
     expect((await api(app, zhou, "DELETE", `/api/friends/${a.id}`)).status).toBe(200);
+    await app.deps.errands.idle();
     expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "unreachable" });
-    expect(await obligations(id)).toEqual([]);
+    expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
     expect((await linesOf(id)).map((l) => l.code)).toEqual(["unreachable"]);
     await nothingForP(id, s, inS);
   });

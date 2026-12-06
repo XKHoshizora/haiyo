@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { Config } from "../src/config.ts";
 import { ensureSocial } from "../src/conversations/store.ts";
 import { BUILT, queueClamp, type Built } from "../src/errands/basis.ts";
+import { endDeferred } from "../src/errands/deferred.ts";
 import { deliver, ownerCardOf, storeAskNames } from "../src/errands/deliver.ts";
 import { runEnded } from "../src/errands/engine.ts";
 import { postOpening, recordAccepted, type PostDeps } from "../src/errands/opening.ts";
@@ -248,7 +249,7 @@ describe("E — the switches at admission", () => {
     }
   }
 
-  test("crossOwner off: P's tagged send is errand_closed with nothing stored; /decline is errand_closed and the card stays open", async () => {
+  test("crossOwner off: P's tagged send is errand_closed with nothing stored; /decline is errand_closed and the card is closed (switch)", async () => {
     const { id, s } = await openCard();
     const inS = await count("messages where conversation_id = $1", [s]);
     await crossOwnerOff(async () => {
@@ -259,7 +260,8 @@ describe("E — the switches at admission", () => {
     });
     expect(await count("messages where conversation_id = $1", [s])).toBe(inS);
     expect(await runsOf(id)).toEqual([]);
-    expect((await errandRow(id)).state).toBe("open");
+    // (One life, §1: a switch off is a reason R-open closes the card for — the refused act closes it, as a sweep would.)
+    expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "switch" });
   });
 });
 
@@ -335,8 +337,12 @@ describe("I — one lock order for the outside endings", () => {
     const [b, u] = await Promise.allSettled([block, unfriending]);
     expect([b.status, b.status === "rejected" ? String((b as PromiseRejectedResult).reason) : ""]).toEqual(["fulfilled", ""]);
     expect([u.status, u.status === "rejected" ? String((u as PromiseRejectedResult).reason) : ""]).toEqual(["fulfilled", ""]);
+    // (One life, §1: each change halts the card; the AfterCommit's `endDeferred` closes it once — made here as the app makes it.)
+    await endDeferred({ db, built: BUILT }, id);
+    await endDeferred({ db, built: BUILT }, id);
     expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "unreachable" });
-    expect(await count("agent_runs where errand_id = $1 and status in ('queued', 'running')", [id])).toBe(0);
+    // (One life, H5: P had replied — the close queues X's final; no step of X's stands.)
+    expect(await count("agent_runs where errand_id = $1 and status in ('queued', 'running') and errand_step = 'step'", [id])).toBe(0);
     expect(await count("errand_deliveries where errand_id = $1 and kind = 'line'", [id])).toBe(1);
   });
 });
