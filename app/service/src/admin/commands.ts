@@ -9,7 +9,7 @@ import { AUDIT_ID, CASE_REF, REASON_CATEGORIES, logSecurity, reconcile, witness,
 import type { OperatorAuth } from "./auth.ts";
 import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
 import { bindOperation, inputHash, storeReceipt, type Receipt } from "./operations.ts";
-import { can } from "./permissions.ts";
+import { can, type Role } from "./permissions.ts";
 import { CommandRefused, type Command, type CommandContext, type CommandResult, type Registry } from "./registry.ts";
 import { consumeProof, requireOperator, type OperatorSession } from "./sessions.ts";
 
@@ -22,7 +22,8 @@ export type { Command, CommandContext, CommandResult, Registry };
  * `{operationId, input, reasonCategory, caseRef?}`. The actor and their role come from the session (`requireOperator`, all three clocks),
  * never from the request. In order:
  *  1. the envelope (strict), the reason the command takes, the command's ONE permission (`can`), its strict input schema;
- *  2. ONE transaction: the operation id bound to operator + command + target + input hash (`bindOperation`) — a stored receipt is returned
+ *  2. ONE transaction: the session, its operator and the role read AGAIN (a session ended or a permission taken away since the request
+ *     came in refuses here, before any receipt or effect); the operation id bound to operator + command + target + input hash (`bindOperation`) — a stored receipt is returned
  *     as it is (the permission was just rechecked), a mismatch refused —; for a `money` / `stops-someone` command the factor proof made for
  *     this operation id within 5 minutes, spent (`consumeProof`); the command's `run` on that transaction; its audit row; its receipt;
  *     its security-log row. The effect, the receipt and the audit row commit together, or not at all;
@@ -98,9 +99,11 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
   // (A uuid column stores `ABC…` as `abc…`; a hash made over the other spelling would never recompute.)
   let operationId: string | null = typeof given.operationId === "string" && UUID.test(given.operationId.toLowerCase()) ? given.operationId.toLowerCase() : null;
 
+  // The role the rows record: the session's as admitted, then the one read again inside the command's transaction.
+  let role: Role = s.role;
   const refuse = async (status: number, code: string): Promise<DispatchOutcome> => {
     const row = await env.db.tx(async (t) => {
-      const r = await writeAudit(t, { operationId, actor: s.operatorId, role: s.role, command: command.name, outcome: code, targetIds: [], reasonCategory: null, caseRef: null, fields: {} });
+      const r = await writeAudit(t, { operationId, actor: s.operatorId, role, command: command.name, outcome: code, targetIds: [], reasonCategory: null, caseRef: null, fields: {} });
       await logSecurity(t, { event: "command", code, operatorId: s.operatorId, auditId: r.id, ip: meta.ip, userAgent: meta.userAgent });
       return r;
     });
@@ -122,21 +125,36 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
   const opId = operationId;
 
   const after: Array<() => void | Promise<void>> = [];
-  const ctx: CommandContext = { operatorId: s.operatorId, role: s.role, sessionId: s.sessionId, operationId: opId, reasonCategory, caseRef, afterCommit: (fn) => void after.push(fn) };
   let done: { row: AuditRow; receipt: Receipt; replayed: boolean; once?: Record<string, string> };
   try {
     done = await env.db.tx(async (t) => {
+      // Authority, read again INSIDE the transaction of the effect: the session must still exist (its row is held against a concurrent
+      // end — a recovery, a reset, a disabling, a sign-out — until this commits), its operator must not be disabled, and the role as it
+      // is NOW must hold the permission. What `requireOperator` saw when the request came in decides nothing here.
+      const live = (
+        await t.query<{ role: Role; disabled: boolean }>(
+          `select o.role, o.disabled_at is not null as disabled
+             from operator_sessions s join operators o on o.id = s.operator_id
+            where s.session_id = $1 and s.operator_id = $2 and not s.enrolment_only
+              for key share of s`,
+          [s.sessionId, s.operatorId],
+        )
+      ).rows[0];
+      if (!live || live.disabled) throw new CommandRefused(401, "unauthenticated");
+      role = live.role;
+      if (!can(role, command.permission)) throw new CommandRefused(403, "forbidden");
+      const ctx: CommandContext = { operatorId: s.operatorId, role, sessionId: s.sessionId, operationId: opId, reasonCategory, caseRef, afterCommit: (fn) => void after.push(fn) };
       const bound = await bindOperation(t, { operationId: opId, operatorId: s.operatorId, command: command.name, target, inputHash: inputHash(input, reasonCategory, caseRef) });
       if (bound.kind === "mismatch") throw new CommandRefused(409, "operation_mismatch");
       if (bound.kind === "replay") {
-        const row = await writeAudit(t, { operationId: opId, actor: s.operatorId, role: s.role, command: command.name, outcome: "replayed", targetIds: [], reasonCategory: null, caseRef: null, fields: {} });
+        const row = await writeAudit(t, { operationId: opId, actor: s.operatorId, role, command: command.name, outcome: "replayed", targetIds: [], reasonCategory: null, caseRef: null, fields: {} });
         await logSecurity(t, { event: "command", code: "replayed", operatorId: s.operatorId, auditId: row.id, ip: meta.ip, userAgent: meta.userAgent });
         return { row, receipt: bound.receipt, replayed: true };
       }
       if (command.danger !== "normal" && !(await consumeProof(t, s.sessionId, opId))) throw new CommandRefused(403, "proof_required");
       const out = await command.run(t, ctx, input);
       checkResult(command, out);
-      const row = await writeAudit(t, { operationId: opId, actor: s.operatorId, role: s.role, command: command.name, outcome: "ok", targetIds: out.targetIds, reasonCategory, caseRef, fields: out.fields });
+      const row = await writeAudit(t, { operationId: opId, actor: s.operatorId, role, command: command.name, outcome: "ok", targetIds: out.targetIds, reasonCategory, caseRef, fields: out.fields });
       const receipt: Receipt = { operationId: opId, command: command.name, at: row.at.toISOString(), auditId: row.id, result: out.result };
       await storeReceipt(t, opId, row.id, receipt);
       await logSecurity(t, { event: "command", code: "ok", operatorId: s.operatorId, auditId: row.id, ip: meta.ip, userAgent: meta.userAgent });

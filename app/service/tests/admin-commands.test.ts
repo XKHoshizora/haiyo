@@ -342,6 +342,27 @@ describe("a dangerous command needs a factor proof made for its operation id wit
   const sessionOf = (owner: Owner) => requireOperator(app.operatorAuth!, db, { headers: { cookie: owner.b.cookie } } as never);
   const meta = { ip: "203.0.113.9", userAgent: "haiyo-cli" };
 
+  it("authority is read again INSIDE the command's transaction: a session ended, an operator disabled or a role taken away after the request was admitted makes nothing and hands out no receipt", async () => {
+    const owner = await enrolledOwner(app, db);
+    const kept = createBody();
+    expect(await dispatch(env(), COMMANDS, await sessionOf(owner), "invite.create", kept, meta)).toMatchObject({ status: 200 });
+    // Admitted as the owner (`stale`), then — before the command's transaction — the role is taken away.
+    const stale = await sessionOf(owner);
+    await db.query("update operators set role = 'support' where id = $1", [owner.operatorId]);
+    expect(await dispatch(env(), COMMANDS, stale, "invite.create", createBody(), meta)).toMatchObject({ status: 403, body: { error: "forbidden" } });
+    expect(await dispatch(env(), COMMANDS, stale, "invite.create", kept, meta)).toMatchObject({ status: 403, body: { error: "forbidden" } });
+    expect((await audit()).filter((r) => r.outcome === "forbidden").map((r) => r.role)).toEqual(["support", "support"]);
+    // … the operator is disabled (their sessions not yet swept away).
+    await db.query("update operators set role = 'owner', disabled_at = now() where id = $1", [owner.operatorId]);
+    expect(await dispatch(env(), COMMANDS, stale, "invite.create", createBody(), meta)).toMatchObject({ status: 401, body: { error: "unauthenticated" } });
+    // … the session is ended (a recovery, a reset, a sign-out elsewhere).
+    await db.query("update operators set disabled_at = null where id = $1", [owner.operatorId]);
+    await db.query("delete from operator_auth.session");
+    expect(await dispatch(env(), COMMANDS, stale, "invite.create", createBody(), meta)).toMatchObject({ status: 401, body: { error: "unauthenticated" } });
+    expect(await dispatch(env(), COMMANDS, stale, "invite.create", kept, meta)).toMatchObject({ status: 401, body: { error: "unauthenticated" } });
+    expect(await invites()).toHaveLength(1);
+  });
+
   it("without a proof: 403 proof_required, a code row, no effect; with a proof for another id: refused; with its own: done, once; an old one: refused", async () => {
     effects.length = 0;
     const owner = await enrolledOwner(app, db);
