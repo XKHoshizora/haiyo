@@ -225,9 +225,11 @@ export async function decideContinue(deps: ContinueDeps, at: { friendshipId: str
  * held; the friendship's next): once the chat's last `FRIENDS.fuse` messages are ALL the Agents' (no owner wrote among them), the
  * friendship is fused — nothing more is queued or posted there (`friendSpeaks`), START skips it — and ONE notice says so
  * (`friend_chat_fused`), returned to be published. An owner's message lifts it (runs.ts `ownerInFriendChat`). Null: not fused now, or
- * fused already. Never the designed stop: CONTINUE is.
+ * fused already. Never the designed stop: CONTINUE is. (And START's pace: every post makes the pair quiet from now.)
  */
 export async function fuseAfterPost(t: Tx, config: Pick<Config, "friends">, chat: { friendshipId: string; conversationId: string; agentId: string }): Promise<StoredMessage | null> {
+  // A message was posted: the pair is quiet from now (START's pace begins again), and a START lease in flight is void.
+  await t.query("update agent_friendships set start_due_at = now(), start_backoff = 0, start_lease_until = null, start_lease_token = null where id = $1", [chat.friendshipId]);
   const run = await t.query<{ agents: number; n: number }>(
     `select count(*) filter (where p.kind = 'agent')::int as agents, count(*)::int as n
        from (select m.sender_id from messages m where m.conversation_id = $1 and m.kind in ('text', 'file') order by m.seq desc limit $2) last

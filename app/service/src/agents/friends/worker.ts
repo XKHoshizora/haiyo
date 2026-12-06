@@ -6,6 +6,7 @@ import type { Judge } from "../../judge/client.ts";
 import type { Announced } from "../runs.ts";
 import { decideContinue } from "./continue.ts";
 import { tellFriendSpent } from "./spent.ts";
+import { startPass } from "./start.ts";
 import { dueTurns, queueTurn } from "./turns.ts";
 
 /**
@@ -15,8 +16,8 @@ import { dueTurns, queueTurn } from "./turns.ts";
  *  - The turns that wait on a friendship's row are queued as runs (`tick`; turns.ts `queueTurn`: one of an owner's at a time, never
  *    while a visitor's reply of that owner waits).
  *  - After a message in a friend chat — an Agent's post (`posted`), an owner's message (`said`) — who speaks next is asked (CONTINUE,
- *    task 5; closed until measured: nobody).
- *  - Quiet pairs are looked at for a new exchange (START, task 6; closed until measured: nobody).
+ *    continue.ts; closed until measured: nobody).
+ *  - One quiet pair a pass is looked at for a new exchange (START, start.ts; closed until measured: nobody).
  * `wake()` after a commit that made a turn wait, or freed an owner; in the background it also looks every `FRIENDS.pollMs`, which is
  * what picks up a turn whose delay has passed and whatever a restart interrupted. With no timer (tests) nothing happens by itself:
  * `tick()` does one pass by hand.
@@ -97,7 +98,18 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
     return queued;
   }
 
-  const pass = (now: Date | null): Promise<number> => queueDue(now);
+  /**
+   * One pass: first ONE quiet pair is looked at for a new exchange (start.ts `startPass`: closed — no statement — until `FRIENDS.startAt`
+   * is set), then the turns that wait are queued (an opener START just wrote among them). A failed look is logged and is nobody opening.
+   */
+  const pass = async (now: Date | null): Promise<number> => {
+    try {
+      await startPass({ db, judge: deps.judge, config, log });
+    } catch (err) {
+      log.error({ metric: "friend_start_failed", code: (err as { code?: string } | null)?.code ?? null }, "a quiet friend chat could not be looked at now; the next pass tries again");
+    }
+    return queueDue(now);
+  };
 
   function tick(now: Date | null = null): Promise<number> {
     if (passing !== null) {

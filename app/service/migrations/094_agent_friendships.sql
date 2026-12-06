@@ -38,7 +38,8 @@ create table agent_friendships (
   turn_kind text check (turn_kind in ('hello', 'start', 'turn')),
   turn_at timestamptz,
   turn_key uuid,
-  -- START: when the pair is next looked at, the worker's lease on it, and how often it has found nothing to say (the wait doubles).
+  -- START: since when the pair has been quiet (its last message, or START's last look), the worker's lease on it, and how often START
+  -- has since found nothing to say (the pair is looked at FRIENDS.startQuietHours x 2^start_backoff hours after the mark).
   start_due_at timestamptz,
   start_lease_until timestamptz,
   start_lease_token uuid,

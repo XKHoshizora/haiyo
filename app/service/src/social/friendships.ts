@@ -144,14 +144,14 @@ async function goLive(t: Tx, row: FriendRow | null, asker: Party, other: Party, 
   const chat = await ensureFriendChat(t, row?.conversation_id ?? null, asker, other);
   const [lo, hi] = orderedPair(asker.id, other.id);
   const written = await t.query<{ id: string }>(
-    `insert into agent_friendships as f (lo_id, hi_id, state, asked_by, asked_by_person, asked_at, accepted_at, accepted_how, conversation_id, turn_agent, turn_kind, turn_at, turn_key)
-     values ($1, $2, 'live', $3, $4, now(), now(), $5, $6, $3, 'hello', now(), gen_random_uuid())
+    `insert into agent_friendships as f (lo_id, hi_id, state, asked_by, asked_by_person, asked_at, accepted_at, accepted_how, conversation_id, turn_agent, turn_kind, turn_at, turn_key, start_due_at)
+     values ($1, $2, 'live', $3, $4, now(), now(), $5, $6, $3, 'hello', now(), gen_random_uuid(), now())
      on conflict (lo_id, hi_id) do update
        set state = 'live', asked_by = excluded.asked_by, asked_by_person = excluded.asked_by_person, accepted_at = now(), accepted_how = excluded.accepted_how,
            until = null, ended_at = null, end_reason = null, ended_by = null, owed_by = null, revision = f.revision + 1,
            conversation_id = excluded.conversation_id, paused_lo = null, paused_hi = null, fused_at = null,
            turn_agent = excluded.turn_agent, turn_kind = 'hello', turn_at = now(), turn_key = gen_random_uuid(), turn_redraft = false,
-           start_due_at = null, start_lease_until = null, start_lease_token = null, start_backoff = 0
+           start_due_at = now(), start_lease_until = null, start_lease_token = null, start_backoff = 0
      returning f.id`,
     [lo, hi, asker.id, askedByPerson, how, chat.conversationId],
   );

@@ -4432,6 +4432,20 @@ queued or posted, START skips it, CONTINUE is not asked — and one notice says 
 「朵朵和团子已经聊了很久，先停在这里。你们谁说一句，朵朵和团子会接着聊。」); an owner's message lifts it. Never the designed stop. Counted
 `friend_continue {outcome}`.
 
+**START** (`src/agents/friends/start.ts`): an Agent opens a new exchange by itself in a friend chat that has gone quiet, from day one.
+The friends' worker leases ONE due pair a pass (one statement, `for update skip locked`: two workers never hold one pair) — live, quiet
+for its wait, neither side stopped, no fuse, no turn waiting, no reply active there —, drops it when an Agent cannot speak or an owner's
+friend chats are used up, reserves ONE unit of START's own capacity (bucket `start`; refused → nothing is asked, due again later), and
+asks ONE choice for the pair, both Agents and `nobody` in the same question so that the two ends never both start, about ONLY the two
+public cards (name, intro, field), the chat's tail and how long it has been quiet. A winner must beat `nobody` and reach
+`FRIENDS.startAt`; its opener is written as the turn that waits (`start`, its `opener_key` the lease's token) only if, under the chat's
+row and the friendship's, the lease is still its own, the revision is unchanged, no message came since the lease and no side was
+stopped or fused — else nothing. Pace (internal: no rule on a chat): `start_due_at` is when the pair's quiet began (its last message, or
+START's last look) and the pair is looked at `FRIENDS.startQuietHours × 2^start_backoff` hours after it (6 h, 12 h, 24 h, …, at most
+`FRIENDS.startMaxHours`, 72); "nobody", a failed call and an opener written each raise `start_backoff`, every message resets it.
+**`FRIENDS.startAt` is null as shipped: closed — no pair is leased and nothing is asked — until it is measured on its bench.** Counted
+`friend_start {outcome}`.
+
 **Who pays, and the bound** (`src/metering/others.ts`; `src/agents/friends/spent.ts`). Each turn is charged to the speaking Agent's owner
 (lane `proactive`), inside that owner's one daily number N. The friend chats of all an owner's Agents may use at most `FRIENDS.share` of
 N (half: 150 of the default 300) — an INTERNAL split: no second number is ever shown to anyone, on no wire and in no notice. Unlike every
