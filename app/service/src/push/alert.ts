@@ -4,7 +4,7 @@ import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts
 import { toWireForReaders, type ReadConfig } from "../messages/read.ts";
 import { blockedEitherWay } from "../social/relations.ts";
 import type { NotificationDetail } from "./detail.ts";
-import { bodyText, cutText, messageLine, PUSH_NAME_BYTES, PUSH_NAME_CHARS, PUSH_TITLE_BYTES, PUSH_TITLE_CHARS } from "./preview.ts";
+import { bodyText, cutText, messageLine, plainLine, PUSH_NAME_BYTES, PUSH_NAME_CHARS, PUSH_TITLE_BYTES, PUSH_TITLE_CHARS } from "./preview.ts";
 
 /** A push's alert: what the phone's system draws (`aps.alert`). */
 export interface Alert {
@@ -15,7 +15,22 @@ export interface Alert {
 /** The body of the `sender` form: who it is from is the title. */
 export const SENDER_BODY = "发来一条消息";
 
-type SenderRow = { display_name: string; kind: string; owner_name: string | null };
+type SenderRow = { display_name: string; handle: string; kind: string; owner_name: string | null };
+
+/** A name as compared with the product's: what a person sees of it (`plainLine`: trimmed, no controls), width and case folded. */
+const nameKey = (name: string): string => plainLine(name).normalize("NFKC").toLowerCase();
+const PRODUCT_KEY = nameKey(PRODUCT_NAME);
+
+/**
+ * A sender's name as a push shows it (cut at 40 characters a person sees). One that reads as the product's own name (whatever its case
+ * or width: 「Haiyo」, 「ＨＡＩＹＯ」, 「haiyo 」) or as nothing at all says whose it is: 「{name}（@{handle}）」 — no one can make a push that
+ * looks like the product's own (「Haiyo / 你有新的申请」).
+ */
+export function shownName(name: string, handle: string): string {
+  const shown = cutText(name, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES);
+  const key = nameKey(name);
+  return key === "" || key === PRODUCT_KEY ? `${shown}（@${handle}）` : shown;
+}
 
 /**
  * What a message's push says to `readerId` at `detail` (`full` or `sender`; `none` never comes here: today's payload), read NOW — at the
@@ -45,7 +60,7 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
   // A block either way between the reader and the sender — an Agent's own, or its owner's (as agents/runs.ts and the push's targets
   // read an Agent's) — read now: nothing of the sender then, as before this setting existed (today's payload).
   const facts = await q.query<SenderRow & { type: string; title: string | null; blocked: boolean }>(
-    `select c.type, c.title, p.display_name, p.kind, o.display_name as owner_name,
+    `select c.type, c.title, p.display_name, p.handle, p.kind, o.display_name as owner_name,
             ${blockedEitherWay("$3::uuid", "p.id, coalesce(p.owner_id, p.id)")} as blocked
        from conversations c
        join principals p on p.id = $2
@@ -57,8 +72,7 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
   if (!f || f.blocked) return null;
   // Names and texts cut by what a person sees (push/preview.ts `cutText`, `bodyText`): a name at 40, a title at 60, a body — its
   // 「{sender}：」 included — at 120, each in bytes too.
-  const who = cutText(f.display_name, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES);
-  if (!who) return null;
+  const who = shownName(f.display_name, f.handle);
   const groupName = f.type === "group" && f.title ? cutText(f.title, PUSH_TITLE_CHARS, false, PUSH_TITLE_BYTES) : "";
   const title = groupName || who;
   const prefix = groupName ? `${who}：` : "";
@@ -75,7 +89,7 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
   const question = f.type === "agent_social" && fromAgent && wire.kind === "text" && wire.report !== true && typeof wire.errand?.id === "string" ? wire.errand.id : null;
   const asked = question === null ? null : await questionNames(q, conversationId, readerId, question, { agent: f.display_name, owner: f.owner_name });
   const opening = asked ? cutText(asked.owner, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "";
-  const askedBy = asked ? cutText(asked.agent, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "";
+  const askedBy = asked ? shownName(asked.agent, f.handle) : "";
   if (asked && (!opening || !askedBy)) return null;
 
   if (detail === "sender") return opening ? { title: askedBy, body: `替 ${opening} 来问你一件事` } : said(SENDER_BODY);

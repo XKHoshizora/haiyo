@@ -385,7 +385,8 @@ describe("F — a setting that cannot be read is the generic push, counted", () 
     const events = createConversationEvents();
     const logged: string[] = [];
     const log = { info: (o: unknown, m?: string) => void logged.push(JSON.stringify([o, m])), warn: (o: unknown, m?: string) => void logged.push(JSON.stringify([o, m])) };
-    const notifier = createNotifier({ db: missing, apns, presence: { hasSocketFor: () => false, probe: async () => false }, conversations: events, log: log as never, missing: [], malformed: [], links: true, everyMs: 0, read: app.deps.config });
+    // (Its own forwarder: closing this notifier must not close the file's APNs client.)
+    const notifier = createNotifier({ db: missing, apns: { send: (n) => real!.send(n), close: async () => {} }, presence: { hasSocketFor: () => false, probe: async () => false }, conversations: events, log: log as never, missing: [], malformed: [], links: true, everyMs: 0, read: app.deps.config });
     fake.apns!.reset();
     // A message stored and announced to this notifier alone (the app's own is not told of it).
     const { rows } = await db.query<MessageRow>(
