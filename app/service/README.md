@@ -721,6 +721,13 @@ tables: every picture's record is lost (what it cost, the usage page's recent pi
 later reply reads); the pictures stay as attachments of their messages and the charges stay in `free_usage` and
 `balance_ledger`. It must be undone before the migration right under it in `migrations/`.
 
+**Migration 094 (a picture's original: `094_image_originals.sql`).** It adds `attachments.original_key`, `original_size` and
+`original_mime` (all three or none; nullable, so no rewrite) and an index on the key (Agents and runs, Pictures in chat: the original,
+kept for download; `tests/migration-094-image-originals.test.ts`). It needs no stop: the code before it never reads the columns. Its
+Down holds every original's file in `pending_blobs` (the sweep then deletes them) and drops the columns — every original is lost; the
+pictures shown in chat stay: `node dist/cli.js migrate:down --name 094_image_originals --i-understand-this-deletes-data
+--in-production`. It must be undone before 093.
+
 **The accounting day changes with `SITE_TIMEZONE` (task TZ: its default is now `UTC`).** A deploy that changes the effective
 value (a site that had no `SITE_TIMEZONE` set ran on `Asia/Shanghai`) moves the boundary of the accounting day; the operator
 checks the deployed variable first. From `Asia/Shanghai` to `UTC`, without anything else:
@@ -3986,6 +3993,21 @@ the tab and saves it under that name (iOS Safari names the tab and a shared or s
 
 *Session: required.* The same as `HEAD /api/attachments/:id`.
 
+#### `GET /api/pictures/:id/original`
+
+*Session: required.* The ORIGINAL of an Agent's picture (Agents and runs, Pictures in chat: the vendor's own file, byte for byte;
+migration 094): `:id` is the picture's attachment id (the reply's `attachment.id`, whose `attachment.original` says the original's
+`size` and `type`). Who may fetch it is decided by exactly the same one statement as `GET /api/attachments/:id` (the picture's message
+visible to you now): everyone else — and a picture or file with no original (one made before 094, one whose original could not be
+written, any upload) — gets the same 404 `not_found`. Always a download: `Content-Disposition: attachment; filename="file.png";
+filename*=UTF-8''%E5%9B%BE%E7%89%87%E5%8E%9F%E5%9B%BE.png` (图片原图 with the extension of its type: `.png`, `.jpg`, `.webp` or `.gif`),
+`Content-Type` its type as the decoder read it from the bytes, and the other headers, the byte ranges and the (absent) rate limit of
+`GET /api/attachments/:id`.
+
+#### `HEAD /api/pictures/:id/original`
+
+*Session: required.* The same decision and headers as the `GET` (`Content-Length` included), no body; the file is not read.
+
 ### Sync and realtime routes
 
 How they work together is under Sync and realtime below.
@@ -4663,7 +4685,11 @@ bytes are served by `GET /api/attachments/:id` to whoever can read the reply. To
 `"picture": {"points": "6"}` — the picture's own charge, not in `via.points` — and a reply whose picture was NOT made carries
 `"pictureNote"`: `{"status": "vault" | "unavailable" | "not_made"}`, `{"status": "refused", "category"?}` or
 `{"status": "no_points", "quote", "freeLeft", "balance", "resetsAt"}` (the fact, for one quiet line under the reply). A reader from
-before this (a web build below 2) shows such a reply's words only.
+before this (a web build below 2) shows such a reply's words only. A picture whose ORIGINAL is kept (migration 094) carries, to
+EVERY reader the reply is shown to (exactly who may fetch it), `"original": {"size": 3145728, "type": "image/png"}` inside its
+`attachment` — the vendor's file's bytes and type; download it with `GET /api/pictures/:id/original` (`:id` = `attachment.id`). It
+is read with the picture's charge in the same query, never stored in the body; absent on a picture made before 094, one whose original
+could not be written, and on every other file. A client that does not know it ignores it.
 
 **Albums** (several attachments in one message, design `docs/design/2026-12-01-multi-attachment-messages-design.md`; step 0 reads
 them, nothing writes one yet): a `file` message holding 2 to 10 files is stored with `attachments` (in the sender's order) and no
@@ -6327,8 +6353,21 @@ tools. There is no per-Agent switch. The service sends the prompt — and nothin
 (`IMAGES.model`: the OpenAI Images API shape, `POST {baseUrl}/images/generations` with `{model, prompt, size, quality, n: 1}`, through
 the OpenAI-compatible gateway the site's chat models use; one size and one quality tier asked — the picture's real dimensions are
 read from its bytes, never trusted from the request), gets one still back as base64,
-re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata, long side ≤ 1536, WebP; the original is not
-stored) and posts it as the reply's `attachment` (Wire shapes, A reply's picture).
+re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata, long side ≤ 1536, WebP) and posts it as the reply's
+`attachment` (Wire shapes, A reply's picture).
+- **The original, kept for download** (migration 094; design "Original, kept for download"). Beside the WebP, the vendor's bytes
+  exactly as received — once the re-encode has decoded them, so a real PNG, JPEG, WebP or GIF, its type the one the decoder read from
+  the header (never the answer's word); nothing added, nothing stripped — are written in the picture's own storing step: held in
+  `pending_blobs` before the write, and named by the picture's attachment row (`original_key`, `original_size`, `original_mime`) in
+  the transaction that inserts it, which releases both journal records. Their only bound is the engine's on the answer (20 MB); they
+  do not count against the Agent's attachment quota. **The picture never fails because of its original**: a failed write, or a
+  journal record gone by then, discards the original and stores the picture without it (one WARN line, no name or byte; nobody is
+  told). Whoever may fetch the picture may fetch it (`GET /api/pictures/:id/original`, the same one statement), and the reply's
+  `attachment.original` (`{size, type}`) says so to whoever is shown the reply; an Agent's context never reads it. It lives and dies
+  with the picture's row: the sweep's `retire` (an unposted or discarded picture) holds and deletes both files, and the pending-blob
+  sweep never deletes a key an attachment names by either column. A sent attachment's row is never deleted (it restrict-references
+  its message, conversation and uploader), so nothing else removes either file. A picture made before 094 has no original. About
+  3–4 MB more per picture stored (the vendor's PNG; the WebP is a few hundred KB); the price does not change.
 - **Off by default, and unpriced.** `IMAGES.enabled` false: no statement, prompt or wire differs from before. On, the tool is
   offered only once `model.pointsMicro` (what one picture costs its owner), `model.costMicroUsd` (its estimated cost to the site)
   and `siteUsdPerDay` (the fuse, at least one picture's estimate) are set, with `model.baseUrl` and `model.apiKeyEnv`, and that

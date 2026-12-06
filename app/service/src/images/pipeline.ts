@@ -3,6 +3,7 @@ import { RunNotRunning } from "../agents/runtime/port.ts";
 import { newBlobKey, type BlobStore } from "../attachments/blob.ts";
 import { discardBlob, holdBlob } from "../attachments/pending.ts";
 import { ReencodeRefused, reencodeImage } from "../attachments/reencode.ts";
+import type { GeneratedOriginal } from "../attachments/store.ts";
 import type { Config } from "../config.ts";
 import type { Db, Tx } from "../db.ts";
 import type { AttachmentRef } from "../messages/model.ts";
@@ -24,11 +25,14 @@ import { fuseMicroUsd, quoteOf, type Quote } from "./settings.ts";
  *     final words' margin, and at the reply's remaining time less that margin — whichever is shortest;
  *  4. refused → `refused` (its category kept); an error → `failed`; no answer, or the reply aborted meanwhile → `unknown`;
  *  5. the bytes are re-encoded by the shared step (attachments/reencode.ts: one clean still, the first frame only, upright, no
- *     metadata, long side at most `LONG_SIDE`, WebP; an input it refuses → `failed`); the original is never stored;
- *  6. the blob is written under the pending-blob journal (`holdBlob` → `put`), and — under the run's locks, the run still running and
- *     not interrupted — the unlinked attachment row (uploader: the Agent, under its quota) and `stored` are written in one
- *     transaction, which releases the journal's record. If any of it fails the blob is discarded through the journal and the record
- *     closed (`unknown` when the run is gone or interrupted, `failed` otherwise).
+ *     metadata, long side at most `LONG_SIDE`, WebP; an input it refuses → `failed`);
+ *  6. the blob is written under the pending-blob journal (`holdBlob` → `put`), and beside it the vendor's bytes exactly as received
+ *     (the ORIGINAL, kept for download: migration 094; its type the one the decoder read), held and written the same way — and — under
+ *     the run's locks, the run still running and not interrupted — the unlinked attachment row (uploader: the Agent, under its quota;
+ *     naming the original) and `stored` are written in one transaction, which releases the journal's records. If any of it fails the
+ *     blobs are discarded through the journal and the record closed (`unknown` when the run is gone or interrupted, `failed`
+ *     otherwise). The original failing (its write, or its journal record gone) never fails the picture: it is discarded and the
+ *     picture stored without it.
  *
  * Every dispatch tells the breaker how it went (an abort of the reply's own tells it nothing). Logged: counts, outcome classes, times
  * and the model's id — never the prompt, the subject, a name or a byte.
@@ -188,21 +192,37 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   }
 
   const blobKey = newBlobKey("att");
+  // The vendor's own file, kept for download (design "Original, kept for download"; migration 094): its bytes exactly as received —
+  // decoded just above, so a real picture of the type the decoder read — under a key of its own, held as the picture's is.
+  const originalKey = newBlobKey("att");
   const blobLog = { error: ({ err }: { err: unknown; key: string }, msg: string) => p.log.error({ failure: err instanceof Error ? err.name : typeof err }, msg) };
   await holdBlob(p.db, blobKey);
+  await holdBlob(p.db, originalKey);
   try {
     await p.blobs.put(blobKey, still.data);
   } catch (err) {
     p.log.error({ failure: err instanceof Error ? err.name : typeof err }, "pictures: the picture could not be written to the blob store");
     await discardBlob(p, blobKey, blobLog);
+    await discardBlob(p, originalKey, blobLog);
     return end("failed", { kind: "unavailable" });
   }
+  // The picture never fails because of its original: written or not, the picture goes on (without it, nobody is told).
+  let original: GeneratedOriginal | null = { key: originalKey, size: outcome.bytes.length, mime: still.inputMime };
+  try {
+    await p.blobs.put(originalKey, outcome.bytes);
+  } catch (err) {
+    p.log.warn({ failure: err instanceof Error ? err.name : typeof err }, "pictures: the picture's original could not be written to the blob store; the picture is kept without it");
+    await discardBlob(p, originalKey, blobLog);
+    original = null;
+  }
   let attachment: AttachmentRef;
+  let originalKept = false;
   try {
     attachment = await req.locked(async (t, state) => {
       if (state.interrupted !== null) throw new NotStorable();
-      const ref = await storeGenerated(t, { conversationId: req.run.conversationId, uploaderId: req.run.agentId, blobKey, name: PICTURE_NAME, size: still.data.length, mime: still.mime }, p.config.attachmentQuotaBytes);
+      const { originalKept: kept, ...ref } = await storeGenerated(t, { conversationId: req.run.conversationId, uploaderId: req.run.agentId, blobKey, name: PICTURE_NAME, size: still.data.length, mime: still.mime }, p.config.attachmentQuotaBytes, original);
       if (!(await markStored(t, record.id, ref.id, outcome.usage?.outputTokens ?? null))) throw new NotStorable();
+      originalKept = kept === true;
       return ref;
     });
   } catch (err) {
@@ -210,7 +230,8 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
     if (!gone) {
       // An error from the database may have come after its COMMIT (the answer lost with the connection): the record is then `stored`
       // under this very file, which must not be deleted — a later post or recovery charges for it. Asked once; not known, the file is
-      // left to the pending-blob sweep, which never deletes a blob an attachment names.
+      // left to the pending-blob sweep, which never deletes a blob an attachment names. (The original likewise: named by the row, or
+      // still held, so the sweep takes it.)
       const after = await recordFor(p.db, key).catch(() => undefined);
       if (after?.state === "stored" && after.attachmentId !== null && after.id === record.id) {
         return { kind: "made", recordId: record.id, attachment: { id: after.attachmentId, name: PICTURE_NAME, size: still.data.length, inline: true, mime: still.mime } };
@@ -219,8 +240,11 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       if (after === undefined) return { kind: "unavailable" };
     }
     await discardBlob(p, blobKey, blobLog);
+    if (original !== null) await discardBlob(p, originalKey, blobLog);
     return gone ? end("unknown", { kind: "not_made" }) : end("failed", { kind: "unavailable" });
   }
-  p.log.info({ metric: "image_generation", model: p.quote.model, outcome: "stored", ms: Date.now() - started, bytes: still.data.length, width: still.width, height: still.height }, "pictures: a picture was made and stored");
+  // An original the row could not name (its journal record was gone): discarded, the picture kept.
+  if (original !== null && !originalKept) await discardBlob(p, originalKey, blobLog);
+  p.log.info({ metric: "image_generation", model: p.quote.model, outcome: "stored", ms: Date.now() - started, bytes: still.data.length, width: still.width, height: still.height, originalBytes: originalKept ? outcome.bytes.length : 0 }, "pictures: a picture was made and stored");
   return { kind: "made", recordId: record.id, attachment };
 }

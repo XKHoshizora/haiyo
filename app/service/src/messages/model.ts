@@ -100,6 +100,11 @@ export interface AttachmentRef {
   inline: boolean;
   /** The content type the server decided from the bytes (`Content-Type` of the download); absent on a message sent before it was kept. */
   mime?: string;
+  /**
+   * ON THE WIRE ONLY, never stored in a body: an Agent's reply picture whose original is kept (migration 094) — the vendor's file's size
+   * in bytes and its type (`GET /api/pictures/:id/original`). Absent on everything else, and on a picture made before it was kept.
+   */
+  original?: { size: number; type: string };
 }
 
 /**
@@ -465,7 +470,15 @@ export async function insertMessage(
 export const PROPOSAL_STATUSES = ["open", "confirmed", "discarded", "superseded", "stale"] as const;
 
 /** An `AttachmentRef` on the wire. */
-const wireAttachmentSchema = z.object({ id: z.string(), name: z.string(), size: z.number(), inline: z.boolean(), mime: z.string().optional() });
+const wireAttachmentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  size: z.number(),
+  inline: z.boolean(),
+  mime: z.string().optional(),
+  /** An Agent's reply picture whose original is kept (migration 094): its size and type; download `GET /api/pictures/:id/original`. */
+  original: z.object({ size: z.number(), type: z.string() }).optional(),
+});
 
 /** Two files are the same file: equal field by field (BY VALUE — the order their keys were written in does not matter). */
 const sameFile = (a: AttachmentRef, b: AttachmentRef): boolean => a.id === b.id && a.name === b.name && a.size === b.size && a.inline === b.inline && a.mime === b.mime;

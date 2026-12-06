@@ -372,15 +372,29 @@ export async function recentPictures(q: Queryable, ownerId: string, since: Date)
  * What the captured pictures among attachments `ids` cost, by attachment id (micro-points, the allowance and the balance), and whose
  * Agent drew each: what a reply's `via` says of its picture to that Agent's owner (messages/read.ts). With each, its `subject` and the
  * owner's message it was taken from (`triggerSeq`): a reader that may not see that message is never given its subject (agents/context.ts).
+ * `o.originals` (the readers' wire only, never an Agent's context): in the same statement, the picture's original as its attachment row
+ * names it (migration 094: `original`, its size and type; null when it has none) — what the wire's `attachment.original` says.
  */
-export async function picturesByAttachment(q: Queryable, ids: readonly string[]): Promise<Map<string, { ownerId: string; pointsMicro: bigint; subject: string; triggerSeq: number }>> {
-  const out = new Map<string, { ownerId: string; pointsMicro: bigint; subject: string; triggerSeq: number }>();
+export async function picturesByAttachment(
+  q: Queryable,
+  ids: readonly string[],
+  o: { originals?: boolean } = {},
+): Promise<Map<string, { ownerId: string; pointsMicro: bigint; subject: string; triggerSeq: number; original?: { size: number; type: string } | null }>> {
+  const out = new Map<string, { ownerId: string; pointsMicro: bigint; subject: string; triggerSeq: number; original?: { size: number; type: string } | null }>();
   if (ids.length === 0) return out;
-  const { rows } = await q.query<{ attachment_id: string; owner_id: string; points: string; subject: string; trigger_seq: string }>(
-    "select attachment_id, owner_id, (free_micro + balance_micro)::text as points, subject, trigger_seq::text as trigger_seq from image_generations where attachment_id = any($1::uuid[]) and state = 'captured'",
+  const { rows } = await q.query<{ attachment_id: string; owner_id: string; points: string; subject: string; trigger_seq: string; original_size?: string | null; original_mime?: string | null }>(
+    o.originals
+      ? `select g.attachment_id, g.owner_id, (g.free_micro + g.balance_micro)::text as points, g.subject, g.trigger_seq::text as trigger_seq,
+                a.original_size::text as original_size, a.original_mime
+           from image_generations g left join attachments a on a.id = g.attachment_id
+          where g.attachment_id = any($1::uuid[]) and g.state = 'captured'`
+      : "select attachment_id, owner_id, (free_micro + balance_micro)::text as points, subject, trigger_seq::text as trigger_seq from image_generations where attachment_id = any($1::uuid[]) and state = 'captured'",
     [ids],
   );
-  for (const r of rows) out.set(r.attachment_id, { ownerId: r.owner_id, pointsMicro: BigInt(r.points), subject: r.subject, triggerSeq: Number(r.trigger_seq) });
+  for (const r of rows) {
+    const picture = { ownerId: r.owner_id, pointsMicro: BigInt(r.points), subject: r.subject, triggerSeq: Number(r.trigger_seq) };
+    out.set(r.attachment_id, o.originals ? { ...picture, original: r.original_size != null && r.original_mime ? { size: Number(r.original_size), type: r.original_mime } : null } : picture);
+  }
   return out;
 }
 

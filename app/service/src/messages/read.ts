@@ -546,11 +546,15 @@ export async function toWireForReaders(
     const picture = m.kind === "text" && shownToAnyone.has(m.id) ? replyPictureOf(m.body) : null;
     return picture === null ? [] : [{ id: m.id, attachmentId: picture.id }];
   });
+  /** message → its picture's original (`{size, type}`; migration 094), for every reader the message is shown to: who may fetch the picture
+   * may fetch it (`GET /api/pictures/:id/original` asks the picture's own rule). Read by the same one query, from the picture's row. */
+  const originalOf = new Map<string, { size: number; type: string }>();
   if (pictured.length > 0) {
-    const costs = await picturesByAttachment(q, pictured.map((p) => p.attachmentId));
+    const costs = await picturesByAttachment(q, pictured.map((p) => p.attachmentId), { originals: true });
     for (const p of pictured) {
       const cost = costs.get(p.attachmentId);
       if (!cost) continue;
+      if (cost.original) originalOf.set(p.id, cost.original);
       const key = `${cost.ownerId.toLowerCase()}|${p.id}`;
       const via = viaFor.get(key);
       if (via) viaFor.set(key, { ...via, picture: { points: formatPoints(cost.pointsMicro) } });
@@ -701,6 +705,9 @@ export async function toWireForReaders(
       const quotedReport = quoted !== null && isReport(quoted) ? errands.get(quoted.id) : undefined;
       const quote = quoted !== null && isReport(quoted) && quotedReport?.ownerId !== reader ? null : quoted;
       const wire = toWire(m, quote, proposalFor(reader, m), reasoningFor.has(key), viaFor.get(key) ?? null, lookedFor(reader, m, key));
+      // A reply's picture that has its original kept: its size and type, to whoever is shown the reply.
+      const kept = originalOf.get(m.id);
+      if (kept && wire.attachment) wire.attachment = { ...wire.attachment, original: kept };
       if (quote !== null && quotedReport !== undefined && wire.replyTo?.visible === true) {
         // Its words plain: no mention of the quoted report travels with it (a report is stored with none).
         const { mentions: _m, ...marked } = wire.replyTo;
