@@ -958,9 +958,13 @@ const envSchema = z.object({
     .transform((v) => (v === undefined ? "200" : v))
     .pipe(z.string().regex(/^[0-9]{1,12}$/, "FREE_DAILY_POINTS must be a whole number of points (0 or more)"))
     .transform((v) => BigInt(v) * 1_000_000n),
-  /** The time zone whose midnight starts a new free-allowance day. */
+  /**
+   * The accounting day: the time zone whose midnight starts a new day for every daily count — the free allowance's refill, the memory
+   * allowance, the errands' and the judges' day numbers, every daily budget. UTC by default (task TZ, the owner's decision of 2026-12-07).
+   * Only that: what a person reads or hears (an Agent's "now", a date its tools give, a reset time) is in THEIR zone (accounts/zone.ts).
+   */
   SITE_TIMEZONE: optionalString
-    .transform((v) => (v === undefined ? "Asia/Shanghai" : v))
+    .transform((v) => (v === undefined ? "UTC" : v))
     .refine((v) => {
       try {
         new Intl.DateTimeFormat("en", { timeZone: v });
@@ -1203,7 +1207,10 @@ export interface Config {
   siteModels: SiteModel[];
   /** Free daily allowance of site-model use, in micro-points. */
   freeDailyMicro: bigint;
-  /** IANA name of the time zone whose midnight ends a free-allowance day. */
+  /**
+   * The accounting day's time zone (`SITE_TIMEZONE`, default UTC): IANA name of the zone whose midnight ends every daily count. Never what
+   * a person is told the time is (accounts/zone.ts).
+   */
   siteTimezone: string;
   /** Agents an account may own, by tier; always has `free`. */
   agentTiers: Record<string, number>;

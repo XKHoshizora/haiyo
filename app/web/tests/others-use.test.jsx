@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { AG1, ANN, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, syncOf, usageOf } from "./fixtures.js";
 import { click, flush, inMain, installBrowser, mainText, openApp, toastText } from "./harness.jsx";
-import { OTHERS_NOTICE_LINK, OTHERS_STATES, othersNoticeText, othersStateOf } from "../src/data/othersCopy.js";
+import { OTHERS_NOTICE_LINK, OTHERS_STATES, othersNoticeText, othersResetHint, othersStateOf, othersStateText } from "../src/data/othersCopy.js";
 import { sinceText } from "../src/pages/OthersUse.jsx";
 import { forgetOthersUse, readOthersUse, storeOf } from "../src/data/othersUseCache.js";
 
@@ -88,6 +88,20 @@ describe("the two states, in one place", () => {
     expect(othersStateOf({ reached: true })).toBe("reached");
     expect(othersStateOf(null)).toBe("ok");
   });
+
+  it("task TZ: a used-up day says when it is back, and the hint when the day starts again, in each viewer's own clock (Tokyo, Los Angeles)", () => {
+    // 2026-12-07 20:00 UTC; the accounting day (UTC) ends at 12-08 00:00 UTC: 09:00 in Tokyo, 16:00 in Los Angeles — both "today" there.
+    const now = Date.parse("2026-12-07T20:00:00Z");
+    const use = { reached: true, resetsAt: "2026-12-08T00:00:00.000Z" };
+    expect(othersStateText(use, now, "Asia/Tokyo")).toBe("今天给别人的额度用完了，今天 09:00 恢复");
+    expect(othersStateText(use, now, "America/Los_Angeles")).toBe("今天给别人的额度用完了，今天 16:00 恢复");
+    expect(othersResetHint(use.resetsAt, "Asia/Tokyo")).toBe("每天 09:00（你这里的时间）重新算。");
+    expect(othersResetHint(use.resetsAt, "America/Los_Angeles")).toBe("每天 16:00（你这里的时间）重新算。");
+    // Not reached: the plain word; no resetsAt (an older answer): the plain words, and no clock time.
+    expect(othersStateText({ ...use, reached: false }, now, "Asia/Tokyo")).toBe("正常");
+    expect(othersStateText({ reached: true }, now, "Asia/Tokyo")).toBe(OTHERS_STATES.reached);
+    expect(othersResetHint(undefined)).toBe("每天重新算。");
+  });
 });
 
 describe("the settings row and the page", () => {
@@ -106,7 +120,8 @@ describe("the settings row and the page", () => {
     expect(pointsBox().closest("p").textContent).toBe("别人用我的 Agent，每天合计最多花我点");
     const text = mainText();
     // One number for all of them, proactive replies included; an own key's reply counted at the service's number; replies under way finish.
-    expect(text).toContain("你所有的 Agent 合在一起算，主动回复的也算。用你自己的模型密钥时不扣点，每条回复按 6 点计，联网搜索另计。每天零点（站点时间）重新算。已经在回复的会照常回完，所以一天用的可能超过这个数。");
+    // (An answer without resetsAt names no time: never 零点, task TZ.)
+    expect(text).toContain("你所有的 Agent 合在一起算，主动回复的也算。用你自己的模型密钥时不扣点，每条回复按 6 点计，联网搜索另计。每天重新算。已经在回复的会照常回完，所以一天用的可能超过这个数。");
     expect(text).toContain("今天别人花了 12.5 点（其中主动回复 2 点）");
     expect(text).toContain("小美");
     expect(text).toContain("@mei · 花了 8 点");
@@ -600,6 +615,19 @@ describe("the Agent's card and page", () => {
     await goAgents();
     const top = document.querySelector(".list-col .others-reached");
     expect(top.textContent).toBe("今天给别人的额度用完了，明天恢复");
+    // Task TZ: with the service's resetsAt, the time it is back in this browser's clock — on the list, the page and its hint.
+    cleanup();
+    const resetsAt = new Date(Date.now() + 3 * 3_600_000).toISOString();
+    await openWith({ answer: () => useOf({ reached: true, resetsAt }) });
+    await goAgents();
+    const local = othersStateText({ reached: true, resetsAt });
+    expect(local).toMatch(/^今天给别人的额度用完了，(今天|明天) \d\d:\d\d 恢复$/);
+    expect(document.querySelector(".list-col .others-reached").textContent).toBe(local);
+    await goSettings();
+    await click(inList().getByText(NAME, { selector: ".row-name" }));
+    expect(mainText()).toContain(local);
+    expect(mainText()).toContain(othersResetHint(resetsAt));
+    expect(mainText()).not.toContain("零点");
     expect(document.querySelector(".list-col .rows").textContent).not.toContain("用完");
     expect(document.querySelectorAll(".list-col .rows .tag-warn")).toHaveLength(0);
     cleanup();

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { personZones, UNKNOWN_ZONE } from "../accounts/zone.ts";
 import { hitOf, type ElsewhereHit } from "../agents/tools/elsewhere.ts";
 import { onSnapshot, type Db, type Queryable } from "../db.ts";
 import {
@@ -138,9 +139,11 @@ export function toWireWhisper(w: Whisper, found?: FoundView): WireWhisper {
   };
 }
 
-/** How a whisper is read for its owner: the site's time zone (its hits' times) and `WHISPERS.elsewhereTtlHours`. */
+/**
+ * How a whisper is read for its owner: `WHISPERS.elsewhereTtlHours`. (Its hits' times are in its owner's own zone, read with it — task TZ,
+ * accounts/zone.ts: what a person reads is in their local time.)
+ */
 export interface WireOptions {
-  timeZone: string;
   elsewhereTtlHours: number;
 }
 
@@ -158,13 +161,17 @@ export interface WireOptions {
  * within milliseconds. Its cost: those two reads (at most five references) run while the answer holds the group's row,
  * so a member's send there waits that much longer — milliseconds, under a lock the answer already held for its writes.
  */
-export async function wireWhispers(q: Queryable, whispers: readonly Whisper[], { timeZone, elsewhereTtlHours }: WireOptions): Promise<WireWhisper[]> {
+export async function wireWhispers(q: Queryable, whispers: readonly Whisper[], { elsewhereTtlHours }: WireOptions): Promise<WireWhisper[]> {
   const found = whispers.filter((w) => w.kind === "found_elsewhere");
   if (found.length === 0) return whispers.map((w) => toWireWhisper(w));
   const tells = await tellStates(q, found.map((w) => w.id), elsewhereTtlHours);
   const reading = found.filter((w) => w.status === "open" && !(tells.get(w.id) ?? NO_TELL).told);
   const hitsOf = new Map<string, ElsewhereHit[]>();
-  for (const row of await readableHits(q, reading.map((w) => w.id))) hitsOf.set(row.whisperId, [...(hitsOf.get(row.whisperId) ?? []), hitOf(row, timeZone)]);
+  const zones = reading.length === 0 ? new Map<string, string>() : await personZones(q, reading.map((w) => w.ownerId));
+  const zoneOfWhisper = new Map(reading.map((w) => [w.id, zones.get(w.ownerId) ?? UNKNOWN_ZONE]));
+  for (const row of await readableHits(q, reading.map((w) => w.id))) {
+    hitsOf.set(row.whisperId, [...(hitsOf.get(row.whisperId) ?? []), hitOf(row, zoneOfWhisper.get(row.whisperId) ?? UNKNOWN_ZONE)]);
+  }
   return whispers.map((w) => {
     if (w.kind !== "found_elsewhere") return toWireWhisper(w);
     const hits = hitsOf.get(w.id) ?? [];

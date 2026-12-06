@@ -3,7 +3,7 @@ import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { MODEL_GONE, commonErrorText } from "../data/errorTexts.js";
 import { formatPoints, proactiveLevelLabel } from "../data/viewmodel.js";
-import { OTHERS_NOTICE_BUTTON, OTHERS_NOTICE_LINK, OTHERS_STATES, othersNoticeText, othersStateOf } from "../data/othersCopy.js";
+import { OTHERS_NOTICE_BUTTON, OTHERS_NOTICE_LINK, othersNoticeText, othersStateOf, othersStateText } from "../data/othersCopy.js";
 import { useOthersUse } from "./useOthersUse.js";
 import { Avatar, ConvAvatar, HeadCounts, LoadingRow, Tag, Btn, IconBtn, Notice, Reason, KV, Modal, TextLink } from "../ui/primitives.jsx";
 import { ListHeader, Pills } from "./ChatList.jsx";
@@ -175,7 +175,7 @@ export function AgentsList() {
       />
       <OthersNotice use={use} settle={settle} reload={reload} />
       {/* The number is one for all my Agents: when the day is used up it is said ONCE here, not on every card. */}
-      {othersStateOf(use) === "reached" && <p className="list-note others-reached" role="status">{OTHERS_STATES.reached}</p>}
+      {othersStateOf(use) === "reached" && <p className="list-note others-reached" role="status">{othersStateText(use)}</p>}
       <p className="list-note">这里只列出你拥有的 Agent。</p>
       <ul className="rows agent-rows">
         {live.map(row)}

@@ -37,7 +37,8 @@ describe("agent and metering configuration", () => {
       providerKeySecret: "p".repeat(32),
       siteModels: [],
       freeDailyMicro: 200_000_000n,
-      siteTimezone: "Asia/Shanghai",
+      // The accounting day is UTC (task TZ, the owner's decision of 2026-12-07); an operator may still set another.
+      siteTimezone: "UTC",
       agentTiers: { free: 20 },
       agentMaxConcurrentRuns: 4,
       agentMaxConcurrentOthersRuns: 3,

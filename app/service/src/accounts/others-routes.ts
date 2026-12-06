@@ -6,7 +6,7 @@ import { onSnapshot, type Queryable } from "../db.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersByPerson, othersLimitOf, othersUseToday } from "../metering/others.ts";
 import { requirePrincipal } from "../session.ts";
-import { ensureAccount, formatPoints, MICRO_PER_POINT, pointsBetween } from "./store.ts";
+import { ensureAccount, formatPoints, MICRO_PER_POINT, nextSiteMidnight, pointsBetween } from "./store.ts";
 
 // Lane B's route plugin (README "Agent social", One number): what others' use of an owner's Agents has used today against the owner's
 // one number (one value per owner whatever the number of Agents: metering/others.ts), and the owner's say over it. Unlike lane A's,
@@ -25,6 +25,8 @@ const useResponse = z.object({
   byPerson: z.array(z.object({ person, points: z.string() })),
   stopped: z.array(z.object({ person, since: z.string() })),
   notice: z.boolean(),
+  /** When the accounting day ends and today's use starts again (an instant; the web shows it in the viewer's own clock: task TZ). */
+  resetsAt: z.string(),
 });
 
 /** One stopped person as the route answers it. */
@@ -108,6 +110,7 @@ export function registerOthersRoutes(app: FastifyInstance): void {
         // empty for everyone who never made one.
         stopped: await stoppedOf(t, me.id),
         notice: notice.rows[0]!.notice,
+        resetsAt: nextSiteMidnight(now, config.siteTimezone).toISOString(),
       };
     });
   });

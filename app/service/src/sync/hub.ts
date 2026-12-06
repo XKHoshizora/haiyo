@@ -631,8 +631,8 @@ export class Hub {
   private async pushWhisperNow(principalId: string, whisperId: string): Promise<void> {
     const [owner] = this.connectedAmong([principalId]);
     if (!owner) return;
-    const { siteTimezone: timeZone, whispers } = this.deps.config;
-    const [whisper] = await wireWhispersOf(this.deps.db, owner, [whisperId], { timeZone, elsewhereTtlHours: whispers.elsewhereTtlHours });
+    const { whispers } = this.deps.config;
+    const [whisper] = await wireWhispersOf(this.deps.db, owner, [whisperId], { elsewhereTtlHours: whispers.elsewhereTtlHours });
     if (!whisper) return;
     this.push(owner, { type: "whisper", whisper });
     if (whisper.kind !== "found_elsewhere" || !ENDED.has(whisper.status)) return;

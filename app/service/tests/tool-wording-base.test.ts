@@ -39,10 +39,14 @@ const BASE_SEARCH_PARAMETERS = {
   required: ["query"],
   additionalProperties: false,
 };
-/** verbatim from de3c6525:app/service/src/agents/tools/clock.ts `clockSpec`. */
+/**
+ * from de3c6525:app/service/src/agents/tools/clock.ts `clockSpec` — but for its description's parenthesis, which task TZ changed on purpose
+ * (de3c6525: 「按这个网站所在的时区」; the clock now answers in the zone of the person the reply answers) — in the same number of bytes, so
+ * no reservation or golden moves. Albums still change no byte of it.
+ */
 const BASE_CLOCK = {
   name: "current_time",
-  description: "看现在的日期、星期几和时间（按这个网站所在的时区）。不需要参数。",
+  description: "看现在的日期、星期几和时间（按你在回答的人的时区）。不需要参数。",
   parameters: { type: "object", properties: {}, additionalProperties: false },
 };
 /** verbatim from de3c6525:app/service/src/agents/tools/file.ts `fileSpec`. */

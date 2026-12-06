@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { nextSiteMidnight } from "../src/accounts/store.ts";
 import { mentionsAtSend } from "../src/agents/mentions.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
 import { maybeTrigger } from "../src/agents/runs.ts";
@@ -622,6 +623,8 @@ describe("the owner's page", () => {
       byPerson: [{ person: { id: caller.id, handle: caller.handle, displayName: expect.any(String), avatarVersion: 0 }, points: "8.5" }],
       stopped: [],
       notice: false,
+      // Task TZ: when the accounting day ends (an instant; the web writes it in the viewer's clock).
+      resetsAt: nextSiteMidnight(new Date(), app.deps.config.siteTimezone).toISOString(),
     });
     await setOwnerLimit(db, owner.id, 9n * POINT);
     expect((await api(app, owner, "GET", "/api/me/others-use")).json).toMatchObject({ limit: "9", used: "9.5", reached: true });

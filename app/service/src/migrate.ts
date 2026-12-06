@@ -30,8 +30,8 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * 关于你; 083, friends by default; 084, the errands' milestone 2, whose Down refuses while any errand work is in flight or a row holds
  * a state milestone 1 cannot represent; 085, one provider with several interfaces; and 086, an errand to a person, whose Down refuses while a
  * person errand or a tagged message exists; 087, a person errand's held supplement, whose Down refuses while one is held on an open
- * errand; 088, what a notification shows; 089, the Agent's look, whose Down holds every look file for the sweep); for any other the
- * operator is told to read the file's Down.
+ * errand; 088, what a notification shows; 089, the Agent's look, whose Down holds every look file for the sweep; 090, a person's
+ * time zone); for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "073_others_columns_and_social_skeleton":
@@ -68,6 +68,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "089's Down drops the tables agent_looks, look_reports and look_days: every Agent's look picture and its description (the owner's text or the writer's draft) are lost for good, with every handled look report and the description writer's daily counts. Every look file is first held in pending_blobs, so the sweep deletes the files. Each open look report becomes an open report of the Agent (agent_reports, reason other, its note kept): one per reporter and Agent, and an open report that reporter already has on that Agent wins. No other row changes; the code before 089 shows no look. It must be undone before 088.",
   "087_errand_person_hold":
     "087's Down REFUSES, saying how many and changing nothing, while a supplement of an errand to a person is held on an open errand (errand_extensions.held_text: A has not seen it posted or withdrawn) — post or withdraw it, or end the errand, first. Otherwise it drops errand_extensions.held_text, held_cited, held_run, hold_until with their check and index (a held text of an ended errand, never to be posted, goes with them) and agent_runs.errand_wrote_on (what a person thread's run was written on, read only by that run's own post). It must be undone before 086.",
+  "090_account_timezone":
+    "090's Down drops accounts.time_zone: every person's time zone (the one their client said last) is lost. The code before 090 tells every Agent the site's date and time (SITE_TIMEZONE) whoever it answers; this code on that schema reads UTC for everybody until 093 is applied again, and each client says its zone again at its next start. No other row changes. It must be undone before the migration right under it in migrations/.",
 };
 
 /**

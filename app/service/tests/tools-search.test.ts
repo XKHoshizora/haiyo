@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { TIME_ZONE_HEADER } from "../src/accounts/zone.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_MESSAGES, type ToolDeps } from "../src/agents/tools/index.ts";
@@ -75,6 +76,8 @@ const lastOf = async (conv: string) => Number((await db.query<{ seq: string }>("
 /** An owner and their Agent, with its own conversation. */
 async function owned(name = "olive") {
   const owner = await signUp(app, name);
+  // The owner's client says its zone (task TZ, accounts/zone.ts): the dates the search reads and gives are in it — this file's are Shanghai's.
+  expect((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: owner.cookie, [TIME_ZONE_HEADER]: "Asia/Shanghai" } })).statusCode).toBe(200);
   const agent = await mustCreateAgent(app, owner, { handle: `${name}_bot`, name: "小助手", model: FAST, persona: "简短地回答。" });
   return { owner, agent, own: agent.conversationId as string };
 }
@@ -194,9 +197,9 @@ describe("what a search gives", () => {
     expect((await searchOnce(owner, h, "@owen_bot 谁说的", { query: "火锅", from: "jarvis" })).results.map((r: any) => r.text)).toEqual(["真人 jarvis：火锅随便"]);
   });
 
-  it("dates are the site's: `before` and `after` a day (that day not included) and `when`, in its time zone; a date not written as YYYY-MM-DD is refused", async () => {
+  it("dates are the asker's (task TZ: here the owner's, Shanghai — never the accounting day's UTC): `before` and `after` a day (that day not included) and `when`, in that zone; a date not written as YYYY-MM-DD is refused", async () => {
     const { owner, own } = await owned();
-    expect(app.deps.config.siteTimezone).toBe("Asia/Shanghai");
+    expect(app.deps.config.siteTimezone).toBe("UTC");
     await postAs(own, owner.id, "日期-早", "2026-11-19T16:30:00Z"); // 11-20 00:30 there
     await postAs(own, owner.id, "日期-中", "2026-11-20T15:59:00Z"); // 11-20 23:59
     await postAs(own, owner.id, "日期-晚", "2026-11-20T16:01:00Z"); // 11-21 00:01

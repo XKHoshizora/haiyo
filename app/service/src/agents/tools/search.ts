@@ -8,7 +8,7 @@ import { askerLine } from "../context.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import { cleanText, labelName, NO_GROUP_TITLE, oneLine, speakerRole, TOOL_MATERIAL, withoutMark } from "../runtime/prompt.ts";
 import { groupPlaceSql, type Place } from "../../social/place.ts";
-import { siteDateTime, siteWeekday } from "./clock.ts";
+import { siteDateTime, siteWeekday, zoneOf } from "./clock.ts";
 import type { ElsewhereAsk, RunScope, ToolDeps } from "./index.ts";
 import { BAD_DATE, QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_MESSAGES, SEARCH_TIMEOUT } from "./search-words.ts";
 
@@ -308,7 +308,8 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; f
   const rows = await searchRows(t, scope.agentId, {
     conversationIds,
     ...o,
-    timeZone: deps.config.siteTimezone,
+    // (Task TZ: `before` / `after` are days of the person the reply answers — the day its "now" is told in.)
+    timeZone: zoneOf(scope),
     window,
     answering,
     withoutReports: true,
@@ -344,7 +345,7 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
     const seq = Number(row.seq);
     // Who they are to the Agent by account, as a group's labels say it (`speakerRole`); the Agent itself is `你自己`.
     const role = row.sender_id === scope.agentId ? null : speakerRole(row.sender_id, row.sender_kind, scope.ownerId, scope.place === "social" ? "social" : "group");
-    const { date, time } = siteDateTime(row.created_at, deps.config.siteTimezone);
+    const { date, time } = siteDateTime(row.created_at, zoneOf(scope));
     const elsewhere = scope.place === "own" && row.conversation_id !== scope.conversationId;
     // A one-file message's file (`file`, as before albums); an album's (`files`, matched first, at most RESULT_FILES_MAX, `moreFiles`).
     const all = row.attachments.map((f) => ({ id: f.id, name: clean(f.name) }));
@@ -354,7 +355,7 @@ function fit(found: Found, deps: ToolDeps, scope: RunScope, term: string): { res
       ref: scope.refs.token(WIDEST_MESSAGE),
       ...(elsewhere ? { where: oneLine(clean(cleanText(row.title ?? ""))) || NO_GROUP_TITLE } : {}),
       who: role === null ? BY_YOU : `${clean(labelName(row.sender_name, row.sender_handle))}｜${role}`,
-      when: `${date} ${time} ${siteWeekday(row.created_at, deps.config.siteTimezone)}`,
+      when: `${date} ${time} ${siteWeekday(row.created_at, zoneOf(scope))}`,
       text: excerpt(clean(row.text ?? ""), term),
       ...(file ? { file: { ref: scope.refs.token(WIDEST_FILE), name: file.name } } : {}),
       ...(listed.length > 0 ? { files: listed.map((f) => ({ ref: scope.refs.token(WIDEST_FILE), name: f.name })) } : {}),

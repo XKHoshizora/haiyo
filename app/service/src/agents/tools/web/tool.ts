@@ -193,7 +193,7 @@ export async function searchWebTool(deps: WebToolDeps, scope: WebScope, input: {
     // Anything but what the fuse held is a refusal (its words, or none known): the engine is never called then.
     if (typeof pre !== "object" || pre === null || typeof pre.day !== "string") return { output: { error: typeof pre === "string" ? pre : WEB_UNAVAILABLE } };
     held = pre;
-    found = await deps.engine.searchWeb(query, { signal });
+    found = await deps.engine.searchWeb(query, { signal, timeZone: deps.timeZone });
   } finally {
     deps.slots.release(scope.agentId);
   }

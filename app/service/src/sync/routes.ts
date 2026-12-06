@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { noteTimeZone } from "../accounts/zone.ts";
 import { onSessionEnded } from "../auth/auth.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { wireMessageSchema } from "../messages/model.ts";
@@ -101,6 +102,8 @@ function registerSyncRoutes(app: FastifyInstance, tickets: TicketStore): void {
     async (req) => {
       const me = await requirePrincipal(req);
       await syncLimit(req, me.id);
+      // Each (re)connection says the client's zone again (`X-Time-Zone`): a traveller's new one is kept (accounts/zone.ts).
+      await noteTimeZone(db, req, me.id);
       const view = await syncView(db, me.id, config, built);
       return { me: { id: me.id, handle: me.handle, displayName: me.displayName, avatarVersion: me.avatarVersion, email: me.email }, ...view };
     },

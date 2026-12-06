@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DETECTION_WORDS, MODEL_REFUSED_OWN, agentErrorText, dayText, friendErrorText, groupErrorText, interfaceName, modelUnavailableText, noQuotaText, otherInterfaces, profileErrorText, noModelList, providerErrorText, replyErrorText, routeChangeText, runFailureText, unlistedText } from "../src/data/errorTexts.js";
+import { DETECTION_WORDS, MODEL_REFUSED_OWN, agentErrorText, dayText, friendErrorText, groupErrorText, interfaceName, modelUnavailableText, noQuotaText, otherInterfaces, profileErrorText, noModelList, providerErrorText, replyErrorText, resetTimeText, routeChangeText, runFailureText, unlistedText } from "../src/data/errorTexts.js";
 
 const GENERIC = "操作没有成功，请稍后再试。";
 const err = (code, status = 400) => ({ code, status, reason: null });
@@ -227,9 +227,24 @@ describe("the sentences batch 2A names", () => {
     expect(noQuotaText({ reason: "free_and_balance", resetsAt: tonight }, NOW)).toBe("今天的免费额度和余额都已用完，免费额度将在明天 00:00 重置。");
     expect(noQuotaText({ reason: "free_and_balance", resetsAt: new Date(2026, 10, 16, 16, 0).toISOString() }, NOW)).toBe("今天的免费额度和余额都已用完，免费额度将在今天 16:00 重置。");
     expect(noQuotaText({ reason: "free_and_balance", resetsAt: new Date(2026, 10, 20, 8, 5).toISOString() }, NOW)).toBe("今天的免费额度和余额都已用完，免费额度将在 11月20日 08:05 重置。");
-    expect(noQuotaText({ reason: "free_and_balance" }, NOW)).toBe("今天的免费额度和余额都已用完，免费额度会在每天零点重置。");
+    // Task TZ: with no time, no clock time is named (the day ends at the site's accounting midnight, not the viewer's).
+    expect(noQuotaText({ reason: "free_and_balance" }, NOW)).toBe("今天的免费额度和余额都已用完，免费额度会在每天重置。");
     expect(noQuotaText({ reason: "balance" }, NOW)).toBe("余额不足：这个模型需要余额才能使用。");
     expect(agentErrorText("draft", { code: "no_quota", status: 402, reason: "balance" }, NOW)).toBe("余额不足：这个模型需要余额才能使用。");
+  });
+
+  it("task TZ: one reset instant (the UTC accounting midnight) reads in each viewer's own clock — Tokyo and Los Angeles", () => {
+    // 2026-12-07 20:00 UTC: Tokyo is already at 12-08 05:00, Los Angeles still at 12-07 12:00. The accounting day ends at 12-08 00:00 UTC.
+    const now = Date.parse("2026-12-07T20:00:00Z");
+    const resetsAt = "2026-12-08T00:00:00.000Z";
+    expect(resetTimeText(resetsAt, now, "Asia/Tokyo")).toBe("今天 09:00");
+    expect(resetTimeText(resetsAt, now, "America/Los_Angeles")).toBe("今天 16:00");
+    // Earlier the same UTC day: Tokyo is on 12-07 still, so the reset is tomorrow there; Los Angeles is on 12-06, so it is a date.
+    const early = Date.parse("2026-12-07T02:00:00Z");
+    expect(resetTimeText(resetsAt, early, "Asia/Tokyo")).toBe("明天 09:00");
+    expect(resetTimeText(resetsAt, early, "America/Los_Angeles")).toBe("明天 16:00");
+    expect(resetTimeText(resetsAt, Date.parse("2026-12-06T02:00:00Z"), "America/Los_Angeles")).toBe("12月7日 16:00");
+    expect(resetTimeText("not a time", now, "Asia/Tokyo")).toBe(null);
   });
 
   it("a run's failure, for the status line under the conversation", () => {

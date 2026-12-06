@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { fromNodeHeaders } from "better-auth/node";
 import { z } from "zod";
+import { noteTimeZone } from "./accounts/zone.ts";
 import { authCall } from "./auth/auth.ts";
 import type { Queryable } from "./db.ts";
 import { AppError } from "./errors.ts";
@@ -111,6 +112,8 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       // Also before the acceptance: it is what tells the web to ask.
       const p = await requirePrincipal(req, { beforeTerms: true });
       const { db, config } = app.deps;
+      // The zone the client says it is in (`X-Time-Zone`): kept when it is a real one and changed (accounts/zone.ts; never fails this).
+      await noteTimeZone(db, req, p.id);
       // False: the terms or the privacy policy has a version this account has not accepted (or it was made before them).
       const accepted = await termsAccepted(db, p.id);
       const newNotes = await getNewNotes(db, p.id);
