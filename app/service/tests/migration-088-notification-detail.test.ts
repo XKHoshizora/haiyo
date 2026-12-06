@@ -48,8 +48,10 @@ describe("088: what a notification shows", () => {
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe(BEFORE);
       expect(await hasColumn()).toBe(false);
-      // This code on that schema (the window before the older code starts, and the older migrations' tests): GET /api/me still answers.
-      expect((await api(app, withRow, "GET", "/api/me")).json).toMatchObject({ id: withRow.id, notificationDetail: "full" });
+      // This code on that schema (the window before the older code starts, and the older migrations' tests): GET /api/me still answers,
+      // and says `none` — what every push then says (the setting cannot be read: the generic text, never `full`; NOTIF fix round 1, F).
+      expect((await api(app, withRow, "GET", "/api/me")).json).toMatchObject({ id: withRow.id, notificationDetail: "none" });
+      await expect(getNotificationDetail(db, withRow.id)).rejects.toMatchObject({ code: "42703" });
       // Before 088: one has a settings row (a memory setting chosen), the other none.
       await db.query("insert into accounts (principal_id, new_notes) values ($1, 'vault') on conflict (principal_id) do update set new_notes = 'vault'", [withRow.id]);
       await db.query("delete from accounts where principal_id = $1", [withoutRow.id]);
