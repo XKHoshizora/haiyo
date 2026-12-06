@@ -89,6 +89,9 @@ function checkAuditInput(a: AuditInput): void {
   }
 }
 
+/** The advisory lock between the audit's writers (shared) and the daily checkpoint (exclusive). */
+const CHECKPOINT_LOCK = "admin_checkpoint";
+
 /**
  * Writes one audit row on `t` (the command's transaction, or a refusal's own) and returns it with its id, time and hash. The id and the
  * time are taken first (the time to the millisecond, so that the ISO text in the hash is the stored value), the hash is computed, and the
@@ -96,6 +99,10 @@ function checkAuditInput(a: AuditInput): void {
  */
 export async function writeAudit(t: Queryable, a: AuditInput, opts: { unchecked?: boolean } = {}): Promise<AuditRow> {
   if (opts.unchecked !== true) checkAuditInput(a);
+  // Shared with every other writer, exclusive to the checkpoint (`checkpointClosedDays`), and taken BEFORE the time is: a checkpoint
+  // waits for every transaction that has stamped a row, and a row stamped after it began is stamped after the day it closes. So no row
+  // of a closed day can commit behind its checkpoint.
+  await t.query(`select pg_advisory_xact_lock_shared(hashtextextended('${CHECKPOINT_LOCK}', 0))`);
   const { rows } = await t.query<{ id: string; at: Date }>("select nextval('admin_audit_id_seq')::text as id, date_trunc('milliseconds', clock_timestamp()) as at");
   const { id, at } = rows[0]!;
   const row: AuditRow = { ...a, id, at, hash: auditHash({ ...a, id, at }) };
@@ -287,13 +294,15 @@ export function checkpointMail(days: Checkpoint[], found: Reconciliation): { sub
  * Checkpoints every UTC day that has closed (before `now`'s day) and has none yet: its row count and the SHA-256 over its rows' hashes in
  * id order, joined by newlines (a day without rows: count 0 and the hash of the empty text — still mailed, as silence would be a signal
  * lost). The first day is the day after the last checkpoint, else the first audit row's day, else yesterday; at most `DAYS_PER_RUN` a run.
- * In ONE transaction under an advisory lock: the checkpoint rows and one mail per active owner (`mail_outbox`, kind `admin_checkpoint`),
+ * In ONE transaction under an advisory lock (exclusive here, shared by every audit writer, so a row of a closed day is never missed): the checkpoint rows and one mail per active owner (`mail_outbox`, kind `admin_checkpoint`),
  * with the reconciliation's result in it. With no active owner nothing is recorded (the days are mailed once there is someone to tell).
  */
-export async function checkpointClosedDays(db: Db, policy: MailPolicy, log: AuditLog, now: Date = new Date()): Promise<Checkpoint[]> {
-  const today = utcDay(now);
+export async function checkpointClosedDays(db: Db, policy: MailPolicy, log: AuditLog, now?: Date): Promise<Checkpoint[]> {
   return db.tx(async (t) => {
-    await t.query("select pg_advisory_xact_lock(hashtextextended('admin_checkpoint', 0))");
+    // Exclusive: it waits for every transaction that has written an audit row and not yet committed (`writeAudit` holds it shared).
+    await t.query(`select pg_advisory_xact_lock(hashtextextended('${CHECKPOINT_LOCK}', 0))`);
+    // Today, on the clock that stamps the rows (the database's), read once the lock is held; `now` is for tests.
+    const today = now ? utcDay(now) : (await t.query<{ day: string }>("select (clock_timestamp() at time zone 'UTC')::date::text as day")).rows[0]!.day;
     const { rows: owners } = await t.query<{ email: string }>(
       `select u.email from operators o join operator_auth."user" u on u.id = o.login_id where o.role = 'owner' and o.disabled_at is null order by o.id`,
     );

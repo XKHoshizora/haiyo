@@ -106,6 +106,31 @@ describe("the daily checkpoint (after each UTC day closes, mailed to the owners 
     expect(await checkpointClosedDays(db, app.operatorAuth!.mailPolicy, silent, new Date(Date.now() + 2 * 24 * 3600_000))).toEqual([{ day: dayOf(tomorrow), count: 0, hash: createHash("sha256").update("").digest("hex") }]);
   });
 
+  it("waits for a command still in flight: a row stamped before the day closed and committed after the sweep began is in that day's checkpoint", async () => {
+    await enrolledOwner(app, db);
+    const tomorrow = new Date(Date.now() + 24 * 3600_000);
+    let release!: () => void;
+    const held = new Promise<void>((r) => void (release = r));
+    let written!: () => void;
+    const wrote = new Promise<void>((r) => void (written = r));
+    // A command's transaction: its audit row is written (stamped today), and it has not committed yet.
+    const command = db.tx(async (t) => {
+      const row = await writeAudit(t, entry());
+      written();
+      await held;
+      return row;
+    });
+    await wrote;
+    const sweep = checkpointClosedDays(db, app.operatorAuth!.mailPolicy, silent, tomorrow);
+    await new Promise((r) => setTimeout(r, 300));
+    release();
+    const row = await command;
+    const made = await sweep;
+    const hashes = (await db.query<{ hash: string }>("select hash from admin_audit order by admin_audit.id")).rows.map((r) => r.hash);
+    expect(hashes).toContain(row.hash);
+    expect(made).toContainEqual({ day: dayOf(new Date()), count: hashes.length, hash: createHash("sha256").update(hashes.join("\n")).digest("hex") });
+  });
+
   it("a day without rows: count 0 and the hash of nothing, still mailed (silence would be a signal lost); no owner, no mail and no checkpoint yet", async () => {
     const yesterday = dayOf(new Date(Date.now() - 24 * 3600_000));
     // No operator: nothing recorded, so the day is mailed once there is someone to tell.
