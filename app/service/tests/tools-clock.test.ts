@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { TIME_ZONE_HEADER } from "../src/accounts/zone.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { CITE_HOW, groupSystemText, HOW_TOLD, NO_NOTES, NO_TOOLS, REPLY_LANGUAGE, systemText, toolsPassage } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
@@ -43,14 +44,16 @@ const lastBody = async (conv: string) =>
   (await db.query<{ body: Record<string, unknown> }>("select body from messages where conversation_id = $1 order by seq desc limit 1", [conv])).rows[0]!.body;
 
 describe("the clock", () => {
-  it("the date, weekday and time where the site is, and its zone; counted as a look at the time", async () => {
+  it("the date, weekday and time where the person it answers is (task TZ: here its owner, in Shanghai), and that zone's offset; counted as a look at the time", async () => {
     const owner = await signUp(app, "olive");
+    // The owner's client says its zone at start (accounts/zone.ts).
+    expect((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: owner.cookie, [TIME_ZONE_HEADER]: "Asia/Shanghai" } })).statusCode).toBe(200);
     const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "简短地回答。" });
     const own = agent.conversationId as string;
     await say(owner, own, "现在几点？");
     gateway.callTools([{ name: CURRENT_TIME, input: {} }]).reply("两点零五分。");
     expect(await toolWorker(deps({ now: () => new Date("2026-11-20T06:05:00Z") })).runOnce()).toBe(true);
-    expect(outputs(gateway.calls.at(-1)!)).toEqual([{ date: "2026-11-20", weekday: "周五", time: "14:05", zone: "Asia/Shanghai" }]);
+    expect(outputs(gateway.calls.at(-1)!)).toEqual([{ date: "2026-11-20", weekday: "周五", time: "14:05", zone: "UTC+08:00" }]);
     // And, in its own conversation, the call itself, for its later replies there (harness design §3: never what it said).
     expect(await lastBody(own)).toEqual({ text: "两点零五分。", lookups: { time: 1 }, toolCalls: [{ name: CURRENT_TIME, round: 1, outcome: "ok", input: {} }] });
   });
