@@ -568,6 +568,19 @@ Its Down drops the column — every account's choice is lost, and the code befor
 `node dist/cli.js migrate:down --name 088_notification_detail --i-understand-this-deletes-data --in-production`. It must be
 undone before 087.
 
+**Migration 094 (the back office's operators: `094_operators.sql`).** Numbered 094 because 089 to 093 belong to other lanes
+not yet merged here; the runner applies by numeric prefix and the folder-driven tests read the chain from the folder, so the
+gap is nothing to either (a database that already has 094 when 089–093 arrive would be refused by the runner's order check:
+merge those first, as the numbers say). It creates the schema `operator_auth` — the operators' own Better Auth tables (the
+core four as 003 has them, plus the two-factor plugin's `twoFactor` table and `user."twoFactorEnabled"`), reached only by
+the operators' instance (Back office, below) — and, in public, `operators` (a stable id separate from the login's id, name,
+role, the linked personal account, disabled at), `operator_sessions` (each operator session's three clocks and whether it
+may only finish enrolment) and `role_day_ceilings` (written by the money commands later)
+(`tests/admin-auth-proof.test.ts`: Better Auth's own planner finds the schema complete; `tests/admin-auth.test.ts`). The
+people's site never reads any of it, so it needs no stop of its own. Its Down drops all of it — every operator login and
+session; no one can sign in to the back office until 094 is applied again and `operator:bootstrap` is run:
+`node dist/cli.js migrate:down --name 094_operators --i-understand-this-deletes-data --in-production`.
+
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
 then answer "the last migration applied is 073_others_columns_and_social_skeleton, not 076_others_reasoning: nothing was

@@ -2,13 +2,17 @@ import type { Config } from "../config.ts";
 import type { Db, Queryable } from "../db.ts";
 import { RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS } from "./mail-copy.ts";
 
-export type MailKind = "verify_email" | "reset_password" | "registration_attempt";
+/** `operator_setup` and `operator_notice`: the back office's operators (src/admin/mail.ts), never a person. */
+export type MailKind = "verify_email" | "reset_password" | "registration_attempt" | "operator_setup" | "operator_notice";
 
 /** How long a mail is worth sending: until the link in it stops working (the routes' own constants); a mail with no such link, a day. */
 const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
   verify_email: VERIFY_EMAIL_TTL_SECONDS,
   reset_password: RESET_PASSWORD_TTL_SECONDS,
   registration_attempt: 24 * 60 * 60,
+  // An operator's setup link lives as long as a reset link (§2d: "the life of a reset link").
+  operator_setup: RESET_PASSWORD_TTL_SECONDS,
+  operator_notice: 24 * 60 * 60,
 };
 
 /** What `sendMail` needs of the configuration: whether rows are to be delivered, and the hourly cap per address and kind. */
