@@ -5,7 +5,8 @@ import { promisify } from "node:util";
 import type { FastifyInstance } from "fastify";
 import { beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.ts";
-import { OPERATOR_COOKIE_PREFIX } from "../src/admin/auth.ts";
+import { auditHash } from "../src/admin/audit.ts";
+import { OPERATOR_COOKIE_PREFIX, createOperatorAuth } from "../src/admin/auth.ts";
 import { OperatorRefused, bootstrapOwner, changeOperator, recoverOwner } from "../src/admin/operators.ts";
 import { PERMISSIONS } from "../src/admin/permissions.ts";
 import { consumeProof } from "../src/admin/sessions.ts";
@@ -167,6 +168,11 @@ describe("bootstrap: one-time and atomic", () => {
     expect(recovered.code).toBe(0);
     expect(recovered.stdout).toContain(id);
     expect(recovered.stdout + recovered.stderr).not.toContain("cli-owner@example.test");
+    // Each prints its audit row as the outside witness: one structured line, the same fields and hash as the row.
+    const stored = (await db.query<{ command: string; hash: string }>("select command, hash from admin_audit a order by a.id")).rows;
+    expect(stored.map((r) => r.command)).toEqual(["operator.bootstrap", "operator.recover"]);
+    const printed = (first.stdout + recovered.stdout).split("\n").flatMap((l) => (l.startsWith("{") ? [JSON.parse(l) as { metric: string; audit: { command: string; hash: string; actor: string } }] : []));
+    expect(printed.map((w) => [w.metric, w.audit.actor, w.audit.command, w.audit.hash])).toEqual(stored.map((r) => ["admin_audit", "maintenance", r.command, r.hash]));
   }, 120_000);
 });
 
@@ -314,6 +320,37 @@ describe("recovery", () => {
     expect((await signIn(c, { password: "new-owner-password-2" })).status).toBe(200);
     expect((await c.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true });
     expect((await db.query("select id from operators")).rows).toEqual([{ id: operatorId }]);
+  });
+
+  it("maintenance is recorded (§2d): bootstrap and recovery each write one audit row, actor `maintenance`, naming the operator and nothing else, in the same transaction", async () => {
+    const { operatorId } = await bootstrapOwner(app.operatorAuth!, { email: EMAIL, name: "所有者" });
+    await expect(bootstrapOwner(app.operatorAuth!, { email: "second@example.test", name: "B" })).rejects.toMatchObject({ code: "operator_exists" });
+    const recovered = await recoverOwner(app.operatorAuth!, EMAIL);
+    const rows = (await db.query("select id::text, at, operation_id, actor, role, command, outcome, target_ids, reason_category, case_ref, fields, hash from admin_audit a order by a.id")).rows;
+    expect(rows.map((r) => [r.actor, r.role, r.command, r.outcome, r.target_ids, r.operation_id, r.reason_category, r.case_ref, r.fields])).toEqual([
+      ["maintenance", null, "operator.bootstrap", "ok", [`operator:${operatorId}`], null, null, null, {}],
+      ["maintenance", null, "operator.recover", "ok", [`operator:${operatorId}`], null, null, null, {}],
+    ]);
+    for (const r of rows) expect(auditHash({ id: r.id, at: r.at, operationId: r.operation_id, actor: r.actor, role: r.role, command: r.command, outcome: r.outcome, targetIds: r.target_ids, reasonCategory: r.reason_category, caseRef: r.case_ref, fields: r.fields })).toBe(r.hash);
+    // What the caller gets to emit as the outside witness is the row itself.
+    expect(recovered.audit).toMatchObject({ id: rows[1].id, hash: rows[1].hash, command: "operator.recover" });
+    expect(JSON.stringify(rows)).not.toContain(EMAIL);
+  });
+
+  it("operator:recover changes NOTHING when its setup link cannot be queued for delivery (the hourly mail cap): the old password, authenticator and sessions stay", async () => {
+    const { b, uri } = await enrolledOwner();
+    // The same operators' login with mail delivered and a cap of one an hour: bootstrap's setup mail has used it.
+    const capped = createOperatorAuth({ adminOrigin: ADMIN, secret: ADMIN_ENV.ADMIN_AUTH_SECRET, databaseUrl: testDatabaseUrl(), mailDb: db, mailPolicy: { deliver: true, perAddressHour: 1 }, log: { error: () => {} } });
+    try {
+      await expect(recoverOwner(capped, EMAIL)).rejects.toMatchObject({ code: "setup_mail_not_queued" });
+    } finally {
+      await capped.close();
+    }
+    expect((await b.call("GET", "/api/admin/me")).status).toBe(200);
+    expect((await db.query(`select count(*)::int as n from operator_auth."twoFactor"`)).rows[0].n).toBe(1);
+    expect((await signIn(new Browser(), { uri })).status).toBe(200);
+    expect((await db.query("select count(*)::int as n from mail_outbox where kind in ('operator_setup', 'operator_notice') and status = 'capped'")).rows[0].n).toBe(0);
+    expect((await db.query("select count(*)::int as n from admin_audit where command = 'operator.recover'")).rows[0].n).toBe(0);
   });
 
   it("operator:recover refuses an unknown address and an operator who is not an owner", async () => {

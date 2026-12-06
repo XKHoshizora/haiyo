@@ -366,6 +366,9 @@ if (command === "migrate") {
   if (config.admin === null) throw new Error("ADMIN_ORIGIN and ADMIN_AUTH_SECRET must be set (the setup link points at the back office)");
   const { createOperatorAuth } = await import("./admin/auth.ts");
   const { OperatorRefused, bootstrapOwner, recoverOwner } = await import("./admin/operators.ts");
+  const { witness } = await import("./admin/audit.ts");
+  // The audit row's outside witness (§2e), as the service emits it: one structured line with the row's fields and hash, on stdout.
+  const out = { info: (details: Record<string, unknown>) => console.log(JSON.stringify(details)) };
   const { mailPolicy } = await import("./auth/mailer.ts");
   const db = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
   const op = createOperatorAuth({
@@ -380,9 +383,11 @@ if (command === "migrate") {
   try {
     if (command === "operator:bootstrap") {
       const r = await bootstrapOwner(op, { email, name });
+      witness(out, r.audit);
       console.log(`made the owner, operator ${r.operatorId}; a setup link (valid as long as a reset link, once) was mailed to the address given (actor: maintenance)`);
     } else {
       const r = await recoverOwner(op, email);
+      witness(out, r.audit);
       console.log(`recovered operator ${r.operatorId}: sessions ended, authenticator, backup codes and password void; a new setup link and a notice were mailed (actor: maintenance)`);
     }
   } catch (err) {

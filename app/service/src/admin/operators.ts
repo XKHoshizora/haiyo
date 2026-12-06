@@ -1,5 +1,6 @@
 import type { Queryable, Tx } from "../db.ts";
 import { sendMail } from "../auth/mailer.ts";
+import { writeAudit, type AuditRow } from "./audit.ts";
 import type { OperatorAuth } from "./auth.ts";
 import { operatorNoticeMail } from "./mail.ts";
 import type { Role } from "./permissions.ts";
@@ -10,7 +11,7 @@ import type { Role } from "./permissions.ts";
  * be disabled or demoted. Nothing here logs or returns an address.
  */
 
-export type RefusedCode = "operator_exists" | "no_such_operator" | "not_an_owner" | "operator_disabled" | "last_owner" | "own_account";
+export type RefusedCode = "operator_exists" | "no_such_operator" | "not_an_owner" | "operator_disabled" | "last_owner" | "own_account" | "setup_mail_not_queued";
 
 export class OperatorRefused extends Error {
   constructor(readonly code: RefusedCode) {
@@ -22,6 +23,7 @@ export class OperatorRefused extends Error {
         operator_disabled: "that operator is disabled",
         last_owner: "that would leave no active owner: the last owner can never be disabled or demoted",
         own_account: "nobody changes their own role or disables themselves",
+        setup_mail_not_queued: "the setup link could not be queued for delivery (this address has had its mails for the hour): nothing was changed — try again later",
       }[code],
     );
   }
@@ -39,11 +41,30 @@ export async function voidFactors(t: Queryable, loginId: string): Promise<void> 
 }
 
 /**
+ * Refuses (`setup_mail_not_queued`: the caller's transaction rolls back, so nothing was changed) unless the setup mail just written on
+ * `t` for `email` is queued — in `resend` mode a mail over the hourly cap is written `capped` and never delivered, and the link in it is
+ * the ONLY way in after a bootstrap or a recovery: voiding the old credentials for a link nobody receives would lock the owner out.
+ */
+async function requireSetupMailQueued(t: Queryable, email: string): Promise<void> {
+  const { rows } = await t.query<{ status: string }>("select status from public.mail_outbox where lower(recipient) = $1 and kind = 'operator_setup' order by id desc limit 1", [email]);
+  if (rows[0]?.status !== "queued") throw new OperatorRefused("setup_mail_not_queued");
+}
+
+/**
+ * A maintenance command's audit row (§2d "Maintenance commands are recorded as actor `maintenance`"), on the command's own transaction:
+ * the command, the operator it was about (an id), nothing else. The caller emits it as the outside witness once this has committed.
+ */
+function recordMaintenance(t: Queryable, command: "operator.bootstrap" | "operator.recover", operatorId: string): Promise<AuditRow> {
+  return writeAudit(t, { operationId: null, actor: "maintenance", role: null, command, outcome: "ok", targetIds: [`operator:${operatorId}`], reasonCategory: null, caseRef: null, fields: {} });
+}
+
+/**
  * `operator:bootstrap` (maintenance, §2d): makes the owner — a login without a password, the `operators` row with its own stable id, and a
  * single-use setup link (a reset link of the operators' instance: `RESET_PASSWORD_TTL_SECONDS`) mailed to `email` — only when no operator
- * exists, all in ONE transaction: `operators` is locked against every insert first, so two runs at once make exactly one owner.
+ * exists, all in ONE transaction with its audit row: `operators` is locked against every insert first, so two runs at once make exactly
+ * one owner. Refused, with nothing made, when the setup mail cannot be queued for delivery.
  */
-export async function bootstrapOwner(op: OperatorAuth, input: { email: string; name: string }): Promise<{ operatorId: string }> {
+export async function bootstrapOwner(op: OperatorAuth, input: { email: string; name: string }): Promise<{ operatorId: string; audit: AuditRow }> {
   const email = input.email.trim().toLowerCase();
   return op.inTransaction(async (t) => {
     await t.query("lock table public.operators in share row exclusive mode");
@@ -54,17 +75,19 @@ export async function bootstrapOwner(op: OperatorAuth, input: { email: string; n
     const { rows } = await t.query<{ id: string }>("insert into public.operators (login_id, name, role) values ($1, $2, 'owner') returning id", [login.id, input.name]);
     // The setup link (mailed by the instance's `sendResetPassword`, into this transaction's mail_outbox row).
     await op.auth.api.requestPasswordReset({ body: { email } });
-    return { operatorId: rows[0]!.id };
+    await requireSetupMailQueued(t, email);
+    return { operatorId: rows[0]!.id, audit: await recordMaintenance(t, "operator.bootstrap", rows[0]!.id) };
   });
 }
 
 /**
  * `operator:recover` (maintenance, with the database owner credential — the independently held one, §2d): for the sole owner who has lost
  * password, phone and backup codes. In one transaction: every session of theirs ends, the authenticator and backup codes are void, the
- * password is void (only the new link can set one), a new setup link is mailed, and a notice says so. Only for an active owner: other
- * operators are reset by an owner.
+ * password is void (only the new link can set one), a new setup link is mailed, a notice says so, and the audit row is written. Only
+ * for an active owner: other operators are reset by an owner. Refused, with NOTHING changed (the old password, authenticator and
+ * sessions stay), when the new setup mail cannot be queued for delivery.
  */
-export async function recoverOwner(op: OperatorAuth, rawEmail: string): Promise<{ operatorId: string }> {
+export async function recoverOwner(op: OperatorAuth, rawEmail: string): Promise<{ operatorId: string; audit: AuditRow }> {
   const email = rawEmail.trim().toLowerCase();
   return op.inTransaction(async (t) => {
     const { rows } = await t.query<{ id: string; role: Role; disabled: boolean; login_id: string }>(
@@ -83,9 +106,10 @@ export async function recoverOwner(op: OperatorAuth, rawEmail: string): Promise<
     await t.query(`update operator_auth.account set password = null, "updatedAt" = now() where "userId" = $1 and "providerId" = 'credential'`, [found.login_id]);
     await t.query(`delete from operator_auth.verification where value = $1 and identifier like 'reset-password:%'`, [found.login_id]);
     await op.auth.api.requestPasswordReset({ body: { email } });
+    await requireSetupMailQueued(t, email);
     const notice = operatorNoticeMail("recovered");
     await sendMail(t, "operator_notice", email, notice.subject, notice.body, op.mailPolicy);
-    return { operatorId: found.id };
+    return { operatorId: found.id, audit: await recordMaintenance(t, "operator.recover", found.id) };
   });
 }
 

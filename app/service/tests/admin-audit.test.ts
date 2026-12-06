@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { auditHash, browserFamily, checkpointClosedDays, reconcile, sweepSecurityLog, writeAudit, type AuditInput } from "../src/admin/audit.ts";
 import { applyLedger, ensureAccount, lockAccount } from "../src/accounts/store.ts";
 import { useApp } from "./helpers/harness.ts";
+import { bootstrapOwner } from "../src/admin/operators.ts";
 import { ADMIN_ENV, OWNER_EMAIL, clearOperators, enrolledOwner } from "./helpers/operators.ts";
 
 /**
@@ -84,20 +85,21 @@ describe("the daily checkpoint (after each UTC day closes, mailed to the owners 
   const dayOf = (d: Date) => d.toISOString().slice(0, 10);
 
   it("a day with rows: their count and one hash over their hashes, in id order; mailed once to every active owner; a later run adds only new days", async () => {
-    await enrolledOwner(app, db);
-    const rows = [await db.tx((t) => writeAudit(t, entry())), await db.tx((t) => writeAudit(t, entry({ outcome: "forbidden", targetIds: [], fields: {}, reasonCategory: null })))];
+    // Three rows today: the owner's bootstrap (maintenance's own audit row) and two more.
+    const { audit: bootstrap } = await bootstrapOwner(app.operatorAuth!, { email: OWNER_EMAIL, name: "所有者" });
+    const rows = [bootstrap, await db.tx((t) => writeAudit(t, entry())), await db.tx((t) => writeAudit(t, entry({ outcome: "forbidden", targetIds: [], fields: {}, reasonCategory: null })))];
     const today = dayOf(new Date());
     const tomorrow = new Date(Date.now() + 24 * 3600_000);
     const made = await checkpointClosedDays(db, app.operatorAuth!.mailPolicy, silent, tomorrow);
     const expected = createHash("sha256").update(rows.map((r) => r.hash).join("\n")).digest("hex");
-    expect(made).toContainEqual({ day: today, count: 2, hash: expected });
-    expect((await db.query("select day::text, row_count, hash from admin_checkpoints where day = $1", [today])).rows).toEqual([{ day: today, row_count: 2, hash: expected }]);
+    expect(made).toContainEqual({ day: today, count: 3, hash: expected });
+    expect((await db.query("select day::text, row_count, hash from admin_checkpoints where day = $1", [today])).rows).toEqual([{ day: today, row_count: 3, hash: expected }]);
     const mails = (await db.query("select recipient, kind, subject, body from mail_outbox where kind = 'admin_checkpoint'")).rows;
     expect(mails).toHaveLength(1);
     expect(mails[0].recipient).toBe(OWNER_EMAIL);
     expect(mails[0].body).toContain(today);
     expect(mails[0].body).toContain(expected);
-    expect(mails[0].body).toMatch(/2 条/);
+    expect(mails[0].body).toMatch(/3 条/);
     // Run again: nothing new, nothing mailed.
     expect(await checkpointClosedDays(db, app.operatorAuth!.mailPolicy, silent, tomorrow)).toEqual([]);
     expect((await db.query("select count(*)::int as n from mail_outbox where kind = 'admin_checkpoint'")).rows[0].n).toBe(1);
@@ -132,15 +134,17 @@ describe("the daily checkpoint (after each UTC day closes, mailed to the owners 
   });
 
   it("a day without rows: count 0 and the hash of nothing, still mailed (silence would be a signal lost); no owner, no mail and no checkpoint yet", async () => {
-    const yesterday = dayOf(new Date(Date.now() - 24 * 3600_000));
     // No operator: nothing recorded, so the day is mailed once there is someone to tell.
     expect(await checkpointClosedDays(db, { deliver: false, perAddressHour: 10 }, silent, new Date())).toEqual([]);
     expect((await db.query("select count(*)::int as n from admin_checkpoints")).rows[0].n).toBe(0);
+    // The owner's bootstrap is today's one row (maintenance's); tomorrow has none.
     await enrolledOwner(app, db);
-    const made = await checkpointClosedDays(db, app.operatorAuth!.mailPolicy, silent, new Date());
-    expect(made).toEqual([{ day: yesterday, count: 0, hash: createHash("sha256").update("").digest("hex") }]);
+    const tomorrow = dayOf(new Date(Date.now() + 24 * 3600_000));
+    const made = await checkpointClosedDays(db, app.operatorAuth!.mailPolicy, silent, new Date(Date.now() + 2 * 24 * 3600_000));
+    expect(made.map((d) => [d.day, d.count])).toEqual([[dayOf(new Date()), 1], [tomorrow, 0]]);
+    expect(made[1]).toEqual({ day: tomorrow, count: 0, hash: createHash("sha256").update("").digest("hex") });
     const mail = (await db.query("select body from mail_outbox where kind = 'admin_checkpoint'")).rows[0];
-    expect(mail.body).toContain(yesterday);
+    expect(mail.body).toContain(tomorrow);
     expect(mail.body).toMatch(/0 条/);
   });
 });

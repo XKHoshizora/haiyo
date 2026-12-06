@@ -24,8 +24,9 @@ beforeEach(async () => {
   await clearOperators(db);
 });
 
+/** The commands' audit rows, in the order written (not the owner's bootstrap row, which is maintenance's: tests/admin-auth.test.ts). */
 const audit = async () =>
-  (await db.query("select id::text, at, operation_id, actor, role, command, outcome, target_ids, reason_category, case_ref, fields, hash from admin_audit order by id")).rows;
+  (await db.query("select a.id::text as id, at, operation_id, actor, role, command, outcome, target_ids, reason_category, case_ref, fields, hash from admin_audit a where a.actor <> 'maintenance' order by a.id")).rows;
 const invites = async () => (await db.query("select code_hash, max_uses, revoked_at, expires_at from invites order by created_at")).rows;
 const witnesses = () => parsedLines(lines).filter((l) => l.metric === "admin_audit");
 

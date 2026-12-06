@@ -77,7 +77,7 @@ describe("invite:create and invite:revoke through the dispatcher", () => {
     const prefix = hashInviteCode(code).slice(0, 8);
     expect(r.stderr).toContain(prefix);
     expect((await db.query("select max_uses from invites where code_hash = $1", [hashInviteCode(code)])).rows).toEqual([{ max_uses: 5 }]);
-    const rows = (await db.query("select actor, role, command, outcome, target_ids, reason_category, case_ref, fields from admin_audit")).rows;
+    const rows = (await db.query("select actor, role, command, outcome, target_ids, reason_category, case_ref, fields from admin_audit where actor <> 'maintenance'")).rows;
     expect(rows).toEqual([{ actor: owner.operatorId, role: "owner", command: "invite.create", outcome: "ok", target_ids: [`invite:${prefix}`], reason_category: "trial", case_ref: "R-77", fields: { uses: 5, ttlHours: 24 } }]);
     expect((await db.query("select browser from security_log where event = 'command'")).rows).toEqual([{ browser: "cli" }]);
     // The run's session is gone; the owner's own browser session is untouched.
@@ -93,7 +93,7 @@ describe("invite:create and invite:revoke through the dispatcher", () => {
     const missing = await cli(["invite:revoke", "--prefix", "ffffffffff", "--reason", "other"], credentials(owner));
     expect(missing.code).not.toBe(0);
     expect(missing.stderr).toMatch(/no code starts with that prefix/);
-    expect((await db.query("select outcome from admin_audit order by id")).rows.map((x) => x.outcome)).toEqual(["ok", "ok", "not_found"]);
+    expect((await db.query("select outcome from admin_audit where actor <> 'maintenance' order by id")).rows.map((x) => x.outcome)).toEqual(["ok", "ok", "not_found"]);
   }, 120_000);
 
   it("refuses before any sign-in: a bad argument, no reason, no ADMIN_ORIGIN; a wrong code signs nobody in and makes nothing", async () => {
@@ -107,7 +107,7 @@ describe("invite:create and invite:revoke through the dispatcher", () => {
     expect(wrong.code).not.toBe(0);
     expect(wrong.stderr).toMatch(/sign-in refused/);
     expect((await db.query("select count(*)::int as n from invites")).rows[0].n).toBe(0);
-    expect((await db.query("select count(*)::int as n from admin_audit")).rows[0].n).toBe(0);
+    expect((await db.query("select count(*)::int as n from admin_audit where actor <> 'maintenance'")).rows[0].n).toBe(0);
   }, 120_000);
 });
 
