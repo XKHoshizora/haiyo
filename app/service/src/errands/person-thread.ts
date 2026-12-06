@@ -82,6 +82,16 @@ async function answerableAfterDone(q: Queryable, e: Pick<ErrandRow, "id" | "owne
 const insideLifetime = (e: Pick<ErrandRow, "openedAt">, lifetimeHours: number, now: number): boolean => e.openedAt !== null && !pastLifetime(e, lifetimeHours, now);
 
 /**
+ * Task R2 B: whether person card `e` (read under its row's lock) is still open to P — `open`, or settled (`done`) and still answerable — and
+ * inside its lifetime on `now`: what A's 结束 and A's words in S admit, as P's reply does.
+ */
+export async function openToPerson(q: Queryable, e: ErrandRow, lifetimeHours: number, now: number): Promise<boolean> {
+  if (!isPerson(e) || !insideLifetime(e, lifetimeHours, now)) return false;
+  if (e.state === "open") return true;
+  return e.state === "done" && (await answerableAfterDone(q, e));
+}
+
+/**
  * P3 fix round 1, E (review 7): the switches a person thread's admission reads UNDER its locks — errands, Agent social, and `crossOwner` (a
  * person errand is always across owners: `target_owner_id` = P ≠ A). Off: P's tagged send is `errand_closed`, A's message goes by today's
  * rule, 不回答 is `closed`.
@@ -195,13 +205,14 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
       if (lock.conversation.type !== "agent_social" || lock.membership.role !== "observer") return null;
       const found = await t.query<{ id: string; initiator_id: string }>(
         `select e.id, e.initiator_id from errands e
-          where e.conversation_id = $1 and e.owner_id = $2 and ${personSql("e")} and e.state = 'open'
+          where e.conversation_id = $1 and e.owner_id = $2 and ${personSql("e")} and e.state in ('open', 'done')
           order by e.created_at desc, e.id desc limit 1`,
         [lock.conversation.id, o.senderId],
       );
       const row = found.rows[0];
       if (row === undefined) return null;
-      const e = await lockOpen(t, row.id, row.initiator_id, lock);
+      // (Task R2 B: A may write in S whenever the card is open to P — a card X settled that P can still answer too.)
+      const e = await lockOpen(t, row.id, row.initiator_id, lock, true);
       if (e === null || e.ownerId !== o.senderId || !switchesOn(deps.config)) return null;
       if ((await personReach(t, { ownerId: e.ownerId, agentId: e.initiatorId, personId: e.targetId })) !== "ok") return null;
       admitted = e;
@@ -212,6 +223,9 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
       if (e === null) return null;
       const built = deps.built ?? BUILT;
       await tagMessage(t, message.id, e.id);
+      // (Task R2 B: A's word on a card X settled is of the thread — tagged, what X's next run reads — and changes nothing of the card: no
+      // step of X's is pending to end, no turn to pass; it stays settled, still answerable by P.)
+      if (!reply && e.state === "done") return { errandId: e.id, reply: false, queued: null, cancelled: [], stopped: [], changed: false };
       if (!reply) {
         // A's interjection (N6; P3 fix round 1, B): it ends THIS card's step and nothing else — X's queued step of this errand cancelled
         // (`owner_spoke`, not requeued), a running one interrupted; never an ordinary reply of X's in S, another errand's run or final, or

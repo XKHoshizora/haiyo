@@ -365,28 +365,43 @@ describe("A in S (an observer)", () => {
     expect([...li(2).querySelectorAll(".msg-meta .tag")].map((t) => t.textContent)).toEqual(["你的问题"]);
   });
 
-  it("the banner: open — 对话进行中。 with 结束; X writing — 「{X} 正在回复…」", async () => {
-    const { api } = await openAsA(watchedS());
-    expect(banner().textContent).toContain("对话进行中。");
-    await click(within(banner()).getByRole("button", { name: "结束" }));
-    expect(api.endErrand).toHaveBeenCalledWith(E1);
-    cleanup();
-    await openAsA(watchedS({ nextSide: "initiator" }));
-    expect(banner().textContent).toContain("小助手 正在回复…");
+  // Task R2 B: while P can still answer, ONE state — the conversation with P is open and until when — whatever the route judged; 结束 always.
+  for (const [label, fields] of [
+    ["open", {}],
+    ["X writing", { nextSide: "initiator" }],
+    ["consulting A (X's report already told A what P wants decided)", { consulting: "initiator" }],
+    ["settled by X (done, its lifetime ahead)", { state: "done", answered: true }],
+  ]) {
+    it(`the banner, ${label}: 「小安 还可以回复，3 天内有效。」 with 结束 — no 正在回复, no 在等主人回话, no 已办完`, async () => {
+      const { api } = await openAsA(watchedS(fields));
+      expect(banner().textContent).toContain("小安 还可以回复，3 天内有效。");
+      expect(banner().textContent).not.toMatch(/正在回复|在等主人回话|已办完|对话进行中/);
+      await click(within(banner()).getByRole("button", { name: "结束" }));
+      expect(api.endErrand).toHaveBeenCalledWith(E1);
+    });
+  }
+
+  it("the banner's time left counts down in the web's own wording (5 小时内有效)", async () => {
+    await openAsA(watchedS({ expiresAt: new Date(NOW + 5 * H + 60_000).toISOString() }));
+    expect(banner().textContent).toContain("小安 还可以回复，5 小时内有效。");
   });
 
-  it("consulting is shown as an Agent thread's waiting for its owner: 「在等主人回话。你可以直接在这里说。」 with 结束", async () => {
-    await openAsA(watchedS({ consulting: "initiator" }));
-    expect(banner().textContent).toContain("在等主人回话。你可以直接在这里说。");
-    expect(within(banner()).getByRole("button", { name: "结束" })).toBeTruthy();
-  });
-
-  it("done: 已办完。 (nothing is passed to another owner: there is none); ended: 这次已结束。", async () => {
-    await openAsA(watchedS({ state: "done", listening: true }));
+  it("closed after an answer — its lifetime passed after X settled it, or A ended it after a report: 已办完。, no 结束", async () => {
+    await openAsA(watchedS({ state: "done", answered: true, expiresAt: new Date(NOW - 60_000).toISOString() }));
     expect(banner().textContent).toBe("已办完。");
     cleanup();
-    await openAsA(watchedS({ state: "ended" }));
+    await openAsA(watchedS({ state: "ended", answered: true }));
+    expect(banner().textContent).toBe("已办完。");
+  });
+
+  it("ended with no answer reported (A's 结束 before any report, P's 不回答, unreachable): 这次已结束。", async () => {
+    await openAsA(watchedS({ state: "ended", answered: false }));
     expect(banner().textContent).toBe("这次已结束。");
+  });
+
+  it("A may write in S on a card X settled while P can still answer: the composer is there", async () => {
+    await openAsA(watchedS({ state: "done", answered: true }));
+    expect(inMain().getByRole("textbox", { name: "消息内容" })).toBeTruthy();
   });
 
   it("A's own message in S is an ordinary send (no `errandReplyOf` from the web)", async () => {
@@ -445,14 +460,49 @@ describe("A's preview card for a friend", () => {
     expect(api.sendErrandNow).toHaveBeenCalledWith(E1, 2);
   });
 
-  it("posted: 已发给 {P} and 查看对话, which opens S (A is an observer there)", async () => {
+  it("posted: (task R2 B) 「{P} 还可以回复…」 and 查看对话, which opens S (A is an observer there)", async () => {
     await openAX([ASK, cardMsg(2, personCard({ state: "open", holdUntil: null, conversationId: SA }))]);
     const foot = li(2).querySelector(".errand-foot");
-    expect(foot.textContent).toContain("已发给 小安");
+    // (No `expiresAt` on this copy: the line without its time.)
+    expect(foot.textContent).toContain("小安 还可以回复。");
     const link = within(foot).getByRole("link", { name: /查看对话/ });
     expect(link.getAttribute("href")).toBe(`/chat/${SA}`);
     await click(link);
     expect(screen.getByTestId("social-note").textContent).toBe("你在旁观小助手和小安的对话。你发言时，对方会看到你是主人。");
+  });
+
+  // Task R2 B: from the post until the card really closes, ONE state on A's card — P can still answer, until when — and 结束 always.
+  const LATER = new Date(NOW + 72 * H).toISOString();
+  for (const [label, fields] of [
+    ["open", { state: "open", answered: false }],
+    ["consulting A", { state: "open", answered: true, consulting: "initiator", nextSide: null }],
+    ["settled by X, its lifetime ahead", { state: "done", answered: true }],
+  ]) {
+    it(`sent, ${label}: 「小安 还可以回复，3 天内有效。」, 查看对话 and 结束`, async () => {
+      const { api } = await openAX([ASK, cardMsg(2, personCard({ holdUntil: null, conversationId: SA, expiresAt: LATER, ...fields }))]);
+      const foot = li(2).querySelector(".errand-foot");
+      expect(foot.textContent).toContain("小安 还可以回复，3 天内有效。");
+      expect(foot.textContent).not.toMatch(/已办完|已发给/);
+      await click(within(foot).getByRole("button", { name: "结束" }));
+      expect(api.endErrand).toHaveBeenCalledWith(E1);
+    });
+  }
+
+  it("settled, its lifetime passed: 已办完, no 结束", async () => {
+    await openAX([ASK, cardMsg(2, personCard({ state: "done", answered: true, holdUntil: null, conversationId: SA, expiresAt: new Date(NOW - 60_000).toISOString() }))]);
+    const foot = li(2).querySelector(".errand-foot");
+    expect(foot.textContent).toContain("已办完");
+    expect(within(foot).queryByRole("button", { name: "结束" })).toBeNull();
+  });
+
+  it("ended by A after a report: 已办完 (A's own line 已结束。 stays in the conversation); before any report: 已结束。", async () => {
+    await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "ended_self", answered: true, holdUntil: null, conversationId: SA, expiresAt: LATER })), lineMsg(3, "ended_self")]);
+    expect(li(2).querySelector(".errand-foot").textContent).toContain("已办完");
+    expect(li(3).textContent).toBe("已结束。");
+    cleanup();
+    await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "ended_self", answered: false, holdUntil: null, conversationId: SA, expiresAt: LATER })), lineMsg(3, "ended_self")]);
+    expect(li(2).querySelector(".errand-foot").textContent).toContain("已结束。");
+    expect(li(2).querySelector(".errand-foot").textContent).not.toContain("已办完");
   });
 
   for (const [code, text] of [

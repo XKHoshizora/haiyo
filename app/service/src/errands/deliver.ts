@@ -12,7 +12,7 @@ import { personReachSql } from "./person-reach.ts";
 import { discoverableSql } from "../social/reach.ts";
 import { BUILT, toPersonBuilt, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
-import { lockErrand, oweFinal, owePersonLate, personNews, personSql, takeOwed } from "./store.ts";
+import { answeredSql, lockErrand, oweFinal, owePersonLate, personNews, personSql, takeOwed } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
 import type { DeliveryKind, EndCause, EndReason, ErrandCardM2, ErrandState, Fuse, LineCode, ReceivedCardM2, ReportKind, Side, VaultCardWire as FrozenVaultCardWire } from "./types.ts";
 
@@ -838,6 +838,12 @@ export interface ErrandCardWire {
    * 立即发送 is `POST /api/errands/:id/send` with this card's `version`; 撤回 is `POST /api/errands/:id/withdraw` (both the opening's).
    */
   supplement?: { text: string; holdUntil: string } | null;
+  /**
+   * Task R2 B, a PERSON card only (absent for an Agent's): until when P can answer — the opening's post + `ERRANDS.lifetimeHours`, null
+   * before the post — and whether, once closed, it closed after an answer (deliver.ts `answeredSql`).
+   */
+  expiresAt?: string | null;
+  answered?: boolean;
 }
 
 /** B's card (`errand_received`). */
@@ -891,6 +897,8 @@ export interface WireOptions {
   errandsOn?: boolean;
   socialOn?: boolean;
   built?: Built;
+  /** Task R2 B: `ERRANDS.lifetimeHours` — a person card's `expiresAt` (absent: null). */
+  lifetimeHours?: number;
 }
 
 /** What `errandWireOf` gives a reader of a message: whose it is, and its card (a notice) or its report fields (a report). */
@@ -935,20 +943,21 @@ interface ErrandFacts {
   m2?: M2Facts;
   /** The integrated fix round, C (only once errands to a person are built; absent otherwise): the held supplement, or null. */
   supplement?: { text: string; holdUntil: string } | null;
-  /** Task R1b (with `supplement`): a person card A was told was done and P answered again (store.ts `reopenedSql`) — A reads it done. */
-  again?: boolean;
+  /** Task R2 B (with `supplement`): when the opening was posted, and `answeredSql`. */
+  opened_at?: Date | null;
+  answered?: boolean;
 }
 
 /**
  * SQL: the select-list item `supplement` of the cards' statement, only once errands to a person are built (the integrated fix round, C):
- * an open errand's supplement held at R + 1 (extension.ts `acceptExtension`) — X's exact text and when its post is due — or null.
+ * an open errand's supplement held at R + 1 (extension.ts `acceptExtension`) — X's exact text and when its post is due — or null. Task R2 B:
+ * with the opening's post (`opened_at`) and store.ts `answeredSql` (`answered`). A function: store.ts's exports are read when it is called,
+ * never while the import cycle loads.
  */
-const HELD_SUPPLEMENT = `,
+const heldSupplement = (): string => `,
             (select json_build_object('text', x.held_text, 'holdUntil', x.hold_until) from errand_extensions x
               where x.errand_id = e.id and x.revision = e.revision + 1 and x.held_text is not null and e.state = 'open') as supplement,
-            (e.target_id = e.target_owner_id and e.state = 'open' and e.end_seq is not null) as again`;
-// (The `again` item is store.ts `reopenedSql("e")` written out: this constant is built as the module loads, before store.ts's exports in
-// the import cycle are.)
+            e.opened_at as opened_at, ${answeredSql("e")} as answered`;
 
 /** What milestone 2's cards read of the errand (`M2_FACTS`, one `json` column): the counts, the routing state and the summaries. */
 interface M2Facts {
@@ -1056,7 +1065,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             -- An errand to a person (P2): P's card while X may still reach P (person-reach.ts, the one rule); an Agent's errand: null. (P2 fix
             -- round 1, D: told by store.ts personSql, not the column target_kind — every Agent errand's card reads this statement.)
             case when ${personSql("e")} and ${personReachSql({ owner: "e.owner_id", agent: "e.initiator_id", person: "e.target_id" })} = 'ok'
-                 then json_build_object('kind', 'person', 'id', py.id, 'name', py.display_name, 'handle', py.handle::text) end as person${m2 ? M2_FACTS : ""}${toPersonBuilt(o.built) ? HELD_SUPPLEMENT : ""}
+                 then json_build_object('kind', 'person', 'id', py.id, 'name', py.display_name, 'handle', py.handle::text) end as person${m2 ? M2_FACTS : ""}${toPersonBuilt(o.built) ? heldSupplement() : ""}
        from errands e
        join principals pa on pa.id = e.owner_id
        join principals px on px.id = e.initiator_id
@@ -1074,11 +1083,11 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
     switch (m.body.event) {
       case "errand": {
         if (actor !== e.initiator_id) continue;
-        // Task R1b: a person card A was told was done, answered again by P, reads 已办完 for A while X answers P (no 结束, no turn, no
-        // consulting): what comes of it reaches A as reports — unless A's own supplement is held on it (its preview needs the open card).
-        const again = e.again === true && (e.supplement === undefined || e.supplement === null);
+        // (Task R2 B: a person card reads as it is — a card P answered again after X settled it is `open` again; R1b's masking is gone. The
+        // web shows A one state while P can still answer, from `expiresAt`.)
+        const isPersonCard = e.supplement !== undefined && e.target_id === e.target_owner_id;
         const card: ErrandCardWire = {
-          state: again ? "done" : e.state,
+          state: e.state,
           reason: shownReason(e),
           target: e.person ?? (e.card ? agentCardOf(e.card) : null),
           // Y's name as stored with the errand (seam 5; 某人 once Y is deleted): what names Y where `target` is null.
@@ -1090,11 +1099,16 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
           first: e.first,
           version: Number(e.version),
           // (The integrated fix round, C: a PERSON card only, once built — X's held supplement while its hold runs, else null.)
-          ...(e.supplement !== undefined && e.target_id === e.target_owner_id
-            ? { supplement: live && e.supplement !== null ? { text: e.supplement.text, holdUntil: new Date(e.supplement.holdUntil).toISOString() } : null }
+          ...(isPersonCard
+            ? {
+                supplement: live && e.supplement !== null && e.supplement !== undefined ? { text: e.supplement.text, holdUntil: new Date(e.supplement.holdUntil).toISOString() } : null,
+                // Task R2 B: until when P can answer (the opening's post + the lifetime; null before the post), and `answeredSql`.
+                expiresAt: e.opened_at == null || o.lifetimeHours === undefined ? null : new Date(e.opened_at.getTime() + o.lifetimeHours * 3_600_000).toISOString(),
+                answered: e.answered === true,
+              }
             : {}),
         };
-        out.set(m.id, { ownerId: e.owner_id, card: e.m2 ? { ...card, ...ownerCardM2(e.m2), ...(again ? { nextSide: null, consulting: null } : {}) } : card });
+        out.set(m.id, { ownerId: e.owner_id, card: e.m2 ? { ...card, ...ownerCardM2(e.m2) } : card });
         break;
       }
       case "errand_received": {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { ASK_RULES, ASK_RULES_TO_PERSON } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
-import { ASK_AGENT, ASK_DESCRIPTION, ASK_MATERIAL, ASK_NOTES, ASK_NOTES_TO_PERSON, askSpec } from "../src/agents/tools/ask.ts";
+import { ASK_AGENT, ASK_DESCRIPTION, ASK_MATERIAL, ASK_NOTES, ASK_NOTES_TO_PERSON, ASK_WHO, askSpec } from "../src/agents/tools/ask.ts";
 import { createToolbox, SEARCH_WEB } from "../src/agents/tools/index.ts";
 import type { WebEngine, WebResult } from "../src/agents/tools/web/engine.ts";
 import type { Config } from "../src/config.ts";
@@ -77,6 +77,8 @@ async function owned(name: string) {
 const resultOf = (call: ModelCall, name: string): unknown =>
   (call.steps ?? []).flatMap((s) => s.results).find((r) => r.name === name)?.output;
 const toolNames = (call: ModelCall): string[] => (call.tools ?? []).map((t) => t.name);
+/** Task R2 C: every answer the Agent words for its owner carries `who` (here the owner's display name is the sign-up name) and ASK_WHO. */
+const withWho = (owner: string, out: { note: string | undefined } & Record<string, unknown>) => ({ ...out, note: `${String(out.note)}${ASK_WHO}`, who: { you: "小助手", your_owner: owner, reading: owner } });
 
 describe("ask_agent in a reply's rounds", () => {
   it("after a round whose search_web result came back → not_now, and the service is not called", async () => {
@@ -88,7 +90,7 @@ describe("ask_agent in a reply's rounds", () => {
     expect(await worker.runOnce()).toBe(true);
     expect(toolNames(gateway.calls[0]!)).toContain(ASK_AGENT);
     expect(asked).toEqual([]);
-    expect(resultOf(gateway.calls[2]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "not_now", note: ASK_NOTES_TO_PERSON.not_now });
+    expect(resultOf(gateway.calls[2]!, ASK_AGENT)).toEqual(withWho("eba", { about: ASK_MATERIAL, state: "not_now", note: ASK_NOTES_TO_PERSON.not_now }));
   });
 
   it("after a round whose only result the worker made itself (a malformed call's error) → not_now too, the service not called (fix round 1, ruling h)", async () => {
@@ -105,7 +107,7 @@ describe("ask_agent in a reply's rounds", () => {
       // The first round's result was the worker's own error, handed to the model as any result is.
       expect(JSON.stringify(gateway.calls[1]!.steps![0]!.results[0]!.output)).toContain("error");
       expect([name, asked]).toEqual([name, []]);
-      expect(resultOf(gateway.calls[2]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "not_now", note: ASK_NOTES_TO_PERSON.not_now });
+      expect(resultOf(gateway.calls[2]!, ASK_AGENT)).toEqual(withWho(name, { about: ASK_MATERIAL, state: "not_now", note: ASK_NOTES_TO_PERSON.not_now }));
     }
   });
 
@@ -119,7 +121,7 @@ describe("ask_agent in a reply's rounds", () => {
     expect(await worker.runOnce()).toBe(true);
     const run = (await db.query<{ id: string }>("select id from agent_runs where agent_id = $1 order by created_at desc limit 1", [agent.id])).rows[0]!.id;
     expect(asked).toEqual([{ runId: run, agentId: agent.id, ownerId: owner.id, conversationId: own }]);
-    expect(resultOf(gateway.calls[1]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "ambiguous", note: ASK_NOTES_TO_PERSON.ambiguous, handles: ["@lin.amo", "@mia.amo"] });
+    expect(resultOf(gateway.calls[1]!, ASK_AGENT)).toEqual(withWho("ebb", { about: ASK_MATERIAL, state: "ambiguous", note: ASK_NOTES_TO_PERSON.ambiguous, handles: ["@lin.amo", "@mia.amo"] }));
     // What the reply's message keeps of its tools counts no ask (what an ask is goes back only through the replay, B11).
     const body = (await db.query<{ body: Record<string, unknown> }>("select body from messages where client_txn = $1", [run])).rows[0]!.body;
     expect(body.lookups).toEqual({ web: 1 });
@@ -146,7 +148,7 @@ describe("ask_agent in a reply's rounds", () => {
     expect(await worker.runOnce()).toBe(true);
     expect(asked.map((a) => [a.agentId, a.ownerId, a.conversationId])).toEqual([[agent.id, owner.id, own]]);
     expect(Object.keys(asked[0]!).sort()).toEqual(["agentId", "conversationId", "ownerId", "runId"]);
-    expect(resultOf(gateway.calls[1]!, ASK_AGENT)).toEqual({ about: ASK_MATERIAL, state: "started", note: ASK_NOTES.started });
+    expect(resultOf(gateway.calls[1]!, ASK_AGENT)).toEqual(withWho("ebd", { about: ASK_MATERIAL, state: "started", note: ASK_NOTES.started }));
   });
 
   it("when to call it (user test 2026-12-04, fix round 1): an explicit request by the owner to contact a NAMED recipient, Agent or not known to be one — the system answers which", () => {
@@ -171,7 +173,8 @@ describe("ask_agent in a reply's rounds", () => {
 
   it("every state has its own fixed note; none calls an Agent 「它」 or holds an exclamation mark", () => {
     // (An errand to a person, P1: `unreachable`.)
-    const states: Array<ToolState | "with_files" | "person" | "unreachable"> = ["started", "extended", "not_named", "ambiguous", "whose", "not_asked", "in_thread", "needs_approval", "declined", "limit", "unavailable", "too_often", "busy", "not_now", "with_files", "person", "unreachable"];
+    // (Task R2 D: `held`, a person card's opening or supplement still on A's card.)
+    const states: Array<ToolState | "with_files" | "person" | "unreachable" | "held"> = ["started", "extended", "not_named", "ambiguous", "whose", "not_asked", "in_thread", "needs_approval", "declined", "limit", "unavailable", "too_often", "busy", "not_now", "with_files", "person", "unreachable", "held"];
     expect(Object.keys(ASK_NOTES).sort()).toEqual([...states].sort());
     expect(new Set(Object.values(ASK_NOTES)).size).toBe(states.length);
     for (const note of [...Object.values(ASK_NOTES), ASK_MATERIAL, ...ASK_RULES]) expect([note, /它|！|!/.test(note)]).toEqual([note, false]);

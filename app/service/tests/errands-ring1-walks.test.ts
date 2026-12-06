@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { ASK_AGENT, ASK_SEVERAL } from "../src/agents/tools/ask.ts";
+import { ASK_AGENT, ASK_SEVERAL, ASK_WHO } from "../src/agents/tools/ask.ts";
 import { INTENT_QUESTION, NAMED_QUESTION } from "../src/errands/judge.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
@@ -154,7 +154,8 @@ describe("walk 2 whole, cross-owner", () => {
     gateway.callTools([{ name: ASK_AGENT, input: {} }]).reply("你是想先找阿默，还是先找小林？");
     expect(await runAll()).toBe(1);
     const asked = (gateway.calls[1]!.steps ?? []).flatMap((s) => s.results).find((r) => r.name === ASK_AGENT)?.output as { state: string; note: string; named?: Array<{ type: string }> };
-    expect([asked.state, asked.note, asked.named?.map((n) => n.type).sort()]).toEqual(["ambiguous", ASK_SEVERAL, ["Agent", "好友"]]);
+    // (Task R2 C: every answer the Agent words for its owner carries `who` and ASK_WHO.)
+    expect([asked.state, asked.note, asked.named?.map((n) => n.type).sort()]).toEqual(["ambiguous", ASK_SEVERAL + ASK_WHO, ["Agent", "好友"]]);
     expect((await db.query("select 1 from errands")).rowCount).toBe(0);
   });
 

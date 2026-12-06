@@ -59,6 +59,8 @@ export const conversationEntrySchema = z.object({
       ownerName: z.string().optional(),
       agentName: z.string().optional(),
       expiresAt: z.string().nullable().optional(),
+      // Task R2 B (a person errand only): whether, once closed, it closed after an answer (the web's 已办完).
+      answered: z.boolean().optional(),
     })
     .optional(),
   // Of an own conversation, to its owner: the errands of that Agent still live.

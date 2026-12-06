@@ -85,9 +85,9 @@ describe("R4: X's ask-tool answer to its own owner names who is who", () => {
     }
   });
 
-  test("an Agent errand's answer carries no who (its output as before)", async () => {
+  test("an Agent errand's answer carries who too (task R2 C: every answer the Agent words for its owner; was: none)", async () => {
     const out = (await call({ state: "started" })).output as Record<string, unknown>;
-    expect(out.who).toBeUndefined();
+    expect(out.who).toEqual({ you: "大傻春", your_owner: "小周", reading: "小周" });
   });
 
   test("ASK_MATERIAL (shared) unchanged", () => {

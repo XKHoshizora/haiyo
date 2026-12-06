@@ -627,6 +627,21 @@ function typeWordIn(r: Reading, replyAt: number): "person" | "agent" | null {
   return person === agent ? null : person ? "person" : "agent";
 }
 
+/**
+ * R2 A (an errand to a person): whether text `r` is only names — every letter and number of it inside an occurrence of a key or of a type
+ * word (好友 / Agent): 「小周」「@zhou」「好友小周」. Such a reply carries no request of its own; nothing is read from it alone.
+ */
+export function onlyNames(r: Reading): boolean {
+  const covered = new Array<boolean>(r.folded.chars.length).fill(false);
+  const cover = (o: Occurrence): void => {
+    for (let i = o.at; i < o.at + o.len; i++) covered[i] = true;
+  };
+  for (const k of r.keys) for (const o of k.occ) cover(o);
+  for (const w of Object.values(TYPE_WORDS)) for (const o of occurrences(r.folded, w)) cover(o);
+  return r.folded.chars.every((ch, i) => covered[i] || !LETTER_NUMBER.test(ch));
+}
+const LETTER_NUMBER = /^[\p{L}\p{N}]$/u;
+
 /** A7 from step 2 (step 1, a stored row, is the caller's), on judged keys `k` with their verdicts. */
 export function decide(r: Reading, verdicts: ReadonlyMap<string, Verdict>, c?: Clarify): Decision {
   if (r.veto) return { outcome: "veto" };

@@ -198,7 +198,7 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
       return readFile(deps, scope, input as { file: string; from?: number }, signal);
     case ASK_AGENT:
       // Nothing of `input` is read: the tool takes no argument (ask.ts).
-      // (Task R4: X's and its owner's names, for an answer to a person — ask.ts `WhoOf`.)
+      // (Task R4, task R2 C: X's and its owner's names, for every answer the Agent words for its owner — ask.ts `WhoOf`.)
       return askAgentTool(deps.errands, scope, async () => {
         const { rows } = await deps.db.query<{ you: string; your_owner: string }>(
           "select x.display_name as you, o.display_name as your_owner from principals x, principals o where x.id = $1 and o.id = $2",

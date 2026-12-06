@@ -62,7 +62,7 @@ export interface PersonOutcome {
    * there. `limit` — A's daily numbers reached (`threadsReached`, P the target owner): nothing written, the tool stores it. `too_often` —
    * A's calls a minute on others reached: nothing written, not stored.
    */
-  state: "started" | "extended" | "unreachable" | "unavailable" | "busy" | "limit" | "too_often";
+  state: "started" | "extended" | "unreachable" | "unavailable" | "busy" | "limit" | "too_often" | "held";
   redecided?: Decision;
   /** `started` / `extended`: the errand. */
   errandId?: string;
@@ -152,6 +152,9 @@ export const askPerson: AskPerson = async (deps, ask) => {
     // B: a bound turn extends only the errand it was bound to. Another live card of X's to P (opened while the turn was judged) is never
     // extended by it, and no second card can be made beside it (086's index): X is asking P already — `busy`, X named, nothing written.
     if (live !== undefined && ask.bound !== undefined && live.id !== ask.bound.errandId) return { state: "busy", busyAgentId: live.initiator_id };
+    // Task R2 D: X's card to P not posted yet (`drafting`, `holding`: its words on A's card, going out by themselves) is `held` — never
+    // "could not be done" (not stored, as `unavailable` is not).
+    if (live !== undefined && (live.state === "drafting" || live.state === "holding")) return { state: "held" };
     if (live !== undefined && (live.state !== "open" || !extensionsBuilt(deps.built))) return { state: "unavailable" };
     const now = new Date();
     if (live === undefined && (await threadsReached(t, config, ask.ownerId, ask.personId, now))) return { state: "limit" };
@@ -160,7 +163,8 @@ export const askPerson: AskPerson = async (deps, ask) => {
     await lockAccounts(t, [ask.ownerId]);
     if (thread !== null) {
       if (thread.state !== "open") return { state: "unavailable" };
-      if ((await stageExtension(t, thread, { callSeqs: ask.callSeqs, reportId: await latestReportOf(t, thread.id) })) === "pending") return { state: "unavailable" };
+      // (Task R2 D: a supplement not yet posted — held for the owner's look — is `held` too.)
+      if ((await stageExtension(t, thread, { callSeqs: ask.callSeqs, reportId: await latestReportOf(t, thread.id) })) === "pending") return { state: "held" };
       await storePersonInstruction(t, ask, { outcome: "extended", errandId: thread.id, revision: thread.revision + 1 });
       wrote = true;
       return { state: "extended", errandId: thread.id };

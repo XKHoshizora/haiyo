@@ -219,9 +219,10 @@ describe("askPerson (the real one behind P1's seam)", () => {
     expect(started).toEqual([open.id]);
   });
 
-  test("X's own person errand before its post (drafting, holding): unavailable, nothing stored (重试 extends it once open)", async () => {
+  test("X's own person errand before its post (drafting, holding): held (P named), nothing stored (重试 extends it once open)", async () => {
     await personErrand({ state: "holding" });
-    expect((await turn(ASKED)).got).toEqual({ state: "unavailable" });
+    // (Task R2 D: `held`, not `unavailable` — the message is on the card and goes out by itself; the note says so.)
+    expect((await turn(ASKED)).got).toEqual({ state: "held", named: [zhouNamed()] });
     expect(await instructions()).toEqual([]);
     expect(await count("errands")).toBe(1);
   });
@@ -538,6 +539,8 @@ describe("the wire", () => {
           ownerName: "阿丽",
           agentName: "小助",
           expiresAt,
+          // (Task R2 B: whether X has reported to A — the web's 已办完 for a card that closed after an answer.)
+          answered: false,
         },
       ]);
     }

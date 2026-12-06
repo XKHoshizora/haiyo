@@ -597,6 +597,8 @@ export async function toWireForReaders(
       : await (await import("../errands/deliver.ts")).errandWireOf(q, errandMsgs, {
           errandsOn: config.errands?.enabled === true,
           socialOn: config.social?.enabled === true,
+          // (Task R2 B: a person card's `expiresAt`.)
+          ...(typeof config.errands?.lifetimeHours === "number" ? { lifetimeHours: config.errands.lifetimeHours } : {}),
           // What of errands milestone 2 is built (absent: the constants): the cards of one milestone in every payload (S2 fix round 2, #7).
           ...(built ? { built } : {}),
         });

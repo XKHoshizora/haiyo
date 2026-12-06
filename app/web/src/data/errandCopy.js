@@ -169,7 +169,6 @@ export const BANNER_ENDED = "这次已结束。";
 export const REPORT_QUOTE = "转述";
 /** An open thread with no turn due that is not idle: still open, and 结束 is offered. */
 export const BANNER_OPEN = "对话进行中。";
-export const BANNER_IDLE = "在等主人回话。你可以直接在这里说。";
 /** Under Y's messages, for B only (as built: 「以后别说」 on each note). */
 export const underReplyNotes = (y, count) => `${y} 这次能参考 ${count} 条记忆`;
 
@@ -186,15 +185,24 @@ export const questionSees = (n) => `${n.a} 看得到这里的对话`;
 /** The same card as A reads it in S (an observer). */
 export const questionHeadOwner = (n) => `${n.x} 替你问 ${n.y}`;
 /** While the card is open, how long P can still answer — rounded DOWN (49 hours left: 2 天), never a promise past its end. `ms`: what is left. */
-export function answerWithin(ms) {
+export const answerWithin = (ms) => `${timeLeft(ms)}内可以回答`;
+/** The time left of a card, as `answerWithin` and `personOpenLine` say it: 「3 天」「5 小时」「20 分钟」. */
+export function timeLeft(ms) {
   const hour = 3600_000;
   // Task R6: days are counted with a slack of one hour before flooring — a fresh card (71 h 59 m left) reads 3 天, 49 h reads 2 天; at most
   // an hour more than is left is ever promised. Hours and minutes floor as before.
   const days = Math.floor((ms + hour) / (24 * hour));
-  if (days >= 2) return `${days} 天内可以回答`;
-  if (ms >= hour) return `${Math.floor(ms / hour)} 小时内可以回答`;
-  return `${Math.max(1, Math.floor(ms / 60_000))} 分钟内可以回答`;
+  if (days >= 2) return `${days} 天`;
+  if (ms >= hour) return `${Math.floor(ms / hour)} 小时`;
+  return `${Math.max(1, Math.floor(ms / 60_000))} 分钟`;
 }
+/**
+ * Task R2 B: A's card to a friend and A's banner in S while P can still answer — the one state, whatever the route judged (`ms`: the time
+ * left, null when the card carries none).
+ */
+export const personOpenLine = (n, ms) => (ms === null ? `${n.y} 还可以回复。` : `${n.y} 还可以回复，${timeLeft(ms)}内有效。`);
+/** Task R2 B: A's card to a friend, and A's banner, once the card closed after an answer (its lifetime passed, or A ended it after a report). */
+export const PERSON_DONE = LINES.done();
 /** P's one-tap way out (R2-9): the card closes at once, with 撤销 for a few seconds; then A reads 「{P} 没有回答。」. */
 export const DECLINE = "不回答";
 /** The card while that 不回答 can still be taken back, and the way back. */

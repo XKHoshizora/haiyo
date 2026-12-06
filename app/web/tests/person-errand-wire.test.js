@@ -20,24 +20,27 @@ describe("S's `errand`: the fields a person errand adds", () => {
 
   test("a person errand: targetKind, ownerId, ownerName, agentName, expiresAt, consulting", () => {
     const at = "2026-12-08T10:00:00.000Z";
-    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", ownerId: A, ownerName: "阿波", agentName: "小帮手", expiresAt: at, consulting: "initiator" })).toEqual({
+    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", ownerId: A, ownerName: "阿波", agentName: "小帮手", expiresAt: at, consulting: "initiator", answered: true })).toEqual({
       targetKind: "person",
       ownerId: A,
       ownerName: "阿波",
       agentName: "小帮手",
       expiresAt: at,
       consulting: true,
+      // (Task R2 B.)
+      answered: true,
     });
   });
 
   test("a field out of its shape reads as its safe value: no name, no time, not consulting", () => {
-    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", ownerId: 3, ownerName: null, agentName: 7, expiresAt: 5, consulting: 7 })).toEqual({
+    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", ownerId: 3, ownerName: null, agentName: 7, expiresAt: 5, consulting: 7, answered: "yes" })).toEqual({
       targetKind: "person",
       ownerId: null,
       ownerName: null,
       agentName: null,
       expiresAt: null,
       consulting: false,
+      answered: false,
     });
     // (The service sends the consulting side, "initiator", or null: a non-empty value means consulting — nothing else does.)
     for (const c of [null, "", true, 1]) expect(W.personErrandFields({ ...agentErrand, targetKind: "person", consulting: c }).consulting).toBe(false);
