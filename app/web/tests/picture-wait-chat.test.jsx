@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
 // Pictures in chat, the wait, over the real data layer with the fake transport: while my Agent's reply draws (`activity` image) its
-// waiting box shows in the bubble — after a second of drawing, its stage line under it —, keeps its place until the reply lands, and the
-// picture that lands shows through its dots; a quick refusal never shows a box, a reply without a picture leaves nothing of it, and a
-// picture of history is simply there. (jsdom has no canvas: the dots draw nothing here; tests/picture-wait.test.js tests them.)
+// waiting box shows in the bubble — after a second of drawing, its stage line under it —, leaves with a short fade when the drawing ends
+// (the run's push says no tool runs), and a picture that then lands takes the box's place and shows through its dots; a quick refusal
+// never shows a box, a picture not made leaves nothing of it, and a picture of history is simply there. (jsdom has no canvas: the dots
+// draw nothing here; tests/picture-wait.test.js tests them.)
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, screen } from "@testing-library/react";
 import { A1, AG1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, runOf, syncOf, wire } from "./fixtures.js";
-import { click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
+import { click, elapse, flush, goChats, goContacts, installBrowser, openApp, push } from "./harness.jsx";
 import { forgetRevealed } from "../src/pages/AgentChatBits.jsx";
 import { REVEAL_MS } from "../src/ui/dotField.js";
+import { PICTURE_BOX_LEAVE_MS } from "../src/ui/pictureTiming.js";
 
 /** One run id per test: a reply's record (its clock, its box) is kept by run id for the page's life, and a run id is never used twice. */
 let runs = 0;
@@ -54,7 +56,7 @@ const stored = (seq) => list().querySelector(`li[data-msg="m${seq}"]`);
 const runPush = (transport, fields = {}) => push(transport, { type: "run", conversationId: A1, run: runOf(R1, "running"), ...fields });
 
 describe("while a picture is drawn", () => {
-  it("the box shows after a second of drawing with its stage line, says when it takes longer, and keeps its place until the reply lands — whose picture shows through the dots", async () => {
+  it("the box shows after a second of drawing with its stage line, says when it takes longer, leaves when the drawing ends, and the picture that lands takes its place and shows through the dots", async () => {
     const { transport } = await openChat();
     await runPush(transport);
     await runPush(transport, { activity: "image" });
@@ -75,15 +77,17 @@ describe("while a picture is drawn", () => {
     expect(list().querySelector(".picture-sheen").getAttribute("aria-hidden")).toBe("true");
     await elapse(29_000);
     expect(stage()).toBe("比平时久一点，还在画");
-    // The drawing is over, the reply is being finished: no stage any more, the box keeps its place.
+    // The drawing is over (the run's push says no tool runs: the model writes again), whether a picture was made or not: no stage any
+    // more, and the box leaves with a short fade — it does not wait for the reply.
     await runPush(transport, { activity: null });
     expect(stage()).toBeNull();
-    expect(box()).not.toBeNull();
+    expect(box().hasAttribute("data-leaving")).toBe(true);
     expect(bubble().querySelector(".bubble").textContent.trim()).toBe("正在回复…");
-    // The reply lands with its picture: the box gives way to it, and it holds the box's place until it is decoded.
+    await elapse(PICTURE_BOX_LEAVE_MS);
+    expect(box()).toBeNull();
+    // The reply lands with its picture: it takes the box's place and shape until it is decoded, then shows through the dots.
     await push(transport, { type: "message", message: wire(A1, 3, AG1, "画好了，一只淋雨的橘猫。", { attachment: still(1) }) });
     expect(bubble()).toBeNull();
-    expect(box()).toBeNull();
     const figure = stored(3).querySelector("figure.attachment-image");
     expect(figure.getAttribute("data-arrival")).not.toBeNull();
     expect(figure.querySelector("canvas.picture-dots")).not.toBeNull();
@@ -108,18 +112,38 @@ describe("while a picture is drawn", () => {
     expect(list().querySelector("[data-arrival]")).toBeNull();
   });
 
-  it("a reply that lands without a picture leaves nothing of the box: the quiet line of a picture not made is all", async () => {
+  it("a picture not made: the box leaves when the drawing ends, before the Agent's words — the quiet line of a picture not made is all", async () => {
     const { transport } = await openChat();
     await runPush(transport);
     await runPush(transport, { activity: "image" });
     await elapse(8000);
     expect(box()).not.toBeNull();
     await runPush(transport, { activity: null });
+    await elapse(PICTURE_BOX_LEAVE_MS);
+    // The Agent writes its words: no box over them.
+    await push(transport, { type: "delta", conversationId: A1, runId: R1, text: "这张没画成。" });
+    await elapse(2000);
+    expect(box()).toBeNull();
+    expect(bubble().querySelector(".bubble").textContent).toContain("这张没画成。");
     await push(transport, { type: "message", message: wire(A1, 3, AG1, "这张没画成。", { pictureNote: { status: "refused" } }) });
     expect(box()).toBeNull();
     expect(list().querySelector("[data-arrival]")).toBeNull();
     expect(list().querySelector("canvas")).toBeNull();
     expect(stored(3).querySelector(".msg-picture-note").textContent).toBe("服务商拒绝");
+  });
+
+  it("a bubble made again after the drawing ended while the chat was not shown has no box — not even a fading one", async () => {
+    const { transport } = await openChat();
+    await runPush(transport);
+    await runPush(transport, { activity: "image" });
+    await elapse(5000);
+    expect(box()).not.toBeNull();
+    await goContacts();
+    await runPush(transport, { activity: null });
+    await goChats();
+    await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+    expect(bubble()).not.toBeNull();
+    expect(box()).toBeNull();
   });
 
   it("a picture already in history is simply there", async () => {

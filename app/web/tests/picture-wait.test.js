@@ -4,10 +4,11 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { DOT_GAP, PATTERNS, REVEAL_CURVE, REVEAL_MS, cubicBezier, dotAway, dotGrid, drawDots, revealEase, valueNoise } from "../src/ui/dotField.js";
+import { DEFAULT_PATTERN, DOT_GAP, PATTERNS, REVEAL_CURVE, REVEAL_MS, cubicBezier, dotAway, dotGrid, drawDots, revealEase, valueNoise } from "../src/ui/dotField.js";
 import {
   ARRIVE_FADE_MS,
   PICTURE_BOX_AFTER_MS,
+  PICTURE_BOX_LEAVE_MS,
   PICTURE_USUAL_MS,
   PICTURE_WATCHED_MS,
   SITE_PICTURE,
@@ -45,8 +46,34 @@ describe("the patterns", () => {
     });
   }
 
-  it("there are three, by the names the component takes: breath (the default), ripple, band", () => {
-    expect(Object.keys(PATTERNS)).toEqual(["breath", "ripple", "band"]);
+  it("there are three, by the names the component takes: band (the default, the owner's choice after the demo), breath, ripple", () => {
+    expect(Object.keys(PATTERNS)).toEqual(["band", "breath", "ripple"]);
+    expect(DEFAULT_PATTERN).toBe("band");
+  });
+
+  it("breath reads at a glance (owner, after the demo): across a frame its dots go from nearly nothing to large and solid — the others keep their dots", () => {
+    const grid = dotGrid(280, 280);
+    const frames = [];
+    for (let t = 0; t < 120; t += 0.37) {
+      const ctx = countingContext();
+      drawDots(ctx, grid, { pattern: PATTERNS.breath, t, color: "black" });
+      const values = grid.dots.map((d) => PATTERNS.breath(d.u, d.v, t));
+      frames.push({
+        radius: Math.max(...ctx.arcs) - Math.min(...ctx.arcs),
+        largest: Math.max(...ctx.arcs),
+        alpha: Math.max(...ctx.alphas) - Math.min(...ctx.alphas),
+        strong: values.filter((x) => x > 0.85).length / values.length,
+      });
+    }
+    const mean = (key) => frames.reduce((sum, f) => sum + f[key], 0) / frames.length;
+    // (Before the owner's note: 2.75 px, 0.64 and 4 % of the dots.)
+    expect(mean("radius")).toBeGreaterThan(4);
+    expect(mean("alpha")).toBeGreaterThan(0.8);
+    expect(mean("strong")).toBeGreaterThan(0.15);
+    // Its largest dots never touch: two side by side leave room between them.
+    for (const f of frames) expect(f.largest).toBeLessThan(DOT_GAP / 2);
+    expect(PATTERNS.band.dots).toBeUndefined();
+    expect(PATTERNS.ripple.dots).toBeUndefined();
   });
 
   it("the noise is in [0, 1), smooth, and the same for the same point and seed", () => {
@@ -214,6 +241,9 @@ describe("what the stylesheet and the demo say", () => {
     expect(arrive.decl.animation).toBe(`picture-arrive ${REVEAL_MS}ms cubic-bezier(${REVEAL_CURVE.join(", ")}) both`);
     const [fade] = rulesFor(rules, '.attachment-image[data-arrival="revealing"] img', "(prefers-reduced-motion: reduce)");
     expect(fade.decl.animation).toBe(`picture-fade ${ARRIVE_FADE_MS}ms linear both`);
+    // The box's fade when the drawing ends.
+    const [leave] = rulesFor(rules, ".picture-wait[data-leaving]", null);
+    expect(leave.decl.animation).toBe(`picture-wait-leave ${PICTURE_BOX_LEAVE_MS}ms linear forwards`);
     // From a little larger (4–10 %) and blurred.
     const scale = Number(/scale\(([\d.]+)\)/.exec(/@keyframes picture-arrive \{[^}]*\}/.exec(css)[0])[1]);
     expect(scale).toBeGreaterThanOrEqual(1.04);

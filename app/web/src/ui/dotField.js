@@ -6,12 +6,12 @@
 
 /** Between two dots' centres, in CSS px: a 280 px box holds 20 × 20 = 400 dots — fine enough to read as a texture, few enough that a frame is 400 small arcs. */
 export const DOT_GAP = 14;
-/** The smallest and largest dot's radius, as a share of the gap: the largest leaves a third of the gap clear (neighbours never touch), the smallest still shows. */
-const RADIUS_MIN = 0.1;
-const RADIUS_MAX = 0.34;
-/** A dot's opacity from value 0 to value 1: the faintest stays visible on the box, the strongest stays short of solid (the dots are a texture, not a picture). */
-const ALPHA_MIN = 0.12;
-const ALPHA_MAX = 0.85;
+/**
+ * A dot from value 0 to value 1, unless its pattern carries its own (`pattern.dots`): its radius as a share of the gap — the largest leaves
+ * a third of the gap clear (neighbours never touch), the smallest still shows — and its opacity — the faintest stays visible on the box,
+ * the strongest stays short of solid (the dots are a texture, not a picture).
+ */
+const DOTS = { radius: [0.1, 0.34], alpha: [0.12, 0.85] };
 /** The soft vignette: within this share of the box from an edge a dot dims, down to this share of its strength at the very edge. */
 const EDGE_FADE = 0.25;
 const EDGE_FLOOR = 0.15;
@@ -58,16 +58,23 @@ export function valueNoise(x, y, seed = 0) {
 const BREATH_S = 5;
 
 /**
- * `breath` (the default): two layers of smooth value noise drifting slowly in different directions — 3 and 6 cells across the box (the
- * broad shapes weigh 0.6, the finer 0.4), a cell crossed in 10–25 s, slow enough to read as breathing rather than flowing — their sum's
- * contrast stretched from 0.2–0.8 (where a blend of two noises mostly lies) to the whole range, under one slow breath of ±15 %.
- * `u`, `v`: the dot's place in the box (0..1); `t`: the time in s. In [0, 1], the same for the same arguments.
+ * `breath`: two layers of smooth value noise drifting slowly in different directions — 2 and 4 cells across the box (the broad shapes
+ * weigh 0.65, the finer 0.35; large patches, so the eye sees shapes rather than speckle), a cell crossed in 15–35 s, slow enough to read
+ * as breathing rather than flowing — their sum's contrast stretched hard, from 0.3–0.7 to the whole range (most dots end near faint or
+ * near strong, few in between), under one slow breath of ±10 %. `u`, `v`: the dot's place in the box (0..1); `t`: the time in s. In
+ * [0, 1], the same for the same arguments. (Owner, after the demo: the breathing was hardly noticeable — so its contrast is in the dots
+ * themselves, `breath.dots`: with no moving edge or ring to follow, the difference between a low and a high value has to be large.)
  */
 export function breath(u, v, t) {
-  const n = 0.6 * valueNoise(u * 3 + t * 0.06, v * 3 - t * 0.04, 1) + 0.4 * valueNoise(u * 6 - t * 0.1, v * 6 + t * 0.07, 2);
-  const swell = 0.85 + 0.15 * Math.sin((t / BREATH_S) * 2 * Math.PI);
-  return clamp01(smoothstep(0.2, 0.8, n) * swell);
+  const n = 0.65 * valueNoise(u * 2 + t * 0.04, v * 2 - t * 0.03, 1) + 0.35 * valueNoise(u * 4 - t * 0.07, v * 4 + t * 0.05, 2);
+  const swell = 0.9 + 0.1 * Math.sin((t / BREATH_S) * 2 * Math.PI);
+  return clamp01(smoothstep(0.3, 0.7, n) * swell);
 }
+/**
+ * `breath`'s own dots: from nearly nothing (radius 0.05 of the gap, opacity 0.04) to large and solid (radius 0.42 — two of the largest
+ * side by side still leave 2 px between them — opacity 1): the widest range the lattice allows, where the other patterns keep `DOTS`.
+ */
+breath.dots = { radius: [0.05, 0.42], alpha: [0.04, 1] };
 
 /**
  * `ripple`: rings from the middle, this many across from the middle to an edge (a ring every 4 dots of a 20-dot box: read as rings, too
@@ -84,8 +91,9 @@ export function ripple(u, v, t) {
 }
 
 /**
- * `band`: a soft diagonal light band crossing the box every BAND_S s ("every few seconds"), BAND_WIDTH of the diagonal wide (about a fifth:
- * soft, not a stripe) — over a floor of 0.2 (the box is never empty between two crossings), plus faint noise (under a fifth of the value).
+ * `band` (the default, the owner's choice after the demo): a soft diagonal light band crossing the box every BAND_S s ("every few
+ * seconds"), BAND_WIDTH of the diagonal wide (about a fifth: soft, not a stripe) — over a floor of 0.2 (the box is never empty between two
+ * crossings), plus faint noise (under a fifth of the value).
  */
 const BAND_S = 4;
 const BAND_WIDTH = 0.18;
@@ -98,8 +106,9 @@ export function band(u, v, t) {
   return clamp01(0.2 + 0.62 * light + 0.18 * n);
 }
 
-/** The patterns by name (the `pattern` prop): each `(u, v, t) → [0, 1]`. */
-export const PATTERNS = { breath, ripple, band };
+/** The patterns by name (the `pattern` prop): each `(u, v, t) → [0, 1]`, and the one a box takes when none is named. */
+export const PATTERNS = { band, breath, ripple };
+export const DEFAULT_PATTERN = "band";
 
 /**
  * The grid for a box `width` × `height` CSS px: the dots on a square lattice DOT_GAP apart, centred in the box, each with what never
@@ -171,17 +180,19 @@ export const dotAway = (progress, d) => revealEase(clamp01((progress - LEAVE_SPR
 
 /**
  * One frame of `grid` on `ctx` (a 2D context whose canvas is the box at `dpr` device pixels a CSS px): each dot's value from `pattern` at
- * time `t` (s), its radius and opacity from that value, its opacity times its vignette; `away` (0..1, or null while waiting): the
- * reveal's progress — each dot grows and fades by `dotAway`. `color`: any CSS colour (the theme's, read from the page).
+ * time `t` (s), its radius and opacity from that value (the pattern's own `dots`, or `DOTS`), its opacity times its vignette; `away`
+ * (0..1, or null while waiting): the reveal's progress — each dot grows and fades by `dotAway`. `color`: any CSS colour (the theme's,
+ * read from the page).
  */
 export function drawDots(ctx, grid, { pattern, t, color, dpr = 1, away = null }) {
+  const { radius: [r0, r1], alpha: [a0, a1] } = pattern.dots ?? DOTS;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, grid.width, grid.height);
   ctx.fillStyle = color;
   for (const dot of grid.dots) {
     const value = pattern(dot.u, dot.v, t);
-    let radius = DOT_GAP * (RADIUS_MIN + (RADIUS_MAX - RADIUS_MIN) * value);
-    let alpha = (ALPHA_MIN + (ALPHA_MAX - ALPHA_MIN) * value) * dot.edge;
+    let radius = DOT_GAP * (r0 + (r1 - r0) * value);
+    let alpha = (a0 + (a1 - a0) * value) * dot.edge;
     if (away !== null) {
       const gone = dotAway(away, dot.d);
       radius *= 1 + LEAVE_GROW * gone;

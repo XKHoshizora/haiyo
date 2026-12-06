@@ -992,6 +992,8 @@ function pendingBaseView(p, { held, alias, now }) {
           text: quoted.text ?? "",
           kind: quoted.kind === "file" ? "file" : "text",
           attachmentName: quotedAlbum ? quotedAlbum[0].name : quoted.attachment?.name ?? null,
+          // A quoted Agent reply that carries a picture (`pictureOf`): 「[图片]」 before its words, as the service's quote of it says once sent.
+          ...(pictureOf(quoted) ? { picture: true } : {}),
           // An album's: how many files, and its caption's mentions, so the quote reads as its bubble does (@name). A legacy message's
           // quote carries neither and reads exactly as before albums (its words as typed).
           ...(quotedAlbum

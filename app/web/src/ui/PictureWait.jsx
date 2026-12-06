@@ -1,11 +1,12 @@
 // While an Agent draws a picture (pictures in chat), the place the picture will land: a box of the site picture's shape with dots
-// breathing in it (ui/dotField.js), and under it the drawing's stage in the page's status style, a soft sheen crossing its words
-// (pages/AgentChatBits.jsx says which and when). When the reply lands with its picture, the picture keeps the box's place until it is
-// decoded and then shows through the dots (`usePictureArrival`, pages/Messages.jsx) — only the picture whose waiting the reader watched.
+// moving in it (ui/dotField.js), and under it the drawing's stage in the page's status style, a soft sheen crossing its words
+// (pages/AgentChatBits.jsx says which and when; the box fades away when the drawing ends). When the reply then lands with its picture, the
+// picture takes the box's place and shape until it is decoded and then shows through the dots (`usePictureArrival`, pages/Messages.jsx) —
+// only the picture whose waiting the reader watched.
 // What it costs: one canvas, one value per dot per frame, at most 2 device pixels a CSS px; frames only while the box is on screen and the
 // tab is shown, none once the picture has settled, and none at all under reduced motion (a still grid; the picture then fades in).
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { PATTERNS, REVEAL_MS, breath, dotGrid, drawDots } from "./dotField.js";
+import { DEFAULT_PATTERN, PATTERNS, REVEAL_MS, dotGrid, drawDots } from "./dotField.js";
 import { ARRIVE_FADE_MS, waitBoxSize } from "./pictureTiming.js";
 import { useGrowOnSize } from "./useGrowOnSize.js";
 
@@ -43,13 +44,14 @@ export function useReducedMotion(watching = true) {
 }
 
 /**
- * The dots on a canvas filling the box it is put in (a positioned parent): `pattern` (ui/dotField.js PATTERNS; `breath` by default), in
- * the theme's colour (`.picture-dots`, read from the page — again when the colour scheme changes). Frames run only while the box is on
- * screen (IntersectionObserver, against the message list) and the tab is shown; under reduced motion one still frame is drawn and none
- * runs. `leaving` (a `performance.now()` time, or null while waiting): the reveal started then — the dots leave over REVEAL_MS, and after
- * that nothing is drawn again. The time is the page's clock, so a new canvas in the same place goes on where the last one was.
+ * The dots on a canvas filling the box it is put in (a positioned parent): `pattern` (ui/dotField.js PATTERNS; when none is named,
+ * DEFAULT_PATTERN — `band`), in the theme's colour (`.picture-dots`, read from the page — again when the colour scheme changes). Frames
+ * run only while the box is on screen (IntersectionObserver, against the message list) and the tab is shown; under reduced motion one
+ * still frame is drawn and none runs. `leaving` (a `performance.now()` time, or null while waiting): the reveal started then — the dots
+ * leave over REVEAL_MS, and after that nothing is drawn again. The time is the page's clock, so a new canvas in the same place goes on
+ * where the last one was.
  */
-export function DotField({ pattern = "breath", leaving = null }) {
+export function DotField({ pattern = DEFAULT_PATTERN, leaving = null }) {
   const canvas = useRef(null);
   const reduced = useReducedMotion();
   // (Before paint: a box that changed size at this commit is never shown stretched for a frame.)
@@ -57,7 +59,7 @@ export function DotField({ pattern = "breath", leaving = null }) {
     const node = canvas.current;
     const ctx = node && typeof node.getContext === "function" ? node.getContext("2d") : null;
     if (!ctx) return undefined;
-    const shape = PATTERNS[pattern] ?? breath;
+    const shape = PATTERNS[pattern] ?? PATTERNS[DEFAULT_PATTERN];
     let grid = dotGrid(0, 0);
     let dpr = 1;
     let color = "";
@@ -138,15 +140,15 @@ export function StageLine({ text }) {
 /**
  * The box a picture being drawn waits in, where it will land (StreamBubble: above the reply's words, as the stored reply has its
  * picture): the site picture's shape at a picture's size (ui/pictureTiming.js `waitBoxSize`), the dots in it, and under it `line` — the
- * drawing's stage, none once the drawing itself is over and the reply is being finished.
+ * drawing's stage. `leaving`: the drawing is over — the box fades out (PICTURE_BOX_LEAVE_MS, styles.css `picture-wait-leave`).
  */
-export function PictureWaitBox({ line = null, pattern = "breath" }) {
+export function PictureWaitBox({ line = null, pattern = DEFAULT_PATTERN, leaving = false }) {
   const [size] = useState(() => waitBoxSize(window.innerWidth));
   // (It came after the list was laid out: a list at its newest message stays there.)
   useGrowOnSize(size.width, size.height);
   return (
     <>
-      <figure className="attachment-image picture-wait" aria-hidden="true" style={{ width: size.width }}>
+      <figure className="attachment-image picture-wait" aria-hidden="true" data-leaving={leaving ? "" : undefined} style={{ width: size.width }}>
         <div className="picture-frame" style={{ aspectRatio: `${size.width} / ${size.height}` }}>
           <DotField pattern={pattern} />
         </div>

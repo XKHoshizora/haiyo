@@ -23,6 +23,13 @@ export const PICTURE_BOX_AFTER_MS = 1000;
 export const PICTURE_WATCHED_MS = 300;
 
 /**
+ * The box's fade when the drawing ends (the run's push says no tool runs any more), in ms: the reduced-motion arrival's length — long
+ * enough not to read as a flash, short enough not to linger over the Agent's words. Until the service says whether a picture was made,
+ * the box leaves either way; a picture that then lands takes its place again (`usePictureArrival`).
+ */
+export const PICTURE_BOX_LEAVE_MS = 200;
+
+/**
  * The usual longest time a picture takes, in ms: the measured upper end (a picture takes about 15–30 s; the service's `IMAGES.minTimeMs`
  * default is the same 30 s). The web is not sent the service's figure. Past it the line says the drawing is taking longer than usual.
  */

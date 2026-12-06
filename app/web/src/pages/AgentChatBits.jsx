@@ -12,7 +12,7 @@ import { nameOf, ownerOf, publishBlock } from "../state/selectors.js";
 import { GrowingText, StreamingAgentText } from "../ui/AgentText.jsx";
 import { CitesContext } from "../ui/cites.jsx";
 import { PictureWaitBox } from "../ui/PictureWait.jsx";
-import { PICTURE_BOX_AFTER_MS, PICTURE_USUAL_MS, pictureArrives, pictureStage } from "../ui/pictureTiming.js";
+import { PICTURE_BOX_AFTER_MS, PICTURE_BOX_LEAVE_MS, PICTURE_USUAL_MS, pictureArrives, pictureStage } from "../ui/pictureTiming.js";
 import { REVEAL_END_MS, REVEAL_FINISH_MS } from "../ui/reveal.js";
 import { Avatar, Btn, Field, IconBtn, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { refusalText, settled, useAction, useNow } from "./useAction.js";
@@ -134,14 +134,14 @@ export const thoughtFor = (ms) => `思考了 ${secondsText(Math.max(1, Math.floo
  * false when it came while its bubble was not shown — a time this page did not see). The service's run carries no
  * times; these survive leaving the conversation and coming back (the bubble is made again), for the newest
  * RUN_CLOCKS_KEPT replies. With them, `thinkingOpen`: whether the reader has that reply's thinking open (folded until
- * the reader opens it, LiveThinking), and its picture's waiting box (`usePictureWait`: `drawFrom`, `boxAt`, `since`).
+ * the reader opens it, LiveThinking), and its picture's waiting box (`usePictureWait`: `drawFrom`, `boxAt`, `since`, `leftAt`).
  */
 const runClocks = new Map();
 const RUN_CLOCKS_KEPT = 50;
 function runClock(runId) {
   let clock = runClocks.get(runId);
   if (clock === undefined) {
-    clock = { start: Date.now(), textAt: null, thinkingOpen: false, drawFrom: null, boxAt: null, since: null };
+    clock = { start: Date.now(), textAt: null, thinkingOpen: false, drawFrom: null, boxAt: null, since: null, leftAt: null };
     runClocks.set(runId, clock);
     if (runClocks.size > RUN_CLOCKS_KEPT) runClocks.delete(runClocks.keys().next().value);
   }
@@ -168,30 +168,38 @@ function useRunClock(runId, text) {
 /**
  * The waiting box of a reply's picture (pictures in chat; ui/PictureWait.jsx), kept on the reply's record (`runClock`: a bubble made again
  * keeps it): `drawFrom` — when this page first saw its tool drawing (`drawing`: `run.activity` image); `boxAt` — when the box first
- * showed, once it had been drawing PICTURE_BOX_AFTER_MS (a quick refusal never shows one), with the run's `since` to know its reply by.
- * Once shown, the box keeps its place until the bubble gives way — to the stored reply, whose picture lands in it, or to its end: before
- * the reply lands the web cannot tell a picture made from one that was not. `line`: the drawing's stage (`pictureStageLine`), only while
- * it draws. Renders again at the moments that change what it shows, and at no other.
+ * showed, once it had been drawing PICTURE_BOX_AFTER_MS (a quick refusal never shows one), with the run's `since` to know its reply by;
+ * `leftAt` — when the drawing ended (the run's push says no tool runs: the model writes again). The service does not say then whether a
+ * picture was made, so the box leaves either way, fading for PICTURE_BOX_LEAVE_MS (`leaving`) — and only for a bubble that saw it draw
+ * (one made again later has no box at all); a picture that then lands takes its place again (ChatView, `arrivingPicture`). `line`: the
+ * drawing's stage (`pictureStageLine`), only while it draws. Renders again at the moments that change what it shows, and at no other.
  */
 function usePictureWait(clock, run, drawing) {
   const [, rerender] = useReducer((n) => n + 1, 0);
+  // Whether this bubble showed this run's box while it drew (a bubble made again after the drawing ended did not: nothing to fade).
+  const saw = useRef({ runId: null, box: false });
+  if (saw.current.runId !== run.id) saw.current = { runId: run.id, box: false };
   const now = Date.now();
   if (drawing && clock.drawFrom === null) clock.drawFrom = now;
   if (drawing && clock.boxAt === null && now - clock.drawFrom >= PICTURE_BOX_AFTER_MS) {
     clock.boxAt = now;
     clock.since = typeof run.since === "number" ? run.since : null;
   }
-  const shown = clock.boxAt !== null;
+  if (drawing && clock.boxAt !== null) saw.current.box = true;
+  if (!drawing && clock.boxAt !== null && clock.leftAt === null) clock.leftAt = saw.current.box ? now : 0;
+  const leaving = clock.leftAt !== null;
+  const shown = clock.boxAt !== null && (!leaving || now - clock.leftAt < PICTURE_BOX_LEAVE_MS);
   const elapsed = drawing ? now - clock.drawFrom : 0;
   let due = null;
-  if (drawing && !shown) due = clock.drawFrom + PICTURE_BOX_AFTER_MS;
-  else if (drawing && elapsed < PICTURE_USUAL_MS) due = clock.drawFrom + PICTURE_USUAL_MS;
+  if (drawing && clock.boxAt === null) due = clock.drawFrom + PICTURE_BOX_AFTER_MS;
+  else if (drawing && !leaving && elapsed < PICTURE_USUAL_MS) due = clock.drawFrom + PICTURE_USUAL_MS;
+  else if (shown && leaving) due = clock.leftAt + PICTURE_BOX_LEAVE_MS;
   useEffect(() => {
     if (due === null) return undefined;
     const timer = setTimeout(rerender, Math.max(0, due - Date.now()));
     return () => clearTimeout(timer);
   }, [due]);
-  return { shown, line: shown && drawing ? pictureStageLine(elapsed) : null };
+  return { shown, leaving, line: shown && drawing && !leaving ? pictureStageLine(elapsed) : null };
 }
 
 /**
@@ -298,7 +306,7 @@ function StopButton({ conversationId, agentId = null, runId, disabled = false, o
  * (`activityLine`: 正在查聊天记录…, 正在看文件…, 正在看时间…) — in place of 正在回复… / 正在思考… before any text, under the
  * text written so far after it. A picture being drawn (`image`) gets its waiting box above the words, where the stored reply has
  * its picture (`usePictureWait`, ui/PictureWait.jsx): the box's own line then says it is drawing, and the bubble keeps its dots
- * only — where the words will come.
+ * only — where the words will come. The box fades away when the drawing ends.
  */
 export function StreamBubble({ conv, finishing = null, onReveal = null, onFinished = null }) {
   const { state } = useStore();
@@ -336,7 +344,7 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
           <Tag>Agent</Tag>
         </div>
         <LiveThinking key={run.id} text={reasoning} cut={stream?.reasoningCut} summary={summary} kept={clock} />
-        {picture.shown && <PictureWaitBox line={picture.line} />}
+        {picture.shown && <PictureWaitBox line={picture.line} leaving={picture.leaving} />}
         <div className="bubble">
           {text ? (
             <>

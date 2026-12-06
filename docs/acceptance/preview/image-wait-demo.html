@@ -78,6 +78,8 @@
 
   /* From app/web/src/styles.css, as it is. */
   .picture-frame { position: relative; display: block; width: 100%; }
+  .picture-wait[data-leaving] { animation: picture-wait-leave 200ms linear forwards; }
+  @keyframes picture-wait-leave { to { opacity: 0; } }
   .picture-dots { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; color: var(--purple); }
   .attachment-image[data-arrival="waiting"] img { opacity: 0; }
   .attachment-image[data-arrival="revealing"] img { animation: picture-arrive 1300ms cubic-bezier(0.16, 1, 0.3, 1) both; }
@@ -105,14 +107,14 @@
 <body>
 <main>
   <h1>画图等待效果</h1>
-  <p class="intro">Agent 画图时，聊天里图片要出现的位置先放一个方框，里面的小圆点轻轻起伏；下面一行字说正在画。图画好后，圆点散开，图片从微微模糊变清楚。下面三种圆点效果同时演示：先等 6 秒，再显出图片。</p>
+  <p class="intro">Agent 画图时，聊天里图片要出现的位置先放一个方框，里面的小圆点轻轻起伏；下面一行字说正在画。画图这一步结束时方框淡出（这时网页还不知道画没画成）；回复带着图片到达时，图片出现在原来方框的位置，圆点散开，图片从微微模糊变清楚。下面三种圆点效果同时演示：先等 6 秒，再显出图片。</p>
   <div class="controls">
     <button type="button" id="replay">重播</button>
     <label><input type="checkbox" id="wide"> 图片是横的（演示形状和方框不一样时）</label>
     <label><input type="checkbox" id="reduced"> 减少动态效果（系统设置里开了时的样子）</label>
   </div>
   <div class="panels" id="panels"></div>
-  <p class="foot">真实使用中：画了 30 秒还没好时，那行字会改成「比平时久一点，还在画」；没画成时，方框直接消失，只留原来那行「没画成」的小字。</p>
+  <p class="foot">真实使用中：画了 30 秒还没好时，那行字会改成「比平时久一点，还在画」；没画成时，方框同样在画图结束时淡出，回复里只留原来那行「没画成」的小字。</p>
 </main>
 <script type="module">
 // ───── ui/dotField.js, verbatim ─────
@@ -124,12 +126,12 @@
 
 /** Between two dots' centres, in CSS px: a 280 px box holds 20 × 20 = 400 dots — fine enough to read as a texture, few enough that a frame is 400 small arcs. */
 export const DOT_GAP = 14;
-/** The smallest and largest dot's radius, as a share of the gap: the largest leaves a third of the gap clear (neighbours never touch), the smallest still shows. */
-const RADIUS_MIN = 0.1;
-const RADIUS_MAX = 0.34;
-/** A dot's opacity from value 0 to value 1: the faintest stays visible on the box, the strongest stays short of solid (the dots are a texture, not a picture). */
-const ALPHA_MIN = 0.12;
-const ALPHA_MAX = 0.85;
+/**
+ * A dot from value 0 to value 1, unless its pattern carries its own (`pattern.dots`): its radius as a share of the gap — the largest leaves
+ * a third of the gap clear (neighbours never touch), the smallest still shows — and its opacity — the faintest stays visible on the box,
+ * the strongest stays short of solid (the dots are a texture, not a picture).
+ */
+const DOTS = { radius: [0.1, 0.34], alpha: [0.12, 0.85] };
 /** The soft vignette: within this share of the box from an edge a dot dims, down to this share of its strength at the very edge. */
 const EDGE_FADE = 0.25;
 const EDGE_FLOOR = 0.15;
@@ -176,16 +178,23 @@ export function valueNoise(x, y, seed = 0) {
 const BREATH_S = 5;
 
 /**
- * `breath` (the default): two layers of smooth value noise drifting slowly in different directions — 3 and 6 cells across the box (the
- * broad shapes weigh 0.6, the finer 0.4), a cell crossed in 10–25 s, slow enough to read as breathing rather than flowing — their sum's
- * contrast stretched from 0.2–0.8 (where a blend of two noises mostly lies) to the whole range, under one slow breath of ±15 %.
- * `u`, `v`: the dot's place in the box (0..1); `t`: the time in s. In [0, 1], the same for the same arguments.
+ * `breath`: two layers of smooth value noise drifting slowly in different directions — 2 and 4 cells across the box (the broad shapes
+ * weigh 0.65, the finer 0.35; large patches, so the eye sees shapes rather than speckle), a cell crossed in 15–35 s, slow enough to read
+ * as breathing rather than flowing — their sum's contrast stretched hard, from 0.3–0.7 to the whole range (most dots end near faint or
+ * near strong, few in between), under one slow breath of ±10 %. `u`, `v`: the dot's place in the box (0..1); `t`: the time in s. In
+ * [0, 1], the same for the same arguments. (Owner, after the demo: the breathing was hardly noticeable — so its contrast is in the dots
+ * themselves, `breath.dots`: with no moving edge or ring to follow, the difference between a low and a high value has to be large.)
  */
 export function breath(u, v, t) {
-  const n = 0.6 * valueNoise(u * 3 + t * 0.06, v * 3 - t * 0.04, 1) + 0.4 * valueNoise(u * 6 - t * 0.1, v * 6 + t * 0.07, 2);
-  const swell = 0.85 + 0.15 * Math.sin((t / BREATH_S) * 2 * Math.PI);
-  return clamp01(smoothstep(0.2, 0.8, n) * swell);
+  const n = 0.65 * valueNoise(u * 2 + t * 0.04, v * 2 - t * 0.03, 1) + 0.35 * valueNoise(u * 4 - t * 0.07, v * 4 + t * 0.05, 2);
+  const swell = 0.9 + 0.1 * Math.sin((t / BREATH_S) * 2 * Math.PI);
+  return clamp01(smoothstep(0.3, 0.7, n) * swell);
 }
+/**
+ * `breath`'s own dots: from nearly nothing (radius 0.05 of the gap, opacity 0.04) to large and solid (radius 0.42 — two of the largest
+ * side by side still leave 2 px between them — opacity 1): the widest range the lattice allows, where the other patterns keep `DOTS`.
+ */
+breath.dots = { radius: [0.05, 0.42], alpha: [0.04, 1] };
 
 /**
  * `ripple`: rings from the middle, this many across from the middle to an edge (a ring every 4 dots of a 20-dot box: read as rings, too
@@ -202,8 +211,9 @@ export function ripple(u, v, t) {
 }
 
 /**
- * `band`: a soft diagonal light band crossing the box every BAND_S s ("every few seconds"), BAND_WIDTH of the diagonal wide (about a fifth:
- * soft, not a stripe) — over a floor of 0.2 (the box is never empty between two crossings), plus faint noise (under a fifth of the value).
+ * `band` (the default, the owner's choice after the demo): a soft diagonal light band crossing the box every BAND_S s ("every few
+ * seconds"), BAND_WIDTH of the diagonal wide (about a fifth: soft, not a stripe) — over a floor of 0.2 (the box is never empty between two
+ * crossings), plus faint noise (under a fifth of the value).
  */
 const BAND_S = 4;
 const BAND_WIDTH = 0.18;
@@ -216,8 +226,9 @@ export function band(u, v, t) {
   return clamp01(0.2 + 0.62 * light + 0.18 * n);
 }
 
-/** The patterns by name (the `pattern` prop): each `(u, v, t) → [0, 1]`. */
-export const PATTERNS = { breath, ripple, band };
+/** The patterns by name (the `pattern` prop): each `(u, v, t) → [0, 1]`, and the one a box takes when none is named. */
+export const PATTERNS = { band, breath, ripple };
+export const DEFAULT_PATTERN = "band";
 
 /**
  * The grid for a box `width` × `height` CSS px: the dots on a square lattice DOT_GAP apart, centred in the box, each with what never
@@ -289,17 +300,19 @@ export const dotAway = (progress, d) => revealEase(clamp01((progress - LEAVE_SPR
 
 /**
  * One frame of `grid` on `ctx` (a 2D context whose canvas is the box at `dpr` device pixels a CSS px): each dot's value from `pattern` at
- * time `t` (s), its radius and opacity from that value, its opacity times its vignette; `away` (0..1, or null while waiting): the
- * reveal's progress — each dot grows and fades by `dotAway`. `color`: any CSS colour (the theme's, read from the page).
+ * time `t` (s), its radius and opacity from that value (the pattern's own `dots`, or `DOTS`), its opacity times its vignette; `away`
+ * (0..1, or null while waiting): the reveal's progress — each dot grows and fades by `dotAway`. `color`: any CSS colour (the theme's,
+ * read from the page).
  */
 export function drawDots(ctx, grid, { pattern, t, color, dpr = 1, away = null }) {
+  const { radius: [r0, r1], alpha: [a0, a1] } = pattern.dots ?? DOTS;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, grid.width, grid.height);
   ctx.fillStyle = color;
   for (const dot of grid.dots) {
     const value = pattern(dot.u, dot.v, t);
-    let radius = DOT_GAP * (RADIUS_MIN + (RADIUS_MAX - RADIUS_MIN) * value);
-    let alpha = (ALPHA_MIN + (ALPHA_MAX - ALPHA_MIN) * value) * dot.edge;
+    let radius = DOT_GAP * (r0 + (r1 - r0) * value);
+    let alpha = (a0 + (a1 - a0) * value) * dot.edge;
     if (away !== null) {
       const gone = dotAway(away, dot.d);
       radius *= 1 + LEAVE_GROW * gone;
@@ -318,16 +331,16 @@ export function drawDots(ctx, grid, { pattern, t, color, dpr = 1, away = null })
 // ───── the demo: one wait and one arrival per pattern, by the component's rules (app/web/src/ui/PictureWait.jsx) ─────
 /** How long the demo waits before the picture lands (the owner's ~6 s; a real picture takes about 15–30 s). */
 const WAIT_MS = 6000;
-/** When the drawing itself ends within the wait, and the reply is being finished (its words come after the picture is made). */
+/** When the drawing itself ends within the wait: the box fades away, and the reply's words are written (they come after the picture is made). */
 const DRAWN_MS = 4800;
 /** The same caps as the component: at most 2 device pixels a CSS px; the box at a picture's size (280 px with columns). */
 const DPR_MAX = 2;
 const BOX = 280;
 const STAGE = "正在画图… 一般十几秒到半分钟";
 const PANELS = [
-  { pattern: "breath", title: "呼吸（默认）", what: "几层柔和的起伏慢慢飘动，像在呼吸。" },
+  { pattern: "band", title: "光带（默认）", what: "一条柔和的斜光带，每隔几秒扫过一次。" },
+  { pattern: "breath", title: "呼吸", what: "大片的明暗慢慢飘动、起伏，像在呼吸。" },
   { pattern: "ripple", title: "波纹", what: "一圈圈从中间往外荡开，带一点细微的起伏。" },
-  { pattern: "band", title: "光带", what: "一条柔和的斜光带，每隔几秒扫过一次。" },
 ];
 
 const reducedMedia = matchMedia("(prefers-reduced-motion: reduce)");
@@ -379,41 +392,18 @@ function scene(w, h) {
 const pictures = {};
 const pictureOf = (wide) => (pictures[wide] ??= scene(wide ? 1536 : 1024, 1024));
 
-/** One panel: its reply (the box, its line, the bubble), then the picture through the dots. */
-function play(panel, spec, wide) {
-  panel.stop?.();
-  panel.innerHTML = "";
-  const head = document.createElement("div");
-  head.innerHTML = `<h2>${spec.title}</h2><p class="what">${spec.what}</p>`;
-  const reply = document.createElement("div");
-  reply.className = "reply";
-  reply.innerHTML = `
-    <div class="who">小助手<small>Agent</small></div>
-    <figure class="attachment-image" data-arrival="waiting" style="width: ${BOX}px">
-      <div class="image-open" style="aspect-ratio: ${BOX} / ${BOX}">
-        <img alt="一张示意图：雨后的山谷">
-        <canvas class="picture-dots" aria-hidden="true"></canvas>
-      </div>
-    </figure>
-    <p class="picture-stage"><span>${STAGE}</span><span class="picture-sheen" aria-hidden="true"><span>${STAGE}</span></span></p>
-    <div class="bubble"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></div>`;
-  panel.append(head, reply);
-  const figure = reply.querySelector("figure");
-  const frame = reply.querySelector(".image-open");
-  const img = reply.querySelector("img");
-  const canvas = reply.querySelector("canvas");
-  const stage = reply.querySelector(".picture-stage");
-  const bubble = reply.querySelector(".bubble");
+/**
+ * The dots on one canvas, by the component's rules (DotField): at most 2 device pixels a CSS px, frames only while the tab is shown, a
+ * still frame under reduced motion; `leave()` starts the reveal (the dots leave over REVEAL_MS, then nothing is drawn again).
+ */
+function dotsOn(canvas, shape) {
   const ctx = canvas.getContext("2d");
-  const shape = PATTERNS[spec.pattern];
   let grid = dotGrid(0, 0);
   let dpr = 1;
   let color = "";
   let leaving = null;
   let frameId = null;
   let done = false;
-  const timers = [];
-
   const measure = () => {
     dpr = Math.min(DPR_MAX, devicePixelRatio || 1);
     canvas.width = Math.round(canvas.clientWidth * dpr);
@@ -439,26 +429,85 @@ function play(panel, spec, wide) {
       frameId = null;
     }
   };
-  const settle = () => {
-    figure.removeAttribute("data-arrival");
-    canvas.remove();
-    done = true;
-    update();
-  };
-
   measure();
   draw(performance.now());
   update();
   document.addEventListener("visibilitychange", update);
+  return {
+    leave() {
+      measure();
+      leaving = performance.now();
+      draw(leaving);
+      update();
+    },
+    stop() {
+      done = true;
+      if (frameId !== null) cancelAnimationFrame(frameId);
+      frameId = null;
+      document.removeEventListener("visibilitychange", update);
+    },
+  };
+}
 
-  img.src = pictureOf(wide);
-  // The drawing ends; the reply's words are being written.
+/**
+ * One panel, as the chat does it: the reply's waiting box, its line and its bubble; when the drawing ends the box fades away (the web is
+ * not told yet whether a picture was made) and the Agent's words are written; when the reply lands, its picture takes the box's place and
+ * shape and, once decoded, shows through the dots.
+ */
+function play(panel, spec, wide) {
+  panel.stop?.();
+  panel.innerHTML = "";
+  const head = document.createElement("div");
+  head.innerHTML = `<h2>${spec.title}</h2><p class="what">${spec.what}</p>`;
+  const reply = document.createElement("div");
+  reply.className = "reply";
+  reply.innerHTML = `
+    <div class="who">小助手<small>Agent</small></div>
+    <figure class="attachment-image picture-wait" aria-hidden="true" style="width: ${BOX}px">
+      <div class="picture-frame" style="aspect-ratio: ${BOX} / ${BOX}"><canvas class="picture-dots" aria-hidden="true"></canvas></div>
+    </figure>
+    <p class="picture-stage"><span>${STAGE}</span><span class="picture-sheen" aria-hidden="true"><span>${STAGE}</span></span></p>
+    <div class="bubble"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span></div>`;
+  panel.append(head, reply);
+  const box = reply.querySelector(".picture-wait");
+  const stage = reply.querySelector(".picture-stage");
+  const bubble = reply.querySelector(".bubble");
+  const shape = PATTERNS[spec.pattern];
+  const timers = [];
+  const running = [dotsOn(box.querySelector("canvas"), shape)];
+
+  // The drawing ends: no stage line, the box fades out (PICTURE_BOX_LEAVE_MS, 200 ms) and goes; the reply's words are being written.
   timers.push(setTimeout(() => {
     stage.remove();
+    box.setAttribute("data-leaving", "");
     bubble.innerHTML = '<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> 正在回复…';
+    timers.push(setTimeout(() => {
+      running[0].stop();
+      box.remove();
+    }, 200));
   }, DRAWN_MS));
-  // The reply lands: the picture, once decoded, takes its own shape and shows through the dots.
+
+  // The reply lands with its picture: in the box's place and shape, its dots breathing until it is decoded; then its own shape, and it
+  // shows through the dots.
   timers.push(setTimeout(async () => {
+    const figure = document.createElement("figure");
+    figure.className = "attachment-image";
+    figure.setAttribute("data-arrival", "waiting");
+    figure.style.width = `${BOX}px`;
+    figure.innerHTML = `<div class="image-open" style="aspect-ratio: ${BOX} / ${BOX}"><img alt="一张示意图：雨后的山谷"><canvas class="picture-dots" aria-hidden="true"></canvas></div>`;
+    reply.insertBefore(figure, bubble);
+    bubble.textContent = "画好了：雨后的山谷，太阳快落山了。";
+    const frame = figure.querySelector(".image-open");
+    const img = figure.querySelector("img");
+    const canvas = figure.querySelector("canvas");
+    const dots = dotsOn(canvas, shape);
+    running.push(dots);
+    const settle = () => {
+      figure.removeAttribute("data-arrival");
+      dots.stop();
+      canvas.remove();
+    };
+    img.src = pictureOf(wide);
     try {
       await img.decode();
     } catch {
@@ -467,21 +516,16 @@ function play(panel, spec, wide) {
     // (Its own shape at the same width: a 1536 × 1024 picture is 280 × 187, as the app's thumbSize draws it.)
     const h = wide ? Math.round((BOX * 1024) / 1536) : BOX;
     frame.style.aspectRatio = `${BOX} / ${h}`;
-    bubble.textContent = "画好了：雨后的山谷，太阳快落山了。";
     figure.setAttribute("data-arrival", "revealing");
-    measure();
     if (reduced()) canvas.remove();
-    leaving = performance.now();
-    draw(leaving);
-    update();
+    else dots.leave();
     img.addEventListener("animationend", settle, { once: true });
     timers.push(setTimeout(settle, (reduced() ? 200 : REVEAL_MS) + 200));
   }, WAIT_MS));
 
   panel.stop = () => {
     for (const t of timers) clearTimeout(t);
-    if (frameId !== null) cancelAnimationFrame(frameId);
-    document.removeEventListener("visibilitychange", update);
+    for (const r of running) r.stop();
   };
 }
 

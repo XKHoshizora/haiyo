@@ -409,8 +409,9 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
           {!mine && stamp}
         </div>
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}
-        {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. */}
-        {!(ownChat && msg.proposal && !msg.text && !msg.quote) && <Body msg={msg} conv={conv} agent={agent} onJump={onJump} arrives={pictureArrives} />}
+        {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. One that also carries a picture shows the
+            picture (its owner paid for it; Body draws no empty bubble under a picture alone). */}
+        {!(ownChat && msg.proposal && !msg.text && !msg.quote && !msg.picture) && <Body msg={msg} conv={conv} agent={agent} onJump={onJump} arrives={pictureArrives} />}
         {/* What the reply looked up with its tools: one quiet line, for whoever reads the reply (its own per conversation);
             the web pages it was handed open from it (folded until the reader opens them). */}
         {agent && !msg.relayed && <ReplyLookups key={`${conv.id}:${msg.id}`} msg={msg} conv={conv} onJump={onJump} />}
