@@ -570,12 +570,12 @@ Its Down drops the column — every account's choice is lost, and the code befor
 `node dist/cli.js migrate:down --name 088_notification_detail --i-understand-this-deletes-data --in-production`. It must be
 undone before 087.
 
-**Migration 093 (the account's time zone: `093_account_timezone.sql`).** It adds `accounts.time_zone` (an IANA name, 1–64
+**Migration 090 (the account's time zone: `090_account_timezone.sql`).** It adds `accounts.time_zone` (an IANA name, 1–64
 characters, null for every existing account until its client next says one; The account's time zone)
-(`tests/migration-093-account-timezone.test.ts`). It needs no stop of its own: the code before it never reads the column, and
+(`tests/migration-090-account-timezone.test.ts`). It needs no stop of its own: the code before it never reads the column, and
 the code with it reads a missing column as UTC. Its Down drops the column — every person's zone is lost, and until each client
 says it again every Agent tells that person the time in UTC:
-`node dist/cli.js migrate:down --name 093_account_timezone --i-understand-this-deletes-data --in-production`. It must be undone
+`node dist/cli.js migrate:down --name 090_account_timezone --i-understand-this-deletes-data --in-production`. It must be undone
 before the migration right under it in `migrations/`.
 
 **The accounting day changes with `SITE_TIMEZONE` (task TZ: its default is now `UTC`).** A deploy that changes the effective
@@ -6398,7 +6398,7 @@ Prices are micro-points per token (`inputMicroPerToken`, `outputMicroPerToken` o
 for everyone wherever they are). On the wire every amount is a decimal string of points (Usage and points); every reset is
 an instant (`resetsAt`), which the web writes in the viewer's own clock.
 
-**The account's time zone** (task TZ; `src/accounts/zone.ts`, migration 093; `tests/tz-zone.test.ts`, `tests/tz-now.test.ts`).
+**The account's time zone** (task TZ; `src/accounts/zone.ts`, migration 090; `tests/tz-zone.test.ts`, `tests/tz-now.test.ts`).
 The client says its IANA zone in the `X-Time-Zone` header; `GET /api/me` and `GET /api/sync` keep it on the account
 (`accounts.time_zone`) — validated (a real IANA name, canonical form; anything else is ignored), written only when it changed,
 never logged. No zone known: UTC. An Agent's "now" — the `今天是…` line, `current_time`, the dates its search tools show and

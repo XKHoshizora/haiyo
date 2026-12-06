@@ -397,7 +397,7 @@ interface RunState {
   errand_revision: number | null;
   errand_thread_seq: string | null;
   /**
-   * Task TZ: the stored zone of its caller, or of its owner when it has none (`accounts.time_zone`, migration 093; null when not known) —
+   * Task TZ: the stored zone of its caller, or of its owner when it has none (`accounts.time_zone`, migration 090; null when not known) —
    * the zone of whom it answers for every run but an errand's turn to the other side (`hearerOf`). Read in this same statement (no
    * statement more, no lock more), through `to_jsonb`, so that it is null on a schema without the column rather than an error.
    */

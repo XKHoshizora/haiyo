@@ -5,7 +5,7 @@ import type { Queryable } from "../db.ts";
  * A person's time zone (task TZ; the owner's decision of 2026-12-07: "System time uses standard universal time; users are all over the
  * world; what each user sees is in their local time"). Every stored time is an instant; the accounting day is `SITE_TIMEZONE`'s (UTC by
  * default, accounts/store.ts `siteDay`); what a PERSON reads or hears — what an Agent is told "now" is when it answers them, the dates its
- * tools give, a reset time written into a whisper — is in that person's zone, `accounts.time_zone` (migration 093).
+ * tools give, a reset time written into a whisper — is in that person's zone, `accounts.time_zone` (migration 090).
  *
  * Known without asking: the web sends its IANA zone (`Intl.DateTimeFormat().resolvedOptions().timeZone`) in `X-Time-Zone` on the calls a
  * signed-in client makes at start and at each (re)connection (`GET /api/me`, `GET /api/sync`), and the account keeps it when it is a real
@@ -25,7 +25,7 @@ const ZONE_MAX = 64;
 /** The characters an IANA name is written in. */
 const ZONE_CHARS = /^[A-Za-z][A-Za-z0-9_+\-/]*$/;
 
-/** Postgres' `undefined_column`: this code on a schema before 093 (its Down taken, or an older migration's test). */
+/** Postgres' `undefined_column`: this code on a schema before 090 (its Down taken, or an older migration's test). */
 const UNDEFINED_COLUMN = "42703";
 
 /** `v` as an IANA zone name in its canonical spelling, when it is one this runtime knows; else null. */

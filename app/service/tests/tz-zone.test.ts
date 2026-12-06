@@ -6,7 +6,7 @@ import { useApp } from "./helpers/harness.ts";
 /**
  * A person's time zone (task TZ; the owner's decision of 2026-12-07: the system keeps time in UTC, every person sees and hears THEIR
  * local time): the web sends its IANA zone (`X-Time-Zone`, `Intl.DateTimeFormat().resolvedOptions().timeZone`) on the calls a signed-in
- * client makes at start and at each (re)connection — `GET /api/me`, `GET /api/sync` —; it is stored on the account (migration 093,
+ * client makes at start and at each (re)connection — `GET /api/me`, `GET /api/sync` —; it is stored on the account (migration 090,
  * `accounts.time_zone`) when it is a real IANA name and differs from what is stored (a traveller), never anything the person sets; an
  * invalid one changes nothing; none known reads `UTC`. Nothing logs a zone.
  */

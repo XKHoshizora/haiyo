@@ -7,14 +7,14 @@ import { useApp } from "./helpers/harness.ts";
 import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.ts";
 
 /**
- * Migration 093 (a person's time zone, task TZ): `accounts.time_zone`, null (not known: UTC is read) until the person's client says one.
+ * Migration 090 (a person's time zone, task TZ): `accounts.time_zone`, null (not known: UTC is read) until the person's client says one.
  * Every account that exists when it runs reads UTC; its Down drops the column. Through the real runner on this database; whatever happens,
  * the last step puts every migration back.
  */
 const { app, db } = useApp({ agentWorker: false });
 const url = testDatabaseUrl();
 const sure = { quiet: true, confirmed: true } as const;
-const NAME = "093_account_timezone";
+const NAME = "090_account_timezone";
 const BEFORE = migrationBefore(NAME);
 
 afterAll(async () => {
@@ -26,7 +26,7 @@ const hasColumn = async () =>
   (await db.query("select 1 from information_schema.columns where table_schema = 'public' and table_name = 'accounts' and column_name = 'time_zone'")).rowCount === 1;
 const me = (cookie: string, zone?: string) => app.inject({ method: "GET", url: "/api/me", headers: { cookie, ...(zone ? { [TIME_ZONE_HEADER]: zone } : {}) } });
 
-describe("093: a person's time zone", () => {
+describe("090: a person's time zone", () => {
   it("is applied (the last migration or under later ones); the column is null by default, holds at most 64 characters; its Down is declared", async () => {
     expect(await last()).toBe(lastMigration());
     expect(await hasColumn()).toBe(true);
@@ -41,7 +41,7 @@ describe("093: a person's time zone", () => {
     expect(removes).toMatch(/UTC/);
   });
 
-  it("an account that existed before 093 reads UTC after it; Down drops the column and nothing else; this code on the older schema still answers /api/me and reads UTC", async () => {
+  it("an account that existed before 090 reads UTC after it; Down drops the column and nothing else; this code on the older schema still answers /api/me and reads UTC", async () => {
     const withRow = await signUp(app, "m93_row");
     try {
       await undoAfter(url, NAME);

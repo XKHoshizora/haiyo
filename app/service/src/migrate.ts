@@ -30,7 +30,7 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * 关于你; 083, friends by default; 084, the errands' milestone 2, whose Down refuses while any errand work is in flight or a row holds
  * a state milestone 1 cannot represent; 085, one provider with several interfaces; and 086, an errand to a person, whose Down refuses while a
  * person errand or a tagged message exists; 087, a person errand's held supplement, whose Down refuses while one is held on an open
- * errand; 088, what a notification shows; 093, a person's time zone); for any other the operator is told to read the file's Down.
+ * errand; 088, what a notification shows; 090, a person's time zone); for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "073_others_columns_and_social_skeleton":
@@ -65,8 +65,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "088's Down drops accounts.notification_detail: every account's choice of what a notification shows (who wrote and the words, who wrote only, or only that there is something new) is lost, and the code before 088 pushes 「你有新消息」 to everyone, whatever they chose. No other row changes. It must be undone before 087.",
   "087_errand_person_hold":
     "087's Down REFUSES, saying how many and changing nothing, while a supplement of an errand to a person is held on an open errand (errand_extensions.held_text: A has not seen it posted or withdrawn) — post or withdraw it, or end the errand, first. Otherwise it drops errand_extensions.held_text, held_cited, held_run, hold_until with their check and index (a held text of an ended errand, never to be posted, goes with them) and agent_runs.errand_wrote_on (what a person thread's run was written on, read only by that run's own post). It must be undone before 086.",
-  "093_account_timezone":
-    "093's Down drops accounts.time_zone: every person's time zone (the one their client said last) is lost. The code before 093 tells every Agent the site's date and time (SITE_TIMEZONE) whoever it answers; this code on that schema reads UTC for everybody until 093 is applied again, and each client says its zone again at its next start. No other row changes. It must be undone before the migration right under it in migrations/.",
+  "090_account_timezone":
+    "090's Down drops accounts.time_zone: every person's time zone (the one their client said last) is lost. The code before 090 tells every Agent the site's date and time (SITE_TIMEZONE) whoever it answers; this code on that schema reads UTC for everybody until 093 is applied again, and each client says its zone again at its next start. No other row changes. It must be undone before the migration right under it in migrations/.",
 };
 
 /**
