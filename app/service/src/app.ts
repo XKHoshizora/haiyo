@@ -360,7 +360,11 @@ export function redactUrl(url: string, route?: string): string {
     return `${path.slice(0, cut)}/${last}${q < 0 ? "" : redacted.slice(q)}`;
   }
   // (Any other path under the attachments prefix, or under the lookup's — a 404 — by its pattern: never a name, never a retry key.)
-  return redacted.replace(/^(\/api\/attachments\/[^/?]+)\/[^?]*/, "$1/[name]").replace(/^(\/api\/conversations\/[^/?]+\/sent)\/[^?]*/, "$1/[key]");
+  // A signed avatar link (push/avatar-link.ts), whatever follows its prefix, as its prefix alone: never a signature, nor whose picture.
+  return redacted
+    .replace(/^(\/api\/attachments\/[^/?]+)\/[^?]*/, "$1/[name]")
+    .replace(/^(\/api\/conversations\/[^/?]+\/sent)\/[^?]*/, "$1/[key]")
+    .replace(/^\/api\/push\/avatar\/[^?]*/i, "/api/push/avatar/[link]");
 }
 
 /** Fastify's default request serializer, minus the query string and a file name. */
