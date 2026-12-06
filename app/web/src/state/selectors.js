@@ -2,7 +2,7 @@ import { isPast } from "../data/deadline.js";
 import { ME } from "../data/identities.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { drawnText } from "../ui/drawnText.js";
-import { PROPOSAL_ONLY } from "../data/viewmodel.js";
+import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
 import { agentContactsOf, errandBanner, iBlocked, incomingRequests, isObserved, socialEnds } from "./social.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
 
@@ -124,6 +124,8 @@ export function lastPreview(state, conv) {
   if (last.kind === "file") body = "[文件]";
   // Several files in one message: how many and of what kind, then its caption (as drawn: a mention is @name).
   if (last.kind === "album") body = `${albumLabel(last.attachments)}${last.caption ? drawnTextOf(state, { ...last, text: last.caption }) : ""}`;
+  // An Agent's reply that carries a picture: 「[图片] {its words}」, the picture alone 「[图片]」 (the push's line says the same).
+  if (last.kind === "text" && last.picture) body = withPictureLabel(body);
   // A reply that is only a persona proposal has no text of its own.
   if (last.kind === "text" && last.proposal && !body) body = PROPOSAL_ONLY;
   const group = conv.type === "group" || conv.type === "social";

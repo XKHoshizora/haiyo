@@ -19,6 +19,7 @@
 // replies (`GET …/runs`) are loaded when asked (`request({groupRuns})`: the group was opened, or the connection came
 // back while it is open), and on a reconnect for every group holding any — on the same few lanes as the runs above, once
 // at a time per group; one that fails is tried once more, then its replies being written are shown as unknown.
+import { buildTooOld, reloadForBuild } from "../staleBuild.js";
 import * as routes from "../api/routes.js";
 import { openSocket } from "../api/socket.js";
 import {
@@ -165,6 +166,11 @@ export function start(
     paused: startPaused = false,
     accountId = null,
     onAccountChanged = () => {},
+    // What each connection's site answer is handed to besides the limits below: the build floor (src/staleBuild.js) — a tab older than
+    // the service's `minWebBuild` reloads itself, at load and at every reconnect.
+    onSite = (res) => {
+      if (buildTooOld(res)) reloadForBuild();
+    },
   },
 ) {
   let alive = true;
@@ -287,6 +293,7 @@ export function start(
       if (my !== conn || !alive) return;
       const next = applySite(getModel(), res);
       if (next !== getModel()) setModel(next);
+      onSite(res);
     } catch {
       // (The route needs no session: a failure here is the network's or the service's. It stays 1, as this connection began; the next connection asks.)
     }

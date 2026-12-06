@@ -51,10 +51,14 @@ import {
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
 import { addRead, contextBudget, holdsNewest, minimalTokens, partText, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
-import { albumCoverageSchema, type AttachmentCoverage } from "../messages/model.ts";
+import type { Pictures } from "../images/pipeline.ts";
+import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
+import { GENERATE_IMAGE, type DrawScope, type PictureNote } from "./tools/image.ts";
+import { ledgerOn } from "../images/settings.ts";
+import { albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type StoredMessage } from "../messages/model.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
-import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
-import { citedFields, openingText, postAsAgent, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
+import { FINAL_LINE, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
+import { citedFields, openingText, postAsAgent, postPictureAlone, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
 import { mayPropose } from "./persona.ts";
 import { namePartCalls } from "./mentions.ts";
 import type { Reviewer } from "../memory/reviewer.ts";
@@ -78,7 +82,7 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
@@ -92,6 +96,7 @@ import {
   nextOf,
   noneTold,
   othersReachedNotice,
+  ownerCallOf,
   ownerWroteACall,
   refuseRunCalls,
   refusedAtAdmission,
@@ -152,6 +157,12 @@ export interface AgentPortDeps {
   /** Errands (app `Deps.errands`, src/errands/seams.ts): unread in Step 0; lane B's from then on. */
   errands?: ErrandsDeps;
   /**
+   * Pictures in chat (app `Deps.pictures`): whether the site can draw — then `begin` reads, before the offer, whether the reply answers
+   * a message its owner wrote (`ownerCallOf`), and a reply for somebody else is told the Agent draws only for its owner. None (the
+   * default): nothing of it is read, offered or said.
+   */
+  pictures?: Pictures | null;
+  /**
    * Errands milestone 2 (S0b, errands/basis.ts): what is built — X's step, the extension run. Default the constants (`BUILT`: neither),
    * which app.ts passes; read at each admission (`ADMITTED`), post (`errandRefusal`) and queue this port makes. Lane tests lift it.
    */
@@ -192,8 +203,8 @@ export interface Toolbox {
      * Milestone 2, R2: `errand` "step" — X's step (its tools: `consult_owner` alone, or none); `consult` — the run may be offered
      * `consult_owner` (a lifted step or answer, D4).
      */
-    where: { place: Place; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean },
-  ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true };
+    where: { place: Place; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean },
+  ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true; /** `generate_image` is offered. */ draw?: true; repeatsToTool?: readonly string[] };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
 
@@ -489,7 +500,7 @@ interface RunFlags {
    * Null for one offered none. Forgotten with the run's flags: no number outlives its reply. A reply offered the web
    * search also keeps the texts of the notes and hearsay it was shown (`shown`: its query guard's, never stored or logged).
    */
-  tools: { refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard } | null;
+  tools: { refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard; /** Pictures in chat: the owner's message the reply may draw for (`ownerCallOf`), for a reply offered `generate_image`. Never stored or logged. */ draw?: { triggerSeq: number; ownerText: string } } | null;
   /** A social reply: how many notes it was shown (its run's `shown_notes`), from `begin` once the call is admitted; 0 until then, and elsewhere. A count only. */
   shownNotes: number;
   /**
@@ -548,6 +559,14 @@ interface RunFlags {
    * its post's claim (`RoutedPost.consulted`). Absent otherwise. Nothing of what was asked is kept.
    */
   consulted?: true;
+  /**
+   * Pictures in chat (design 2026-12-07 §5): the picture the reply's `generate_image` call stored — its record and its unlinked
+   * attachment — which its post carries and captures (`posting` → `postAsAgent`), whatever the reply says. Set by `tool` once the
+   * record is `stored`; absent for every other run. Only ids and the file's five wire fields: no prompt, no subject.
+   */
+  picture?: { recordId: string; attachment: AttachmentRef };
+  /** Pictures in chat: what the owner alone is shown, with the reply, of a picture that was not made (tools/image.ts `PictureNote`). */
+  pictureNote?: PictureNote;
 }
 
 /** What a lifted step's input was read with, in ONE snapshot (`stepSnapshot`): its record, the items, the revision. */
@@ -1082,8 +1101,16 @@ export class DbAgentPort implements AgentPort {
    */
   private readonly flags = new Map<string, RunFlags>();
   private wakeWorker: () => void = () => {};
+  /**
+   * Pictures in chat (design 2026-12-07 §5, §10): whether the picture ledger is read by this port — a run's end closes its open
+   * records, a released run resumes a stored picture. `IMAGES.enabled`; the service's start also sets it when it found records an
+   * earlier run with the switch on left open (app.ts), for as long as this process lives. False: no statement of the ledger is made.
+   */
+  ledger: boolean;
 
-  constructor(private readonly deps: AgentPortDeps) {}
+  constructor(private readonly deps: AgentPortDeps) {
+    this.ledger = ledgerOn(deps.config);
+  }
 
   /** The clock of automatic retries (`AgentPortDeps.now`). */
   private now(): Date {
@@ -1691,6 +1718,8 @@ export class DbAgentPort implements AgentPort {
       // says of it then.
       const mayWeb = agent.webSearch;
       let web: WebPrompt | undefined;
+      /** Pictures in chat: what the reply's system text says of drawing (prompt.ts `DrawPrompt`), set with the offer below. */
+      let drawing: DrawPrompt | undefined;
       // Errands: whether the reply may be offered `ask_agent` (`mayAsk`), and whether the toolbox then offered it (its rules in the
       // system text). Never anything but its owner's own reply to their own words in its own conversation.
       const ask = mayAsk(config, agent, place, state);
@@ -1716,7 +1745,9 @@ export class DbAgentPort implements AgentPort {
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
-          const said: ToolsPrompt = offered && asking ? { ...(web !== undefined ? { web } : {}), ask: true } : offered && web !== undefined ? { web } : offered;
+          const plain: ToolsPrompt = offered && asking ? { ...(web !== undefined ? { web } : {}), ask: true } : offered && web !== undefined ? { web } : offered;
+          // (Pictures in chat: its word on drawing, when it has one — the text is otherwise exactly what it was.)
+          const said: ToolsPrompt = offered && drawing !== undefined ? { ...(typeof plain === "object" ? plain : {}), draw: drawing } : plain;
           // Y's answer in an errand's conversation is offered no `read_file` (B6b): its passage does not name it.
           const tools: ToolsPrompt = offered && answering ? { ...(typeof said === "object" ? said : {}), noFile: true, ...(consulting ? { consult: true as const } : {}) } : said;
           const text = scene
@@ -1784,10 +1815,17 @@ export class DbAgentPort implements AgentPort {
       // (`TOOL_TEXT_FACTOR`), and what providers add around them, reserved as the system text is — and room for what they
       // bring back (below).
       // (A social run is offered the tools scoped to its conversation alone: `RunScope.place`.)
+      // Pictures in chat (design 2026-12-07 §4): authority BEFORE the offer — the reply answers a message its owner WROTE (`ownerCallOf`:
+      // the owner's own reply to their own message, in their own conversation or addressing the Agent in a group; never a relay, a
+      // member's call the owner retried, a reply nobody asked for, a greeting, a told reply, a confirmation, an errand's run or a social
+      // conversation). Read only while the site can draw and the reply may be offered tools at all: one statement, none otherwise.
+      const mayOffer = told === null && !state.greets && !state.confirms && config.tools.enabled && resolved.tools && this.deps.toolbox;
+      const drawFor = mayOffer && this.deps.pictures != null && !social && errand === null && state.lane === "own" && !unasked ? await ownerCallOf(t, run.id) : null;
       let offer: Offer | null =
-        told === null && !state.greets && !state.confirms && config.tools.enabled && resolved.tools && this.deps.toolbox
-          ? this.deps.toolbox.offer(run, {
+        mayOffer
+          ? this.deps.toolbox!.offer(run, {
               place,
+              ...(drawFor !== null ? { draw: true } : {}),
               ...(mayWeb ? { web: true } : {}),
               ...(ask ? { ask: true } : {}),
               ...(answering ? { errand: "answer" as const } : {}),
@@ -1797,6 +1835,9 @@ export class DbAgentPort implements AgentPort {
           : null;
       if (offer !== null && offer.tools.length === 0) offer = null;
       web = offer?.web;
+      // What its system text says of drawing: it may (`offered`); or, the site drawing and the reply caused by somebody other than the
+      // owner, that it draws only for its owner (`owner_only`). Nothing otherwise.
+      drawing = offer?.draw === true ? "offered" : offer !== null && this.deps.pictures != null && state.lane === "others" ? "owner_only" : undefined;
       asking = ask && offer?.ask === true;
       consulting = offer?.tools.some((t) => t.name === CONSULT_OWNER) === true;
       // Only a reply offered tools says its language (`REPLY_LANGUAGE`), and not one nobody called for. The message answered: in
@@ -1861,7 +1902,9 @@ export class DbAgentPort implements AgentPort {
       // conversation every reply answers what its owner wrote.
       const ownerWrote = offer?.web !== "offered" ? false : place === "own" ? state.lane === "own" && state.triggered_by === "human" : await ownerWroteACall(t, run.id);
       const shown = offer?.web === "offered" ? { shown: shownTexts(notes), ownerAsked: ownerWrote } : {};
-      const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown };
+      // (Pictures in chat: a reply offered `generate_image` keeps the owner's message it may draw for.)
+      const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text } } : {};
+      const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw };
       return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes };
     });
     if ("end" in opened) {
@@ -2153,6 +2196,8 @@ export class DbAgentPort implements AgentPort {
                   // A reply for others: one real call, in one tool round.
                   ...(forOthers ? { callsCap: config.others.toolCalls } : {}),
                   kinds: offer.kinds,
+                  // (Pictures in chat: `generate_image` answers its own repeats.)
+                  ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
                   acknowledged,
                   contextTokens: resolved.contextTokens,
                   fixedTokens: context.fixedTokens,
@@ -2968,10 +3013,39 @@ export class DbAgentPort implements AgentPort {
    * `AgentPort.tool`: through the toolbox that offered the tool (`begin`), for the run's scope as `begin` set it; with no
    * toolbox, or for a run this process did not begin with tools, nothing was offered and nothing runs.
    */
-  tool(run: RunTicket, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome> {
+  tool(run: RunTicket, call: ToolCall, signal: AbortSignal, until?: number): Promise<ToolOutcome> {
     const box = this.deps.toolbox;
     const flags = this.flags.get(run.id);
     if (!box || !flags?.tools) return Promise.reject(new Error("no tool is offered to this run"));
+    // Pictures in chat (tools/image.ts): `generate_image` for a reply offered it — the owner's message it draws for, the worker's
+    // deadline, its transactions under the run's locks (`lockRun`), and where a stored picture and the owner's note are kept for the
+    // post (`RunFlags.picture`, `pictureNote`). Its outcome says the reply now carries a picture or that note (`ToolOutcome.carries`).
+    if (call.name === GENERATE_IMAGE) {
+      const drawFor = flags.tools.draw;
+      if (drawFor === undefined) return Promise.resolve({ output: { error: UNUSABLE } });
+      const drawScope: DrawScope = {
+        ...drawFor,
+        until: until ?? null,
+        locked: (fn) =>
+          this.deps.db.tx(async (t) => {
+            const { state } = await this.lockRun(t, run);
+            return fn(t, { interrupted: state.interrupted });
+          }),
+        stored: (picture) => {
+          flags.picture = picture;
+          delete flags.pictureNote;
+        },
+        note: (note) => {
+          if (flags.picture === undefined) flags.pictureNote = note;
+        },
+      };
+      const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, draw: drawScope };
+      // (Carried too, as `"note"`: the owner's note of a picture not made — a reply that then says nothing, or is stopped, still delivers
+      // it to its owner; `postAsAgent` decides where it may go alone: their own conversation.)
+      return box.run(scope, call, signal).then((out) =>
+        flags.picture !== undefined ? { ...out, carries: true as const } : flags.pictureNote !== undefined ? { ...out, carries: "note" as const } : out,
+      );
+    }
     const { shown, ownerAsked, guard } = flags.tools;
     // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`) —
     // and X's errand run, its own guard items (R6, D11: `errandGuard`, read by tools/web/tool.ts alone).
@@ -3251,7 +3325,9 @@ export class DbAgentPort implements AgentPort {
       // system text), replayed material only when it reached the model (`Reply.replayed`: not lowered, not the plain call).
       const { replayed, ...written } = said;
       const material = flags?.toldMaterial === true || (flags?.material === true && replayed !== false);
-      const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}) };
+      // (Pictures in chat: what the owner alone is shown of a picture that was not made goes with the reply, never with its acknowledgement.)
+      const noted = as === "reply" && flags?.pictureNote !== undefined && flags.picture === undefined ? { pictureNote: flags.pictureNote } : {};
+      const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted };
       // Milestone 2, R2 (D6): a lifted step's text held to the guard and `reveals` HERE, outside any transaction, against the items of its
       // snapshot; the post re-validates the basis and re-runs the guard under basis.ts's order (`postAsAgent`'s `step`).
       const step = flags?.errand === "step" && flags.step !== undefined ? await this.stepChecks(run, reply, mark, flags.step) : undefined;
@@ -3265,7 +3341,9 @@ export class DbAgentPort implements AgentPort {
       const routable = as === "reply" && reportsBuilt(this.deps.built) && (flags?.errand === "step" || flags?.errand === "answer");
       const routed = !routable || (step !== undefined && step.verdict !== "clean") ? undefined : await this.routedPost(run, flags, as, step?.text ?? turnText(reply, mark));
       const posted = await this.deps.db.tx(async (t) => {
-        const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step, routed);
+        // (Pictures in chat: the picture its tool call stored goes with the reply, captured in this transaction — never with an acknowledgement.)
+        const carried = as === "reply" && flags?.picture ? { ...flags.picture, config: this.deps.config, now: () => this.now() } : undefined;
+        const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step, routed, carried);
         // The final reply (never the acknowledgement) finalises the run's record in its own transaction (design 2026-12-01 §6.4): what
         // `read_file` reached in this run folded in (`withReads`). Only a run that read a file of it pays the statement.
         if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && flags.filesRead && flags.filesRead.size > 0) {
@@ -3424,6 +3502,7 @@ export class DbAgentPort implements AgentPort {
 
   /** What `finish` does once the run's end (`recordIn`) has committed: its pushes, the next reply's announcement, memory, a reminder. */
   private async afterRecorded(run: RunTicket, result: Recorded, { leftOut, social }: { leftOut: { to: number } | null; social: boolean }): Promise<void> {
+    if (result.retire.length > 0) await retirePictures(this.deps, result.retire, this.deps.log);
     if (result.reply !== null) this.deps.realtime.pushChargedReply(run.conversationId, run.ownerId, result.reply);
     countRetry(this.deps.log, result.retried);
     // Tried again by the system: the failure is announced to nobody — its owner is told of the queued retry alone (its slot
@@ -3503,7 +3582,7 @@ export class DbAgentPort implements AgentPort {
         if (!current.rows[0]) return null;
         await withTellable(t, current.rows, config.whispers.elsewhereTtlHours);
         const ended: Announced = { ownerId: run.ownerId, conversationId: run.conversationId, run: toWireRun(current.rows[0]) };
-        return { ended, next: nextOf(null), interrupted: false, reply: null, reminder: null, retried: null, errand: null };
+        return { ended, next: nextOf(null), interrupted: false, reply: null, reminder: null, retried: null, errand: null, retire: [] };
 
       }
       // Its reply (its acknowledgement, if it posted one, is not: `ack:<run id>`).
@@ -3524,6 +3603,10 @@ export class DbAgentPort implements AgentPort {
       // owner nothing (fix round, review #1): a reasoning model that spent its output thinking, a failure after the upstream reported
       // usage. Its usage is recorded, the whole cost forgiven, its hold released. An ordinary reply settles as it always did.
       const undelivered = (state.rows[0].greets || state.rows[0].confirms) && reply === undefined;
+      // Pictures in chat (design 2026-12-07 §5): a run that is over holds no reservation — whatever record of it is still open is closed
+      // here, under its locks and BEFORE it is settled (a picture its post captured is not open; one stored that no post took is
+      // discarded, its file retired once this has committed). One statement, only while the ledger is read.
+      const retire = this.ledger ? await closeOfRun(t, run.id) : [];
       const settled = await settle(t, config, run.id, usage, fallback, final.status, now, { forgiveAll: ours || undelivered, log: this.deps.log });
       // In the same transaction, under the account lock settlement took: the reminder about money it calls for, if any,
       // recorded (its whisper is made after commit, `finish`) — for the Agent's own conversation, or, its Agent deleted,
@@ -3560,6 +3643,7 @@ export class DbAgentPort implements AgentPort {
         retried,
         reminder,
         errand: errandNext,
+        retire,
       };
     }
   }
@@ -3588,11 +3672,15 @@ export class DbAgentPort implements AgentPort {
     const { db, config, log } = this.deps;
     let recovered: Recovered | null;
     try {
-      recovered = await db.tx((t) => recoverRun(t, config, runId, log, this.now(), progress, this.deps.built));
+      recovered = await db.tx((t) => recoverRun(t, config, runId, log, this.now(), progress, this.deps.built, this.ledger));
     } finally {
       this.flags.delete(runId);
     }
     if (recovered === null) return false;
+    // Pictures in chat: a stored picture was posted alone as the run's reply — published as any message of the Agent's; a discarded
+    // one's file is retired.
+    if (recovered.resumed) this.deps.conversations.publish({ messages: [recovered.resumed], conversations: [] }, log);
+    if (recovered.retire && recovered.retire.length > 0) await retirePictures(this.deps, recovered.retire, log);
     // A reply held back behind this run may be claimed now (`claimNext`).
     this.wakeWorker();
     const { charged, retried } = recovered;
@@ -3645,6 +3733,8 @@ interface Recorded {
   retried: AutoRetry;
   /** What its end did of errands (`errandAfterEnd`); null: nothing. */
   errand: ErrandNext | null;
+  /** Pictures in chat: the unlinked attachment rows of pictures its end discarded (`closeOfRun`), to retire now (`retirePictures`). */
+  retire: string[];
 }
 
 /**
@@ -3660,6 +3750,9 @@ interface Recovered {
   retried: AutoRetry;
   /** What its end did of errands (`errandAfterEnd`); null: nothing. */
   errand: ErrandNext | null;
+  /** Pictures in chat: the picture posted alone as the run's reply (`postPictureAlone`), to publish; and the files of discarded ones to retire. */
+  resumed?: StoredMessage;
+  retire?: string[];
 }
 
 /**
@@ -3738,6 +3831,14 @@ export async function recoverRuns(
   log: Pick<FastifyBaseLogger, "error" | "warn"> & Partial<Pick<FastifyBaseLogger, "info">>,
   now: () => Date = () => new Date(),
   built?: Built,
+  /**
+   * Pictures in chat (design 2026-12-07 §5): whether the picture ledger is read (`IMAGES.enabled`, or a start that found records an
+   * earlier run with the switch on left open): a run lost with its picture stored posts it alone and is charged for it; its other open
+   * records are closed. Absent: as the configuration says. `blobs`: where a discarded picture's file is retired at once (without
+   * it the attachment sweep takes it).
+   */
+  pictures: boolean = ledgerOn(config),
+  blobs?: BlobStore,
 ): Promise<number> {
   // Errands (B3; plan X22, T26): the moment replies began to be marked `material` — written once, at the first start that knows the
   // mark, and never again: the opening reads only the Agent's replies after it.
@@ -3747,10 +3848,11 @@ export async function recoverRuns(
   for (const run of rows) {
     try {
       // Nothing is announced: no socket can be open yet, and the worker starts after this.
-      const done = await db.tx((t) => recoverRun(t, config, run.id, log, now(), false, built));
+      const done = await db.tx((t) => recoverRun(t, config, run.id, log, now(), false, built, pictures));
       if (done === null) continue;
       recovered++;
       countRetry(log, done.retried);
+      if (blobs && done.retire && done.retire.length > 0) await retirePictures({ db, blobs }, done.retire, log);
     } catch (err) {
       log.error({ err, runId: run.id }, "agent run: could not be recovered at start-up; it stays running until the stale-run sweep or the next start releases it");
     }
@@ -3825,7 +3927,7 @@ async function endClampedRun(t: Tx, config: Config, runId: string, built: Built 
  * `accounts` row. `progress`: a release's
  * knowledge that the reply had produced something, beside its row's `progressed` (a lost run is passing only without both).
  */
-async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<FastifyBaseLogger, "warn">, now: Date, progress = false, built?: Built): Promise<Recovered | null> {
+async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<FastifyBaseLogger, "warn">, now: Date, progress = false, built?: Built, pictures = false): Promise<Recovered | null> {
   const of = (
     await t.query<{ agent_id: string | null; conversation_id: string | null; errand_id: string | null }>("select agent_id, conversation_id, errand_id from agent_runs where id = $1", [runId])
   ).rows[0];
@@ -3843,7 +3945,7 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   const owes = reply !== null && of.errand_id === null && config.errands.enabled ? await lockOwedHere(t, reply.agent.id, reply.conversationId) : false;
   const state = (await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [runId])).rows[0];
   if (state?.status !== "running") return null;
-  const posted =
+  let posted =
     reply === null
       ? null
       : (
@@ -3852,6 +3954,18 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
             [reply.conversationId, reply.agent.id, runId],
           )
         ).rows[0];
+  // Pictures in chat (design 2026-12-07 §5, "Recovery resumes the record"): a run lost with its picture `stored` and no reply posted
+  // posts the picture alone as its reply, captured in this transaction (`postPictureAlone`) — where the run's own post would still be
+  // allowed; where it would not (the Agent paused, deleted or removed, the run interrupted, its call no longer standing), and for
+  // every other record of the run still open, the record is closed and released (`closeOfRun`). Before the run is settled.
+  let resumed: StoredMessage | null = null;
+  let retire: string[] = [];
+  if (pictures && reply !== null) {
+    const stored = posted ? null : await storedOfRun(t, runId);
+    if (stored !== null) resumed = await postPictureAlone(t, reply.agent, reply.conversationId, { id: runId, interrupted: state.interrupted }, stored, config, now);
+    if (resumed !== null) posted = { stopped: false, seq: String(resumed.seq) };
+    retire = await closeOfRun(t, runId);
+  }
   // An errand's report run whose report's row stands (its post wrote it, then the process died before its end) wrote what it was for:
   // recorded `done`, as the engine takes it (fix round 2, ruling 9b; the store's `reportWritten`). Only a report run reads it.
   const reported = !posted && errand !== null && state.errand_step === "report" && state.errand_report !== null && (await reportWritten(t, runId));
@@ -3891,6 +4005,8 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
     charged: posted ? { conversationId, ownerId: agent.ownerId, seq: Number(posted.seq) } : null,
     retried,
     errand: errandNext,
+    ...(resumed !== null ? { resumed } : {}),
+    ...(retire.length > 0 ? { retire } : {}),
   };
 }
 

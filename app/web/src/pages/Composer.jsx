@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { drawnTextOf, entity, isAgent, nameOf, ownerOf, senderName } from "../state/selectors.js";
-import { PROPOSAL_ONLY } from "../data/viewmodel.js";
+import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
 import { Avatar, Btn, IconBtn } from "../ui/primitives.jsx";
 import { composing, isEnter, isEscape } from "../ui/keys.js";
 import { useStageFiles } from "./useSendFiles.js";
@@ -453,7 +453,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   // here is offered — no tools, no box, no send button (one rule for every reason; the hooks above all ran).
   if (disabled) return null;
   return <footer className="composer" ref={rootRef} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
-    {replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{replyTo.kind==="image"?"[图片]":replyTo.proposal&&!replyTo.text?PROPOSAL_ONLY:drawnTextOf(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
+    {replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{replyTo.kind==="image"?"[图片]":replyTo.picture?withPictureLabel(drawnTextOf(state,replyTo)):replyTo.proposal&&!replyTo.text?PROPOSAL_ONLY:drawnTextOf(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
     {chipOn && <div className="reply-chip errand-reply-chip"><span>{replyChip(question.names)}</span><IconBtn label={replyChipRemove(question.names)} onClick={removeChip}><X size={14}/></IconBtn></div>}
     {chips.length > 0 && <StagedChips conv={conv} items={chips} inputRef={inputRef} />}
     <div className="composer-tools">

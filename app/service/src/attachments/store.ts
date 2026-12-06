@@ -183,18 +183,69 @@ export interface SweepLog {
 }
 
 /**
- * Retires attachments no message carries that are older than `olderThanMinutes` — crash-safe (design 2026-12-01 §4.2): per
- * row, one transaction locks it (`skip locked`: a row a send holds is passed over), records its blob as possibly unreferenced
- * (`holdBlob`, pending.ts), writes the `attachment_expiries` tombstone, deletes the row and COMMITS; only then is the blob
- * deleted (`discardBlob`). A crash or a failing delete after the commit leaves a held blob, which `sweepPendingBlobs` deletes
- * after the upload deadline; a failure before it leaves the row and its bytes as they were (retried next time). So a claimable
- * row never points at missing bytes. Then tombstones older than `EXPIRY_TOMBSTONE_DAYS` are deleted. Failures are logged (by
- * attachment id) and do not stop the sweep. Returns how many rows were retired.
+ * Retires ONE attachment no message carries — crash-safe (design 2026-12-01 §4.2): one transaction locks it (`skip locked`: a row a
+ * send holds is passed over), records its blob as possibly unreferenced (`holdBlob`, pending.ts), writes the `attachment_expiries`
+ * tombstone, deletes the row and COMMITS; only then is the blob deleted (`discardBlob`). A crash or a failing delete after the commit
+ * leaves a held blob, which `sweepPendingBlobs` deletes after the upload deadline; a failure before it leaves the row and its bytes as
+ * they were. `keepStoredPictures` (pictures in chat, design 2026-12-07 §8; passed only while `IMAGES.enabled`): a row a `stored`
+ * picture record still names is passed over too — it is that record's to post or discard. Whether it was retired; throws when the
+ * transaction fails (nothing changed).
+ */
+export async function retireOrphan(deps: { db: Db; blobs: BlobStore }, id: string, log: SweepLog, o: { keepStoredPictures?: boolean } = {}): Promise<boolean> {
+  const of = (await deps.db.query<{ conversation_id: string; uploader_id: string }>("select conversation_id, uploader_id from attachments where id = $1 and message_id is null", [id])).rows[0];
+  if (!of) return false;
+  return retire(deps, { id, conversationId: of.conversation_id, uploaderId: of.uploader_id }, log, o);
+}
+
+async function retire(
+  deps: { db: Db; blobs: BlobStore },
+  { id, conversationId, uploaderId }: { id: string; conversationId: string; uploaderId: string },
+  log: SweepLog,
+  o: { keepStoredPictures?: boolean },
+): Promise<boolean> {
+  const key = await deps.db.tx(async (t) => {
+    // The tombstone's foreign keys share-lock its conversation and uploader rows. Taken FIRST, in a send's order (its
+    // conversation, then its attachments): holding the attachment row while waiting for the conversation a send holds
+    // `for update` — the send itself waiting for that attachment — would be a deadlock.
+    await t.query("select 1 from conversations where id = $1 for key share", [conversationId]);
+    await t.query("select 1 from principals where id = $1 for key share", [uploaderId]);
+    const found = await t.query<{ blob_key: string }>(
+      o.keepStoredPictures
+        ? `select a.blob_key from attachments a
+            where a.id = $1 and a.message_id is null
+              and not exists (select 1 from image_generations g where g.attachment_id = a.id and g.state = 'stored')
+              for update of a skip locked`
+        : "select blob_key from attachments where id = $1 and message_id is null for update skip locked",
+      [id],
+    );
+    const row = found.rows[0];
+    if (!row) return undefined; // just sent, being sent, already swept — or a stored picture's
+    await holdBlob(t, row.blob_key);
+    await t.query(
+      `insert into attachment_expiries (attachment_id, conversation_id, uploader_id) values ($1, $2, $3)
+       on conflict (attachment_id) do nothing`,
+      [id, conversationId, uploaderId],
+    );
+    await t.query("delete from attachments where id = $1", [id]);
+    return row.blob_key;
+  });
+  if (key === undefined) return false;
+  await discardBlob(deps, key, { error: ({ err }, msg) => log.error({ err, attachmentId: id }, msg) });
+  return true;
+}
+
+/**
+ * Retires attachments no message carries that are older than `olderThanMinutes`, each as `retireOrphan` retires one (its own
+ * transaction, then its blob). So a claimable row never points at missing bytes. Then tombstones older than `EXPIRY_TOMBSTONE_DAYS`
+ * are deleted. Failures are logged (by attachment id) and do not stop the sweep. `o.keepStoredPictures`: a picture a `stored` record
+ * still holds is not swept, however old (only while pictures in chat are on: the statement is otherwise the one it was). Returns how
+ * many rows were retired.
  */
 export async function sweepOrphans(
   deps: { db: Db; blobs: BlobStore },
   olderThanMinutes: number,
   log: SweepLog = { error: (details, msg) => console.error(msg, details) },
+  o: { keepStoredPictures?: boolean } = {},
 ): Promise<number> {
   const { rows } = await deps.db.query<{ id: string; conversation_id: string; uploader_id: string }>(
     `select id, conversation_id, uploader_id from attachments
@@ -204,36 +255,11 @@ export async function sweepOrphans(
   );
   let swept = 0;
   for (const { id, conversation_id: conversationId, uploader_id: uploaderId } of rows) {
-    let key: string | undefined;
     try {
-      key = await deps.db.tx(async (t) => {
-        // The tombstone's foreign keys share-lock its conversation and uploader rows. Taken FIRST, in a send's order (its
-        // conversation, then its attachments): holding the attachment row while waiting for the conversation a send holds
-        // `for update` — the send itself waiting for that attachment — would be a deadlock.
-        await t.query("select 1 from conversations where id = $1 for key share", [conversationId]);
-        await t.query("select 1 from principals where id = $1 for key share", [uploaderId]);
-        const found = await t.query<{ blob_key: string }>(
-          "select blob_key from attachments where id = $1 and message_id is null for update skip locked",
-          [id],
-        );
-        const row = found.rows[0];
-        if (!row) return undefined; // just sent, being sent, or already swept
-        await holdBlob(t, row.blob_key);
-        await t.query(
-          `insert into attachment_expiries (attachment_id, conversation_id, uploader_id) values ($1, $2, $3)
-           on conflict (attachment_id) do nothing`,
-          [id, conversationId, uploaderId],
-        );
-        await t.query("delete from attachments where id = $1", [id]);
-        return row.blob_key;
-      });
+      if (await retire(deps, { id, conversationId, uploaderId }, log, o)) swept++;
     } catch (err) {
       log.error({ err, attachmentId: id }, "attachment sweep: could not retire; it stays and is retried next time");
-      continue;
     }
-    if (key === undefined) continue;
-    swept++;
-    await discardBlob(deps, key, { error: ({ err }, msg) => log.error({ err, attachmentId: id }, msg) });
   }
   try {
     await deps.db.query("delete from attachment_expiries where expired_at < now() - make_interval(days => $1)", [EXPIRY_TOMBSTONE_DAYS]);
@@ -241,4 +267,24 @@ export async function sweepOrphans(
     log.error({ err, attachmentId: "" }, "attachment sweep: could not delete old expiry tombstones; retried next time");
   }
   return swept;
+}
+
+/**
+ * The last step of storing a picture the service itself made (pictures in chat, design 2026-12-07 §8): its bytes are in the blob store
+ * under a held key (pending.ts `holdBlob`), and the caller's transaction holds the run's locks (its conversation row, its Agent's,
+ * its own: so the Agent is where the run left it, and nothing of a person's write rule is asked — the reply's post asks its own).
+ * Under the per-uploader lock the quota is checked for the uploader — the Agent (413 `too_large` `{reason: "quota"}`) — then the row
+ * is inserted, unlinked, an inline still, and the blob's pending record released in the same transaction. The caller discards the
+ * blob if this throws.
+ */
+export async function storeGenerated(t: Tx, a: Omit<NewAttachment, "inline">, quotaBytes: number): Promise<AttachmentRef> {
+  await t.query("select pg_advisory_xact_lock($1::int, hashtext($2::text))", [QUOTA_LOCK_CLASS, a.uploaderId]);
+  if ((await usedBytes(t, a.uploaderId)) + a.size > quotaBytes) throw quotaExceeded();
+  await releaseBlob(t, a.blobKey);
+  const { rows } = await t.query<{ id: string }>(
+    `insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline)
+     values ($1, $2, $3, $4, $5, $6, true) returning id`,
+    [a.conversationId, a.uploaderId, a.blobKey, a.name, a.size, a.mime],
+  );
+  return { id: rows[0]!.id, name: a.name, size: a.size, inline: true, mime: a.mime };
 }

@@ -1,3 +1,4 @@
+import { ledgerOn } from "./images/settings.ts";
 import { config as loadDotenv } from "dotenv";
 import { createBlobStore } from "./attachments/blob.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
@@ -192,7 +193,8 @@ if (command === "migrate") {
       error: ({ err, ...what }: Record<string, unknown>, msg: string) =>
         console.error(`${msg} (${Object.entries(what).map(([k, v]) => `${k} ${String(v)}`).join(", ")}): ${String(err)}`),
     };
-    const { unsent, abandoned } = await runSweep({ db, blobs: createBlobStore(config) }, config, log, olderThan);
+    // (Pictures in chat: while the picture ledger is read, a picture a `stored` record still holds is not swept.)
+    const { unsent, abandoned } = await runSweep({ db, blobs: createBlobStore(config) }, config, log, olderThan, { keepStoredPictures: ledgerOn(config) });
     console.log(`swept ${unsent} unsent attachment(s) older than ${olderThan} minutes and ${abandoned} abandoned blob(s)`);
     // The record of what memory changed too (kept 30 days): the server does this on its own timer as well.
     const changes = await sweepMemoryChanges(db);

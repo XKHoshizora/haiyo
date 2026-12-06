@@ -31,8 +31,8 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * a state milestone 1 cannot represent; 085, one provider with several interfaces; and 086, an errand to a person, whose Down refuses while a
  * person errand or a tagged message exists; 087, a person errand's held supplement, whose Down refuses while one is held on an open
  * errand; 088, what a notification shows; 089, the Agent's look, whose Down holds every look file for the sweep; 090, a person's
- * time zone; 091, the back office's operators; and 092, its audit and operations, whose Down refuses while an audit row exists); for
- * any other the operator is told to read the file's Down.
+ * time zone; 091, the back office's operators; and 092, its audit and operations, whose Down refuses while an audit row exists; and 093, pictures in chat, whose Down
+ * refuses while a picture's record is open); for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "073_others_columns_and_social_skeleton":
@@ -75,6 +75,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "091's Down drops the back office's operators for good: the schema operator_auth with every operator login (addresses, password hashes, sessions, authenticator secrets and backup codes, setup links), and the tables operators, operator_sessions and role_day_ceilings (every operator's stable id, role and personal-account link, every operator session's clocks, every role's daily ceiling and what it issued). No person's row changes; nothing of the people's site reads them. Afterwards no one can sign in to the back office until the migration is applied again and `operator:bootstrap` is run. Every migration applied after it is undone first (migrate:down takes back only the last one applied). It must be undone before 090.",
   "092_admin_audit":
     "092's Down REFUSES, saying how many and changing nothing, while any admin_audit row exists: a take-back must not drop the record of what operators did. Keep the rows first (an export), and keep the log lines and the daily checkpoint mails; then force it with PGOPTIONS='-c app.admin_audit_force=on'. Forced, or with no audit row, it drops for good the tables admin_audit (every operator action and refusal, with its hash) and its insert-only trigger, admin_checkpoints (which days were mailed), admin_operations (every operation id and its receipt: a retry of an old operation then runs it again) and security_log (30 days of sign-in failures and command attempts with addresses and browser families). No person's row changes. The back office's commands cannot run until it is applied again. It must be undone before 091.",
+  "093_image_generations":
+    "093's Down REFUSES, saying how many and changing nothing, while a picture's record is open (image_generations in state reserved, dispatched or stored: a reservation on its owner's points, or a picture not yet posted) — start the service once with this code, whose start-up reconciliation closes every open record, then undo. Otherwise it drops the tables image_generations and image_days: every picture's record is lost (what it cost, the usage page's recent pictures, the 画图 line under a reply, the label a later reply reads) with the site's daily picture counts. The pictures themselves stay as attachments of their messages, and what was charged stays in free_usage and balance_ledger. The code before 093 shows a reply that carries a picture as its words only. It must be undone before the migration right under it in migrations/.",
 };
 
 /**

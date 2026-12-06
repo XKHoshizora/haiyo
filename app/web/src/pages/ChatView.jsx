@@ -24,6 +24,7 @@ import {
   IMAGE_HINT,
   RunStatusLine,
   StreamBubble,
+  arrivingPicture,
   forgetRevealed,
   greetingLine,
   isReplying,
@@ -258,6 +259,9 @@ export function ChatView({ conv }) {
     agentChat && gone && gone.convId === conv.id && !detached && gone.runId !== showing && thinkingLeftOpen(gone.runId)
       ? newestFrom(conv.messages, conv.agentId)?.id ?? null
       : null;
+  // The same moment, for a picture: the stored reply carries the picture whose waiting box the reader watched in the bubble, and it
+  // shows through the box's dots (MessageItem `pictureArrives`, read when it is first shown) — any other picture is simply there.
+  const arrivalOf = agentChat && gone && gone.convId === conv.id && !detached && gone.runId !== showing ? arrivingPicture(gone.runId, newestFrom(conv.messages, conv.agentId)) : null;
   useLayoutEffect(() => {
     shownStream.current = replying && conv.stream ? { convId: conv.id, runId: run.id, stream: conv.stream } : null;
     // A bubble that gave way here (to its stored message, its end, a newer reply) is not made again: what it had shown
@@ -718,7 +722,7 @@ export function ChatView({ conv }) {
               ) : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : (
-                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
+                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={msg.id === arrivalOf} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
               ),
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}

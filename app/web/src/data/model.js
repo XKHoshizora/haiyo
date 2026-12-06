@@ -1747,8 +1747,11 @@ function wireRun(run) {
 
 const isActive = (status) => status === "queued" || status === "running";
 
-/** The kinds of a tool's work a running reply's status may say (a `run` push's `activity`; `ask`: an errand, 托办); anything else is none. */
-const ACTIVITIES = new Set(["search", "file", "time", "web", "ask"]);
+/**
+ * The kinds of a tool's work a running reply's status may say (a `run` push's `activity`; `ask`: an errand, 托办; `image`: a picture being
+ * made; `picture`: no tool's — a picture is made and stored, the reply not posted yet); anything else is none.
+ */
+const ACTIVITIES = new Set(["search", "file", "time", "web", "ask", "image", "picture"]);
 const isActivity = (value) => typeof value === "string" && ACTIVITIES.has(value);
 
 /** Whether a message of the conversation's Agent after `since` is held (or shown in a detached window). */
@@ -2212,5 +2215,23 @@ export function applyModels(state, answer) {
   const webSearchPoints = typeof answer.webSearchPoints === "string" && /^\d{1,9}(\.\d)?$/.test(answer.webSearchPoints) ? answer.webSearchPoints : null;
   // What one reply to someone else on an owner's own key counts toward the owner's one number (decimal points).
   const othersOwnKeyPoints = typeof answer.othersOwnKeyPoints === "string" && POINTS_TEXT.test(answer.othersOwnKeyPoints) ? answer.othersOwnKeyPoints : null;
-  return { ...state, siteModels, providerDefaults, proactiveAvailable: answer.proactiveAvailable === true, memoryCatchUp, webSearchAvailable: answer.webSearchAvailable === true, webSearchPoints, othersOwnKeyPoints };
+  // Pictures in chat (`picturesAvailable`, only when the site draws): about what one picture costs (a number of points, one decimal at
+  // most), the image model's label and the vendor its description is sent to.
+  const picturesAvailable = answer.picturesAvailable === true;
+  const picturePoints = picturesAvailable && typeof answer.picturePoints === "string" && /^\d{1,9}(\.\d)?$/.test(answer.picturePoints) ? answer.picturePoints : null;
+  const named = (v) => (picturesAvailable && typeof v === "string" && v.trim() !== "" ? v : null);
+  return {
+    ...state,
+    siteModels,
+    providerDefaults,
+    proactiveAvailable: answer.proactiveAvailable === true,
+    memoryCatchUp,
+    webSearchAvailable: answer.webSearchAvailable === true,
+    webSearchPoints,
+    othersOwnKeyPoints,
+    picturesAvailable,
+    picturePoints,
+    pictureModel: named(answer.pictureModel),
+    pictureVendor: named(answer.pictureVendor),
+  };
 }

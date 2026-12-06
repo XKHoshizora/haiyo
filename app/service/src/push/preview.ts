@@ -18,6 +18,8 @@ export const PUSH_NAME_CHARS = 40;
 export const PUSH_TITLE_CHARS = 60;
 /** The web's `PROPOSAL_ONLY` (data/viewmodel.js): a reply that is only a persona proposal. */
 export const PROPOSAL_ONLY = "[设定提议]";
+/** What a one-line preview says of a picture: a picture message, and before the words of a reply that carries one. */
+export const PICTURE_LABEL = "[图片]";
 
 // ───────── ui/markdownRules.js, ui/mentionMarks.js, data/mentions.js (the parts drawnText reads)
 
@@ -183,7 +185,8 @@ export interface LineInput {
 
 /**
  * The list's line for one message (`lastPreview`'s body, before 「{sender}：」): a picture 「[图片]」, a file 「[文件]」, an album its label
- * and its caption, a text as drawn (an Agent's without its Markdown markers), a reply that is only a proposal 「[设定提议]」. Not cut
+ * and its caption, a text as drawn (an Agent's without its Markdown markers), a reply that is only a proposal 「[设定提议]」, a reply
+ * with a picture 「[图片] {its words}」. Not cut
  * (the push cuts it: `cutText`); whether it was cut already at the source (an Agent's text longer than the part read) in `cut`.
  * Empty: the message has nothing to show (the caller falls back to the sender's form).
  */
@@ -192,11 +195,14 @@ export function messageLine(m: LineInput, o: { fromAgent: boolean; known: (id: s
     const caption = m.caption ? drawnText({ text: m.caption, mentions: m.mentions, fromAgent: o.fromAgent, known: o.known }) : "";
     return { text: `${albumLabel(m.attachments)}${caption}`, cut: false };
   }
-  if (m.attachment) return { text: m.attachment.inline ? "[图片]" : "[文件]", cut: false };
+  if (m.attachment && m.kind !== "text") return { text: m.attachment.inline ? "[图片]" : "[文件]", cut: false };
   const drawn = drawnText({ text: m.text, mentions: m.mentions, fromAgent: o.fromAgent, known: o.known });
   const body = o.fromAgent ? previewOfMarkdown(drawn, Infinity) : drawn;
+  const cut = o.fromAgent && drawn.length > PREVIEW_SOURCE_CHARS;
+  // An Agent's reply with a picture (pictures in chat, design 2026-12-07 §10): 「[图片] {words}」, the picture alone 「[图片]」.
+  if (m.kind === "text" && m.attachment?.inline) return { text: body ? `${PICTURE_LABEL} ${body}` : PICTURE_LABEL, cut };
   if (m.kind === "text" && m.proposal && !body) return { text: PROPOSAL_ONLY, cut: false };
-  return { text: body, cut: o.fromAgent && drawn.length > PREVIEW_SOURCE_CHARS };
+  return { text: body, cut };
 }
 
 // ───────── a push's own
