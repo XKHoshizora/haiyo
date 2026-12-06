@@ -466,8 +466,8 @@ describe("the persona aid's worker", () => {
     await clearBacklog();
     const w = await world();
     await db.query(
-      "insert into memory_usage (owner_id, day, used_micro) values ($1, (now() at time zone $2)::date, 900000000000) on conflict (owner_id, day) do update set used_micro = excluded.used_micro",
-      [w.owner.id, app.deps.config.siteTimezone],
+      "insert into memory_usage (owner_id, day, used_micro) values ($1, $2::date, 900000000000) on conflict (owner_id, day) do update set used_micro = excluded.used_micro",
+      [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)],
     );
     judge.answer(scoring({ [FACT]: 0.9 }));
     expect(await aid()).toBe(4);
