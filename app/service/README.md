@@ -156,7 +156,9 @@ model; default false) and `tools` (whether its replies may be offered tools, Age
 true: every model is given them until it is known not to cope — set `false` for one measured unable; the service never
 changes it, a site model whose upstream refuses tools is only logged, Metrics in the log)), `FREE_DAILY_POINTS` (free
 daily allowance of site-model use, whole points, default 200),
-`SITE_TIMEZONE` (IANA name whose midnight starts a new allowance day, default `Asia/Shanghai`), `AGENT_TIERS` (JSON, Agents allowed per account tier, must
+`SITE_TIMEZONE` (IANA name whose midnight starts a new accounting day — the day allowances, limits and fuses count by — and
+nothing else; default `UTC`. What a person reads or an Agent is told as "now" is that person's own zone, The account's time
+zone), `AGENT_TIERS` (JSON, Agents allowed per account tier, must
 contain `free`, default `{"free":20}`),
 the protective limits on replies and model calls (spec 6.4; each a whole number in its range, empty for the default):
 `AGENT_MAX_CONCURRENT_RUNS` (model calls one person may have running at once, replies, persona drafts and memory calls together;
@@ -567,6 +569,25 @@ the default every existing account reads, `sender` or `none`; Push notifications
 Its Down drops the column — every account's choice is lost, and the code before 088 pushes 「你有新消息」 to everyone:
 `node dist/cli.js migrate:down --name 088_notification_detail --i-understand-this-deletes-data --in-production`. It must be
 undone before 087.
+
+**Migration 093 (the account's time zone: `093_account_timezone.sql`).** It adds `accounts.time_zone` (an IANA name, 1–64
+characters, null for every existing account until its client next says one; The account's time zone)
+(`tests/migration-093-account-timezone.test.ts`). It needs no stop of its own: the code before it never reads the column, and
+the code with it reads a missing column as UTC. Its Down drops the column — every person's zone is lost, and until each client
+says it again every Agent tells that person the time in UTC:
+`node dist/cli.js migrate:down --name 093_account_timezone --i-understand-this-deletes-data --in-production`. It must be undone
+before the migration right under it in `migrations/`.
+
+**The accounting day changes with `SITE_TIMEZONE` (task TZ: its default is now `UTC`).** A deploy that changes the effective
+value (a site that had no `SITE_TIMEZONE` set ran on `Asia/Shanghai`) moves the boundary of the accounting day; the operator
+checks the deployed variable first. From `Asia/Shanghai` to `UTC`: deployed between 00:00 and 16:00 UTC, the day's date stays
+the same and lasts 8 hours longer on one allowance (counted generously nowhere, at worst a refill 8 hours late); deployed
+between 16:00 and 24:00 UTC, the date goes back one, so the Shanghai day already spent is read again until 24:00 UTC (a person
+who used up the day waits up to 8 hours more), and the range counters (others' use, errand limits) count up to 8 hours twice.
+`node dist/cli.js accounting:fresh-day` right after such a deploy deletes the per-person counters of the current accounting day
+(`free_usage`, `memory_usage`, `memory_judge_usage`, `errand_judge_usage`; days before it are left alone), so everyone starts the
+new day with its whole allowance. It does not reset the site's own fuses (`judge_usage`, `web_search_days`) nor the range
+counters, which read settled runs.
 
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
@@ -6373,8 +6394,18 @@ never with a transaction open across the call.
 
 **Units.** Money is whole micro-points (`bigint`, 1 point = 1 000 000 micro-points); no floats in storage or arithmetic.
 Prices are micro-points per token (`inputMicroPerToken`, `outputMicroPerToken` of `SITE_MODELS`), the daily allowance
-`FREE_DAILY_POINTS` whole points, a day the calendar day of `SITE_TIMEZONE`. On the wire every amount is a decimal string
-of points (Usage and points).
+`FREE_DAILY_POINTS` whole points, a day the calendar day of `SITE_TIMEZONE` (the accounting day, UTC by default; the same
+for everyone wherever they are). On the wire every amount is a decimal string of points (Usage and points); every reset is
+an instant (`resetsAt`), which the web writes in the viewer's own clock.
+
+**The account's time zone** (task TZ; `src/accounts/zone.ts`, migration 093; `tests/tz-zone.test.ts`, `tests/tz-now.test.ts`).
+The client says its IANA zone in the `X-Time-Zone` header; `GET /api/me` and `GET /api/sync` keep it on the account
+(`accounts.time_zone`) — validated (a real IANA name, canonical form; anything else is ignored), written only when it changed,
+never logged. No zone known: UTC. An Agent's "now" — the `今天是…` line, `current_time`, the dates its search tools show and
+take — is the zone of the person it is answering: in its own conversation the owner, in a stranger's conversation and in a group
+the person whose message it answers, a proactive reply and what it is told the owner, an errand's opening, steps and extensions
+the person it is to (an Agent's errand: its owner), an answer the person who asked, a report its owner; a memory pass its owner.
+One run, one zone. `current_time` names the zone as an offset (`UTC+09:00`), never a city.
 
 **Token estimates** (`src/metering/tokens.ts`; migration `042_token_ratios.sql`; `tests/tokens.test.ts`). Every estimate
 of what a text costs in tokens — what a reply's context holds, what a call is settled on when its upstream reports no
@@ -6751,7 +6782,7 @@ site day is dropped; with `MEMORY.changesSweepMs` 0 there is no periodic sweep, 
 hand: deploy/README.md) makes what was left. It is said: when the day's free allowance is `ALLOWANCE.warnAt` (default 0.8) used,
 `这个周期的额度已经用了 80%。` (the share as configured); when it is used up and the balance is at or below zero — no reply
 on a free-tier model starts before the site's midnight —, `额度用完了，11月22日 00:00 恢复。` (the date and time it comes back,
-in `SITE_TIMEZONE`, written as the web writes a date — never "明天": the whisper stays for days; nothing about topping up:
+the end of the accounting day in the owner's own zone (The account's time zone), written as the web writes a date — never "明天": the whisper stays for days; nothing about topping up:
 points are only granted by the operator); and when the call took the balance from above zero to zero or below,
 `余额用完了。` — again each time a grant has brought it above zero and a call takes it down again. The first two are said at
 most once each per owner and site day, whatever paid it (`allowance_reminders (owner_id, day, threshold)`, migration 054,

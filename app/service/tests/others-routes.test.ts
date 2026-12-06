@@ -39,9 +39,13 @@ describe("GET /api/me/others-use", () => {
   it("answers 401 signed out; for an owner with nothing: the config's number, nothing used, no callers, no stopped, no notice", async () => {
     expect((await api(app, null, "GET", "/api/me/others-use")).status).toBe(401);
     const owner = await newOwner();
-    expect(await use(owner)).toEqual({
+    const { nextSiteMidnight } = await import("../src/accounts/store.ts");
+    const answered = await use(owner);
+    // resetsAt (task TZ): the end of the accounting day, an instant; the web writes it in the viewer's clock.
+    const resetsAt = nextSiteMidnight(new Date(), app.deps.config.siteTimezone).toISOString();
+    expect(answered).toEqual({
       status: 200,
-      json: { limit: "300", used: "0", proactive: "0", ownKeyPoints: "6", reached: false, byPerson: [], stopped: [], notice: false },
+      json: { limit: "300", used: "0", proactive: "0", ownKeyPoints: "6", reached: false, byPerson: [], stopped: [], notice: false, resetsAt },
     });
   });
 
