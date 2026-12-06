@@ -1,294 +1,277 @@
-# The back office (运营后台) — foundation design
+# The back office (运营后台) — foundation design, revision 2
 
-Status: design for review, no code. Builds on [2026-12-07-admin-backoffice-and-trial-points.md](../research/2026-12-07-admin-backoffice-and-trial-points.md)
-(what exists — a command-line tool only —, the license survey, the trial-points options) and replaces its "small `/admin` section"
-with the owner's direction of 2026-12-07: **the foundation of a complete back office, so the first small release is never torn
-down.** Web sources read 2026-12-06; package facts from `npm view` the same day; code facts from this worktree.
+Status: revision 2 after an independent attack (`.superpowers/sdd/2026-11-22-polish/admin-design-attack-codex.md`, verdict REDESIGN) and the controller's rulings. No code yet. Builds on the research [2026-12-07-admin-backoffice-and-trial-points.md](../research/2026-12-07-admin-backoffice-and-trial-points.md). The owner asked on 2026-12-07 for **the foundation of a complete back office, so the first release is never torn down**. Web sources were read on 2026-12-06. The package tree was resolved the same day into a lockfile only (`npm install --package-lock-only`, nothing installed). Code facts come from this worktree.
+
+**Controller's assumption, which the owner can overturn:** during the trial the owner is the only operator.
 
 ## 0. The whole idea on one page
 
 ```
-  people ──► haiyo.org (user app, app/web)              operators ──► admin.haiyo.org (admin app, app/admin)
-                 │ /api/*                                                 │ /api/admin/*   (404 on haiyo.org)
-                 ▼                                                        ▼
-   ┌──────────────────────────── the same Railway service, one process ─────────────────────────────┐
-   │  people's login (Better Auth, as today)          operators' login (2nd Better Auth, op_* tables, │
-   │                                                   password + 6-digit code, no sign-up)          │
-   │  user routes                                     admin READS ──────── admin COMMANDS (named)     │
-   │        │                                              │                 │  permission check      │
-   │        └──────────► the same domain functions: applyLedger, createInvite, disableAgent, ... ◄─┘  │
-   │                                                                          │  + one audit row      │
-   └───────────────────────────────── Postgres ───────────────────────────────┼─────────────────────┘
-                                                        CLI (thin caller) ───┘   admin_audit: append-only
+ people ──► haiyo.org: user app, /api/*, sockets          operators ──► admin.haiyo.org: admin app, /api/admin/*
+            (none of it answers on the admin host)                       (none of it answers on the user host)
+   ┌──────────────────────────────── the same Railway service, one process ───────────────────────────────┐
+   │ host check first ─► user routes                          host check first ─► admin routes            │
+   │ people's login (public schema, as today)                 operators' login (schema operator_auth,     │
+   │                                                          own secret; password + 6-digit code)        │
+   │                    the same domain functions ◄──── command dispatcher: permission → ONE transaction  │
+   │                    (applyLedger, invites, disable…)          = effect + receipt + audit row          │
+   └──────────────────────────────────────── Postgres ──────────────┬────────────────────────────────────┘
+                                CLI (signs in as a named operator) ─┘   each audit row also → log line + daily checkpoint mail
 ```
-
-- **Two front doors, one engine.** People use haiyo.org; operators use their own address on the same service. People never download admin code.
-- **Every operator action is a named command** (`account.grantPoints`, `person.disable`, …), written once, used by the page and the terminal alike. Money still moves only through `applyLedger`; nothing edits a table directly, ever.
-- **Operators have their own logins** (not people's accounts) with an authenticator code at every sign-in; **every command leaves an audit row** the service cannot quietly rewrite (who, when, what, why, before and after).
-- **Operators see metadata, never conversations.** No "read their messages" button exists or is planned.
-- **Screens are built on react-admin** (free, MIT), so lists, filters, forms and dialogs are not re-invented for ~20 modules.
-- **First release:** find a person, see points and usage, grant or take back points, set a tier, invites with a welcome gift, disable a person or an Agent, end an errand, the reports queue, the audit log, operators.
+- **Two front doors, one engine.** People never reach admin routes or files, and operators never reach people's routes or files.
+- **Every operator action is one named command with one meaning and one permission.** The page and the CLI use the same dispatcher. Money moves only through `applyLedger`.
+- **The effect, its receipt and its audit row commit together, or not at all.** A retry after a lost answer never pays twice.
+- **Operators have their own logins** in their own database schema. An authenticator code is needed at sign-in and again for each dangerous command.
+- **Operators see metadata.** Report material opens only through a separate, recorded action. There is no way to read conversations.
+- **First release: owner only, built as a vertical slice first** (§3). Screens use react-admin (MIT) through an adapter we own.
 
 ## 1. What a complete back office covers
 
 ### 1.1 How mature products organise theirs
-
-| Product (source) | How it is organised | What we take |
+| Product (source) | What it does | What we take |
 | --- | --- | --- |
-| Mastodon ([roles](https://docs.joinmastodon.org/admin/roles/), [moderation](https://docs.joinmastodon.org/admin/moderation/), [tootctl](https://docs.joinmastodon.org/admin/tootctl/)) | Admin pages in the app; roles Owner / Admin / Moderator, each a set of permission flags (View Dashboard, View Audit Log, Manage Users, Manage Reports…) with a priority: "Certain actions can only be performed on roles with a lower priority". Freeze / Limit / Suspend are reversible; the person is e-mailed and may appeal. Roles are given from the terminal (`tootctl accounts modify --role`) | Role presets made of permissions; terminal bootstrap; reversible actions; tell the person |
-| GitLab ([Admin Mode](https://docs.gitlab.com/administration/settings/sign_in_restrictions/)) | Admins re-authenticate before administrative tasks; "Admin Mode times out after six hours" | Confirm-it's-you before dangerous commands |
-| GitHub ([sudo mode](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/sudo-mode)) | Re-authentication before high-impact actions; "a two-hour session timeout period", reset by each sensitive action | The window is extended by use |
-| Stripe Dashboard ([user roles](https://docs.stripe.com/get-started/account/teams/roles)) | Over 25 narrow roles (Super Administrator, Administrator, IAM Administrator, Analyst, Refund Analyst, Support Specialist, View Only…); for money transfers by non-administrators "your account must require two-step authentication" | Least-privilege presets; money needs 2FA |
-| Google Cloud ([Access Transparency](https://docs.cloud.google.com/assured-workloads/access-transparency/docs/overview)) | Staff access to customer data needs a "valid justification" and is logged where the customer reads it | If content access ever exists: reason, and the person sees it |
+| Mastodon ([roles](https://docs.joinmastodon.org/admin/roles/), [moderation](https://docs.joinmastodon.org/admin/moderation/), [tootctl](https://docs.joinmastodon.org/admin/tootctl/)) | Roles made of permission flags (View Audit Log, Manage Reports…). "Certain actions can only be performed on roles with a lower priority". Freeze, Limit and Suspend are reversible; the person is e-mailed and may appeal. Roles can be given from the terminal | Presets of permissions; tell the person; terminal bootstrap |
+| GitLab ([Admin Mode](https://docs.gitlab.com/administration/settings/sign_in_restrictions/)) · GitHub ([sudo mode](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/sudo-mode)) | Re-authentication before admin or high-impact actions. "Admin Mode times out after six hours"; GitHub uses "a two-hour session timeout period" | Prove it's you before dangerous commands (stricter here, §2d) |
+| Stripe ([roles](https://docs.stripe.com/get-started/account/teams/roles)) | Over 25 narrow roles. For money transfers by non-administrators, "your account must require two-step authentication" | Least-privilege presets; money needs a second factor |
+| Google Cloud ([Access Transparency](https://docs.cloud.google.com/assured-workloads/access-transparency/docs/overview)) | Staff access to customer data needs a "valid justification", and the customer can read the log | Material is shown only through a recorded, justified action |
 
-The common shape: a **person page** at the centre (summary, history tabs, action buttons), **queues**, an **audit log**, **settings**, **dashboards**, and **operator management** with roles.
+### 1.2 The full map, and the personal data each module shows (why)
+When: **①** first release · **②** during the trial · **③** with payments · **④** later. "Personal data" means e-mails, display names, titles, persona excerpts, notes, IPs and membership lists. Handles and ids are pseudonymous.
 
-### 1.2 The full map for this product
+| Module | What an operator does | Personal data shown (why) | CLI today | When |
+| --- | --- | --- | --- | --- |
+| People and accounts | Exact lookup by e-mail, handle or id; summary; disable / restore | E-mail and display name on the person page only, to answer that person's mail | `credits:show` | ① |
+| Identity help | Resend verification; send a reset mail to the address on file (the operator never sees a link) | none | `inbox:list` shows bodies with links: not for support | ① |
+| Points and ledger | Top up; bounded take-back; exact reversal; ledger and usage tabs | Amounts only | `credits:grant` | ① |
+| Tiers | Set a tier | none | `tier:set` | ① by CLI, ② screen |
+| Payments and refunds | Orders, refunds as ledger entries, receipts | Payer details only as the payment provider requires | none | ③ |
+| Invites | Create (ordinary), list, revoke; funded invites and the welcome gift later | none (hash prefixes) | `invite:*` | ① |
+| Agents | Owner, model, state; disable / enable | Handle; persona never | `agent:*` | ① by CLI, ② screen |
+| Conversations | Counts and times only | Titles and member lists are not shown | none | ② |
+| Errands | End one; later list states | ids | none | ① by CLI, ② screen |
+| Reports and moderation | Agent-report queue; look reports once looks ship; message and picture reports later | Lists: reason, time, ids. Note and picture only via 「查看举报材料」, recorded | `reports:*` | ① |
+| Incident kit | Live pause of registration and of new site-paid work; incident banner | none | none | ① |
+| Spend and failures | Estimated provider spend per day and model; judge and search counts; failure codes; mail status | none (aggregates) | `mail:status`, `memory:stats` | ① |
+| Selected settings | A declared list of non-secret settings, read-only | none | `models:list` | ① |
+| Writable switches, announcements | Flip declared switches; scheduled notices | none | env + restart | ② |
+| Models, providers, prices | Read; later edit | People's providers as counts only | `models:list` | ② / ④ |
+| Abuse signals | Many accounts per invite, fast spenders, report clusters | ids, counts | none | ② |
+| Audit | Read events | Operator and target ids only | none | ① |
+| Operator management | Add operators, roles, resets | Operators' own e-mails | `operator:*` (new) | ② |
+| Export and erasure | Owner-run procedure (§3 C) | Everything about that one requester, sent only to their verified address | new commands | ① |
+| Support notes | Hand-over notes | Category and case reference only | none | ② |
 
-When: **①** before invites reach strangers (first release) · **②** during the trial · **③** with payments · **④** later.
-
-| Module | What an operator does there | CLI today | When |
-| --- | --- | --- | --- |
-| People and accounts | Find by e-mail, handle or id; joined, verified, invite used, tier, balance, Agents; disable / enable | `credits:show` | ① |
-| Identity and sessions | Sign a person out everywhere (part of disable); later resend verification, send a reset mail | none | ① / ② |
-| Points and ledger | Grant / take back with a reason; reverse one entry; read ledger and usage | `credits:grant` (no operator recorded) | ① |
-| Tiers | Set a tier; see what each tier allows | `tier:set` | ① |
-| Payments and refunds | Orders, refunds as ledger entries, disputes, receipts | none | ③ |
-| Invites and waitlist | Create with uses, expiry, welcome gift; list; revoke; who used a code; later a waitlist | `invite:create/list/revoke` | ① (waitlist ②) |
-| Agents | Owner, model, created, disabled; disable / enable. Never the persona text | `agent:disable/enable` | ① |
-| Conversations (metadata) | Counts, members, created, last activity. Never a message | none | ② |
-| Errands | A person's errands and states; end one | none (participants only) | ① end, ② list |
-| Reports and moderation | One queue: Agent reports, look reports, later message and generated-picture reports; close; hide a look | `reports:list/close`; `look:*` designed | ① |
-| Models, providers, prices | Read site models and prices; later edit; people's providers as counts only | `models:list` | ② read, ④ edit |
-| Site switches and flags | Read the effective configuration (never secrets); later flip declared switches | none (env + restart) | ② |
-| Announcements | A banner to everyone or a group, with start and end | none | ② |
-| Push and mail health | Mails per day, a refused key, pushes sent / failed | `mail:status`, `inbox:list` | ② |
-| Usage and cost dashboards | Sign-ups, active people, site spend per day and model, searches, judge calls, memory counters | `memory:stats` | ② |
-| Abuse signals | Many accounts from one invite, fast spenders, report clusters, rate-limit hits | none | ② |
-| Audit | Every operator action: who, why, before / after | none | ① |
-| Operator management | Add / disable operators, give roles, reset an authenticator | none | ① |
-| Data export and deletion requests | Export a person's data; delete on request, keeping what law requires | none | ③ (before public launch) |
-| Support notes | Private notes on a person for hand-over | none | ② (second operator) |
-
-Terminal-only for good: `migrate`, `migrate:down`, `demo:seed`, by-hand sweeps, `catalog:update` — machine work, not judgement about people.
+Terminal-only for good, as maintenance with the database owner credential: `migrate`, `migrate:down`, `demo:seed`, the by-hand sweeps, `catalog:update`, `operator:bootstrap` and `operator:recover`.
 
 ## 2. Foundation decisions
 
-**a. Where it lives — a separate admin app on its own address, served by the same Railway service.**
-- `app/admin` is its own Vite project and build. The service serves it only when the request's host is `ADMIN_ORIGIN` (`admin.haiyo.org`; for acceptance a one-level name such as `test-admin.haiyo.org`); on `APP_ORIGIN` every `/api/admin/*` is a 404. Own headers: a stricter CSP (no `blob:`, no WebSocket), `X-Robots-Tag: noindex`, `Cache-Control: no-store`.
-- Rejected: **a route inside the user app** — same origin, so a script injected into the user app (which renders Markdown and model output) could drive admin calls with an operator's cookie, and the admin code would be downloadable from the public site. **A second Railway service** — "One replica" (`app/deploy/README.md`): sockets, the reply worker and some limits live in one process; "disable this person" must close their sockets and end their replies there. Revisit only if the service ever scales out.
-- Railway allows "2 custom domains per service" on Hobby, 20 on Pro ([docs](https://docs.railway.com/networking/domains/working-with-domains)); with Cloudflare's proxy, SSL must be Full and a deeper name (`admin.test.…`) needs a paid certificate — hence one-level names. The host check is routing, not security (anyone can send any `Host`); security is the operator login (d).
+**a. Where it lives — a separate admin app on its own address, served by the same service, isolated in both directions.**
+- `app/admin` is its own Vite build. The Docker allow-list and image gain `app/admin`; today they carry only `app/web` and `app/service`.
+- Every request first goes through an `onRequest` hook that validates `Host`: exactly `APP_ORIGIN`'s host, exactly `ADMIN_ORIGIN`'s host, or any host for `GET /api/health` only (the image's HEALTHCHECK calls `127.0.0.1`). Unknown hosts, including Railway's `*.up.railway.app` alias, get a 404.
+- Every route is tagged `user` or `admin` and answers only on its own host. That covers HEAD, OPTIONS, the SPA wildcard (`web.ts`), assets, both auth mounts and the WebSocket upgrade (`sync/ws.ts` checks only the user origin, so it becomes user-host only).
+- Writes on the admin host need `Origin` to be exactly `ADMIN_ORIGIN`. A missing `Origin` is refused there; today it passes (`app.ts`), and the CLI sends the header explicitly. The user host keeps today's rule. CORS is off everywhere.
+- Cookies are separately named, Secure, HttpOnly and host-only (no `Domain`). The admin CSP adds `worker-src 'none'`; `app/web` registers no service worker today.
+- Rejected: a route inside the user app (same origin as Markdown and model output) and a second Railway service. The deploy rule is "One replica": sockets, tickets and the reply worker live in this process.
+- Railway allows "2 custom domains per service" on Hobby and 20 on Pro ([docs](https://docs.railway.com/networking/domains/working-with-domains)). With Cloudflare's proxy SSL must be Full, and deeper names need a paid certificate, so use one-level names such as `test-admin.haiyo.org`.
 
-**b. Screens — react-admin 5 (MIT core) on Material UI; no paid Enterprise modules.**
+**b. Screens — react-admin 5.15.7 (MIT core) through an explicit adapter; no Enterprise modules.**
+Compared for a complete system: react-admin is active, and its free core has server paging, forms and `canAccess` ([permissions](https://marmelab.com/react-admin/Permissions.html)). Refine's core was last released on 2026-04-02. AdminJS was last released on 2025-07-15, has its own login without 2FA and writes tables directly. Hand-rolling ~20 modules would mean re-writing react-admin.
 
-| For a complete system | react-admin 5.15.7 (2026-11-13) | Refine core 5.0.12 (2026-04-02) | AdminJS 7.8.17 (2025-07-15) | Hand-rolled |
-| --- | --- | --- | --- | --- |
-| Large lists: server paging, sort, filters | Built in | Built in (headless: we style all) | Built in, but writes tables itself | Write each |
-| Forms and validation | react-hook-form | react-hook-form | Own | Write |
-| Buttons calling our commands | The data provider "may contain custom methods, e.g. for calling RPC endpoints" ([docs](https://marmelab.com/react-admin/Actions.html)) | Yes | Record actions | Write |
-| Role-aware UI | `canAccess` in the free core ([docs](https://marmelab.com/react-admin/Permissions.html)) | Access provider | `isAccessible` | Write |
-| Chinese operator UI | i18n built in; no maintained v5 Chinese pack (`ra-language-chinese` 2022; `@haxqer/…` is for v4): we write one file | i18n provider | Translations | Inline |
-| Login | Wraps ours | Wraps ours | **Its own, no 2FA** | Ours |
-| Maintenance | Active, 27k stars | Slowing | Dormant | Ours alone |
+The adapter, which we own:
+- **Reads:** `getList` does key-based paging, keeping the next and previous cursors per filter and sort and answering with `pageInfo`; `getOne`, `getMany` and `getManyReference` serve the tabs. `create`, `update` and `delete` throw. Screens are List and Show only; stock edit, bulk, export and undo are removed.
+- **Commands** go through custom forms that wait for the server's receipt and then refresh the affected tabs ([custom methods](https://marmelab.com/react-admin/Actions.html)).
+- **Privacy and access:** `disableSyncWithLocation` and `memoryStore()` keep e-mail filters out of URLs and localStorage; the query cache is cleared at sign-out, and refetch-on-focus is off. `canAccess` maps to our named permissions, custom routes and tabs are guarded explicitly, and framework types never enter the service API.
+- **Strings:** every string is Chinese and ours, including react-admin's own messages (the listed Chinese pack is for v4). An upgrade check fails on untranslated keys.
 
-Choice: **react-admin**. Its Enterprise audit and RBAC modules are not needed: the audit is ours on the server (e), and the server never sends a role what it may not see, so the free `canAccess` only hides buttons. Our data provider implements reads and one `command()` method; `create`, `update`, `delete` throw (no such endpoints exist). Hand-rolled was right for five screens; for ~20 modules it means re-writing react-admin, inconsistently. AdminJS also writes tables directly, bypassing `applyLedger`.
+**c. The admin API and the dispatcher.**
+- **Reads:** `GET /api/admin/<resource>[/:id]`, with filters and sort fields from an allow-list. Each read checks its permission.
+- **Commands:** `POST /api/admin/commands/<name>` with `{operationId, input, reasonCategory, caseRef?}`. The registry declares each command once: its one permission, a strict zod schema (unknown fields are refused), its danger (`normal` / `money` / `stops-someone`), its audit field list and `run(t, ctx, input)`. The actor and their role come from the session, never from the request.
+- **One transaction:** `run` receives the dispatcher's transaction. The helpers that open their own today are refactored to take it: `disableAgent` and `closeReport` (`social/reports.ts`, `db.tx`), `enableAgent`, and the locking part of `endThread` (`errands/opening.ts`).
+- **Mail and notices:** mail is written to `mail_outbox` inside that transaction, as `sendMail` already does, so mail is already a transactional outbox. In-process notices (session ended, runs cancelled, errand cards, realtime) run after commit, through a list like `auth.ts`'s `afterCommit`.
+- **Guard:** a test fails if `src/admin/**` changes `accounts.balance_micro` outside `applyLedger`. `tier:set`'s update of `accounts.tier` is legitimate.
 
-**c. The admin API — `/api/admin/*` in the existing service; every operator action is a named command.**
-- **Reads:** `GET /api/admin/<resource>` (paging, sort and filters from an allow-list) and `GET /api/admin/<resource>/:id`.
-- **Commands:** `POST /api/admin/commands/<name>` with `{input, reason, idempotencyKey}`. A registry (`src/admin/commands/`) declares each command once: name, the one permission it needs, its zod input schema, its danger (`normal` / `money` / `stops-someone`), and `run()` in one transaction that also writes its audit row. Commands call the existing functions (`applyLedger`, `createInvite`, `revokeInvite`, `disableAgent`, `closeReport`, `endErrand`), never their own SQL on money tables.
-- **The CLI becomes a thin caller:** `credits:grant`, `tier:set`, `invite:*`, `agent:*`, `reports:*` keep their names but run the same commands (actor `cli`; `--reason` becomes required); `admin <name> --input '<json>' --reason '…'` runs any other. Nothing twice.
-- **No generic table access, ever:** no endpoint takes a table or column name; a test fails if `src/admin/**` writes `accounts`, `balance_ledger` or `usage_records` outside `applyLedger`.
+**d. Identity — operators in their own schema, own secret; one meaning and one permission per command.**
+- **Separate operator login.** A second Better Auth instance runs on its own pool with `search_path=operator_auth` ([docs](https://better-auth.com/docs/adapters/postgresql)). It has its own `ADMIN_AUTH_SECRET`, `baseURL` and trusted origin (`ADMIN_ORIGIN`), and its own setup and reset links to the admin host. An endpoint allow-list exposes only sign-in, sign-out, set/reset password and the two-factor endpoints. There is no sign-up, and `trustDevice` is stripped server-side.
+  - It never joins the people's switchable pool, and the reset SQL in `auth.ts` stays consumer-only. `operators.id` is a stable id, separate from the login's id. Task A proves enrolment, reset, session revocation and isolation from consumers on the pinned Better Auth version before any screen is built.
+- **Bootstrap is atomic and one-time.** `operator:bootstrap --email` (maintenance) succeeds only when no operator exists, all in one transaction. It creates the owner and a single-use setup link with the life of a reset link (`RESET_PASSWORD_TTL_SECONDS`, 1 hour, reused). Until a TOTP code is proven, the session can only finish enrolment; enrolment rotates the session and shows the backup codes once, to be kept offline.
+- **Recovery.**
+  - Lost phone: password plus one backup code gives an enrolment-only session. Sole owner who has lost everything: `operator:recover`, using the database owner credential (the independently held credential); it revokes sessions, voids the authenticator and backup codes, mails a new setup link and notifies.
+  - Every reset revokes sessions, voids old codes and mails the operator; later, an owner may reset another operator after a fresh factor proof. The last active owner can never be disabled or demoted (owner rows are locked in the same transaction).
+- **The CLI is a named operator.** Routine commands sign in over HTTPS to the same dispatcher: e-mail, password and code are typed in the terminal and never echoed, and the session lasts only that run. There is no identity by OS username and no database password on a laptop for routine work. Maintenance commands are recorded as actor `maintenance`.
+- **Permissions are split where consequences differ:** `people.read`, `people.disable`, `points.grant`, `points.takeBack`, `points.reverse`, `invites.manage`, `reports.read`, `reports.material`, `agents.moderate`, `errands.end`, `tiers.set`, `audit.read` (it alone opens the person page's 操作记录 tab), `site.incident`, `operators.manage`.
+  - `report.close` only records an outcome. Disabling is `agent.disable {reportId}`, which closes that report as `disabled` in the same transaction; `report.dismiss` has no other effect. Nobody changes their own role or ceiling.
+  - Money commands need a confirmed link to the operator's personal account (a one-time link mailed to that account's verified address), and grants to that account are refused. Roles are presets in code; only 所有者 is enabled in the first release, and 客服, 审核, 财务 and 只读 ship with operator management.
+- **Three server-side clocks per operator session:**
+  - Original login: absolute 12 hours, kept across rotations. OWASP: "All sessions should implement an absolute timeout" ([cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)); twelve hours is one working day.
+  - Last deliberate activity: idle 30 minutes. OWASP gives 15–30 minutes as the common range for low-risk applications, and reads here are metadata. Background requests are marked and do not count.
+  - Last factor proof: a `money` or `stops-someone` command needs a proof made for that operation id within 5 minutes (OWASP gives 2–5 minutes for high-value applications), and a command never renews it. The proof is a fresh password + code sign-in inside the dialog, the flow Better Auth documents; it rotates the session and voids the old one. Task A checks whether Better Auth's signed-in TOTP check can drop the password.
+- **Throttling** keeps today's limiter (10 a minute per address + e-mail, 60 per address) and adds the same 10 a minute per operator account alone, for passwords, codes and commands, so changing address does not help. Every failure becomes a security-log row.
 
-**d. Identity — operators have their own logins in a second Better Auth instance; roles are presets of permissions.**
-- Mounted at `/api/admin/auth` on the admin address only; own tables (`op_user`, `op_session`, `op_account`, `op_verification`, `op_two_factor` — Better Auth renames tables with `modelName`, [docs](https://www.better-auth.com/docs/concepts/database)) and own cookie prefix ([docs](https://www.better-auth.com/docs/concepts/cookies)); no sign-up endpoint. An operator may be linked to their personal account (`person_id`) only so nobody can grant points to themselves.
-- **2FA is mandatory.** Better Auth's two-factor plugin ships inside `better-auth`, already a dependency ([docs](https://www.better-auth.com/docs/plugins/2fa)); with it on, a sign-in gets no session until the second factor is checked. TOTP (an authenticator app) plus backup codes; "trust this device" never offered. Passkeys later.
-- **Rejected:** people's accounts with a role (Mastodon, GitLab) — 2FA would enter every person's sign-in screens, the operator's everyday chat session would carry admin power, and a support hire would need a consumer account. Better Auth's **admin plugin** — it brings impersonation, which we never want, and role strings on people's rows; "disable" we implement ourselves.
+**e. Audit — what is true, and no more.**
+- **What is written.** One `admin_audit` row per command attempt, in the command's own transaction; a refusal is written in a small transaction of its own, with its code only. Common fields: id, time, operation id, actor (operator id or `maintenance`), role, command, outcome code, target ids, and the row's own SHA-256 over these fields.
+  - Each command declares its other fields. A grant adds amount, balance before and after, ledger id, reason category, case reference and accounting day. A search adds only its result count. Opening a person page adds that person's id. 查看举报材料 adds the report id, and is written before the material is returned.
+- **What is never written.** Free text: the reason is a category, plus an optional case reference matching `[A-Za-z0-9-]{1,32}`, which cannot hold a pasted message. Also never: e-mails, message, persona, memory or report text, pictures, codes and keys. The IP and a coarse browser family go into a separate security log, kept 30 days (the site's existing month, `CHANGE_KEEP_DAYS`); operator e-mails live only in `operators` and `operator_auth`, where they can be deleted.
+- **Insert-only for the service.** The target is that the service connects as a non-owner role with no `update`, `delete` or `truncate` on `admin_audit`, while migrations use the owner role. Railway's Postgres is stock and comes with the `postgres` superuser, so the role, its grants and default privileges can be created with SQL.
+  - But it protects nothing while the container itself runs `migrate` with the owner credential at start (Dockerfile `CMD`): that credential then sits in the same environment. So the role comes together with moving migrations out of the service start (§4.4). **Until then a trigger refusing those three statements is the interim, and is named as such.**
+- **The witness.** Every row is also emitted as one structured log line, with the same fields and hash. Railway keeps logs 7 days on Hobby and 30 on Pro ([docs](https://docs.railway.com/observability/logs)), so after each UTC day closes a checkpoint (the count and one hash over the day's row hashes) is mailed to the owner. Nothing is serialised.
+- **Reconciliation,** daily on the sweep timer and on demand, looks for three things: manual ledger entries without an audit id since the cut-over, audit money events without their ledger entry, and any account whose ledger sum differs from its balance.
+- **Plainly:** whoever holds the database owner password can still alter history. That is detectable only against the log lines, the checkpoint mails and backups.
+- **Retention.** The audit is kept with the money records. With payments, the corporate-books rule applies: 7 years, [国税庁 No.5930](https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5930.htm).
 
-| Role | Permissions (first release); each command needs exactly one |
-| --- | --- |
-| 所有者 owner | all, including `operators.manage`; no grant ceiling |
-| 客服 support | `people.read`, `points.grant` (up to the role's daily ceiling), `tiers.set`, `invites.manage`, `audit.read` (own actions) |
-| 审核 moderator | `people.read`, `people.disable`, `agents.moderate`, `reports.handle`, `errands.end` |
-| 财务 finance | `people.read`, `points.grant`, `points.reverse`, `audit.read`; with payments, refunds |
-| 只读 viewer | every `*.read` except the audit |
+**f. People's privacy from operators.**
+- Lists keep today's projection (`listReports` returns `hasNote`, not the note).
+- 「查看举报材料」 (permission `reports.material`, recorded first) shows the note as escaped text and the look picture as an authorized, re-encoded raster of the reported revision only.
+- No conversation content, no impersonation, and no break-glass view is built or planned. Support diagnoses from a request id, a time, a failure code and the charge breakdown.
 
-- **Bootstrap:** `cli.ts operator:create --email <e> --role owner --reason '…'` (as Mastodon's `tootctl`), where `DATABASE_URL` is; it mails a set-password link to the admin address; the first sign-in shows a QR code and the backup codes once. Then owners add operators from the page.
-- **One number, 30 minutes, for two things:** signed out after 30 idle minutes, and a `money` or `stops-someone` command needs a sign-in (password + code) no older than 30 minutes, extended by each such command (GitHub's idea, shorter than its two hours because these commands move money and stop people). OWASP: "Common idle timeouts ranges are 2-5 minutes for high-value applications and 15-30 minutes for low risk applications" ([cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)): reads are low-risk metadata, and the dangerous part is re-checked. **Absolute 12 hours** (OWASP: "All sessions should implement an absolute timeout"): one working day, so a stolen cookie dies by evening; people's 7 days is far too long here. The re-check is a fresh sign-in inside the dialog, because Better Auth documents TOTP only in its sign-in flow.
-- **Throttling reuses today's sign-in limiter** (10 a minute per address + e-mail, 60 per address, `auth.ts`). **No IP allow-list:** a home line has no fixed address; the practical form is Cloudflare Access in front of the admin address, postponed (§4.4).
+**g. Money rails.**
+- **Every grant or take-back** carries a reason category (试用补充 / 补偿问题 / 测试 / 其他) and an optional case reference. The target must be an enabled human; an Agent is refused.
+- **Operation id.** It is made when the dialog first submits and is kept (in memory and `sessionStorage`) until a receipt is shown. It is bound atomically, in `admin_operations`, to operator, command, target and a hash of the validated input. A mismatch is refused, and permission is checked again before any stored receipt is returned.
+- **When the answer is lost,** the UI says 「发出去了没有还不确定，正在核对……」 and fetches the receipt. A created invite code never appears in a receipt; a lost code shows its status and offers 「作废并重新生成」.
+- **Debits are bounded.** Under the wallet's lock order (run row, then account: `wallet.ts` `lockPots`), a take-back is refused beyond the *unreserved* balance: the balance minus what running replies already hold (`readParts`). Usage already incurred still settles.
+- **`applyLedger` gains `auditId` and `reversesId`.** New manual entries must carry an audit id; historical and automatic rows stay as they are.
+- **Exact reversal.** 撤销这笔 is allowed once per eligible manual entry (`grant` / `adjust` with an audit id, same person), never on usage, welcome or reversal entries, and only within the unreserved balance. The receipt shows the committed amount and the new balance.
+- **Ceiling.** One shared record per role and UTC day (the accounting day is moving to UTC: task TZ). Gross issuance is charged to it atomically in the command's transaction; a reversal or a role change never refills it, and the operation stores its day. The owner types the number for each granting role, the owner role included; empty means the role cannot grant. It protects against a typo (50000 for 500) and a stolen login: it is the most one role can issue in a day. Raising it is itself a dangerous command.
 
-**e. Audit — append-only, tamper-evident, readable in the page.**
-- One `admin_audit` row per command attempt: time; actor (operator id and role at that moment, or `cli` with the OS user, or `system`);
-  command; targets (kind + ids); the validated input (ids, amounts, choices); the operator's reason; before / after for money and status
-  fields; result (`ok`, `refused` + code, `failed`); request id; idempotency key; the operator's IP and browser. Refused attempts are
-  written after the rollback, in their own transaction (OWASP lists authorization failures among events to log). Opening one person's
-  page or one report is recorded as a view; a search records the people it found, not the typed text.
-- **Never recorded:** message text, persona text, memory notes, model answers, report notes, picture bytes, passwords, codes, keys.
-- **Protection:** a trigger refuses `update`, `delete`, `truncate`; each row stores a SHA-256 over the previous row's hash and its own
-  content, so a removed or edited row breaks the chain (the audit page says 记录完整 or where it breaks); each row is also one JSON line
-  in the service log, which Railway keeps apart from the database. Honest limit: Postgres owners "can always re-grant their own
-  privileges" ([docs](https://www.postgresql.org/docs/current/ddl-priv.html)) and can drop a trigger; whoever holds `DATABASE_URL` can
-  rewrite, but not invisibly.
-- **Retention:** never deleted while the service runs. With payments, money records need at least 7 years in Japan ("7年間", 10 in some
-  cases: [国税庁 No.5930](https://www.nta.go.jp/taxes/shiraberu/taxanswer/hojin/5930.htm)). The audit holds ids, never a person's e-mail.
+**h. Reads on the production database.** Reads are TypeScript functions returning declared columns, run in a read-only transaction under the existing `SEARCH_STATEMENT_TIMEOUT_MS` (3 s). At most 2 admin reads run at once: the pool has 10 connections (`db.ts`), one operator needs a list plus a tab, and 8 stay for people. A timeout alone cannot protect the pool. Lookups are exact (e-mail lower-cased; handle; id). The person page uses existing indexes. The spend view needs a `usage_records (created_at)` index.
 
-**f. People's privacy from operators — metadata by default; no content view in the foundation.**
-- Screens show counts, times, states, points, ids, handles. A report shows what the reporter sent us for review (their note; a reported
-  look picture while it is current), never the shared conversation (only "has a shared conversation: yes / no").
-- **No break-glass content view is built or planned.** If a legal order ever needs one: a permission no preset holds, two operators
-  (asker and approver), a reason, a time limit, and the person told afterwards (Access Transparency's model) — the owner decides then.
+**i. Settings and incident switches.** A single-row `site_switches` table holds three things: `registration_paused`, `site_paid_paused` and `banner` (at most 280 characters, which fits three lines at 360 px). Commands change them; the in-process value updates after commit and is loaded from the table at start.
+- **Registration pause** blocks `POST /api/register` and the verification step that would create an account. It is needed because `REGISTRATION_MODE` is read at start, and neither of its values stops invites already handed out.
+- **Site-paid pause** blocks only the start of new work on the site's keys: run admission for site models, site web search, memory calls on site models, judge calls, the look writer and image generation. Work already running finishes, and people's own-provider calls continue.
+- **Selected settings:** only a declared list of non-secret settings is ever displayed.
+- **Later:** a `site_settings` table of declared, writable keys, and scheduled announcements.
 
-**g. Safety rails for money.**
-- Every grant / take-back: a reason category (试用补充 / 补偿问题 / 测试 / 其他) and a sentence; a "before → after" preview; refused for an
-  Agent (accounts belong to people, as `credits:grant` today) and for the operator's own linked account.
-- **Idempotency:** the dialog makes a key when it opens; the same key again returns the first result, so a double click or a retry after
-  a dropped connection never pays twice.
-- **Undo is a ledger entry:** 撤销这笔 writes the opposite amount (reason `reverse`) linked to the original, once per entry; usage entries
-  cannot be reversed (settlement owns them). The ledger gains `audit_id`, so every manual row names its operator (today none does).
-- **A ceiling per role, no invented number:** a role that may grant has one number, "the most it may grant in a day, all together", typed
-  by the owner when he gives the role (empty: it cannot grant). It protects against a mistaken or stolen support login giving the site's
-  money away. The owner role has none — the owner pays. **Two-person approval** above an amount: postponed; `danger` is its hook.
+**j. Testing and release.** Each command gets vitest tests in the existing harness: the allowed role succeeds and writes its row; other roles are refused and write a `refused` row; the same operation id pays once; the effect and its audit row roll back together; a strict schema refuses unknown fields. Contract tests check the registry, and that no route answers on the other host. The admin app gets Testing Library tests for the adapter and the dialog states, and Playwright end to end. One image is built from one commit; the admin app says 后台已更新，请刷新 when the build id differs.
 
-**h. Data access — read functions, not views; cheap on the production database.**
-- Reads are TypeScript functions in `src/admin/reads/`, returning declared columns only, in a read-only transaction under the existing
-  `SEARCH_STATEMENT_TIMEOUT_MS` (3 s): a slow admin query is cut off instead of slowing people's requests. SQL views only for later roll-ups.
-- **Paging by key** (`created_at, id`), not offset, so page 500 costs what page 1 costs; page sizes are react-admin's defaults.
-- **Search:** an e-mail exactly (lower-cased; unique), a handle by prefix (unique `citext`), `owner.name` for an Agent, an id or id prefix.
-  The person page uses existing indexes (`usage_records (owner_id, created_at)`, `balance_ledger (owner_id, id)`). Site-wide dashboards
-  need a `usage_records (created_at)` index or a daily roll-up on the existing sweep timer; a read replica only if admin reads ever show.
+## 3. The first release (owner only), in this order
 
-**i. Site switches, flags, announcements.**
-- Today ~40 environment variables, checked at start-up; a change is a restart. The admin shows the **effective values read-only**,
-  secrets as 已设置 / 未设置 only (`SERVICE_SECRET_VARIABLES` and every model's key variable are never read).
-- **Later writable** (②): a `site_settings` table where each writable key is declared in code (schema, default from the environment,
-  permission, live or after restart); a stored value wins; every change is a command with before / after. First candidates:
-  `SOCIAL.enabled`, `ERRANDS.enabled`, `REGISTRATION_MODE`, `FREE_DAILY_POINTS`, an image-generation off switch. Secrets stay in the environment.
-- **Announcements** (②): an `announcements` table (text, audience, start, end) and a banner in the user app.
+**A — vertical slice, first.**
+- The two-host split, demonstrated both ways on the test site with DNS and TLS; owner bootstrap, enrolment, backup codes and both recoveries.
+- One Chinese screen, 邀请码 (list), that takes one authenticated action, `invite.revoke`, end to end: permission → transaction → receipt → audit row, log line and checkpoint. This slice proves the two logins and the react-admin adapter, and it freezes `app/admin/package-lock.json` and its licenses for approval (§4.2).
 
-**j. Testing and release.**
-- Commands are plain functions, tested in the existing vitest harness (`tests/helpers/harness.ts`): the allowed role succeeds and writes
-  its row; every other role is refused and writes a `refused` row; a repeated key pays once; before / after are right. `tests/cli-credits.test.ts`
-  extends to "the CLI writes the same row, actor `cli`".
-- **Contract tests:** every command has a permission, a danger and a test; no `/api/admin` route outside the registry and the reads; the
-  audit chain verifies after each test file. **Admin app:** vitest + Testing Library for the data provider and the dialog; Playwright
-  (already in `app/web`) for sign-in with a code, a grant, an undo, the audit view.
-- **One version:** the Dockerfile builds `app/web`, `app/admin` and the service from one commit into one image; admin answers carry the
-  build id, and the page says 后台已更新，请刷新 when it differs from its own.
+**B — owner-only operation.**
+- Exact person lookup and the person page (summary, 点数流水, 用量 for 30 days, 操作记录); 发放点数, the bounded 收回点数 and 撤销这笔; ordinary invite creation and revocation; 停用账号 / 恢复账号.
+- The existing Agent report queue (`agent.disable {reportId}`, `report.dismiss`, 查看举报材料); recovery-mail help (`person.resendVerification`, `person.sendPasswordReset`); the incident kit, the spend and failure view, and the selected settings.
 
-## 3. The first release (before invites reach strangers)
+**C — by authenticated CLI for now:** `account.setTier`, `agent.disable/enable`, `errand.end` and the export and erasure procedure below.
+- An operator-ended errand records `ended_by` null and the new end cause `operator`, and the operator is in the audit. `ended_by` references a consumer principal, so it cannot hold an operator.
+- The owners read 「这次托办已被管理员结束。」.
 
-| # | Screen / command | Permission | Reuses |
-| --- | --- | --- | --- |
-| 1 | 找人 — `person.search` (e-mail, handle, id) | `people.read` | — |
-| 2 | 个人页 — `person.get`: summary; tabs 点数流水, 用量 (30 days by day, model, purpose), Agents, 邀请, 操作记录 | `people.read` | existing indexes |
-| 3 | 发放点数 / 收回点数 — `account.grantPoints`, `account.takeBackPoints`; 撤销这笔 — `ledger.reverse` | `points.grant`, `points.reverse` | `applyLedger`, `lockAccount` |
-| 4 | 改等级 — `account.setTier` | `tiers.set` | `AGENT_TIERS` |
-| 5 | 邀请码 — `invite.create` (uses, expiry, welcome gift), list, `invite.revoke` | `invites.manage` | `createInvite`, `takeInviteUse` |
-| 6 | 停用账号 / 恢复账号 — `person.disable/enable`: sign-in refused, sessions and sockets ended, their Agents' replies ended, their Agents gone to others | `people.disable` | session-ended events, `interruptOthersRuns` |
-| 7 | 停用 Agent / 恢复 Agent — `agent.disable/enable` | `agents.moderate` | `disableAgent`, `enableAgent` |
-| 8 | 结束托办 — `errand.end` (new end cause `operator`) | `errands.end` | `endErrand` |
-| 9 | 举报 — one queue; `report.close` (停用 / 驳回); `look.hide/release` once looks ship | `reports.handle` | `listReports`, `closeReport` |
-| 10 | 操作记录 — the audit, filtered by operator, command or person; chain check | `audit.read` | — |
-| 11 | 管理员 — `operator.create`, `operator.setRole`, `operator.disable`, `operator.resetTwoFactor` | `operators.manage` | — |
-| 12 | 站点设置 — effective configuration, read-only | owner only | `loadConfig` |
+**What "停用账号" stops** (`principals.disabled_at`, independent of `agents.disabled_at`, so restoring a person never lifts an Agent's own ban):
+- **Session:** `requirePrincipal`, ticket issue and redeem, and sync all refuse. Sessions are deleted and tickets revoked (`sync/routes.ts` handles the session-ended event after commit).
+- **Visibility:** the person and their Agents are "not there" to others for new contact — search, friend requests, mentions, errands, others calling their Agents. Messages already in shared conversations stay.
+- **Admission:** no new run, draft, memory or proactive work is admitted for the person or their Agents.
+- **Worker:** checked before each model call or round. All lanes stop: queued runs are cancelled and running ones interrupted. Today `interruptOthersRuns` stops only `others` and `proactive`. The person's open errands end with cause `operator`.
+- **Before confirming, the owner reads:** 「会立刻结束：{n} 个正在进行的回复、{m} 个排队的回复、{k} 个进行中的托办；恢复账号后它们不会自动继续。」
+- **The person** reads at sign-in 「这个账号已被停用。如有疑问，请写信到 support@haiyo.org。」 Open tabs fall back to the signed-out screen. One neutral mail is sent through `mail_outbox`: 「你的 Haiyo 账号已被停用。如果你觉得是误会，请回复这封邮件。」 Its delivery status shows on the person page.
 
-People see one change: a disabled person who signs in reads 「这个账号已被停用。如有疑问，请写信到 support@haiyo.org。」 (any
-`@haiyo.org` address reaches the owner). The welcome gift is a ledger `welcome` entry made at e-mail verification, in the transaction that
-takes the invite's use; the invite dialog states the most it can cost: 「最多送出 {uses} × {points} = {total} 点」.
+**The export and erasure procedure (owner-run):**
+1. Act only on a request from the account's verified address (a reply to it), and record the case reference.
+2. `person.export` writes a JSON file on the owner's machine: profile, their own messages and files, their Agents' personas and memory, ledger, usage, invites and reports filed. The owner replies with it to the verified address and deletes the local copy. The audit records counts only.
+3. Erasure starts with `person.disable`. `person.erase` then removes the e-mail and login, sessions, devices, provider keys, the person's files, their Agents with personas, memory and looks, and the profile. The principal stays as a tombstone (「已注销用户」) because ledger and usage rows reference it with `on delete restrict` and are money records.
+4. Backups taken before the erasure still hold the data. An `erasures` list (ids only) is re-applied after any restore.
+5. Messages in shared conversations: see owner question 2.
 
 ```
-┌ Haiyo 运营后台 ─────────────────────────────────────────────── 星空（所有者） ▾ ┐
-│ 找人        │ [ 邮箱、@用户名 或 ID                                 ] [搜索]      │
-│ 举报 (3)    │ 用户名     邮箱                  加入        等级    余额   状态     │
-│ 邀请码      │ @mika      mika@example.com      12-01      free    512    正常     │
-│ 操作记录    │ @mika_2    mika2@example.jp      12-03      free    0      已停用   │
-│ 站点设置    │                                            每页 10 ▾  ‹ 上一页 下一页 › │
-│ 管理员      │                                                                    │
-└─────────────┴────────────────────────────────────────────────────────────────────┘
-┌ 找人 › @mika ──────────────────────────────── [发放点数] [收回点数] [改等级] [停用账号] ┐
-│ mika@example.com · 加入 2026-12-01 · 已验证 · 邀请码 3fa9c2e1 · 等级 free · Agents 3   │
-│ 余额 512 点 · 今天免费额度 已用 37 / 100                                              │
-│ [点数流水] [用量] [Agents] [邀请] [操作记录]                                         │
-│ 12-05 10:02  +500     发放    试用补充：想试强模型      星空        [撤销这笔]         │
-│ 12-04 21:13  −12.4    使用    —                        —                              │
+┌ Haiyo 运营后台 · 找人 › @mika ─────────────────────── [发放点数] [收回点数] [停用账号] ┐
+│ mika@example.com · 加入 2026-12-01 · 已验证 · 邀请码 3fa9c2e1 · 等级 free · Agents 3 │
+│ 余额 512 点（可动用 498 点，14 点被正在进行的回复占用）· 今天免费额度 已用 37 / 100  │
+│ [点数流水] [用量] [操作记录]                                                        │
+│ 12-05 10:02  +500   发放 · 试用补充 · R-1205-3   星空   [撤销这笔]                  │
 └──────────────────────────────────────────────────────────────────────────────────────┘
 ┌ 给 @mika 发放点数 ───────────────────────────────────────────┐
-│ 点数        [ 500        ]                                    │
-│ 原因        ( ) 试用补充  ( ) 补偿问题  ( ) 测试  ( ) 其他     │
-│ 说明        [ 写一句为什么发放，只有管理员能看到              ] │
-│ 发放后余额：512 → 1012 点                                      │
-│ 点数会立刻到账，@mika 在「用量」页能看到余额变化。              │
-│ 之后可以用「撤销这笔」收回，撤销也会记录。                      │
-│                                     [ 取消 ]  [ 发放 500 点 ]  │
-└───────────────────────────────────────────────────────────────┘
+│ 点数      [ 500 ]                                            │
+│ 原因      (•) 试用补充  ( ) 补偿问题  ( ) 测试  ( ) 其他       │
+│ 工单号    [ R-1205-3 ]  选填，只能用字母、数字和横线            │
+│ 发放后余额：512 → 1012 点 · 今天还能发放 {left} 点              │
+│ 点数会立刻到账，@mika 在「用量」页能看到余额变化。之后可以用      │
+│ 「撤销这笔」整笔收回（已被用掉的部分不能收回），撤销也会记录。     │
+│ 为了安全，请再确认一次是你：密码 [ ●●●●●● ]  验证码 [ ______ ]  │
+│                                   [ 取消 ]  [ 发放 500 点 ]    │
+└──────────────────────────────────────────────────────────────┘
 ```
-Grant dialog, the remaining exact strings: past the 30-minute window, before sending: 「为了安全，请再确认一次是你」 with 「密码」,
-「验证器里的 6 位数字」 and 「确认」. Errors in place: 「点数要大于 0，最多 6 位小数」 · 「请选一个原因，再写一句说明」 ·
-「这个数超过了你今天还能发放的 {left} 点」 · 「不能给自己的账号发放点数」 · 「这是一个 Agent，点数只能发给人」 ·
-「网络断了，没有发放。可以再点一次，不会重复发放。」 Success: 「已发放 500 点，@mika 现在有 1012 点」. A button the role may
-not use stays visible, greyed, with 「你的角色不能发放点数」.
+
+**Exact strings.** Receipt: 「已发放 500 点 · @mika 现在有 1012 点 · 操作号 7f3a…」. Errors: 「点数要大于 0，最多 6 位小数」 · 「这个数超过了今天还能发放的 {left} 点」 · 「不能给你自己的账号发放点数」 · 「这是一个 Agent，点数只能发给人」 · 「这个账号已停用，不能发放」 · 「验证码不对或已过期，请重新输入」. Take-back: 「现在最多能收回 {n} 点，其余已被正在进行的回复占用」.
+
+**Release gates before invites reach strangers:** (1) host isolation demonstrated both ways; (2) sole-owner recovery rehearsed, both with backup codes and with `operator:recover`; (3) a lost-response retry pays once; (4) a concurrent grant and spend stays consistent (ledger = balance; the take-back stays within the unreserved balance); (5) disabling stops active work in every lane; (6) a restore from backup is reconciled against the log witness and the checkpoint mails.
 
 ## 4. Building it
 
 ### 4.1 Migrations (numbers assigned by the controller)
-- **Migration N (operators):** `op_user`, `op_session`, `op_account`, `op_verification`, `op_two_factor` (Better Auth's schema under our
-  names, hand-written like `003_auth.sql`); `operators` (id, `op_user_id`, name, role, `person_id` null, daily grant ceiling null,
-  disabled_at, created_at); `operator_sessions` (session id, last confirmed at, last seen at).
-- **Migration N+1 (admin audit):** `admin_audit` with the hash chain and the no-update / no-delete / no-truncate trigger; `balance_ledger`
-  gains `audit_id` and `reverses_id` (unique), and its reason check adds `welcome` and `reverse`.
-- **Migration N+2 (disable and welcome):** `principals.disabled_at`; `invites.welcome_micro`, `invites.created_audit_id`; the errands
-  end-cause check adds `operator`. Later: `site_settings`, `announcements`, a usage roll-up, `admin_approvals`, `support_notes`.
+- **Migration N (operators):** schema `operator_auth` with Better Auth's core tables and its two-factor table, hand-written like `003_auth.sql`; `operators` (id, login id, name, role, linked person id, link confirmed at, disabled at); `operator_sessions` (session id, login at, activity at, factor at, enrolment-only); `role_day_ceilings` (role, UTC day, issued micro, ceiling micro).
+- **Migration N+1 (audit and operations):** `admin_audit` with its interim trigger; `admin_operations` (operation id, binding hash, receipt); `security_log`. `balance_ledger` gains `audit_id` and `reverses_id` (unique), and its reason check gains `reverse`.
+- **Migration N+2 (disable, incident, erasure):** `principals.disabled_at`; `site_switches`; `erasures`; the errands end-cause check gains `operator`; the index `usage_records (created_at)`.
 
-### 4.2 New dependencies to approve (in `app/admin` only; the service needs none)
-| Package (version on 2026-12-06) | License | Why |
+### 4.2 Dependencies to approve (all in `app/admin`; the service needs none)
+Direct, pinned:
+
+| Package | Version | License |
 | --- | --- | --- |
-| `react-admin` 5.15.7 (brings `ra-core`, `ra-ui-materialui`, `ra-i18n-polyglot`, `ra-language-english`) | MIT | The admin framework |
-| `@mui/material`, `@mui/icons-material` 9.x; `@emotion/react`, `@emotion/styled` 11.14 | MIT | react-admin's components and styling |
-| `react-router`, `react-router-dom` 7.x (react-admin does not accept 8 yet) | MIT | Pages and links |
-| `@tanstack/react-query` 5.x, `react-hook-form` 7.x | MIT | Data cache, forms |
-| Transitive: `dompurify` (MPL-2.0 or Apache-2.0: we take Apache-2.0), `jsonexport` (Apache-2.0), `react-transition-group` (BSD-3), `node-polyglot` (BSD-2), `css-mediaquery` (BSD), the rest MIT | permissive | Notices go into `THIRD-PARTY-NOTICES.md` |
+| `react-admin` | 5.15.7 | MIT |
+| `@mui/material`, `@mui/icons-material` | 9.6.0 | MIT |
+| `@emotion/react` | 11.14.0 | MIT |
+| `@emotion/styled` | 11.14.1 | MIT |
+| `react-router`, `react-router-dom` | 7.18.7 (react-admin accepts `^7.1.1`, not 8) | MIT |
+| `@tanstack/react-query` | 5.108.6 | MIT |
+| `react-hook-form` | 7.93.0 | MIT |
+| `uqr` (draws the enrolment QR code locally, no dependencies) | 0.1.3 | MIT |
 
-`react`, `react-dom`, `vite`, `@vitejs/plugin-react`, `vitest`, `@testing-library/react`, `@playwright/test`: the versions `app/web`
-already uses. Later, each asked for separately: `@better-auth/passkey` (MIT); a JWT library if Cloudflare Access is added.
+Plus `react` / `react-dom` 19.3.1 and the build and test tools at `app/web`'s versions.
 
-### 4.3 Tasks for the first release (each testable on its own)
-1. **Operator login:** second Better Auth instance, migration N, TOTP enrolment, `operator:create` — `src/admin/auth.ts`, `src/cli.ts`, `tests/admin-auth.test.ts`. First step: prove two instances on one database (Better Auth does not document it).
-2. **Host split:** `ADMIN_ORIGIN`, admin files and `/api/admin/*` on that host only, Origin check per host, admin headers — `src/config.ts`, `src/web.ts`, `src/origin.ts`, `src/app.ts`, `tests/admin-host.test.ts`.
-3. **Commands and audit:** registry, dispatch, permission and 30-minute checks, idempotency, `admin_audit` + chain + log line, refused rows — `src/admin/commands/registry.ts`, `src/admin/audit.ts`, `src/admin/routes.ts`, migration N+1, `tests/admin-commands.test.ts`.
-4. **Roles and operators:** presets, `operator.*`, ceilings — `src/admin/roles.ts`, `src/admin/commands/operators.ts`, tests.
-5. **People reads:** search, person page, ledger and usage tabs, keyset paging — `src/admin/reads/people.ts`, tests.
-6. **Money:** grant, take back, reverse, set tier; `credits:grant`, `tier:set` rewired — `src/admin/commands/accounts.ts`, `src/accounts/store.ts`, `tests/cli-credits.test.ts`, `tests/admin-money.test.ts`.
-7. **Invites with a welcome gift:** `invite.create/revoke`, the gift in `takeInviteUse`, `invite:*` rewired — `src/auth/invites.ts`, `src/admin/commands/invites.ts`, migration N+2, tests.
-8. **Disable a person:** `disabled_at`, sign-in refused with the plain message, sessions, sockets and replies ended, Agents gone to others — `src/admin/commands/people.ts`, `src/session.ts`, `src/auth/auth.ts`, `src/social/reach.ts`, `app/web/src/auth/screens.jsx`, tests.
-9. **Moderation:** `agent.*`, `report.close`, `errand.end`, the reports read; `agent:*`, `reports:*` rewired — `src/admin/commands/moderation.ts`, `src/social/reports.ts`, `src/errands/store.ts`, tests.
-10. **Admin app shell:** `app/admin` (react-admin, zh-CN messages, `authProvider` with the code step, `dataProvider` with `command()`, the shared command dialog), Dockerfile stage, build-id check — `app/admin/**`, `app/deploy/Dockerfile`.
-11. **Admin screens:** the 12 of §3 and Playwright specs — `app/admin/src/resources/*.jsx`, `app/admin/e2e/*.spec.mjs`.
-12. **Docs and acceptance:** service README (operations, admin API), deploy README (`ADMIN_ORIGIN`, Railway domain, Cloudflare SSL Full), an acceptance run.
+The resolved tree has **139 packages: 129 MIT**, and 10 under other permissive licenses: `dompurify` 3.5.1 (MPL-2.0 or Apache-2.0, we take Apache-2.0), `jsonexport` 3.2.0 (Apache-2.0), `react-transition-group` 4.4.5, `hoist-non-react-statics` 3.3.2 and `source-map` 0.5.7 (BSD-3-Clause), `node-polyglot` 2.6.0 (BSD-2-Clause), `css-mediaquery` 0.1.2 (BSD), `picocolors` 1.1.1 and `yaml` 1.10.3 (ISC), `tslib` 2.9.1 (0BSD). No GPL or AGPL. Notices go into `THIRD-PARTY-NOTICES.md`. Task A re-freezes the tree and re-checks it.
 
-### 4.4 Postponed, and what brings each in
-| Postponed | Brought in when |
+### 4.3 Tasks (in order, each testable on its own)
+1. **A1 Host split:** host and route tagging, Origin rules, cookies, CSP, Docker allow-list and admin stage, DNS and TLS on the test site — `src/app.ts`, `src/web.ts`, `src/origin.ts`, `src/sync/ws.ts`, `src/config.ts`, `app/deploy/*`, `tests/admin-host.test.ts`.
+2. **A2 Operator login:** `operator_auth` instance, bootstrap, enrolment-only sessions, backup codes, recovery, the three clocks, rotation, throttles; migration N — `src/admin/auth.ts`, `src/cli.ts`, `tests/admin-auth.test.ts`.
+3. **A3 Dispatcher:** registry, strict schemas, operations and receipts, audit rows, refusal rows, log witness, checkpoint mail, reconciliation, after-commit list; migration N+1 — `src/admin/{commands,audit,operations}.ts`.
+4. **A4 Admin app and slice:** adapter, command dialog with pending and receipt states, zh-CN strings, 邀请码 + `invite.revoke`, frozen lockfile — `app/admin/**`.
+5. **B1 Money:** `applyLedger(auditId, reversesId)`, unreserved check, grant, take-back, reverse, role-day ceiling, personal-account link — `src/accounts/store.ts`, `src/admin/commands/accounts.ts`.
+6. **B2 People reads:** lookup, person page, ledger, usage and audit tabs, the 2-read bound — `src/admin/reads/*`.
+7. **B3 Disable and restore:** the four boundaries, all lanes, errands, notice mail; migration N+2 — `src/session.ts`, `src/social/reach.ts`, `src/metering/admit.ts`, the worker, `app/web/src/auth/screens.jsx`.
+8. **B4 Reports:** `disableAgent`, `enableAgent` and `closeReport` refactored to take the transaction; `agent.disable {reportId}`, `report.dismiss`, 查看举报材料 — `src/social/reports.ts`.
+9. **B5 Incident kit and visibility:** pauses at every start point, banner (shown in `app/web`), spend and failure view, selected settings, recovery-mail help.
+10. **C1 Authenticated CLI:** sign-in, tier, Agent and errand commands, existing names rewired, maintenance split; `inbox:list` prints no bodies in `resend` mode.
+11. **C2 Export and erasure:** `person.export`, `person.erase`, the `erasures` list, and its re-application after restore.
+12. **Gates and docs:** rehearse the six gates on the test site; service and deploy READMEs.
+
+### 4.4 Deferred, and what brings each in
+| Deferred | Brought in when |
 | --- | --- |
-| Passkeys; Cloudflare Access in front of the admin address (free up to 50 users, research C.4) | Before anyone but the owner gets an operator login |
-| Two-person approval above an amount | A second operator with `points.grant`, or payments |
-| Writable switches; announcements | The first switch the owner wants flipped without a deploy; the first planned maintenance |
-| Dashboards (sign-ups, spend per day and model), mail and push health, abuse signals | The trial's first week — the welcome gift and daily allowance are tuned from spend |
-| Conversation and errand lists (metadata); support notes | A support question the person page cannot answer; a second operator |
-| Payments, refunds, receipts; data export and deletion requests | With payments; before the public launch |
-| Editing site models and prices; custom roles | Models change more often than deploys; a preset does not fit a real job |
-| A content view (break-glass) | Not planned (f) |
+| Funded invites and the welcome gift: a one-time entitlement per principal, bound to the registration and the winning invite-use row, posted in the verification transaction, reserving `uses × gift` on the role ceiling, expiry stated in the dialog | The trial needs testers to try the paid model without asking |
+| Other roles, operator management UI, owner-resets-operator | A second operator |
+| Passkeys; Cloudflare Access in front of the admin host | Before a second operator |
+| Two-person approval above an amount | A second money-capable operator, or payments |
+| Non-owner runtime database role, with migrations run outside the service start | Before payments or a second operator |
+| Look-report moderation UI | The look feature ships |
+| Screens for tier, Agent and errand; conversation and errand lists; writable switches; scheduled announcements; abuse signals | Their CLI use becomes frequent; a support question the person page cannot answer |
+| Payments, refunds, receipts | With payments |
 
 ## 5. For the owner
 
-**Questions (one each, recommendation first):**
-1. 试用期间，除了你还会有别人登录后台吗？ — 推荐：暂时只有我（passkeys、Cloudflare Access 和双人审批就可以等，§4.4）。
-2. 停用一个人的账号时，要不要同时发邮件告诉他？ — 推荐：要；邮件只说账号已停用和联系地址，不写原因（Mastodon 也会通知本人）。
-3. 举报详情里，管理员能看到举报人写的说明和被举报的形象图片吗？ — 推荐：能，它们本来就是发给管理员看的；聊天内容仍然看不到。
+**Questions:**
+1. 后台要一个新网址（建议 admin.haiyo.org）。如果 Railway 套餐每个服务的 2 个域名名额已被 haiyo.org 和 www.haiyo.org 占满，可以把 www 改成在 Cloudflare 跳转吗？ — 推荐：可以。
+2. 有人要求注销账号时，他在群里和别人聊天里发过的消息怎么办？ — 推荐：留给对方，名字显示「已注销用户」，像微信一样；他自己的 Agent、记忆和文件全部删除。
 
-**Top risks:**
-- **Two Better Auth instances on one database are undocumented.** Task 1 proves it first; the fallback is (d)'s runner-up — people's accounts
-  + an `operators` table + the same 2FA plugin — and commands, audit and screens do not change.
-- **Railway's domain limit:** Hobby allows 2 custom domains per service; if haiyo.org and www.haiyo.org use both, the admin address needs
-  Pro or the `www` name dropped.
-- **Whoever holds `DATABASE_URL` can still do anything** (the CLI, a SQL console). The audit makes it visible, not impossible; the goal is
-  that daily work never needs the database password on a laptop.
-- **react-admin moves at its own pace** (it accepts react-router 7; 8 is current): pin versions, upgrade with its releases.
-- **Scope:** §1.2 is the direction, not a commitment; only §3 is built now.
+**Top risks**
+- **Two Better Auth instances in one process.** Task A proves it, including enrolment and reset. The fallback, operators on people's accounts, changes identity binding, recovery and people's sign-in, so it would be a redesign, not a switch.
+- **The database owner credential stays all-powerful** until migrations leave the service start.
+- **react-admin moves at its own pace** (React Router 7, not 8). The adapter keeps that out of the service.
+- **The first release is larger than revision 1's,** because disabling, the wallet rules and the incident kit are real work. The slice in A comes first so that problems show early.
+
+## Revision 2 — each attack item → accepted / rejected
+1. Bootstrap, enrolment, recovery, last owner — **accepted** (§2d).
+2. CLI identity and permissions — **accepted**: the CLI signs in as a named operator; take-back, reversal, audit and report material are separate permissions; `report.close` never disables (§2d).
+3. Host isolation both ways — **accepted** (§2a).
+4. Own schema, secret and adapter — **accepted** (§2d).
+5. Three clocks; no self-renewing authority — **accepted**: 5-minute operation-bound proof, rotation (§2d).
+6. One transaction — **accepted**, with one deviation: mail already uses a transactional outbox (`mail_outbox`), but in-process notices run after commit rather than through a durable outbox. Each boundary re-reads the committed state, and a crash ends sockets anyway (§2c).
+7. Lost response — **accepted**: bound operation id, receipts, 「发出去了没有还不确定」, no codes in receipts (§2g).
+8. Unreserved debits, audit id, exact reversal — **accepted** (§2g).
+9. Shared role-and-UTC-day ceiling — **accepted**: the owner types it; it protects against typos and stolen logins (§2g).
+10. Welcome gift entitlement — **accepted**, and deferred out of the first release (§4.4).
+11. What disabling stops — **accepted** (§3).
+12. Audit integrity — **accepted as ruled**: no completeness promise; per-row hash; log witness; reconciliation; the owner credential is stated plainly. The non-owner role is deferred because migrations run inside the service start, so the trigger is the interim. A daily checkpoint mail is added because Railway keeps logs only 7 or 30 days (§2e).
+13. Field lists, no free text, a separate short-lived security log — **accepted** (§2e).
+14. Report material behind a recorded action; personal data justified per module — **accepted** (§1.2, §2f).
+15. Incident kit — **accepted** (§2i, §3 B).
+16. HARDEN, react-admin adapter — **accepted** (§2b, §2h).
+17. HARDEN, freeze the tree and ship the admin build early — **accepted** (§3 A, §4.2).
