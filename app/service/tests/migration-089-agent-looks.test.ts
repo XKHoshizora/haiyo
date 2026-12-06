@@ -114,7 +114,7 @@ describe("089: the Agent's look", () => {
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe(BEFORE);
       expect([await exists("agent_looks"), await exists("look_reports"), await exists("look_days")]).toEqual([false, false, false]);
-      const held = (await db.query<{ key: string }>("select key from pending_blobs where key = any($1::text[]) order by key", [[`look-${a.id}-f`, `look-${a.id}-c`, "look-b-full", "look-b-card"]])).rows.map((r) => r.key);
+      const held = (await db.query<{ key: string }>("select key from pending_blobs where key = any($1::text[])", [[`look-${a.id}-f`, `look-${a.id}-c`, "look-b-full", "look-b-card"]])).rows.map((r) => r.key).sort(); // (sorted here: the database's collation orders these keys differently from machine to machine)
       expect(held).toEqual([`look-${a.id}-c`, `look-${a.id}-f`, "look-b-card", "look-b-full"].sort());
       const reports = (await db.query("select reporter_id, agent_id, reason, note from agent_reports where agent_id = any($1::uuid[]) and handled_at is null order by note", [[a.id, b.id]])).rows;
       expect(reports).toHaveLength(3);

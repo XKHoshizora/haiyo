@@ -4,6 +4,7 @@ import { execFile, exec } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { expect } from "@playwright/test";
 import { REMOTE, SERVICE_DIR, cliEnv } from "./env.mjs";
@@ -31,6 +32,19 @@ async function serviceCli(args) {
   return stdout;
 }
 
+/**
+ * A single-use invite made in the suite's own database by the service's own function (`auth/invites` `createInvite`, as the service
+ * tests' helpers do). Not the CLI: since the back office (docs/design/2026-12-07-admin-foundation.md §2d) `invite:create` is a named
+ * command sent to the admin origin by a signed-in operator, and this suite runs no admin origin and has no operator.
+ */
+async function localInvite() {
+  const at = (file) => JSON.stringify(pathToFileURL(path.join(SERVICE_DIR, "dist", file)).href);
+  const script = `const { createDb } = await import(${at("db.js")}); const { createInvite } = await import(${at(path.join("auth", "invites.js"))});
+    const db = createDb(process.env.DATABASE_URL); try { console.log(await createInvite(db, { ttlHours: 1 })); } finally { await db.close(); }`;
+  const { stdout } = await execFileP(process.execPath, ["--input-type=module", "-e", script], { cwd: os.tmpdir(), env: cliEnv(), windowsHide: true });
+  return stdout;
+}
+
 async function remoteCommand(template, email) {
   const command = email === undefined ? template : template.replaceAll("{email}", email);
   const { stdout } = await execP(command, { windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
@@ -46,7 +60,7 @@ export async function grantPoints(person, points) {
 
 /** A new single-use invite code. */
 export async function mintInvite() {
-  const out = REMOTE ? await remoteCommand(process.env.E2E_INVITE_CMD) : await serviceCli(["invite:create"]);
+  const out = REMOTE ? await remoteCommand(process.env.E2E_INVITE_CMD) : await localInvite();
   const code = out
     .split(/\r?\n/)
     .map((line) => line.trim())
