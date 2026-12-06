@@ -203,7 +203,6 @@ const FINDINGS_LISTED = 100;
  * set the trigger aside without recomputing is found here; one changed and recomputed only against the log lines and checkpoint mails.
  */
 export async function reconcile(q: Queryable): Promise<Reconciliation> {
-  const hasAuditId = (await q.query("select 1 from information_schema.columns where table_schema = 'public' and table_name = 'balance_ledger' and column_name = 'audit_id'")).rowCount === 1;
   const auditWithoutLedger = (
     await q.query<{ id: string }>(
       `select a.id::text as id from admin_audit a
@@ -244,7 +243,8 @@ export async function reconcile(q: Queryable): Promise<Reconciliation> {
       [FINDINGS_LISTED],
     )
   ).rows.map((r) => r.id);
-  return { ledgerWithoutAudit: hasAuditId ? [] : null, auditWithoutLedger, balanceMismatch, hashMismatch, operationWithoutAudit };
+  // `ledgerWithoutAudit` stays null (not checked) until B1 adds the ledger's audit id and its cut-over, and writes that query here.
+  return { ledgerWithoutAudit: null, auditWithoutLedger, balanceMismatch, hashMismatch, operationWithoutAudit };
 }
 
 /** How many findings a reconciliation holds (the unchecked ledger check counts none). */
