@@ -105,6 +105,11 @@ const table = [
   ["listProviderModels", () => routes.listProviderModels(ID), "POST", `/api/providers/${ID}/models/list`, undefined],
   ["getUsage", () => routes.getUsage(), "GET", "/api/usage", undefined],
   ["getModels", () => routes.getModels(), "GET", "/api/models", undefined],
+  // An Agent's look (形象, design 2026-12-07 §6): the owner's removal, 看图重写 and its save; anyone's report of the revision shown.
+  ["deleteAgentLook", () => routes.deleteAgentLook(ID), "DELETE", `/api/agents/${ID}/look`, undefined],
+  ["draftAgentLook", () => routes.draftAgentLook(ID), "POST", `/api/agents/${ID}/look/draft`, undefined],
+  ["patchAgent (the look's description)", () => routes.patchAgent(ID, { lookDescription: "黑发", lookRevision: 3 }), "PATCH", `/api/agents/${ID}`, { lookDescription: "黑发", lookRevision: 3 }],
+  ["reportAgentLook", () => routes.reportAgentLook(ID, { revision: 3, note: "不合适" }), "POST", `/api/agents/${ID}/look/report`, { revision: 3, note: "不合适" }],
 ];
 
 describe("routes.js builds the service's method, path and body", () => {
@@ -169,6 +174,27 @@ describe("a group's avatar routes", () => {
     expect(routes.groupAvatarUrl(ID, 0)).toBe(`/api/conversations/${ID}/avatar`);
     expect(routes.groupAvatarUrl(ID, 3)).toBe(`/api/conversations/${ID}/avatar?v=3`);
     expect(routes.groupAvatarUrl("a/b", 1)).toBe("/api/conversations/a%2Fb/avatar?v=1");
+  });
+});
+
+describe("an Agent's look: its files and whether one is still mine to see", () => {
+  it("the file of one size at one revision (the card's and the viewer's)", () => {
+    expect(routes.agentLookUrl(ID, "card", 3)).toBe(`/api/agents/${ID}/look/card?rev=3`);
+    expect(routes.agentLookUrl(ID, "full", 12)).toBe(`/api/agents/${ID}/look/full?rev=12`);
+    expect(routes.agentLookUrl("a/b", "card", 1)).toBe("/api/agents/a%2Fb/look/card?rev=1");
+  });
+
+  it("lookStillShown HEADs the large file: 2xx yes, 404 no, anything else (or no answer) not known", async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 200 }));
+    await expect(routes.lookStillShown(ID, 3)).resolves.toBe(true);
+    expect(fetchMock.mock.calls[0][0]).toBe(`/api/agents/${ID}/look/full?rev=3`);
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: "HEAD", credentials: "same-origin" });
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await expect(routes.lookStillShown(ID, 3)).resolves.toBe(false);
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await expect(routes.lookStillShown(ID, 3)).resolves.toBeNull();
+    fetchMock.mockRejectedValueOnce(new TypeError("offline"));
+    await expect(routes.lookStillShown(ID, 3)).resolves.toBeNull();
   });
 });
 
@@ -442,6 +468,23 @@ describe("uploadAttachment (XMLHttpRequest)", () => {
     await expect(sent).rejects.toMatchObject({ status: 0, code: "aborted" });
     await expect(routes.uploadAttachment(ID, pick(), { signal: controller.signal })).rejects.toMatchObject({ code: "aborted" });
     expect(xhrs).toHaveLength(2);
+  });
+
+  it("putAgentLook PUTs the raw picture with its own type (plain bytes when it says none), reporting progress, mapped like request()", async () => {
+    const onProgress = vi.fn();
+    const look = new File(["webp"], "look.webp", { type: "image/webp" });
+    const sent = routes.putAgentLook(ID, look, { onProgress });
+    const [xhr] = xhrs;
+    expect(xhr).toMatchObject({ method: "PUT", url: `/api/agents/${ID}/look`, body: look });
+    expect(xhr.headers["Content-Type"]).toBe("image/webp");
+    xhr.upload.onprogress({ lengthComputable: true, loaded: 3, total: 4 });
+    expect(onProgress.mock.calls).toEqual([[0.75]]);
+    xhr.answer(200, { look: { revision: 1 } });
+    await expect(sent).resolves.toEqual({ look: { revision: 1 } });
+    const refused = routes.putAgentLook(ID, new File(["?"], "x", { type: "" }));
+    expect(xhrs[1].headers["Content-Type"]).toBe("application/octet-stream");
+    xhrs[1].answer(400, { error: "image_too_large" });
+    await expect(refused).rejects.toMatchObject({ status: 400, code: "image_too_large" });
   });
 
   it("a 401 reaches the unauthenticated handler", async () => {

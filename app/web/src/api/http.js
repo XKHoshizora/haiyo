@@ -235,6 +235,20 @@ export async function request(method, path, body, options) {
   throw apiErrorOf(res.status, data, path, epoch);
 }
 
+/**
+ * Whether a file the page shows by its address (an `<img>`'s, which sends the session cookie and nothing else) is there for me now: a HEAD
+ * of `path` → true (2xx), false (404), null (anything else: not known — signed out, offline, a passing failure).
+ */
+export async function headExists(path) {
+  try {
+    const res = await fetch(path, { method: "HEAD", credentials: "same-origin" });
+    if (res.ok) return true;
+    return res.status === 404 ? false : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The service's clock, from an answer's `Date` header (api/serverClock.js). */
 function readServerDate(res, sentAt) {
   noteServerDate(res?.headers?.get?.("date") ?? null, sentAt, Date.now());
@@ -310,7 +324,21 @@ function parseJson(text) {
  * @param {{onProgress?: (fraction: number) => void, signal?: AbortSignal}} [options]
  * @returns the parsed JSON body
  */
-export function upload(path, form, { onProgress, signal } = {}) {
+export const upload = (path, form, options) => sendWithProgress("POST", path, form, null, options);
+
+/**
+ * Sends raw bytes (a File or Blob) as the body with progress, as `upload` sends a form: an Agent's look (`PUT …/look`), whose waiting
+ * the page shows. Errors, the session and aborting are `upload`'s.
+ * @param {string} method
+ * @param {string} path absolute path starting with /api
+ * @param {Blob} body
+ * @param {string} contentType
+ * @param {{onProgress?: (fraction: number) => void, signal?: AbortSignal}} [options]
+ */
+export const requestBytesWithProgress = (method, path, body, contentType, options) => sendWithProgress(method, path, body, contentType, options);
+
+/** The one XMLHttpRequest of `upload` and `requestBytesWithProgress` (fetch reports no upload progress). `contentType` null: the browser's. */
+function sendWithProgress(method, path, body, contentType, { onProgress, signal } = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new ApiError(0, "aborted"));
@@ -318,8 +346,9 @@ export function upload(path, form, { onProgress, signal } = {}) {
     }
     const epoch = sessionEpoch;
     const xhr = new XMLHttpRequest();
-    xhr.open("POST", path);
+    xhr.open(method, path);
     xhr.setRequestHeader("Accept", "application/json");
+    if (contentType) xhr.setRequestHeader("Content-Type", contentType);
     for (const [name, value] of Object.entries(accountHeaders())) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) onProgress?.(Math.min(1, event.loaded / event.total));
@@ -333,6 +362,6 @@ export function upload(path, form, { onProgress, signal } = {}) {
     xhr.onerror = () => reject(new ApiError(0, "network_error"));
     xhr.onabort = () => reject(new ApiError(0, "aborted"));
     signal?.addEventListener("abort", () => xhr.abort(), { once: true });
-    xhr.send(form);
+    xhr.send(body);
   });
 }

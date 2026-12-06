@@ -83,7 +83,17 @@ export function ImageViewerProvider({ messages, children }) {
   );
 }
 
-function Viewer({ images, index, opener, openedId, onShow, onClose }) {
+/**
+ * One picture in the viewer, outside any conversation's list (an Agent's look, design 2026-12-07 §3): nothing to step through, nothing to
+ * download or open elsewhere, and a layer with its own history entry (Back closes it, as a dialog's does). `image`: `{id, src, text (its
+ * name, said by the bar and as the dialog's), who}` — a new `id` starts it afresh (fit, loading). `extra`: what the bar carries before its
+ * close button (举报这张形象). `opener`: where the focus goes back to.
+ */
+export function SingleImageViewer({ image, opener = null, extra = null, onClose }) {
+  return createPortal(<Viewer images={[image]} index={0} opener={opener} openedId={image.id} onShow={() => {}} onClose={onClose} single extra={extra} />, document.body);
+}
+
+function Viewer({ images, index, opener, openedId, onShow, onClose, single = false, extra = null }) {
   const { state } = useStore();
   const msg = images[index];
   const box = useRef(null);
@@ -106,8 +116,9 @@ function Viewer({ images, index, opener, openedId, onShow, onClose }) {
   const last = images.length - 1;
   const go = (to) => to >= 0 && to <= last && onShow(to);
 
-  // Back to the picture that opened it: the very node, or — when the list drew it again meanwhile — its new one.
-  useLayer(box, { onClose, history: false, returnTo: () => (opener?.isConnected ? opener : document.querySelector(`[data-image="${CSS.escape(openedId)}"]`)) });
+  // Back to the picture that opened it: the very node, or — when the list drew it again meanwhile — its new one. A conversation's viewer
+  // keeps its entry as a key of the conversation's (state/appHistory.js); a single picture's is a layer's own entry.
+  useLayer(box, { onClose, history: single, returnTo: () => (opener?.isConnected ? opener : document.querySelector(`[data-image="${CSS.escape(openedId)}"]`)) });
 
   // A button that went away (the end of the list, Retry) leaves the focus in the dialog, on an arrow or the close button.
   useEffect(() => {
@@ -240,15 +251,17 @@ function Viewer({ images, index, opener, openedId, onShow, onClose }) {
     }
   };
 
-  const who = senderName(state, msg.from);
+  const who = msg.who ?? senderName(state, msg.from);
   return (
     <div className="viewer" style={visible ?? undefined} role="dialog" aria-modal="true" aria-labelledby={nameId} tabIndex={-1} ref={box} onKeyDown={onKeyDown} onPointerDown={keepFocus}>
       <header className="viewer-bar" onClick={(e) => e.target === e.currentTarget && onClose()}>
         <div className="viewer-meta">
           <strong className="viewer-who">{who}</strong>
-          <time dateTime={msg.createdAt ?? undefined} title={msg.atTitle || undefined}>
-            {msg.at}
-          </time>
+          {msg.at && (
+            <time dateTime={msg.createdAt ?? undefined} title={msg.atTitle || undefined}>
+              {msg.at}
+            </time>
+          )}
           <span id={nameId} className="viewer-name">
             {msg.text}
           </span>
@@ -259,12 +272,17 @@ function Viewer({ images, index, opener, openedId, onShow, onClose }) {
           </span>
         )}
         <div className="viewer-actions">
-          <a className="icon-btn viewer-btn" href={msg.src} download={msg.text} aria-label={`下载 ${msg.text}`} title="下载">
-            <Download size={20} aria-hidden="true" />
-          </a>
-          <a className="icon-btn viewer-btn" href={`${msg.src}/${encodeURIComponent(msg.text)}`} target="_blank" rel="noopener noreferrer" aria-label="在新标签页打开原图" title="在新标签页打开原图">
-            <ExternalLink size={20} aria-hidden="true" />
-          </a>
+          {!single && (
+            <>
+              <a className="icon-btn viewer-btn" href={msg.src} download={msg.text} aria-label={`下载 ${msg.text}`} title="下载">
+                <Download size={20} aria-hidden="true" />
+              </a>
+              <a className="icon-btn viewer-btn" href={`${msg.src}/${encodeURIComponent(msg.text)}`} target="_blank" rel="noopener noreferrer" aria-label="在新标签页打开原图" title="在新标签页打开原图">
+                <ExternalLink size={20} aria-hidden="true" />
+              </a>
+            </>
+          )}
+          {extra}
           <IconBtn label="关闭" className="viewer-btn" data-autofocus="" onClick={onClose}>
             <X size={22} aria-hidden="true" />
           </IconBtn>

@@ -1,8 +1,10 @@
 // One function per service endpoint (see app/service/README.md and the route files under app/service/src).
 // Paths are built here and nowhere else.
-import { request, requestBytes, upload } from "./http.js";
+import { headExists, request, requestBytes, requestBytesWithProgress, upload } from "./http.js";
 
 const seg = (value) => encodeURIComponent(String(value));
+/** The Content-Type a picture's bytes are sent with: its own when it says it is a picture, else plain bytes (the service decides by the bytes). */
+const pictureType = (file) => (file.type && file.type.startsWith("image/") ? file.type : "application/octet-stream");
 
 function withQuery(path, query = {}) {
   const params = new URLSearchParams();
@@ -81,8 +83,7 @@ export const createGroup = ({ title, memberIds }) => request("POST", "/api/conve
 export const getConversation = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}`);
 export const renameGroup = (conversationId, title) => request("PATCH", `/api/conversations/${seg(conversationId)}`, { title });
 /** Replaces the group's avatar with the image file (the rules of my own avatar; the creator only) → {ok: true} */
-export const uploadGroupAvatar = (conversationId, file) =>
-  requestBytes("PUT", `/api/conversations/${seg(conversationId)}/avatar`, file, file.type && file.type.startsWith("image/") ? file.type : "application/octet-stream");
+export const uploadGroupAvatar = (conversationId, file) => requestBytes("PUT", `/api/conversations/${seg(conversationId)}/avatar`, file, pictureType(file));
 /** Takes the group's avatar away (the creator only) → {ok: true} */
 export const removeGroupAvatar = (conversationId) => request("DELETE", `/api/conversations/${seg(conversationId)}/avatar`);
 /** A group's avatar, for a member. `version` is its `avatarVersion` from the conversation: a changed avatar is a new URL. */
@@ -140,7 +141,8 @@ export const getAgent = (agentId) => request("GET", `/api/agents/${seg(agentId)}
 /**
  * patch: any of {name, intro, field, persona, replyMode, groupMentions, chainBudget, ownerAppellation, reasoning, othersReasoning,
  * proactiveReasoning, model} (`model: null` clears it; `chainBudget` is a decimal string of points; `ownerAppellation` 1–20 characters,
- * or `null` to clear) → Agent
+ * or `null` to clear), and the look's description with the revision it is about, both or neither ({lookDescription, lookRevision}: 409
+ * look_changed when the picture changed since — nothing of the patch is kept then) → Agent
  */
 export const patchAgent = (agentId, patch) => request("PATCH", `/api/agents/${seg(agentId)}`, patch);
 export const pauseAgent = (agentId) => request("POST", `/api/agents/${seg(agentId)}/pause`);
@@ -150,10 +152,34 @@ export const deleteAgent = (agentId) => request("DELETE", `/api/agents/${seg(age
 export const putAppellation = (agentId, principalId, body) => request("PUT", `/api/agents/${seg(agentId)}/appellations/${seg(principalId)}`, body);
 export const deleteAppellation = (agentId, principalId) => request("DELETE", `/api/agents/${seg(agentId)}/appellations/${seg(principalId)}`);
 /** Replaces the Agent's avatar with the image file (the rules of my own avatar) → {ok: true} */
-export const uploadAgentAvatar = (agentId, file) =>
-  requestBytes("PUT", `/api/agents/${seg(agentId)}/avatar`, file, file.type && file.type.startsWith("image/") ? file.type : "application/octet-stream");
+export const uploadAgentAvatar = (agentId, file) => requestBytes("PUT", `/api/agents/${seg(agentId)}/avatar`, file, pictureType(file));
 /** body: {name, intro?, field?, model} → {persona} (returned, never stored) */
 export const draftPersona = (body) => request("POST", "/api/agents/draft-persona", body);
+
+// ───────── an Agent's look (形象; docs/design/2026-12-07-agent-look.md §6, app/service/README.md)
+/**
+ * The owner gives the Agent a new look: the picture's bytes (at most 8 MB; the service keeps only its own clean re-encode) → {look}.
+ * 400 invalid_request (not a PNG, JPEG, WebP or GIF it can decode), 400 image_too_large (over 40 megapixels), 413 too_large, 409
+ * agent_deleted, 404 not_found. `options`: {onProgress(fraction 0..1), signal}.
+ */
+export const putAgentLook = (agentId, file, options) => requestBytesWithProgress("PUT", `/api/agents/${seg(agentId)}/look`, file, pictureType(file), options);
+/** The owner takes the look away (its files and its description go) → {look}: null, or the hold an operator's takedown left. Idempotent. */
+export const deleteAgentLook = (agentId) => request("DELETE", `/api/agents/${seg(agentId)}/look`);
+/**
+ * 看图重写: a new description of the current look, written by the site's vision model and only returned (nothing is stored) →
+ * {description}; 409 look_draft_unavailable with `reason` no_look | no_model | no_budget; 502 look_draft_failed. The owner saves it
+ * with the form: `patchAgent(id, {lookDescription, lookRevision})`, 409 look_changed when the picture changed since.
+ */
+export const draftAgentLook = (agentId) => request("POST", `/api/agents/${seg(agentId)}/look/draft`);
+/** 举报这张形象: body {revision (the one shown), note?} (design §5: one open report per reporter, Agent and revision). */
+export const reportAgentLook = (agentId, body) => request("POST", `/api/agents/${seg(agentId)}/look/report`, body);
+/**
+ * The look's picture of one size — `card` (the card, the 资料 tab, 会话资料) or `full` (the viewer) — at the revision the reader may
+ * see (`lookRevision`); any other revision is a 404, so a picture replaced or taken away is never shown from an old address.
+ */
+export const agentLookUrl = (agentId, size, revision) => `/api/agents/${seg(agentId)}/look/${size}?rev=${encodeURIComponent(String(revision))}`;
+/** Whether that revision's large picture is still mine to see (`HEAD`): true, false (404: replaced, taken away, no longer mine), null (not known). */
+export const lookStillShown = (agentId, revision) => headExists(agentLookUrl(agentId, "full", revision));
 
 // ───────── persona proposals
 /** edits: optional {persona?, intro?, field?} to confirm instead of the proposal's own → Agent */
@@ -324,4 +350,4 @@ export const avatarUrl = (principalId, version = 0) =>
   `/api/principals/${seg(principalId)}/avatar${version ? `?v=${encodeURIComponent(String(version))}` : ""}`;
 export const myAvatarUploadUrl = () => "/api/me/avatar";
 /** Replaces my avatar with the image file (PNG, JPEG or WebP, at most 2 MiB; the service decides by the bytes). → {ok: true} */
-export const uploadAvatar = (file) => requestBytes("PUT", myAvatarUploadUrl(), file, file.type && file.type.startsWith("image/") ? file.type : "application/octet-stream");
+export const uploadAvatar = (file) => requestBytes("PUT", myAvatarUploadUrl(), file, pictureType(file));
