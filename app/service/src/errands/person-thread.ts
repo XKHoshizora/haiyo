@@ -11,7 +11,7 @@ import { BUILT, lockForPost, queueClamp, toPersonBuilt, type Built } from "./bas
 import { bumpCard, republishCards } from "./deliver.ts";
 import type { PostDeps } from "./opening.ts";
 import { closePerson, personOpen, type Closed } from "./person-close.ts";
-import { countMessage, isPerson, lockErrand, owe, personReplied, personSql, readErrand, takeOwed } from "./store.ts";
+import { isPerson, lockErrand, personReplied, personSql, readErrand, takeOwed } from "./store.ts";
 import type { ErrandRow, QueuedTurn } from "./types.ts";
 
 /**
@@ -45,6 +45,15 @@ export const personThreadOn = (config: { errands: { enabled: boolean }; social: 
 export async function tagMessage(t: Tx, messageId: string, errandId: string): Promise<void> {
   await t.query("update messages set errand_reply_of = $2 where id = $1", [messageId, errandId]);
   await t.query("update errands set person_last_at = now() where id = $1", [errandId]);
+}
+
+/**
+ * One life, the fuse (§3): a message of a person thread that is NOT counted — the opening, A's word, P's reply (whose step counts where it
+ * is inserted, `personSend`) — moves the thread on without a count: `thread_seq` + 1, `next_side`, not idle, the retry free again. Never
+ * `countMessage` for a person (no `*_turns`, no `*_fuse`). The caller holds the errand's row.
+ */
+export async function touchPerson(t: Tx, errandId: string, next: "initiator" | "target"): Promise<void> {
+  await t.query("update errands set thread_seq = thread_seq + 1, next_side = $2, idle_since = null, requeued = false where id = $1 and state = 'open'", [errandId, next]);
 }
 
 /**
@@ -184,7 +193,8 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
         // A's interjection (N6; P3 fix round 1, B): it ends THIS card's step and nothing else — X's queued step of this errand cancelled
         // (`owner_spoke`, not requeued), a running one interrupted; never an ordinary reply of X's in S, another errand's run or final, or
         // the calls waiting in S (the route runs no trigger for it). The errand's row is held (`admit`): the errand → its runs, the order.
-        await countMessage(t, e.id, "initiator", "target");
+        // (One life, §3: A's word counts nothing — the thread moves on, the turn passed to P.)
+        await touchPerson(t, e.id, "target");
         await t.query("delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'step'", [e.id]);
         const ids = await lockActiveRuns(t, "r.errand_id = $1 and r.agent_id = $2 and r.conversation_id = $3 and r.errand_step = 'step'", [e.id, e.initiatorId, message.conversationId]);
         const cancelled = await t.query<RunRow & { owner_id: string }>(
@@ -208,10 +218,12 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
         };
       }
       // Task R1a: a card that is consulting A holds nothing — P's reply gets X's step exactly as on a card that is not consulting.
-      await countMessage(t, e.id, "target", "initiator");
+      // One life, the fuse (§3): P's reply itself counts nothing (`touchPerson`); the STEP it causes counts — below, once.
+      await touchPerson(t, e.id, "initiator");
       const clamp = queueClamp(E.turnsPerSide, built, E.lifetimeHours);
       // C (review 3): replies of P's before X starts are ONE step — a queued step of this errand covers the later reply, and nothing more
-      // is owed. Only when none is queued is the step owed and taken (`takeOwed`; X busy in S: left owed for that run's end).
+      // is owed. Only when none is queued is the step owed (inserted here, beside what X owes) and taken (`takeOwed`; X busy in S: left
+      // owed for that run's end).
       const moved = await t.query(
         `update agent_runs set covers_seq = greatest(covers_seq, $3)
           where errand_id = $1 and agent_id = $2 and conversation_id = $4 and errand_step = 'step' and status = 'queued'`,
@@ -219,7 +231,24 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
       );
       let queued: QueuedTurn | null = null;
       if ((moved.rowCount ?? 0) === 0) {
-        await owe(t, e.id, "initiator", "step", { keep: true, ...clamp });
+        // ⚠ MONEY (§3): `target_fuse` rises only where this reply INSERTS the step while no step run of the errand is queued or running —
+        // a burst before X starts, replies while X writes (its end regenerates it once, free) and replies while the step is owed already
+        // are one step. One statement: the insertion and the count together.
+        const counted = await t.query<{ fuse: number }>(
+          `with ins as (insert into errand_owed (errand_id, side, kind, revision) select id, 'initiator', 'step', revision from errands where id = $1 and state = 'open'
+                        on conflict do nothing returning errand_id)
+           update errands e set target_turns = e.target_turns + 1, target_fuse = e.target_fuse + 1
+            where e.id = $1 and exists (select 1 from ins)
+              and not exists (select 1 from agent_runs r where r.errand_id = e.id and r.errand_step = 'step' and r.status in ('queued', 'running'))
+           returning e.target_fuse as fuse`,
+          [e.id],
+        );
+        const fuse = counted.rows[0]?.fuse;
+        if (fuse !== undefined && fuse >= E.turnsPerSide) {
+          // P's cap-making reply: stored, tagged, 201 — it reaches A in the final; X does not answer it. Closed in this transaction.
+          const closed = await closePerson(t, (await lockErrand(t, e.id))!, { reason: "expired", fuse: "turns", line: "fuse_turns" }, { built });
+          return { errandId: e.id, reply: true, queued: closed?.queued ?? null, cancelled: closed?.ended.cancelled ?? [], stopped: closed?.ended.running ?? [], changed: true };
+        }
         queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: message.conversationId }, clamp);
       }
       await bumpCard(t, e.id, built);

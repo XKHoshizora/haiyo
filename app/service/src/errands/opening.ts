@@ -19,7 +19,7 @@ import { endLostExtension, latestReportOf, postHeldSupplement, recoverExtension,
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
 import { personReach } from "./person-reach.ts";
 import { closePerson, personOpen, type Closed } from "./person-close.ts";
-import { declineErrand, tagMessage } from "./person-thread.ts";
+import { declineErrand, tagMessage, touchPerson } from "./person-thread.ts";
 import type { AfterCommit } from "./seams.ts";
 import {
   addDelivery,
@@ -309,7 +309,8 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
     await touchErrand(t, errandId);
     const opening = await insertMessage(t, s, e.initiatorId, "text", { text: e.openingText!, errand: { id: errandId } }, `errand:${errandId}:opening`, null);
     await tagMessage(t, opening.id, errandId);
-    await countMessage(t, errandId, "initiator", "target");
+    // (One life, the fuse §3: the opening counts nothing — X's posts AFTER it do.)
+    await touchPerson(t, errandId, "target");
     // (One life, §5: one card per pair is migration 086's index — a closed card stays closed; nothing is superseded here.)
     const messages = social.created
       ? (await t.query<MessageRow>(`select ${MESSAGE_COLUMNS} from messages m where m.conversation_id = $1 order by m.seq`, [s])).rows.map(toStored)

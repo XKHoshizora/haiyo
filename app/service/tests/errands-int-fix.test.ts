@@ -419,7 +419,8 @@ describe("F: A's final needs no way to P", () => {
     await db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [id, new Date(Date.now() - app.deps.config.errands.lifetimeHours * 3_600_000 - 3_600_000)]);
     await app.deps.errands.sweep();
     await idle();
-    expect(await errandRow(id)).toMatchObject({ state: "done" });
+    // (One life: the deadline closes the card — ended, expired; never settled.)
+    expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "expired" });
     expect((await runsIn(s)).filter((r) => r.status === "queued").map((r) => r.report)).toEqual(["final"]);
     await db.tx((t) => unfriend(t, zhou.id, a.id));
     expect(await runWith("小周说周六可以，我问了八点，他还没回。")).toBe(true);

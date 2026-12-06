@@ -284,6 +284,11 @@ async function publishExtension(
   // fuse in THIS commit — A and B read `fuse_turns`, both finals owed — and Y is not queued: nothing is admitted past the fuse (D3).
   const fused = await t.query<{ at: boolean }>("select initiator_fuse >= $2 or target_fuse >= $2 as at from errands where id = $1", [e.id, E.turnsPerSide]);
   if (fused.rows[0]?.at === true) {
+    // (One life, §3: a posted supplement is one of X's posts to P — at the cap the card closes `fuse_turns`; the post stands.)
+    if (person) {
+      await closePerson(t, (await lockErrand(t, e.id))!, { reason: "expired", fuse: "turns", line: "fuse_turns" }, { built });
+      return { message, fused: true };
+    }
     // S6 K6 (S5 re-review #11, S4 #7): one version raise a commit, and only one MOVE — the post raised it (`postExtension`); the settling
     // is store.ts `settleErrand` told the version is raised (`raised`), never a second raise set back.
     await settleErrand(t, e.id, E.lifetimeHours, { fuse: "turns", built, raised: true });
@@ -468,6 +473,11 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
             : null;
       if (fuse !== null) {
         await markRun(t, runId, "errand_ended");
+        // (One life: a person card at its fuse closes — its deadline was R-open's, above.)
+        if (isPerson(e)) {
+          ended = (await closePerson(t, e, { reason: "expired", fuse: "turns", line: "fuse_turns" }, { built }))?.ended ?? null;
+          return "ended";
+        }
         // (I3 step 7: the closing is the base action's — A's line by the fuse, both finals owed, B's line.)
         await settleErrand(t, e.id, E.lifetimeHours, { fuse, built });
         return "ended";
@@ -613,9 +623,9 @@ export async function postHeldSupplement(
       ended = await endWayClosed(t, e, built);
       return "unavailable";
     }
-    if (pastLifetime(e, E.lifetimeHours, now) || e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide) {
-      const fuse: Fuse = e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide ? "turns" : "hours";
-      await settleErrand(t, e.id, E.lifetimeHours, { fuse, built });
+    // (One life: the deadline was R-open's, above; the turns' fuse closes the card through the one close.)
+    if (e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide) {
+      ended = (await closePerson(t, e, { reason: "expired", fuse: "turns", line: "fuse_turns" }, { built }))?.ended ?? null;
       return "unavailable";
     }
     const wrote = (await t.query<{ basis: string | null }>("select errand_basis as basis from agent_runs where id = $1", [held.run])).rows[0]?.basis ?? null;

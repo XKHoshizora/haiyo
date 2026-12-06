@@ -121,7 +121,8 @@ describe("P's tagged reply (the send route takes errandReplyOf)", () => {
     expect(await contactsDump()).toBe("[]");
     expect(await count("call_refusals")).toBe(0);
     // Bookkeeping as an Agent thread's incoming turn: the target's count, the turn passed to X, the thread position.
-    expect(await errandRow(id)).toMatchObject({ state: "open", target_turns: 1, initiator_turns: 1, next_side: "initiator", thread_seq: Number(before.thread_seq) + 1 });
+    // (One life, §3: the opening counted nothing; the step P's reply inserts counts once.)
+    expect(await errandRow(id)).toMatchObject({ state: "open", target_turns: 1, initiator_turns: 0, next_side: "initiator", thread_seq: Number(before.thread_seq) + 1 });
     const runs = await runsOf(id);
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({
@@ -132,7 +133,8 @@ describe("P's tagged reply (the send route takes errandReplyOf)", () => {
       lane: "own",
       triggered_by: "human",
       errand_step: "step",
-      errand_turn: 2,
+      // (One life, §3/§8: X's first post after the opening is its turn 1.)
+      errand_turn: 1,
       covers_seq: msg.seq,
       conversation_id: s,
     });
@@ -175,7 +177,8 @@ describe("P's tagged reply (the send route takes errandReplyOf)", () => {
     const runs = await runsOf(id);
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({ status: "queued", covers_seq: String(second.json.message.seq) });
-    expect((await errandRow(id)).target_turns).toBe(2);
+    // (One life, §3: a burst before X starts is one step, counted once.)
+    expect((await errandRow(id)).target_turns).toBe(1);
   });
 
   test("ended between the send's first read and its lock: errand_closed, nothing stored, no run", async () => {
@@ -328,7 +331,8 @@ describe("A's own messages in S while A's person card is open", () => {
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({ status: "cancelled", error: "owner_spoke" });
     expect(await owed(id)).toEqual([]);
-    expect(await errandRow(id)).toMatchObject({ state: "open", next_side: "target", initiator_turns: 2 });
+    // (One life, §3: neither the opening nor A's word counts.)
+    expect(await errandRow(id)).toMatchObject({ state: "open", next_side: "target", initiator_turns: 0 });
   });
 
   test("an interjection: X's RUNNING step is interrupted (owner_spoke) and its end queues nothing again", async () => {

@@ -10,7 +10,7 @@ import { endDeferred, lockForEnding } from "./deferred.ts";
 import { deliverPending, endingCounted, isEndingLine, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
 import { closingOf, DERIVES_LATER, fuseMet, pastLifetime, refuseReports, reportsBuilt, settleAtPost, takeTargetReport } from "./engine.ts";
 import { endLostExtension, EXTENSION_RETRY, recoverExtension } from "./extension.ts";
-import { closePerson } from "./person-close.ts";
+import { closePerson, type How } from "./person-close.ts";
 import { CONSULTS_LIMIT } from "./route.ts";
 import type { AfterCommit } from "./seams.ts";
 import { addDelivery, bindTargetReports, endErrand, isPerson, lockErrand, owedSql, personReplied, personSql, requeueOnce, settleErrand, takeOwed } from "./store.ts";
@@ -582,6 +582,8 @@ interface Closed {
   finals: QueuedTurn[];
   ended: EndedRuns | null;
   noReply: boolean;
+  /** One life: a person card closed (`closePerson`) — announced as an ending. */
+  closedPerson?: boolean;
 }
 
 /**
@@ -595,9 +597,20 @@ interface Closed {
  */
 async function settleBy(t: Tx, deps: SweepDeps, e: ErrandRow, how: Settling): Promise<Closed | null> {
   const built = deps.built ?? BUILT;
-  if (how.fuse === "hours" && isPerson(e) && !(await personReplied(t, e.id))) {
-    const ended = await endErrand(t, e.id, "expired", { cause: "no_reply", side: "target", built });
-    return ended === null ? null : { finals: [], ended, noReply: true };
+  // One life (§1, §3): a PERSON card is never settled — its deadline and its turns' fuse close it through `closePerson` (the deadline:
+  // `no_reply` when P never replied, else no line — A reads 已办完; the fuse: `fuse_turns`); one final iff P said something unreported.
+  // Anything else (provisional, nobody's turn) closes nothing: the card stays open until its deadline.
+  if (isPerson(e)) {
+    if (how.fuse === undefined) return null;
+    const closeHow: How =
+      how.fuse === "turns"
+        ? { reason: "expired", fuse: "turns", line: "fuse_turns" }
+        : (await personReplied(t, e.id))
+          ? { reason: "expired", line: null }
+          : { reason: "expired", cause: "no_reply", side: "target" };
+    const closed = await closePerson(t, e, closeHow, { built });
+    const noReply = closeHow.cause === "no_reply";
+    return closed === null ? null : { finals: closed.queued ? [closed.queued] : [], ended: closed.ended, noReply, closedPerson: true };
   }
   // I3 step 5: the closing is the base action's (store.ts `settleErrand` with `built`: A's line by how it settled, both finals owed, B's line).
   const o = { ...(how.fuse ? { fuse: how.fuse } : {}), ...(how.provisional ? { provisional: true } : {}), built, targetLine: how.b };
@@ -607,9 +620,17 @@ async function settleBy(t: Tx, deps: SweepDeps, e: ErrandRow, how: Settling): Pr
 
 /** After a closing (`settleBy`) committed: a person's `no_reply` counted `expired` and announced as an ending; a settling counted `as` and announced with its finals. */
 async function afterClosed(deps: SweepDeps, swept: Swept, errandId: string, as: "fused" | "provisional" | "stranded", c: Closed): Promise<void> {
-  if (c.noReply) {
-    swept.expired++;
-    await afterEnding(deps, errandId, c.ended);
+  if (c.noReply || c.closedPerson === true) {
+    // (A person card's close: its deadline with no reply of P's counted `expired`, as before; any other close by how it came; announced
+    // as an ending, its final with it.)
+    if (c.noReply) swept.expired++;
+    else count(swept, as);
+    const q = c.finals[0];
+    if (q === undefined) await afterEnding(deps, errandId, c.ended);
+    else {
+      await republishCards(deliverDeps(deps), errandId);
+      deps.afterCommit?.(errandId, { ended: c.ended, queued: q });
+    }
     return;
   }
   count(swept, as);
@@ -776,9 +797,11 @@ async function stagedExtensions(deps: SweepDeps, swept: Swept): Promise<void> {
  * P5 (P2 review, finding 5): never an errand to a PERSON whose turn is the person's (`next_side` target: the card waits for P's reply) — a
  * person has no turn to lose, so nothing is requeued, no retry spent and nothing ended for it: the card keeps its whole lifetime, which
  * `fuseHours` closes. X's own turn on a person thread (after P's reply) is found here as any initiator's. Told by store.ts `personSql`.
+ * One life (H4, said in the predicate): a person card is acted on ONLY when it is X's turn (`next_side` initiator) — never on P's turn and
+ * never on nobody's turn (`next_side` null: a supplement held, one withdrawn — nothing to settle, the card waits for its deadline).
  */
 const mustAct = `e.state = 'open' and e.idle_since is null and e.conversation_id is not null and ${nothingRunnableOwed("$1::int", "$2::boolean")}
-  and not (e.next_side = 'target' and ${personSql("e")})
+  and ((not ${personSql("e")}) or e.next_side is not distinct from 'initiator')
   and not exists (select 1 from agent_runs r
                    where r.conversation_id = e.conversation_id and r.status in ('queued', 'running')
                      and (r.agent_id = case when e.next_side = 'initiator' then e.initiator_id when e.next_side = 'target' then e.target_id end
@@ -835,6 +858,13 @@ async function dueTurnsBuilt(deps: SweepDeps, swept: Swept): Promise<void> {
       if (side === null) return settled({ b: "done_b" }, "stranded");
       const queued = await requeueOnce(t, e.id, side, side === "target" ? "answer" : "step", clampOf(deps));
       if (queued !== "spent") return queued;
+      // (One life, H4: X's lost step on a person card, its one retry spent — closed on X's side through the one close.)
+      if (isPerson(e)) {
+        const closed = await closePerson(t, e, { reason: "unavailable", cause: "lost", side: "initiator" }, { built });
+        ended = closed?.ended ?? null;
+        finals = closed?.queued ? [closed.queued] : [];
+        return "spent" as const;
+      }
       ended = await endErrand(t, e.id, "unavailable", { cause: "lost", side, built });
       finals = await takeFinals(t, deps, e);
       return "spent" as const;

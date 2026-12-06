@@ -226,9 +226,10 @@ describe("2. no_reply: past the lifetime with no reply of P's", () => {
     const inS = await count("messages where conversation_id = $1", [s]);
     await openedFromEnd(id, -1_000);
     await sweep(sweepDeps());
-    expect(await errandRow(id)).toMatchObject({ state: "done", fuse: "hours", end_cause: null, listening_until: null });
+    // (One life, R-open: the deadline after P replied closes the card expired with no line — never settled by the far fuse.)
+    expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "expired", end_cause: null, listening_until: null });
     expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
-    expect((await linesOf(id)).map((l) => [l.owner_id, l.code])).toEqual([[a.id, "fuse_hours"]]);
+    expect((await linesOf(id)).map((l) => [l.owner_id, l.code])).toEqual([]);
     await nothingForP(id, s, inS);
   });
 });
@@ -322,9 +323,10 @@ describe("3. every cross-owner extra is off for a person — at each ending", ()
     await db.query("update errands set target_fuse = $2 where id = $1", [id, config().errands.turnsPerSide]);
     const inS = await count("messages where conversation_id = $1", [s]);
     await sweep(sweepDeps());
-    expect(await errandRow(id)).toMatchObject({ state: "done", fuse: "turns", listening_until: null });
+    // (One life, §3: the fuse closes the card through the one close — expired, fuse turns, A reads fuse_turns.)
+    expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "expired", fuse: "turns", listening_until: null });
     expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
-    expect((await linesOf(id)).map((l) => l.code)).toEqual([]);
+    expect((await linesOf(id)).map((l) => l.code)).toEqual(["fuse_turns"]);
     await nothingForP(id, s, inS);
   });
 

@@ -15,7 +15,8 @@ import { CLOSING } from "./deliver.ts";
 import { endLostExtension, recoverExtension } from "./extension.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
-import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, owePersonLate, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { closePerson, type How } from "./person-close.ts";
+import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, owePersonLate, personReplied, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { CounterChange, EndCause, ErrandRow, ErrandStep, Fuse, LineCode, Owed, QueuedTurn, ReportKind, RouteOutcome, RunErrand, Side } from "./types.ts";
 
 /**
@@ -156,12 +157,29 @@ export const fuseMet = (e: Pick<ErrandRow, "openedAt" | "initiatorFuse" | "targe
  */
 export async function settleAtPost(
   t: Tx,
-  e: Pick<ErrandRow, "id" | "initiatorTurns" | "targetTurns" | "ownerId" | "targetOwnerId">,
+  e: Pick<ErrandRow, "id" | "initiatorTurns" | "targetTurns" | "ownerId" | "targetOwnerId" | "targetKind">,
   how: ThreadOutcome,
   config: { errands: { lifetimeHours: number } },
   clamp: QueueClamp,
 ): Promise<{ queued: QueuedTurn | null; thread: ThreadTurns } | null> {
   const fuse: Fuse | undefined = how === "fuse_turns" ? "turns" : how === "fuse_hours" ? "hours" : undefined;
+  // One life (§1, §3): a PERSON card is never settled — its turns' fuse and its deadline are closes (`closePerson`, in this transaction,
+  // under the post's locks); any other outcome (a route's `done`, `circles`, provisional) leaves it open (§2: what the route owes is the
+  // post's own). Every settle site that reaches here (postTurn, a run's end, the admission, errandRefusal, the sweep) closes alike.
+  if (isPerson(e)) {
+    const row = await lockErrand(t, e.id);
+    if (row !== null) {
+      if (fuse === undefined) return null;
+      const closeHow: How =
+        fuse === "turns"
+          ? { reason: "expired", fuse: "turns", line: "fuse_turns" }
+          : (await personReplied(t, row.id))
+            ? { reason: "expired", line: null }
+            : { reason: "expired", cause: "no_reply", side: "target" };
+      const closed = await closePerson(t, row, closeHow, clamp.built ? { built: clamp.built } : {});
+      return closed === null ? null : { queued: closed.queued, thread: { outcome: how, x: e.initiatorTurns, y: e.targetTurns } };
+    }
+  }
   const settled = await settleErrand(t, e.id, config.errands.lifetimeHours, { provisional: how === "provisional", ...(fuse ? { fuse } : {}), ...closing(clamp) });
   if (!settled) return null;
   // Fix round 1, finding 4 (D2, D3: "both finals owed"; D12: one final per owner): Y's final is owed in this commit too, at the same frozen

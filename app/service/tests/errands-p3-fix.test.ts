@@ -293,11 +293,12 @@ describe("H — every change of the card's turns raises its version and pushes A
       expect(pushed.message.system.card).toMatchObject(expected);
     };
     expect((await say(zhou, s, "周六可以", { errandReplyOf: id })).status).toBe(201);
-    await pushedAt({ nextSide: "initiator", turns: { initiator: 1, target: 1 } });
+    // (One life, §3: the opening and A's word count nothing; P's burst before X starts is one step, counted once.)
+    await pushedAt({ nextSide: "initiator", turns: { initiator: 0, target: 1 } });
     expect((await say(zhou, s, "九点？", { errandReplyOf: id })).status).toBe(201);
-    await pushedAt({ nextSide: "initiator", turns: { initiator: 1, target: 2 } });
+    await pushedAt({ nextSide: "initiator", turns: { initiator: 0, target: 1 } });
     expect((await say(a, s, "我来回答")).status).toBe(201);
-    await pushedAt({ nextSide: "target", turns: { initiator: 2, target: 2 } });
+    await pushedAt({ nextSide: "target", turns: { initiator: 0, target: 1 } });
   });
 });
 

@@ -325,7 +325,8 @@ describe("the opening's post to a person", () => {
     clockMs = T0 + 10_000;
     expect(await postOpening(postDeps(), id)).toBe("posted");
     const row = await errandRow(id);
-    expect(row).toMatchObject({ state: "open", initiator_turns: 1, next_side: "target" });
+    // (One life, §3: the opening counts nothing — `touchPerson`.)
+    expect(row).toMatchObject({ state: "open", initiator_turns: 0, next_side: "target" });
     const s = row.conversation_id as string;
     expect((await db.query("select principal_id, role from memberships where conversation_id = $1 order by role, principal_id", [s])).rows).toEqual(
       [

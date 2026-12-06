@@ -970,7 +970,8 @@ export async function addReport(t: Tx, r: { errandId: string; side: Side; kind: 
      returning id`,
     [r.errandId, s, n, r.kind, r.text, r.uptoSeq ?? null],
   );
-  const count = r.kind === "interim" ? `${s}_reports = ${s}_reports + 1, ${s}_fuse = ${s}_fuse + 1, ` : r.kind === "late" ? `${s}_late = ${s}_late + 1, ` : "";
+  // (One life, §3: an interim of a PERSON card raises its report count only — the fuse counts X's posts to P, never a report to A.)
+  const count = r.kind === "interim" ? `${s}_reports = ${s}_reports + 1, ${s}_fuse = ${s}_fuse + case when ${PERSON_SQL} then 0 else 1 end, ` : r.kind === "late" ? `${s}_late = ${s}_late + 1, ` : "";
   // A final written: that side's refused final, kept for its owner's press (`queueSummary`), is owed no more (fix round 1, finding 4) —
   // in the same statement. At milestone 1 nothing is refused: it deletes nothing. R2S (`r.byObligation`, reports by obligation): no
   // statement deletes a report obligation — the refused final stays as it is, discharged (or to be) by its told line, and its owner's
