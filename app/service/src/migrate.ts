@@ -31,7 +31,8 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * a state milestone 1 cannot represent; 085, one provider with several interfaces; and 086, an errand to a person, whose Down refuses while a
  * person errand or a tagged message exists; 087, a person errand's held supplement, whose Down refuses while one is held on an open
  * errand; 088, what a notification shows; 089, the Agent's look, whose Down holds every look file for the sweep; 090, a person's
- * time zone); for any other the operator is told to read the file's Down.
+ * time zone; 091, the back office's operators; and 092, its audit and operations, whose Down refuses while an audit row exists); for
+ * any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "073_others_columns_and_social_skeleton":
@@ -70,6 +71,10 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "087's Down REFUSES, saying how many and changing nothing, while a supplement of an errand to a person is held on an open errand (errand_extensions.held_text: A has not seen it posted or withdrawn) — post or withdraw it, or end the errand, first. Otherwise it drops errand_extensions.held_text, held_cited, held_run, hold_until with their check and index (a held text of an ended errand, never to be posted, goes with them) and agent_runs.errand_wrote_on (what a person thread's run was written on, read only by that run's own post). It must be undone before 086.",
   "090_account_timezone":
     "090's Down drops accounts.time_zone: every person's time zone (the one their client said last) is lost. The code before 090 tells every Agent the site's date and time (SITE_TIMEZONE) whoever it answers; this code on that schema reads UTC for everybody until 090 is applied again, and each client says its zone again at its next start. No other row changes. It must be undone before the migration right under it in migrations/.",
+  "091_operators":
+    "091's Down drops the back office's operators for good: the schema operator_auth with every operator login (addresses, password hashes, sessions, authenticator secrets and backup codes, setup links), and the tables operators, operator_sessions and role_day_ceilings (every operator's stable id, role and personal-account link, every operator session's clocks, every role's daily ceiling and what it issued). No person's row changes; nothing of the people's site reads them. Afterwards no one can sign in to the back office until the migration is applied again and `operator:bootstrap` is run. Every migration applied after it is undone first (migrate:down takes back only the last one applied). It must be undone before 090.",
+  "092_admin_audit":
+    "092's Down REFUSES, saying how many and changing nothing, while any admin_audit row exists: a take-back must not drop the record of what operators did. Keep the rows first (an export), and keep the log lines and the daily checkpoint mails; then force it with PGOPTIONS='-c app.admin_audit_force=on'. Forced, or with no audit row, it drops for good the tables admin_audit (every operator action and refusal, with its hash) and its insert-only trigger, admin_checkpoints (which days were mailed), admin_operations (every operation id and its receipt: a retry of an old operation then runs it again) and security_log (30 days of sign-in failures and command attempts with addresses and browser families). No person's row changes. The back office's commands cannot run until it is applied again. It must be undone before 091.",
 };
 
 /**

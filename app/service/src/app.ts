@@ -80,6 +80,11 @@ import { registerPushRoutes } from "./push/routes.ts";
 import { pushWhispers, registerWhisperRoutes } from "./whispers/routes.ts";
 import { expireWhispers, removeOldWhispers } from "./whispers/store.ts";
 import { deliverReminders } from "./metering/reminders.ts";
+import { createOperatorAuth, type OperatorAuth } from "./admin/auth.ts";
+import { registerHostSplit } from "./admin/host.ts";
+import { registerAdminRoutes } from "./admin/routes.ts";
+import { adminSweep } from "./admin/audit.ts";
+import { mailPolicy } from "./auth/mailer.ts";
 
 /** Everything the app needs from outside; tests override pieces (e.g. raised rate limits). */
 export interface Deps {
@@ -177,6 +182,8 @@ declare module "fastify" {
     push: Notifier;
     /** The Agent social worker (src/memory/judge.ts): the persona aid, and in ring 1b the notes judge; `runOnce()` does one pass. Does nothing until lane A. */
     noteJudge: NoteJudge;
+    /** The operators' login (src/admin/auth.ts), or null when `ADMIN_ORIGIN` is unset: then nothing of the back office exists. */
+    operatorAuth: OperatorAuth | null;
   }
 }
 
@@ -303,6 +310,9 @@ export async function changeSweep(deps: Pick<Deps, "db">, config: Config, log: F
     return 0;
   });
   if (signups > 0) log.info({ metric: "expired_signups_removed", count: signups }, "unverified sign-ups with an expired link were removed");
+  // The back office's (only with ADMIN_ORIGIN): the security log's 30 days, and each closed UTC day's audit checkpoint mailed to the
+  // owners with the day's reconciliation (src/admin/audit.ts `adminSweep`; it logs its own failures).
+  if (config.admin) await adminSweep(deps.db, mailPolicy(config), log);
   if (hub) pushWhispers(hub, [...expired, ...reminded.flatMap((r) => (r.whisper ? [r.whisper] : []))]);
   return { unsent: 0, abandoned: 0 };
 }
@@ -462,6 +472,9 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   });
   app.decorate("routeList", routeList);
 
+  // The host split (src/admin/host.ts), only with `ADMIN_ORIGIN`: the first onRequest hook, so the Host decides before anything else.
+  registerHostSplit(app, config);
+
   // Every response: no content sniffing. API JSON is also never cached (a route that sets its own
   // Cache-Control, like attachments and avatars, keeps it). The web client's files set theirs in src/web.ts.
   app.addHook("onSend", async (req, reply, payload) => {
@@ -477,10 +490,18 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // deliberately looks at the method only, never at the path: the router decodes the path (`/%61pi/…`
   // reaches `/api/…`), so any decision by the raw URL could be sidestepped. Requests without `Origin`
   // (non-browser clients, same-origin GETs) pass.
+  // On the admin host (only with `ADMIN_ORIGIN`) a write needs `Origin` to be exactly `ADMIN_ORIGIN`: a missing one is refused there too
+  // (docs/design/2026-12-07-admin-foundation.md §2a; the CLI sends it explicitly). The user host keeps the rule above.
   const fromApp = appOriginCheck(config.appOrigin);
+  const fromAdmin = config.admin ? appOriginCheck(config.admin.origin) : null;
+  const adminHost = config.admin ? new URL(config.admin.origin).host : null;
   app.addHook("onRequest", async (req) => {
     if (!STATE_CHANGING.has(req.method)) return;
     const origin = req.headers.origin;
+    if (fromAdmin !== null && req.headers.host?.toLowerCase() === adminHost) {
+      if (!fromAdmin(origin)) throw new AppError(403, "forbidden");
+      return;
+    }
     if (origin !== undefined && !fromApp(origin)) throw new AppError(403, "forbidden");
   });
 
@@ -491,6 +512,21 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.decorate("deps", deps);
   app.decorate("auth", createAuth(config, deps.db, deps.sessions, app.log));
   if (ownsDb) app.addHook("onClose", async () => deps.db.close());
+  // The operators' login (docs/design/2026-12-07-admin-foundation.md §2d): only with `ADMIN_ORIGIN`; its own pool, closed with the app.
+  const operatorAuth = config.admin
+    ? createOperatorAuth({
+        adminOrigin: config.admin.origin,
+        secret: config.admin.authSecret,
+        databaseUrl: config.databaseUrl,
+        statementTimeoutMs: config.dbStatementTimeoutMs,
+        acquireTimeoutMs: config.dbAcquireTimeoutMs,
+        mailDb: deps.db,
+        mailPolicy: mailPolicy(config),
+        log: app.log,
+      })
+    : null;
+  app.decorate("operatorAuth", operatorAuth);
+  if (operatorAuth) app.addHook("onClose", async () => operatorAuth.close());
 
   // The service is one process by design, so it sweeps unsent uploads and abandoned blobs itself.
   // Registered after the db's close hook: hooks run last-in first-out, so the timer stops (and a run in
@@ -841,6 +877,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     async () => ({ mailDelivered: config.mailMode === "resend", termsRequired: config.legal.required, attachmentsPerMessage: config.attachmentsPerMessage }),
   );
 
+  // The back office's routes (src/admin/routes.ts): only with `ADMIN_ORIGIN`, and on the admin host only (src/admin/host.ts).
+  if (operatorAuth) registerAdminRoutes(app, operatorAuth);
   // Apple's universal-links file: its own route, so the web client's wildcard never answers it with the page.
   registerAppLinks(app);
   // Last: the wildcard must never get ahead of an API route (a more specific route always wins, but be explicit).

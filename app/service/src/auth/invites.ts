@@ -13,21 +13,37 @@ export function hashInviteCode(code: string): string {
   return createHash("sha256").update(code).digest("hex");
 }
 
+export interface MadeInvite {
+  /** The plaintext code: shown once to whoever made it, never stored (only its SHA-256), audited or logged. */
+  code: string;
+  /** The first `PREFIX_SHOWN` characters of its hash: what lists, receipts and the audit name it by. */
+  hashPrefix: string;
+  maxUses: number;
+  expiresAt: Date;
+}
+
 /**
- * Creates an invite for `uses` sign-ups (default 1, at most 1000) and returns the plaintext code (only its SHA-256 is
- * stored).
+ * Makes an invite for `uses` sign-ups (default 1, at most 1000) on `q` — the back office's dispatcher passes its transaction, so the
+ * invite commits with the command's receipt and audit row (src/admin/commands/invites.ts) — and returns its code with what may be shown
+ * of it afterwards. Ordinary invites only (a funded invite and the welcome gift come later: the design's §4.4).
  */
-export async function createInvite(db: Queryable, opts: { ttlHours: number; uses?: number }): Promise<string> {
+export async function makeInvite(q: Queryable, opts: { ttlHours: number; uses?: number }): Promise<MadeInvite> {
   const uses = opts.uses ?? 1;
   if (!Number.isInteger(uses) || uses < 1 || uses > MAX_INVITE_USES) {
     throw new Error(`--uses must be a whole number from 1 to ${MAX_INVITE_USES}`);
   }
   const code = randomBytes(CODE_LENGTH).toString("base64url").slice(0, CODE_LENGTH);
-  await db.query(
-    "insert into invites (code_hash, expires_at, max_uses) values ($1, now() + make_interval(secs => $2), $3)",
-    [hashInviteCode(code), opts.ttlHours * 3600, uses],
+  const hash = hashInviteCode(code);
+  const { rows } = await q.query<{ expires_at: Date }>(
+    "insert into invites (code_hash, expires_at, max_uses) values ($1, now() + make_interval(secs => $2), $3) returning expires_at",
+    [hash, opts.ttlHours * 3600, uses],
   );
-  return code;
+  return { code, hashPrefix: hash.slice(0, PREFIX_SHOWN), maxUses: uses, expiresAt: rows[0]!.expires_at };
+}
+
+/** `makeInvite`'s code alone (tests, the demo). */
+export async function createInvite(db: Queryable, opts: { ttlHours: number; uses?: number }): Promise<string> {
+  return (await makeInvite(db, opts)).code;
 }
 
 /**
@@ -125,20 +141,30 @@ export async function listInvites(db: Queryable): Promise<InviteListing[]> {
 }
 
 export type RevokeResult =
-  | { ok: true; hashPrefix: string }
+  | { ok: true; hashPrefix: string; alreadyRevoked: boolean }
   | { ok: false; reason: "bad_prefix" | "not_found" | "ambiguous" };
 
-/** Closes the one code whose hash starts with `prefix` to further sign-ups; accounts already made are untouched. */
-export async function revokeInvite(db: Queryable, prefix: string): Promise<RevokeResult> {
-  if (prefix.length < PREFIX_MIN || !/^[0-9a-f]+$/.test(prefix)) return { ok: false, reason: "bad_prefix" };
-  const { rows } = await db.query<{ hash: string }>(
-    "select code_hash as hash from invites where code_hash like $1 || '%' limit 2",
+/** What a hash prefix must be: at least `PREFIX_MIN` lower-case hex characters. */
+export const INVITE_PREFIX = new RegExp(`^[0-9a-f]{${PREFIX_MIN},64}$`);
+
+/**
+ * Closes the one code whose hash starts with `prefix` to further sign-ups; accounts already made are untouched. On `q` — the dispatcher's
+ * transaction (src/admin/commands/invites.ts) — with the code's row locked, so two revocations at once are decided one after the other
+ * (the second finds it `alreadyRevoked`). `hashPrefix`: the code's first `PREFIX_SHOWN` hash characters.
+ */
+export async function revokeInvite(q: Queryable, prefix: string): Promise<RevokeResult> {
+  if (!INVITE_PREFIX.test(prefix)) return { ok: false, reason: "bad_prefix" };
+  const { rows } = await q.query<{ hash: string }>(
+    "select code_hash as hash from invites where code_hash like $1 || '%' order by code_hash limit 2",
     [prefix],
   );
   if (rows.length === 0) return { ok: false, reason: "not_found" };
   if (rows.length > 1) return { ok: false, reason: "ambiguous" };
-  await db.query("update invites set revoked_at = coalesce(revoked_at, now()) where code_hash = $1", [rows[0]!.hash]);
-  return { ok: true, hashPrefix: prefix };
+  const hash = rows[0]!.hash;
+  const locked = await q.query<{ revoked: boolean }>("select revoked_at is not null as revoked from invites where code_hash = $1 for update", [hash]);
+  const alreadyRevoked = locked.rows[0]?.revoked === true;
+  if (!alreadyRevoked) await q.query("update invites set revoked_at = now() where code_hash = $1", [hash]);
+  return { ok: true, hashPrefix: hash.slice(0, PREFIX_SHOWN), alreadyRevoked };
 }
 
 /**

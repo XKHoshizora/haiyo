@@ -1,0 +1,64 @@
+import type { z } from "zod";
+import type { Tx } from "../db.ts";
+import type { FieldValue, ReasonCategory } from "./audit.ts";
+import type { Permission, Role } from "./permissions.ts";
+
+/**
+ * What a command of the back office is (docs/design/2026-12-07-admin-foundation.md §2c): declared once, in the registry
+ * (src/admin/commands.ts `COMMANDS`), with its one permission, a strict zod schema of its input (unknown fields refused), its danger, the
+ * reason categories it takes, its target, its audit field list, and `run(t, ctx, input)` on the dispatcher's transaction.
+ */
+
+/** `money` and `stops-someone` need a factor proof made for the operation id within 5 minutes (src/admin/sessions.ts `consumeProof`). */
+export type Danger = "normal" | "money" | "stops-someone";
+
+/** The kinds of value an audit field may hold (§2e): a whole number, an id/token, an amount in micro-points (a digit string), a UTC day, a flag. */
+export type AuditFieldKind = "int" | "id" | "micro" | "day" | "bool";
+
+export interface CommandContext {
+  /** The actor, from the session (never from the request). */
+  operatorId: string;
+  role: Role;
+  sessionId: string;
+  operationId: string;
+  reasonCategory: ReasonCategory;
+  caseRef: string | null;
+  /** In-process work to do after the transaction commits (a notice, a socket): never mail, which goes to `mail_outbox` on `t`. */
+  afterCommit(fn: () => void | Promise<void>): void;
+}
+
+export interface CommandResult {
+  /** The receipt's result: ids, counts, states. Never a code or a key. */
+  result: Record<string, unknown>;
+  /** The audit row's target ids (each an id token: `invite:3fa9c2e1`, `principal:<uuid>`). */
+  targetIds: string[];
+  /** The audit row's declared fields, exactly the command's `audit` names. */
+  fields: Record<string, FieldValue>;
+  /** Answered ONCE, beside the receipt, to the operator who made it (a new invite code): never stored, audited or logged. */
+  once?: Record<string, string>;
+}
+
+export interface Command<I = any> {
+  name: string;
+  permission: Permission;
+  danger: Danger;
+  input: z.ZodType<I>;
+  reasons: readonly ReasonCategory[];
+  /** What the operation id is bound to besides the input (an id token), or null (something new). */
+  target(input: I): string | null;
+  audit: Readonly<Record<string, AuditFieldKind>>;
+  run(t: Tx, ctx: CommandContext, input: I): Promise<CommandResult>;
+}
+
+export type Registry = Readonly<Record<string, Command>>;
+
+/** A refusal decided by the dispatcher or a command: its HTTP status and code; the transaction rolls back, a code row is written. */
+export class CommandRefused extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(code);
+    this.name = "CommandRefused";
+  }
+}

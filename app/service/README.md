@@ -34,9 +34,9 @@ npm run migrate:down -- --name <migration> [--i-understand-this-deletes-data] [-
 npm run dev          # tsx watch src/server.ts
 npm test             # vitest, against TEST_DATABASE_URL
 npm run typecheck    # tsc --noEmit (src and tests)
-npm run invite:create -- [--ttl-hours <n>] [--uses <n>]   # prints a new invite code once (default 72 h, default 1 sign-up; --uses 1-1000 lets that many people sign up with the one code)
+npm run invite:create -- --reason <category> [--case <ref>] [--ttl-hours <n>] [--uses <n>]   # signs in to the back office (ADMIN_ORIGIN) as an operator, then prints a new invite code once (default 72 h, at most 2160; default 1 sign-up; --uses 1-1000); Back office, The dispatcher
 npm run invite:list                                 # every code by the first 8 characters of its hash (never the code): sign-ups taken / allowed, expiry, created, state
-npm run invite:revoke -- --prefix <hash prefix>     # closes that code to further sign-ups (accounts already made stay); refused when the prefix matches none or several
+npm run invite:revoke -- --prefix <hash prefix> --reason <category> [--case <ref>]   # signs in likewise; closes that code to further sign-ups (accounts already made stay); refused when the prefix matches none or several
 npm run inbox:list -- [--to <email>]                # the mail outbox
 npm run mail:status                                 # per day: mails queued, sent, failed, expired, retries (counts only)
 npm run attachments:sweep -- [--older-than <min>]   # unsent uploads and abandoned blobs (by hand; the server does it itself)
@@ -45,6 +45,8 @@ npm run credits:show -- --handle <h>                # a person's tier and points
 npm run tier:set -- --handle <h> --tier <name>      # a tier named in AGENT_TIERS
 npm run models:list                                 # the site models: id, label, tier, protocol, prices (never the key)
 npm run demo:seed -- --email <address> [--handle <h>] [--name <text>]   # the App Review account, made or put back; asks for its password (Demo account, below)
+npx tsx src/cli.ts operator:bootstrap --email <address> [--name <text>]   # the back office's first owner, once (only when no operator exists); mails a setup link (Back office, below)
+npx tsx src/cli.ts operator:recover --email <the owner's address>        # the sole owner who lost password, phone and backup codes: sessions end, factors and password void, a new setup link
 npm run catalog:update [-- <models.json> <api.json>] # downloads models.dev (or reads saved copies) into src/providers/model-catalog.json; commit it (CI does it daily once its trigger is on master: Model providers, The daily catalogue update)
 ```
 
@@ -56,11 +58,12 @@ npm run build                    # tsc -p tsconfig.build.json: src/ → dist/ (g
 npm run migrate:prod             # node dist/cli.js migrate (finds migrations/ next to dist/)
 node dist/cli.js migrate:down --name <migration> [--i-understand-this-deletes-data] [--in-production]   # the same on a built service (Deployment)
 npm start                        # node dist/server.js
-npm run invite:create:prod -- [--ttl-hours <n>] [--uses <n>]   # likewise invite:list:prod, invite:revoke:prod
+npm run invite:create:prod -- --reason <category> [--ttl-hours <n>] [--uses <n>]   # likewise invite:list:prod, invite:revoke:prod (create and revoke sign in to ADMIN_ORIGIN; no database credential)
 npm run inbox:list:prod -- [--to <email>]
 npm run attachments:sweep:prod -- [--older-than <min>]
 npm run credits:grant:prod -- --handle <h> --points <n> [--note <text>]   # likewise credits:show:prod, tier:set:prod, models:list:prod
 npm run demo:seed:prod -- --email <address>      # asks for the password, not shown (Demo account, below)
+node dist/cli.js operator:bootstrap --email <address>   # likewise operator:recover (Back office); maintenance, with the database owner credential
 ```
 
 Deploy `dist/`, `migrations/`, `package.json` and `package-lock.json` together: the build looks for
@@ -338,6 +341,117 @@ At most 8 decisions are in flight at once, all groups together, and the judgemen
 memory, in this process; built only when the judgement model is configured (`JUDGE`), else null and nothing is read or
 timed for it. `proactive` (tests only): `false` builds none, `{ delayMs }` waits less.
 
+`ADMIN_ORIGIN` and `ADMIN_AUTH_SECRET` (the back office, Back office below; both or neither, else start-up fails naming them):
+`ADMIN_ORIGIN` is the back office's own address, an origin alone (scheme, host, port; no path), https (plain http only on
+this machine: `localhost`, `*.localhost`, `127.0.0.1`) and on another host NAME than `APP_ORIGIN` — another port of the
+same name is refused, since cookies ignore the port — e.g. `https://test-admin.haiyo.org`; `ADMIN_AUTH_SECRET` (a secret like `AUTH_SECRET`: >= 32 characters, and
+never `AUTH_SECRET` itself) signs the operators' login. **Unset (the default): nothing of the back office exists** — no
+admin route, no operators' login, no host check — and the people's site answers exactly as before
+(`tests/admin-host.test.ts` compares a set of answers).
+
+## Back office (`src/admin/`)
+
+The operators' side of the same service (docs/design/2026-12-07-admin-foundation.md), only with `ADMIN_ORIGIN`. It is not
+part of the people's HTTP API below, and its routes are listed here, not there.
+
+**Two hosts, one process** (task A1, `src/admin/host.ts`). Before any route runs, the request's `Host` decides: exactly
+`APP_ORIGIN`'s host answers the people's routes, files, the web client's wildcard, `/api/auth/*` and the WebSocket;
+exactly `ADMIN_ORIGIN`'s host answers `/api/admin/*` (with the operators' login under `/api/admin/auth/*`); `GET` / `HEAD
+/api/health` answers on any host (the image's HEALTHCHECK calls `127.0.0.1`); anything else — another host, Railway's
+`*.up.railway.app` alias, a route on the wrong host — is a 404 `not_found`. A write on the admin host needs `Origin`
+exactly `ADMIN_ORIGIN`; a missing one is refused there (403), unlike on the user host. CORS is off everywhere. The admin
+app's own files (`app/admin`, task A4) are not served yet: `src/admin/host.ts` names the seam.
+
+**The operators' login** (task A2, `src/admin/auth.ts`). A second Better Auth instance in the schema `operator_auth`
+(migration 091) on a pool of its own (`search_path=operator_auth`, 2 connections), with its own secret, base path
+`/api/admin/auth`, trusted origin (`ADMIN_ORIGIN` alone) and cookies `haiyo-admin.*` (`__Secure-haiyo-admin.*` on https;
+host-only, HttpOnly, SameSite=Strict), and TOTP with 10 offline backup codes. It shares nothing with the people's.
+Endpoints let through (everything else under the mount is 404; no sign-up, no self-service reset request, no 2FA
+disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are dropped):
+
+| Route | What it does |
+| --- | --- |
+| `POST /api/admin/auth/sign-in/email` `{email, password}` | Without an authenticator: an **enrolment-only** session. With one: `{twoFactorRedirect: true}` and a challenge cookie, no session |
+| `POST /api/admin/auth/two-factor/enable` `{password}` | Enrolment-only session only: `{totpURI, backupCodes}` — the 10 codes are shown this once, to be kept offline |
+| `POST /api/admin/auth/two-factor/verify-totp` `{code, operationId?}` | Finishes enrolment (the session is replaced, keeping its original login), or answers the sign-in's challenge with a new session; `operationId` binds this proof to one command (below) |
+| `POST /api/admin/auth/two-factor/verify-backup-code` `{code}` | Lost phone: password + one backup code give an enrolment-only session and end every other session of the operator. The login still asks everyone for a code, so only this session can enrol the new authenticator; the old one and the other codes are void from that enrolment's start (`two-factor/enable`). Left unfinished, nothing has changed |
+| `POST /api/admin/auth/reset-password` `{token, newPassword}` | Uses a setup link (one hour, once): sets the password, ends every session, voids the authenticator and codes, and mails a notice |
+| `POST /api/admin/auth/sign-out` | Ends the session |
+| `GET /api/admin/session` | Any operator session, enrolment-only included: `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt}` |
+| `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
+| `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error}` |
+| `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below) |
+
+`tests/admin-host.test.ts` keeps this table equal to what the app serves with `ADMIN_ORIGIN` set.
+
+- **Operators** (`operators`): a stable id of our own, separate from the login's id; name; role (`owner` only in the first
+  release; 客服, 审核, 财务 and 只读 hold no permission until operator management). No e-mail there: that lives in
+  `operator_auth` alone. No content of people's conversations anywhere in it.
+- **Bootstrap**: `operator:bootstrap --email` (maintenance) succeeds only when no operator exists, in one transaction that
+  first locks `operators` against every insert: the owner, a login without a password, and a setup link mailed (kind
+  `operator_setup`, `mail_outbox`). It prints the operator's id, never the address. Like `operator:recover` it writes one
+  audit row in that transaction (actor `maintenance`, command `operator.bootstrap` / `operator.recover`, the operator's id)
+  and prints the row's witness line; and it is refused, with nothing made or changed, when the setup mail cannot be queued
+  for delivery (the hourly cap per address: `setup_mail_not_queued`) — that link is the only way in.
+- **Three clocks per session**, on the database's clock (`src/admin/sessions.ts`): the original login ends it after 12
+  hours (kept across every replacement); 30 minutes without deliberate activity end it — a request with the header
+  `x-admin-background` (the admin app's own refreshes) does not count; the last factor proof: a dangerous command needs a
+  password + code sign-in made for its operation id within 5 minutes, used once (`consumeProof`, for the dispatcher, A3).
+  A proof is a fresh sign-in inside the dialog: it replaces the session and voids the old one.
+- **Recovery**: lost phone, above. The sole owner who lost everything: `operator:recover --email`, with the database owner
+  credential — every session ends, the authenticator, backup codes and password are void, a new setup link and a notice
+  are mailed. Only for an active owner (an owner resets other operators, later).
+- **The last active owner** can never be disabled or demoted (`changeOperator`: the owners' rows are locked in the
+  same transaction, so two changes at once leave one owner). Nobody changes their own role. Disabling ends the
+  operator's sessions.
+- **Throttles**: the people's limiter (10 a minute per address + account, 60 per address) and 10 a minute per operator
+  account alone, for passwords and codes, whatever address they come from. Better Auth's own lockout (10 failed codes,
+  15 minutes) stays on. Every refusal is one log line with its code only and one `security_log` row (below); no line
+  ever holds an e-mail, a password, a code, a link or a cookie.
+
+**The dispatcher** (task A3, `src/admin/commands.ts`, `operations.ts`, `audit.ts`). Every operator action is one named command
+of the registry `COMMANDS`, declared once: its one permission, a strict zod schema of its input (unknown fields refused), its
+danger (`normal`, `money`, `stops-someone`), the reason categories it takes, its target, its audit field list and
+`run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
+`{prefix}` (permission `invites.manage`, `normal`; ordinary invites only). The admin app and the CLI both send
+`POST /api/admin/commands/<name>` with `{operationId (a UUID made when the dialog first submits, kept until a receipt is
+shown), input, reasonCategory (trial | compensation | test | other), caseRef? ([A-Za-z0-9-]{1,32})}`; the actor and role
+come from the session, never from the request.
+- **One transaction**: the session, its operator and the role are read again (a session ended, an operator disabled or a
+  permission taken away since the request came in is refused here: 401 / 403, nothing made, no receipt handed out); the
+  operation id (one spelling, lower case) is bound to operator + command + target + the hash of the validated input
+  (`admin_operations`); a `money` / `stops-someone` command spends a factor proof made for that operation id within 5
+  minutes (`consumeProof`); `run`; its audit row; its receipt; its security-log row. They commit together or not at all.
+- **Answers**: 200 `{receipt: {operationId, command, at, auditId, result}, replayed: false, once?}` — `once` (a new invite
+  code) is answered this one time, never stored, audited or logged. The same id and input again (a lost answer): 200
+  `{receipt, replayed: true}`, the same receipt, no second effect, the permission checked again first. Refusals `{error}`:
+  401 `unauthenticated` / `session_expired`, 403 `enrolment_required`, 404 `unknown_command`, 400 `invalid_request` (the
+  envelope, or a reason the command does not take), 403 `forbidden` (the role lacks the permission), 400 `invalid_input`
+  (the command's schema), 409 `operation_mismatch` (the id is bound to something else), 403 `proof_required`, 429
+  `rate_limited` (10 commands a minute per operator account), and the command's own (`invite.revoke`: 404 `not_found`, 409
+  `ambiguous`).
+- **The audit** (`admin_audit`): one row per attempt — id, time, operation id, actor (operator id or `maintenance`),
+  role, command, outcome (`ok`, `replayed` or the refusal's code), target ids (`invite:3fa9c2e1`), reason category, case
+  reference, the command's declared fields (numbers, flags, id tokens: `invite.create` `{uses, ttlHours}`,
+  `invite.revoke` `{alreadyRevoked}`) and the row's SHA-256 over all of these. A refusal is a row with its code only, in a
+  transaction of its own. Never free text, an e-mail, a message, a code or a key: the database's checks refuse a value
+  with a space or an `@`. **Insert-only by a trigger** (update, delete, truncate refused): the design's named interim
+  until the service runs as a non-owner role; whoever holds the database owner credential can still set it aside.
+- **The witness**: every row is also one log line (`metric: "admin_audit"`, the same fields and hash), and once each UTC
+  day closes the sweep timer mails every active owner a checkpoint — the day's row count and the SHA-256 over its rows'
+  hashes (`mail_outbox`, kind `admin_checkpoint`; a day without rows is mailed too), with the day's reconciliation. The
+  checkpoint waits for every transaction that has written an audit row and not yet committed (one advisory lock, shared by
+  writers and taken before a row's time is), so no row of a closed day commits behind it.
+- **Reconciliation** (with each checkpoint, and `GET /api/admin/reconciliation`): audit money events naming a ledger
+  entry that does not exist, accounts whose balance differs from their ledger, audit rows whose hash does not recompute,
+  receipts without their `ok` audit row. Manual ledger entries without an audit id are checked once the ledger has
+  `audit_id` (the money commands, B1): until then that finding is `null`.
+- **`security_log`**: each sign-in failure and command attempt with its code, the address and a coarse browser family
+  (`chrome`, `edge`, `firefox`, `safari`, `cli`, `other`, `none`), kept 30 days (the sweep). Never an e-mail.
+- **The CLI** (`invite:create`, `invite:revoke`): signs in to `ADMIN_ORIGIN` as a named operator — e-mail, password and
+  code typed and never echoed (read from stdin when it is not a terminal) — sends the command, and signs out; it needs no
+  database credential. It speaks https only (plain http to this machine alone) and follows no redirect. The rest of the CLI moves in C1.
+
 ## Deployment
 
 **Build and start.** See Commands: `npm run build`, `npm run migrate:prod`, `npm start`.
@@ -578,6 +692,7 @@ every look file in `pending_blobs` (the sweep then deletes them), turns each ope
 (`agent_reports`, reason `other`; an open one the reporter already has on that Agent wins) and drops the three tables — every
 look and description is lost: `node dist/cli.js migrate:down --name 089_agent_looks --i-understand-this-deletes-data
 --in-production`. It must be undone before 088.
+
 **Migration 090 (the account's time zone: `090_account_timezone.sql`).** It adds `accounts.time_zone` (an IANA name, 1–64
 characters, null for every existing account until its client next says one; The account's time zone)
 (`tests/migration-090-account-timezone.test.ts`). It needs no stop of its own: the code before it never reads the column, and
@@ -596,6 +711,32 @@ who used up the day waits up to 8 hours more), and the range counters (others' u
 (`free_usage`, `memory_usage`, `memory_judge_usage`, `errand_judge_usage`; days before it are left alone), so everyone starts the
 new day with its whole allowance. It does not reset the site's own fuses (`judge_usage`, `web_search_days`) nor the range
 counters, which read settled runs.
+
+**Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
+operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and
+`user."twoFactorEnabled"`), reached only by the operators' instance (Back office, below) — and, in public, `operators` (a
+stable id separate from the login's id, name, role, the linked personal account, disabled at), `operator_sessions` (each
+operator session's three clocks and whether it may only finish enrolment) and `role_day_ceilings` (written by the money
+commands later) (`tests/admin-auth-proof.test.ts`: Better Auth's own planner finds the schema complete;
+`tests/admin-auth.test.ts`). The people's site never reads any of it, so it needs no stop of its own. Its Down drops all of
+it — every operator login and session; no one can sign in to the back office until 091 is applied again and
+`operator:bootstrap` is run:
+`node dist/cli.js migrate:down --name 091_operators --i-understand-this-deletes-data --in-production`. It must be undone
+before 090.
+
+**Migration 092 (the back office's audit and operations: `092_admin_audit.sql`).** It creates `admin_audit` (one row per
+operator command attempt, its declared fields only, its own hash) with the trigger that refuses every update, delete and
+truncate of it — the design's named interim until the service runs as a non-owner role —, `admin_checkpoints` (each UTC
+day's count and hash, mailed once; insert-only too), `admin_operations` (operation ids bound to operator, command, target
+and input, with their receipts) and `security_log` (30 days of sign-in failures and command attempts with address and
+browser family), plus the functions the audit's checks use (Back office, The dispatcher; `tests/migration-092-admin-audit.test.ts`).
+The ledger's part of the design's "migration N+1" (`balance_ledger.audit_id`, `reverses_id`, the reason `reverse`) is not
+in it: it comes with the money commands (B1). The people's site never reads any of it, so it needs no stop of its own. Its
+Down **refuses**, saying how many and changing nothing, while an audit row exists: keep the rows (an export), the log lines
+and the checkpoint mails first, then force it with `PGOPTIONS='-c app.admin_audit_force=on'` — every audit row,
+checkpoint, receipt and security-log row is then gone for good:
+`node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
+before 091.
 
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
