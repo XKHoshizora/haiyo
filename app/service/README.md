@@ -374,7 +374,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `POST /api/admin/auth/sign-in/email` `{email, password}` | Without an authenticator: an **enrolment-only** session. With one: `{twoFactorRedirect: true}` and a challenge cookie, no session |
 | `POST /api/admin/auth/two-factor/enable` `{password}` | Enrolment-only session only: `{totpURI, backupCodes}` — the 10 codes are shown this once, to be kept offline |
 | `POST /api/admin/auth/two-factor/verify-totp` `{code, operationId?}` | Finishes enrolment (the session is replaced, keeping its original login), or answers the sign-in's challenge with a new session; `operationId` binds this proof to one command (below) |
-| `POST /api/admin/auth/two-factor/verify-backup-code` `{code}` | Lost phone: password + one backup code give an enrolment-only session; the old authenticator and codes are void |
+| `POST /api/admin/auth/two-factor/verify-backup-code` `{code}` | Lost phone: password + one backup code give an enrolment-only session and end every other session of the operator. The login still asks everyone for a code, so only this session can enrol the new authenticator; the old one and the other codes are void from that enrolment's start (`two-factor/enable`). Left unfinished, nothing has changed |
 | `POST /api/admin/auth/reset-password` `{token, newPassword}` | Uses a setup link (one hour, once): sets the password, ends every session, voids the authenticator and codes, and mails a notice |
 | `POST /api/admin/auth/sign-out` | Ends the session |
 | `GET /api/admin/session` | Any operator session, enrolment-only included: `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt}` |
@@ -389,7 +389,10 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
   `operator_auth` alone. No content of people's conversations anywhere in it.
 - **Bootstrap**: `operator:bootstrap --email` (maintenance) succeeds only when no operator exists, in one transaction that
   first locks `operators` against every insert: the owner, a login without a password, and a setup link mailed (kind
-  `operator_setup`, `mail_outbox`). It prints the operator's id, never the address.
+  `operator_setup`, `mail_outbox`). It prints the operator's id, never the address. Like `operator:recover` it writes one
+  audit row in that transaction (actor `maintenance`, command `operator.bootstrap` / `operator.recover`, the operator's id)
+  and prints the row's witness line; and it is refused, with nothing made or changed, when the setup mail cannot be queued
+  for delivery (the hourly cap per address: `setup_mail_not_queued`) — that link is the only way in.
 - **Three clocks per session**, on the database's clock (`src/admin/sessions.ts`): the original login ends it after 12
   hours (kept across every replacement); 30 minutes without deliberate activity end it — a request with the header
   `x-admin-background` (the admin app's own refreshes) does not count; the last factor proof: a dangerous command needs a
@@ -414,7 +417,9 @@ danger (`normal`, `money`, `stops-someone`), the reason categories it takes, its
 `POST /api/admin/commands/<name>` with `{operationId (a UUID made when the dialog first submits, kept until a receipt is
 shown), input, reasonCategory (trial | compensation | test | other), caseRef? ([A-Za-z0-9-]{1,32})}`; the actor and role
 come from the session, never from the request.
-- **One transaction**: the operation id is bound to operator + command + target + the hash of the validated input
+- **One transaction**: the session, its operator and the role are read again (a session ended, an operator disabled or a
+  permission taken away since the request came in is refused here: 401 / 403, nothing made, no receipt handed out); the
+  operation id (one spelling, lower case) is bound to operator + command + target + the hash of the validated input
   (`admin_operations`); a `money` / `stops-someone` command spends a factor proof made for that operation id within 5
   minutes (`consumeProof`); `run`; its audit row; its receipt; its security-log row. They commit together or not at all.
 - **Answers**: 200 `{receipt: {operationId, command, at, auditId, result}, replayed: false, once?}` — `once` (a new invite
@@ -434,7 +439,9 @@ come from the session, never from the request.
   until the service runs as a non-owner role; whoever holds the database owner credential can still set it aside.
 - **The witness**: every row is also one log line (`metric: "admin_audit"`, the same fields and hash), and once each UTC
   day closes the sweep timer mails every active owner a checkpoint — the day's row count and the SHA-256 over its rows'
-  hashes (`mail_outbox`, kind `admin_checkpoint`; a day without rows is mailed too), with the day's reconciliation.
+  hashes (`mail_outbox`, kind `admin_checkpoint`; a day without rows is mailed too), with the day's reconciliation. The
+  checkpoint waits for every transaction that has written an audit row and not yet committed (one advisory lock, shared by
+  writers and taken before a row's time is), so no row of a closed day commits behind it.
 - **Reconciliation** (with each checkpoint, and `GET /api/admin/reconciliation`): audit money events naming a ledger
   entry that does not exist, accounts whose balance differs from their ledger, audit rows whose hash does not recompute,
   receipts without their `ok` audit row. Manual ledger entries without an audit id are checked once the ledger has

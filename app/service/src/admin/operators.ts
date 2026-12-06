@@ -30,13 +30,15 @@ export class OperatorRefused extends Error {
 }
 
 /**
- * Voids an operator login's second factor and its pending links (inside the caller's transaction): the authenticator and every backup
- * code (`twoFactor`), the flag that makes sign-in ask for a code, any sign-in challenge in flight and every unused setup/reset link. The
- * operator then enrols again from scratch.
+ * Voids an operator login's second factor (inside the caller's transaction): the authenticator and every backup code (`twoFactor`), the
+ * flag that makes sign-in ask for a code, and any sign-in challenge in flight. The operator then enrols again from scratch — from a
+ * password-only session, which is right after a setup link (it proved the mailbox) and ONLY then.
+ * `stillRequired` (a recovery by backup code, src/admin/routes.ts): the flag stays, so the password alone still gets nowhere; the one
+ * recovery session enrols the new authenticator.
  */
-export async function voidFactors(t: Queryable, loginId: string): Promise<void> {
+export async function voidFactors(t: Queryable, loginId: string, opts: { stillRequired?: boolean } = {}): Promise<void> {
   await t.query(`delete from operator_auth."twoFactor" where "userId" = $1`, [loginId]);
-  await t.query(`update operator_auth."user" set "twoFactorEnabled" = false, "updatedAt" = now() where id = $1`, [loginId]);
+  if (opts.stillRequired !== true) await t.query(`update operator_auth."user" set "twoFactorEnabled" = false, "updatedAt" = now() where id = $1`, [loginId]);
   await t.query(`delete from operator_auth.verification where value = $1 and (identifier like '2fa-%' or identifier like 'trust-device-%')`, [loginId]);
 }
 

@@ -285,24 +285,70 @@ describe("the three clocks", () => {
 });
 
 describe("recovery", () => {
-  it("lost phone: password + one backup code gives an enrolment-only session, the old authenticator and codes are void, and a new one can be enrolled", async () => {
-    const { uri, backupCodes } = await enrolledOwner();
+  it("lost phone: password + one backup code gives an enrolment-only session that ends every other one — and ONLY that session can enrol the new authenticator: the password alone still gets nowhere", async () => {
+    const { b: old, uri, backupCodes } = await enrolledOwner();
     const b = new Browser();
     expect((await b.call("POST", "/api/admin/auth/sign-in/email", { email: EMAIL, password: PASSWORD })).json).toMatchObject({ twoFactorRedirect: true });
     expect((await b.call("POST", "/api/admin/auth/two-factor/verify-backup-code", { code: backupCodes[0] })).status).toBe(200);
     expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true });
     expect((await b.call("GET", "/api/admin/me")).status).toBe(403);
-    // The old authenticator is gone: a password sign-in is enrolment-only again (no code asked), and the other backup codes are void.
-    const c = new Browser();
-    const pw = await c.call("POST", "/api/admin/auth/sign-in/email", { email: EMAIL, password: PASSWORD });
-    expect(pw.json?.twoFactorRedirect).toBeUndefined();
-    expect((await c.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true });
-    expect((await db.query(`select count(*)::int as n from operator_auth."twoFactor"`)).rows[0].n).toBe(0);
-    void uri;
+    // Every other session of the operator is over (a recovery revokes sessions).
+    expect((await old.call("GET", "/api/admin/me")).status).toBe(401);
+
+    // Whoever holds the password alone is asked for a code as before: no session, no enrolment.
+    const thief = new Browser();
+    expect((await thief.call("POST", "/api/admin/auth/sign-in/email", { email: EMAIL, password: PASSWORD })).json).toMatchObject({ twoFactorRedirect: true });
+    expect((await thief.call("GET", "/api/admin/session")).status).toBe(401);
+    expect((await thief.call("POST", "/api/admin/auth/two-factor/enable", { password: PASSWORD })).status).toBe(401);
+    // The code that was used is used up.
+    expect((await thief.call("POST", "/api/admin/auth/two-factor/verify-backup-code", { code: backupCodes[0] })).status).not.toBe(200);
+    expect((await db.query(`select "twoFactorEnabled" from operator_auth."user"`)).rows).toEqual([{ twoFactorEnabled: true }]);
+
+    // A wrong password at the enrolment's start changes nothing: the old authenticator and the other codes stay as they were.
+    expect((await b.call("POST", "/api/admin/auth/two-factor/enable", { password: "wrong-password-000" })).status).toBe(400);
+    expect((await db.query(`select verified from operator_auth."twoFactor"`)).rows).toEqual([{ verified: true }]);
+
+    // The recovery session starts the new enrolment: from here the old authenticator and the old backup codes are void.
     const enabled = await b.call("POST", "/api/admin/auth/two-factor/enable", { password: PASSWORD });
     expect(enabled.status).toBe(200);
+    expect(enabled.json.backupCodes).toHaveLength(10);
+    expect(enabled.json.totpURI).not.toBe(uri);
+    const again = new Browser();
+    expect((await again.call("POST", "/api/admin/auth/sign-in/email", { email: EMAIL, password: PASSWORD })).json).toMatchObject({ twoFactorRedirect: true });
+    expect((await again.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(uri) })).status).not.toBe(200);
+    expect((await again.call("POST", "/api/admin/auth/two-factor/verify-backup-code", { code: backupCodes[1] })).status).not.toBe(200);
+    expect((await again.call("GET", "/api/admin/session")).status).toBe(401);
+
+    // A wrong code finishes nothing, and the login still asks everyone for a code.
+    expect((await b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: "000000" })).status).toBe(401);
+    expect((await db.query(`select "twoFactorEnabled" from operator_auth."user"`)).rows).toEqual([{ twoFactorEnabled: true }]);
+    expect((await b.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true });
+
+    // The right one: the session is replaced by a full one, and the new authenticator is the login's.
+    const before = b.cookie;
     expect((await b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(enabled.json.totpURI) })).status).toBe(200);
+    expect(b.cookie).not.toBe(before);
     expect((await b.call("GET", "/api/admin/me")).status).toBe(200);
+    expect((await row(b.cookie)).enrolment_only).toBe(false);
+    expect((await db.query(`select verified from operator_auth."twoFactor"`)).rows).toEqual([{ verified: true }]);
+    expect((await db.query(`select "twoFactorEnabled" from operator_auth."user"`)).rows).toEqual([{ twoFactorEnabled: true }]);
+    expect((await signIn(new Browser(), { uri: enabled.json.totpURI })).status).toBe(200);
+  });
+
+  it("a recovery left unfinished costs nothing: the old authenticator and the other backup codes still work, and a second recovery ends the first one's session", async () => {
+    const { uri, backupCodes } = await enrolledOwner();
+    const b = new Browser();
+    await b.call("POST", "/api/admin/auth/sign-in/email", { email: EMAIL, password: PASSWORD });
+    expect((await b.call("POST", "/api/admin/auth/two-factor/verify-backup-code", { code: backupCodes[0] })).status).toBe(200);
+    // The phone turns up after all.
+    expect((await signIn(new Browser(), { uri })).status).toBe(200);
+    // Or the tab was lost: another code starts over, and the first recovery session is ended.
+    const c = new Browser();
+    await c.call("POST", "/api/admin/auth/sign-in/email", { email: EMAIL, password: PASSWORD });
+    expect((await c.call("POST", "/api/admin/auth/two-factor/verify-backup-code", { code: backupCodes[1] })).status).toBe(200);
+    expect((await c.call("GET", "/api/admin/session")).json).toMatchObject({ enrolmentOnly: true });
+    expect((await b.call("GET", "/api/admin/session")).status).toBe(401);
+    expect((await db.query("select count(*)::int as n from operator_auth.session")).rows[0].n).toBe(1);
   });
 
   it("operator:recover (the sole owner who lost everything): sessions revoked, authenticator, codes and password void, a new setup link and a notice mailed", async () => {

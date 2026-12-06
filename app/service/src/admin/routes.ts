@@ -281,6 +281,30 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
         );
         resetOwner = rows[0]?.id ?? null;
       }
+      // A RECOVERY's enrolment (§2d "Lost phone"): an enrolment-only session of a login that still has its factor — made by a backup
+      // code. The login keeps asking everyone for a code throughout (`twoFactorEnabled` stays true: the password alone never gets a
+      // session, so only this session can enrol), and two steps need a hand, each undone whole unless the step succeeds:
+      // - its start: the old authenticator and backup codes go now (Better Auth refuses to enrol beside a verified one);
+      // - its end: Better Auth replaces the session only for a login it sees without a factor, so it is shown one — inside this
+      //   transaction alone; nobody else ever reads that — and sets the flag again itself with the new session.
+      const RECOVERY = "operator_recovery";
+      let recovering = false;
+      if (enrolling && valid !== null) {
+        const loginId = valid.loginId;
+        recovering = ((await t.query(`select 1 from operator_auth."user" where id = $1 and "twoFactorEnabled" for no key update`, [loginId])).rowCount ?? 0) === 1;
+        if (recovering) {
+          await t.query(`savepoint ${RECOVERY}`);
+          if (endpoint === "POST /two-factor/enable") await voidFactors(t, loginId, { stillRequired: true });
+          else await t.query(`update operator_auth."user" set "twoFactorEnabled" = false where id = $1`, [loginId]);
+        }
+      }
+      const answered = await answer(t, resetOwner);
+      if (recovering && (answered instanceof Refusal || answered.status >= 400)) await t.query(`rollback to savepoint ${RECOVERY}`);
+      return answered;
+    });
+
+    /** Better Auth's answer to this step with what we add to it, on `t` (see `handler`). */
+    async function answer(t: pg.PoolClient, resetOwner: string | null): Promise<Response | Refusal> {
       const response = await op.auth.handler(request);
       if (response.status >= 400) return response;
       const token = newSessionToken(response);
@@ -310,12 +334,14 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
           return response;
         }
         case "POST /two-factor/verify-backup-code": {
-          // Lost phone (§2d): password + one backup code give an enrolment-only session; the old authenticator and codes are void.
+          // Lost phone (§2d): password + one backup code give an enrolment-only session, and every other session of the operator ends
+          // (a recovery revokes sessions). Nothing else changes yet: the login still asks everyone for a code, so the password alone
+          // gets nowhere — this session, and only it, enrols the new authenticator (above), which is when the old one and the other
+          // codes go. A recovery left unfinished costs nothing.
           if (token === null) return new Refusal(401, "unauthenticated");
           const s = await operatorOfSession(t, token);
           if (!s) return new Refusal(401, "unauthenticated");
-          await voidFactors(t, s.loginId);
-          if (valid !== null && valid.operatorId === s.operatorId) await endSession(t, valid.sessionId);
+          await t.query(`delete from operator_auth.session where "userId" = $1 and id <> $2`, [s.loginId, s.sessionId]);
           await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: null, factor: false, operationId: null });
           return response;
         }
@@ -333,7 +359,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
         default:
           return response;
       }
-    });
+    }
 
     // Every failure: one line, its code only (never an address, a code or a cookie), and one security-log row with the address and the
     // browser family (§2d "Every failure becomes a security-log row").
