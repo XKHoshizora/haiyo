@@ -131,8 +131,8 @@ command stops and says so.
 - **For the review notes.** Mika and Ren are made-up people this command seeds; they never reply (the app shows them as
   真人, people). Their five lines are in English; the app's interface is Chinese. Mochi replies when the reviewer
   writes to it or mentions it in the group.
-- The account does not expire. Its sessions end after 7 days without use, like everyone's: a reviewer who comes back
-  later signs in again.
+- The account does not expire. Its sessions end after 90 days without use, like everyone's: a reviewer who comes back
+  later than that signs in again.
 
 ## Configuration (`src/config.ts`)
 
@@ -3290,9 +3290,14 @@ their address), the reset mail to ignore it if it was not the reader's own doing
 
 **Mail delivery** (`src/auth/mail-sender.ts`, `src/auth/mailer.ts`; migration `050_mail_delivery.sql`; `tests/mail-send.test.ts`, `tests/config-mail.test.ts`). `mail_outbox` stays the source of truth: a mail is a row first (written in the transaction of the work that causes it, as ever), with `deliver` (the row is to be sent: `MAIL_MODE` was `resend` when it was queued and its address was not over the cap), `status` `queued` | `sent` | `failed` | `expired` | `capped`, `attempts`, `next_attempt_at`, `expires_at`, `sent_at`, `last_error` (a short code such as `http_500`, `network`, `timeout`, `expired`, `capped` — never the provider's words or the address) and `provider_id`. In `outbox` mode nothing more happens: rows have `deliver` false and stay `queued` (there that word means nothing; `inbox:list` shows them as ever), and rows written in `outbox` mode are never sent after a later switch to `resend`. In `resend` mode an in-process sender looks every 3 seconds for due rows with `deliver`, claims them one at a time (`for update skip locked`, adding the try and leasing the row for a minute, so two passes or a process that dies mid-call never send one twice), and calls `POST https://api.resend.com/emails` with `Authorization: Bearer <RESEND_API_KEY>`, `Idempotency-Key: mail-<row id>-<first 16 hex of sha256(address, subject, text)>` (the key follows the content, so a database wiped and a row id reused cannot collide with an older mail at the provider, which keeps keys 24 hours) and the JSON `{from, to:[address], subject, text, html?, reply_to?}` (https://resend.com/docs/api-reference/emails/send-email). 2xx: `sent`, with the provider's id. Network error, timeout, 409 `concurrent_idempotent_requests`, 429, 5xx, (a retry is never set later than the mail's `expires_at`, so a row is closed on time): tried again after 1, 4 and 10 minutes, then every 15 minutes, until the mail's `expires_at` (set at queue time from the routes' own link lifetimes: a reset 1 hour, a verification 24 hours, a registration notice 24 hours); the tries stay counted in `attempts`. Any other answer (other 4xx, 409 `invalid_idempotent_request`) fails the mail at once. **401/403** (a refused or restricted key, an unverified sending domain) is not a failure of the mail: it puts the whole sender in a pause — one error log line (code only), no further calls, rows stay `queued` and still expire — with one probe every 5 minutes with the oldest due row; the first success ends the pause (one info line). `mail:status` shows it as a warning line while queued rows wait on such an answer. A row never goes out after `expires_at`: it ends `expired`. A call in flight when the service stops is abandoned and its row is tried again after the lease. **Per-address cap** (counted case-insensitively; the count and the insert run in one transaction under an advisory lock on the address and kind, so a burst of simultaneous requests cannot all find room; note that anyone can use the cap to hold back the mails of an address they do not own, with the same answer for everyone): `MAIL_PER_ADDRESS_HOUR` (default 5) mails of one kind to one address in an hour are delivered, whichever IPs ask; over it a row is still written by the same statements, with status `capped` (its own column in `mail:status`, not counted as failed) and not sent, and the route answers as for any other request (no difference for the caller, with the account known or not). Requests never wait for delivery and answer the same whatever the provider does. `npm run mail:status` prints, per day of the last 7, the queued, sent, failed, expired, capped and retry numbers, from the outbox itself (no counter table). Each mail also carries an HTML version (`html` beside `text` in the call; the idempotency key is unchanged).
 
-Sessions last 7 days from sign-in (the cookie's `Max-Age`; with `rememberMe: false` the cookie ends with the
-browser session and the session after a day). Sign-out and a password reset end sessions at once: their
-WebSockets close with 4001; an expired session's sockets close within 30 s.
+Sessions last 90 days from their last use (`SESSION_LIFETIME_SECONDS` in `src/auth/auth.ts`): someone who opens the app at
+least once in 90 days is never asked for the password again; a device left unused for 90 days is signed out (the bound for a
+lost or forgotten device). The first signed-in request of a new day (whatever the route: `requirePrincipal`) moves the stored
+expiry to 90 days from then — at most once a day per session (Better Auth's `updateAge`, one day), one `update "session"` —
+and its reply, error replies too, carries the session cookie re-set with `Max-Age` 90 days; the rest of the day's requests
+write nothing and set no cookie. With `rememberMe: false` the cookie ends with the browser session and the session a day after
+sign-in, never extended. Sign-out and a password reset end sessions at once: their WebSockets close with 4001; an expired
+session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 
 #### `POST /api/register`
 
@@ -5119,8 +5124,8 @@ after `CLOSE_GRACE_MS`, 2 s), then waits for what is under way until the deadlin
 
 **Expired sessions.** The push's own timer (every 10 minutes, with the counters; it always runs, with or without APNs and
 whatever `MEMORY.changesSweepMs` says) deletes the phones of expired sessions — a session row goes only when its cookie is
-shown again, so an abandoned phone's token would otherwise stay — counted as `push_devices_expired`. Sessions last 7 days
-from their last use, so a phone whose app was not opened for a week gets no more pushes.
+shown again, so an abandoned phone's token would otherwise stay — counted as `push_devices_expired`. Sessions last 90 days
+from their last use, so a phone whose app was not opened for 90 days gets no more pushes.
 
 **Counters in the log.** Never a token, a conversation's or a request's id, a person or any text. `{"metric": "push",
 "sent", "removed", "present", "coalesced", "stale", "failed": {"<class>": n}}` every 10 minutes when anything was
