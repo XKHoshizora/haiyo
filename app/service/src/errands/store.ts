@@ -256,6 +256,20 @@ export async function owePersonLate(t: Tx, errandId: string): Promise<boolean> {
  */
 export const reopenedSql = (e = "e"): string => `(${personSql(e)} and ${e}.state = 'open' and ${e}.end_seq is not null)`;
 
+/**
+ * Task R1b: a settled person card opened again by P's tagged reply (person-thread.ts, in the reply's transaction, under the errand's row):
+ * `open`, X's turn next (`countMessage` passes it), not idle, its settling's marks (`provisional`, `fuse`) cleared. `end_seq` is KEPT: an
+ * open errand has none otherwise, so it marks the card as one A was already told was done (`reopenedSql`: A's card and A's sync read it
+ * `done`), and it stays where the first final ended — a later report (`late`) covers what came after it. The card's version is raised by
+ * the caller (`bumpCard`). Here, with every other write of an errand's state (I3 step 7).
+ */
+export async function reopenSettled(t: Tx, errandId: string): Promise<void> {
+  await t.query(
+    "update errands set state = 'open', next_side = null, idle_since = null, provisional = false, fuse = null where id = $1 and state = 'done' and target_id = target_owner_id",
+    [errandId],
+  );
+}
+
 /** A side as a column prefix: only these two literals are ever spliced into SQL. */
 function prefix(side: Side): "initiator" | "target" {
   if (side !== "initiator" && side !== "target") throw new Error("errands: not a side");

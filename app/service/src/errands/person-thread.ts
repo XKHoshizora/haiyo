@@ -12,7 +12,7 @@ import { bumpCard, republishCards } from "./deliver.ts";
 import { pastLifetime, takeFinals } from "./engine.ts";
 import type { PostDeps } from "./opening.ts";
 import { personReach } from "./person-reach.ts";
-import { countMessage, endErrand, isPerson, lockErrand, owe, personSql, readErrand, settleErrand, takeOwed } from "./store.ts";
+import { countMessage, endErrand, isPerson, lockErrand, owe, personSql, readErrand, reopenSettled, settleErrand, takeOwed } from "./store.ts";
 import type { ErrandRow, QueuedTurn } from "./types.ts";
 
 /**
@@ -76,20 +76,6 @@ async function answerableAfterDone(q: Queryable, e: Pick<ErrandRow, "id" | "owne
     [e.id],
   );
   return rows[0]?.ok === true;
-}
-
-/**
- * Task R1b: a settled person card opened again by P's tagged reply (in the reply's transaction, under the errand's row): `open`, X's turn
- * next (`countMessage` passes it), not idle, its settling's marks (`provisional`, `fuse`) cleared. `end_seq` is KEPT: an open errand has
- * none otherwise, so it marks the card as one A was already told was done (store.ts `reopenedSql`: A's card and A's sync read it
- * `done`), and it stays where the first final ended — a later report (`late`) covers what came after it. The card's version is raised by
- * the caller (`bumpCard`).
- */
-async function reopenSettled(t: Tx, errandId: string): Promise<void> {
-  await t.query(
-    "update errands set state = 'open', next_side = null, idle_since = null, provisional = false, fuse = null where id = $1 and state = 'done'",
-    [errandId],
-  );
 }
 
 /** Whether an OPEN card is still inside its lifetime (`opened_at` + `ERRANDS.lifetimeHours`) on `now` (ms). */
