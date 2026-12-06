@@ -18,6 +18,7 @@ import {
   isAlbum,
   isAlbumFiles,
   MESSAGE_COLUMNS,
+  replyPictureOf,
   toStored,
   type AlbumFiles,
   type AttachmentRef,
@@ -57,8 +58,12 @@ const wireText = (m: StoredMessage): string => (typeof m.body.text === "string" 
  * A file message's files by T0's one rule (`attachmentsOf`: only well-formed files; `attachments`, when present, alone decides): an
  * album (`isAlbum`: 2 to 10) as `album`, else at most its one file as `one`. A one-file message's well-formed `attachment` is read
  * exactly as before albums, so its bytes on the wire are unchanged; a file that is not well formed is no file (never a failed read).
+ * A TEXT message — an Agent's reply, the only writer (agents/conversation.ts `postAsAgent`; pictures in chat, design 2026-12-07 §10) —
+ * may hold ONE picture: its well-formed `attachment` when that is an inline still (`replyPictureOf`), as `one`. THE projection every
+ * reader shares: the wire, a quote of it (`attachmentName`), both searches (they render through here), the push's line.
  */
 const filesOf = (m: StoredMessage): { album: AlbumFiles | null; one: AttachmentRef | null } => {
+  if (m.kind === "text") return { album: null, one: replyPictureOf(m.body) };
   if (m.kind !== "file") return { album: null, one: null };
   const files = attachmentsOf(m.body);
   if (isAlbum(m.body) && isAlbumFiles(files)) return { album: files, one: null };

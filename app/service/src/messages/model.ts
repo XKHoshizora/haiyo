@@ -110,7 +110,8 @@ export interface AttachmentRef {
  * `text`. An Agent's reply (`postAsAgent`) may add `reasoning` (non-empty), `stopped: true`, `truncated: true` and
  * `proposalId` (the `persona_proposals` row it made), what its tools looked up (messages/lookups.ts: `lookups`,
  * `found`, and in its own conversation `queries` — never sent as stored: messages/read.ts) and its citations, beside its
- * text (`cites`, messages/lookups.ts `Cite`: its text holds none); its greeting `fixed: true`.
+ * text (`cites`, messages/lookups.ts `Cite`: its text holds none); its greeting `fixed: true`; and ONE picture, `attachment`, an inline
+ * still (`replyPictureOf`; pictures in chat, design 2026-12-07 §10) — its `kind` stays `text`.
  * Later kinds (task cards...) add fields, so readers must not assume more than this.
  */
 export type MessageBody = MessageBodyFields & (OneFileBody | AlbumBody);
@@ -169,6 +170,19 @@ export function attachmentsOf(body: MessageBody): AttachmentRef[] {
   const { attachments, attachment } = b as { attachments?: unknown; attachment?: unknown };
   if (attachments !== undefined) return Array.isArray(attachments) ? attachments.filter(isFile) : [];
   return isFile(attachment) ? [attachment] : [];
+}
+
+/**
+ * The ONE picture an Agent's text reply carries (pictures in chat, design 2026-12-07 §10), or null: a text body's `attachment` when it
+ * is a well-formed file AND an inline still (the server's own re-encoded picture: attachments/reencode.ts); never `attachments`, never
+ * a file that is not shown inline. Written by `postAsAgent` alone — a person's send with a file is a `file` message (messages/send.ts)
+ * — and read by every reader through messages/read.ts `filesOf`.
+ */
+export function replyPictureOf(body: MessageBody): AttachmentRef | null {
+  const b: unknown = body;
+  if (typeof b !== "object" || b === null || Array.isArray(b)) return null;
+  const { attachments, attachment } = b as { attachments?: unknown; attachment?: unknown };
+  return attachments === undefined && isFile(attachment) && attachment.inline ? attachment : null;
 }
 
 /**
@@ -460,7 +474,10 @@ const wireShape = {
    * reader that knows only `attachment` (a reader that knows albums shows `caption`, never this).
    */
   text: z.string(),
-  /** A one-file message's file. (On an album: the compatibility first file, see `wireAlbumSchema`.) */
+  /**
+   * A one-file message's file. (On an album: the compatibility first file, see `wireAlbumSchema`.) On an Agent's TEXT reply: the one
+   * picture it carries, an inline still (`replyPictureOf`); a reader from before pictures in chat shows such a reply's words only.
+   */
   attachment: wireAttachmentSchema.optional(),
   /** An album's files: see `wireAlbumSchema`. Never on any other message. */
   attachments: z.never().optional(),

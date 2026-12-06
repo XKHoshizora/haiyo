@@ -3,7 +3,7 @@ import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { drawnTextOf, isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
 import { supervisorLabel } from "../state/social.js";
-import { formatSize, namesAgent, replyPoints } from "../data/viewmodel.js";
+import { formatSize, namesAgent, replyPoints, withPictureLabel } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
 import { failureText, retryHopeless } from "../data/uploadErrors.js";
@@ -44,7 +44,8 @@ function Quote({ quote }) {
   // The quoted words as the bubble draws them (a mention is @name): the wire sends the quoted message's mentions with its preview.
   // A file: its name; several files (`attachmentCount`): the caption, or how many files when there is none.
   const drawn = () => drawnTextOf(state, { text: quote.text, mentions: quote.mentions ?? [], from: quote.from });
-  const words = quote.kind !== "file" ? drawn() : quote.attachmentCount ? (quote.text ? drawn() : `${quote.attachmentCount} 个附件`) : quote.attachmentName;
+  // (A quoted reply that carries a picture: 「[图片]」 before its words.)
+  const words = quote.kind !== "file" ? (quote.picture ? withPictureLabel(drawn()) : drawn()) : quote.attachmentCount ? (quote.text ? drawn() : `${quote.attachmentCount} 个附件`) : quote.attachmentName;
   return (
     <blockquote>
       <strong>{quote.from ? senderName(state, quote.from) : ""}{quote.report ? ` · ${REPORT_QUOTE}` : ""}</strong>
@@ -196,11 +197,18 @@ function Body({ msg, conv, agent, onJump }) {
         <Caption msg={msg} />
       </>
     );
+  // An Agent's reply that carries a picture (`msg.picture`; pictures in chat): the picture inside the reply, its words under it — and no
+  // empty bubble for a picture alone.
+  const picture = agent && msg.picture ? <ImageBody msg={{ id: msg.id, src: msg.picture.url, text: msg.picture.name }} /> : null;
+  if (picture && !msg.text && !msg.quote) return picture;
   return (
-    <div className="bubble">
-      <Quote quote={msg.quote} />
-      {agent ? <CitingAgentText msg={msg} onJump={onJump} /> : <MentionText text={msg.text} mentions={msg.mentions} />}
-    </div>
+    <>
+      {picture}
+      <div className="bubble">
+        <Quote quote={msg.quote} />
+        {agent ? <CitingAgentText msg={msg} onJump={onJump} /> : <MentionText text={msg.text} mentions={msg.mentions} />}
+      </div>
+    </>
   );
 }
 

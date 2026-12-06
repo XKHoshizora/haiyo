@@ -59,6 +59,10 @@ const timeOf = (iso) => {
 
 /** What a reply that is only a persona proposal reads as wherever its text would be shown (it has none). */
 export const PROPOSAL_ONLY = "[设定提议]";
+/** What a one-line preview says of a picture, and before the words of an Agent's reply that carries one (the service's push says the same). */
+export const PICTURE_LABEL = "[图片]";
+/** `words` as a line names a reply that carries a picture: 「[图片] {words}」, the picture alone 「[图片]」. */
+export const withPictureLabel = (words) => (words ? `${PICTURE_LABEL} ${words}` : PICTURE_LABEL);
 
 function quoteView(replyTo, alias, proposalAt = () => false) {
   if (!replyTo) return null;
@@ -75,6 +79,8 @@ function quoteView(replyTo, alias, proposalAt = () => false) {
     text: replyTo.text || ((replyTo.kind ?? "text") === "text" && proposalAt(replyTo.seq) ? PROPOSAL_ONLY : replyTo.text ?? ""),
     kind: replyTo.kind ?? "text",
     attachmentName: replyTo.attachmentName ?? null,
+    // A quoted reply that carries a picture (a TEXT message the service names a file of): 「[图片]」 goes before its words.
+    ...((replyTo.kind ?? "text") === "text" && typeof replyTo.attachmentName === "string" ? { picture: true } : {}),
     // A quote of an album (2-10 files): how many it has (its `text` is then the caption alone); absent for one file.
     ...(albumCount(replyTo.attachmentCount) ? { attachmentCount: replyTo.attachmentCount } : {}),
     // The quoted message's mentions that lie inside the preview (the wire sends them, to whoever may see the quote), for the one drawn-text function.
@@ -130,6 +136,12 @@ function readFiles(m) {
   if (files.length === 1) return { m: { ...rest, attachment: files[0] }, files: null };
   return { m: { ...rest, kind: "text" }, files: null };
 }
+
+/**
+ * The ONE picture an Agent's TEXT reply carries (pictures in chat, design 2026-12-07 §10: the wire's `attachment` on a `text` message,
+ * an inline still — the service sends it for an Agent's reply alone), as a file's view; null for every other message.
+ */
+const pictureOf = (m) => (m.kind === "text" && m.attachments === undefined && isFile(m.attachment) && m.attachment.inline ? attachmentView(m.attachment) : null);
 
 /** An album's files (`readFiles`), else null. */
 const albumFiles = (m) => readFiles(m).files;
@@ -756,6 +768,11 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   // An Agent's acknowledgement: shown as any message, but never the chat list's preview (state/selectors.js).
   if (m.ack === true) view.ack = true;
   if (kind === "image") view.src = attachment.url;
+  // An Agent's reply that carries a picture: still a `text` message, with `picture` (pages/Messages.jsx draws it inside the reply, over
+  // its words; ui/ImageViewer.jsx steps through it). Never in an errand's thread, where the other side's words are drawn inert. No key on
+  // any other message, so an old view is unchanged.
+  const picture = view.relayed || view.report ? null : pictureOf(m);
+  if (picture) view.picture = picture;
   return view;
 }
 
@@ -1463,6 +1480,8 @@ export function searchHitView(wireMessage, { meId, now }) {
     from: m.senderId === null || m.senderId === undefined ? null : m.senderId === meId ? ME : m.senderId,
     file: Boolean(attachment),
     text,
+    // An Agent's reply that carries a picture: the list says 「[图片]」 before its words (`text` stays the words: the mentions' ranges).
+    ...(pictureOf(m) ? { picture: true } : {}),
     // (Its stored mentions, so that the list can draw the words as the bubble does: a mention is @name, not the handle typed.)
     mentions: attachment ? [] : mentionsIn(m.text ?? "", m.mentions).map((x) => ({ ...x, id: x.id === meId ? ME : x.id })),
     at: formatAt(timeOf(m.createdAt), now),
