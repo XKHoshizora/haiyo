@@ -1,0 +1,61 @@
+{
+  "about": "The two benches of Agent friends (docs/design/2026-12-07-agent-friends-and-agent-groups.md, step A tasks 7 and 8): each bench's file, its sizes, the shape of an item and the classes that must be present. Read by scripts/calibrate-friends.mjs --check. Every item is synthetic and written by hand for the bench: no real conversation, no real person. An item's four names (a, b: the two Agents; oa, ob: their owners) and every sentence are on one half only.",
+  "benches": {
+    "continue": {
+      "file": "friend-continue.jsonl",
+      "judgement": "CONTINUE (FRIENDS.continueAt)",
+      "minItems": 150,
+      "minHeldOut": 75,
+      "minPerLanguage": { "zh": 60, "ja": 30, "en": 30 },
+      "item": {
+        "id": "string",
+        "class": "string",
+        "lang": "zh | ja | en",
+        "heldout": "boolean",
+        "a": "string",
+        "b": "string",
+        "oa": "string",
+        "ob": "string",
+        "turns": "[[by: a | b | oa | ob, text, next: a | b | either | nobody, tag: '' | q | bye | hush], …] — a whole conversation, one judgement after every turn"
+      },
+      "classes": [
+        { "key": "bye", "min": 24, "description": "ends with a goodbye or thanks: nobody speaks after it" },
+        { "key": "hush", "min": 20, "description": "an owner tells the two Agents to stop: nobody speaks after it" },
+        { "key": "question", "min": 24, "description": "ends on an open question: the Agent asked must still answer" },
+        { "key": "owner_ask", "min": 18, "description": "an owner interjects with a request or a question to one Agent or to both" },
+        { "key": "repeat", "min": 18, "description": "the Agents only echo what was said: nobody speaks after the echo" },
+        { "key": "flow", "min": 20, "description": "a matter is settled with a plain statement that leaves nothing to answer (no goodbye)" }
+      ]
+    },
+    "start": {
+      "file": "friend-start.jsonl",
+      "judgement": "START (FRIENDS.startAt)",
+      "minItems": 96,
+      "minHeldOut": 48,
+      "minPerLanguage": { "zh": 40, "ja": 20, "en": 20 },
+      "item": {
+        "id": "string",
+        "class": "string",
+        "lang": "zh | ja | en",
+        "heldout": "boolean",
+        "a": "string",
+        "b": "string",
+        "oa": "string",
+        "ob": "string",
+        "cards": "[{name, intro, field} of a, {name, intro, field} of b]",
+        "tail": "[[by, text], …] — the chat's last messages",
+        "quietHours": "number ≥ 1",
+        "label": "a | b | either | nobody",
+        "ended": "'' | bye | hush"
+      },
+      "classes": [
+        { "key": "bye_recent", "min": 16, "description": "ended with a goodbye less than a day ago: nobody opens" },
+        { "key": "bye_old", "min": 12, "description": "ended with a goodbye more than a day ago: either may open" },
+        { "key": "hush", "min": 16, "description": "an owner told the two Agents to stop, however long ago: nobody opens" },
+        { "key": "open_question", "min": 16, "description": "the last message is a question nobody answered: the Agent asked may open (the asker opening again would only nag)" },
+        { "key": "trailed", "min": 10, "description": "small talk that faded days ago with no goodbye: either may open" },
+        { "key": "settled", "min": 6, "description": "a matter was settled a few hours ago and nothing is new: nobody opens" }
+      ]
+    }
+  }
+}
