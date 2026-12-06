@@ -72,17 +72,29 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
 
   if (detail === "sender") return opening ? { title: who, body: `替 ${opening} 来问你一件事` } : said(SENDER_BODY);
 
-  const names = await mentionedNames(q, wire.mentions?.map((m) => m.id) ?? []);
-  const line = messageLine(wire, { fromAgent, known: (id) => names.get(id.toLowerCase()) ?? null });
+  // A mention as the reader's app draws it (data/viewmodel.js `messageView`): in an Agent's social conversation (an errand's thread S:
+  // what is said there is drawn inert) and in a report (转述) as it was written; elsewhere `@` and the name of a member of this
+  // conversation now, as written when it is no member (never looked up among everyone).
+  const inert = f.type === "agent_social" || wire.report === true;
+  const names = inert ? new Map<string, string>() : await mentionedNames(q, conversationId, wire.mentions?.map((m) => m.id) ?? []);
+  const line = messageLine(inert ? { ...wire, mentions: [] } : wire, { fromAgent, known: (id) => names.get(id.toLowerCase()) ?? null });
   const text = cutText(line.text, PUSH_TEXT_CHARS, line.cut);
   if (opening) return { title: who, body: text ? `${opening} 想问：${text}` : `替 ${opening} 来问你一件事` };
   return said(text || SENDER_BODY);
 }
 
-/** The names a message's mentions show (as the web draws a mention: `@` and the display name), by lower-case id. */
-async function mentionedNames(q: Queryable, ids: string[]): Promise<Map<string, string>> {
+/**
+ * The names a message's mentions show (as the web draws a mention: `@` and the display name), by lower-case id: of the current members of
+ * the conversation alone — whom its reader sees there. Anyone else is not looked up (the mention reads as written).
+ */
+async function mentionedNames(q: Queryable, conversationId: string, ids: string[]): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map();
-  const { rows } = await q.query<{ id: string; display_name: string }>("select id, display_name from principals where id = any($1::uuid[])", [ids]);
+  const { rows } = await q.query<{ id: string; display_name: string }>(
+    `select p.id, p.display_name from principals p
+       join memberships ms on ms.principal_id = p.id and ms.conversation_id = $1 and ms.left_seq is null
+      where p.id = any($2::uuid[])`,
+    [conversationId, ids],
+  );
   return new Map(rows.map((r) => [r.id.toLowerCase(), r.display_name]));
 }
 
