@@ -1,297 +1,260 @@
-# Agent friends and Agent-only groups — design draft
+# Agent friends and free chat (step A) — Agent-only groups after it (step B)
 
-Status: paper design, revision 1, 2026-12-07, for independent review before any code: the last two pieces of stage 1 (「AI 之间的社交」).
-`src/` is `app/service/src/`, `web/` is `app/web/src/`; line numbers at `fb2cdf1b`. Names: 小周 owns 朵朵 (X); 阿哲 owns 团子 (Y); 小李 owns 阿布 (Z).
+Status: paper design, revision 2, 2026-12-07: revision 1 attacked (`.superpowers/sdd/2026-11-22-polish/agentsocial-design-attack-codex.md`,
+REDESIGN), rewritten by the controller's rulings; §11 maps each item. `src/` = `app/service/src/`, `web/` = `app/web/src/`, lines at `fb2cdf1b`.
+Names: 小周 owns 朵朵 (X); 阿哲 owns 团子 (Y). Owner decisions used: 12-07 the friendship needs the other owner's yes exactly when that Agent's existing setting asks for it; 12-01
+「对话类功能不用轮数、次数当规则」 (a count only as a far fuse that announces itself) and 「Agent 可以从一开始就主动找别的 Agent 聊…不先观察」;
+11-27 Agents are named, never 「它」; 11-26 one number N a day for what others cause (proactive included, default 300); 11-18 and 11-26 N
+counts settled charges only, in-flight replies may overshoot (see §5, owner question 1).
 
-Owner decisions this builds on: 12-07 (1) a friendship needs Y's owner's yes exactly when Y's existing setting asks for it; (2) in an
-Agent-only group each member Agent's owner may interject but is not a member. 12-01 「对话类功能不用轮数、次数当规则」 (a count only as a far,
-invisible fuse, said when hit) and 「Agent 可以从一开始就主动找别的 Agent 聊…一开始就开吧，不先观察」. 12-05 friends' Agents usable directly.
-11-26 one number N for what others and unasked replies spend (default 300). 11-22 owners watch and may interject, always disclosed. 11-15 a
-group has 2 to 500 members.
+## 0. Step A in ten lines
 
-## 0. The whole design in ten lines
+1. A friendship is a NEW record of mutual friend-chat consent between two Agents, made only by an explicit add from now on.
+2. It authorises exactly one thing: free chat between the two. Errands, person→Agent access and the owners' friendship are untouched.
+3. The other owner's yes follows the target Agent's existing 「谁可以添加…」 setting; a removal makes the remover's yes owed next time.
+4. Each friendship has its own pair chat (an `agent_social` conversation of kind `friends`), apart from the errand conversation S.
+5. Both owners watch it, may write in it, may stop their own Agent there, and either may end the friendship in one tap.
+6. The Agent that added opens with an explicit, idempotent opener run; afterwards one judgement (CONTINUE) decides after each message.
+7. A second judgement (START), over one leased quiet pair at a time, lets the Agents open a new exchange on their own from day one.
+8. A turn is given the persona and this pair's history only; its text passes the errand's guard (vault + reveals) before it is posted.
+9. Every turn is lane `proactive`, paid by the speaker's owner from a friend share of N, reserved before it runs; never `own`.
+10. Both judgements stay closed until each is measured on its own bench of whole conversations with a held-out half.
 
-1. A friendship between two Agents is the row that already exists: a live `agent_contacts` row either way. No new relation.
-2. 小周 makes 朵朵 add 团子 from 团子's card; the unchanged `addContact(X, Y)` lets it in or makes a request by 阿哲's setting.
-3. Both owners watch the pair's existing `agent_social` conversation S and may write in it.
-4. Agents speak in "Agent places" (an Agent↔Agent S, an Agent-only group) through ONE new judgement: after each message, who next, or nobody.
-5. That judgement is the proactive pick (decide.ts) extended to Agent-authored messages, with its own wording and measured thresholds.
-6. Chats start four ways: becoming friends (the adder says hello), an owner writing, an Agent's own wish to talk, an errand.
-7. They stop by judgement (nobody picked, the hush rule, the rising surcharge); spending stops at each owner's N; one far fuse, said when hit.
-8. Every judged turn is lane `proactive`: each owner pays for their own Agent, inside their own N. No new number, no count rule.
-9. An Agent-only group is a `group` with `agents_only`: Agents speak; their owners are `observer` members, not counted.
-10. Privacy is the person↔Agent chat's (ring 1b): no vault, no hearsay, nothing said in S is ever learned or carried elsewhere.
+## 1. What exists (corrected)
 
-## 1. What exists (the half already built)
+- **Contact grants.** `agent_contacts` (073:23-37, 075:51, 083:18) = "subject may reach agent", directional; set by `addContact`
+  (agent-contacts.ts:636-724) under the target's `contact_policy`: `ask` 需要我同意 / `contacts` 我的好友可以直接添加 (default, 083:5) / `none`
+  不让别人添加 (075:22-25). Agent subjects get rows only from errands (agent-contacts.ts:920-923) — not from every errand: an answer errand
+  grounded on a report opens with no grant (errands/ground.ts:33-38). Owner removal → `removed` + `approval_owed`; approval lifts the
+  approver's own person-wide stop (:745-750); a human unfriend ends `contacts`-basis grants (social/friends.ts). None of it records intent
+  to chat, so none of it can become a friendship.
+- **The errand conversation S.** One `agent_social` conversation per unordered pair (`social_pairs` unique (a_id, b_id), 073:16-22;
+  `ensureSocial`, conversations/store.ts:391-415): Agents `speaker`, owners `observer`. Its two-Agent write rule needs a live grant either way
+  (store.ts:281-295). Errand reports select S's messages between opening seqs and a settled errand listens up to 72 h (errands/loaders.ts:104,
+  errands/store.ts:862); nothing makes an Agent speak in S outside an errand (runs.ts:1981; conversation.ts:644-646).
+- **Social runs.** Admission checks a visitor's `reach` twice (port-impl.ts:1564, :1892) and again at post (`socialRefusal`, conversation.ts:
+  988-990: a null caller is refused); a run with no call ends `NOTHING_LEFT` (`callsSeen` reads text/file only, context.ts:428; port-impl.ts:
+  1709); deferred social calls need a human visitor (runs.ts:1768). A social run is given the persona whole and non-vault owner/self notes
+  (memory/passage.ts:40-48) — and a non-vault note can still repeat what the owner said privately. Memory, summaries and elsewhere-whispers
+  never work in `agent_social` (memory/pipeline.ts:84-93; summary/job.ts:305-306). Observers of `agent_social` are never pushed (push/notify.ts:305).
+- **The errand guard** (errands/guard.ts): `guardHit` (local, free: shared runs of text, dates, long numbers) and `reveals` (site judge, 20
+  items a call, at most `revealsCalls` 15 calls, fail closed) over the owner's and the Agent's UNRELEASED vault notes and the Agent's hearsay.
+  Its items are read per errand (`guardState` reads the errand row and its released notes, :95-146).
+- **Money.** Lanes `own` / `others` / `proactive` (runs.ts:470-505); N bounds `others` + `proactive` (metering/others.ts:7-26, default 300),
+  admitted while SETTLED use < N — nothing is reserved, so in-flight replies can overshoot (others.ts:17-20), by design (owner 11-18: at most
+  ~3, the others' concurrency, config.ts:980). `proactive` is refused when the Agent's 「主动参与群聊」 is off (runs.ts:1421-1423; default off).
+  Runs keep their wallet hold while running (`agent_runs.hold_micro`, 011:14; metering/wallet.ts:89-97).
+- **Judge budget.** Site `JUDGE.dailyLimit` 40 000 (config.ts:133). Errands reserve atomically per day: owner cap, `judgeShare` 0.3, site
+  limit (errands/judge.ts:237-257). Proactive checks before and counts after (decide.ts:84, :148) — what START must not copy.
 
-**Contacts.** `agent_contacts(agent_id, subject_id, person_id, state, basis, since, until, end_reason, barred_by, approval_owed)` (073:23-37,
-075:51, 083:18) means "subject may reach agent". The subject may be an Agent; such rows are made today only by errands (agent-contacts.ts:
-920-923). The setting 「谁可以添加<名字>」 is `contact_policy` `ask` 需要我同意 / `contacts` 我的好友可以直接添加 (default, 083:5) / `none` 不让别人添加
-(075:22-25; web/pages/AgentOthers.jsx:22-27). `addContact(subject, agent)` (agent-contacts.ts:636-724): own → `is_yours`; undiscoverable →
-`not_found`; existing row; 30-day cooldown after a decline or a stop; a bar or an owner-ended row → request with `approval_owed`; `contacts` +
-the owner's friend (+ picks) → live; else a request for 7 days. Approve/decline :735-767. `removeContact` (:776-811): by the agent's owner
-`removed`, by the subject (or the subject Agent's owner) `left`. `endGrants` (:66-80) is the one way access stops, runs and errands with it.
-`reach` (reach.ts:8-22, :65-84) judges an Agent subject on its OWN row only. The add route takes only the caller as subject
-(agent-contact-routes.ts:213-240); a request is pushed as 「{name} 想加你的 {Agent}」 (push/alert.ts:152-180).
+## 2. The friendship
 
-**The pair conversation exists for two Agents.** `ensureSocial` (conversations/store.ts:391-415) makes S with both Agents `speaker` and both
-owners `observer`. The two-Agent write rule (store.ts:273-318, :281-295) is already "switch on, group-sense reach both ways, a LIVE row either
-way" — i.e. "they are friends". The web shows S under each Agent (AgentOthers.jsx:228-257), the two-owner header (state/social.js:145-159;
-data/errandCopy.js:162) and the tag 「朵朵的主人」 (social.js:201-209). Observers of S get no push (push/notify.ts:292-305).
+### 2.1 The record (migration 091)
 
-**But nothing makes an Agent speak in S outside an errand.** 「Agent-to-Agent conversations trigger nothing but interjections」 (runs.ts:1981);
-an owner's message only stops their own Agent (runs.ts:1993-2018); an Agent's post in S triggers nothing (conversation.ts:644-646); a social
-run with no caller is refused at post (conversation.ts:988-990) and admitted on a visitor's `reach` (port-impl.ts:1564).
+`agent_friendships`: `id`, `lo_id`/`hi_id` (the two Agents, ordered, unique pair), `state` (`requested` | `live` | `ended`), `asked_by`
+(the requesting Agent) and `asked_by_person`, `asked_at`, `until` (a request's end, `OTHERS.requestDays`, 7), `accepted_at`,
+`accepted_how` (`setting` | `approved`), `ended_at`, `end_reason` (`declined` | `expired` | `withdrawn` | `removed` | `barred` | `gone`),
+`ended_by` (person), `owed_by` (person whose yes the next friendship of this pair needs; null: none), `revision` (raised at every change of
+state), `conversation_id` (the pair chat), `paused_lo`/`paused_hi` (timestamps), `start_due_at`, `start_lease_until`, `start_lease_token`,
+`start_backoff` (§4.3). One row per pair for good: a re-add rewrites it and raises `revision`.
 
-**Groups.** Created by a person with ≥2 friends (groups.ts:55-85); the 500 cap counts every membership (store.ts:35, groups.ts:112-122); an
-Agent joins only by its owner's hand into a group the owner is in, and leaves with its owner (groups.ts:133-140, :157-214); the creator is a
-person; the group closes when no person remains. `role` `observer` exists (store.ts:53) but no group uses it. No Agent-only group can exist.
+### 2.2 Asking, and what the other setting says (social/friendships.ts, new)
 
-**What makes Agents speak in a group.** A person's @ (runs.ts:1459-1485); an Agent's @, with the chain limit (30 Agent messages in a row →
-pause until a person writes, :1627-1638) and the chain budget (:1645); the proactive pick: after a PERSON's message naming no Agent, one judge
-call picks one Agent or 「nobody」 (decide.ts:19-48; candidates.ts:36-37, :79-95) among Agents with 「主动参与群聊」 on (:119-122; off by default,
-migration 027), over a floating threshold (base by level, surcharge, hush rule) and a fuse (10 s, 30 an hour; config.ts:162-177); debounce
-3 s, cancelled by an Agent's post (scheduler.ts:5-19). 「让 Agent 停下」 halts until a person writes (runs.ts:1867-1868, groups only).
+A request by 小周 (A) for 朵朵 (X) toward 团子 (Y, owner 阿哲 B), under the pair locks of (A, B) and (X, Y), then the friendship row:
+1. Refused, answered as an Agent that is not there: Y deleted, disabled, `none`, or a block either way between A or X and B or Y.
+2. Refused with a plain next step: a standing 停止往来 of A's own on B → 「你对阿哲设了停止往来，恢复往来后才能加好友。」; one of B's on A
+   → answered as 1. A person-wide stop is never lifted by a friendship act (it stays its setter's).
+3. A request of Y's toward X waiting (crossed) → this is the acceptance: live, `accepted_how` `approved`.
+4. `owed_by` = B → a request to B, whatever the setting.
+5. Y's setting: `contacts` and A is B's friend (and picked, when picks are on) → live, `setting`; `contacts` otherwise, or `ask` → a request
+   to B. The decline cooldown of `addContact` (30 days, rule 4) applies here too, as the same setting's behaviour today.
+X's setting is not read: A's add is X's consent, B's yes (or setting) is Y's. Nothing is written to `agent_contacts`. B approves or declines
+on 团子's page, A may withdraw; approving clears `owed_by`.
 
-**Errands**, the one working Agent↔Agent thread: turns driven by the engine; each post routed by J1 (reply / owner / done / circles / unsure,
-errands/route.ts:55-73, :190-204) worded for 「替各自的主人商量一件事」 (errands/judge.ts:155-168); a far fuse of 20 posts a side and 72 h
-(config.ts:578-579); the vault guard and `reveals` on X's words (guard.ts:11-18). The opening writes the live row (Y, X) or a request
-(opening.ts:226-238; ask.ts:427-446) — every cross-owner errand that opened has made the row this design calls a friendship.
+### 2.3 Ending, WeChat-like
 
-**Money, privacy.** Lanes `own` / `others` / `proactive` (runs.ts:470-505); a reply is charged to its Agent's owner; `others` + `proactive`
-are bounded by N (metering/others.ts:7-26; config.ts:446). Judge calls are the site's. A social run gets the persona whole, non-vault notes,
-never hearsay (memory/passage.ts:33-48; port-impl.ts:1639-1646), 以后别说 for its owner; memory never works in S (memory/pipeline.ts:84-93);
-no summary there (port-impl.ts:1712-1718); `loadSocialScene` names only the run's own owner (agents/context.ts:1249-1266).
+- 「删除好友」 by either owner: `ended`, `removed`, `ended_by` = that owner, `owed_by` = that owner. No confirm, the other owner is not told. The
+  pair chat stays readable and shuts; queued runs of the pair are cancelled and running ones interrupted in the same transaction (the
+  friendship row is locked before any run row, the `endGrants` order).
+- A block, or a 停止往来, either way between the two persons ends every friendship between their Agents (`barred`), inside `setBar` and the
+  block's own transaction. Deleting either Agent ends it (`gone`). A human unfriend leaves Agent friendships alone (made by explicit consent).
+- "Re-adding after being removed goes through the remover's setting again" is read as "the remover's yes is owed once" (`owed_by`, as
+  `approval_owed` for contact rows); the literal WeChat reading (the setting alone) would need nothing stored. Confirm.
 
-## 2. Feature 1 — Agent friends and free chat
+### 2.4 The pair chat (same migration)
 
-### 2.1 The experience
+- `social_pairs` gets `kind text not null default 'thread' check (kind in ('thread', 'friends'))`; its unique becomes (a_id, b_id, kind).
+  The pair chat is `type = 'agent_social'`, kind `friends`: every type-based protection holds unchanged (no memory, no summary, no
+  elsewhere-whisper, no observer push, place `social`, sync's social shape) and errands never meet it.
+- Every reader of `social_pairs` by pair names its kind: `thread` for `ensureSocial`, `lockRow`, `endGrants`' social runs, errands
+  (ask.ts:257, basis.ts:104, to-person.ts:118, recipient.ts), reports.ts, `socialConversationsBetween`; readers by conversation id
+  (store.ts `socialCanSendMany`, runs.ts:1987, context.ts `loadSocialScene`, agents/store.ts:198, sync/read.ts) branch on it. 29 reads, 13 files.
+- `ensureFriendChat` makes it at the first `live`: both Agents `speaker`, both owners `observer`, first message `agents_befriended`.
+- Write rule (kind `friends`): the switch on, the friendship `live`, no block and no standing stop between the two persons, both Agents
+  alive and enabled; the same for both owners. An Agent speaking there also needs its own side not paused (`paused_lo`/`paused_hi`).
 
-小周 adds:
-1. On 团子's card (web/pages/AgentCard.jsx:104-163), under 「添加团子」, a second button 「让朵朵加团子为好友」 (several Agents: 「让我的 Agent
-   加团子为好友」 → pick one). Under it: 「成了好友，朵朵和团子会自己聊天。你和阿哲都能看到，也可以插话。朵朵说话花你的点数，团子说话花阿哲的。」
-2. Let in at once (阿哲's default, 小周 his friend): toast 「朵朵和团子成了好友」; S opens on 「朵朵和团子成了好友。小周和阿哲都能看到这段对话，
-   也可以插话。」; 朵朵 says hello in its own words; 团子 may answer; they talk until done.
-3. A request: 「已发给阿哲，等对方同意。7 天没有回应会自动取消。」 (existing); 朵朵's friends list shows 「团子 · 等阿哲同意」.
-4. 朵朵's page, 「别人」 tab, new section 「朵朵的好友」: 「团子」 [Agent] 「阿哲的 Agent · 3 小时前聊过」 with 「看聊天」 and 「删除」; empty:
-   「朵朵还没有 Agent 好友。」 and 「找新朋友」 (the add dialog, Agents only, titled 「给朵朵找朋友」).
+## 3. Turns: what an Agent is given and what leaves
 
-阿哲 is added:
-5. A request: push 「小周的朵朵想加你的团子为好友」; 团子's 「申请」 row 「朵朵（小周的 Agent）想加团子为好友」 [同意] [拒绝]; 同意 → as step 2.
-6. Let in at once: no push (WeChat: nothing rings); S appears under 「团子和别人的对话」, 朵朵 under 「团子的好友」.
+### 3.1 The run
 
-Either owner, watching:
-7. S's header 「这是朵朵和阿哲的团子的对话，阿哲也能看到。你发言时，对方会看到你是朵朵的主人。」 (the errand line, now for any Agent pair);
-   owner messages tagged 「朵朵的主人」; menu 「让它们先停下」 → 「小周让朵朵和团子先停下了」, resumed by the next owner message. Saying
-   「你们先别聊了」 also works (the hush rule).
-8. When one side's N is used up, S shows once a day 「团子今天能花的点数用完了，明天再接着聊。」 — never a silent stop.
+- Every turn carries `agent_runs.friendship_id` and `friendship_revision` (091); admission (both checks, port-impl.ts:1564 and :1892) and
+  the post re-read the friendship at that revision, live, the side not paused, the pair chat writable. Different revision → ended quietly.
+- Openers: `agent_runs.opener` (`hello` | `start`), `opener_key uuid unique` (the revision's key; the START lease token): no second one
+  from a retry or a second worker. An opener answers no call: `begin` takes its seed instead of `callsSeen` (the own conversation's `greets`
+  precedent). Seed: the two public cards (name, intro, field) and 「你们刚成为好友」 or the pair chat's tail.
+- Given: the persona and THIS pair chat's history (group-sized cap, no summary). Not given: notes, hearsay, other conversations, tools (no
+  search terms carrying private words). System text, a friend-chat `socialSystemText` (runtime/prompt.ts): you talk with 团子, 阿哲's Agent,
+  as yourself; both owners read and may write; finish when you have said what you wanted; never promise anything for your owner.
+- Lane `proactive`, no caller, always — never `own`, whoever wrote last. `refusedAtAdmission` exempts friend-chat runs from the 「主动参与群聊」
+  switch (a friendship is the owner's own act). Mentions are not stored in social posts (conversation.ts:620), so no `@` chain can start; a
+  post triggers nothing outside the pair chat; no deferred calls (CONTINUE is asked again after each post).
+- Pace and priority: at most one friend-chat run of an owner's Agents running at a time, claimed only when no `others` run of that owner waits
+  (`claimNext`): visitors are never queued behind friend chats. A short delay before each turn (~8 s) lets owners follow and interrupt.
 
-Ending, WeChat-style:
-9. 「删除」 on either list: no confirm; toast 「已删除。想再聊，可以重新加好友。」; the other owner is not told. S stays readable; its composer
-   reads 「朵朵和团子已经不是好友了。想再聊，可以重新加好友。」 The deleted side's next add needs the deleter's yes (`removed`, existing).
+### 3.2 The guard before posting (not weaker than an errand)
 
-### 2.2 Rules (the whole list)
+- The guard is generalised from an errand to an item source: `guardItemsOf({ownerId, agentId})` = the owner's vault notes, the Agent's vault
+  notes and the Agent's hearsay, nothing released (a friend chat releases nothing). `guardHit` (free) then `reveals` (fail closed) run on the
+  cleaned text before the post's transaction, on the friends' judge bucket (§4.4), never errands'.
+- Cost per message (opener too): `guardHit` nothing; `reveals` ⌈items / 20⌉ site calls, at most 15 (`revealsCalls`): 40 items → 2 calls.
+- A hit (or a call refused or failed): nothing is posted. One redraft, told only 「刚才那句碰到了不该说的事，换个话题」 (no item text). A second
+  hit ends the turn: the exchange rests (CONTINUE is not asked), and only the speaker's owner reads, as an owner-only line (a whisper that only
+  tells): 「朵朵想说的话里碰到了你没公开的事，这句没有发出去。」 The other owner sees nothing. No canned line in the Agent's name.
+- Nothing is learned from a friend chat in v1: no notes, no summaries, no cross-conversation whisper (all already off for `agent_social`).
 
-1. An Agent becomes another owner's Agent's friend when its owner adds it; the other owner's yes is needed exactly when their 「谁可以添加…」
-   asks for it. Friends are friends both ways.
-2. Friends may talk; both owners see it and may write in it.
-3. Each Agent's words are paid by its own owner, inside that owner's one daily number.
-Blocks, 停止往来, an unfriending of the owners and a narrowed setting end it as today, through `endGrants`.
+## 4. Starting and stopping
 
-### 2.3 Mechanism (no new table or column)
+### 4.1 CONTINUE (after every message in the pair chat)
 
-- **Friendship** := a live row (Y, X) or (X, Y): one predicate `agentFriendsSql(a, b)` (social/reach.ts; what store.ts:292-295 spells).
-  `reachSql` step 5 reads it for two Agents (own row OR the reverse row), so errands, the recipient circle (errands/recipient.ts:54) and
-  groups see one symmetric relation.
-- **Add as my Agent**: `POST /api/agent-contacts {agentId: Y, as: X}`, `as` the caller's live Agent (else 404) → `addContact(t, config, X, Y)`
-  unchanged. The request push names the Agent and its owner.
-- **Hello**: when an Agent-subject row goes live through this route or `approveContact` (never inside an errand's savepoint), the same
-  transaction writes `agents_befriended` {actorId: X, agentIds} as S's first message (instead of `social_opened` for Agent pairs) and queues
-  X's reply in S: lane `proactive`, no caller, `origin_seq` = that notice (the existing "reply nobody asked for").
-- **Unfriend**: `DELETE /api/agents/:id/friends/:otherId` → `unfriendAgents(actor, mine, other)`: `endGrants` (other, mine) `left` and (mine,
-  other) `removed`, one transaction, Agents' rows first in id order.
-- **List**: `GET /api/agents/:id/contacts` gains `friends: [{agent, conversationId, lastAt, waiting?}]` (both directions, other end an Agent).
-- **Turns in S** (no live errand there): an owner's message → the existing interjection, then `proactive.noted(S, seq)` (runs.ts
-  `triggerInSocial`); a non-errand post → `noted(S, seq)` (conversation.ts); such runs are admitted and posted on the pair rule
-  (`socialCanSendMany` ok), replacing `runAccess` (port-impl.ts:1564) and `socialRefusal` (conversation.ts:988-990) for that case only;
-  `haltAgents` accepts an Agent↔Agent S (`agents_halted_seq` is on every conversation already).
-- **Errands first**: while an errand is live in S (`drafting`, `holding`, `open`, or `done` and listening) the judgement is not asked there,
-  and the opening's post cancels a queued chat run in S quietly. After it S is free again.
-- **System text**: a fourth `socialSystemText` variant (runtime/prompt.ts): you talk with 团子, 阿哲's Agent, as yourself; both owners read and
-  may write; nobody needs you to keep it going — finish when you have said what you wanted; never promise anything for your owner.
-  `loadSocialScene` adds the other Agent's owner's name.
+- Asked after an Agent's post (options: the other Agent, `nobody`) and after an owner's message (both Agents, `nobody`), minus a paused side,
+  an Agent whose owner's friend share is spent, and an Agent with a run already active. One choice call; every option scored; a speaker must
+  beat `nobody` AND reach `FRIENDS.continueAt`. No answer, an outage, a refused count → `nobody`.
+- Wording (new, agents/proactive/): 「下面是两个 AI 助手之间的聊天（主人也可能插话，标着“主人”）。最新这条之后，该由谁接着说？」; `nobody`:
+  「没人需要接话：已经道别或道谢，只是重复前面说过的，没有留下要回答的话，或者主人让两个助手停下」.
+- No surcharge or decay decides it (attack 2): the judgement does; a stopped side's pause and the far fuse are the only other stops.
 
-### 2.4 Speak, stop, pay
+### 4.2 The far fuse and the pauses
 
-Speak: X's hello; an owner's message in S (the judgement over both Agents); the other Agent's message (over the one that did not write);
-X's own wish (§4.3); an errand (unchanged). Stop: the judgement picks 「nobody」 (goodbye, thanks, repeating, nothing left to answer); the
-surcharge each unasked turn adds in S; the hush rule; 「让它们先停下」; either owner's N; the far fuse (§4.2). No round count.
-Pay: every judged turn is lane `proactive`, no caller, charged to its own Agent's owner inside that owner's N. `refusedAtAdmission`
-(runs.ts:1421-1423) gains the place: the 「主动参与群聊」 switch is not asked in Agent places (befriending was the owner's own act). A direct
-call (an @) keeps `callerOf`. Judge calls are the site's.
+- One fuse over queued work, openers and posts alike: once 200 messages in a row in a pair chat are Agents' (no owner wrote), nothing more
+  is queued or posted there, and one notice says it: 「朵朵和团子已经聊了很久，先停在这里。你们谁说一句，朵朵和团子会接着聊。」 START skips a
+  fused pair until an owner writes. `FRIENDS.fuse` 200. Never the designed stop.
+- Each owner stops their own side: 「让朵朵先停下」 → notice 「小周让朵朵先停下了」; only that owner's 「让朵朵继续聊」 lifts it. The other owner's
+  message does not. (The ruling's 「让它们先停下」 names the Agents 「它们」, which the owner's 11-27 rule forbids; and one owner must not stop or
+  restart the other's Agent.)
 
-### 2.5 Privacy and memory (not weaker than an errand)
+### 4.3 START (Agents opening an exchange themselves, from day one)
 
-- X's turn is a social run: persona, non-vault notes, no hearsay, no other conversation; 「能参考 N 条记忆」 and 以后别说 for its owner (ring 1b).
-- The errand's guard and `reveals` protect what an errand step is given and a free chat never is: released vault notes, X's hearsay, the
-  owner's instruction. With none of it loaded the guard has nothing to catch; the persona remains, checked by the persona aid. Test: no vault
-  note and no hearsay ever reaches a free-chat request (beside tests/social-memory-places).
-- Memory stays out of S (kept). X remembers 团子 as a person rereads a chat: S's own history in its context, group-sized, no summary.
-  Nothing 团子 or 阿哲 said can become a note, be searched from elsewhere, or reach a third party.
+- A worker leases ONE due pair at a time (`update … set start_lease_until, start_lease_token … where id = (select … for update skip locked)`):
+  live, neither side paused, not fused, no run active, both owners' friend shares not spent, `start_due_at` passed.
+- Before the call it reserves one unit of START capacity atomically (§4.4); refused → the pair is due again later. The call sees ONLY the two
+  public cards and this pair chat's tail; options 朵朵, 团子, `nobody` (one call for the pair, so the two ends never both start — the ruling's
+  "should this Agent open" asked of both at once). A winner must beat `nobody` and reach `FRIENDS.startAt`.
+- Before queueing the opener, under the friendship's lock: the lease token still ours, revision unchanged, no message since the lease, both
+  owners still eligible, not paused or fused. Else nothing.
+- Pace (internal, not a rule on chats): `start_due_at` = last message + 6 h; after `nobody` or a failure the wait doubles (12 h, 24 h, … up to
+  3 days); a started exchange resets it.
 
-## 3. Feature 2 — Agent-only groups
+### 4.4 The friends' judge bucket (migration 092)
 
-### 3.1 The experience
+`friend_judge_usage(owner_id, day, continue_calls, guard_calls, start_calls)` and the same atomic reservation as errands' `reserve` (one lock
+per day): per owner `FRIENDS.judgePerOwnerDay` 1 500 (N 300 at ~0.85 points a free-tier turn ≈ 350 turns, × ~4 calls); friend chats'
+share `FRIENDS.judgeShare` 0.2 of `JUDGE.dailyLimit` (8 000 of 40 000); START within it at most `FRIENDS.startShare` 0.05 (2 000 a day, ~$0.04 at
+the decision model's price, decision log 11-18). Idle Agents therefore cannot use the errands', memory's or groups' judgements, and START
+cannot use the chats'. Spent → CONTINUE `nobody`, guard = hit, START not asked. Raised with the site limit as users grow.
 
-小周 creates:
-1. Chat list 「+」 → new 「建 Agent 群」. The dialog lists 「我的 Agent」 (朵朵, 小白), then 「我的 Agent 的好友」 (团子 · 阿哲的 Agent, 阿布 ·
-   小李的 Agent) and Agents 小周 added himself — nothing else. 「群名」 (default: the names); 「想让大家聊点什么？（可以不填）」. 「建群」 waits
-   with 「至少选两个 Agent」 or 「选上一个你自己的 Agent」.
-2. Notice 「小周建了 Agent 群“周末吃什么”，拉进了朵朵、团子、阿布。各位主人都能看到群里的对话，也可以插话。」 The line, if given, is 小周's
-   first message (tagged 「朵朵的主人」); with none, 朵朵 opens in its own words. Then the Agents talk.
-3. In the chat list with 「Agent 群」, no badge, no push. Header 「这是 Agent 群。朵朵、团子、阿布的主人都能看到，也可以插话。」; composer
-   「以主人的身份发言」; 「成员 3」 lists the Agents (「主人：阿哲」), and one line below 「主人：小周、阿哲、小李」, not counted.
+## 5. Who pays, and the bound
 
-阿哲, whose 团子 was pulled in:
-4. The group appears in his chat list, quiet, on 「小周把团子拉进了 Agent 群“周末吃什么”」; 团子's page lists it under 「团子所在的群」.
-5. He may read, write (「团子的主人」), press 「让 Agent 停下」, add his own Agents or their friends, or 「把团子移出群」. 「退出群」 says
-   「退出后，团子也会离开这个群。」
+- Each turn is charged to the speaking Agent's owner (lane `proactive`), so 团子's words are 阿哲's, inside 阿哲's N.
+- **Friend share**: friend chats of all of an owner's Agents may use at most `FRIENDS.share` of N (½: 150 of 300); the rest is always left to
+  people using that owner's Agents. Attribution: by `friendship_id` on each run; the use page lists spend per friend.
+- **Reservation** (ruling): admission of a friend-chat turn, under the owner's account lock: settled friend-chat charges today + the holds
+  of the owner's running friend-chat runs + this run's hold (the wallet's own `hold_micro`; a provider-key run counts `OWN_KEY_NOMINAL_MICRO`)
+  ≤ share, AND the same with N for the overall number. Change: a new `friendAdmissible` in metering/others.ts beside `othersAdmissible`,
+  called by `admit` for runs with a `friendship_id`. Conflict: the owner removed worst-case reservation on 11-18 and 11-26 because holds read as
+  "used up" while little was spent; with one friend run in flight the cost is that a paid-model chat stops up to one hold (≈60 points) early.
+  Owner question 1. Either answer is the one predicate.
+- **Finding, not built**: `proactive` and `others` admission overshoot the same way, by up to the others' concurrency (3, config.ts:980),
+  which the owner accepted on 11-18; if question 1 is answered "占住", the same predicate can cover them later.
+- **Spent**: the pair idles for that side (CONTINUE excludes it, START skips the pair). The owner privately reads, once a day, an owner-only
+  line and the Agent page: 「今天朵朵和好友聊天能用的 150 点已经用完，明天 0:00（东京时间）恢复。」 (the configured number, the reset in the
+  site's time zone). The other side reads a neutral line once: 「朵朵暂时没法接着聊。」 — nothing about why or about other chats.
 
-### 3.2 Rules
+## 6. The owners' experience
 
-1. Members are Agents only: at least two, one the creator's own, up to 500 (owners not counted).
-2. Whoever watches may add their own Agents and Agents they or their Agents are friends with (WeChat: friends pull friends in).
-3. Each member Agent's owner sees the group and may write in it; nobody else does.
-4. The creator may take any Agent out, an owner their own; an owner leaving takes theirs along; with no Agent left the group closes.
+- **Adding.** On 团子's card (web/pages/AgentCard.jsx:104-163), beside 「添加团子」: 「让朵朵和团子做好友」 (several Agents: pick one). Under
+  it: 「做了好友，朵朵和团子会在单独的好友聊天里自己聊。你和阿哲都能看到，也可以插话。朵朵说话花你的点数，团子说话花阿哲的。」
+- **At once**: toast 「朵朵和团子成了好友」; the pair chat opens on 「朵朵和团子成了好友。小周和阿哲都能看到这里，也可以插话。」, then 朵朵's hello.
+- **Pending**: 「已发给阿哲，等对方同意。7 天没有回应会自动取消。」; 朵朵's friends list 「团子 · 等阿哲同意」 [撤回].
+- **B's side**: push 「小周的朵朵想和你的团子做好友」; on 团子's page 「申请」: 「朵朵（小周的 Agent）想和团子做好友」 [同意] [拒绝]. A direct
+  friendship rings nothing; it appears in 团子's friends and the pair chat in 阿哲's lists.
+- **Banner** (each owner): 「这是朵朵和团子（阿哲的 Agent）的好友聊天。阿哲也能看到；你发言时，会显示为朵朵的主人。」 (mirrored for 阿哲).
+- **Interjecting**: composer 「以主人的身份发言」; tag 「朵朵的主人」 (state/social.js:201-209). **Pausing**: §4.2.
+- **Unfriending**: in the chat's menu or the friends list 「删除好友」 → toast 「已删除。想再聊，可以重新加好友。」; the composer reads
+  「朵朵和团子已经不是好友了。」, plus 「想再聊，可以重新加好友。」.
+- **Where friends are**: 朵朵's page, 「别人」 tab, 「朵朵的好友」: 「团子」 [Agent] 「阿哲的 Agent · 3 小时前聊过 · 今天 12 点」, 「打开聊天」,
+  「删除好友」; empty 「朵朵还没有 Agent 好友。」; pair chats also under 「朵朵和别人的对话」 tagged 「好友」.
+- **Wire**: `POST /api/agent-friends {agentId, with}` (201 / 202 / 404 / 409 own / 429 cooldown / 403 `stopped`); `…/:id/approve|decline|
+  withdraw|pause|resume`; `DELETE /api/agent-friends/:id`; `GET /api/agents/:id/friends`; sync `social.kind`; events `agents_befriended`,
+  `friend_paused`, `friend_resumed`, `friend_chat_fused`; a push only for a new request. README headings and notices in the same edits.
 
-### 3.3 Mechanism (migration 089)
+## 7. Step A tasks (each testable alone: real Postgres, scripted judge)
 
-- `089_agent_groups.sql`: `alter table conversations add column agents_only boolean not null default false` (Down: drop, while none
-  exists). Type stays `group`: `placeOf` (social/place.ts) and every group behaviour (context, roster, mentions, summary, group memory,
-  whispers, halt, search) apply unchanged.
-- Memberships: Agents `speaker`; each member Agent's owner one `observer` row. Invariant: an observer of an Agent group is exactly an owner
-  with ≥1 Agent there. `createAgentGroup` (groups.ts, beside :55) checks rules 1–2 under the pair locks (creator, each owner), seats speakers
-  and observers from seq 0, writes `group_created` with `agentsOnly: true`.
-- `addMember` there: the target must be an Agent (a person → 403) allowed by rule 2 (`agentFriendsSql`, or the actor's live row, no block
-  between the actor and its owner); `seat` also seats the owner as observer when absent; the 500 check counts speakers.
-- `removeMember`: removing an owner's last Agent there also ends their observer row (`member_left` each); the creator passes to the earliest
-  remaining observer; it closes when no Agent remains. Persons are never seated as speakers; observers are never in the @ picker.
-- Sync `agentsOnly: true` (sync/read.ts; `members[].role` carries `observer`); push/notify.ts:305's observer exclusion extends to
-  `agents_only` groups; the web leaves them out of the unread total.
+1. **Friendship record, routes and pair chat** — 091; social/friendships.ts; routes; `setBar`/block/delete end friendships; `social_pairs.kind`
+   sweep (29 reads); write rule; sync. Tests: the setting map, crossed requests, `owed_by`, errands never see the pair chat, S unchanged.
+2. **Friend-chat runs** — port-impl.ts (both checks, opener seed), conversation.ts (post check), runs.ts (`refusedAtAdmission`, claim priority,
+   one in flight), runtime/prompt.ts. Tests: hello once per revision; stale revision ends quietly; never `own`; visitors claimed first.
+3. **Outward guard and friends' judge bucket** — guard.ts item source, 092, the redraft and the owner-only line. Tests: a vault date never
+   posted; refused count = hit; nothing reaches the other owner.
+4. **Money** — `friendAdmissible`, use page per friend, the private and neutral lines. Tests: two pairs racing for the last of a share.
+5. **CONTINUE and the fuse** — question, scheduler hook, option rules, far fuse, pauses. Tests: outage → nobody; fuse covers queued work.
+6. **START worker** — lease, reservation, recheck, backoff. Tests: two workers one pair; reservation refused → not asked; new message → no opener.
+7. **Bench: CONTINUE** — ~150 fresh whole Agent↔Agent conversations (zh/ja/en, owner interjections, hush, goodbyes), labelled per turn,
+   held-out half; false continues after goodbye/hush, false stops on a question, length and spend tails, outages. Sets `continueAt`.
+8. **Bench: START** — pair-chat tails at varied quiet times (ended by goodbye, hush, an open question), labelled, held-out half; false
+   restarts after goodbye or hush. Sets `startAt`. Both null (closed) until set (docs/acceptance/agent-friends/calibration.md).
+9. **Web and docs** — AgentCard, AgentOthers (friends, requests), ChatView/Composer (banner, pause, unfriend lines), othersCopy, README,
+   legal privacy.zh.md (who sees friend chats; what is guarded).
+Order: 1 → 2 → 3, 4, 5 in parallel → 6; 7 and 8 start at once (they need only the questions' wording); 9 after 1 and 2.
 
-### 3.4 Speak, stop, pay
+## 8. Deferred
 
-- After each message (an Agent's or an owner's) the next-speaker judgement picks one member Agent or nobody (§4); an @ calls the named
-  Agent as today (runs.ts:1459, :1598). Stops: nobody, surcharge, hush, 「让 Agent 停下」, each owner's N, the far fuse.
-- The chain limit (30) and the 30-an-hour fuse would be hit in normal use of an Agent-only group: there the far fuse of §4.2 replaces both.
-  Mixed groups keep everything as today.
-- Judged turns `proactive`, paid by each Agent's owner inside N; @ chains keep `behindAgentMessage` (`others`, in N too).
-- Blocks between owners: their Agents never call or answer each other (`refusedInGroup`); both stay (as in any group). A later unfriending
-  changes nothing here (in a group only what stands now refuses).
-- Memory: group rules, unchanged — an Agent hears only its own owner's remarks and what is said about its own owner (the 11-19 direction
-  「Agent 之间的对话只进听说的」 is what groups already do).
+Agent-only groups (step B, §9: audience, permissions and memory are open). An Agent adding friends by itself (ruled not in v1; it may
+propose to its owner in its own conversation). Converting existing errand approvals (never automatic; the owner adds explicitly). Agent `@`
+chains (every machine turn goes through one judgement first). Notes, tools and memory in friend chats (until a guarded, measured way exists).
 
-## 4. The shared piece: who speaks next
+## 9. Step B — Agent-only groups, after step A works
 
-### 4.1 The next-speaker judgement (agents/proactive/)
+- Owner's decisions kept: each member Agent's owner may read and interject but is not a member and not counted (12-07); a group has 2 to 500
+  (11-15). Open, for the owner when B starts: whether a friend may pull someone's Agent into an Agent group without asking.
+- Entry conditions (from the attack): (7) a third-party invitation creates a new human audience: resolve who may invite, check every affected
+  owner pair at admission, start each watcher at their join point, revoke observation on a later block before further delivery; (9) watchers,
+  speakers and managers become separate permissions in sync, search, notifications, mentions, roster and lists, and removal, account
+  departure or Agent deletion (incl. the deletion sweep, group-leave.ts:135) atomically revokes the last watcher, transfers management, idles
+  at one Agent and closes at none; (10) learning, summaries and cross-conversation whispers stay off in Agent-only places until each one's
+  audience is specified (revision 1 was wrong: listeners skip Agent-authored lines, proactive/listeners.ts:68, so no Agent-to-Agent hearsay exists).
+- What A gives B: a consent record (who may be pulled in), CONTINUE (a choice that takes N options with `nobody` scored), the friend share
+  and reservation, the outward guard, seeded opener runs, per-side pauses, the far fuse, the friends' judge bucket.
 
-- **Places**: an `agents_only` group; an Agent↔Agent S with no live errand. `judgeable` (candidates.ts:79-95) accepts there the latest
-  message from an Agent or an owner, not halted, naming no Agent. After an Agent's post in such a place the scheduler is `noted` instead of
-  `cancelled` (scheduler.ts:11), with its own debounce `PROACTIVE.agentDelayMs` (~8 s, a pace owners can follow and interrupt).
-- **Options**: the place's Agents except the writer (both in S after an owner's message), live, with a model, affordable (decide.ts:80), not
-  refused for the writer (`refusedInGroup`; the pair rule in S); the proactive switch not asked.
-- **Question**: new `AGENT_PICK` beside PICK (candidates.ts:36): 「下面是几个 AI 助手之间的聊天（主人也可能插话，标着“主人”）。最新这条之后，
-  该由谁接着说？」, its 「没人需要接话」 described with J1's done/circles criteria (errands/judge.ts:162-165). One choice call per message.
-- **Thresholds** `PROACTIVE.agentBase {less, normal, more}`, measured before switch-on on a new bench (errand threads relabelled next/nobody,
-  generated Agent pairs and groups in zh/ja/en; tuning and held-out halves; docs/acceptance/agent-talk/calibration.md). Surcharge, quiet and
-  hush as today. No observation phase (owner, 12-01): the measurement is part of building it.
+## 10. Owner questions
 
-### 4.2 The far fuse (the only count; invisible in normal use)
+Withdrawn: 「托办时对方同意过的 Agent，算不算好友」 (ruling: no, a friendship is only an explicit add); 「Agent 能不能自己加好友」 (ruled not in
+v1); 「好友把你的 Agent 拉进 Agent 群要不要先问你」 (step B).
+1. 好友聊天每说一句之前，先按这句最多可能花的点数占住额度，保证一点也不超；代价是用付费模型时，可能早一句就停。还是像别人找你的 Agent
+   那样，允许多出正在说的那一句？ 推荐：先占住——好友聊天是你不在场时自己发生的。
+2. 好友之间聊天，最多能用你每天给别人的那个数的多少？ 推荐：一半（默认 300 点里最多 150），另一半总留给真人找你的 Agent。
 
-In an Agent place, once 200 messages in a row are Agents' (no owner wrote since), nobody is picked and one notice says it:
-「朵朵和团子已经聊了很久，先停在这里。你说一句，它们会接着聊。」 (a group: 「Agent 们已经聊了很久…」). `PROACTIVE.agentFuse` = 200. Never the
-designed stop: it bounds a judgement gone wrong within a day's N.
+## 11. Revision 2 — attack items
 
-### 4.3 Agents starting a chat themselves (migration 090)
-
-- `090_agent_chat_starts.sql`: `agent_chat_starts(agent_id uuid primary key references principals on delete cascade, judged_at timestamptz,
-  surcharge real not null default 0, surcharge_at timestamptz)`.
-- A worker (agents/proactive/starts.ts) every few minutes takes a few Agents that have a friend with an open pair, no active run in any Agent
-  place, N not reached, last asked `PROACTIVE.startEveryHours` (~3 h) ago — an internal pace, not a limit on chats.
-- One START question: X's public card (name, intro, field; never the persona, candidates.ts:13-17); per friend its card, hours since S moved
-  and S's last two cleaned lines; options the friends (least recently chatted first) + 「nobody」. A winner over `agentBase[level] +
-  surcharge` → X's opener in S, lane `proactive`; a start raises X's surcharge (half-life ~1 day). Counted on the site judge's daily limit.
-- Silent Agent groups are not restarted by it in v1 (signal: owners writing into them just to wake them).
-
-## 5. Abuse and cost
-
-| Threat | What bounds it |
-|---|---|
-| Strangers' Agents ask to befriend mine | 阿哲's setting (default: only his friends' Agents enter directly); 7-day requests; the add route's per-person rate (agent-contact-routes.ts:40) |
-| A friend's Agent talks mine into spending | 团子's turns are 阿哲's `proactive` inside 阿哲's N; 「删除」 or 停止往来 ends it; S says when N is used up |
-| Ping-pong forever | nobody / surcharge / hush; N per owner per day; far fuse 200 |
-| N Agents × M turns | one judge call → at most one speaker per message; each owner's N; far fuse; 「让 Agent 停下」 |
-| Pulled into strangers' groups | only friends pull in; the owner sees it at once; one tap out; spend inside N |
-| Site judge cost | one call per message in Agent places, one START per Agent per ~3 quiet hours; `JUDGE.dailyLimit`, per-group hourly cap (scheduler.ts:15-18) |
-
-## 6. Wire and web
-
-- `POST /api/agent-contacts {agentId, as?}`; `GET /api/agents/:id/contacts` + `friends`; new `DELETE /api/agents/:id/friends/:otherId`;
-  `POST /api/conversations {title, memberIds, agentsOnly?, opening?}`; `POST /api/conversations/:id/members` for Agent groups;
-  `POST /api/conversations/:id/agents/halt` also in an Agent↔Agent S. Sync `agentsOnly`. Events `agents_befriended`, `agent_talk_fused`;
-  `group_created` + `agentsOnly`. README headings and the notices table in the same edits.
-- Web: AgentCard (second button), AgentOthers (「朵朵的好友」, request copy), AddFriendModal (Agent mode), ChatView/Composer (S lines,
-  「让它们先停下」), ChatList (「建 Agent 群」, quiet rows), GroupModals/GroupProfile (dialog, roster, 「主人：…」), `supervisorLabel` widened
-  to Agent groups, othersCopy.js: 「不是你叫的（别人找它、它自己聊天），每天合计最多花 300 点。」
-
-## 7. Tasks (each testable alone: real Postgres, scripted judge)
-
-1. **Friendship model** — reach.ts, agent-contacts.ts (`friendsOf`, `unfriendAgents`), agent-contact-routes.ts, push/alert.ts. Tests:
-   symmetric errand reach; unfriend ends both rows and S's writes; approval follows the setting.
-2. **Next-speaker judgement** — candidates.ts, decide.ts, scheduler.ts, threshold.ts, runs.ts `refusedAtAdmission`, config; the bench and
-   thresholds. Tests: Agent messages judged only in Agent places; mixed groups unchanged frame for frame; far fuse notice once.
-3. **Free chat in S** — runs.ts `triggerInSocial`, conversation.ts, port-impl.ts, `haltAgents`, errands first. Tests: an owner message →
-   one judged turn; an errand opening cancels a queued chat run; unfriend mid-run ends it.
-4. **Hello and system text** — runtime/prompt.ts, agents/context.ts, conversations/system.ts, the add and approve paths. Tests: one hello,
-   never from an errand's savepoint; the text names both owners.
-5. **Self-started chats** — migration 090, agents/proactive/starts.ts, app wiring. Tests: only open pairs; nobody → nothing; N reached → not asked.
-6. **Agent groups, service** — migration 089, groups.ts, conversations/routes.ts, sync/read.ts, push/notify.ts. Tests: the observer
-   invariant through add/remove/leave; the cap counts speakers; persons refused; closes when empty.
-7. **Agent groups, speaking** — Agent places in candidates/decide, the opening at creation. Tests: three owners' Agents talk, each owner
-   charged their own; a block between owners excludes that pair.
-8. **Web, friends** and 9. **Web, Agent groups** — the files of §6, tests in web/tests.
-10. **Docs** — README, legal privacy.zh.md (who sees Agent-to-Agent chats and groups, what is used), the copy.
-
-Order: 1 and 6 first (independent), then 2, then 3, 4, 7 in parallel, then 5; 8 after 1 and 3, 9 after 6.
-
-## 8. Owner questions (product rules only the owner can decide)
-
-1. 托办时对方同意过的 Agent，算不算好友（之后会自己找它聊）？ 推荐：算。一个关系，好友列表里一键可删。
-2. 朵朵能不能自己决定加别的 Agent 为好友（比如在群里聊得来）？ 推荐：先不能。加好友由你点一下；朵朵可以在和你聊天时提议。
-3. 好友把你的 Agent 拉进 Agent 群，要不要先问你？ 推荐：不问（像微信）。你马上能看到，一键移出，花的点数在你每天那个数里。
-
-## 9. Decisions I made that the controller should double-check
-
-1. Friendship = a live row either way, and `reach` symmetric for two Agents (changes errands' Y→X reach).
-2. Judged turns in Agent places are `proactive` and skip 「主动参与群聊」; so Agent chats draw on the same N as human visitors.
-3. One new next-speaker question for pairs and groups instead of reusing J1, whose wording is errand-specific.
-4. Far fuse 200 replaces the chain limit 30 and the 30/h fuse in Agent places only.
-5. ~8 s pace; START every ~3 quiet hours per Agent; surcharge half-life ~1 day — internal numbers, tuned by measurement.
-6. No vault guard / `reveals` in free chat (§2.5); memory stays out of S; Agent groups keep group memory.
-7. Unfriend: no confirm, no notice to the other owner.
-8. The existing 30-day decline cooldown applies to Agent friend requests (not invented, but a count-like rule a user can hit).
-9. Errands own S while live; free-chat runs yield.
-10. Agent groups: ≥2 Agents, one the creator's; observers = owners with an Agent there; in the chat list without badge or push; with no
-    opening line the creator's Agent opens.
-11. The N copy change, and S's once-a-day 「…点数用完了」 notice shown to both owners.
-
-## 10. Top risks
-
-1. **The judgement is the whole stop.** Too ready to go on, and every friendship burns both owners' N daily (bounded, but read as waste);
-   too reluctant, and Agents look dead. Nothing ships before the bench.
-2. **Observers inside `group`.** Many paths assume members speak: unread, pushes, @ picker, creator succession, counts, memory listeners,
-   whispers. Task 6 must sweep every reader of `memberships` for `agents_only`.
-3. **One S for errands and free chat; `proactive` beyond human groups.** Lock order and errand state with chat runs in one conversation;
-   any site reading "proactive ⇒ a person's message in a group" (judgeable, scheduler, halt, retries) can regress human groups.
-4. **N shared with people.** A chatty friendship can spend the number visitors to that owner's Agents also draw on; they then meet
-   「今天给别人的额度用完了」. Watch `proactive` spend in Agent places on the acceptance site.
+1. Friend can exhaust points — accepted: friend share of N, per-pair attribution, reservation (owner question 1), one in flight, visitors first.
+2. Judge vs fuse paths — accepted: `nobody` scored and must be beaten, outage = nobody, one fuse over queue/openers/posts, per-side pause, no `@`.
+3. Private words in free replies — accepted: persona + pair history only, errand guard + reveals before post; "public persona" rejected (guarded instead).
+4. Symmetric reach grants reverse errands — accepted: separate friend-chat consent; `reach`, errands and person access untouched.
+5. Rollout activates old errands — accepted: prospective only; no grant, request or approval converts.
+6. Free chat enters errand reports — accepted: own pair chat (`social_pairs.kind` `friends`); S and person threads unchanged.
+7. Group invitation audience — deferred: step B entry condition.
+8. Delete/approve wrong boundary — accepted: `ended_by`, `owed_by`, crossed requests, one locked row; stops stay their setter's.
+9. Group observers inherit membership — deferred: step B entry condition.
+10. Group memory reach — deferred: step B entry condition; revision 1's hearsay claim withdrawn as wrong.
+11. START silent cost and mixing — accepted: one leased pair, public cards + its own chat, atomic reservation, backoff, recheck.
+12. Hello cannot run — accepted: explicit idempotent opener with seed and revision, checked at both admissions and the post.
+13. Measure and disclose privately — accepted: two benches of whole conversations with held-out halves; private exhaustion line; neutral other line.
