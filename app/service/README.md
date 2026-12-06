@@ -1330,7 +1330,7 @@ Every avatar change (people's too) raises `principals.avatar_version`.
 ### The Agent's look
 
 Design: `docs/design/2026-12-07-agent-look.md` (migration 089, `agent_looks`). One picture per Agent beyond its avatar, half-body
-or full-body, and (later tasks) one description of it that its replies to people draw on. The upload is never stored as
+or full-body, and one description of it that its replies to people draw on (In the prompt, below). The upload is never stored as
 given: the server decodes it (PNG, JPEG, WebP or GIF by its bytes; at most 40 megapixels; the first frame only; its EXIF
 orientation applied) and stores two still WebP files without any metadata (no EXIF, GPS included): `full` (long side at most
 1536) and `card` (at most 768). Every upload and removal raises the look's `revision` (never reused) and clears its
@@ -1356,6 +1356,22 @@ revision (a claim whose lease ran out before its call started may be claimed aga
 nothing for it (a save of the owner's text drops a job still queued or out); a removal or the Agent's deletion leaves a
 late result nothing to write to. A call that started and never ended is `failed` once its time and a minute are past.
 Each outcome is pushed to the owner's tabs (`agent`). Logs carry ids and outcome codes, never a description.
+
+**In the prompt** (`src/agents/runtime/prompt.ts` `lookPassage`; the gate is `lookHere` in `src/agents/port-impl.ts`, decided
+once as a run is prepared, from the run's own state read: no statement more). Only a reply to people is told of its Agent's
+look: in its owner's own conversation (also a `private` look; in the set-up, with no persona yet, last), in a person's
+one-to-one chat with it, and in a group when it answers at least one person's call (a reply nobody asked for counts: it is
+queued on a person's message alone). Never a greeting, a hello, a confirmation's reply or a told reply (`告诉他们`), no errand
+run (opening, step, Y's answer, extension, interim, final or late report, Y's end report — to an Agent or to a person), no
+Agent↔Agent chat, no group reply only Agents called, and nothing anyone is shown of another Agent: a roster carries names and
+intros only. Elsewhere than its owner's own conversation a `private` look is never told. The passage is a paragraph right
+after the persona: `LOOK_BEFORE`, the description, `LOOK_AFTER` (or `LOOK_NO_TEXT` alone while there is a picture and no
+text). The chat model never receives the picture. With no look, and in every run it is not told to, the system text is
+byte-identical to what it was. Cost, honestly (the service's estimate, one token per CJK character and per 3 Latin
+letters, times the model's ratio): 134 tokens fixed (40 with no text) plus the description's own weight — a typical
+paragraph of 100 to 300 Chinese characters is about 234 to 434 tokens in all; a long one grows with it, up to the far limit
+(a 20 000-character description would be about 20 134). It is in `systemTokens`, so it narrows the conversation's room as
+the persona does.
 
 #### `PUT /api/agents/:id/look`
 
