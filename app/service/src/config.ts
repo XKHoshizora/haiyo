@@ -216,6 +216,77 @@ export interface ToolsConfig {
 }
 
 /**
+ * Pictures in chat (`IMAGES`; design 2026-12-07, docs/design/2026-12-07-image-generation-in-chat.md §12; README "Agents and runs",
+ * Pictures): an Agent's chat model may be offered `generate_image` in a reply to a message ITS OWNER wrote; the service sends the
+ * prompt to ONE site image model and posts the picture as an attachment of the Agent's reply. A top-level variable, never a key of
+ * `TOOLS`: an older release parses `TOOLS` strictly and would refuse the start.
+ */
+export interface ImagesConfig {
+  /**
+   * The site switch: false (the default) — no reply is offered the tool, and no statement, prompt or wire differs from before the
+   * feature. True: the ledger is read (open reservations count in every owner's pots, a stored picture is resumed and reconciled),
+   * `/api/site` says the web build that draws pictures, and the tool is offered once the model below is priced (`imagesReady`).
+   */
+  enabled: boolean;
+  /** The one site image model. */
+  model: ImageModelConfig;
+  /**
+   * The most one request to the vendor may take, in ms (default 100 000: the worker abandons a tool at `AGENT_RUN_TIMEOUT_MS`, 120 s,
+   * so the adapter always ends first — design §5). A request is also cut at the reply's remaining time less `finalWordsMs`.
+   */
+  timeoutMs: number;
+  /**
+   * What a reply keeps for its final words after a picture, in ms (default 15 000, design §5): the adapter's limit is the reply's
+   * remaining time less this, and it stays this far under the worker's tool timer.
+   */
+  finalWordsMs: number;
+  /**
+   * The least time a request must be given, in ms: with less left of the reply nothing is reserved or sent (the model is told the
+   * picture was not made). Default 30 000 — a request given less would mostly end with its outcome unknown, which costs the site the
+   * picture and the owner nothing; the vendor documents complex prompts taking up to 2 minutes. To be retuned from measured times.
+   */
+  minTimeMs: number;
+  /**
+   * The site's money fuse (the operator's cost insurance, not a user rule): the most the site spends on pictures a site day, in USD,
+   * every dispatch counted at `model.costMicroUsd`, one of unknown outcome included. Null (the default): not set — the tool is not
+   * offered.
+   */
+  siteUsdPerDay: number | null;
+  /**
+   * The site circuit breaker on the shared key (design §9; in memory, one instance): drawing goes off for everyone for `openMs` when,
+   * of the last `window` dispatches, refusals and vendor errors are more than `share`, or when `refusals` safety refusals came within
+   * `refusalsWithinMs`. The defaults are the design's own example (20 % of 50; 10 refusals in 10 minutes; 30 minutes), to be retuned.
+   */
+  breaker: { window: number; share: number; refusals: number; refusalsWithinMs: number; openMs: number };
+}
+
+/** The site image model (`IMAGES.model`): what is called, and what one picture costs. */
+export interface ImageModelConfig {
+  /** Its id in the records and its label for owners (the settings line, the usage page); never its address or key variable. */
+  id: string;
+  label: string;
+  /** Who the prompt is sent to, named to owners (「画图描述会发给 {vendor}」). */
+  vendor: string;
+  /** The Image API's address (https; `{baseUrl}/images/generations` is posted to) and the variable that holds its key. */
+  baseUrl: string;
+  apiKeyEnv: string;
+  /** The upstream model name. */
+  model: string;
+  /** One size and one quality: a price a picture is honest for one of each (other sizes: design §15, Later). */
+  size: "1024x1024" | "1024x1536" | "1536x1024";
+  quality: "low" | "medium" | "high" | "max";
+  /**
+   * What ONE picture costs its owner, fixed, in micro-points (1 point = 1 000 000), and what it is estimated to cost the site, in
+   * micro-USD (the fuse's count). Both null by default: NOT SET — the operator sets them after measuring real generations (README
+   * "Pictures", Measuring the price), and until both are set the tool is not offered.
+   */
+  pointsMicro: number | null;
+  costMicroUsd: number | null;
+  /** Names the price in each record (`image_generations.price_version`): change it whenever `pointsMicro` changes. */
+  priceVersion: string;
+}
+
+/**
  * The web search's site settings (`TOOLS.web`; README "Agents and runs", Web search). Every field has a default, so a
  * `TOOLS` without `web` parses as before and the search stays off. The product owner's rules (2026-11-22): every lane,
  * every model; a search is part of the reply's cost, paid from the owner's points; no cap per owner — the points are the
@@ -349,6 +420,48 @@ const webSearchSchema = z
       maxResults: w.maxResults,
     };
   });
+
+/** The image model's own address (the vendor the owner chose: OpenAI's Image API) and the one variable its key is read from. */
+const IMAGES_BASE_URL = "https://api.openai.com/v1";
+const IMAGES_KEY_ENV = "IMAGES_API_KEY";
+
+const imagesSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  model: z
+    .strictObject({
+      id: z.string().min(1).max(64).default("gpt-image-2.5-sunburst"),
+      label: z.string().min(1).max(100).default("gpt-image-2.5-sunburst"),
+      vendor: z.string().min(1).max(40).default("OpenAI"),
+      baseUrl: z
+        .url()
+        .refine((u) => u.startsWith("https://"), "must be an https address")
+        .default(IMAGES_BASE_URL),
+      // Fixed, as the web search's: no setting can name another variable (a service secret, the database's address) and have it
+      // sent as the key. What was written is not repeated.
+      apiKeyEnv: keyVariable.refine((v) => v === IMAGES_KEY_ENV, `is fixed: the key is read from ${IMAGES_KEY_ENV} only`).default(IMAGES_KEY_ENV),
+      model: z.string().min(1).max(200).default("gpt-image-2.5-sunburst"),
+      size: z.enum(["1024x1024", "1024x1536", "1536x1024"]).default("1024x1024"),
+      quality: z.enum(["low", "medium", "high", "max"]).default("low"),
+      pointsMicro: z.number().int().min(1).max(1_000_000_000_000).nullable().default(null),
+      costMicroUsd: z.number().int().min(1).max(1_000_000_000).nullable().default(null),
+      priceVersion: z.string().min(1).max(40).default("1"),
+    })
+    .prefault({} as never),
+  timeoutMs: z.number().int().min(1000).max(600_000).default(100_000),
+  finalWordsMs: z.number().int().min(0).max(120_000).default(15_000),
+  minTimeMs: z.number().int().min(1000).max(600_000).default(30_000),
+  siteUsdPerDay: z.number().min(0).max(1_000_000).nullable().default(null),
+  breaker: defaulted({
+    window: positive(50, 10_000),
+    share: z.number().gt(0).max(1).default(0.2),
+    refusals: positive(10, 10_000),
+    refusalsWithinMs: z.number().int().min(1000).max(86_400_000).default(600_000),
+    openMs: z.number().int().min(1000).max(86_400_000).default(1_800_000),
+  }),
+});
+
+/** `IMAGES` unset: every default (off, nothing priced). */
+export const DEFAULT_IMAGES: Readonly<ImagesConfig> = Object.freeze(imagesSchema.parse({}));
 
 const toolsSchema = z.strictObject({
   enabled: z.boolean().default(true),
@@ -1022,6 +1135,8 @@ const envSchema = z.object({
   MEMORY: jsonVariable(memorySchema, memorySchema.parse({})),
   /** JSON object of what bounds a reply's tools (see ToolsConfig); every field optional, unset or empty: all defaults. */
   TOOLS: jsonVariable(toolsSchema, toolsSchema.parse({})),
+  /** JSON object of pictures in chat (see ImagesConfig); every field optional, unset or empty: all defaults (off, nothing priced). */
+  IMAGES: jsonVariable(imagesSchema, imagesSchema.parse({})),
   /** JSON object of what one owner's open holds may add up to (see HoldsConfig); unset or empty: the default. */
   HOLDS: jsonVariable(holdsSchema, holdsSchema.parse({})),
   /** JSON object of when an owner is reminded of the day's free allowance (see AllowanceConfig); unset or empty: the default. */
@@ -1261,6 +1376,8 @@ export interface Config {
   memory: MemoryConfig;
   /** What bounds a reply's tools. */
   tools: ToolsConfig;
+  /** Pictures in chat: the site switch, the one image model and its price, the fuse and the breaker. */
+  images: ImagesConfig;
   /** What one owner's open holds against a source may add up to. */
   holds: HoldsConfig;
   /** When an owner is reminded of the day's free allowance. */
@@ -1474,6 +1591,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     proactive: e.PROACTIVE,
     memory: e.MEMORY,
     tools: e.TOOLS,
+    images: e.IMAGES,
     holds: e.HOLDS,
     allowance: e.ALLOWANCE,
     whispers: e.WHISPERS,

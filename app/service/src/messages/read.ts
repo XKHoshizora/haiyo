@@ -7,6 +7,7 @@ import type { Built } from "../errands/basis.ts";
 import { toPersonBuilt } from "../errands/built.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
+import { picturesByAttachment } from "../images/records.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
 import { exactTs } from "../memory/write.ts";
 import { citesOf, foundOf, handedWebPages, lookupsOf, queriesOf, webCitesOf, webSourcesOf, type Cite, type MessageRef } from "./lookups.ts";
@@ -531,6 +532,23 @@ export async function toWireForReaders(
     if (r.refused && r.refused.length > 0) refusedFor.set(`${r.reader_id}|${r.id}`, r.refused);
     const coverage = coverageOf(r.coverage);
     if (coverage) coverageFor.set(`${r.reader_id}|${r.id}`, coverage);
+  }
+  // An Agent's reply that carries a picture (pictures in chat, design 2026-12-07 §6): what the picture cost, said in `via` to the owner
+  // of the Agent that drew it alone — read from the picture's record by its attachment, in one more query, only when a message here
+  // carries a picture at all (no message does until the switch has been on: the queries are otherwise the ones they were).
+  const pictured = msgs.flatMap((m) => {
+    const picture = m.kind === "text" && shownToAnyone.has(m.id) ? replyPictureOf(m.body) : null;
+    return picture === null ? [] : [{ id: m.id, attachmentId: picture.id }];
+  });
+  if (pictured.length > 0) {
+    const costs = await picturesByAttachment(q, pictured.map((p) => p.attachmentId));
+    for (const p of pictured) {
+      const cost = costs.get(p.attachmentId);
+      if (!cost) continue;
+      const key = `${cost.ownerId.toLowerCase()}|${p.id}`;
+      const via = viaFor.get(key);
+      if (via) viaFor.set(key, { ...via, picture: { points: formatPoints(cost.pointsMicro) } });
+    }
   }
   /** reader|message → what the run that posted a social reply could refer to, for the owner of the Agent that sent it. */
   const notesFor = await shownNotesOf(q, shown.rows, new Map(msgs.map((m) => [m.id, m.senderId])));

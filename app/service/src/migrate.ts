@@ -31,7 +31,7 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * a state milestone 1 cannot represent; 085, one provider with several interfaces; and 086, an errand to a person, whose Down refuses while a
  * person errand or a tagged message exists; 087, a person errand's held supplement, whose Down refuses while one is held on an open
  * errand; 088, what a notification shows; 089, the Agent's look, whose Down holds every look file for the sweep; 090, a person's
- * time zone); for any other the operator is told to read the file's Down.
+ * time zone; 093, pictures in chat, whose Down refuses while a picture's record is open); for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "073_others_columns_and_social_skeleton":
@@ -70,6 +70,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "087's Down REFUSES, saying how many and changing nothing, while a supplement of an errand to a person is held on an open errand (errand_extensions.held_text: A has not seen it posted or withdrawn) — post or withdraw it, or end the errand, first. Otherwise it drops errand_extensions.held_text, held_cited, held_run, hold_until with their check and index (a held text of an ended errand, never to be posted, goes with them) and agent_runs.errand_wrote_on (what a person thread's run was written on, read only by that run's own post). It must be undone before 086.",
   "090_account_timezone":
     "090's Down drops accounts.time_zone: every person's time zone (the one their client said last) is lost. The code before 090 tells every Agent the site's date and time (SITE_TIMEZONE) whoever it answers; this code on that schema reads UTC for everybody until 093 is applied again, and each client says its zone again at its next start. No other row changes. It must be undone before the migration right under it in migrations/.",
+  "093_image_generations":
+    "093's Down REFUSES, saying how many and changing nothing, while a picture's record is open (image_generations in state reserved, dispatched or stored: a reservation on its owner's points, or a picture not yet posted) — start the service once with this code, whose start-up reconciliation closes every open record, then undo. Otherwise it drops the tables image_generations and image_days: every picture's record is lost (what it cost, the usage page's recent pictures, the 画图 line under a reply, the label a later reply reads) with the site's daily picture counts. The pictures themselves stay as attachments of their messages, and what was charged stays in free_usage and balance_ledger. The code before 093 shows a reply that carries a picture as its words only. It must be undone before the migration right under it in migrations/.",
 };
 
 /**

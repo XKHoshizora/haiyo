@@ -17,7 +17,8 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { foundOf, lookupsOf, queriesOf, type Cite, type LookupFields, type MessageRef } from "../messages/lookups.ts";
 import { acknowledgementTxn, postingRun } from "../messages/read.ts";
-import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
+import { capture, lockStored, pictureRef } from "../images/records.ts";
+import { insertMessage, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
 import { MESSAGE_TEXT_MAX } from "../messages/send.ts";
 import { exactTs, lockRoom } from "../memory/write.ts";
 import { placeOf } from "../social/place.ts";
@@ -297,6 +298,53 @@ export interface AgentReply extends LookupFields {
 }
 
 /**
+ * The picture a reply carries to its post (pictures in chat, design 2026-12-07 §5, §6): the record the run's tool call stored
+ * (images/records.ts) and its unlinked attachment, as the port kept them (port-impl.ts `RunFlags.picture`), with what its capture
+ * needs — the allowance's size and the site's day (`config`), and the moment of the post (`now`: the day whose allowance pays).
+ */
+export interface CarriedPicture {
+  recordId: string;
+  attachment: AttachmentRef;
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone">;
+  now: Date;
+}
+
+/**
+ * A stored picture posted ALONE as its run's reply (design §5, "Recovery resumes the record"): the run was lost after its picture was
+ * stored — a crash, a stop of the service, the stale-run sweep — so there are no words to post, and the picture the owner asked for
+ * (and whose request the site has paid) is not thrown away. In the transaction that ends the run (port-impl.ts `recoverRun`), which
+ * holds the run's conversation row, its Agent's row (`agent`) and the run's own (`run`: read under its lock, still `running`), with
+ * the record's row locked by the caller (`record`: `stored`). Posted only where the run's own post would be: the run not interrupted,
+ * its Agent neither deleted nor paused, still a member of the run's conversation when that is a group, never in a social conversation,
+ * and — in a group — a call it answers still standing (`standingCalls`). Then the message `{text: "", attachment}` under the run's id
+ * (`client_txn`: one reply per run, as any) and the capture, as `postAsAgent` makes them. Null, storing and charging nothing, when it
+ * may not be posted: the caller discards the record. It calls nobody (no words, no mention) and quotes nothing.
+ */
+export async function postPictureAlone(
+  t: Tx,
+  agent: AgentRow,
+  conversationId: string,
+  run: { id: string; interrupted: string | null },
+  record: { id: string; attachmentId: string | null },
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone">,
+  now: Date,
+): Promise<StoredMessage | null> {
+  if (record.attachmentId === null || run.interrupted !== null || agent.deleted || agent.paused) return null;
+  const own = conversationId === agent.conversationId;
+  if (!own) {
+    if (!(await currentMembership(t, conversationId, agent.id))) return null;
+    if ((await placeOf(t, conversationId, agent)) === "social") return null;
+    if ((await standingCalls(t, run.id)).none) return null;
+  }
+  const file = await t.query<{ id: string; name: string; size: string; mime: string }>("select id, name, size, mime from attachments where id = $1 and message_id is null and inline", [record.attachmentId]);
+  const f = file.rows[0];
+  if (!f) return null;
+  const message = await insertMessage(t, conversationId, agent.id, "text", { text: "", attachment: pictureRef({ id: f.id, name: f.name, size: Number(f.size), inline: true, mime: f.mime }) }, run.id);
+  await capture(t, config, record.id, message.id, now);
+  return message;
+}
+
+/**
  * The one way an Agent's reply becomes a message: under `lockAgent` on the
  * run's conversation — its row, then the `agents` row, which pause and delete lock too — so once a pause or delete has
  * committed, nothing more is posted: 409 `agent_paused` / `agent_deleted`, also for a run that pause or delete marked
@@ -386,6 +434,7 @@ export async function postAsAgent(
   built?: Built,
   step?: StepPost,
   routed?: RoutedPost,
+  picture?: CarriedPicture,
 ): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended" }> {
   if (!(built ?? BUILT).steps) routed = undefined;
   // A run that serves an errand (`errand_id`, written once with its row): its post takes the conversation's row, then BOTH of its
@@ -536,9 +585,14 @@ export async function postAsAgent(
   const thoughtCut = reply.truncated || thought.length > REASONING_MAX;
   if (mark !== null) reasoning = withoutMarkPlaced(reasoning, mark, [], thoughtCut, refs !== null, refs?.webOffered === true).text.trim();
   const text = placed.text;
+  // The picture the reply carries (pictures in chat, design 2026-12-07 §5: "a picture is a reply by itself"): its record, `stored`
+  // and naming this file, its row locked from here to the commit — so nothing else captures or discards it meanwhile. Never on an
+  // acknowledgement, an errand's turn or a social reply (the tool is offered to none of them). A record that is no longer stored
+  // carries nothing: the reply is posted as one without a picture.
+  const carried = picture !== undefined && !ack && claim === null && !social ? await lockStored(t, picture.recordId, picture.attachment.id) : null;
   // In a group a reply with no visible text shows its members nothing, whatever it thought: nothing is posted. In its own
-  // conversation a proposal is something to show (its card), with no text.
-  if (!hasVisibleText(text) && proposalId === null && (!own || automatic || !hasVisibleText(reasoning))) return null;
+  // conversation a proposal is something to show (its card), with no text. A reply that carries a picture is posted whatever it says.
+  if (!hasVisibleText(text) && proposalId === null && carried === null && (!own || automatic || !hasVisibleText(reasoning))) return null;
   // Milestone 2, R2 (D6): a lifted step posts only the very text its checks were run on (`turnText`, the same rules); any other → nothing
   // posted, marked as a moved basis (`notes_changed`: regenerated once, port-impl.ts `errandAfterEnd`).
   if (step !== undefined && claim !== null && text !== step.text) {
@@ -546,7 +600,7 @@ export async function postAsAgent(
     return { refused: "errand_ended" };
   }
 
-  const body: MessageBody = { text };
+  const body: MessageBody = carried !== null && picture !== undefined ? { text, attachment: pictureRef(picture.attachment) } : { text };
   if (reasoning !== "") body.reasoning = reasoning;
   if (reply.stopped) body.stopped = true;
   if (truncated) body.truncated = true;
@@ -625,6 +679,9 @@ export async function postAsAgent(
   // those they can see, messages/read.ts) — where a link can be drawn, in its plain and its rendered text alike.
   Object.assign(body, citedFields(text, placed.cites, refs, read.mentions ?? []));
   const message = await insertMessage(t, conversationId, agentId, "text", body, runId, read);
+  // Its picture, captured HERE, in the transaction that stores the message: the attachment linked to it and the quote charged, once
+  // (images/records.ts `capture`). Anything that fails from here on rolls the message back with the charge.
+  if (carried !== null && picture !== undefined) await capture(t, picture.config, carried.id, message.id, picture.now);
   // (P4, N3: X's post on a person thread carries the errand's tag, as its opening did.)
   if (claim?.person === true) {
     await tagMessage(t, message.id, claim.errandId);

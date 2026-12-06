@@ -573,6 +573,11 @@ const wireShape = {
       proactive: z.literal(true).optional(),
       /** Present only when its run searched the web (agents/tools/web): how many searches its `points` include. */
       webSearches: z.number().optional(),
+      /**
+       * Present only on a reply that carries a picture the owner was charged for (pictures in chat): what the picture cost, in points —
+       * its own amount, NOT in `points` (which is the reply's model and searches).
+       */
+      picture: z.object({ points: z.string() }).optional(),
     })
     .optional(),
   /**

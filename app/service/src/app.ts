@@ -1,3 +1,5 @@
+import { openCount, reconcile as reconcilePictures } from "./images/records.ts";
+import { ledgerOn, MIN_WEB_BUILD_PICTURES } from "./images/settings.ts";
 import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyRequest, type FastifySchema } from "fastify";
 import {
@@ -496,7 +498,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // Registered after the db's close hook: hooks run last-in first-out, so the timer stops (and a run in
   // flight finishes) before the pool closes.
   const sweeper = startSweeper({
-    run: () => runSweep(deps, config, app.log),
+    // (Pictures in chat: while the ledger is read, a picture a `stored` record still holds is not swept.)
+    run: () => runSweep(deps, config, app.log, undefined, { keepStoredPictures: agentPort.ledger }),
     intervalMinutes: config.sweepIntervalMinutes,
     ...(options.sweepInitialDelayMs === undefined ? {} : { initialDelayMs: options.sweepInitialDelayMs }),
     log: app.log,
@@ -682,7 +685,12 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // worker's runs.
   const draftRuns = new Set<string>();
   const staleRunSweep = {
-    run: (): Promise<number> => sweepStaleRuns(agentPort, deps.db, config, app.log, (id) => agentWorker.isWorking(id) || draftRuns.has(id) || memoryRuns.has(id)),
+    run: async (): Promise<number> => {
+      const released = await sweepStaleRuns(agentPort, deps.db, config, app.log, (id) => agentWorker.isWorking(id) || draftRuns.has(id) || memoryRuns.has(id));
+      // Pictures in chat: with the ledger read, whatever is open of runs that are gone is closed and released (images/records.ts `reconcile`).
+      if (agentPort.ledger) await reconcilePictures(deps, app.log).catch((err: unknown) => app.log.warn({ code: (err as { code?: string }).code }, "pictures: reconciliation failed; the next sweep runs it again"));
+      return released;
+    },
   };
   app.decorate("staleRunSweep", staleRunSweep);
   // The errands' sweep (lane A builds `deps.errands.sweep`, src/errands/sweep.ts): one at a time — a run while one is under way joins it —
@@ -718,8 +726,15 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   let staleTimer: { stop(): Promise<void> } | undefined;
   app.addHook("onReady", async () => {
     // (Errands milestone 2, S0b: recovery queues under the same `built` as the port and the sweep — the constants.)
-    const recovered = await recoverRuns(deps.db, config, app.log, undefined, deps.built);
+    // Pictures in chat (design 2026-12-07 §5, §10): the picture ledger is read while `IMAGES.enabled` — and by a start that finds
+    // records an earlier run with the switch on left open (a rollback of the switch keeps capture, recovery and reconciliation): one
+    // count, which is 0 on a schema without the table. Then recovery posts a stored picture where it still may, and reconciliation
+    // closes and releases whatever is left open of runs that are gone.
+    const pictures = ledgerOn(config) || (await openCount(deps.db)) > 0;
+    agentPort.ledger = pictures;
+    const recovered = await recoverRuns(deps.db, config, app.log, undefined, deps.built, pictures, deps.blobs);
     if (recovered > 0) app.log.info({ recovered }, "agent runs left running by the previous start were recovered");
+    if (pictures) await reconcilePictures(deps, app.log).catch((err: unknown) => app.log.warn({ code: (err as { code?: string }).code }, "pictures: the reconciliation at start failed; the stale-run sweep runs it again"));
     if (errandsSweepsItself) sweepErrands();
     // Conversations with replies nobody has reviewed yet, and groups with flags nobody has acted on (a restart delays a review, never loses it), wait for their quiet again.
     const armed = (await memory?.resume()) ?? 0;
@@ -832,13 +847,21 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       schema: {
         params: z.object({}),
         querystring: z.object({}),
-        response: { 200: z.object({ mailDelivered: z.boolean(), termsRequired: z.boolean(), attachmentsPerMessage: z.number().int() }) },
+        response: { 200: z.object({ mailDelivered: z.boolean(), termsRequired: z.boolean(), attachmentsPerMessage: z.number().int(), minWebBuild: z.number().int().optional() }) },
       },
     },
     // `termsRequired`: whether registration asks for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`).
     // `attachmentsPerMessage`: the switch `ATTACHMENTS_PER_MESSAGE` (1 or 10; design 2026-12-01 §3, step 1) — what the album route
     // (messages/routes.ts) takes. A web tab reads it on every sync connect and on any refusal of the album route.
-    async () => ({ mailDelivered: config.mailMode === "resend", termsRequired: config.legal.required, attachmentsPerMessage: config.attachmentsPerMessage }),
+    // `minWebBuild`: only while pictures in chat are on (`IMAGES.enabled`; design 2026-12-07 §10) — the oldest web build that draws a
+    // reply's picture (images/settings.ts); a tab older than it reloads itself at load and at each reconnect. Absent otherwise: the
+    // answer is what it was.
+    async () => ({
+      mailDelivered: config.mailMode === "resend",
+      termsRequired: config.legal.required,
+      attachmentsPerMessage: config.attachmentsPerMessage,
+      ...(ledgerOn(config) ? { minWebBuild: MIN_WEB_BUILD_PICTURES } : {}),
+    }),
   );
 
   // Apple's universal-links file: its own route, so the web client's wildcard never answers it with the page.

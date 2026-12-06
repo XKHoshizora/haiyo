@@ -1,3 +1,4 @@
+import { ledgerOn } from "../../../images/settings.ts";
 import { MICRO_PER_POINT, siteDay } from "../../../accounts/store.ts";
 import type { Config } from "../../../config.ts";
 import type { Db, Tx } from "../../../db.ts";
@@ -162,7 +163,7 @@ export async function recordSearchCost(db: Db, held: HeldSearch, actual: bigint 
  */
 export async function holdSearch(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "tools" | "others">,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "tools" | "others"> & Partial<Pick<Config, "images">>,
   o: {
     run: { id: string; ownerId: string; conversationId: string };
     agent: Pick<AgentRow, "id" | "conversationId" | "chainBudgetMicro">;
@@ -195,7 +196,7 @@ export async function holdSearch(
   // A reply somebody other than the owner caused: while others' use of the owner's Agents today is below the owner's one number.
   if (o.lane.lane !== "own" && !(await othersAdmissible(t, config, o.run.ownerId, now))) throw new SearchRefused("lane_budget");
   const { pots } = await lockPots(t, config, o.run.ownerId, now);
-  if (tool(pots, await readParts(t, o.run.ownerId), { run: o.run.id, cls: "AB", x: price }) === null) throw new SearchRefused("no_points");
+  if (tool(pots, await readParts(t, o.run.ownerId, null, ledgerOn(config)), { run: o.run.id, cls: "AB", x: price }) === null) throw new SearchRefused("no_points");
   // Last of the rows it takes: the site's (see above).
   const day = siteDay(now, config.siteTimezone);
   const estimate = BigInt(web.costMicroUsdPerSearch);
