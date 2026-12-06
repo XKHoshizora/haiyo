@@ -71,7 +71,8 @@ final class NotificationIdentityTests: XCTestCase {
             payload(from: ["id": senderID, "name": String(repeating: "字", count: 65)]),
             payload(from: ["id": senderID, "name": "阿哲", "avatar": 7]),
             payload(group: "群"),
-            payload(group: ["name": "群", "members": 2]),
+            payload(group: ["name": "群", "members": 0]),
+            payload(group: ["name": "群", "members": -3]),
             payload(group: ["name": "群", "members": "12"]),
             payload(group: ["name": "群", "members": NSNumber(value: true)]),
             payload(group: ["name": "群"]),
@@ -80,6 +81,40 @@ final class NotificationIdentityTests: XCTestCase {
         for info in bad {
             XCTAssertNil(NotificationIdentity.parse(info, host: host), "\(info)")
         }
+    }
+
+    /// A group keeps its count after people left: it can be under 3 (the service, 2026-12-06), and it is still a group.
+    func testAGroupThatPeopleLeftIsStillAGroup() throws {
+        for members in [1, 2] {
+            let identity = try XCTUnwrap(NotificationIdentity.parse(payload(group: ["name": "群", "members": members]), host: host))
+            XCTAssertEqual(identity.group?.members, members)
+            let intent = CommunicationIntent.make(identity, senderImage: Data([1]), groupImage: nil)
+            XCTAssertEqual((intent.donationMetadata as? INSendMessageIntentDonationMetadata)?.recipientCount, 1)
+            XCTAssertEqual(intent.speakableGroupName?.spokenPhrase, "群")
+        }
+    }
+
+    /// The service's own samples (2026-12-06), their host made this build's.
+    func testTheServicesSamples() throws {
+        let direct = #"{"aps":{"alert":{"title":"Lin Xiaoyu","body":"晚上七点 楼下见 别迟到"},"sound":"default","thread-id":"b8e0c7d2-41f6-4a3e-8c95-2d6f0e1a7b34","mutable-content":1},"c":"b8e0c7d2-41f6-4a3e-8c95-2d6f0e1a7b34","from":{"id":"3f2b6c1e-8d4a-4c2b-9e51-0a7d3c9b1f21","name":"Lin Xiaoyu","avatar":"https://haiyo.example/api/push/avatar/p/3f2b6c1e-8d4a-4c2b-9e51-0a7d3c9b1f21/1796774400/2RZZhAyNdwP8Sr9-bfDIqinVFXYLiXFp566vLBYXuyY"}}"#
+        let group = #"{"aps":{"alert":{"title":"周末爬山","body":"Zhou Ming：@Wang Fang 六点出发，你来吗"},"sound":"default","thread-id":"e2d94b17-6a3c-4e58-b0f1-c8a7d6e5f403","mutable-content":1},"c":"e2d94b17-6a3c-4e58-b0f1-c8a7d6e5f403","from":{"id":"7c41a9e3-2b5d-4f80-a6c7-91e2d3b4f5a6","name":"Zhou Ming","avatar":"https://haiyo.example/api/push/avatar/p/7c41a9e3-2b5d-4f80-a6c7-91e2d3b4f5a6/1796774400/4JML_8GL4A0FaSTwANKfnjuNQYJNe_zAgKHVpSl-HiA"},"group":{"name":"周末爬山","avatar":"https://haiyo.example/api/push/avatar/g/e2d94b17-6a3c-4e58-b0f1-c8a7d6e5f403/1796774400/a_S-UOGtpUkiWb-kP3iPYLA0rUhau8KsDqVnCIG4Tus","members":12},"mention":true}"#
+        func info(_ json: String) throws -> [AnyHashable: Any] {
+            let text = json.replacingOccurrences(of: "haiyo.example", with: host)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [AnyHashable: Any])
+        }
+        let one = try XCTUnwrap(NotificationIdentity.parse(info(direct), host: host))
+        XCTAssertEqual(one.sender.name, "Lin Xiaoyu")
+        XCTAssertEqual(one.sender.avatar?.host, host)
+        XCTAssertNil(one.group)
+        XCTAssertFalse(one.mention)
+        let many = try XCTUnwrap(NotificationIdentity.parse(info(group), host: host))
+        XCTAssertEqual(many.group?.name, "周末爬山")
+        XCTAssertEqual(many.group?.members, 12)
+        XCTAssertNotNil(many.group?.avatar)
+        XCTAssertTrue(many.mention)
+        XCTAssertEqual(CommunicationIntent.body("Zhou Ming：@Wang Fang 六点出发，你来吗", for: many), "@Wang Fang 六点出发，你来吗")
+        // As sent, with the samples' own host, nothing is fetched from it: no identity.
+        XCTAssertNil(NotificationIdentity.parse(try XCTUnwrap(JSONSerialization.jsonObject(with: Data(direct.utf8)) as? [AnyHashable: Any]), host: host))
     }
 
     /// An avatar is fetched only from the app's own site, over https, with nothing but a path and a query.

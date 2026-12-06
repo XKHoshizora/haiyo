@@ -248,18 +248,19 @@ cards carry none of them, and their notifications are as before:
 |---|---|
 | `aps.mutable-content` | `1`, only with `from` |
 | `c` | the conversation's uuid (as before) |
-| `from` | `{ id, name, avatar? }`: `id` the sender's principal id (1–64 of `A–Z a–z 0–9 _ : -`, never changes); `name` the name the person sees (1–64 characters, the alert's title uses the same); `avatar` a signed `https://<the site>/…` link that needs no cookie, valid at least 48 h, a JPEG or PNG of at most 1 MB |
-| `group` | in a group chat only: `{ name, avatar?, members }`, `name` 1–100 characters, `members` everyone in it (3–100000) |
+| `from` | `{ id, name, avatar? }`: `id` the sender's principal id (1–64 of `A–Z a–z 0–9 _ : -`, never changes); `name` the name the person sees (1–64 characters, the alert's title uses the same); `avatar` a signed `https://<the site>/…` link that needs no cookie, valid at least 48 h (404 once the avatar changes or its owner is deleted), a JPEG or PNG of at most 1 MB; absent when there is no such picture (for now also when the avatar is stored as WebP: the service will convert those) |
+| `group` | in a group chat only: `{ name, avatar?, members }`, `name` 1–100 characters, `members` everyone in it now, Agents included (1–100000: under 3 once people have left; still a group) |
 | `mention` | `true` when the message @-mentions the person (absent otherwise) |
 
-Anything malformed — another host or `http` for an avatar, a bad id, a blank or multi-line name, a group of two —
+Anything malformed — another host or `http` for an avatar, a bad id, a blank or multi-line name, a member count that
+is not a positive whole number —
 means no identity, and the notification shows exactly as the service wrote it (the app's icon). So does a direct
 message whose sender has no avatar, a group with neither avatar, a failed fetch, a refused donation, and the
 extension's time running out. An avatar is fetched without cookies or cache, no redirect followed, 8 s at most,
 `image/*` and at most 1 MB, then redrawn at 256 px as a PNG without the original's metadata, in memory only.
 
-The intent carries the sender (and in a group its name, picture and size, `members − 2` others besides the sender and
-the person), never the message text: the system's donation keeps who wrote, not what. Donations put the senders' names
+The intent carries the sender (and in a group its name, picture and size: `members − 2` others besides the sender and
+the person, at least 1), never the message text: the system's donation keeps who wrote, not what. Donations put the senders' names
 and avatars into the phone's own Siri and share-sheet suggestions (on the device only; Settings › Haiyo › Siri turns it
 off, deleting the app removes them). In a group the system shows the sender on its own line above the group's name, so
 the extension takes the service's 「{name}：」 off the front of the body (exactly that, nothing else). The extension

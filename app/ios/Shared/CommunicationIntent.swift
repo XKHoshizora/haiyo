@@ -17,8 +17,9 @@ enum CommunicationIntent {
         if identity.group != nil || identity.mention {
             let metadata = INSendMessageIntentDonationMetadata()
             if let group = identity.group {
-                // The others besides the sender and the person: the system adds the person itself.
-                metadata.recipientCount = group.members - 2
+                // The others besides the sender and the person (the system adds the person itself); at least one, so
+                // that a group people have left still shows as a group.
+                metadata.recipientCount = max(group.members - 2, 1)
             }
             metadata.mentionsCurrentUser = identity.mention
             intent.donationMetadata = metadata

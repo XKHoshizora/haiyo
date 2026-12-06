@@ -18,7 +18,7 @@ struct NotificationIdentity: Equatable {
     struct Group: Equatable {
         let name: String
         let avatar: URL?
-        /// Everyone in the group, the sender and the person included.
+        /// Everyone in the group now, the sender, the person and Agents included; under 3 once people have left.
         let members: Int
     }
 
@@ -29,7 +29,7 @@ struct NotificationIdentity: Equatable {
 
     static let maxNameLength = 64
     static let maxGroupNameLength = 100
-    static let membersRange = 3...100_000
+    static let membersRange = 1...100_000
     private static let idCharacters = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_:-")
 
     /// `userInfo` of a notification; `host`, the app's own site: avatars come from there only.
