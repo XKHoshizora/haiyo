@@ -1505,6 +1505,9 @@ export const memoryModelOf = (me) => {
 /** The one language my notes are written in, as `GET /api/me` says it: one of the codes, else null (automatic). */
 export const memoryLanguageOf = (me) => (isMemoryLanguage(me?.memoryLanguage) ? me.memoryLanguage : null);
 
+/** What a notification on my phones shows, as `GET /api/me` says it: "full" (who wrote and the words; the default), "sender" or "none". */
+export const notificationDetailOf = (me) => (me?.notificationDetail === "sender" || me?.notificationDetail === "none" ? me.notificationDetail : "full");
+
 /** What the memory settings of `GET /api/me` hold: how new notes are sorted, whether they are tidied while I rest (`dream`; absent: off), the language they are written in, and the model that tidies them (and whether it can be used now). */
 export const memorySettingsOf = (me) => ({
   newNotes: newNotesOf(me),

@@ -187,6 +187,11 @@ html[data-kbd="plain"][data-shell] .app { height: 100%; }
 .row-more[aria-expanded="false"]::after { content: " ▸"; }
 .rows-label { padding: 8px 20px 4px; font-size: 12px; color: var(--ink-3); }
 .rows-note { padding: 10px 20px; font-size: 13px; line-height: 1.5; color: var(--ink-3); }
+/* A setting asked in the list itself (通知里显示什么): its answers each a 44 px target, wrapping at 360 px. */
+.rows-setting { padding: 2px 20px 10px; }
+.rows-setting .checks { margin: 0; gap: 0; }
+.rows-setting .checks label { min-height: 44px; overflow-wrap: anywhere; }
+.rows-setting .checks input { flex: none; }
 .rows-empty { padding: 28px 20px; color: var(--ink-3); text-align: center; }
 .row {
   width: 100%; min-height: 74px; display: flex; align-items: center; gap: 13px; padding: 9px 16px 9px 17px; border: 0;
