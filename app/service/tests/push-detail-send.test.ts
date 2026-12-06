@@ -293,11 +293,11 @@ describe("D — only a person's or an Agent's own message, and a real question c
 
   test("a question card the receiver's wire draws as one: the Agent's name as asked; 「替 {owner} 来问你一件事」 / 「{owner} 想问：…」", async () => {
     const owner = await signUp(app, "Chen Jie");
-    const p = await signUp(app, "ns_card_p");
     const x = (await mustCreateAgent(app, owner, { handle: "nscardbot", name: "阿助" })) as { id: string; conversationId: string };
-    const s = await db.tx(async (t) => (await ensureSocial(t, p.id, x.id)).conversationId);
-    const token = await phone(p);
     for (const d of ["full", "sender"] as const) {
+      const p = await signUp(app, `ns_card_p_${d}`);
+      const s = await db.tx(async (t) => (await ensureSocial(t, p.id, x.id)).conversationId);
+      const token = await phone(p);
       const id = await personErrand(owner, x, p, s);
       // Renamed after it was asked: the card says the names it was asked with, and so does its push.
       await db.query("update principals set display_name = 'Renamed Bot' where id = $1", [x.id]);

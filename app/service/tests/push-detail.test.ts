@@ -202,7 +202,8 @@ describe("what a message's push says", () => {
     expect(requests()[0]!.body).toBe(today(conversationId));
   });
 
-  test("a person's question card of an errand: the Agent's name; 「替 {owner} 来问你一件事」 / 「{owner} 想问：{question}」; none as today", async () => {
+  test("an Agent's message in a social conversation that the wire does not draw as a question card (errands off here: no card is tagged) is an Agent's message as any; none as today", async () => {
+    // A real question card (the wire's `errand: { id }`) is tests/push-detail-send.test.ts (D), with errands on.
     const owner = await signUp(app, "Chen Jie");
     const p = await signUp(app, "nd_card_p");
     const x = (await mustCreateAgent(app, owner, { handle: "ndcardbot", name: "阿助" })) as { id: string };
@@ -216,15 +217,10 @@ describe("what a message's push says", () => {
       await posted(s, x.id, { text: "下周六你有空一起吃饭吗？", errand: { id: errandId } }, { clientTxn: `errand:${errandId}:opening` });
       // The observing owner is pushed for none of it, as ever.
       expect(requests()).toHaveLength(1);
-      if (d === "full") expect(alerts()).toEqual([{ title: "阿助", body: "Chen Jie 想问：下周六你有空一起吃饭吗？" }]);
-      if (d === "sender") expect(alerts()).toEqual([{ title: "阿助", body: "替 Chen Jie 来问你一件事" }]);
+      if (d === "full") expect(alerts()).toEqual([{ title: "阿助", body: "下周六你有空一起吃饭吗？" }]);
+      if (d === "sender") expect(alerts()).toEqual([{ title: "阿助", body: "发来一条消息" }]);
       if (d === "none") expect(requests()[0]!.body).toBe(today(s));
     }
-    // A later message of X in S (not the opening) is an Agent's message as any.
-    await choose(p, "full");
-    fake.apns!.reset();
-    await posted(s, x.id, { text: "好的，我转告他", errand: { id: crypto.randomUUID() } }, { clientTxn: `run-later` });
-    expect(alerts()).toEqual([{ title: "阿助", body: "好的，我转告他" }]);
   });
 
   test("the cut: a 5,000-character message in a group with a long name — one line, 120 characters and 「…」, the name cut too, the payload far under 4 KB", async () => {

@@ -15,9 +15,6 @@ export interface Alert {
 /** The body of the `sender` form: who it is from is the title. */
 export const SENDER_BODY = "发来一条消息";
 
-/** The opening of an errand to a person (errands/opening.ts `postToPerson`): X's text in S, `client_txn` `errand:<id>:opening`. */
-const openingTxn = (errandId: string): string => `errand:${errandId}:opening`;
-
 type SenderRow = { display_name: string; kind: string; owner_name: string | null };
 
 /**
@@ -25,15 +22,16 @@ type SenderRow = { display_name: string; kind: string; owner_name: string | null
  * push's send — under the same visibility the app applies to that reader: the message as `toWireForReaders` gives it to them (THE
  * visibility rule, and every owner-only rule of the wire — an errand's card or report, a memory notice, a persona card — as the app
  * has them). Null — and the push says what it always said — when that reader is given nothing of it now (not there any more, not
- * theirs to read), or when it is a system notice (never its internals; an errand's card B is pushed for says who sent it, as a message
- * of a kind that cannot be named safely does).
+ * theirs to read), when a block stands between them and its sender, or when it is a system card (no one's own message: never named, at
+ * any setting — an errand's card B is pushed for included).
  *
  *  - who: the sender's display name, as the conversation list names them (the app has no remark of its own); an Agent's its name;
  *  - title: the group's name in a group, else who;
  *  - `sender`: 「发来一条消息」 (in a group 「{who}：发来一条消息」);
  *  - `full`: the list's line for the message (push/preview.ts: the web's `lastPreview`), one line, cut at 120 characters with 「…」 (in a
  *    group 「{who}：{text}」); one with nothing to show is said in the `sender` form;
- *  - the opening of an errand to a person (X's question card in S): title X's name, 「替 {owner} 来问你一件事」 / 「{owner} 想问：{question}」.
+ *  - a question card (X's opening of an errand to a person, as the reader's wire draws it): title X's name, 「替 {owner} 来问你一件事」 /
+ *    「{owner} 想问：{question}」, the names as the posted card says them (`questionNames`).
  *
  * Nothing is logged here.
  */
@@ -63,14 +61,21 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
   const title = groupName || who;
   const said = (text: string): Alert => ({ title, body: groupName ? `${who}：${text}` : text });
 
-  if (message.kind === "system") return message.body.event === "errand_received" ? said(SENDER_BODY) : null;
+  // A system card — an errand's card to an Agent's owner (B's 「收到」 card), a preview, a vault offer, any notice — is no one's own
+  // message: never named, at any setting (today's payload).
+  if (message.kind === "system") return null;
 
   const fromAgent = f.kind === "agent";
-  const errand = message.body.errand as { id?: unknown } | undefined;
-  const opening =
-    f.type === "agent_social" && fromAgent && typeof errand?.id === "string" && message.clientTxn === openingTxn(errand.id) && f.owner_name ? cutText(f.owner_name, PUSH_NAME_CHARS) : "";
+  // A question card: what the reader's wire draws as one (web state/question.js `isQuestionCard`, data/personErrand.js `openingOf`): an
+  // Agent's text of a social conversation, no report, carrying `errand: { id }` — which the wire gives only to X's opening of a person
+  // errand (messages/read.ts: tagged with the errand it names). Named as the posted card names them (`questionNames`).
+  const question = f.type === "agent_social" && fromAgent && wire.kind === "text" && wire.report !== true && typeof wire.errand?.id === "string" ? wire.errand.id : null;
+  const asked = question === null ? null : await questionNames(q, conversationId, readerId, question, { agent: f.display_name, owner: f.owner_name });
+  const opening = asked ? cutText(asked.owner, PUSH_NAME_CHARS) : "";
+  const askedBy = asked ? cutText(asked.agent, PUSH_NAME_CHARS) : "";
+  if (asked && (!opening || !askedBy)) return null;
 
-  if (detail === "sender") return opening ? { title: who, body: `替 ${opening} 来问你一件事` } : said(SENDER_BODY);
+  if (detail === "sender") return opening ? { title: askedBy, body: `替 ${opening} 来问你一件事` } : said(SENDER_BODY);
 
   // A mention as the reader's app draws it (data/viewmodel.js `messageView`): in an Agent's social conversation (an errand's thread S:
   // what is said there is drawn inert) and in a report (转述) as it was written; elsewhere `@` and the name of a member of this
@@ -79,8 +84,30 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
   const names = inert ? new Map<string, string>() : await mentionedNames(q, conversationId, wire.mentions?.map((m) => m.id) ?? []);
   const line = messageLine(inert ? { ...wire, mentions: [] } : wire, { fromAgent, known: (id) => names.get(id.toLowerCase()) ?? null });
   const text = cutText(line.text, PUSH_TEXT_CHARS, line.cut);
-  if (opening) return { title: who, body: text ? `${opening} 想问：${text}` : `替 ${opening} 来问你一件事` };
+  if (opening) return { title: askedBy, body: text ? `${opening} 想问：${text}` : `替 ${opening} 来问你一件事` };
   return said(text || SENDER_BODY);
+}
+
+/**
+ * The names a question card says (web state/question.js `questionNames`): of S's newest person errand to this reader (what sync's
+ * `errand` gives them, sync/read.ts) — X and its owner A as they were asked (`initiator_name`, `owner_name`) when it is this card's errand;
+ * else X's name now (`now.agent`) and A as S's errand names A, or A's name now.
+ */
+async function questionNames(q: Queryable, conversationId: string, readerId: string, errandId: string, now: { agent: string; owner: string | null }): Promise<{ agent: string; owner: string } | null> {
+  const { rows } = await q.query<{ id: string; agent_name: string; owner_name: string }>(
+    `select e.id, coalesce(e.initiator_name, px.display_name) as agent_name, coalesce(e.owner_name, pa.display_name) as owner_name
+       from errands e
+       join principals pa on pa.id = e.owner_id
+       join principals px on px.id = e.initiator_id
+      where e.conversation_id = $1 and e.target_id = $2 and e.target_id = e.target_owner_id -- a person errand (errands/store.ts personSql)
+      order by e.created_at desc, e.id desc
+      limit 1`,
+    [conversationId, readerId],
+  );
+  const latest = rows[0];
+  const current = latest !== undefined && latest.id.toLowerCase() === errandId.toLowerCase() ? latest : null;
+  const owner = current?.owner_name ?? latest?.owner_name ?? now.owner;
+  return owner === null ? null : { agent: current?.agent_name ?? now.agent, owner };
 }
 
 /**
