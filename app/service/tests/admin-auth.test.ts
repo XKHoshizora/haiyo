@@ -363,6 +363,16 @@ describe("the last owner", () => {
     expect(rows[0]!.n).toBe(0);
   });
 
+  it("is guarded whatever spelling of the id a caller gives (PostgreSQL reads an upper-case UUID as the same row)", async () => {
+    const { operatorId: first } = await enrolledOwner();
+    const loud = first.toUpperCase();
+    await expect(db.tx((t) => changeOperator(t, loud, { disabled: true }, "maintenance"))).rejects.toMatchObject({ code: "last_owner" });
+    await expect(db.tx((t) => changeOperator(t, loud, { role: "support" }, "maintenance"))).rejects.toMatchObject({ code: "last_owner" });
+    await expect(db.tx((t) => changeOperator(t, loud, { role: "support" }, first))).rejects.toMatchObject({ code: "own_account" });
+    await expect(db.tx((t) => changeOperator(t, first, { role: "support" }, loud))).rejects.toMatchObject({ code: "own_account" });
+    expect((await db.query("select role, disabled_at from operators")).rows).toEqual([{ role: "owner", disabled_at: null }]);
+  });
+
   it("a disabled operator's code sign-in makes no session", async () => {
     const { operatorId, uri } = await enrolledOwner();
     const ctx = await app.operatorAuth!.auth.$context;

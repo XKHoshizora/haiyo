@@ -96,21 +96,22 @@ export async function recoverOwner(op: OperatorAuth, rawEmail: string): Promise<
  * Disabling ends every session of that operator in the same transaction.
  */
 export async function changeOperator(t: Tx, operatorId: string, change: { role?: Role; disabled?: boolean }, actor: string): Promise<void> {
-  if (actor === operatorId) throw new OperatorRefused("own_account");
   const owners = (await t.query<{ id: string }>("select id from public.operators where role = 'owner' and disabled_at is null order by id for update")).rows.map((r) => r.id);
-  const { rows } = await t.query<{ role: Role; disabled: boolean; login_id: string }>(
-    "select role, disabled_at is not null as disabled, login_id from public.operators where id = $1 for update",
+  const { rows } = await t.query<{ id: string; role: Role; disabled: boolean; login_id: string }>(
+    "select id, role, disabled_at is not null as disabled, login_id from public.operators where id = $1 for update",
     [operatorId],
   );
   const target = rows[0];
   if (!target) throw new OperatorRefused("no_such_operator");
+  // Every comparison is on the id as the DATABASE spells it (`target.id`), never on the caller's text: an upper-case UUID names the same row.
+  if (actor.toLowerCase() === target.id) throw new OperatorRefused("own_account");
   const role = change.role ?? target.role;
   const disabled = change.disabled ?? target.disabled;
   const stillOwner = role === "owner" && !disabled;
-  if (owners.includes(operatorId) && !stillOwner && owners.length <= 1) throw new OperatorRefused("last_owner");
+  if (owners.includes(target.id) && !stillOwner && owners.length <= 1) throw new OperatorRefused("last_owner");
   await t.query(
     `update public.operators set role = $2, disabled_at = case when $3::boolean then coalesce(disabled_at, now()) end where id = $1`,
-    [operatorId, role, disabled],
+    [target.id, role, disabled],
   );
   if (disabled) await t.query(`delete from operator_auth.session where "userId" = $1`, [target.login_id]);
 }
