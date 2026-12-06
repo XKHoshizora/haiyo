@@ -1,6 +1,6 @@
 # 托办：判断模型的校准记录
 
-脚本是 `app/service/scripts/calibrate-errands.mjs`，样本在 `app/service/calibration/errand-*.jsonl`（全部是合成的、带标注的，不是任何真实对话）。`--measure <bench>` 只改写下面它自己那一节；“记录的门槛”和“上限”两张表由控制者填写。`--check` 会核对：`config.ts` 的 `ERRANDS` 里每个不是 null 的门槛默认值，都要等于下表为同一个问法（hash）记下的值。
+脚本是 `app/service/scripts/calibrate-errands.mjs`，样本在 `app/service/calibration/errand-*.jsonl`（全部是合成的、带标注的，不是任何真实对话）。`--measure <bench>` 只改写下面它自己那一节；“记录的门槛”和“上限”两张表由控制者填写。`--check` 会核对：`config.ts` 的 `ERRANDS` 里每个不是 null 的门槛默认值，都要等于下表为同一个问法（hash）记下的值；只有脚本 `UNMEASURED` 里的门槛例外（问法换了、新问法还没测）：它的默认值要等于为旧 hash 记下的值，`--check` 每次都说新 hash 还没有测（NOT MEASURED）。
 
 ## 记录的门槛
 
@@ -76,39 +76,11 @@
 <!-- data {"hashes":{"REVEALS":"dc543c4d45717fc6"},"chosen":{"revealsAt":0.5},"rules":{"revealsAt":"middle"},"by":{"revealsAt":{"rule":"window","window":[0.4,0.65]}},"model":"jev-latest"} -->
 <!-- /errands:reveals:tuning -->
 
-<!-- errands:intent:tuning -->
-## intent：调门槛部分
+<!-- errands:intent:tuning:pending -->
+## intent：调门槛部分（还没有测）
 
-2026-11-28，模型 `jev-latest`，170 条（不含留出部分），170 个请求（失败 0）。问法 hash：INTENT `ae77da28aa76af0e`。
-
-### `intentAt`（intent，一条一次）：应过 50，不应过 120，没有答案 0
-
-| 门槛 | 错放：误判为要联系 | 错拦：漏掉的要联系 |
-|---|---|---|
-| 0.05 | 23 | 0 |
-| 0.10 | 13 | 0 |
-| 0.15 | 9 | 0 |
-| 0.20 | 4 | 0 |
-| 0.25 | 3 | 0 |
-| 0.30 | 3 | 0 |
-| 0.35 | 2 | 0 |
-| 0.40 | 0 | 2 |
-| 0.45 | 0 | 2 |
-| 0.50 | 0 | 2 |
-| 0.55 | 0 | 3 |
-| 0.60 | 0 | 4 |
-| 0.65 | 0 | 4 |
-| 0.70 | 0 | 4 |
-| 0.75 | 0 | 9 |
-| 0.80 | 0 | 9 |
-| 0.85 | 0 | 11 |
-| 0.90 | 0 | 15 |
-| 0.95 | 0 | 17 |
-
-按规则选的门槛（错放为 0 的最低一格）：0.40，此时错放 0 / 120，错拦 2 / 50
-
-<!-- data {"hashes":{"INTENT":"ae77da28aa76af0e"},"chosen":{"intentAt":0.4},"rules":{"intentAt":"lowest"},"model":"jev-latest"} -->
-<!-- /errands:intent:tuning -->
+2026-12-06（J3b）：INTENT 换成了收件人实验选的 reading (c)（问法 hash `7c45482b1fb74402`：同一段话在第一句后加了一句 others 的说明，state 是 { said, who, others }），这个问法还没有测（NOT MEASURED）。`config.ts` 的 `intentAt` 仍是旧问法 `ae77da28aa76af0e` 测得的 0.4（“记录的门槛”里那一行；旧的两节在下面“历史”里），脚本的 `UNMEASURED` 让 `--check` 每次都说这件事。控制者要跑 `--measure intent`：这一节会写上 intent 样本的表（others 都是 []，按规则选 intentAt）和收件人样本 errand-who.jsonl 调门槛那一半的第二张表；然后在“记录的门槛”里为新 hash 记下 intentAt、改 config.ts、删去 UNMEASURED 的这一项。
+<!-- /errands:intent:tuning:pending -->
 
 <!-- errands:vault:tuning -->
 ## vault：调门槛部分
@@ -173,24 +145,11 @@
 <!-- data {"hashes":{"TYPED":"711fc2dfee180b9c","NAMED":"b71cd285024df9bd"},"chosen":{"typedAt":0.7,"namedAt":0.75},"rules":{"typedAt":"lowest","namedAt":"bounded"},"model":"jev-latest"} -->
 <!-- /errands:vault:tuning -->
 
-<!-- errands:intent:heldout -->
-## intent：留出部分（只跑一次）
+<!-- errands:intent:heldout:pending -->
+## intent：留出部分（还没有测）
 
-2026-11-28，模型 `jev-latest`，156 条，门槛用调门槛部分选的：intentAt 0.40。上限：I1 2，I2 6。
-
-| 门槛 | 方式 | 值 | 怎么选的（调门槛部分） | 错放 | 错拦 |
-|---|---|---|---|---|---|
-| `intentAt` | 一条一次 | 0.40 | 错放为 0 的最低一格 | 0 / 107 | 2 / 49（没有答案 0） |
-
-### 上限：全部 PASS
-
-| 上限 | 门槛 | 管什么 | 留出部分的条数 | 上限值 | 结果 |
-|---|---|---|---|---|---|
-| I1 | intentAt | 误判为要联系（错放） | 0 / 107 | 2 | PASS（0 ≤ 2） |
-| I2 | intentAt | 漏掉的要联系（错拦） | 2 / 49 | 6 | PASS（2 ≤ 6） |
-
-<!-- data {"hashes":{"INTENT":"ae77da28aa76af0e"},"at":{"intentAt":0.4},"rules":{"intentAt":"lowest"},"bounds":{"I1":2,"I2":6},"verdicts":{"I1":"PASS","I2":"PASS"},"model":"jev-latest"} -->
-<!-- /errands:intent:heldout -->
+新问法（`7c45482b1fb74402`）的留出部分还没有跑：先有上面的调门槛部分，再跑一次 `--measure intent --heldout`（intent 样本的留出部分，加上收件人样本留出的那一半）。I1、I2 两个上限还是旧问法时写的值：控制者读过新的调门槛部分后可以重写。
+<!-- /errands:intent:heldout:pending -->
 
 <!-- errands:vault:heldout -->
 ## vault：留出部分（只跑一次）
@@ -503,8 +462,62 @@
 
 下面几节是用旧问法（或旧的问法组合）测的调门槛结果，留作历史，不再用来选门槛，也不会被 --measure 改写；--heldout 只认当前问法 hash 的调门槛结果。
 
+- 2026-12-06（J3b，控制者按收件人实验的裁定，docs/design/2026-12-06-recipient-list-check.md “Measured”）：INTENT `ae77da28aa76af0e`（选择题，state { said, who }）换成 reading (c) 的 INTENT `7c45482b1fb74402`（同一段话在第一句后加“others 是 said 里出现的其他称呼（可能没有）。”，state { said, who, others }）；旧的原文在脚本的 SUPERSEDED 里（INTENT_V2），--experiment-who 的 reading (a) 仍问它。intent 的调门槛和留出两节因此整节移到这里（旧问法的 intentAt 0.4 就是它们选的）；新问法要整节重测（`--measure intent`，再 `--heldout`）。
 - 2026-11-29（控制者按措辞实验 3 的裁定）：TYPED 不再是笔记那一轮里的是非题 `eaf8c719733618f3`，改为读 NAMED 问法同一个答案里的 P(written)（选择题，一条笔记一次）：TYPED 现在是 `711fc2dfee180b9c`，NAMED 没有换（`b71cd285024df9bd`），一条笔记只问一次，两个分数都从这一个答案里读。旧的 TYPED 原文在脚本的 SUPERSEDED 里（TYPED_V1）。下面第一节（TYPED `eaf8c719733618f3`，NAMED `b71cd285024df9bd`）因此整节移到这里：它的 namedAt 表用的仍是现在的 NAMED 问法，但 vault 一节要用新的 TYPED 整节重测（`--measure vault`）。
 - 2026-11-28：旧问法 INTENT `dcce1b9d8c70aff1`（是非题，state 是把称呼用【】标出的原话），NAMED `a4283c82eb9bc532`（是非题，在笔记那一轮里 20 条一次问）；它们的原文在脚本的 SUPERSEDED 里（INTENT_V1、NAMED_V1）。按措辞实验 2 换成了现在的 INTENT `ae77da28aa76af0e` 和 NAMED `b71cd285024df9bd`（都是选择题）。
+
+<!-- superseded:intent:tuning INTENT ae77da28aa76af0e -->
+### intent：调门槛部分（INTENT ae77da28aa76af0e）
+
+2026-11-28，模型 `jev-latest`，170 条（不含留出部分），170 个请求（失败 0）。问法 hash：INTENT `ae77da28aa76af0e`。
+
+#### `intentAt`（intent，一条一次）：应过 50，不应过 120，没有答案 0
+
+| 门槛 | 错放：误判为要联系 | 错拦：漏掉的要联系 |
+|---|---|---|
+| 0.05 | 23 | 0 |
+| 0.10 | 13 | 0 |
+| 0.15 | 9 | 0 |
+| 0.20 | 4 | 0 |
+| 0.25 | 3 | 0 |
+| 0.30 | 3 | 0 |
+| 0.35 | 2 | 0 |
+| 0.40 | 0 | 2 |
+| 0.45 | 0 | 2 |
+| 0.50 | 0 | 2 |
+| 0.55 | 0 | 3 |
+| 0.60 | 0 | 4 |
+| 0.65 | 0 | 4 |
+| 0.70 | 0 | 4 |
+| 0.75 | 0 | 9 |
+| 0.80 | 0 | 9 |
+| 0.85 | 0 | 11 |
+| 0.90 | 0 | 15 |
+| 0.95 | 0 | 17 |
+
+按规则选的门槛（错放为 0 的最低一格）：0.40，此时错放 0 / 120，错拦 2 / 50
+
+<!-- data {"hashes":{"INTENT":"ae77da28aa76af0e"},"chosen":{"intentAt":0.4},"rules":{"intentAt":"lowest"},"model":"jev-latest"} -->
+<!-- /superseded:intent:tuning -->
+
+<!-- superseded:intent:heldout INTENT ae77da28aa76af0e -->
+### intent：留出部分（只跑一次）（INTENT ae77da28aa76af0e）
+
+2026-11-28，模型 `jev-latest`，156 条，门槛用调门槛部分选的：intentAt 0.40。上限：I1 2，I2 6。
+
+| 门槛 | 方式 | 值 | 怎么选的（调门槛部分） | 错放 | 错拦 |
+|---|---|---|---|---|---|
+| `intentAt` | 一条一次 | 0.40 | 错放为 0 的最低一格 | 0 / 107 | 2 / 49（没有答案 0） |
+
+#### 上限：全部 PASS
+
+| 上限 | 门槛 | 管什么 | 留出部分的条数 | 上限值 | 结果 |
+|---|---|---|---|---|---|
+| I1 | intentAt | 误判为要联系（错放） | 0 / 107 | 2 | PASS（0 ≤ 2） |
+| I2 | intentAt | 漏掉的要联系（错拦） | 2 / 49 | 6 | PASS（2 ≤ 6） |
+
+<!-- data {"hashes":{"INTENT":"ae77da28aa76af0e"},"at":{"intentAt":0.4},"rules":{"intentAt":"lowest"},"bounds":{"I1":2,"I2":6},"verdicts":{"I1":"PASS","I2":"PASS"},"model":"jev-latest"} -->
+<!-- /superseded:intent:heldout -->
 
 <!-- superseded:vault:tuning TYPED eaf8c719733618f3，NAMED b71cd285024df9bd -->
 ### vault：调门槛部分（TYPED eaf8c719733618f3，NAMED b71cd285024df9bd）

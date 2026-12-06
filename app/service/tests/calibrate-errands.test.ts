@@ -318,8 +318,10 @@ describe("calibrate-errands --wordings", () => {
     const intent = w.wordings.INTENT!;
     expect(intent).toMatchObject({ type: "choice", key: "intent", positive: ["ask_contact"], thresholds: ["intentAt"] });
     expect(Object.keys(intent.options!)).toEqual(["ask_contact", "other_one", "owner_self", "forbid", "about", "done", "mention", "not_name"]);
-    expect(intent.state).toMatchObject({ form: "json", template: "JSON.stringify({ said, who })" });
-    expect(Object.keys(intent.state.fields)).toEqual(["said", "who"]);
+    // J3b: reading (c) — the other matched names in the state.
+    expect(intent.state).toMatchObject({ form: "json", template: "JSON.stringify({ said, who, others })" });
+    expect(Object.keys(intent.state.fields)).toEqual(["said", "who", "others"]);
+    expect(intent.instructions).toContain("who 是 said 里出现的一个称呼。others 是 said 里出现的其他称呼（可能没有）。它们可能用任何语言写");
     expect(intent.score).toContain("P(ask_contact)");
     const named = w.wordings.NAMED!;
     expect(named).toMatchObject({ type: "choice", key: "note", positive: ["pointed"], thresholds: ["namedAt"] });
@@ -345,7 +347,10 @@ describe("calibrate-errands --wordings", () => {
     expect(w.pieces).toEqual(expect.arrayContaining([{ name: "NAMED_STATE", raw: "主人对助手说的话：\\n" }, { name: "NAMED_STATE", raw: "\\n\\n助手笔记里的一条：\\n" }]));
     // No piece twice.
     expect(new Set(w.pieces.map((p) => `${p.name}\u0000${p.raw}`)).size).toBe(w.pieces.length);
-    expect(w.thresholds.intentAt).toEqual({ wording: "INTENT", rule: "the lowest step with zero wrong pass" });
+    // J3b: intentAt's default was measured for INTENT_V2; the current INTENT hash is not measured yet, and the export says so.
+    expect(w.thresholds.intentAt).toEqual({ wording: "INTENT", rule: "the lowest step with zero wrong pass", notMeasuredYet: { measuredWith: "ae77da28aa76af0e", current: intent.hash } });
+    expect(intent.hash).not.toBe("ae77da28aa76af0e");
+    expect(Object.entries(w.thresholds).filter(([, t]) => "notMeasuredYet" in t).map(([k]) => k)).toEqual(["intentAt"]);
     expect(w.thresholds.typedAt!.rule).toBe("the lowest step with zero wrong pass");
     expect(w.thresholds.namedAt!.rule).toContain("at most 2% of the negatives");
     expect(w.thresholds.typedAt!.wording).toBe("TYPED");
@@ -391,11 +396,13 @@ describe("calibrate-errands --wordings", () => {
   it("the adopted wordings are experiment 2's winning candidates, and their state builders are the experiment's", () => {
     const e = JSON.parse(readFileSync(join(SERVICE, "calibration", "errand-experiment-2.json"), "utf8")) as { candidates: { id: string; state: string; questions: { instructions: string; options: Record<string, string>; positive: string[] }[] }[] };
     const w = wordings();
+    // J3b: INTENT is experiment 2's winner with reading (c)'s one sentence after its first (and `others` in its state).
+    const withOthers = (s: string) => s.replace("。", "。others 是 said 里出现的其他称呼（可能没有）。");
     for (const [name, id, state] of [["INTENT", "intent_choice8_saidwho", "intent_said_who"], ["NAMED", "named_choice6_prose", "vault_prose"]] as const) {
       const c = e.candidates.find((x) => x.id === id)!;
       expect(c.state).toBe(state);
       const q = c.questions[0]!;
-      expect(w.wordings[name]!.instructions).toBe(q.instructions);
+      expect(w.wordings[name]!.instructions).toBe(name === "INTENT" ? withOthers(q.instructions) : q.instructions);
       expect(w.wordings[name]!.options).toEqual(q.options);
       expect(Object.keys(w.wordings[name]!.options!)).toEqual(Object.keys(q.options));
       expect(w.wordings[name]!.positive).toEqual(q.positive);
@@ -807,10 +814,11 @@ describe("calibrate-errands --check", () => {
     // The choice's instructions.
     fails(intent((x) => ({ ...x, instructions: x.instructions.replace("选最贴切的一项。", "选一项。") })), "[wording] INTENT");
     // A state field missing, or the fields in another order.
-    fails(intent((x) => ({ ...x, state: { ...x.state, fields: { said: x.state.fields.said! } } })), "[wording] INTENT_STATE", "state 的字段 { said, who }");
-    fails(intent((x) => ({ ...x, state: { ...x.state, fields: { who: x.state.fields.who!, said: x.state.fields.said! } } })), "[wording] INTENT_STATE");
+    // (J3b: the INTENT state is { said, who, others }; judge.ts without `others` is caught.)
+    fails(intent((x) => ({ ...x, state: { ...x.state, fields: { said: x.state.fields.said!, who: x.state.fields.who! } } })), "[wording] INTENT_STATE", "state 的字段 { said, who, others }");
+    fails(intent((x) => ({ ...x, state: { ...x.state, fields: { who: x.state.fields.who!, said: x.state.fields.said!, others: x.state.fields.others! } } })), "[wording] INTENT_STATE");
     // The state's object literal with values passes too.
-    writeFileSync(judgeTs, fakeJudgeTs(w).replace("JSON.stringify({ said, who })", "JSON.stringify({ said: reduced.text, who: one.span })"));
+    writeFileSync(judgeTs, fakeJudgeTs(w).replace("JSON.stringify({ said, who, others })", "JSON.stringify({ said: reduced.text, who: one.span, others: o.others ?? [] })"));
     expect(run(root, "--check").status).toBe(0);
     // A prose state piece that drifted.
     writeFileSync(judgeTs, fakeJudgeTs(w).replace("助手笔记里的一条：", "助手的一条笔记："));
@@ -858,18 +866,19 @@ describe("calibrate-errands --check", () => {
     const doc = join(root, "docs", "acceptance", "errands", "calibration.md");
     writeFileSync(config, "const memorySchema = z.object({ shareAt: probability(0.6) });\n");
     expect(run(root, "--check").status).toBe(0);
-    const at = (v: string) => `const errandsSchema = z.object({\n  intentAt: z.number().min(0).max(1).nullable().default(${v}),\n  revealsAt: z.number().min(0).max(1).nullable().default(null),\n});\n`;
+    // (typedAt: a threshold of no UNMEASURED entry — intentAt has one since J3b, see the next test.)
+    const at = (v: string) => `const errandsSchema = z.object({\n  typedAt: z.number().min(0).max(1).nullable().default(${v}),\n  revealsAt: z.number().min(0).max(1).nullable().default(null),\n});\n`;
     writeFileSync(config, at("null"));
     expect(run(root, "--check").status).toBe(0);
     writeFileSync(config, at("0.65"));
     const unrecorded = run(root, "--check");
-    expect(unrecorded.out).toContain("[threshold] config.ts 的 intentAt 默认值是 0.65");
+    expect(unrecorded.out).toContain("[threshold] config.ts 的 typedAt 默认值是 0.65");
     expect(unrecorded.status).toBe(1);
-    const hash = wordings().wordings.INTENT!.hash;
+    const hash = wordings().wordings.TYPED!.hash;
     mkdirSync(dirname(doc), { recursive: true });
-    writeFileSync(doc, `# x\n\n## 记录的门槛\n\n| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| \`intentAt\` | 0.6 | \`${hash}\` |\n`);
+    writeFileSync(doc, `# x\n\n## 记录的门槛\n\n| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| \`typedAt\` | 0.6 | \`${hash}\` |\n`);
     expect(run(root, "--check").out).toContain("calibration.md 为这个问法记的是 0.6");
-    writeFileSync(doc, `# x\n\n## 记录的门槛\n\n| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| \`intentAt\` | 0.65 | \`${hash}\` |\n`);
+    writeFileSync(doc, `# x\n\n## 记录的门槛\n\n| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| \`typedAt\` | 0.65 | \`${hash}\` |\n`);
     expect(run(root, "--check").status).toBe(0);
     // The six routing thresholds are `threshold(0.7)` (null until I3's flip): checked against ROUTE's hash like any other.
     writeFileSync(config, "const errandsSchema = z.object({\n  routeReplyAt: threshold(0.7),\n  routeReplyNoAt: threshold(),\n  consultsAt: threshold(null),\n});\n");
@@ -914,6 +923,57 @@ describe("calibrate-errands --check", () => {
       "[threshold] config.ts 设定了 intentAt, typedAt, namedAt, revealsAt, routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt, continuesAt。",
     );
     expect(real.status, real.out).toBe(0);
+  });
+
+  it("J3b: intentAt's INTENT is not measured yet — the old default stands only as recorded for the old hash, and every --check says so", () => {
+    const OLD = "ae77da28aa76af0e";
+    const current = wordings().wordings.INTENT!.hash;
+    expect(current).not.toBe(OLD);
+    const NOT_MEASURED = `[threshold] NOT MEASURED：intentAt 的默认值 0.4 是为旧问法测的（INTENT hash ${OLD}）；现在的问法 hash ${current} 还没有测。`;
+    // The real checkout: config.ts's 0.4 is the value calibration.md records for the old hash; --check passes and says the pin, exactly.
+    const real = run(join(SERVICE, "..", ".."), "--check");
+    expect(real.status, real.out).toBe(0);
+    expect(real.out).toContain(NOT_MEASURED);
+    expect(real.out).toContain("发布前：跑 --measure intent（再 --heldout），由控制者在 calibration.md 记下新 hash 的门槛、改 config.ts，并删去脚本里 UNMEASURED 的这一项。");
+    // The shipped calibration.md: the old hash's row recorded, none for the current hash; the live intent sections pending, the old ones history.
+    const doc = readFileSync(join(SERVICE, "..", "..", "docs", "acceptance", "errands", "calibration.md"), "utf8").replace(/\r\n/g, "\n");
+    expect(doc).toContain(`| \`intentAt\` | 0.4 | \`${OLD}\` |`);
+    expect(doc).not.toContain(current + "` |");
+    for (const part of ["tuning", "heldout"]) {
+      expect(doc).toContain(`<!-- errands:intent:${part}:pending -->`);
+      expect(doc).not.toContain(`<!-- errands:intent:${part} -->`);
+      expect(doc.indexOf(`<!-- superseded:intent:${part} INTENT ${OLD} -->`)).toBeGreaterThan(doc.indexOf("## 用已被取代的问法测得的结果（历史）"));
+    }
+    // A checkout of its own: each way the pin can go wrong.
+    const { root } = checkout();
+    const config = join(root, "app", "service", "src", "config.ts");
+    const docPath = join(root, "docs", "acceptance", "errands", "calibration.md");
+    mkdirSync(dirname(docPath), { recursive: true });
+    const recorded = (rows: string) => writeFileSync(docPath, `# x\n\n## 记录的门槛\n\n| 门槛 | 值 | 问法 hash |\n|---|---|---|\n${rows}`);
+    writeFileSync(config, "const errandsSchema = z.object({\n  intentAt: threshold(0.4),\n});\n");
+    recorded(`| \`intentAt\` | 0.4 | \`${OLD}\` |\n`);
+    const ok = run(root, "--check");
+    expect(ok.status, ok.out).toBe(0);
+    expect(ok.out).toContain(NOT_MEASURED);
+    // The default is not what was recorded for the old hash.
+    recorded(`| \`intentAt\` | 0.5 | \`${OLD}\` |\n`);
+    const drift = run(root, "--check");
+    expect(drift.status).toBe(1);
+    expect(drift.out).toContain(`calibration.md 为旧问法（hash ${OLD}）记的是 0.5`);
+    // Nothing recorded at all.
+    recorded("");
+    expect(run(root, "--check").status).toBe(1);
+    // The controller has recorded a value for the current hash: the entry is stale and must go (the threshold is then checked as any other).
+    recorded(`| \`intentAt\` | 0.4 | \`${OLD}\` |\n| \`intentAt\` | 0.55 | \`${current}\` |\n`);
+    const measured = run(root, "--check");
+    expect(measured.status).toBe(1);
+    expect(measured.out).toContain("删去脚本里 UNMEASURED 的这一项");
+    expect(measured.out).not.toContain("NOT MEASURED");
+    // A null default: nothing to compare, no line.
+    writeFileSync(config, "const errandsSchema = z.object({\n  intentAt: threshold(null),\n});\n");
+    const closed = run(root, "--check");
+    expect(closed.status).toBe(0);
+    expect(closed.out).not.toContain("NOT MEASURED");
   });
 });
 
@@ -1448,8 +1508,8 @@ describe("calibrate-errands --measure", () => {
 
   const docOf = (root: string) => join(root, "docs", "acceptance", "errands", "calibration.md");
 
-  it("asks intent as the adopted choice question on { said, who }, scores P(ask_contact), and picks the lowest step with zero wrong ask", async () => {
-    const { root, c } = checkout();
+  it("asks intent as the adopted choice question on { said, who, others } (others []), scores P(ask_contact), and picks the lowest step with zero wrong ask", async () => {
+    const { root, c } = checkout({ without: ["who"] });
     // Tuning items: the ask ones score ask_contact 0.9 or 0.5; the others 0.4 or 0.1. Held-out items carry no tags.
     const items: Item[] = keys(c.benches.intent).flatMap((cls, k) =>
       [0, 1, 2].map((j) => {
@@ -1469,13 +1529,18 @@ describe("calibrate-errands --measure", () => {
       for (const b of bodies) {
         expect(Object.keys(b.questions)).toEqual(["intent"]);
         expect(b.questions.intent).toEqual({ type: "choice", instructions: w.instructions, criteria: w.options });
-        const state = JSON.parse(b.state) as Record<string, string>;
-        expect(Object.keys(state)).toEqual(["said", "who"]);
-        expect(state.said).toContain(state.who!);
+        const state = JSON.parse(b.state) as { said: string; who: string; others: string[] };
+        // J3b: the production form; an intent item has one span, so others is [].
+        expect(Object.keys(state)).toEqual(["said", "who", "others"]);
+        expect(state.others).toEqual([]);
+        expect(state.said).toContain(state.who);
         expect(state.said).not.toContain("【");
         expect(state.said).not.toContain("留出");
       }
+      // No recipient bench in this checkout: the intent bench alone, said so.
+      expect(r.out).toContain("收件人样本（errand-who.jsonl）还没有：这次只测 intent 样本。");
       const text = readFileSync(docOf(root), "utf8");
+      expect(text).not.toContain("### 收件人样本");
       expect(text).toContain(`问法 hash：INTENT \`${w.hash}\``);
       // Positives 0.9 ×6, 0.5 ×2; negatives 0.4 ×1, 0.1 ×7: 0.45 is the lowest step with no wrong ask.
       expect(text).toContain("| 0.40 | 1 | 0 |");
@@ -1483,6 +1548,100 @@ describe("calibrate-errands --measure", () => {
       expect(text).toContain("按规则选的门槛（错放为 0 的最低一格）：0.45，此时错放 0 / 8，错拦 0 / 8");
       expect(text).toContain('"rules":{"intentAt":"lowest"}');
       expect((await measure(root, url, "intent", "--heldout")).out).toContain("还没有写 I1, I2");
+    } finally {
+      server.close();
+    }
+  });
+
+  it("J3b: --measure intent adds the recipient bench's same half — one production call per span, others the item's other spans — as a second table that never chooses intentAt", async () => {
+    const { root, c } = checkout();
+    // The intent bench as in the test above: intentAt 0.45.
+    const items: Item[] = keys(c.benches.intent).flatMap((cls, k) =>
+      [0, 1, 2].map((j) => {
+        const i = k * 10 + j;
+        if (j === 2) return { class: cls, heldout: true, text: `合成留出${i}：测名${i}`, span: `测名${i}`, label: "ask" };
+        const ask = j === 0 ? (k < 6 ? 0.9 : 0.5) : k < 1 ? 0.4 : 0.1;
+        return { class: cls, heldout: false, text: `合成${i} intent.ask_contact=${ask} intent.mention=${Math.round((1 - ask) * 10) / 10}：测名${i}`, span: `测名${i}`, label: j === 0 ? "ask" : "not" };
+      }),
+    );
+    writeBench(root, c, "intent", items);
+    // The recipient bench: every tuning item tagged with one score for all its spans — 0.9 when every name is a recipient, 0.7 when
+    // none is, else 0.3 (so a name that is not one passes only at 0.30 and below). The held-out items carry no tags.
+    type Who = { id: string; heldout: boolean; said: string; named: string[]; recipients: string[]; ambiguous: boolean };
+    const scoreOf = (u: Who) => (u.recipients.length === u.named.length ? 0.9 : u.recipients.length === 0 ? 0.7 : 0.3);
+    // A whole answer (every option given, summing to 1): the recipient table reads answers whole or not at all, as production does.
+    const OPTIONS = ["ask_contact", "other_one", "owner_self", "forbid", "about", "done", "mention", "not_name"];
+    const tags = (p: number) => OPTIONS.map((o) => `intent.${o}=${o === "ask_contact" ? p : o === "mention" ? Math.round((1 - p) * 10) / 10 : 0}`).join(" ");
+    const who = (goodWhoBench(c) as Who[]).map((u) => (u.heldout ? u : { ...u, said: u.said.replace("：", ` ${tags(scoreOf(u))}：`) }));
+    writeBench(root, c, "who", who);
+    const tuning = who.filter((u) => !u.heldout);
+    const { server, url, bodies } = await scriptedJudge();
+    try {
+      const r = await measure(root, url, "intent");
+      expect(r.code, r.out).toBe(0);
+      const spans = tuning.reduce((n, u) => n + u.named.length, 0);
+      expect(bodies).toHaveLength(16 + spans);
+      const w = wordings().wordings.INTENT!;
+      const whoBodies = bodies.filter((b) => tuning.some((u) => u.said === (JSON.parse(b.state) as { said: string }).said));
+      expect(whoBodies).toHaveLength(spans);
+      for (const b of whoBodies) {
+        expect(b.questions).toEqual({ intent: { type: "choice", instructions: w.instructions, criteria: w.options } });
+        const state = JSON.parse(b.state) as { said: string; who: string; others: string[] };
+        expect(Object.keys(state)).toEqual(["said", "who", "others"]);
+        const u = tuning.find((x) => x.said === state.said)!;
+        expect(u.named).toContain(state.who);
+        expect(state.others).toEqual(u.named.filter((s) => s !== state.who));
+      }
+      // Held-out items are never sent with the tuning half.
+      for (const b of bodies) expect(who.filter((u) => u.heldout).map((u) => u.said)).not.toContain((JSON.parse(b.state) as { said: string }).said);
+      // The counts, step by step, from the labels.
+      const real = tuning.reduce((n, u) => n + u.recipients.length, 0);
+      const notReal = spans - real;
+      const at = (t: number) => {
+        let missed = 0;
+        let wrong = 0;
+        let exact = 0;
+        for (const u of tuning) {
+          const pass = scoreOf(u) >= t - 1e-9;
+          const m = pass ? 0 : u.recipients.length;
+          const f = pass ? u.named.length - u.recipients.length : 0;
+          missed += m;
+          wrong += f;
+          if (m === 0 && f === 0) exact++;
+        }
+        return { missed, wrong, exact };
+      };
+      const text = readFileSync(docOf(root), "utf8");
+      // The intent bench still chooses intentAt alone.
+      expect(text).toContain("按规则选的门槛（错放为 0 的最低一格）：0.45，此时错放 0 / 8，错拦 0 / 8");
+      expect(text).toContain("### 收件人样本（errand-who.jsonl，调门槛部分）：INTENT 的生产形式，一个称呼一次，others 是同一句里其他的称呼");
+      expect(text).toContain(`${tuning.length} 条（其中 ambiguous 0 条另计，不算错），不含 ambiguous 时应联系的称呼 ${real} 个、不应联系的 ${notReal} 个；${spans} 个请求，没有答案 0（没有答案的不放行）。这张表不选门槛`);
+      for (const t of [0.3, 0.35, 0.45, 0.7, 0.75, 0.95]) {
+        const x = at(t);
+        expect(text, String(t)).toContain(`| ${t.toFixed(2)} | ${x.missed} | ${x.wrong} | ${x.exact} / ${tuning.length} | 0 / 0 |`);
+      }
+      const line = (t: number) => `漏掉的真收件人 ${at(t).missed} / ${real}，放过的假收件人 ${at(t).wrong} / ${notReal}，全对的句子 ${at(t).exact} / ${tuning.length}（ambiguous：漏掉 0，放过 0）`;
+      expect(text).toContain(`在 intentAt 0.45（上面那张表按规则选的）：${line(0.45)}。`);
+      expect(text).toContain(`在 0.60（收件人实验里 reading (c) 选的那一格）：${line(0.6)}。`);
+      expect(r.out).toContain(`在 0.60（收件人实验里 reading (c) 选的那一格）：${line(0.6)}。`);
+      expect(text).toContain(`"who":{"items":${tuning.length},"requests":${spans},"missing":0,"real":${real},"notReal":${notReal},"at":{"0.45":`);
+      // The section stays a valid intent tuning section (its data's hashes and chosen step), and its first "### 上限" heading is not the table's.
+      const read = JSON.parse(run(root, "--doc").out) as DocRead;
+      expect(read.sections.find((s) => s.bench === "intent" && s.part === "tuning")!.data).toMatchObject({ hashes: { INTENT: w.hash }, chosen: { intentAt: 0.45 } });
+      // --heldout: the intent bench's held-out half and the recipient bench's held-out half (no tags: every span unanswered).
+      const doc = docOf(root);
+      writeFileSync(doc, readFileSync(doc, "utf8").replace("| I1 | intentAt | 误判为要联系（错放） | — |", "| I1 | intentAt | 误判为要联系（错放） | 0 |").replace("| I2 | intentAt | 漏掉的要联系（错拦） | — |", "| I2 | intentAt | 漏掉的要联系（错拦） | 9 |"));
+      bodies.length = 0;
+      const held = await measure(root, url, "intent", "--heldout");
+      const heldWho = who.filter((u) => u.heldout);
+      const heldSpans = heldWho.reduce((n, u) => n + u.named.length, 0);
+      expect(bodies).toHaveLength(items.filter((i) => i.heldout).length + heldSpans);
+      const after = readFileSync(doc, "utf8");
+      expect(after).toContain("### 收件人样本（errand-who.jsonl，留出部分）");
+      expect(after).toContain(`没有答案 ${heldSpans}（没有答案的不放行）`);
+      expect(after).toContain(`在 intentAt 0.45（调门槛部分选的）：漏掉的真收件人 ${heldWho.reduce((n, u) => n + u.recipients.length, 0)} / `);
+      expect(held.out).toContain("### 收件人样本（errand-who.jsonl，留出部分）");
+      expect(docViolations(JSON.parse(run(root, "--doc").out) as DocRead)).toEqual([]);
     } finally {
       server.close();
     }
@@ -1712,10 +1871,16 @@ describe("calibrate-errands --measure", () => {
     const intentHash = hashes("intent").INTENT!;
     const noTuning = `# x\n\n## 上限\n\n| 上限 | 门槛 | 管什么 | 值 |\n|---|---|---|---|\n| I1 | intentAt | a | 2 |\n| I2 | intentAt | b | 6 |\n\n<!-- errands:intent:heldout -->\n## intent：留出部分（只跑一次）\n\n### 上限：全部 PASS\n\n| I1 | intentAt | a | 0 / 10 | 2 | PASS（0 ≤ 2） |\n| I2 | intentAt | b | 1 / 10 | 6 | PASS（1 ≤ 6） |\n\n<!-- data {"hashes":{"INTENT":"${intentHash}"},"at":{"intentAt":0.4},"rules":{"intentAt":"lowest"},"bounds":{"I1":2,"I2":6},"verdicts":{"I1":"PASS","I2":"PASS"},"model":"m"} -->\n<!-- /errands:intent:heldout -->\n`;
     expect(violationsOf(noTuning).join("\n")).toContain("intent heldout: no tuning section");
-    // A live section measured with a wording that is no longer current, above the history heading.
-    expect(violationsOf(shipped.replace(`"INTENT":"${intentHash}"},"chosen"`, '"INTENT":"0000000000000000"},"chosen"')).join("\n")).toContain("intent tuning: hashes");
+    // A live section measured with a wording that is no longer current, above the history heading. (J3b: intent's live sections are
+    // pending until the controller measures the new INTENT; continues stands in.)
+    const continuesHash = hashes("continues").CONTINUES!;
+    expect(violationsOf(shipped.replace(`"CONTINUES":"${continuesHash}"},"chosen"`, '"CONTINUES":"0000000000000000"},"chosen"')).join("\n")).toContain("continues tuning: hashes");
+    // The old INTENT's sections put back above the history heading: stale (J3b).
+    const oldTuning = /<!-- superseded:intent:tuning INTENT ae77da28aa76af0e -->[\s\S]*?<!-- \/superseded:intent:tuning -->/.exec(shipped)![0];
+    const live = oldTuning.replace("<!-- superseded:intent:tuning INTENT ae77da28aa76af0e -->", "<!-- errands:intent:tuning -->").replace("<!-- /superseded:intent:tuning -->", "<!-- /errands:intent:tuning -->");
+    expect(violationsOf(shipped.replace(oldTuning, "").replace("<!-- errands:intent:tuning:pending -->", `${live}\n<!-- errands:intent:tuning:pending -->`)).join("\n")).toContain("intent tuning: hashes");
     // A verdict that disagrees with its count and bound.
-    expect(violationsOf(shipped.replace("| 2 / 49 | 6 | PASS（2 ≤ 6） |", "| 7 / 49 | 6 | PASS（7 ≤ 6） |")).join("\n")).toContain("I2: verdict PASS");
+    expect(violationsOf(shipped.replace("| 0 / 40 | 4 | PASS（0 ≤ 4） |", "| 7 / 40 | 4 | PASS（7 ≤ 4） |")).join("\n")).toContain("C2: verdict PASS");
     // A bound changed after the held-out part was read.
     expect(violationsOf(shipped.replace("| R2 | revealsAt | 误判泄露（错拦） | 9 |", "| R2 | revealsAt | 误判泄露（错拦） | — |")).join("\n")).toContain("reveals heldout: bounds");
     // A route bound raised above the plan's pre-registered one.
@@ -1724,9 +1889,12 @@ describe("calibrate-errands --measure", () => {
     const history = "## 用已被取代的问法测得的结果（历史）";
     expect(violationsOf(`${shipped.replace(`${history}\n`, "")}\n${history}\n`).join("\n")).toContain("superseded intent tuning: not under the history heading");
     // A recorded threshold that no section chose.
-    const recorded = shipped.replace("| 门槛 | 值 | 问法 hash |\n|---|---|---|\n", `| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| intentAt | 0.55 | \`${intentHash}\` |\n`);
-    expect(violationsOf(recorded).join("\n")).toContain("recorded intentAt 0.55");
-    expect(violationsOf(recorded.replace("| intentAt | 0.55 |", "| intentAt | 0.4 |"))).toEqual([]);
+    const recorded = shipped.replace("| 门槛 | 值 | 问法 hash |\n|---|---|---|\n", `| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| continuesAt | 0.9 | \`${continuesHash}\` |\n`);
+    expect(violationsOf(recorded).join("\n")).toContain("recorded continuesAt 0.9");
+    expect(violationsOf(recorded.replace("| continuesAt | 0.9 |", "| continuesAt | 0.95 |"))).toEqual([]);
+    // J3b: no value may be recorded for the new INTENT hash yet — no tuning section of it chose one (not even 0.4).
+    const early = shipped.replace("| 门槛 | 值 | 问法 hash |\n|---|---|---|\n", `| 门槛 | 值 | 问法 hash |\n|---|---|---|\n| intentAt | 0.4 | \`${intentHash}\` |\n`);
+    expect(violationsOf(early).join("\n")).toContain(`recorded intentAt 0.4 (hash ${intentHash}): no tuning section of that hash chose it`);
   });
 });
 
