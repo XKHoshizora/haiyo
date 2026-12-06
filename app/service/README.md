@@ -726,7 +726,11 @@ later reply reads); the pictures stay as attachments of their messages and the c
 kept for download; `tests/migration-094-image-originals.test.ts`). It needs no stop: the code before it never reads the columns. Its
 Down holds every original's file in `pending_blobs` (the sweep then deletes them) and drops the columns — every original is lost; the
 pictures shown in chat stay: `node dist/cli.js migrate:down --name 094_image_originals --i-understand-this-deletes-data
---in-production`. It must be undone before 093.
+--in-production`. It must be undone before 093. **Down is run with the service stopped** (every process, worker and sweeper alike):
+a picture's writer between naming its original and committing is invisible to Down's scan, and a 094 process still running after it
+reads columns that are gone. **The rollback floor:** once 094 has stored any original, no 093 code may run against the database —
+neither a rollback nor an older process left over from a deployment — until 094's Down has run: the 093 sweeper retires a picture's
+row without holding its original, whose file then belongs to nothing.
 
 **The accounting day changes with `SITE_TIMEZONE` (task TZ: its default is now `UTC`).** A deploy that changes the effective
 value (a site that had no `SITE_TIMEZONE` set ran on `Asia/Shanghai`) moves the boundary of the accounting day; the operator
@@ -6357,12 +6361,16 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
 `attachment` (Wire shapes, A reply's picture).
 - **The original, kept for download** (migration 094; design "Original, kept for download"). Beside the WebP, the vendor's bytes
   exactly as received — once the re-encode has decoded them, so a real PNG, JPEG, WebP or GIF, its type the one the decoder read from
-  the header (never the answer's word); nothing added, nothing stripped — are written in the picture's own storing step: held in
-  `pending_blobs` before the write, and named by the picture's attachment row (`original_key`, `original_size`, `original_mime`) in
-  the transaction that inserts it, which releases both journal records. Their only bound is the engine's on the answer (20 MB); they
-  do not count against the Agent's attachment quota. **The picture never fails because of its original**: a failed write, or a
-  journal record gone by then, discards the original and stores the picture without it (one WARN line, no name or byte; nobody is
-  told). Whoever may fetch the picture may fetch it (`GET /api/pictures/:id/original`, the same one statement), and the reply's
+  the header (never the answer's word); nothing added, nothing stripped — are written beside the picture, never in its way: held in
+  `pending_blobs` right before their own write (which runs while the WebP is written and stored), and named by the picture's
+  attachment row (`original_key`, `original_size`, `original_mime`) only AFTER the picture's own transaction committed, in a small
+  transaction of their own that releases their journal record. The picture's step never waits on them; after it, they are waited for
+  no longer than the tool has left (the same remaining time the vendor's request is cut at: the tool timer and the reply's deadline,
+  less `IMAGES.finalWordsMs`), nor past the reply's abort. Their only bound is the engine's on the answer (20 MB); they do not count
+  against the Agent's attachment quota. **The picture never fails because of its original**: its hold, its write, its lateness or its
+  naming failing (a database error included) — the picture is stored and posted without it, the original's file discarded (a late
+  one once its write returns) or left to the pending-blob sweep under its hold; one WARN line `image_original_dropped` with the step
+  (`hold`, `write`, `late`, `unheld`, `name`) and the error's class, no key, name or byte; nobody is told. Whoever may fetch the picture may fetch it (`GET /api/pictures/:id/original`, the same one statement), and the reply's
   `attachment.original` (`{size, type}`) says so to whoever is shown the reply; an Agent's context never reads it. It lives and dies
   with the picture's row: the sweep's `retire` (an unposted or discarded picture) holds and deletes both files, and the pending-blob
   sweep never deletes a key an attachment names by either column. A sent attachment's row is never deleted (it restrict-references

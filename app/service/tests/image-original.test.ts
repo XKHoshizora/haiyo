@@ -6,7 +6,8 @@ import { sweepPendingBlobs } from "../src/attachments/pending.ts";
 import { sweepOrphans } from "../src/attachments/store.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
 import { drawPicture, picturesOf, type DrawRequest } from "../src/images/pipeline.ts";
-import { capture, closeOfRun, pictureRef, retirePictures } from "../src/images/records.ts";
+import { capture, closeOfRun, pictureRef, recordFor, retirePictures } from "../src/images/records.ts";
+import type { Db, Tx } from "../src/db.ts";
 import { insertMessage, wireMessageSchema, type MessageBody } from "../src/messages/model.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -169,9 +170,8 @@ describe("stored with the picture", () => {
   it("writing the original failing never fails the picture: stored and posted as before, no original, nothing held, nobody told", async () => {
     const w = await ownWorld("io_fail");
     const vendor = await plainPng(300, 200);
-    let puts = 0;
-    // The picture's write goes first; the second write (the original's) fails.
-    const flaky: BlobStore = { ...app.deps.blobs, put: async (key, body) => (++puts === 2 ? Promise.reject(new Error("disk full")) : app.deps.blobs.put(key, body)), get: app.deps.blobs.get.bind(app.deps.blobs), delete: app.deps.blobs.delete.bind(app.deps.blobs) };
+    // The original's write (the vendor's bytes) fails; the picture's goes through.
+    const flaky: BlobStore = { ...app.deps.blobs, put: async (key, body) => (Buffer.isBuffer(body) && body.equals(vendor) ? Promise.reject(new Error("disk full")) : app.deps.blobs.put(key, body)), get: app.deps.blobs.get.bind(app.deps.blobs), delete: app.deps.blobs.delete.bind(app.deps.blobs) };
     const { p, lines } = pictures(vendor, flaky);
     const out = await drawPicture(p, request(w));
     expect(out.kind).toBe("made");
@@ -179,6 +179,7 @@ describe("stored with the picture", () => {
     const row = (await rowOf(out.attachment.id))!;
     expect([row.original_key, row.original_size, row.original_mime]).toEqual([null, null, null]);
     expect(await pending()).toBe(0);
+    expect(dropped(lines)).toEqual([expect.objectContaining({ step: "write", failure: "Error" })]);
     expect(JSON.stringify(lines)).not.toMatch(/SECRET-PROMPT|橘猫/);
   });
 });
@@ -186,13 +187,13 @@ describe("stored with the picture", () => {
 describe("the original's journal record gone before the row is written (swept after its deadline)", () => {
   it("the picture is stored without it, and its file is discarded: nothing unowned, nothing held", async () => {
     const w = await ownWorld("io_unheld");
-    let puts = 0;
+    const vendor = await plainPng(64, 64);
     let originalKey = "";
     const sweptMeanwhile: BlobStore = {
       ...app.deps.blobs,
       put: async (key, body) => {
         const written = await app.deps.blobs.put(key, body);
-        if (++puts === 2) {
+        if (Buffer.isBuffer(body) && body.equals(vendor)) {
           originalKey = key;
           await db.query("delete from pending_blobs where key = $1", [key]);
         }
@@ -201,12 +202,140 @@ describe("the original's journal record gone before the row is written (swept af
       get: app.deps.blobs.get.bind(app.deps.blobs),
       delete: app.deps.blobs.delete.bind(app.deps.blobs),
     };
-    const out = await drawPicture(pictures(await plainPng(64, 64), sweptMeanwhile).p, request(w));
+    const out = await drawPicture(pictures(vendor, sweptMeanwhile).p, request(w));
     if (out.kind !== "made") throw new Error(`not made: ${out.kind}`);
     expect((await rowOf(out.attachment.id))?.original_key).toBeNull();
     expect(originalKey).toMatch(/^att-/);
     expect(await bytesOf(originalKey)).toBeNull();
     expect(await pending()).toBe(0);
+  });
+});
+
+/** A database error as the server sends one (a deadlock), for a statement the test picks. */
+const dbError = () => Object.assign(new Error("deadlock detected"), { code: "40P01" });
+type When = (sql: string, params: unknown[] | undefined) => boolean;
+function failingTx(t: Tx, when: When): Tx {
+  return new Proxy(t, {
+    get(target, prop) {
+      if (prop === "query") return (sql: unknown, params?: unknown[]) => (typeof sql === "string" && when(sql, params) ? Promise.reject(dbError()) : (target.query as (s: unknown, p?: unknown[]) => Promise<unknown>)(sql, params));
+      const v = Reflect.get(target, prop, target) as unknown;
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+}
+/** `db` whose statements matching `onQuery` (outside a transaction) or `inTx` (inside one) fail as the database would. */
+function failingDb(o: { onQuery?: When; inTx?: When }): Db {
+  return new Proxy(db, {
+    get(target, prop) {
+      if (prop === "query") return (sql: string, params?: unknown[]) => (o.onQuery?.(sql, params) ? Promise.reject(dbError()) : target.query(sql, params));
+      if (prop === "tx") return <T,>(fn: (t: Tx) => Promise<T>) => target.tx((t) => fn(o.inTx ? failingTx(t, o.inTx) : t));
+      const v = Reflect.get(target, prop, target) as unknown;
+      return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+    },
+  });
+}
+/** `w`'s request, its locked transactions on `d`. */
+function requestOn(w: World, d: Db, over: Partial<DrawRequest> = {}): DrawRequest {
+  return {
+    ...request(w),
+    locked: (fn) =>
+      d.tx(async (t) => {
+        await lockAgent(t, w.agentId, w.conv);
+        const run = (await t.query<{ status: string; interrupted: string | null }>("select status, interrupted from agent_runs where id = $1 for update", [w.runId])).rows[0];
+        if (run?.status !== "running") throw new RunNotRunning(w.runId, run?.status ?? null);
+        return fn(t, { interrupted: run.interrupted });
+      }),
+    ...over,
+  };
+}
+/** The blob store, remembering the key the vendor's bytes are written under. */
+function watching(vendor: Buffer, gate?: Promise<void>): { blobs: BlobStore; originalKey: () => string } {
+  let key = "";
+  const blobs: BlobStore = {
+    ...app.deps.blobs,
+    put: async (k, body) => {
+      if (Buffer.isBuffer(body) && body.equals(vendor)) {
+        key = k;
+        if (gate) await gate;
+      }
+      return app.deps.blobs.put(k, body);
+    },
+    get: app.deps.blobs.get.bind(app.deps.blobs),
+    delete: app.deps.blobs.delete.bind(app.deps.blobs),
+  };
+  return { blobs, originalKey: () => key };
+}
+const dropped = (lines: Array<Record<string, unknown>>) => lines.filter((l) => l.metric === "image_original_dropped");
+async function until(check: () => Promise<boolean>, ms = 3000): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await check()) return true;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  return check();
+}
+
+describe("the original never costs the picture (any failure on its side: the picture stored and posted without it)", () => {
+  it("its journal record cannot be written (a database error): the picture is stored without it; one WARN with the step", async () => {
+    const w = await ownWorld("io_hold_fails");
+    const vendor = await plainPng(96, 64);
+    const { blobs, originalKey } = watching(vendor);
+    let holds = 0;
+    // The picture's own hold goes first; the second hold (the original's) fails.
+    const fdb = failingDb({ onQuery: (sql) => sql.startsWith("insert into pending_blobs") && ++holds === 2 });
+    const { p, lines } = pictures(vendor, blobs);
+    const out = await drawPicture({ ...p, db: fdb }, requestOn(w, fdb));
+    if (out.kind !== "made") throw new Error(`not made: ${out.kind}`);
+    expect(await recordFor(db, { agentId: w.agentId, conversationId: w.conv, triggerSeq: w.seq })).toMatchObject({ state: "stored", attachmentId: out.attachment.id });
+    expect((await rowOf(out.attachment.id))?.original_key).toBeNull();
+    // Never written without its hold.
+    expect(originalKey()).toBe("");
+    expect(await pending()).toBe(0);
+    expect(dropped(lines)).toEqual([expect.objectContaining({ step: "hold", failure: "Error" })]);
+  });
+
+  it("releasing its journal record fails with a database error: the picture is stored without it, its file discarded, nothing held", async () => {
+    const w = await ownWorld("io_release_fails");
+    const vendor = await plainPng(96, 64, "#336699");
+    const { blobs, originalKey } = watching(vendor);
+    const fdb = failingDb({ inTx: (sql, params) => sql.startsWith("delete from pending_blobs") && params?.[0] === originalKey() });
+    const { p, lines } = pictures(vendor, blobs);
+    const out = await drawPicture({ ...p, db: fdb }, requestOn(w, fdb));
+    if (out.kind !== "made") throw new Error(`not made: ${out.kind}`);
+    expect(await recordFor(db, { agentId: w.agentId, conversationId: w.conv, triggerSeq: w.seq })).toMatchObject({ state: "stored", attachmentId: out.attachment.id });
+    expect((await rowOf(out.attachment.id))?.original_key).toBeNull();
+    expect(originalKey()).toMatch(/^att-/);
+    expect(await bytesOf(originalKey())).toBeNull();
+    expect(await pending()).toBe(0);
+    expect(dropped(lines)).toEqual([expect.objectContaining({ step: "name", failure: "Error" })]);
+  });
+
+  it("a slow original never holds the picture back: it is stored within the reply's remaining time, and the late original is discarded when its write returns", async () => {
+    const w = await ownWorld("io_slow");
+    const vendor = await plainPng(96, 64, "#996633");
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    const { blobs, originalKey } = watching(vendor, gate);
+    const { p, lines } = pictures(vendor, blobs);
+    // A short reply: two seconds left, of which a request needs one (no final words' margin, to keep the test short).
+    const quick = { ...p, config: { ...p.config, images: { ...p.config.images, finalWordsMs: 0, minTimeMs: 1000 } } };
+    const drawing = drawPicture(quick, { ...request(w), until: Date.now() + 2000 });
+    // The picture is `stored` while its original is still being written: the picture's step never waits on it.
+    const storedWhileWriting = await until(async () => (await recordFor(db, { agentId: w.agentId, conversationId: w.conv, triggerSeq: w.seq }))?.state === "stored", 1500);
+    // And the tool answers within the reply's remaining time.
+    const out = await Promise.race([drawing, new Promise<"held back">((r) => setTimeout(() => r("held back"), 5000))]);
+    if (!storedWhileWriting || out === "held back" || out.kind !== "made") {
+      open();
+      throw new Error(`the picture waited on its original: ${storedWhileWriting ? "" : "not stored while it was written; "}${out === "held back" ? out : out.kind}`);
+    }
+    expect(await recordFor(db, { agentId: w.agentId, conversationId: w.conv, triggerSeq: w.seq })).toMatchObject({ state: "stored", attachmentId: out.attachment.id });
+    expect((await rowOf(out.attachment.id))?.original_key).toBeNull();
+    expect(dropped(lines)).toEqual([expect.objectContaining({ step: "late" })]);
+    // The write returns late: its file is discarded, and nothing stays held.
+    open();
+    expect(await until(async () => (await pending()) === 0)).toBe(true);
+    expect(await bytesOf(originalKey())).toBeNull();
+    expect((await rowOf(out.attachment.id))?.original_key).toBeNull();
   });
 });
 

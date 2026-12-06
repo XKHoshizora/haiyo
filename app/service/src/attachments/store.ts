@@ -286,39 +286,40 @@ export async function sweepOrphans(
  * its own: so the Agent is where the run left it, and nothing of a person's write rule is asked — the reply's post asks its own).
  * Under the per-uploader lock the quota is checked for the uploader — the Agent (413 `too_large` `{reason: "quota"}`) — then the row
  * is inserted, unlinked, an inline still, and the blob's pending record released in the same transaction. The caller discards the
- * blob if this throws.
- *
- * `original` (design 2026-12-07 "Original, kept for download"; migration 094): the vendor's own file, written under a held key of its
- * own. Its journal record is released here too and the row names it (`original_key`, `original_size`, `original_mime`) — unless that
- * record is gone (never thrown: the picture must not fail because of its original), when the row is written without it.
- * `originalKept` says which, so the caller discards an original the row does not name. Not counted in the quota (a full quota must
- * not cost the picture; its only bound is the engine's on the vendor's answer).
+ * blob if this throws. The picture's original is not named here (`nameOriginal`, in a transaction of its own afterwards): nothing
+ * of the original can abort the picture's step.
  */
-export async function storeGenerated(
-  t: Tx,
-  a: Omit<NewAttachment, "inline">,
-  quotaBytes: number,
-  original: GeneratedOriginal | null = null,
-): Promise<AttachmentRef & { originalKept?: boolean }> {
+export async function storeGenerated(t: Tx, a: Omit<NewAttachment, "inline">, quotaBytes: number): Promise<AttachmentRef> {
   await t.query("select pg_advisory_xact_lock($1::int, hashtext($2::text))", [QUOTA_LOCK_CLASS, a.uploaderId]);
   if ((await usedBytes(t, a.uploaderId)) + a.size > quotaBytes) throw quotaExceeded();
   await releaseBlob(t, a.blobKey);
-  const ref = { name: a.name, size: a.size, inline: true, mime: a.mime } as const;
-  if (original === null) {
-    const { rows } = await t.query<{ id: string }>(
-      `insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline)
-       values ($1, $2, $3, $4, $5, $6, true) returning id`,
-      [a.conversationId, a.uploaderId, a.blobKey, a.name, a.size, a.mime],
-    );
-    return { id: rows[0]!.id, ...ref };
-  }
-  const kept = (await t.query("delete from pending_blobs where key = $1", [original.key])).rowCount === 1;
   const { rows } = await t.query<{ id: string }>(
-    `insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline, original_key, original_size, original_mime)
-     values ($1, $2, $3, $4, $5, $6, true, $7, $8, $9) returning id`,
-    [a.conversationId, a.uploaderId, a.blobKey, a.name, a.size, a.mime, kept ? original.key : null, kept ? original.size : null, kept ? original.mime : null],
+    `insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline)
+     values ($1, $2, $3, $4, $5, $6, true) returning id`,
+    [a.conversationId, a.uploaderId, a.blobKey, a.name, a.size, a.mime],
   );
-  return { id: rows[0]!.id, ...ref, originalKept: kept };
+  return { id: rows[0]!.id, name: a.name, size: a.size, inline: true, mime: a.mime };
+}
+
+/** `nameOriginal` found the original's journal record gone (the sweep took it after its deadline): the row must not name it. */
+export class OriginalUnheld extends Error {}
+
+/**
+ * Names a stored picture's original (design 2026-12-07 "Original, kept for download"; migration 094): the vendor's own file, written
+ * under a held key of its own, AFTER the picture's own transaction committed. In the caller's transaction (its own, small): the
+ * picture's row `attachmentId` — still there, naming no original yet — gets `original_key`, `original_size`, `original_mime`, and the
+ * original's journal record is released. Throws, changing nothing, when the row is gone or already names one (`Error`) or the record
+ * is gone (`OriginalUnheld`): the caller then discards the file. Not counted in the quota (a full quota must not cost the picture;
+ * its only bound is the engine's on the vendor's answer).
+ */
+export async function nameOriginal(t: Tx, attachmentId: string, original: GeneratedOriginal): Promise<void> {
+  const named = await t.query(
+    "update attachments set original_key = $2, original_size = $3, original_mime = $4 where id = $1 and original_key is null",
+    [attachmentId, original.key, original.size, original.mime],
+  );
+  if (named.rowCount !== 1) throw new Error(`attachment ${attachmentId} is gone, or already names an original`);
+  const released = await t.query("delete from pending_blobs where key = $1", [original.key]);
+  if (released.rowCount !== 1) throw new OriginalUnheld(`blob ${original.key} is no longer held; it was swept after its deadline`);
 }
 
 /** A picture's original as its storing step names it: its held key, its size, and its type as the decoder read it. */
