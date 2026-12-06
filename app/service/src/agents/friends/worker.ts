@@ -1,7 +1,9 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../../config.ts";
+import type { ConversationEvents } from "../../conversations/events.ts";
 import type { Db } from "../../db.ts";
 import type { Announced } from "../runs.ts";
+import { tellFriendSpent } from "./spent.ts";
 import { dueTurns, queueTurn } from "./turns.ts";
 
 /**
@@ -45,6 +47,8 @@ export interface FriendsWorkerDeps {
   db: Db;
   config: Config;
   log: Pick<FastifyBaseLogger, "error" | "info">;
+  /** Where the lines it writes (an owner told their friend chats are used up) are published once committed. */
+  conversations: ConversationEvents;
   /** After a run was queued and its transaction committed: told to its owner, and the reply worker woken (`DbAgentPort.announce`). */
   announce(run: Announced): void;
   /** False: no timer and no wake-ups (tests drive it by hand). */
@@ -81,6 +85,7 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
           deps.announce(done.queued);
           log.info({ metric: "friend_turn_queued" }, "a friend chat's turn was queued");
         } else if ("dropped" in done) log.info({ metric: "friend_turn_dropped", why: done.dropped }, "a friend chat's turn that waited was dropped: the exchange rests");
+        else if ("spent" in done) await tellFriendSpent(deps, done.spent);
       } catch (err) {
         log.error({ metric: "friend_turn_failed", code: (err as { code?: string } | null)?.code ?? null }, "a friend chat's turn could not be queued now; the next pass tries again");
       }

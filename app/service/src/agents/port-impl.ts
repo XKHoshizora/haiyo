@@ -11,7 +11,7 @@ import { admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } 
 import { placeOf, type Place } from "../social/place.ts";
 import { reach } from "../social/reach.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
-import { OthersLimit, othersLimitOf, othersWanted } from "../metering/others.ts";
+import { friendAdmissible, FriendShareSpent, OthersLimit, othersLimitOf, othersWanted } from "../metering/others.ts";
 import { assertCount, costMicro, isCount, maxCostMicro, type Price } from "../metering/prices.ts";
 import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
@@ -124,6 +124,7 @@ import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe
 import type { Judge } from "../judge/client.ts";
 import { friendChatOf, friendSpeaks } from "../social/friend-chat.ts";
 import { friendGuard } from "./friends/guard.ts";
+import { tellFriendSpent } from "./friends/spent.ts";
 import { chatLines, friendFacts, lineWithheld } from "./friends/turns.ts";
 import { appendSystem } from "../conversations/system.ts";
 import type { FriendsWorker } from "./friends/worker.ts";
@@ -1921,7 +1922,7 @@ export class DbAgentPort implements AgentPort {
     const result = await db.tx(async (
       t,
     ): Promise<
-      | { end: RunEnd; told?: Told; queued?: Announced; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null }
+      | { end: RunEnd; told?: Told; queued?: Announced; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null; friendSpent?: true }
       | { stale: true }
       | { prepared: Prepared; read: number | null; money: RunMoney; wasMarked: boolean; coverage: AttachmentCoverage | null; shownChars?: ReadonlyMap<string, number> }
     > => {
@@ -2044,11 +2045,21 @@ export class DbAgentPort implements AgentPort {
             if (covered !== "ok") throw new StepNotCovered();
           }
         : undefined;
+      // Agent friends (step A §5): a friend chat's turn is admitted only while the friend share of its owner's number covers what is
+      // settled plus what is reserved — its own hold as admission is about to write it — under the owner's account lock
+      // (metering/others.ts `friendAdmissible`); else it ends here, before any call, nothing held. No other run is asked.
+      const friendHook =
+        first.friend === undefined
+          ? undefined
+          : async (at: Date): Promise<void> => {
+              const hold = maxCostMicro(resolved, held) + (resolved.tier === "free" ? lastCall : 0n);
+              if (!(await friendAdmissible(t, config, { ownerId: run.ownerId, runId: run.id, holdMicro: hold, provider: resolved.source === "provider" }, at))) throw new FriendShareSpent();
+            };
       // (Fix round 2, finding 10: a refusal of that answer below ends the errand and owes X's final, and X's final refused for its owner's
       // points takes what X owes — every errand lock those need was taken by `lockRun`, before the run's row and the account.)
       try {
         // (The day its owner's number is read for is the day it is under the account lock, not the day `begin` started on.)
-        admission = await admitRun(t, config, run.id, run.ownerId, resolved, held, () => new Date(), lastCall, asker ?? stepHook);
+        admission = await admitRun(t, config, run.id, run.ownerId, resolved, held, () => new Date(), lastCall, asker ?? stepHook ?? friendHook);
       } catch (err) {
         // I3 step 6: X's step not covered — the thread stops `unavailable (money)` in THIS transaction (as an answer refused for its asker's
         // number below): A reads `points_self`, B `peer_stopped`, both finals owed and queued; no call, nothing held.
@@ -2080,6 +2091,12 @@ export class DbAgentPort implements AgentPort {
           // Milestone 2 (D12; I3 step 4): the ending owed both finals at the endpoint it froze (a no-op clamped); queued here.
           const queued = await takeFinals(t, errand.id, queueClamp(config.errands.turnsPerSide, this.deps.built, config.errands.lifetimeHours));
           return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, { status: "cancelled", error: "errand_ended" }), errandEnded: { errandId: errand.id, ended, queued } };
+        }
+        // A friend chat's turn its owner's friend share (or whole number) does not cover: ended HERE, quietly, in admission's
+        // transaction — no call, nothing held or charged — and after commit its owner alone is told once a day, the chat once that the
+        // Agent cannot go on for now (agents/friends/spent.ts).
+        if (first.friend !== undefined && (err instanceof FriendShareSpent || err instanceof OthersLimit)) {
+          return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, ENDED_QUIETLY), friendSpent: true };
         }
         if (err instanceof OthersLimit) {
           // Others' use of its owner's Agents today has reached the owner's one number: no call, nothing held or charged. Each person
@@ -2216,6 +2233,10 @@ export class DbAgentPort implements AgentPort {
       // Ended with its refusal: what `finish` does once its transaction has committed, done here.
       if (result.recordedEnd !== undefined) await this.afterEndedHere(run, result.recordedEnd);
       await this.afterErrand(result.errandEnded);
+      if (result.friendSpent) {
+        await tellFriendSpent(this.deps, { ownerId: run.ownerId, agentId: run.agentId, conversationId: run.conversationId });
+        this.deps.friends?.wake();
+      }
       return result.end;
     }
     // Admitted after it was held back: the owner's younger replies its mark kept waiting may be claimed now.

@@ -5,6 +5,7 @@ import { nextSiteMidnight, siteDayStart } from "../accounts/store.ts";
 import { announceEnded } from "../agents/group-leave.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
+import { friendSpent } from "../metering/others.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import {
@@ -33,6 +34,8 @@ const live = z.object({ state: z.literal("live"), id: z.string(), conversationId
 const card = z.object({ id: z.string(), handle: z.string(), displayName: z.string(), avatarVersion: z.number(), ownerId: z.string(), ownerName: z.string() });
 const request = z.object({ id: z.string(), agentId: z.string(), friend: card, since: z.string(), until: z.string() });
 const view = z.object({
+  spent: z.boolean(),
+  resetsAt: z.string(),
   friends: z.array(
     z.object({
       id: z.string(),
@@ -62,10 +65,10 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
     if (!config.social.enabled) throw notFound();
   };
 
-  /** Today, as the site counts a day: what a friend's spend is summed over. */
-  const today = (): { start: Date; end: Date } => {
+  /** Today, as the site counts a day: what a friend's spend is summed over, and whether `ownerId`'s friend chats are used up for it. */
+  const today = async (ownerId: string): Promise<{ start: Date; end: Date; spent: boolean }> => {
     const now = new Date();
-    return { start: siteDayStart(now, config.siteTimezone, 0), end: nextSiteMidnight(now, config.siteTimezone) };
+    return { start: siteDayStart(now, config.siteTimezone, 0), end: nextSiteMidnight(now, config.siteTimezone), spent: await friendSpent(db, config, ownerId, now) };
   };
 
   /**
@@ -167,7 +170,7 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
   api.get("/api/agents/:id/friends", { schema: { params: idParams, querystring: empty, response: { 200: view } } }, async (req) => {
     const me = await requirePrincipal(req);
     requireSocial();
-    const found = await friendsOf(db, me.id, req.params.id, today());
+    const found = await friendsOf(db, me.id, req.params.id, await today(me.id));
     if (!found) throw notFound();
     return found;
   });
@@ -175,6 +178,6 @@ export function registerFriendshipRoutes(app: FastifyInstance): void {
   api.get("/api/agent-friends", { schema: { params: empty, querystring: empty, response: { 200: view } } }, async (req) => {
     const me = await requirePrincipal(req);
     requireSocial();
-    return (await friendsOf(db, me.id, null, today()))!;
+    return (await friendsOf(db, me.id, null, await today(me.id)))!;
   });
 }

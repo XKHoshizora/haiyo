@@ -461,6 +461,12 @@ export interface FriendRequestEntry {
   until: string;
 }
 export interface FriendsView {
+  /**
+   * The owner's friend chats are used up for today (metering/others.ts `friendSpent`: the friend share of their daily number, or the
+   * number itself) and when today ends. A fact and an instant: no number of the share is ever on a wire.
+   */
+  spent: boolean;
+  resetsAt: string;
   friends: FriendEntry[];
   /** What the caller's Agents asked for and still waits. */
   sent: FriendRequestEntry[];
@@ -474,7 +480,7 @@ export interface FriendsView {
  * row: nobody is shown why, or that, a friendship ended. `dayStart`, `dayEnd`: the site day today's spend is summed over. Null when
  * `agentId` is given and is not the caller's live Agent.
  */
-export async function friendsOf(q: Queryable, ownerId: string, agentId: string | null, day: { start: Date; end: Date }): Promise<FriendsView | null> {
+export async function friendsOf(q: Queryable, ownerId: string, agentId: string | null, day: { start: Date; end: Date; spent: boolean }): Promise<FriendsView | null> {
   if (agentId !== null) {
     const mine = await q.query("select 1 from principals p join agents a on a.principal_id = p.id where p.id = $1 and p.owner_id = $2 and a.deleted_at is null", [agentId, ownerId]);
     if ((mine.rowCount ?? 0) === 0) return null;
@@ -523,6 +529,8 @@ export async function friendsOf(q: Queryable, ownerId: string, agentId: string |
   const card = (r: (typeof rows)[number]): FriendCard => ({ id: r.friend_id, handle: r.handle, displayName: r.display_name, avatarVersion: r.avatar_version, ownerId: r.owner_id, ownerName: r.owner_name });
   const request = (r: (typeof rows)[number]): FriendRequestEntry => ({ id: r.id, agentId: r.mine_id, friend: card(r), since: r.asked_at.toISOString(), until: r.until!.toISOString() });
   return {
+    spent: day.spent,
+    resetsAt: day.end.toISOString(),
     friends: rows
       .filter((r) => r.state === "live")
       .map((r) => ({

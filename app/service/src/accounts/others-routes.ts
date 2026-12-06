@@ -4,7 +4,7 @@ import { z } from "zod";
 import { listOwnedAgents } from "../agents/store.ts";
 import { onSnapshot, type Queryable } from "../db.ts";
 import { perPrincipalLimit } from "../limits.ts";
-import { OWN_KEY_NOMINAL_MICRO, othersByPerson, othersLimitOf, othersUseToday } from "../metering/others.ts";
+import { friendChatsByFriend, OWN_KEY_NOMINAL_MICRO, othersByPerson, othersLimitOf, othersUseToday } from "../metering/others.ts";
 import { requirePrincipal } from "../session.ts";
 import { ensureAccount, formatPoints, MICRO_PER_POINT, nextSiteMidnight, pointsBetween } from "./store.ts";
 
@@ -27,6 +27,16 @@ const useResponse = z.object({
   notice: z.boolean(),
   /** When the accounting day ends and today's use starts again (an instant; the web shows it in the viewer's own clock: task TZ). */
   resetsAt: z.string(),
+  /**
+   * Agent friends (step A §5): what today's friend chats of the owner's Agents used — part of `used` and of `proactive` (no caller: in
+   * no person's row) — and per friend. Only when there is any: an owner whose Agents chatted with no friend today is answered as before.
+   */
+  friendChats: z
+    .object({
+      points: z.string(),
+      byFriend: z.array(z.object({ agent: z.object({ id: z.string(), displayName: z.string() }), friend: z.object({ id: z.string(), displayName: z.string(), ownerName: z.string() }), points: z.string() })),
+    })
+    .optional(),
 });
 
 /** One stopped person as the route answers it. */
@@ -98,7 +108,11 @@ export function registerOthersRoutes(app: FastifyInstance): void {
       // Of it, what the Agents' proactive replies used (no caller: in the total and in no person's row).
       const proactive = await othersUseToday(t, config, me.id, now, "proactive");
       const byPerson = await othersByPerson(t, config, me.id, now);
+      const byFriend = await friendChatsByFriend(t, config, me.id, now);
       return {
+        ...(byFriend.length === 0
+          ? {}
+          : { friendChats: { points: formatPoints(byFriend.reduce((sum, f) => sum + f.pointsMicro, 0n)), byFriend: byFriend.map((f) => ({ agent: f.agent, friend: f.friend, points: formatPoints(f.pointsMicro) })) } }),
         limit: formatPoints(limit),
         used: formatPoints(used),
         proactive: formatPoints(proactive),

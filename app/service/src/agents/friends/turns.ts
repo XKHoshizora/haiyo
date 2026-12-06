@@ -3,6 +3,7 @@ import type { Config } from "../../config.ts";
 import { VISIBLE_JOIN } from "../../conversations/store.ts";
 import type { Queryable, Tx } from "../../db.ts";
 import { attachmentsOf, type MessageBody } from "../../messages/model.ts";
+import { friendSpent } from "../../metering/others.ts";
 import { handleOf } from "../../principals/store.ts";
 import { friendSpeaks, type FriendRefusal } from "../../social/friend-chat.ts";
 import { overLaneLimit, RUN_COLUMNS, toWireRun, type Announced, type RunLimits, type RunRow } from "../runs.ts";
@@ -22,6 +23,8 @@ export type Queued =
   | { waits: "friend_run" | "visitor" | "pace" | "active" }
   /** It is dropped — the exchange rests there: nothing is said, nobody is told. */
   | { dropped: FriendRefusal | "agent" | "taken" }
+  /** It is dropped because its owner's friend chats are used up for today (metering/others.ts `friendSpent`): after commit the two lines of agents/friends/spent.ts are told. */
+  | { spent: { ownerId: string; agentId: string; conversationId: string } }
   /** Nothing was due (another worker took it, or it is not due yet). */
   | null;
 
@@ -30,6 +33,8 @@ export type Queued =
  * this process's, which may run behind it), becomes a queued run — or waits on, or is dropped. In one
  * transaction, in the lock order of every change of a friendship (social/friendships.ts): the pair chat's row → the speaker's `agents`
  * row (`lockAgent`) → the friendship's row → the run rows it reads → the owner's account, last.
+ *
+ * Spent (the turn is cleared; the owner and the chat are told once a day): the owner's friend chats are used up for today.
  *
  * Dropped (the turn is cleared and the exchange rests; a later message, or START, begins another): the friendship is no longer live at
  * the row's revision, the speaker's side is stopped by its owner, the far fuse stands, the chat cannot be written in
@@ -47,7 +52,7 @@ export type Queued =
  * The run: lane `proactive`, no caller, always — never `own`, whoever wrote last (design §3.1) — answering no call (`call_seqs` empty,
  * no origin), carrying its friendship and the revision it was made for, and for an opener its kind and key.
  */
-export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends" | "social">, friendshipId: string, now: Date | null = null): Promise<Queued> {
+export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends" | "social" | "others">, friendshipId: string, now: Date | null = null): Promise<Queued> {
   const found = await t.query<{ conversation_id: string | null; turn_agent: string | null }>("select conversation_id, turn_agent from agent_friendships where id = $1", [friendshipId]);
   const seen = found.rows[0];
   if (!seen?.conversation_id || !seen.turn_agent) return null;
@@ -76,6 +81,11 @@ export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends
             exists (select 1 from agent_runs r where r.owner_id = $1 and r.purpose = 'reply' and r.lane = 'others' and r.status = 'queued') as visitor`,
     [agent.ownerId],
   );
+  // Used up for today, as far as settled use says (admission decides with what is reserved): the turn is not made at all.
+  if (await friendSpent(t, config, agent.ownerId, new Date())) {
+    await t.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [friendshipId]);
+    return { spent: { ownerId: agent.ownerId, agentId: agent.id, conversationId } };
+  }
   if (busy.rows[0]!.friend) return { waits: "friend_run" };
   if (busy.rows[0]!.visitor) return { waits: "visitor" };
   const minute = { ...config, agentOthersRunsPerMinute: Math.max(1, Math.floor(config.agentOthersRunsPerMinute * config.friends.share)) };
