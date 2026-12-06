@@ -51,7 +51,7 @@ import {
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
 import { addRead, contextBudget, holdsNewest, minimalTokens, partText, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
-import { albumCoverageSchema, type AttachmentCoverage } from "../messages/model.ts";
+import { albumCoverageSchema, type AttachmentCoverage, type StoredMessage } from "../messages/model.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
 import { citedFields, openingText, postAsAgent, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
@@ -123,6 +123,7 @@ import { stepCovered } from "../errands/limits.ts";
 import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, personSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
 import { friendChatOf, friendSpeaks } from "../social/friend-chat.ts";
+import { fuseAfterPost } from "./friends/continue.ts";
 import { friendGuard } from "./friends/guard.ts";
 import { tellFriendSpent } from "./friends/spent.ts";
 import { chatLines, friendFacts, lineWithheld } from "./friends/turns.ts";
@@ -176,7 +177,7 @@ export interface AgentPortDeps {
    * Agent friends' worker (agents/friends/worker.ts), when there is one: woken when a friend-chat run ends (its owner's next turn that
    * waited may be queued now). Read only by a friend-chat run.
    */
-  friends?: Pick<FriendsWorker, "wake"> | null;
+  friends?: Pick<FriendsWorker, "wake" | "posted"> | null;
 }
 
 /**
@@ -3432,8 +3433,12 @@ export class DbAgentPort implements AgentPort {
       const guarded = flags?.friend === undefined ? undefined : await this.friendChecks(run, reply, mark, flags.friend);
       if (guarded === null) return "empty";
       if (guarded === "withheld") return "refused";
+      // (Agent friends: the far fuse's notice, when this post met it — written with the message, published after it.)
+      let fuse: StoredMessage | null = null;
       const posted = await this.deps.db.tx(async (t) => {
         const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step, routed, guarded);
+        // A friend chat's line that was posted: the far fuse, in this transaction (agents/friends/continue.ts `fuseAfterPost`).
+        fuse = guarded !== undefined && done !== null && !("refused" in done) && !done.duplicate ? await fuseAfterPost(t, this.deps.config, { friendshipId: guarded.friendshipId, conversationId: run.conversationId, agentId: run.agentId }) : null;
         // The final reply (never the acknowledgement) finalises the run's record in its own transaction (design 2026-12-01 §6.4): what
         // `read_file` reached in this run folded in (`withReads`). Only a run that read a file of it pays the statement.
         if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && flags.filesRead && flags.filesRead.size > 0) {
@@ -3460,7 +3465,10 @@ export class DbAgentPort implements AgentPort {
       // In a group, the notices the Agent's message led to follow it; the runs it called for go to their owners, the
       // calls over its owner's limit on other people's Agents are logged, and the owners whose one number for others' use
       // refused a call of it are told.
-      if (!duplicate) this.deps.conversations.publish({ messages: [message, ...triggered.notices], conversations: [] }, this.deps.log);
+      const fused = fuse as StoredMessage | null;
+      if (!duplicate) this.deps.conversations.publish({ messages: [message, ...triggered.notices, ...(fused ? [fused] : [])], conversations: [] }, this.deps.log);
+      // Agent friends: a line was posted in a friend chat — who speaks next is asked now (CONTINUE; not once the fuse stands).
+      if (!duplicate && guarded !== undefined && fused === null) this.deps.friends?.posted({ friendshipId: guarded.friendshipId, conversationId: run.conversationId, seq: Number(message.seq) });
       // A social reply that was shown notes (ring 1b): counted once it is posted, with how many (memory/stats.ts: no id, no text).
       if (!duplicate && flags?.place === "social" && flags.shownNotes > 0) {
         count(this.deps.db, "social_replies_with_notes");

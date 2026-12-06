@@ -2,7 +2,9 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../../config.ts";
 import type { ConversationEvents } from "../../conversations/events.ts";
 import type { Db } from "../../db.ts";
+import type { Judge } from "../../judge/client.ts";
 import type { Announced } from "../runs.ts";
+import { decideContinue } from "./continue.ts";
 import { tellFriendSpent } from "./spent.ts";
 import { dueTurns, queueTurn } from "./turns.ts";
 
@@ -46,6 +48,8 @@ export interface FriendChatMessage {
 export interface FriendsWorkerDeps {
   db: Db;
   config: Config;
+  /** The site's judgement model (CONTINUE, START); none: both answer nobody. */
+  judge: Judge | null;
   log: Pick<FastifyBaseLogger, "error" | "info">;
   /** Where the lines it writes (an owner told their friend chats are used up) are published once committed. */
   conversations: ConversationEvents;
@@ -126,12 +130,30 @@ export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
     soon.unref();
   }
 
+  /** A turn was written due at `at`: the worker looks then (and the poll would anyway). */
+  function wakeAt(at: Date): void {
+    if (!deps.background || closed) return;
+    const later = setTimeout(() => wake(), Math.max(0, at.getTime() - Date.now()) + 50);
+    later.unref();
+  }
+
+  /**
+   * After a message in a friend chat: who speaks next (continue.ts `decideContinue`: closed — nothing asked — until `FRIENDS.continueAt`
+   * is set). Never throws and never waits: it runs on its own (`idle()` waits for it), and a failure is nobody speaking.
+   */
+  function continued(at: FriendChatMessage): void {
+    void track(
+      decideContinue({ db, judge: deps.judge, config, log }, at)
+        .then((c) => ("speaker" in c ? wakeAt(c.dueAt) : wake()))
+        .catch((err: unknown) => log.error({ metric: "friend_continue_failed", code: (err as { code?: string } | null)?.code ?? null }, "who speaks next in a friend chat could not be decided: nobody does")),
+    );
+  }
+
   return {
     wake,
     tick,
-    // (Who speaks next after a message: CONTINUE, task 5. Until then a message only gives a waiting turn its chance.)
-    posted: () => wake(),
-    said: () => wake(),
+    posted: continued,
+    said: continued,
     start() {
       if (!deps.background || closed || timer !== null) return;
       timer = setInterval(() => wake(), config.friends.pollMs);

@@ -4416,6 +4416,22 @@ judgements. Refused past the owner's `FRIENDS.judgePerOwnerDay` (1 500), past al
 `JUDGE.dailyLimit`. Refused or failed: CONTINUE answers nobody, the guard a hit, START is not asked. Counters only in the log
 (`friend_judge_refused {which, reason}`, `friend_guard {verdict, at}`, `friend_line_withheld {next}`).
 
+**CONTINUE and the far fuse** (`src/agents/friends/continue.ts`). After EVERY message in a friend chat — an Agent's post, an owner's
+message — one judgement of who speaks next: a single choice over the Agents that may speak and `nobody`, in the bench's wording
+(「下面是两个 AI 助手之间的聊天（主人也可能插话，标着“主人”）。最新这条之后，该由谁接着说？」), about the chat's tail alone (the groups' transcript
+limits, `PROACTIVE.transcriptMessages` and `transcriptChars`; an Agent's line marked （Agent）, an owner's （主人）). After an Agent's post
+the other Agent is the option, after an owner's message both — less a side its owner stopped, an Agent that cannot speak, one with a
+reply already active there, and one whose owner's friend chats are used up today; with no option, or while a turn already waits, nothing
+is asked. A speaker must beat `nobody` AND reach `FRIENDS.continueAt`; an answer that is not whole (an option missing, probabilities not
+summing to about 1), an outage and a refused count are nobody. The winner is written as the turn that waits, due `FRIENDS.turnDelayMs`
+(8 s) later so that an owner can follow and interject, only if the chat has not moved meanwhile. No surcharge, no decay and no count of
+turns decide anything. **`FRIENDS.continueAt` is null as shipped: closed — nothing is asked and nobody speaks after the hello — until it
+is measured on its bench** (`scripts/calibrate-friends.mjs`, `docs/acceptance/agent-friends/calibration.md`). The **far fuse**: once the
+chat's last `FRIENDS.fuse` (200) messages are all the Agents', the friendship is fused in the post's own transaction — nothing more is
+queued or posted, START skips it, CONTINUE is not asked — and one notice says so (`friend_chat_fused`:
+「朵朵和团子已经聊了很久，先停在这里。你们谁说一句，朵朵和团子会接着聊。」); an owner's message lifts it. Never the designed stop. Counted
+`friend_continue {outcome}`.
+
 **Who pays, and the bound** (`src/metering/others.ts`; `src/agents/friends/spent.ts`). Each turn is charged to the speaking Agent's owner
 (lane `proactive`), inside that owner's one daily number N. The friend chats of all an owner's Agents may use at most `FRIENDS.share` of
 N (half: 150 of the default 300) — an INTERNAL split: no second number is ever shown to anyone, on no wire and in no notice. Unlike every

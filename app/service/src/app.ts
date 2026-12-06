@@ -644,7 +644,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   const agentPort = createAgentPort({
     db: deps.db,
     config,
-    friends: { wake: () => friendsWorker?.wake() },
+    friends: { wake: () => friendsWorker?.wake(), posted: (at) => friendsWorker?.posted(at) },
     blobs: deps.blobs,
     realtime: app.realtime,
     conversations: deps.conversations,
@@ -692,7 +692,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.decorate("noteJudge", noteJudge);
   // Agent friends' worker (src/agents/friends/worker.ts): the turns that wait in friend chats. Its timer starts once the app is ready;
   // closing the app stops it and waits for the pass under way, before the database closes.
-  friendsWorker = createFriendsWorker({ db: deps.db, config, log: app.log, conversations: deps.conversations, announce: (run) => agentPort.announce(run), background: options.friendsTimer !== false });
+  friendsWorker = createFriendsWorker({ db: deps.db, config, judge: deps.judge, log: app.log, conversations: deps.conversations, announce: (run) => agentPort.announce(run), background: options.friendsTimer !== false });
   const friends = friendsWorker;
   app.decorate("friends", friends);
   app.addHook("onReady", async () => friends.start());
