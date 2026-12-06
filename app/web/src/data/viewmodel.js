@@ -858,21 +858,26 @@ const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
 
 /**
  * One row of a group's Agent replies (model.js `groupRuns`), or null when there is nothing to show:
- * - `replying`: being written (its owner gets `run`, to stop it), and `activity` while its tool runs (what it looks at);
+ * - `replying`: being written (its owner gets `run`, to stop it), and `activity` while its tool runs (what it looks at); a reply
+ *   that draws also `reply: {key, since}` — what its picture's waiting box is kept by, and where the reply began (AgentChatBits);
  * - `status`: my Agent's reply failed, was halted, or its Agent was taken out — the status line, with `run`;
  * - `unavailable`: someone else's Agent could not reply (no reason is known, nor shown).
  */
-function groupRunRow(agentId, slot, offersAt) {
+function groupRunRow(conversationId, agentId, slot, offersAt) {
   // A reply being written that runs a tool now: what kind of thing it looks at (its status line); no key otherwise.
   const activity = slot.activity ? { activity: slot.activity } : {};
   if ("run" in slot) {
     const run = offerAsOf(slot.run, offersAt);
     if (!run) return null;
-    if (runActive(run.status)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity };
+    // A reply that draws (`drew`, model.js): what the page keeps its picture's waiting box by — its run, and where it began.
+    const reply = slot.drew ? { reply: { key: run.id, since: typeof slot.since === "number" ? slot.since : null } } : {};
+    if (runActive(run.status)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity, ...reply };
     if (run.status === "failed" || (run.status === "cancelled" && ENDED_IN_GROUP.has(run.error))) return { agentId, mine: true, kind: "status", run };
     return null;
   }
-  if (slot.state === "replying") return slot.posted || slot.unknown ? null : { agentId, mine: false, kind: "replying", ...activity };
+  // (Someone else's: no run id is ever sent — the conversation, the Agent and where its drawing was first seen stand for it.)
+  const reply = slot.drew && typeof slot.replyFrom === "number" ? { reply: { key: `${conversationId}:${agentId}:${slot.replyFrom}`, since: slot.replyFrom } } : {};
+  if (slot.state === "replying") return slot.posted || slot.unknown ? null : { agentId, mine: false, kind: "replying", ...activity, ...reply };
   if (slot.state === "unavailable") return { agentId, mine: false, kind: "unavailable" };
   return null;
 }
@@ -906,7 +911,7 @@ function groupRunRows(conv, slots, offersAt) {
   const at = new Map(conv.members.map((m, i) => [m.id, i]));
   const place = (id) => at.get(id) ?? Number.MAX_SAFE_INTEGER;
   return Object.entries(slots ?? {})
-    .map(([agentId, slot]) => groupRunRow(agentId, slot, offersAt))
+    .map(([agentId, slot]) => groupRunRow(conv.id, agentId, slot, offersAt))
     .filter(Boolean)
     .sort((a, b) => place(a.agentId) - place(b.agentId) || (a.agentId < b.agentId ? -1 : 1));
 }

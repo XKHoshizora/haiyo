@@ -285,6 +285,20 @@ export function ChatView({ conv }) {
   // (A social conversation reads like a group where its Agent's replies are concerned: a row per Agent, and its state only.)
   const runsHeld = group || isSocialConv(conv);
   const groupRows = runsHeld && !detached ? conv.agentRuns ?? [] : [];
+  // The group rows of replies that draw (`reply`), as shown at the last commit: `{ convId, rows: [{ agentId, key }] }`, or null. One
+  // that gives way in this render (its reply is held) hands its picture over as the bubble does (`arrivalOf`): a picture whose box
+  // the reader watched shows through the dots — for every member, as every member saw the box.
+  const drawingShown = useRef(null);
+  const drawingRows = groupRows.filter((r) => r.kind === "replying" && r.reply).map((r) => ({ agentId: r.agentId, key: r.reply.key }));
+  const drew = drawingShown.current;
+  const groupArrivals = new Set(
+    drew && drew.convId === conv.id && !detached
+      ? drew.rows.filter((r) => !drawingRows.some((d) => d.key === r.key)).map((r) => arrivingPicture(r.key, newestFrom(conv.messages, r.agentId)))
+      : [],
+  );
+  useLayoutEffect(() => {
+    drawingShown.current = { convId: conv.id, rows: drawingRows };
+  });
   const hasAgents = runsHeld && (isSocialConv(conv) || conv.members.some((id) => isAgent(state, id)));
   const live = state.connection === "live";
   /** What changes at the end of the list besides messages: the bubble growing, the status lines coming or going. */
@@ -722,7 +736,7 @@ export function ChatView({ conv }) {
               ) : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : (
-                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={msg.id === arrivalOf} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
+                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={msg.id === arrivalOf || groupArrivals.has(msg.id)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
               ),
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}
