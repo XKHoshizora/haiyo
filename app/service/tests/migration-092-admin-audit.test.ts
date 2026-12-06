@@ -7,7 +7,7 @@ import { useApp } from "./helpers/harness.ts";
 import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.ts";
 
 /**
- * Migration 095 (the back office's audit and operations, docs/design/2026-12-07-admin-foundation.md §4.1 "Migration N+1" without the
+ * Migration 092 (the back office's audit and operations, docs/design/2026-12-07-admin-foundation.md §4.1 "Migration N+1" without the
  * ledger's part, which is B1's): `admin_audit` with its insert-only trigger (the named interim), `admin_operations`, `security_log` and
  * `admin_checkpoints`. Its Down refuses while an audit row exists (history is not dropped by a take-back), unless forced. Through the real
  * runner on this database; whatever happens, the last step puts every migration back.
@@ -15,7 +15,7 @@ import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.
 const { db } = useApp({ agentWorker: false });
 const url = testDatabaseUrl();
 const sure = { quiet: true, confirmed: true } as const;
-const NAME = "095_admin_audit";
+const NAME = "092_admin_audit";
 const BEFORE = migrationBefore(NAME);
 const TABLES = ["admin_audit", "admin_checkpoints", "admin_operations", "security_log"];
 
@@ -27,7 +27,7 @@ const last = async () => (await db.query<{ name: string }>("select name from pgm
 const tables = async () =>
   (await db.query<{ t: string }>("select tablename as t from pg_tables where schemaname = 'public' and tablename = any($1::text[]) order by 1", [TABLES])).rows.map((r) => r.t);
 
-describe("095: the audit and the operations", () => {
+describe("092: the audit and the operations", () => {
   it("is applied (the last migration or under later ones), makes its four tables, and its Down is declared", async () => {
     expect(await last()).toBe(lastMigration());
     expect(await tables()).toEqual(TABLES);
@@ -42,14 +42,14 @@ describe("095: the audit and the operations", () => {
     expect(removes).toMatch(/admin_audit/);
     expect(removes).toMatch(/REFUSES/);
     expect(removes).toMatch(/app\.admin_audit_force/);
-    expect(removes).toMatch(/must be undone before 094/);
+    expect(removes).toMatch(/must be undone before 091/);
   });
 
   it("Down refuses while an audit row exists, changing nothing; forced, or with none, it drops the four tables; Up again makes them", async () => {
     try {
       await undoAfter(url, NAME);
       await db.tx((t) => writeAudit(t, { operationId: randomUUID(), actor: "maintenance", role: null, command: "invite.create", outcome: "ok", targetIds: [], reasonCategory: null, caseRef: null, fields: {} }));
-      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/095 Down refused.*1 audit row/);
+      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/092 Down refused.*1 audit row/);
       expect(await last()).toBe(NAME);
       expect(await tables()).toEqual(TABLES);
       expect((await db.query("select count(*)::int as n from admin_audit")).rows[0].n).toBe(1);

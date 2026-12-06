@@ -24,7 +24,7 @@ import { SETUP_PATH, operatorSetupMail } from "./mail.ts";
 export const ADMIN_AUTH_BASE_PATH = "/api/admin/auth";
 /** The operators' cookie names start with this (`haiyo-admin.session_token`; `__Secure-` before it on https): never a people's name. */
 export const OPERATOR_COOKIE_PREFIX = "haiyo-admin";
-/** The schema of the operators' Better Auth tables (migration 094). */
+/** The schema of the operators' Better Auth tables (migration 091). */
 export const OPERATOR_SCHEMA = "operator_auth";
 
 /**

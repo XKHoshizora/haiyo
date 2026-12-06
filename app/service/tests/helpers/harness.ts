@@ -98,7 +98,7 @@ async function tablesChildrenFirst(c: Pick<Db, "query">): Promise<string[]> {
 const BY_CASCADE: ReadonlySet<string> = new Set(["errand_obligations"]);
 
 /**
- * Insert-only tables (migration 095: the back office's audit and its checkpoints) and the trigger that refuses every update, delete and
+ * Insert-only tables (migration 092: the back office's audit and its checkpoints) and the trigger that refuses every update, delete and
  * truncate of them — the design's named interim until the service runs as a non-owner role. No cascade reaches them, so the clean-up sets
  * that one trigger aside around its own delete, INSIDE its transaction (an `alter table … disable trigger` is transactional: nothing else
  * ever sees it off). What the test database's owner can do here, the site's owner credential can do too: the design says so plainly.
@@ -346,7 +346,7 @@ export function useApp(
       const left = await database
         .query("select exists (select 1 from errands where target_id = target_owner_id) or exists (select 1 from messages where errand_reply_of is not null) as found")
         .then((r) => r.rows[0]?.found === true, () => false); // (a schema below 086 has no such column: nothing to do)
-      // So do audit rows the back office wrote: 095's Down refuses while one exists (a schema below 095 has no such table: nothing to do).
+      // So do audit rows the back office wrote: 092's Down refuses while one exists (a schema below 092 has no such table: nothing to do).
       const audited = await database.query("select exists (select 1 from admin_audit) as found").then((r) => r.rows[0]?.found === true, () => false);
       // By the harness's own clean-up (children first): `truncate errands cascade` is refused by the obligations' guard, and a first
       // version of this swallowed that refusal and cleaned nothing (2026-12-07).

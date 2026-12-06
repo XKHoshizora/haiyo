@@ -1,6 +1,5 @@
 -- Up Migration
--- The back office's operators (docs/design/2026-12-07-admin-foundation.md §2d, §4.1 "Migration N"). Numbered 094: 089 to 093 are taken
--- by other lanes not yet merged into this branch (the runner applies by numeric prefix; a gap is nothing to it).
+-- The back office's operators (docs/design/2026-12-07-admin-foundation.md §2d, §4.1 "Migration N").
 --
 -- 1. Schema operator_auth: the operators' own Better Auth tables — the core four as 003_auth.sql has them, plus the two-factor
 --    plugin's table and its column on "user" — as Better Auth 1.7.25's planner expects them for the options in src/admin/auth.ts

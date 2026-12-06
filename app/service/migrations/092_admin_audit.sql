@@ -106,7 +106,7 @@ declare
 begin
   select count(*) into n from admin_audit;
   if n > 0 and coalesce(current_setting('app.admin_audit_force', true), '') <> 'on' then
-    raise exception '095 Down refused: % audit row(s) would be dropped — keep them (export them first), or force it with PGOPTIONS=''-c app.admin_audit_force=on''', n;
+    raise exception '092 Down refused: % audit row(s) would be dropped — keep them (export them first), or force it with PGOPTIONS=''-c app.admin_audit_force=on''', n;
   end if;
 end $$;
 

@@ -22,7 +22,7 @@ export const PERMISSIONS = [
 
 export type Permission = (typeof PERMISSIONS)[number];
 
-/** The roles `operators.role` may hold (migration 094's check names the same five). */
+/** The roles `operators.role` may hold (migration 091's check names the same five). */
 export const ROLES = ["owner", "support", "moderator", "finance", "readonly"] as const;
 export type Role = (typeof ROLES)[number];
 

@@ -362,7 +362,7 @@ exactly `ADMIN_ORIGIN`; a missing one is refused there (403), unlike on the user
 app's own files (`app/admin`, task A4) are not served yet: `src/admin/host.ts` names the seam.
 
 **The operators' login** (task A2, `src/admin/auth.ts`). A second Better Auth instance in the schema `operator_auth`
-(migration 094) on a pool of its own (`search_path=operator_auth`, 2 connections), with its own secret, base path
+(migration 091) on a pool of its own (`search_path=operator_auth`, 2 connections), with its own secret, base path
 `/api/admin/auth`, trusted origin (`ADMIN_ORIGIN` alone) and cookies `haiyo-admin.*` (`__Secure-haiyo-admin.*` on https;
 host-only, HttpOnly, SameSite=Strict), and TOTP with 10 offline backup codes. It shares nothing with the people's.
 Endpoints let through (everything else under the mount is 404; no sign-up, no self-service reset request, no 2FA
@@ -704,32 +704,31 @@ who used up the day waits up to 8 hours more), and the range counters (others' u
 new day with its whole allowance. It does not reset the site's own fuses (`judge_usage`, `web_search_days`) nor the range
 counters, which read settled runs.
 
-**Migration 094 (the back office's operators: `094_operators.sql`).** Numbered 094 because 089 to 093 belong to other lanes
-not yet merged here; the runner applies by numeric prefix and the folder-driven tests read the chain from the folder, so the
-gap is nothing to either (a database that already has 094 when 089–093 arrive would be refused by the runner's order check:
-merge those first, as the numbers say). It creates the schema `operator_auth` — the operators' own Better Auth tables (the
-core four as 003 has them, plus the two-factor plugin's `twoFactor` table and `user."twoFactorEnabled"`), reached only by
-the operators' instance (Back office, below) — and, in public, `operators` (a stable id separate from the login's id, name,
-role, the linked personal account, disabled at), `operator_sessions` (each operator session's three clocks and whether it
-may only finish enrolment) and `role_day_ceilings` (written by the money commands later)
-(`tests/admin-auth-proof.test.ts`: Better Auth's own planner finds the schema complete; `tests/admin-auth.test.ts`). The
-people's site never reads any of it, so it needs no stop of its own. Its Down drops all of it — every operator login and
-session; no one can sign in to the back office until 094 is applied again and `operator:bootstrap` is run:
-`node dist/cli.js migrate:down --name 094_operators --i-understand-this-deletes-data --in-production`.
+**Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
+operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and
+`user."twoFactorEnabled"`), reached only by the operators' instance (Back office, below) — and, in public, `operators` (a
+stable id separate from the login's id, name, role, the linked personal account, disabled at), `operator_sessions` (each
+operator session's three clocks and whether it may only finish enrolment) and `role_day_ceilings` (written by the money
+commands later) (`tests/admin-auth-proof.test.ts`: Better Auth's own planner finds the schema complete;
+`tests/admin-auth.test.ts`). The people's site never reads any of it, so it needs no stop of its own. Its Down drops all of
+it — every operator login and session; no one can sign in to the back office until 091 is applied again and
+`operator:bootstrap` is run:
+`node dist/cli.js migrate:down --name 091_operators --i-understand-this-deletes-data --in-production`. It must be undone
+before 090.
 
-**Migration 095 (the back office's audit and operations: `095_admin_audit.sql`).** It creates `admin_audit` (one row per
+**Migration 092 (the back office's audit and operations: `092_admin_audit.sql`).** It creates `admin_audit` (one row per
 operator command attempt, its declared fields only, its own hash) with the trigger that refuses every update, delete and
 truncate of it — the design's named interim until the service runs as a non-owner role —, `admin_checkpoints` (each UTC
 day's count and hash, mailed once; insert-only too), `admin_operations` (operation ids bound to operator, command, target
 and input, with their receipts) and `security_log` (30 days of sign-in failures and command attempts with address and
-browser family), plus the functions the audit's checks use (Back office, The dispatcher; `tests/migration-095-admin-audit.test.ts`).
+browser family), plus the functions the audit's checks use (Back office, The dispatcher; `tests/migration-092-admin-audit.test.ts`).
 The ledger's part of the design's "migration N+1" (`balance_ledger.audit_id`, `reverses_id`, the reason `reverse`) is not
 in it: it comes with the money commands (B1). The people's site never reads any of it, so it needs no stop of its own. Its
 Down **refuses**, saying how many and changing nothing, while an audit row exists: keep the rows (an export), the log lines
 and the checkpoint mails first, then force it with `PGOPTIONS='-c app.admin_audit_force=on'` — every audit row,
 checkpoint, receipt and security-log row is then gone for good:
-`node dist/cli.js migrate:down --name 095_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
-before 094.
+`node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
+before 091.
 
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and

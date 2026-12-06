@@ -19,7 +19,7 @@ import { totpCode } from "./helpers/totp.ts";
  *  (iv)  the people's suites are untouched (they run unchanged: auth, registration, session — see the report);
  *  (v)   TOTP enrolment and a code check work on the operator instance (enrolment rotates the session; a sign-in then needs the code;
  *        a backup code works once).
- * And the hand-written schema (migration 094) is exactly what Better Auth expects: its own migration planner finds nothing to do.
+ * And the hand-written schema (migration 091) is exactly what Better Auth expects: its own migration planner finds nothing to do.
  */
 const { app, db } = useApp({ agentWorker: false });
 const ADMIN = "http://admin.localhost:5174";

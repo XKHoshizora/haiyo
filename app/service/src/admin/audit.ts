@@ -6,7 +6,7 @@ import { CHANGE_KEEP_DAYS } from "../memory/sweep.ts";
 import type { Role } from "./permissions.ts";
 
 /**
- * The back office's audit (docs/design/2026-12-07-admin-foundation.md §2e), migration 095:
+ * The back office's audit (docs/design/2026-12-07-admin-foundation.md §2e), migration 092:
  * - `admin_audit`: one row per command attempt, in the command's own transaction (a refusal in a small one of its own, its code only),
  *   holding only the declared field list — ids, codes, amounts; never free text, an e-mail, a message, a code or a key — and its own
  *   SHA-256 (`auditHash`). Insert-only for the service by a trigger: the page's named interim until a non-owner role (§2e).
@@ -70,7 +70,7 @@ export function auditHash(r: Omit<AuditRow, "hash">): string {
   return sha256(canonical([1, r.id, r.at.toISOString(), r.operationId, r.actor, r.role, r.command, r.outcome, r.targetIds, r.reasonCategory, r.caseRef, r.fields]));
 }
 
-/** Throws unless the row holds only the declared kinds of value (the database checks the same: migration 095). */
+/** Throws unless the row holds only the declared kinds of value (the database checks the same: migration 092). */
 function checkAuditInput(a: AuditInput): void {
   const bad = (what: string) => {
     throw new Error(`an audit row may not hold that ${what}`);

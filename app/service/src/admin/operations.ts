@@ -3,7 +3,7 @@ import type { Tx } from "../db.ts";
 import { canonical } from "./audit.ts";
 
 /**
- * Operation ids and receipts (docs/design/2026-12-07-admin-foundation.md §2g), table `admin_operations` (migration 095). The admin app
+ * Operation ids and receipts (docs/design/2026-12-07-admin-foundation.md §2g), table `admin_operations` (migration 092). The admin app
  * makes an operation id when a dialog first submits and keeps it until a receipt is shown; the CLI makes one per run. The id is bound
  * atomically — inside the command's transaction, before its effect — to the operator, the command, the target and the hash of the
  * validated input (reason category and case reference included). A second use of the id:

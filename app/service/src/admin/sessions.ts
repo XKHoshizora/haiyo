@@ -7,7 +7,7 @@ import type { Role } from "./permissions.ts";
 
 /**
  * The three server-side clocks of an operator session (docs/design/2026-12-07-admin-foundation.md §2d), kept in `operator_sessions`
- * (migration 094), one row per Better Auth session of the operators' instance, and decided on the database's clock:
+ * (migration 091), one row per Better Auth session of the operators' instance, and decided on the database's clock:
  * - the original login: 12 hours (`OPERATOR_SESSION_SECONDS`), kept across every replacement of the session;
  * - the last deliberate activity: 30 minutes (`IDLE_SECONDS`); a request marked `BACKGROUND_HEADER` does not count;
  * - the last factor proof: a `money` or `stops-someone` command needs one made for its operation id within 5 minutes
