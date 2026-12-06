@@ -507,7 +507,7 @@ async function typedBy(deps: AskDeps, conversationId: string, ownerId: string, s
  * as a `not_named` row with the record's reason `person` (079's outcome check is frozen), answered `person` with `handles` (at most
  * `PERSON_HANDLES_MAX` of that friend's Agents the asking Agent could be sent to).
  */
-export type AskState = ToolState | "with_files" | "person" | "unreachable";
+export type AskState = ToolState | "with_files" | "person" | "unreachable" | "held";
 
 /**
  * An errand to a person, P1 (only once `BUILT.toPerson`): who an answer is about, for the Agent to tell its owner — every choice of an
@@ -1035,6 +1035,12 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     // Counted, with its state only — no name, no handle, no text.
     deps.log.info({ metric: "errand_to_person", state: out.state }, "an errand to a person was asked for");
     if (out.state === "unavailable" || out.state === "too_often") return { state: out.state };
+    // Task R2 D: X's card to P held for the owner's look (its opening, or its supplement) — not stored (重试 asks again); P named while a
+    // current friend (else what a turn naming nobody reachable gets).
+    if (out.state === "held") {
+      const p1 = await personNow(deps, run.ownerId, p);
+      return p1 === null ? { state: "not_named" } : { state: "held", named: [p1] };
+    }
     // P2: A's daily numbers — stored, as an Agent's `limit` (nothing about P is said).
     if (out.state === "limit") return keep({ state: "limit" }, { reason: null, strong: true, ...base }, p);
     // P2: another of A's Agents is asking P already — not stored (重试 asks again); the Agent tells its owner who (P and that Agent, named)
