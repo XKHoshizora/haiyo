@@ -18,7 +18,13 @@ import { RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS, resetPasswordMail
 import { mailPolicy, sendMail } from "./mailer.ts";
 
 export const AUTH_BASE_PATH = "/api/auth";
-const SESSION_LIFETIME_SECONDS = 7 * 24 * 60 * 60;
+/**
+ * How long a session lives after its LAST use (Better Auth moves its expiry forward at most once a day, `updateAge`'s default of
+ * one day, and `requirePrincipal` hands the browser the cookie re-set with it): someone who opens the app at least once in 90 days
+ * is never asked for the password again. 90 days is the bound for a lost or forgotten device; sign-out and a password reset end
+ * sessions at once whatever this says. A sign-in with `rememberMe: false` keeps Better Auth's one-day, never-extended session.
+ */
+const SESSION_LIFETIME_SECONDS = 90 * 24 * 60 * 60;
 
 // --- joining Better Auth's writes to an outer transaction -------------------------------
 //

@@ -16,7 +16,7 @@ import { ANSWER_FLOOR, type AnswerFloor } from "./auth/answer-floor.ts";
 import { createAuth, createSessionEvents, registerAuthRoutes, type Auth, type SessionEvents } from "./auth/auth.ts";
 import { registerRegistrationRoutes } from "./auth/register.ts";
 import { AppError, frameworkErrors, registerErrorHandling } from "./errors.ts";
-import { registerSessionRoutes } from "./session.ts";
+import { registerSessionRoutes, relaySessionCookies } from "./session.ts";
 import { createBlobStore, type BlobStore } from "./attachments/blob.ts";
 import { registerBodyDeadline } from "./body-deadline.ts";
 import { runSweep, startSweeper } from "./attachments/sweeper.ts";
@@ -530,6 +530,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     if ((isApi || isJson) && reply.getHeader("cache-control") === undefined) void reply.header("cache-control", "no-store");
     return payload;
   });
+  // A session extended by a request (requirePrincipal) re-sets its cookie on that request's reply.
+  relaySessionCookies(app);
 
   // Cross-site request forgery: a browser names the page that sent a request in `Origin`. Every
   // state-changing request from any other origin is refused before body parsing or any handler. It
