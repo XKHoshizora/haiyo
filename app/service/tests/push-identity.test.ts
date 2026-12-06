@@ -6,11 +6,12 @@ import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../src/messages/mode
 import { createApnsClient, type ApnsClient } from "../src/push/apns.ts";
 import { namedPayload, type Identity } from "../src/push/notify.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
-import { mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
+import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { fakeApns, type FakeApns } from "./helpers/apns.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
-import { pngOf, webpOf } from "./helpers/images.ts";
+import { plainPng, pngClaiming, pngOf, webpOf } from "./helpers/images.ts";
+import sharp from "sharp";
 import { closeAllSockets } from "./helpers/ws.ts";
 
 /**
@@ -67,6 +68,8 @@ const phone = async (who: Actor, token = randomBytes(32).toString("hex")): Promi
   return token;
 };
 const choose = async (who: Actor, detail: Detail) => expect((await api(app, who, "PATCH", "/api/me", { notificationDetail: detail })).status).toBe(200);
+/** A picture that decodes (helpers/agents.ts `PNG` is a header only: the link now converts what it serves, NOTIF-AV2). */
+const PNG = await plainPng(8, 8);
 const putAvatar = async (who: Actor, url: string, body: Buffer = PNG) =>
   expect((await app.inject({ method: "PUT", url, headers: { cookie: who.cookie, "content-type": "image/png" }, payload: body })).statusCode).toBe(200);
 async function posted(
@@ -113,8 +116,8 @@ describe("a direct chat", () => {
       expect(exp - before).toBeGreaterThanOrEqual(48 * 3600);
       const got = await fetchLink(p!.from!.avatar!);
       expect(got.statusCode).toBe(200);
-      expect(got.headers["content-type"]).toBe("image/png");
-      expect(got.rawPayload.equals(PNG)).toBe(true);
+      expect(got.headers["content-type"]).toBe("image/jpeg");
+      expect((await sharp(got.rawPayload).metadata()).format).toBe("jpeg");
     }
   });
 
@@ -131,22 +134,30 @@ describe("a direct chat", () => {
     expect(parsed(token)[0]!.aps["mutable-content"]).toBe(1);
   });
 
-  test("a picture the link cannot serve as the contract says (too large, WebP) gives no `avatar`", async () => {
+  test("NOTIF-AV2: a WebP, a large or a non-square picture carries `avatar` (the link converts it); one that cannot be decoded gives none", async () => {
     const a = await signUp(app, "na_big_a");
     const b = await signUp(app, "na_big_b");
     const { conversationId } = await befriend(app, a, b);
     const token = await phone(b);
     await app.push.idle();
-    for (const picture of [pngOf(1024, 1024), pngOf(512, 300), webpOf(512, 512)]) {
+    const webp = await sharp({ create: { width: 512, height: 512, channels: 3, background: "#20a040" } }).webp().toBuffer();
+    for (const picture of [webp, await plainPng(1024, 1024), await plainPng(512, 300)]) {
+      await putAvatar(a, "/api/me/avatar", picture);
+      fake.apns!.reset();
+      await posted(conversationId, a.id, { text: "hi" });
+      const [p] = parsed(token);
+      expect(Object.keys(p!.from!).sort()).toEqual(["avatar", "id", "name"]);
+      expect(p!.from!.avatar).toMatch(LINK("p", a.id));
+      const got = await fetchLink(p!.from!.avatar!);
+      expect([got.statusCode, got.headers["content-type"]]).toEqual([200, "image/jpeg"]);
+    }
+    // Only a header, no pixels (corrupt), or more pixels than the limit: no `avatar` — never a link that would fail.
+    for (const picture of [pngOf(512, 512), webpOf(512, 512), pngClaiming(10_000, 5_000)]) {
       await putAvatar(a, "/api/me/avatar", picture);
       fake.apns!.reset();
       await posted(conversationId, a.id, { text: "hi" });
       expect(parsed(token)[0]!.from).toEqual({ id: a.id, name: "na_big_a" });
     }
-    await putAvatar(a, "/api/me/avatar", pngOf(512, 512));
-    fake.apns!.reset();
-    await posted(conversationId, a.id, { text: "hi" });
-    expect(parsed(token)[0]!.from!.avatar).toMatch(LINK("p", a.id));
   });
 });
 
@@ -178,7 +189,7 @@ describe("a group", () => {
       expect(pc).not.toHaveProperty("mention");
       expect(pc.group).toEqual(pb.group);
       const got = await fetchLink(pb.group!.avatar!);
-      expect([got.statusCode, got.headers["content-type"]]).toEqual([200, "image/png"]);
+      expect([got.statusCode, got.headers["content-type"]]).toEqual([200, "image/jpeg"]);
     }
   });
 
@@ -344,7 +355,7 @@ describe("retries rebuild the fields", () => {
     await posted(conversationId, a.id, { text: "one" }, { noWait: true });
     await fake.apns!.waitFor(1);
     const first = parsed(token)[0]!.from!.avatar!;
-    await putAvatar(a, "/api/me/avatar", pngOf(64, 64));
+    await putAvatar(a, "/api/me/avatar", await plainPng(64, 64));
     answer({ status: 500, reason: "InternalServerError" });
     await app.push.idle();
     const second = parsed(token)[1]!.from!.avatar!;

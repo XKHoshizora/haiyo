@@ -2,10 +2,10 @@ import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import type { Readable } from "node:stream";
 import type { FastifyInstance } from "fastify";
 import { isMissingBlob, type BlobStore } from "../attachments/blob.ts";
-import { sniff } from "../attachments/sniff.ts";
+import { ReencodeRefused, reencodeImage } from "../attachments/reencode.ts";
 import type { Queryable } from "../db.ts";
 import { notFound } from "../errors.ts";
-import { AVATAR_HEADERS, SNIFF_BYTES } from "../principals/avatar-upload.ts";
+import { AVATAR_HEADERS, AVATAR_MAX_BYTES } from "../principals/avatar-upload.ts";
 
 /**
  * The signed avatar link (NOTIF-AV): what a named push's `from.avatar` and `group.avatar` point at, for the iOS app's notification
@@ -15,9 +15,11 @@ import { AVATAR_HEADERS, SNIFF_BYTES } from "../principals/avatar-upload.ts";
  *    under a key derived from `AUTH_SECRET` with HKDF-SHA-256 and the fixed label `AVATAR_LINK_INFO` (the service signed no other link it
  *    hands out; this is how providers/crypto.ts derives its key from its secret). The blob key is never in the link: a new picture (a new
  *    key, every upload) or none (removed, a group closed) leaves no link signed before it working.
- * It serves the picture as stored, and only one the contract can carry (`pushableType`: JPEG or PNG, square, at most 512 pixels a side and
- * 1 MB): the service has no image codec to resize or convert one (a WebP, a larger one), so such a picture has no link at all — the push
- * leaves its `avatar` out. There is no size to ask for: anything after the signature, or any query, is a path that is not there. Every
+ * It serves any stored custom picture (PNG, JPEG or WebP, of any size and shape) as the contract has it (NOTIF-AV2): a square JPEG of at
+ * most 512 pixels a side and well under 1 MB, converted through attachments/reencode.ts (the centre square, the first frame, upright, no
+ * metadata) and kept in a bounded cache by blob key (`pushPictures`). A picture that cannot be decoded (damaged, over the pixel limit) has
+ * no link — the push leaves its `avatar` out — and the link to it is a 404. There is no size to ask for: anything after the signature, or
+ * any query, is a path that is not there. Every
  * refusal is the plain 404 of such a path. Nothing here is logged, and the request log writes the link as its pattern (app.ts `redactUrl`).
  */
 
@@ -65,56 +67,8 @@ export function avatarLink(origin: string, secret: string, kind: AvatarKind, id:
   return `${origin.replace(/\/+$/, "")}${AVATAR_LINK_PATH}/${kind}/${id.toLowerCase()}/${exp}/${signAvatarLink(secret, kind, id, blobKey, exp)}`;
 }
 
-/**
- * The stored size of a PNG or a JPEG from its first bytes (the web's ui/avatarCrop.js `imageSize`, those two formats), or null (another
- * format, cut off, damaged, a JPEG whose frame header is beyond the bytes given).
- */
-export function imageSize(bytes: Buffer): { width: number; height: number } | null {
-  const n = bytes.length;
-  if (n >= 24 && bytes[0] === 0x89 && bytes.toString("latin1", 1, 4) === "PNG" && bytes.toString("latin1", 12, 16) === "IHDR") {
-    const w = bytes.readUInt32BE(16);
-    const h = bytes.readUInt32BE(20);
-    return w > 0 && h > 0 ? { width: w, height: h } : null;
-  }
-  if (n >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
-    let p = 2;
-    while (p + 4 <= n) {
-      if (bytes[p] !== 0xff) return null;
-      const marker = bytes[p + 1]!;
-      if (marker === 0xff) {
-        p += 1;
-        continue;
-      }
-      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
-        p += 2;
-        continue;
-      }
-      if (marker === 0xda || marker === 0xd9) return null;
-      const length = bytes.readUInt16BE(p + 2);
-      if (length < 2) return null;
-      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
-        if (p + 9 > n) return null;
-        const h = bytes.readUInt16BE(p + 5);
-        const w = bytes.readUInt16BE(p + 7);
-        return w > 0 && h > 0 ? { width: w, height: h } : null;
-      }
-      p += 2 + length;
-    }
-  }
-  return null;
-}
-
-/** The type a stored picture is served as by the link — `image/jpeg` or `image/png` — when the contract can carry it as it is; else null. */
-export async function pushableType(bytes: Buffer): Promise<"image/jpeg" | "image/png" | null> {
-  if (bytes.length === 0 || bytes.length > PUSH_AVATAR_MAX_BYTES) return null;
-  const { mime } = await sniff(bytes.subarray(0, SNIFF_BYTES));
-  if (mime !== "image/jpeg" && mime !== "image/png") return null;
-  const size = imageSize(bytes);
-  return size !== null && size.width === size.height && size.width <= PUSH_AVATAR_MAX_SIDE ? mime : null;
-}
-
-/** The first `PUSH_AVATAR_MAX_BYTES + 1` bytes of a blob at most (one more says it is too large), or null when it is gone. */
-async function readBounded(blobs: BlobStore, key: string): Promise<Buffer | null> {
+/** The first `max + 1` bytes of a blob at most (one more says it is too large), or null when it is gone. */
+async function readBounded(blobs: BlobStore, key: string, max: number): Promise<Buffer | null> {
   let stream: Readable;
   try {
     stream = await blobs.get(key);
@@ -128,12 +82,97 @@ async function readBounded(blobs: BlobStore, key: string): Promise<Buffer | null
     for await (const c of stream as AsyncIterable<Buffer>) {
       chunks.push(c);
       n += c.length;
-      if (n > PUSH_AVATAR_MAX_BYTES) break;
+      if (n > max) break;
     }
   } finally {
     stream.destroy();
   }
-  return Buffer.concat(chunks).subarray(0, PUSH_AVATAR_MAX_BYTES + 1);
+  return Buffer.concat(chunks).subarray(0, max + 1);
+}
+
+/** The one variant the link serves: the contract's square JPEG of at most `PUSH_AVATAR_MAX_SIDE`. Part of the cache's key. */
+const VARIANT = `square-jpeg-${PUSH_AVATAR_MAX_SIDE}`;
+/**
+ * The cache's bounds. A 512² JPEG of an avatar is some 20 to 150 KB, so 16 MB keeps the pictures of a few hundred senders and groups —
+ * every one a push burst names many times over — at a memory cost the service can always afford; the count bound keeps the entries of
+ * pictures that cannot be decoded (no bytes) from growing without end.
+ */
+const CACHE_BYTES = 16 * 1024 * 1024;
+const CACHE_ENTRIES = 2000;
+
+export interface PushPictures {
+  /** The link's JPEG of the stored picture `key`, or null when there is none to give (gone, too large to be an avatar, cannot be decoded). */
+  jpeg(key: string): Promise<Buffer | null>;
+  /** How many decodes were started (the tests' measure of the cache). */
+  readonly encodes: number;
+}
+
+function createPushPictures(blobs: BlobStore): PushPictures {
+  // Least recently used first (a Map keeps the order of insertion; a hit is moved to the end). A blob key is never reused — a new picture
+  // is a new key — so an entry is never stale: it only ages out. A refusal (null) is kept too: decoding the same bytes again refuses again.
+  const done = new Map<string, Buffer | null>();
+  const running = new Map<string, Promise<Buffer | null>>();
+  let bytes = 0;
+  let encodes = 0;
+  const remember = (id: string, value: Buffer | null) => {
+    done.set(id, value);
+    bytes += value?.length ?? 0;
+    while (bytes > CACHE_BYTES || done.size > CACHE_ENTRIES) {
+      const [oldest, old] = done.entries().next().value!;
+      done.delete(oldest);
+      bytes -= old?.length ?? 0;
+    }
+  };
+  const convert = async (key: string): Promise<Buffer | null> => {
+    // A stored avatar is at most the upload's cap; anything longer is not one to decode.
+    const input = await readBounded(blobs, key, AVATAR_MAX_BYTES);
+    if (input === null || input.length > AVATAR_MAX_BYTES) return null;
+    encodes += 1;
+    try {
+      const out = await reencodeImage(input, { longSide: PUSH_AVATAR_MAX_SIDE, format: "jpeg", square: true });
+      return out.data.length <= PUSH_AVATAR_MAX_BYTES ? out.data : null;
+    } catch (err) {
+      if (err instanceof ReencodeRefused) return null;
+      throw err;
+    }
+  };
+  return {
+    get encodes() {
+      return encodes;
+    },
+    jpeg(key) {
+      const id = `${key}\u0000${VARIANT}`;
+      if (done.has(id)) {
+        const value = done.get(id)!;
+        done.delete(id);
+        done.set(id, value);
+        return Promise.resolve(value);
+      }
+      // Requests at once for one picture share its one decode. A read that fails (not a picture that is gone) is not kept: tried again.
+      let p = running.get(id);
+      if (!p) {
+        p = convert(key)
+          .then((value) => {
+            remember(id, value);
+            return value;
+          })
+          .finally(() => running.delete(id));
+        running.set(id, p);
+      }
+      return p;
+    },
+  };
+}
+
+const pictures = new WeakMap<BlobStore, PushPictures>();
+/** The converted pictures of a blob store: one cache, shared by the pushes that decide on a link and the link that serves it. */
+export function pushPictures(blobs: BlobStore): PushPictures {
+  let p = pictures.get(blobs);
+  if (!p) {
+    p = createPushPictures(blobs);
+    pictures.set(blobs, p);
+  }
+  return p;
 }
 
 /** The current avatar key of a link's subject, or null: a principal that is there and no deleted Agent; a group that is open. */
@@ -148,31 +187,24 @@ async function subjectKey(q: Queryable, kind: AvatarKind, id: string): Promise<s
   return rows[0]?.avatar_key ?? null;
 }
 
-/** Which stored pictures a link can serve, by blob key (a key is never reused: a new picture is a new key). At most `CACHE_MAX`. */
-const CACHE_MAX = 2000;
-
 /**
- * The links of a notifier's pushes: `url(kind, id, key)` is the link of that subject's picture `key`, or null when the picture is not one
- * the link can serve (`pushableType`), is gone, or cannot be read now (the push then leaves its `avatar` out: nothing else of it changes).
- * Whether a key can be served is kept (keys are never reused), so a push reads a picture once.
+ * The links of a notifier's pushes: `url(kind, id, key)` is the link of that subject's picture `key`, or null when the link would not
+ * serve it — the picture is gone or cannot be decoded (`pushPictures`), or cannot be read now — and the push then leaves its `avatar` out
+ * (nothing else of it changes). The decision is the conversion itself, done here when the push is built and kept in the cache the link
+ * reads, so a push never carries a link that will fail and the link's first fetch does not decode again.
  */
 export function createPushAvatars(deps: { blobs: BlobStore; origin: string; secret: string; now?: () => number }): { url(kind: AvatarKind, id: string, key: string): Promise<string | null> } {
   const now = deps.now ?? Date.now;
-  const known = new Map<string, boolean>();
+  const converted = pushPictures(deps.blobs);
   return {
     async url(kind, id, key) {
-      let fits = known.get(key);
-      if (fits === undefined) {
-        try {
-          const bytes = await readBounded(deps.blobs, key);
-          fits = bytes !== null && (await pushableType(bytes)) !== null;
-        } catch {
-          return null;
-        }
-        if (known.size >= CACHE_MAX) known.delete(known.keys().next().value!);
-        known.set(key, fits);
+      let jpeg: Buffer | null;
+      try {
+        jpeg = await converted.jpeg(key);
+      } catch {
+        return null;
       }
-      return fits ? avatarLink(deps.origin, deps.secret, kind, id, key, now()) : null;
+      return jpeg ? avatarLink(deps.origin, deps.secret, kind, id, key, now()) : null;
     },
   };
 }
@@ -183,8 +215,8 @@ const SIG = /^[A-Za-z0-9_-]{43}$/;
 /**
  * `GET` (and its `HEAD`) `/api/push/avatar/:kind/:id/:exp/:sig`: no session — the signature is the permission. Each refusal (a field
  * malformed, a query, the link expired, the signature wrong for the subject's picture now, no picture, a deleted Agent or account, a closed
- * group, a picture the link cannot serve) is the router's own 404 for a path that is not there. Throttled per client address
- * (`AVATAR_LINK_PER_MINUTE`, as an e-mail verification link is). The answer: the bytes as stored, their type, `nosniff`, a sandbox CSP,
+ * group, a picture that cannot be decoded) is the router's own 404 for a path that is not there. Throttled per client address
+ * (`AVATAR_LINK_PER_MINUTE`, as an e-mail verification link is). The answer: the converted JPEG (`pushPictures`), `nosniff`, a sandbox CSP,
  * `Cache-Control: private, max-age` of what is left of the link (never more), and no cookie.
  */
 export function registerAvatarLink(app: FastifyInstance): void {
@@ -203,12 +235,11 @@ export function registerAvatarLink(app: FastifyInstance): void {
       const given = Buffer.from(sig, "base64url");
       const expected = digest(config.authSecret, kind, id, key, Number(exp));
       if (given.length !== expected.length || !timingSafeEqual(given, expected)) throw notFound();
-      const bytes = await readBounded(blobs, key);
-      const type = bytes === null ? null : await pushableType(bytes);
-      if (bytes === null || type === null) throw notFound();
+      const bytes = await pushPictures(blobs).jpeg(key);
+      if (bytes === null) throw notFound();
       return reply
         .headers({ "x-content-type-options": AVATAR_HEADERS["x-content-type-options"], "content-security-policy": AVATAR_HEADERS["content-security-policy"], "cache-control": `private, max-age=${left}` })
-        .type(type)
+        .type("image/jpeg")
         .send(bytes);
     },
   );

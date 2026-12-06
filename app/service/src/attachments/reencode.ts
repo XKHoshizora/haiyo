@@ -11,7 +11,8 @@ import sharp from "sharp";
  *  - the EXIF orientation is applied, so the result is upright;
  *  - nothing of the input's metadata is written: no EXIF (GPS included), no XMP, no IPTC, no ICC profile (colours are converted to
  *    sRGB);
- *  - the long side is brought down to `longSide` (never up), alpha kept where the format has it;
+ *  - the long side is brought down to `longSide` (never up), alpha kept where the format has it — or, with `square`, the centre square
+ *    is cut out and its side brought down to `longSide` (never up): a push's avatar (push/avatar-link.ts);
  *  - the result is encoded as `format`.
  * Errors are `ReencodeRefused` with a code only: nothing of the input (no name, size or decoder text) is in the message, so a log that
  * carries one carries no detail of the picture.
@@ -47,7 +48,7 @@ const inputOptions = (maxInputPixels: number) => ({ limitInputPixels: maxInputPi
 
 export async function reencodeImage(
   input: Buffer,
-  o: { longSide: number; format: ReencodeFormat; maxInputPixels?: number; quality?: number },
+  o: { longSide: number; format: ReencodeFormat; maxInputPixels?: number; quality?: number; square?: boolean },
 ): Promise<Reencoded> {
   const max = o.maxInputPixels ?? REENCODE_MAX_INPUT_PIXELS;
   let format: string | undefined;
@@ -65,9 +66,12 @@ export async function reencodeImage(
   if (!format || !DECODED.has(format) || width <= 0 || height <= 0) throw new ReencodeRefused("undecodable");
   if (width * height > max) throw new ReencodeRefused("too_many_pixels");
 
+  // `square`: the centre square (a cover crop) of the short side, brought down to `longSide` — never up. The short side is the same
+  // whether the picture is turned or not, so the header's size serves before `autoOrient`.
+  const side = Math.min(o.longSide, width, height);
   let pipeline = sharp(input, inputOptions(max))
     .autoOrient()
-    .resize({ width: o.longSide, height: o.longSide, fit: "inside", withoutEnlargement: true });
+    .resize(o.square ? { width: side, height: side, fit: "cover", position: "centre" } : { width: o.longSide, height: o.longSide, fit: "inside", withoutEnlargement: true });
   const quality = o.quality ?? 85;
   pipeline = o.format === "webp" ? pipeline.webp({ quality, alphaQuality: 100 }) : o.format === "png" ? pipeline.png() : pipeline.flatten({ background: "#ffffff" }).jpeg({ quality, mozjpeg: true });
   try {
