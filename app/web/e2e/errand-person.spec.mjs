@@ -43,6 +43,9 @@ const OPENING = `${P_NAME}你好，我是${A_NAME}的 Agent ${X_NAME}。${A_NAME
 const ANSWER = `周六可以来，${ERRAND_SETTLED}。`;
 /** X's step after P's answer, and X's report to A (one final: P gets none). */
 const STEP = `好的，我会告诉${A_NAME}你周六能来。`;
+const LATE_ANSWER = "对了，我可能会晚到半小时。";
+const LATE_STEP = "好的，我跟阿夏说你会晚半小时到。";
+const LATE_REPORT = "小周补充说周六可能会晚到半小时。";
 const REPORT = `${P_NAME}说周六可以来。`;
 
 // The page's words (app/web/src/data/errandCopy.js; the service's lines, app/service/src/conversations/system.ts).
@@ -247,11 +250,19 @@ for (const [size, contextOptions] of SIZES) {
     // (Loaded again so the state is S's as the service has it now, whatever the socket brought before.)
     await pat.page.goto("/");
     const pChatAgain = await openChat(pat.page, X_NAME);
-    const ended = pChatAgain.getByRole("group", { name: questionHead(X_NAME, A_NAME) });
-    await expect(ended).toContainText(QUESTION_ENDED, { timeout: 30_000 });
-    await expect(ended.getByRole("button")).toHaveCount(0);
-    await expect(chipOf(pChatAgain)).toHaveCount(0);
+    // (Batch R, 2026-12-07: a card X settled stays answerable until its lifetime — P is never locked out; only 不回答 is gone.)
+    const settled = pChatAgain.getByRole("group", { name: questionHead(X_NAME, A_NAME) });
+    await expect(settled).toContainText(ANSWER_WITHIN, { timeout: 30_000 });
+    await expect(settled).not.toContainText(QUESTION_ENDED);
+    await expect(settled.getByRole("button", { name: "不回答" })).toHaveCount(0);
+    await expect(chipOf(pChatAgain)).toContainText(chipText(A_NAME));
     await expect(messagesWith(pChatAgain, STEP)).toHaveCount(1);
+    // P says one more thing later: X answers, and A reads a further report in A–X.
+    await modelStub.reply(LATE_STEP, SMALL);
+    await modelStub.reply(LATE_REPORT, SMALL);
+    await sendText(pat.page, X_NAME, LATE_ANSWER);
+    await expect(messagesWith(pChatAgain, LATE_STEP)).toHaveCount(1, { timeout: 60_000 });
+    await expect(messageList(chat)).toContainText(LATE_REPORT, { timeout: 60_000 });
     await shot(pat.page, size, "4-p-ended");
 
     // ── A's card links to S; A reads the thread there as an observer: the card as A reads it, P's answer tagged 你的问题, no chip.
