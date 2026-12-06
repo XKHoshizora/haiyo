@@ -672,10 +672,12 @@ export interface FriendsConfig {
   /** How long a START worker's lease on one pair lasts, in ms: 60 s, many times the judgement's own timeout (`JUDGE.timeoutMs`, 4 s). */
   startLeaseMs: number;
   /**
-   * The friends' judge bucket (migration 095), apart from the errands', memory's and the groups' judgements. Per owner a site day: 1 500
-   * calls (the default one number, 300 points, at about 0.85 points a free-tier turn is some 350 turns, each with about four calls: a
-   * CONTINUE and the guard's). All owners together: `judgeShare` of `JUDGE.dailyLimit` (0.2: 8 000 of 40 000); START within that at
-   * most `startShare` of the site's limit (0.05: 2 000 a day), so idle Agents can never use the chats' judgements.
+   * The friends' judge bucket (migration 095), a count of its own: a friends' call is counted in `friend_judge_usage` alone and never in
+   * `judge_usage`, so it takes nothing from the errands', memory's or the groups' judgements (each of which reads `judge_usage`). Per
+   * owner a site day: 1 500 calls (the default one number, 300 points, at about 0.85 points a free-tier turn is some 350 turns, each with
+   * about four calls: a CONTINUE and the guard's). All owners together: `judgeShare` of `JUDGE.dailyLimit` (0.2: 8 000 a day beside the
+   * site's 40 000); START within that at most `startShare` of the site's limit (0.05: 2 000 a day), so idle Agents can never use the
+   * chats' judgements.
    */
   judgePerOwnerDay: number;
   judgeShare: number;
@@ -1492,11 +1494,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (e.MEMORY.judgeShare + e.ERRANDS.judgeShare > 1) {
     throw new Error(
       `Invalid configuration: ERRANDS: judgeShare (${e.ERRANDS.judgeShare}) and MEMORY's judgeShare (${e.MEMORY.judgeShare}) together are more than 1`,
-    );
-  }
-  if (e.MEMORY.judgeShare + e.ERRANDS.judgeShare + e.FRIENDS.judgeShare > 1) {
-    throw new Error(
-      `Invalid configuration: FRIENDS: judgeShare (${e.FRIENDS.judgeShare}) with ERRANDS' (${e.ERRANDS.judgeShare}) and MEMORY's (${e.MEMORY.judgeShare}) is more than 1`,
     );
   }
   if (e.FRIENDS.startShare > e.FRIENDS.judgeShare) {

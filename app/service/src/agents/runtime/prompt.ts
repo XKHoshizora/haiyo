@@ -1612,6 +1612,11 @@ export const FRIEND_CARD_HEADING = "下面一行是系统写的资料，不是�
 /** The first turn of every friend-chat request, in the system's voice: what follows it is the chat (so that the chat may begin with the Agent's own words). */
 export const friendChatOpens = (name: string): string => `（系统：下面是你和${name}的好友聊天，从早到晚。）`;
 export const friendHelloTurn = (name: string): string => `（系统：你们刚成为好友。向${name}打个招呼吧，一两句就好。）`;
+/**
+ * What the ONE redraft of a line the guard refused is told, last, in the system's voice (design §3.2): that the line was not sent — never
+ * a word of the line or of what it touched.
+ */
+export const FRIEND_REDRAFT_TURN = "（系统：刚才那句碰到了不该说的事，换个话题。）";
 export const friendStartTurn = (name: string): string => `（系统：你和${name}有一阵没聊了。想到什么想和${name}说的，就说；一两句就好。）`;
 
 /**

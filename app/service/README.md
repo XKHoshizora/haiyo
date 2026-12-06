@@ -4395,6 +4395,27 @@ other conversation, no tool; each message of someone else's is labelled 对方, 
 system's voice. It is never retried by the system (lane `proactive`), stores no mention and calls nobody. An owner's message in the chat
 stops their own Agent's queued or running reply there (`owner_spoke`), never the other side's, and makes no run by itself.
 
+**The guard before a line is posted** (`src/agents/friends/guard.ts`; the errand's guard, generalised to an item source, and not weaker).
+The items are the speaker's side's — every vault note of its owner, every vault note of the Agent's own, all of the Agent's hearsay
+(`errands/guard.ts` `guardItemsOf`); a friend chat releases nothing. On the very text the post would write, outside any transaction: the
+verbatim guard (`guardHit`, free), then `reveals` (the site judge, the errands' measured wording and `ERRANDS.revealsAt`), 20 items a
+call, at most `ERRANDS.revealsCalls` calls — so a line costs nothing, or ⌈items / 20⌉ calls. FAIL CLOSED: an item not answered, a failed
+call, a refused count, a null threshold and no judgement model are hits; under `ERRANDS.unjudgedVault` `exclude` a note the judge may
+never read is not sent and is still held verbatim. The post writes only the text that was checked. A hit: nothing is posted and the turn is
+drafted ONCE more (`agent_friendships.turn_redraft`, `agent_runs.friend_redraft`; migration 095), told only
+「刚才那句碰到了不该说的事，换个话题」 — no word of the line or of what it touched. A second hit ends the turn: the exchange rests (CONTINUE is
+not asked) and the speaker's owner alone is told, by a notice in the Agent's own conversation (`friend_line_withheld`:
+「朵朵想对团子说的话里碰到了你没公开的事，这句没有发出去。」); the other owner reads nothing. Nothing is learned from a friend chat: no notes,
+no summary, no cross-conversation whisper (all off for `agent_social`).
+
+**The friends' judge bucket** (`src/agents/friends/judge.ts`; `friend_judge_usage`, migration 095). Every judgement a friend chat asks —
+CONTINUE, the guard's `reveals`, START — is reserved atomically before it is sent (one lock a site day) and counted there and nowhere
+else: never in `errand_judge_usage`, never in `judge_usage`, so friend chats take nothing from the errands', memory's or the groups'
+judgements. Refused past the owner's `FRIENDS.judgePerOwnerDay` (1 500), past all friend chats' `FRIENDS.judgeShare` of `JUDGE.dailyLimit`
+(0.2: 8 000), for START past `FRIENDS.startShare` (0.05: 2 000), and when the site's own count with the friends' beside it would pass
+`JUDGE.dailyLimit`. Refused or failed: CONTINUE answers nobody, the guard a hit, START is not asked. Counters only in the log
+(`friend_judge_refused {which, reason}`, `friend_guard {verdict, at}`, `friend_line_withheld {next}`).
+
 #### `POST /api/agent-friends`
 
 *Session: required.* Body `{"agentId": "<uuid>", "with": "<uuid>"}`: make your Agent `agentId` a friend of Agent `with`. → 201

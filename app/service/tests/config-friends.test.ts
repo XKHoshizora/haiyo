@@ -32,11 +32,10 @@ describe("FRIENDS", () => {
     expect(loadConfig({ ...base, FRIENDS: '{"continueAt":0.8,"startAt":0.9}' }).friends).toMatchObject({ continueAt: 0.8, startAt: 0.9, share: 0.5 });
   });
 
-  test("a number out of range, an unknown key and bad JSON are refused naming the variable; the judge shares of memory, errands and friends fit in the site's limit; START's share is within the friends'", () => {
+  test("a number out of range, an unknown key and bad JSON are refused naming the variable; START's share is within the friends'", () => {
     for (const bad of ['{"share":0}', '{"share":1.2}', '{"fuse":1}', '{"continueAt":2}', '{"pollMs":10}', '{"surprise":1}', "[]", "nope"]) {
       expect(() => loadConfig({ ...base, FRIENDS: bad }), bad).toThrow(/FRIENDS/);
     }
-    expect(() => loadConfig({ ...base, FRIENDS: '{"judgeShare":0.6}' })).toThrow(/judgeShare/);
     expect(() => loadConfig({ ...base, FRIENDS: '{"judgeShare":0.1,"startShare":0.2}' })).toThrow(/startShare/);
     expect(() => loadConfig({ ...base, FRIENDS: '{"startQuietHours":80}' })).toThrow(/startQuietHours/);
   });

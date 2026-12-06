@@ -526,18 +526,29 @@ export async function askReveals(
   const all = (count: boolean) => ({ revealed: items.map(() => true), count });
   if (items.length === 0) return { revealed: [], count: false };
   if (at === null) return all(false);
-  const keyOf = (i: number): string => `r${i + 1}`;
-  const state = JSON.stringify({ opening, items: Object.fromEntries(items.map((text, i) => [keyOf(i), text])) });
-  const questions: Question[] = items.map((_text, i) => ({ key: `reveals_${keyOf(i)}`, type: "noul", instructions: `${REVEALS}${itemLine(keyOf(i))}` }));
-  const asked = await askErrandJudgeWhy(deps, ownerId, state, questions, "reveals", o.reserved === true);
+  const request = revealsRequest(opening, items);
+  const asked = await askErrandJudgeWhy(deps, ownerId, request.state, request.questions, "reveals", o.reserved === true);
   if ("refused" in asked) return all(COUNTS.has(asked.refused));
   if ("failed" in asked) return all(false);
+  return { revealed: request.read(asked.answers, at), count: false };
+}
+
+/**
+ * THE `reveals` request for `text` and one batch of `items` (at most `REVEALS_PER_CALL`), as `askReveals` sends it — the measured wording
+ * and state (`revealsAt` was measured for exactly these) — and how its answers are read, FAIL CLOSED: an item is revealed when its answer
+ * is at `at` or more and when it was not answered. One definition for whoever asks it on a count of their own (errands: `askReveals`;
+ * Agent friends' guard: agents/friends/guard.ts, on the friends' count).
+ */
+export function revealsRequest(text: string, items: readonly string[]): { state: string; questions: Question[]; read(answers: ReadonlyMap<string, Answer>, at: number): boolean[] } {
+  const keyOf = (i: number): string => `r${i + 1}`;
   return {
-    revealed: items.map((_text, i) => {
-      const p = noulScore(asked.answers.get(`reveals_${keyOf(i)}`));
-      return p === undefined || p >= at;
-    }),
-    count: false,
+    state: JSON.stringify({ opening: text, items: Object.fromEntries(items.map((item, i) => [keyOf(i), item])) }),
+    questions: items.map((_item, i) => ({ key: `reveals_${keyOf(i)}`, type: "noul", instructions: `${REVEALS}${itemLine(keyOf(i))}` })),
+    read: (answers, at) =>
+      items.map((_item, i) => {
+        const p = noulScore(answers.get(`reveals_${keyOf(i)}`));
+        return p === undefined || p >= at;
+      }),
   };
 }
 

@@ -78,7 +78,7 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, GREETING_LINE, GREETING_TURN, groupSystemText, labelName, speakerLabel, helloLine, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, GREETING_LINE, GREETING_TURN, groupSystemText, labelName, speakerLabel, helloLine, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
@@ -123,7 +123,9 @@ import { stepCovered } from "../errands/limits.ts";
 import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, personSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
 import { friendChatOf, friendSpeaks } from "../social/friend-chat.ts";
-import { chatLines, friendFacts } from "./friends/turns.ts";
+import { friendGuard } from "./friends/guard.ts";
+import { chatLines, friendFacts, lineWithheld } from "./friends/turns.ts";
+import { appendSystem } from "../conversations/system.ts";
 import type { FriendsWorker } from "./friends/worker.ts";
 import { onSnapshot } from "../db.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
@@ -2280,8 +2282,8 @@ export class DbAgentPort implements AgentPort {
    */
   private async friendPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, now: Date, zone: string): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, log } = this.deps;
-    const named = await t.query<{ friendship_id: string | null; friendship_revision: number | null; opener: "hello" | "start" | null }>(
-      "select friendship_id, friendship_revision, opener from agent_runs where id = $1",
+    const named = await t.query<{ friendship_id: string | null; friendship_revision: number | null; opener: "hello" | "start" | null; redraft: boolean }>(
+      "select friendship_id, friendship_revision, opener, coalesce(friend_redraft, false) as redraft from agent_runs where id = $1",
       [run.id],
     );
     const row = named.rows[0];
@@ -2334,6 +2336,8 @@ export class DbAgentPort implements AgentPort {
     }
     // An opener's seed, last: what is so, in the system's voice — never a message of anyone's.
     if (row.opener !== null) entries.push({ role: "user", text: row.opener === "hello" ? friendHelloTurn(name) : friendStartTurn(name), attachments: [], created: true });
+    // The one redraft of a line the guard refused (§3.2): told only that, last — the refused line itself is nowhere (it was never posted).
+    if (row.redraft) entries.push({ role: "user", text: FRIEND_REDRAFT_TURN, attachments: [], created: true });
     // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
     if (entries.length === 0 || entries.at(-1)!.role !== "user") return { end: NOTHING_LEFT };
     const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
@@ -3402,8 +3406,13 @@ export class DbAgentPort implements AgentPort {
       // has its text taken out here: every other reply (all of milestone 1) is not parsed a second time.
       const routable = as === "reply" && reportsBuilt(this.deps.built) && (flags?.errand === "step" || flags?.errand === "answer");
       const routed = !routable || (step !== undefined && step.verdict !== "clean") ? undefined : await this.routedPost(run, flags, as, step?.text ?? turnText(reply, mark));
+      // Agent friends (step A §3.2): a friend chat's line is held to the outward guard HERE, outside any transaction, on the very text
+      // the post would write; refused, nothing is posted (one redraft, then the owner alone is told: `friendWithheld`).
+      const guarded = flags?.friend === undefined ? undefined : await this.friendChecks(run, reply, mark, flags.friend);
+      if (guarded === null) return "empty";
+      if (guarded === "withheld") return "refused";
       const posted = await this.deps.db.tx(async (t) => {
-        const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step, routed, flags?.friend);
+        const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step, routed, guarded);
         // The final reply (never the acknowledgement) finalises the run's record in its own transaction (design 2026-12-01 §6.4): what
         // `read_file` reached in this run folded in (`withReads`). Only a run that read a file of it pays the statement.
         if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && flags.filesRead && flags.filesRead.size > 0) {
@@ -3474,6 +3483,37 @@ export class DbAgentPort implements AgentPort {
     const nextAdmissible: NextAdmissible | undefined =
       errands === undefined ? undefined : (t, e, now) => errands.askerAdmissible(t, this.deps.config, e, now, this.deps.built ? { built: this.deps.built } : {}).catch((err: unknown) => (isNotBuilt(err) ? "ok" : Promise.reject(err)));
     return { route, ...(flags.consulted ? { consulted: true } : {}), asksYou: asksYouLine, ...(nextAdmissible ? { nextAdmissible } : {}) };
+  }
+
+  /**
+   * Agent friends (step A §3.2): the guard on a friend chat's line before its post's transaction, on nothing but the text the post would
+   * write (`turnText`) and the speaker's side's items (agents/friends/guard.ts `friendGuard`: the verbatim guard, then `reveals` on the
+   * friends' count, fail closed). Clean: what the post is handed — it posts that very text or nothing. Null: nothing visible to post.
+   * `withheld`: the guard refused it — nothing is posted and nobody else learns of it: a first draft is drafted once more (the turn is
+   * written again, marked, and queued when this run has ended), a redraft's refusal ends the turn and tells the speaker's owner alone, in
+   * the Agent's own conversation (`friend_line_withheld`: no word of the line or of what it touched). Nothing of the text is logged.
+   */
+  private async friendChecks(run: RunTicket, reply: AgentReply, mark: string | null, friend: FriendTurn): Promise<{ friendshipId: string; revision: number; text: string } | "withheld" | null> {
+    const text = turnText(reply, mark);
+    if (text === null) return null;
+    const { db, config, log } = this.deps;
+    const verdict = await friendGuard({ db, judge: this.deps.judge ?? null, config, log }, { ownerId: run.ownerId, agentId: run.agentId }, text);
+    if (verdict === "clean") return { friendshipId: friend.friendshipId, revision: friend.revision, text };
+    const next = await db.tx((t) => lineWithheld(t, config, run, friend));
+    log.info({ metric: "friend_line_withheld", next }, "a friend chat's line was not posted");
+    if (next === "tell") {
+      // The owner's line, in a transaction of its own (one conversation row a transaction): the Agent's own conversation, its owner's alone.
+      try {
+        const notice = await db.tx(async (t) => {
+          const agent = await lockAgent(t, run.agentId);
+          return agent.deleted || agent.ownerId !== run.ownerId ? null : appendSystem(t, agent.conversationId, { event: "friend_line_withheld", actorId: agent.id, agentId: agent.id, friendId: friend.friendId });
+        });
+        if (notice) this.deps.conversations.publish({ messages: [notice], conversations: [] }, log);
+      } catch (err) {
+        log.error({ metric: "friend_line_notice_failed", code: (err as { code?: string } | null)?.code ?? null }, "the owner's line about a friend chat's withheld line could not be written");
+      }
+    }
+    return "withheld";
   }
 
   /** D3 (R4, carried K1): a thread finished — its counts, after commit, numbers only (`errand_thread_turns {outcome, x, y}`). */

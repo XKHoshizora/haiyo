@@ -389,10 +389,10 @@ export async function postAsAgent(
   routed?: RoutedPost,
   /**
    * Agent friends (step A §3.1): the run is a friend chat's turn — its friendship and revision as its row names them (the port's copy,
-   * read at `begin`). Its post is held to the friendship as it is NOW (`friendSpeaks`), in place of a visitor's access. Absent: every
-   * other reply, exactly as before.
+   * read at `begin`). Its post is held to the friendship as it is NOW (`friendSpeaks`), in place of a visitor's access, and posts only
+   * `text`, the text its guard was run on. Absent: every other reply, exactly as before.
    */
-  friend?: { friendshipId: string; revision: number },
+  friend?: { friendshipId: string; revision: number; text?: string },
 ): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended" }> {
   if (!(built ?? BUILT).steps) routed = undefined;
   // A run that serves an errand (`errand_id`, written once with its row): its post takes the conversation's row, then BOTH of its
@@ -546,6 +546,12 @@ export async function postAsAgent(
   // In a group a reply with no visible text shows its members nothing, whatever it thought: nothing is posted. In its own
   // conversation a proposal is something to show (its card), with no text.
   if (!hasVisibleText(text) && proposalId === null && (!own || automatic || !hasVisibleText(reasoning))) return null;
+  // Agent friends (step A §3.2): a friend chat's turn posts only the very text the guard was run on (`turnText`, the same rules); any
+  // other → nothing posted, the run marked as one whose access ended (never an unguarded line).
+  if (friend?.text !== undefined && text !== friend.text) {
+    await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [runId]);
+    return { refused: "access_ended" };
+  }
   // Milestone 2, R2 (D6): a lifted step posts only the very text its checks were run on (`turnText`, the same rules); any other → nothing
   // posted, marked as a moved basis (`notes_changed`: regenerated once, port-impl.ts `errandAfterEnd`).
   if (step !== undefined && claim !== null && text !== step.text) {

@@ -153,7 +153,7 @@ export async function freeUsedToday(q: Queryable, ownerId: string, now: Date, ti
  * The per-person daily counters, keyed by the accounting day's date: what `freshAccountingDay` starts afresh. (The site's own fuses —
  * `judge_usage`, `web_search_days` — are not a person's allowance and are left as they are.)
  */
-const PERSON_DAY_COUNTERS = ["free_usage", "memory_usage", "memory_judge_usage", "errand_judge_usage"] as const;
+const PERSON_DAY_COUNTERS = ["free_usage", "memory_usage", "memory_judge_usage", "errand_judge_usage", "friend_judge_usage"] as const;
 
 /**
  * The operator's fresh day (`cli.ts accounting:fresh-day`), for the day `SITE_TIMEZONE` changes — the default's change from Asia/Shanghai
