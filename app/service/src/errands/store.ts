@@ -64,12 +64,13 @@ const ERRAND_COLUMNS = `e.*, ${owedSql("initiator")} as initiator_owed, ${owedSq
  * piece of work (`extension`, `step`, `answer`, `interim`) queue — finals and late reports (and drafting openings/rewrites) are never
  * blocked here. `cap`, `hours` and `agent` are explicit parameter references (I3-6: no positional `$1` that a caller could mean
  * otherwise) — `takeOwed` passes `$3::int`, `$5::int` and `$1` (the Agent id). Clamped (milestone 1): never spliced into the statement.
- * The same two fuse conditions as engine.ts `fuseMet`, in SQL.
+ * The same two fuse conditions as engine.ts `fuseMet`, in SQL. (A person card's lifetime runs from its last update, 097's
+ * `person_last_at` — engine.ts `pastLifetime`'s SQL twin; an Agent errand's is always null: its opening, as before.)
  */
 const fuseBlockedSql = (kind: string, cap: string, hours: string, agent: string): string =>
   `(${kind} in ('extension', 'step', 'answer', 'interim')
      and (e.initiator_fuse >= ${cap} or e.target_fuse >= ${cap}
-          or (e.opened_at is not null and e.opened_at + make_interval(hours => ${hours}) <= clock_timestamp())
+          or (e.opened_at is not null and coalesce(e.person_last_at, e.opened_at) + make_interval(hours => ${hours}) <= clock_timestamp())
           or exists (select 1 from agents a where a.principal_id = ${agent} and (a.paused or a.deleted_at is not null or a.disabled_at is not null))))`;
 
 /**
@@ -179,6 +180,7 @@ function toErrand(r: Raw): ErrandRow {
     provisional: r.provisional,
     endSeq: r.end_seq === null ? null : Number(r.end_seq),
     targetKind: r.target_kind,
+    lastAt: r.person_last_at ?? null,
   };
 }
 

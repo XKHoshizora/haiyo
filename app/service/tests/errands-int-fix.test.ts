@@ -415,7 +415,8 @@ describe("F: A's final needs no way to P", () => {
     const { id, s } = await openCard();
     await reply(id, s, "周六可以");
     expect(await runWith("那就周六早上八点见？")).toBe(true);
-    await db.query("update errands set opened_at = $2 where id = $1", [id, new Date(Date.now() - app.deps.config.errands.lifetimeHours * 3_600_000 - 3_600_000)]);
+    // (One life, 097: the card's deadline runs from its last update — both clocks moved back.)
+    await db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [id, new Date(Date.now() - app.deps.config.errands.lifetimeHours * 3_600_000 - 3_600_000)]);
     await app.deps.errands.sweep();
     await idle();
     expect(await errandRow(id)).toMatchObject({ state: "done" });

@@ -38,9 +38,12 @@ export const personThreadOn = (config: { errands: { enabled: boolean }; social: 
 /**
  * THE tagging of a message of a person thread (N3): `messages.errand_reply_of` = the errand's id, in the caller's transaction (which wrote
  * the message under S's row). The opening's post uses it; so must every later post of X's in S (P4).
+ * One life (migration 097, R-deadline): the ONE writer of `errands.person_last_at` — every message of the thread (the opening, X's answer,
+ * a posted supplement, P's reply, A's word) moves the card's deadline, and nothing else can.
  */
 export async function tagMessage(t: Tx, messageId: string, errandId: string): Promise<void> {
   await t.query("update messages set errand_reply_of = $2 where id = $1", [messageId, errandId]);
+  await t.query("update errands set person_last_at = now() where id = $1", [errandId]);
 }
 
 /**

@@ -209,7 +209,7 @@ describe("P's tagged reply (the send route takes errandReplyOf)", () => {
         return { errandReplyOf: c.id };
       }],
       ["the card expired (past opened_at + lifetimeHours)", async (c) => {
-        await db.query("update errands set opened_at = now() - make_interval(hours => $2 + 1) where id = $1", [c.id, app.deps.config.errands.lifetimeHours]);
+        await db.query("update errands set opened_at = now() - make_interval(hours => $2 + 1), person_last_at = now() - make_interval(hours => $2 + 1) where id = $1", [c.id, app.deps.config.errands.lifetimeHours]);
         return { errandReplyOf: c.id };
       }],
       ["another person's card", async () => {
@@ -404,7 +404,7 @@ describe("不回答 (POST /api/errands/:id/decline)", () => {
     const lin = await signUp(app, "lin");
     await befriend(app, a, lin);
     const late = await openCard({ person: lin });
-    await db.query("update errands set opened_at = now() - make_interval(hours => $2 + 1) where id = $1", [late.id, app.deps.config.errands.lifetimeHours]);
+    await db.query("update errands set opened_at = now() - make_interval(hours => $2 + 1), person_last_at = now() - make_interval(hours => $2 + 1) where id = $1", [late.id, app.deps.config.errands.lifetimeHours]);
     expect((await decline(lin, late.id)).json).toEqual({ error: "errand_closed" });
     expect((await errandRow(late.id)).state).toBe("open");
     // An Agent errand, by its target owner.

@@ -234,7 +234,7 @@ describe("R3 A1: the owner's reply under the report of a card still answerable i
 
   test("control: a card past its lifetime is closed — the reply under its report makes a NEW card, as today", async () => {
     const sat = await settled();
-    await db.query("update errands set opened_at = $2 where id = $1", [sat.id, new Date(Date.now() - lifetimeMs() - 60_000)]);
+    await db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [sat.id, new Date(Date.now() - lifetimeMs() - 60_000)]);
     expect((await turn("那就改到周日")).state).toBe("started");
     expect(await errandsOfA()).toHaveLength(2);
     expect(await errandRow(sat.id)).toMatchObject({ state: "done" });
@@ -298,7 +298,7 @@ describe("R3 A2: a fresh named ask while a card is settled-but-answerable — th
 
   test("control: an old card past its lifetime is left as it is (done: it closed after an answer)", async () => {
     const sat = await settled();
-    await db.query("update errands set opened_at = $2 where id = $1", [sat.id, new Date(Date.now() - lifetimeMs() - 60_000)]);
+    await db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [sat.id, new Date(Date.now() - lifetimeMs() - 60_000)]);
     await openCard();
     expect(await errandRow(sat.id)).toMatchObject({ state: "done" });
   });

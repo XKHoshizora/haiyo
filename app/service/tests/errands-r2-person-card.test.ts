@@ -285,7 +285,7 @@ describe("R2 B: the wire A reads of a person card while P can still answer", () 
 
   test("past its lifetime a settled card is closed: A's 结束 refused, A's words go by the pair's rule", async () => {
     const { id, s } = await settled();
-    await db.query("update errands set opened_at = $2 where id = $1", [id, new Date(Date.now() - lifetimeMs() - 60_000)]);
+    await db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [id, new Date(Date.now() - lifetimeMs() - 60_000)]);
     expect(await end(id)).toBe(404);
     expect(await aSend(s, "还在吗")).not.toBe(201);
     expect(await cardOf(id)).toMatchObject({ state: "done", answered: true });

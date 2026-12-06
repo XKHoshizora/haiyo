@@ -957,7 +957,7 @@ interface ErrandFacts {
 const heldSupplement = (): string => `,
             (select json_build_object('text', x.held_text, 'holdUntil', x.hold_until) from errand_extensions x
               where x.errand_id = e.id and x.revision = e.revision + 1 and x.held_text is not null and e.state = 'open') as supplement,
-            e.opened_at as opened_at, ${answeredSql("e")} as answered`;
+            coalesce(e.person_last_at, e.opened_at) as opened_at, ${answeredSql("e")} as answered`;
 
 /** What milestone 2's cards read of the errand (`M2_FACTS`, one `json` column): the counts, the routing state and the summaries. */
 interface M2Facts {
@@ -1102,7 +1102,8 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
           ...(isPersonCard
             ? {
                 supplement: live && e.supplement !== null && e.supplement !== undefined ? { text: e.supplement.text, holdUntil: new Date(e.supplement.holdUntil).toISOString() } : null,
-                // Task R2 B: until when P can answer (the opening's post + the lifetime; null before the post), and `answeredSql`.
+                // Task R2 B: until when P can answer, and `answeredSql`. One life (097, R-deadline): the card's last update (`person_last_at`,
+                // else the opening's post; selected as `opened_at`) + the lifetime; null before the post.
                 expiresAt: e.opened_at == null || o.lifetimeHours === undefined ? null : new Date(e.opened_at.getTime() + o.lifetimeHours * 3_600_000).toISOString(),
                 answered: e.answered === true,
               }

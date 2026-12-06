@@ -5,6 +5,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { insertMessage, type StoredMessage } from "../messages/model.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { discoverableSql, reachSql } from "../social/reach.ts";
+import { pastLifetime } from "./engine.ts";
 import { endWayClosed, errandReach } from "./ground.ts";
 import { personReplyNewer, tagMessage } from "./person-thread.ts";
 import { basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, toPersonBuilt, type Built } from "./basis.ts";
@@ -444,7 +445,7 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       }
       // Fix round 1, #5: the far fuse (D3), the clock read after every lock — no extension is posted past it; the thread settles by it.
       const fuse: Fuse | null =
-        e.openedAt !== null && e.openedAt.getTime() + E.lifetimeHours * 3_600_000 <= Date.now()
+        pastLifetime(e, E.lifetimeHours, Date.now())
           ? "hours"
           : e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide
             ? "turns"
@@ -588,7 +589,7 @@ export async function postHeldSupplement(
       ended = await endWayClosed(t, e, built);
       return "unavailable";
     }
-    if ((e.openedAt !== null && e.openedAt.getTime() + E.lifetimeHours * 3_600_000 <= now) || e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide) {
+    if (pastLifetime(e, E.lifetimeHours, now) || e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide) {
       const fuse: Fuse = e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide ? "turns" : "hours";
       await settleErrand(t, e.id, E.lifetimeHours, { fuse, built });
       return "unavailable";

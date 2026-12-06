@@ -314,7 +314,7 @@ async function errandFields(
     `select distinct on (e.conversation_id) e.conversation_id, e.id, e.state, e.initiator_id, e.target_id, e.next_side,
             (e.state = 'open' and e.idle_since is not null) as idle, (e.state = 'done' and coalesce(e.listening_until > now(), false)) as listening${m2 ? ", case when e.state = 'open' then e.consulting end as consulting" : ""},
             case when ${personSql("e")} then json_build_object('ownerId', e.owner_id, 'ownerName', coalesce(e.owner_name, pa.display_name),
-                 'agentName', coalesce(e.initiator_name, px.display_name), 'openedAt', e.opened_at, 'consulting', case when e.state = 'open' then e.consulting end,
+                 'agentName', coalesce(e.initiator_name, px.display_name), 'openedAt', coalesce(e.person_last_at, e.opened_at), 'consulting', case when e.state = 'open' then e.consulting end,
                  'answered', ${answeredSql("e")}) end as person
        from errands e
        join memberships me on me.conversation_id = e.conversation_id and me.principal_id = $1 and me.left_seq is null
@@ -332,7 +332,8 @@ async function errandFields(
     const fields = { id: r.id, state: r.state, initiatorId: r.initiator_id, targetId: r.target_id, nextSide: r.next_side, idle: r.idle, listening: r.listening };
     const base = m2 ? { ...fields, consulting: r.consulting ?? null } : fields;
     // P2: a person errand's fields (an Agent's errand: none of them — its field byte for byte as before): `targetKind`, A, X's name as
-    // asked, when it expires (the opening's post + the lifetime) and whose owner is being consulted.
+    // asked, when it expires (one life, 097: the card's last update — `person_last_at`, else the opening's post, read as `openedAt` — +
+    // the lifetime) and whose owner is being consulted.
     thread.set(
       r.conversation_id,
       p === null

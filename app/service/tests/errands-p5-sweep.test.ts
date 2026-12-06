@@ -41,7 +41,8 @@ const HOURS = () => config().errands.lifetimeHours;
  * database's ran ~1.5 s ahead), more than the one second this file's edges sit from the end. Negative: past the end; positive: inside.
  */
 const openedFromEnd = (id: string, ms: number) =>
-  db.query("update errands set opened_at = $2 where id = $1", [id, new Date(Date.now() - HOURS() * 3_600_000 + ms)]);
+  // (One life, 097: the card's deadline runs from its last update, `person_last_at` — both clocks placed.)
+  db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [id, new Date(Date.now() - HOURS() * 3_600_000 + ms)]);
 
 let a: Actor;
 let zhou: Actor;

@@ -691,9 +691,11 @@ async function afterSettling(deps: SweepDeps, errandId: string, queued: readonly
  */
 async function fuseHours(deps: SweepDeps, now: Date, swept: Swept): Promise<void> {
   const hours = deps.config.errands.lifetimeHours;
+  // (One life, migration 097: a person card's lifetime runs from its last update — engine.ts `pastLifetime`'s SQL twin; an Agent errand's
+  // `person_last_at` is always null.)
   const { rows } = await deps.db.query<Head>(
     `select id, conversation_id as "conversationId", initiator_id as "initiatorId", target_id as "targetId"
-       from errands where state = 'open' and opened_at + make_interval(hours => $2) <= $1 order by opened_at, id`,
+       from errands where state = 'open' and coalesce(person_last_at, opened_at) + make_interval(hours => $2) <= $1 order by opened_at, id`,
     [now, hours],
   );
   for (const h of rows) {

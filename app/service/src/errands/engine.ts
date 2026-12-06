@@ -132,16 +132,21 @@ export function routeCounters(r: RoutedPost, side: Side): Omit<CounterChange, "f
 /** D3: the far fuse is reached — either side's counted acts at `turnsPerSide` (the cap, once steps are built). */
 export const fuseReached = (e: Pick<ErrandRow, "initiatorFuse" | "targetFuse">, cap: number): boolean => e.initiatorFuse >= cap || e.targetFuse >= cap;
 
-/** D3: `lifetimeHours` (72) from `opened_at` have passed on this clock (the caller reads it after its last lock). */
-export const pastLifetime = (e: Pick<ErrandRow, "openedAt">, lifetimeHours: number, now = Date.now()): boolean =>
-  e.openedAt !== null && e.openedAt.getTime() + lifetimeHours * 3_600_000 <= now;
+/**
+ * D3: `lifetimeHours` (72) from `opened_at` have passed on this clock (the caller reads it after its last lock). One life (migration 097,
+ * R-deadline): a person card's from its LAST update (`lastAt`, `errands.person_last_at`) — `personDeadline(e)` = `lastAt ?? openedAt` +
+ * `lifetimeHours`; an Agent errand's `lastAt` is always null (its opening, as before). Its SQL twin is `coalesce(e.person_last_at,
+ * e.opened_at)` (store.ts `fuseBlockedSql`, sweep.ts `fuseHours`, the wire's `expiresAt`).
+ */
+export const pastLifetime = (e: Pick<ErrandRow, "openedAt"> & { lastAt?: Date | null }, lifetimeHours: number, now = Date.now()): boolean =>
+  e.openedAt !== null && (e.lastAt ?? e.openedAt).getTime() + lifetimeHours * 3_600_000 <= now;
 
 /**
  * D3 (R4, carried K4): which far fuse an open thread has met — 72 hours from `opened_at` first (on `now`, read by the caller after its last
  * lock), then either side's counted acts at `cap` — or null. THE decision (I3-6): what the admission, the post (`settleAtPost`) and the sweep
  * (sweep.ts `fuseOf`) settle with; the queue's statement reads the same two conditions in SQL (store.ts `fuseBlockedSql`).
  */
-export const fuseMet = (e: Pick<ErrandRow, "openedAt" | "initiatorFuse" | "targetFuse">, cap: number, lifetimeHours: number, now = Date.now()): "fuse_hours" | "fuse_turns" | null =>
+export const fuseMet = (e: Pick<ErrandRow, "openedAt" | "initiatorFuse" | "targetFuse"> & { lastAt?: Date | null }, cap: number, lifetimeHours: number, now = Date.now()): "fuse_hours" | "fuse_turns" | null =>
   pastLifetime(e, lifetimeHours, now) ? "fuse_hours" : fuseReached(e, cap) ? "fuse_turns" : null;
 
 /**

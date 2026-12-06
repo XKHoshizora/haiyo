@@ -251,7 +251,7 @@ describe("R1b: a card X settled stays answerable by P until its lifetime ends", 
 
   test("past its lifetime a settled card is closed: errand_closed, nothing stored", async () => {
     const { id, s } = await settled();
-    await db.query("update errands set opened_at = $2 where id = $1", [id, new Date(Date.now() - app.deps.config.errands.lifetimeHours * 3_600_000 - 60_000)]);
+    await db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [id, new Date(Date.now() - app.deps.config.errands.lifetimeHours * 3_600_000 - 60_000)]);
     expect(await send(id, s, "还在吗")).toBe(409);
     expect(await queuedIn(s)).toEqual([]);
   });

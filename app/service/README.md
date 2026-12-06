@@ -738,6 +738,21 @@ checkpoint, receipt and security-log row is then gone for good:
 `node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
 before 091.
 
+**Migration 097 (a person card has one life: `097_person_card_one_life.sql`; docs/design/2026-12-08-person-card-one-life.md
+§8).** It comes after 093–096 of the lanes that merge before it. **Deploy it with the instance and its workers stopped**: it
+rewrites rows the old code counts, settles and reopens. Errands to a person only (no Agent errand is read or changed): it
+adds `errands.person_last_at` (when the card's thread last moved — the card's deadline is that, else its opening, + the
+lifetime) backfilled from the card's tagged messages; it closes the cards the old code reopened (`done`, their unfixed
+obligations and queued step, extension and interim runs gone; one `late` report fixed at S's last seq where the person said
+more than the reports reached); it removes every unposted supplement of a done card and tells its owner once
+(`supplement_unsent`); and it rebases the counters of the open cards to the new counting (X's posts after the opening; the
+person's replies that caused a step), so that none closes at once (`tests/errands-one-life-097.test.ts`). Its Down
+**refuses**, saying how many and changing nothing, while a person card is open or is done with its last update inside 720
+hours (the configuration's own maximum of `ERRANDS.lifetimeHours`: the old code would miscount the first and reopen the
+second); otherwise it drops the column. What Up rewrote is not put back:
+`node dist/cli.js migrate:down --name 097_person_card_one_life --i-understand-this-deletes-data --in-production`. It must
+be undone before the migration right under it in `migrations/`.
+
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
 then answer "the last migration applied is 073_others_columns_and_social_skeleton, not 076_others_reasoning: nothing was

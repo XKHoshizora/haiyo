@@ -69,7 +69,13 @@ export interface ErrandRow { id: string; ownerId: string; initiatorId: string; t
   /** D12: S's last seq when the thread ended or settled; null before. */
   endSeq: number | null;
   /** Migration 086: an Agent's errand, or a person's (then `targetId` = `targetOwnerId` = P; store.ts `isPerson`). */
-  targetKind: TargetKind }
+  targetKind: TargetKind;
+  /**
+   * Migration 097 (`errands.person_last_at`): when a person card's thread last moved — written by person-thread.ts `tagMessage` alone, so
+   * every message of the thread moves it. Its deadline is this (else `openedAt`) + `ERRANDS.lifetimeHours` (engine.ts `pastLifetime`). An
+   * Agent errand's is always null (and null on a schema before 097).
+   */
+  lastAt: Date | null }
 
 /** One obligation of a side (`errand_owed`, 084): what it owes, at which revision, how far it is to cover, tried how often, refused when. */
 export interface OwedRow { errandId: string; side: Side; kind: Owed; revision: number; uptoSeq: number | null; tries: number;
