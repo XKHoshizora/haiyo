@@ -55,6 +55,8 @@ const chipText = (a) => `回复 ${a} 的问题`;
 const chipRemove = (a) => `取消回复 ${a} 的问题`;
 const threadTag = (a) => `${a} 的问题`;
 const ANSWER_WITHIN = /\d+ (天|小时|分钟)内可以回答/;
+/** Task R2 B: A's card to P (and A's banner in S) while P can still answer. */
+const OPEN_FOR_P = new RegExp(`${P_NAME} 还可以回复，\\d+ (天|小时|分钟)内有效。`);
 const QUESTION_ENDED = "这个问题已经结束";
 const observerNote = (x, p) => `你在旁观${x}和${p}的对话。你发言时，对方会看到你是主人。`;
 /** A's three lines in A–X (the web words them with a space after the name; the service's own sentence has none — either is read). */
@@ -134,7 +136,9 @@ async function expectPersonPreview(card, pat) {
 /** 立即发送 on A's card; resolves with S's id (from the card's 查看对话 link, `/chat/<id>`). */
 async function sendNow(card) {
   await card.getByRole("button", { name: "立即发送" }).click();
-  await expect(card).toContainText(`已发给 ${P_NAME}`, { timeout: 10_000 });
+  // (Task R2 B: once sent, A's card to a friend says only that P can still reply, and until when.)
+  await expect(card).toContainText(OPEN_FOR_P, { timeout: 10_000 });
+  await expect(card.getByRole("button", { name: "结束" })).toBeVisible();
   const link = card.getByRole("link", { name: "查看对话" });
   await expect(link).toBeVisible();
   const href = await link.getAttribute("href");
@@ -234,12 +238,15 @@ for (const [size, contextOptions] of SIZES) {
     await expect(messagesWith(pChat, ANSWER).locator(".tag", { hasText: threadTag(A_NAME) })).toBeVisible();
     expect((await historyOf(pat, s)).find((m) => m.text === ANSWER)?.errandReplyOf, "P's answer is tagged with the errand").toBeTruthy();
 
-    // ── X's step is routed done; X's report reaches A in A–X, then 已办完.
+    // ── X's step is routed done; X's report reaches A in A–X. (Task R2 B: no 已办完 while P can still answer — A's card still says P can
+    // reply, until when, with 结束.)
     await expect
       .poll(async () => (await judgeStub.requests()).some((r) => r.answer?.answers?.next?.choice === "done"), { message: "X's step routed done", timeout: 60_000 })
       .toBe(true);
     await expect(messageList(chat)).toContainText(REPORT, { timeout: 60_000 });
-    await expect(messageList(chat)).toContainText("已办完");
+    await expect(card).toContainText(OPEN_FOR_P);
+    await expect(card.getByRole("button", { name: "结束" })).toBeVisible();
+    await expect(messageList(chat)).not.toContainText("已办完");
     await shot(ann.page, size, "3-a-report");
     // X's step was posted in S, tagged; nothing was posted there for X's report (A's own chat only).
     const thread = await historyOf(pat, s);
@@ -440,7 +447,8 @@ test("A's reply to the report, 402x874: 「那就改到周日」 under X's repor
   await openQuestion(pat);
   await sendText(pat.page, X_NAME, ANSWER);
   await expect(messageList(chat)).toContainText(REPORT, { timeout: 60_000 });
-  await expect(messageList(chat)).toContainText("已办完");
+  // (Task R2 B: settled by X, the card stays open to P — no 已办完.)
+  await expect(card).toContainText(OPEN_FOR_P);
   await modelStub.quiet(3_000);
 
   // A answers the report, naming nobody. The continuation question reads it as an answer (judge-stub.mjs `ERRAND_ANSWERS`); the thread
@@ -475,7 +483,7 @@ test("unreachable, 402x874: P blocks X while A's card waits; A reads that P cann
   expect(blocked.ok(), await blocked.text()).toBe(true);
   // The card ends without a post (by the block itself, or at the post's reach check when the window passes).
   await expect(messageList(chat)).toContainText(unreachableLine(P_NAME), { timeout: 30_000 });
-  await expect(card).not.toContainText(`已发给 ${P_NAME}`);
+  await expect(card).not.toContainText(OPEN_FOR_P);
   // P: no conversation with X, nothing of the question.
   await pat.page.goto("/");
   await goTo(pat.page, "消息");

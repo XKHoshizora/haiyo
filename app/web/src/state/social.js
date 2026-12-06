@@ -3,7 +3,8 @@ import { isPast } from "../data/deadline.js";
 import { ME } from "../data/identities.js";
 import { nameOf } from "./selectors.js";
 import { questionIsOpen } from "./questionOpen.js";
-import { BANNER_DONE, BANNER_DONE_LISTENING, BANNER_ENDED, BANNER_IDLE, BANNER_OPEN, bannerTurn, headerMine, headerTwoOwners } from "../data/errandCopy.js";
+import { serverNow } from "../api/serverClock.js";
+import { BANNER_DONE, BANNER_DONE_LISTENING, BANNER_ENDED, BANNER_OPEN, bannerTurn, headerMine, headerTwoOwners, personOpenLine } from "../data/errandCopy.js";
 
 const FROM_ME = `${ME}|`;
 const TO_ME = `|${ME}`;
@@ -180,20 +181,19 @@ export function errandBanner(state, conv) {
 }
 
 /**
- * The banner of an errand to a person, as A watches S: open — X passed it on to A and waits (`consulting`, shown as an Agent thread's
- * waiting for its owner: BANNER_IDLE), X writing (`nextSide` initiator), else still open; 结束 while it is open. Done is only done (no other
- * owner is told anything); ended, ended. P is a person: no turn of theirs is ever said as 「正在回复…」.
+ * The banner of an errand to a person, as A watches S (task R2 B): while P can still answer — open, consulting, X writing, or settled by X
+ * inside its lifetime (the one rule, state/questionOpen.js: at its expiry the card, P's composer and this banner change together) — ONE
+ * state: 「{P} 还可以回复，{time left}内有效。」 with 结束. The route's judgement (X writing, waiting for A) is no state: X's report says
+ * what P wants decided. Closed after an answer (`answered`: settled and past its lifetime, or A ended it after a report): 已办完。; any
+ * other ending: 这次已结束。
  */
 function personBanner(state, errand) {
-  // (Open as the question card and P's composer read it — the one rule, state/questionOpen.js: at its expiry all three change together.)
-  if (errand.state === "open" && !questionIsOpen(errand, errand.id, null)) return { text: BANNER_ENDED, end: false };
-  if (errand.state === "open") {
-    if (errand.consulting) return { text: BANNER_IDLE, end: true };
-    if (errand.nextSide === "initiator" && errand.initiatorId) return { text: bannerTurn(nameOf(state, errand.initiatorId)), end: true };
-    return { text: BANNER_OPEN, end: true };
+  if (questionIsOpen(errand, errand.id, null)) {
+    const at = Date.parse(errand.expiresAt ?? "");
+    return { text: personOpenLine({ y: nameOf(state, errand.targetId) }, Number.isFinite(at) ? Math.max(0, at - serverNow()) : null), end: true };
   }
-  if (errand.state === "done") return { text: BANNER_DONE, end: false };
-  if (errand.state === "ended") return { text: BANNER_ENDED, end: false };
+  if (errand.state === "done" || (errand.state === "ended" && errand.answered === true)) return { text: BANNER_DONE, end: false };
+  if (errand.state === "open" || errand.state === "ended") return { text: BANNER_ENDED, end: false };
   return null;
 }
 

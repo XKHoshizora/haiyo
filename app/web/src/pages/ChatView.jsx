@@ -105,6 +105,8 @@ function ErrandBanner({ conv }) {
   const { busy, refusal, decide } = useDecision();
   /** The errand whose 结束 was pressed here (by its id: a later errand in the same S offers its own 结束). */
   const [pressed, setPressed] = useState(null);
+  // (Task R2 B: a person card's banner says the time left — drawn again each minute, and at its expiry.)
+  useExpiryTick(conv.errand?.targetKind === "person" ? conv.errand.expiresAt : null, { everyMinute: true });
   const banner = errandBanner(state, conv);
   if (!banner) return null;
   const errandId = conv.errand.id;

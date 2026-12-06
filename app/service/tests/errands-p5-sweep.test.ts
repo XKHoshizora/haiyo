@@ -233,7 +233,7 @@ describe("2. no_reply: past the lifetime with no reply of P's", () => {
 });
 
 describe("3. every cross-owner extra is off for a person — at each ending", () => {
-  test("settled (X's post routed done): X's final only, A reads done; no late listening; nothing for P", async () => {
+  test("settled (X's post routed done): X's final only, no closing line for A (R2 B: the card stays answerable); no late listening; nothing for P", async () => {
     const { id, s } = await openCard();
     await reply(id, s);
     await db.query("update agent_runs set status = 'done', finished_at = now() where errand_id = $1", [id]);
@@ -245,7 +245,8 @@ describe("3. every cross-owner extra is off for a person — at each ending", ()
     });
     expect(await errandRow(id)).toMatchObject({ state: "done", listening_until: null });
     expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
-    expect((await linesOf(id)).map((l) => l.code)).toEqual(["done"]);
+    // (Task R2 B: a person card X settled is still answerable by P — A reads 「还可以回复」, not a closing line; 已办完 comes only when it truly closes.)
+    expect((await linesOf(id)).map((l) => l.code)).toEqual([]);
     expect((await runsOf(id)).filter((r) => r.status === "queued").map((r) => [r.agent_id, r.errand_report])).toEqual([[x.id, "final"]]);
     await nothingForP(id, s, inS);
   });
@@ -310,7 +311,7 @@ describe("3. every cross-owner extra is off for a person — at each ending", ()
     await nothingForP(id, s, inS);
   });
 
-  test("fuse (P's side at turnsPerSide, nothing running): settled by the fuse at the sweep, X's final only, A reads fuse_turns; nothing for P", async () => {
+  test("fuse (P's side at turnsPerSide, nothing running): settled by the fuse at the sweep, X's final only, no closing line for A (R2 B); nothing for P", async () => {
     const { id, s } = await openCard();
     await reply(id, s);
     await loseRuns(id);
@@ -319,11 +320,11 @@ describe("3. every cross-owner extra is off for a person — at each ending", ()
     await sweep(sweepDeps());
     expect(await errandRow(id)).toMatchObject({ state: "done", fuse: "turns", listening_until: null });
     expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
-    expect((await linesOf(id)).map((l) => l.code)).toEqual(["fuse_turns"]);
+    expect((await linesOf(id)).map((l) => l.code)).toEqual([]);
     await nothingForP(id, s, inS);
   });
 
-  test("provisional (X's consultations at the limit, X's turn, nothing running): settled provisionally, X's final only, A reads provisional; nothing for P", async () => {
+  test("provisional (X's consultations at the limit, X's turn, nothing running): settled provisionally, X's final only, no closing line for A (R2 B); nothing for P", async () => {
     const { id, s } = await openCard();
     await reply(id, s);
     await loseRuns(id);
@@ -332,7 +333,7 @@ describe("3. every cross-owner extra is off for a person — at each ending", ()
     await sweep(sweepDeps());
     expect(await errandRow(id)).toMatchObject({ state: "done", provisional: true });
     expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
-    expect((await linesOf(id)).map((l) => l.code)).toEqual(["provisional"]);
+    expect((await linesOf(id)).map((l) => l.code)).toEqual([]);
     await nothingForP(id, s, inS);
   });
 

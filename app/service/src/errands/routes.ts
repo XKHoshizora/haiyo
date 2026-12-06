@@ -85,7 +85,7 @@ export function registerErrandRoutes(app: FastifyInstance): void {
     const out = await postOpening(deps(), req.params.id, { by: me, version: req.body.version });
     if (out === "not_holding" || out === "early") throw notFound();
     const { config, db } = app.deps;
-    const card = await ownerCardOf(db, req.params.id, { errandsOn: config.errands.enabled, socialOn: config.social.enabled, built: app.deps.built });
+    const card = await ownerCardOf(db, req.params.id, { errandsOn: config.errands.enabled, socialOn: config.social.enabled, built: app.deps.built, lifetimeHours: config.errands.lifetimeHours });
     const outcome = out === "posted" ? ("posted" as const) : out === "redrafted" ? ("redrafting" as const) : ("ended" as const);
     return { outcome, card };
   });

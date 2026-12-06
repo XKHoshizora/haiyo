@@ -209,7 +209,7 @@ describe("R1a: a card consulting A holds nothing", () => {
 });
 
 describe("R1b: a card X settled stays answerable by P until its lifetime ends", () => {
-  test("P's tagged reply to a done card is admitted; X answers P; A gets a further report; A's card and A's sync read done meanwhile, P's card stays answerable", async () => {
+  test("P's tagged reply to a done card is admitted; X answers P; A gets a further report; A's card and A's sync read it open again meanwhile (R2 B: no masking), P's card stays answerable", async () => {
     const { id, s } = await settled();
     const lines = await linesTo(id);
     // P's side: the same card, still answerable (S's errand, state done, its lifetime ahead).
@@ -218,9 +218,9 @@ describe("R1b: a card X settled stays answerable by P until its lifetime ends", 
     expect(Date.parse(p!.expiresAt as string)).toBeGreaterThan(Date.now());
     await reply(id, s, "对了，我带帐篷，要几顶？");
     expect(await queuedIn(s)).toEqual([{ step: "step", report: null }]);
-    // Meanwhile A reads it as it was.
-    expect((await cardOf(id)).state).toBe("done");
-    expect(await syncOf(a, s)).toMatchObject({ state: "done", nextSide: null });
+    // Meanwhile A reads the card as it is — open again, answered (task R2 B: R1b's masking is gone; A's one state is 「还可以回复」 either way).
+    expect((await cardOf(id)).state).toBe("open");
+    expect(await syncOf(a, s)).toMatchObject({ state: "open", answered: true });
     expect(await runWith("一顶就够，我也转告阿丽。")).toBe(true);
     expect((await xPosts(s)).at(-1)).toEqual({ text: "一顶就够，我也转告阿丽。", tag: id });
     expect(await queuedIn(s)).toEqual([{ step: "report", report: "late" }]);
@@ -228,8 +228,8 @@ describe("R1b: a card X settled stays answerable by P until its lifetime ends", 
     const reports = await reportsTo(id);
     expect(reports).toHaveLength(2);
     expect(reports[1]).toContain("帐篷");
-    expect((await cardOf(id)).state).toBe("done");
-    // No second closing line: A read 已办完 once.
+    expect((await cardOf(id)).answered).toBe(true);
+    // No closing line along the way (R2 B: none at the settling either).
     expect(await linesTo(id)).toEqual(lines);
   });
 

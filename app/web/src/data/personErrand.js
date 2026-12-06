@@ -32,6 +32,8 @@ export function personErrandFields(errand) {
     expiresAt: text(errand.expiresAt),
     // (The service sends the side consulted — `"initiator"` — or null: a non-empty value means consulting.)
     consulting: text(errand.consulting) !== null,
+    // Task R2 B: whether, once closed, it closed after an answer (A's 已办完); anything but `true` reads as not.
+    answered: errand.answered === true,
   };
 }
 

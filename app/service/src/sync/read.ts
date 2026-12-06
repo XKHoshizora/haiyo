@@ -2,7 +2,7 @@ import { socialCanSendMany, VISIBLE_JOIN, type ConversationType } from "../conve
 import type { Config } from "../config.ts";
 import { BUILT, type Built } from "../errands/basis.ts";
 import { m2Wire } from "../errands/deliver.ts";
-import { personSql, reopenedSql } from "../errands/store.ts";
+import { answeredSql, personSql } from "../errands/store.ts";
 import type { ErrandState, Side } from "../errands/types.ts";
 import { onSnapshot, type Db, type Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, notAcknowledgement, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
@@ -93,6 +93,8 @@ export interface SyncConversation {
     ownerName?: string;
     agentName?: string;
     expiresAt?: string | null;
+    /** Task R2 B, a person errand only: whether, once closed, it closed after an answer (errands/store.ts `answeredSql`). */
+    answered?: boolean;
   };
   /** Errands (A8b): of an own conversation, to its owner, the errands asked from it that are still live (only while errands are on). */
   errands?: Array<{ id: string; targetId: string; state: "drafting" | "holding" | "open" }>;
@@ -307,13 +309,13 @@ async function errandFields(
     idle: boolean;
     listening: boolean;
     consulting?: Side | null;
-    person: { ownerId: string; ownerName: string; agentName: string; openedAt: string | null; consulting: Side | null; again: boolean } | null;
+    person: { ownerId: string; ownerName: string; agentName: string; openedAt: string | null; consulting: Side | null; answered: boolean } | null;
   }>(
     `select distinct on (e.conversation_id) e.conversation_id, e.id, e.state, e.initiator_id, e.target_id, e.next_side,
             (e.state = 'open' and e.idle_since is not null) as idle, (e.state = 'done' and coalesce(e.listening_until > now(), false)) as listening${m2 ? ", case when e.state = 'open' then e.consulting end as consulting" : ""},
             case when ${personSql("e")} then json_build_object('ownerId', e.owner_id, 'ownerName', coalesce(e.owner_name, pa.display_name),
                  'agentName', coalesce(e.initiator_name, px.display_name), 'openedAt', e.opened_at, 'consulting', case when e.state = 'open' then e.consulting end,
-                 'again', ${reopenedSql("e")} and e.owner_id = $1) end as person
+                 'answered', ${answeredSql("e")}) end as person
        from errands e
        join memberships me on me.conversation_id = e.conversation_id and me.principal_id = $1 and me.left_seq is null
             and (me.role = 'observer' or (${personSql("e")} and e.target_id = $1))
@@ -325,12 +327,10 @@ async function errandFields(
   );
   for (const r of threads.rows) {
     const p = r.person;
-    // Task R1b: a person card A was told was done and P answered again reads, for A, as it did: done (deliver.ts, A's card, the same).
-    const again = p !== null && p.again === true;
-    const fields = again
-      ? { id: r.id, state: "done" as const, initiatorId: r.initiator_id, targetId: r.target_id, nextSide: null, idle: false, listening: false }
-      : { id: r.id, state: r.state, initiatorId: r.initiator_id, targetId: r.target_id, nextSide: r.next_side, idle: r.idle, listening: r.listening };
-    const base = m2 ? { ...fields, consulting: again ? null : (r.consulting ?? null) } : fields;
+    // (Task R2 B: a person card reads as it is — R1b's masking of a card P answered again is gone; the web shows A one state while P can
+    // still answer.)
+    const fields = { id: r.id, state: r.state, initiatorId: r.initiator_id, targetId: r.target_id, nextSide: r.next_side, idle: r.idle, listening: r.listening };
+    const base = m2 ? { ...fields, consulting: r.consulting ?? null } : fields;
     // P2: a person errand's fields (an Agent's errand: none of them — its field byte for byte as before): `targetKind`, A, X's name as
     // asked, when it expires (the opening's post + the lifetime) and whose owner is being consulted.
     thread.set(
@@ -344,7 +344,9 @@ async function errandFields(
             ownerName: p.ownerName,
             agentName: p.agentName,
             expiresAt: p.openedAt === null ? null : new Date(Date.parse(p.openedAt) + lifetimeHours * 3_600_000).toISOString(),
-            consulting: again ? null : p.consulting,
+            consulting: p.consulting,
+            // Task R2 B: whether, once closed, it closed after an answer (deliver.ts `answeredSql`; the web's 已办完).
+            answered: p.answered === true,
           },
     );
   }

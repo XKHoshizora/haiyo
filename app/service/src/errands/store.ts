@@ -250,17 +250,22 @@ export async function owePersonLate(t: Tx, errandId: string): Promise<boolean> {
 }
 
 /**
- * Task R1b: SQL, true for errand row `e` (an alias) that is a person card A was already told was DONE and P answered again (person-thread.ts
- * `reopenSettled`): open with its `end_seq` kept (an open errand has none otherwise). A's card and A's sync read it `done` (已办完): what
- * came after reaches A as reports. Only for a person errand (`personSql`), so an Agent's errand never reads it.
+ * Task R2 B: SQL on errand row `e` (an alias), for a person card — whether, once it closes, it closed after an answer: a report of X's
+ * reached A and nothing but A's 结束 or the lifetime ended it (`end_reason` none, `cancelled` or `expired`). A's card and A's sync read
+ * it (the web says 已办完 for a card closed so; any other ending says its own line). (R1b's `reopenedSql`, the mark A's side was masked
+ * by, is gone with the masking.)
  */
-export const reopenedSql = (e = "e"): string => `(${personSql(e)} and ${e}.state = 'open' and ${e}.end_seq is not null)`;
+export function answeredSql(e: string): string {
+  return `(exists (select 1 from errand_reports ar where ar.errand_id = ${e}.id and ar.side = 'initiator')
+              and (${e}.end_reason is null or ${e}.end_reason in ('cancelled', 'expired')))`;
+}
 
 /**
  * Task R1b: a settled person card opened again by P's tagged reply (person-thread.ts, in the reply's transaction, under the errand's row):
  * `open`, X's turn next (`countMessage` passes it), not idle, its settling's marks (`provisional`, `fuse`) cleared. `end_seq` is KEPT: an
- * open errand has none otherwise, so it marks the card as one A was already told was done (`reopenedSql`: A's card and A's sync read it
- * `done`), and it stays where the first final ended — a later report (`late`) covers what came after it. The card's version is raised by
+ * open errand has none otherwise, so it marks the card as one X settled before (a later post owes a `late` report, engine.ts; 不回答
+ * settles it again), and it stays where the first final ended — a later report (`late`) covers what came after it. (Task R2 B: A's side
+ * reads the card as it is — open.) The card's version is raised by
  * the caller (`bumpCard`). Here, with every other write of an errand's state (I3 step 7).
  */
 export async function reopenSettled(t: Tx, errandId: string): Promise<void> {
@@ -738,10 +743,13 @@ export async function endErrand(
   t: Tx,
   id: string,
   reason: EndReason,
-  o: { by?: string; cause?: EndCause; side?: Side; line?: LineCode; built?: Built; targetLine?: TargetLineCode | null } = {},
+  o: { by?: string; cause?: EndCause; side?: Side; line?: LineCode; built?: Built; targetLine?: TargetLineCode | null; settled?: boolean } = {},
 ): Promise<EndedRuns | null> {
   const e = await lockErrand(t, id);
-  if (!e || !(e.state === "drafting" || e.state === "holding" || e.state === "open")) return null;
+  // (Task R2 B, `o.settled`: A's 结束 of a person card X settled that P can still answer — opening.ts `endThread` checked that under the
+  // same locks — ends it as an open one is ended.)
+  const settled = o.settled === true && e !== null && isPerson(e) && e.state === "done";
+  if (!e || !(e.state === "drafting" || e.state === "holding" || e.state === "open" || settled)) return null;
   await t.query(
     `with owed as (delete from errand_owed where errand_id = $1)
      update errands set state = 'ended', end_reason = $2, end_cause = $3, end_side = $4, ended_by = $5, ended_at = now(),
@@ -879,10 +887,12 @@ export async function settleErrand(
     // A's closing line by how the thread settled, written here and held until X's final or its refusal (one line a side: the final's
     // post adds no `done` beside it, `addReport`). For an errand that opened only (as the closing).
     const a: LineCode = o.fuse === "turns" ? "fuse_turns" : o.fuse === "hours" ? "fuse_hours" : o.provisional === true ? "provisional" : "done";
-    // (Task R1b: a person card settled again after P answered it — A read its closing line the first time; what came after is a report.)
+    // (Task R2 B: for a person card only the lifetime's own line (`fuse_hours`: it closes there) — settled any other way it stays
+    // answerable by P until its lifetime ends, and A's card says so; no line says 已办完 / 先停在这里 while P can still answer. What X
+    // settled reaches A as X's report.)
     if (!again) await t.query(
       `insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n)
-       select e.id, e.owner_id, e.initiator_id, 'line', $2, 0 from errands e where e.id = $1 and e.opened_at is not null
+       select e.id, e.owner_id, e.initiator_id, 'line', $2, 0 from errands e where e.id = $1 and e.opened_at is not null and ($2 = 'fuse_hours' or not ${personSql("e")})
        on conflict (errand_id, owner_id, kind, code, n) do nothing`,
       [id, a],
     );
@@ -940,15 +950,16 @@ export async function addReport(t: Tx, r: { errandId: string; side: Side; kind: 
   // press reads that this final is written (`queueSummary`).
   const gone = r.kind === "final" && r.byObligation !== true ? `with gone as (delete from errand_owed where errand_id = $1 and side = '${s}' and kind = 'final' and refused_at is not null) ` : "";
   await t.query(`${gone}update errands set ${count}requeued = false where id = $1`, [r.errandId]);
-  const who = await t.query<{ owner_id: string; agent_id: string }>(
+  const who = await t.query<{ owner_id: string; agent_id: string; person: boolean }>(
     s === "initiator"
-      ? "select owner_id, initiator_id as agent_id from errands where id = $1"
-      : "select target_owner_id as owner_id, target_id as agent_id from errands where id = $1",
+      ? `select owner_id, initiator_id as agent_id, ${PERSON_SQL} as person from errands where id = $1`
+      : `select target_owner_id as owner_id, target_id as agent_id, ${PERSON_SQL} as person from errands where id = $1`,
     [r.errandId],
   );
   const to = who.rows[0]!;
   await addDelivery(t, { errandId: r.errandId, ownerId: to.owner_id, agentId: to.agent_id, kind: "report", code: s, n, reportId: inserted.rows[0]!.id });
-  if (r.kind === "final" && s === "initiator") {
+  // (Task R2 B: never for a person card — no line says 已办完 while P may still answer; the card says when it closed.)
+  if (r.kind === "final" && s === "initiator" && !to.person) {
     // Milestone 1: the `done` line with X's final. I3 step 4 (one line a side): once reports go by obligation the thread's closing wrote
     // A's line already (the ending's, or the settling's by how it settled) — `done` is added only for an errand that has none (closed
     // while clamped).

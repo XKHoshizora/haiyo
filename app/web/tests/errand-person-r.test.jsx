@@ -192,9 +192,10 @@ describe("R3: P is never told a relationship changed when one question ended", (
 });
 
 describe("R2: A's side of S while A's card is open there", () => {
-  it("consulting: the banner invites A to write here, and A has the composer (no 「这段对话已结束」); A's words go as an ordinary send", async () => {
+  it("consulting: the banner says the card is open (task R2 B: no 「在等主人回话」), and A has the composer (no 「这段对话已结束」); A's words go as an ordinary send", async () => {
     const { api } = await openAsA(watchedS({ consulting: "initiator" }));
-    expect(banner().textContent).toContain("在等主人回话。你可以直接在这里说。");
+    expect(banner().textContent).toContain("还可以回复，3 天内有效。");
+    expect(banner().textContent).not.toContain("在等主人回话");
     expect(document.body.textContent).not.toContain("这段对话已结束，不能再发送消息。");
     expect(box()).toBeTruthy();
     fireEvent.change(box(), { target: { value: "油钱我出一半" } });
@@ -209,8 +210,10 @@ describe("R2: A's side of S while A's card is open there", () => {
     expect(box()).toBeTruthy();
   });
 
-  it("the card closed (done, ended, expired): no composer, and nothing invites A to write", async () => {
-    for (const errand of [{ state: "done" }, { state: "ended" }, { state: "open", expiresAt: new Date(NOW - H).toISOString() }]) {
+  it("the card closed (done past its lifetime, ended, expired): no composer, and nothing invites A to write", async () => {
+    // (Task R2 B: a card X settled inside its lifetime is open — A may write: errand-person.test.jsx.)
+    const past = new Date(NOW - H).toISOString();
+    for (const errand of [{ state: "done", expiresAt: past }, { state: "ended" }, { state: "open", expiresAt: past }]) {
       await openAsA(watchedS(errand));
       expect(box()).toBeNull();
       expect(banner().textContent).not.toContain("你可以直接在这里说");

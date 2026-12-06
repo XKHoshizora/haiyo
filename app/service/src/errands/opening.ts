@@ -18,7 +18,7 @@ import { takeFinals } from "./engine.ts";
 import { endLostExtension, latestReportOf, postHeldSupplement, recoverExtension, stageExtension, withdrawSupplement } from "./extension.ts";
 import { guardHit, guardState, reveals, type GuardDeps, type GuardItem } from "./guard.ts";
 import { personReach } from "./person-reach.ts";
-import { declineErrand, tagMessage } from "./person-thread.ts";
+import { declineErrand, openToPerson, tagMessage } from "./person-thread.ts";
 import type { AfterCommit } from "./seams.ts";
 import {
   addDelivery,
@@ -375,6 +375,7 @@ export async function withdraw(deps: PostDeps, errandId: string, byId: string): 
  * `endedBy`. Anyone else, any other state (before the post, done, ended), an unknown errand → `not_found`, nothing changed. After commit
  * both cards drawn again and the ending's runs and line to `AfterCommit`.
  * An errand to a person (P3, N10): P's 结束 is P's 不回答 — one implementation, person-thread.ts `declineErrand` (`closed` → `not_found`).
+ * Task R2 B: A's 结束 also ends a person card X settled (`done`) while P can still answer it (person-thread.ts `openToPerson`).
  */
 export async function endThread(deps: PostDeps, errandId: string, byId: string): Promise<"ended" | "not_found"> {
   const head = await readErrand(deps.db, errandId);
@@ -387,8 +388,12 @@ export async function endThread(deps: PostDeps, errandId: string, byId: string):
     await lockConversation(t, s);
     await lockAgents(t, [head.initiatorId, head.targetId]);
     const e = await lockErrand(t, errandId);
-    if (!e || e.state !== "open" || e.conversationId !== s) return "not_found";
-    ended = await endErrand(t, errandId, "cancelled", { by: byId, ...(deps.built ? { built: deps.built } : {}) });
+    if (!e || e.conversationId !== s) return "not_found";
+    // Task R2 B: a person card X settled that P can still answer (`openToPerson`: inside its lifetime, still answerable) is ended by A's
+    // 结束 as an open one is — it closes for P; no report told again (R1c, `closeOpenedErrand`).
+    const settled = e.state === "done" && isPerson(e) && byId === e.ownerId && (await openToPerson(t, e, deps.config.errands.lifetimeHours, (deps.now ?? Date.now)()));
+    if (e.state !== "open" && !settled) return "not_found";
+    ended = await endErrand(t, errandId, "cancelled", { by: byId, ...(settled ? { settled } : {}), ...(deps.built ? { built: deps.built } : {}) });
     // Milestone 2 (D12; S2 fix round 2, #1): the closing's obligations and B's line in End's own transaction — nothing until built. B's line
     // is the actor's (S4 K3): A pressed → `ended_b` (「{A} 结束了这次对话。」); B pressed → `ended_self` (「已结束。」, as A reads its own).
     // The two finals the closing owed are queued here, under S's row (taker 1, as every other closing does): with both Agents idle —
