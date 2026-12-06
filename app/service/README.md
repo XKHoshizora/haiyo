@@ -568,6 +568,15 @@ Its Down drops the column — every account's choice is lost, and the code befor
 `node dist/cli.js migrate:down --name 088_notification_detail --i-understand-this-deletes-data --in-production`. It must be
 undone before 087.
 
+**Migration 089 (the Agent's look: `089_agent_looks.sql`).** It adds `agent_looks` (one optional row per Agent: its revision,
+state `none`/`private`/`shown`, the two re-encoded files `full` and `card`, the description and its source, the writer's job
+and lease, and `held`), `look_reports` and `look_days` (design `docs/design/2026-12-07-agent-look.md` §6;
+`tests/migration-089-agent-looks.test.ts`). It needs no stop of its own: the code before it never reads them. Its Down holds
+every look file in `pending_blobs` (the sweep then deletes them), turns each open look report into an open report of the Agent
+(`agent_reports`, reason `other`; an open one the reporter already has on that Agent wins) and drops the three tables — every
+look and description is lost: `node dist/cli.js migrate:down --name 089_agent_looks --i-understand-this-deletes-data
+--in-production`. It must be undone before 088.
+
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
 then answer "the last migration applied is 073_others_columns_and_social_skeleton, not 076_others_reasoning: nothing was
