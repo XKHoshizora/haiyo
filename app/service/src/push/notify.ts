@@ -115,6 +115,11 @@ export interface PushStats {
   stale: number;
   /** Pushes not delivered, by class (src/push/apns.ts `ApnsFailure`; only the classes that happened). */
   failed: Partial<Record<ApnsFailure, number>>;
+  /**
+   * Pushes that said today's content-free text because what they could say could not be read (the person's setting — a column taken
+   * back, a timeout — or the message, the names, the request): never `full` by default. Only there when it happened.
+   */
+  unreadDetail?: number;
 }
 
 export interface Notifier {
@@ -454,18 +459,29 @@ export function createNotifier(deps: NotifierDeps): Notifier {
 
   const read: ReadConfig = deps.read ?? { siteModels: [] };
   /**
-   * What the push says, read now — after any probe, right before it is sent: the person's choice (push/detail.ts), and at `full` or
-   * `sender` what push/alert.ts says of it to them. Today's content-free payload at `none`, when nothing more can be said (null), and
-   * when the reading fails (said in the log by its code alone: never a name, a text or an id).
+   * What the push says, decided when it is SENT: called by the APNs client once its place is held, right before each attempt — the
+   * first and every retry (apns.ts `ApnsNotification.payload`) — so nothing read earlier (before a wait for a place, before a retry's
+   * wait) is ever sent. Read then, for the phone as it is then: still this phone, this token, the account it was decided for, a session
+   * that lasts (else — signed over to another account, signed out — today's content-free payload); that account's choice then
+   * (push/detail.ts); and at `full` or `sender` what push/alert.ts says to them then, of what the push stands for then (`t` as folded into
+   * since: the newest message; every request). Today's payload at `none`, when nothing more can be said (null), and when anything of it
+   * cannot be read — counted (`unreadDetail`), never logged with a name, a text or an id. Never rejects.
    */
   async function payloadOf<T extends Phone>(kind: PushKind<T>, t: T): Promise<string> {
     try {
+      const { rowCount } = await db.query(
+        `select 1 from push_devices d
+          where d.id = $1 and d.token = $2 and d.principal_id = $3
+            and exists (select 1 from "session" s where s.id = d.session_id and s."expiresAt" > now())`,
+        [t.id, t.token, t.principalId],
+      );
+      if ((rowCount ?? 0) === 0) return kind.payload(t);
       const detail = await getNotificationDetail(db, t.principalId);
       if (detail === "none") return kind.payload(t);
       const alert = await kind.alert(db, read, t, detail);
       return alert === null ? kind.payload(t) : kind.withAlert(t, alert);
-    } catch (err) {
-      log.warn({ metric: "push_detail_failed", code: (err as { code?: string }).code }, "push: what a push says could not be read; it says 你有新消息");
+    } catch {
+      stats.unreadDetail = (stats.unreadDetail ?? 0) + 1;
       return kind.payload(t);
     }
   }
@@ -487,7 +503,8 @@ export function createNotifier(deps: NotifierDeps): Notifier {
         return false;
       }
     }
-    const result = await client.send({ token: t.token, env: t.env, collapseId: kind.collapseId(t), payload: await payloadOf(kind, t) });
+    // What it says is made by the client when the push goes (after its place is held, again for a retry): `payloadOf`.
+    const result = await client.send({ token: t.token, env: t.env, collapseId: kind.collapseId(t), payload: () => payloadOf(kind, t) });
     if (result.outcome === "sent") stats.sent++;
     else if (result.outcome === "gone") {
       if (await removeDeadDevice(db, t)) stats.removed++;
@@ -635,7 +652,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     const counted = stats;
     stats = { sent: 0, removed: 0, present: 0, coalesced: 0, stale: 0, failed: {} };
     const failed = Object.values(counted.failed).reduce((n, k) => n + (k ?? 0), 0);
-    if (counted.sent + counted.removed + counted.present + counted.coalesced + counted.stale + failed > 0) log.info({ metric: "push", ...counted }, "push: counters since the last line");
+    if (counted.sent + counted.removed + counted.present + counted.coalesced + counted.stale + failed + (counted.unreadDetail ?? 0) > 0) log.info({ metric: "push", ...counted }, "push: counters since the last line");
     return counted;
   }
 
