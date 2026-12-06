@@ -15,7 +15,7 @@ import { CLOSING } from "./deliver.ts";
 import { endLostExtension, recoverExtension } from "./extension.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
-import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, owePersonLate, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { CounterChange, EndCause, ErrandRow, ErrandStep, Fuse, LineCode, Owed, QueuedTurn, ReportKind, RouteOutcome, RunErrand, Side } from "./types.ts";
 
 /**
@@ -249,7 +249,13 @@ export async function postTurn(
       const other: Side = side === "initiator" ? "target" : "initiator";
       // An errand to a PERSON (P4, N7): after X's post NOTHING is queued for the target — P answers when P likes (a tagged reply owes X its
       // next step, person-thread.ts). P has no Agent: `endIfUnavailable` would read P's missing `agents` row as a deleted Agent.
-      if (isPerson(e)) return posted;
+      // Task R1b: on a card A was already told was done and P answered again (`end_seq` kept, person-thread.ts `reopenSettled`), X's post
+      // that neither settles it nor consults A owes A a further report now (`late`, from where the reports reached): A's card reads 已办完
+      // and what came after arrives as a report. Taken at X's run's end.
+      if (isPerson(e)) {
+        if (e.endSeq !== null && !consults(routing)) await owePersonLate(t, e.id);
+        return posted;
+      }
       if (e.nextSide === other && e.conversationId !== null) {
         const otherAgent = other === "target" ? e.targetId : e.initiatorId;
         const unavail = await endIfUnavailable(t, e, other, otherAgent, clamp);

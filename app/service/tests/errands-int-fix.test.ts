@@ -360,6 +360,9 @@ describe("D: every outward post of X's on a person thread checks P's latest tagg
     expect(sent.status).toBe(200);
     expect(sent.json.outcome).toBe("redrafting");
     expect(await xPosts(s)).toEqual(before);
+    // (Task R1a: a card consulting A holds nothing — P's reply got X's step first; the supplement is written again at its end.)
+    expect((await runsIn(s)).filter((r) => r.status === "queued").map((r) => r.step)).toEqual(["step"]);
+    expect(await runWith("好的，我跟阿丽说一声。")).toBe(true);
     expect((await runsIn(s)).filter((r) => r.status === "queued").map((r) => r.step)).toEqual(["extension"]);
     expect(await runWith("阿丽说油钱她出一半，周日也行。")).toBe(true);
     expect(lastRequest()).toContain("其实周日我也有空");

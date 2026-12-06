@@ -12,7 +12,7 @@ import { bumpCard, republishCards } from "./deliver.ts";
 import { pastLifetime, takeFinals } from "./engine.ts";
 import type { PostDeps } from "./opening.ts";
 import { personReach } from "./person-reach.ts";
-import { countMessage, endErrand, isPerson, lockErrand, owe, personSql, readErrand, takeOwed } from "./store.ts";
+import { countMessage, endErrand, isPerson, lockErrand, owe, personSql, readErrand, settleErrand, takeOwed } from "./store.ts";
 import type { ErrandRow, QueuedTurn } from "./types.ts";
 
 /**
@@ -59,6 +59,37 @@ export async function personReplyNewer(q: Queryable, runId: string, e: Pick<Erra
     [runId, e.conversationId, e.id, e.targetId],
   );
   return rows[0]?.newer === true;
+}
+
+/**
+ * Task R1b: whether person card `e`, which X SETTLED (`done`: a route's `done` / `circles`, provisionally, at the turns' fuse — never an
+ * ending), is still answerable by P — besides being inside its lifetime (the caller's check): it is S's newest errand (a newer card in S is
+ * the one P's composer answers) and no other live card of A's to P stands (one live person card per owner and person, migration 086). One
+ * statement, under the errand's row.
+ */
+async function answerableAfterDone(q: Queryable, e: Pick<ErrandRow, "id" | "ownerId" | "targetId" | "conversationId">): Promise<boolean> {
+  const { rows } = await q.query<{ ok: boolean }>(
+    `select not exists (select 1 from errands o join errands e on e.id = $1
+                         where o.id <> e.id
+                           and ((o.conversation_id = e.conversation_id and (o.created_at, o.id) > (e.created_at, e.id))
+                                or (o.owner_id = e.owner_id and o.target_id = e.target_id and ${personSql("o")} and o.state in ('drafting', 'holding', 'open')))) as ok`,
+    [e.id],
+  );
+  return rows[0]?.ok === true;
+}
+
+/**
+ * Task R1b: a settled person card opened again by P's tagged reply (in the reply's transaction, under the errand's row): `open`, X's turn
+ * next (`countMessage` passes it), not idle, its settling's marks (`provisional`, `fuse`) cleared. `end_seq` is KEPT: an open errand has
+ * none otherwise, so it marks the card as one A was already told was done (store.ts `reopenedSql`: A's card and A's sync read it
+ * `done`), and it stays where the first final ended — a later report (`late`) covers what came after it. The card's version is raised by
+ * the caller (`bumpCard`).
+ */
+async function reopenSettled(t: Tx, errandId: string): Promise<void> {
+  await t.query(
+    "update errands set state = 'open', next_side = null, idle_since = null, provisional = false, fuse = null where id = $1 and state = 'done'",
+    [errandId],
+  );
 }
 
 /** Whether an OPEN card is still inside its lifetime (`opened_at` + `ERRANDS.lifetimeHours`) on `now` (ms). */
@@ -123,7 +154,7 @@ export interface PersonSendDeps {
  *
  * `after`:
  *  - P's reply: thread bookkeeping as an Agent thread's incoming turn has (`countMessage`: the target's count and fuse, `thread_seq`, the
- *    turn passed to X); then, unless the errand is `consulting` (N8: stored, nothing owed), X owes a `step` (initiator side, beside what it
+ *    turn passed to X; task R1: whether or not the card is `consulting`, and on a settled card still answerable after reopening it), X owes a `step` (initiator side, beside what it
  *    owes) and it is taken (`takeOwed`: lane `own`, owner and payer A, covering S's last seq). When X already has a run in S, a queued step
  *    of this errand covers the later reply instead (its `covers_seq` moved; a running one is P4's staleness). Never the visitor path: the
  *    route runs no trigger for it.
@@ -150,18 +181,22 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
       ]);
     }
   }
-  /** The errand under its locks (X's row, then the errand's): open in this S, inside its lifetime; else null. */
-  const lockOpen = async (t: Tx, id: string, initiatorId: string, lock: WriteLock): Promise<ErrandRow | null> => {
+  /**
+   * The errand under its locks (X's row, then the errand's): open in this S, inside its lifetime; else null. With `settled` (P's reply,
+   * task R1b) also a card X settled (`done`) that is still ANSWERABLE (`answerableAfterDone`).
+   */
+  const lockOpen = async (t: Tx, id: string, initiatorId: string, lock: WriteLock, settled = false): Promise<ErrandRow | null> => {
     await lockAgents(t, [initiatorId]);
     const e = await lockErrand(t, id);
-    if (!e || !isPerson(e) || e.state !== "open" || e.conversationId !== lock.conversation.id || !insideLifetime(e, E.lifetimeHours, now())) return null;
-    return e;
+    if (!e || !isPerson(e) || e.conversationId !== lock.conversation.id || !insideLifetime(e, E.lifetimeHours, now())) return null;
+    if (e.state === "open") return e;
+    return settled && e.state === "done" && (await answerableAfterDone(t, e)) ? e : null;
   };
   return {
     async admit(t, lock) {
       if (reply) {
         if (candidate === null) throw errandClosed();
-        const e = await lockOpen(t, candidate.id, candidate.initiatorId, lock);
+        const e = await lockOpen(t, candidate.id, candidate.initiatorId, lock, true);
         // (E: the switches read under the locks, after the errand's row — a switch turned off since the send began refuses it.)
         if (e === null || e.targetId !== o.senderId || !switchesOn(deps.config)) throw errandClosed();
         if ((await personReach(t, { ownerId: e.ownerId, agentId: e.initiatorId, personId: e.targetId })) !== "ok") {
@@ -218,9 +253,11 @@ export async function personSend(t: Tx, deps: PersonSendDeps, o: { conversationI
           changed: true,
         };
       }
-      // D (review 5): a reply while A is consulted changes nothing but the stored message (its tag): `next_side`, idle and the turn counts
-      // stay as they were, so no sweep reads it as anybody's lost turn; P4's supplement reads the tagged replies when it runs.
-      if (e.consulting !== null) return { errandId: e.id, reply: true, queued: null, cancelled: [], stopped: [], changed: false };
+      // Task R1a: a card that is consulting A holds nothing — P's reply gets X's step exactly as on a card that is not consulting (the mark
+      // stays for A's side until A's supplement clears it; the interim X owes A stands beside the step).
+      // Task R1b: a card X settled, still answerable (`lockOpen`): P's reply opens it again for X's step — `reopenSettled` (its `end_seq`
+      // kept: the mark that A's side still reads it 已办完, and where a later report of it starts).
+      if (e.state === "done") await reopenSettled(t, e.id);
       await countMessage(t, e.id, "target", "initiator");
       const clamp = queueClamp(E.turnsPerSide, built, E.lifetimeHours);
       // C (review 3): replies of P's before X starts are ONE step — a queued step of this errand covers the later reply, and nothing more
@@ -291,8 +328,15 @@ export async function declineErrand(deps: PostDeps, errandId: string, byId: stri
     const e = await lockErrand(t, errandId);
     if (!e || e.state !== "open" || e.conversationId !== s || e.targetId !== byId || !insideLifetime(e, E.lifetimeHours, (deps.now ?? Date.now)())) return "closed";
     if (!switchesOn(deps.config)) return "closed";
-    const replied = await t.query("select 1 from messages where conversation_id = $1 and errand_reply_of = $2 and sender_id = $3 limit 1", [s, errandId, byId]);
     const built = deps.built ?? BUILT;
+    // Task R1b: a card A was told was done and P answered again goes back to done (A told nothing new: no line; what P said since reaches
+    // A as a report, store.ts `settleErrand` → `closeOpenedErrand`) — never 「{P} 没有回答」 after 已办完.
+    if (e.endSeq !== null) {
+      if (!(await settleErrand(t, errandId, E.lifetimeHours, { built }))) return "closed";
+      queued = await takeFinals(t, errandId, queueClamp(E.turnsPerSide, built, E.lifetimeHours));
+      return "declined";
+    }
+    const replied = await t.query("select 1 from messages where conversation_id = $1 and errand_reply_of = $2 and sender_id = $3 limit 1", [s, errandId, byId]);
     const owesFinal = (replied.rowCount ?? 0) > 0;
     ended = await endErrand(t, errandId, "declined", { by: byId, cause: "declined", side: "target", ...(owesFinal ? { built } : {}) });
     if (owesFinal) queued = await takeFinals(t, errandId, queueClamp(E.turnsPerSide, built, E.lifetimeHours));

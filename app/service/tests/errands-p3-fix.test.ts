@@ -217,8 +217,8 @@ describe("C — two replies of P's before X starts are one step", () => {
   });
 });
 
-describe("D — a reply while A is consulted changes nothing but the stored message", () => {
-  test("next_side, idle and the turns as before it; the sweep twice → nothing queued, the card open", async () => {
+describe("D (replaced by task R1a: a card consulting A holds nothing) — a reply while A is consulted gets X's step", () => {
+  test("counted as any reply, X's step queued once, the consulting mark kept; the sweep twice → still that one step, the card open", async () => {
     const { id, s } = await openCard();
     // The card as X's consulting post leaves it (P4: X passed it on to A, the turn P's, the thread idle while A decides).
     await db.query("update errands set consulting = 'initiator', idle_since = now() where id = $1", [id]);
@@ -227,13 +227,11 @@ describe("D — a reply while A is consulted changes nothing but the stored mess
     expect(res.status).toBe(201);
     expect(await count("messages where conversation_id = $1 and errand_reply_of = $2 and sender_id = $3", [s, id, zhou.id])).toBe(1);
     const after = await errandRow(id);
-    const keep = (r: Record<string, unknown>) => ({ next_side: r.next_side, idle_since: r.idle_since, target_turns: r.target_turns, initiator_turns: r.initiator_turns, thread_seq: r.thread_seq, requeued: r.requeued, consulting: r.consulting });
-    expect(keep(after)).toEqual(keep(before));
+    expect(after).toMatchObject({ next_side: "initiator", idle_since: null, target_turns: Number(before.target_turns) + 1, consulting: "initiator" });
     const deps = { db, config: config(), log, post: async () => {}, notesPass: () => {}, built: BUILT as Built };
     await sweep(deps);
     await sweep(deps);
-    expect(await runsOf(id)).toEqual([]);
-    expect(await owed(id)).toEqual([]);
+    expect((await runsOf(id)).map((r) => [r.status, r.errand_step])).toEqual([["queued", "step"]]);
     expect((await errandRow(id)).state).toBe("open");
   });
 });
