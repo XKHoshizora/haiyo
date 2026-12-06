@@ -285,19 +285,36 @@ function refusedOnInterface(error, others) {
 
 const pad = (n) => String(n).padStart(2, "0");
 
-/** When the free allowance comes back, in local time: "今天 16:00", "明天 00:00", else "11月20日 08:05". */
-function resetTimeText(resetsAt, now) {
-  const ms = Date.parse(resetsAt);
+/** The calendar date and clock time of `ms` in `timeZone` (an IANA name), or in this browser's zone when none is given. */
+function wallClock(ms, timeZone) {
+  if (!timeZone) {
+    const d = new Date(ms);
+    return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate(), hh: d.getHours(), mm: d.getMinutes() };
+  }
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23" })
+      .formatToParts(new Date(ms))
+      .map((p) => [p.type, p.value]),
+  );
+  return { y: Number(parts.year), m: Number(parts.month), d: Number(parts.day), hh: Number(parts.hour), mm: Number(parts.minute) };
+}
+
+/**
+ * When an allowance comes back, in the viewer's clock: "今天 16:00", "明天 00:00", else "11月20日 08:05". `resetsAt` is the end of the
+ * site's accounting day (an instant, UTC by default — task TZ); "今天"/"明天" are the viewer's days, so the same instant reads
+ * "明天 09:00" in Tokyo and "今天 16:00" in Los Angeles. `timeZone` (an IANA name) is for tests; the page uses the browser's zone.
+ */
+export function resetTimeText(resetsAt, now, timeZone) {
+  const ms = typeof resetsAt === "string" ? Date.parse(resetsAt) : NaN;
   if (!Number.isFinite(ms)) return null;
-  const at = new Date(ms);
-  const day = new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime();
-  const n = new Date(now);
-  const today = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
-  const tomorrow = new Date(n.getFullYear(), n.getMonth(), n.getDate() + 1).getTime();
-  const time = `${pad(at.getHours())}:${pad(at.getMinutes())}`;
-  if (day === today) return `今天 ${time}`;
-  if (day === tomorrow) return `明天 ${time}`;
-  return `${at.getMonth() + 1}月${at.getDate()}日 ${time}`;
+  const at = wallClock(ms, timeZone);
+  const n = wallClock(new Date(now).getTime(), timeZone);
+  // Whole days between the two calendar dates (computed on UTC dates, so no daylight-saving shift moves them).
+  const days = Math.round((Date.UTC(at.y, at.m - 1, at.d) - Date.UTC(n.y, n.m - 1, n.d)) / 86_400_000);
+  const time = `${pad(at.hh)}:${pad(at.mm)}`;
+  if (days === 0) return `今天 ${time}`;
+  if (days === 1) return `明天 ${time}`;
+  return `${at.m}月${at.d}日 ${time}`;
 }
 
 /**
@@ -309,7 +326,8 @@ export function noQuotaText(details, now = Date.now()) {
   const free = details?.reason === "free_and_balance" || (details?.reason !== "balance" && Boolean(details?.resetsAt));
   if (!free) return "余额不足：这个模型需要余额才能使用。";
   const when = details?.resetsAt ? resetTimeText(details.resetsAt, now) : null;
-  if (!when) return "今天的免费额度和余额都已用完，免费额度会在每天零点重置。";
+  // No time to show: the day it resets on is the site's accounting day, not the viewer's midnight, so no clock time is named.
+  if (!when) return "今天的免费额度和余额都已用完，免费额度会在每天重置。";
   // A date (it starts with a digit) is set apart from the words before it, as a time is.
   return `今天的免费额度和余额都已用完，免费额度将在${/^\d/.test(when) ? " " : ""}${when} 重置。`;
 }

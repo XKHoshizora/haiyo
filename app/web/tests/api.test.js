@@ -300,6 +300,26 @@ describe("the account a request is made for (T2 fix 3, S1)", () => {
     expect(fetchMock.mock.calls[5][1].headers["X-Account"]).toBeUndefined();
   });
 
+  it("task TZ: every request says this browser's IANA zone (X-Time-Zone), the gate's own reading too; none when the browser says none", async () => {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    await routes.getMe({ anyAccount: true });
+    setAccount("p-ann");
+    await routes.getSync();
+    await routes.uploadAgentAvatar(ID, new File(["png"], "a.png", { type: "image/png" }));
+    expect(fetchMock.mock.calls.map(([, init]) => init.headers["X-Time-Zone"])).toEqual([zone, zone, zone]);
+    // A browser in Tokyo, then one that moved to Los Angeles: the next request says the new zone.
+    for (const tz of ["Asia/Tokyo", "America/Los_Angeles"]) {
+      const spy = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ timeZone: tz });
+      await routes.getSync();
+      spy.mockRestore();
+      expect(fetchMock.mock.calls.at(-1)[1].headers["X-Time-Zone"]).toBe(tz);
+    }
+    const none = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({});
+    await routes.getSync();
+    none.mockRestore();
+    expect(fetchMock.mock.calls.at(-1)[1].headers).not.toHaveProperty("X-Time-Zone");
+  });
+
   it("an answer for another account (409 account_changed) reaches the handler and never settles: nothing of it is returned, no error either", async () => {
     const handler = vi.fn();
     setAccount("p-ann");
@@ -360,7 +380,8 @@ describe("uploadAttachment (XMLHttpRequest)", () => {
     const sent = routes.uploadAttachment(ID, pick(), { onProgress });
     const [xhr] = xhrs;
     expect(xhr).toMatchObject({ method: "POST", url: `/api/conversations/${ID}/attachments` });
-    expect(xhr.headers).toEqual({ Accept: "application/json" });
+    // And this browser's zone (task TZ), as on every request.
+    expect(xhr.headers).toEqual({ Accept: "application/json", "X-Time-Zone": Intl.DateTimeFormat().resolvedOptions().timeZone });
     expect(xhr.body).toBeInstanceOf(FormData);
     expect([...xhr.body.keys()]).toEqual(["file"]);
     expect(xhr.body.get("file").name).toBe("报告.pdf");
