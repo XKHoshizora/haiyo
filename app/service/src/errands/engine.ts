@@ -16,7 +16,7 @@ import { endLostExtension, recoverExtension } from "./extension.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
 import { closePerson, type How } from "./person-close.ts";
-import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, owePersonLate, personReplied, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, personNews, personReplied, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { CounterChange, EndCause, ErrandRow, ErrandStep, Fuse, LineCode, Owed, QueuedTurn, ReportKind, RouteOutcome, RunErrand, Side } from "./types.ts";
 
 /**
@@ -244,6 +244,22 @@ export async function postTurn(
       return stopped === null ? posted : { ...posted, queued: stopped.queued, ended: stopped.ended, thread: stopped.thread };
     }
     const routing = routed !== undefined && claim.side !== undefined ? routed : undefined;
+    // One life (docs/design/2026-12-08-person-card-one-life.md §2, §3): X's post on a PERSON card. Nothing settles and no route counter is
+    // read: the turns' fuse (this post took X's side to the cap) or the deadline closes the card through the one close (`settleAtPost`
+    // dispatches a person card to person-close.ts `closePerson`; the post stands); otherwise the route decides ONE thing — whether A is
+    // owed a report now: an interim iff P said something no written report covers (store.ts `personNews`) and the route is not a plain
+    // `reply` (`done`, `circles`, `owner`, `consults`, every `unsure_*`, and a post with no route at all: inconclusive goes to A, R2-6).
+    // Taken at X's run's end. Nothing is queued for P: P's next tagged reply owes X's step (person-thread.ts).
+    if (isPerson(e)) {
+      const fuse = fuseMet(e, cap, config.errands.lifetimeHours);
+      if (fuse !== null) {
+        const closed = await settleAtPost(t, e, fuse, config, clamp);
+        return closed === null ? posted : { ...posted, queued: closed.queued, thread: closed.thread };
+      }
+      const plainReply = routing !== undefined && routing.route.outcome === "reply" && !consults(routing);
+      if (claim.side === "initiator" && !plainReply && (await personNews(t, e.id))) await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
+      return posted;
+    }
     const grace = config.errands.routeGrace;
     if (routing !== undefined && grace === undefined) throw new Error("errands: a routed post needs ERRANDS.routeGrace");
     // (R4, carried K4: the 72 hours at the queue too — no turn is queued past them.)
@@ -270,15 +286,6 @@ export async function postTurn(
         else await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
       }
       const other: Side = side === "initiator" ? "target" : "initiator";
-      // An errand to a PERSON (P4, N7): after X's post NOTHING is queued for the target — P answers when P likes (a tagged reply owes X its
-      // next step, person-thread.ts). P has no Agent: `endIfUnavailable` would read P's missing `agents` row as a deleted Agent.
-      // Task R1b: on a card A was already told was done and P answered again (`end_seq` kept, person-thread.ts `reopenSettled`), X's post
-      // that neither settles it nor consults A owes A a further report now (`late`, from where the reports reached): A's card reads 已办完
-      // and what came after arrives as a report. Taken at X's run's end.
-      if (isPerson(e)) {
-        if (e.endSeq !== null && !consults(routing)) await owePersonLate(t, e.id);
-        return posted;
-      }
       if (e.nextSide === other && e.conversationId !== null) {
         const otherAgent = other === "target" ? e.targetId : e.initiatorId;
         const unavail = await endIfUnavailable(t, e, other, otherAgent, clamp);

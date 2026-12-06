@@ -679,7 +679,8 @@ function limitOf(deps: SweepDeps, e: ErrandRow): LimitHit | null {
   const fuse = fuseOf(deps, e);
   if (fuse !== null) return { how: fuse, as: "fused" };
   const E = deps.config.errands;
-  if (e.initiatorConsults >= CONSULTS_LIMIT || e.targetConsults >= CONSULTS_LIMIT || e.unsureRun >= E.routeGrace + 2) {
+  // (One life, §2: a person card has no route counters — nothing of them is read; only its fuse and its deadline, above.)
+  if (!isPerson(e) && (e.initiatorConsults >= CONSULTS_LIMIT || e.targetConsults >= CONSULTS_LIMIT || e.unsureRun >= E.routeGrace + 2)) {
     return { how: { provisional: true, b: "provisional_b" }, as: "provisional" };
   }
   return null;
@@ -851,7 +852,7 @@ async function dueTurnsBuilt(deps: SweepDeps, swept: Swept): Promise<void> {
       const dueTurns = side === "initiator" ? e.initiatorTurns : side === "target" ? e.targetTurns : 0;
       const fuse = fuseOf(deps, e) ?? (side !== null && dueTurns >= cap ? FUSE_TURNS : null);
       if (fuse !== null) return settled(fuse, "fused");
-      if (e.initiatorConsults >= CONSULTS_LIMIT || e.targetConsults >= CONSULTS_LIMIT || e.unsureRun >= E.routeGrace + 2) {
+      if (!isPerson(e) && (e.initiatorConsults >= CONSULTS_LIMIT || e.targetConsults >= CONSULTS_LIMIT || e.unsureRun >= E.routeGrace + 2)) {
         return settled({ provisional: true, b: "provisional_b" }, "provisional");
       }
       // Nobody's turn: settled, A told so by A's own idempotent `done` line (fix round 1 #7: not left to X's final, which may be refused or fail).

@@ -85,6 +85,11 @@ export interface ReportLoad {
    * page alone — having given its cleaned text up to this many characters; the next page goes on from there (`from`). Null otherwise.
    */
   cut: number | null;
+  /**
+   * One life (§3), milestone 1's one-range read only: the range's FIRST message was too heavy to give whole and was given cut — its
+   * `endpoint` counts it covered all the same. A person interim is not written from such a read (the final, paged whole, carries it).
+   */
+  cutFirst?: true;
 }
 
 /** The most characters a page may have given of one message (`ReportLoad.cut`, kept on the run as `errand_turn`, a smallint). */
@@ -184,6 +189,20 @@ export async function coveredSince(q: Queryable, errandId: string, side: Side = 
 }
 
 /**
+ * One life (docs/design/2026-12-08-person-card-one-life.md §3): how far the initiator's WRITTEN reports of errand `errandId` reach — the
+ * greatest endpoint (`upto_seq`) of its `errand_reports` rows, null with none. Where a PERSON card's final starts (after it; null: from
+ * the opening): never `coveredSince`, which counts the frozen `end_seq` too and would leave the final nothing to read. One statement.
+ */
+export async function writtenSince(q: Queryable, errandId: string): Promise<number | null> {
+  const { rows } = await q.query<{ since: string | null }>(
+    "select max(p.upto_seq)::text as since from errand_reports p where p.errand_id = $1 and p.side = 'initiator'",
+    [errandId],
+  );
+  const since = rows[0]?.since ?? null;
+  return since === null ? null : Number(since);
+}
+
+/**
  * A report's input (plan B9; v2 §3.5; fix round 3, rulings 3 and 5; fix round 4, items 2–4): the disclosed set at `revision` (the run's own
  * `errand_revision`) and the range of ITS OWN thread that this report covers. The thread (`IN_THREAD`) is S's messages from the errand's
  * opening message on and before the next opening message posted in S, by message sequence. The range: after the endpoint of the side's
@@ -226,6 +245,7 @@ export async function loadReport(q: Queryable, o: ReportRange | (ReportRange & W
   let used = 0;
   // Everything up to `upTo` was given unless a message is left out below (or the page was full: up to its last row).
   let endpoint = rows.length === LIMIT ? Number(rows.at(-1)!.seq) : o.upTo;
+  let cutFirst = false;
   for (const m of rows) {
     const seq = Number(m.seq);
     const text = withoutLinksAndCalls(m.text ?? "").trim();
@@ -246,10 +266,12 @@ export async function loadReport(q: Queryable, o: ReportRange | (ReportRange & W
     if (cut !== "" || (thread.length === 0 && files.files !== undefined)) {
       thread.push(turn(cut));
       endpoint = seq;
+      // (One life, §3: the range's first message was given CUT — and is counted covered. The caller of a person interim writes nothing then.)
+      if (cut !== text) cutFirst = true;
     } else endpoint = seq - 1;
     break;
   }
-  return { disclosed, thread, since, endpoint, last: true, cut: null };
+  return { disclosed, thread, since, endpoint, last: true, cut: null, ...(cutFirst ? { cutFirst: true as const } : {}) };
 }
 
 /**

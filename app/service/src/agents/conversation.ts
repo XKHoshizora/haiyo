@@ -989,7 +989,8 @@ async function errandRefusal(
     next: otherTurns < turns ? other : null,
     idle: false,
     // Milestone 2, R3 (D2): the route's counters, written by the claim itself (store.ts `claimTurn`) — once steps are built, with a route.
-    ...(lifted && routed !== undefined ? { counters: routeCounters(routed, side) } : {}),
+    // (One life, §2: a PERSON card writes no route counter — no `unsure_run`, no `*_consults`, no `consulting`: nothing reads them.)
+    ...(lifted && routed !== undefined && !isPerson(e) ? { counters: routeCounters(routed, side) } : {}),
     // (R4, carried K4: the next turn unpaid — for `postTurn`, after the message.)
     ...(nextUnpaid !== "ok" ? { budget: nextUnpaid } : {}),
     // (P4, N3: a person thread's post is tagged with the errand, `tagMessage`.)

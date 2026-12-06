@@ -216,7 +216,7 @@ async function consulting(): Promise<{ id: string; s: string }> {
   route = "owner";
   expect(await runWith("这个我得问问阿丽，我转告她后再回复你。")).toBe(true);
   expect(await runWith("小周问油钱怎么分。")).toBe(true);
-  expect(await errandRow(card.id)).toMatchObject({ consulting: "initiator" });
+  expect(await errandRow(card.id)).toMatchObject({ consulting: null });
   route = "reply";
   return card;
 }
@@ -229,7 +229,7 @@ describe("C: a supplement to a person is held like an opening (its own preview: 
     expect((await ask("跟小周说油钱我出一半")).state).toBe("extended");
     expect(await runWith(SUPPLEMENT)).toBe(true);
     expect(await xPosts(s)).toEqual(before);
-    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: "initiator", revision: 0 });
+    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: null, revision: 0 });
     const card = await cardOf(id);
     expect(card.supplement).toEqual({ text: SUPPLEMENT, holdUntil: expect.any(String) });
     const left = Date.parse((card.supplement as { holdUntil: string }).holdUntil) - Date.now();
@@ -252,7 +252,7 @@ describe("C: a supplement to a person is held like an opening (its own preview: 
     await idle();
     expect(res.status).toBe(200);
     expect(await xPosts(s)).toEqual(before);
-    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: "initiator", revision: 0 });
+    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: null, revision: 0 });
     expect((await cardOf(id)).supplement).toBeNull();
     // Not wedged: another supplement is asked, written from its own instruction alone.
     expect((await ask("跟小周说周日也行")).state).toBe("extended");
@@ -390,14 +390,15 @@ describe("H: X's step and supplement read the whole outward instruction, revisio
 });
 
 describe("G: search_messages never returns a tagged message to an ordinary run", () => {
-  test("a closed card's tagged reply in S: P's ordinary message's run searches and does not find it", async () => {
+  test("a card's tagged reply in S: P's ordinary message's run searches and does not find it", async () => {
     const { id, s } = await openCard();
     await liveRow();
     await reply(id, s, "紫藤花开在三号门，到时候见");
     route = "done";
     expect(await runWith("好的，三号门见。")).toBe(true);
-    expect((await errandRow(id)).state).toBe("done");
-    // X's final to A.
+    // (One life, §2: a route `done` settles nothing — the card stays open and X owes A an interim.)
+    expect((await errandRow(id)).state).toBe("open");
+    // X's interim to A.
     expect(await runWith("小周说三号门见。")).toBe(true);
     await chat(s, "你记得紫藤在哪吗");
     const from = gateway.calls.length;

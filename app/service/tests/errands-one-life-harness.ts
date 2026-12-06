@@ -28,12 +28,12 @@ const RAW = "帮我问问小周这周末要不要一起去爬山";
 
 type RouteKey = keyof typeof ROUTE_QUESTION.options;
 
-export function oneLife(o: { turnsPerSide?: number; tag?: string } = {}) {
+export function oneLife(o: { turnsPerSide?: number; tag?: string; errands?: Record<string, unknown> } = {}) {
   pinToPerson();
   const tag = o.tag ?? "ol";
   const gateway = scriptedGateway();
   const judge = scriptedJudge();
-  const errands = { enabled: true, crossOwner: true, holdSeconds: HOLD, intentAt: 0.5, sweepMs: 3_600_000, ...(o.turnsPerSide ? { turnsPerSide: o.turnsPerSide } : {}) };
+  const errands = { enabled: true, crossOwner: true, holdSeconds: HOLD, intentAt: 0.5, sweepMs: 3_600_000, ...(o.turnsPerSide ? { turnsPerSide: o.turnsPerSide } : {}), ...(o.errands ?? {}) };
   const { app, db } = useApp({
     ...hermetic({ ...SITE_ENV, ERRANDS: JSON.stringify(errands) }, { social: { enabled: true }, judge: JUDGE }),
     models: gateway,

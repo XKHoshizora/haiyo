@@ -180,7 +180,7 @@ async function consulting(): Promise<{ id: string; s: string }> {
   route = "owner";
   expect(await runWith("这个我得问问阿丽，我转告她后再回复你。")).toBe(true);
   expect(await runWith("小周问油钱怎么分。")).toBe(true);
-  expect(await errandRow(card.id)).toMatchObject({ consulting: "initiator" });
+  expect(await errandRow(card.id)).toMatchObject({ consulting: null });
   expect(await reportsTo(card.id)).toHaveLength(1);
   route = "reply";
   return card;

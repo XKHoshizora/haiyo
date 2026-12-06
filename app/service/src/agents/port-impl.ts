@@ -52,7 +52,7 @@ import {
 import { maxCallsOf } from "./replay.ts";
 import { addRead, contextBudget, holdsNewest, minimalTokens, partText, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
 import { albumCoverageSchema, type AttachmentCoverage } from "../messages/model.ts";
-import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
+import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, writtenSince, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
 import { citedFields, openingText, postAsAgent, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
 import { mayPropose } from "./persona.ts";
@@ -2575,6 +2575,9 @@ export class DbAgentPort implements AgentPort {
     // call, no row, a late one's slot unspent — e.g. a late one owed behind a final queued again after a restart, which read B's words
     // already. It ended doing all it was for. (A side's first report always holds the opening.)
     if (input.thread.length === 0) return { end: input.since !== null ? NOTHING_NEW : BUSY };
+    // One life (§3): a PERSON card's interim never records a message it gave cut as covered — it writes nothing (no call, no row); the
+    // words stay news, and the card's final, which pages whole, carries them.
+    if (isPerson(errand) && kind === "interim" && input.cutFirst === true) return { end: NOTHING_NEW };
     // Fix round 4, item 4: what this run is given — the endpoint of its range read whole (`ReportLoad.endpoint`) — is what its row will
     // cover (loaders.ts `reportEndSql`), recorded on the run (a report holds no turn: `errand_thread_seq` is free for it). Written again by
     // a later attempt of the same begin, from the same range.
@@ -2618,7 +2621,10 @@ export class DbAgentPort implements AgentPort {
   ): Promise<{ end: RunEnd } | FirstPlan> {
     const { config } = this.deps;
     const { resolved, planned, covers, kind, range, before } = p;
-    const after = before !== null ? before.after : kind === "final" ? null : await coveredSince(t, errand.id);
+    // (One life, §3: a PERSON card's final starts after the last WRITTEN report — an interim that told A is never told again; none
+    // written: from the opening. An Agent's final reads from the opening, as before.)
+    const after =
+      before !== null ? before.after : kind === "final" ? (isPerson(errand) ? await writtenSince(t, errand.id) : null) : await coveredSince(t, errand.id);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     for (let weight = range.maxWeight; ; ) {
       const input = await loadReport(t, { ...range, maxWeight: weight, whole: true, after, from: before?.from ?? null });
@@ -2855,7 +2861,33 @@ export class DbAgentPort implements AgentPort {
         const page = await t.query("update agent_runs set errand_basis = $2 where id = $1 and errand_thread_seq < covers_seq returning id", [run.id, text]);
         if ((page.rowCount ?? 0) > 0) return { page: true };
       }
-      const added = await addReport(t, { errandId: e.id, side, kind: r.errand_report, text, ...(byObligation ? { byObligation } : {}) });
+      // One life (§3; ⚠ a report lost or told twice): a PERSON card's report records what ITS OWN run read — the endpoint that run's
+      // plan stored on its row (`errand_thread_seq`) — never `addReport`'s guess of the run by its start time. And an interim is FRESH
+      // (R2-7): a tagged message of P's that came after the run was queued (`covers_seq`: nothing later is in its input) → nothing is
+      // written, the run marked `notes_changed` and the interim owed again (taken at this run's end) — once: when the interim run before
+      // this one ended so, this one is written as it is (its endpoint is truthful; the newer words are still news).
+      let own: { uptoSeq: number } | null = null;
+      if (isPerson(e) && side === "initiator") {
+        const mine = await t.query<{ endpoint: string | null; covers: string }>("select errand_thread_seq::text as endpoint, covers_seq::text as covers from agent_runs where id = $1", [run.id]);
+        if (mine.rows[0]?.endpoint != null) own = { uptoSeq: Number(mine.rows[0].endpoint) };
+        if (r.errand_report === "interim") {
+          const newer = await t.query(
+            "select 1 from messages m where m.conversation_id = $1 and m.errand_reply_of = $2 and m.sender_id = $3 and m.seq > $4::bigint limit 1",
+            [run.conversationId, e.id, e.targetId, mine.rows[0]?.covers ?? "0"],
+          );
+          const before = await t.query<{ error: string | null }>(
+            `select error from agent_runs where errand_id = $1 and errand_step = 'report' and errand_report = 'interim' and id <> $2
+                and status not in ('queued', 'running') order by created_at desc, id desc limit 1`,
+            [e.id, run.id],
+          );
+          if ((newer.rowCount ?? 0) > 0 && before.rows[0]?.error !== "notes_changed") {
+            await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [run.id]);
+            await owe(t, e.id, "initiator", "interim", { keep: true, ...queueClamp(config.errands.turnsPerSide, this.deps.built, config.errands.lifetimeHours) });
+            return null;
+          }
+        }
+      }
+      const added = await addReport(t, { errandId: e.id, side, kind: r.errand_report, text, ...(own ?? {}), ...(byObligation ? { byObligation } : {}) });
       // I3 step 4 (step 3's review #5; deliver.ts `bumpCard`'s rule: every writer of what a card shows raises its version in its own
       // transaction): a FINAL written changes its side's card — the summary no longer `running`, B's `endReport` — so a copy read during
       // the owner's paid retry can never replace the finished card. Lifted only (two statements; none clamped).

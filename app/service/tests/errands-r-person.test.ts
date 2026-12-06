@@ -177,7 +177,7 @@ async function consulting(): Promise<{ id: string; s: string }> {
   route = "owner";
   expect(await runWith("这个我得问问阿丽，我转告她后再回复你。")).toBe(true);
   expect(await runWith("小周问油钱怎么分。")).toBe(true);
-  expect(await errandRow(card.id)).toMatchObject({ consulting: "initiator" });
+  expect(await errandRow(card.id)).toMatchObject({ consulting: null });
   expect(await reportsTo(card.id)).toHaveLength(1);
   route = "reply";
   return card;
@@ -203,8 +203,8 @@ describe("R1a: a card consulting A holds nothing", () => {
     expect(await queuedIn(s)).toEqual([{ step: "step", report: null }]);
     expect(await runWith("好的，下午也行，我跟阿丽说一声。")).toBe(true);
     expect((await xPosts(s)).at(-1)).toEqual({ text: "好的，下午也行，我跟阿丽说一声。", tag: id });
-    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: "initiator" });
-    expect((await syncOf(a, s))?.consulting).toBe("initiator");
+    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: null });
+    expect((await syncOf(a, s))?.consulting ?? null).toBeNull();
   });
 });
 
@@ -276,7 +276,7 @@ describe("R2: A's side of S while A's card is open there — the wire the web re
     const res = await api(app, a, "GET", "/api/sync");
     const conv = (res.json.conversations as Array<{ id: string; myRole?: string; canSend?: { ok: boolean }; errand?: Record<string, unknown> }>).find((c) => c.id === s)!;
     expect(conv.myRole).toBe("observer");
-    expect(conv.errand).toMatchObject({ id, targetKind: "person", state: "open", consulting: "initiator" });
+    expect(conv.errand).toMatchObject({ id, targetKind: "person", state: "open", consulting: null });
     expect(Date.parse(conv.errand!.expiresAt as string)).toBeGreaterThan(Date.now());
     // (The pair's rule may say no — `canSend` is P and X's verdict; the web reads the card for A: selectors.js `socialBlock`.)
     expect(await aSend(s, "油钱我来出")).toBe(201);

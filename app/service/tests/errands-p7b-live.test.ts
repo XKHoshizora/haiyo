@@ -192,7 +192,8 @@ describe("a person errand's state changes with nothing posted in S: A and P are 
   test("expired with no reply (the sweep)", async () => {
     const { id, s } = await openCard();
     const before = await inS(s);
-    await db.query("update errands set opened_at = $2 where id = $1", [id, new Date(Date.now() - app.deps.config.errands.lifetimeHours * 3_600_000 - 1_000)]);
+    // (One life, 097: the deadline runs from the card's last update — both clocks moved.)
+    await db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [id, new Date(Date.now() - app.deps.config.errands.lifetimeHours * 3_600_000 - 1_000)]);
     const from = mark();
     await sweep({ db, config: app.deps.config, log: app.log, post: async () => {}, notesPass: () => {}, conversations: app.deps.conversations, realtime: app.realtime });
     await idle();
@@ -212,17 +213,16 @@ describe("a person errand's state changes with nothing posted in S: A and P are 
     await bothTold(s, from);
   });
 
-  test("settled, then closed by X's final to A: told at the final's delivery", async () => {
+  test("X's post routed done (one life, §2): the card stays open; X's interim to A posts nothing in S", async () => {
     const { id, s } = await openCard();
     await reply(id, s, "好，周六八点见！");
     route = "done";
     expect(await runWith("太好了，周六八点山脚见，我告诉阿丽。")).toBe(true);
-    expect((await errandRow(id)).state).toBe("done");
+    expect((await errandRow(id)).state).toBe("open");
     const before = await inS(s);
-    const from = mark();
     expect(await runWith("小周答应了周六早上八点山脚见。")).toBe(true);
     expect(await inS(s)).toBe(before);
-    await bothTold(s, from);
+    expect((await errandRow(id)).state).toBe("open");
   });
 
   test("consulting set (X passes it to A) and cleared (A's supplement)", async () => {
@@ -231,7 +231,7 @@ describe("a person errand's state changes with nothing posted in S: A and P are 
     route = "owner";
     let from = mark();
     expect(await runWith("这个我得问问阿丽，我转告她后再回复你。")).toBe(true);
-    expect((await errandRow(id)).consulting).toBe("initiator");
+    expect((await errandRow(id)).consulting ?? null).toBeNull();
     await bothTold(s, from);
     // X's interim to A: nothing in S.
     expect(await runWith("小周问你能不能出一半油钱。")).toBe(true);
