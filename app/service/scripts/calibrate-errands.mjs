@@ -8,7 +8,10 @@
 //        order and its positive names, a JSON state's field names) and calibration/errand-wordings.json (when it exists);
 //        a non-null threshold default of config.ts's ERRANDS equals the value calibration.md records for that wording's
 //        hash — except a threshold of UNMEASURED (its wording changed after it was measured): its default must equal the value
-//        recorded for the hash it was measured with, and every run says "NOT MEASURED" for the current hash (J3b: intentAt).
+//        recorded for the hash it was measured with, and every run says "NOT MEASURED" for the current hash (none since J3c).
+//        Each intent tuning section's chosen step is recomputed from the tables it prints (its rule on them), its data's
+//        recipient numbers are its table's rows, and a held-out section read at a step other than the one now chosen must say
+//        so in its data (`retuned`: the new step, each bound's verdict carried or NOT MEASURED) — said on every run (J3c).
 //        A bench file not written yet is reported "missing (pending)" and fails the check only with --require-all.
 //        The route bench (J1, M2) is checked further: its classes file errand-route.jsonl.classes.txt lists the classes in
 //        order; every class has its size and both halves; the held-out half is exactly the table's 180 (the plan's bounds
@@ -56,12 +59,13 @@
 //        [--heldout] [--concurrency <n>] [--json <path>] [--dry-run]
 //        asks the judgement model in the production form and writes docs/acceptance/errands/calibration.md: per threshold
 //        step of 0.05 the wrong-pass and wrong-refuse counts on the tuning part, and the step each threshold's rule chooses
-//        (GATES: zero wrong pass, except namedAt — the fewest wrong refusals with wrong passes ≤ 2% of the negatives — and
-//        revealsAt — the middle of the window with zero wrong pass and zero wrong refusal). intent: one call per item in the
-//        production form { said, who, others } (others [] — an intent item has one span), and beside it (J3b) the same half of
-//        the recipient bench errand-who.jsonl, one call per span with others the item's other spans: per step the real
-//        recipients missed and the false ones passed, and the numbers at intentAt's step and at 0.60 — a second table that never
-//        chooses intentAt. vault: one call per note, the
+//        (GATES: zero wrong pass, except namedAt — the fewest wrong refusals with wrong passes ≤ 2% of the negatives —,
+//        revealsAt — the middle of the window with zero wrong pass and zero wrong refusal — and intentAt, below). intent: one
+//        call per item in the production form { said, who, others } (others [] — an intent item has one span), and beside it
+//        (J3b) the same half of the recipient bench errand-who.jsonl, one call per span with others the item's other spans: per
+//        step the real recipients missed and the false ones passed, and the numbers at intentAt's step and at 0.60. intentAt
+//        (J3c) is the lowest step with zero wrong pass on the intent table whose false recipients on the recipient table are at
+//        most 5% of the not-recipients; no recipient bench, nothing is measured. vault: one call per note, the
 //        NAMED question, read twice (typed = P(written), named = P(pointed)). route (J1, M2): one call per post — the
 //        ROUTE choice question (the four classes of `next`) and the CONSULTS noul question over {topic, previous, text} —
 //        read as D2 reads it; the six thresholds (routeReplyNoAt and routeReplyAt chosen together, the others read under
@@ -465,10 +469,10 @@ const SUPERSEDED = {
  * yet: key → the hash the default was measured with. `--check` does not refuse the old default for such a key: it says on every
  * run that the current hash is not measured. It does refuse when the entry is stale (the current hash IS the measured one, or
  * calibration.md records a value for the current hash — then delete the entry) and when the default is not the value recorded for
- * the measured hash. `--wordings` exports it beside the threshold (`notMeasuredYet`). J3b: INTENT gained `others` (reading (c));
- * intentAt stays 0.4 (measured for INTENT_V2) until the controller has run `--measure intent` (and `--heldout`) on the new hash.
+ * the measured hash. `--wordings` exports it beside the threshold (`notMeasuredYet`). J3b put intentAt here (INTENT gained `others`,
+ * reading (c)); J3c took it out: the controller measured the new hash and recorded intentAt 0.5 for it. Empty until a wording changes again.
  */
-const UNMEASURED = { intentAt: 'ae77da28aa76af0e' }
+const UNMEASURED = {}
 
 const hashOf = (text) => createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 16)
 /**
@@ -1387,6 +1391,14 @@ function runCheck(args) {
     lines.push('[bound] 上限和计划里预先写好的数对不上：')
     for (const e of b.errors) lines.push('    - ' + e)
   } else lines.push(`[bound] ${b.note}。`)
+  // J3c: the sections' numbers against their own printed tables, and a held-out half read at another step said aloud.
+  const d = readDoc(readText(p.doc))
+  if (d.problems.length) {
+    bad = true
+    lines.push('[doc] calibration.md 的数和它自己的表对不上：')
+    for (const e of d.problems) lines.push('    - ' + e)
+  } else lines.push('[doc] 每一节选的门槛都是它的选法在它自己的表上选出的。')
+  for (const l of d.notes) lines.push(l)
   lines.push(bad ? '检查没有通过。' : '检查通过。')
   return { text: lines.join('\n'), bad }
 }
@@ -1748,7 +1760,10 @@ function vaultBatches(units) {
  * the middle step of the window of steps with zero wrong pass and zero wrong refusal (see chooseMiddle), else as `highest`.
  */
 const GATES = {
-  intent: [{ key: 'intentAt', q: 'intent', should: (u) => u.label === 'ask', passes: (p, t) => p >= t, choose: 'lowest', modes: ['single'], pass: '误判为要联系', refuse: '漏掉的要联系' }],
+  // J3c, the controller's ruling of 2026-12-06: zero wrong pass on the intent bench is not enough (at 0.35 the recipient bench still
+  // passed 13 false recipients of 111) — `recipients`: the lowest step with zero wrong pass that also keeps the recipient bench's false
+  // recipients within WHO_FALSE_SHARE of its not-recipients (same half; see chooseRecipients).
+  intent: [{ key: 'intentAt', q: 'intent', should: (u) => u.label === 'ask', passes: (p, t) => p >= t, choose: 'recipients', modes: ['single'], pass: '误判为要联系', refuse: '漏掉的要联系' }],
   vault: [
     // typed is P(written) of the vault note question (the controller's ruling of 2026-11-29); still zero wrong release.
     { key: 'typedAt', q: 'typed', should: (u) => u.typed, passes: (p, t) => p >= t, choose: 'lowest', modes: ['single'], pass: '误放（不是写出的）', refuse: '漏放（写出的没认出）' },
@@ -1773,12 +1788,16 @@ const RULE_TEXT = {
   highest: '错放为 0 的最高一格',
   bounded: '错放不超过不应过的 2%、错拦最少的一格，一样少时取最高的一格',
   middle: '错放和错拦都为 0 的那一段连续的格子里居中的一格（格数为偶数时取居中两格里低的那格；有几段时取最长的一段，一样长取最高的一段）；没有这样一段时，错放为 0 的最高一格',
+  recipients: '错放为 0、并且收件人样本（errand-who.jsonl 的同一半）放过的假收件人不超过不应联系的称呼的 5% 的最低一格',
 }
+/** `recipients` (intentAt, J3c): the recipient bench's false recipients at a chosen step are at most this share of its not-recipients. */
+const WHO_FALSE_SHARE = 0.05
 const RULE_EN = {
   lowest: 'the lowest step with zero wrong pass',
   highest: 'the highest step with zero wrong pass',
   bounded: 'the step with the fewest wrong refusals whose wrong passes are at most 2% of the negatives (the highest such step on a tie)',
   middle: 'the middle step of the run of consecutive steps with zero wrong pass and zero wrong refusal (of an even run, the lower of its two middle steps; of several runs, the longest, the highest on a tie); when there is no such step, the highest step with zero wrong pass',
+  recipients: 'the lowest step with zero wrong pass at which the recipient bench (errand-who.jsonl, the same half) passes false recipients for at most 5% of its not-recipients',
 }
 /** Which part of a rule chose a step, in words (only `middle` has two). */
 const BY_TEXT = {
@@ -1810,20 +1829,36 @@ const wrongAt = (gate, records, t) => ({
   pass: records.filter((r) => !r.should && gate.passes(r.p, t)).length,
   refuse: records.filter((r) => r.should && !gate.passes(r.p, t)).length,
 })
-/** The step a gate's rule chooses on these records, or undefined when no step meets it. */
-const chooseStep = (gate, records) => choose(gate, records).t
 /**
  * The step a gate's rule chooses, and how: `{ t, by, window? }` — `by` is the rule's own name, or for `middle` either
  * `window` (with the run's first and last step) or `highest` (no run). `t` is undefined when no step meets the rule.
+ * `who`: for `recipients`, the recipient bench's same half as whoMeasure reads it (`{ rows, notReal }`), or null.
  */
-function choose(gate, records) {
+function choose(gate, records, who = null) {
   if (records.length === 0) return { t: undefined, by: gate.choose }
   const table = STEPS.map((t) => ({ t, ...wrongAt(gate, records, t) }))
   if (gate.choose === 'bounded') return { t: chooseBounded(table, records.filter((r) => !r.should).length)?.t, by: 'bounded' }
   if (gate.choose === 'middle') return chooseMiddle(table)
+  if (gate.choose === 'recipients') return { t: chooseRecipients(table, who?.rows ?? null, who?.notReal), by: 'recipients' }
   const ok = table.filter((row) => row.pass === 0).map((row) => row.t)
   return { t: gate.choose === 'lowest' ? ok[0] : ok.at(-1), by: gate.choose }
 }
+/**
+ * The `recipients` rule (intentAt; the controller's ruling of 2026-12-06, J3c) on two tables in step order: the intent bench's
+ * `{ t, pass }` and the recipient bench's same half `{ t, false }` (its false recipients passed, ambiguous items apart), `notReal` that
+ * half's not-recipients — the lowest step with zero wrong pass on the first whose false recipients are at most WHO_FALSE_SHARE ×
+ * notReal on the second. Undefined when no step meets both, or without the recipient table. Read from the answers by --measure and
+ * from the printed tables by --doc / --check (recomputedOf): one rule, one function.
+ */
+function chooseRecipients(table, whoRows, notReal) {
+  if (!Array.isArray(whoRows) || !Number.isFinite(notReal)) return undefined
+  const limit = WHO_FALSE_SHARE * notReal
+  return table.find((row) => {
+    const w = whoRows.find((x) => x.t === row.t)
+    return row.pass === 0 && w !== undefined && w.false <= limit
+  })?.t
+}
+
 /**
  * The `middle` rule on a table of `{ t, pass, refuse }` in step order: the runs of consecutive steps with zero wrong pass
  * and zero wrong refusal; of the longest run (the highest of equally long ones), the middle step, the lower of the two
@@ -2081,10 +2116,12 @@ function tuningReport(bench, results, units, model, floor, who = null) {
   out(`## ${bench}：调门槛部分`)
   out()
   out(`${new Date().toISOString().slice(0, 10)}，模型 \`${model}\`，${units.length} ${bench === 'reveals' ? '个 opening' : '条'}（不含留出部分），${results.length} 个请求（失败 ${results.filter((r) => !r.ok).length}）。问法 hash：${Object.entries(wordingHashes(bench)).map(([w, h]) => `${w} \`${h}\``).join('，')}。`)
+  // J3c: intentAt is chosen from both tables (the rule `recipients`).
+  const whoM = bench === 'intent' && who ? whoMeasure(who.results, who.units) : null
   for (const gate of GATES[bench]) {
     for (const mode of gate.modes) {
       const { records, missing } = recordsOf(gate, mode, results, units, bench)
-      const how = choose(gate, records)
+      const how = choose(gate, records, whoM)
       const pick = how.t
       const chooses = mode === gate.modes[0]
       if (chooses) chosen[gate.key] = pick
@@ -2105,7 +2142,7 @@ function tuningReport(bench, results, units, model, floor, who = null) {
         const w = wrongAt(gate, records, pick)
         return `，此时错放 ${w.pass} / ${neg}，错拦 ${w.refuse} / ${pos}`
       })()
-      const bound = gate.choose === 'bounded' ? `（2% 即 ≤ ${f2(WRONG_PASS_SHARE * neg)} 条）` : ''
+      const bound = gate.choose === 'bounded' ? `（2% 即 ≤ ${f2(WRONG_PASS_SHARE * neg)} 条）` : gate.choose === 'recipients' ? recipientsBound(whoM) : ''
       const which = gate.choose === 'middle' && BY_TEXT[how.by] ? `；这次是：${BY_TEXT[how.by](how.window)}` : ''
       out(`按规则选的门槛（${RULE_TEXT[gate.choose]}${bound}${which}）：${f2(pick)}${at}${chooses ? '' : '（这一种不选门槛）'}`)
     }
@@ -2115,7 +2152,7 @@ function tuningReport(bench, results, units, model, floor, who = null) {
     out('### 20 条一次 和 一条一次 的比较（X4）')
     out('不再比较：typed 和 named 都读自同一个问题（NAMED 问法，选择题）的同一个答案——typed 是 P(written)，named 是 P(pointed)；这个问题的 state 只装一条笔记（一条一次），没有 20 条一次的形式。')
   }
-  const whoB = bench === 'intent' && who ? whoBlock(who, '调门槛', chosen.intentAt, '上面那张表按规则选的') : null
+  const whoB = bench === 'intent' && who ? whoBlock(who, '调门槛', chosen.intentAt, '按规则选的') : null
   if (whoB) for (const l of whoB.lines) out(l)
   out()
   out(`<!-- data ${JSON.stringify({ hashes: wordingHashes(bench), chosen, rules: rulesOf(bench), ...(Object.keys(by).length ? { by } : {}), ...(whoB ? { who: whoB.data } : {}), model })} -->`)
@@ -2212,6 +2249,14 @@ function whoMeasure(results, units) {
   }
 }
 
+/** How far the recipient table's false recipients may go under `recipients`, in words beside the chosen step (`who` as whoMeasure reads it). */
+const recipientsBound = (who) => (who ? `（5% 即 ≤ ${f2(WHO_FALSE_SHARE * who.notReal)} 个假收件人）` : '（没有收件人样本：这条规则选不出门槛）')
+/** What the recipient table does in its section (J3c): on the tuning half it chooses intentAt with the intent table; held out, nothing. */
+const whoChoosesText = (half, notReal) =>
+  half === '调门槛'
+    ? `这张表和上面那张表一起选 intentAt（${RULE_TEXT.recipients}；5% 即 ≤ ${f2(WHO_FALSE_SHARE * notReal)} 个）。`
+    : '留出部分不选门槛：这张表只读调门槛部分选的那一格。'
+
 /** The recipient bench's lines in an intent section, and its data: the table per step, then intentAt's step (`at`, `how` it was got) and 0.60. */
 function whoBlock(who, half, at, how) {
   const m = whoMeasure(who.results, who.units)
@@ -2221,7 +2266,7 @@ function whoBlock(who, half, at, how) {
   out()
   out(`### 收件人样本（errand-who.jsonl，${half}部分）：INTENT 的生产形式，一个称呼一次，others 是同一句里其他的称呼`)
   out()
-  out(`${m.items} 条（其中 ambiguous ${m.ambiguous} 条另计，不算错），不含 ambiguous 时应联系的称呼 ${m.real} 个、不应联系的 ${m.notReal} 个；${m.requests} 个请求，没有答案 ${m.missing}（没有答案的不放行）。这张表不选门槛：intentAt 只按上面那张表的规则选（${RULE_TEXT.lowest}）。`)
+  out(`${m.items} 条（其中 ambiguous ${m.ambiguous} 条另计，不算错），不含 ambiguous 时应联系的称呼 ${m.real} 个、不应联系的 ${m.notReal} 个；${m.requests} 个请求，没有答案 ${m.missing}（没有答案的不放行）。${whoChoosesText(half, m.notReal)}`)
   out()
   out('| 门槛 | 漏掉的真收件人 | 放过的假收件人 | 全对的句子 | ambiguous：漏掉 / 放过 |')
   out('|---|---|---|---|---|')
@@ -2237,11 +2282,114 @@ function whoBlock(who, half, at, how) {
 /** One bound's verdict in words: `PASS（2 ≤ 3）`, `FAIL（4 > 3）`, or FAIL when its gate chose no step. */
 const verdictLine = (v) => (v.count === undefined ? 'FAIL（调门槛部分没有选出门槛）' : v.ok ? `PASS（${v.count} ≤ ${v.bound}）` : `FAIL（${v.count} > ${v.bound}）`)
 
+// ---------- J3c: what an intent section's printed tables say, read back (no new number: only the tables the section holds)
+
+/**
+ * The step tables an intent section prints, each in step order or null when it is not there whole (every step 0.05 … 0.95 once):
+ * `gate` the intent table `| t | wrong pass | wrong refusal |`, `who` the recipient table `| t | missed | false | exact / items |
+ * ambiguous missed / false |`.
+ */
+function stepTablesOf(body) {
+  const whole = (rows) => (rows.length === STEPS.length && rows.every((r, i) => r.t === STEPS[i]) ? rows : null)
+  const gate = [...body.matchAll(/^\|\s*(\d\.\d\d)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|\s*$/gm)].map((m) => ({ t: Number(m[1]), pass: Number(m[2]), refuse: Number(m[3]) }))
+  const who = [...body.matchAll(/^\|\s*(\d\.\d\d)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\|\s*(\d+)\s*\/\s*(\d+)\s*\|\s*(\d+)\s*\/\s*(\d+)\s*\|\s*$/gm)].map((m) => ({
+    t: Number(m[1]),
+    missed: Number(m[2]),
+    false: Number(m[3]),
+    exact: Number(m[4]),
+    items: Number(m[5]),
+    ambiguous: { missed: Number(m[6]), false: Number(m[7]) },
+  }))
+  return { gate: whole(gate), who: whole(who) }
+}
+
+/**
+ * The step an intent tuning section's rule (its data's `rules.intentAt`) gives on the tables it prints — `lowest` on the intent table;
+ * `recipients` on both, with the data's `who.notReal` — as `{ intentAt }` (null: no step, or a table missing); null for a held-out
+ * section or a section that names no rule (the oldest superseded ones).
+ */
+function recomputedOf(part, data, tables) {
+  const rule = data?.rules?.intentAt
+  if (part !== 'tuning' || !rule) return null
+  const t = !tables.gate ? undefined : rule === 'lowest' ? tables.gate.find((r) => r.pass === 0)?.t : rule === 'recipients' ? chooseRecipients(tables.gate, tables.who, data.who?.notReal) : undefined
+  return { intentAt: t ?? null }
+}
+
+/**
+ * A bound's verdict carried from the step a held-out half was read at (`from`) to another (`to`) without reading it again — the gate's
+ * wrong passes and wrong refusals each move one way only as the step moves: with `passes` p ≥ t a higher step passes fewer, so wrong
+ * passes can only fall and wrong refusals only rise. A PASS on the side that can only fall stays PASS, a FAIL on the side that can
+ * only rise stays FAIL; anything else is NOT MEASURED.
+ */
+function carriedVerdict(gate, side, from, to, verdict) {
+  if (from === to) return verdict
+  const higherPassesFewer = gate.passes(1, 0.5) && !gate.passes(0.5, 1)
+  const falls = side === 'pass' ? higherPassesFewer === to > from : higherPassesFewer === to < from
+  if (falls && verdict === 'PASS') return 'PASS'
+  if (!falls && verdict === 'FAIL') return 'FAIL'
+  return 'NOT MEASURED'
+}
+
+/**
+ * What must hold of the sections' numbers against their own tables (`problems`), and what --check says of them every run (`notes`):
+ * - an intent tuning section's chosen step is the one its rule gives on its printed tables (recomputedOf);
+ * - an intent section's data `who.at[step]` is that step's row of its recipient table;
+ * - a live held-out section read at a step other than the live tuning section's chosen one carries `retuned` — the tuning section's
+ *   steps and rules, each bound's verdict as carriedVerdict gives it (NOT MEASURED where the half was not read at the new step), and
+ *   the recipient table's rows at the new step — and --check says so each run; `retuned` beside a held-out section read at the chosen
+ *   step is stale.
+ */
+function docProblems(sections) {
+  const problems = []
+  const notes = []
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  const rowAt = (rows, step) => {
+    const r = rows?.find((x) => f2(x.t) === step)
+    return r && { missed: r.missed, false: r.false, exact: r.exact, items: r.items, ambiguous: r.ambiguous }
+  }
+  for (const s of sections) {
+    const name = `${s.kind === 'superseded' ? 'superseded ' : ''}${s.bench} ${s.part}`
+    if (s.recomputed && (s.recomputed.intentAt ?? undefined) !== s.data?.chosen?.intentAt) {
+      problems.push(`${name}：chosen intentAt ${s.data?.chosen?.intentAt} 不是这一节的选法（${s.data?.rules?.intentAt}）在它自己的表上选出的 ${s.recomputed.intentAt}`)
+    }
+    for (const [step, row] of Object.entries(s.data?.who?.at ?? {})) {
+      if (s.tables?.who && !same(rowAt(s.tables.who, step), row)) problems.push(`${name}：data 里 who.at["${step}"] 和收件人那张表的 ${step} 一行不一样`)
+    }
+  }
+  for (const s of sections.filter((x) => x.kind === 'errands' && x.part === 'heldout')) {
+    const tuning = sections.find((x) => x.kind === 'errands' && x.bench === s.bench && x.part === 'tuning')
+    const r = s.data?.retuned
+    if (!tuning?.data || !s.data) continue
+    if (same(tuning.data.chosen, s.data.at)) {
+      if (r) problems.push(`${s.bench} heldout：留出部分就是在调门槛部分选的那一格读的，retuned 是多余的`)
+      continue
+    }
+    if (!r) continue // the test's invariants name a held-out section at another step with no account of it
+    const name = `${s.bench} heldout retuned`
+    if (!same(r.at, tuning.data.chosen)) problems.push(`${name}：at ${JSON.stringify(r.at)} 不是调门槛部分选的 ${JSON.stringify(tuning.data.chosen)}`)
+    if (!same(r.rules, tuning.data.rules)) problems.push(`${name}：rules ${JSON.stringify(r.rules)} 不是调门槛部分的 ${JSON.stringify(tuning.data.rules)}`)
+    const want = Object.fromEntries(
+      (BOUNDS[s.bench] ?? []).map((b) => {
+        const gate = GATES[s.bench].find((g) => g.key === b.gate)
+        return [b.key, gate ? carriedVerdict(gate, b.side, s.data.at?.[gate.key], r.at?.[gate.key], s.data.verdicts?.[b.key]) : 'NOT MEASURED']
+      }),
+    )
+    if (!same(r.verdicts, want)) problems.push(`${name}：verdicts ${JSON.stringify(r.verdicts)} 应该是 ${JSON.stringify(want)}`)
+    for (const [step, row] of Object.entries(r.who ?? {})) if (!same(rowAt(s.tables?.who, step), row)) problems.push(`${name}：who["${step}"] 和收件人那张表的 ${step} 一行不一样`)
+    const steps = (at) => Object.entries(at ?? {}).map(([k, v]) => `${k} ${f2(v)}`).join('，')
+    const rows = Object.entries(r.who ?? {}).map(([step, w]) => `收件人样本在 ${step}：漏掉的真收件人 ${w.missed} / ${s.data.who?.real ?? '—'}，放过的假收件人 ${w.false} / ${s.data.who?.notReal ?? '—'}`)
+    notes.push(`[heldout] ${s.bench}：留出部分是在 ${steps(s.data.at)} 读的（只读一次），调门槛部分现在选 ${steps(r.at)}。在新的一格：${Object.entries(want).map(([k, v]) => `${k} ${v}`).join('，')}${rows.length ? `；${rows.join('；')}` : ''}。`)
+  }
+  return { problems, notes }
+}
+
 /**
  * calibration.md as this script reads it (`--doc`; nothing written): the current hashes and rules per bench, the bounds
  * (the "上限" rows in order, and each bench's values as boundsOf reads them), the recorded thresholds, and every section —
  * `errands` (written by --measure) or `superseded` (kept under the history heading) — with its data, whether it sits under
- * that heading, and for a held-out section its "### 上限：…" line and its bound rows as heldOutReport writes them.
+ * that heading, and for a held-out section its "### 上限：…" line and its bound rows as heldOutReport writes them. An intent section
+ * also gets its step tables as printed (`tables`) and, for a tuning section, the step its rule gives on them (`recomputed`); the whole
+ * document its `problems` (docProblems; --check fails on any) and `notes` (--check prints them).
  */
 function readDoc(doc) {
   const text = doc ?? ''
@@ -2254,11 +2402,16 @@ function readDoc(doc) {
       rows.push({ key: r[1], count: r[2] === '—' ? null : Number(r[2]), of: Number(r[3]), bound: Number(r[4]), verdict: r[5] })
     }
     const heading = /^### 上限：(.*)$/m.exec(body)
-    sections.push({ kind: m[1], bench: m[2], part: m[3], underHistory: history >= 0 && m.index > history, data: dataOf(body), verdictLine: heading ? heading[1].trim() : null, rows })
+    const data = dataOf(body)
+    const tables = m[2] === 'intent' ? stepTablesOf(body) : null
+    sections.push({ kind: m[1], bench: m[2], part: m[3], underHistory: history >= 0 && m.index > history, data, verdictLine: heading ? heading[1].trim() : null, rows, ...(tables ? { tables, recomputed: recomputedOf(m[3], data, tables) } : {}) })
   }
   const at = text.search(/^## 上限\s*$/m)
   const boundsSection = at < 0 ? '' : text.slice(at).split(/\n## /)[0]
+  const { problems, notes } = docProblems(sections)
   return {
+    problems,
+    notes,
     historyHeading: history >= 0,
     benches: Object.fromEntries(Object.keys(GATES).map((b) => [b, { hashes: wordingHashes(b), rules: rulesOf(b), gates: GATES[b].map((g) => g.key), bounds: BOUNDS[b].map(({ key, gate }) => ({ key, gate })), boundValues: boundsOf(text, b) }])),
     boundRows: [...boundsSection.matchAll(/^\| ([A-Z]\d) \| ([^|]+) \|/gm)].map((r) => ({ key: r[1], gate: r[2].trim() })),
@@ -2347,7 +2500,8 @@ async function runMeasure(args) {
     bounds = found.values
     const done = dataOf(doc && sectionOf(doc, bench, 'heldout'))
     if (done && JSON.stringify(done.hashes) === JSON.stringify(hashes)) {
-      console.error(`这个问法的 ${bench} 留出部分已经跑过一次：留出部分只跑一次。换问法要换一批新的样本。`)
+      const other = JSON.stringify(done.at) !== JSON.stringify(tuning.chosen) ? `（它是在 ${Object.entries(done.at ?? {}).map(([k, v]) => `${k} ${f2(v)}`).join('，')} 读的，调门槛部分现在选 ${Object.entries(tuning.chosen ?? {}).map(([k, v]) => `${k} ${f2(v)}`).join('，')}：那一节写着在新的一格哪些上限还成立、哪些没有测）` : ''
+      console.error(`这个问法的 ${bench} 留出部分已经跑过一次${other}：留出部分只跑一次。换问法要换一批新的样本。`)
       process.exitCode = 2
       return
     }
@@ -2363,8 +2517,13 @@ async function runMeasure(args) {
       process.exitCode = 2
       return
     }
-    if (found.missing) console.log('收件人样本（errand-who.jsonl）还没有：这次只测 intent 样本。')
-    else whoUnits = found.units
+    if (found.missing) {
+      // J3c: intentAt's rule reads both tables; without the recipient bench nothing could be chosen, so nothing is asked.
+      console.error(`收件人样本（errand-who.jsonl）还没有：intentAt 的选法（${RULE_TEXT.recipients}）要它，什么都没有测。`)
+      process.exitCode = 2
+      return
+    }
+    whoUnits = found.units
   }
   const tasks = [...measureTasks(bench, units, model), ...(whoUnits ? whoMeasureTasks(whoUnits, model) : [])]
   if (args.dryRun) {

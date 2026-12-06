@@ -351,11 +351,7 @@
   "thresholds": {
     "intentAt": {
       "wording": "INTENT",
-      "rule": "the lowest step with zero wrong pass",
-      "notMeasuredYet": {
-        "measuredWith": "ae77da28aa76af0e",
-        "current": "7c45482b1fb74402"
-      }
+      "rule": "the lowest step with zero wrong pass at which the recipient bench (errand-who.jsonl, the same half) passes false recipients for at most 5% of its not-recipients"
     },
     "useAt": {
       "wording": "USE",
