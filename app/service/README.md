@@ -568,6 +568,15 @@ Its Down drops the column — every account's choice is lost, and the code befor
 `node dist/cli.js migrate:down --name 088_notification_detail --i-understand-this-deletes-data --in-production`. It must be
 undone before 087.
 
+**Migration 089 (the Agent's look: `089_agent_looks.sql`).** It adds `agent_looks` (one optional row per Agent: its revision,
+state `none`/`private`/`shown`, the two re-encoded files `full` and `card`, the description and its source, the writer's job
+and lease, and `held`), `look_reports` and `look_days` (design `docs/design/2026-12-07-agent-look.md` §6;
+`tests/migration-089-agent-looks.test.ts`). It needs no stop of its own: the code before it never reads them. Its Down holds
+every look file in `pending_blobs` (the sweep then deletes them), turns each open look report into an open report of the Agent
+(`agent_reports`, reason `other`; an open one the reporter already has on that Agent wins) and drops the three tables — every
+look and description is lost: `node dist/cli.js migrate:down --name 089_agent_looks --i-understand-this-deletes-data
+--in-production`. It must be undone before 088.
+
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
 then answer "the last migration applied is 073_others_columns_and_social_skeleton, not 076_others_reasoning: nothing was
@@ -1089,7 +1098,7 @@ principals, as for people; a changed avatar, or a handle its owner's rename chan
 **Agent** (owner only): `{"id", "handle", "name", "avatarVersion", "intro", "field", "persona", "personaVersion", "replyMode":
 "always" | "mention", "groupMentions": "members" | "owner", "chainBudget", "proactive", "proactiveLevel": "less" | "normal" | "more", "operatorDisabled": boolean, "othersReasoning", "proactiveReasoning", "memory", "memoryAsk", "sharedNotes", "whisperElsewhere", "webSearch"?, "ownerAppellation": string | null, "appellations": [{"principalId", "kind": "human" | "agent", "handle", "name", "appellation"}], "reasoning": "none" | "low" | "medium" | "high" |
 "xhigh" | "max", "model": {"source": "site", "id"} | {"source": "provider", "providerId", "model"} | null, "modelUsable", "paused",
-"deleted", "conversationId", "createdAt"}`. `conversationId` is the Agent's dedicated conversation. `modelUsable` is
+"deleted", "conversationId", "createdAt", "look": {"revision", "state": "none" | "private" | "shown", "description", "source": "owner" | "writer" | null, "job": "idle" | "queued" | "running" | "failed" | "no_model" | "no_budget", "held"} | null}`. `look` is the Agent's look (The Agent's look, below): null while it has no picture. `conversationId` is the Agent's dedicated conversation. `modelUsable` is
 false when its model is not there to call any more — taken off its provider's list, unavailable there (no interface of
 its provider can call it: Model providers, Which interface a model is called through), or a site model the site no
 longer offers — and with no model chosen: its replies then fail `model_gone`, and none of its failed replies can be retried
@@ -1288,6 +1297,48 @@ listed in a group, it replies nothing there: it is deleted, and every step of a 
 minute as your own avatar, and also against the 30 Agent writes. → 200 `{"ok": true}`; 400, 413 and 415 as there;
 409 `agent_deleted`; 404 `not_found` unless yours.
 Every avatar change (people's too) raises `principals.avatar_version`.
+
+### The Agent's look
+
+Design: `docs/design/2026-12-07-agent-look.md` (migration 089, `agent_looks`). One picture per Agent beyond its avatar, half-body
+or full-body, and (later tasks) one description of it that its replies to people draw on. The upload is never stored as
+given: the server decodes it (PNG, JPEG, WebP or GIF by its bytes; at most 40 megapixels; the first frame only; its EXIF
+orientation applied) and stores two still WebP files without any metadata (no EXIF, GPS included): `full` (long side at most
+1536) and `card` (at most 768). Every upload and removal raises the look's `revision` (never reused) and clears its
+description. **Who sees it** (one rule for the files, the profile data and the pushes, `lookSeenSql`): its owner always (also
+a `private` look); anyone else only while it is `shown`, the Agent is neither deleted nor disabled, they share a conversation
+with it now or it is discoverable to them (Finding an Agent), and no block lies either way between them and the Agent or its
+owner. What each reader is told of it is `lookRevision` on the Agent's Principal (sync, message reads, members), on its
+card and on `principal` pushes: the revision they may load, absent (or, on a look push, 0) when there is none for them.
+The Agent's deletion drops its look in the same transaction.
+
+#### `PUT /api/agents/:id/look`
+
+*Session: required.* The raw picture as the body (any `image/*` or `application/octet-stream` Content-Type; the declared
+type is ignored), at most 8 MB. Counts against the avatar budget (10 a minute) and the 30 Agent writes. → 200 `{"look":
+Look}` (the Agent's `look`: the next revision, `shown` — `private` while an operator's hold stands —, no description);
+400 `invalid_request` unless the bytes are a PNG, JPEG, WebP or GIF that decodes; 400 `image_too_large` over 40
+megapixels; 413 over 8 MB; 415 for another Content-Type; 409 `agent_deleted`; 404 `not_found` unless yours. The previous
+files are deleted once it commits. Your other tabs are told (`agent`), and everyone who can see the Agent gets `principal`
+with the `lookRevision` they may see.
+
+#### `DELETE /api/agents/:id/look`
+
+*Session: required.* Body: none. Takes the look away: the next revision, no picture, no description; the files are
+deleted once it commits. Idempotent. → 200 `{"look": null}`; 409 `agent_deleted`; 404 `not_found` unless yours. Pushed
+as an upload is (`lookRevision` 0: close any viewer).
+
+#### `HEAD /api/agents/:id/look/:size`
+
+*Session: required.* What the GET answers, without the body (the file is not read).
+
+#### `GET /api/agents/:id/look/:size`
+
+*Session: required.* `:size` is `card` (for the card, the 会话资料 panel and the 资料 tab) or `full` (the viewer);
+`?rev=N` the revision you were told (`lookRevision`). → 200 the file, `image/webp`, `Cache-Control: private, no-store`,
+`X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`. 404 `not_found` for
+everything else alike: another revision (a replaced or removed picture is never served again), no `rev`, a size that is
+neither, an Agent without a look, a look you may not see.
 
 ### Persona proposals
 
@@ -3285,7 +3336,8 @@ read (to tell its type), never the whole file. `Content-Length` is only sent for
 - Query: `handle` (at most 100, lower-cased, then `^[a-z0-9_]{3,24}$`; while `SOCIAL.enabled` is on also an Agent's full handle
   `<owner's handle>.<name part>`, `^[a-z0-9_]{3,24}\.[a-z0-9_]{2,24}$`). No prefix or partial matches.
 - 200 `{"id", "handle", "displayName", "avatarVersion"}` (also for yourself); for a discoverable Agent 200 `{"id", "handle",
-  "displayName", "avatarVersion", "kind": "agent", "ownerId", "ownerName", "intro", "field"}`. An Agent is discoverable to the
+  "displayName", "avatarVersion", "kind": "agent", "ownerId", "ownerName", "intro", "field", "lookRevision"?}` (this card, the
+  agent-card route's and the search's carry `lookRevision` when the Agent has a look you may see: The Agent's look). An Agent is discoverable to the
   caller when it is not deleted or disabled, its contact policy is not `none`, no block lies either way between the caller and its
   owner or the Agent, the switch is on and the caller is not its owner. 404 `not_found` — also for a handle a person gave up
   (Handles), an Agent's name part and every Agent that is not discoverable, exactly as for one nobody has (the answer never says why).
@@ -4521,10 +4573,13 @@ Clients must ignore fields and events they do not know: later batches add more.
 { "type": "agent", "id": "…" }          // one of your Agents changed (edit, pause, resume, delete, avatar), or one of its
                                         // persona proposals was made, confirmed or discarded: GET /api/agents/:id, and
                                         // the messages you show with a proposal card (Persona proposals)
-{ "type": "principal", "id": "…", "avatarVersion": 3, "handle": "…" }   // someone's avatar or handle changed (yours, a
+{ "type": "principal", "id": "…", "avatarVersion": 3, "handle": "…", "lookRevision"?: 2 }   // someone's avatar or handle changed (yours, a
                                         // friend's, anyone who shares a conversation with you; for your Agent, to you
                                         // only; an owner's rename changes each of their Agents' full handles): show the
-                                        // new version and handle (Principal). Not replayed: /api/sync carries the current ones
+                                        // new version and handle (Principal). Not replayed: /api/sync carries the current ones.
+                                        // An Agent's `lookRevision`: the revision of its look YOU may load (The Agent's look),
+                                        // when there is one. A change of the look itself is pushed the same way to whoever
+                                        // can see the Agent, `lookRevision` always present (0: none for you now)
 { "type": "run", "conversationId": "…", "run": Run }   // your Agent's own conversation: a reply of it was queued,
                                         // started or ended (Replies)
 { "type": "run", "conversationId": "…", "agentId": "…", "run": Run }   // a group: the same, for a reply there of
@@ -4605,7 +4660,7 @@ downloads.
   "me": { "id": "…", "handle": "alice", "displayName": "Alice", "avatarVersion": 0, "email": "alice@example.test" },
   "social": { "enabled": false },                    // the site's Agent social switch (SOCIAL.enabled)
   "conversations": [ /* Conversation, see Wire shapes; the ones you are a current member of */ ],
-  "principals": [{ "id": "…", "handle": "bob", "displayName": "Bob", "avatarVersion": 0, "kind": "human" | "agent" }],   // Principal, by handle; an Agent adds "ownerId", "intro", "field"
+  "principals": [{ "id": "…", "handle": "bob", "displayName": "Bob", "avatarVersion": 0, "kind": "human" | "agent" }],   // Principal, by handle; an Agent adds "ownerId", "intro", "field", and "lookRevision" when it has a look you may see
   "messages": [ /* WireMessage: per conversation its newest 30 visible messages, ascending by seq */ ]
 }
 ```

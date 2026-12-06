@@ -12,7 +12,8 @@ import { chosenModel } from "../models/choice.ts";
 import { wireMessageSchema } from "../messages/model.ts";
 import { toWireFor } from "../messages/read.ts";
 import { modelsUsable } from "../models/resolve.ts";
-import { avatarBudget, registerAvatarPut, storeAvatar } from "../principals/avatar-upload.ts";
+import { avatarBudget, registerAvatarPut, registerRawImagePut, storeAvatar } from "../principals/avatar-upload.ts";
+import { socialOnSql } from "../social/reach.ts";
 import { NAME_PART_PATTERN, swapAvatarKey } from "../principals/store.ts";
 import { agentName, userText, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -21,6 +22,7 @@ import { expireOfAgent } from "../whispers/store.ts";
 import { rememberAbout } from "../memory/about.ts";
 import { createAgent, queueConfirmation, resetTopic } from "./conversation.ts";
 import { leaveGroupsOfDeleted } from "./group-leave.ts";
+import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, lookFileFor, lookFilesOf, lookViewOf, lookViewsOf, readLookFile, storeLookFiles, swapLook, type LookSize, type LookView } from "./look-store.ts";
 import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona, recordNotKept } from "./persona.ts";
 import { endWhatPauseMissed, interruptRuns, wireRunSchema } from "./runs.ts";
 import { hasVerticalSpace } from "./runtime/prompt.ts";
@@ -125,6 +127,21 @@ const agentSettings = {
   model: model.optional(),
 };
 
+/**
+ * The owner's view of the Agent's look (design 2026-12-07 §6): null while there is no picture (and no takedown hold). `description` is
+ * shown to the owner alone; `source` says who wrote it (null: none); `job` is the description writer's state for this revision.
+ */
+const lookView = z
+  .object({
+    revision: z.number(),
+    state: z.enum(["none", "private", "shown"]),
+    description: z.string(),
+    source: z.enum(["owner", "writer"]).nullable(),
+    job: z.enum(["idle", "queued", "running", "failed", "no_model", "no_budget"]),
+    held: z.boolean(),
+  })
+  .nullable();
+
 const agentView = z.object({
   id: z.string(),
   handle: z.string(),
@@ -167,6 +184,7 @@ const agentView = z.object({
   deleted: z.boolean(),
   conversationId: z.string(),
   createdAt: z.string(),
+  look: lookView,
 });
 
 /**
@@ -184,7 +202,7 @@ const confirmedView = agentView.extend({
  * what it calls its owner and the people and Agents the owner named (`ownerAppellation`, `appellations`), and whether its
  * model is there to call (`modelUsable`, models/resolve.ts `modelsUsable`).
  */
-const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: boolean, web = false): z.infer<typeof agentView> => ({
+const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: boolean, web = false, look: LookView | null = null): z.infer<typeof agentView> => ({
   id: a.id,
   handle: a.handle,
   name: a.name,
@@ -215,6 +233,7 @@ const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: bool
   deleted: a.deleted,
   conversationId: a.conversationId,
   createdAt: a.createdAt.toISOString(),
+  look,
 });
 
 const deletedError = () => new AppError(409, "agent_deleted");
@@ -241,6 +260,7 @@ export function registerAgentRoutes(
       (await appellationEntriesOf(db, [agent.id])).get(agent.id)!,
       (await modelsUsable(db, config, agent.ownerId, [agent.model]))[0]!,
       web,
+      (await lookViewsOf(db, [agent.id])).get(agent.id) ?? null,
     );
 
   // Create, edit, pause, resume, delete, avatar, new topics and confirming or discarding a proposal share one budget.
@@ -360,7 +380,8 @@ export function registerAgentRoutes(
       const ids = agents.map((a) => a.id);
       const named = await appellationEntriesOf(db, ids);
       const usable = await modelsUsable(db, config, me.id, agents.map((a) => a.model));
-      return { agents: agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, web)) };
+      const looks = await lookViewsOf(db, ids);
+      return { agents: agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, web, looks.get(a.id) ?? null)) };
     },
   );
 
@@ -461,11 +482,13 @@ export function registerAgentRoutes(
       async (req) => {
         const me = await requirePrincipal(req);
         await writeLimit(req, me.id);
+        // A delete drops the Agent's look in its transaction (store.ts `setAgentState`): the files held there, discarded after commit.
+        const droppedFiles: string[] = [];
         const { agent, changed, interrupted, whispers } = await db.tx(async (t) => {
           const current = await lockOwnedAgent(t, me.id, req.params.id);
           // A deleted Agent stays deleted: deleting again is a no-op, anything else is refused.
           if (current.deleted && !("deleted" in change)) throw deletedError();
-          const changed = await setAgentState(t, current, change);
+          const changed = await setAgentState(t, current, change, droppedFiles);
           // Pausing or deleting ends the Agent's active reply for good, in this transaction (runs.ts); resuming a paused
           // Agent first ends what its pause could not see (`endWhatPauseMissed`). Given the configuration, a pause with errands off
           // reads no errand (runs.ts `interruptRuns`; tests/errands-b-quiet.test.ts counts this route's statements).
@@ -498,6 +521,10 @@ export function registerAgentRoutes(
           app.realtime.pushAgentChanged(me.id, agent.id);
         }
         pushWhispers(app.realtime, whispers);
+        if (droppedFiles.length > 0) {
+          await discardLookFiles(app.deps, droppedFiles, req.log);
+          await app.realtime.pushLookChanged(agent.id);
+        }
         if ("deleted" in change) {
           // The delete has committed: a failure of the leaving (even of its first query) is not the client's; the start-up sweep finishes it.
           await leaveGroupsOfDeleted({ db, conversations, log: req.log, realtime: app.realtime }, agent.id).catch((err: unknown) =>
@@ -674,6 +701,89 @@ export function registerAgentRoutes(
     });
     app.realtime.pushAgentChanged(me.id, id);
     await app.realtime.pushPrincipalChanged(id);
+  });
+
+  // ── The Agent's look (design docs/design/2026-12-07-agent-look.md; look-store.ts) ─────────────────────────────────────────────────
+  const lookAnswer = z.object({ look: lookView });
+
+  // The owner's upload, raw bytes up to 8 MB: made into the two clean files (`full`, `card`) before anything is stored; the next
+  // revision, shown (private while held), the description cleared. The avatar budget (10 a minute) and the Agent writes' budget. Anyone
+  // but the owner, and an id that is no Agent: 404; a deleted Agent: 409.
+  registerRawImagePut(app, "/api/agents/:id/look", idParams, LOOK_MAX_BYTES, lookAnswer, async (req, body) => {
+    const me = await requirePrincipal(req);
+    await writeLimit(req, me.id);
+    await avatarLimit(req, me.id);
+    const id = (req.params as { id: string }).id;
+    const seen = await readOwnedAgent(db, me.id, id);
+    if (!seen) throw notFound();
+    if (seen.deleted) throw deletedError();
+    const files = await lookFilesOf(body);
+    const row = await storeLookFiles(app.deps, req.log, files, async (t, keys) => {
+      const current = await lockOwnedAgent(t, me.id, id);
+      if (current.deleted) throw deletedError();
+      return swapLook(t, id, keys);
+    });
+    app.realtime.pushAgentChanged(me.id, id);
+    await app.realtime.pushLookChanged(id);
+    return { look: lookViewOf(row) };
+  });
+
+  // The owner takes the look away: the next revision, no files, no text (look-store.ts `dropLook`); the files held in the same
+  // transaction and deleted after it. Idempotent: without a look nothing changes and nobody is told.
+  api.delete(
+    "/api/agents/:id/look",
+    { schema: { params: idParams, querystring: empty, response: { 200: lookAnswer } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await writeLimit(req, me.id);
+      const { dropped, look } = await db.tx(async (t) => {
+        const current = await lockOwnedAgent(t, me.id, req.params.id);
+        if (current.deleted) throw deletedError();
+        const dropped = await dropLook(t, current.id);
+        return { dropped, look: (await lookViewsOf(t, [current.id])).get(current.id) ?? null };
+      });
+      if (dropped) {
+        await discardLookFiles(app.deps, dropped, req.log);
+        app.realtime.pushAgentChanged(me.id, req.params.id);
+        await app.realtime.pushLookChanged(req.params.id);
+      }
+      return { look };
+    },
+  );
+
+  /**
+   * `GET/HEAD /api/agents/:id/look/{card|full}?rev=N`: the file of that size of the CURRENT revision N, for whoever may see the look
+   * (`lookSeenSql`), signed in. Everything else — another revision, no `rev` or one that is no positive whole number, a size that is
+   * neither, an id that is no Agent, a look not theirs to see — is the same 404. `private, no-store`, nosniff, sandboxed: a copy is
+   * kept by nobody's cache, and a removed picture is not served again.
+   */
+  const LOOK_HEADERS = {
+    "x-content-type-options": "nosniff",
+    "cache-control": "private, no-store",
+    "content-security-policy": "default-src 'none'; sandbox",
+  } as const;
+  const lookFileSchema = { params: z.object({ id: z.string(), size: z.string() }), querystring: z.object({ rev: z.string().optional() }) };
+  const REVISION = /^[1-9][0-9]{0,9}$/;
+  const lookFileKey = async (req: { params: { id: string; size: string }; query: { rev?: string | undefined } }, viewerId: string): Promise<string> => {
+    const id = uuidParam.safeParse(req.params.id);
+    const { size } = req.params;
+    const rev = req.query.rev;
+    if (!id.success || (size !== "card" && size !== "full") || rev === undefined || !REVISION.test(rev) || Number(rev) > 2_147_483_647) throw notFound();
+    const key = await lookFileFor(db, { agentId: id.data, viewerId, size: size as LookSize, revision: Number(rev), socialOn: socialOnSql(config) });
+    if (!key) throw notFound();
+    return key;
+  };
+  // Declared before the GET, so Fastify does not derive a HEAD from it (that one would read the whole file).
+  api.head("/api/agents/:id/look/:size", { schema: lookFileSchema }, async (req, reply) => {
+    const me = await requirePrincipal(req);
+    await lookFileKey(req, me.id);
+    return reply.headers(LOOK_HEADERS).type(LOOK_MIME).send();
+  });
+  api.get("/api/agents/:id/look/:size", { schema: lookFileSchema }, async (req, reply) => {
+    const me = await requirePrincipal(req);
+    const body = await readLookFile(app.deps.blobs, await lookFileKey(req, me.id));
+    if (!body) throw notFound();
+    return reply.headers(LOOK_HEADERS).type(LOOK_MIME).send(body);
   });
 
   return {

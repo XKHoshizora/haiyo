@@ -30,7 +30,8 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * 关于你; 083, friends by default; 084, the errands' milestone 2, whose Down refuses while any errand work is in flight or a row holds
  * a state milestone 1 cannot represent; 085, one provider with several interfaces; and 086, an errand to a person, whose Down refuses while a
  * person errand or a tagged message exists; 087, a person errand's held supplement, whose Down refuses while one is held on an open
- * errand; 088, what a notification shows); for any other the operator is told to read the file's Down.
+ * errand; 088, what a notification shows; 089, the Agent's look, whose Down holds every look file for the sweep); for any other the
+ * operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "073_others_columns_and_social_skeleton":
@@ -63,6 +64,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "086's Down REFUSES, saying how many and changing nothing, while an errand to a person exists (errands.target_kind 'person': the code before 086 would read it as an errand to an Agent), a message is tagged with an errand (messages.errand_reply_of: which thread it belongs to would be lost), or an errand ended with a cause the old check does not hold (unreachable, declined, no_reply). End the person errands and remove them and their tagged messages first. Otherwise it drops messages.errand_reply_of and its index, the index of one live person errand per owner and person, errands.target_kind with its check, and puts the old end-cause check back; no Agent errand changes. It must be undone before 085 can be.",
   "088_notification_detail":
     "088's Down drops accounts.notification_detail: every account's choice of what a notification shows (who wrote and the words, who wrote only, or only that there is something new) is lost, and the code before 088 pushes 「你有新消息」 to everyone, whatever they chose. No other row changes. It must be undone before 087.",
+  "089_agent_looks":
+    "089's Down drops the tables agent_looks, look_reports and look_days: every Agent's look picture and its description (the owner's text or the writer's draft) are lost for good, with every handled look report and the description writer's daily counts. Every look file is first held in pending_blobs, so the sweep deletes the files. Each open look report becomes an open report of the Agent (agent_reports, reason other, its note kept): one per reporter and Agent, and an open report that reporter already has on that Agent wins. No other row changes; the code before 089 shows no look. It must be undone before 088.",
   "087_errand_person_hold":
     "087's Down REFUSES, saying how many and changing nothing, while a supplement of an errand to a person is held on an open errand (errand_extensions.held_text: A has not seen it posted or withdrawn) — post or withdraw it, or end the errand, first. Otherwise it drops errand_extensions.held_text, held_cited, held_run, hold_until with their check and index (a held text of an ended errand, never to be posted, goes with them) and agent_runs.errand_wrote_on (what a person thread's run was written on, read only by that run's own post). It must be undone before 086.",
 };

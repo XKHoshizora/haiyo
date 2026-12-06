@@ -1,7 +1,7 @@
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { AppError } from "../errors.ts";
-import { discoverableSql } from "../social/reach.ts";
+import { discoverableSql, lookRevisionSql } from "../social/reach.ts";
 
 /**
  * SQL: the handle of principal `p` (a `principals` alias) as everyone is shown it: a person's own; an Agent's its owner's
@@ -99,15 +99,19 @@ export async function findByHandle(db: Queryable, handle: string): Promise<Publi
 
 /**
  * What anyone an Agent is discoverable to is told of it: its public profile, its owner's name, its intro and its field, nothing
- * else. The one card of an Agent: the lookup, the search and the card by id all answer it (find-agent fix round 1, F4).
+ * else. The one card of an Agent: the lookup, the search and the card by id all answer it (find-agent fix round 1, F4). `lookRevision`:
+ * the revision of its look the viewer may see (`lookRevisionSql`), present only when there is one (absent: 0).
  */
-export type AgentCard = PublicPrincipal & { kind: "agent"; ownerId: string; ownerName: string; intro: string; field: string };
+export type AgentCard = PublicPrincipal & { kind: "agent"; ownerId: string; ownerName: string; intro: string; field: string; lookRevision?: number };
 
 /**
  * SQL: the select list of an Agent's card — Agent `ag` (a `principals` alias), its owner `o` (a `principals` alias) and its `agents`
  * row `a` — and `agentCardOf`, its row's mapping: every query that answers a card reads it through these two.
  */
 export const AGENT_CARD_COLUMNS = `ag.id, ${handleOf("ag")} as handle, ag.display_name, ag.avatar_version, ag.owner_id, o.display_name as owner_name, a.intro, a.field`;
+/** `AGENT_CARD_COLUMNS` and `look_revision`: the revision of the look of Agent `ag` that `viewer` (a SQL expression) may see. */
+export const agentCardColumnsFor = (viewer: string, socialOn: string): string =>
+  `${AGENT_CARD_COLUMNS}, ${lookRevisionSql({ agent: "ag.id", viewer, socialOn })} as look_revision`;
 export interface AgentCardRow {
   id: string;
   handle: string;
@@ -117,6 +121,8 @@ export interface AgentCardRow {
   owner_name: string;
   intro: string;
   field: string;
+  /** Read with `agentCardColumnsFor` only. */
+  look_revision?: number;
 }
 export const agentCardOf = (r: AgentCardRow): AgentCard => ({
   id: r.id,
@@ -128,6 +134,7 @@ export const agentCardOf = (r: AgentCardRow): AgentCard => ({
   ownerName: r.owner_name,
   intro: r.intro,
   field: r.field,
+  ...(r.look_revision ? { lookRevision: r.look_revision } : {}),
 });
 
 /**
@@ -141,7 +148,7 @@ export async function findAgentByHandle(q: Queryable, handle: string, viewerId: 
   if (!AGENT_HANDLE_PATTERN.test(h)) return null;
   const dot = h.indexOf(".");
   const { rows } = await q.query<AgentCardRow>(
-    `select ${AGENT_CARD_COLUMNS}
+    `select ${agentCardColumnsFor("$3::uuid", config.social.enabled ? "true" : "false")}
        from principals o
        join principals ag on ag.owner_id = o.id and ag.kind = 'agent' and ag.handle = $2
        join agents a on a.principal_id = ag.id and a.deleted_at is null

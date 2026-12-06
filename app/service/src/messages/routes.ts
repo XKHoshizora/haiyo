@@ -230,7 +230,7 @@ export function registerMessageRoutes(app: FastifyInstance): void {
       await oneMessageLimit(req, me.id);
       const message = await getMessage(db, me.id, req.params.id, req.params.seq, config, app.deps.built);
       if (!message) throw notFound();
-      return { message, principals: await principalsOf(db, [message]) };
+      return { message, principals: await principalsOf(db, [message], { id: me.id, config }) };
     },
   );
 

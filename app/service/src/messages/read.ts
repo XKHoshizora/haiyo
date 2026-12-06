@@ -751,7 +751,7 @@ export async function listMessages(
   return {
     messages,
     nextBefore: found.length > limit ? page[0]!.seq : null,
-    principals: await principalsOf(q, messages),
+    principals: await principalsOf(q, messages, { id: readerId, config }),
   };
 }
 

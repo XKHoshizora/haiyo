@@ -374,7 +374,9 @@ describe("with errands off, ordinary work makes the statements it made before th
       expect((await api(app, owner, "POST", `/api/agents/${agent.id}/pause`)).status).toBe(200);
     });
     console.log(`QUIET pauseRoute ${JSON.stringify(now)}`);
-    expect(now).toEqual({ statements: 15, locks: 4 });
+    // 16 since the Agent's look (task L1, 2026-12-07): the owner's view the route answers with reads the Agent's look, one `select …
+    // from agent_looks` (look-store.ts `lookViewsOf`), no lock. No errand statement is added: errands off still reads none.
+    expect(now).toEqual({ statements: 16, locks: 4 });
   });
 
   it("an owner's interjection in a social conversation with the visitor's reply queued", async () => {

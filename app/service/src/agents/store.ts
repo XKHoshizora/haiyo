@@ -6,6 +6,7 @@ import { AppError, notFound } from "../errors.ts";
 import { handleOf } from "../principals/store.ts";
 import { providerRoute, sendableLevels } from "../models/resolve.ts";
 import { lockProviderModels } from "../providers/store.ts";
+import { dropLook } from "./look-store.ts";
 import { forgetSummaries } from "./summary/store.ts";
 
 export type ReplyMode = "always" | "mention";
@@ -402,13 +403,16 @@ export async function updateAgent(t: Tx, current: AgentRow, patch: AgentPatch): 
 
 /**
  * Sets `paused` or deletes (`deleted_at`, irreversible) on a locked Agent; true when something changed. A delete also deletes
- * its rolling summary of its own conversation (agents/summary/; its groups' go as it leaves them, group-leave.ts).
+ * its rolling summary of its own conversation (agents/summary/; its groups' go as it leaves them, group-leave.ts), and its look
+ * (look-store.ts `dropLook`: the picture and the description; the files held in `pending_blobs` in this transaction, their keys pushed
+ * onto `droppedFiles` for the caller to discard after commit — the sweep deletes them if it does not).
  */
-export async function setAgentState(t: Tx, agent: AgentRow, change: { paused: boolean } | { deleted: true }): Promise<boolean> {
+export async function setAgentState(t: Tx, agent: AgentRow, change: { paused: boolean } | { deleted: true }, droppedFiles: string[] = []): Promise<boolean> {
   if ("deleted" in change) {
     if (agent.deleted) return false;
     await t.query("update agents set deleted_at = now() where principal_id = $1", [agent.id]);
     await forgetSummaries(t, agent.conversationId, [agent.id]);
+    droppedFiles.push(...((await dropLook(t, agent.id)) ?? []));
     return true;
   }
   if (agent.paused === change.paused) return false;

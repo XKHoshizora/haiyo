@@ -36,7 +36,7 @@ function checkKey(key: string): string {
   return key;
 }
 
-export function newBlobKey(prefix: "avatar" | "att"): string {
+export function newBlobKey(prefix: "avatar" | "att" | "look"): string {
   return `${prefix}-${randomUUID()}`;
 }
 
