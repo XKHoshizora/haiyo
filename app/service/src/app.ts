@@ -1,5 +1,7 @@
 import { openCount, reconcile as reconcilePictures } from "./images/records.ts";
-import { ledgerOn, MIN_WEB_BUILD_PICTURES } from "./images/settings.ts";
+import { openaiImages, type ImageEngine } from "./images/engine.ts";
+import { picturesOf, type Pictures } from "./images/pipeline.ts";
+import { ledgerOn, MIN_WEB_BUILD_PICTURES, notReady } from "./images/settings.ts";
 import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyRequest, type FastifySchema } from "fastify";
 import {
@@ -123,6 +125,14 @@ export interface Deps {
    * it (`GET /api/models` has no `webSearchAvailable`). Tests inject a fake one; none ever calls a real engine.
    */
   webEngine: WebEngine | null;
+  /**
+   * Pictures in chat (src/images/): the image engine — built when `IMAGES.enabled`, one picture is priced and the variable its
+   * `apiKeyEnv` names holds a key; null otherwise (the default). Tests inject a fake; none ever calls a vendor. And the pipeline made of
+   * it (`pictures`: images/pipeline.ts `picturesOf`), null whenever the site cannot draw — then no reply is offered `generate_image`
+   * and nothing shows it.
+   */
+  imageEngine: ImageEngine | null;
+  pictures: Pictures | null;
   /**
    * The APNs sender (src/push/apns.ts): built when `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `APNS_KEY_ID` and `APNS_KEY_P8` are
    * all set; null otherwise — then nothing is pushed and one line at start names what is missing. Tests inject one pointed
@@ -341,6 +351,32 @@ export function webEngineOf(
   return web.engine === "exa_search" ? exaEngine({ ...common, type: web.exaType }) : deepseekEngine({ ...common, model: web.model });
 }
 
+/**
+ * The image engine for `config` (src/images/engine.ts; pictures in chat): none while `IMAGES.enabled` is false (the default: nothing
+ * is logged). With it on, none either — and ONE line at start says which setting is missing, by its name, never a value — while the
+ * price of one picture (`IMAGES.model.pointsMicro`), its estimated cost (`costMicroUsd`) or the fuse (`siteUsdPerDay`) is not set, the
+ * fuse is below one picture's estimate, or the variable `apiKeyEnv` names holds no key: the feature refuses to draw (no reply is
+ * offered the tool). The key is read once, here.
+ */
+export function imageEngineOf(
+  config: Config,
+  log: { info(details: Record<string, unknown>, msg: string): void; warn(details: Record<string, unknown>, msg: string): void },
+): ImageEngine | null {
+  const why = notReady(config.images);
+  if (why === "off") return null;
+  if (why !== null) {
+    log.warn({ metric: "images_off", missing: why }, "pictures: IMAGES.enabled is on but drawing is not set up (the price of one picture, its estimated cost and the daily fuse must be set, the fuse at least one picture's estimate); no reply is offered the tool");
+    return null;
+  }
+  const { model } = config.images;
+  const apiKey = process.env[model.apiKeyEnv];
+  if (apiKey === undefined || apiKey.trim() === "") {
+    log.warn({ metric: "images_off", missing: "key", apiKeyEnv: model.apiKeyEnv }, "pictures: IMAGES.enabled is on but its key variable is not set; no reply is offered the tool");
+    return null;
+  }
+  return openaiImages({ baseUrl: model.baseUrl, apiKey: apiKey.trim(), model: model.model, id: model.id, size: model.size, quality: model.quality, log });
+}
+
 export function redactQuery(url: string): string {
   const q = url.indexOf("?");
   return q < 0 ? url : `${url.slice(0, q)}?[redacted]`;
@@ -410,6 +446,9 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     memory: null,
     // Built once the app's log is there, below (its log line, and the line saying why there is none).
     webEngine: overrides.webEngine ?? null,
+    // Built once the app's log is there, below.
+    imageEngine: overrides.imageEngine ?? null,
+    pictures: null,
     apns: overrides.apns !== undefined ? overrides.apns : config.apple.push ? createApnsClient(config.apple.push) : null,
     errands: overrides.errands ?? errandsNotBuilt,
     built: overrides.built ?? BUILT,
@@ -449,6 +488,10 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerErrorHandling(app);
   // The web search's engine, unless a test gave one: only with the site switch on and its key there (else one line says so).
   if (overrides.webEngine === undefined) deps.webEngine = webEngineOf(config, app.log);
+  // Pictures in chat: the image engine, unless a test gave one, and the pipeline — only with the site switch on, one picture priced
+  // and its key there (else one line says what is missing).
+  if (overrides.imageEngine === undefined) deps.imageEngine = imageEngineOf(config, app.log);
+  deps.pictures = deps.imageEngine === null ? null : picturesOf(config, { db: deps.db, blobs: deps.blobs, engine: deps.imageEngine, log: app.log });
 
   // Before any route: an onRoute hook only sees routes registered after it.
   const routeList: RouteEntry[] = [];
@@ -660,7 +703,10 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             elsewhere: createElsewhere({ db: deps.db, config, realtime: app.realtime, log: app.log }),
             webEngine: deps.webEngine,
             errands: deps.errands,
+            pictures: deps.pictures,
           }),
+    // (Pictures in chat: only with a toolbox to offer the tool.)
+    pictures: options.tools === false ? null : deps.pictures,
   });
   const agentWorker = createAgentWorker({
     port: agentPort,

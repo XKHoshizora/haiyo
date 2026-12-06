@@ -51,11 +51,13 @@ import {
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
 import { addRead, contextBudget, holdsNewest, minimalTokens, partText, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
+import type { Pictures } from "../images/pipeline.ts";
 import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
+import { GENERATE_IMAGE, type DrawScope, type PictureNote } from "./tools/image.ts";
 import { ledgerOn } from "../images/settings.ts";
 import { albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type StoredMessage } from "../messages/model.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
-import { FINAL_LINE, RESULT_FRAMING_BYTES } from "./runtime/loop.ts";
+import { FINAL_LINE, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
 import { citedFields, openingText, postAsAgent, postPictureAlone, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
 import { mayPropose } from "./persona.ts";
 import { namePartCalls } from "./mentions.ts";
@@ -80,7 +82,7 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
@@ -94,6 +96,7 @@ import {
   nextOf,
   noneTold,
   othersReachedNotice,
+  ownerCallOf,
   ownerWroteACall,
   refuseRunCalls,
   refusedAtAdmission,
@@ -154,6 +157,12 @@ export interface AgentPortDeps {
   /** Errands (app `Deps.errands`, src/errands/seams.ts): unread in Step 0; lane B's from then on. */
   errands?: ErrandsDeps;
   /**
+   * Pictures in chat (app `Deps.pictures`): whether the site can draw — then `begin` reads, before the offer, whether the reply answers
+   * a message its owner wrote (`ownerCallOf`), and a reply for somebody else is told the Agent draws only for its owner. None (the
+   * default): nothing of it is read, offered or said.
+   */
+  pictures?: Pictures | null;
+  /**
    * Errands milestone 2 (S0b, errands/basis.ts): what is built — X's step, the extension run. Default the constants (`BUILT`: neither),
    * which app.ts passes; read at each admission (`ADMITTED`), post (`errandRefusal`) and queue this port makes. Lane tests lift it.
    */
@@ -194,8 +203,8 @@ export interface Toolbox {
      * Milestone 2, R2: `errand` "step" — X's step (its tools: `consult_owner` alone, or none); `consult` — the run may be offered
      * `consult_owner` (a lifted step or answer, D4).
      */
-    where: { place: Place; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean },
-  ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true };
+    where: { place: Place; web?: boolean; ask?: boolean; errand?: "opening" | "answer" | "step"; consult?: boolean; /** Pictures in chat: the reply answers a message its owner wrote, so it may be offered `generate_image`. */ draw?: boolean },
+  ):{ tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity>; web?: WebPrompt; ask?: true; /** `generate_image` is offered. */ draw?: true; repeatsToTool?: readonly string[] };
   run(scope: RunScope, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
 }
 
@@ -491,7 +500,7 @@ interface RunFlags {
    * Null for one offered none. Forgotten with the run's flags: no number outlives its reply. A reply offered the web
    * search also keeps the texts of the notes and hearsay it was shown (`shown`: its query guard's, never stored or logged).
    */
-  tools: { refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard } | null;
+  tools: { refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard; /** Pictures in chat: the owner's message the reply may draw for (`ownerCallOf`), for a reply offered `generate_image`. Never stored or logged. */ draw?: { triggerSeq: number; ownerText: string } } | null;
   /** A social reply: how many notes it was shown (its run's `shown_notes`), from `begin` once the call is admitted; 0 until then, and elsewhere. A count only. */
   shownNotes: number;
   /**
@@ -556,6 +565,8 @@ interface RunFlags {
    * record is `stored`; absent for every other run. Only ids and the file's five wire fields: no prompt, no subject.
    */
   picture?: { recordId: string; attachment: AttachmentRef };
+  /** Pictures in chat: what the owner alone is shown, with the reply, of a picture that was not made (tools/image.ts `PictureNote`). */
+  pictureNote?: PictureNote;
 }
 
 /** What a lifted step's input was read with, in ONE snapshot (`stepSnapshot`): its record, the items, the revision. */
@@ -1703,6 +1714,8 @@ export class DbAgentPort implements AgentPort {
       // says of it then.
       const mayWeb = agent.webSearch;
       let web: WebPrompt | undefined;
+      /** Pictures in chat: what the reply's system text says of drawing (prompt.ts `DrawPrompt`), set with the offer below. */
+      let drawing: DrawPrompt | undefined;
       // Errands: whether the reply may be offered `ask_agent` (`mayAsk`), and whether the toolbox then offered it (its rules in the
       // system text). Never anything but its owner's own reply to their own words in its own conversation.
       const ask = mayAsk(config, agent, place, state);
@@ -1728,7 +1741,9 @@ export class DbAgentPort implements AgentPort {
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
-          const said: ToolsPrompt = offered && asking ? { ...(web !== undefined ? { web } : {}), ask: true } : offered && web !== undefined ? { web } : offered;
+          const plain: ToolsPrompt = offered && asking ? { ...(web !== undefined ? { web } : {}), ask: true } : offered && web !== undefined ? { web } : offered;
+          // (Pictures in chat: its word on drawing, when it has one — the text is otherwise exactly what it was.)
+          const said: ToolsPrompt = offered && drawing !== undefined ? { ...(typeof plain === "object" ? plain : {}), draw: drawing } : plain;
           // Y's answer in an errand's conversation is offered no `read_file` (B6b): its passage does not name it.
           const tools: ToolsPrompt = offered && answering ? { ...(typeof said === "object" ? said : {}), noFile: true, ...(consulting ? { consult: true as const } : {}) } : said;
           const text = scene
@@ -1796,10 +1811,17 @@ export class DbAgentPort implements AgentPort {
       // (`TOOL_TEXT_FACTOR`), and what providers add around them, reserved as the system text is — and room for what they
       // bring back (below).
       // (A social run is offered the tools scoped to its conversation alone: `RunScope.place`.)
+      // Pictures in chat (design 2026-12-07 §4): authority BEFORE the offer — the reply answers a message its owner WROTE (`ownerCallOf`:
+      // the owner's own reply to their own message, in their own conversation or addressing the Agent in a group; never a relay, a
+      // member's call the owner retried, a reply nobody asked for, a greeting, a told reply, a confirmation, an errand's run or a social
+      // conversation). Read only while the site can draw and the reply may be offered tools at all: one statement, none otherwise.
+      const mayOffer = told === null && !state.greets && !state.confirms && config.tools.enabled && resolved.tools && this.deps.toolbox;
+      const drawFor = mayOffer && this.deps.pictures != null && !social && errand === null && state.lane === "own" && !unasked ? await ownerCallOf(t, run.id) : null;
       let offer: Offer | null =
-        told === null && !state.greets && !state.confirms && config.tools.enabled && resolved.tools && this.deps.toolbox
-          ? this.deps.toolbox.offer(run, {
+        mayOffer
+          ? this.deps.toolbox!.offer(run, {
               place,
+              ...(drawFor !== null ? { draw: true } : {}),
               ...(mayWeb ? { web: true } : {}),
               ...(ask ? { ask: true } : {}),
               ...(answering ? { errand: "answer" as const } : {}),
@@ -1809,6 +1831,9 @@ export class DbAgentPort implements AgentPort {
           : null;
       if (offer !== null && offer.tools.length === 0) offer = null;
       web = offer?.web;
+      // What its system text says of drawing: it may (`offered`); or, the site drawing and the reply caused by somebody other than the
+      // owner, that it draws only for its owner (`owner_only`). Nothing otherwise.
+      drawing = offer?.draw === true ? "offered" : offer !== null && this.deps.pictures != null && state.lane === "others" ? "owner_only" : undefined;
       asking = ask && offer?.ask === true;
       consulting = offer?.tools.some((t) => t.name === CONSULT_OWNER) === true;
       // Only a reply offered tools says its language (`REPLY_LANGUAGE`), and not one nobody called for. The message answered: in
@@ -1873,7 +1898,9 @@ export class DbAgentPort implements AgentPort {
       // conversation every reply answers what its owner wrote.
       const ownerWrote = offer?.web !== "offered" ? false : place === "own" ? state.lane === "own" && state.triggered_by === "human" : await ownerWroteACall(t, run.id);
       const shown = offer?.web === "offered" ? { shown: shownTexts(notes), ownerAsked: ownerWrote } : {};
-      const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown };
+      // (Pictures in chat: a reply offered `generate_image` keeps the owner's message it may draw for.)
+      const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text } } : {};
+      const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw };
       return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes };
     });
     if ("end" in opened) {
@@ -2163,6 +2190,8 @@ export class DbAgentPort implements AgentPort {
                   // A reply for others: one real call, in one tool round.
                   ...(forOthers ? { callsCap: config.others.toolCalls } : {}),
                   kinds: offer.kinds,
+                  // (Pictures in chat: `generate_image` answers its own repeats.)
+                  ...(offer.repeatsToTool ? { repeatsToTool: offer.repeatsToTool } : {}),
                   acknowledged,
                   contextTokens: resolved.contextTokens,
                   fixedTokens: context.fixedTokens,
@@ -2978,10 +3007,35 @@ export class DbAgentPort implements AgentPort {
    * `AgentPort.tool`: through the toolbox that offered the tool (`begin`), for the run's scope as `begin` set it; with no
    * toolbox, or for a run this process did not begin with tools, nothing was offered and nothing runs.
    */
-  tool(run: RunTicket, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome> {
+  tool(run: RunTicket, call: ToolCall, signal: AbortSignal, until?: number): Promise<ToolOutcome> {
     const box = this.deps.toolbox;
     const flags = this.flags.get(run.id);
     if (!box || !flags?.tools) return Promise.reject(new Error("no tool is offered to this run"));
+    // Pictures in chat (tools/image.ts): `generate_image` for a reply offered it — the owner's message it draws for, the worker's
+    // deadline, its transactions under the run's locks (`lockRun`), and where a stored picture and the owner's note are kept for the
+    // post (`RunFlags.picture`, `pictureNote`). Its outcome says the reply now carries a picture (`ToolOutcome.carries`).
+    if (call.name === GENERATE_IMAGE) {
+      const drawFor = flags.tools.draw;
+      if (drawFor === undefined) return Promise.resolve({ output: { error: UNUSABLE } });
+      const drawScope: DrawScope = {
+        ...drawFor,
+        until: until ?? null,
+        locked: (fn) =>
+          this.deps.db.tx(async (t) => {
+            const { state } = await this.lockRun(t, run);
+            return fn(t, { interrupted: state.interrupted });
+          }),
+        stored: (picture) => {
+          flags.picture = picture;
+          delete flags.pictureNote;
+        },
+        note: (note) => {
+          if (flags.picture === undefined) flags.pictureNote = note;
+        },
+      };
+      const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, draw: drawScope };
+      return box.run(scope, call, signal).then((out) => (flags.picture !== undefined ? { ...out, carries: true as const } : out));
+    }
     const { shown, ownerAsked, guard } = flags.tools;
     // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`) —
     // and X's errand run, its own guard items (R6, D11: `errandGuard`, read by tools/web/tool.ts alone).
@@ -3261,7 +3315,9 @@ export class DbAgentPort implements AgentPort {
       // system text), replayed material only when it reached the model (`Reply.replayed`: not lowered, not the plain call).
       const { replayed, ...written } = said;
       const material = flags?.toldMaterial === true || (flags?.material === true && replayed !== false);
-      const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}) };
+      // (Pictures in chat: what the owner alone is shown of a picture that was not made goes with the reply, never with its acknowledgement.)
+      const noted = as === "reply" && flags?.pictureNote !== undefined && flags.picture === undefined ? { pictureNote: flags.pictureNote } : {};
+      const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted };
       // Milestone 2, R2 (D6): a lifted step's text held to the guard and `reveals` HERE, outside any transaction, against the items of its
       // snapshot; the post re-validates the basis and re-runs the guard under basis.ts's order (`postAsAgent`'s `step`).
       const step = flags?.errand === "step" && flags.step !== undefined ? await this.stepChecks(run, reply, mark, flags.step) : undefined;

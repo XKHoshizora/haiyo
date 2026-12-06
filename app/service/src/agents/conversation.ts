@@ -18,6 +18,7 @@ import { AppError, notFound } from "../errors.ts";
 import { foundOf, lookupsOf, queriesOf, type Cite, type LookupFields, type MessageRef } from "../messages/lookups.ts";
 import { acknowledgementTxn, postingRun } from "../messages/read.ts";
 import { capture, lockStored, pictureRef } from "../images/records.ts";
+import type { PictureNote } from "./tools/image.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
 import { MESSAGE_TEXT_MAX } from "../messages/send.ts";
 import { exactTs, lockRoom } from "../memory/write.ts";
@@ -295,6 +296,11 @@ export interface AgentReply extends LookupFields {
    * (messages/model.ts `CONTEXT_ONLY_KEYS`). An acknowledgement of such a reply carries it too: no text of the turn is stored without it.
    */
   material?: boolean;
+  /**
+   * Pictures in chat (tools/image.ts `PictureNote`): what the Agent's owner alone is shown, with this reply, of a picture that was not
+   * made — stored as `pictureNote`, sent to that owner only (messages/read.ts). Never on an acknowledgement.
+   */
+  pictureNote?: PictureNote;
 }
 
 /**
@@ -608,6 +614,8 @@ export async function postAsAgent(
   // Errands (B3; fix round 1, C2): written from a request that carried material, wherever the reply is (read by the opening's loader
   // alone) — decided before anything of the turn is stored, so what it says before a tool (its acknowledgement) carries it too.
   if (reply.material === true) body.material = true;
+  // (Pictures in chat: the owner's note of a picture that was not made — with the reply, and never beside a picture it does carry.)
+  if (!ack && reply.pictureNote !== undefined && carried === null) body.pictureNote = reply.pictureNote;
   if (ack) {
     body.ack = true;
     // The reply has produced something (what recovery reads after a restart: runtime/port.ts `passingEnding`).

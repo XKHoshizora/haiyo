@@ -1,0 +1,215 @@
+import { formatPoints, nextSiteMidnight } from "../../accounts/store.ts";
+import type { Db } from "../../db.ts";
+import { refusalWords } from "../../images/engine.ts";
+import { drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
+import { recordFor, type PictureRecord } from "../../images/records.ts";
+import type { AttachmentRef, PictureNote } from "../../messages/model.ts";
+import type { ToolSpec } from "../../models/gateway.ts";
+import { cleanModelText } from "../../schemas.ts";
+import { guardHit, type GuardedText } from "../../vault/verbatim.ts";
+import { UNUSABLE } from "../runtime/loop.ts";
+import type { ToolOutcome } from "../runtime/port.ts";
+import type { RunRefs } from "./refs.ts";
+
+/**
+ * `generate_image` (pictures in chat, design 2026-12-07 §3, §4, §7): the ONE tool by which an Agent's chat model asks for a picture.
+ * Offered only in a reply to a message the Agent's OWNER wrote (port-impl.ts `begin`: its own conversation, or the owner addressing it
+ * in a group) — never to a visitor's or a member's reply, an errand's run, a greeting, a told reply or one nobody asked for. Its
+ * answer is material for the model, never a sentence to post: the Agent says it in its own words.
+ *
+ *  - ONE picture per owner message: the first call that reserves makes the message's record (images/records.ts); every later call —
+ *    in the same reply, in an automatic retry, in the owner's 重试 — is answered from that record, whatever its prompt, and nothing is
+ *    sent to the vendor again.
+ *  - Before anything is reserved or sent, the prompt is held to the owner's vault (`vaultHit`): the pure verbatim guard
+ *    (vault/verbatim.ts) over the owner's vault notes and this Agent's — a note is let through only when the owner's own triggering
+ *    message itself says it (the owner typed it). A paraphrase of a vault note is NOT caught: no judge is asked.
+ *  - What the owner alone is told of a picture that was not made (`PictureNote`): kept with the reply and sent to them only.
+ *
+ * Nothing here logs the prompt, the owner's message, a note or the vendor's answer.
+ */
+
+export const GENERATE_IMAGE = "generate_image";
+/** The longest description sent to the vendor, in characters (design §7). */
+export const PROMPT_MAX = 1000;
+/**
+ * How many calls of the tool one reply may make before the loop answers for it (design §4: "a count of 3, kept far from normal use"):
+ * only the first can make a picture — the others are answered from the message's record — so the count only keeps a model that
+ * insists from looping.
+ */
+export const IMAGE_PER_REPLY = 3;
+
+export const imageSpec: ToolSpec = {
+  name: GENERATE_IMAGE,
+  description: "画一张图：主人让你画图、生成图片时用。prompt 用文字写清楚要画什么（画面内容、风格），会发给外部的画图服务。一条消息只画一张；图会附在你这条回复里，你自己看不到它。",
+  parameters: {
+    type: "object",
+    properties: { prompt: { type: "string", minLength: 1, maxLength: PROMPT_MAX, description: `要画什么，最多 ${PROMPT_MAX} 字` } },
+    required: ["prompt"],
+    additionalProperties: false,
+  },
+};
+
+// What the tool tells the model (design §3's table): situations, never sentences to repeat.
+/** Made: with the picture's number in the run (`picture`). */
+export const IMAGE_MADE = "图已画好，附在你这条回复里。你看不到它：简单说说画了什么，别说成看到了。";
+export const IMAGE_VAULT = "描述里有主人锁起来的笔记内容，没有发出去。要画进去，请主人在自己的消息里亲口写出这部分；不然换个不含它的描述。";
+/** Not enough points, in the owner's own conversation: the quote is said. */
+export const imageNoPoints = (points: string): string => `主人今天的免费额度和余额不够画这张（约 ${points} 点）。`;
+/** Not enough points, in a group: nothing of the owner's money is said where others read (the owner alone is shown why, with the reply). */
+export const IMAGE_NO_POINTS_GROUP = "这次画不了图，原因只有主人自己看得到。";
+/** The vendor refused: with the categories this service knows (`refusalWords`), or without any. */
+export const imageRefused = (words: string): string => (words ? `画图服务没有画这张：它认为内容不合规（${words}）。` : "画图服务没有画这张：它认为内容不合规。");
+export const IMAGE_UNAVAILABLE = "画图暂时用不了。";
+export const IMAGE_NOT_MADE = "这张没画成。要再试，请主人再说一次。";
+/** A later reply to the same message, whose picture an earlier reply carried. */
+export const IMAGE_ALREADY = "这条消息已经画过一张图了，在你前面那条回复里。这次不再画；主人想再要一张，请主人再说一次。";
+export const IMAGE_PROMPT_LONG = `描述太长了（最多 ${PROMPT_MAX} 个字），写短一些再试。`;
+
+/**
+ * What the Agent's OWNER alone is shown of a picture that was not made, with the reply (stored in its body as `pictureNote`, sent to
+ * them only: messages/read.ts): the fact, never a sentence of the Agent's. `no_points` carries the numbers as they were — the quote,
+ * what was left of the day's allowance and the balance (points, as the usage page writes them) and when the allowance resets.
+ */
+export { pictureNoteSchema, type PictureNote } from "../../messages/model.ts";
+
+/** What a run that may draw gives its tool call (port-impl.ts `tool`): the owner's message it answers and the run's own hands. */
+export interface DrawScope {
+  /** The owner's message the picture is for (runs.ts `ownerCallOf`): the record's key, and what releases a vault note the owner typed. */
+  triggerSeq: number;
+  ownerText: string;
+  /** When the reply's tools must be done (the worker's deadline, epoch ms); null when not known. */
+  until: number | null;
+  /** One transaction under the run's locks (`DrawRequest.locked`). */
+  locked: DrawRequest["locked"];
+  /** The picture was stored: the run's post carries it (`RunFlags.picture`). */
+  stored(picture: { recordId: string; attachment: AttachmentRef }): void;
+  /** What the owner alone is shown with the reply (`RunFlags.pictureNote`). */
+  note(note: PictureNote): void;
+}
+
+/** The run a call is for, as the tool reads it (index.ts `RunScope`, with `draw`). */
+interface Scope {
+  id: string;
+  agentId: string;
+  ownerId: string;
+  conversationId: string;
+  place: "own" | "group" | "social";
+  refs: RunRefs;
+  draw?: DrawScope;
+}
+
+/**
+ * The owner's vault notes and this Agent's, in ONE statement (one snapshot; as errands/guard.ts reads an errand's): what a picture's
+ * description must not carry word for word.
+ */
+export async function vaultItems(db: Pick<Db, "query">, ownerId: string, agentId: string): Promise<GuardedText[]> {
+  const { rows } = await db.query<{ text: string }>(
+    `select o.text from owner_notes o where o.owner_id = $1 and o.vault
+     union all
+     select g.text from agent_notes g where g.agent_id = $2 and g.vault`,
+    [ownerId, agentId],
+  );
+  return rows.map((r) => ({ text: r.text, vault: true }));
+}
+
+/**
+ * Whether `prompt` carries something of a vault note the owner did not say in `ownerText`: an item the owner's own triggering message
+ * hits is released (the owner typed it: the errands' `typed`); the prompt is then held to the rest (`guardHit`). Pure.
+ */
+export function vaultHit(prompt: string, ownerText: string, items: readonly GuardedText[]): boolean {
+  const unreleased = items.filter((item) => !guardHit(ownerText, [item]));
+  return guardHit(prompt, unreleased);
+}
+
+const error = (text: string): ToolOutcome => ({ output: { error: text } });
+
+/** The answer for a message that already has a record: its state says it, whatever this call asked for. */
+function fromRecord(scope: Scope, draw: DrawScope, record: PictureRecord): ToolOutcome {
+  switch (record.state) {
+    case "stored":
+      // This run's own picture (a second call in the same reply): the first answer again, with the same number.
+      if (record.runId === scope.id && record.attachmentId !== null) return made(scope, record.attachmentId);
+      return error(IMAGE_NOT_MADE);
+    case "captured":
+      return { output: { note: IMAGE_ALREADY } };
+    case "refused": {
+      const words = refusalWords(record.refusalClass);
+      draw.note({ status: "refused", ...(words ? { category: words } : {}) });
+      return error(imageRefused(words));
+    }
+    case "failed":
+      draw.note({ status: "unavailable" });
+      return error(IMAGE_UNAVAILABLE);
+    default:
+      // `unknown`, `void`, `discarded` — and a record still open under another run: never asked for again by itself.
+      draw.note({ status: "not_made" });
+      return error(IMAGE_NOT_MADE);
+  }
+}
+
+/** The answer of a picture made: its number in the run (no message holds it yet, so the number cites nothing) and what to do with it. */
+function made(scope: Scope, attachmentId: string): ToolOutcome {
+  const ref = scope.refs.file(attachmentId, { conversationId: scope.conversationId, seq: 0 });
+  return { output: { ...(ref === null ? {} : { picture: ref }), note: IMAGE_MADE } };
+}
+
+/**
+ * One call of `generate_image` for `scope`'s reply. Never rejects for a call it cannot answer (`{ error }`, or `{ note }` for a picture
+ * an earlier reply already carried); a failure of the database rejects (the worker answers the model with its own error).
+ */
+export async function generateImageTool(deps: { pictures: Pictures | null | undefined; db: Db }, scope: Scope, input: { prompt?: unknown }, signal: AbortSignal): Promise<ToolOutcome> {
+  const p = deps.pictures;
+  const draw = scope.draw;
+  if (!p || !draw || typeof input.prompt !== "string") return error(UNUSABLE);
+  const prompt = cleanModelText(input.prompt);
+  if (prompt === "") return error(UNUSABLE);
+  const quotePoints = formatPoints(p.quote.pointsMicro);
+  // One picture per owner message: a message that has its record is answered from it, whatever is asked now.
+  const known = await recordFor(deps.db, { agentId: scope.agentId, conversationId: scope.conversationId, triggerSeq: draw.triggerSeq });
+  if (known !== null) return fromRecord(scope, draw, known);
+  // (Said, never cut: a description is sent whole or not at all.)
+  if (Array.from(prompt).length > PROMPT_MAX) return error(IMAGE_PROMPT_LONG);
+  if (vaultHit(prompt, draw.ownerText, await vaultItems(deps.db, scope.ownerId, scope.agentId))) {
+    p.log.info({ metric: "image_refused", by: "vault" }, "pictures: a description was refused before it left the service");
+    draw.note({ status: "vault" });
+    return error(IMAGE_VAULT);
+  }
+  const out = await drawPicture(p, {
+    run: { id: scope.id, ownerId: scope.ownerId, agentId: scope.agentId, conversationId: scope.conversationId },
+    triggerSeq: draw.triggerSeq,
+    subject: Array.from(cleanModelText(draw.ownerText).replace(/\s+/g, " ")).slice(0, 30).join(""),
+    prompt,
+    until: draw.until,
+    signal,
+    locked: draw.locked,
+  });
+  switch (out.kind) {
+    case "made":
+      draw.stored({ recordId: out.recordId, attachment: out.attachment });
+      return made(scope, out.attachment.id);
+    case "exists":
+      return fromRecord(scope, draw, out.record);
+    case "no_points": {
+      const now = p.now();
+      draw.note({
+        status: "no_points",
+        quote: quotePoints,
+        freeLeft: formatPoints(out.freeLeftMicro),
+        balance: formatPoints(out.balanceMicro),
+        resetsAt: nextSiteMidnight(now, p.config.siteTimezone).toISOString(),
+      });
+      return error(scope.place === "own" ? imageNoPoints(quotePoints) : IMAGE_NO_POINTS_GROUP);
+    }
+    case "refused": {
+      const words = refusalWords(out.category);
+      draw.note({ status: "refused", ...(words ? { category: words } : {}) });
+      return error(imageRefused(words));
+    }
+    case "unavailable":
+      draw.note({ status: "unavailable" });
+      return error(IMAGE_UNAVAILABLE);
+    case "not_made":
+      draw.note({ status: "not_made" });
+      return error(IMAGE_NOT_MADE);
+  }
+}

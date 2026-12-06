@@ -19,6 +19,7 @@ import {
   isAlbum,
   isAlbumFiles,
   MESSAGE_COLUMNS,
+  pictureNoteSchema,
   replyPictureOf,
   toStored,
   type AlbumFiles,
@@ -409,6 +410,11 @@ function toWire(
   if (msg.kind === "text") {
     // Only an Agent's reply carries these (postAsAgent); nobody can send them. Its reasoning only to whom it is for.
     if (withReasoning && typeof msg.body.reasoning === "string" && msg.body.reasoning !== "") wire.reasoning = msg.body.reasoning;
+    // What a picture that was not made came to (pictures in chat): to whom the reasoning is for — the owner of the Agent that sent it.
+    if (withReasoning && msg.body.pictureNote !== undefined) {
+      const note = pictureNoteSchema.safeParse(msg.body.pictureNote);
+      if (note.success) wire.pictureNote = note.data;
+    }
     if (msg.body.stopped === true) wire.stopped = true;
     if (msg.body.ack === true) wire.ack = true;
     if (msg.body.truncated === true) wire.truncated = true;

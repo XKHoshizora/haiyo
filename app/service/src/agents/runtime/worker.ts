@@ -444,7 +444,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     shutdown.addEventListener("abort", onShutdown, { once: true });
     if (shutdown.aborted) abort("shutdown");
     try {
-      return { outcome: await untilAborted(port.tool(run, toolCall, controller.signal), controller.signal), interrupted: null };
+      return { outcome: await untilAborted(port.tool(run, toolCall, controller.signal, deadline), controller.signal), interrupted: null };
     } catch (err) {
       const reason = why as Interruption | "slow" | null;
       if (reason === null) log.error({ runId: run.id, tool: toolCall.name, failure: err instanceof Error ? err.name : typeof err }, "agent run: a tool failed");
@@ -513,6 +513,12 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     looked: LookupFields = {},
     trace: readonly ToolTrace[] = [],
     answered: Answered = {},
+    /**
+     * A tool call of the reply stored something its post delivers by itself (`ToolOutcome.carries`: a picture): wherever the reply
+     * would end with nothing posted — a failed or cut last call, the far ceiling, a stop or an answer with no words — it is posted
+     * with whatever it said (`carried`), and ends `done` (`stopped` for a stop).
+     */
+    carrying = false,
   ): Promise<void> {
     const { finished, failure, why } = last;
     // The service is closing: nothing is posted, and the run is ended here as recovery would end it (no charge).
@@ -522,17 +528,32 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     }
     out.end();
     const failed = (end: RunEnd) => finish(run, end, usage, failedFallback);
+    /**
+     * What a reply that carries something posts where it would otherwise post nothing: what it said so far (maybe nothing), as cut —
+     * settled on what its calls reported (`failedFallback`: a failed call counts only that). True when it was posted (the run is
+     * finished); false when the post found nothing to show after all, and the reply ends as it would have.
+     */
+    const carried = async (stopped: boolean): Promise<boolean> => {
+      if (!carrying) return false;
+      // (Cut: its last call failed, was cut off or ran out of time — not a stop, and not an answer that simply had no words.)
+      const cut = !stopped && (failure !== null || finished === null || finished.truncated);
+      const posted = await post(run, { text: cleanModelText(out.text), reasoning: cleanModelText(out.reasoning), stopped, truncated: cut, ...looked, ...answered });
+      if (posted === "empty") return false;
+      await finish(run, ended(posted, { status: stopped ? "stopped" : "done" }), usage, stopped ? fallback : failedFallback);
+      return true;
+    };
     // Tagged passing or not by THE classifier (port.ts `passingEnding`), with the upstream's status when it answered one.
     if (failure !== null) {
+      if (await carried(false)) return;
       const ending = { kind: "upstream" as const, code: failure, ...(last.status === undefined ? {} : { status: last.status }), progress: last.progress === true };
       return failed(failedEnd(failure, ending, last.status === undefined ? {} : { upstreamStatus: last.status }));
     }
     // The upstream ended the stream without its finish (cut off midway).
-    if (finished === null && why === null) return failed(failedEnd("provider_unavailable", { kind: "cut", progress: last.progress === true }));
+    if (finished === null && why === null) return (await carried(false)) ? undefined : failed(failedEnd("provider_unavailable", { kind: "cut", progress: last.progress === true }));
     // The far ceiling ended it (`last.ceiling`: a reply whose model may think): ALWAYS the failure `took_too_long`, whatever
     // it had produced — thinking alone, or half an answer after half an hour, is no reply. As with any failed reply,
     // what it had said is discarded and nothing is posted; its owner has 重试 (never tried again by itself).
-    if (finished === null && why === "timeout" && last.ceiling === true) return failed(failedEnd("took_too_long", { kind: "timeout", progress: last.progress === true }));
+    if (finished === null && why === "timeout" && last.ceiling === true) return (await carried(false)) ? undefined : failed(failedEnd("took_too_long", { kind: "timeout", progress: last.progress === true }));
 
     const text = cleanModelText(out.text);
     const reasoning = cleanModelText(out.reasoning);
@@ -542,7 +563,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // (`AgentPort.emit`).
     if (finished === null && why === "stop") {
       // Stopped by its owner (or by a pause or delete, which `post` and `finish` find out): what was said so far.
-      if (!said) return finish(run, { status: "stopped" }, usage, fallback);
+      if (!said) return (await carried(true)) ? undefined : finish(run, { status: "stopped" }, usage, fallback);
       const posted = await post(run, { text, reasoning, stopped: true, truncated: false, ...looked, ...answered });
       // All it said was inside a persona block it never finished (in a group, also: it only thought, or said only the
       // mark and labels): as a stop with nothing said.
@@ -558,7 +579,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
         : finished === null
           ? failedEnd("took_too_long", { kind: "timeout", progress: last.progress === true })
           : failedEnd("provider_unavailable", { kind: "nothing" });
-    if (!said) return failed(nothing());
+    if (!said) return (await carried(false)) ? undefined : failed(nothing());
     const toolCalls = finished !== null && trace.length > 0 ? { toolCalls: trace } : {};
     const posted = await post(run, { text, reasoning, stopped: false, truncated: finished === null || finished.truncated, ...looked, ...toolCalls, ...answered });
     // All it said was inside a persona block that a limit cut off (in a group, also: it only thought, or said only the
@@ -775,6 +796,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let worked = false;
     /** The reply's acknowledgement was posted, or an earlier attempt's stands (`ToolRun.acknowledged`): no later round's text is. */
     let acknowledged = bounds.acknowledged === true;
+    /** A tool call stored something the reply's post delivers by itself (`ToolOutcome.carries`): it is posted however it ends. */
+    let carrying = false;
     /** What the tools that ran looked up, for the reply's message. */
     const looked = new LookedUp();
     /** What the reply's status says now: the kind of the tool that is running, or nothing. */
@@ -922,7 +945,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
           tally.garbled++;
           output = { error: UNUSABLE };
         } else {
-          const admitted = guard.admit(toolCall);
+          const counted = guard.admit(toolCall);
+          // A tool that answers its own repeats is handed them (`ToolRun.repeatsToTool`); its count still holds.
+          const admitted = counted === "repeat" && bounds.repeatsToTool?.includes(toolCall.name) === true ? "run" : counted;
           if (admitted === "repeat") {
             tally.repeats++;
             output = { note: REPEATED };
@@ -947,6 +972,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               tally.failed++;
               output = { error: UNUSABLE };
             } else {
+              if (ran.outcome.carries === true) carrying = true;
               const framing = estimateTokens(JSON.stringify({ id: toolCall.id, name: toolCall.name, output: "" }), toolRatio);
               try {
                 output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, weightWithin(Math.max(0, left - framing), toolRatio)));
@@ -1025,7 +1051,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // A card that came bare is asked once more for its words, with no tools (`withOwnWords`).
     if (ending.noAnswer === undefined && (await withOwnWords(run, prepared, ordinary, out, ending.last, meter, shutdown))) progress = true;
     const estimate = meter.estimated();
-    return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed });
+    return conclude(run, out, { ...ending.last, progress }, meter.usage(), estimate, estimate, ending.noAnswer, looked.fields(), trace, replayed ? {} : { replayed }, carrying);
   }
 
   function track(run: RunTicket): Promise<void> {

@@ -926,6 +926,25 @@ export async function ownerWroteACall(q: Queryable, runId: string): Promise<bool
   return rows[0]?.wrote === true;
 }
 
+/**
+ * The newest call run `runId` answers that its Agent's owner WROTE (`ownerWroteACall`'s rule, in one statement: the run the owner's own,
+ * the message the owner's — never a relay, never someone else's call the owner retried), with its text: null when it answers none.
+ * Pictures in chat (design 2026-12-07 §4): what a reply may draw for — its seq is the picture's key (one per owner message, the same
+ * for a retry of the run: a retry keeps its assignment), its text what releases a vault note the owner typed. Reads only.
+ */
+export async function ownerCallOf(q: Queryable, runId: string): Promise<{ seq: number; text: string } | null> {
+  const { rows } = await q.query<{ seq: string; text: string | null }>(
+    `select m.seq::text as seq, m.body ->> 'text' as text
+       from agent_runs r
+       join messages m on m.conversation_id = r.conversation_id and m.seq = any(coalesce(r.call_seqs, array[r.covers_seq]))
+      where r.id = $1 and r.lane = 'own' and m.seq <= r.covers_seq and m.sender_id = r.owner_id and m.kind in ('text', 'file')
+      order by m.seq desc
+      limit 1`,
+    [runId],
+  );
+  return rows[0] ? { seq: Number(rows[0].seq), text: rows[0].text ?? "" } : null;
+}
+
 /** The model of Agent `agentId` as its `agents` row says now (`agentModelOf`); null for none, or no such Agent. */
 async function modelOfAgent(q: Queryable, agentId: string): Promise<AgentRow["model"]> {
   const { rows } = await q.query<Parameters<typeof agentModelOf>[0]>(

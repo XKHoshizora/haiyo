@@ -293,6 +293,17 @@ export type AlbumCoverage = z.infer<typeof albumCoverageSchema>;
 export const attachmentCoverageSchema = z.array(albumCoverageSchema);
 export type AttachmentCoverage = z.infer<typeof attachmentCoverageSchema>;
 
+/**
+ * What an Agent's owner alone is shown of a picture that was not made (stored in the reply's body as `pictureNote`, written by the
+ * tool: agents/tools/image.ts, which re-exports this).
+ */
+export const pictureNoteSchema = z.union([
+  z.object({ status: z.enum(["vault", "unavailable", "not_made"]) }),
+  z.object({ status: z.literal("no_points"), quote: z.string(), freeLeft: z.string(), balance: z.string(), resetsAt: z.string() }),
+  z.object({ status: z.literal("refused"), category: z.string().optional() }),
+]);
+export type PictureNote = z.infer<typeof pictureNoteSchema>;
+
 /** A count: an integer, 0 or more. */
 const count = () => z.number().int().min(0);
 /**
@@ -537,6 +548,14 @@ const wireShape = {
    * `agent_runs.attachment_coverage`, design §6.4). Shown as one quiet line under the reply.
    */
   coverage: coverageWireSchema.optional(),
+  /**
+   * An Agent's reply, to the Agent's owner only (absent for everyone else): a picture its run was asked for was NOT made, and why —
+   * the fact alone, as the service recorded it with the reply (agents/tools/image.ts `PictureNote`; pictures in chat, design 2026-12-07
+   * §3): `vault` (the description held a locked note and was not sent), `no_points` (with the quote, what was left of the day's free
+   * allowance and the balance, in points, and when the allowance resets), `refused` (the vendor refused it; `category` when known),
+   * `unavailable`, `not_made`.
+   */
+  pictureNote: pictureNoteSchema.optional(),
   /** An Agent's reply that proposed a persona (agents/persona.ts): shown to the Agent's owner only. */
   proposal: z
     .object({

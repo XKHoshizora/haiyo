@@ -18,12 +18,15 @@ import { SEARCH_WEB, searchWebTool, webSpec } from "./web/tool.ts";
 import type { ErrandsDeps } from "../../errands/seams.ts";
 import { ASK_AGENT, askAgentTool, askSpec } from "./ask.ts";
 import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
+import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageSpec, type DrawScope } from "./image.ts";
+import type { Pictures } from "../../images/pipeline.ts";
 
 export { ASK_AGENT } from "./ask.ts";
 export { CURRENT_TIME } from "./clock.ts";
 export { READ_FILE } from "./file.ts";
 export { SEARCH_MESSAGES } from "./search.ts";
 export { SEARCH_WEB } from "./web/tool.ts";
+export { GENERATE_IMAGE } from "./image.ts";
 
 /**
  * The three tools a reply may be offered (README "Agents and runs", Tools in a reply; plan Task 6): `search_messages`
@@ -82,6 +85,11 @@ export interface RunScope extends RunTicket {
    * The tool itself records nothing. Absent: no credit is returned.
    */
   readonly creditsFiles?: true;
+  /**
+   * Pictures in chat (image.ts `generate_image`): a run offered the tool — the owner's message it may draw for and the run's hands
+   * (port-impl.ts `tool`). Absent for every other run: a call of the tool is then unusable.
+   */
+  readonly draw?: DrawScope;
 }
 
 export interface ToolDeps {
@@ -108,6 +116,12 @@ export interface ToolDeps {
    * whatever `begin` says (`where.ask`).
    */
   errands?: ErrandsDeps;
+  /**
+   * Pictures in chat (app `Deps.pictures`, images/pipeline.ts): the pipeline, when the site can draw (`IMAGES.enabled` and one picture
+   * priced). None (the default): no run is offered `generate_image`, whatever `begin` says (`where.draw`), and nothing a run is offered
+   * or told differs from before.
+   */
+  pictures?: Pictures | null;
 }
 
 /** What a search was asked, as it ran: the words (cleaned) and the filters (null: none). */
@@ -215,6 +229,8 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
       return searchOwnWords(deps, scope, input as { query: string }, signal);
     case CONSULT_OWNER:
       return consultOwnerTool(deps.errands, scope, input);
+    case GENERATE_IMAGE:
+      return generateImageTool({ pictures: deps.pictures, db: deps.db }, scope, input as { prompt?: unknown }, signal);
     case SEARCH_WEB:
       if (!deps.webEngine || !webSlots) return { output: { error: UNUSABLE } };
       return searchWebTool(
@@ -289,15 +305,22 @@ export function createToolbox(deps: ToolDeps): Toolbox {
         return known;
       };
       const asking = ask ? { ask: true as const } : {};
-      if (web === null) return { tools: withConsult(toolSpecs({ place: where.place, ask, ...file })), perTool, kinds: kinds(), ...asking };
+      // Pictures in chat: `generate_image`, last, where `begin` found the reply answers a message its owner wrote (`where.draw`) and the
+      // site can draw (`deps.pictures`) — never in an errand's answer. Its repeats are its own to answer (`repeatsToTool`).
+      const drawing = where.draw === true && deps.pictures != null && where.errand === undefined;
+      const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(offer: T) =>
+        drawing
+          ? { ...offer, tools: [...offer.tools, imageSpec], perTool: { ...offer.perTool, [GENERATE_IMAGE]: IMAGE_PER_REPLY }, kinds: { ...offer.kinds, [GENERATE_IMAGE]: "image" as const }, draw: true as const, repeatsToTool: [GENERATE_IMAGE] }
+          : offer;
+      if (web === null) return withDraw({ tools: withConsult(toolSpecs({ place: where.place, ask, ...file })), perTool, kinds: kinds(), ...asking });
       const offered = where.web === true;
-      return {
+      return withDraw({
         tools: withConsult(toolSpecs({ place: where.place, web: offered, ask, ...file })),
         perTool: offered ? { ...perTool, [SEARCH_WEB]: web.perReply } : perTool,
         kinds: offered ? { ...kinds(), [SEARCH_WEB]: "web" as const } : kinds(),
-        web: offered ? "offered" : "unavailable",
+        web: offered ? ("offered" as const) : ("unavailable" as const),
         ...asking,
-      };
+      });
     },
     run,
   };
