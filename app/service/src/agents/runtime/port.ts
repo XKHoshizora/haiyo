@@ -117,8 +117,11 @@ export interface ToolOutcome {
    * The reply now CARRIES something of its own that its post delivers whatever it goes on to say (pictures in chat, design 2026-12-07
    * §5: a stored picture is a reply by itself): from here on a reply that ends with no words — stopped, out of time, its last call
    * failed or cut — is still posted (`AgentPort.post` with what it said, maybe nothing) and ends `done` or `stopped`, never dropped.
+   * `"note"`: what it carries is only the owner's note of a picture that was not made (image fix round, finding 14a) — posted alone
+   * where the post may carry it (the owner's own conversation) when the reply ends with an answer that has no words or is stopped; a
+   * reply that FAILS (its last call failed, was cut off or ran out of time) still fails, and keeps its 重试.
    */
-  carries?: true;
+  carries?: true | "note";
 }
 
 /**

@@ -61,6 +61,14 @@ describe("the request", () => {
     expect(JSON.stringify(lines)).not.toMatch(/zq7/);
   });
 
+  it("a usage that reports output tokens alone still keeps them (what a picture's price is measured from); one with neither has none", async () => {
+    const only = engineWith(() => json(200, { created: 1, data: [{ b64_json: PNG.toString("base64") }], usage: { output_tokens: 272 } }));
+    expect(await only.draw()).toMatchObject({ kind: "made", usage: { outputTokens: 272 } });
+    expect(only.lines[0]).toMatchObject({ outputTokens: 272 });
+    const none = await engineWith(() => json(200, { created: 1, data: [{ b64_json: PNG.toString("base64") }], usage: {} })).draw();
+    expect(none.kind === "made" && none.usage).toBeFalsy();
+  });
+
   it("a base address with a trailing slash posts to the same place; the configured quality and size go out as set", async () => {
     const { draw, calls } = engineWith(() => made(), { baseUrl: "https://proxy.example.test/v1/", quality: "max", size: "1536x1024" });
     await draw();

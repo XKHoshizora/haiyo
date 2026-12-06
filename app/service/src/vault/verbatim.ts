@@ -112,3 +112,31 @@ export function guardHit(text: string, items: ReadonlyArray<GuardedText>): boole
   }
   return false;
 }
+
+/**
+ * The verbatim guard with what someone typed released PIECE BY PIECE (pictures in chat, design 2026-12-07 §7; the image fix round,
+ * finding 4): true when `text` shares with any item something `guardHit` refuses — a run of 6 CJK characters or 7 digits, 3 Latin words
+ * in a row, a date (month-day), a number of 4 digits or more — that `typed` does not itself contain. Typing one fact of a note releases
+ * that fact, never the rest of the note. Pure; `guardHit`, and the errands that use it, are not changed by it.
+ */
+export function guardHitBeyond(text: string, typed: string, items: ReadonlyArray<GuardedText>): boolean {
+  const form = compared(text);
+  const typedForm = compared(typed);
+  const runs = [...windows(form, CJK_RUN, CJK_RUN_MIN), ...windows(form, DIGIT_RUN, DIGIT_RUN_MIN)].filter((w) => !typedForm.includes(w));
+  const typedLatin = new Set(latinRuns(queryForm(typed), LATIN_RUN_MIN));
+  const latin = latinRuns(queryForm(text), LATIN_RUN_MIN).filter((r) => !typedLatin.has(r));
+  const typedDates = datesOf(typed).dates;
+  const textDates = [...datesOf(text).dates].filter((d) => !typedDates.has(d));
+  for (const item of items) {
+    const itemForm = compared(item.text);
+    if (runs.some((w) => itemForm.includes(w))) return true;
+    if (latin.length > 0) {
+      const itemLatin = new Set(latinRuns(queryForm(item.text), LATIN_RUN_MIN));
+      if (latin.some((r) => itemLatin.has(r))) return true;
+    }
+    const { dates, rest } = datesOf(item.text);
+    if (textDates.some((d) => dates.has(d))) return true;
+    for (const n of rest.match(/[0-9]+/g) ?? []) if (n.length >= NUMBER_MIN && form.includes(n) && !typedForm.includes(n)) return true;
+  }
+  return false;
+}

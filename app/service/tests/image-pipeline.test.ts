@@ -206,6 +206,27 @@ describe("no picture: the record is closed, the reservation released, nothing le
       expect(await pending()).toBe(0);
     }
   });
+
+  it("the storing transaction committed but its answer was lost (the connection dropped at COMMIT): the file is NOT deleted under the stored record — the picture is the one made", async () => {
+    const w = await world("ip_lost_ack");
+    const { p } = pictures(fakeEngine({ kind: "made", bytes: await plainPng(64, 64) }).engine);
+    const base = request(w);
+    let calls = 0;
+    const lostAck: DrawRequest["locked"] = async (fn) => {
+      const out = await base.locked(fn);
+      // The second transaction is the store: it committed, and the caller hears an error instead of its answer.
+      if (++calls === 2) throw Object.assign(new Error("Connection terminated unexpectedly"), { code: undefined });
+      return out;
+    };
+    const out = await drawPicture(p, { ...base, locked: lostAck });
+    const record = await recordOf(w);
+    expect(record).toMatchObject({ state: "stored" });
+    const rows = await attachmentsOf(w);
+    expect(rows).toHaveLength(1);
+    // Its bytes are still there: a later post (or recovery) that charges for it delivers a real picture.
+    expect((await bytesOf(rows[0].blob_key)).length).toBe(rows[0].size);
+    expect(out).toEqual({ kind: "made", recordId: record!.id, attachment: { id: rows[0].id, name: PICTURE_NAME, size: rows[0].size, inline: true, mime: "image/webp" } });
+  });
 });
 
 describe("nothing is reserved and the vendor is not asked", () => {

@@ -206,9 +206,19 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       return ref;
     });
   } catch (err) {
-    await discardBlob(p, blobKey, blobLog);
     const gone = err instanceof RunNotRunning || err instanceof NotStorable;
-    if (!gone) p.log.error({ failure: err instanceof Error ? err.name : typeof err, code: (err as { code?: string }).code }, "pictures: the picture could not be stored");
+    if (!gone) {
+      // An error from the database may have come after its COMMIT (the answer lost with the connection): the record is then `stored`
+      // under this very file, which must not be deleted — a later post or recovery charges for it. Asked once; not known, the file is
+      // left to the pending-blob sweep, which never deletes a blob an attachment names.
+      const after = await recordFor(p.db, key).catch(() => undefined);
+      if (after?.state === "stored" && after.attachmentId !== null && after.id === record.id) {
+        return { kind: "made", recordId: record.id, attachment: { id: after.attachmentId, name: PICTURE_NAME, size: still.data.length, inline: true, mime: still.mime } };
+      }
+      p.log.error({ failure: err instanceof Error ? err.name : typeof err, code: (err as { code?: string }).code }, "pictures: the picture could not be stored");
+      if (after === undefined) return { kind: "unavailable" };
+    }
+    await discardBlob(p, blobKey, blobLog);
     return gone ? end("unknown", { kind: "not_made" }) : end("failed", { kind: "unavailable" });
   }
   p.log.info({ metric: "image_generation", model: p.quote.model, outcome: "stored", ms: Date.now() - started, bytes: still.data.length, width: still.width, height: still.height }, "pictures: a picture was made and stored");

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
-import { api, signUp, type Actor } from "./helpers/actors.ts";
+import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
@@ -62,6 +62,35 @@ describe("the Agent's earlier picture in a later turn", () => {
       expect(all).not.toContain("SECRET-PROMPT");
     });
   }
+
+  it("in a group, a member who joined after the owner's message reads the label WITHOUT that message's words: its file number alone", async () => {
+    const owner = await signUp(app, "ic_g_owner");
+    const member = await signUp(app, "ic_g_member");
+    const late = await signUp(app, "ic_g_late");
+    await grant(db, owner.id, 100_000_000n);
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "简短地回答。", handle: "drawer" });
+    const g = await group(app, owner, "画画组", [member, await signUp(app, "ic_g_third")]);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    await say(owner, g, "@drawer 画我家的猫咪小橘子");
+    const trigger = Number((await db.query<{ seq: string }>("select max(seq)::text as seq from messages where conversation_id = $1 and sender_id = $2", [g, owner.id])).rows[0]!.seq);
+    // (Someone speaks before the reply: the late member's history then starts with a person's turn, as a model call must.)
+    await say(member, g, "好期待");
+    gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "an orange cat" } }]);
+    gateway.reply("画好了。");
+    await app.agentWorker.runOnce();
+    const reply = (await db.query<{ seq: string; run: string }>("select m.seq::text as seq, m.client_txn as run from messages m where m.conversation_id = $1 and m.sender_id = $2 and m.body ? 'attachment'", [g, agent.id])).rows[0]!;
+    // The late member's history starts after the owner's message, before the reply; and the reply's run answers a later call too (as when
+    // an Agent's relay is folded into the owner's queued run): its reply is in the late member's history, the owner's message is not.
+    await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) values ($1, $2, 'speaker', $3)", [g, late.id, trigger]);
+    await db.query("update agent_runs set covers_seq = $2 where id = $1", [reply.run, Number(reply.seq)]);
+    await say(late, g, "@drawer 你好");
+    gateway.reply("你好。");
+    await app.agentWorker.runOnce();
+    const call = gateway.calls.at(-1)!;
+    const all = JSON.stringify(call.messages);
+    expect(all).not.toContain("小橘子");
+    expect(all).toMatch(/\[图片 〔f\d+〕：你画的一张图\]/);
+  });
 
   it("a picture alone (no words) is still a turn of the Agent's: its label", async () => {
     const owner = await signUp(app, "ic_alone");

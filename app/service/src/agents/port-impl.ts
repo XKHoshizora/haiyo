@@ -3013,7 +3013,7 @@ export class DbAgentPort implements AgentPort {
     if (!box || !flags?.tools) return Promise.reject(new Error("no tool is offered to this run"));
     // Pictures in chat (tools/image.ts): `generate_image` for a reply offered it — the owner's message it draws for, the worker's
     // deadline, its transactions under the run's locks (`lockRun`), and where a stored picture and the owner's note are kept for the
-    // post (`RunFlags.picture`, `pictureNote`). Its outcome says the reply now carries a picture (`ToolOutcome.carries`).
+    // post (`RunFlags.picture`, `pictureNote`). Its outcome says the reply now carries a picture or that note (`ToolOutcome.carries`).
     if (call.name === GENERATE_IMAGE) {
       const drawFor = flags.tools.draw;
       if (drawFor === undefined) return Promise.resolve({ output: { error: UNUSABLE } });
@@ -3034,7 +3034,11 @@ export class DbAgentPort implements AgentPort {
         },
       };
       const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, draw: drawScope };
-      return box.run(scope, call, signal).then((out) => (flags.picture !== undefined ? { ...out, carries: true as const } : out));
+      // (Carried too, as `"note"`: the owner's note of a picture not made — a reply that then says nothing, or is stopped, still delivers
+      // it to its owner; `postAsAgent` decides where it may go alone: their own conversation.)
+      return box.run(scope, call, signal).then((out) =>
+        flags.picture !== undefined ? { ...out, carries: true as const } : flags.pictureNote !== undefined ? { ...out, carries: "note" as const } : out,
+      );
     }
     const { shown, ownerAsked, guard } = flags.tools;
     // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`) —
@@ -3332,7 +3336,7 @@ export class DbAgentPort implements AgentPort {
       const routed = !routable || (step !== undefined && step.verdict !== "clean") ? undefined : await this.routedPost(run, flags, as, step?.text ?? turnText(reply, mark));
       const posted = await this.deps.db.tx(async (t) => {
         // (Pictures in chat: the picture its tool call stored goes with the reply, captured in this transaction — never with an acknowledgement.)
-        const carried = as === "reply" && flags?.picture ? { ...flags.picture, config: this.deps.config, now: this.now() } : undefined;
+        const carried = as === "reply" && flags?.picture ? { ...flags.picture, config: this.deps.config, now: () => this.now() } : undefined;
         const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step, routed, carried);
         // The final reply (never the acknowledgement) finalises the run's record in its own transaction (design 2026-12-01 §6.4): what
         // `read_file` reached in this run folded in (`withReads`). Only a run that read a file of it pays the statement.

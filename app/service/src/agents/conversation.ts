@@ -306,13 +306,14 @@ export interface AgentReply extends LookupFields {
 /**
  * The picture a reply carries to its post (pictures in chat, design 2026-12-07 §5, §6): the record the run's tool call stored
  * (images/records.ts) and its unlinked attachment, as the port kept them (port-impl.ts `RunFlags.picture`), with what its capture
- * needs — the allowance's size and the site's day (`config`), and the moment of the post (`now`: the day whose allowance pays).
+ * needs — the allowance's size and the site's day (`config`), and the clock of the post (`now`: read by the capture under its locks,
+ * so the day whose allowance pays is the site day AT CAPTURE, however long the post waited for them).
  */
 export interface CarriedPicture {
   recordId: string;
   attachment: AttachmentRef;
   config: Pick<Config, "freeDailyMicro" | "siteTimezone">;
-  now: Date;
+  now: () => Date;
 }
 
 /**
@@ -597,8 +598,11 @@ export async function postAsAgent(
   // carries nothing: the reply is posted as one without a picture.
   const carried = picture !== undefined && !ack && claim === null && !social ? await lockStored(t, picture.recordId, picture.attachment.id) : null;
   // In a group a reply with no visible text shows its members nothing, whatever it thought: nothing is posted. In its own
-  // conversation a proposal is something to show (its card), with no text. A reply that carries a picture is posted whatever it says.
-  if (!hasVisibleText(text) && proposalId === null && carried === null && (!own || automatic || !hasVisibleText(reasoning))) return null;
+  // conversation a proposal is something to show (its card), with no text. A reply that carries a picture is posted whatever it says;
+  // so is, in its own conversation (its owner its only reader), one with the owner's note of a picture not made — no words put in the
+  // Agent's mouth: the note alone, which the owner alone is sent.
+  const noted = own && !ack && claim === null && reply.pictureNote !== undefined;
+  if (!hasVisibleText(text) && proposalId === null && carried === null && !noted && (!own || automatic || !hasVisibleText(reasoning))) return null;
   // Milestone 2, R2 (D6): a lifted step posts only the very text its checks were run on (`turnText`, the same rules); any other → nothing
   // posted, marked as a moved basis (`notes_changed`: regenerated once, port-impl.ts `errandAfterEnd`).
   if (step !== undefined && claim !== null && text !== step.text) {
@@ -688,7 +692,8 @@ export async function postAsAgent(
   Object.assign(body, citedFields(text, placed.cites, refs, read.mentions ?? []));
   const message = await insertMessage(t, conversationId, agentId, "text", body, runId, read);
   // Its picture, captured HERE, in the transaction that stores the message: the attachment linked to it and the quote charged, once
-  // (images/records.ts `capture`). Anything that fails from here on rolls the message back with the charge.
+  // (images/records.ts `capture`), on the site day the capture reads from the post's clock under its locks. Anything that fails from here
+  // on rolls the message back with the charge.
   if (carried !== null && picture !== undefined) await capture(t, picture.config, carried.id, message.id, picture.now);
   // (P4, N3: X's post on a person thread carries the errand's tag, as its opening did.)
   if (claim?.person === true) {

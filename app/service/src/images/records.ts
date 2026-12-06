@@ -1,4 +1,4 @@
-import { applyLedger, siteDay } from "../accounts/store.ts";
+import { applyLedger, lockAccount, siteDay } from "../accounts/store.ts";
 import type { BlobStore } from "../attachments/blob.ts";
 import { linkAttachment, retireOrphan } from "../attachments/store.ts";
 import type { Config } from "../config.ts";
@@ -242,18 +242,29 @@ export async function lockStored(t: Tx, id: string, attachmentId: string): Promi
 /**
  * Captures the stored record `id` for message `messageId`, in the transaction that inserted that message (the run's conversation
  * and Agent rows are held by the post): links the attachment to the message, locks the run's row and then the owner's account, and
- * charges exactly `reserved_micro` as the pool charges a covered `AB` part (pool.ts `settle`): the allowance of the site day `now`
- * is in first — what is spare of it beside the old code's open rows — then the balance, which may go below zero. `free_usage` and
+ * charges exactly `reserved_micro` as the pool charges a covered `AB` part (pool.ts `settle`): the allowance of the site day AT CAPTURE
+ * — `now`, or when it is a clock (a post's) the clock read once the owner's account row is locked, so a post that waited for its locks
+ * across midnight charges the new day — is in first, what is spare of it beside the old code's open rows; then the balance, which may
+ * go below zero. `free_usage` and
  * `balance_ledger` (reason `usage`, no usage record, note `image:<id>`) are written; the record keeps both amounts and is
  * `captured`. Throws `PictureNotStored`, changing nothing, when the record is not `stored`; throws when the attachment was linked
  * already — either way the caller's transaction rolls back, message and all.
  */
-export async function capture(t: Tx, config: Pick<Config, "freeDailyMicro" | "siteTimezone">, id: string, messageId: string, now: Date): Promise<{ freeMicro: bigint; balanceMicro: bigint }> {
+export async function capture(
+  t: Tx,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone">,
+  id: string,
+  messageId: string,
+  clock: Date | (() => Date),
+): Promise<{ freeMicro: bigint; balanceMicro: bigint }> {
   const { rows } = await t.query<Row>(`select ${COLUMNS()} from image_generations where id = $1 for update`, [id]);
   const record = rows[0] ? toRecord(rows[0]) : null;
   if (record === null || record.state !== "stored" || record.attachmentId === null) throw new PictureNotStored(id);
   if (!(await linkAttachment(t, record.attachmentId, messageId))) throw new Error(`picture ${id}: its attachment is already linked`);
   if (record.runId !== null) await t.query("select 1 from agent_runs where id = $1 for update", [record.runId]);
+  // (The account row first, then the clock: `lockPots` locks it again, which a transaction holding it passes at once.)
+  if (typeof clock === "function") await lockAccount(t, record.ownerId);
+  const now = typeof clock === "function" ? clock() : clock;
   const { pots } = await lockPots(t, config, record.ownerId, now);
   const mine: Part = { run: pictureKey(id), cls: "AB", promised: record.reservedMicro, over: 0n };
   // Everything else promised on the pots: every running reply's hold (this record's own run's too) and every other open picture.
@@ -359,16 +370,17 @@ export async function recentPictures(q: Queryable, ownerId: string, since: Date)
 
 /**
  * What the captured pictures among attachments `ids` cost, by attachment id (micro-points, the allowance and the balance), and whose
- * Agent drew each: what a reply's `via` says of its picture to that Agent's owner (messages/read.ts).
+ * Agent drew each: what a reply's `via` says of its picture to that Agent's owner (messages/read.ts). With each, its `subject` and the
+ * owner's message it was taken from (`triggerSeq`): a reader that may not see that message is never given its subject (agents/context.ts).
  */
-export async function picturesByAttachment(q: Queryable, ids: readonly string[]): Promise<Map<string, { ownerId: string; pointsMicro: bigint; subject: string }>> {
-  const out = new Map<string, { ownerId: string; pointsMicro: bigint; subject: string }>();
+export async function picturesByAttachment(q: Queryable, ids: readonly string[]): Promise<Map<string, { ownerId: string; pointsMicro: bigint; subject: string; triggerSeq: number }>> {
+  const out = new Map<string, { ownerId: string; pointsMicro: bigint; subject: string; triggerSeq: number }>();
   if (ids.length === 0) return out;
-  const { rows } = await q.query<{ attachment_id: string; owner_id: string; points: string; subject: string }>(
-    "select attachment_id, owner_id, (free_micro + balance_micro)::text as points, subject from image_generations where attachment_id = any($1::uuid[]) and state = 'captured'",
+  const { rows } = await q.query<{ attachment_id: string; owner_id: string; points: string; subject: string; trigger_seq: string }>(
+    "select attachment_id, owner_id, (free_micro + balance_micro)::text as points, subject, trigger_seq::text as trigger_seq from image_generations where attachment_id = any($1::uuid[]) and state = 'captured'",
     [ids],
   );
-  for (const r of rows) out.set(r.attachment_id, { ownerId: r.owner_id, pointsMicro: BigInt(r.points), subject: r.subject });
+  for (const r of rows) out.set(r.attachment_id, { ownerId: r.owner_id, pointsMicro: BigInt(r.points), subject: r.subject, triggerSeq: Number(r.trigger_seq) });
   return out;
 }
 

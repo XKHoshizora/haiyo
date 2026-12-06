@@ -6,7 +6,7 @@ import { recordFor, type PictureRecord } from "../../images/records.ts";
 import type { AttachmentRef, PictureNote } from "../../messages/model.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { cleanModelText } from "../../schemas.ts";
-import { guardHit, type GuardedText } from "../../vault/verbatim.ts";
+import { guardHitBeyond, type GuardedText } from "../../vault/verbatim.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import type { RunRefs } from "./refs.ts";
@@ -21,8 +21,9 @@ import type { RunRefs } from "./refs.ts";
  *    in the same reply, in an automatic retry, in the owner's 重试 — is answered from that record, whatever its prompt, and nothing is
  *    sent to the vendor again.
  *  - Before anything is reserved or sent, the prompt is held to the owner's vault (`vaultHit`): the pure verbatim guard
- *    (vault/verbatim.ts) over the owner's vault notes and this Agent's — a note is let through only when the owner's own triggering
- *    message itself says it (the owner typed it). A paraphrase of a vault note is NOT caught: no judge is asked.
+ *    (vault/verbatim.ts `guardHitBeyond`) over the owner's vault notes and this Agent's — only what the owner's own triggering message
+ *    itself contains is let through (the owner typed it), piece by piece: typing one fact of a note releases that fact, not the rest of
+ *    the note. A paraphrase of a vault note is NOT caught: no judge is asked.
  *  - What the owner alone is told of a picture that was not made (`PictureNote`): kept with the reply and sent to them only.
  *
  * Nothing here logs the prompt, the owner's message, a note or the vendor's answer.
@@ -113,12 +114,12 @@ export async function vaultItems(db: Pick<Db, "query">, ownerId: string, agentId
 }
 
 /**
- * Whether `prompt` carries something of a vault note the owner did not say in `ownerText`: an item the owner's own triggering message
- * hits is released (the owner typed it: the errands' `typed`); the prompt is then held to the rest (`guardHit`). Pure.
+ * Whether `prompt` carries something of a vault note the owner did not say in `ownerText`: only what the owner's own triggering message
+ * itself contains is released — piece by piece (`guardHitBeyond`), never the whole note one typed fact of it matches — and anything else
+ * of a note in the prompt is still a hit. Pure.
  */
 export function vaultHit(prompt: string, ownerText: string, items: readonly GuardedText[]): boolean {
-  const unreleased = items.filter((item) => !guardHit(ownerText, [item]));
-  return guardHit(prompt, unreleased);
+  return guardHitBeyond(prompt, ownerText, items);
 }
 
 const error = (text: string): ToolOutcome => ({ output: { error: text } });

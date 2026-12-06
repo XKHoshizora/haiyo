@@ -20,7 +20,8 @@
 export const DECODED_MAX_BYTES = 20 * 1024 * 1024;
 
 export type ImageOutcome =
-  | { kind: "made"; bytes: Buffer; usage?: { inputTokens: number; outputTokens: number; totalTokens: number } }
+  /** `usage`: the vendor's token counts, each only when it gave it (absent when it gave none). */
+  | { kind: "made"; bytes: Buffer; usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number } }
   | { kind: "refused"; category: string }
   | { kind: "failed"; reason: "account" | "busy" | "status" | "bad_json" | "no_image" | "too_large"; http?: number }
   | { kind: "unknown"; reason: "timeout" | "aborted" | "network" };
@@ -217,5 +218,7 @@ function read(text: string, maxDecoded: number): ImageOutcome {
   const input = u ? count(u.input_tokens) : null;
   const output = u ? count(u.output_tokens) : null;
   const total = u ? count(u.total_tokens) : null;
-  return { kind: "made", bytes, ...(input !== null && output !== null ? { usage: { inputTokens: input, outputTokens: output, totalTokens: total ?? input + output } } : {}) };
+  // (Each count kept as given: `output_tokens` alone is still what a picture's price is measured from.)
+  const usage = { ...(input !== null ? { inputTokens: input } : {}), ...(output !== null ? { outputTokens: output } : {}), ...(total !== null ? { totalTokens: total } : input !== null && output !== null ? { totalTokens: input + output } : {}) };
+  return { kind: "made", bytes, ...(Object.keys(usage).length > 0 ? { usage } : {}) };
 }

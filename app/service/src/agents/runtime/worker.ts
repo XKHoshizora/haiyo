@@ -516,9 +516,10 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     /**
      * A tool call of the reply stored something its post delivers by itself (`ToolOutcome.carries`: a picture): wherever the reply
      * would end with nothing posted — a failed or cut last call, the far ceiling, a stop or an answer with no words — it is posted
-     * with whatever it said (`carried`), and ends `done` (`stopped` for a stop).
+     * with whatever it said (`carried`), and ends `done` (`stopped` for a stop). `"note"`: it carries only the owner's note of a picture
+     * not made — posted so only for an answer with no words or a stop; a reply that fails still fails (its 重试 kept).
      */
-    carrying = false,
+    carrying: boolean | "note" = false,
   ): Promise<void> {
     const { finished, failure, why } = last;
     // The service is closing: nothing is posted, and the run is ended here as recovery would end it (no charge).
@@ -534,9 +535,11 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
      * finished); false when the post found nothing to show after all, and the reply ends as it would have.
      */
     const carried = async (stopped: boolean): Promise<boolean> => {
-      if (!carrying) return false;
+      if (carrying === false) return false;
       // (Cut: its last call failed, was cut off or ran out of time — not a stop, and not an answer that simply had no words.)
       const cut = !stopped && (failure !== null || finished === null || finished.truncated);
+      // (A note alone is no reply by itself: a failing reply keeps failing.)
+      if (carrying === "note" && !stopped && (failure !== null || finished === null)) return false;
       const posted = await post(run, { text: cleanModelText(out.text), reasoning: cleanModelText(out.reasoning), stopped, truncated: cut, ...looked, ...answered });
       if (posted === "empty") return false;
       await finish(run, ended(posted, { status: stopped ? "stopped" : "done" }), usage, stopped ? fallback : failedFallback);
@@ -796,8 +799,11 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     let worked = false;
     /** The reply's acknowledgement was posted, or an earlier attempt's stands (`ToolRun.acknowledged`): no later round's text is. */
     let acknowledged = bounds.acknowledged === true;
-    /** A tool call stored something the reply's post delivers by itself (`ToolOutcome.carries`): it is posted however it ends. */
-    let carrying = false;
+    /**
+     * A tool call stored something the reply's post delivers by itself (`ToolOutcome.carries`): it is posted however it ends — or, only
+     * the owner's note of a picture not made (`"note"`), when it ends with no words or is stopped.
+     */
+    let carrying: boolean | "note" = false;
     /** What the tools that ran looked up, for the reply's message. */
     const looked = new LookedUp();
     /** What the reply's status says now: the kind of the tool that is running, or nothing. */
@@ -973,6 +979,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               output = { error: UNUSABLE };
             } else {
               if (ran.outcome.carries === true) carrying = true;
+              else if (ran.outcome.carries === "note" && carrying === false) carrying = "note";
               const framing = estimateTokens(JSON.stringify({ id: toolCall.id, name: toolCall.name, output: "" }), toolRatio);
               try {
                 output = cutResult(ran.outcome.output, Math.min(limits.resultMaxWeight, weightWithin(Math.max(0, left - framing), toolRatio)));

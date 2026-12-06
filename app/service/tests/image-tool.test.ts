@@ -3,6 +3,7 @@ import { DRAW_OWNER_ONLY, DRAW_RULES } from "../src/agents/runtime/prompt.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_ALREADY, IMAGE_MADE, IMAGE_NOT_MADE, IMAGE_NO_POINTS_GROUP, IMAGE_PROMPT_LONG, IMAGE_UNAVAILABLE, IMAGE_VAULT, imageNoPoints, imageRefused, vaultHit } from "../src/agents/tools/image.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
+import { notReady } from "../src/images/settings.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -114,7 +115,7 @@ describe("the owner asks for a picture", () => {
     expect((await fromAgent(owner, conv, agent.id)).filter((m) => m.attachment)).toHaveLength(1);
   });
 
-  it("「再来一张」 is a new message, so a new picture; and the owner's 重试 of the first meets its record, never the vendor", async () => {
+  it("「再来一张」 is a new message, so a new picture; and the owner's 重试 of a reply that failed meets its message's record, never the vendor", async () => {
     const { owner, agent, conv } = await owned("it_again");
     await say(owner, conv, "画一只猫");
     draw();
@@ -127,6 +128,23 @@ describe("the owner asks for a picture", () => {
     expect(vendor.prompts).toEqual([PROMPT, "另一只猫"]);
     expect((await records(conv)).map((r) => r.state)).toEqual(["captured", "captured"]);
     expect((await fromAgent(owner, conv, agent.id)).filter((m) => m.attachment)).toHaveLength(2);
+    // A third message: the vendor refuses, and the reply's last call fails — the run fails (a reply that carried a picture never does,
+    // so only such a run has a 重试: runs.ts `retryRun`).
+    await say(owner, conv, "画第三只");
+    vendor.answer = { kind: "refused", category: "violence" };
+    draw("第三只猫", "");
+    gateway.fail("provider_unavailable");
+    await app.agentWorker.runOnce();
+    expect(await runOf(conv)).toMatchObject({ status: "failed" });
+    vendor.answer = null;
+    // The owner's 重试 of it: the same message, so its record answers — the vendor is not asked again, nothing is charged.
+    expect((await api(app, owner, "POST", `/api/conversations/${conv}/runs/retry`, { runId: await latestRunId(db, conv) })).status).toBe(201);
+    draw("换个说法的第三只猫", "");
+    gateway.reply("这张画不了。");
+    await app.agentWorker.runOnce();
+    expect(resultOf(gateway.calls.at(-1)!)).toEqual({ error: imageRefused("暴力") });
+    expect(vendor.prompts).toEqual([PROMPT, "另一只猫", "第三只猫"]);
+    expect((await records(conv)).map((r) => [r.state, r.charged])).toEqual([["captured", "6000000"], ["captured", "6000000"], ["refused", "0"]]);
   });
 });
 
@@ -180,6 +198,18 @@ describe("the vault guard", () => {
     expect(vaultHit("一只橘猫", "画只猫", items)).toBe(false);
   });
 
+  it("the owner typing ONE fact of a note releases that fact alone: the rest of the same note in the description is still a hit", () => {
+    const items = [{ text: "女儿生日 2019-05-02，她的学号是 20194417", vault: true }];
+    // The owner typed the date: the date goes out ...
+    expect(vaultHit("一个生日蛋糕，上面写着 5月2日", "画个生日蛋糕，写上5月2日", items)).toBe(false);
+    // ... but not the number of the same note, which the owner never typed.
+    expect(vaultHit("一个生日蛋糕，上面写着 5月2日 和 20194417", "画个生日蛋糕，写上5月2日", items)).toBe(true);
+    // Nor a run of its words the owner did not write.
+    const words = [{ text: "the spare key is under the blue flower pot by the door", vault: true }];
+    expect(vaultHit("a door with a blue flower pot", "draw our door with the blue flower pot", words)).toBe(false);
+    expect(vaultHit("the spare key is under the blue flower pot", "draw our door with the blue flower pot", words)).toBe(true);
+  });
+
   it("a description carrying a locked note is not sent: nothing reserved, no request, the model told why, the owner alone shown 「含锁起来的笔记」 — and the same message may be tried again", async () => {
     const { owner, agent, conv } = await owned("it_vault");
     await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [owner.id, "我的银行卡密码是 839201，千万不要告诉别人"]);
@@ -217,6 +247,53 @@ describe("the vault guard", () => {
     expect(reply.attachment).toBeUndefined();
     expect(reply.pictureNote).toEqual({ status: "vault" });
     expect((await records(conv)).map((r) => r.state)).toEqual(["captured"]);
+  });
+});
+
+describe("a picture not made, and a reply that then says nothing", () => {
+  it("a vault refusal, or not enough points, then an answer with no words: the owner's note is still posted in their own conversation — with no words put in the Agent's mouth", async () => {
+    for (const how of ["vault", "no_points"] as const) {
+      const { owner, agent, conv } = await owned(`it_note_${how}`);
+      if (how === "vault") await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [owner.id, "我的银行卡密码是 839201，千万不要告诉别人"]);
+      else await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 15000000)", [owner.id]);
+      await say(owner, conv, "画一张便利贴");
+      draw(how === "vault" ? "一张便利贴，上面写着 839201" : PROMPT, "");
+      gateway.empty();
+      await app.agentWorker.runOnce();
+      expect(vendor.prompts).toEqual([]);
+      const posted = await fromAgent(owner, conv, agent.id);
+      expect(posted).toHaveLength(1);
+      expect(posted[0].text).toBe("");
+      expect(posted[0].attachment).toBeUndefined();
+      expect(posted[0].pictureNote).toMatchObject({ status: how });
+      expect(await records(conv)).toEqual([]);
+      expect(await runOf(conv)).toEqual({ status: "done", error: null });
+    }
+  });
+
+  it("a note alone is no reply by itself: a reply whose last call then FAILS still fails (its 重试 kept), and posts nothing", async () => {
+    const { owner, agent, conv } = await owned("it_note_fail");
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [owner.id, "我的银行卡密码是 839201，千万不要告诉别人"]);
+    await say(owner, conv, "画一张便利贴");
+    draw("一张便利贴，上面写着 839201", "");
+    gateway.cut("");
+    await app.agentWorker.runOnce();
+    expect(await fromAgent(owner, conv, agent.id)).toEqual([]);
+    expect(await runOf(conv)).toMatchObject({ status: "failed" });
+  });
+
+  it("in a group a reply with no words still posts nothing (its members would read an empty message): the owner's note goes with it only when it says something", async () => {
+    const owner = await signUp(app, "it_note_g");
+    const member = await signUp(app, "it_note_gm");
+    const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "简短。", handle: "noter" });
+    const g = await group(app, owner, "画", [member, await signUp(app, "it_note_g3")]);
+    await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id });
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [owner.id, "我的银行卡密码是 839201，千万不要告诉别人"]);
+    await say(owner, g, "@noter 画一张便利贴");
+    draw("一张便利贴，上面写着 839201", "");
+    gateway.empty();
+    await app.agentWorker.runOnce();
+    expect(await fromAgent(owner, g, agent.id)).toEqual([]);
   });
 });
 
@@ -368,9 +445,12 @@ describe("a picture is a reply by itself", () => {
 
 describe("while one picture is not priced", () => {
   const unpriced = scriptedGateway();
-  const off = useApp({ env: { ...ENV, IMAGES: JSON.stringify({ enabled: true }) }, models: unpriced, agentWorker: false, tools: true, imageEngine: engine });
+  // Everything set but the price: the address and the key's variable are there (an endpoint), the points and the cost are not.
+  const off = useApp({ env: { ...ENV, IMAGES: JSON.stringify({ enabled: true, model: { baseUrl: IMAGES.model.baseUrl, apiKeyEnv: IMAGES.model.apiKeyEnv }, siteUsdPerDay: 1 }) }, models: unpriced, agentWorker: false, tools: true, imageEngine: engine });
 
   it("the feature refuses to draw: no reply is offered the tool, none is told of drawing, and the engine is never reached", async () => {
+    // Not ready for the price alone (not for a missing endpoint).
+    expect(notReady(off.app.deps.config.images)).toBe("no_price");
     expect(off.app.deps.pictures).toBeNull();
     expect((await api(off.app, await signUp(off.app, "it_unpriced_m"), "GET", "/api/models")).json.picturesAvailable).toBeUndefined();
     const owner = await signUp(off.app, "it_unpriced");

@@ -76,7 +76,7 @@ async function store(w: World, record: PictureRecord): Promise<AttachmentRef> {
 }
 const reply = (text: string) => ({ text, reasoning: "", stopped: false, truncated: false, refs: null });
 const post = (w: World, text: string, picture: { recordId: string; attachment: AttachmentRef } | undefined, now = NOON) =>
-  db.tx((t) => postAsAgent(t, w.agentId, w.conv, w.runId, reply(text), null, app.deps.config, "reply", null, undefined, undefined, undefined, picture ? { ...picture, config: app.deps.config, now } : undefined));
+  db.tx((t) => postAsAgent(t, w.agentId, w.conv, w.runId, reply(text), null, app.deps.config, "reply", null, undefined, undefined, undefined, picture ? { ...picture, config: app.deps.config, now: () => now } : undefined));
 
 describe("reserve", () => {
   it("holds the quote as its own promise on the owner's pots: counted by the pool while open, gone when it ends; nothing written when it does not fit", async () => {
@@ -212,14 +212,39 @@ describe("capture: in the transaction that posts the reply", () => {
     expect(await post(v, "", undefined)).toBeNull();
   });
 
-  it("reserved before midnight, captured after it: the new day's allowance pays, exactly once", async () => {
+  it("reserved before midnight, its post waiting on the owner's account lock across midnight: the day AT CAPTURE pays, exactly once — the clock is read under the locks", async () => {
     const w = await world("il_midnight");
     const before = new Date("2026-12-07T15:59:00Z"); // 23:59 in Shanghai
     const after = new Date("2026-12-07T16:01:00Z"); // 00:01 the next day
     await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, 4000000)", [w.owner.id, siteDay(before, "Asia/Shanghai")]);
     const record = await mustReserve(w, before);
     const picture = await store(w, record);
-    await post(w, "好了", { recordId: record.id, attachment: picture }, after);
+    // Something else holds the owner's account row (a settlement, another post) while the clock still reads 23:59.
+    let clock = before;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let holderPid!: (pid: number) => void;
+    const pid = new Promise<number>((r) => (holderPid = r));
+    const holder = db.tx(async (t) => {
+      await t.query("select 1 from accounts where principal_id = $1 for update", [w.owner.id]);
+      holderPid((await t.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]!.pid);
+      await held;
+    });
+    const holding = await pid;
+    const posting = db.tx((t) =>
+      postAsAgent(t, w.agentId, w.conv, w.runId, reply("好了"), null, app.deps.config, "reply", null, undefined, undefined, undefined, { recordId: record.id, attachment: picture, config: app.deps.config, now: () => clock }),
+    );
+    // The post really waits on that lock (a backend blocked by the holder) ...
+    for (let i = 0; ; i++) {
+      if ((await db.query("select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))", [holding])).rowCount !== 0) break;
+      if (i > 200) throw new Error("the post never waited on the account lock");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    // ... midnight passes while it waits, and the lock is let go.
+    clock = after;
+    release();
+    await holder;
+    await posting;
     expect(await freeUsed(w.owner.id)).toEqual([
       { day: "2026-12-07", used: "4000000" },
       { day: "2026-12-08", used: "6000000" },

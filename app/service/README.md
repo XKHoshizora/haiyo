@@ -6192,7 +6192,8 @@ stored) and posts it as the reply's `attachment` (Wire shapes, A reply's picture
 - **Money.** The quote is its OWN promise on the owner's pots (`AB`: the allowance first, then the balance), beside every running
   reply's hold: `wallet.ts` `readParts` adds every open record of a running run, admitted whole or refused (`pool.ts` `tool`). It
   is not the reply's hold, not `web_micro`, and outside `TOOLS.maxPoints`. It is charged once, by `capture`, inside
-  `postAsAgent`'s transaction — the allowance of the site day AT CAPTURE first, then the balance, which may go below zero as in
+  `postAsAgent`'s transaction — the allowance of the site day AT CAPTURE (the post's clock read once the owner's account row is
+  locked: a post that waited for its locks across midnight pays from the new day) first, then the balance, which may go below zero as in
   settlement — writing `free_usage` and `balance_ledger` (reason `usage`, no usage record, note `image:<id>`); it is **not** a
   `usage_records` row. The database holds `captured ⇔ charged exactly what was reserved`. The owner sees it on the reply
   (`via.picture`), on `GET /api/usage` (`recentPictures`) and in what 用量 says of drawing (`GET /api/models`).
@@ -6207,8 +6208,10 @@ stored) and posts it as the reply's `attachment` (Wire shapes, A reply's picture
   (`AGENT_RUN_TIMEOUT_MS` − 15 s) and the reply's remaining time less `finalWordsMs`; with less than `minTimeMs` (30 s) nothing is
   reserved or sent. The worker's tool timer does not change.
 - **The vault.** Before anything is reserved or sent the prompt (at most 1 000 characters; a longer one is refused, never cut) is
-  held to the pure verbatim guard (`vault/verbatim.ts` `guardHit`, moved out of `errands/guard.ts` unchanged) over the owner's
-  vault notes and this Agent's; a note is let through only when the owner's own triggering message says it. **A paraphrase of a
+  held to the pure verbatim guard (`vault/verbatim.ts`: `guardHit`, moved out of `errands/guard.ts` unchanged, and beside it
+  `guardHitBeyond`, which pictures use) over the owner's vault notes and this Agent's; only what the owner's own triggering message
+  itself contains is let through, piece by piece — typing one fact of a note (a date) releases that fact, never the rest of the
+  note (a number in it the owner did not type is still a hit). **A paraphrase of a
   vault note is not caught**, and whatever else the chat model writes into the prompt (the persona, other notes, the
   conversation, names) reaches the vendor: what 用量 says names the vendor (「画图描述会发给 OpenAI」). With
   `model.safetyIdentifier` on, calls carry a hashed `safety_identifier` (an HMAC of the owner's id), never an id of ours.
@@ -6220,10 +6223,14 @@ stored) and posts it as the reply's `attachment` (Wire shapes, A reply's picture
 - **What the model is told** is material, never a sentence to post (`tools/image.ts`): the picture's number in the run and that it
   cannot see it; that the description held a locked note; that the owner's points do not cover it (in a group, nothing of the
   owner's money); the vendor's refusal with its category; that drawing is unavailable; that it was not made. **What the owner
-  alone is shown** of a picture not made is the reply's `pictureNote`. While a picture is made the run's `activity` is `image`.
+  alone is shown** of a picture not made is the reply's `pictureNote` — in their own conversation also when the reply then says
+  nothing or is stopped (a message with no text and the note, no words put in the Agent's mouth; the run ends `done` or `stopped`);
+  a reply that then fails still fails, with its 重试, and in a group a reply with no words still posts nothing (its members would
+  read an empty message). While a picture is made the run's `activity` is `image`.
 - **Later turns.** The Agent's own earlier picture is TEXT in its history, never image content:
   `[图片 〔f3〕：按主人的话「…」画的]` — the run's file number and the first 30 characters of the owner's message (the record's
-  `subject`). No model prompt is stored and nothing is captioned.
+  `subject`) — only for a reader who may see that message: in a group, a run whose asker joined after it reads
+  `[图片 〔f3〕：你画的一张图]`, the number alone. No model prompt is stored and nothing is captioned.
 - **Logs** (`image_request`, `image_generation`, `image_refused`, `image_reconciled`, `images_off`, `image_breaker_open`,
   `image_fuse_80`): counts, outcome classes, status codes, times, the vendor's token counts and the model's id. Never the prompt,
   the vendor's revised prompt or error text, the subject, a name or a byte.

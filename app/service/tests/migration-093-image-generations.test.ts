@@ -85,15 +85,25 @@ describe("093: pictures in chat", () => {
 
   it("with every record closed, Down drops both tables and nothing else; this code on that schema reads no open record and answers as ever; Up gives the tables back empty", async () => {
     const owner = await signUp(app, "m93_down");
+    const agent = await mustCreateAgent(app, owner);
     for (const state of ["captured", "refused", "failed", "unknown", "discarded", "void"]) await record(`m93_closed_${state}`, state);
+    // A picture's charge, as a capture writes it (the allowance and the ledger): Down keeps it.
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, current_date, 6000000)", [owner.id]);
+    const tables = async () => (await db.query<{ t: string }>("select table_name as t from information_schema.tables where table_schema = 'public' order by 1")).rows.map((r) => r.t);
     try {
       await undoAfter(url, NAME);
+      const before = await tables();
+      expect(before).toEqual(expect.arrayContaining(["image_generations", "image_days"]));
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe(BEFORE);
       expect([await exists("image_generations"), await exists("image_days")]).toEqual([false, false]);
+      // Both tables, and nothing else.
+      expect(await tables()).toEqual(before.filter((t) => t !== "image_generations" && t !== "image_days"));
+      expect((await db.query("select used_micro::text as used from free_usage where owner_id = $1", [owner.id])).rows).toEqual([{ used: "6000000" }]);
       // This code on the older schema (the window before the older code starts, and the older migrations' tests), the switch off.
       expect(await openCount(db)).toBe(0);
       expect((await api(app, owner, "GET", "/api/usage")).status).toBe(200);
+      expect((await api(app, owner, "GET", `/api/conversations/${agent.conversationId}/messages`)).status).toBe(200);
       expect((await app.inject({ method: "GET", url: "/api/site" })).json().minWebBuild).toBeUndefined();
       await runMigrations(url, { quiet: true });
       expect(await last()).toBe(lastMigration());
