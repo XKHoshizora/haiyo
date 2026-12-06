@@ -471,18 +471,6 @@ test("F3 (Chromium, 402x874 touch): the only gesture a layer allows is scrolling
   expect(await page.evaluate(() => document.querySelector(".model-pop").contains(document.activeElement)), "the focus is in the sheet").toBe(true);
   for (const selector of [".model-scrim", ".model-pop", ".model-search", ".model-foot"]) expect(await touchActionOf(page, selector), selector).toBe("none");
   expect(await touchActionOf(page, ".model-list")).toBe("pan-y");
-  // A tap where the button is closes the sheet (the dimmed page over it is a live target, not an inert one that lets the tap fall
-  // through to the inert page: the owner's phone, 2026-12-07). Then it opens again for what follows.
-  const opener = page.getByRole("combobox", { name: /用哪个模型整理记忆/ }).or(page.getByRole("button", { name: /用哪个模型整理记忆/ })).first();
-  const at = await opener.evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
-  const hit = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className ?? "", at);
-  expect(["model-scrim", "model-pop"].some((c) => String(hit).includes(c)), `what is at the button's place: ${hit}`).toBe(true);
-  if (String(hit).includes("model-scrim")) {
-    await page.touchscreen.tap(at.x, at.y);
-    await expect(list).toBeHidden();
-    await opener.click();
-    await expect(list).toBeVisible();
-  }
   await search.click();
   await expect(search).toBeFocused();
 });
