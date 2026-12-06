@@ -1212,8 +1212,18 @@ export interface AdminConfig {
 }
 
 /**
- * `ADMIN_ORIGIN` and `ADMIN_AUTH_SECRET` together, or neither (null: no back office). The origin must be an origin alone, http(s), on
- * another host than the site's; the secret at least 32 characters (as AUTH_SECRET) and not AUTH_SECRET itself (§2d: its own secret).
+ * Whether a host name is this machine's own (`localhost`, a name under `.localhost`, `127.0.0.1`, `[::1]`): the only place the back
+ * office may be spoken to over plain http (development, tests). Everywhere else it is https: the operators' cookies are Secure only
+ * there, and a password or a code must never travel in the clear (the design's §2a, §2d). Used here and by the CLI (src/admin/cli-client.ts).
+ */
+export function isThisMachine(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1" || h === "[::1]";
+}
+
+/**
+ * `ADMIN_ORIGIN` and `ADMIN_AUTH_SECRET` together, or neither (null: no back office). The origin must be an origin alone, https (http
+ * only on this machine), on another host name than the site's; the secret at least 32 characters (as AUTH_SECRET) and not AUTH_SECRET itself (§2d: its own secret).
  */
 function adminSettings(e: { ADMIN_ORIGIN?: string | undefined; ADMIN_AUTH_SECRET?: string | undefined; APP_ORIGIN: string; AUTH_SECRET: string }): AdminConfig | null {
   if (e.ADMIN_ORIGIN === undefined) {
@@ -1229,7 +1239,9 @@ function adminSettings(e: { ADMIN_ORIGIN?: string | undefined; ADMIN_AUTH_SECRET
   if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "" || e.ADMIN_ORIGIN.replace(/\/$/, "") !== url.origin) {
     throw new Error("Invalid configuration: ADMIN_ORIGIN must be an origin alone (scheme, host and port; no path, query or credentials), such as https://admin.example.org");
   }
-  if (url.host === new URL(e.APP_ORIGIN).host) throw new Error("Invalid configuration: ADMIN_ORIGIN must be on another host than APP_ORIGIN (the back office has an address of its own)");
+  if (url.protocol !== "https:" && !isThisMachine(url.hostname)) throw new Error("Invalid configuration: ADMIN_ORIGIN must be https (plain http only on this machine: localhost, *.localhost, 127.0.0.1): the operators' cookies are Secure only over https");
+  // The host NAME, not host and port: a browser sends a host's cookies to every port of it.
+  if (url.hostname === new URL(e.APP_ORIGIN).hostname) throw new Error("Invalid configuration: ADMIN_ORIGIN must be on another host name than APP_ORIGIN, not only another port (the back office has an address of its own, and cookies ignore the port)");
   if (e.ADMIN_AUTH_SECRET === undefined || e.ADMIN_AUTH_SECRET.length < 32) throw new Error("Invalid configuration: ADMIN_AUTH_SECRET must be set, at least 32 characters, when ADMIN_ORIGIN is");
   if (e.ADMIN_AUTH_SECRET === e.AUTH_SECRET) throw new Error("Invalid configuration: ADMIN_AUTH_SECRET must not be AUTH_SECRET (the operators' login has a secret of its own)");
   return { origin: url.origin, authSecret: e.ADMIN_AUTH_SECRET };

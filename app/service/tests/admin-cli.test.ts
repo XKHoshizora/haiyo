@@ -1,9 +1,11 @@
 import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { adminOriginFromEnv, runRemoteCommand } from "../src/admin/cli-client.ts";
 import { buildApp } from "../src/app.ts";
 import { hashInviteCode } from "../src/auth/invites.ts";
 import { NO_ANSWER_FLOOR, useApp } from "./helpers/harness.ts";
@@ -107,4 +109,38 @@ describe("invite:create and invite:revoke through the dispatcher", () => {
     expect((await db.query("select count(*)::int as n from invites")).rows[0].n).toBe(0);
     expect((await db.query("select count(*)::int as n from admin_audit")).rows[0].n).toBe(0);
   }, 120_000);
+});
+
+describe("an operator's password and code never leave the back office's own https origin", () => {
+  it("ADMIN_ORIGIN must be https for the CLI too, except on this machine", () => {
+    for (const bad of ["http://admin.example.org", "http://203.0.113.7:5174"]) expect(() => adminOriginFromEnv({ ADMIN_ORIGIN: bad }), bad).toThrow(/https/);
+    for (const ok of ["https://admin.example.org", "http://127.0.0.1:5174", "http://admin.localhost:5174"]) expect(adminOriginFromEnv({ ADMIN_ORIGIN: ok })).toBe(ok);
+  });
+
+  it("a redirect is never followed: a 307 would hand the password's POST body to wherever it points", async () => {
+    const received: string[] = [];
+    const elsewhere = createHttpServer((req, res) => {
+      let body = "";
+      req.on("data", (c) => void (body += c));
+      req.on("end", () => {
+        received.push(`${req.method} ${req.url} ${body.length}`);
+        res.writeHead(200, { "content-type": "application/json" }).end("{}");
+      });
+    });
+    const redirecting = createHttpServer((req, res) => {
+      req.resume();
+      req.on("end", () => res.writeHead(307, { location: `http://127.0.0.1:${(elsewhere.address() as { port: number }).port}${req.url}` }).end());
+    });
+    await new Promise<void>((r) => elsewhere.listen(0, "127.0.0.1", r));
+    await new Promise<void>((r) => redirecting.listen(0, "127.0.0.1", r));
+    try {
+      const answers = ["operator@example.test", "a-password-000001", "123456"];
+      const ask = async () => answers.shift() ?? "";
+      await expect(runRemoteCommand(`http://127.0.0.1:${(redirecting.address() as { port: number }).port}`, ask, { name: "invite.create", input: { uses: 1, ttlHours: 1 }, reasonCategory: "test" })).rejects.toThrow();
+      expect(received).toEqual([]);
+    } finally {
+      await new Promise((r) => redirecting.close(r));
+      await new Promise((r) => elsewhere.close(r));
+    }
+  });
 });

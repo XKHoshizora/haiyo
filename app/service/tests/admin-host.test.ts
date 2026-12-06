@@ -70,6 +70,21 @@ describe("configuration: ADMIN_ORIGIN and ADMIN_AUTH_SECRET", () => {
     }
     expect(SERVICE_SECRET_VARIABLES).toContain("ADMIN_AUTH_SECRET");
   });
+
+  it("another HOST NAME, not just another port: a browser sends a host's cookies to every port of it", () => {
+    // (Cookies ignore the port: the operators' session cookie of localhost:5174 would reach the people's site on localhost:5173.)
+    expect(() => loadConfig({ ...base, ...ADMIN_ENV, ADMIN_ORIGIN: "http://localhost:5174" })).toThrow(/another host/);
+    expect(() => loadConfig({ ...base, ...ADMIN_ENV, APP_ORIGIN: "https://haiyo.example", ADMIN_ORIGIN: "https://haiyo.example:8443" })).toThrow(/another host/);
+  });
+
+  it("https, except on this machine: over plain http the operators' cookies would not be Secure and a password would travel in the clear", () => {
+    for (const bad of ["http://admin.example.org", "http://admin.example.org:8080", "http://203.0.113.7:5174", "http://localhost.example.org"]) {
+      expect(() => loadConfig({ ...base, ...ADMIN_ENV, ADMIN_ORIGIN: bad }), bad).toThrow(/ADMIN_ORIGIN must be https/);
+    }
+    for (const ok of ["https://admin.example.org", "http://admin.localhost:5174", "http://127.0.0.1:5174", "http://[::1]:5174"]) {
+      expect(loadConfig({ ...base, ...ADMIN_ENV, ADMIN_ORIGIN: ok }).admin?.origin, ok).toBe(ok);
+    }
+  });
 });
 
 describe("the admin host answers the back office only", () => {

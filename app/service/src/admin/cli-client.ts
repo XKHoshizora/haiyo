@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { isThisMachine } from "../config.ts";
 import { askHidden } from "../prompt.ts";
 
 /**
  * The authenticated CLI (docs/design/2026-12-07-admin-foundation.md §2d "The CLI is a named operator"): a routine command signs in over
- * HTTPS to the back office as a named operator — e-mail, password and authenticator code typed in the terminal and never echoed (piped in
+ * HTTPS (plain http only to this machine; no redirect is followed) to the back office as a named operator — e-mail, password and authenticator code typed in the terminal and never echoed (piped in
  * on stdin when it is not a terminal; never in argv or the environment) — sends the command to the same dispatcher as the admin app, and
  * signs out: the session lasts only that run. No database credential is needed for it. Task A3 switches `invite:create` and
  * `invite:revoke` to it; the rest of the CLI moves in C1.
@@ -49,6 +50,8 @@ export function adminOriginFromEnv(env: NodeJS.ProcessEnv = process.env): string
   if (raw === "") throw new Error("ADMIN_ORIGIN must be set: this command signs in to the back office as a named operator (the CLI keeps no database credential for it)");
   const url = new URL(raw);
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("ADMIN_ORIGIN must be an http(s) origin");
+  // A password and a code are about to be sent there: https, or this machine alone (development, tests).
+  if (url.protocol !== "https:" && !isThisMachine(url.hostname)) throw new Error("ADMIN_ORIGIN must be https (plain http only on this machine): the CLI sends an operator's password and code there");
   return url.origin;
 }
 
@@ -67,6 +70,8 @@ class AdminSession {
       try {
         const res = await fetch(`${this.origin}${path}`, {
           method: "POST",
+          // Never followed: a 307/308 would hand this body — a password, a code — to wherever it points. A redirect is an answer that is not 200.
+          redirect: "manual",
           headers: {
             "content-type": "application/json",
             origin: this.origin,

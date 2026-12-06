@@ -342,8 +342,9 @@ memory, in this process; built only when the judgement model is configured (`JUD
 timed for it. `proactive` (tests only): `false` builds none, `{ delayMs }` waits less.
 
 `ADMIN_ORIGIN` and `ADMIN_AUTH_SECRET` (the back office, Back office below; both or neither, else start-up fails naming them):
-`ADMIN_ORIGIN` is the back office's own address, an origin alone (scheme, host, port; no path) on another host than
-`APP_ORIGIN`, e.g. `https://test-admin.haiyo.org`; `ADMIN_AUTH_SECRET` (a secret like `AUTH_SECRET`: >= 32 characters, and
+`ADMIN_ORIGIN` is the back office's own address, an origin alone (scheme, host, port; no path), https (plain http only on
+this machine: `localhost`, `*.localhost`, `127.0.0.1`) and on another host NAME than `APP_ORIGIN` — another port of the
+same name is refused, since cookies ignore the port — e.g. `https://test-admin.haiyo.org`; `ADMIN_AUTH_SECRET` (a secret like `AUTH_SECRET`: >= 32 characters, and
 never `AUTH_SECRET` itself) signs the operators' login. **Unset (the default): nothing of the back office exists** — no
 admin route, no operators' login, no host check — and the people's site answers exactly as before
 (`tests/admin-host.test.ts` compares a set of answers).
@@ -442,7 +443,7 @@ come from the session, never from the request.
   (`chrome`, `edge`, `firefox`, `safari`, `cli`, `other`, `none`), kept 30 days (the sweep). Never an e-mail.
 - **The CLI** (`invite:create`, `invite:revoke`): signs in to `ADMIN_ORIGIN` as a named operator — e-mail, password and
   code typed and never echoed (read from stdin when it is not a terminal) — sends the command, and signs out; it needs no
-  database credential. The rest of the CLI moves in C1.
+  database credential. It speaks https only (plain http to this machine alone) and follows no redirect. The rest of the CLI moves in C1.
 
 ## Deployment
 
