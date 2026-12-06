@@ -150,3 +150,7 @@ Tasks (lane `etp-one-life`; each reviewed as code):
    `deliver.ts`, `web: personErrand.js, questionOpen.js, social.js, ErrandCard.jsx, ErrandQuestion.jsx, errandCopy.js`.
 8. **Migration 096 + deletions of §7 + README**; the replaced R / R2 / R3 tests; `hardening.md` (H8, the lifetime-per-question note).
 9. **Acceptance walk** on test.haiyo.org: the review's scenarios by hand, then the tester's s04–s11 again.
+
+## Controller's ruling added before the attack (2026-12-08)
+- **The fuse stays far.** `turnsPerSide` is 20. An interim report does NOT count on X's fuse: only X's POSTS in S (a step's answer, a posted supplement) count, and the friend's side counts once per step it causes (as the page proposes). An interim is owed only at one of X's posts, so X's runs on a card are at most 2 × 20 + 1 whatever the payer — bounded without making an ordinary long exchange hit the fuse at half the cap. The product's rule: a count is only a far, invisible fuse that announces itself; it must not be reachable by ordinary use.
+- The page's other corrections to the controller's decisions are accepted (no mark at all; 不回答 after an answer reads as the friend ending the question; `held` with reason `preparing`; the lifetime close after an answer writes no line and the card reads 已办完; H8 parked).
