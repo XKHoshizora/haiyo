@@ -135,10 +135,11 @@ export function requestPushPayload(alert: Alert = { title: PRODUCT_NAME, body: R
 }
 
 /**
- * A request that newly waits for a person's answer (`Notifier.requestWaiting`): a friend request, by its id; or an add of an
- * Agent that waits for its owner's decision, by the Agent and who asks (`agent_contacts`' key).
+ * A request that newly waits for a person's answer (`Notifier.requestWaiting`): a friend request, by its id; an add of an
+ * Agent that waits for its owner's decision, by the Agent and who asks (`agent_contacts`' key); or an Agent's request to be another
+ * Agent's friend that waits for that Agent's owner (`agent_friendships`' id; Agent friends, step A).
  */
-export type WaitingRequest = { friendRequestId: string } | { agentId: string; subjectId: string };
+export type WaitingRequest = { friendRequestId: string } | { agentId: string; subjectId: string } | { friendshipId: string };
 
 /**
  * Whether a stored message is one a push is for: what counts as unread does (sync/read.ts `unread`, the web client's
@@ -386,7 +387,7 @@ type RequestTarget = Phone & { requests: WaitingRequest[] };
  * social/agent-contacts.ts `contactsOf`): the Agent's owner. Never across a block either way — between the two people of a
  * friend request; between whoever asks (the subject, the person behind it) and the owner or the Agent, as `discoverableSql`
  * has it — although a block cancels the one and ends the other already: a push cannot disagree with the request. Whoever asked
- * is never given. Its three parameters from `$n` (`waitingParams`).
+ * is never given. Its four parameters from `$n` (`waitingParams`).
  */
 const waitingSql = (n: number): string => `
   select r.to_id as principal_id from friend_requests r
@@ -398,20 +399,29 @@ const waitingSql = (n: number): string => `
     join agents ag on ag.principal_id = c.agent_id and ag.deleted_at is null
    where c.state = 'requested' and c.until > now()
      and not exists (select 1 from agents sa where sa.principal_id = c.subject_id and sa.deleted_at is not null)
-     and not ${blockedEitherWay("a.owner_id", "c.person_id, c.subject_id")} and not ${blockedEitherWay("c.agent_id", "c.person_id, c.subject_id")}`;
+     and not ${blockedEitherWay("a.owner_id", "c.person_id, c.subject_id")} and not ${blockedEitherWay("c.agent_id", "c.person_id, c.subject_id")}
+  union
+  -- An Agent friendship still asked for (social/friendships.ts): the owner of the Agent that was asked, while both Agents are there (a
+  -- block or a 停止往来 between the two sides ended the row already).
+  select fo.owner_id from agent_friendships f
+    join principals fo on fo.id = case when f.asked_by = f.lo_id then f.hi_id else f.lo_id end
+   where f.id = any($${n + 3}::uuid[]) and f.state = 'requested' and f.until > now()
+     and not exists (select 1 from agents fa where fa.principal_id in (f.lo_id, f.hi_id) and fa.deleted_at is not null)`;
 
-function waitingParams(requests: readonly WaitingRequest[]): [string[], string[], string[]] {
+function waitingParams(requests: readonly WaitingRequest[]): [string[], string[], string[], string[]] {
   const friends: string[] = [];
   const agents: string[] = [];
   const subjects: string[] = [];
+  const friendships: string[] = [];
   for (const r of requests) {
     if ("friendRequestId" in r) friends.push(r.friendRequestId);
+    else if ("friendshipId" in r) friendships.push(r.friendshipId);
     else {
       agents.push(r.agentId);
       subjects.push(r.subjectId);
     }
   }
-  return [friends, agents, subjects];
+  return [friends, agents, subjects, friendships];
 }
 
 /** The phones a request is pushed to: of the person it waits for (`waitingSql`), whose session still lasts. */

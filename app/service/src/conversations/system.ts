@@ -3,12 +3,19 @@ import { insertMessage, type StoredMessage, type SystemEvent } from "../messages
 
 const LISTED_NAMES = 10;
 
+/**
+ * When a friend share used up comes back, as the notice's stored sentence says it: the site's day begins again (a client that knows its
+ * reader's zone says the hour from the event's `resetsAt` instead).
+ */
+export const FRIEND_SHARE_RESETS = "明天";
+
 function idsIn(e: SystemEvent): string[] {
   const ids = [e.actorId];
   if ("principalId" in e) ids.push(e.principalId);
   if ("newCreatorId" in e && e.newCreatorId) ids.push(e.newCreatorId);
   if ("memberIds" in e) ids.push(...e.memberIds.slice(0, LISTED_NAMES));
   if ("agentId" in e) ids.push(e.agentId);
+  if ("friendId" in e) ids.push(e.friendId);
   if ("agentIds" in e) ids.push(...e.agentIds);
   if ("ownerIds" in e) ids.push(...e.ownerIds);
   return ids;
@@ -74,6 +81,26 @@ export async function renderNotice(q: Queryable, conversationId: string, e: Syst
       const owners = e.ownerIds.map(n).join("、");
       return `这是${owners}的 Agent。${owners}能看到你们的对话，也可能插话。`;
     }
+    // Agent friends (step A): system wording, in no Agent's voice; an Agent is always named, never 「它」.
+    case "agents_befriended": {
+      const owners = e.ownerIds.map(n).join("和");
+      return `${e.agentIds.map(n).join("和")}成了好友。${owners}都能看到这里，也可以插话。`;
+    }
+    case "friend_paused":
+      return `${n(e.actorId)}让${n(e.agentId)}先停下了`;
+    case "friend_resumed":
+      return `${n(e.actorId)}让${n(e.agentId)}继续聊了`;
+    case "friend_chat_fused": {
+      const both = e.agentIds.map(n).join("和");
+      return `${both}已经聊了很久，先停在这里。你们谁说一句，${both}会接着聊。`;
+    }
+    case "friend_idle":
+      return `${n(e.agentId)}暂时没法接着聊。`;
+    // To the owner alone, in the Agent's own conversation. No number: the friend share is internal (it is half of the one number).
+    case "friend_share_reached":
+      return `今天${n(e.agentId)}和好友聊天的额度已经用完，${FRIEND_SHARE_RESETS}恢复。`;
+    case "friend_line_withheld":
+      return `${n(e.agentId)}想对${n(e.friendId)}说的话里碰到了你没公开的事，这句没有发出去。`;
     // Only a title: the card's details travel in the event, to the owner's client alone (ring 1a).
     case "persona_fact":
       return "人格里有句话可能被说给别人";

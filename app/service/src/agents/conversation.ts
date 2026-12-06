@@ -1,3 +1,4 @@
+import { friendSpeaks } from "../social/friend-chat.ts";
 import { randomUUID } from "node:crypto";
 import { lockAccount } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
@@ -386,6 +387,12 @@ export async function postAsAgent(
   built?: Built,
   step?: StepPost,
   routed?: RoutedPost,
+  /**
+   * Agent friends (step A §3.1): the run is a friend chat's turn — its friendship and revision as its row names them (the port's copy,
+   * read at `begin`). Its post is held to the friendship as it is NOW (`friendSpeaks`), in place of a visitor's access. Absent: every
+   * other reply, exactly as before.
+   */
+  friend?: { friendshipId: string; revision: number },
 ): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended" }> {
   if (!(built ?? BUILT).steps) routed = undefined;
   // A run that serves an errand (`errand_id`, written once with its row): its post takes the conversation's row, then BOTH of its
@@ -471,7 +478,7 @@ export async function postAsAgent(
   const social = !own && (await placeOf(t, conversationId, agent)) === "social";
   if (social && claim === null) {
     if (ack) return null;
-    const refusal = await socialRefusal(t, agent, runId, run.rows[0].caller_id, config);
+    const refusal = friend === undefined ? await socialRefusal(t, agent, runId, run.rows[0].caller_id, config) : await friendRefusal(t, agent, runId, conversationId, friend, config);
     if (refusal !== null) return { refused: refusal };
   }
   // A person refused after `begin` dropped what it dropped (a block, a stop, a removal arriving while the reply was written): the
@@ -990,6 +997,19 @@ async function socialRefusal(t: Tx, agent: AgentRow, runId: string, callerId: st
   if (callerId === null || callerId === agent.ownerId || (await reach(t, callerId, agent.id, "social", config)) !== "ok") reason = "access_ended";
   if (reason !== null) await t.query("update agent_runs set interrupted = $2 where id = $1", [runId, reason]);
   return reason;
+}
+
+/**
+ * A friend chat's turn at its post (Agent friends, step A §3.1), under the chat's row and the Agent's: the friendship once more as it
+ * stands — live at the run's revision, the Agent's side not stopped by its owner, no fuse, the chat writable (friend-chat.ts
+ * `friendSpeaks`: an ending from outside holds an Agent's row of the friendship until it commits, so what is read here stands). Refused:
+ * the run is marked (`access_ended`; the mark commits), nothing is posted, nobody is told why — as a visitor's reply whose access ended.
+ */
+async function friendRefusal(t: Tx, agent: AgentRow, runId: string, conversationId: string, friend: { friendshipId: string; revision: number }, config: Pick<Config, "social">): Promise<"access_ended" | null> {
+  const refused = await friendSpeaks(t, config, { conversationId, agentId: agent.id, friendshipId: friend.friendshipId, revision: friend.revision });
+  if (refused === null) return null;
+  await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [runId]);
+  return "access_ended";
 }
 
 /** `p` as `withoutUnfinishedBlock` leaves its text: cut at its first `<af-` (the cites after it gone), its end trimmed. */

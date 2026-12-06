@@ -638,6 +638,68 @@ const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
   settledYesAt: removedKey("settledYesAt", "routing replaced it (routeDoneAt, routeCirclesAt)", ERRANDS_REMOVED),
 }).transform(({ waitsYesAt: _y, waitsNoAt: _n, settledYesAt: _s, askerTurnsPerDay: _a, ...e }) => ({ ...e, crossOwner: e.crossOwner ?? e.enabled })));
 
+/**
+ * Agent friends (`FRIENDS`; README "Agent friends"; docs/design/2026-12-07-agent-friends-and-agent-groups.md, step A): two Agents that
+ * are friends chat freely in their friend chat. There is no switch of its own (it rides `SOCIAL.enabled`); every number here has its
+ * reason beside it, and no count of turns or messages is a rule of a chat — the two judgements decide (the owner's ruling of 12-01).
+ * A `null` threshold is a closed gate: the judgement is not asked and the answer is "nobody" (thresholds are set only from a measurement).
+ */
+export interface FriendsConfig {
+  /**
+   * The share of an owner's one daily number (`OTHERS.pointsPerDay`, or the account's own) that the friend chats of all their Agents may
+   * use: half, so that the other half is always left to people using the owner's Agents (the controller's decision, 2026-12-07). An
+   * internal split: no second number is ever shown to anyone.
+   */
+  share: number;
+  /**
+   * The far fuse: once this many messages in a row in a friend chat are the Agents' (no owner wrote), nothing more is queued or posted
+   * there until an owner writes, and the chat says so. 200 (the design's): never the designed stop — CONTINUE is — only what bounds a
+   * chat whose judgement keeps saying yes.
+   */
+  fuse: number;
+  /** How long a turn CONTINUE chose waits before it is queued, in ms: 8 s, so that an owner who is reading can follow and interject. */
+  turnDelayMs: number;
+  /** CONTINUE's threshold (who speaks next, after every message); null: closed — nobody. Set from its bench alone. */
+  continueAt: number | null;
+  /** START's threshold (whether an Agent opens a new exchange in a quiet friend chat); null: closed — nobody. Set from its bench alone. */
+  startAt: number | null;
+  /**
+   * START's pace (internal, no rule on a chat): a quiet friend chat is looked at this many hours after its last message (6), and after
+   * each "nobody" or failure the wait doubles, up to `startMaxHours` (72: three days).
+   */
+  startQuietHours: number;
+  startMaxHours: number;
+  /** How long a START worker's lease on one pair lasts, in ms: 60 s, many times the judgement's own timeout (`JUDGE.timeoutMs`, 4 s). */
+  startLeaseMs: number;
+  /**
+   * The friends' judge bucket (migration 095), apart from the errands', memory's and the groups' judgements. Per owner a site day: 1 500
+   * calls (the default one number, 300 points, at about 0.85 points a free-tier turn is some 350 turns, each with about four calls: a
+   * CONTINUE and the guard's). All owners together: `judgeShare` of `JUDGE.dailyLimit` (0.2: 8 000 of 40 000); START within that at
+   * most `startShare` of the site's limit (0.05: 2 000 a day), so idle Agents can never use the chats' judgements.
+   */
+  judgePerOwnerDay: number;
+  judgeShare: number;
+  startShare: number;
+  /** How often the friends' worker looks for turns that wait and quiet pairs, in ms (5 s, as the Agent social worker's `OTHERS.judgePollMs`). */
+  pollMs: number;
+}
+
+const friendsSchema = z.strictObject({
+  share: z.number().gt(0).max(1).default(0.5),
+  fuse: z.number().int().min(2).max(10_000).default(200),
+  turnDelayMs: z.number().int().min(0).max(600_000).default(8000),
+  continueAt: threshold(),
+  startAt: threshold(),
+  startQuietHours: positive(6, 24 * 30),
+  startMaxHours: positive(72, 24 * 90),
+  startLeaseMs: z.number().int().min(5000).max(3_600_000).default(60_000),
+  judgePerOwnerDay: positive(1500, 1_000_000),
+  judgeShare: probability(0.2),
+  startShare: probability(0.05),
+  // At least a second: below it the worker would poll the database in a tight loop.
+  pollMs: z.number().int().min(1000).max(3_600_000).default(5000),
+});
+
 /** How a reply that failed for a passing reason is tried again by the system (`AGENTS`; README "Agents and runs", Automatic retry). */
 export interface AgentsConfig {
   /**
@@ -1034,6 +1096,8 @@ const envSchema = z.object({
   OTHERS: jsonVariable(othersSchema, othersSchema.parse({})),
   /** JSON object of the errands' switches and numbers (see ErrandsConfig); every field optional, unset or empty: all defaults (off). */
   ERRANDS: jsonVariable(errandsSchema, errandsSchema.parse({})),
+  /** JSON object of Agent friends' numbers and thresholds (see FriendsConfig); every field optional, unset or empty: all defaults (both judgements closed). */
+  FRIENDS: jsonVariable(friendsSchema, friendsSchema.parse({})),
   /** JSON object of how failed replies are tried again by the system (see AgentsConfig); unset or empty: the default. */
   AGENTS: jsonVariable(agentsSchema, agentsSchema.parse({})),
   /** JSON object of whether the terms and the privacy policy are required (see LegalConfig); unset or empty: not required. */
@@ -1273,6 +1337,8 @@ export interface Config {
   others: OthersConfig;
   /** The errands' switches and numbers. */
   errands: ErrandsConfig;
+  /** Agent friends' numbers and thresholds. */
+  friends: FriendsConfig;
   /** How a reply that failed for a passing reason is tried again by the system. */
   agents: AgentsConfig;
   /** Whether the terms and the privacy policy are required. */
@@ -1428,6 +1494,17 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       `Invalid configuration: ERRANDS: judgeShare (${e.ERRANDS.judgeShare}) and MEMORY's judgeShare (${e.MEMORY.judgeShare}) together are more than 1`,
     );
   }
+  if (e.MEMORY.judgeShare + e.ERRANDS.judgeShare + e.FRIENDS.judgeShare > 1) {
+    throw new Error(
+      `Invalid configuration: FRIENDS: judgeShare (${e.FRIENDS.judgeShare}) with ERRANDS' (${e.ERRANDS.judgeShare}) and MEMORY's (${e.MEMORY.judgeShare}) is more than 1`,
+    );
+  }
+  if (e.FRIENDS.startShare > e.FRIENDS.judgeShare) {
+    throw new Error(`Invalid configuration: FRIENDS: startShare (${e.FRIENDS.startShare}) is more than judgeShare (${e.FRIENDS.judgeShare})`);
+  }
+  if (e.FRIENDS.startQuietHours > e.FRIENDS.startMaxHours) {
+    throw new Error(`Invalid configuration: FRIENDS: startQuietHours (${e.FRIENDS.startQuietHours}) is more than startMaxHours (${e.FRIENDS.startMaxHours})`);
+  }
   // D2: a confident `circles`, `owner` or `done` needs P(reply) ≤ routeReplyNoAt, a `reply` P(reply) ≥ routeReplyAt: strictly below, so
   // the two never both hold.
   if (e.ERRANDS.routeReplyNoAt !== null && e.ERRANDS.routeReplyAt !== null && e.ERRANDS.routeReplyNoAt >= e.ERRANDS.routeReplyAt) {
@@ -1480,6 +1557,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     social: e.SOCIAL,
     others: e.OTHERS,
     errands: e.ERRANDS,
+    friends: e.FRIENDS,
     agents: e.AGENTS,
     legal: e.LEGAL,
     blobDir: e.BLOB_DIR,

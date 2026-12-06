@@ -514,6 +514,9 @@ function plausibleBody(route: RouteEntry, fx: Fixture): Record<string, unknown> 
       return { name: "Fuzz", model: FAST };
     case "POST /api/agent-contacts":
       return { agentId: fx.agent };
+    // Agent friends (step A): the fixture's own Agent with itself — past every check of shape, answered 409 `is_yours`.
+    case "POST /api/agent-friends":
+      return { agentId: fx.agent, with: fx.agent };
     case "POST /api/reports":
       return { agentId: fx.agent, reason: "spam" };
     case "POST /api/agents/:id/persona-facts/:seq":

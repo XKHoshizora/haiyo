@@ -55,6 +55,8 @@ import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./provider
 import { registerProviderRoutes } from "./providers/routes.ts";
 import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
+import { registerFriendshipRoutes } from "./social/friendship-routes.ts";
+import { createFriendsWorker, type FriendsWorker } from "./agents/friends/worker.ts";
 import { BUILT, type Built } from "./errands/basis.ts";
 import { registerErrandRoutes } from "./errands/routes.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "./errands/seams.ts";
@@ -177,6 +179,8 @@ declare module "fastify" {
     push: Notifier;
     /** The Agent social worker (src/memory/judge.ts): the persona aid, and in ring 1b the notes judge; `runOnce()` does one pass. Does nothing until lane A. */
     noteJudge: NoteJudge;
+    /** Agent friends' worker (src/agents/friends/worker.ts): queues the turns that wait in pair chats; `wake()` after a commit that made one wait. */
+    friends: FriendsWorker;
   }
 }
 
@@ -258,6 +262,11 @@ export interface BuildOptions {
    * `heartbeat`.
    */
   errandsSweepTimer?: false;
+  /**
+   * Agent friends' worker by itself (its timer every `FRIENDS.pollMs`, and its wake-ups). Tests: `false` turns both off
+   * (`app.friends.tick()` does one pass by hand), as the harness does, for the same reason as `heartbeat`.
+   */
+  friendsTimer?: false;
   /**
    * What errands milestone 2 has built (errands/basis.ts `Built`), for the errands service and the reply worker's port alike. Default the
    * constants (`BUILT`: clamped until I3's flip). Tests: lifted, to run a milestone-2 path through the application as it is put together.
@@ -630,9 +639,12 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             },
           });
   const memory = deps.memory;
+  // Agent friends' worker (src/agents/friends/worker.ts) is built right after the port it announces through; the port wakes it by name.
+  let friendsWorker: FriendsWorker | null = null;
   const agentPort = createAgentPort({
     db: deps.db,
     config,
+    friends: { wake: () => friendsWorker?.wake() },
     blobs: deps.blobs,
     realtime: app.realtime,
     conversations: deps.conversations,
@@ -678,6 +690,13 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     options.noteJudgeTimer === false ? { timer: false } : {},
   );
   app.decorate("noteJudge", noteJudge);
+  // Agent friends' worker (src/agents/friends/worker.ts): the turns that wait in friend chats. Its timer starts once the app is ready;
+  // closing the app stops it and waits for the pass under way, before the database closes.
+  friendsWorker = createFriendsWorker({ db: deps.db, config, log: app.log, announce: (run) => agentPort.announce(run), background: options.friendsTimer !== false });
+  const friends = friendsWorker;
+  app.decorate("friends", friends);
+  app.addHook("onReady", async () => friends.start());
+  app.addHook("onClose", async () => friends.stop());
   // The persona drafts this process is working on, by run id: the stale-run sweep leaves them alone, as it does the
   // worker's runs.
   const draftRuns = new Set<string>();
@@ -758,6 +777,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerPrincipalRoutes(app);
   registerSocialRoutes(app);
   registerAgentContactRoutes(app);
+  registerFriendshipRoutes(app);
   registerErrandRoutes(app);
   registerConversationRoutes(app);
   registerMessageRoutes(app);

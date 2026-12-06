@@ -81,6 +81,28 @@ export type SystemEvent =
   | { event: "errand_vault"; actorId: string; errandId: string; revision: number }
   /** In an owner's own conversation: a line of errand `errandId` (`code`, `n`: errands/types.ts `LineCode`; actor: that conversation's Agent). */
   | { event: "errand_line"; actorId: string; errandId: string; code: LineCode; n: number }
+  /**
+   * Agent friends (step A): in a pair chat (the `agent_social` conversation of two Agent friends), each time the two become friends —
+   * its first message, and again after a re-add. `actorId` the Agent that asked; `ownerIds` the two owners, who read it and may write.
+   */
+  | { event: "agents_befriended"; actorId: string; agentIds: string[]; ownerIds: string[] }
+  /** In a pair chat: owner `actorId` stopped (or let go on) their own Agent `agentId` there; the other side is untouched. */
+  | { event: "friend_paused" | "friend_resumed"; actorId: string; agentId: string }
+  /** In a pair chat: `FRIENDS.fuse` messages in a row were the Agents'; nothing more is said until an owner writes (`actorId`: the last speaker). */
+  | { event: "friend_chat_fused"; actorId: string; agentIds: string[] }
+  /** In a pair chat, once a site day: Agent `agentId` (also `actorId`) cannot go on for now — nothing of why. */
+  | { event: "friend_idle"; actorId: string; agentId: string }
+  /**
+   * In Agent `agentId`'s own conversation (also `actorId`), for its owner alone, once a site day: the friend chats of the owner's Agents
+   * have used what friend chats may use of the owner's daily number today — the share is internal and no number of it is ever shown
+   * (the controller's decision, 2026-12-07); `resetsAt` is the next site day's start.
+   */
+  | { event: "friend_share_reached"; actorId: string; agentId: string; resetsAt: string }
+  /**
+   * In Agent `agentId`'s own conversation (also `actorId`), for its owner alone: a line it wrote for its friend `friendId` touched
+   * something the owner keeps private and was not posted. Nothing of the line, or of what it touched, is kept.
+   */
+  | { event: "friend_line_withheld"; actorId: string; agentId: string; friendId: string }
   | PairEvent;
 
 /** Notices in a pair's direct conversation: `actorId` acted on `principalId`. */

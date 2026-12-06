@@ -263,6 +263,8 @@ export function useApp(
     pushNow: clock.now,
     // Nor the Agent social worker's (`app.noteJudge.runOnce()` works by hand).
     noteJudgeTimer: false,
+    // Nor Agent friends' worker (`app.friends.tick()` works by hand).
+    friendsTimer: false,
     // Nor the errands' sweep by itself, unless the file asks (`app.errandsSweep.run()` by hand).
     ...(errandsSweepTimer ? {} : { errandsSweepTimer: false as const }),
     // What errands milestone 2 has built, when a file lifts it (default the constants).

@@ -1,0 +1,148 @@
+import type { FastifyBaseLogger } from "fastify";
+import type { Config } from "../../config.ts";
+import type { Db } from "../../db.ts";
+import type { Announced } from "../runs.ts";
+import { dueTurns, queueTurn } from "./turns.ts";
+
+/**
+ * Agent friends' worker (docs/design/2026-12-07-agent-friends-and-agent-groups.md, step A): what happens in friend chats by itself.
+ * One per process, as the reply worker (README "Single instance only"); everything it decides is decided again under the rows' locks, so
+ * a second instance's worker can only do the same thing once.
+ *  - The turns that wait on a friendship's row are queued as runs (`tick`; turns.ts `queueTurn`: one of an owner's at a time, never
+ *    while a visitor's reply of that owner waits).
+ *  - After a message in a friend chat — an Agent's post (`posted`), an owner's message (`said`) — who speaks next is asked (CONTINUE,
+ *    task 5; closed until measured: nobody).
+ *  - Quiet pairs are looked at for a new exchange (START, task 6; closed until measured: nobody).
+ * `wake()` after a commit that made a turn wait, or freed an owner; in the background it also looks every `FRIENDS.pollMs`, which is
+ * what picks up a turn whose delay has passed and whatever a restart interrupted. With no timer (tests) nothing happens by itself:
+ * `tick()` does one pass by hand.
+ */
+export interface FriendsWorker {
+  /** A turn may be due: look soon (never throws, never waits; nothing without the timer). */
+  wake(): void;
+  /** One pass, at `now` (default: the database's clock, which the turns' times were written by): how many runs it queued. */
+  tick(now?: Date): Promise<number>;
+  /** An Agent's message was posted in a friend chat (after its commit). */
+  posted(at: FriendChatMessage): void;
+  /** An owner's message was stored in a friend chat (after its commit). */
+  said(at: FriendChatMessage): void;
+  /** Starts the timer (the app's `onReady`); nothing when the worker was built without one. */
+  start(): void;
+  /** Resolves once nothing is under way. */
+  idle(): Promise<void>;
+  /** Stops the timer and waits for what is under way. */
+  stop(): Promise<void>;
+}
+
+/** A message of a friend chat, as the worker is told of it: its friendship, the chat and the message's seq. */
+export interface FriendChatMessage {
+  friendshipId: string;
+  conversationId: string;
+  seq: number;
+}
+
+export interface FriendsWorkerDeps {
+  db: Db;
+  config: Config;
+  log: Pick<FastifyBaseLogger, "error" | "info">;
+  /** After a run was queued and its transaction committed: told to its owner, and the reply worker woken (`DbAgentPort.announce`). */
+  announce(run: Announced): void;
+  /** False: no timer and no wake-ups (tests drive it by hand). */
+  background: boolean;
+}
+
+/** At most this many waiting turns are looked at in one pass (the rest at the next: a pass is one short transaction a turn). */
+const TURNS_PER_PASS = 50;
+
+export function createFriendsWorker(deps: FriendsWorkerDeps): FriendsWorker {
+  const { db, config, log } = deps;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  let soon: ReturnType<typeof setTimeout> | null = null;
+  let closed = false;
+  /** The pass under way (one at a time: a wake during it runs another right after). */
+  let passing: Promise<number> | null = null;
+  let again = false;
+  const under = new Set<Promise<unknown>>();
+  const track = <T>(p: Promise<T>): Promise<T> => {
+    under.add(p);
+    void p.finally(() => under.delete(p)).catch(() => {});
+    return p;
+  };
+
+  /** The turns due at `now`, each in a transaction of its own: a turn that fails is logged (its class only) and left for the next pass. */
+  async function queueDue(now: Date | null): Promise<number> {
+    let queued = 0;
+    for (const id of await dueTurns(db, now, TURNS_PER_PASS)) {
+      try {
+        const done = await db.tx((t) => queueTurn(t, config, id, now));
+        if (done === null) continue;
+        if ("queued" in done) {
+          queued++;
+          deps.announce(done.queued);
+          log.info({ metric: "friend_turn_queued" }, "a friend chat's turn was queued");
+        } else if ("dropped" in done) log.info({ metric: "friend_turn_dropped", why: done.dropped }, "a friend chat's turn that waited was dropped: the exchange rests");
+      } catch (err) {
+        log.error({ metric: "friend_turn_failed", code: (err as { code?: string } | null)?.code ?? null }, "a friend chat's turn could not be queued now; the next pass tries again");
+      }
+    }
+    return queued;
+  }
+
+  const pass = (now: Date | null): Promise<number> => queueDue(now);
+
+  function tick(now: Date | null = null): Promise<number> {
+    if (passing !== null) {
+      // One pass at a time: this caller's pass starts when the one under way has ended (it sees what that one left).
+      const next = passing.catch(() => 0).then(() => tick(now));
+      return track(next);
+    }
+    const run = pass(now).finally(() => {
+      passing = null;
+      if (again && !closed) {
+        again = false;
+        void tick().catch(() => {});
+      }
+    });
+    passing = run;
+    return track(run);
+  }
+
+  function wake(): void {
+    if (!deps.background || closed) return;
+    if (passing !== null) {
+      again = true;
+      return;
+    }
+    if (soon !== null) return;
+    soon = setTimeout(() => {
+      soon = null;
+      void tick().catch((err: unknown) => log.error({ metric: "friends_pass_failed", code: (err as { code?: string } | null)?.code ?? null }, "the friends' worker's pass failed; the next one tries again"));
+    }, 0);
+    soon.unref();
+  }
+
+  return {
+    wake,
+    tick,
+    // (Who speaks next after a message: CONTINUE, task 5. Until then a message only gives a waiting turn its chance.)
+    posted: () => wake(),
+    said: () => wake(),
+    start() {
+      if (!deps.background || closed || timer !== null) return;
+      timer = setInterval(() => wake(), config.friends.pollMs);
+      timer.unref();
+      wake();
+    },
+    async idle() {
+      while (under.size > 0) await Promise.allSettled([...under]);
+    },
+    async stop() {
+      closed = true;
+      if (timer !== null) clearInterval(timer);
+      if (soon !== null) clearTimeout(soon);
+      timer = null;
+      soon = null;
+      while (under.size > 0) await Promise.allSettled([...under]);
+    },
+  };
+}

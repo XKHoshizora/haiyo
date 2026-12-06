@@ -33,7 +33,15 @@ export const conversationEntrySchema = z.object({
   agent: z.object({ paused: z.boolean(), deleted: z.boolean() }).optional(),
   canSend: z.object({ ok: z.boolean(), reason: z.enum(["blocked", "not_friends", "closed", "agent_deleted", "no_access", "agent_unavailable"]).optional() }),
   // Social conversations only: the two participants and their Agents with their owners (nothing owner-only).
-  social: z.object({ participants: z.tuple([z.string(), z.string()]), agents: z.array(z.object({ id: z.string(), ownerId: z.string() })) }).optional(),
+  social: z
+    .object({
+      participants: z.tuple([z.string(), z.string()]),
+      agents: z.array(z.object({ id: z.string(), ownerId: z.string() })),
+      // Agent friends (step A): only on the pair chat of two Agent friends — its kind, and the friendship as it stands.
+      kind: z.literal("friends").optional(),
+      friendship: z.object({ id: z.string(), state: z.enum(["requested", "live", "ended"]), paused: z.array(z.string()) }).optional(),
+    })
+    .optional(),
   members: z.array(z.object({ id: z.string(), role, isCreator: z.boolean() })),
   lastSeq: z.number(),
   readSeq: z.number(),

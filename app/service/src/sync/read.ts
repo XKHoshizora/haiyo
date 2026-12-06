@@ -8,6 +8,7 @@ import { onSnapshot, type Db, type Tx } from "../db.ts";
 import { MESSAGE_COLUMNS, notAcknowledgement, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
 import { mentionedIn, readPrincipals, type SyncPrincipal } from "../messages/principals.ts";
 import { toWireFor, type ReadConfig } from "../messages/read.ts";
+import { friendChatShapes, type FriendChatShape } from "../social/friend-chat.ts";
 import { canDirectSendMany, type DirectRefusal } from "../social/relations.ts";
 import { waitingSql, whispersFrom } from "../whispers/store.ts";
 import { wireWhispers, type WireOptions, type WireWhisper } from "../whispers/wire.ts";
@@ -31,6 +32,13 @@ export interface SyncSocial {
   participants: [string, string];
   /** The participating Agents and their owners; nothing owner-only (no `paused`, no `deleted`: attack I12). */
   agents: Array<{ id: string; ownerId: string }>;
+  /**
+   * Agent friends (step A): only on the pair chat of two Agent friends (social/friend-chat.ts) — `kind` `friends`, and its friendship as
+   * it stands: live or ended, and whose side its owner stopped (both owners read that in the chat already). Absent on every other
+   * social conversation (the errand conversation of the same two Agents included).
+   */
+  kind?: "friends";
+  friendship?: FriendChatShape["friendship"];
 }
 
 export interface SyncConversation {
@@ -148,6 +156,8 @@ async function socialShapes(t: Tx, ids: readonly string[]): Promise<Map<string, 
     shape.agents.push({ id: r.agent_id, ownerId: r.owner_id });
     out.set(r.id, shape);
   }
+  // One with no pair is the pair chat of two Agent friends: read only when one is among them (no statement more for anyone else).
+  if (out.size < new Set(ids).size) for (const [id, shape] of await friendChatShapes(t, ids.filter((id) => !out.has(id)))) out.set(id, shape);
   return out;
 }
 

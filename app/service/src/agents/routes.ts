@@ -25,6 +25,7 @@ import { leaveGroupsOfDeleted } from "./group-leave.ts";
 import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, lookFileFor, lookFilesOf, lookViewOf, lookViewsOf, readLookFile, storeLookFiles, swapLook, type LookSize, type LookView } from "./look-store.ts";
 import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona, recordNotKept } from "./persona.ts";
 import { endWhatPauseMissed, interruptRuns, wireRunSchema } from "./runs.ts";
+import { endFriendshipsOfAgent } from "../social/friendships.ts";
 import { hasVerticalSpace } from "./runtime/prompt.ts";
 import {
   appellationEntriesOf,
@@ -484,7 +485,7 @@ export function registerAgentRoutes(
         await writeLimit(req, me.id);
         // A delete drops the Agent's look in its transaction (store.ts `setAgentState`): the files held there, discarded after commit.
         const droppedFiles: string[] = [];
-        const { agent, changed, interrupted, whispers } = await db.tx(async (t) => {
+        const { agent, changed, interrupted, whispers, friends } = await db.tx(async (t) => {
           const current = await lockOwnedAgent(t, me.id, req.params.id);
           // A deleted Agent stays deleted: deleting again is a no-op, anything else is refused.
           if (current.deleted && !("deleted" in change)) throw deletedError();
@@ -493,6 +494,9 @@ export function registerAgentRoutes(
           // Agent first ends what its pause could not see (`endWhatPauseMissed`). Given the configuration, a pause with errands off
           // reads no errand (runs.ts `interruptRuns`; tests/errands-b-quiet.test.ts counts this route's statements).
           const stopping = "deleted" in change || change.paused;
+          // Agent friends (step A §2.3): a deleted Agent is nobody's friend (`gone`) — its friendships' rows after its own row and before
+          // any run row (the lock order). A pause ends none.
+          const friends = "deleted" in change && changed ? await endFriendshipsOfAgent(t, current.id) : null;
           const interrupted = stopping
             ? await interruptRuns(t, current, "deleted" in change ? "agent_deleted" : "agent_paused", app.deps.config, app.deps.built)
             : changed
@@ -505,7 +509,7 @@ export function registerAgentRoutes(
           if ("deleted" in change) await t.query("delete from agent_appellations where agent_id = $1", [current.id]);
           // So are its open whispers, everywhere (src/whispers/): none is left with buttons that lead nowhere.
           const whispers = "deleted" in change ? await expireOfAgent(t, current.id) : [];
-          return { agent: { ...current, ...("deleted" in change ? { deleted: true } : change) }, changed, interrupted, whispers };
+          return { agent: { ...current, ...("deleted" in change ? { deleted: true } : change) }, changed, interrupted, whispers, friends };
         });
         if (interrupted) {
           // Before answering: from now on nothing of those runs reaches the owner, and their calls are abandoned. A told
@@ -521,6 +525,11 @@ export function registerAgentRoutes(
           app.realtime.pushAgentChanged(me.id, agent.id);
         }
         pushWhispers(app.realtime, whispers);
+        // The pair chats of the friendships its deletion ended shut for both owners, whose friends lists change.
+        if (friends && friends.ended > 0) {
+          conversations.publish({ messages: [], conversations: friends.chats.map((c) => ({ conversationId: c.conversationId, principalIds: c.ownerIds })) }, req.log);
+          app.deps.social.emit([...new Set(friends.chats.flatMap((c) => c.ownerIds))], req.log);
+        }
         if (droppedFiles.length > 0) {
           await discardLookFiles(app.deps, droppedFiles, req.log);
           await app.realtime.pushLookChanged(agent.id);

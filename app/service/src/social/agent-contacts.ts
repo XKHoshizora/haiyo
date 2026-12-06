@@ -11,6 +11,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { lockOwnedAgent } from "../agents/store.ts";
 import { AppError, notFound } from "../errors.ts";
 import { handleOf } from "../principals/store.ts";
+import { endFriendshipsBetween, friendChatsBetween } from "./friendships.ts";
 import { lockPair, lockPairs, orderedPair } from "./pair.ts";
 import { discoverable, discoverableSql, reach, standingBarsSql } from "./reach.ts";
 import { areFriends } from "./relations.ts";
@@ -35,7 +36,7 @@ export type GrantScope = { between: readonly [string, string] } | AgentGrants | 
  * What an ending of access ended: the runs (for `announceEnded`), how many rows, and the errands it ended `declined` (A13a; absent or empty
  * when none) — for `AfterCommit` once committed (their lines are in the outbox; the sweep delivers whatever a caller does not).
  */
-export type GrantsEnded = EndedRuns & { ended: number; errands?: string[] };
+export type GrantsEnded = EndedRuns & { ended: number; errands?: string[]; /** Agent friendships a bar ended (friendships.ts); absent when none. */ friends?: number };
 
 /**
  * The only way access stops (design §1.2; plan A5a). In the caller's transaction, after its pair locks and any direct chat's
@@ -428,9 +429,14 @@ export async function setBar(t: Tx, setterId: string, otherId: string, kind: Bar
   );
   // (P3 fix round 1, I: the person errands between the two locked with the Agents' errands, before any run row — `persons`.)
   const ended = await endGrantsIn(t, { between: [setterId, otherId] }, "barred", { eager: kind !== "block", by: setterId, ...(built ? { built } : {}), ...(people ? { persons: [setterId, otherId] as const } : {}) });
+  // Agent friends (step A §2.3): a 停止往来 or a block between the two persons ends every friendship between their Agents, `barred`, here —
+  // after `endGrants` took every Agent's row of both (the friendship's row comes after them). No run row is taken: a friend-chat run
+  // meets the ending at its next admission or its post (friend-chat.ts `friendSpeaks`).
+  const friends = await endFriendshipsBetween(t, setterId, otherId);
   // An errand to a person (P2, N9): a bar between the person and the asking Agent's owner ends it at once, after the grants (the lock order).
   // (`people`: whether person errands are looked for at all — errands/person-reach.ts `personEndingsOn`, the route's; P2 fix round 1, D.)
-  return withPersonEndings(ended, await endUnreachable(t, setterId, otherId, people));
+  const done = withPersonEndings(ended, await endUnreachable(t, setterId, otherId, people));
+  return friends.ended > 0 ? { ...done, friends: friends.ended } : done;
 }
 
 /** `ended` with what `endUnreachable` ended beside it (its runs and its errands' ids); `ended` itself when that ended nothing. */
@@ -503,7 +509,10 @@ export async function socialConversationsBetween(q: Queryable, a: string, b: str
         and coalesce(pa.owner_id, pa.id) <> coalesce(pb.owner_id, pb.id)`,
     [persons.rows.map((r) => r.person)],
   );
-  return rows.filter((r) => r.humans).map((r) => ({ conversationId: r.conversation_id, principalIds: r.humans! }));
+  const [p1, p2] = persons.rows.map((r) => r.person);
+  // And the pair chats of their Agents' friendships (friendships.ts: those are in no `social_pairs` row).
+  const friendChats = p1 !== undefined && p2 !== undefined ? await friendChatsBetween(q, p1, p2) : [];
+  return [...rows.filter((r) => r.humans).map((r) => ({ conversationId: r.conversation_id, principalIds: r.humans! })), ...friendChats];
 }
 
 export interface PolicyChange {

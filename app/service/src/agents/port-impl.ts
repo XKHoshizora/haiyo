@@ -78,7 +78,7 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, GREETING_LINE, GREETING_TURN, groupSystemText, labelName, speakerLabel, helloLine, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
@@ -122,6 +122,9 @@ import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.
 import { stepCovered } from "../errands/limits.ts";
 import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, personSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
+import { friendChatOf, friendSpeaks } from "../social/friend-chat.ts";
+import { chatLines, friendFacts } from "./friends/turns.ts";
+import type { FriendsWorker } from "./friends/worker.ts";
 import { onSnapshot } from "../db.ts";
 import { ownerMayErrand } from "../errands/owners.ts";
 import { withoutLinksAndCalls } from "../errands/text.ts";
@@ -166,6 +169,11 @@ export interface AgentPortDeps {
    * default the wall clock. Tests fake it.
    */
   now?: () => Date;
+  /**
+   * Agent friends' worker (agents/friends/worker.ts), when there is one: woken when a friend-chat run ends (its owner's next turn that
+   * waited may be queued now). Read only by a friend-chat run.
+   */
+  friends?: Pick<FriendsWorker, "wake"> | null;
 }
 
 /**
@@ -548,6 +556,18 @@ interface RunFlags {
    * its post's claim (`RoutedPost.consulted`). Absent otherwise. Nothing of what was asked is kept.
    */
   consulted?: true;
+  /**
+   * Agent friends (step A §3.1): the run is a turn of a friend chat — the friendship and the revision it was made for (its row's, read
+   * once at `begin`), held to at both admissions and at its post (social/friend-chat.ts `friendSpeaks`). Absent for every other run.
+   */
+  friend?: FriendTurn;
+}
+
+/** A friend-chat run's friendship as its row names it (`agent_runs.friendship_id`, `friendship_revision`), and the friend it talks with. */
+export interface FriendTurn {
+  friendshipId: string;
+  revision: number;
+  friendId: string;
 }
 
 /** What a lifted step's input was read with, in ONE snapshot (`stepSnapshot`): its record, the items, the revision. */
@@ -644,6 +664,8 @@ interface FirstPlan {
   social: { shown: readonly ShownNote[] } | null;
   /** Milestone 2, R2: a lifted step's snapshot (`StepBasis`), written to the run with its admission (`errand_basis`). */
   step?: StepBasis;
+  /** Agent friends: a friend chat's turn (`friendPlan`): its friendship, read again at admission. */
+  friend?: FriendTurn;
 }
 
 /**
@@ -1597,6 +1619,11 @@ export class DbAgentPort implements AgentPort {
         // Milestone 2, R7 (D7): X's extension once extensions are built (admission refuses it before) — a run of its own kind in S, its
         // request `loadExtension`'s alone (revision R and its own instruction), read after this transaction in one snapshot as a step's is.
         if (state.errand_step === "extension" && extensionsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, true, zone);
+      } else if (social && state.lane === "proactive" && state.caller_id === null) {
+        // Agent friends (step A §3.1): a run in a social conversation that nobody called for is a friend chat's turn — a run of its own
+        // kind, its request `friendPlan`'s alone (the persona and this pair's chat; no notes, no tools). Before friends no such run was
+        // ever made (a social run had a visitor as its caller, or served an errand), and `runAccess` below refused it outright.
+        return this.friendPlan(t, run, agent, state, now, zone);
       } else if (social && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       const scene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
@@ -1925,6 +1952,11 @@ export class DbAgentPort implements AgentPort {
       if (state.errand_id !== null) {
         const refused = await this.errandAdmits(t, run, state, errand, false);
         if (refused) return { end: refused.end, errandEnded: refused.ended };
+      } else if (first.friend !== undefined) {
+        // A friend chat's turn: its friendship once more, as it stands now (live at the run's revision, its side not stopped, no fuse,
+        // the chat writable) — else it ends quietly, before any call.
+        const refused = await friendSpeaks(t, this.deps.config, { conversationId: run.conversationId, agentId: run.agentId, friendshipId: first.friend.friendshipId, revision: first.friend.revision });
+        if (refused !== null) return { end: this.friendEnded(refused, "admission") };
       } else if (this.flags.get(run.id)?.place === "social" && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // Too late to start (it crossed the bound while its attachments were read).
       if (this.tooLate(state)) return { end: RETRY_TOO_LATE };
@@ -1933,7 +1965,8 @@ export class DbAgentPort implements AgentPort {
       if (closing?.aborted) throw closing.reason;
       // What its lane is held to, once more: replies settled while it waited count now, and its owner may have turned a
       // reply nobody asked for off.
-      const told = refusedAtAdmission(agent, state.lane);
+      // (A friend chat's turn is not held to 「主动参与群聊」: a friendship is its owner's own act — design §3.1.)
+      const told = first.friend !== undefined ? null : refusedAtAdmission(agent, state.lane);
       if (told) return { end: ENDED_QUIETLY, told };
       const { resolved, loaded, covers, key, ratio, offer, reserved, forOthers } = first;
       // The tools the reply is offered (step 1): `read_file` and the search in their album wording when what the call renders holds an album
@@ -2202,6 +2235,7 @@ export class DbAgentPort implements AgentPort {
     flags.material = carriedMaterial(false, result.prepared.call.messages);
     flags.toldMaterial = first.told;
     if (first.step !== undefined) flags.step = first.step;
+    if (first.friend !== undefined) flags.friend = first.friend;
     const { resolved } = first;
     flags.model = resolved.source === "site" ? { source: "site", id: resolved.name } : { source: "provider", providerId: resolved.providerId!, name: resolved.name, protocol: resolved.call.protocol, toolsUnknown: resolved.toolsUnknown === true };
     // In its own conversation, where what its call shows begins (`RunScope.shownFrom`): known once its context is built.
@@ -2223,6 +2257,116 @@ export class DbAgentPort implements AgentPort {
           ? await errands.askerAdmissible(t, this.deps.config, errand, at, { kind: "report", ...(this.deps.built ? { built: this.deps.built } : {}) })
           : await errands.askerAdmissible(t, this.deps.config, errand, at, this.deps.built ? { built: this.deps.built } : {});
       if (answer !== "ok") throw new AskerRefused(answer);
+    };
+  }
+
+  /** How a friend-chat run that its friendship no longer admits ends: quietly (no error, nothing to retry), counted by why and where. */
+  private friendEnded(why: string, at: "begin" | "admission"): RunEnd {
+    this.deps.log.info({ metric: "friend_turn_ended", why, at }, "a friend chat's turn ended before any call: its friendship no longer admits it");
+    return ENDED_QUIETLY;
+  }
+
+  /**
+   * `begin`'s first step for a friend chat's turn (Agent friends, step A §3.1), under `lockRun`: a run of its own kind. It is held to its
+   * friendship as its row names it (`friendship_id`, `friendship_revision`: live at that revision, its side not stopped by its owner, no
+   * fuse, the chat writable — friend-chat.ts `friendSpeaks`; anything else ends it quietly, before any call). Its request is this pair's
+   * chat and the persona, and NOTHING else of anything: no notes, no hearsay, no summary, no other conversation, no tool (no search
+   * term can carry a private word) — the system text `friendSystemText` (whom it talks with, as itself; both owners read; it finishes
+   * when it has said what it wanted; it promises nothing for its owner), then the chat's newest `GROUP_CONTEXT_MESSAGES` messages within
+   * a group's token cap (`AGENT_GROUP_CONTEXT_TOKENS`: the existing limits of a conversation among several), each of someone else's
+   * labelled by who they are to it (对方, 你的主人, 对方的主人). An opener (`agent_runs.opener`) answers no message: its seed is one
+   * turn of what is so (`friendHelloTurn`, `friendStartTurn`), after the chat's tail. Made at the Agent's level for replies nobody asked
+   * for (`proactiveReasoning`), for others (`forOthers`): never the owner's own lane.
+   */
+  private async friendPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, now: Date, zone: string): Promise<{ end: RunEnd } | FirstPlan> {
+    const { config, log } = this.deps;
+    const named = await t.query<{ friendship_id: string | null; friendship_revision: number | null; opener: "hello" | "start" | null }>(
+      "select friendship_id, friendship_revision, opener from agent_runs where id = $1",
+      [run.id],
+    );
+    const row = named.rows[0];
+    if (!row || row.friendship_id === null || row.friendship_revision === null) return { end: ACCESS_ENDED };
+    const turn = { conversationId: run.conversationId, agentId: run.agentId, friendshipId: row.friendship_id, revision: row.friendship_revision };
+    const chat = await friendChatOf(t, run.conversationId, agent.id);
+    if (chat === null) return { end: ACCESS_ENDED };
+    // (Known from here on, whatever becomes of this attempt: its end wakes the friends' worker — `finish`.)
+    this.flagsOf(run.id).friend = { friendshipId: turn.friendshipId, revision: turn.revision, friendId: chat.friendId };
+    const refused = await friendSpeaks(t, config, turn);
+    if (refused !== null) return { end: this.friendEnded(refused, "begin") };
+    if (!(await currentMembership(t, run.conversationId, agent.id))) return { end: REMOVED };
+    const friend = await friendFacts(t, chat.friendId);
+    if (friend === null) return { end: REMOVED };
+    const level = levelOf(agent, state.lane, true);
+    let resolved: Resolved | null;
+    try {
+      resolved = await resolveModel(t, config, { ...agent, reasoning: level });
+    } catch (err) {
+      if (err instanceof KeyOriginError) return { end: KEY_NOT_FOR_ORIGIN };
+      if (!(err instanceof KeyUnreadableError)) throw err;
+      log.error({ err, runId: run.id }, "agent run: the provider's saved key cannot be opened (PROVIDER_KEY_SECRET changed, or the value was moved or damaged)");
+      return { end: KEY_UNREADABLE };
+    }
+    if (!resolved) return { end: MODEL_GONE };
+    const key = ratioKey(resolved);
+    const ratio = await readRatio(t, key);
+    const planned = planRatio(ratio);
+    const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
+    const lines = await chatLines(t, run.conversationId, agent.id, GROUP_CONTEXT_MESSAGES);
+    // The run's mark: in nothing it is shown (as a group's: `newMark`).
+    const mark = newMark((m) => lines.some((l) => l.text.includes(m) || l.name.includes(m)) || agent.persona.includes(m), this.deps.drawMark);
+    const system = friendSystemText(agent, { displayName: owner.rows[0]!.display_name }, friend, now, zone, mark);
+    const entries: ContextEntry[] = lines.map((l) =>
+      l.senderId === agent.id
+        ? { role: "assistant", text: l.text, attachments: [] }
+        : {
+            role: "user",
+            text: `${speakerLabel(mark, labelName(l.name, l.handle), l.senderId === friend.id ? "对方" : l.senderId === agent.ownerId ? "你的主人" : "对方的主人")}${l.text}`,
+            attachments: [],
+          },
+    );
+    const places = lines.map((l) => l.seq);
+    const name = labelName(friend.name, friend.handle);
+    // The chat may begin with the Agent's own words (its hello): a request begins with a turn that is not its own, so what is so comes
+    // first, in the system's voice (context assembly drops a leading turn of the Agent's own).
+    if (entries[0]?.role === "assistant") {
+      entries.unshift({ role: "user", text: friendChatOpens(name), attachments: [], created: true });
+      places.unshift(0);
+    }
+    // An opener's seed, last: what is so, in the system's voice — never a message of anyone's.
+    if (row.opener !== null) entries.push({ role: "user", text: row.opener === "hello" ? friendHelloTurn(name) : friendStartTurn(name), attachments: [], created: true });
+    // Nothing to answer: the chat is empty and this is no opener, or its last word is the Agent's own (it has said what it wanted).
+    if (entries.length === 0 || entries.at(-1)!.role !== "user") return { end: NOTHING_LEFT };
+    const covers = lines.at(-1)?.seq ?? Number(state.covers_seq ?? 0);
+    const loaded: LoadedContext = {
+      system,
+      speakers: [],
+      mark,
+      budget: Math.min(contextBudget(resolved.contextTokens, resolved.call.maxOutputTokens, system, planned, 0), config.agentGroupContextTokens),
+      planRatio: planned,
+      entries,
+      places,
+      attachments: new Map(),
+      topicStart: 0,
+      leftOut: null,
+      summary: null,
+      refs: null,
+    };
+    if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
+    return {
+      basis: basisOf(state, agent, level),
+      resolved,
+      key,
+      ratio,
+      covers,
+      loaded,
+      offer: null,
+      reserved: 0,
+      withoutTools: null,
+      tools: null,
+      told: false,
+      forOthers: true,
+      social: null,
+      friend: { friendshipId: row.friendship_id, revision: row.friendship_revision, friendId: friend.id },
     };
   }
 
@@ -3259,7 +3403,7 @@ export class DbAgentPort implements AgentPort {
       const routable = as === "reply" && reportsBuilt(this.deps.built) && (flags?.errand === "step" || flags?.errand === "answer");
       const routed = !routable || (step !== undefined && step.verdict !== "clean") ? undefined : await this.routedPost(run, flags, as, step?.text ?? turnText(reply, mark));
       const posted = await this.deps.db.tx(async (t) => {
-        const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step, routed);
+        const done = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, mark, this.deps.config, as, flags?.errandId, this.deps.built, step, routed, flags?.friend);
         // The final reply (never the acknowledgement) finalises the run's record in its own transaction (design 2026-12-01 §6.4): what
         // `read_file` reached in this run folded in (`withReads`). Only a run that read a file of it pays the statement.
         if (as === "reply" && done !== null && !("refused" in done) && flags?.coverage && flags.filesRead && flags.filesRead.size > 0) {
@@ -3402,6 +3546,7 @@ export class DbAgentPort implements AgentPort {
     const leftOut = this.flags.get(run.id)?.leftOut ?? null;
     // A social conversation is never reviewed or summarised (memory is the owner's own, and what a stranger said never becomes a note).
     const social = this.flags.get(run.id)?.place === "social";
+    const friend = this.flags.get(run.id)?.friend !== undefined;
     let result: Recorded | null | undefined;
     try {
       result = await this.record(run, end, usage, fallback, this.now());
@@ -3412,6 +3557,9 @@ export class DbAgentPort implements AgentPort {
       if (flags && result?.interrupted) flags.silenced = true;
       this.flags.delete(run.id);
     }
+    // A friend chat's turn ended: its owner is free for another of theirs that waited (agents/friends/turns.ts: one of an owner's at a
+    // time), so the friends' worker looks now. Nothing for any other run.
+    if (friend) this.deps.friends?.wake();
     if (!result) return;
     await this.afterRecorded(run, result, { leftOut, social });
   }
