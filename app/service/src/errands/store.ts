@@ -302,6 +302,30 @@ export async function closeSuperseded(t: Tx, errandId: string): Promise<EndedRun
   return haltRuns(t, errandId);
 }
 
+/**
+ * One life (docs/design/2026-12-08-person-card-one-life.md §1, §6): SQL on errand row `e` (an alias) of a PERSON card — how it closed, the
+ * `close` A's card and A's sync carry (P's side reads only whether it is set): null while it is not closed (`drafting`, `holding`, `open`);
+ * a legacy `done` row → `answered`; an ended row → the last column of §1's table, read from the row as `personEndLine` wrote A's line (the
+ * deadline after P replied wrote none: `answered`, 已办完; P's 不回答 after P replied: `ended_other`). ONE function: the wire never
+ * searches the lines.
+ */
+export function personCloseSql(e: string): string {
+  const replied = `exists (select 1 from messages pcm where pcm.conversation_id = ${e}.conversation_id and pcm.errand_reply_of = ${e}.id and pcm.sender_id = ${e}.target_id)`;
+  return `(case
+    when ${e}.state = 'done' then 'answered'
+    when ${e}.state <> 'ended' then null
+    when ${e}.end_reason = 'cancelled' then case when ${e}.ended_by = ${e}.owner_id then 'ended_self' else 'ended_other' end
+    when ${e}.end_reason = 'declined' and ${e}.end_cause = 'declined' then case when ${replied} then 'ended_other' else 'declined_by_person' end
+    when ${e}.end_reason = 'declined' then case when ${e}.end_side = 'initiator' then 'unavailable_self' else 'unreachable' end
+    when ${e}.end_reason = 'expired' then case when ${e}.end_cause = 'no_reply' then 'no_reply' when ${e}.fuse = 'turns' then 'fuse_turns'
+                                               when ${e}.fuse = 'hours' then 'fuse_hours' else 'answered' end
+    when ${e}.end_reason = 'unavailable' then case when ${e}.end_cause = 'too_long' then 'too_long' when ${e}.end_cause = 'judge' then 'privacy_spent'
+                                                   when ${e}.end_cause = 'money' then 'points_self'
+                                                   when ${e}.end_cause in ('unreachable', 'asker_share', 'others_limit') or ${e}.end_side = 'target' then 'unreachable'
+                                                   else 'unavailable_self' end
+    else ${e}.end_reason end)`;
+}
+
 /** A side as a column prefix: only these two literals are ever spliced into SQL. */
 function prefix(side: Side): "initiator" | "target" {
   if (side !== "initiator" && side !== "target") throw new Error("errands: not a side");
@@ -511,9 +535,13 @@ export async function owe(t: Tx, errandId: string, side: Side, what: Owed, o: { 
   const s = prefix(side);
   if (!OWED_RANK.includes(what)) throw new Error("errands: not a marker");
   if (s === "target" ? !TARGET_OWED.has(what) : what === "answer") throw new Error(`errands: the ${s}'s side is never owed ${what}`);
-  const kind = await t.query<{ person: boolean }>(`select ${PERSON_SQL} as person from errands where id = $1 for update`, [errandId]);
+  const kind = await t.query<{ person: boolean; state: string }>(`select ${PERSON_SQL} as person, state from errands where id = $1 for update`, [errandId]);
   // An errand to a person (migration 086, N1): its target side is a person, who owes nothing — no target obligation is ever written.
   if (s === "target" && kind.rows[0]?.person === true) return;
+  // One life (§3): an open person card owes only a step, a supplement, an interim — its one final is owed by its close (`closePerson`).
+  if ((what === "final" || what === "late") && kind.rows[0]?.person === true && kind.rows[0].state === "open") {
+    throw new Error(`errands: an open person errand is never owed a ${what} (person-close.ts closePerson)`);
+  }
   await t.query(
     `with e as (select id, revision, initiator_turns, target_turns from errands where id = $1 and state = any($4::text[]) for update),
           k as (select not ${heldBackSql("$2::text", "$7::int", "$8::boolean")} as runs from e),
@@ -734,6 +762,10 @@ function personEndLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?
       return o.cause === "no_reply" ? "no_reply" : "expired";
     case "unavailable":
       if (o.cause === "too_long") return "too_long";
+      // (One life: a close handed on by `haltPerson` carries reason, cause and side only — the judge's and the points' lines, which their
+      // callers name, are read from the cause, as `personCloseSql` reads them.)
+      if (o.cause === "judge") return "privacy_spent";
+      if (o.cause === "money") return "points_self";
       return o.cause === "unreachable" || o.side === "target" || o.cause === "asker_share" || o.cause === "others_limit" ? "unreachable" : "unavailable_self";
     default:
       return reason;
@@ -770,15 +802,15 @@ export async function endErrand(
   t: Tx,
   id: string,
   reason: EndReason,
-  o: { by?: string; cause?: EndCause; side?: Side; line?: LineCode; built?: Built; targetLine?: TargetLineCode | null; settled?: boolean } = {},
+  o: { by?: string; cause?: EndCause; side?: Side; line?: LineCode | null; built?: Built; targetLine?: TargetLineCode | null } = {},
 ): Promise<EndedRuns | null> {
   const e = await lockErrand(t, id);
-  // (Task R2 B, `o.settled`: A's 结束 of a person card X settled that P can still answer — opening.ts `endThread` checked that under the
-  // same locks — ends it as an open one is ended.)
-  const settled = o.settled === true && e !== null && isPerson(e) && e.state === "done";
-  if (!e || !(e.state === "drafting" || e.state === "holding" || e.state === "open" || settled)) return null;
+  if (!e || !(e.state === "drafting" || e.state === "holding" || e.state === "open")) return null;
+  // (One life, B1: the delete names what an ending drops — every obligation with no endpoint. A report obligation fixed to an endpoint
+  // (`upto_seq`: a final or a late, which migration 084's trigger lets go only by its report or a told refusal) stays owed; an Agent
+  // errand's live row never has one, so for an Agent this is the delete it always was.)
   await t.query(
-    `with owed as (delete from errand_owed where errand_id = $1)
+    `with owed as (delete from errand_owed where errand_id = $1 and upto_seq is null)
      update errands set state = 'ended', end_reason = $2, end_cause = $3, end_side = $4, ended_by = $5, ended_at = now(),
             next_side = null, listening_until = null, end_seq = case when conversation_id is not null then ${S_END} end
       where id = $1`,
@@ -789,8 +821,9 @@ export async function endErrand(
   // (`o.line`, R2 fix round 2, F3: the line an ending tells A when its reason and cause alone do not say it — a lifted step's privacy
   // judgement refused for A's spent count, §4's `privacy_spent`. Milestone 1 passes none: `endLine`'s.)
   // (P5: an errand to a person never reads `share_self` — the budget of a target's Agent it names is none of a person's.)
+  // (One life: `o.line` null — a person card closed by its deadline after P replied — writes no line: what reaches A is X's final.)
   const line = o.line !== undefined && !(o.line === "share_self" && isPerson(e)) ? o.line : endLine(e, reason, o);
-  await addDelivery(t, { errandId: id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: line });
+  if (line !== null) await addDelivery(t, { errandId: id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: line });
   if (o.built) await closeOpenedErrand(t, id, { line: o.targetLine !== undefined ? o.targetLine : targetLineOf(e, reason, o), built: o.built });
   return halted;
 }
@@ -887,23 +920,26 @@ export async function settleErrand(
   lifetimeHours: number,
   o: { provisional?: boolean; fuse?: Fuse; built?: Built; targetLine?: TargetLineCode | null; raised?: boolean } = {},
 ): Promise<boolean> {
-  const { rows } = await t.query<{ id: string; again: boolean }>(
+  const { rows } = await t.query<{ id: string | null; again: boolean; person: boolean }>(
     // Only a report can still run on a done errand: anything else owed goes with the settling. (P5: an errand to a person never listens —
     // a tagged reply after its card closed is refused, anything else P writes in S is ordinary chat no errand ever reads, R2-5.)
     // (Task R1b: `end_seq` is frozen once — an open errand has none, except a person card settled before and answered again, whose first
     // endpoint stands: its later report reads from there; `again` says it was one, read from the row before this statement changed it.)
-    `with prior as (select end_seq is not null as again from errands where id = $1),
+    // (One life: a person errand is never settled — the statement changes nothing of one and says so, `person`; no statement is added.)
+    `with prior as (select end_seq is not null as again, ${PERSON_SQL} as person from errands where id = $1),
      settled as (
        update errands set state = 'done', next_side = null, idle_since = null,
               listening_until = case when ${PERSON_SQL} then null else opened_at + make_interval(hours => $2) end,
               end_seq = coalesce(end_seq, ${S_END}), provisional = $3, fuse = $4, consulting = null
-        where id = $1 and state = 'open'
+        where id = $1 and state = 'open' and not ${PERSON_SQL}
         returning id),
      owed as (delete from errand_owed o using settled where o.errand_id = settled.id and o.kind not in ('final', 'late'))
-     select settled.id, coalesce((select again from prior), false) as again from settled`,
+     select (select id from settled) as id, coalesce((select again from prior), false) as again, coalesce((select person from prior), false) as person`,
     [id, lifetimeHours, o.provisional === true, o.fuse ?? null],
   );
-  if (rows.length === 0) return false;
+  // One life (§1): settling a person card is a path that was missed — loud, never a quiet `done`.
+  if (rows[0]?.person === true) throw new Error("errands: a person errand is never settled (person-close.ts closePerson)");
+  if (rows[0]?.id == null) return false;
   const again = rows[0]!.again;
   // (`o.raised`, I3 step 7: the commit raised the card version already — an extension's post — so it moves once.)
   if (o.raised !== true) await bumpVersion(t, id);

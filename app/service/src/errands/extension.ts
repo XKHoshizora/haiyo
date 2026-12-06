@@ -632,19 +632,32 @@ export async function withdrawSupplement(deps: HeldDeps, head: ErrandRow, byId: 
   const out = await deps.db.tx(async (t): Promise<"withdrawn" | "not_found"> => {
     const { s, e } = await lockPost(t, head);
     if (!e || e.state !== "open" || s === null || !isPerson(e) || (await heldOf(t, e)) === null) return "not_found";
-    const next = e.revision + 1;
-    await t.query("delete from errand_extensions where errand_id = $1 and revision = $2", [e.id, next]);
-    await t.query("delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'extension'", [e.id]);
-    await t.query("update errand_instructions set revision = null where errand_id = $1 and revision = $2", [e.id, next]);
-    await t.query("delete from errand_notes where errand_id = $1 and revision = $2", [e.id, next]);
-    await t.query("delete from errand_marks where key = $1", [extensionRetryKey(e.id, next)]);
-    await t.query("update errands set notes_revision = least(notes_revision, $2) where id = $1", [e.id, e.revision]);
+    await removeSupplement(t, e);
     await bumpCard(t, e.id, built);
     return "withdrawn";
   });
   deps.log.info({ metric: "errand_supplement_held", outcome: out }, "a held supplement to a person was withdrawn or not");
   if (out === "withdrawn") await republishCards(deps, head.id);
   return out;
+}
+
+/**
+ * One life (docs/design/2026-12-08-person-card-one-life.md §4): THE removal of an unposted supplement of person errand `e` (its row held by
+ * the caller, under the post's locks) — used by 撤回 (`withdrawSupplement`) and by every real close (person-close.ts `closePerson`): the
+ * supplement's row at R + 1 (staged, passed, or held — never a posted one) deleted with what it staged: its owed `extension`, its
+ * instruction unrevisioned (an instruction not applied), the notes its pass listed at R + 1, its retry mark, the notes revision back to R.
+ * True iff a supplement was removed (the close then tells A once, `supplement_unsent`). The card's version is the caller's.
+ */
+export async function removeSupplement(t: Tx, e: Pick<ErrandRow, "id" | "revision">): Promise<boolean> {
+  const next = e.revision + 1;
+  const gone = await t.query("delete from errand_extensions where errand_id = $1 and revision = $2 and state <> 'posted' returning errand_id", [e.id, next]);
+  if ((gone.rowCount ?? 0) === 0) return false;
+  await t.query("delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'extension'", [e.id]);
+  await t.query("update errand_instructions set revision = null where errand_id = $1 and revision = $2", [e.id, next]);
+  await t.query("delete from errand_notes where errand_id = $1 and revision = $2", [e.id, next]);
+  await t.query("delete from errand_marks where key = $1", [extensionRetryKey(e.id, next)]);
+  await t.query("update errands set notes_revision = least(notes_revision, $2) where id = $1", [e.id, e.revision]);
+  return true;
 }
 
 // ---------- S6 K1 / K2 (S3 re-review #3, S4 re-review #2): an extension `passed` whose run died.

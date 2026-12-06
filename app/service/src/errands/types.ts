@@ -36,7 +36,9 @@ export type LineCode = "done" | "withdrawn" | "ended_self" | "ended_other" | "pr
   // An errand to a person (P3, N10): the person pressed 不回答 — A reads 「{P} 没有回答。」.
   | "declined_by_person"
   // An errand to a person (P5, N10): no reply of the person's within the card's lifetime — A reads 「{P} 还没回复，这次已结束。」.
-  | "no_reply";
+  | "no_reply"
+  // One life (migration 097, person-close.ts `closePerson`): a supplement of A's not yet posted when the card closed — removed, A told once.
+  | "supplement_unsent";
 
 /** Why the far fuse stopped a thread (D3): its turns on either side, or its hours since it opened. */
 export type Fuse = "turns" | "hours";

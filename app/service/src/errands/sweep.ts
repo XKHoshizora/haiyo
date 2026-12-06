@@ -10,6 +10,7 @@ import { endDeferred, lockForEnding } from "./deferred.ts";
 import { deliverPending, endingCounted, isEndingLine, m2Wire, republishCards, type DeliverDeps, type TargetLineCode } from "./deliver.ts";
 import { closingOf, DERIVES_LATER, fuseMet, pastLifetime, refuseReports, reportsBuilt, settleAtPost, takeTargetReport } from "./engine.ts";
 import { endLostExtension, EXTENSION_RETRY, recoverExtension } from "./extension.ts";
+import { closePerson } from "./person-close.ts";
 import { CONSULTS_LIMIT } from "./route.ts";
 import type { AfterCommit } from "./seams.ts";
 import { addDelivery, bindTargetReports, endErrand, isPerson, lockErrand, owedSql, personReplied, personSql, requeueOnce, settleErrand, takeOwed } from "./store.ts";
@@ -187,18 +188,35 @@ async function endUnder(
   o: { cause?: EndCause; side?: Side } = {},
 ): Promise<boolean> {
   let ended: EndedRuns | null = null;
+  let queued: QueuedTurn | null = null;
   const done = await deps.db.tx(async (t) => {
     ended = null;
+    queued = null;
     const e = await lockForEnding(t, head);
     if (!e || !isLive(e.state) || !(await still(e, t))) return false;
+    // (One life, §1: an open person card closes through THE close — its supplement told, one final iff P said something unreported.)
+    if (isPerson(e) && e.state === "open") {
+      const closed = await closePerson(t, e, { reason, ...o }, deps.built ? { built: deps.built } : {});
+      if (closed === null) return false;
+      ended = closed.ended;
+      queued = closed.queued;
+      return true;
+    }
     // (I3 step 4: the ending closes an errand that opened — both finals owed, B's line by the ending.)
     ended = await endErrand(t, head.id, reason, { ...o, ...closingOf(deps.built) });
     if (ended === null) return false;
     await t.query("delete from errand_marks where starts_with(key, $1)", [`errand-accepted:${head.id}:`]);
     return true;
   });
-  if (done) await afterEnding(deps, head.id, ended);
-  return done;
+  if (!done) return false;
+  // (An Agent's ending is handed on exactly as before; a person close's queued final with it.)
+  const q = queued as QueuedTurn | null;
+  if (q === null) await afterEnding(deps, head.id, ended);
+  else {
+    await republishCards(deliverDeps(deps), head.id);
+    deps.afterCommit?.(head.id, { ended, queued: q });
+  }
+  return true;
 }
 
 interface Head {
