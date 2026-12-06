@@ -13,6 +13,7 @@ import { api, befriend, group, signUp, TERMS, type Actor } from "./helpers/actor
 import { mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
+import { plainPng } from "./helpers/images.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { BOUNDARY, CLOSING, MULTIPART, multipart, partHead } from "./helpers/multipart.ts";
 import { providerBody } from "./helpers/providers.ts";
@@ -343,6 +344,9 @@ async function fixture(): Promise<Fixture> {
 
   const agent = await mustCreateAgent(app, me, { model: FAST, persona: "你是测试助手。" });
   const victimAgent = await mustCreateAgent(app, me);
+  // The Agent's look (task L1): the fixture's Agent has one (revision 1), so its GET/HEAD reach the file.
+  const look = await app.inject({ method: "PUT", url: `/api/agents/${agent.id}/look`, headers: { cookie: me.cookie, "content-type": "image/png" }, payload: await plainPng(12, 16) });
+  if (look.statusCode !== 200) throw new Error(`fixture look ${look.statusCode}`);
   const provider = await api(app, me, "POST", "/api/providers", providerBody({ models: [{ name: "m" }] }));
   if (provider.status !== 201) throw new Error(`fixture provider ${provider.status}`);
   await mustCreateAgent(app, me, { model: { source: "provider", providerId: provider.json.id, model: "m" } });
@@ -443,6 +447,8 @@ function validParams(route: Pick<RouteEntry, "method" | "url">, fx: Fixture): Re
     else if (name === "personId") out[name] = fx.victim.id; // 停止往来 of the one whose removal, unfriending or blocking costs nothing
     // Errands (Step 0): a note's kind is one of two words.
     else if (name === "kind") out[name] = "owner";
+    // The Agent's look: a real size of the fixture's look (its revision is the query's `rev`, plausibleQuery).
+    else if (name === "size") out[name] = "card";
     else {
       const collection = url.split(`/:${name}`)[0]!.split("/").pop();
       out[name] =
@@ -457,7 +463,7 @@ function validParams(route: Pick<RouteEntry, "method" | "url">, fx: Fixture): Re
               : collection === "principals"
                 ? fx.peer.id
                 : collection === "agents"
-                  ? method === "DELETE" && url === "/api/agents/:id"
+                  ? method === "DELETE" && (url === "/api/agents/:id" || url === "/api/agents/:id/look")
                     ? fx.victimAgent // deleting it costs nothing
                     : fx.agent
                   : collection === "providers"
@@ -544,6 +550,7 @@ function plausibleQuery(keys: string[], fx: Fixture): Record<string, string> {
   if (keys.includes("q")) q.q = "hi";
   if (keys.includes("handle")) q.handle = fx.peer.handle;
   if (keys.includes("ticket")) q.ticket = "nope";
+  if (keys.includes("rev")) q.rev = "1";
   return q;
 }
 
@@ -718,8 +725,8 @@ describe("fuzz", () => {
       // So is a raw body that is no JSON object (`null` aside: "none"), and a body in a content type that is not JSON.
       const malformedBody = sent[i]!.filter((x) => (x.label.startsWith("body ") && !x.label.startsWith("body null ")) || x.label.startsWith("content-type "));
       wrongBodies.push(...malformedBody.filter((x) => x.status < 400 || x.status >= 500).map((x) => `${name}: ${x.label} → ${x.status}`));
-      // The avatar takes image bytes, not JSON: the avatar test below reaches it.
-      if (route.url === "/api/agents/:id/avatar") continue;
+      // The avatar and the look take image bytes, not JSON: the avatar test below reaches them.
+      if (route.url === "/api/agents/:id/avatar" || (route.method === "PUT" && route.url === "/api/agents/:id/look")) continue;
       const deep = sent[i]!.filter((x) => x.label.endsWith("[signed in]") && !SHALLOW.has(x.status));
       expect([name, deep.length > 0]).toEqual([name, true]);
     }
@@ -934,6 +941,10 @@ describe("fuzz", () => {
     // The Agent's: the same bodies against the fixture's Agent, and a good body against malformed and foreign ids.
     const agentPuts = await probeAll(signedInAndOut(puts.map((p) => ({ ...p, url: `/api/agents/${fx.agent}/avatar`, label: `agent ${p.label}` })), fx.me.cookie), findings);
     expect(agentPuts.filter((x) => x.label.endsWith("[signed in]") && x.status === 200).length).toBeGreaterThan(0);
+    // The Agent's look: the same bodies (it decodes what it is given; 8 MB cap).
+    const decodable = { label: "decodable png", method: "PUT" as const, url: "", headers: { "content-type": "image/png" }, payload: await plainPng(9, 9) };
+    const lookPuts = await probeAll(signedInAndOut([...puts, decodable].map((p) => ({ ...p, url: `/api/agents/${fx.agent}/look`, label: `agent look ${p.label}` })), fx.me.cookie), findings);
+    expect(lookPuts.filter((x) => x.label.endsWith("[signed in]") && x.status === 200).length).toBeGreaterThan(0);
     const badIds = [fx.victimAgent, fx.peer.id, randomUUID(), ...BAD_PATH].map((id) => ({
       label: `agent avatar of ${id.slice(0, 40)}`,
       method: "PUT" as const,

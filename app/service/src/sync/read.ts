@@ -14,7 +14,7 @@ import { wireWhispers, type WireOptions, type WireWhisper } from "../whispers/wi
 
 /** What sync and catch-up read by: the site models' labels (messages), the site's time zone and `WHISPERS` (whispers). */
 export type SyncConfig = ReadConfig & Pick<Config, "siteTimezone" | "whispers" | "social" | "errands">;
-const wireOptions = (config: SyncConfig): WireOptions => ({ timeZone: config.siteTimezone, elsewhereTtlHours: config.whispers.elsewhereTtlHours });
+const wireOptions = (config: SyncConfig): WireOptions => ({ elsewhereTtlHours: config.whispers.elsewhereTtlHours });
 
 /** How many of the newest visible messages per conversation `GET /api/sync` returns. */
 export const SYNC_MESSAGES_PER_CONVERSATION = 30;
@@ -411,7 +411,7 @@ export async function syncView(db: Db, me: string, config: SyncConfig, built: Bu
     const mentioned = new Set<string>([me.toLowerCase()]);
     for (const c of out) for (const m of c.members) mentioned.add(m.id);
     for (const m of messages) for (const id of mentionedIn(m)) mentioned.add(id);
-    const principals = await readPrincipals(t, mentioned);
+    const principals = await readPrincipals(t, mentioned, { id: me, config });
 
     return {
       social: { enabled: config.social.enabled },

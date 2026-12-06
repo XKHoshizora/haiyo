@@ -1,3 +1,4 @@
+import { personZone } from "../accounts/zone.ts";
 import type { Config } from "../config.ts";
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
@@ -220,7 +221,8 @@ export async function readReview(
     notes,
     room_left: roomLeft,
   });
-  const system = reviewSystem(group, todayIn(opts.now, opts.config.siteTimezone), await getMemoryLanguage(q, agent.ownerId));
+  // (Task TZ: "today" is the owner's — the memory is theirs —, never the accounting day.)
+  const system = reviewSystem(group, todayIn(opts.now, await personZone(q, agent.ownerId)), await getMemoryLanguage(q, agent.ownerId));
   const owner = spoken.filter((m) => m.who === "owner");
   const said = owner.map((m) => m.text);
   return {

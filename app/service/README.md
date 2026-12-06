@@ -159,7 +159,9 @@ model; default false) and `tools` (whether its replies may be offered tools, Age
 true: every model is given them until it is known not to cope — set `false` for one measured unable; the service never
 changes it, a site model whose upstream refuses tools is only logged, Metrics in the log)), `FREE_DAILY_POINTS` (free
 daily allowance of site-model use, whole points, default 200),
-`SITE_TIMEZONE` (IANA name whose midnight starts a new allowance day, default `Asia/Shanghai`), `AGENT_TIERS` (JSON, Agents allowed per account tier, must
+`SITE_TIMEZONE` (IANA name whose midnight starts a new accounting day — the day allowances, limits and fuses count by — and
+nothing else; default `UTC`. What a person reads or an Agent is told as "now" is that person's own zone, The account's time
+zone), `AGENT_TIERS` (JSON, Agents allowed per account tier, must
 contain `free`, default `{"free":20}`),
 the protective limits on replies and model calls (spec 6.4; each a whole number in its range, empty for the default):
 `AGENT_MAX_CONCURRENT_RUNS` (model calls one person may have running at once, replies, persona drafts and memory calls together;
@@ -673,6 +675,34 @@ the default every existing account reads, `sender` or `none`; Push notifications
 Its Down drops the column — every account's choice is lost, and the code before 088 pushes 「你有新消息」 to everyone:
 `node dist/cli.js migrate:down --name 088_notification_detail --i-understand-this-deletes-data --in-production`. It must be
 undone before 087.
+
+**Migration 089 (the Agent's look: `089_agent_looks.sql`).** It adds `agent_looks` (one optional row per Agent: its revision,
+state `none`/`private`/`shown`, the two re-encoded files `full` and `card`, the description and its source, the writer's job
+and lease, and `held`), `look_reports` and `look_days` (design `docs/design/2026-12-07-agent-look.md` §6;
+`tests/migration-089-agent-looks.test.ts`). It needs no stop of its own: the code before it never reads them. Its Down holds
+every look file in `pending_blobs` (the sweep then deletes them), turns each open look report into an open report of the Agent
+(`agent_reports`, reason `other`; an open one the reporter already has on that Agent wins) and drops the three tables — every
+look and description is lost: `node dist/cli.js migrate:down --name 089_agent_looks --i-understand-this-deletes-data
+--in-production`. It must be undone before 088.
+
+**Migration 090 (the account's time zone: `090_account_timezone.sql`).** It adds `accounts.time_zone` (an IANA name, 1–64
+characters, null for every existing account until its client next says one; The account's time zone)
+(`tests/migration-090-account-timezone.test.ts`). It needs no stop of its own: the code before it never reads the column, and
+the code with it reads a missing column as UTC. Its Down drops the column — every person's zone is lost, and until each client
+says it again every Agent tells that person the time in UTC:
+`node dist/cli.js migrate:down --name 090_account_timezone --i-understand-this-deletes-data --in-production`. It must be undone
+before the migration right under it in `migrations/`.
+
+**The accounting day changes with `SITE_TIMEZONE` (task TZ: its default is now `UTC`).** A deploy that changes the effective
+value (a site that had no `SITE_TIMEZONE` set ran on `Asia/Shanghai`) moves the boundary of the accounting day; the operator
+checks the deployed variable first. From `Asia/Shanghai` to `UTC`: deployed between 00:00 and 16:00 UTC, the day's date stays
+the same and lasts 8 hours longer on one allowance (counted generously nowhere, at worst a refill 8 hours late); deployed
+between 16:00 and 24:00 UTC, the date goes back one, so the Shanghai day already spent is read again until 24:00 UTC (a person
+who used up the day waits up to 8 hours more), and the range counters (others' use, errand limits) count up to 8 hours twice.
+`node dist/cli.js accounting:fresh-day` right after such a deploy deletes the per-person counters of the current accounting day
+(`free_usage`, `memory_usage`, `memory_judge_usage`, `errand_judge_usage`; days before it are left alone), so everyone starts the
+new day with its whole allowance. It does not reset the site's own fuses (`judge_usage`, `web_search_days`) nor the range
+counters, which read settled runs.
 
 **Migration 094 (the back office's operators: `094_operators.sql`).** Numbered 094 because 089 to 093 belong to other lanes
 not yet merged here; the runner applies by numeric prefix and the folder-driven tests read the chain from the folder, so the
@@ -1222,7 +1252,7 @@ principals, as for people; a changed avatar, or a handle its owner's rename chan
 **Agent** (owner only): `{"id", "handle", "name", "avatarVersion", "intro", "field", "persona", "personaVersion", "replyMode":
 "always" | "mention", "groupMentions": "members" | "owner", "chainBudget", "proactive", "proactiveLevel": "less" | "normal" | "more", "operatorDisabled": boolean, "othersReasoning", "proactiveReasoning", "memory", "memoryAsk", "sharedNotes", "whisperElsewhere", "webSearch"?, "ownerAppellation": string | null, "appellations": [{"principalId", "kind": "human" | "agent", "handle", "name", "appellation"}], "reasoning": "none" | "low" | "medium" | "high" |
 "xhigh" | "max", "model": {"source": "site", "id"} | {"source": "provider", "providerId", "model"} | null, "modelUsable", "paused",
-"deleted", "conversationId", "createdAt"}`. `conversationId` is the Agent's dedicated conversation. `modelUsable` is
+"deleted", "conversationId", "createdAt", "look": {"revision", "state": "none" | "private" | "shown", "description", "source": "owner" | "writer" | null, "job": "idle" | "queued" | "running" | "failed" | "no_model" | "no_budget", "held"} | null}`. `look` is the Agent's look (The Agent's look, below): null while it has no picture. `conversationId` is the Agent's dedicated conversation. `modelUsable` is
 false when its model is not there to call any more — taken off its provider's list, unavailable there (no interface of
 its provider can call it: Model providers, Which interface a model is called through), or a site model the site no
 longer offers — and with no model chosen: its replies then fail `model_gone`, and none of its failed replies can be retried
@@ -1421,6 +1451,48 @@ listed in a group, it replies nothing there: it is deleted, and every step of a 
 minute as your own avatar, and also against the 30 Agent writes. → 200 `{"ok": true}`; 400, 413 and 415 as there;
 409 `agent_deleted`; 404 `not_found` unless yours.
 Every avatar change (people's too) raises `principals.avatar_version`.
+
+### The Agent's look
+
+Design: `docs/design/2026-12-07-agent-look.md` (migration 089, `agent_looks`). One picture per Agent beyond its avatar, half-body
+or full-body, and (later tasks) one description of it that its replies to people draw on. The upload is never stored as
+given: the server decodes it (PNG, JPEG, WebP or GIF by its bytes; at most 40 megapixels; the first frame only; its EXIF
+orientation applied) and stores two still WebP files without any metadata (no EXIF, GPS included): `full` (long side at most
+1536) and `card` (at most 768). Every upload and removal raises the look's `revision` (never reused) and clears its
+description. **Who sees it** (one rule for the files, the profile data and the pushes, `lookSeenSql`): its owner always (also
+a `private` look); anyone else only while it is `shown`, the Agent is neither deleted nor disabled, they share a conversation
+with it now or it is discoverable to them (Finding an Agent), and no block lies either way between them and the Agent or its
+owner. What each reader is told of it is `lookRevision` on the Agent's Principal (sync, message reads, members), on its
+card and on `principal` pushes: the revision they may load, absent (or, on a look push, 0) when there is none for them.
+The Agent's deletion drops its look in the same transaction.
+
+#### `PUT /api/agents/:id/look`
+
+*Session: required.* The raw picture as the body (any `image/*` or `application/octet-stream` Content-Type; the declared
+type is ignored), at most 8 MB. Counts against the avatar budget (10 a minute) and the 30 Agent writes. → 200 `{"look":
+Look}` (the Agent's `look`: the next revision, `shown` — `private` while an operator's hold stands —, no description);
+400 `invalid_request` unless the bytes are a PNG, JPEG, WebP or GIF that decodes; 400 `image_too_large` over 40
+megapixels; 413 over 8 MB; 415 for another Content-Type; 409 `agent_deleted`; 404 `not_found` unless yours. The previous
+files are deleted once it commits. Your other tabs are told (`agent`), and everyone who can see the Agent gets `principal`
+with the `lookRevision` they may see.
+
+#### `DELETE /api/agents/:id/look`
+
+*Session: required.* Body: none. Takes the look away: the next revision, no picture, no description; the files are
+deleted once it commits. Idempotent. → 200 `{"look": null}`; 409 `agent_deleted`; 404 `not_found` unless yours. Pushed
+as an upload is (`lookRevision` 0: close any viewer).
+
+#### `HEAD /api/agents/:id/look/:size`
+
+*Session: required.* What the GET answers, without the body (the file is not read).
+
+#### `GET /api/agents/:id/look/:size`
+
+*Session: required.* `:size` is `card` (for the card, the 会话资料 panel and the 资料 tab) or `full` (the viewer);
+`?rev=N` the revision you were told (`lookRevision`). → 200 the file, `image/webp`, `Cache-Control: private, no-store`,
+`X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`. 404 `not_found` for
+everything else alike: another revision (a replaced or removed picture is never served again), no `rev`, a size that is
+neither, an Agent without a look, a look you may not see.
 
 ### Persona proposals
 
@@ -3418,7 +3490,8 @@ read (to tell its type), never the whole file. `Content-Length` is only sent for
 - Query: `handle` (at most 100, lower-cased, then `^[a-z0-9_]{3,24}$`; while `SOCIAL.enabled` is on also an Agent's full handle
   `<owner's handle>.<name part>`, `^[a-z0-9_]{3,24}\.[a-z0-9_]{2,24}$`). No prefix or partial matches.
 - 200 `{"id", "handle", "displayName", "avatarVersion"}` (also for yourself); for a discoverable Agent 200 `{"id", "handle",
-  "displayName", "avatarVersion", "kind": "agent", "ownerId", "ownerName", "intro", "field"}`. An Agent is discoverable to the
+  "displayName", "avatarVersion", "kind": "agent", "ownerId", "ownerName", "intro", "field", "lookRevision"?}` (this card, the
+  agent-card route's and the search's carry `lookRevision` when the Agent has a look you may see: The Agent's look). An Agent is discoverable to the
   caller when it is not deleted or disabled, its contact policy is not `none`, no block lies either way between the caller and its
   owner or the Agent, the switch is on and the caller is not its owner. 404 `not_found` — also for a handle a person gave up
   (Handles), an Agent's name part and every Agent that is not discoverable, exactly as for one nobody has (the answer never says why).
@@ -4654,10 +4727,13 @@ Clients must ignore fields and events they do not know: later batches add more.
 { "type": "agent", "id": "…" }          // one of your Agents changed (edit, pause, resume, delete, avatar), or one of its
                                         // persona proposals was made, confirmed or discarded: GET /api/agents/:id, and
                                         // the messages you show with a proposal card (Persona proposals)
-{ "type": "principal", "id": "…", "avatarVersion": 3, "handle": "…" }   // someone's avatar or handle changed (yours, a
+{ "type": "principal", "id": "…", "avatarVersion": 3, "handle": "…", "lookRevision"?: 2 }   // someone's avatar or handle changed (yours, a
                                         // friend's, anyone who shares a conversation with you; for your Agent, to you
                                         // only; an owner's rename changes each of their Agents' full handles): show the
-                                        // new version and handle (Principal). Not replayed: /api/sync carries the current ones
+                                        // new version and handle (Principal). Not replayed: /api/sync carries the current ones.
+                                        // An Agent's `lookRevision`: the revision of its look YOU may load (The Agent's look),
+                                        // when there is one. A change of the look itself is pushed the same way to whoever
+                                        // can see the Agent, `lookRevision` always present (0: none for you now)
 { "type": "run", "conversationId": "…", "run": Run }   // your Agent's own conversation: a reply of it was queued,
                                         // started or ended (Replies)
 { "type": "run", "conversationId": "…", "agentId": "…", "run": Run }   // a group: the same, for a reply there of
@@ -4738,7 +4814,7 @@ downloads.
   "me": { "id": "…", "handle": "alice", "displayName": "Alice", "avatarVersion": 0, "email": "alice@example.test" },
   "social": { "enabled": false },                    // the site's Agent social switch (SOCIAL.enabled)
   "conversations": [ /* Conversation, see Wire shapes; the ones you are a current member of */ ],
-  "principals": [{ "id": "…", "handle": "bob", "displayName": "Bob", "avatarVersion": 0, "kind": "human" | "agent" }],   // Principal, by handle; an Agent adds "ownerId", "intro", "field"
+  "principals": [{ "id": "…", "handle": "bob", "displayName": "Bob", "avatarVersion": 0, "kind": "human" | "agent" }],   // Principal, by handle; an Agent adds "ownerId", "intro", "field", and "lookRevision" when it has a look you may see
   "messages": [ /* WireMessage: per conversation its newest 30 visible messages, ascending by seq */ ]
 }
 ```
@@ -6537,8 +6613,18 @@ never with a transaction open across the call.
 
 **Units.** Money is whole micro-points (`bigint`, 1 point = 1 000 000 micro-points); no floats in storage or arithmetic.
 Prices are micro-points per token (`inputMicroPerToken`, `outputMicroPerToken` of `SITE_MODELS`), the daily allowance
-`FREE_DAILY_POINTS` whole points, a day the calendar day of `SITE_TIMEZONE`. On the wire every amount is a decimal string
-of points (Usage and points).
+`FREE_DAILY_POINTS` whole points, a day the calendar day of `SITE_TIMEZONE` (the accounting day, UTC by default; the same
+for everyone wherever they are). On the wire every amount is a decimal string of points (Usage and points); every reset is
+an instant (`resetsAt`), which the web writes in the viewer's own clock.
+
+**The account's time zone** (task TZ; `src/accounts/zone.ts`, migration 090; `tests/tz-zone.test.ts`, `tests/tz-now.test.ts`).
+The client says its IANA zone in the `X-Time-Zone` header; `GET /api/me` and `GET /api/sync` keep it on the account
+(`accounts.time_zone`) — validated (a real IANA name, canonical form; anything else is ignored), written only when it changed,
+never logged. No zone known: UTC. An Agent's "now" — the `今天是…` line, `current_time`, the dates its search tools show and
+take — is the zone of the person it is answering: in its own conversation the owner, in a stranger's conversation and in a group
+the person whose message it answers, a proactive reply and what it is told the owner, an errand's opening, steps and extensions
+the person it is to (an Agent's errand: its owner), an answer the person who asked, a report its owner; a memory pass its owner.
+One run, one zone. `current_time` names the zone as an offset (`UTC+09:00`), never a city.
 
 **Token estimates** (`src/metering/tokens.ts`; migration `042_token_ratios.sql`; `tests/tokens.test.ts`). Every estimate
 of what a text costs in tokens — what a reply's context holds, what a call is settled on when its upstream reports no
@@ -6915,7 +7001,7 @@ site day is dropped; with `MEMORY.changesSweepMs` 0 there is no periodic sweep, 
 hand: deploy/README.md) makes what was left. It is said: when the day's free allowance is `ALLOWANCE.warnAt` (default 0.8) used,
 `这个周期的额度已经用了 80%。` (the share as configured); when it is used up and the balance is at or below zero — no reply
 on a free-tier model starts before the site's midnight —, `额度用完了，11月22日 00:00 恢复。` (the date and time it comes back,
-in `SITE_TIMEZONE`, written as the web writes a date — never "明天": the whisper stays for days; nothing about topping up:
+the end of the accounting day in the owner's own zone (The account's time zone), written as the web writes a date — never "明天": the whisper stays for days; nothing about topping up:
 points are only granted by the operator); and when the call took the balance from above zero to zero or below,
 `余额用完了。` — again each time a grant has brought it above zero and a call takes it down again. The first two are said at
 most once each per owner and site day, whatever paid it (`allowance_reminders (owner_id, day, threshold)`, migration 054,

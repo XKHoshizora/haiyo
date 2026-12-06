@@ -10,7 +10,7 @@ import { QUOTE_MAX_CHARS } from "../runtime/context.ts";
 import { cleanText, foldVertical, labelName, NO_GROUP_TITLE, TOOL_MATERIAL } from "../runtime/prompt.ts";
 import type { Mention } from "../../messages/model.ts";
 import { lockAgent } from "../store.ts";
-import { siteDateTime } from "./clock.ts";
+import { siteDateTime, zoneOf } from "./clock.ts";
 import type { ElsewhereAsk, RunScope } from "./index.ts";
 import { ELLIPSIS, excerptWindow, matchAt, shownOf } from "./search.ts";
 
@@ -82,7 +82,7 @@ export interface HitRef {
 
 export interface ElsewhereDeps {
   db: Db;
-  config: Pick<Config, "siteTimezone" | "searchStatementTimeoutMs" | "whispers">;
+  config: Pick<Config, "searchStatementTimeoutMs" | "whispers">;
   realtime: Pick<Hub, "pushWhisper">;
   log: Pick<FastifyBaseLogger, "warn" | "error" | "info">;
 }
@@ -149,7 +149,8 @@ async function lookFor(deps: ElsewhereDeps, scope: RunScope, ask: ElsewhereAsk):
       from: ask.from,
       before: ask.before,
       after: ask.after,
-      timeZone: config.siteTimezone,
+      // (Task TZ: the day filters the model gave the group's search, in the zone that search read them in.)
+      timeZone: zoneOf(scope),
       window: null,
       alsoVisibleTo: scope.ownerId,
       // Never an errand's report: a report is in no Agent search, nor in what one finds elsewhere (errands B3, T9).
@@ -231,7 +232,7 @@ export function askedOf(detail: unknown): number | null {
 /**
  * A hit as its owner is shown it, from what whispers/store.ts `readableHits` read of its message (under her access now,
  * the one rule): where (a group's title, `某个群` when it has none; `你和<Agent>的专属会话` for the Agent's own, `ownPlace`), who (the sender's name
- * as a label shows it), when (in `timeZone`, the site's), and what — on one line, cut around the words as the search cut
+ * as a label shows it), when (in `timeZone`: its reader's — the owner the whisper is for, or the person a told reply answers), and what — on one line, cut around the words as the search cut
  * it (`excerptAt` at the kept `at`, from the same `hitLine` the place was found in), at most `QUOTE_MAX_CHARS` characters
  * (a file message without text: its name — an album's first file's). A hit that keeps the album file whose name matched (`HitRef.file`,
  * read now: `HitRow.matchedName`) is that name, not the caption.

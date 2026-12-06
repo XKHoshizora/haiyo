@@ -346,7 +346,7 @@ export function webEngineOf(
   }
   const common = { baseUrl: web.baseUrl, apiKey: apiKey.trim(), timeoutMs: web.timeoutMs, maxResults: web.maxResults, log };
   // `TOOLS.web.engine`: Exa's search (the default) or DeepSeek's.
-  return web.engine === "exa_search" ? exaEngine({ ...common, type: web.exaType }) : deepseekEngine({ ...common, model: web.model, timeZone: config.siteTimezone });
+  return web.engine === "exa_search" ? exaEngine({ ...common, type: web.exaType }) : deepseekEngine({ ...common, model: web.model });
 }
 
 export function redactQuery(url: string): string {

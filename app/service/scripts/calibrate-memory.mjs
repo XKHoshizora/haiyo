@@ -675,8 +675,9 @@ const DEFAULTS = {
   reviewMaxOutputTokens: 2000,
   transcriptChars: 300,
 }
-const SITE_TIMEZONE = 'Asia/Shanghai'
-SN(F.config, 'SITE_TIMEZONE default', '.transform((v) => (v === undefined ? "Asia/Shanghai" : v))')
+// Task TZ: the memory prompts' dates are the owner's zone, and production's default (no zone known, and SITE_TIMEZONE's default) is UTC.
+const SITE_TIMEZONE = 'UTC'
+SN(F.config, 'SITE_TIMEZONE default', '.transform((v) => (v === undefined ? "UTC" : v))')
 
 function configProblems() {
   const src = readSource(F.config)

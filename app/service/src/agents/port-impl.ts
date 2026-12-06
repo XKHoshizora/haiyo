@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import { MICRO_PER_POINT, siteDay } from "../accounts/store.ts";
+import { ianaZone, personZone, UNKNOWN_ZONE } from "../accounts/zone.ts";
 import type { BlobStore } from "../attachments/blob.ts";
 import type { Config, Protocol } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
@@ -395,12 +396,19 @@ interface RunState {
   errand_turn: number | null;
   errand_revision: number | null;
   errand_thread_seq: string | null;
+  /**
+   * Task TZ: the stored zone of its caller, or of its owner when it has none (`accounts.time_zone`, migration 090; null when not known) —
+   * the zone of whom it answers for every run but an errand's turn to the other side (`hearerOf`). Read in this same statement (no
+   * statement more, no lock more), through `to_jsonb`, so that it is null on a schema without the column rather than an error.
+   */
+  hearer_zone: string | null;
 }
 const RUN_STATE =
   "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, confirms, retry_of, auto_attempt, progressed, " +
   "errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq, " +
   "case when auto_attempt > 0 then (select o.created_at from agent_runs o where o.id = agent_runs.retry_of) end as original_at, " +
-  "coalesce((select sc.type = 'agent_social' from conversations sc where sc.id = agent_runs.conversation_id), false) as social";
+  "coalesce((select sc.type = 'agent_social' from conversations sc where sc.id = agent_runs.conversation_id), false) as social, " +
+  "(select to_jsonb(za) ->> 'time_zone' from accounts za where za.principal_id = coalesce(agent_runs.caller_id, agent_runs.owner_id)) as hearer_zone";
 
 /**
  * How a run its mark `interrupted` ended is recorded: `cancelled` with the mark as its reason. One exception (Controller ruling
@@ -481,7 +489,7 @@ interface RunFlags {
    * Null for one offered none. Forgotten with the run's flags: no number outlives its reply. A reply offered the web
    * search also keeps the texts of the notes and hearsay it was shown (`shown`: its query guard's, never stored or logged).
    */
-  tools: { refs: RunRefs; heardTo: number; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard } | null;
+  tools: { refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard } | null;
   /** A social reply: how many notes it was shown (its run's `shown_notes`), from `begin` once the call is admitted; 0 until then, and elsewhere. A count only. */
   shownNotes: number;
   /**
@@ -624,8 +632,11 @@ interface FirstPlan {
   offer: Offer | null;
   reserved: number;
   withoutTools: string | null;
-  /** (`guard`, R6 (D11): X's errand run's own guard items for its web search — `tools/web/tool.ts` `ErrandGuard`; absent elsewhere.) */
-  tools: { refs: RunRefs; heardTo: number; shown?: readonly string[]; ownerAsked?: boolean; guard?: ErrandGuard } | null;
+  /**
+   * (`guard`, R6 (D11): X's errand run's own guard items for its web search — `tools/web/tool.ts` `ErrandGuard`; absent elsewhere.)
+   * (`timeZone`, task TZ: the zone of the person the run answers, `hearerOf` — its tools' dates are in it, as its "now" is.)
+   */
+  tools: { refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; guard?: ErrandGuard } | null;
   told: boolean;
   /** A reply somebody other than its owner caused: made at the Agent's level for such replies, with one tool round of one real call. */
   forOthers: boolean;
@@ -660,6 +671,27 @@ interface StepPending {
   extension?: true;
   /** P4 (N7): an errand to a PERSON — its thread is its tagged messages, its system text the person one. Absent: an Agent's, unchanged. */
   person?: true;
+  /** Task TZ: the zone its "now" and its tools' dates are told in (`hearerOf`: a person errand's recipient's, else its owner's). */
+  timeZone: string;
+}
+
+/**
+ * Whose local time a run is told (task TZ; the owner's decision of 2026-12-07): the person it is ANSWERING, by its row alone. A reply: its
+ * caller (`caller_id`, decided once as its call was accepted — its owner in the owner's own conversation, the person in a social
+ * conversation, in a group the person behind the call it answers); a reply with nobody's call (proactive, or relayed from one): its owner.
+ * An errand's turn X writes to the other side (`opening`, `step`, `extension`): to a PERSON, that person's; to an Agent, the asking owner's
+ * (the whole Agent↔Agent conversation is in the asker's day, as Y's `answer` — its caller — is). A `report`: its own owner's (each side
+ * reports to its own). One zone a run: everything it is told of "now" and every date its tools give are in it.
+ */
+export function hearerOf(
+  ownerId: string,
+  state: { caller_id: string | null; errand_step: ErrandStep | null },
+  errand: Pick<ErrandRow, "ownerId" | "targetOwnerId" | "targetKind"> | null,
+): string {
+  const step = state.errand_step;
+  if (errand !== null && (step === "opening" || step === "step" || step === "extension")) return isPerson(errand) ? errand.targetOwnerId : errand.ownerId;
+  if (step === "report") return ownerId;
+  return state.caller_id ?? ownerId;
 }
 
 /**
@@ -1545,6 +1577,10 @@ export class DbAgentPort implements AgentPort {
       const social = place === "social";
       const away = place !== "own";
       if (away) this.flagsOf(run.id).place = place;
+      // Task TZ: the ONE zone this run is told "now" in, and its tools give dates in — the person it answers (`hearerOf`), read once here:
+      // from the run's state read when that is its caller (or its owner), else (an errand's turn to a person) with one read of its own.
+      const hearer = hearerOf(agent.ownerId, state, errand);
+      const zone = hearer === (state.caller_id ?? agent.ownerId) ? (ianaZone(state.hearer_zone) ?? UNKNOWN_ZONE) : await personZone(t, hearer);
       // A run that serves an errand: exactly the turn its errand is at (`errandAccess`, wherever it is), recording what it read; anything
       // else ends it before any call, unread. A social run otherwise: its one visitor may still reach the Agent (`runAccess`).
       if (state.errand_id !== null) {
@@ -1552,15 +1588,15 @@ export class DbAgentPort implements AgentPort {
         if (refused) return { end: refused.end, errandEnded: refused.ended };
         this.flagsOf(run.id).errand = state.errand_step;
         // An errand's opening (B4a): a run of its own kind in the owner's own conversation, its request `loadOpening`'s alone.
-        if (state.errand_step === "opening") return this.openingPlan(t, run, agent, state, errand!, now);
+        if (state.errand_step === "opening") return this.openingPlan(t, run, agent, state, errand!, now, zone);
         // An Agent's report (B9): a run of its own kind in S, for its owner alone, its request `loadReport`'s alone.
-        if (state.errand_step === "report") return this.reportPlan(t, run, agent, state, errand!, now);
+        if (state.errand_step === "report") return this.reportPlan(t, run, agent, state, errand!, now, zone);
         // Milestone 2, R2 (D5, D6): X's step once steps are built — a run of its own kind in S, its request `loadStep`'s alone, read
         // after this transaction in one snapshot with the guard state (`stepSnapshot`). Clamped: the social arm below, as at milestone 1.
-        if (state.errand_step === "step" && reportsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!);
+        if (state.errand_step === "step" && reportsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, false, zone);
         // Milestone 2, R7 (D7): X's extension once extensions are built (admission refuses it before) — a run of its own kind in S, its
         // request `loadExtension`'s alone (revision R and its own instruction), read after this transaction in one snapshot as a step's is.
-        if (state.errand_step === "extension" && extensionsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, true);
+        if (state.errand_step === "extension" && extensionsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, true, zone);
       } else if (social && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
       const scene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
@@ -1589,7 +1625,7 @@ export class DbAgentPort implements AgentPort {
       // (tools/elsewhere.ts `toldPassage`); it answers no call, and is offered no tools. Its whisper gone (deleted 30 days
       // after it was made), no longer one it may tell (declined, expired: whispers/store.ts `mayTell`) or no hit left to
       // read: there is nothing to tell.
-      const told = group ? await toldHits(t, run.id, { timeZone: config.siteTimezone, elsewhereTtlHours: config.whispers.elsewhereTtlHours }) : null;
+      const told = group ? await toldHits(t, run.id, { timeZone: zone, elsewhereTtlHours: config.whispers.elsewhereTtlHours }) : null;
       if (told !== null && told.length === 0) return { end: NOTHING_LEFT };
       // A reply nobody asked for with a call waiting behind it: no unasked remark now. Its end takes the call, in the call's identity.
       if (state.lane === "proactive" && (await t.query("select 1 from deferred_calls where agent_id = $1 and conversation_id = $2 limit 1", [run.agentId, run.conversationId])).rowCount !== 0) {
@@ -1640,7 +1676,7 @@ export class DbAgentPort implements AgentPort {
         place === "own" && agent.persona === ""
           ? null
           : await loadNotes(t, agent, place === "own" ? { place: "own" } : group ? { place: "group", conversationId: run.conversationId } : { place: "social" });
-      const notes = found === null ? NO_NOTES : fitNotes(found, place, config.siteTimezone, displayName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes;
+      const notes = found === null ? NO_NOTES : fitNotes(found, place, zone, displayName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes;
       // A social run records what it was shown: the refs of the notes `fitNotes` kept (each note a visitor may be shown carries its ref);
       // written with the admission (step 3), for its owner's eyes only (messages/read.ts `shownNotes`).
       const socialNotes = social && found !== null ? { shown: [...notes.owner, ...notes.self].flatMap((n) => ("ref" in n ? [(n as { ref: ShownNote }).ref] : [])) } : null;
@@ -1680,11 +1716,11 @@ export class DbAgentPort implements AgentPort {
           // Y's answer in an errand's conversation is offered no `read_file` (B6b): its passage does not name it.
           const tools: ToolsPrompt = offered && answering ? { ...(typeof said === "object" ? said : {}), noFile: true, ...(consulting ? { consult: true as const } : {}) } : said;
           const text = scene
-            ? groupSystemText({ ...agent, bare }, { displayName }, withRoster(scene, speakers), now, config.siteTimezone, mark, unasked, notes, told === null ? tools : "told", replyLanguage, calls.length)
+            ? groupSystemText({ ...agent, bare }, { displayName }, withRoster(scene, speakers), now, zone, mark, unasked, notes, told === null ? tools : "told", replyLanguage, calls.length)
 
             : socialScene
-              ? socialSystemText(agent, socialScene.owners, socialScene.other, now, config.siteTimezone, mark, notes, tools, replyLanguage, askedBy ?? undefined)
-              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", config.siteTimezone, notes, tools, replyLanguage, proposes);
+              ? socialSystemText(agent, socialScene.owners, socialScene.other, now, zone, mark, notes, tools, replyLanguage, askedBy ?? undefined)
+              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", zone, notes, tools, replyLanguage, proposes);
           // A new Agent's first reply greets its owner in its own words (`greets`): the fixed instruction last — with no persona yet
           // the set-up's start (`GREETING_LINE`), with one a hello in its persona's voice (`helloLine`; owner, 2026-12-04).
           if (state.greets && place === "own") {
@@ -1781,7 +1817,7 @@ export class DbAgentPort implements AgentPort {
        */
       const planOf = async (numbered: boolean, reserved: number): Promise<{ loaded: LoadedContext; refs: RunRefs | null }> => {
         const refs = numbered ? new RunRefs({}, web === "offered") : null;
-        const replay = refs !== null && place === "own" && offer !== null ? { replay: { tools: new Set(offer.tools.map((tool) => tool.name)), timeZone: config.siteTimezone, maxCalls: maxCallsOf(config.tools) } } : {};
+        const replay = refs !== null && place === "own" && offer !== null ? { replay: { tools: new Set(offer.tools.map((tool) => tool.name)), timeZone: zone, maxCalls: maxCallsOf(config.tools) } } : {};
         return { loaded: await loadContext(t, { ...plan, reserved, ...(refs ? { refs } : {}), ...replay }, resolved, system(refs !== null), this.deps.drawMark), refs };
       };
       const definitions = offer === null ? 0 : estimateTokens(JSON.stringify(offer.tools), planned * TOOL_TEXT_FACTOR) + TOOL_PREAMBLE_TOKENS;
@@ -1821,7 +1857,7 @@ export class DbAgentPort implements AgentPort {
       // conversation every reply answers what its owner wrote.
       const ownerWrote = offer?.web !== "offered" ? false : place === "own" ? state.lane === "own" && state.triggered_by === "human" : await ownerWroteACall(t, run.id);
       const shown = offer?.web === "offered" ? { shown: shownTexts(notes), ownerAsked: ownerWrote } : {};
-      const tools = heardTo === null || refs === null ? null : { refs, heardTo, ...shown };
+      const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown };
       return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes };
     });
     if ("end" in opened) {
@@ -2197,7 +2233,7 @@ export class DbAgentPort implements AgentPort {
    * quotes, X's material-free replies; none on attempt 2) and the full instruction as the last turn. Lane `own`, not for others; no
    * reasoning, its output at most `ERRANDS.openingOutputTokens`. Counted: `errand_opening_replies` (X's replies read and skipped).
    */
-  private async openingPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, now: Date): Promise<{ end: RunEnd } | FirstPlan> {
+  private async openingPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, now: Date, zone: string): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, log } = this.deps;
     let found: Resolved | null;
     try {
@@ -2246,7 +2282,8 @@ export class DbAgentPort implements AgentPort {
           ? { to: { name: names.y, handle: names.yHandle }, notes: input.disclosed.notes.map((n) => n.text), answering: input.answering, person: true }
           : { to: { name: names.y, handle: names.yHandle, ...(errand.targetOwnerId !== errand.ownerId ? { owner: names.b } : {}) }, notes: input.disclosed.notes.map((n) => n.text), history, answering: input.answering },
         now,
-        config.siteTimezone,
+        // (Task TZ: a person errand's opening is written to that person, in their day; an Agent errand's in its asker's — `hearerOf`.)
+        zone,
         tools,
       );
     const loadedWith = (system: SystemText, reserved: number): LoadedContext => ({
@@ -2283,7 +2320,7 @@ export class DbAgentPort implements AgentPort {
         const loaded = loadedWith(system, reserved);
         if (whole(loaded)) {
           // Ruling 2: what it may search ends where its history does — at the instruction (never what the run covers: A's later words).
-          return { ...plain, loaded, offer, reserved, withoutTools: systemWith(null, history).text, tools: { refs: new RunRefs({}, false), heardTo: input.instructionSeq } };
+          return { ...plain, loaded, offer, reserved, withoutTools: systemWith(null, history).text, tools: { refs: new RunRefs({}, false), heardTo: input.instructionSeq, timeZone: zone } };
         }
       }
       const loaded = loadedWith(systemWith(null, history), 0);
@@ -2300,7 +2337,7 @@ export class DbAgentPort implements AgentPort {
    * Milestone 2, R7 (D7): X's EXTENSION (`extension`) the same way, at its revision R + 1 read at R; offered the guarded web search alone
    * (where X has it: its searches work from revision R too), never `consult_owner` — the extension is A's answer.
    */
-  private async stepPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, extension = false): Promise<{ end: RunEnd } | { pending: StepPending }> {
+  private async stepPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, extension: boolean, timeZone: string): Promise<{ end: RunEnd } | { pending: StepPending }> {
     const { config, log } = this.deps;
     if (run.agentId !== errand.initiatorId || errand.conversationId === null) return { end: ACCESS_ENDED };
     let found: Resolved | null;
@@ -2339,6 +2376,7 @@ export class DbAgentPort implements AgentPort {
         agent,
         ...(extension ? { extension: true as const } : {}),
         ...(isPerson(errand) ? { person: true as const } : {}),
+        timeZone,
       },
     };
   }
@@ -2410,8 +2448,8 @@ export class DbAgentPort implements AgentPort {
         const input = extended ?? (await loadStep(s, range));
         const systemWith = (tool: boolean): SystemText =>
           extended !== null
-            ? extensionSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...extended, ...person }, now, config.siteTimezone, tool)
-            : stepSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...input, ...person }, now, config.siteTimezone, tool);
+            ? extensionSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...extended, ...person }, now, p.timeZone, tool)
+            : stepSystemText({ name: x.name, persona: x.persona }, { displayName: x.owner }, { ...input, ...person }, now, p.timeZone, tool);
         const withTool = p.offer === null ? null : systemWith(true);
         const without = systemWith(false);
         // The mark the post takes out of the reply: one that occurs nowhere in what the request says.
@@ -2434,7 +2472,7 @@ export class DbAgentPort implements AgentPort {
           // (Finding 8: the numbers the request already holds are read before any `w` number is minted, as every other input's are.)
           const refs = new RunRefs({}, web);
           if (web) refs.plant(withTool.text);
-          if (fits(loaded)) return { ...plain, loaded, offer: p.offer, reserved, withoutTools: without.text, tools: { refs, heardTo: p.covers, ...searching } };
+          if (fits(loaded)) return { ...plain, loaded, offer: p.offer, reserved, withoutTools: without.text, tools: { refs, heardTo: p.covers, timeZone: p.timeZone, ...searching } };
         }
         const loaded = loadedWith(without, 0, mark);
         if (fits(loaded)) return { ...plain, loaded, offer: null, reserved: 0, withoutTools: null, tools: null };
@@ -2457,7 +2495,7 @@ export class DbAgentPort implements AgentPort {
    * turn (`REPORT_TURN`). Lane `own` (caller A), not for others; no reasoning; its output at most `ERRANDS.reportOutputTokens`. The same
    * for `final`, `late` and `interim`.
    */
-  private async reportPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, now: Date): Promise<{ end: RunEnd } | FirstPlan> {
+  private async reportPlan(t: Tx, run: RunTicket, agent: AgentRow, state: RunState, errand: ErrandRow, now: Date, zone: string): Promise<{ end: RunEnd } | FirstPlan> {
     const { config, log } = this.deps;
     let found: Resolved | null;
     try {
@@ -2496,6 +2534,7 @@ export class DbAgentPort implements AgentPort {
     const before = paged ? await pageBefore(t, run.id) : null;
     if (paged && side === "target") {
       return this.pagedEndReportPlan(t, run, agent, state, errand, now, {
+        zone,
         resolved,
         key,
         ratio,
@@ -2517,7 +2556,7 @@ export class DbAgentPort implements AgentPort {
       // (P4, N3: a person errand's report reads its tagged thread alone.)
       ...(isPerson(errand) ? { person: true } : {}),
     };
-    if (paged) return this.pagedReportPlan(t, run, agent, state, errand, now, { resolved, key, ratio, planned, covers, kind, range, before });
+    if (paged) return this.pagedReportPlan(t, run, agent, state, errand, now, { zone, resolved, key, ratio, planned, covers, kind, range, before });
     const input = await loadReport(t, range);
     // Fix round 3, ruling 3: a report with nothing new in its range (what came since the previous report's endpoint) is never started: no
     // call, no row, a late one's slot unspent — e.g. a late one owed behind a final queued again after a restart, which read B's words
@@ -2528,7 +2567,7 @@ export class DbAgentPort implements AgentPort {
     // a later attempt of the same begin, from the same range.
     await t.query("update agent_runs set errand_thread_seq = $2 where id = $1", [run.id, input.endpoint]);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
-    const loaded = this.reportLoaded(agent,owner.rows[0]!.display_name, state, input, null, resolved, planned, covers, now, config.siteTimezone, isPerson(errand));
+    const loaded = this.reportLoaded(agent,owner.rows[0]!.display_name, state, input, null, resolved, planned, covers, now, zone, isPerson(errand));
     if (!holdsNewest(loaded.entries, loaded.budget, loaded.planRatio)) return { end: TOO_SMALL };
     const basis = basisOf(state, agent, levelOf(agent, state.lane, false));
     return { basis, resolved, key, ratio, covers, loaded, offer: null, reserved: 0, withoutTools: null, tools: null, told: false, forOthers: false, social: null };
@@ -2552,6 +2591,8 @@ export class DbAgentPort implements AgentPort {
     errand: ErrandRow,
     now: Date,
     p: {
+      /** Task TZ: its owner's zone (a report is to its own owner: `hearerOf`). */
+      zone: string;
       resolved: Resolved;
       key: string;
       ratio: number;
@@ -2570,7 +2611,7 @@ export class DbAgentPort implements AgentPort {
       const input = await loadReport(t, { ...range, maxWeight: weight, whole: true, after, from: before?.from ?? null });
       // (By obligation a late one reads past what the reports cover even before X's first is written — its final refused: nothing new.)
       if (input.thread.length === 0 && kind !== "final") return { end: NOTHING_NEW };
-      const loaded = this.reportLoaded(agent,owner.rows[0]!.display_name, state, input, before, resolved, planned, covers, now, config.siteTimezone, isPerson(errand));
+      const loaded = this.reportLoaded(agent,owner.rows[0]!.display_name, state, input, before, resolved, planned, covers, now, p.zone, isPerson(errand));
       const fits =
         holdsNewest(loaded.entries, loaded.budget, loaded.planRatio) && (before === null || loaded.entries.reduce((n, e) => n + minimalTokens(e, loaded.planRatio), 0) <= loaded.budget);
       if (fits) {
@@ -2664,6 +2705,8 @@ export class DbAgentPort implements AgentPort {
     errand: ErrandRow,
     now: Date,
     p: {
+      /** Task TZ: its owner's zone (Y reports to its own owner: `hearerOf`). */
+      zone: string;
       resolved: Resolved;
       key: string;
       ratio: number;
@@ -2689,7 +2732,7 @@ export class DbAgentPort implements AgentPort {
         from: before?.from ?? null,
       });
       if (input.thread.length === 0 && kind !== "final") return { end: NOTHING_NEW };
-      const loaded = this.endReportLoaded(agent, owner.rows[0]!.display_name, kind, input, before, resolved, planned, covers, now, config.siteTimezone);
+      const loaded = this.endReportLoaded(agent, owner.rows[0]!.display_name, kind, input, before, resolved, planned, covers, now, p.zone);
       const fits =
         holdsNewest(loaded.entries, loaded.budget, loaded.planRatio) &&
         (before === null || loaded.entries.reduce((n, e) => n + minimalTokens(e, loaded.planRatio), 0) <= loaded.budget);
@@ -2941,7 +2984,7 @@ export class DbAgentPort implements AgentPort {
         return Promise.resolve({ output: { error: WEB_QUERY_PRIVATE } });
       }
     }
-    const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { creditsFiles: true as const } : {}) };
+    const scope: WebScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, shownFrom: flags.tools.shownFrom, ...web, ...(rounds > 0 ? { roundsWithResults: rounds } : {}), ...(flags.filesRead ? { creditsFiles: true as const } : {}) };
     if (call.name !== CONSULT_OWNER) return box.run(scope, call, signal);
     // Milestone 2 (R4, carried K1; D4): `consult_owner` answered `noted` — the post's claim counts the consultation once (`RoutedPost`).
     return box.run(scope, call, signal).then((out) => {

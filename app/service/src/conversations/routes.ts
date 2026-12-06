@@ -151,7 +151,7 @@ export function registerConversationRoutes(app: FastifyInstance): void {
     },
     async (req) => {
       const me = await requirePrincipal(req);
-      const members = await listMembers(db, me.id, req.params.id);
+      const members = await listMembers(db, me.id, req.params.id, app.deps.config);
       if (!members) throw notFound();
       return { members };
     },

@@ -86,7 +86,7 @@ export async function searchConversation(
   return {
     messages,
     nextBefore: found.length > limit ? page[page.length - 1]!.seq : null,
-    principals: await principalsOf(q, messages),
+    principals: await principalsOf(q, messages, { id: readerId, config }),
   };
 }
 
@@ -367,6 +367,6 @@ export async function searchAll(
       rows.length > limit && last
         ? encodeSearchCursor({ createdAt: last.created_at_text, conversationId: last.conversation_id, seq: Number(last.seq) })
         : null,
-    principals: await principalsOf(q, messages),
+    principals: await principalsOf(q, messages, { id: readerId, config }),
   };
 }

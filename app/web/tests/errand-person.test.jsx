@@ -386,7 +386,8 @@ describe("A in S (an observer)", () => {
     expect(banner().textContent).toContain("小安 还可以回复，5 小时内有效。");
   });
 
-  it("closed after an answer — its lifetime passed after X settled it, or A ended it after a report: 已办完。, no 结束", async () => {
+  // (Task R3 B: `answered` is true only for a card closed by its lifetime after an answer — the service never says it of one A ended.)
+  it("closed after an answer by its lifetime — settled then past it, or expired after a report: 已办完。, no 结束", async () => {
     await openAsA(watchedS({ state: "done", answered: true, expiresAt: new Date(NOW - 60_000).toISOString() }));
     expect(banner().textContent).toBe("已办完。");
     cleanup();
@@ -495,14 +496,30 @@ describe("A's preview card for a friend", () => {
     expect(within(foot).queryByRole("button", { name: "结束" })).toBeNull();
   });
 
-  it("ended by A after a report: 已办完 (A's own line 已结束。 stays in the conversation); before any report: 已结束。", async () => {
-    await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "ended_self", answered: true, holdUntil: null, conversationId: SA, expiresAt: LATER })), lineMsg(3, "ended_self")]);
-    expect(li(2).querySelector(".errand-foot").textContent).toContain("已办完");
-    expect(li(3).textContent).toBe("已结束。");
-    cleanup();
-    await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "ended_self", answered: false, holdUntil: null, conversationId: SA, expiresAt: LATER })), lineMsg(3, "ended_self")]);
+  // Task R3 B (tester's s11): was 已办完 for a card A ended after a report — beside the line 「已结束。」. A card its owner ended reads the
+  // ended wording the line uses, whatever state preceded it; 已办完 stays for a card closed by its lifetime after an answer.
+  it("ended by A after a report (reason cancelled): 已结束。 like its line — never 已办完, even should `answered` say true", async () => {
+    await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "cancelled", answered: true, holdUntil: null, conversationId: SA, expiresAt: LATER })), lineMsg(3, "ended_self")]);
     expect(li(2).querySelector(".errand-foot").textContent).toContain("已结束。");
     expect(li(2).querySelector(".errand-foot").textContent).not.toContain("已办完");
+    expect(li(3).textContent).toBe("已结束。");
+    cleanup();
+    await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "cancelled", answered: false, holdUntil: null, conversationId: SA, expiresAt: LATER })), lineMsg(3, "ended_self")]);
+    expect(li(2).querySelector(".errand-foot").textContent).toContain("已结束。");
+    expect(li(2).querySelector(".errand-foot").textContent).not.toContain("已办完");
+  });
+
+  it("R3 A: a card a newer question took the place of (cancelled, no line written): 已结束。, no 结束, not 已发给", async () => {
+    await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "cancelled", answered: false, holdUntil: null, conversationId: SA, expiresAt: LATER }))]);
+    const foot = li(2).querySelector(".errand-foot");
+    expect(foot.textContent).toContain("已结束。");
+    expect(foot.textContent).not.toMatch(/已办完|已发给|还可以回复/);
+    expect(within(foot).queryByRole("button", { name: "结束" })).toBeNull();
+  });
+
+  it("closed by its lifetime after an answer (expired, `answered`): 已办完 stays", async () => {
+    await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "expired", answered: true, holdUntil: null, conversationId: SA, expiresAt: new Date(NOW - 60_000).toISOString() }))]);
+    expect(li(2).querySelector(".errand-foot").textContent).toContain("已办完");
   });
 
   for (const [code, text] of [

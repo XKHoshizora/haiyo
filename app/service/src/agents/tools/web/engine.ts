@@ -35,7 +35,8 @@ export type WebSearchAnswer = ({ results: WebResult[] } | { error: WebSearchErro
 export interface WebEngine {
   /** The adapter's name (`TOOLS.web.engine`): the one thing of a search its log line names. */
   readonly name: string;
-  searchWeb(query: string, opts: { signal: AbortSignal }): Promise<WebSearchAnswer>;
+  /** `timeZone` (task TZ): the zone of the person the reply answers, whose date an engine that is told one is told; absent: UTC. */
+  searchWeb(query: string, opts: { signal: AbortSignal; timeZone?: string }): Promise<WebSearchAnswer>;
 }
 
 /** Where an engine says how a call went: counts, classes and status codes only. */
@@ -73,7 +74,10 @@ function refusedWarner(name: string, log: EngineLog, now: () => number) {
   };
 }
 
-/** The site's date, `YYYY-MM-DD`, in `timeZone`: what the engine is told today is (measured: without it, it answered with a stale year). */
+/**
+ * The date, `YYYY-MM-DD`, in `timeZone` — the person the reply answers' (task TZ): what the engine is told today is (measured: without it, it
+ * answered with a stale year).
+ */
 const dateIn = (now: Date, timeZone: string): string =>
   new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 
@@ -211,7 +215,8 @@ export function deepseekResults(body: unknown, maxResults: number): WebSearchAns
 /** What the DeepSeek adapter is built with. */
 export interface DeepseekOptions extends EngineOptions {
   model: string;
-  timeZone: string;
+  /** The zone of a call that names none (`searchWeb`'s `timeZone`); default UTC. */
+  timeZone?: string;
   now?: () => Date;
 }
 
@@ -228,7 +233,7 @@ export function deepseekEngine(o: DeepseekOptions): WebEngine {
   const warnRefused = refusedWarner(name, o.log, o.clock ?? Date.now);
   return {
     name,
-    searchWeb: (query, { signal }) =>
+    searchWeb: (query, { signal, timeZone }) =>
       postSearch(name, o, warnRefused, {
         url,
         headers: { "x-api-key": o.apiKey, "anthropic-version": "2023-06-01" },
@@ -236,7 +241,7 @@ export function deepseekEngine(o: DeepseekOptions): WebEngine {
           model: o.model,
           max_tokens: 1,
           thinking: { type: "disabled" },
-          system: `Today is ${dateIn(o.now?.() ?? new Date(), o.timeZone)}.`,
+          system: `Today is ${dateIn(o.now?.() ?? new Date(), timeZone ?? o.timeZone ?? "UTC")}.`,
           tools: [{ type: "deepseek_web_search", name: "deepseek_web_search" }],
           safety_check: { level: "high" },
           messages: [{ role: "user", content: query }],

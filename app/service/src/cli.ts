@@ -2,7 +2,7 @@ import { config as loadDotenv } from "dotenv";
 import { createBlobStore } from "./attachments/blob.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
 import { DEFAULT_UNSENT_AFTER_MINUTES, runSweep } from "./attachments/sweeper.ts";
-import { applyLedger, ensureAccount, formatPoints, lockAccount, parsePoints } from "./accounts/store.ts";
+import { applyLedger, ensureAccount, formatPoints, freshAccountingDay, lockAccount, parsePoints } from "./accounts/store.ts";
 import { mailCounts } from "./auth/mail-sender.ts";
 import { INVITE_PREFIX, MAX_INVITE_USES, listInvites } from "./auth/invites.ts";
 import { MAX_INVITE_TTL_HOURS } from "./admin/commands/invites.ts";
@@ -20,7 +20,7 @@ applyConnectTuning(); // the sweep reaches an S3 endpoint and every command a da
 
 const USAGE =
   "usage: cli.ts migrate | migrate:down --name <the last migration applied> [--i-understand-this-deletes-data] [--in-production] (the take-back of a deploy: README, Deployment) | invite:create --reason trial|compensation|test|other [--case <ref>] [--ttl-hours <n>] [--uses <n>] | invite:list | invite:revoke --prefix <hash prefix> --reason trial|compensation|test|other [--case <ref>] (create and revoke sign in to ADMIN_ORIGIN as an operator: e-mail, password, code) | inbox:list [--to <email>] | mail:status | attachments:sweep [--older-than <minutes>] | " +
-  "credits:grant --handle <h> --points <n> [--note <text>] | credits:show --handle <h> | tier:set --handle <h> --tier <name> | models:list | memory:stats [--days <n>] | " +
+  "credits:grant --handle <h> --points <n> [--note <text>] | credits:show --handle <h> | tier:set --handle <h> --tier <name> | models:list | memory:stats [--days <n>] | accounting:fresh-day (once, the day SITE_TIMEZONE changes) | " +
   "demo:seed --email <address> [--handle <h>] [--name <text>] (password from DEMO_PASSWORD or asked) | " +
   "agent:disable <full handle> | agent:enable <full handle> | reports:list [--open] | reports:close <id prefix> --outcome disabled|dismissed (disabled also disables the Agent, as agent:disable) | " +
   "operator:bootstrap --email <address> [--name <text>] (only when no operator exists) | operator:recover --email <the owner's address> (the sole owner who lost everything)";
@@ -341,6 +341,17 @@ if (command === "migrate") {
         ? `closed ${r.closed.slice(0, 8)}: ${outcome}; disabled agent ${r.disabled.agentId.slice(0, 8)}: ${r.disabled.ended.cancelled.length} queued replies cancelled, ${r.disabled.ended.running.length} running replies interrupted`
         : `closed ${r.closed.slice(0, 8)}: ${outcome}`,
     );
+  } finally {
+    await db.close();
+  }
+} else if (command === "accounting:fresh-day") {
+  // The day SITE_TIMEZONE changes (the default's change to UTC, task TZ; README "Metering", The accounting day): every person's daily
+  // counters of today's accounting date start at nothing, so the moved boundary costs nobody an allowance. Counts only.
+  const config = loadConfig();
+  const db = createDb(config.databaseUrl);
+  try {
+    const { rows } = await freshAccountingDay(db, new Date(), config.siteTimezone);
+    console.log(`started the accounting day afresh in ${config.siteTimezone}: ${rows} daily counter row(s) of today's date or later removed`);
   } finally {
     await db.close();
   }

@@ -2,7 +2,7 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { commonErrorText } from "../data/errorTexts.js";
 import { formatPoints } from "../data/viewmodel.js";
-import { othersStateOf, othersStateText, ownKeyText, reachedAt } from "../data/othersCopy.js";
+import { othersResetHint, othersStateOf, othersStateText, ownKeyText, reachedAt } from "../data/othersCopy.js";
 import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
 import { socialOn } from "../state/social.js";
 import { Avatar, Btn, Reason, TextLink } from "../ui/primitives.jsx";
@@ -19,7 +19,7 @@ const POINTS_WRONG = "点数请填 1 到 100000 的数";
  * go one at a time: one asked for during another runs when that ends, with what is shown by then, so none is dropped and what is stored is
  * what the box shows. `ownKeyPoints`: what one reply on the owner's own key counts (the service's number).
  */
-function LimitSentence({ limit, ownKeyPoints, onSave }) {
+function LimitSentence({ limit, ownKeyPoints, resetsAt, onSave }) {
   const hintId = useId();
   const [points, setPoints] = useState(limit);
   const [error, setError] = useState("");
@@ -110,7 +110,7 @@ function LimitSentence({ limit, ownKeyPoints, onSave }) {
       </p>
       {error && <p className="field-msg" role="alert">{error}</p>}
       <p id={hintId} className="field-hint">
-        你所有的 Agent 合在一起算，主动回复的也算。{own}每天零点（站点时间）重新算。已经在回复的会照常回完，所以一天用的可能超过这个数。
+        你所有的 Agent 合在一起算，主动回复的也算。{own}{othersResetHint(resetsAt)}已经在回复的会照常回完，所以一天用的可能超过这个数。
       </p>
     </div>
   );
@@ -185,7 +185,7 @@ export function OthersUsePage({ back }) {
             没读到最新的数据，下面是上次的。 <Btn small onClick={reload}>重试</Btn>
           </Reason>
         )}
-        <LimitSentence limit={use.limit} ownKeyPoints={use.ownKeyPoints} onSave={save} />
+        <LimitSentence limit={use.limit} ownKeyPoints={use.ownKeyPoints} resetsAt={use.resetsAt} onSave={save} />
 
         <h3>今天</h3>
         <p className="others-today">

@@ -3,6 +3,7 @@
 // notice when the day is used up — is worded with every other notice, data/viewmodel.js.)
 // All of it is system UI text, never an Agent's voice. The facts are the service's (`reached`, the number, the refusal's reason): the web
 // only words them — but for the one moment it has a new number of mine and no answer with it (`reachedAt`).
+import { resetTimeText } from "./errorTexts.js";
 import { formatPoints, microPoints } from "./viewmodel.js";
 
 /**
@@ -24,8 +25,27 @@ export const OTHERS_STATES = {
 /** Which of the two states the use route says. */
 export const othersStateOf = (use) => (use?.reached === true ? "reached" : "ok");
 
-/** The words of the use route's state. */
-export const othersStateText = (use) => OTHERS_STATES[othersStateOf(use)];
+/**
+ * The words of the use route's state. A day used up says when it comes back, in the viewer's own clock (task TZ): the service's
+ * `resetsAt` is the end of the site's accounting day (UTC by default), which is not the viewer's midnight — "今天 09:00" in Tokyo,
+ * "今天 16:00" in Los Angeles for the same instant. Without a `resetsAt` (an older answer), the plain words. `timeZone` is for tests.
+ */
+export function othersStateText(use, now = Date.now(), timeZone) {
+  const state = othersStateOf(use);
+  const when = state === "reached" ? resetTimeText(use?.resetsAt, now, timeZone) : null;
+  return when ? `今天给别人的额度用完了，${/^\d/.test(when) ? " " : ""}${when} 恢复` : OTHERS_STATES[state];
+}
+
+/**
+ * When the owner's day of others' use starts again, as the hint under the number says it: the clock time of `resetsAt` in the viewer's
+ * zone ("每天 08:00（你这里的时间）重新算"), or no time at all without one — never "零点", which is the accounting zone's, not the viewer's.
+ */
+export function othersResetHint(resetsAt, timeZone) {
+  const ms = typeof resetsAt === "string" ? Date.parse(resetsAt) : NaN;
+  if (!Number.isFinite(ms)) return "每天重新算。";
+  const time = new Intl.DateTimeFormat("en-US", { ...(timeZone ? { timeZone } : {}), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
+  return `每天 ${time}（你这里的时间）重新算。`;
+}
 
 /**
  * The one-time notice at the top of 我的 Agent, shown while the service says `notice` and dismissed for good (「知道了」): one sentence with

@@ -84,8 +84,32 @@ export function setAccountChangedHandler(fn) {
   onAccountChanged = typeof fn === "function" ? fn : null;
 }
 
-/** The headers naming the account (none when no account is set, or `anyAccount`: the sign-in gate's own reading of who is signed in). */
-const accountHeaders = (options) => (account !== null && !options?.anyAccount ? { [ACCOUNT_HEADER]: account } : {});
+/**
+ * The header that says this browser's IANA time zone (task TZ): the service keeps it on the account (app/service/src/accounts/zone.ts,
+ * read on `GET /api/me` and `GET /api/sync`), so an Agent's "now" is the clock of the person it answers. Sent on every request — the
+ * lightest start call carries it, and a changed zone is picked up at the next one.
+ */
+export const TIME_ZONE_HEADER = "X-Time-Zone";
+
+/** This browser's IANA zone, or null when the browser does not say one. */
+export function browserZone() {
+  try {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return typeof zone === "string" && zone.length > 0 ? zone : null;
+  } catch {
+    return null;
+  }
+}
+const zoneHeaders = () => {
+  const zone = browserZone();
+  return zone ? { [TIME_ZONE_HEADER]: zone } : {};
+};
+
+/**
+ * The headers naming the account (none when no account is set, or `anyAccount`: the sign-in gate's own reading of who is signed in),
+ * and this browser's zone.
+ */
+const accountHeaders = (options) => ({ ...zoneHeaders(), ...(account !== null && !options?.anyAccount ? { [ACCOUNT_HEADER]: account } : {}) });
 
 /** A 409 `account_changed`: the handler is told (once per answer, of this session only), and the caller's promise never settles. */
 function accountChanged(epoch) {

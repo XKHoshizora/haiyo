@@ -126,6 +126,41 @@ export function discoverableSql(o: { agent: string; viewer: string; socialOn: st
               and not ${blockedEitherWay(o.viewer, "rchp.owner_id, rchp.id")}))`;
 }
 
+/**
+ * THE look-visibility rule (the Agent's look, design 2026-12-07 §5): SQL boolean over `look`, an `agent_looks` alias, and `viewer`, a SQL
+ * expression. The profile data (`lookRevisionSql`), the pushes and GET/HEAD of every size all ask it. A viewer may see the look when it
+ * is there (`state` not `none`) and
+ *  - they are the Agent's owner (who also sees a `private` look), or
+ *  - it is `shown`, the Agent is neither deleted nor disabled, no block lies either way between the viewer and the Agent or its owner
+ *    (`blockedEitherWay`), and the viewer shares a conversation with it now (both current members) or it is discoverable to them
+ *    (`discoverableSql`, the switch on).
+ * Unlike `agentSeenSql` (the avatar's), a co-member blocked either way does not pass, nor does the viewer's own block. Its inner
+ * aliases all start `lk`.
+ */
+export function lookSeenSql(o: { look: string; viewer: string; socialOn: string }): string {
+  const L = o.look;
+  const owner = `(select lko.owner_id from principals lko where lko.id = ${L}.agent_id)`;
+  return `(${L}.state <> 'none' and (
+    ${owner} = ${o.viewer}
+    or (${L}.state = 'shown'
+        and exists (select 1 from agents lka where lka.principal_id = ${L}.agent_id and lka.deleted_at is null and lka.disabled_at is null)
+        and not ${blockedEitherWay(o.viewer, `${L}.agent_id, ${owner}`)}
+        and (exists (select 1 from memberships lkt
+                       join memberships lkm on lkm.conversation_id = lkt.conversation_id and lkm.principal_id = ${o.viewer} and lkm.left_seq is null
+                      where lkt.principal_id = ${L}.agent_id and lkt.left_seq is null)
+             or ${discoverableSql({ agent: `${L}.agent_id`, viewer: o.viewer, socialOn: o.socialOn })}))))`;
+}
+
+/**
+ * SQL integer: the revision of Agent `agent`'s look that `viewer` may see (`lookSeenSql`), 0 when there is none for them — no look, or
+ * not theirs to see. What `lookRevision` says on the wire, decided per recipient. Inner alias `lkr`.
+ */
+export const lookRevisionSql = (o: { agent: string; viewer: string; socialOn: string }): string =>
+  `coalesce((select lkr.revision from agent_looks lkr where lkr.agent_id = ${o.agent} and ${lookSeenSql({ look: "lkr", viewer: o.viewer, socialOn: o.socialOn })}), 0)`;
+
+/** The SQL boolean of the social switch, as `discoverableSql` and `lookSeenSql` take it. */
+export const socialOnSql = (config: Partial<Pick<Config, "social">>): string => (config.social?.enabled ? "true" : "false");
+
 /** Whether one Agent may be found by one viewer: what `discoverableSql` says of them. */
 export async function discoverable(q: Queryable, agentId: string, viewerId: string, config: Pick<Config, "social">): Promise<boolean> {
   const { rows } = await q.query<{ d: boolean }>(

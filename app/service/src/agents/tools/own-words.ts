@@ -4,7 +4,7 @@ import { weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import { cleanText, TOOL_MATERIAL } from "../runtime/prompt.ts";
-import { siteDateTime, siteWeekday } from "./clock.ts";
+import { siteDateTime, siteWeekday, zoneOf } from "./clock.ts";
 import type { RunScope, ToolDeps } from "./index.ts";
 import { excerpt, matchAt, NOT_FOUND, QUERY_MAX_WEIGHT, SEARCH_RESULTS_MAX } from "./search.ts";
 import { QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_TIMEOUT } from "./search-words.ts";
@@ -70,7 +70,7 @@ export async function searchOwnWords(deps: ToolDeps, scope: RunScope, input: { q
           from: null,
           before: null,
           after: null,
-          timeZone: deps.config.siteTimezone,
+          timeZone: zoneOf(scope),
           window: { conversationId: scope.conversationId, after, upTo },
           withoutReports: true,
           sentBy: scope.ownerId,
@@ -115,8 +115,9 @@ export async function searchOwnWords(deps: ToolDeps, scope: RunScope, input: { q
   // Nothing found in what it read: "nothing" only when it read everything; past its pages, that there is more (finding 8).
   if (found.hits.length === 0) return { output: found.more ? { about: TOOL_MATERIAL, more: true, results: [] } : { results: [], note: NOT_FOUND } };
   const results = found.hits.slice(0, SEARCH_RESULTS_MAX).map(({ row, text }) => {
-    const { date, time } = siteDateTime(row.created_at, deps.config.siteTimezone);
-    return { when: `${date} ${time} ${siteWeekday(row.created_at, deps.config.siteTimezone)}`, text: excerpt(text, term) };
+    // (Task TZ: in the zone of the person the run answers, as its "now" is.)
+    const { date, time } = siteDateTime(row.created_at, zoneOf(scope));
+    return { when: `${date} ${time} ${siteWeekday(row.created_at, zoneOf(scope))}`, text: excerpt(text, term) };
   });
   const more = found.more || found.hits.length > SEARCH_RESULTS_MAX;
   // As many as fit `TOOLS.resultMaxWeight` whole, the newest first.

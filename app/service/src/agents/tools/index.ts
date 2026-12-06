@@ -8,7 +8,7 @@ import { createSlots, type Slots } from "../../slots.ts";
 import type { Toolbox } from "../port-impl.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import type { Activity, RunTicket, ToolOutcome } from "../runtime/port.ts";
-import { clockSpec, CURRENT_TIME, currentTime } from "./clock.ts";
+import { clockSpec, CURRENT_TIME, currentTime, zoneOf } from "./clock.ts";
 import { albumFileSpec, fileSpec, READ_FILE, readFile } from "./file.ts";
 import type { RunRefs } from "./refs.ts";
 import { albumSearchWording, FILE_POINTER, SEARCH_MESSAGES, searchMessages, searchSpec } from "./search.ts";
@@ -45,6 +45,11 @@ export interface RunScope extends RunTicket {
   readonly place: Place;
   readonly refs: RunRefs;
   readonly heardTo: number;
+  /**
+   * Task TZ: the zone of the person the reply answers (port-impl.ts `hearerOf`), the one its "now" is told in — the clock, the search's
+   * day filters and `when`, the dates of what the web search found are in it, never a second zone. Absent (a scope a test builds): UTC.
+   */
+  readonly timeZone?: string;
   readonly mark: string | null;
   /**
    * A run offered the web search (web/tool.ts): the texts of the notes and hearsay it was shown (its query guard reads
@@ -84,7 +89,7 @@ export interface ToolDeps {
   blobs: BlobStore;
   /** The searches in progress (app `Deps.searches`): an Agent's take a slot as a person's do, under its own principal. */
   searches: Slots;
-  config: Pick<Config, "siteTimezone" | "searchStatementTimeoutMs" | "tools" | "errands">;
+  config: Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands">;
   log: Pick<FastifyBaseLogger, "error" | "warn" | "info">;
   /** The clock (`current_time`); default the wall clock. */
   now?: () => Date;
@@ -193,7 +198,7 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
     case SEARCH_MESSAGES:
       return searchMessages(deps, scope, input as { query: string; from?: string; before?: string; after?: string }, signal);
     case CURRENT_TIME:
-      return { output: currentTime(deps.now?.() ?? new Date(), deps.config.siteTimezone) };
+      return { output: currentTime(deps.now?.() ?? new Date(), zoneOf(scope)) };
     case READ_FILE:
       return readFile(deps, scope, input as { file: string; from?: number }, signal);
     case ASK_AGENT:
@@ -218,7 +223,7 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
           slots: webSlots,
           config: deps.config.tools.web,
           resultMaxWeight: deps.config.tools.resultMaxWeight,
-          timeZone: deps.config.siteTimezone,
+          timeZone: zoneOf(scope),
           db: deps.db,
           log: deps.log,
         },

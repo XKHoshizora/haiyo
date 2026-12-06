@@ -275,3 +275,11 @@ The resolved tree has **139 packages: 129 MIT**, and 10 under other permissive l
 15. Incident kit — **accepted** (§2i, §3 B).
 16. HARDEN, react-admin adapter — **accepted** (§2b, §2h).
 17. HARDEN, freeze the tree and ship the admin build early — **accepted** (§3 A, §4.2).
+
+## Revision 3 (2026-12-08) — the screens' framework
+The owner asked for a proper comparison (`docs/research/2026-12-08-admin-ui-frameworks-compared.md`) and agreed with its result: **the admin app is built with Ant Design 6 as a box of components + TanStack Query + a thin kit of our own (about 1,000 lines) — not react-admin, no ProComponents, no Umi.** This replaces §2b, the dependency list of §4.2 and the framework named in task A4; everything else on this page stands (the service side never depended on the choice). Why: the product's actions are commands, not table edits — react-admin's generated create/edit/delete pages and its page-number paging would have to be switched off screen by screen; Ant Design has native Simplified Chinese maintained by native speakers, 76 packages all MIT (react-admin: 139), the strongest maintenance of the candidates, and official machine-readable docs for coding agents. Costs accepted: weaker accessibility than some alternatives, a large library, runtime CSS-in-JS — the back office is used by operators only. react-admin remains the fallback. The exact dependency list (names, versions, licenses) is given to the owner before anything is installed.
+
+## Revision 4 (2026-12-08) — the owner's answers
+- The back office's address is **admin.haiyo.org**.
+- Erasing an account: the person's messages in other people's chats are KEPT, and their sender is shown as **the last display name the person had before the erasure, followed by a mark 「已注销」** (not a bare 「已注销用户」). So the tombstone keeps exactly one thing of the person besides ids: that last display name (no handle, no avatar, no e-mail); the export/erasure procedure (task C2) says so plainly, and everything else of theirs — Agents, memory, files — is deleted.
+- During the trial the owner is the only operator; disabling an account sends its owner a mail (disabled + a contact address, no reason); a moderator may open a report's note and the reported look picture through the audited 「查看举报材料」 action.

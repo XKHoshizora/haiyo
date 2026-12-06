@@ -184,8 +184,8 @@ export function errandBanner(state, conv) {
  * The banner of an errand to a person, as A watches S (task R2 B): while P can still answer — open, consulting, X writing, or settled by X
  * inside its lifetime (the one rule, state/questionOpen.js: at its expiry the card, P's composer and this banner change together) — ONE
  * state: 「{P} 还可以回复，{time left}内有效。」 with 结束. The route's judgement (X writing, waiting for A) is no state: X's report says
- * what P wants decided. Closed after an answer (`answered`: settled and past its lifetime, or A ended it after a report): 已办完。; any
- * other ending: 这次已结束。
+ * what P wants decided. Closed by its lifetime after an answer (`answered`: settled and past its lifetime, or expired after a report):
+ * 已办完。; any other ending — A's 结束 too, whatever preceded it (task R3 B: the service never says `answered` of it) —: 这次已结束。
  */
 function personBanner(state, errand) {
   if (questionIsOpen(errand, errand.id, null)) {
