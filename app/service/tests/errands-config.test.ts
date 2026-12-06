@@ -58,7 +58,7 @@ const DEFAULTS = {
   sweepMs: 60_000,
   vaultNamed: "release",
   unjudgedVault: "send",
-  intentAt: 0.4,
+  intentAt: 0.5,
   useAt: null,
   typedAt: 0.7,
   namedAt: 0.75,
@@ -128,8 +128,8 @@ describe("ERRANDS", () => {
   test("the eleven measured thresholds default to their measured values, the others read null (a closed gate); each takes null or a number from 0 to 1", () => {
     const c = loadConfig({ ...base }).errands;
     const MEASURED = {
-      // Measured for INTENT_V2; J3b's INTENT (with `others`) is NOT MEASURED yet — calibrate-errands `UNMEASURED` says so on every --check.
-      intentAt: 0.4,
+      // J3c: measured for J3b's INTENT (with `others`), chosen by the controller's rule (zero wrong pass, false recipients ≤ 5%).
+      intentAt: 0.5,
       typedAt: 0.7,
       namedAt: 0.75,
       revealsAt: 0.5,
