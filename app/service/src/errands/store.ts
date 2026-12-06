@@ -6,6 +6,8 @@ import { handleOf } from "../principals/store.ts";
 import { closedBySubject } from "../social/reach.ts";
 import { BUILT, clampParams, heldBackSql, type Built, type QueueClamp } from "./basis.ts";
 import { CLOSING, closeOpenedErrand, type TargetLineCode } from "./deliver.ts";
+// (A cycle, as deliver.ts is: `closePerson` is read only when `endErrand` is called, never while the modules load.)
+import { closePerson } from "./person-close.ts";
 import type {
   CounterChange,
   DeliveryKind,
@@ -766,10 +768,18 @@ export async function endErrand(
   t: Tx,
   id: string,
   reason: EndReason,
-  o: { by?: string; cause?: EndCause; side?: Side; line?: LineCode | null; built?: Built; targetLine?: TargetLineCode | null } = {},
+  o: { by?: string; cause?: EndCause; side?: Side; line?: LineCode | null; built?: Built; targetLine?: TargetLineCode | null; viaClose?: true } = {},
 ): Promise<EndedRuns | null> {
   const e = await lockErrand(t, id);
   if (!e || !(e.state === "drafting" || e.state === "holding" || e.state === "open")) return null;
+  // One life (§1; the hand review, A1): an OPEN person card has ONE close. Any ending that reaches here by itself — a lost run, the
+  // points, a switch found at a report's post, a path nobody listed — is handed to it (person-close.ts `closePerson`: the supplement
+  // told, the final iff news, the marks gone), so the close cannot be bypassed; `closePerson` itself comes back with `viaClose`. Its
+  // queued final, not announced by such a caller, is the worker's next claim.
+  if (e.state === "open" && isPerson(e) && o.viaClose !== true) {
+    const how = { reason, ...(o.by !== undefined ? { by: o.by } : {}), ...(o.cause !== undefined ? { cause: o.cause } : {}), ...(o.side !== undefined ? { side: o.side } : {}), ...(o.line !== undefined ? { line: o.line } : {}) };
+    return (await closePerson(t, e, how, o.built ? { built: o.built } : {}))?.ended ?? null;
+  }
   // (One life, B1: the delete names what an ending drops — every obligation with no endpoint. A report obligation fixed to an endpoint
   // (`upto_seq`: a final or a late, which migration 084's trigger lets go only by its report or a told refusal) stays owed; an Agent
   // errand's live row never has one, so for an Agent this is the delete it always was.)

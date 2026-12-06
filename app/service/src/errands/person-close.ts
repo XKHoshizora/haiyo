@@ -95,7 +95,7 @@ export async function closePerson(t: Tx, e: ErrandRow, how: How, deps: { built?:
   if (await removeSupplement(t, e)) {
     await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "supplement_unsent" });
   }
-  const ended = await endErrand(t, e.id, how.reason, o);
+  const ended = await endErrand(t, e.id, how.reason, { ...o, viaClose: true });
   if (ended === null) return null;
   if (how.fuse !== undefined) await t.query("update errands set fuse = $2 where id = $1", [e.id, how.fuse]);
   let queued: QueuedTurn | null = null;

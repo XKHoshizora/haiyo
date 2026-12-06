@@ -59,7 +59,24 @@ describe("B1: no ending deletes a fixed report obligation", () => {
     await db.query("insert into errand_obligations (errand_id, side, kind, revision) values ($1, 'initiator', 'interim', 0)", [id]);
     await db.tx((t) => endErrand(t, id, "cancelled", { by: w.a.id }));
     expect((await h.errandRow(id)).state).toBe("ended");
-    expect(await h.owedOf(id)).toEqual([{ side: "initiator", kind: "late", upto: await lastSeq(s) }]);
+    // (The hand review, A1: `endErrand` on an open person card IS the one close — P's unreported word owes the final beside the legacy row.)
+    expect((await h.owedOf(id)).map((o) => o.kind).sort()).toEqual(["final", "late"]);
+  });
+
+  test("the hand review, A1 — a path that calls endErrand itself (a lost run, the points, a switch at a report's post) still closes through the ONE close", async () => {
+    const { id, s } = await h.openCard();
+    await h.reply(id, s, "周六可以");
+    await supplement(id, "held");
+    await db.query("insert into errand_marks (key) values ($1)", [`errand-halted:${id}|unavailable|lost|initiator`]);
+    await db.tx(async (t) => {
+      await lockForPost(t, (await readErrand(t, id))!);
+      return endErrand(t, id, "unavailable", { cause: "lost", side: "initiator", built: BUILT });
+    });
+    expect(await h.errandRow(id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "lost" });
+    expect((await db.query("select 1 from errand_extensions where errand_id = $1", [id])).rowCount).toBe(0);
+    expect((await h.linesOf(id)).sort()).toEqual(["supplement_unsent", "unavailable_self"]);
+    expect(await finalsOf(id)).toEqual([{ side: "initiator", kind: "final", upto: await endSeq(id) }]);
+    expect(await db.tx((t) => isHalted(t, id))).toBe(false);
   });
 
   test("A's 结束 on such a card through the route: 200, not 500 (the review's scenario b)", async () => {
