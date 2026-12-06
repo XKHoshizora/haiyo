@@ -78,7 +78,8 @@ describe("PUT /api/agents/:id/look: one clean still image, in two sizes", () => 
     const input = await jpegWithGps(2400, 1800);
     expect(input.includes(GPS_MARK)).toBe(true);
     const res = await put(owner, agent.id, input);
-    expect(res).toEqual({ status: 200, json: { look: { revision: 1, state: "shown", description: "", source: null, job: "idle", held: false } } });
+    // `job`: SITE_ENV has no free-tier site model that sees images, so the description writer (task L2) has none to call: `no_model`.
+    expect(res).toEqual({ status: 200, json: { look: { revision: 1, state: "shown", description: "", source: null, job: "no_model", held: false } } });
     const r = (await row(agent.id))!;
     expect(r.full_key).toMatch(/^look-/);
     expect(r.card_key).toMatch(/^look-/);
@@ -98,7 +99,7 @@ describe("PUT /api/agents/:id/look: one clean still image, in two sizes", () => 
     expect(await pending([r.full_key!, r.card_key!])).toEqual([]);
     expect(probe.puts.map((p) => p.key).sort()).toEqual([r.full_key!, r.card_key!].sort());
     // The owner's view.
-    expect((await api(app, owner, "GET", `/api/agents/${agent.id}`)).json.look).toEqual({ revision: 1, state: "shown", description: "", source: null, job: "idle", held: false });
+    expect((await api(app, owner, "GET", `/api/agents/${agent.id}`)).json.look).toEqual({ revision: 1, state: "shown", description: "", source: null, job: "no_model", held: false });
     expect((await api(app, owner, "GET", "/api/agents")).json.agents[0].look).toMatchObject({ revision: 1 });
   });
 
@@ -288,7 +289,7 @@ describe("replacement, removal and the Agent's deletion purge the old files and 
     const { owner, agent, look } = await withLook("lk_repl");
     await db.query("update agent_looks set description = $2, description_source = 'owner' where agent_id = $1", [agent.id, DESCRIPTION_SECRET]);
     const res = await put(owner, agent.id, await plainPng(300, 400), "image/png");
-    expect(res.json.look).toEqual({ revision: 2, state: "shown", description: "", source: null, job: "idle", held: false });
+    expect(res.json.look).toEqual({ revision: 2, state: "shown", description: "", source: null, job: "no_model", held: false });
     const now = (await row(agent.id))!;
     expect([now.description, now.description_source]).toEqual(["", null]);
     expect([await stored(look.full_key!), await stored(look.card_key!)]).toEqual([null, null]);

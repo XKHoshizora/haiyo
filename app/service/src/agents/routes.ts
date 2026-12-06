@@ -22,7 +22,8 @@ import { expireOfAgent } from "../whispers/store.ts";
 import { rememberAbout } from "../memory/about.ts";
 import { createAgent, queueConfirmation, resetTopic } from "./conversation.ts";
 import { leaveGroupsOfDeleted } from "./group-leave.ts";
-import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, lookFileFor, lookFilesOf, lookViewOf, lookViewsOf, readLookFile, storeLookFiles, swapLook, type LookSize, type LookView } from "./look-store.ts";
+import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, lookFileFor, lookFilesOf, lookViewOf, lookViewsOf, readLookFile, saveLookDescription, storeLookFiles, swapLook, type LookSize, type LookView } from "./look-store.ts";
+import { draftLookDescription, lookWriterReady } from "./look-writer.ts";
 import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona, recordNotKept } from "./persona.ts";
 import { endWhatPauseMissed, interruptRuns, wireRunSchema } from "./runs.ts";
 import { hasVerticalSpace } from "./runtime/prompt.ts";
@@ -404,13 +405,22 @@ export function registerAgentRoutes(
         params: idParams,
         querystring: empty,
         // Strict: the name part (so the handle) and the owner are not keys, so naming them is a 400. `catchUp` only with `memory` turned back on.
-        body: z.strictObject({ name: agentName.optional(), ...agentSettings, catchUp: z.boolean().optional() }),
+        // `lookDescription` with `lookRevision`, both or neither: the owner's text for that revision of the look (design 2026-12-07 §4), under
+        // the persona's rule and far limit (no shorter cap: the owner's ruling of 2026-12-07); a picture changed since is 409 `look_changed`.
+        body: z.strictObject({
+          name: agentName.optional(),
+          ...agentSettings,
+          catchUp: z.boolean().optional(),
+          lookDescription: persona.optional(),
+          lookRevision: z.number().int().min(1).max(2_147_483_647).optional(),
+        }),
         response: { 200: agentView },
       },
     },
     async (req) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
+      if ((req.body.lookDescription === undefined) !== (req.body.lookRevision === undefined)) throw new AppError(400, "invalid_request");
       // Turning memory off or on writes rows of the Agent's groups: their rows first, before the Agent's (the lock order;
       // memory/pipeline.ts `lockSwitchGroups`). Only when it switches: a `memory` that is what it already is takes nothing. What it
       // is now is looked at first, outside the transaction. When it switches after all (another request switched it since the look),
@@ -425,7 +435,9 @@ export function registerAgentRoutes(
         const current = await lockOwnedAgent(t, me.id, req.params.id);
         if (current.deleted) throw deletedError();
         assertProactiveAvailable(config, req.body.proactive);
-        const { chainBudget: budget, catchUp, ...fields } = req.body;
+        const { chainBudget: budget, catchUp, lookDescription, lookRevision, ...fields } = req.body;
+        // The look's text (the look's row after the Agent's: the lock order of every look write).
+        if (lookDescription !== undefined && !(await saveLookDescription(t, current.id, lookRevision!, lookDescription))) throw new AppError(409, "look_changed");
         // Turning memory off or on: what it does to what memory would read, waits for or is waiting on, in this same transaction
         // (memory/pipeline.ts `memorySwitched`). Whether to look back at what was said while it was off is said only when turning it on.
         const switching = req.body.memory !== undefined && req.body.memory !== current.memory;
@@ -718,13 +730,16 @@ export function registerAgentRoutes(
     if (!seen) throw notFound();
     if (seen.deleted) throw deletedError();
     const files = await lookFilesOf(body);
+    // The writer's job for the new revision: queued, or `no_model` at once when the site has no vision model to call (agents/look-writer.ts).
+    const job = lookWriterReady(config) ? "queued" : "no_model";
     const row = await storeLookFiles(app.deps, req.log, files, async (t, keys) => {
       const current = await lockOwnedAgent(t, me.id, id);
       if (current.deleted) throw deletedError();
-      return swapLook(t, id, keys);
+      return swapLook(t, id, keys, job);
     });
     app.realtime.pushAgentChanged(me.id, id);
     await app.realtime.pushLookChanged(id);
+    if (job === "queued") app.lookWriter.wake();
     return { look: lookViewOf(row) };
   });
 
@@ -748,6 +763,34 @@ export function registerAgentRoutes(
         await app.realtime.pushLookChanged(req.params.id);
       }
       return { look };
+    },
+  );
+
+  // 看图重写: a new draft of the description from the current picture, under the writer's daily budget, returned and never stored (the
+  // owner saves it with the form, `PATCH` `lookDescription`). 5 a minute. Refused 409 `look_draft_unavailable` with `reason`: `no_look`,
+  // `no_model` (no vision model to call), `no_budget` (the day's budget is spent); a call that gave nothing usable: 502 `look_draft_failed`.
+  const lookDraftLimit = perPrincipalLimit(app, 5);
+  api.post(
+    "/api/agents/:id/look/draft",
+    { schema: { params: idParams, querystring: empty, response: { 200: z.object({ description: z.string() }) } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await writeLimit(req, me.id);
+      await lookDraftLimit(req, me.id);
+      const agent = await readOwnedAgent(db, me.id, req.params.id);
+      if (!agent) throw notFound();
+      if (agent.deleted) throw deletedError();
+      const closing = new AbortController();
+      const drafting = draftLookDescription({ ...app.deps, log: req.log }, me.id, agent.id, closing.signal);
+      drafts.set(closing, drafting.catch(() => {}));
+      try {
+        const drafted = await drafting;
+        if ("refused" in drafted) throw new AppError(409, "look_draft_unavailable", { reason: drafted.refused });
+        if ("failed" in drafted) throw new AppError(502, "look_draft_failed");
+        return { description: drafted.text };
+      } finally {
+        drafts.delete(closing);
+      }
     },
   );
 

@@ -201,6 +201,11 @@ latest 80 messages, files included, by the service's estimate, plus the system t
 `{"model", "channels": [{"url", "apiKeyEnv"}], "timeoutMs", "dailyLimit"}`, one or two channels each naming in `apiKeyEnv`
 another variable that holds its key; unset or empty, the default: there are no proactive replies at all — Proactive
 replies, Configuration), `PROACTIVE` (their tunings, JSON, every field optional; same section),
+`LOOK` (the description writer of an Agent's look, JSON, every field optional; Agents and runs, The Agent's look: `model`
+(the id of a site model with `vision: true`; start-up refuses any other; default none: the cheapest free-tier site model
+that sees images, and with none the owner writes by hand), `perOwnerDay` and `siteDay` (the writer's calls one owner's looks,
+and the whole site, may make an accounting day, 1–100 000 and 1–10 000 000, default 10 and 300), `timeoutMs` (one call,
+1 000–120 000, default 30 000), `maxOutputTokens` (100–8 000, default 1 000; an answer cut at it is a failure)),
 `MEMORY` (an Agent's memory tunings, JSON, every field optional; Memory calls, Configuration),
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
@@ -1255,8 +1260,12 @@ for `GET /api/agents`.
 model and the reasoning level are checked together when either is sent. A `persona` that differs from the stored one
 raises `personaVersion` by one. `catchUp` (boolean, default `false`) goes only with `"memory": true` for an Agent whose memory is
 off: whether the next review may read what was said while it was off, and nothing earlier (An Agent's memory, *Turning it back on*); a `memory` that
-changes does what that section says, in the same transaction. → 200 Agent; 400 `invalid_request` for a value, model or reasoning level that does not
-fit, and for `catchUp` on any other update (memory already on, switching it off, no `memory`); 409 `agent_deleted`; 409 `proactive_unavailable` for `"proactive": true` while the site has no judgement model
+changes does what that section says, in the same transaction. `lookDescription` with `lookRevision` (both or neither): your
+text for that revision of the look (The Agent's look), under the persona's rule and far limit and stored as written (an
+empty one clears it); it wins over a draft still being written. → 200 Agent; 400 `invalid_request` for a value, model or reasoning level that does not
+fit, for `catchUp` on any other update (memory already on, switching it off, no `memory`), and for one of `lookDescription`
+and `lookRevision` without the other; 409 `look_changed` when the look is no longer that revision (the picture was replaced
+or removed: nothing of the save is kept); 409 `agent_deleted`; 409 `proactive_unavailable` for `"proactive": true` while the site has no judgement model
 (checked once the Agent is found yours and not deleted; an Agent left proactive when `JUDGE` is removed stays so, inert,
 and any edit that does not send `"proactive": true`, turning it off included, is accepted); 404 `not_found` unless yours.
 
@@ -1332,6 +1341,22 @@ owner. What each reader is told of it is `lookRevision` on the Agent's Principal
 card and on `principal` pushes: the revision they may load, absent (or, on a look push, 0) when there is none for them.
 The Agent's deletion drops its look in the same transaction.
 
+**The description** (`src/agents/look-writer.ts`). What the Agent says it looks like: its owner's text, or a draft the
+site's vision model (`LOOK`) writes from the picture — given the `card` pixels and a fixed instruction naming the owner's
+memory language (else Simplified Chinese), nothing else: no name, no persona, no tools, no conversation. The site pays;
+no owner metering, but a budget of its own, counted before each call: `LOOK.perOwnerDay` calls an accounting day for one
+owner's looks (drafts after uploads and 看图重写 together) and `LOOK.siteDay` for the whole site (`look_days`). No fixed
+length: the writer is asked for as long a description as the picture needs and no longer (a paragraph is typical), its
+answer is cleaned as a persona draft is and folded to one paragraph, never cut (an answer cut at `maxOutputTokens` is a
+failure); the owner's own text has the persona's rule and far limit (20 000 characters), refused at save as the persona is.
+The look's `job` says where the draft of the current revision stands: an upload queues it (`queued`, or `no_model` at once
+when there is no vision model to call), the worker claims it under a 2-minute lease (`running`) and makes one call per
+revision (a claim whose lease ran out before its call started may be claimed again); then `idle` with the description,
+`failed`, or `no_budget`. A result is written only for the revision it was asked for and only while the owner wrote
+nothing for it (a save of the owner's text drops a job still queued or out); a removal or the Agent's deletion leaves a
+late result nothing to write to. A call that started and never ended is `failed` once its time and a minute are past.
+Each outcome is pushed to the owner's tabs (`agent`). Logs carry ids and outcome codes, never a description.
+
 #### `PUT /api/agents/:id/look`
 
 *Session: required.* The raw picture as the body (any `image/*` or `application/octet-stream` Content-Type; the declared
@@ -1340,7 +1365,16 @@ Look}` (the Agent's `look`: the next revision, `shown` — `private` while an op
 400 `invalid_request` unless the bytes are a PNG, JPEG, WebP or GIF that decodes; 400 `image_too_large` over 40
 megapixels; 413 over 8 MB; 415 for another Content-Type; 409 `agent_deleted`; 404 `not_found` unless yours. The previous
 files are deleted once it commits. Your other tabs are told (`agent`), and everyone who can see the Agent gets `principal`
-with the `lookRevision` they may see.
+with the `lookRevision` they may see. The new revision's description is queued for the writer (`job` `queued`; `no_model`
+when the site has no vision model to call).
+
+#### `POST /api/agents/:id/look/draft`
+
+*Session: required.* Body: none. 看图重写: one call of the writer for the current picture, under its daily budget; the
+draft is returned and nothing is stored (the owner saves it with `PATCH /api/agents/:id` `lookDescription`). 5 a minute,
+and the 30 Agent writes. → 200 `{"description": string}`; 409 `look_draft_unavailable` with `reason`: `no_look` (no
+picture), `no_model` (no vision model to call), `no_budget` (the day's budget is spent, yours or the site's); 502
+`look_draft_failed` (the call gave nothing usable); 409 `agent_deleted`; 404 `not_found` unless yours.
 
 #### `DELETE /api/agents/:id/look`
 
