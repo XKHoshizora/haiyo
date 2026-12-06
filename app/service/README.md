@@ -4718,19 +4718,30 @@ change takes effect at the next). The phone's own "hide previews" setting still 
   group, the group's name; body the message as the conversation list's line shows it (`src/push/preview.ts`, a port of the
   web's `lastPreview` / `drawnText` / `previewOfMarkdown` held to them by `tests/push-preview.test.ts`: a mention as `@name`,
   an Agent's Markdown marks and the pipeline's marks taken out, 「[图片]」「[文件]」, an album's 「[n 张图片]」「[n 个文件]」
-  「[n 个附件]」 and its caption, 「[设定提议]」), on one line without control characters, cut at 120 characters with 「…」; in a
-  group 「{sender}：{text}」. The opening of an errand to a person (X's question card in S): title X's name, body
-  「{owner} 想问：{question}」.
+  「[n 个附件]」 and its caption, 「[设定提议]」), on one line without control characters; in a group 「{sender}：{text}」. A
+  mention reads as the reader's app draws it: `@` and the name of a current member of the conversation, else as written; in an
+  Agent's social conversation (an errand's thread) and in a report, always as written. A question card — what the reader's
+  wire draws as one (an Agent's text in a social conversation carrying `errand: {id}`, never a report) —: title X's name,
+  body 「{owner} 想问：{question}」, the names as the posted card says them (the errand's names as asked).
 - `sender` — 只显示是谁发的: the same titles, body 「发来一条消息」 (in a group 「{sender}：发来一条消息」; the question card
   「替 {owner} 来问你一件事」).
 - `none` — 只提示有新消息: `{"title": "Haiyo", "body": "你有新消息"}`, the payload of before byte for byte.
-Names and words are read when the push is sent (after any probe), for that one reader, through the same reading the app gives
-them (`messages/read.ts` `toWireForReaders`: THE visibility rule and every owner-only rule of the wire). When that reader is given
-nothing of the message any more (deleted, not theirs to read, an errand's card or report that is not theirs), for a system
-notice (never its internals; B's errand card says who sent it in the `sender` form), or when the reading fails, the push says
-`你有新消息` as before. Whispers are never messages. A push already sent is not recalled. Nothing of a name or a text is ever
-logged (`push_detail_failed`: a failed reading, by its code). The cut keeps every payload far under APNs' 4 KB (a name at
-most 40 characters, a group's name 60, the text 120). Headers: `apns-topic` (the bundle id),
+A sender whose name reads as the product's (any case or width) or as nothing is titled 「{name}（@{handle}）」.
+
+**What a push says is decided when it is sent**: the APNs client asks for the payload once it holds a place, right before
+each attempt — the first and every retry — and the notifier reads everything then: that the phone is still the one the push was
+decided for (same device, token and account, a lasting session; else `你有新消息`), that account's choice then, the newest
+message the push stands for then (a message folded into it while it waited is the one said), a block either way then between
+the reader and the sender (an Agent's own or its owner's: then `你有新消息`, as before the choice existed), and the message
+through the same reading the app gives that reader then (`messages/read.ts` `toWireForReaders`: THE visibility rule and every
+owner-only rule of the wire). When that reader is given nothing of the message any more (deleted, not theirs to read, an
+errand's card or report that is not theirs), for any system card (a notice, B's errand card, a preview, a vault offer: no one's
+own message, never named at any setting), or when anything of it cannot be read — the setting included (a column taken back,
+a timeout: never `full` by default) — the push says `你有新消息` as before; a failed reading is counted (`unreadDetail` in the
+counters' line), never logged with a name, a text or an id. Whispers are never messages. A push already sent is not recalled.
+The cut is by what a person sees (grapheme clusters: never inside an emoji sequence, a flag or a letter's marks): a name at 40,
+a title at 60, the whole body — its prefix included — at 120, then 「…」; each also bounded in bytes, so every payload stays
+under APNs' 4 KB. Headers: `apns-topic` (the bundle id),
 `apns-push-type: alert`, `apns-priority: 10`, `apns-collapse-id` (the conversation's id: a later push of the same
 conversation replaces the earlier on the phone), `apns-expiration` (a day: an older push is no news). No badge yet: the
 service has no unread total (the per-conversation `unread` of `GET /api/sync` exists, a total for a person does not);
@@ -4808,7 +4819,8 @@ from their last use, so a phone whose app was not opened for a week gets no more
 counted, and at the stop: pushes APNs took, devices deleted for a dead token, phones skipped as present, pushes not made
 because one was out (or, for requests, the phone's quiet window), pushes no longer wanted after a probe, and pushes given
 up by class (`throttled`, `server`, `network`, `timeout`, `auth`, `key_env`, `topic`, `token_rate`, `rejected`,
-`overloaded`, `closed`, `paused`). `{"metric": "push_off", "missing": [...], "malformed": [...], "links": "on" |
+`overloaded`, `closed`, `paused`); and, only when it happened, `"unreadDetail": n` — pushes that said `你有新消息` because what
+they could say (the person's setting, the message, the names) could not be read. `{"metric": "push_off", "missing": [...], "malformed": [...], "links": "on" |
 "off"}` (WARN, variable names only) once at start when some of the four variables are
 set but not all, or one is malformed; `links: "off"` (and the message) when the universal-links file is off too (no valid
 Team and bundle id). `{"metric": "push_config_refused", "class": "auth" | "key_env" | "topic" | "token_rate", "host":
