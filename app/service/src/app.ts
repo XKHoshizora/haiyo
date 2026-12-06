@@ -83,6 +83,7 @@ import { deliverReminders } from "./metering/reminders.ts";
 import { createOperatorAuth, type OperatorAuth } from "./admin/auth.ts";
 import { registerHostSplit } from "./admin/host.ts";
 import { registerAdminRoutes } from "./admin/routes.ts";
+import { adminSweep } from "./admin/audit.ts";
 import { mailPolicy } from "./auth/mailer.ts";
 
 /** Everything the app needs from outside; tests override pieces (e.g. raised rate limits). */
@@ -309,6 +310,9 @@ export async function changeSweep(deps: Pick<Deps, "db">, config: Config, log: F
     return 0;
   });
   if (signups > 0) log.info({ metric: "expired_signups_removed", count: signups }, "unverified sign-ups with an expired link were removed");
+  // The back office's (only with ADMIN_ORIGIN): the security log's 30 days, and each closed UTC day's audit checkpoint mailed to the
+  // owners with the day's reconciliation (src/admin/audit.ts `adminSweep`; it logs its own failures).
+  if (config.admin) await adminSweep(deps.db, mailPolicy(config), log);
   if (hub) pushWhispers(hub, [...expired, ...reminded.flatMap((r) => (r.whisper ? [r.whisper] : []))]);
   return { unsent: 0, abandoned: 0 };
 }

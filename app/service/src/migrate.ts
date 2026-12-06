@@ -30,7 +30,8 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * 关于你; 083, friends by default; 084, the errands' milestone 2, whose Down refuses while any errand work is in flight or a row holds
  * a state milestone 1 cannot represent; 085, one provider with several interfaces; and 086, an errand to a person, whose Down refuses while a
  * person errand or a tagged message exists; 087, a person errand's held supplement, whose Down refuses while one is held on an open
- * errand; 088, what a notification shows; and 094, the back office's operators); for any other the operator is told to read the file's Down.
+ * errand; 088, what a notification shows; 094, the back office's operators; and 095, its audit and operations, whose Down refuses while an
+ * audit row exists); for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "073_others_columns_and_social_skeleton":
@@ -65,6 +66,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "088's Down drops accounts.notification_detail: every account's choice of what a notification shows (who wrote and the words, who wrote only, or only that there is something new) is lost, and the code before 088 pushes 「你有新消息」 to everyone, whatever they chose. No other row changes. It must be undone before 087.",
   "094_operators":
     "094's Down drops the back office's operators for good: the schema operator_auth with every operator login (addresses, password hashes, sessions, authenticator secrets and backup codes, setup links), and the tables operators, operator_sessions and role_day_ceilings (every operator's stable id, role and personal-account link, every operator session's clocks, every role's daily ceiling and what it issued). No person's row changes; nothing of the people's site reads them. Afterwards no one can sign in to the back office until the migration is applied again and `operator:bootstrap` is run. Every migration applied after it is undone first (migrate:down takes back only the last one applied).",
+  "095_admin_audit":
+    "095's Down REFUSES, saying how many and changing nothing, while any admin_audit row exists: a take-back must not drop the record of what operators did. Keep the rows first (an export), and keep the log lines and the daily checkpoint mails; then force it with PGOPTIONS='-c app.admin_audit_force=on'. Forced, or with no audit row, it drops for good the tables admin_audit (every operator action and refusal, with its hash) and its insert-only trigger, admin_checkpoints (which days were mailed), admin_operations (every operation id and its receipt: a retry of an old operation then runs it again) and security_log (30 days of sign-in failures and command attempts with addresses and browser families). No person's row changes. The back office's commands cannot run until it is applied again. It must be undone before 094.",
   "087_errand_person_hold":
     "087's Down REFUSES, saying how many and changing nothing, while a supplement of an errand to a person is held on an open errand (errand_extensions.held_text: A has not seen it posted or withdrawn) — post or withdraw it, or end the errand, first. Otherwise it drops errand_extensions.held_text, held_cited, held_run, hold_until with their check and index (a held text of an ended errand, never to be posted, goes with them) and agent_runs.errand_wrote_on (what a person thread's run was written on, read only by that run's own post). It must be undone before 086.",
 };

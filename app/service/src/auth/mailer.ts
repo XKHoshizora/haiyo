@@ -3,7 +3,7 @@ import type { Db, Queryable } from "../db.ts";
 import { RESET_PASSWORD_TTL_SECONDS, VERIFY_EMAIL_TTL_SECONDS } from "./mail-copy.ts";
 
 /** `operator_setup` and `operator_notice`: the back office's operators (src/admin/mail.ts), never a person. */
-export type MailKind = "verify_email" | "reset_password" | "registration_attempt" | "operator_setup" | "operator_notice";
+export type MailKind = "verify_email" | "reset_password" | "registration_attempt" | "operator_setup" | "operator_notice" | "admin_checkpoint";
 
 /** How long a mail is worth sending: until the link in it stops working (the routes' own constants); a mail with no such link, a day. */
 const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
@@ -13,6 +13,8 @@ const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
   // An operator's setup link lives as long as a reset link (§2d: "the life of a reset link").
   operator_setup: RESET_PASSWORD_TTL_SECONDS,
   operator_notice: 24 * 60 * 60,
+  // The back office's daily audit checkpoint (src/admin/audit.ts): worth delivering for a week (the logs it backs last 7 days on Hobby).
+  admin_checkpoint: 7 * 24 * 60 * 60,
 };
 
 /** What `sendMail` needs of the configuration: whether rows are to be delivered, and the hourly cap per address and kind. */
