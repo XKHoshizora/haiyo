@@ -403,18 +403,25 @@ interface RunState {
    */
   hearer_zone: string | null;
   /**
-   * The Agent's look (task L3; agents/look-store.ts): its state and description, null with no picture (no row, or state `none`). Read in
-   * this same statement (no statement more, no lock more); whether its reply is told of it is `lookHere`'s.
+   * The Agent's look (task L3; agents/look-store.ts): its state and description, null with no picture (no row, or state `none`). Read by
+   * the begin's state read alone (`LOOK_STATE`: no statement more, no lock more), absent from every other; whether its reply is told of it
+   * is `lookHere`'s.
    */
-  look: { state: "private" | "shown"; description: string } | null;
+  look?: { state: "private" | "shown"; description: string } | null;
 }
 const RUN_STATE =
   "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, confirms, retry_of, auto_attempt, progressed, " +
   "errand_id, errand_step, errand_report, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq, " +
   "case when auto_attempt > 0 then (select o.created_at from agent_runs o where o.id = agent_runs.retry_of) end as original_at, " +
   "coalesce((select sc.type = 'agent_social' from conversations sc where sc.id = agent_runs.conversation_id), false) as social, " +
-  "(select to_jsonb(za) ->> 'time_zone' from accounts za where za.principal_id = coalesce(agent_runs.caller_id, agent_runs.owner_id)) as hearer_zone, " +
-  "(select jsonb_build_object('state', lk.state, 'description', lk.description) from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> 'none') as look";
+  "(select to_jsonb(za) ->> 'time_zone' from accounts za where za.principal_id = coalesce(agent_runs.caller_id, agent_runs.owner_id)) as hearer_zone";
+/**
+ * The look's column (task L3), read by the begin's state read alone (`lockRun`'s `withLook`): every other read of a run's state — its
+ * end, recovery, the sweep — reads exactly what it read before, also on a schema older than 089's `agent_looks` (errands-m2-084.test.ts
+ * runs recovery on 084's).
+ */
+const LOOK_STATE =
+  ", (select jsonb_build_object('state', lk.state, 'description', lk.description) from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> 'none') as look";
 
 /**
  * Whether a reply is told of its Agent's look (task L3; design docs/design/2026-12-07-agent-look.md §4, with the controller's ruling of
@@ -431,7 +438,7 @@ function lookHere(
   told: boolean,
   other: "human" | "agent" | null,
 ): boolean {
-  if (state.look === null || state.errand_id !== null || state.greets || state.confirms || state.told || told) return false;
+  if (state.look == null || state.errand_id !== null || state.greets || state.confirms || state.told || told) return false;
   if (place === "own") return true;
   if (state.look.state !== "shown") return false;
   return place === "group" ? state.triggered_by === "human" : other === "human";
@@ -1369,11 +1376,11 @@ export class DbAgentPort implements AgentPort {
    * row (`lockErrand`: the lock order, L2: a transaction that holds a run row and will touch an errand took the errand first), then
    * the run's row, and reads them. `errand`: null for a run with none.
    */
-  private async lockRun(t: Tx, run: RunTicket): Promise<{ agent: AgentRow; state: RunState; errand: ErrandRow | null }> {
+  private async lockRun(t: Tx, run: RunTicket, withLook = false): Promise<{ agent: AgentRow; state: RunState; errand: ErrandRow | null }> {
     const agent = await lockAgent(t, run.agentId, run.conversationId);
     await this.lockThread(t, run);
     const errand = await this.errandOf(t, run);
-    const state = await t.query<RunState>(`select ${RUN_STATE} from agent_runs where id = $1 for update`, [run.id]);
+    const state = await t.query<RunState>(`select ${RUN_STATE}${withLook ? LOOK_STATE : ""} from agent_runs where id = $1 for update`, [run.id]);
     // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here.
     if (state.rows[0]?.status !== "running") throw new RunNotRunning(run.id, state.rows[0]?.status ?? null);
     this.sameErrand(run, state.rows[0]);
@@ -1593,7 +1600,8 @@ export class DbAgentPort implements AgentPort {
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
     const mine = this.flagsOf(run.id);
     const opened = await db.tx(async (t): Promise<{ end: RunEnd; recordedEnd?: Recorded | null; errandEnded?: ErrandNext | null } | FirstPlan | { pending: StepPending }> => {
-      const { agent, state, errand } = await this.lockRun(t, run);
+      // (The begin's read alone carries the look: `LOOK_STATE`.)
+      const { agent, state, errand } = await this.lockRun(t, run, true);
       const halted = this.halted(run, agent, state);
       if (halted) return { end: halted };
       // Where the run is, read once for this attempt: the Agent's own conversation (no query), a group, or a social conversation. Not
@@ -1738,7 +1746,7 @@ export class DbAgentPort implements AgentPort {
       const proposes = mayPropose(state, run.conversationId === agent.conversationId);
       // The Agent's look (task L3): its passage after the persona, for a human-facing reply alone (`lookHere`); else nothing — the text
       // byte-identical to what it was.
-      const look = lookHere(state, place, told !== null, socialScene?.other.kind ?? null) ? lookPassage(state.look) : "";
+      const look = lookHere(state, place, told !== null, socialScene?.other.kind ?? null) ? lookPassage(state.look ?? null) : "";
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
