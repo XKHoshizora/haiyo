@@ -45,6 +45,8 @@ npm run credits:show -- --handle <h>                # a person's tier and points
 npm run tier:set -- --handle <h> --tier <name>      # a tier named in AGENT_TIERS
 npm run models:list                                 # the site models: id, label, tier, protocol, prices (never the key)
 npm run demo:seed -- --email <address> [--handle <h>] [--name <text>]   # the App Review account, made or put back; asks for its password (Demo account, below)
+npx tsx src/cli.ts operator:bootstrap --email <address> [--name <text>]   # the back office's first owner, once (only when no operator exists); mails a setup link (Back office, below)
+npx tsx src/cli.ts operator:recover --email <the owner's address>        # the sole owner who lost password, phone and backup codes: sessions end, factors and password void, a new setup link
 npm run catalog:update [-- <models.json> <api.json>] # downloads models.dev (or reads saved copies) into src/providers/model-catalog.json; commit it (CI does it daily once its trigger is on master: Model providers, The daily catalogue update)
 ```
 
@@ -61,6 +63,7 @@ npm run inbox:list:prod -- [--to <email>]
 npm run attachments:sweep:prod -- [--older-than <min>]
 npm run credits:grant:prod -- --handle <h> --points <n> [--note <text>]   # likewise credits:show:prod, tier:set:prod, models:list:prod
 npm run demo:seed:prod -- --email <address>      # asks for the password, not shown (Demo account, below)
+node dist/cli.js operator:bootstrap --email <address>   # likewise operator:recover (Back office); maintenance, with the database owner credential
 ```
 
 Deploy `dist/`, `migrations/`, `package.json` and `package-lock.json` together: the build looks for
@@ -335,6 +338,68 @@ At most 8 decisions are in flight at once, all groups together, and the judgemen
 (Proactive replies, When a message is judged). In
 memory, in this process; built only when the judgement model is configured (`JUDGE`), else null and nothing is read or
 timed for it. `proactive` (tests only): `false` builds none, `{ delayMs }` waits less.
+
+`ADMIN_ORIGIN` and `ADMIN_AUTH_SECRET` (the back office, Back office below; both or neither, else start-up fails naming them):
+`ADMIN_ORIGIN` is the back office's own address, an origin alone (scheme, host, port; no path) on another host than
+`APP_ORIGIN`, e.g. `https://test-admin.haiyo.org`; `ADMIN_AUTH_SECRET` (a secret like `AUTH_SECRET`: >= 32 characters, and
+never `AUTH_SECRET` itself) signs the operators' login. **Unset (the default): nothing of the back office exists** — no
+admin route, no operators' login, no host check — and the people's site answers exactly as before
+(`tests/admin-host.test.ts` compares a set of answers).
+
+## Back office (`src/admin/`)
+
+The operators' side of the same service (docs/design/2026-12-07-admin-foundation.md), only with `ADMIN_ORIGIN`. It is not
+part of the people's HTTP API below, and its routes are listed here, not there.
+
+**Two hosts, one process** (task A1, `src/admin/host.ts`). Before any route runs, the request's `Host` decides: exactly
+`APP_ORIGIN`'s host answers the people's routes, files, the web client's wildcard, `/api/auth/*` and the WebSocket;
+exactly `ADMIN_ORIGIN`'s host answers `/api/admin/*` (with the operators' login under `/api/admin/auth/*`); `GET` / `HEAD
+/api/health` answers on any host (the image's HEALTHCHECK calls `127.0.0.1`); anything else — another host, Railway's
+`*.up.railway.app` alias, a route on the wrong host — is a 404 `not_found`. A write on the admin host needs `Origin`
+exactly `ADMIN_ORIGIN`; a missing one is refused there (403), unlike on the user host. CORS is off everywhere. The admin
+app's own files (`app/admin`, task A4) are not served yet: `src/admin/host.ts` names the seam.
+
+**The operators' login** (task A2, `src/admin/auth.ts`). A second Better Auth instance in the schema `operator_auth`
+(migration 094) on a pool of its own (`search_path=operator_auth`, 2 connections), with its own secret, base path
+`/api/admin/auth`, trusted origin (`ADMIN_ORIGIN` alone) and cookies `haiyo-admin.*` (`__Secure-haiyo-admin.*` on https;
+host-only, HttpOnly, SameSite=Strict), and TOTP with 10 offline backup codes. It shares nothing with the people's.
+Endpoints let through (everything else under the mount is 404; no sign-up, no self-service reset request, no 2FA
+disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are dropped):
+
+| Route | What it does |
+| --- | --- |
+| `POST /api/admin/auth/sign-in/email` `{email, password}` | Without an authenticator: an **enrolment-only** session. With one: `{twoFactorRedirect: true}` and a challenge cookie, no session |
+| `POST /api/admin/auth/two-factor/enable` `{password}` | Enrolment-only session only: `{totpURI, backupCodes}` — the 10 codes are shown this once, to be kept offline |
+| `POST /api/admin/auth/two-factor/verify-totp` `{code, operationId?}` | Finishes enrolment (the session is replaced, keeping its original login), or answers the sign-in's challenge with a new session; `operationId` binds this proof to one command (below) |
+| `POST /api/admin/auth/two-factor/verify-backup-code` `{code}` | Lost phone: password + one backup code give an enrolment-only session; the old authenticator and codes are void |
+| `POST /api/admin/auth/reset-password` `{token, newPassword}` | Uses a setup link (one hour, once): sets the password, ends every session, voids the authenticator and codes, and mails a notice |
+| `POST /api/admin/auth/sign-out` | Ends the session |
+| `GET /api/admin/session` | Any operator session, enrolment-only included: `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt}` |
+| `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
+
+`tests/admin-host.test.ts` keeps this table equal to what the app serves with `ADMIN_ORIGIN` set.
+
+- **Operators** (`operators`): a stable id of our own, separate from the login's id; name; role (`owner` only in the first
+  release; 客服, 审核, 财务 and 只读 hold no permission until operator management). No e-mail there: that lives in
+  `operator_auth` alone. No content of people's conversations anywhere in it.
+- **Bootstrap**: `operator:bootstrap --email` (maintenance) succeeds only when no operator exists, in one transaction that
+  first locks `operators` against every insert: the owner, a login without a password, and a setup link mailed (kind
+  `operator_setup`, `mail_outbox`). It prints the operator's id, never the address.
+- **Three clocks per session**, on the database's clock (`src/admin/sessions.ts`): the original login ends it after 12
+  hours (kept across every replacement); 30 minutes without deliberate activity end it — a request with the header
+  `x-admin-background` (the admin app's own refreshes) does not count; the last factor proof: a dangerous command needs a
+  password + code sign-in made for its operation id within 5 minutes, used once (`consumeProof`, for the dispatcher, A3).
+  A proof is a fresh sign-in inside the dialog: it replaces the session and voids the old one.
+- **Recovery**: lost phone, above. The sole owner who lost everything: `operator:recover --email`, with the database owner
+  credential — every session ends, the authenticator, backup codes and password are void, a new setup link and a notice
+  are mailed. Only for an active owner (an owner resets other operators, later).
+- **The last active owner** can never be disabled or demoted (`changeOperator`: the owners' rows are locked in the
+  same transaction, so two changes at once leave one owner). Nobody changes their own role. Disabling ends the
+  operator's sessions.
+- **Throttles**: the people's limiter (10 a minute per address + account, 60 per address) and 10 a minute per operator
+  account alone, for passwords and codes, whatever address they come from. Better Auth's own lockout (10 failed codes,
+  15 minutes) stays on. Every refusal is one log line with its code only (a security-log row once A3's `security_log`
+  exists); no line ever holds an e-mail, a password, a code, a link or a cookie.
 
 ## Deployment
 

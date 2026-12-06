@@ -152,6 +152,8 @@ export type OperatorBetterAuth = ReturnType<typeof buildAuth>;
 export interface OperatorAuth {
   auth: OperatorBetterAuth;
   pool: pg.Pool;
+  /** How the operators' mails are queued (the site's `MAIL_MODE` and hourly cap, as for the people's). */
+  mailPolicy: MailPolicy;
   /**
    * Runs `fn` in one transaction on the operators' pool (search_path `operator_auth, public`) that every Better Auth call inside joins;
    * commits on return, rolls back on throw.
@@ -174,6 +176,7 @@ export function createOperatorAuth(o: OperatorAuthOptions): OperatorAuth {
   return {
     auth,
     pool,
+    mailPolicy: o.mailPolicy,
     async inTransaction(fn) {
       const client = await pool.connect();
       const store: Outer = { client, open: true };

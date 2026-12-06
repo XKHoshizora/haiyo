@@ -21,7 +21,8 @@ const USAGE =
   "usage: cli.ts migrate | migrate:down --name <the last migration applied> [--i-understand-this-deletes-data] [--in-production] (the take-back of a deploy: README, Deployment) | invite:create [--ttl-hours <n>] [--uses <n>] | invite:list | invite:revoke --prefix <hash prefix> | inbox:list [--to <email>] | mail:status | attachments:sweep [--older-than <minutes>] | " +
   "credits:grant --handle <h> --points <n> [--note <text>] | credits:show --handle <h> | tier:set --handle <h> --tier <name> | models:list | memory:stats [--days <n>] | " +
   "demo:seed --email <address> [--handle <h>] [--name <text>] (password from DEMO_PASSWORD or asked) | " +
-  "agent:disable <full handle> | agent:enable <full handle> | reports:list [--open] | reports:close <id prefix> --outcome disabled|dismissed (disabled also disables the Agent, as agent:disable)";
+  "agent:disable <full handle> | agent:enable <full handle> | reports:list [--open] | reports:close <id prefix> --outcome disabled|dismissed (disabled also disables the Agent, as agent:disable) | " +
+  "operator:bootstrap --email <address> [--name <text>] (only when no operator exists) | operator:recover --email <the owner's address> (the sole owner who lost everything)";
 
 function databaseUrl(): string {
   const url = process.env.DATABASE_URL;
@@ -312,6 +313,44 @@ if (command === "migrate") {
         : `closed ${r.closed.slice(0, 8)}: ${outcome}`,
     );
   } finally {
+    await db.close();
+  }
+} else if (command === "operator:bootstrap" || command === "operator:recover") {
+  // The back office's two maintenance commands (docs/design/2026-12-07-admin-foundation.md §2d), run with the database owner credential:
+  // the one-time owner, and the sole owner's recovery. Each mails a setup link to the address given; neither prints it, nor the address.
+  const email = requiredFlag(args, "--email");
+  if (!/^[^\s@]+@[^\s@]+$/.test(email) || email.length > 254) throw new Error("--email must be an e-mail address");
+  const name = flag(args, "--name") ?? "所有者";
+  if (name.length < 1 || name.length > 64) throw new Error("--name must be 1 to 64 characters");
+  const config = loadConfig();
+  if (config.admin === null) throw new Error("ADMIN_ORIGIN and ADMIN_AUTH_SECRET must be set (the setup link points at the back office)");
+  const { createOperatorAuth } = await import("./admin/auth.ts");
+  const { OperatorRefused, bootstrapOwner, recoverOwner } = await import("./admin/operators.ts");
+  const { mailPolicy } = await import("./auth/mailer.ts");
+  const db = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
+  const op = createOperatorAuth({
+    adminOrigin: config.admin.origin,
+    secret: config.admin.authSecret,
+    databaseUrl: config.databaseUrl,
+    statementTimeoutMs: config.dbStatementTimeoutMs,
+    mailDb: db,
+    mailPolicy: mailPolicy(config),
+    log: { error: (what) => console.error(`operator auth error (code ${String(what.code)})`) },
+  });
+  try {
+    if (command === "operator:bootstrap") {
+      const r = await bootstrapOwner(op, { email, name });
+      console.log(`made the owner, operator ${r.operatorId}; a setup link (valid as long as a reset link, once) was mailed to the address given (actor: maintenance)`);
+    } else {
+      const r = await recoverOwner(op, email);
+      console.log(`recovered operator ${r.operatorId}: sessions ended, authenticator, backup codes and password void; a new setup link and a notice were mailed (actor: maintenance)`);
+    }
+  } catch (err) {
+    if (!(err instanceof OperatorRefused)) throw err;
+    console.error(`${command} refused: ${err.message}`);
+    process.exitCode = 1;
+  } finally {
+    await op.close();
     await db.close();
   }
 } else if (command === "memory:stats") {

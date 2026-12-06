@@ -1,0 +1,116 @@
+import type { Queryable, Tx } from "../db.ts";
+import { sendMail } from "../auth/mailer.ts";
+import type { OperatorAuth } from "./auth.ts";
+import { operatorNoticeMail } from "./mail.ts";
+import type { Role } from "./permissions.ts";
+
+/**
+ * The operators themselves (docs/design/2026-12-07-admin-foundation.md §2d): the one-time bootstrap of the owner, the sole owner's
+ * recovery, the voiding of an operator's factors, and the one rule that keeps the back office reachable — the last active owner can never
+ * be disabled or demoted. Nothing here logs or returns an address.
+ */
+
+export type RefusedCode = "operator_exists" | "no_such_operator" | "not_an_owner" | "operator_disabled" | "last_owner" | "own_account";
+
+export class OperatorRefused extends Error {
+  constructor(readonly code: RefusedCode) {
+    super(
+      {
+        operator_exists: "an operator exists already: bootstrap is for an empty back office only",
+        no_such_operator: "no operator has that address",
+        not_an_owner: "that operator is not an owner: an owner resets other operators",
+        operator_disabled: "that operator is disabled",
+        last_owner: "that would leave no active owner: the last owner can never be disabled or demoted",
+        own_account: "nobody changes their own role or disables themselves",
+      }[code],
+    );
+  }
+}
+
+/**
+ * Voids an operator login's second factor and its pending links (inside the caller's transaction): the authenticator and every backup
+ * code (`twoFactor`), the flag that makes sign-in ask for a code, any sign-in challenge in flight and every unused setup/reset link. The
+ * operator then enrols again from scratch.
+ */
+export async function voidFactors(t: Queryable, loginId: string): Promise<void> {
+  await t.query(`delete from operator_auth."twoFactor" where "userId" = $1`, [loginId]);
+  await t.query(`update operator_auth."user" set "twoFactorEnabled" = false, "updatedAt" = now() where id = $1`, [loginId]);
+  await t.query(`delete from operator_auth.verification where value = $1 and (identifier like '2fa-%' or identifier like 'trust-device-%')`, [loginId]);
+}
+
+/**
+ * `operator:bootstrap` (maintenance, §2d): makes the owner — a login without a password, the `operators` row with its own stable id, and a
+ * single-use setup link (a reset link of the operators' instance: `RESET_PASSWORD_TTL_SECONDS`) mailed to `email` — only when no operator
+ * exists, all in ONE transaction: `operators` is locked against every insert first, so two runs at once make exactly one owner.
+ */
+export async function bootstrapOwner(op: OperatorAuth, input: { email: string; name: string }): Promise<{ operatorId: string }> {
+  const email = input.email.trim().toLowerCase();
+  return op.inTransaction(async (t) => {
+    await t.query("lock table public.operators in share row exclusive mode");
+    const { rows: any } = await t.query("select 1 from public.operators limit 1");
+    if (any.length > 0) throw new OperatorRefused("operator_exists");
+    const ctx = await op.auth.$context;
+    const login = await ctx.internalAdapter.createUser({ email, name: input.name, emailVerified: true }, { method: "admin" });
+    const { rows } = await t.query<{ id: string }>("insert into public.operators (login_id, name, role) values ($1, $2, 'owner') returning id", [login.id, input.name]);
+    // The setup link (mailed by the instance's `sendResetPassword`, into this transaction's mail_outbox row).
+    await op.auth.api.requestPasswordReset({ body: { email } });
+    return { operatorId: rows[0]!.id };
+  });
+}
+
+/**
+ * `operator:recover` (maintenance, with the database owner credential — the independently held one, §2d): for the sole owner who has lost
+ * password, phone and backup codes. In one transaction: every session of theirs ends, the authenticator and backup codes are void, the
+ * password is void (only the new link can set one), a new setup link is mailed, and a notice says so. Only for an active owner: other
+ * operators are reset by an owner.
+ */
+export async function recoverOwner(op: OperatorAuth, rawEmail: string): Promise<{ operatorId: string }> {
+  const email = rawEmail.trim().toLowerCase();
+  return op.inTransaction(async (t) => {
+    const { rows } = await t.query<{ id: string; role: Role; disabled: boolean; login_id: string }>(
+      `select o.id, o.role, o.disabled_at is not null as disabled, o.login_id
+         from public.operators o join operator_auth."user" u on u.id = o.login_id
+        where lower(u.email) = $1
+          for update of o`,
+      [email],
+    );
+    const found = rows[0];
+    if (!found) throw new OperatorRefused("no_such_operator");
+    if (found.role !== "owner") throw new OperatorRefused("not_an_owner");
+    if (found.disabled) throw new OperatorRefused("operator_disabled");
+    await t.query(`delete from operator_auth.session where "userId" = $1`, [found.login_id]);
+    await voidFactors(t, found.login_id);
+    await t.query(`update operator_auth.account set password = null, "updatedAt" = now() where "userId" = $1 and "providerId" = 'credential'`, [found.login_id]);
+    await t.query(`delete from operator_auth.verification where value = $1 and identifier like 'reset-password:%'`, [found.login_id]);
+    await op.auth.api.requestPasswordReset({ body: { email } });
+    const notice = operatorNoticeMail("recovered");
+    await sendMail(t, "operator_notice", email, notice.subject, notice.body, op.mailPolicy);
+    return { operatorId: found.id };
+  });
+}
+
+/**
+ * Changes an operator's role or disables / restores them, inside the caller's transaction (`t`: the dispatcher's, A3; or maintenance's).
+ * The active owners' rows are all locked first, in id order, so two changes at once are decided one after the other: a change that would
+ * leave no active owner is refused (`last_owner`). Nobody changes themselves (`own_account`; `actor` is an operator id or `maintenance`).
+ * Disabling ends every session of that operator in the same transaction.
+ */
+export async function changeOperator(t: Tx, operatorId: string, change: { role?: Role; disabled?: boolean }, actor: string): Promise<void> {
+  if (actor === operatorId) throw new OperatorRefused("own_account");
+  const owners = (await t.query<{ id: string }>("select id from public.operators where role = 'owner' and disabled_at is null order by id for update")).rows.map((r) => r.id);
+  const { rows } = await t.query<{ role: Role; disabled: boolean; login_id: string }>(
+    "select role, disabled_at is not null as disabled, login_id from public.operators where id = $1 for update",
+    [operatorId],
+  );
+  const target = rows[0];
+  if (!target) throw new OperatorRefused("no_such_operator");
+  const role = change.role ?? target.role;
+  const disabled = change.disabled ?? target.disabled;
+  const stillOwner = role === "owner" && !disabled;
+  if (owners.includes(operatorId) && !stillOwner && owners.length <= 1) throw new OperatorRefused("last_owner");
+  await t.query(
+    `update public.operators set role = $2, disabled_at = case when $3::boolean then coalesce(disabled_at, now()) end where id = $1`,
+    [operatorId, role, disabled],
+  );
+  if (disabled) await t.query(`delete from operator_auth.session where "userId" = $1`, [target.login_id]);
+}

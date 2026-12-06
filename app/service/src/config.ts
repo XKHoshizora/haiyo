@@ -54,7 +54,7 @@ export type ReasoningAllowance = Readonly<Record<ThinkingLevel, number>>;
 export const DEFAULT_REASONING_ALLOWANCE: ReasoningAllowance = { low: 2000, medium: 6000, high: 12000, xhigh: 24000, max: 48000 };
 
 /** The service's own secrets: a site model's `apiKeyEnv` may not name one (its value would be sent upstream as a key). */
-export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8"] as const;
+export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8", "ADMIN_AUTH_SECRET"] as const;
 
 /** A model the site itself offers. `apiKeyEnv` names the environment variable holding the upstream key. */
 export interface SiteModel {
@@ -949,6 +949,14 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   APP_ORIGIN: z.url(),
   AUTH_SECRET: z.string().min(32, "AUTH_SECRET must be at least 32 characters"),
+  /**
+   * The back office's own address (docs/design/2026-12-07-admin-foundation.md §2a), e.g. `https://test-admin.haiyo.org`: an origin only
+   * (scheme, host, port), on another host than APP_ORIGIN. Unset or empty: no back office at all — no admin route, no operators' login,
+   * no host check; the people's site is exactly as before. Checked with ADMIN_AUTH_SECRET below.
+   */
+  ADMIN_ORIGIN: optionalString,
+  /** A secret (one of `SERVICE_SECRET_VARIABLES`): the operators' login's own secret, never AUTH_SECRET. Needed with ADMIN_ORIGIN, refused without it. */
+  ADMIN_AUTH_SECRET: optionalString,
   /** Encrypts providers' API keys at rest. Required: the service does not start without it. */
   PROVIDER_KEY_SECRET: z.string().min(32, "PROVIDER_KEY_SECRET must be at least 32 characters"),
   /** JSON array of the models the site offers (see SiteModel); default none. */
@@ -1193,10 +1201,42 @@ function appleSettings(e: { APPLE_TEAM_ID?: string | undefined; APPLE_BUNDLE_ID?
   return { app, push, missing: unset.length === Object.keys(given).length ? [] : unset, malformed };
 }
 
+/** The back office (`ADMIN_ORIGIN`, `ADMIN_AUTH_SECRET`): its origin, exactly as an `Origin` header names it, and its login's secret. */
+export interface AdminConfig {
+  origin: string;
+  authSecret: string;
+}
+
+/**
+ * `ADMIN_ORIGIN` and `ADMIN_AUTH_SECRET` together, or neither (null: no back office). The origin must be an origin alone, http(s), on
+ * another host than the site's; the secret at least 32 characters (as AUTH_SECRET) and not AUTH_SECRET itself (§2d: its own secret).
+ */
+function adminSettings(e: { ADMIN_ORIGIN?: string | undefined; ADMIN_AUTH_SECRET?: string | undefined; APP_ORIGIN: string; AUTH_SECRET: string }): AdminConfig | null {
+  if (e.ADMIN_ORIGIN === undefined) {
+    if (e.ADMIN_AUTH_SECRET !== undefined) throw new Error("Invalid configuration: ADMIN_AUTH_SECRET is set but ADMIN_ORIGIN is not (the back office needs both, or neither)");
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(e.ADMIN_ORIGIN);
+  } catch {
+    throw new Error("Invalid configuration: ADMIN_ORIGIN must be an origin such as https://admin.example.org");
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "" || e.ADMIN_ORIGIN.replace(/\/$/, "") !== url.origin) {
+    throw new Error("Invalid configuration: ADMIN_ORIGIN must be an origin alone (scheme, host and port; no path, query or credentials), such as https://admin.example.org");
+  }
+  if (url.host === new URL(e.APP_ORIGIN).host) throw new Error("Invalid configuration: ADMIN_ORIGIN must be on another host than APP_ORIGIN (the back office has an address of its own)");
+  if (e.ADMIN_AUTH_SECRET === undefined || e.ADMIN_AUTH_SECRET.length < 32) throw new Error("Invalid configuration: ADMIN_AUTH_SECRET must be set, at least 32 characters, when ADMIN_ORIGIN is");
+  if (e.ADMIN_AUTH_SECRET === e.AUTH_SECRET) throw new Error("Invalid configuration: ADMIN_AUTH_SECRET must not be AUTH_SECRET (the operators' login has a secret of its own)");
+  return { origin: url.origin, authSecret: e.ADMIN_AUTH_SECRET };
+}
+
 export interface Config {
   databaseUrl: string;
   appOrigin: string;
   authSecret: string;
+  /** The back office (`AdminConfig`), or null when `ADMIN_ORIGIN` is unset: then nothing of it exists. */
+  admin: AdminConfig | null;
   /** Encrypts providers' API keys at rest (src/providers/crypto.ts only). */
   providerKeySecret: string;
   /** The models the site offers. Their upstream keys are read from the variables named by `apiKeyEnv`. */
@@ -1444,6 +1484,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     databaseUrl: e.DATABASE_URL,
     appOrigin: e.APP_ORIGIN,
     authSecret: e.AUTH_SECRET,
+    admin: adminSettings(e),
     providerKeySecret: e.PROVIDER_KEY_SECRET,
     siteModels: e.SITE_MODELS,
     freeDailyMicro: e.FREE_DAILY_POINTS,
