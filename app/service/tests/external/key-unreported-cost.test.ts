@@ -170,6 +170,10 @@ describe("a key launch with a budget that ends with no cost reported counts its 
     const a = await running(said, p);
     await db.query("update agent_runs set interrupted = 'owner_spoke' where id = $1", [said]);
     await a.hub.failed(a.s, { offerId: a.offer.offerId }, "cancelled", { costUsd: 0.003 });
+    // (Fix wave W4: the report writes the cost only — the canceller ends the run, here the lease's end.)
+    expect(await runOf(said)).toMatchObject({ status: "running", cost: usdToMicro(0.003).toString() });
+    await db.query("update agent_runs set lease_until = now() - interval '1 second' where id = $1", [said]);
+    await a.hub.sweep();
     expect(await runOf(said)).toMatchObject({ status: "cancelled", error: "owner_spoke", cost: usdToMicro(0.003).toString() });
     // Not said: nothing comes; the lease lapses.
     const quiet2 = await placed();
@@ -179,6 +183,17 @@ describe("a key launch with a budget that ends with no cost reported counts its 
     await db.query("update agent_runs set interrupted = 'owner_spoke', lease_until = now() - interval '1 second' where id = $1", [none]);
     await b.hub.sweep();
     expect(await runOf(none)).toMatchObject({ status: "cancelled", error: "owner_spoke", cost: budget });
+  });
+
+  it("停止 racing the product's own kill report (fix wave W4): the `cancelled` report writes its cost only, and the run ends `stopped` — never agent_error with 重试", async () => {
+    const p = await placed();
+    const id = await visitorRun(p);
+    const { hub, s, offer, port } = await running(id, p);
+    await hub.failed(s, { offerId: offer.offerId }, "cancelled", { costUsd: 0.004 });
+    expect(await runOf(id)).toMatchObject({ status: "running", cost: usdToMicro(0.004).toString() });
+    expect(s.frames.at(-1)).not.toMatchObject({ type: "run.done" });
+    expect(await port.stopExternalRun(id)).toBe(true);
+    expect(await runOf(id)).toMatchObject({ status: "stopped", error: null, cost: usdToMicro(0.004).toString() });
   });
 
   it("停止 while it runs: counted at its budget", async () => {

@@ -647,6 +647,10 @@ export class ExternalHub implements HubControl {
     // result only: D4). A failure that says the product never got the message (`NEVER_LAUNCHED`) cost nothing, whatever the frame says
     // (fix wave W1: a connector installed before it said so counts the nominal too, never the run's budget).
     await this.reportCost(s, ref, code !== undefined && NEVER_LAUNCHED.has(code) ? 0 : report.costUsd);
+    // The connector's report of a launch it killed on the site's word (`cancelled`: 停止, an interjection, a timeout, a revoke — the
+    // product had already said its cost) is a COST, never an end (fix wave W4): the site's own canceller ends the run as it ends it
+    // (停止 `stopped`, an interjection by its lease, a timeout by the sweep) — never `agent_error` with 重试.
+    if (code === "cancelled") return;
     // A cap the key launch was given (key billing D5): the run fails with the cap's own code; anything else is `agent_error`.
     const end = code === "max_turns" || code === "budget_spent" ? CAPPED[code] : AGENT_ERROR;
     const ended = await this.deps.port.endExternalRun(run, end, "running", async (t) => (await fence(t)) !== null);
