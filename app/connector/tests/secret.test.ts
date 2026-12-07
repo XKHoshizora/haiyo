@@ -5,35 +5,36 @@ import { mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { removeLeftovers } from "../src/runroot.ts";
-import { readHidden, takeApiKey, windowKey, type HiddenInput } from "../src/secret.ts";
+import { readHidden, takeApiKey, windowKey, type Hidden, type HiddenInput } from "../src/secret.ts";
 import { removeDir, tempDir } from "./helpers.ts";
 
 const dirs: string[] = [];
 after(() => dirs.forEach(removeDir));
 
-/** A terminal stand-in: what was typed arrives as chunks; raw mode recorded. */
-function terminal(chunks: string[], tty = true): HiddenInput & { raw: boolean[] } {
-  let fn: ((c: Buffer | string) => void) | null = null;
+/** A terminal stand-in: what was typed arrives as chunks (then, `ends`, its input ends); raw mode recorded. */
+function terminal(chunks: string[], o: { tty?: boolean; ends?: boolean } = {}): HiddenInput & { raw: boolean[] } {
+  const fns: { data: ((c: Buffer | string) => void) | null; end: (() => void) | null } = { data: null, end: null };
   const t = {
-    isTTY: tty,
+    isTTY: o.tty ?? true,
     raw: [] as boolean[],
     setRawMode(on: boolean) {
       t.raw.push(on);
     },
-    on(_e: "data", f: (c: Buffer | string) => void) {
-      fn = f;
+    on(e: "data" | "end", f: ((c: Buffer | string) => void) & (() => void)) {
+      fns[e] = f;
     },
-    off() {
-      fn = null;
+    off(e: "data" | "end") {
+      fns[e] = null;
     },
     resume() {
       queueMicrotask(() => {
-        for (const c of chunks) fn?.(Buffer.from(c, "utf8"));
+        for (const c of chunks) fns.data?.(Buffer.from(c, "utf8"));
+        if (o.ends) fns.end?.();
       });
     },
     pause() {},
   };
-  return t;
+  return t as HiddenInput & { raw: boolean[] };
 }
 
 describe("the key this window holds", () => {
@@ -47,30 +48,44 @@ describe("the key this window holds", () => {
     assert.equal(takeApiKey({}), null);
   });
 
-  it("is the environment's, else a remembered one (none in this pass), else — asked for — the paste; an empty paste is none", async () => {
+  it("is the environment's, else a remembered one (none in this pass), else — asked for — the paste; an empty paste is none; a stop is a stop", async () => {
     let asked = 0;
-    const ask = async () => (asked++, "  sk-pasted  ");
-    assert.equal(await windowKey({ fromEnv: "sk-env", wanted: true, ask }), "sk-env");
+    const ask = async (): Promise<Hidden> => (asked++, { kind: "typed", value: "  sk-pasted  " });
+    assert.deepEqual(await windowKey({ fromEnv: "sk-env", wanted: true, ask }), { key: "sk-env" });
     assert.equal(asked, 0, "the environment's is used without asking");
-    assert.equal(await windowKey({ fromEnv: null, wanted: false, ask }), null);
-    assert.equal(await windowKey({ fromEnv: null, wanted: true, ask }), "sk-pasted");
-    assert.equal(await windowKey({ fromEnv: null, wanted: true, ask: async () => "   " }), null);
-    assert.equal(await windowKey({ fromEnv: null, wanted: false, ask, source: { remembered: () => "sk-kept" } }), "sk-kept");
+    assert.deepEqual(await windowKey({ fromEnv: null, wanted: false, ask }), { key: null });
+    assert.deepEqual(await windowKey({ fromEnv: null, wanted: true, ask }), { key: "sk-pasted" });
+    assert.deepEqual(await windowKey({ fromEnv: null, wanted: true, ask: async () => ({ kind: "typed", value: "   " }) }), { key: null });
+    assert.deepEqual(await windowKey({ fromEnv: null, wanted: true, ask: async () => ({ kind: "stopped" }) }), { stop: "stopped" });
+    assert.deepEqual(await windowKey({ fromEnv: null, wanted: true, ask: async () => ({ kind: "cannot_hide" }) }), { stop: "cannot_hide" });
+    assert.deepEqual(await windowKey({ fromEnv: null, wanted: false, ask, source: { remembered: () => "sk-kept" } }), { key: "sk-kept" });
   });
 
   it("is read with nothing shown: raw mode on and off again, no character written back; Backspace takes one back; Enter ends it", async () => {
     const written: string[] = [];
     const t = terminal(["sk-ant-", "abcX\u007f", "def\r"]);
-    assert.equal(await readHidden("PROMPT:", t, (s) => written.push(s)), "sk-ant-abcdef");
+    assert.deepEqual(await readHidden("PROMPT:", t, (s) => written.push(s)), { kind: "typed", value: "sk-ant-abcdef" });
     assert.deepEqual(t.raw, [true, false]);
     assert.deepEqual(written, ["PROMPT:", "\n"], "nothing of what was typed");
   });
 
-  it("Ctrl+C gives up (an empty answer); input that is no terminal is read to its line end", async () => {
-    assert.equal(await readHidden("P:", terminal(["sk-1", "\u0003"]), () => {}), "");
-    const piped = terminal(["sk-piped\nrest"], false);
-    assert.equal(await readHidden("P:", piped, () => {}), "sk-piped");
+  it("drops a terminal's escape sequences (arrow and function keys), never keeping them (F8)", async () => {
+    const t = terminal(["sk-\u001b[D\u001b[1;5C", "ab\u001bOP", "c\u001b[200~d\r"]);
+    assert.deepEqual(await readHidden("P:", t, () => {}), { kind: "typed", value: "sk-abcd" });
+  });
+
+  it("Ctrl+C (or Ctrl+D) stops — never a key, never an empty answer (F8)", async () => {
+    assert.deepEqual(await readHidden("P:", terminal(["sk-1", "\u0003"]), () => {}), { kind: "stopped" });
+    assert.deepEqual(await readHidden("P:", terminal(["\u0004"]), () => {}), { kind: "stopped" });
+  });
+
+  it("input that is no terminal is not asked at all, and input that ends before a newline ends it the same: it cannot hide what is typed (F8)", async () => {
+    const written: string[] = [];
+    const piped = terminal(["sk-piped\n"], { tty: false });
+    assert.deepEqual(await readHidden("P:", piped, (s) => written.push(s)), { kind: "cannot_hide" });
+    assert.deepEqual(written, [], "no prompt");
     assert.deepEqual(piped.raw, []);
+    assert.deepEqual(await readHidden("P:", terminal(["sk-half"], { ends: true }), () => {}), { kind: "cannot_hide" });
   });
 });
 

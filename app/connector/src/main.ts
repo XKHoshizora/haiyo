@@ -5,8 +5,8 @@ import { CAPABILITIES, ConnectorClient, type ClientEvent } from "./protocol/clie
 import { CLOSE } from "./protocol/frames.ts";
 import { KeyNotPrivate, keyStore, newKey, publicKeyOf, type KeyStore, type StoredKey } from "./protocol/key.ts";
 import { claimPairing, osOf, PAIRING_CODE, waitForConfirmation } from "./protocol/pairing.ts";
-import { defaultRoot, removeLeftovers, removeRootIfEmpty } from "./runroot.ts";
-import { readHidden, takeApiKey, windowKey } from "./secret.ts";
+import { defaultRoot, prepareRoot, removeLeftovers, removeRootIfEmpty } from "./runroot.ts";
+import { readHidden, takeApiKey, windowKey, type Hidden } from "./secret.ts";
 
 /**
  * `haiyo-connect --site <origin> --code <code> [--key]` (wiring 2026-12-08 §3 "For the owner"): pair this computer (the machine named once,
@@ -29,8 +29,8 @@ export interface MainIo {
   ask(question: string): Promise<string>;
   /** `ANTHROPIC_API_KEY` of the window, TAKEN OUT of this process's environment (secret.ts `takeApiKey`): no child inherits it. */
   takeKey(): string | null;
-  /** The owner's paste at `prompt`, nothing of it shown (secret.ts `readHidden`). */
-  askKey(prompt: string): Promise<string>;
+  /** The owner's paste at `prompt`, nothing of it shown (secret.ts `readHidden`): typed, a terminal that cannot hide it, or Ctrl+C. */
+  askKey(prompt: string): Promise<Hidden>;
   store: KeyStore;
   platform: NodeJS.Platform;
   findClaude(): Binary | null;
@@ -47,6 +47,8 @@ const SAY = {
   askKey: "请粘贴你的 Anthropic API key，然后按回车（输入时不显示，不会保存）：",
   keyFromEnv: "这个窗口里已经设置了 ANTHROPIC_API_KEY，就用它回复别人（不会保存）。",
   noKey: "没有输入 key：这个窗口不用 key，别人找你的 Agent 会先变成给你的留言。要用 key，关掉这个窗口，再运行那一行。",
+  cannotHide:
+    "这个终端没法在输入时隐藏 key，所以没有问 key，也没有连接。请在 PowerShell（Windows）或“终端”（Mac）里运行那一行；或者先在这个窗口里设置好 ANTHROPIC_API_KEY，再运行。",
   badSite: "网址不对。请复制 Haiyo 网页上给出的那一行，原样运行。",
   badCode: "连接码不对。请复制 Haiyo 网页上给出的那一行，原样运行。",
   badModel: `--model 后面的模型名不对（只能是字母、数字和 . _ - [ ]，最多 64 个字，例如 sonnet）。请改正后再运行；不写 --model 就用 ${DEFAULT_MODEL}。`,
@@ -101,14 +103,20 @@ function parse(argv: string[]): { site?: string; code?: string; model?: string; 
 }
 
 /**
- * The key this window will hold (key billing D1): the window's own `ANTHROPIC_API_KEY` (said so, not asked), else — `--key` — the owner's
- * paste, nothing of it shown; an empty paste is none (said so). Never printed, never kept.
+ * The key this window will hold (key billing D1, F8, F9): the window's own `ANTHROPIC_API_KEY` (not asked; said so only with `--key`, the
+ * line of a key Agent — never to the owner of a subscription Agent whose window happens to have one), else — `--key` — the owner's paste,
+ * nothing of it shown; an empty paste is none (said so). A terminal that cannot hide what is typed: said, nothing connected (exit 1).
+ * Ctrl+C at the prompt: the program stops (exit 130), never connected without the key it asked for. Never printed, never kept.
  */
-async function apiKeyOf(io: MainIo, fromEnv: string | null, wanted: boolean): Promise<string | null> {
-  const key = await windowKey({ fromEnv, wanted, ask: () => io.askKey(SAY.askKey) });
-  if (fromEnv !== null) io.print(SAY.keyFromEnv);
-  else if (wanted && key === null) io.print(SAY.noKey);
-  return key;
+async function apiKeyOf(io: MainIo, fromEnv: string | null, wanted: boolean): Promise<{ key: string | null } | { exit: number }> {
+  const got = await windowKey({ fromEnv, wanted, ask: () => io.askKey(SAY.askKey) });
+  if ("stop" in got) {
+    if (got.stop === "cannot_hide") return io.print(SAY.cannotHide), { exit: 1 };
+    return io.print(ON_LINE.stopped), { exit: 130 };
+  }
+  if (fromEnv !== null && wanted) io.print(SAY.keyFromEnv);
+  else if (wanted && got.key === null) io.print(SAY.noKey);
+  return got;
 }
 
 export async function main(argv: string[], io: MainIo): Promise<number> {
@@ -129,7 +137,9 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
     // Every Agent paired on this computer with this site (one key per connection — review #5): all of them come back online.
     const keys = io.store.load(site);
     if (keys.length === 0) return io.print(SAY.notPaired), 1;
-    return io.connect({ site, keys, binary, model, apiKey: await apiKeyOf(io, fromEnv, args.key === true) });
+    const held = await apiKeyOf(io, fromEnv, args.key === true);
+    if ("exit" in held) return held.exit;
+    return io.connect({ site, keys, binary, model, apiKey: held.key });
   }
 
   const code = args.code;
@@ -153,7 +163,9 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   }
   io.print(SAY.confirmed);
   // Only the key just paired: an Agent paired earlier may be online in another window (connecting it here would take it over).
-  return io.connect({ site, keys: [key], binary, model, apiKey: await apiKeyOf(io, fromEnv, args.key === true) });
+  const held = await apiKeyOf(io, fromEnv, args.key === true);
+  if ("exit" in held) return held.exit;
+  return io.connect({ site, keys: [key], binary, model, apiKey: held.key });
 }
 
 const ON_LINE = {
@@ -183,12 +195,25 @@ const ON_LINE = {
  */
 export const LEFTOVER_AFTER_MS = 3 * REPLY_MS;
 
+/**
+ * The window's start once it knows its key (key billing F7): whether this computer's product has a login is asked only when the window
+ * holds a key (without one every run is on the login anyway), and the connections start only if the program was not stopped meanwhile —
+ * Ctrl+C during that question never connects afterwards. Whether they started.
+ */
+export async function beginWindow(o: { apiKey: string | null; probe: () => Promise<unknown>; stopped: () => boolean; start: () => void }): Promise<boolean> {
+  if (o.apiKey !== null) await o.probe();
+  if (o.stopped()) return false;
+  o.start();
+  return true;
+}
+
 export function connectForReal(print: (l: string) => void, store?: Pick<KeyStore, "forget">, root: string = defaultRoot()): MainIo["connect"] {
   return ({ site, keys, binary, model, apiKey }) =>
     new Promise<number>((resolve) => {
       const u = new URL(site);
       const url = `${u.protocol === "https:" ? "wss:" : "ws:"}//${u.host}/api/connector/ws`;
-      removeLeftovers(root, LEFTOVER_AFTER_MS);
+      // (R8, F7) An earlier window's leftovers, only under a root made safe first (this user's alone, outside any git work tree).
+      if (prepareRoot(root) === null) removeLeftovers(root, LEFTOVER_AFTER_MS);
       const product = new ClaudeProduct({ binary, root, site, model, apiKey });
       const end = (code: number): void => {
         removeRootIfEmpty(root);
@@ -239,22 +264,30 @@ export function connectForReal(print: (l: string) => void, store?: Pick<KeyStore
           },
         });
       });
+      let stopped = false;
       const stop = (): void => {
+        stopped = true;
         for (const c of clients) c.stop();
         print(ON_LINE.stopped);
         end(0);
       };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
-      // Whether this computer's product has a login, asked once without a model call (key billing D3) — then the connections start.
-      void product.probeLogin().then(() => {
-        for (const c of clients) void c.start();
+      void beginWindow({
+        apiKey,
+        probe: () => product.probeLogin(),
+        stopped: () => stopped,
+        start: () => {
+          for (const c of clients) void c.start();
+        },
       });
     });
 }
 
 /** The program as `bin/haiyo-connect.mjs` runs it. */
 export async function run(argv: string[]): Promise<number> {
+  // FIRST (key billing F7): the window's key out of this process's environment, before the key store or any child is made.
+  const fromEnv = takeApiKey();
   const print = (l: string): void => void process.stdout.write(`${l}\n`);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const store = keyStore();
@@ -262,7 +295,7 @@ export async function run(argv: string[]): Promise<number> {
     return await main(argv, {
       print,
       ask: (q) => rl.question(q),
-      takeKey: () => takeApiKey(),
+      takeKey: () => fromEnv,
       askKey: (prompt) => {
         // The line reader would echo what is typed: closed first, the key read raw.
         rl.close();

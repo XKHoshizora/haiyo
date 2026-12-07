@@ -250,12 +250,26 @@ describe("the key launch and who pays (key billing)", () => {
     assert.equal(fake.records().length, 0);
   });
 
-  it("a refused key — an error, nothing spent, no model turn, no retry — is key_refused; a failure after a retry is not", async () => {
-    const refused = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, refused: true } });
-    assert.deepEqual(await refused.product.start(keyRun(1, "key")).done, { ok: false, code: "key_refused", costUsd: 0 });
-    nowhere(refused.fake.records());
-    const network = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, refused: true, retry: true } });
-    assert.deepEqual(await network.product.start(keyRun(1, "key")).done, { ok: false, code: "product_error", costUsd: 0 });
+  it("a refused key is told by the product's error kind (F2): authentication_failed or billing_error with no model turn is key_refused; any other kind is a product error", async () => {
+    for (const kind of ["authentication_failed", "billing_error"]) {
+      const refused = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, refused: true, errorKind: kind } });
+      assert.deepEqual(await refused.product.start(keyRun(1, "key")).done, { ok: false, code: "key_refused", costUsd: 0 });
+      nowhere(refused.fake.records());
+    }
+    for (const kind of ["rate_limit", "invalid_request", "server_error", "overloaded"]) {
+      const other = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, refused: true, errorKind: kind } });
+      assert.deepEqual(await other.product.start(keyRun(1, "key")).done, { ok: false, code: "product_error", costUsd: 0 });
+    }
+  });
+
+  it("only authentication_failed on the login launch means the login is missing (F2): a rate or usage limit fails the run and changes nothing — the next owner's run is on the login again", async () => {
+    for (const kind of ["rate_limit", "billing_error"]) {
+      const limited = keySetup({ init: GOOD_INIT, refused: true, errorKind: kind, bare: { init: KEY_INIT, text: "ON-KEY" } });
+      assert.deepEqual(await limited.product.start(keyRun(1, "owner")).done, { ok: false, code: "product_error", costUsd: 0 });
+      assert.equal(limited.fake.records().length, 1, "not tried on the key");
+      limited.fake.scenario({ init: GOOD_INIT, text: "ON-LOGIN", bare: { init: KEY_INIT, text: "ON-KEY" } });
+      assert.deepEqual(await limited.product.start(keyRun(2, "owner")).done, { ok: true, text: "ON-LOGIN", truncated: false, seen: "subscription" });
+    }
   });
 
   it("a cap the key launch was given ends it with its own code, its reported cost kept", async () => {
@@ -297,6 +311,10 @@ describe("the key launch and who pays (key billing)", () => {
     const [probe] = fake.records();
     assert.deepEqual(probe!.argv, ["auth", "status", "--json"]);
     assert.equal(probe!.env.ANTHROPIC_API_KEY, undefined);
+    // (F7) In an empty folder of the run root's own — never where the window was started — and gone after.
+    assert.ok(probe!.cwd.startsWith(dirname(dirname(dirname(probe!.cwd)))));
+    assert.equal(basename(probe!.cwd), "w");
+    assert.ok(!existsSync(dirname(probe!.cwd)), "removed after");
     assert.deepEqual(await product.start(keyRun(1, "owner")).done, { ok: true, text: "OWN", truncated: false, seen: "key" });
     const yes = keySetup({ init: GOOD_INIT, loggedIn: true });
     assert.equal(await yes.product.probeLogin(), true);

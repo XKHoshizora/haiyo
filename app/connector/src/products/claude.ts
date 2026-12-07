@@ -29,8 +29,10 @@ import { ANSWER_MAX_CHARS, type KillWhy, type Product, type RunEnd, type RunHand
  * `owner` (the owner's own acts on a key Agent): the login when this computer has one (`probeLogin`, once at the window's start), else the key
  * — and when the login turns out not to be there after all (the launch ends like a refusal), the key launch ONCE, never the reverse. The
  * init must also name the payer: the key launch `apiKeySource: "ANTHROPIC_API_KEY"`; the login's anything but that (a Console login keeps
- * working for its owner). A key launch that ends with an error, nothing spent, no model turn and no retry is a REFUSED KEY (`key_refused`),
- * told by those facts, never by the product's words.
+ * working for its owner). A REFUSED KEY (`key_refused`) is told by the product's own error kind, never its words: a key launch whose
+ * stream carries an error notice (an assistant event with `error`, Agent SDK `SDKAssistantMessage.error`) of `authentication_failed` or
+ * `billing_error` and no model turn; a MISSING LOGIN likewise by `authentication_failed` on a login launch. Any other failure (a rate or
+ * usage limit, an invalid request, a server error) is `product_error` and changes neither the window's login nor the key's standing.
  */
 export interface ClaudeOptions {
   binary: Binary;
@@ -127,9 +129,17 @@ const cut = (text: string): { text: string; truncated: boolean } => {
   return chars.length > ANSWER_MAX_CHARS ? { text: chars.slice(0, ANSWER_MAX_CHARS).join(""), truncated: true } : { text, truncated: false };
 };
 
-/** What one launch came to: a run's end, or — `refused` — an error with nothing spent, no model turn and no retry (D6's signature). */
-type Driven = RunEnd | { ok: false; code: "product_error"; costUsd?: number; refused: true };
-const refusedOf = (d: Driven): boolean => !d.ok && "refused" in d && d.refused;
+/**
+ * The error kinds that say the CREDENTIAL was not accepted (key billing F2): a fixed set of the Agent SDK's `SDKAssistantMessageError` —
+ * the key or login itself (`authentication_failed`), the key's account without credit (`billing_error`). A login is "absent" only on the
+ * first; any other kind (`rate_limit`, `invalid_request`, `server_error`…) is the product failing, not the credential.
+ */
+const KEY_REFUSALS: ReadonlySet<string> = new Set(["authentication_failed", "billing_error"]);
+const LOGIN_ABSENT: ReadonlySet<string> = new Set(["authentication_failed"]);
+
+/** What one launch came to: a run's end, or — `credential` — a failure whose only assistant events were error notices of that kind. */
+type Driven = RunEnd | { ok: false; code: "product_error"; costUsd?: number; credential: string };
+const credentialOf = (d: Driven): string | null => (!d.ok && "credential" in d ? d.credential : null);
 
 export class ClaudeProduct implements Product {
   private readonly o: ClaudeOptions;
@@ -151,11 +161,20 @@ export class ClaudeProduct implements Product {
    */
   async probeLogin(): Promise<boolean> {
     const env = launchEnv(this.o.env ?? process.env);
+    // (F7) Asked in an empty folder of the run root's own, removed after — never wherever the window was started (a checkout, a home).
+    let dirs: RunDirs | null = null;
+    try {
+      if (prepareRoot(this.o.root) === null) dirs = makeRunDirs(this.o.root);
+    } catch {
+      dirs = null;
+    }
+    if (dirs === null) return (this.loggedIn = true);
+    const cwd = dirs.cwd;
     const answer = await new Promise<boolean | null>((resolve) => {
       let out = "";
       let child: ChildProcess;
       try {
-        child = spawn(this.o.binary.command, [...this.o.binary.args, ...AUTH_STATUS_ARGS], { env, stdio: ["ignore", "pipe", "ignore"], detached: DETACH, windowsHide: true });
+        child = spawn(this.o.binary.command, [...this.o.binary.args, ...AUTH_STATUS_ARGS], { cwd, env, stdio: ["ignore", "pipe", "ignore"], detached: DETACH, windowsHide: true });
       } catch {
         return resolve(null);
       }
@@ -176,6 +195,11 @@ export class ClaudeProduct implements Product {
         resolve(readLoggedIn(out));
       });
     });
+    try {
+      removeRunDirs(dirs);
+    } catch {
+      // left for a later start (runroot.ts `removeLeftovers`): an empty folder
+    }
     this.loggedIn = answer ?? true;
     return this.loggedIn;
   }
@@ -238,12 +262,16 @@ export class ClaudeProduct implements Product {
       for (;;) {
         if (k.killed() !== null) return { ok: false, code: "cancelled" };
         const end = await this.launchOnce(launch, { dirs, mcpConfig, systemPromptFile, message: composeMessage(envelope), tools: mcp.tools, budgetUsd: run.budgetUsd ?? null, apiKey }, k);
-        if (!refusedOf(end) || !k.tree.gone) return refusedOf(end) ? { ok: false, code: "product_error", costUsd: 0 } : end;
-        // (D6) The key refused: said so — the site turns strangers' words into a 留言 and closes the standing.
-        if (launch === "key") return { ok: false, code: "key_refused", costUsd: 0 };
-        // (D3) The login was not there after all: from now on this window has none; an owner's run goes to the key ONCE.
+        const credential = credentialOf(end);
+        if (credential === null) return end;
+        const failed: RunEnd = { ok: false, code: "product_error", ...("costUsd" in end && end.costUsd !== undefined ? { costUsd: end.costUsd } : {}) };
+        if (!k.tree.gone) return failed;
+        // (D6, F2) The key refused — wrong, or no credit: said so; the site turns strangers' words into a 留言 and closes the standing.
+        if (launch === "key") return KEY_REFUSALS.has(credential) ? { ok: false, code: "key_refused", costUsd: 0 } : failed;
+        // (D3, F2) The login was not there after all (and only that): from now on this window has none; an owner's run goes to the key ONCE.
+        if (!LOGIN_ABSENT.has(credential)) return failed;
         this.loggedIn = false;
-        if (billing !== "owner" || apiKey === null) return { ok: false, code: "product_error", costUsd: 0 };
+        if (billing !== "owner" || apiKey === null) return failed;
         launch = "key";
       }
     } catch {
@@ -300,10 +328,10 @@ export class ClaudeProduct implements Product {
       let initSeen = false;
       let written = false;
       let answer: Driven | null = null;
-      // (D6) What tells a refused key from an answer or a passing failure: a model turn (an assistant event that is not an error notice),
-      // a retry the product made (`system/api_retry`: a network or overload failure, never a refusal).
+      // (D6, F2) What tells a refused credential from an answer or another failure: the product's own error kinds on its error notices, and
+      // whether the model took a turn at all (an assistant event that is not an error notice).
       let modelTurn = false;
-      let retried = false;
+      let errorKind: string | null = null;
       const allowed = new Set(tools.map(toolName));
       const write = (): void => {
         if (written) return;
@@ -371,10 +399,11 @@ export class ClaudeProduct implements Product {
           }
           return;
         }
-        if (e.type === "system" && e.subtype === "api_retry") retried = true;
         if (e.type === "assistant") {
-          // An error notice the product writes as an assistant event (Agent SDK `SDKAssistantMessage.error`) is no model turn.
+          // An error notice the product writes as an assistant event (Agent SDK `SDKAssistantMessage.error`) is no model turn; its kind is
+          // kept (the first one: what the launch ran into).
           if (e.error === undefined) modelTurn = true;
+          else if (errorKind === null && typeof e.error === "string") errorKind = e.error;
           const content = (e.message as { content?: unknown } | undefined)?.content;
           const calls = Array.isArray(content) ? content.filter((c): c is { type: string; name: unknown } => typeof c === "object" && c !== null && (c as { type?: unknown }).type === "tool_use") : [];
           if (calls.some((c) => typeof c.name !== "string" || !allowed.has(c.name))) end({ ok: false, code: "self_check_failed" });
@@ -389,8 +418,8 @@ export class ClaudeProduct implements Product {
             ? { ok: true, ...cut(e.result as string), seen: launch === "key" ? "key" : "subscription", ...cost }
             : capped !== null
               ? { ok: false, code: capped, ...cost }
-              : e.is_error === true && e.total_cost_usd === 0 && !modelTurn && !retried
-                ? { ok: false, code: "product_error", costUsd: 0, refused: true }
+              : !modelTurn && errorKind !== null
+                ? { ok: false, code: "product_error", ...cost, credential: errorKind }
                 : { ok: false, code: "product_error", ...cost };
           end(answer);
         }

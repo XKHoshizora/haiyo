@@ -30,17 +30,28 @@ export interface KeySource {
 }
 export const NOTHING_REMEMBERED: KeySource = { remembered: () => null };
 
+/** How a read of the key ended (key billing F8): typed (Enter), the terminal cannot hide what is typed or its input ended first, or Ctrl+C. */
+export type Hidden = { kind: "typed"; value: string } | { kind: "cannot_hide" } | { kind: "stopped" };
+
 /**
  * The key this window holds: the environment's (already taken out of it: `fromEnv`), else a remembered one, else — `wanted` (`--key`) — the
- * owner's answer at `ask`; empty answers are no key. Null: this window holds none.
+ * owner's answer at `ask`; an empty answer is no key. `stop`: the owner stopped the program at the prompt (Ctrl+C), or this terminal cannot
+ * hide what is typed — never a window connected without the key it was asked for by mistake.
  */
-export async function windowKey(o: { fromEnv: string | null; wanted: boolean; ask: () => Promise<string>; source?: KeySource }): Promise<string | null> {
-  if (o.fromEnv !== null) return o.fromEnv;
+export async function windowKey(o: {
+  fromEnv: string | null;
+  wanted: boolean;
+  ask: () => Promise<Hidden>;
+  source?: KeySource;
+}): Promise<{ key: string | null } | { stop: "cannot_hide" | "stopped" }> {
+  if (o.fromEnv !== null) return { key: o.fromEnv };
   const kept = (o.source ?? NOTHING_REMEMBERED).remembered();
-  if (kept !== null && kept.trim() !== "") return kept.trim();
-  if (!o.wanted) return null;
-  const typed = (await o.ask()).trim();
-  return typed === "" ? null : typed;
+  if (kept !== null && kept.trim() !== "") return { key: kept.trim() };
+  if (!o.wanted) return { key: null };
+  const typed = await o.ask();
+  if (typed.kind !== "typed") return { stop: typed.kind };
+  const key = typed.value.trim();
+  return { key: key === "" ? null : key };
 }
 
 /** A terminal's input as `readHidden` uses it (process.stdin, or a test's stand-in). */
@@ -48,33 +59,60 @@ export interface HiddenInput {
   isTTY?: boolean;
   setRawMode?(on: boolean): unknown;
   on(event: "data", fn: (chunk: Buffer | string) => void): unknown;
+  on(event: "end", fn: () => void): unknown;
   off(event: "data", fn: (chunk: Buffer | string) => void): unknown;
+  off(event: "end", fn: () => void): unknown;
   resume(): unknown;
   pause(): unknown;
 }
 
 /**
- * Reads one line WITHOUT ECHO: `prompt` is written, then what is typed is kept and nothing of it written back (no character, no mask) —
- * Enter ends it, Backspace takes the last character back, Ctrl+C or Ctrl+D gives up (an empty answer). A paste arrives as one chunk and is
- * read the same. Input that is no terminal (piped) has nothing to echo: its first line is read as it comes.
+ * Reads one line WITHOUT ECHO (key billing F8): `prompt` is written, then what is typed is kept and nothing of it written back (no character,
+ * no mask) — Enter ends it, Backspace takes the last character back, a terminal's escape sequences (arrow keys, function keys) are dropped,
+ * never kept; Ctrl+C (or Ctrl+D) stops (`stopped`). Input that is no terminal cannot hide what is typed: nothing is asked (`cannot_hide`),
+ * and so is input that ends before a newline. A paste arrives as chunks and is read the same.
  */
-export function readHidden(prompt: string, input: HiddenInput, write: (s: string) => void): Promise<string> {
+export function readHidden(prompt: string, input: HiddenInput, write: (s: string) => void): Promise<Hidden> {
+  if (input.isTTY !== true || typeof input.setRawMode !== "function") return Promise.resolve({ kind: "cannot_hide" });
   return new Promise((resolve) => {
     write(prompt);
-    const raw = input.isTTY === true && typeof input.setRawMode === "function";
-    if (raw) input.setRawMode!(true);
+    input.setRawMode!(true);
     let typed = "";
-    const done = (value: string): void => {
+    /** Inside an escape sequence: `esc` just seen; `csi` / `ss3` its body, until its final character. */
+    let escape: "esc" | "csi" | "ss3" | null = null;
+    let settled = false;
+    const done = (h: Hidden): void => {
+      if (settled) return;
+      settled = true;
       input.off("data", onData);
-      if (raw) input.setRawMode!(false);
+      input.off("end", onEnd);
+      input.setRawMode!(false);
       input.pause();
       write("\n");
-      resolve(value);
+      resolve(h);
     };
+    const onEnd = (): void => done({ kind: "cannot_hide" });
     const onData = (chunk: Buffer | string): void => {
       for (const ch of Array.from(typeof chunk === "string" ? chunk : chunk.toString("utf8"))) {
-        if (ch === "\r" || ch === "\n") return done(typed);
-        if (ch === "\u0003" || ch === "\u0004") return done("");
+        if (escape === "esc") {
+          escape = ch === "[" ? "csi" : ch === "O" ? "ss3" : null;
+          continue;
+        }
+        if (escape === "ss3") {
+          escape = null;
+          continue;
+        }
+        if (escape === "csi") {
+          // Its parameters and intermediates (0x20–0x3F), then one final character (0x40–0x7E).
+          if (ch >= "@" && ch <= "~") escape = null;
+          continue;
+        }
+        if (ch === "\u001b") {
+          escape = "esc";
+          continue;
+        }
+        if (ch === "\r" || ch === "\n") return done({ kind: "typed", value: typed });
+        if (ch === "\u0003" || ch === "\u0004") return done({ kind: "stopped" });
         if (ch === "\u007f" || ch === "\b") {
           typed = Array.from(typed).slice(0, -1).join("");
           continue;
@@ -84,6 +122,7 @@ export function readHidden(prompt: string, input: HiddenInput, write: (s: string
       }
     };
     input.on("data", onData);
+    input.on("end", onEnd);
     input.resume();
   });
 }

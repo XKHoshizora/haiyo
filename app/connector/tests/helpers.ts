@@ -16,6 +16,8 @@ export interface FakeScenario {
   initAfterStdin?: boolean;
   cost?: number;
   refused?: boolean;
+  /** The refusal's error kind (Agent SDK `SDKAssistantMessageError`; default authentication_failed). */
+  errorKind?: string;
   retry?: boolean;
   capped?: "error_max_turns" | "error_max_budget_usd";
   /** What replaces the fields above in a launch carrying --bare (the key launch). */

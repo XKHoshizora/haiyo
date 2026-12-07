@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
-import { main, type MainIo } from "../src/main.ts";
+import { beginWindow, main, type MainIo } from "../src/main.ts";
+import type { Hidden } from "../src/secret.ts";
 import { KeyNotPrivate, type KeyStore, type StoredKey } from "../src/protocol/key.ts";
 import { pairingCheck } from "../src/protocol/pairing.ts";
 
@@ -46,7 +47,7 @@ async function site(state: Record<string, unknown>) {
   return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, claims, close: () => server.close() };
 }
 
-function io(o: { answers?: string[]; connect?: MainIo["connect"]; envKey?: string | null; pasted?: string } = {}) {
+function io(o: { answers?: string[]; connect?: MainIo["connect"]; envKey?: string | null; pasted?: string | Hidden } = {}) {
   const printed: string[] = [];
   const asked: string[] = [];
   const keyAsked: string[] = [];
@@ -66,7 +67,8 @@ function io(o: { answers?: string[]; connect?: MainIo["connect"]; envKey?: strin
     },
     askKey: async (q) => {
       keyAsked.push(q);
-      return o.pasted ?? "";
+      const p = o.pasted ?? "";
+      return typeof p === "string" ? { kind: "typed", value: p } : p;
     },
     store,
     platform: "win32",
@@ -208,14 +210,17 @@ describe("haiyo-connect", () => {
     s.close();
   });
 
-  it("the window's own ANTHROPIC_API_KEY is taken out of the environment first and used without asking; without --key and without one, no key", async () => {
+  it("the window's own ANTHROPIC_API_KEY is taken out of the environment first and used without asking — said only on a key Agent's line (--key, F9); without one, no key", async () => {
     const t = io({ envKey: "sk-ant-from-env" });
     t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
     assert.equal(await main(["--site", "https://haiyo.org"], t.value), 0);
     assert.equal(t.taken.n, 1, "taken before anything else");
     assert.equal(t.keyAsked.length, 0);
     assert.equal(t.connects.at(-1)!.apiKey, "sk-ant-from-env");
+    assert.ok(!t.printed.some((l) => l.includes("ANTHROPIC_API_KEY")), "not said on a line without --key");
+    assert.equal(await main(["--site", "https://haiyo.org", "--key"], t.value), 0);
     assert.match(t.printed.at(-1)!, /ANTHROPIC_API_KEY/);
+    assert.equal(t.keyAsked.length, 0);
     assert.ok(!t.printed.join("").includes("sk-ant-from-env"));
     const none = io();
     none.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
@@ -232,6 +237,38 @@ describe("haiyo-connect", () => {
     assert.match(t.printed.at(-1)!, /留言/);
     // `--key` twice, or with a value, is no line of ours.
     assert.equal(await main(["--site", "https://haiyo.org", "--key", "--key"], t.value), 2);
+  });
+
+  it("--key in a terminal that cannot hide what is typed: said, with what to do, and nothing connected (exit 1); Ctrl+C at the prompt stops the program — never connected without its key (F8)", async () => {
+    const save = async (t: ReturnType<typeof io>) =>
+      t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
+    const piped = io({ pasted: { kind: "cannot_hide" } });
+    await save(piped);
+    assert.equal(await main(["--site", "https://haiyo.org", "--key"], piped.value), 1);
+    assert.match(piped.printed.at(-1)!, /PowerShell/);
+    assert.equal(piped.connects.length, 0);
+    const stopped = io({ pasted: { kind: "stopped" } });
+    await save(stopped);
+    assert.equal(await main(["--site", "https://haiyo.org", "--key"], stopped.value), 130);
+    assert.equal(stopped.connects.length, 0);
+  });
+
+  it("the window's start (F7): the login asked only when the window holds a key; stopped during that question, nothing connects afterwards", async () => {
+    const calls: string[] = [];
+    const probe = async () => void calls.push("probe");
+    assert.equal(await beginWindow({ apiKey: null, probe, stopped: () => false, start: () => calls.push("start") }), true);
+    assert.deepEqual(calls, ["start"], "no key: no question");
+    calls.length = 0;
+    assert.equal(await beginWindow({ apiKey: "sk", probe, stopped: () => false, start: () => calls.push("start") }), true);
+    assert.deepEqual(calls, ["probe", "start"]);
+    calls.length = 0;
+    let stop = false;
+    const slow = async () => {
+      calls.push("probe");
+      stop = true; // Ctrl+C while the question runs
+    };
+    assert.equal(await beginWindow({ apiKey: "sk", probe: slow, stopped: () => stop, start: () => calls.push("start") }), false);
+    assert.deepEqual(calls, ["probe"], "never started");
   });
 
   it("without Claude Code installed: says so plainly, pairs nothing", async () => {

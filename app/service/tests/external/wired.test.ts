@@ -86,7 +86,7 @@ function computer(scenario: Parameters<typeof fakeClaude>[0]) {
       ask: async () => "书房的电脑",
       // (Key billing) This computer's window holds no Anthropic key: nothing taken, nothing asked.
       takeKey: () => null,
-      askKey: async () => "",
+      askKey: async () => ({ kind: "typed" as const, value: "" }),
       store,
       platform: process.platform,
       findClaude: () => fake.command,
