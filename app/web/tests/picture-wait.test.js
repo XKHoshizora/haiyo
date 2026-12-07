@@ -21,6 +21,14 @@ describe("the box and its line", () => {
     expect(PICTURE_FAILED_LINE).toBe("图片没画成");
   });
 
+  it("the box takes the size the site asks every picture for (`pictureSize`): each of its three shapes, as that picture is drawn", () => {
+    expect(waitBoxSize(1440, { width: 1024, height: 1024 })).toEqual({ width: 280, height: 280, cropped: false });
+    expect(waitBoxSize(1440, { width: 1536, height: 1024 })).toEqual({ width: 280, height: 187, cropped: false });
+    expect(waitBoxSize(1440, { width: 1024, height: 1536 })).toEqual({ width: 213, height: 320, cropped: false });
+    // Not said (an older service): the square, as before.
+    expect(waitBoxSize(1440, null)).toEqual(waitBoxSize(1440));
+  });
+
   it("the box takes the site picture's shape (a square by default) at a picture's size: 280 × 280 with columns, smaller on a phone", () => {
     expect(SITE_PICTURE).toEqual({ width: 1024, height: 1024 });
     expect(waitBoxSize(1440)).toEqual({ width: 280, height: 280, cropped: false });

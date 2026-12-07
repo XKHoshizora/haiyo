@@ -3,14 +3,19 @@
 import { thumbMaxWidth, thumbSize } from "./thumbSize.js";
 
 /**
- * The picture's size as the service asks for it by default (service config.ts `IMAGES.model.size`, 1024x1024). The web is told neither
- * the size the site set nor the shape the vendor sends (its probe asked 1024x1024 and was sent 1536x1024), so the waiting box takes this
- * shape and the picture's own shape replaces it once it is decoded — no change at all when the two agree.
+ * The picture's size as the service asks for it by default (service config.ts `IMAGES.model.size`, 1024x1024): the waiting box's shape
+ * when the site does not say its size (an older service). The site says it (`GET /api/models` `pictureSize`: the size every picture is
+ * asked for, the site's and never the model's), and the box takes that shape from its first frame — so the picture that lands in it
+ * moves nothing. A picture whose own shape differs anyway (the size changed meanwhile, another engine) takes its own shape once it is
+ * decoded, as any picture.
  */
 export const SITE_PICTURE = Object.freeze({ width: 1024, height: 1024 });
 
-/** The waiting box (whole px) in a window `viewportWidth` wide: the site picture's box as a picture of that size is drawn (ui/thumbSize.js). */
-export const waitBoxSize = (viewportWidth) => thumbSize(SITE_PICTURE, { maxWidth: thumbMaxWidth(viewportWidth) });
+/**
+ * The waiting box (whole px) in a window `viewportWidth` wide: the box of a picture of the site's size (`picture`; SITE_PICTURE when it is
+ * not known) as it is drawn (ui/thumbSize.js).
+ */
+export const waitBoxSize = (viewportWidth, picture = null) => thumbSize(picture ?? SITE_PICTURE, { maxWidth: thumbMaxWidth(viewportWidth) });
 
 /**
  * How long a reply's tool must have been drawing before the box shows, in ms. A drawing refused before any request leaves — not enough

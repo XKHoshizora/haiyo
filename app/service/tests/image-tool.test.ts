@@ -155,6 +155,13 @@ describe("what the site says of drawing", () => {
     expect([models.picturesAvailable, models.picturePoints, models.pictureModel, models.pictureVendor]).toEqual([true, "6", "gpt-image-2.6-sunburst", "OpenAI"]);
     expect(JSON.stringify(models)).not.toMatch(/IMAGES_API_KEY|api\.openai\.com/);
   });
+
+  it("GET /api/models: the size every picture is asked for — the site's (IMAGES model size), for the waiting box's shape", async () => {
+    const owner = await signUp(app, "it_models_size");
+    const models = (await api(app, owner, "GET", "/api/models")).json;
+    const [width, height] = app.deps.config.images.model.size.split("x").map(Number);
+    expect(models.pictureSize).toEqual({ width, height });
+  });
 });
 
 describe("who is offered the tool", () => {

@@ -95,8 +95,10 @@ function ImageBody({ msg, arrives = null }) {
   const img = useRef(null);
   const viewer = useImageViewer();
   const tap = useTapToOpen((node) => viewer.open(msg.id, node));
+  const { state } = useStore();
   const measure = (node) => setBox(thumbSize({ width: node.naturalWidth, height: node.naturalHeight }, { maxWidth: thumbMaxWidth(window.innerWidth) }));
-  const arrival = usePictureArrival(arrives, img, measure);
+  // (Waiting, it holds the box of the site's picture size — the drawing's own box — until its own shape is known.)
+  const arrival = usePictureArrival(arrives, img, measure, state.pictureSize);
   const frame = arrival.size ?? box;
   const aspect = frame ? `${frame.width} / ${frame.height}` : undefined;
   useLayoutEffect(() => {
@@ -130,12 +132,13 @@ function ImageBody({ msg, arrives = null }) {
 }
 
 /**
- * The failed card of a reply whose picture did not come (`pictureFailed`), in the waiting box's shape: the loader of the drawing whose box
+ * The failed card of a reply whose picture did not come (`pictureFailed`), in the waiting box's shape (the site's picture size): the loader of the drawing whose box
  * the reader just watched (`arrives`, read when it is first shown — the card goes on as it was), else one of its own.
  */
 function FailedPicture({ id, arrives = null }) {
+  const { state } = useStore();
   const [drawKey] = useState(() => arrives ?? `message:${id}`);
-  return <PictureWaitBox drawKey={drawKey} failed />;
+  return <PictureWaitBox drawKey={drawKey} shape={state.pictureSize} failed />;
 }
 
 /** One picture of an album: a square cell of the grid (cropped from the middle), a button that opens the viewer at it. */

@@ -6,7 +6,7 @@ import { V1_PRODUCTS } from "../agents/external/contracts.ts";
 import { PRODUCTS } from "../agents/external/kind.ts";
 import { externalOffersOf } from "../agents/external/profile.ts";
 import { siteOffersWebSearch } from "../agents/tools/web/engine.ts";
-import { REASONING_LEVELS } from "../config.ts";
+import { REASONING_LEVELS, type Config } from "../config.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/others.ts";
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
@@ -48,6 +48,11 @@ const modelsResponse = z.object({
   picturePoints: z.string().optional(),
   pictureModel: z.string().optional(),
   pictureVendor: z.string().optional(),
+  /**
+   * With it: the size every picture is asked for (`IMAGES` model `size`: the site's, never the model's choice), in pixels — the shape the
+   * page gives a picture's waiting box from its first frame, so the picture that lands in it moves nothing.
+   */
+  pictureSize: z.object({ width: z.number(), height: z.number() }).optional(),
   memoryCatchUp: z.object({ days: z.number(), lines: z.number() }),
   /** External Agents (wiring 2026-12-08): present (`true`) only while the site accepts new ones (`EXTERNAL.enabled`) — the entry 接入 shows by it. */
   external: z.literal(true).optional(),
@@ -82,6 +87,12 @@ function siteMedia(site: { id: string; model: string }): Omit<Abilities, "report
  * model is configured), that the site offers web search (`webSearchAvailable`, only when it does) and about what a search costs (`webSearchPoints`), and how far back turning an Agent's memory on again may look (`memoryCatchUp`: `MEMORY.catchUpDays`
  * and `MEMORY.catchUpLines`, what the question under 记忆 says).
  */
+/** `1536x1024` as the page reads it: `{ width: 1536, height: 1024 }`. */
+const pictureSizeOf = (size: Config["images"]["model"]["size"]): { width: number; height: number } => {
+  const [width, height] = size.split("x").map(Number) as [number, number];
+  return { width, height };
+};
+
 export function registerModelRoutes(app: FastifyInstance): void {
   const { config } = app.deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
@@ -124,6 +135,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
               picturePoints: aboutPoints(app.deps.pictures.quote.pointsMicro),
               pictureModel: config.images.model.label,
               pictureVendor: config.images.model.vendor,
+              pictureSize: pictureSizeOf(config.images.model.size),
             }
           : {}),
         // How far back turning an Agent's memory on again may look (memory/catchup.ts): what its question says.

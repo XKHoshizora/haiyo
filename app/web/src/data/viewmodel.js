@@ -1715,6 +1715,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     picturePoints: typeof model.picturePoints === "string" ? model.picturePoints : null,
     pictureModel: typeof model.pictureModel === "string" ? model.pictureModel : null,
     pictureVendor: typeof model.pictureVendor === "string" ? model.pictureVendor : null,
+    // The size every picture is asked for (`GET /api/models` `pictureSize`), the shape of a picture's waiting box; null: not said.
+    pictureSize: model.pictureSize ?? null,
     // What one reply to someone else on my own key counts toward my one number (`GET /api/models` `othersOwnKeyPoints`); null: not said.
     othersOwnKeyPoints: typeof model.othersOwnKeyPoints === "string" ? model.othersOwnKeyPoints : null,
     /** {days, lines}: how far back turning an Agent's memory on again looks, as the site says; null when not said. */

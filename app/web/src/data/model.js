@@ -2329,6 +2329,9 @@ export function applyModels(state, answer) {
   const picturesAvailable = answer.picturesAvailable === true;
   const picturePoints = picturesAvailable && typeof answer.picturePoints === "string" && /^\d{1,9}(\.\d)?$/.test(answer.picturePoints) ? answer.picturePoints : null;
   const named = (v) => (picturesAvailable && typeof v === "string" && v.trim() !== "" ? v : null);
+  // The size every picture is asked for (the site's), for a picture's waiting box: whole pixels, or null (an older service says none).
+  const size = answer.pictureSize;
+  const pictureSize = picturesAvailable && size && typeof size === "object" && whole(size.width) && whole(size.height) ? { width: size.width, height: size.height } : null;
   return {
     ...state,
     siteModels,
@@ -2342,5 +2345,6 @@ export function applyModels(state, answer) {
     picturePoints,
     pictureModel: named(answer.pictureModel),
     pictureVendor: named(answer.pictureVendor),
+    pictureSize,
   };
 }

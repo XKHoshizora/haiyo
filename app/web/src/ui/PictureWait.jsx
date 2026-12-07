@@ -14,13 +14,13 @@ import { useGrowOnSize } from "./useGrowOnSize.js";
 
 /**
  * The box of a picture being drawn, where it will land (StreamBubble: above the reply's words, as the stored reply has its picture): the
- * site picture's shape at a picture's size (ui/pictureTiming.js `waitBoxSize`), the loader of drawing `drawKey` in it, and under it
+ * site picture's shape at a picture's size (`shape`: the site's picture size; ui/pictureTiming.js `waitBoxSize`), the loader of drawing `drawKey` in it, and under it
  * `status` — the drawing's stage and the time it has drawn (`{ label, after }`: the words, then 12 秒). `failed`: the drawing ended without a picture — the
  * failed card, in the same box (also a stored reply's, pages/Messages.jsx): read in place by the loader's own name (图片。没画成), while a
  * box that waits is hidden from assistive technology (its stage line says it).
  */
-export function PictureWaitBox({ drawKey, status = null, failed = false }) {
-  const [size] = useState(() => waitBoxSize(window.innerWidth));
+export function PictureWaitBox({ drawKey, shape = null, status = null, failed = false }) {
+  const [size] = useState(() => waitBoxSize(window.innerWidth, shape));
   // (It came after the list was laid out: a list at its newest message stays there.)
   useGrowOnSize(size.width, size.height);
   const aspect = `${size.width} / ${size.height}`;
@@ -42,13 +42,13 @@ export function PictureWaitBox({ drawKey, status = null, failed = false }) {
 
 /**
  * A picture's arrival (`arrives`: the key of the drawing whose box the reader watched, read when it is first shown — ChatView decided
- * it; null: none): `waiting` — it holds the box's place and shape (`size`), the drawing's loader over it (`key`), until `img` is decoded;
+ * it; null: none): `waiting` — it holds the box's place and shape (`size`, of the site's picture size `shape`), the drawing's loader over it (`key`), until `img` is decoded;
  * then `onDecoded(img)` (its own box is measured) and `revealing` — the loader is handed the picture (`result`) and develops it in that
  * box; when it is done (`done()`, the loader's) the picture has settled (phase null: the loader gone, the picture as any other). A
  * picture that cannot be decoded, or that is decoded in a hidden tab, settles at once.
  */
-export function usePictureArrival(arrives, img, onDecoded) {
-  const [arrival, setArrival] = useState(() => (arrives ? { phase: "waiting", key: arrives, size: waitBoxSize(window.innerWidth), result: null } : null));
+export function usePictureArrival(arrives, img, onDecoded, shape = null) {
+  const [arrival, setArrival] = useState(() => (arrives ? { phase: "waiting", key: arrives, size: waitBoxSize(window.innerWidth, shape), result: null } : null));
   const phase = arrival?.phase ?? null;
   useEffect(() => {
     if (phase !== "waiting") return undefined;

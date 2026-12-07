@@ -33,12 +33,15 @@ afterEach(() => {
   forgetRevealed(R1);
 });
 
-async function openChat(messages = BASE) {
+/** The models answer of a site that draws pictures of `width` × `height` (`pictureSize`, the site's). */
+const drawing = (width, height) => ({ ...MODELS, picturesAvailable: true, picturePoints: "6", pictureModel: "画图模型", pictureVendor: "OpenAI", pictureSize: { width, height } });
+
+async function openChat(messages = BASE, models = MODELS) {
   const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
   const record = agentOf(AG1, { model: { source: "site", id: "free-1" } });
   const app = await openApp({
     sync: () => syncOf([agentConv(A1, AG1, { lastSeq, readSeq: lastSeq })], messages, [...PRINCIPALS, agentPrincipal()]),
-    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => MODELS },
+    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => models },
     api: { listProviders: vi.fn(async () => ({ providers: [] })) },
   });
   await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
@@ -297,6 +300,58 @@ describe("while a picture is drawn", () => {
     expect(box().hasAttribute("data-failed")).toBe(true);
     expect(loaders).toHaveLength(2);
     expect(told(loaders[1])).toEqual(["start", "fail"]);
+  });
+
+  it("the box takes the site's picture size from its first frame — each of the three — and the picture that lands in it moves nothing", async () => {
+    // (The picture decoded at the size it was asked for: jsdom decodes nothing, so its natural size is given.)
+    let natural = { width: 1024, height: 1024 };
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockImplementation(() => natural.width);
+    vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockImplementation(() => natural.height);
+    const shapes = [
+      [1024, 1024, "280px", "280 / 280"],
+      [1536, 1024, "280px", "280 / 187"],
+      [1024, 1536, "213px", "213 / 320"],
+    ];
+    for (const [n, [width, height, boxWidth, aspect]] of shapes.entries()) {
+      natural = { width, height };
+      const { transport } = await openChat(BASE, drawing(width, height));
+      R1 = `00000000-0000-4000-8000-0000000e09${n}0`;
+      await runPush(transport);
+      await runPush(transport, { activity: "image" });
+      await elapse(1000);
+      expect([box().style.width, box().querySelector(".picture-frame").style.aspectRatio]).toEqual([boxWidth, aspect]);
+      expect(box().querySelector(".picture-loader").style.getPropertyValue("--ail-aspect")).toBe(aspect);
+      await runPush(transport, { activity: "picture" });
+      // (Watched long enough for the picture to develop in it.)
+      await elapse(2000);
+      await push(transport, { type: "message", message: wire(A1, 3, AG1, "画好了。", { attachment: still(5) }) });
+      const figure = stored(3).querySelector("figure.attachment-image");
+      // Waiting for its decoding, developing, and settled: the same box all along.
+      expect([figure.style.width, figure.querySelector(".image-open").style.aspectRatio]).toEqual([boxWidth, aspect]);
+      await flush();
+      expect(figure.getAttribute("data-arrival")).toBe("revealing");
+      expect([figure.style.width, figure.querySelector(".image-open").style.aspectRatio]).toEqual([boxWidth, aspect]);
+      await act(() => loaders.at(-1).finish());
+      expect(figure.hasAttribute("data-arrival")).toBe(false);
+      expect([figure.style.width, figure.querySelector(".image-open").style.aspectRatio]).toEqual([boxWidth, aspect]);
+      cleanup();
+      forgetRevealed(R1);
+    }
+  });
+
+  it("a site that does not say its picture size (an older service): today's square box, and a picture of another shape takes its own", async () => {
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockImplementation(() => 1536);
+    vi.spyOn(HTMLImageElement.prototype, "naturalHeight", "get").mockImplementation(() => 1024);
+    const { transport } = await openChat();
+    await runPush(transport);
+    await runPush(transport, { activity: "image" });
+    await elapse(1000);
+    expect(box().querySelector(".picture-frame").style.aspectRatio).toBe("280 / 280");
+    await runPush(transport, { activity: "picture" });
+    await elapse(2000);
+    await push(transport, { type: "message", message: wire(A1, 3, AG1, "画好了。", { attachment: still(6) }) });
+    await flush();
+    expect(stored(3).querySelector(".image-open").style.aspectRatio).toBe("280 / 187");
   });
 
   it("a picture already in history is simply there", async () => {
