@@ -2,7 +2,8 @@
 // External Agents (design 2026-12-01 revision 4, §8.1; wiring 2026-12-08 §3 "For the owner", task W1): the connect card against the routes
 // of the service's agents/external/contracts.ts — (1) Claude Code, the only product of `V1_PRODUCTS`, gets a code; (2) the ONE line to run on
 // the computer, with a copy button; (3) once a connector claimed the code, the machine's name and the same six digits, 确认 sends `check`;
-// then the profile, what the Agent may answer (`FORMS`: 仅主人 on a subscription), the owner's notice, and the test turn: 可回复, or why not
+// then the profile, what the Agent may answer (`FORMS`: 全部功能 on a subscription since 2026-12-07, others' calls first a 留言), the owner's
+// notice, and the test turn: 可回复, or why not
 // and what to do. Over a double of the routes (`routes`), answered in the contracts' shapes.
 import "./markdown-ready.js";
 import React from "react";
@@ -310,7 +311,7 @@ describe("pairing an Agent that exists again (重新连接)", () => {
 });
 
 describe("the profile, what it may answer, the notice, the test turn", () => {
-  it("a subscription, 仅主人: the Agent made with exactly what creation takes; the test turn waiting, then 可回复", async () => {
+  it("a subscription, 全部功能: what that means said plainly; the Agent made with exactly what creation takes; the test turn waiting, then 可回复", async () => {
     const d = openCard(double({ tests: [{ state: "waiting", code: null }, { state: "waiting", code: null }, { state: "answered", code: null }] }));
     await toPaired(d);
     // (The profile asks for nothing creation does not take: no memory switches.)
@@ -319,13 +320,19 @@ describe("the profile, what it may answer, the notice, the test turn", () => {
     await until(() => expect(text()).toContain("能回复谁"));
     // (No billing question: Claude Code is offered on a subscription only in this version.)
     expect(text()).not.toContain("用什么付费");
-    expect(text()).toContain("仅主人");
-    expect(text()).toContain("暂时只回复主人：还没能确认 代码助手 不会读到你电脑上的私人设置。");
-    expect(text()).toContain(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic"));
-    // (Said plainly: who can make it speak, and who reads its reply in a group — and that others' words there go with it.)
-    expect(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic")).toContain("只有你能让 代码助手 回复");
-    expect(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic")).toContain("群里的人都能看到");
-    expect(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic")).not.toContain("只回复你");
+    expect(text()).toContain("全部功能");
+    // (Not the reduced form's words: neither 仅主人 nor its line, nor what 仅主人 means.)
+    expect(text()).not.toContain("仅主人");
+    expect(text()).not.toContain("暂时只回复主人");
+    expect(text()).not.toContain(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic"));
+    const how = CONNECT_COPY.fullHow("代码助手", "Claude Code", "Anthropic");
+    expect(text()).toContain(how);
+    // (§8.2 said plainly, by the Agent's name: the owner answered at once; anyone else first a 留言, answered once the owner agrees; why.)
+    expect(how).toContain("你找 代码助手，代码助手 直接回复。");
+    expect(how).toContain("别人找 代码助手（在群里 @代码助手，或单独给 代码助手 发消息），会先给你留言");
+    expect(how).toContain("同意后，代码助手 再回复。");
+    expect(how).toContain("Anthropic 不允许把订阅给别人用，违反可能被封号。");
+    expect(how).not.toContain("它");
     press("下一步");
     await until(() => expect(text()).toContain(CONNECT_COPY.connected("代码助手", "Claude Code", "Anthropic")));
     expect(d.sent.some(([k]) => k === "create")).toBe(false);
