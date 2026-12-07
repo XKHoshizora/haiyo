@@ -2871,6 +2871,18 @@ export class DbAgentPort implements AgentPort {
         try {
           billing = (await admitExternal(t, config, run.id, agent, errand, () => new Date())).billing;
         } catch (err) {
+          // (Slice A, A4: as `begin`'s, R5 D12) Y's report refused for A's share or B's one number never ends the errand again: it ends HERE,
+          // `failed no_quota`, its refusal recorded on its obligation (`no_summary_b`, engine.ts `reportEnded`), nothing offered.
+          const targetReport =
+            errand !== null &&
+            state.errand_step === "report" &&
+            (state.errand_report === "final" || state.errand_report === "late") &&
+            run.agentId === errand.targetId &&
+            errand.ownerId !== errand.targetOwnerId;
+          if (targetReport && (err instanceof AskerRefused || err instanceof OthersLimit)) {
+            this.deps.log.info({ metric: err instanceof AskerRefused ? "errand_per_asker_refused" : "others_limit_refused", at: "admission" }, "errand report: refused at admission; no summary for B");
+            return ended({ end: { status: "failed", error: "no_quota" } as RunEnd });
+          }
           const refusal = await this.admissionRefused(t, run, agent, state, errand, err, "queued");
           if (refusal === null) throw err;
           await settleWaitingRun(t, run.id);
