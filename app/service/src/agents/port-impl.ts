@@ -728,16 +728,20 @@ export function carriedMaterial(told: boolean, messages: ReadonlyArray<{ parts: 
  */
 /**
  * Key billing, a run's end (the controller's ruling of 2026-12-08, after the review of the errands page): an external run launched on the
- * KEY with a budget (`external_launch` `key`, `external_budget_micro`: a stranger's words, hub.ts `offer`) whose product was started
- * (`accepted_at`: the connector starts it only on `run.accepted`) and that ends with NO cost reported counts its budget — the most that
- * launch was allowed to spend of its owner's one number for others — never the 6-point nominal: a launch killed at its reply time, by an
+ * KEY with a budget (`external_launch` `key`, `external_budget_micro`: a stranger's words, hub.ts `offer`) whose product SHOWED it had
+ * the run (`progressed`, fix wave W3: `accepted_at` is written before the connector even receives `run.accepted`, so a socket drop there
+ * starts nothing — the evidence is the connector's first heartbeat naming the run after acceptance, which it sends only for a run it
+ * started, or any frame of the run but a failure saying the product never got the message; hub.ts `heartbeat`, `arrived`, `reportCost`)
+ * and that ends with NO cost reported counts its budget — the most that launch was allowed to spend of its owner's one number for
+ * others — never the 6-point nominal: a launch killed at its reply time, by an
  * interjection, a 停止, a 断开, a lost lease, or one whose answer came after its lease was lost (answered `run.stale`, which writes
  * nothing), would otherwise spend the owner's key uncounted. A reported cost is written before its frame's end, under the fence
  * (hub.ts `reportCost`), so this keeps it. Spliced into the ONE end statement of an external run (`recordIn` with `external`), never an
- * in-site one; a run that was never accepted (an end from `queued`) and a run with no budget are unchanged.
+ * in-site one; a run that was never accepted, or shown started, and a run with no budget are unchanged (the nominal). A late frame of the
+ * same offer that reports a cost replaces a charge still exactly the budget (hub.ts `lateCost`).
  */
 const KEY_COST_AT_END =
-  ", external_cost_micro = coalesce(r.external_cost_micro, case when r.external_launch = 'key' and r.accepted_at is not null and r.source = 'external' then r.external_budget_micro end)";
+  ", external_cost_micro = coalesce(r.external_cost_micro, case when r.external_launch = 'key' and r.progressed and r.source = 'external' then r.external_budget_micro end)";
 
 function recorded(end: RunEnd, s: { posted: boolean; interrupted: Interruption | null; social: boolean; agent: AgentRow; removed: boolean }): RunEnd {
   if (s.posted) return end.status === "stopped" ? end : { status: "done" };

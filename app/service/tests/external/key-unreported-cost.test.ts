@@ -114,8 +114,11 @@ const runOf = async (id: string) =>
   )[0]!;
 const used = (p: Placed) => othersUseToday(db, app.deps.config, p.owner.id, new Date());
 
-/** Run `id` offered on a fresh socket and accepted: the hub, the socket, its offer frame. */
-async function running(id: string, p: Placed) {
+/**
+ * Run `id` offered on a fresh socket and accepted — and, unless `heartbeat` is false, named by the connector's first heartbeat after it (fix
+ * wave W3: the evidence that its product was started). The hub, the socket, its offer frame.
+ */
+async function running(id: string, p: Placed, o: { heartbeat?: boolean } = {}) {
   const { hub, port } = world();
   const s = await socketOf(p.connection);
   hub.attach(s);
@@ -124,11 +127,12 @@ async function running(id: string, p: Placed) {
   expect(offer).toBeDefined();
   await hub.accept(s, { offerId: offer.offerId });
   expect((await runOf(id)).status).toBe("running");
+  if (o.heartbeat !== false) await hub.heartbeat(s, [{ offerId: offer.offerId }]);
   return { hub, port, s, offer };
 }
 
 describe("a key launch with a budget that ends with no cost reported counts its budget", () => {
-  it("killed at its reply time (the sweep): counted at its budget; the answer that comes after is run.stale and counts nothing more", async () => {
+  it("killed at its reply time (the sweep): counted at its budget; the answer that comes after is run.stale, its reported cost replacing the budget (W3: it can only go down)", async () => {
     const p = await placed();
     const id = await visitorRun(p);
     const { hub, s, offer } = await running(id, p);
@@ -139,13 +143,13 @@ describe("a key launch with a budget that ends with no cost reported counts its 
     expect(await runOf(id)).toMatchObject({ status: "failed", error: "agent_no_answer", cost: budget });
     expect(s.frames).toContainEqual({ type: "run.cancel", offerId: offer.offerId, reason: "timeout" });
     expect(await used(p)).toBe(BigInt(budget));
-    await hub.result(s, { offerId: offer.offerId }, "迟到的回答", false, { seen: "key", costUsd: 0.001 });
+    await hub.result(s, { offerId: offer.offerId }, "迟到的回答", false, { seen: "key", costUsd: 0.01 });
     expect(s.frames.at(-1)).toEqual({ type: "run.stale", offerId: offer.offerId });
-    expect((await runOf(id)).cost).toBe(budget);
-    expect(await used(p)).toBe(BigInt(budget));
+    expect((await runOf(id)).cost).toBe(usdToMicro(0.01).toString());
+    expect(await used(p)).toBe(usdToMicro(0.01));
   });
 
-  it("its lease lost, then its answer arrives: agent_lost at its budget; the late result (cost and all) is run.stale — never budget + cost", async () => {
+  it("its lease lost, then its answer arrives: agent_lost at its budget; the late result is run.stale and its cost REPLACES the budget once — never budget + cost, never up again (W3)", async () => {
     const p = await placed();
     const id = await visitorRun(p);
     const { hub, s, offer } = await running(id, p);
@@ -153,14 +157,17 @@ describe("a key launch with a budget that ends with no cost reported counts its 
     await db.query("update agent_runs set lease_until = now() - interval '1 second' where id = $1", [id]);
     await hub.sweep();
     expect(await runOf(id)).toMatchObject({ status: "failed", error: "agent_lost", cost: budget });
+    // A frame naming another attempt of the run changes nothing.
+    await hub.result(s, { offerId: offer.offerId, attempt: 2 }, "别的一次", false, { seen: "key", costUsd: 0.001 });
+    expect((await runOf(id)).cost).toBe(budget);
     await hub.result(s, { offerId: offer.offerId }, "迟到的回答", false, { seen: "key", costUsd: 0.05 });
-    await hub.failed(s, { offerId: offer.offerId }, "cancelled", { costUsd: 0.05 });
+    await hub.failed(s, { offerId: offer.offerId }, "cancelled", { costUsd: 0.01 });
     expect(s.frames.slice(-2)).toEqual([
       { type: "run.stale", offerId: offer.offerId },
       { type: "run.stale", offerId: offer.offerId },
     ]);
-    expect((await runOf(id)).cost).toBe(budget);
-    expect(await used(p)).toBe(BigInt(budget));
+    expect((await runOf(id)).cost).toBe(usdToMicro(0.05).toString());
+    expect(await used(p)).toBe(usdToMicro(0.05));
   });
 
   it("an interjection: the product's own last cost, when it said one before the kill, is kept; when it said none, the lease's end counts the budget", async () => {
@@ -183,6 +190,16 @@ describe("a key launch with a budget that ends with no cost reported counts its 
     await db.query("update agent_runs set interrupted = 'owner_spoke', lease_until = now() - interval '1 second' where id = $1", [none]);
     await b.hub.sweep();
     expect(await runOf(none)).toMatchObject({ status: "cancelled", error: "owner_spoke", cost: budget });
+  });
+
+  it("accepted, but the product never shown started (no heartbeat named it: the socket dropped as run.accepted went out): its lost lease counts the nominal, never the budget (W3)", async () => {
+    const p = await placed();
+    const id = await visitorRun(p);
+    const { hub } = await running(id, p, { heartbeat: false });
+    await db.query("update agent_runs set lease_until = now() - interval '1 second' where id = $1", [id]);
+    await hub.sweep();
+    expect(await runOf(id)).toMatchObject({ status: "failed", error: "agent_lost", cost: null });
+    expect(await used(p)).toBe(OWN_KEY_NOMINAL_MICRO);
   });
 
   it("停止 racing the product's own kill report (fix wave W4): the `cancelled` report writes its cost only, and the run ends `stopped` — never agent_error with 重试", async () => {
