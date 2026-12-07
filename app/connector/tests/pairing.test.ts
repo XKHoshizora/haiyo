@@ -109,17 +109,51 @@ describe("the key's store", () => {
     const store = new FileKeyStore(dir);
     const k = stored();
     store.save(k);
-    const back = store.load(k.site)!;
-    assert.equal(back.connectionId, k.connectionId);
-    assert.equal(back.generation, 2);
-    assert.equal(publicKeyOf(back.privateKey), publicKeyOf(k.privateKey));
-    assert.equal(store.load("https://other.example"), null);
+    const [back, ...more] = store.load(k.site);
+    assert.equal(more.length, 0);
+    assert.equal(back!.connectionId, k.connectionId);
+    assert.equal(back!.generation, 2);
+    assert.equal(publicKeyOf(back!.privateKey), publicKeyOf(k.privateKey));
+    assert.deepEqual(store.load("https://other.example"), []);
     const names = readdirSync(dir);
     assert.equal(names.length, 1);
     if (process.platform !== "win32") assert.equal(statSync(join(dir, names[0]!)).mode & 0o777, 0o600);
     // The file holds the key and its binding, never a token or a code.
     const text = readFileSync(join(dir, names[0]!), "utf8");
     assert.ok(!/ABCD2345|token/i.test(text));
+  });
+
+  it("keeps a key per site AND connection: pairing a second Agent on this computer does not orphan the first; a re-pair of one connection replaces only its own (review #5)", () => {
+    const dir = join(tempDir("hy-data-"), "haiyo-connect");
+    dirs.push(dir);
+    const kept: Record<string, string> = {};
+    const run: CommandRunner = (_cmd, args, input) => {
+      const account = args.includes("-a") ? args[args.indexOf("-a") + 1]! : args.at(-1)!;
+      if (input !== undefined) {
+        const m = /-a (\S+) -w (\S+)/.exec(input);
+        if (m) kept[m[1]!] = m[2]!;
+        else kept[account] = input.trim();
+        return { ok: true, stdout: "" };
+      }
+      return kept[account] === undefined ? { ok: false, stdout: "" } : { ok: true, stdout: `${kept[account]}\n` };
+    };
+    for (const store of [new FileKeyStore(dir), new KeychainStore("darwin", run), new KeychainStore("linux", run)]) {
+      const a = stored();
+      const b = { ...stored(), connectionId: "20000000-0000-4000-8000-000000000002", generation: 1 };
+      store.save(a);
+      store.save(b);
+      const both = store.load(a.site);
+      assert.deepEqual(both.map((k) => k.connectionId), [a.connectionId, b.connectionId]);
+      assert.equal(publicKeyOf(both[0]!.privateKey), publicKeyOf(a.privateKey));
+      assert.equal(publicKeyOf(both[1]!.privateKey), publicKeyOf(b.privateKey));
+      const a2 = { ...a, generation: 3, privateKey: newKey() };
+      store.save(a2);
+      const after = store.load(a.site);
+      assert.deepEqual(after.map((k) => [k.connectionId, k.generation]), [[a.connectionId, 3], [b.connectionId, 1]]);
+      assert.equal(publicKeyOf(after[0]!.privateKey), publicKeyOf(a2.privateKey));
+      assert.deepEqual(store.load("https://other.example"), []);
+      for (const k of Object.keys(kept)) delete kept[k];
+    }
   });
 
   it("the keychain: the secret travels on stdin, never in a command's argv", () => {
@@ -135,7 +169,7 @@ describe("the key's store", () => {
       const store = new KeychainStore(platform, run);
       const k = stored();
       store.save(k);
-      const back = store.load(k.site)!;
+      const back = store.load(k.site)[0]!;
       assert.equal(publicKeyOf(back.privateKey), publicKeyOf(k.privateKey));
       const secret = calls.find((c) => c.input !== undefined)!.input!;
       for (const c of calls) for (const a of c.args) assert.ok(!secret.includes(a) || a.length < 20, `argv carries no secret (${c.cmd})`);

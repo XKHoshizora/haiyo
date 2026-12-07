@@ -17,28 +17,45 @@ export interface StoredKey {
   generation: number;
   privateKey: KeyObject;
 }
+/**
+ * Keys are kept per site AND connection (review #5): every pairing makes a new key for a new connection, and pairing a second Agent on
+ * this computer must not orphan the first. `save` replaces only the key of the same connection; `load` gives every key kept for the
+ * site, in the order they were first saved.
+ */
 export interface KeyStore {
   save(k: StoredKey): void;
-  load(site: string): StoredKey | null;
+  load(site: string): StoredKey[];
 }
 
 export const newKey = (): KeyObject => generateKeyPairSync("ed25519").privateKey;
 /** The raw 32 bytes of the public key, base64 — as pairing sends it and the site stores it (`external_connections.public_key`). */
 export const publicKeyOf = (k: KeyObject): string => createPublicKey(k).export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
 
-/** One key as stored: JSON of the binding and the PKCS#8 key, base64 (one line: no quoting anywhere). */
-function encode(k: StoredKey): string {
-  const der = k.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64");
-  return Buffer.from(JSON.stringify({ site: k.site, connectionId: k.connectionId, generation: k.generation, key: der }), "utf8").toString("base64");
+type Entry = { connectionId: string; generation: number; key: string };
+/** A site's keys as stored: JSON of the site and each connection's binding and PKCS#8 key, base64 (one line: no quoting anywhere). */
+function encode(site: string, keys: readonly StoredKey[]): string {
+  const entries: Entry[] = keys.map((k) => ({ connectionId: k.connectionId, generation: k.generation, key: k.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64") }));
+  return Buffer.from(JSON.stringify({ site, keys: entries }), "utf8").toString("base64");
 }
-function decode(text: string, site: string): StoredKey | null {
+/** The keys kept for `site` (an entry of the earlier one-key shape is read as one key); anything unreadable is no key. */
+function decode(text: string, site: string): StoredKey[] {
   try {
-    const o = JSON.parse(Buffer.from(text.trim(), "base64").toString("utf8")) as { site: string; connectionId: string; generation: number; key: string };
-    if (o.site !== site || typeof o.connectionId !== "string" || !Number.isSafeInteger(o.generation)) return null;
-    return { site: o.site, connectionId: o.connectionId, generation: o.generation, privateKey: createPrivateKey({ key: Buffer.from(o.key, "base64"), format: "der", type: "pkcs8" }) };
+    const o = JSON.parse(Buffer.from(text.trim(), "base64").toString("utf8")) as { site: string; keys?: Entry[] } & Partial<Entry>;
+    if (o.site !== site) return [];
+    const entries: Array<Partial<Entry>> = Array.isArray(o.keys) ? o.keys : [o];
+    return entries.flatMap((e) =>
+      typeof e.connectionId === "string" && Number.isSafeInteger(e.generation) && typeof e.key === "string"
+        ? [{ site, connectionId: e.connectionId, generation: e.generation!, privateKey: createPrivateKey({ key: Buffer.from(e.key, "base64"), format: "der", type: "pkcs8" }) }]
+        : [],
+    );
   } catch {
-    return null;
+    return [];
   }
+}
+/** `kept` with `k` in it: the same connection's key replaced in its place, a new connection's appended. */
+function withKey(kept: readonly StoredKey[], k: StoredKey): StoredKey[] {
+  const i = kept.findIndex((x) => x.connectionId === k.connectionId);
+  return i < 0 ? [...kept, k] : kept.map((x, j) => (j === i ? k : x));
 }
 /** A site's entry name: a digest of its origin (no URL characters in a file name or a keychain field). */
 const entryOf = (site: string): string => createHash("sha256").update(site).digest("hex").slice(0, 16);
@@ -62,13 +79,13 @@ export class FileKeyStore implements KeyStore {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const file = this.file(k.site);
     const tmp = `${file}.new`;
-    writeFileSync(tmp, encode(k), { mode: 0o600 });
+    writeFileSync(tmp, encode(k.site, withKey(this.load(k.site), k)), { mode: 0o600 });
     chmodSync(tmp, 0o600);
     renameSync(tmp, file);
   }
-  load(site: string): StoredKey | null {
+  load(site: string): StoredKey[] {
     const file = this.file(site);
-    return existsSync(file) ? decode(readFileSync(file, "utf8"), site) : null;
+    return existsSync(file) ? decode(readFileSync(file, "utf8"), site) : [];
   }
 }
 
@@ -90,7 +107,7 @@ export class KeychainStore implements KeyStore {
     this.run = run;
   }
   save(k: StoredKey): void {
-    const secret = encode(k);
+    const secret = encode(k.site, withKey(this.load(k.site), k));
     const account = entryOf(k.site);
     const r =
       this.platform === "darwin"
@@ -98,13 +115,13 @@ export class KeychainStore implements KeyStore {
         : this.run("secret-tool", ["store", `--label=${SERVICE}`, "service", SERVICE, "account", account], secret);
     if (!r.ok) throw new Error("keychain: the key could not be stored");
   }
-  load(site: string): StoredKey | null {
+  load(site: string): StoredKey[] {
     const account = entryOf(site);
     const r =
       this.platform === "darwin"
         ? this.run("/usr/bin/security", ["find-generic-password", "-s", SERVICE, "-a", account, "-w"])
         : this.run("secret-tool", ["lookup", "service", SERVICE, "account", account]);
-    return r.ok && r.stdout.trim() !== "" ? decode(r.stdout, site) : null;
+    return r.ok && r.stdout.trim() !== "" ? decode(r.stdout, site) : [];
   }
 }
 
@@ -129,7 +146,8 @@ export function keyStore(platform: NodeJS.Platform = process.platform, run: Comm
       }
     },
     load(site) {
-      return chain.load(site) ?? file.load(site);
+      const kept = chain.load(site);
+      return kept.length > 0 ? kept : file.load(site);
     },
   };
 }

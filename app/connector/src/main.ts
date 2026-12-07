@@ -27,8 +27,8 @@ export interface MainIo {
   store: KeyStore;
   platform: NodeJS.Platform;
   findClaude(): Binary | null;
-  /** Stays connected until the window closes or the connection ends; the program's exit code. */
-  connect(o: { site: string; key: StoredKey; binary: Binary; model: string }): Promise<number>;
+  /** Stays connected (each key its own connection) until the window closes or every connection ends; the program's exit code. */
+  connect(o: { site: string; keys: StoredKey[]; binary: Binary; model: string }): Promise<number>;
   pollEveryMs?: number;
 }
 
@@ -89,9 +89,10 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   if (binary === null) return io.print(SAY.noClaude), 1;
 
   if (args.code === undefined) {
-    const key = io.store.load(site);
-    if (key === null) return io.print(SAY.notPaired), 1;
-    return io.connect({ site, key, binary, model });
+    // Every Agent paired on this computer with this site (one key per connection — review #5): all of them come back online.
+    const keys = io.store.load(site);
+    if (keys.length === 0) return io.print(SAY.notPaired), 1;
+    return io.connect({ site, keys, binary, model });
   }
 
   const code = args.code;
@@ -107,7 +108,8 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   const key: StoredKey = { site, connectionId: state.connectionId, generation: state.generation, privateKey };
   io.store.save(key);
   io.print(SAY.confirmed);
-  return io.connect({ site, key, binary, model });
+  // Only the key just paired: an Agent paired earlier may be online in another window (connecting it here would take it over).
+  return io.connect({ site, keys: [key], binary, model });
 }
 
 const ON_LINE = {
@@ -119,46 +121,58 @@ const ON_LINE = {
   tooOld: "这个 haiyo-connect 版本太旧了，请换成新版本再运行。",
   selfCheck: "Claude Code 的启动检查没有通过，这次没有回复，消息也没有交给 Claude Code。请确认 Claude Code 是正常安装的版本。",
   stopped: "已停止，你的 Agent 现在不在线。",
+  /** One of several connections of this window ended; the others go on (review #5: several Agents paired on this computer). */
+  oneEnded: "这个窗口里有一个 Agent 的连接停止了（被另一个 haiyo-connect 窗口接管，或在网页上断开、重新连接过）。其他 Agent 照常在线；要再连接那个 Agent，请在 Haiyo 上重新点「连接 Agent」。",
 };
 
-/** Stays connected (the real program): the client with Claude Code, plain sentences on what happens; Ctrl+C stops it. */
+/**
+ * Stays connected (the real program): one client per kept key — each Agent paired on this computer has its own connection — all with
+ * Claude Code, plain sentences on what happens; Ctrl+C stops them all. The window ends when every connection has ended.
+ */
 export function connectForReal(print: (l: string) => void): MainIo["connect"] {
-  return ({ site, key, binary, model }) =>
+  return ({ site, keys, binary, model }) =>
     new Promise<number>((resolve) => {
       const u = new URL(site);
       const url = `${u.protocol === "https:" ? "wss:" : "ws:"}//${u.host}/api/connector/ws`;
-      let wasReady = false;
-      let away = false;
       const product = new ClaudeProduct({ binary, root: defaultRoot(), site, model });
-      const client = new ConnectorClient({
-        url,
-        key,
-        product,
-        version: VERSION,
-        onEvent: (e: ClientEvent) => {
-          if (e.type === "ready") {
-            print(wasReady ? ON_LINE.back : ON_LINE.ready);
-            wasReady = true;
-            away = false;
-          } else if (e.type === "socket_closed" && wasReady && !away) {
-            away = true;
-            if (e.code !== CLOSE.replaced && e.code !== CLOSE.unauthenticated && e.code !== CLOSE.upgradeRequired) print(ON_LINE.lost);
-          } else if (e.type === "run_failed" && e.code === "self_check_failed") {
-            print(ON_LINE.selfCheck);
-          } else if (e.type === "stopped") {
-            print(e.code === CLOSE.replaced ? ON_LINE.replaced : e.code === CLOSE.upgradeRequired ? ON_LINE.tooOld : ON_LINE.revoked);
-            resolve(1);
-          }
-        },
+      let everReady = false;
+      let live = keys.length;
+      const clients = keys.map((key) => {
+        let wasReady = false;
+        let away = false;
+        return new ConnectorClient({
+          url,
+          key,
+          product,
+          version: VERSION,
+          onEvent: (e: ClientEvent) => {
+            if (e.type === "ready") {
+              if (!everReady) print(ON_LINE.ready);
+              else if (away) print(ON_LINE.back);
+              everReady = wasReady = true;
+              away = false;
+            } else if (e.type === "socket_closed" && wasReady && !away) {
+              away = true;
+              if (e.code !== CLOSE.replaced && e.code !== CLOSE.unauthenticated && e.code !== CLOSE.upgradeRequired) print(ON_LINE.lost);
+            } else if (e.type === "run_failed" && e.code === "self_check_failed") {
+              print(ON_LINE.selfCheck);
+            } else if (e.type === "stopped") {
+              live -= 1;
+              if (live > 0) return print(ON_LINE.oneEnded);
+              print(e.code === CLOSE.replaced ? ON_LINE.replaced : e.code === CLOSE.upgradeRequired ? ON_LINE.tooOld : ON_LINE.revoked);
+              resolve(1);
+            }
+          },
+        });
       });
       const stop = (): void => {
-        client.stop();
+        for (const c of clients) c.stop();
         print(ON_LINE.stopped);
         resolve(0);
       };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
-      void client.start();
+      for (const c of clients) void c.start();
     });
 }
 

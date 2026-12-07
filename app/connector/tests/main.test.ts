@@ -11,10 +11,10 @@ import { pairingCheck } from "../src/protocol/pairing.ts";
 class MemoryStore implements KeyStore {
   kept = new Map<string, StoredKey>();
   save(k: StoredKey): void {
-    this.kept.set(k.site, k);
+    this.kept.set(`${k.site} ${k.connectionId}`, k);
   }
-  load(site: string): StoredKey | null {
-    return this.kept.get(site) ?? null;
+  load(site: string): StoredKey[] {
+    return [...this.kept.values()].filter((k) => k.site === site);
   }
 }
 
@@ -42,7 +42,7 @@ function io(o: { answers?: string[]; connect?: MainIo["connect"] } = {}) {
   const asked: string[] = [];
   const store = new MemoryStore();
   const answers = [...(o.answers ?? [])];
-  const connects: Array<{ site: string; key: StoredKey }> = [];
+  const connects: Array<{ site: string; keys: StoredKey[] }> = [];
   const value: MainIo = {
     print: (l) => printed.push(l),
     ask: async (q) => {
@@ -55,7 +55,7 @@ function io(o: { answers?: string[]; connect?: MainIo["connect"] } = {}) {
     connect:
       o.connect ??
       (async (c) => {
-        connects.push({ site: c.site, key: c.key });
+        connects.push({ site: c.site, keys: c.keys });
         return 0;
       }),
     pollEveryMs: 1,
@@ -79,9 +79,23 @@ describe("haiyo-connect", () => {
     assert.ok(!all.includes("ABCD2345"), "the code is never printed");
     assert.ok(!all.includes(s.claims[0]!.publicKey!));
     assert.ok(!all.includes("书房电脑"), "the machine's name is not echoed");
-    assert.equal(t.store.load(s.origin)!.connectionId, "20000000-0000-4000-8000-000000000001");
+    assert.deepEqual(t.store.load(s.origin).map((k) => k.connectionId), ["20000000-0000-4000-8000-000000000001"]);
     assert.deepEqual(t.connects.map((c) => c.site), [s.origin]);
     s.close();
+  });
+
+  it("pairing a second Agent on this computer keeps the first: the new window connects only the new key; a code-free start connects both (review #5)", async () => {
+    const state = { state: "confirmed", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1 };
+    const s = await site(state);
+    const t = io({ answers: ["pc", "pc"] });
+    assert.equal(await main(["--site", s.origin, "--code", "ABCD2345"], t.value), 0);
+    // The second Agent: another code, another connection, a new key — the same site.
+    state.connectionId = "20000000-0000-4000-8000-000000000002";
+    assert.equal(await main(["--site", s.origin, "--code", "WXYZ6789"], t.value), 0);
+    s.close();
+    assert.deepEqual(t.connects.at(-1)!.keys.map((k) => k.connectionId), ["20000000-0000-4000-8000-000000000002"], "only the new key in the pairing window");
+    assert.equal(await main(["--site", s.origin], t.value), 0);
+    assert.deepEqual(t.connects.at(-1)!.keys.map((k) => k.connectionId), ["20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002"]);
   });
 
   it("asks again for an empty or over-long name (60 characters, the site's own limit)", async () => {
@@ -121,6 +135,7 @@ describe("haiyo-connect", () => {
     t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
     assert.equal(await main(["--site", "https://haiyo.org/"], t.value), 0);
     assert.deepEqual(t.connects.map((c) => c.site), ["https://haiyo.org"]);
+    assert.equal(t.connects[0]!.keys.length, 1);
   });
 
   it("an invalid explicit --model is refused before pairing or connecting (never silently another paid model); omitted, the default (review #33)", async () => {
