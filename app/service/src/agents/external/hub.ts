@@ -13,7 +13,7 @@ import { asksOf, incomingErrands, launchBillingOf, type WaitingNotice, type With
 import { CHECK_FAILURES, CLOSE_REVOKED, type CancelReason, type HubControl, type IssueToken, type LaunchReport, type RenderRun, type RunOfferFrame } from "./contracts.ts";
 import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, type Product } from "./kind.ts";
-import { AGENT_ERROR, CAPPED, DEADLINES, KEY_REFUSED, leaveAsWaiting, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
+import { AGENT_ERROR, CAPPED, DEADLINES, KEY_REFUSED, leaveAsWaiting, postSecondsOf, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
 import { issueRunToken } from "./tokens.ts";
 import { project, renderEnvelope, waitingPassage, type Rendered } from "./view.ts";
 import { waitingForEnvelope } from "./waiting.ts";
@@ -573,7 +573,9 @@ export class ExternalHub implements HubControl {
 
   /**
    * A RESULT ARRIVED within its reply time (errands page D3, ruling R4), in ONE statement under the fence's condition: its reported cost
-   * written as `reportCost` writes it, and its reply deadline moved to at least `DEADLINES.postSeconds` from now — so the judge call its
+   * written as `reportCost` writes it, and its reply deadline moved to at least `postSecondsOf(JUDGE)` from now (fix wave W6: the judge's
+   * configured worst case plus a margin) but never past its acceptance + its reply time + that allowance (W5: a result re-sent on each new
+   * socket extends nothing more) — so the judge call its
    * post may make first (an errand turn's route, `postExternal`) cannot outlive the fence, and the sweep, which ends runs by their STORED
    * deadline (§2.4, ruling G), leaves it alone meanwhile; a restart changes nothing. The lease is still the connector's to keep (it
    * heartbeats a run whose result it holds until `run.done`). A frame that is stale moves and writes nothing.
@@ -581,11 +583,12 @@ export class ExternalHub implements HubControl {
   private async arrived(s: Session, ref: RunRef, costUsd: number | undefined): Promise<void> {
     await this.deps.db.query(
       `update agent_runs r
-          set deadline_at = greatest(r.deadline_at, clock_timestamp() + make_interval(secs => $8)), progressed = true,
+          set deadline_at = greatest(r.deadline_at, least(clock_timestamp() + make_interval(secs => $8), r.accepted_at + make_interval(secs => $9 + $8))),
+              progressed = true,
               external_cost_micro = case when $7::bigint is null then r.external_cost_micro else least($7::bigint, coalesce(r.external_budget_micro, $7::bigint)) end
          from external_agents xa join external_connections xc on xc.id = xa.connection_id
         where xa.agent_id = r.agent_id and r.source = 'external' and ${FENCED}`,
-      [...fenceParams(s, ref), costUsd === undefined ? null : usdToMicro(costUsd).toString(), DEADLINES.postSeconds],
+      [...fenceParams(s, ref), costUsd === undefined ? null : usdToMicro(costUsd).toString(), postSecondsOf(this.deps.config.judge), DEADLINES.replySeconds],
     );
   }
 

@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
+import type { JudgeConfig } from "../../config.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import type { Announced } from "../runs.ts";
@@ -31,12 +32,6 @@ export const DEADLINES = {
   leaseSeconds: 45,
   /** Local reply time, after acceptance. */
   replySeconds: 300,
-  /**
-   * A result that ARRIVED within its reply time may still be posted this long after its arrival (errands page D3, ruling R4): its post first
-   * asks the site's judge (an errand turn's route, one call bounded by `JUDGE.timeoutMs`), and the sweep must not end it meanwhile — so the
-   * arrival moves the stored deadline (hub.ts `arrived`), never a fence relaxed in memory.
-   */
-  postSeconds: 60,
   /** The owner's own run, bound, not done: after queueing. */
   ownHours: 12,
   /** Others' run on a key, not accepted: after queueing. */
@@ -46,6 +41,20 @@ export const DEADLINES = {
   /** A hosted run, claimed, not posted: after the claim (M1 writes it with its claim). */
   hostedClaimedMinutes: 10,
 } as const;
+
+/** Beyond the judge's worst case, what a post after its judge call is allowed (its own transaction, the database): seconds. */
+export const POST_MARGIN_SECONDS = 30;
+
+/**
+ * How long a result that ARRIVED within its reply time may still be posted after its arrival (errands page D3, ruling R4; fix wave W6):
+ * its post first asks the site's judge — an errand turn's route, one call that errands/judge.ts bounds by `timeoutMs` × the channels it
+ * may fall back across — and the sweep must not end it meanwhile, so the arrival moves the stored deadline (hub.ts `arrived`), never a
+ * fence relaxed in memory. Derived from the judge's CONFIGURED worst case plus `POST_MARGIN_SECONDS`, so a judged answer never loses its
+ * fence at that maximum; capped from the run's acceptance (fix wave W5: `replySeconds` + this).
+ */
+export const postSecondsOf = (judge: Pick<JudgeConfig, "timeoutMs" | "channels"> | null): number =>
+  // (No judge configured: no judge call is made — the route answers unsure at once — so the margin alone.)
+  (judge === null ? 0 : Math.ceil((judge.timeoutMs * Math.max(1, judge.channels.length)) / 1000)) + POST_MARGIN_SECONDS;
 
 /** How often the sweep runs (§2.4: every 30 s, and first at boot). */
 export const SWEEP_EVERY_MS = 30_000;

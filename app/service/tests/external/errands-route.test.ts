@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ExternalHub, type Session } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
+import { DEADLINES, POST_MARGIN_SECONDS, postSecondsOf } from "../../src/agents/external/sweep.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort } from "../../src/agents/port-impl.ts";
 import type { Config } from "../../src/config.ts";
@@ -181,6 +182,45 @@ describe("after commit, as the in-site post (R3)", () => {
     expect((await errandOf(th.errandId)).state).not.toBe("open");
     expect(w.logged.some((o) => o.metric === "errand_thread_turns")).toBe(true);
     expect(w.committed.some((c) => c.errandId === th.errandId)).toBe(true);
+  });
+});
+
+describe("the arrival's extension is bounded (fix wave W5, W6)", () => {
+  it("W6: the time a judged post is given after its result arrives follows the judge's configured worst case — its timeout times its channels — plus a margin", () => {
+    expect(postSecondsOf({ timeoutMs: 4_000, channels: [{ url: "https://a.example/v1", apiKeyEnv: "A" }] })).toBe(4 + POST_MARGIN_SECONDS);
+    expect(postSecondsOf({ timeoutMs: 30_000, channels: [{ url: "https://a.example/v1", apiKeyEnv: "A" }, { url: "https://b.example/v1", apiKeyEnv: "B" }] })).toBe(60 + POST_MARGIN_SECONDS);
+    // The site's own configuration: never less than one channel's timeout and the margin.
+    const judge = app.deps.config.judge;
+    expect(postSecondsOf(judge)).toBeGreaterThanOrEqual((judge === null ? 0 : Math.ceil(judge.timeoutMs / 1000)) + POST_MARGIN_SECONDS);
+    expect(postSecondsOf(null)).toBe(POST_MARGIN_SECONDS);
+  });
+
+  it("W5: a result arriving late in its run's life moves the deadline no further than its acceptance + the reply time + that allowance — re-sent on each new socket, never again", async () => {
+    const th = await answerDue();
+    let seen: { deadline: Date; cap: Date } | null = null;
+    const looking: RouteChecks = async () => {
+      seen = (
+        await db.query<{ deadline: Date; cap: Date }>(
+          "select deadline_at as deadline, accepted_at + make_interval(secs => $2) as cap from agent_runs where id = $1",
+          [th.run, DEADLINES.replySeconds + postSecondsOf(app.deps.config.judge)],
+        )
+      ).rows[0]!;
+      return { outcome: "reply", consults: false };
+    };
+    const w = world(looking);
+    const { s, offerId } = await accepted(w, th);
+    // Accepted long ago (its reply time nearly over): the arrival may not carry it past the cap.
+    const before = (
+      await db.query<{ deadline: Date }>(
+        "update agent_runs set accepted_at = clock_timestamp() - interval '350 seconds', deadline_at = clock_timestamp() + interval '5 seconds' where id = $1 returning deadline_at as deadline",
+        [th.run],
+      )
+    ).rows[0]!.deadline;
+    await w.hub.result(s, { offerId }, "周六可以。", false, { seen: "key", costUsd: 0.001 });
+    expect(seen).not.toBeNull();
+    // Never moved past the later of where it stood and the cap (here the cap lies before it: not moved at all).
+    expect(seen!.deadline.getTime()).toBeLessThanOrEqual(Math.max(before.getTime(), seen!.cap.getTime()));
+    expect(seen!.deadline.getTime()).toBe(before.getTime());
   });
 });
 
