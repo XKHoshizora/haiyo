@@ -4,6 +4,7 @@ import type { Db, Queryable, Tx } from "../../db.ts";
 import { AppError, notFound } from "../../errors.ts";
 import { lockAgent } from "../store.ts";
 import type { ErrandStep, ReportKind } from "../../errands/types.ts";
+import type { ReceiptTarget } from "../../messages/read.ts";
 import { queueRun, RUN_COLUMNS, toWireRun, type Announced, type Askers, type Caller, type RunRow, type TriggeredBy } from "../runs.ts";
 import {
   parseStanding,
@@ -316,10 +317,23 @@ export async function appendsLastMinute(t: Tx, callerId: string): Promise<number
   return rows[0]!.n;
 }
 
-/** The notifier's part the seam pushes through (push/notify.ts `Notifier.waitingLeft`). */
+/** The notifier's part the seam pushes through (push/notify.ts `Notifier.waitingLeft`), and the realtime part a changed receipt goes by. */
 export interface WaitingPush {
   waitingLeft(notice: StoredNotice): void;
+  /**
+   * (Wiring EI-9) A call's receipt changed after commit (it expired): the caller's own message at `seq` pushed to them again, rendered for
+   * them (messages/read.ts gives `receipts` to its receipt's reader alone) — the wiring passes sync/hub.ts `pushRefused(conversationId,
+   * readerId, seq)`. Ids and a seq only. Absent: nothing is pushed (the caller reads it at their next load, as before).
+   */
+  receipt?(target: ReceiptTarget): void;
 }
+
+/** The seam `createWaitingSeam` makes: the external seam and what the 留言 sweep pushes through after its commit (EI-9). */
+export interface WaitingSeam extends ExternalSeam {
+  /** Each changed receipt pushed once to its reader; a push that fails is logged as a code, never thrown. */
+  pushReceipts(targets: readonly ReceiptTarget[]): void;
+}
+const isWaitingSeam = (seam: ExternalSeam | undefined): seam is WaitingSeam => seam !== undefined && typeof (seam as Partial<WaitingSeam>).pushReceipts === "function";
 
 /**
  * The external seam with S4's members (§2.6), around S1's standing expression (`standingSql`): what whoever wires the seam (S1/S8)
@@ -327,8 +341,17 @@ export interface WaitingPush {
  * the notices due in their own transaction (`storeNotices`, on `db`), then pushes what was stored; a failure is logged, never thrown (the
  * calls are kept and listed whatever becomes of their notice).
  */
-export function createWaitingSeam(standingSql: ExternalSeam["standingSql"], deps: { push: WaitingPush; log: Pick<FastifyBaseLogger, "warn">; db: Db }): ExternalSeam {
+export function createWaitingSeam(standingSql: ExternalSeam["standingSql"], deps: { push: WaitingPush; log: Pick<FastifyBaseLogger, "warn">; db: Db }): WaitingSeam {
   return {
+    pushReceipts: (targets) => {
+      for (const target of targets) {
+        try {
+          deps.push.receipt?.(target);
+        } catch {
+          deps.log.warn({ metric: "external_receipt_push_failed" }, "external Agents: a 留言's changed receipt was not pushed; its sender reads it at their next load");
+        }
+      }
+    },
     standingSql,
     leaveWaiting: (t, call) => leaveWaiting(t, call, deps.log),
     appendsLastMinute,
@@ -858,17 +881,19 @@ export async function retryLineage(q: Queryable, failedId: string, seqs: readonl
 
 /**
  * Calls `ids` expired (`why`: seven days after they arrived, or their errand stopped listening or ended) — waiting ones, or released ones
- * whose run is not made. Nothing of the errand is touched (R3): its calls are told to the one seam (`onErrandCallSettled`).
+ * whose run is not made. Nothing of the errand is touched (R3): its calls are told to the one seam (`onErrandCallSettled`). Whose receipt
+ * changed: each expired call's caller message (a call with no receipt reader — `receipt_to` null — none).
  */
-async function expireCalls(t: Tx, ids: readonly string[], why: "days" | "errand"): Promise<void> {
-  if (ids.length === 0) return;
-  const { rows } = await t.query<ErrandCallRow>(
+async function expireCalls(t: Tx, ids: readonly string[], why: "days" | "errand"): Promise<ReceiptTarget[]> {
+  if (ids.length === 0) return [];
+  const { rows } = await t.query<ErrandCallRow & { receipt_to: string | null }>(
     `update external_waiting set state = 'expired', expired_why = $2
       where id = any($1::uuid[]) and (state = 'waiting' or (state = 'released' and run_id is null))
-      returning ${ERRAND_CALL_COLUMNS}`,
+      returning ${ERRAND_CALL_COLUMNS}, receipt_to`,
     [[...ids], why],
   );
   await errandCallsSettled(t, rows, "expired");
+  return rows.flatMap((r) => (r.receipt_to === null ? [] : [{ conversationId: r.conversation_id, readerId: r.receipt_to, seq: Number(r.seq) }]));
 }
 
 /** What became of an errand's call to an external Agent (R3): kept waiting (a fresh call or a successor), released, ignored, expired. */
@@ -907,12 +932,17 @@ async function errandCallsSettled(t: Tx, rows: readonly ErrandCallRow[], outcome
  * read so (`receiptsFor`). For S2's sweep (every 30 s and first at boot). How many expired.
  */
 export async function expireWaiting(t: Tx): Promise<number> {
+  return (await expireDue(t)).expired;
+}
+
+/** `expireWaiting`, and whose receipt it changed (each caller message once: two Agents' calls on one message are one push). */
+async function expireDue(t: Tx): Promise<{ expired: number; receipts: ReceiptTarget[] }> {
   const errand = await t.query<{ id: string }>(
     `select c.id from external_waiting c
       where c.errand_id is not null and (c.state = 'waiting' or (c.state = 'released' and c.run_id is null)) and not ${ERRAND_LIVE("c.errand_id")}
       order by c.id for update of c skip locked`,
   );
-  await expireCalls(
+  const changed = await expireCalls(
     t,
     errand.rows.map((r) => r.id),
     "errand",
@@ -921,12 +951,15 @@ export async function expireWaiting(t: Tx): Promise<number> {
   const days = await t.query<{ id: string }>(
     "select id from external_waiting where (state = 'waiting' or (state = 'released' and run_id is null)) and expires_at <= clock_timestamp() order by id for update skip locked",
   );
-  await expireCalls(
-    t,
-    days.rows.map((r) => r.id),
-    "days",
+  changed.push(
+    ...(await expireCalls(
+      t,
+      days.rows.map((r) => r.id),
+      "days",
+    )),
   );
-  return errand.rows.length + days.rows.length;
+  const once = new Map(changed.map((r) => [`${r.conversationId}|${r.readerId}|${r.seq}`, r]));
+  return { expired: errand.rows.length + days.rows.length, receipts: [...once.values()] };
 }
 
 /**
@@ -947,13 +980,15 @@ export async function settleEndedRuns(t: Tx): Promise<number> {
 /**
  * S2's sweep of the 留言: the runs that ended settled (`settleEndedRuns`) and the expiry (`expireWaiting`) in one transaction, then each
  * pair with a released call still pending and no active run: its run made (`startPendingIn`) under its conversation's row. What was made,
- * to announce after commit.
+ * to announce after commit. After the expiry's commit, each expired call's caller is pushed their message again (EI-9: the receipt reads
+ * 已过期 without a reload), through the seam's push when it is one `createWaitingSeam` made.
  */
 export async function sweepWaiting(db: Db, seam: ExternalSeam | undefined): Promise<{ expired: number; started: Announced[] }> {
-  const expired = await db.tx(async (t) => {
+  const { expired, receipts } = await db.tx(async (t) => {
     await settleEndedRuns(t);
-    return expireWaiting(t);
+    return expireDue(t);
   });
+  if (isWaitingSeam(seam)) seam.pushReceipts(receipts);
   const { rows } = await db.query<{ agent_id: string; conversation_id: string }>(
     `select distinct c.agent_id, c.conversation_id from external_waiting c
       where c.state = 'released' and c.run_id is null

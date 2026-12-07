@@ -22,7 +22,8 @@ import {
 } from "../../src/messages/read.ts";
 import { sendMessage } from "../../src/messages/send.ts";
 import { AGENT_PROFILE_COLUMNS, AGENT_PROFILE_JOIN, externalCardColumn, externalMarkOf, setExternalWire, type ExternalWire } from "../../src/messages/principals.ts";
-import { findAgentCard } from "../../src/principals/search.ts";
+import { circleOf, exactMatch, findAgentCard } from "../../src/principals/search.ts";
+import { findAgentByHandle } from "../../src/principals/store.ts";
 import { api, befriend, group, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { useApp } from "../helpers/harness.ts";
@@ -369,7 +370,7 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
     ]);
   });
 
-  it.fails("Finding 2 (written need: S7 errands/deliver.ts:108) — actual errand delivery with saved ask names carries the company line", async () => {
+  it("Finding 2 (EI-6, errands/deliver.ts through the one formatter) — actual errand delivery with saved ask names carries the company line", async () => {
     const [a, b] = [await signUp(app, `ed1${tag()}`), await signUp(app, `ed2${tag()}`)];
     await named(a, "甲");
     await named(b, "乙");
@@ -385,6 +386,49 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
     await on(() => deliver({ db, log: { info: () => {}, error: () => {} } }, e.errand.id));
     const got = await notices(y.conversationId, "errand_received");
     expect(got.at(-1)).toBe("甲 的 旧阿外 替 甲 来找 乙助 谈一件事。旧阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。");
+  });
+
+  it("EI-6 — the delivered card's body carries system.external as appendSystem's does; a deleted initiator gets no line; with the switch off the card is the sentence alone, by the same statements", async () => {
+    const [a, b] = [await signUp(app, `ee1${tag()}`), await signUp(app, `ee2${tag()}`)];
+    await named(a, "甲");
+    await named(b, "乙");
+    const x = await external(a, "旧阿外", { product: "codex", processor: "OpenAI" });
+    const y = (await mustCreateAgent(app, b, { handle: `wy${tag()}`, name: "乙助" })) as { id: string; conversationId: string };
+    const deliverReceived = async (errandId: string, switched: boolean) => {
+      await db.query("insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n) values ($1, $2, $3, 'received', '', 0)", [errandId, b.id, y.id]);
+      const run = () => deliver({ db, log: { info: () => {}, error: () => {} } }, errandId);
+      const r = switched ? await on(() => recorded(run)) : await recorded(run);
+      const body = (
+        await db.query<{ body: Record<string, unknown> }>(
+          "select body from messages where conversation_id = $1 and kind = 'system' and body ->> 'event' = 'errand_received' and body ->> 'errandId' = $2",
+          [y.conversationId, errandId],
+        )
+      ).rows[0]!.body;
+      // One open errand per pair: this one ends (as seedErrand writes an ended one) before the next is seeded.
+      await db.query("update errands set state = 'ended', end_reason = 'withdrawn' where id = $1", [errandId]);
+      return { body, texts: r.texts };
+    };
+    const seeded = async () => {
+      const e = await seedErrand(app, { a, b, state: "open", x: x.id, y: y.id });
+      await storeAskNames(db, e.errand.id);
+      return e.errand.id;
+    };
+    const lit = await deliverReceived(await seeded(), true);
+    expect(lit.body).toMatchObject({
+      text: "甲 的 旧阿外 替 甲 来找 乙助 谈一件事。旧阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。",
+      external: { agentId: x.id, product: "codex", processor: "OpenAI" },
+    });
+    const dark = await deliverReceived(await seeded(), false);
+    expect(dark.body.text).toBe("甲 的 旧阿外 替 甲 来找 乙助 谈一件事");
+    expect("external" in dark.body).toBe(false);
+    // Off: the formatter adds no statement (it returns before reading); on, it adds exactly its one read.
+    expect(lit.texts.length).toBe(dark.texts.length + 1);
+    // The initiator deleted since the ask: 某人 in the sentence, no line and no metadata for it.
+    const gone = await seeded();
+    await db.query("update agents set deleted_at = now() where principal_id = $1", [x.id]);
+    const after = await deliverReceived(gone, true);
+    expect(after.body.text).toBe("甲 的 某人 替 甲 来找 乙助 谈一件事");
+    expect("external" in after.body).toBe(false);
   });
 
   it("externalLines (for an errand's card, S7): the lines of the external Agents among the ids, in the order given; none for in-site Agents and people", async () => {
@@ -570,7 +614,7 @@ describe("the owner's view (`agents/routes.ts` toView: `external {…, form, bil
     expect(externalMarkOf(rows.find((r) => r.id === z.id)?.agent_product)).toEqual({});
   });
 
-  it.fails("Finding 7b (written need: principals/store.ts + principals/routes.ts) — public Agent card carries external mark", async () => {
+  it("Finding 7b (EI-7, principals/store.ts + principals/search.ts) — public Agent card carries external mark", async () => {
     const owner = await signUp(app, `vc${tag()}`);
     const viewer = await signUp(app, `vv${tag()}`);
     await befriend(app, owner, viewer);
@@ -578,6 +622,48 @@ describe("the owner's view (`agents/routes.ts` toView: `external {…, form, bil
     await db.query("update agents set contact_policy = 'contacts' where principal_id = $1", [x.id]);
     const card = await on(() => findAgentCard(db, x.id, viewer.id, SOCIAL_ON));
     expect((card as unknown as Record<string, unknown>)?.external).toEqual({ product: "claude_code", mark: "外接 · Claude Code" });
+  });
+
+  it("EI-7 — every query that answers the card (by id, by full handle, a person's Agents, the circle) carries the mark of an external Agent and none for an in-site one; off, no key and the very same statements", async () => {
+    const owner = await signUp(app, `vk${tag()}`);
+    const viewer = await signUp(app, `vw${tag()}`);
+    await befriend(app, owner, viewer);
+    const x = await external(owner, "阿外卡");
+    const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}`, name: "阿内卡" })) as { id: string };
+    await db.query("update agents set contact_policy = 'contacts' where principal_id = any($1::uuid[])", [[x.id, z.id]]);
+    const ownerHandle = (await db.query<{ h: string }>("select handle::text as h from principals where id = $1", [owner.id])).rows[0]!.h;
+    const config = { ...SOCIAL_ON, agentTiers: app.deps.config.agentTiers };
+    const mark = { product: "claude_code", mark: "外接 · Claude Code" };
+    const read = async () => {
+      const byId = await findAgentCard(db, x.id, viewer.id, config);
+      const handle = byId!.handle;
+      const byHandle = await findAgentByHandle(db, handle, viewer.id, config);
+      const person = await exactMatch(db, viewer.id, ownerHandle, config);
+      const agents = person && "agents" in person ? person.agents : [];
+      const circle = await circleOf(db, viewer.id, "阿", config);
+      const ext = (c: unknown) => (c as Record<string, unknown> | undefined)?.external;
+      const keyed = (list: readonly unknown[], id: string) => list.find((c) => (c as { id: string }).id === id) as object | undefined;
+      return {
+        byId: ext(byId),
+        byHandle: ext(byHandle),
+        person: [ext(keyed(agents, x.id)), "external" in (keyed(agents, z.id) as object)],
+        circle: [ext(keyed(circle, x.id)), "external" in (keyed(circle, z.id) as object), "external" in (keyed(circle, owner.id) ?? {})],
+      };
+    };
+    expect(await on(read)).toEqual({ byId: mark, byHandle: mark, person: [mark, false], circle: [mark, false, false] });
+    expect(await read()).toEqual({ byId: undefined, byHandle: undefined, person: [undefined, false], circle: [undefined, false, false] });
+    const off = await recorded(read);
+    const onn = await on(() => recorded(read));
+    expect(onn.texts.length).toBe(off.texts.length);
+    const column = (() => {
+      setExternalWire(wire);
+      try {
+        return externalCardColumn("a");
+      } finally {
+        setExternalWire(null);
+      }
+    })();
+    expect(onn.texts.map((s) => s.split(column).join(""))).toEqual(off.texts);
   });
 
   it("PATCH, pause and appellations answer the view with `external`; what an external Agent is not offered (a model, proactive, 悄悄告诉我, 联网搜索) is refused 409 not_offered and nothing changes", async () => {
