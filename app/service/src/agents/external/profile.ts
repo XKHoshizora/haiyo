@@ -60,6 +60,14 @@ export function profileOf(product: Product): ExternalProfile {
 export const EXTERNAL_MAY_ASK = false;
 
 /**
+ * Whether an external Agent on a SUBSCRIPTION takes an incoming errand from its owner's own Agents (each turn would be the owner's act,
+ * `owner_errand`; another owner's is refused by the standing whatever this says — errands/ask.ts). NOT IN THIS PASS (the owner's decision
+ * of 2026-12-07: before external Agents open, anyone may @ one and reach it directly; errands and Agent-to-Agent talk come later, with
+ * their own design). The path is built and tested (E1); this is the one gate to lift.
+ */
+export const EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS = false;
+
+/**
  * THE forms (design §4.5's table; wiring 2026-12-08 "Form"): what an external Agent of a product, billed a way, is allowed to be — decided
  * by the site from the product's experiment, keyed (product, billing), NEVER from what a connector reports. A pair not listed is not
  * offered: creation refuses it and the web does not list it.

@@ -353,10 +353,10 @@ describe("incoming errands as the form and the standing let them (§4.5, §2.3):
     expect(r.errands).toBe(1);
   });
 
-  it("v1's Claude Code (a subscription, full): its owner's own Agent's errand goes on — every turn of it the owner's act (`owner_errand`)", async () => {
+  it("v1's Claude Code (a subscription, full): its owner's own Agent's errand is not taken in this pass (EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS) — unavailable, no errand", async () => {
     const r = await ask({ form: "full", billing: "subscription" });
-    expect(r.out).toMatchObject({ state: "started" });
-    expect(r.errands).toBe(1);
+    expect(r.out).toEqual({ state: "unavailable" });
+    expect(r.errands).toBe(0);
   });
 
   it("v1's Claude Code (a subscription, full): another owner's errand finds it unavailable — no standing of its own runs others' turns — and no errand", async () => {
