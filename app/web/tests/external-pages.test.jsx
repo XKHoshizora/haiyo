@@ -507,6 +507,29 @@ describe("my external Agent's page", () => {
     expect(main).toContain("检测到 Claude Code 正在用订阅登录，别人找 小助手 会先给你留言，直到改用 key。");
   });
 
+  it("its computer's self-check failed (`checkFailed`): bound and online, yet never 可回复 — 不能回复, and the card says what to do (review #31)", async () => {
+    await openApp1({ external: { ...LOCAL, checkFailed: true } });
+    fireRail();
+    await flush();
+    const row = inList().getByText("小助手", { selector: ".row-name" }).closest("button");
+    expect(within(row).getByText("不能回复", { selector: ".tag" })).toBeTruthy();
+    expect(row.textContent).not.toContain("可回复");
+    await click(row);
+    const main = document.querySelector(".main-col");
+    expect([...main.querySelectorAll(".tag")].map((t) => t.textContent)).not.toContain("可回复");
+    const card = main.querySelector('[aria-label="连接"]');
+    expect(card.textContent).toContain(CONNECT_COPY.selfCheckFailedNow("小助手", "Claude Code"));
+    expect(card.querySelector(".connect-command").textContent).toBe(CONNECT_RESTART_COMMAND());
+  });
+
+  it("a self-check that passed (or none reported) reads 可回复 as before", async () => {
+    await openApp1({ external: { ...LOCAL, checkFailed: false } });
+    fireRail();
+    await flush();
+    const row = inList().getByText("小助手", { selector: ".row-name" }).closest("button");
+    expect(within(row).getByText("可回复", { selector: ".tag" })).toBeTruthy();
+  });
+
   it("a hosted assistant: 托管在 its company, no device, no online state", async () => {
     await openPage({ product: "grok", family: "hosted", route: "mcp", form: "full", billing: "vendor", billingSeen: "unknown", bound: true, processor: "xAI" });
     const main = document.querySelector(".main-col").textContent;

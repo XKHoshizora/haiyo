@@ -56,6 +56,12 @@ describe("the mark: the Agent's view carries `external` only when it is external
     });
   });
 
+  it("a failed self-check of its computer (`checkFailed`, review #31) is kept when it is a boolean, and only then", () => {
+    expect(ownChat({ external: { ...LOCAL, checkFailed: true } }).agents[AG1].external.checkFailed).toBe(true);
+    expect(ownChat({ external: { ...LOCAL, checkFailed: false } }).agents[AG1].external.checkFailed).toBe(false);
+    expect(ownChat({ external: { ...LOCAL, checkFailed: "yes" } }).agents[AG1].external).not.toHaveProperty("checkFailed");
+  });
+
   it("someone else's Agent carries the mark from its public profile (`external {product}`); a person or an in-site Agent none", () => {
     const sync = syncOf([group(G1, { members: [{ id: ME_ID, role: "speaker", isCreator: true }, { id: ANN, role: "speaker", isCreator: false }, { id: OAG, role: "speaker", isCreator: false }, { id: AG2, role: "speaker", isCreator: false }] })], [], [
       ...PRINCIPALS,

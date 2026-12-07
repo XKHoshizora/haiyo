@@ -1201,7 +1201,7 @@ const EXTERNAL_SEEN = new Set(["subscription", "key", "unknown"]);
 
 /**
  * An Agent's `external` as the service sends it, or null when it is not external (no object, no product): `{product, productLabel, mark}`
- * and, from the owner's record only, each of `family`, `route`, `form`, `formWhy`, `billing`, `billingSeen`, `bound`, `online`, `processor`
+ * and, from the owner's record only, each of `family`, `route`, `form`, `formWhy`, `billing`, `billingSeen`, `bound`, `online`, `checkFailed`, `processor`
  * (null: unreadable), `version`, `machine`, `schedule`, `doorbell` (set or not), `doorbellRotatedAt` that has its shape — anything else is left out, never defaulted.
  */
 export function externalView(raw) {
@@ -1220,6 +1220,9 @@ export function externalView(raw) {
   keep("billingSeen", (v) => EXTERNAL_SEEN.has(v));
   keep("bound", (v) => typeof v === "boolean");
   keep("online", (v) => typeof v === "boolean");
+  // Its computer's self-check of the product did not pass (wiring §3, `self_check_failed`; review #31): it cannot reply though bound and
+  // online. ⚠ The service's contract has no such field yet — this is the name the web reads.
+  keep("checkFailed", (v) => typeof v === "boolean");
   keep("processor", (v) => v === null || (typeof v === "string" && v !== ""));
   keep("version", (v) => typeof v === "string" && v !== "");
   keep("machine", (v) => typeof v === "string" && v !== "");

@@ -93,6 +93,9 @@ export const CONNECT_COPY = Object.freeze({
   /** The connector's own check of the product did not pass (wiring §3, `self_check_failed`): nothing was sent to the model. */
   selfCheckFailed: (agent, product) =>
     `电脑上的 ${product} 没有通过 ${PRODUCT_NAME} 的安全检查，${agent} 这次没有回复。请关掉电脑上运行那一行的窗口，再运行下面那一行，然后按「重试」。`,
+  /** The same, on the Agent's 连接 card while the service reports the failed check (`external.checkFailed`, review #31): no 重试 there. */
+  selfCheckFailedNow: (agent, product) =>
+    `电脑上的 ${product} 没有通过 ${PRODUCT_NAME} 的安全检查，${agent} 现在不能回复。请关掉电脑上运行那一行的窗口，再运行下面那一行。`,
 });
 
 const FORM_WORDS = { full: "全部功能", owner_only: "仅主人" };

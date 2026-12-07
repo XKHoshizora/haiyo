@@ -18,7 +18,7 @@ import { refusalText, settled, useAction } from "./useAction.js";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MemoryHearsay } from "./MemoryHearsay.jsx";
 import { AgentOthersTab } from "./AgentOthers.jsx";
-import { CONNECT_ROUTES, PairingStep, RestartLine } from "./ConnectAgent.jsx";
+import { CONNECT_COPY, CONNECT_ROUTES, PairingStep, RestartLine } from "./ConnectAgent.jsx";
 import { Plus, ChevronLeft, Pencil, Pause, Play, Trash2 } from "../icons.js";
 
 const groupMentionsLabel = (agent) => (GROUP_MENTIONS.find(([id]) => id === agent.groupMentions) ?? GROUP_MENTIONS[0])[1];
@@ -77,9 +77,13 @@ function StatusTag({ agent, long = false, action = false }) {
 
 // ───────── External Agents (design 2026-12-01 revision 4, §2.2, §4.5, §8.2–§8.4; task W2): the 连接 card and the 留言 list
 
-/** An external Agent's status (§2.2): 未连接 while it is not bound (it answers nobody), 不在线 while a local one's computer is off, else 可回复. */
+/**
+ * An external Agent's status (§2.2): 未连接 while it is not bound (it answers nobody), 不能回复 while its computer's self-check failed
+ * (wiring §3; review #31 — bound and online, yet nothing is sent to the model), 不在线 while a local one's computer is off, else 可回复.
+ */
 function ExternalStatusTag({ external }) {
   if (external.bound === false) return <Tag tone="warn">未连接</Tag>;
+  if (external.checkFailed === true) return <Tag tone="warn">不能回复</Tag>;
   if (external.family === "local" && external.online === false) return <Tag tone="pending">不在线</Tag>;
   if (external.bound === true) return <Tag tone="ok">可回复</Tag>;
   return null;
@@ -218,7 +222,8 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
       {x.form && x.form !== "full" && <Notice tone="info">{EXTERNAL_COPY.ownerOnly(agent.name)}</Notice>}
       <KV rows={rows} />
       {local && x.online === false && <p className="muted">{EXTERNAL_COPY.asleep(agent.name)}</p>}
-      {local && x.bound === true && x.online === false && open !== "reconnect" && <RestartLine agent={agent.name} />}
+      {local && x.bound === true && x.checkFailed === true && <Notice tone="warn">{CONNECT_COPY.selfCheckFailedNow(agent.name, x.productLabel)}</Notice>}
+      {local && x.bound === true && (x.online === false || x.checkFailed === true) && open !== "reconnect" && <RestartLine agent={agent.name} />}
       {x.billing === "key" && x.billingSeen === "subscription" && <Notice tone="warn">{EXTERNAL_COPY.billingMismatch(x.productLabel, agent.name)}</Notice>}
       {open === "doorbell" && (
         <div className="form-section connection-doorbell">
