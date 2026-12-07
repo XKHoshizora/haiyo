@@ -4,7 +4,7 @@ import { useStore } from "../data/store.jsx";
 import { request } from "../api/http.js";
 import * as api from "../api/routes.js";
 import { MODEL_GONE, commonErrorText } from "../data/errorTexts.js";
-import { EXTERNAL_COPY, externalCompany, formatAt, formatPoints, proactiveLevelLabel } from "../data/viewmodel.js";
+import { EXTERNAL_COPY, formatAt, formatPoints, proactiveLevelLabel } from "../data/viewmodel.js";
 import { OTHERS_NOTICE_BUTTON, OTHERS_NOTICE_LINK, OTHERS_STATES, othersNoticeText, othersStateOf, othersStateText } from "../data/othersCopy.js";
 import { useOthersUse } from "./useOthersUse.js";
 import { Avatar, ConvAvatar, HeadCounts, LoadingRow, Tag, Btn, IconBtn, Notice, Reason, KV, Modal, TextLink, Field } from "../ui/primitives.jsx";
@@ -169,7 +169,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
       alive.current = false;
     };
   }, []);
-  const company = externalCompany(x.product, x.processor);
+  const company = x.processor ?? EXTERNAL_COPY.someCompany(x.productLabel);
   const state = [x.bound === undefined ? null : x.bound ? "已连接" : "未连接", local && x.online !== undefined ? (x.online ? "在线" : "不在线") : null].filter(Boolean);
   const billing = hosted
     ? `${x.productLabel} 的账号`

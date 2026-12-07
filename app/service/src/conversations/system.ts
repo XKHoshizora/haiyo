@@ -51,7 +51,7 @@ const VENDORS: Readonly<Partial<Record<Product, string>>> = {
 
 /**
  * §3.5 resolved processor for structured metadata (`system.external.processor`): the vendor for vendor-fixed products (`VENDORS`), else
- * the trimmed self-check processor, else null when unreadable (W2 displays `{产品} 所用的模型服务商` for null).
+ * the trimmed self-check processor, else null when unreadable (W2 displays `{产品} 背后的公司和模型服务商` for null).
  */
 export function processorOf(x: ExternalOf): string | null {
   const read = x.processor?.trim() ?? "";
@@ -60,10 +60,10 @@ export function processorOf(x: ExternalOf): string | null {
 
 /**
  * §3.5 `{公司}`, THE actual processor: the vendor for vendor-fixed products (`VENDORS`); for other local products the provider its
- * self-check read from the product's effective configuration (`external_agents.processor`); none read → 「{产品} 所用的模型服务商」.
+ * self-check read from the product's effective configuration (`external_agents.processor`); none read → 「{产品} 背后的公司和模型服务商」.
  */
 export function companyOf(x: ExternalOf): string {
-  return processorOf(x) ?? `${PRODUCT_NAMES[x.product]} 所用的模型服务商`;
+  return processorOf(x) ?? `${PRODUCT_NAMES[x.product]} 背后的公司和模型服务商`;
 }
 
 /**

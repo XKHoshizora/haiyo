@@ -170,13 +170,13 @@ describe("the mark: the public profile carries 「外接 · {产品}」 (§3.5)"
 
 // (The Agent named where §8.3 wrote 「它」, review #32 — as the web's EXTERNAL_COPY.company says it.)
 describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，{Agent} 读到的内容会交给 {公司} 处理和保存。」)", () => {
-  it("the line's copy, with the actual processor: the vendor for vendor-fixed products (hosted, key-only, and claude_code), else the self-check's, else 「{产品} 所用的模型服务商」", () => {
+  it("the line's copy, with the actual processor: the vendor for vendor-fixed products (hosted, key-only, and claude_code), else the self-check's, else 「{产品} 背后的公司和模型服务商」", () => {
     expect(companyLine("阿外", { product: "claude_code", processor: "Anthropic" })).toBe("阿外 是外接的 Claude Code，阿外 读到的内容会交给 Anthropic 处理和保存。");
     expect(companyLine("阿外", { product: "claude_code", processor: null })).toBe("阿外 是外接的 Claude Code，阿外 读到的内容会交给 Anthropic 处理和保存。");
     expect(companyLine("阿外", { product: "claude_code", processor: "Somebody" })).toBe("阿外 是外接的 Claude Code，阿外 读到的内容会交给 Anthropic 处理和保存。");
     expect(processorOf({ product: "claude_code", processor: null })).toBe("Anthropic");
     expect(companyOf({ product: "claude_code", processor: null })).toBe("Anthropic");
-    expect(companyLine("阿外", { product: "codex", processor: null })).toBe("阿外 是外接的 Codex，阿外 读到的内容会交给 Codex 所用的模型服务商 处理和保存。");
+    expect(companyLine("阿外", { product: "codex", processor: null })).toBe("阿外 是外接的 Codex，阿外 读到的内容会交给 Codex 背后的公司和模型服务商 处理和保存。");
     expect(companyOf({ product: "codex", processor: null })).not.toContain("它");
     expect(companyLine("阿外", { product: "antigravity", processor: "Somebody" })).toBe("阿外 是外接的 Antigravity，阿外 读到的内容会交给 Google 处理和保存。");
     expect(companyLine("阿外", { product: "grok", processor: null })).toBe("阿外 是外接的 Grok Bot，阿外 读到的内容会交给 xAI 处理和保存。");
@@ -522,7 +522,7 @@ describe("the processor notice (§3.5: event `external_processor`, once in each 
       event: "external_processor",
       agentId: x.id,
       external: { agentId: x.id, product: "codex", processor: null },
-      text: "阿外 是外接的 Codex，阿外 读到的内容会交给 Codex 所用的模型服务商 处理和保存。",
+      text: "阿外 是外接的 Codex，阿外 读到的内容会交给 Codex 背后的公司和模型服务商 处理和保存。",
     });
     expect(await renderNotice(db, w.g, { event: "member_joined", actorId: w.owner.id, principalId: w.mia.id })).toBe("主人甲邀请米娅加入了群聊");
   });

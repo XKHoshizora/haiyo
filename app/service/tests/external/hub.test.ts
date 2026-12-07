@@ -519,7 +519,7 @@ describe("EI-10: the run says who processed it", () => {
     try {
       const listed = await api<{ messages: Array<{ via?: { processor?: string } }> }>(app, owner, "GET", `/api/conversations/${own}/messages`);
       const vias = listed.json.messages.map((m) => m.via).filter((v) => v !== undefined);
-      expect(vias).toEqual([expect.objectContaining({ source: "external", processor: "Codex 所用的模型服务商" })]);
+      expect(vias).toEqual([expect.objectContaining({ source: "external", processor: "Codex 背后的公司和模型服务商" })]);
     } finally {
       setExternalWire(null);
     }

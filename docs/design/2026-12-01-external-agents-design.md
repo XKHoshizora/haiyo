@@ -272,7 +272,7 @@ Comparing the actual prefix is simpler and exact where revision 3 listed conditi
   self-check reads from the product's effective configuration; unreadable → 「{产品} 和它所用的模型服务商」. When a
   self-check reads a different processor, `processor` is updated and a system notice with the new line is posted once in
   each conversation the Agent is a member of (event `external_processor`). No consent is asked.
-  *(2026-12-07: for `claude_code`, `{公司}` is fixed to `Anthropic` because the connector's scrubbed launch environment always reaches Anthropic's own API; for other unreadable products, the fallback omits 「它」 and reads 「{产品} 所用的模型服务商」.)*
+  *(2026-12-07: for `claude_code`, `{公司}` is fixed to `Anthropic` because the connector's scrubbed launch environment always reaches Anthropic's own API; for other unreadable products, the fallback omits 「它」 and reads 「{产品} 背后的公司和模型服务商」.)*
 
 ## 4. LOCAL family
 

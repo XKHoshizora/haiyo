@@ -1141,52 +1141,17 @@ export const EXTERNAL_PRODUCTS = Object.freeze({
   muse: "Muse",
 });
 
-/**
- * The vendor that is the processor whatever a product's self-check reported (mirrors service `conversations/system.ts` `VENDORS`, §3.5):
- * hosted assistants, key-only products, and Claude Code — the connector launches Claude Code with a scrubbed environment
- * (`app/connector/src/cli/claude.ts` `launchEnv` / `KEEP` drops `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`,
- * `CLAUDE_CODE_USE_BEDROCK|VERTEX|FOUNDRY`, etc., and `launchArgs` passes `--setting-sources ""`), so every run through the connector
- * reaches Anthropic's own API.
- */
-export const EXTERNAL_VENDORS = Object.freeze({
-  antigravity: "Google",
-  claude_code: "Anthropic",
-  deepseek_harness: "DeepSeek",
-  dots: "OpenAI",
-  grok: "xAI",
-  muse: "Meta",
-});
-
-/** Fixed vendor by product id (`"claude_code"`) or its label (`"Claude Code"`), or null when the processor depends on configuration. */
-const VENDOR_BY_LABEL = Object.freeze(
-  Object.fromEntries(Object.entries(EXTERNAL_VENDORS).map(([id, vendor]) => [EXTERNAL_PRODUCTS[id], vendor])),
-);
-const fixedVendor = (product) =>
-  typeof product === "string"
-    ? Object.hasOwn(EXTERNAL_VENDORS, product)
-      ? EXTERNAL_VENDORS[product]
-      : Object.hasOwn(VENDOR_BY_LABEL, product)
-        ? VENDOR_BY_LABEL[product]
-        : null
-    : null;
-
 /** A product's name (`EXTERNAL_PRODUCTS`); one this client does not know yet by its id; null for anything that is no id. */
 export const productLabel = (id) => (typeof id === "string" && id !== "" ? (Object.hasOwn(EXTERNAL_PRODUCTS, id) ? EXTERNAL_PRODUCTS[id] : id) : null);
-
-/** Resolved `{公司}` for a product id or label and optional self-check processor (mirrors service `conversations/system.ts` `companyOf`). */
-export const externalCompany = (product, processor) => {
-  const read = typeof processor === "string" ? processor.trim() : "";
-  return fixedVendor(product) ?? (read !== "" ? read : EXTERNAL_COPY.someCompany(productLabel(product) ?? product));
-};
 
 /** The lines of the design that the web says (§3.5, §8.2, §8.3, §4.7), verbatim. System wording, in no Agent's voice. */
 export const EXTERNAL_COPY = Object.freeze({
   /** Everywhere the Agent appears (§3.5). */
   mark: (product) => `外接 · ${product}`,
   /** The company line (§3.5, §8.3): join, first contact, errand notice, later joiners, a changed processor. */
-  company: (agent, product, company) => `${agent} 是外接的 ${product}，${agent} 读到的内容会交给 ${externalCompany(product, company)} 处理和保存。`,
-  /** `{公司}` when the self-check could not read the processor (§3.5; without 「它」, matching service `conversations/system.ts` `companyOf`). */
-  someCompany: (product) => `${product} 所用的模型服务商`,
+  company: (agent, product, company) => `${agent} 是外接的 ${product}，${agent} 读到的内容会交给 ${company ?? EXTERNAL_COPY.someCompany(product)} 处理和保存。`,
+  /** `{公司}` when the self-check could not read the processor (§3.5; the design's 「它所用的」 said without 「它」 — review #32). */
+  someCompany: (product) => `${product} 背后的公司和模型服务商`,
   /** The card (§3.5). */
   repliedBy: (owner, product) => `由 ${owner} 自己的 ${product} 回复`,
   /** The owner, once their run was accepted (§2.5). */
