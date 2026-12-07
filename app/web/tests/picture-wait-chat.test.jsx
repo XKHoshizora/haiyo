@@ -2,9 +2,10 @@
 // Pictures in chat, the wait, over the real data layer with the fake transport: while my Agent's reply draws (`activity` image) its
 // waiting box shows in the bubble — after a second of drawing, the drawing's loader started in it, its stage line under it —; once the
 // run says the picture is made (`picture`) the box stays until the reply lands in it, and the picture develops in the same loader; a
-// drawing that ends without one (the run's push says no tool runs) tells the loader it failed and fades the box away; a quick refusal
-// never shows a box, a picture not made leaves nothing of it, and a picture of history is simply there. (The loader and the status line
-// are the stand-ins of tests/hoshizora-fake.js — what they are told is read here; the real ones: tests/hoshizora-components.test.jsx.)
+// drawing that ends without one (the run's push says no tool runs) tells the loader it failed and the box STAYS, the failed card (the
+// owner's decision of 2026-12-08), carried on by the stored reply (`pictureFailed`) — after a reload too, without the note's 没画成
+// said twice; a quick refusal never shows a box, and a picture of history is simply there. (The loader and the status line are the
+// stand-ins of tests/hoshizora-fake.js — what they are told is read here; the real ones: tests/hoshizora-components.test.jsx.)
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, screen } from "@testing-library/react";
@@ -12,7 +13,6 @@ import { A1, AG1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal,
 import { click, elapse, flush, goChats, goContacts, installBrowser, openApp, push } from "./harness.jsx";
 import { activityLine, forgetRevealed } from "../src/pages/AgentChatBits.jsx";
 import * as M from "../src/data/model.js";
-import { PICTURE_BOX_LEAVE_MS } from "../src/ui/pictureTiming.js";
 import { loaders } from "./hoshizora-fake.js";
 
 /** One run id per test: a reply's record (its clock, its box) is kept by run id for the page's life, and a run id is never used twice. */
@@ -55,7 +55,7 @@ const stored = (seq) => list().querySelector(`li[data-msg="m${seq}"]`);
 const runPush = (transport, fields = {}) => push(transport, { type: "run", conversationId: A1, run: runOf(R1, "running"), ...fields });
 
 describe("while a picture is drawn", () => {
-  it("the box shows after a second of drawing with its stage line, says when it takes longer, leaves when the drawing ends without `picture`, and a picture that lands anyway takes its place and shows through the dots", async () => {
+  it("the box shows after a second of drawing with its stage line, says when it takes longer, stays failed when the drawing ends without `picture`, and a picture that lands anyway takes its place and develops in a loader of its own", async () => {
     const { transport } = await openChat();
     await runPush(transport);
     await runPush(transport, { activity: "image" });
@@ -92,19 +92,22 @@ describe("while a picture is drawn", () => {
     expect(stage()).toBe("比平时久一点，还在画");
     expect(list().querySelector(".picture-stage .ati-root").dataset.label).toBe("比平时久一点，还在画");
     // The drawing is over and the run does not say `picture` (the run's push says no tool runs: the model writes again): no stage any
-    // more; the loader is told it failed (its dots fall back) and the box leaves with a short fade — it does not wait for the reply.
+    // more; the loader is told it failed (its dots fall back, 没画成) and the box stays — the failed card, read in place as 图片没画成.
     await runPush(transport, { activity: null });
     expect(stage()).toBeNull();
-    expect(box().hasAttribute("data-leaving")).toBe(true);
     expect(told(drawing)).toEqual(["start", "fail"]);
     expect(bubble().querySelector(".bubble").textContent.trim()).toBe("正在回复…");
-    await elapse(PICTURE_BOX_LEAVE_MS);
-    expect(box()).toBeNull();
-    expect(drawing.destroyed).toBe(true);
+    await elapse(60_000);
+    expect(box()).not.toBeNull();
+    expect(box().hasAttribute("data-failed")).toBe(true);
+    expect([box().getAttribute("role"), box().getAttribute("aria-label"), box().getAttribute("aria-hidden")]).toEqual(["img", "图片没画成", null]);
+    expect(box().style.width).toBe("280px");
+    expect(drawing.destroyed).toBe(false);
     // The reply lands with its picture anyway: it takes the box's place and shape until it is decoded, a loader of its own over it (the
-    // failed one is never handed on), then develops in it — and when that is done, the picture itself is there.
+    // failed one is never handed on to a picture), then develops in it — and when that is done, the picture itself is there.
     await push(transport, { type: "message", message: wire(A1, 3, AG1, "画好了，一只淋雨的橘猫。", { attachment: still(1) }) });
     expect(bubble()).toBeNull();
+    expect(drawing.destroyed).toBe(true);
     const figure = stored(3).querySelector("figure.attachment-image");
     expect(figure.getAttribute("data-arrival")).not.toBeNull();
     expect(loaders).toHaveLength(2);
@@ -128,7 +131,7 @@ describe("while a picture is drawn", () => {
     // The picture is stored, the reply not posted yet: no collapse, no fade.
     await runPush(transport, { activity: "picture" });
     expect(box()).not.toBeNull();
-    expect(box().hasAttribute("data-leaving")).toBe(false);
+    expect(box().hasAttribute("data-failed")).toBe(false);
     expect(told(loaders[0])).toEqual(["start"]);
     expect(stage()).toBeNull();
     expect(bubble().querySelector(".bubble").textContent.trim()).toBe("正在回复…");
@@ -137,9 +140,10 @@ describe("while a picture is drawn", () => {
     // Another tool after it, and its end: the box keeps its place.
     await runPush(transport, { activity: "search" });
     await runPush(transport, { activity: null });
-    await elapse(PICTURE_BOX_LEAVE_MS + 1000);
+    await elapse(1200);
     expect(box()).not.toBeNull();
-    expect(box().hasAttribute("data-leaving")).toBe(false);
+    expect(box().hasAttribute("data-failed")).toBe(false);
+    expect(told(loaders[0])).toEqual(["start"]);
     // The reply lands: the picture takes the box's place, as the box gives way in the same moment — the same loader, its card moved
     // with its cloud from the bubble to the stored reply — and develops in it.
     const [drawing] = loaders;
@@ -200,28 +204,75 @@ describe("while a picture is drawn", () => {
     expect(list().querySelector("[data-arrival]")).toBeNull();
   });
 
-  it("a picture not made: the box leaves when the drawing ends, before the Agent's words — the quiet line of a picture not made is all", async () => {
+  it("a picture not made: the failed card stays over the Agent's words, and the stored reply carries it on — the same card, in the same box; why (the owner's note) under the reply", async () => {
     const { transport } = await openChat();
     await runPush(transport);
     await runPush(transport, { activity: "image" });
     await elapse(8000);
-    expect(box()).not.toBeNull();
     await runPush(transport, { activity: null });
-    await elapse(PICTURE_BOX_LEAVE_MS);
-    // The Agent writes its words: no box over them.
+    const [drawing] = loaders;
+    // The Agent writes its words under the failed card.
     await push(transport, { type: "delta", conversationId: A1, runId: R1, text: "这张没画成。" });
     await elapse(2000);
-    expect(box()).toBeNull();
+    expect(box().hasAttribute("data-failed")).toBe(true);
+    expect(box().compareDocumentPosition(bubble().querySelector(".bubble")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(bubble().querySelector(".bubble").textContent).toContain("这张没画成。");
-    await push(transport, { type: "message", message: wire(A1, 3, AG1, "这张没画成。", { pictureNote: { status: "refused" } }) });
-    expect(box()).toBeNull();
-    expect(list().querySelector("[data-arrival]")).toBeNull();
-    expect(list().querySelector(".picture-loader")).toBeNull();
-    expect(loaders.map((l) => [told(l), l.destroyed])).toEqual([[["start", "fail"], true]]);
+    // Stored (the service sends `pictureFailed` to every reader, the note to the owner): the card in its place, handed on — the same
+    // loader, still failed, nothing played again — above the words; the reason's line under them.
+    await push(transport, { type: "message", message: wire(A1, 3, AG1, "这张没画成。", { pictureNote: { status: "refused" }, pictureFailed: true }) });
+    expect(bubble()).toBeNull();
+    const card = stored(3).querySelector("figure.picture-wait");
+    expect(card.hasAttribute("data-failed")).toBe(true);
+    expect(card.style.width).toBe("280px");
+    expect(card.querySelector(".picture-loader").contains(drawing.root)).toBe(true);
+    expect(loaders).toHaveLength(1);
+    expect(told(drawing)).toEqual(["start", "fail"]);
+    expect(drawing.destroyed).toBe(false);
+    expect(card.compareDocumentPosition(stored(3).querySelector(".bubble")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(stored(3).querySelector(".msg-picture-note").textContent).toBe("服务商拒绝");
+    // Nothing to press: no retry is given to it (the same request cannot be drawn again: one picture per message, its record).
+    expect(drawing.options.onRetry).toBeUndefined();
+    expect(card.querySelector("button")).toBeNull();
   });
 
-  it("a bubble made again after the drawing ended while the chat was not shown has no box — not even a fading one", async () => {
+  it("a stored reply whose picture did not come shows the failed card after a reload, started and failed at once; 没画成 is not said again under it", async () => {
+    await openChat([...BASE, wire(A1, 3, AG1, "这张没画成，换个说法再让我画吧。", { pictureNote: { status: "not_made" }, pictureFailed: true })]);
+    const card = stored(3).querySelector("figure.picture-wait");
+    expect(card).not.toBeNull();
+    expect([card.getAttribute("role"), card.getAttribute("aria-label")]).toEqual(["img", "图片没画成"]);
+    // The waiting box's size (no picture's own shape to take), the card a loader told to fail as it was made.
+    expect(card.style.width).toBe("280px");
+    expect(card.querySelector(".picture-frame").style.aspectRatio).toBe("280 / 280");
+    expect(loaders.map(told)).toEqual([["start", "fail"]]);
+    expect(stored(3).querySelector(".msg-picture-note")).toBeNull();
+    expect(stored(3).querySelector(".bubble").textContent).toContain("换个说法再让我画吧");
+  });
+
+  it("画图暂时不可用 keeps its line under the reply, with the failed card above; a held-back description or a shortage of points has its line and no card", async () => {
+    await openChat([
+      ...BASE,
+      wire(A1, 3, AG1, "画图用不了。", { pictureNote: { status: "unavailable" }, pictureFailed: true }),
+      wire(A1, 4, ME_ID, "那画个别的"),
+      wire(A1, 5, AG1, "这个画不了。", { pictureNote: { status: "vault" } }),
+    ]);
+    expect(stored(3).querySelector("figure.picture-wait[data-failed]")).not.toBeNull();
+    expect(stored(3).querySelector(".msg-picture-note").textContent).toBe("画图暂时不可用");
+    expect(stored(5).querySelector("figure.picture-wait")).toBeNull();
+    expect(stored(5).querySelector(".msg-picture-note").textContent).toBe("没发出：含锁起来的笔记");
+  });
+
+  it("the stored reply is announced once with its failed card: 图片没画成 first, then its words", async () => {
+    const { transport } = await openChat();
+    await runPush(transport);
+    await runPush(transport, { activity: "image" });
+    await elapse(3000);
+    await runPush(transport, { activity: null });
+    await push(transport, { type: "message", message: wire(A1, 3, AG1, "这张没画成。", { pictureNote: { status: "not_made" }, pictureFailed: true }) });
+    const live = [...document.querySelectorAll('[aria-live="polite"]')].map((n) => n.textContent).filter((t) => t.includes("没画成"));
+    expect(live).toEqual(["小助手：图片没画成。这张没画成。"]);
+  });
+
+  it("a bubble made again after the drawing ended while the chat was not shown shows the failed card from the start", async () => {
     const { transport } = await openChat();
     await runPush(transport);
     await runPush(transport, { activity: "image" });
@@ -234,8 +285,9 @@ describe("while a picture is drawn", () => {
     await goChats();
     await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
     expect(bubble()).not.toBeNull();
-    expect(box()).toBeNull();
-    expect(loaders).toHaveLength(1);
+    expect(box().hasAttribute("data-failed")).toBe(true);
+    expect(loaders).toHaveLength(2);
+    expect(told(loaders[1])).toEqual(["start", "fail"]);
   });
 
   it("a picture already in history is simply there", async () => {

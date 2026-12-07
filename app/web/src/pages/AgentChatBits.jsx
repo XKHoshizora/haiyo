@@ -14,7 +14,7 @@ import { GrowingText, StreamingAgentText } from "../ui/AgentText.jsx";
 import { CitesContext } from "../ui/cites.jsx";
 import { PictureWaitBox } from "../ui/PictureWait.jsx";
 import { TypingStatus } from "../ui/AiTypingIndicator.jsx";
-import { DRAWING_LINE, PICTURE_BOX_AFTER_MS, PICTURE_BOX_LEAVE_MS, PICTURE_USUAL_MS, pictureArrives, pictureStage } from "../ui/pictureTiming.js";
+import { DRAWING_LINE, PICTURE_BOX_AFTER_MS, PICTURE_USUAL_MS, pictureArrives, pictureStage } from "../ui/pictureTiming.js";
 import { REVEAL_END_MS, REVEAL_FINISH_MS } from "../ui/reveal.js";
 import { Avatar, Btn, Field, IconBtn, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { refusalText, settled, useAction, useNow } from "./useAction.js";
@@ -193,16 +193,14 @@ function useRunClock(runId, text) {
  * (where it began) to know its reply by; `madeAt` — when the run first said `picture` (the picture is stored, the reply not posted
  * yet): from then on the box keeps its place, whatever the run says next, until the bubble gives way to the stored reply, whose picture
  * lands in it (ChatView, `arrivingPicture`); `leftAt` — when the drawing ended without it (the run's push says no tool runs: no picture
- * was stored): the box leaves, its dots falling back as it fades for PICTURE_BOX_LEAVE_MS (`leaving`) — only for a bubble that saw it
- * draw (one made again later has no box at all). `activity`: the run's (null while the bubble finishes). `line`: the drawing's stage
- * (`pictureStageLine`), only while it draws — none once it is made (the bubble's own 正在回复… says what follows). Renders again at the
- * moments that change what it shows, and at no other.
+ * was stored): the box stays, its loader failed (`failed`: its dots fall back, 没画成 — the owner's decision of 2026-12-08), until the
+ * bubble gives way to the stored reply, which carries the failed card in its place (`pictureFailed`; ChatView hands the loader over). A
+ * bubble made again later shows the box failed from the start. `activity`: the run's (null while the bubble finishes). `line`: the
+ * drawing's stage (`pictureStageLine`), only while it draws — none once it is made or failed (the bubble's own 正在回复… says what
+ * follows). Renders again at the moments that change what it shows, and at no other.
  */
 export function usePictureWait(key, since, activity) {
   const [, rerender] = useReducer((n) => n + 1, 0);
-  // Whether this bubble showed this reply's box while it drew (a bubble made again after the drawing ended did not: nothing to fade).
-  const saw = useRef({ key: null, box: false });
-  if (saw.current.key !== key) saw.current = { key, box: false };
   // (No key: nothing of a picture is kept for this reply — it never drew. The hooks above and below run all the same.)
   const clock = key === null ? NO_PICTURE : runClock(key);
   const drawing = key !== null && activity === "image";
@@ -213,35 +211,34 @@ export function usePictureWait(key, since, activity) {
     clock.since = typeof since === "number" ? since : null;
   }
   if (key !== null && activity === "picture" && clock.madeAt === null && clock.leftAt === null) clock.madeAt = now;
-  if (drawing && clock.boxAt !== null) saw.current.box = true;
-  if (key !== null && !drawing && clock.madeAt === null && clock.boxAt !== null && clock.leftAt === null) clock.leftAt = saw.current.box ? now : 0;
-  const leaving = clock.leftAt !== null;
-  const shown = clock.boxAt !== null && (!leaving || now - clock.leftAt < PICTURE_BOX_LEAVE_MS);
+  if (key !== null && !drawing && clock.madeAt === null && clock.boxAt !== null && clock.leftAt === null) clock.leftAt = now;
+  const failed = clock.leftAt !== null;
+  const shown = clock.boxAt !== null;
   const elapsed = drawing ? now - clock.drawFrom : 0;
   let due = null;
   if (drawing && clock.boxAt === null) due = clock.drawFrom + PICTURE_BOX_AFTER_MS;
-  else if (drawing && !leaving && elapsed < PICTURE_USUAL_MS) due = clock.drawFrom + PICTURE_USUAL_MS;
-  else if (shown && leaving) due = clock.leftAt + PICTURE_BOX_LEAVE_MS;
+  else if (drawing && !failed && elapsed < PICTURE_USUAL_MS) due = clock.drawFrom + PICTURE_USUAL_MS;
   useEffect(() => {
     if (due === null) return undefined;
     const timer = setTimeout(rerender, Math.max(0, due - Date.now()));
     return () => clearTimeout(timer);
   }, [due]);
-  return { shown, leaving, line: shown && drawing && !leaving ? pictureStageLine(elapsed) : null };
+  return { shown, failed, line: shown && drawing && !failed ? pictureStageLine(elapsed) : null };
 }
 
 /** What a reply that never drew reads as: no box, ever (never written to). */
 const NO_PICTURE = Object.freeze({ drawFrom: null, boxAt: null, since: null, leftAt: null, madeAt: null });
 
 /**
- * The stored reply (`reply`, the newest of the Agent's) that takes the place of `runId`'s bubble (or group row: its `reply.key`), when its
- * picture develops in the waiting box's loader (ui/pictureTiming.js `pictureArrives`): its id, or null — the picture is then simply there.
- * Makes no record.
+ * The stored reply (`reply`, the newest of the Agent's) that takes the place of `runId`'s bubble (or group row: its `reply.key`), when it
+ * takes over the waiting box's loader (ui/pictureTiming.js `pictureArrives`): its picture develops in it, or it is its failed card. Its
+ * id, or null — the picture (or the failed card) is then simply there. Makes no record.
  */
 export function arrivingPicture(runId, reply, now = Date.now()) {
   const clock = runClocks.get(runId);
   if (!clock || !reply) return null;
-  return pictureArrives({ picture: Boolean(reply.picture), seq: reply.seq, since: clock.since, boxAt: clock.boxAt, now }) ? reply.id : null;
+  const drawn = { picture: Boolean(reply.picture), failed: reply.pictureFailed === true, seq: reply.seq, since: clock.since, boxAt: clock.boxAt, now };
+  return pictureArrives(drawn) ? reply.id : null;
 }
 
 /**
@@ -341,7 +338,7 @@ function StopButton({ conversationId, agentId = null, runId, disabled = false, o
  * waiting box above the words, where the stored reply has its picture (`usePictureWait`, ui/PictureWait.jsx): the box's own line then
  * says it is drawing, and with nothing written yet there is no bubble under it — the box is the one sign of the wait (owner, round 5);
  * words written before it stay in their bubble. A picture made (`picture`) keeps the box until the reply lands in it; a drawing that
- * ends without one fails its loader and fades it away.
+ * ends without one fails its loader, and the box stays: the failed card, until the stored reply carries it on.
  */
 export function StreamBubble({ conv, finishing = null, onReveal = null, onFinished = null }) {
   const { state } = useStore();
@@ -384,7 +381,7 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
           <Tag>Agent</Tag>
         </div>
         <LiveThinking key={run.id} text={reasoning} cut={stream?.reasoningCut} summary={summary} kept={clock} />
-        {picture.shown && <PictureWaitBox drawKey={run.id} status={drawingStatus(picture.line)} leaving={picture.leaving} />}
+        {picture.shown && <PictureWaitBox drawKey={run.id} status={drawingStatus(picture.line)} failed={picture.failed} />}
         {/* (While the box's line says it is drawing and nothing is written yet, the box is the one sign of the wait: no bubble.) */}
         {!(picture.line && !text) && (
           <div className="bubble">
@@ -447,7 +444,7 @@ export function GroupReplying({ conv, row }) {
           <Tag>Agent</Tag>
           <span className="owner">主人：{nameOf(state, ownerOf(state, row.agentId))}</span>
         </div>
-        {picture.shown && <PictureWaitBox drawKey={row.reply.key} status={drawingStatus(picture.line)} leaving={picture.leaving} />}
+        {picture.shown && <PictureWaitBox drawKey={row.reply.key} status={drawingStatus(picture.line)} failed={picture.failed} />}
         {/* (While the box's line says it is drawing, the box is the one sign of the wait: no bubble.) */}
         {!picture.line && (
           <div className="bubble">

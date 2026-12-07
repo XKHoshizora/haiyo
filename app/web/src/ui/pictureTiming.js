@@ -23,13 +23,6 @@ export const PICTURE_BOX_AFTER_MS = 1000;
 export const PICTURE_WATCHED_MS = 300;
 
 /**
- * The box's fade when the drawing ends without a picture (the run's push says no tool runs, not `picture`), in ms: its dots start to fall
- * back as it fades (ui/AiImageLoader.jsx `failed`) — long enough not to read as a flash, short enough not to linger over the Agent's words.
- * (A picture that lands anyway — a service that never says `picture` — takes the box's place again: `usePictureArrival`.)
- */
-export const PICTURE_BOX_LEAVE_MS = 200;
-
-/**
  * The usual longest time a picture takes, in ms: the measured upper end (a picture takes about 15–30 s; the service's `IMAGES.minTimeMs`
  * default is the same 30 s). The web is not sent the service's figure. Past it the line says the drawing is taking longer than usual.
  */
@@ -37,17 +30,19 @@ export const PICTURE_USUAL_MS = 30_000;
 
 /** What a reply says while its tool draws a picture (pages/AgentChatBits.jsx), and what the drawing's loader is called (ui/AiImageLoader.jsx). */
 export const DRAWING_LINE = "正在画图…";
+/** What a failed card is read as (ui/PictureWait.jsx), and what is announced of a reply that carries one (pages/ChatView.jsx). */
+export const PICTURE_FAILED_LINE = "图片没画成";
 
 /** Which line the box says after `elapsedMs` of drawing: `usual` (正在画图… and how long it usually takes), then `long`. */
 export const pictureStage = (elapsedMs) => (elapsedMs < PICTURE_USUAL_MS ? "usual" : "long");
 
 /**
- * Whether the reply that takes the bubble's place develops its picture in the box: it carries a picture (`picture`), it is the reply
- * of the run whose box was shown (its `seq` after the run's `since`), and that box was shown at least PICTURE_WATCHED_MS by `now`
- * (`boxAt`: when it was first shown; null: never). Anything else — a picture of history, one from another device, after a reload — is
- * simply there.
+ * Whether the reply that takes the bubble's place takes over the box's loader: it is the reply of the run whose box was shown (its `seq`
+ * after the run's `since`; `boxAt`: when the box was first shown, null: never), and it carries a picture (`picture`) — which develops in
+ * the loader only when the box was shown at least PICTURE_WATCHED_MS by `now` — or the failed card of a picture that did not come
+ * (`failed`), which the box already was. Anything else — a picture of history, one from another device, after a reload — is simply there.
  */
-export function pictureArrives({ picture, seq, since, boxAt, now }) {
-  if (!picture || typeof boxAt !== "number" || typeof since !== "number" || typeof seq !== "number") return false;
-  return seq > since && now - boxAt >= PICTURE_WATCHED_MS;
+export function pictureArrives({ picture, failed = false, seq, since, boxAt, now }) {
+  if ((!picture && !failed) || typeof boxAt !== "number" || typeof since !== "number" || typeof seq !== "number" || seq <= since) return false;
+  return picture ? now - boxAt >= PICTURE_WATCHED_MS : true;
 }

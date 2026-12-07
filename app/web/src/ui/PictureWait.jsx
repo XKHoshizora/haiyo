@@ -1,31 +1,34 @@
 // While an Agent draws a picture (pictures in chat), the place the picture will land: a box of the site picture's shape with the
 // drawing's loader in it (ui/AiImageLoader.jsx: dots rising into a floating cloud), and under it the drawing's stage, the reply's own
-// status line (ui/AiTypingIndicator.jsx; pages/AgentChatBits.jsx says which and when; the box stays once the picture is made, and fades
-// away when the drawing ends without one). When the reply lands with its picture, the picture takes the box's place and shape until it
-// is decoded, then develops in the same loader (`usePictureArrival`, pages/Messages.jsx) — only the picture whose waiting the reader
-// watched; then the picture itself is there, as any other.
+// status line (ui/AiTypingIndicator.jsx; pages/AgentChatBits.jsx says which and when; the box stays once the picture is made). When the
+// reply lands with its picture, the picture takes the box's place and shape until it is decoded, then develops in the same loader
+// (`usePictureArrival`, pages/Messages.jsx) — only the picture whose waiting the reader watched; then the picture itself is there, as
+// any other. When the drawing ends without one, the box stays as the failed card (the loader's failed state: its dots fallen back,
+// 没画成), and so does the stored reply that takes its place — for every reader, after a reload too (`pictureFailed`).
 import React, { useEffect, useState } from "react";
 import { PictureLoader } from "./AiImageLoader.jsx";
 import { TypingStatus } from "./AiTypingIndicator.jsx";
-import { waitBoxSize } from "./pictureTiming.js";
+import { PICTURE_FAILED_LINE, waitBoxSize } from "./pictureTiming.js";
 import { useGrowOnSize } from "./useGrowOnSize.js";
 
 /**
- * The box a picture being drawn waits in, where it will land (StreamBubble: above the reply's words, as the stored reply has its
- * picture): the site picture's shape at a picture's size (ui/pictureTiming.js `waitBoxSize`), the loader of drawing `drawKey` in it, and
- * under it `status` — the drawing's stage (`{ label, icon }`, as the reply's status line). `leaving`: the drawing is over without a picture
- * — its dots fall back as the box fades out (PICTURE_BOX_LEAVE_MS, styles.css `picture-wait-leave`).
+ * The box of a picture being drawn, where it will land (StreamBubble: above the reply's words, as the stored reply has its picture): the
+ * site picture's shape at a picture's size (ui/pictureTiming.js `waitBoxSize`), the loader of drawing `drawKey` in it, and under it
+ * `status` — the drawing's stage (`{ label, icon }`, as the reply's status line). `failed`: the drawing ended without a picture — the
+ * failed card, in the same box (also a stored reply's, pages/Messages.jsx): read in place as 图片没画成, while a box that waits is
+ * hidden from assistive technology (its stage line says it).
  */
-export function PictureWaitBox({ drawKey, status = null, leaving = false }) {
+export function PictureWaitBox({ drawKey, status = null, failed = false }) {
   const [size] = useState(() => waitBoxSize(window.innerWidth));
   // (It came after the list was laid out: a list at its newest message stays there.)
   useGrowOnSize(size.width, size.height);
   const aspect = `${size.width} / ${size.height}`;
+  const read = failed ? { role: "img", "aria-label": PICTURE_FAILED_LINE } : { "aria-hidden": "true" };
   return (
     <>
-      <figure className="attachment-image picture-wait" aria-hidden="true" data-leaving={leaving ? "" : undefined} style={{ width: size.width }}>
+      <figure className="attachment-image picture-wait" {...read} data-failed={failed ? "" : undefined} style={{ width: size.width }}>
         <div className="picture-frame" style={{ aspectRatio: aspect }}>
-          <PictureLoader drawKey={drawKey} aspect={aspect} failed={leaving} />
+          <PictureLoader drawKey={drawKey} aspect={aspect} failed={failed} />
         </div>
       </figure>
       {status && (

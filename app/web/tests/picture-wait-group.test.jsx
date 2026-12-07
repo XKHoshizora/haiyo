@@ -2,7 +2,8 @@
 // Pictures in chat, the wait in a GROUP (round 4, the owner: "in a group, drawing shows only a line of text"): while an Agent's row says
 // it draws (`activity` image) — my own Agent's (its run) and someone else's (its state) alike — every member sees the same waiting box in
 // that row, where the reply's picture will land, with the same stage line; a picture made (`picture`) keeps it until the reply lands, and
-// the picture takes its place and develops in the same loader; a drawing that ends without one fails its loader and fades it; a picture
+// the picture takes its place and develops in the same loader; a drawing that ends without one fails its loader and the box stays, the
+// failed card, which the stored reply carries on for every member (`pictureFailed`) — the owner alone told why; a picture
 // of history is simply there. The same hook and box as an Agent's own conversation (tests/picture-wait-chat.test.jsx). (The loader and
 // the status line are the stand-ins of tests/hoshizora-fake.js.)
 import "./markdown-ready.js";
@@ -10,7 +11,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, screen } from "@testing-library/react";
 import { AG1, ANN, BO, ME_ID, MODELS, PRINCIPALS, agentOf, agentPrincipal, group, runOf, syncOf, wire } from "./fixtures.js";
 import { click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
-import { PICTURE_BOX_LEAVE_MS } from "../src/ui/pictureTiming.js";
 import { loaders } from "./hoshizora-fake.js";
 
 const G1 = "00000000-0000-4000-8000-0000000000c2";
@@ -79,7 +79,7 @@ describe("a picture drawn in a group", () => {
     expect(stageIn(row("安的助手"))).toBe("比平时久一点，还在画");
     // Made: the box stays, no stage line, 正在回复… under it.
     await state({ activity: "picture" });
-    expect(boxIn(row("安的助手")).hasAttribute("data-leaving")).toBe(false);
+    expect(boxIn(row("安的助手")).hasAttribute("data-failed")).toBe(false);
     expect(stageIn(row("安的助手"))).toBeNull();
     expect(row("安的助手").querySelector(".bubble").textContent.trim()).toBe("正在回复…");
     expect(row("安的助手").querySelector(".bubble .ati-root").dataset.icon).toBe("write");
@@ -100,7 +100,7 @@ describe("a picture drawn in a group", () => {
     expect(drawing.destroyed).toBe(true);
   });
 
-  it("my own Agent (its run, its 停止生成): the same box; a drawing that ends without a picture fades it, and the reply without one leaves nothing", async () => {
+  it("my own Agent (its run, its 停止生成): the same box; a drawing that ends without a picture leaves the failed card, which its stored reply carries on", async () => {
     const { transport } = await openGroup();
     const mine = (fields) => push(transport, { type: "run", conversationId: G1, agentId: AG1, run: runOf(R1, "running"), ...fields });
     await mine({});
@@ -109,15 +109,28 @@ describe("a picture drawn in a group", () => {
     expect(boxIn(row("小助手"))).not.toBeNull();
     expect(row("小助手").querySelector("button")?.textContent).toContain("停止生成");
     await mine({ activity: null });
-    expect(boxIn(row("小助手")).hasAttribute("data-leaving")).toBe(true);
     expect(told(loaders[0])).toEqual(["start", "fail"]);
-    await elapse(PICTURE_BOX_LEAVE_MS);
-    expect(boxIn(row("小助手"))).toBeNull();
-    expect(loaders[0].destroyed).toBe(true);
-    await push(transport, { type: "message", message: wire(G1, 3, AG1, "这张没画成。") });
-    expect(list().querySelector("[data-arrival]")).toBeNull();
-    expect(list().querySelector(".picture-loader")).toBeNull();
+    await elapse(30_000);
+    expect(boxIn(row("小助手")).hasAttribute("data-failed")).toBe(true);
+    // The row says what follows again; the card stays above it.
+    expect(row("小助手").querySelector(".bubble").textContent.trim()).toBe("正在回复…");
+    await push(transport, { type: "message", message: wire(G1, 3, AG1, "这张没画成。", { pictureNote: { status: "not_made" }, pictureFailed: true }) });
+    expect(row("小助手")).toBeNull();
+    const card = stored(3).querySelector("figure.picture-wait[data-failed]");
+    expect(card.querySelector(".picture-loader").contains(loaders[0].root)).toBe(true);
     expect(loaders).toHaveLength(1);
+    // (没画成 is said by the card, not again under the reply.)
+    expect(stored(3).querySelector(".msg-picture-note")).toBeNull();
+  });
+
+  it("someone else's Agent's picture that did not come: every member sees its failed card — told only that, never why (the note is its owner's)", async () => {
+    await openGroup([...BASE, wire(G1, 3, OAG, "这张没画成。", { pictureFailed: true })]);
+    const card = stored(3).querySelector("figure.picture-wait[data-failed]");
+    expect(card).not.toBeNull();
+    expect(card.getAttribute("aria-label")).toBe("图片没画成");
+    expect(stored(3).querySelector(".msg-picture-note")).toBeNull();
+    expect(told(loaders[0])).toEqual(["start", "fail"]);
+    expect(card.querySelector("button")).toBeNull();
   });
 
   it("my own Agent made a picture: kept through another tool, and it lands in the box's place", async () => {
@@ -129,8 +142,9 @@ describe("a picture drawn in a group", () => {
     await mine({ activity: "picture" });
     await mine({ activity: "search" });
     await mine({ activity: null });
-    await elapse(PICTURE_BOX_LEAVE_MS + 500);
+    await elapse(700);
     expect(boxIn(row("小助手"))).not.toBeNull();
+    expect(boxIn(row("小助手")).hasAttribute("data-failed")).toBe(false);
     await push(transport, { type: "message", message: wire(G1, 3, AG1, "画好了。", { attachment: still(2) }) });
     expect(row("小助手")).toBeNull();
     const figure = stored(3).querySelector("figure.attachment-image");

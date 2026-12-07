@@ -13,7 +13,7 @@ import { MediaBody } from "../ui/MediaBody.jsx";
 import { FileCard } from "../ui/FileCard.jsx";
 import { useGrowOnSize } from "../ui/useGrowOnSize.js";
 import { thumbMaxWidth, thumbSize } from "../ui/thumbSize.js";
-import { usePictureArrival } from "../ui/PictureWait.jsx";
+import { PictureWaitBox, usePictureArrival } from "../ui/PictureWait.jsx";
 import { PictureLoader } from "../ui/AiImageLoader.jsx";
 import { useTapToOpen } from "../ui/tapOpen.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
@@ -129,6 +129,15 @@ function ImageBody({ msg, arrives = null }) {
   );
 }
 
+/**
+ * The failed card of a reply whose picture did not come (`pictureFailed`), in the waiting box's shape: the loader of the drawing whose box
+ * the reader just watched (`arrives`, read when it is first shown — the card goes on as it was), else one of its own.
+ */
+function FailedPicture({ id, arrives = null }) {
+  const [drawKey] = useState(() => arrives ?? `message:${id}`);
+  return <PictureWaitBox drawKey={drawKey} failed />;
+}
+
 /** One picture of an album: a square cell of the grid (cropped from the middle), a button that opens the viewer at it. */
 function AlbumCell({ msg, item, place, of }) {
   const [broken, setBroken] = useState(false);
@@ -214,8 +223,11 @@ function Body({ msg, conv, agent, onJump, arrives = null }) {
       </>
     );
   // An Agent's reply that carries a picture (`msg.picture`; pictures in chat): the picture inside the reply, its words under it — and no
-  // empty bubble for a picture alone. (`arrives`: the drawing whose waiting box was just watched, ChatView.)
-  const picture = agent && msg.picture ? <ImageBody msg={{ id: msg.id, src: msg.picture.url, text: msg.picture.name }} arrives={arrives} /> : null;
+  // empty bubble for a picture alone. One whose picture did not come (`msg.pictureFailed`): the failed card in its place, in the waiting
+  // box's shape. (`arrives`: the drawing whose box was just watched, ChatView — its loader goes on here.)
+  let picture = null;
+  if (agent && msg.picture) picture = <ImageBody msg={{ id: msg.id, src: msg.picture.url, text: msg.picture.name }} arrives={arrives} />;
+  else if (agent && msg.pictureFailed) picture = <FailedPicture id={msg.id} arrives={arrives} />;
   if (picture && !msg.text && !msg.quote) return picture;
   return (
     <>

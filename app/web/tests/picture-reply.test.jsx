@@ -186,7 +186,8 @@ describe("the owner-facing lines", () => {
     expect(pictureNoteLine({ status: "refused", category: "色情" }, now)).toBe("服务商拒绝（色情）");
     expect(pictureNoteLine({ status: "refused" }, now)).toBe("服务商拒绝");
     expect(pictureNoteLine({ status: "unavailable" }, now)).toBe("画图暂时不可用");
-    expect(pictureNoteLine({ status: "not_made" }, now)).toBe("没画成");
+    // (A picture not made is said by the reply's failed card — `pictureFailed` — never again in a line: tests/picture-wait-chat.test.jsx.)
+    expect(pictureNoteLine({ status: "not_made" }, now)).toBeNull();
     expect(pictureNoteLine({ status: "no_points", quote: "6", freeLeft: "4.5", balance: "0", resetsAt: "2026-11-16T16:00:00.000Z" }, now, "Asia/Shanghai")).toBe("约 6 点：今日免费剩 4.5、余额 0，明天 00:00重置");
     // Anything else says nothing.
     for (const junk of [null, undefined, {}, { status: "drawn" }, { status: "no_points", quote: 6 }, "vault"]) expect(pictureNoteLine(junk, now)).toBeNull();
