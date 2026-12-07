@@ -1913,6 +1913,23 @@ members are pushed its state: `null` once it is stopped, `"unavailable"` when it
 an unknown id is the 404 of a run that does not exist, and a group you are not in that of a conversation that does not
 exist. Limit: 60 per minute with retry and dismiss.
 
+#### `POST /api/conversations/:id/pictures/redraw`
+
+*Session: required.* Body: `{"seq"}`, the reply whose picture was not made — the failed card's 重新生成 (design
+`docs/design/2026-12-08-picture-retry.md`). Owner only. Queues a new reply to the SAME message of yours that the reply drew for
+(`pictureFor`), as the owner's 重试 does (lane `own`, admitted, charged and limited like any reply), marked as a redraw
+(`Run.redraws`: that message's seq), so its picture tool may make the next attempt of that message's picture — a new record with
+its own reservation; the earlier attempt's record is never touched, and a picture is charged once, when it is stored. → 201
+`{"run": Run}` (queued; also pushed). 404 `not_found` unless the reply is one of your own Agent's in this conversation (your
+Agent conversation, or a group you are a current member of with your Agent in it; an external Agent has no picture tool: 404);
+409 `busy_run` while the Agent has a reply queued or running there; 409 `agent_paused` / `agent_deleted`; 400
+`invalid_request` unless the reply's picture note is `not_made` or `unavailable` (a picture the provider refused is not
+redrawn) and the message it drew for is your own, written after the Agent joined; 409 `nothing_to_retry` when a later reply
+already shows a card for that message (a picture, or a failed card), or its latest record cannot be redrawn; 409 `pictures_off`,
+`model_cannot_draw`, `pictures_unavailable` (pictures switched off or the tools off; the Agent's model takes no tools; the
+picture engine's breaker open) and 409 `model_gone` — refused BEFORE any reply is queued, so nothing is charged for a redraw that
+could not draw; 429 over your own minute (Rate limits).
+
 #### `POST /api/conversations/:id/runs/retry`
 
 *Session: required.* Body: `{"runId"}`, the failed reply you were shown — named by its id, in a group as in an Agent's own
