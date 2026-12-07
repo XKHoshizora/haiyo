@@ -135,7 +135,8 @@ export function registerModelRoutes(app: FastifyInstance): void {
               picturePoints: aboutPoints(app.deps.pictures.quote.pointsMicro),
               pictureModel: config.images.model.label,
               pictureVendor: config.images.model.vendor,
-              pictureSize: pictureSizeOf(config.images.model.size),
+              // What the last picture really came as, once one was drawn; the size asked for until then (pipeline.ts `lastSize`).
+              pictureSize: app.deps.pictures.lastSize ?? pictureSizeOf(config.images.model.size),
             }
           : {}),
         // How far back turning an Agent's memory on again may look (memory/catchup.ts): what its question says.

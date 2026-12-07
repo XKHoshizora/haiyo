@@ -196,9 +196,23 @@ describe("what the site says of drawing", () => {
 
   it("GET /api/models: the size every picture is asked for — the site's (IMAGES model size), for the waiting box's shape", async () => {
     const owner = await signUp(app, "it_models_size");
+    app.deps.pictures!.lastSize = null; // (no picture drawn since the start)
     const models = (await api(app, owner, "GET", "/api/models")).json;
     const [width, height] = app.deps.config.images.model.size.split("x").map(Number);
     expect(models.pictureSize).toEqual({ width, height });
+  });
+
+  it("GET /api/models: once a picture was drawn, the size IT came as — an engine may answer with another size than asked", async () => {
+    const { owner, conv } = await owned("it_models_drawn");
+    app.deps.pictures!.lastSize = null;
+    await say(owner, conv, "画一只猫");
+    draw();
+    gateway.reply("画好了。");
+    await app.agentWorker.runOnce();
+    const [asked] = app.deps.config.images.model.size.split("x").map(Number);
+    const said = (await api(app, owner, "GET", "/api/models")).json.pictureSize;
+    expect(said.width / said.height).toBeCloseTo(64 / 48, 2); // (the fake engine's picture, not the square that was asked)
+    expect(said.width).not.toBe(asked);
   });
 });
 
