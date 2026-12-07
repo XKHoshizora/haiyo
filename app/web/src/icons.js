@@ -19,7 +19,6 @@ export {
   Clock,
   Copy,
   Download,
-  ExternalLink,
   Eye,
   File,
   FileArchive,
