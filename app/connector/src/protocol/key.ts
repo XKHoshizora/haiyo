@@ -109,6 +109,20 @@ function makeOwnerOnly(file: string, run: CommandRunner): boolean {
   return run(systemTool("icacls.exe"), [file, "/inheritance:r", "/grant:r", `*${sid}:F`]).ok && ownerOnly(file, sid, run);
 }
 
+/**
+ * An empty file at `path` (in `dir`, made if missing: 0700), private to this account — Windows: owner-only set and checked as above
+ * before a byte is in it; elsewhere 0600 — or `KeyNotPrivate` (the file removed). Also the remembered API key's blob's (apikey.ts).
+ */
+export function privateEmpty(dir: string, path: string, platform: NodeJS.Platform, run: CommandRunner): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(path, "", { mode: 0o600 });
+  chmodSync(path, 0o600);
+  if (platform === "win32" && !makeOwnerOnly(path, run)) {
+    rmSync(path, { force: true });
+    throw new KeyNotPrivate("the key's file could not be made private");
+  }
+}
+
 export class FileKeyStore implements KeyStore {
   private readonly dir: string;
   private readonly platform: NodeJS.Platform;
@@ -121,15 +135,9 @@ export class FileKeyStore implements KeyStore {
   private file(site: string): string {
     return join(this.dir, `key-${entryOf(site)}`);
   }
-  /** An empty file at `path`, private to this account (Windows: set and checked as above; elsewhere 0600) — or KeyNotPrivate. */
+  /** An empty file at `path`, private to this account (`privateEmpty`) — or KeyNotPrivate. */
   private privateEmpty(path: string): void {
-    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    writeFileSync(path, "", { mode: 0o600 });
-    chmodSync(path, 0o600);
-    if (this.platform === "win32" && !makeOwnerOnly(path, this.run)) {
-      rmSync(path, { force: true });
-      throw new KeyNotPrivate("the key's file could not be made private");
-    }
+    privateEmpty(this.dir, path, this.platform, this.run);
   }
   /** Whether a key can be kept here privately (checked before pairing: a refusal then binds nothing on the site). */
   canKeepPrivately(): boolean {

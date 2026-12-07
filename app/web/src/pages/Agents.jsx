@@ -18,7 +18,7 @@ import { refusalText, settled, useAction } from "./useAction.js";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MemoryHearsay } from "./MemoryHearsay.jsx";
 import { AgentOthersTab } from "./AgentOthers.jsx";
-import { CONNECT_COPY, CONNECT_ROUTES, PairingStep, RestartLine } from "./ConnectAgent.jsx";
+import { CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine } from "./ConnectAgent.jsx";
 import { AgentLook } from "./LookPicture.jsx";
 import { Plus, ChevronLeft, Pencil, Pause, Play, Trash2 } from "../icons.js";
 
@@ -94,7 +94,7 @@ const ROUTE_LABELS = { cli: "命令行", acp: "ACP", plugin: "插件", mcp: "MCP
 /** The form its experiment earned (§4.5, §8.1 step 6). */
 const FORM_LABELS = { full: "全部功能", owner_only: "仅主人", unconfined: "仅主人（还没确认它碰不到电脑上的文件和命令）" };
 /** What pays the product (§8.2's two answers; a hosted assistant's vendor). */
-const BILLING_LABELS = { subscription: "我的订阅", key: "我自己的 API key 或赠送额度" };
+const BILLING_LABELS = { subscription: "我的订阅", key: "我自己的 Anthropic API key" };
 /** What the latest self-check read (§4.5). */
 const SEEN_LABELS = { subscription: "订阅", key: "API key", unknown: "还没检测到" };
 
@@ -243,8 +243,19 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
       <KV rows={rows} />
       {local && x.online === false && <p className="muted">{EXTERNAL_COPY.asleep(agent.name)}</p>}
       {local && x.bound === true && x.checkFailed === true && <Notice tone="warn">{CONNECT_COPY.selfCheckFailedNow(agent.name, x.productLabel)}</Notice>}
-      {local && x.bound === true && (x.online === false || x.checkFailed === true) && open !== "reconnect" && <RestartLine agent={agent.name} />}
+      {local && x.bound === true && x.keyRefused === true && <Notice tone="warn">{CONNECT_COPY.keyRefused(agent.name, "Anthropic")}</Notice>}
+      {local && x.bound === true && (x.online === false || x.checkFailed === true || x.keyRefused === true) && open !== "reconnect" && (
+        <RestartLine agent={agent.name} withKey={x.billing === "key"} running={x.online === true} />
+      )}
       {x.billing === "key" && x.billingSeen === "subscription" && <Notice tone="warn">{EXTERNAL_COPY.billingMismatch(x.productLabel, agent.name)}</Notice>}
+      {local && x.billing === "key" && (
+        <div className="connect-forget">
+          <p className="muted">{CONNECT_COPY.keyKept}</p>
+          <pre className="connect-command connect-forget-command">
+            <code>{CONNECT_FORGET_COMMAND()}</code>
+          </pre>
+        </div>
+      )}
       {open === "doorbell" && (
         <div className="form-section connection-doorbell">
           <Field label="新的门铃 key">

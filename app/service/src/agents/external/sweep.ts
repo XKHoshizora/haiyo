@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import type { Announced } from "../runs.ts";
-import { asksOf, leaveAsks, type ExternalSeam, type WaitingNotice } from "./authority.ts";
+import { asksOf, leaveAsks, type Ask, type ExternalSeam, type WaitingNotice } from "./authority.ts";
 import type { CancelReason } from "./contracts.ts";
 import { sweepWaiting } from "./waiting.ts";
 
@@ -49,7 +49,7 @@ export const SWEEP_EVERY_MS = 30_000;
  * codes are not yet in runtime/port.ts `RunErrorCode` (not this row's file: a written need of S2's report). `agent_runs.error` has no check;
  * none is ever transient (`RunEnd.transient` absent), so no automatic retry follows (§4.2: `agent_lost` only by the owner's 重试).
  */
-export type AgentErrorCode = "agent_offline" | "agent_no_answer" | "agent_lost" | "agent_error";
+export type AgentErrorCode = "agent_offline" | "agent_no_answer" | "agent_lost" | "agent_error" | "key_refused" | "max_turns" | "budget_spent";
 const agentFailed = (error: AgentErrorCode): RunEnd => ({ status: "failed", error }) as unknown as RunEnd;
 
 /** The stored outcomes (`outcome_at_deadline`, migration 104's check) and the end each is. */
@@ -63,6 +63,13 @@ export const OUTCOME_END: Readonly<Record<DeadlineOutcome, RunEnd>> = {
 export const LOST: RunEnd = agentFailed("agent_lost");
 /** The product reported it could not answer, or answered nothing to post. */
 export const AGENT_ERROR: RunEnd = agentFailed("agent_error");
+/** Anthropic did not accept the window's API key (key billing D6): what the owner's own run ends as (its 重试 runs on the login first). */
+export const KEY_REFUSED: RunEnd = agentFailed("key_refused");
+/**
+ * A key launch that stopped at a cap it was given (key billing D5: `--max-turns`, `--max-budget-usd`): the run fails with the cap's own
+ * code — members see the usual 未能回复, the owner which cap — and what the product reported it cost still counts.
+ */
+export const CAPPED: Readonly<Record<"max_turns" | "budget_spent", RunEnd>> = { max_turns: agentFailed("max_turns"), budget_spent: agentFailed("budget_spent") };
 
 /**
  * Stamps the deadline of every queued external run that has none (or only run `runId`'s): its class read from its Agent's family and its
@@ -119,12 +126,13 @@ interface Overdue {
 }
 
 /**
- * At an overdue key run's deadline (`waiting`): its rows LEAVE it (S3's `leaveAsks`, kept as its history) and become ONE 留言 of its caller
- * with its errand turn (S4 through the seam, `converted`: counted nothing more), as an offer's rows that may not run do (runs.ts
- * `authoriseRows`); the owner's notices it is due are pushed after commit.
+ * At an overdue key run's deadline (`waiting`), or when the window's key was refused (the hub, key billing D6, `only` its `key` rows): its
+ * rows LEAVE it (S3's `leaveAsks`, kept as its history) and become ONE 留言 of its caller with its errand turn (S4 through the seam,
+ * `converted`: counted nothing more), as an offer's rows that may not run do (runs.ts `authoriseRows`); the owner's notices it is due are
+ * pushed after commit.
  */
-async function leaveAsWaiting(t: Tx, seam: ExternalSeam | undefined, runId: string, notices: WaitingNotice[]): Promise<void> {
-  const asks = (await asksOf(t, [runId])).get(runId) ?? [];
+export async function leaveAsWaiting(t: Tx, seam: ExternalSeam | undefined, runId: string, notices: WaitingNotice[], only?: (a: Ask) => boolean): Promise<void> {
+  const asks = ((await asksOf(t, [runId])).get(runId) ?? []).filter((a) => only === undefined || only(a));
   if (asks.length === 0 || seam === undefined) return;
   const { rows } = await t.query<{ agent_id: string; owner_id: string; conversation_id: string; caller_id: string | null; lane: "own" | "others"; asker_ids: string[] | null }>(
     "select r.agent_id, p.owner_id, r.conversation_id, r.caller_id, r.lane, r.asker_ids::text[] as asker_ids from agent_runs r join principals p on p.id = r.agent_id where r.id = $1",

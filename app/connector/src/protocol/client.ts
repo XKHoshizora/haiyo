@@ -11,8 +11,9 @@ import { openSocket as realOpen, type OpenSocket, type WsSocket } from "./ws.ts"
  *    `authMessage` → `ready {socketSeq}`, then a heartbeat AT ONCE: it moves this process's running runs to the new socket before any answer
  *    is sent on it (a reconnect keeps a running run's lease).
  *  - `run.offer` → (its fences checked: this key's generation, a deadline not past, an attempt newer than any seen of the run, the run not
- *    running here) `run.accept {offerId, runId, attempt}` → **the product is started only on `run.accepted`** → `run.result {text,
- *    truncated}` or `run.failed {code}`, each with its offer, run and attempt.
+ *    running here, a payer this window can launch on — never a key run without a key) `run.accept {offerId, runId, attempt}` → **the
+ *    product is started only on `run.accepted`** → `run.result {text, truncated, seen?, costUsd?}` or `run.failed {code, costUsd?}`, each
+ *    with its offer, run and attempt.
  *  - Heartbeat every 15 s, each acknowledged; `run.cancel`, `run.stale` (or an ack naming the offer stale) kill the product's process tree.
  *    THE LOCAL CANCEL: no acknowledgement for 30 s → every product killed (before the site's 45 s lease ends) and the socket, evidently
  *    dead, given up and replaced.
@@ -45,8 +46,11 @@ export const CLIENT_TIMES = {
   seenMs: 12 * 3_600_000,
 };
 
-/** What this client declares (§4.4 `slots`, default 2; ruling W1: no vendor sessions). */
-export const CAPABILITIES = { slots: 2, sessions: false } as const;
+/**
+ * What this client declares (§4.4 `slots`, default 2; ruling W1: no vendor sessions; key billing D4: `key` — whether this window holds the
+ * owner's API key, presence only, never the key: the site reads a key-declared Agent's launches as paid by it, or by the login).
+ */
+export const CAPABILITIES = { slots: 2, sessions: false, key: false } as const;
 
 export interface Clock {
   now(): number;
@@ -286,7 +290,9 @@ export class ConnectorClient {
             ? "attempt"
             : [...this.running.values()].some((r) => r.runId === o.runId)
               ? "running"
-              : null;
+              : this.product.canLaunch !== undefined && !this.product.canLaunch(o.billing)
+                ? "billing"
+                : null;
     if (why !== null) return void this.emit({ type: "offer_dropped", offerId: o.offerId, why });
     this.seen.set(o.runId, { attempt: o.attempt, at: now });
     this.accept(o);
@@ -311,7 +317,15 @@ export class ConnectorClient {
     const entry: Running = { runId: p.runId, attempt: p.attempt, handle: null };
     this.running.set(f.offerId, entry);
     this.emit({ type: "vendor_start", offerId: f.offerId, runId: p.runId });
-    const handle = this.product.start({ offerId: f.offerId, runId: p.runId, attempt: p.attempt, envelope: p.offer.envelope, mcp: p.offer.mcp });
+    const handle = this.product.start({
+      offerId: f.offerId,
+      runId: p.runId,
+      attempt: p.attempt,
+      envelope: p.offer.envelope,
+      mcp: p.offer.mcp,
+      billing: p.offer.billing,
+      budgetUsd: p.offer.budgetUsd,
+    });
     entry.handle = handle;
     const offerId = f.offerId;
     void handle.done.then((end) => this.finished(offerId, entry, handle, end));
@@ -325,8 +339,13 @@ export class ConnectorClient {
     entry.handle = null;
     if (!end.ok && end.code === "cancelled") return void this.running.delete(offerId);
     const ref = { offerId, runId: entry.runId, attempt: entry.attempt };
-    const frame: Frame = end.ok ? { type: "run.result", ...ref, text: end.text, truncated: end.truncated } : { type: "run.failed", ...ref, code: end.code };
-    this.emit({ type: end.ok ? "answered" : "run_failed", offerId, ...(end.ok ? {} : { code: end.code }) });
+    // What the launch read (key billing D4, D5): which payer it used (an answer only) and what the product said it cost — said only when known.
+    const cost = end.costUsd !== undefined ? { costUsd: end.costUsd } : {};
+    const frame: Frame = end.ok
+      ? { type: "run.result", ...ref, text: end.text, truncated: end.truncated, ...(end.seen !== undefined ? { seen: end.seen } : {}), ...cost }
+      : { type: "run.failed", ...ref, code: end.code, ...cost };
+    // (K7: which payer an answer's launch used — the window remembers a typed key once a launch on it was accepted. Never a key: a word.)
+    this.emit({ type: end.ok ? "answered" : "run_failed", offerId, ...(end.ok ? (end.seen !== undefined ? { seen: end.seen } : {}) : { code: end.code }) });
     const kept = { frame, sentOn: null as WsSocket | null };
     this.results.set(offerId, kept);
     if (this.socket && this.ready) this.sendResult(offerId, kept);

@@ -62,6 +62,19 @@ describe("the mark: the Agent's view carries `external` only when it is external
     expect(ownChat({ external: { ...LOCAL, checkFailed: "yes" } }).agents[AG1].external).not.toHaveProperty("checkFailed");
   });
 
+  it("a refused key of its window (`keyRefused`, key billing D6) is kept when it is a boolean, and only then", () => {
+    expect(ownChat({ external: { ...LOCAL, keyRefused: true } }).agents[AG1].external.keyRefused).toBe(true);
+    expect(ownChat({ external: { ...LOCAL, keyRefused: "yes" } }).agents[AG1].external).not.toHaveProperty("keyRefused");
+  });
+
+  it("key billing's failure lines say what happened, by the Agent's name (F9): the key refused, too many steps, the day's amount for others spent and nothing sent", () => {
+    expect(EXTERNAL_COPY.failed.key_refused("小助手")).toContain("API key");
+    expect(EXTERNAL_COPY.failed.max_turns("小助手")).toContain("小助手");
+    const spent = EXTERNAL_COPY.failed.budget_spent("小助手");
+    expect(spent).toBe("今天别人能花你的额度用完了，小助手 这次停下了，什么也没有发出去。");
+    for (const line of [EXTERNAL_COPY.failed.key_refused("小助手"), EXTERNAL_COPY.failed.max_turns("小助手"), spent]) expect(line).not.toContain("它");
+  });
+
   it("someone else's Agent carries the mark from its public profile (`external {product}`); a person or an in-site Agent none", () => {
     const sync = syncOf([group(G1, { members: [{ id: ME_ID, role: "speaker", isCreator: true }, { id: ANN, role: "speaker", isCreator: false }, { id: OAG, role: "speaker", isCreator: false }, { id: AG2, role: "speaker", isCreator: false }] })], [], [
       ...PRINCIPALS,

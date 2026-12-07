@@ -5,6 +5,7 @@ import { setHubControl, type HubControl } from "../../src/agents/external/contra
 import { writeAsks } from "../../src/agents/external/authority.ts";
 import { ExternalHub, type Session } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
+import { EXTERNAL_TAKES_ERRANDS } from "../../src/agents/external/profile.ts";
 import { AGENT_ERROR, LOST } from "../../src/agents/external/sweep.ts";
 import { issueRunToken } from "../../src/agents/external/tokens.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
@@ -347,13 +348,14 @@ describe("incoming errands as the form and the standing let them (§4.5, §2.3):
     expect(ASK_NOTES.unavailable).toBeTruthy();
   });
 
-  it("an external Agent in the full form, bound: it can reply (canReply), so the ask goes on — an errand started", async () => {
+  it("an external Agent on a key the window holds, full, bound: no incoming errand in this pass either (EXTERNAL_TAKES_ERRANDS, key billing D9) — unavailable, no errand", async () => {
+    expect(EXTERNAL_TAKES_ERRANDS).toBe(false);
     const r = await ask({ form: "full", billing: "key" });
-    expect(r.out).toMatchObject({ state: "started" });
-    expect(r.errands).toBe(1);
+    expect(r.out).toEqual({ state: "unavailable" });
+    expect(r.errands).toBe(0);
   });
 
-  it("v1's Claude Code (a subscription, full): its owner's own Agent's errand is not taken in this pass (EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS) — unavailable, no errand", async () => {
+  it("v1's Claude Code (a subscription, full): its owner's own Agent's errand is not taken in this pass (EXTERNAL_TAKES_ERRANDS) — unavailable, no errand", async () => {
     const r = await ask({ form: "full", billing: "subscription" });
     expect(r.out).toEqual({ state: "unavailable" });
     expect(r.errands).toBe(0);
@@ -363,10 +365,11 @@ describe("incoming errands as the form and the standing let them (§4.5, §2.3):
     const r = await ask({ form: "full", billing: "subscription", across: true });
     expect(r.out).toEqual({ state: "unavailable" });
     expect(r.errands).toBe(0);
-    // The same ask of a key the self-check saw goes on: the standing, not the form, is what the subscription lacks.
+    // The same ask of a key the window holds: a standing of its own — and still unavailable while errands stay closed (key billing D9:
+    // before the gate a key standing let any owner's errand through).
     const keyed = await ask({ form: "full", billing: "key", across: true });
-    expect(keyed.out).toMatchObject({ state: "started" });
-    expect(keyed.errands).toBe(1);
+    expect(keyed.out).toEqual({ state: "unavailable" });
+    expect(keyed.errands).toBe(0);
   });
 });
 

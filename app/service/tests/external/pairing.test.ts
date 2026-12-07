@@ -7,6 +7,7 @@ import { CONNECTOR_PAIR_PATH, CONNECTOR_STATUS_PATH, PAIRING_CODE, pairingCheck,
 import { ExternalHub, type Session } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
 import { detachForDelete, registerPairingRoutes } from "../../src/agents/external/pairing.ts";
+import { FORMS } from "../../src/agents/external/profile.ts";
 import { lockAgent } from "../../src/agents/store.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort } from "../../src/agents/port-impl.ts";
@@ -367,6 +368,31 @@ describe("an external Agent", () => {
     expect((await s.call(owner, "POST", "/api/external/agents", agentBody(mine.connectionId))).status).toBe(404);
     expect(await db.query("select 1 from agents a join principals p on p.id = a.principal_id where p.owner_id = $1", [owner.id]).then((r) => r.rowCount)).toBe(0);
   });
+
+  it("once the controller offers the key (FORMS), an Agent made on a key reads what its window said at its last authentication; on a subscription, unknown", async () => {
+    const forms = FORMS.claude_code as Record<string, string>;
+    forms.key = "full";
+    try {
+      const s = await serve();
+      const seenOf = async (id: string) => (await db.query<{ s: string }>("select billing_seen as s from external_agents where agent_id = $1", [id])).rows[0]!.s;
+      for (const [capabilities, billing, want] of [
+        [{ key: true }, "key", "key"],
+        [{ key: false }, "key", "subscription"],
+        [{}, "key", "subscription"],
+        [{ key: true }, "subscription", "unknown"],
+      ] as const) {
+        // An owner each (one Agent: no tier limit meets it).
+        const owner = await person();
+        const c = await connection(s, owner);
+        await db.query("update external_connections set capabilities = $2::jsonb where id = $1", [c.connectionId, JSON.stringify(capabilities)]);
+        const made = await s.call(owner, "POST", "/api/external/agents", agentBody(c.connectionId, { billing }));
+        expect(made.status).toBe(201);
+        expect(await seenOf(made.json.id)).toBe(want);
+      }
+    } finally {
+      delete forms.key;
+    }
+  });
 });
 
 const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, acceptOpening: async () => "held", afterCommit: () => {} };
@@ -555,8 +581,11 @@ describe("断开, pairing again, deleting", () => {
     const s = await serve();
     const owner = await person();
     const { agentId, connectionId } = await externalAgent(s, owner);
+    // (Key billing D4) What the old window paid with says nothing of the new one's: unknown until its `ready` says.
+    await db.query("update external_agents set billing = 'key', billing_seen = 'key' where agent_id = $1", [agentId]);
     const fresh = await connection(s, owner, { agentId });
     expect((await db.query("select connection_id from external_agents where agent_id = $1", [agentId])).rows[0]!.connection_id).toBe(fresh.connectionId);
+    expect((await db.query("select billing_seen from external_agents where agent_id = $1", [agentId])).rows[0]!.billing_seen).toBe("unknown");
     expect((await db.query("select revoked_at is not null as r from external_connections where id = $1", [connectionId])).rows[0]!.r).toBe(true);
     expect(s.hub.revokes.map((r) => [r.connectionId, r.agentId])).toEqual([[connectionId, null]]);
     // Someone else's Agent cannot be paired again by this owner: refused as the code is made.

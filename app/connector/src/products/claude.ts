@@ -1,9 +1,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { launchArgs, launchEnv, SHIM_SERVER, SITE_TOOL, toolName, type Binary } from "../cli/claude.ts";
+import { AUTH_STATUS_ARGS, launchArgs, launchEnv, readLoggedIn, SHIM_SERVER, SITE_TOOL, toolName, type Binary, type Launch } from "../cli/claude.ts";
 import { DETACH, killTree } from "../proc.ts";
-import { MAX_FRAME, type Envelope, type RenderedPart } from "../protocol/frames.ts";
+import { MAX_FRAME, type Envelope, type LaunchBilling, type RenderedPart } from "../protocol/frames.ts";
 import { openRelay, type Relay } from "../relay.ts";
 import { makeRunDirs, prepareRoot, removeRunDirs, type RunDirs } from "../runroot.ts";
 import { ANSWER_MAX_CHARS, type KillWhy, type Product, type RunEnd, type RunHandle, type RunInput } from "./product.ts";
@@ -22,6 +22,17 @@ import { ANSWER_MAX_CHARS, type KillWhy, type Product, type RunEnd, type RunHand
  *  - THE KILL of the whole tree (proc.ts) on the reply time (300 s after acceptance, sweep.ts `DEADLINES.replySeconds`: the site's own),
  *    on the site's `run.cancel` / `run.stale`, on a lost lease; then the run's directory, files and relay are gone.
  * Nothing of a run is logged; ends are fixed codes (product.ts `RunEnd`).
+ *
+ * WHO PAYS (docs/design/2026-12-08-external-key-billing.md D2, D3, D6, D7): the offer says (`RunInput.billing`). `subscription`: the block
+ * above on the product's login, the key never passed. `key`: the KEY LAUNCH — the same block plus `--bare` (no login readable),
+ * `--max-turns`, the offer's budget, the owner's key and a config directory of the run's own (cli/claude.ts); never launched without a key.
+ * `owner` (the owner's own acts on a key Agent): the login when this computer has one (`probeLogin`, once at the window's start), else the key
+ * — and when the login turns out not to be there after all (the launch ends like a refusal), the key launch ONCE, never the reverse. The
+ * init must also name the payer: the key launch `apiKeySource: "ANTHROPIC_API_KEY"`; the login's anything but that (a Console login keeps
+ * working for its owner). A REFUSED KEY (`key_refused`) is told by the product's own error kind, never its words: a key launch whose
+ * stream carries an error notice (an assistant event with `error`, Agent SDK `SDKAssistantMessage.error`) of `authentication_failed` or
+ * `billing_error` and no model turn; a MISSING LOGIN likewise by `authentication_failed` on a login launch. Any other failure (a rate or
+ * usage limit, an invalid request, a server error) is `product_error` and changes neither the window's login nor the key's standing.
  */
 export interface ClaudeOptions {
   binary: Binary;
@@ -41,7 +52,16 @@ export interface ClaudeOptions {
   initWaitMs?: number;
   /** The shim's script (default ../mcp-shim.ts, run by this very node). */
   shim?: string;
+  /** The owner's Anthropic API key this window holds (secret.ts): only the key launch's environment ever gets it. Absent: none. */
+  apiKey?: string | null;
+  /** Whether this computer's product has a login, until `probeLogin` reads it (absent: yes — today's launch). */
+  loggedIn?: boolean;
+  /** How long `claude auth status` is given (default `PROBE_MS`). */
+  probeMs?: number;
 }
+
+/** How long the login question (`claude auth status --json`, no model call) is given before it counts as unanswered. */
+export const PROBE_MS = 20_000;
 
 /** sweep.ts `DEADLINES.replySeconds`: the site's reply time after acceptance. */
 export const REPLY_MS = 300_000;
@@ -81,6 +101,14 @@ export function composeMessage(e: Envelope): string {
   return lines.join("\n");
 }
 
+/**
+ * The init's payer (key billing D2, D7): a key launch must name the env key (`apiKeySource: "ANTHROPIC_API_KEY"`, Agent SDK `ApiKeySource`);
+ * a launch on the login must not — any other source is the owner's own login (a Console login included).
+ */
+export function payerHolds(event: Record<string, unknown>, launch: Launch): boolean {
+  return launch === "key" ? event.apiKeySource === "ANTHROPIC_API_KEY" : event.apiKeySource !== "ANTHROPIC_API_KEY";
+}
+
 /** The init assertion: exactly the site's tools, exactly the shim, no memory paths. */
 export function initHolds(event: Record<string, unknown>, tools: readonly string[]): boolean {
   const got = event.tools;
@@ -101,10 +129,79 @@ const cut = (text: string): { text: string; truncated: boolean } => {
   return chars.length > ANSWER_MAX_CHARS ? { text: chars.slice(0, ANSWER_MAX_CHARS).join(""), truncated: true } : { text, truncated: false };
 };
 
+/**
+ * The error kinds that say the CREDENTIAL was not accepted (key billing F2): a fixed set of the Agent SDK's `SDKAssistantMessageError` —
+ * the key or login itself (`authentication_failed`), the key's account without credit (`billing_error`). A login is "absent" only on the
+ * first; any other kind (`rate_limit`, `invalid_request`, `server_error`…) is the product failing, not the credential.
+ */
+const KEY_REFUSALS: ReadonlySet<string> = new Set(["authentication_failed", "billing_error"]);
+const LOGIN_ABSENT: ReadonlySet<string> = new Set(["authentication_failed"]);
+
+/** What one launch came to: a run's end, or — `credential` — a failure whose only assistant events were error notices of that kind. */
+type Driven = RunEnd | { ok: false; code: "product_error"; costUsd?: number; credential: string };
+const credentialOf = (d: Driven): string | null => (!d.ok && "credential" in d ? d.credential : null);
+
 export class ClaudeProduct implements Product {
   private readonly o: ClaudeOptions;
+  private loggedIn: boolean;
   constructor(o: ClaudeOptions) {
     this.o = o;
+    this.loggedIn = o.loggedIn ?? true;
+  }
+
+  /** A `key` run needs the window's key: without one it is never accepted (protocol/client.ts), so never launched. */
+  canLaunch(billing: LaunchBilling): boolean {
+    return billing !== "key" || (this.o.apiKey ?? null) !== null;
+  }
+
+  /**
+   * Whether this computer's product has a login, asked WITHOUT a model call (key billing D3): `claude auth status --json` in the login
+   * launch's environment (no key), of its answer only `loggedIn` read — nothing of it kept, printed or sent. Unanswered (an error, no JSON,
+   * past `PROBE_MS`): yes, as before; a launch that then finds none falls to the key once. Kept for the window.
+   */
+  async probeLogin(): Promise<boolean> {
+    const env = launchEnv(this.o.env ?? process.env);
+    // (F7) Asked in an empty folder of the run root's own, removed after — never wherever the window was started (a checkout, a home).
+    let dirs: RunDirs | null = null;
+    try {
+      if (prepareRoot(this.o.root) === null) dirs = makeRunDirs(this.o.root);
+    } catch {
+      dirs = null;
+    }
+    if (dirs === null) return (this.loggedIn = true);
+    const cwd = dirs.cwd;
+    const answer = await new Promise<boolean | null>((resolve) => {
+      let out = "";
+      let child: ChildProcess;
+      try {
+        child = spawn(this.o.binary.command, [...this.o.binary.args, ...AUTH_STATUS_ARGS], { cwd, env, stdio: ["ignore", "pipe", "ignore"], detached: DETACH, windowsHide: true });
+      } catch {
+        return resolve(null);
+      }
+      const timer = setTimeout(() => {
+        void (this.o.killTree ?? killTree)(child);
+        resolve(null);
+      }, this.o.probeMs ?? PROBE_MS);
+      child.stdout?.setEncoding("utf8");
+      child.stdout?.on("data", (c: string) => {
+        if (out.length < 65_536) out += c;
+      });
+      child.on("error", () => {
+        clearTimeout(timer);
+        resolve(null);
+      });
+      child.on("close", () => {
+        clearTimeout(timer);
+        resolve(readLoggedIn(out));
+      });
+    });
+    try {
+      removeRunDirs(dirs);
+    } catch {
+      // left for a later start (runroot.ts `removeLeftovers`): an empty folder
+    }
+    this.loggedIn = answer ?? true;
+    return this.loggedIn;
   }
 
   start(run: RunInput): RunHandle {
@@ -146,61 +243,102 @@ export class ClaudeProduct implements Product {
     if (envelope === null || mcp === null || envelope.history === null || typeof envelope.system !== "string" || !onSite || !mcp.tools.every((t) => SITE_TOOL.test(t))) {
       return { ok: false, code: "offer_incomplete" };
     }
+    const billing = run.billing ?? "subscription";
+    const apiKey = this.o.apiKey ?? null;
+    // (Key billing D2) A run only the key may pay for, in a window holding none: never launched (the client does not even accept one).
+    if (billing === "key" && apiKey === null) return { ok: false, code: "key_missing" };
     if (prepareRoot(this.o.root) !== null) return { ok: false, code: "run_root" };
     if (k.killed() !== null) return { ok: false, code: "cancelled" };
     let dirs: RunDirs | null = null;
     let relay: Relay | null = null;
-    let child: ChildProcess | null = null;
     try {
       dirs = makeRunDirs(this.o.root);
       relay = await openRelay({ dir: dirs.ctl, url: mcp.url, token: mcp.token });
       const systemPromptFile = join(dirs.ctl, "system.txt");
       writeFileSync(systemPromptFile, envelope.system, { mode: 0o600 });
       const mcpConfig = writeShimConfig(dirs.ctl, relay.address, this.o.shim);
-      if (k.killed() !== null) return { ok: false, code: "cancelled" };
-      const args = launchArgs({ model: this.o.model, mcpConfig, systemPromptFile, tools: mcp.tools });
-      child = spawn(this.o.binary.command, [...this.o.binary.args, ...args], {
-        cwd: dirs.cwd,
-        env: launchEnv(this.o.env ?? process.env),
-        stdio: ["pipe", "pipe", "ignore"],
-        detached: DETACH,
-        windowsHide: true,
-      });
-      k.spawned(child);
-      return await this.drive(child, composeMessage(envelope), mcp.tools, k);
+      // (D3) The owner's own run on a key Agent: the login when this computer has one, else the key.
+      let launch: Launch = billing === "key" || (billing === "owner" && !this.loggedIn && apiKey !== null) ? "key" : "subscription";
+      for (;;) {
+        if (k.killed() !== null) return { ok: false, code: "cancelled" };
+        const end = await this.launchOnce(launch, { dirs, mcpConfig, systemPromptFile, message: composeMessage(envelope), tools: mcp.tools, budgetUsd: run.budgetUsd ?? null, apiKey }, k);
+        const credential = credentialOf(end);
+        if (credential === null) return end;
+        const failed: RunEnd = { ok: false, code: "product_error", ...("costUsd" in end && end.costUsd !== undefined ? { costUsd: end.costUsd } : {}) };
+        if (!k.tree.gone) return failed;
+        // (D6, F2) The key refused — wrong, or no credit: said so; the site turns strangers' words into a 留言 and closes the standing.
+        if (launch === "key") return KEY_REFUSALS.has(credential) ? { ok: false, code: "key_refused", costUsd: 0 } : failed;
+        // (D3, F2) The login was not there after all (and only that): from now on this window has none; an owner's run goes to the key ONCE.
+        if (!LOGIN_ABSENT.has(credential)) return failed;
+        this.loggedIn = false;
+        if (billing !== "owner" || apiKey === null) return failed;
+        launch = "key";
+      }
     } catch {
       return { ok: false, code: k.killed() !== null ? "cancelled" : "product_error" };
     } finally {
-      if (child !== null) {
-        // The whole tree, CHECKED (review #13): a tree not seen gone ends the run `kill_failed` (start's `done`) — and is not waited on.
-        k.tree.gone = await kill(child);
-        if (k.tree.gone) await exited(child);
-      }
       await relay?.close();
       if (dirs !== null) {
         try {
           removeRunDirs(dirs);
         } catch {
-          // A directory Windows still holds: left for the next start's root, empty of anything secret but the system text's file.
+          // A directory Windows still holds: left for a later start to remove (runroot.ts `removeLeftovers`) — it may hold the run's system
+          // text and, after a key launch, the product's own config files in `c/cfg` (no key: E1k-0 scanned them).
         }
       }
     }
   }
 
+  /** One launch of the product for the run, its stream driven to its end, its whole tree killed and CHECKED (review #13). */
+  private async launchOnce(
+    launch: Launch,
+    r: { dirs: RunDirs; mcpConfig: string; systemPromptFile: string; message: string; tools: readonly string[]; budgetUsd: number | null; apiKey: string | null },
+    k: { killed(): KillWhy | null; spawned(c: ChildProcess): void; onKill(fn: () => void): void; tree: { gone: boolean } },
+  ): Promise<Driven> {
+    const kill = this.o.killTree ?? killTree;
+    let key: { apiKey: string; configDir: string } | undefined;
+    if (launch === "key") {
+      const configDir = join(r.dirs.ctl, "cfg");
+      mkdirSync(configDir, { recursive: true, mode: 0o700 });
+      key = { apiKey: r.apiKey!, configDir };
+    }
+    const args = launchArgs({ model: this.o.model, mcpConfig: r.mcpConfig, systemPromptFile: r.systemPromptFile, tools: r.tools, launch, budgetUsd: r.budgetUsd });
+    const child = spawn(this.o.binary.command, [...this.o.binary.args, ...args], {
+      cwd: r.dirs.cwd,
+      env: launchEnv(this.o.env ?? process.env, process.platform, key),
+      stdio: ["pipe", "pipe", "ignore"],
+      detached: DETACH,
+      windowsHide: true,
+    });
+    k.spawned(child);
+    try {
+      return await this.drive(child, r.message, r.tools, launch, k);
+    } finally {
+      // The whole tree, CHECKED (review #13): a tree not seen gone ends the run `kill_failed` (start's `done`) — and is not waited on.
+      const gone = await kill(child);
+      if (!gone) k.tree.gone = false;
+      else await exited(child);
+    }
+  }
+
   /** Reads the product's stream: the init assertion, then the message, then the answer — or its end, whichever comes first. */
-  private drive(child: ChildProcess, message: string, tools: readonly string[], k: { killed(): KillWhy | null; onKill(fn: () => void): void }): Promise<RunEnd> {
-    return new Promise<RunEnd>((resolve) => {
+  private drive(child: ChildProcess, message: string, tools: readonly string[], launch: Launch, k: { killed(): KillWhy | null; onKill(fn: () => void): void }): Promise<Driven> {
+    return new Promise<Driven>((resolve) => {
       let ended = false;
       let initSeen = false;
       let written = false;
-      let answer: RunEnd | null = null;
+      let answer: Driven | null = null;
+      // (D6, F2) What tells a refused credential from an answer or another failure: the product's own error kinds on its error notices, and
+      // whether the model took a turn at all (an assistant event that is not an error notice).
+      let modelTurn = false;
+      let errorKind: string | null = null;
       const allowed = new Set(tools.map(toolName));
       const write = (): void => {
         if (written) return;
         written = true;
         child.stdin?.end(message, "utf8");
       };
-      const end = (e: RunEnd): void => {
+      const end = (e: Driven): void => {
         if (ended) return;
         ended = true;
         clearTimeout(timer);
@@ -251,7 +389,7 @@ export class ClaudeProduct implements Product {
         if (typeof e !== "object" || e === null) return;
         if (!initSeen) {
           if (e.type === "system" && e.subtype === "init") {
-            if (!initHolds(e, tools)) return end({ ok: false, code: "self_check_failed" });
+            if (!initHolds(e, tools) || !payerHolds(e, launch)) return end({ ok: false, code: "self_check_failed" });
             initSeen = true;
             clearTimeout(initWait);
             // The message (unless already written: the build that reads stdin first), on stdin, then closed.
@@ -262,13 +400,27 @@ export class ClaudeProduct implements Product {
           return;
         }
         if (e.type === "assistant") {
+          // An error notice the product writes as an assistant event (Agent SDK `SDKAssistantMessage.error`) is no model turn; its kind is
+          // kept (the first one: what the launch ran into).
+          if (e.error === undefined) modelTurn = true;
+          else if (errorKind === null && typeof e.error === "string") errorKind = e.error;
           const content = (e.message as { content?: unknown } | undefined)?.content;
           const calls = Array.isArray(content) ? content.filter((c): c is { type: string; name: unknown } => typeof c === "object" && c !== null && (c as { type?: unknown }).type === "tool_use") : [];
           if (calls.some((c) => typeof c.name !== "string" || !allowed.has(c.name))) end({ ok: false, code: "self_check_failed" });
           return;
         }
         if (e.type === "result") {
-          answer = e.is_error === true || e.subtype !== "success" || typeof e.result !== "string" ? { ok: false, code: "product_error" } : { ok: true, ...cut(e.result) };
+          const cost = typeof e.total_cost_usd === "number" && Number.isFinite(e.total_cost_usd) && e.total_cost_usd >= 0 ? { costUsd: e.total_cost_usd } : {};
+          const failed = e.is_error === true || e.subtype !== "success" || typeof e.result !== "string";
+          // A cap the key launch was given ended it (E1k-0: their own subtypes, the cost reported): its own code, the cost still counted.
+          const capped = e.subtype === "error_max_turns" ? "max_turns" : e.subtype === "error_max_budget_usd" ? "budget_spent" : null;
+          answer = !failed
+            ? { ok: true, ...cut(e.result as string), seen: launch === "key" ? "key" : "subscription", ...cost }
+            : capped !== null
+              ? { ok: false, code: capped, ...cost }
+              : !modelTurn && errorKind !== null
+                ? { ok: false, code: "product_error", ...cost, credential: errorKind }
+                : { ok: false, code: "product_error", ...cost };
           end(answer);
         }
       };

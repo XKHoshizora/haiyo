@@ -8,11 +8,12 @@ import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import { TOOL_MATERIAL } from "../runtime/prompt.ts";
 import type { DbAgentPort } from "../port-impl.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
-import type { WithExternal } from "./authority.ts";
-import { CHECK_FAILURES, CLOSE_REVOKED, type CancelReason, type HubControl, type IssueToken, type RenderRun, type RunOfferFrame } from "./contracts.ts";
+import { microToUsd, othersBudgetMicro, usdToMicro } from "../../metering/others.ts";
+import { asksOf, launchBillingOf, type WaitingNotice, type WithExternal } from "./authority.ts";
+import { CHECK_FAILURES, CLOSE_REVOKED, type CancelReason, type HubControl, type IssueToken, type LaunchReport, type RenderRun, type RunOfferFrame } from "./contracts.ts";
 import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, type Product } from "./kind.ts";
-import { AGENT_ERROR, DEADLINES, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
+import { AGENT_ERROR, CAPPED, DEADLINES, KEY_REFUSED, leaveAsWaiting, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
 import { issueRunToken } from "./tokens.ts";
 import { project, renderEnvelope, waitingPassage, type Rendered } from "./view.ts";
 import { waitingForEnvelope } from "./waiting.ts";
@@ -228,6 +229,8 @@ export class ExternalHub implements HubControl {
    * and are.
    */
   async ready(s: Session): Promise<void> {
+    // (Key billing D4, F5: what pays a key-declared Agent's launches on this window was written with the socket's fence — socket.ts
+    // `raiseSocket`, before this socket was attached — so every offer below is decided on this window's own word.)
     const { rows } = await this.deps.db.query<{ agent_id: string; product: string }>(
       `select xa.agent_id, xa.product from external_agents xa join agents a on a.principal_id = xa.agent_id
         where xa.connection_id = $1 and a.producer = 'external' and a.deleted_at is null and not a.paused
@@ -308,6 +311,12 @@ export class ExternalHub implements HubControl {
           // second offer's count below wait for this one's and see it (ready, a wake and the sweep may each be offering on it at once, in
           // this process or another). Taken last, after every row lock of the admission; nothing waits on it holding another.
           await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`external-slots:${s.connectionId}`]);
+          // (Key billing D2, D5, F6) Who may pay for this launch, from the rows it is asked and the standing now; a stranger's call on the
+          // key (a `key` row) is offered with what is left of the owner's one number for others (plus the run's own nominal) as its budget.
+          // Kept on the run with the fence: its end reads them (F3, F4).
+          const billing = launchBillingOf(standing, asks, run.ownerId);
+          const budgetUsd =
+            billing === "key" && asks.some((a) => a.kind === "key") ? microToUsd(await othersBudgetMicro(t, this.deps.config, run.ownerId, new Date())) : null;
           const fenced = await t.query<{ offer_id: string; attempt: number; accept_by: Date }>(
             `update agent_runs r
                 set offered_at = clock_timestamp(),
@@ -316,7 +325,9 @@ export class ExternalHub implements HubControl {
                     attempt = r.attempt + 1,
                     offers = r.offers + 1,
                     generation = xc.generation,
-                    socket_seq = xc.socket_seq
+                    socket_seq = xc.socket_seq,
+                    external_launch = $10,
+                    external_budget_micro = $11
                from external_agents xa join external_connections xc on xc.id = xa.connection_id
               where r.id = $1
                 and (r.offered_at is null or r.offered_at <= clock_timestamp() - make_interval(secs => $5))
@@ -328,7 +339,19 @@ export class ExternalHub implements HubControl {
                         and (b.status = 'running' or (b.status = 'queued' and b.offered_at > clock_timestamp() - make_interval(secs => $5))))
                     < least(greatest(coalesce((xc.capabilities ->> 'slots')::int, $7), $8), $9)
               returning r.offer_id, r.attempt, r.offered_at + make_interval(secs => $5) as accept_by`,
-            [run.id, s.connectionId, s.generation, s.socketSeq, DEADLINES.offerSeconds, asked, SLOTS.fallback, SLOTS.min, SLOTS.max],
+            [
+              run.id,
+              s.connectionId,
+              s.generation,
+              s.socketSeq,
+              DEADLINES.offerSeconds,
+              asked,
+              SLOTS.fallback,
+              SLOTS.min,
+              SLOTS.max,
+              billing,
+              budgetUsd === null ? null : usdToMicro(budgetUsd).toString(),
+            ],
           );
           const f = fenced.rows[0];
           if (!f) throw new NotOffered();
@@ -345,6 +368,8 @@ export class ExternalHub implements HubControl {
               deadline: f.accept_by.toISOString(),
               envelope: rendered.envelope,
               mcp,
+              billing,
+              budgetUsd,
             },
           };
         })
@@ -496,7 +521,7 @@ export class ExternalHub implements HubControl {
    * posted, `cancelled` for one refused, `failed agent_error` for nothing to post, its 留言 settled). Answered `run.done` only once both
    * committed, else `run.stale`.
    */
-  async result(s: Session, ref: RunRef, text: string, truncated = false): Promise<void> {
+  async result(s: Session, ref: RunRef, text: string, truncated = false, report: LaunchReport = {}): Promise<void> {
     const fence = this.fence(s, ref);
     const run = await fence(this.deps.db);
     if (run === null) return void s.send({ type: "run.stale", offerId: ref.offerId });
@@ -508,9 +533,52 @@ export class ExternalHub implements HubControl {
       (posted) => (posted === "posted" ? { status: "done" } : posted === "refused" ? { status: "cancelled" } : AGENT_ERROR),
     );
     if (outcome === "stale") return void s.send({ type: "run.stale", offerId: ref.offerId });
-    // A result is sent only after the connector's check of the product passed: a failed check kept for the owner is over (review #31).
-    await this.deps.db.query("update external_connections set check_failed = null, updated_at = now() where id = $1 and check_failed is not null", [s.connectionId]);
+    // A result is sent only after the connector's check of the product passed: a failed check kept for the owner is over (review #31). A
+    // refused key only by a result on a key (F1): the owner's chat answered on the login says nothing of the key.
+    await this.deps.db.query(
+      "update external_connections set check_failed = null, updated_at = now() where id = $1 and check_failed is not null and (check_failed <> 'key_refused' or $2)",
+      [s.connectionId, report.seen === "key"],
+    );
+    await this.recordLaunch(s, run, report);
     s.send({ type: "run.done", offerId: ref.offerId, outcome });
+  }
+
+  /**
+   * What the connector read of an ended run's launch (key billing D4, D5), each in one statement after the end committed:
+   * - the product's reported cost on the run (`external_cost_micro`, what the one counting rule counts when more than the nominal) — never
+   *   above the run's own budget when it had one (F3; socket.ts `readCostUsd` already held it to its ceiling);
+   * - the payer the launch actually used: the run's own `billing` follows it only for a run offered `owner` (F4: one that went to the login
+   *   is a subscription run) — a run offered `key`, or carrying another person's words, stays counted as key whatever is reported;
+   * - the Agent's `billing_seen`, ONLY to `key` (F1: whether the window holds a key is the socket's word at `auth`; the owner's chat on the
+   *   login says nothing of it), only for an Agent declared on a key, guarded by this socket so a newer window's reading is never overwritten.
+   */
+  private async recordLaunch(s: Session, run: RunTicket, report: LaunchReport): Promise<void> {
+    const { db } = this.deps;
+    if (report.costUsd !== undefined) {
+      await db.query(
+        "update agent_runs set external_cost_micro = least($2::bigint, coalesce(external_budget_micro, $2::bigint)) where id = $1 and source = 'external'",
+        [run.id, usdToMicro(report.costUsd).toString()],
+      );
+    }
+    if (report.seen === undefined) return;
+    await db.query(
+      `update agent_runs r set billing = $2 from external_agents xa
+        where r.id = $1 and xa.agent_id = r.agent_id and r.source = 'external' and r.external_launch = 'owner'
+          and r.billing in ('key', 'subscription') and r.billing <> $2 and ($2 <> 'key' or xa.billing = 'key')`,
+      [run.id, report.seen],
+    );
+    if (report.seen === "key") await this.writeSeen(s, run.agentId, "key");
+  }
+
+  /** `billing_seen` of `agentId` on this socket's connection — `key` only for an Agent declared on a key — while no newer socket authenticated. */
+  private async writeSeen(s: Session, agentId: string, seen: "key" | "subscription" | "unknown"): Promise<void> {
+    await this.deps.db.query(
+      `update external_agents xa set billing_seen = $2, updated_at = now()
+         from external_connections xc
+        where xa.agent_id = $1 and xc.id = xa.connection_id and xc.id = $3 and xc.socket_seq = $4 and xc.generation = $5 and xc.revoked_at is null
+          and ($2 <> 'key' or xa.billing = 'key') and xa.billing_seen is distinct from $2`,
+      [agentId, seen, s.connectionId, s.socketSeq, s.generation],
+    );
   }
 
   /**
@@ -519,19 +587,55 @@ export class ExternalHub implements HubControl {
    * (`checkFailed`, review #31) until a result clears it — after the end's commit, by one statement of its own: the end holds the
    * connection `for share`, and two failures at once upgrading it there would wait on each other.
    */
-  async failed(s: Session, ref: RunRef, code?: string): Promise<void> {
+  async failed(s: Session, ref: RunRef, code?: string, report: LaunchReport = {}): Promise<void> {
     const fence = this.fence(s, ref);
     const run = await fence(this.deps.db);
     if (run === null) return void s.send({ type: "run.stale", offerId: ref.offerId });
+    if (code === "key_refused") return this.keyRefused(s, ref, run, fence, report);
     // Why, as the connector named it (a fixed word of its own: `self_check_failed`, `timeout`, `product_missing`…): counted for the
     // operator. The owner reads 不能回复 and 重试 (`agent_error`), as before.
     if (code !== undefined) this.deps.log.info({ metric: "external_run_failed", code, runId: run.id }, "external run: its product could not answer");
-    const ended = await this.deps.port.endExternalRun(run, AGENT_ERROR, "running", async (t) => (await fence(t)) !== null);
+    // A cap the key launch was given (key billing D5): the run fails with the cap's own code; anything else is `agent_error`.
+    const end = code === "max_turns" || code === "budget_spent" ? CAPPED[code] : AGENT_ERROR;
+    const ended = await this.deps.port.endExternalRun(run, end, "running", async (t) => (await fence(t)) !== null);
     const kept = CHECK_FAILURES.find((c) => c === code);
     if (ended && kept !== undefined) {
       await this.deps.db.query("update external_connections set check_failed = $2, updated_at = now() where id = $1", [s.connectionId, kept]);
     }
+    // A failure's reported cost counts as a result's does; it never says which payer (a key is read from a result only: D4).
+    if (ended) await this.recordLaunch(s, run, { costUsd: report.costUsd });
     s.send(ended ? { type: "run.done", offerId: ref.offerId, outcome: "failed" } : { type: "run.stale", offerId: ref.offerId });
+  }
+
+  /**
+   * Anthropic did not accept the window's key (key billing D6: the connector read a key launch end with an error, nothing spent, no model
+   * turn): the run's rows of the key standing — strangers' words — LEAVE it as ONE 留言 of its caller with the usual receipt (the 10-minute
+   * path's `leaveAsWaiting`), in the end's own transaction; the run ends `cancelled`, or `failed key_refused` when rows of the owner's own
+   * remain (what the owner's card and 重试 read). Then, each in one statement after commit: the standing closed (`billing_seen` →
+   * `unknown`, guarded by this socket: the next stranger's call is a 留言 at once) and the refusal kept on the connection for the owner's
+   * card until a result clears it.
+   */
+  private async keyRefused(s: Session, ref: RunRef, run: RunTicket, fence: (q: Queryable) => Promise<RunTicket | null>, report: LaunchReport): Promise<void> {
+    const asks = (await asksOf(this.deps.db, [run.id])).get(run.id) ?? [];
+    const strangers = asks.some((a) => a.kind === "key");
+    const end: RunEnd = strangers && asks.every((a) => a.kind === "key") ? { status: "cancelled" } : KEY_REFUSED;
+    const notices: WaitingNotice[] = [];
+    const seam = this.deps.config.external;
+    const ended = await this.deps.port.endExternalRun(
+      run,
+      end,
+      "running",
+      async (t) => (await fence(t)) !== null,
+      strangers ? (t) => leaveAsWaiting(t, seam, run.id, notices, (a) => a.kind === "key") : undefined,
+    );
+    if (ended) {
+      if (notices.length > 0) void seam?.pushAfterCommit(notices);
+      await this.recordLaunch(s, run, { costUsd: report.costUsd });
+      await this.writeSeen(s, run.agentId, "unknown");
+      await this.deps.db.query("update external_connections set check_failed = 'key_refused', updated_at = now() where id = $1", [s.connectionId]);
+      this.deps.log.info({ metric: "external_key_refused", runId: run.id }, "external run: the window's key was refused; strangers' calls wait as 留言");
+    }
+    s.send(ended ? { type: "run.done", offerId: ref.offerId, outcome: end.status === "cancelled" ? "cancelled" : "failed" } : { type: "run.stale", offerId: ref.offerId });
   }
 
   /**

@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { elapse, flush, installBrowser } from "./harness.jsx";
 import { StoreProvider } from "../src/data/store.jsx";
-import { CONNECT_COMMAND, CONNECT_COPY, CONNECT_RESTART_COMMAND, ConnectAgent, PairingStep } from "../src/pages/ConnectAgent.jsx";
+import { CONNECT_COMMAND, CONNECT_COPY, CONNECT_KEY_COMMAND, CONNECT_RESTART_COMMAND, ConnectAgent, PairingStep, offeredFrom } from "../src/pages/ConnectAgent.jsx";
 import { AgentForm } from "../src/pages/AgentForm.jsx";
 import { PRODUCT_NAME } from "../src/brand.js";
 
@@ -82,14 +82,16 @@ const until = async (fn) => {
   return fn();
 };
 
-function openCard(d = double()) {
+function openCard(d = double(), offers = undefined) {
   render(
     <StoreProvider>
-      <ConnectAgent routes={d.routes} pollMs={0} />
+      <ConnectAgent routes={d.routes} pollMs={0} offers={offers} />
     </StoreProvider>,
   );
   return d;
 }
+/** What the site offers once the controller offers Claude Code on its owner's API key (`GET /api/models` `externalOffers`). */
+const WITH_KEY = [{ product: "claude_code", forms: { subscription: "full", key: "full" } }];
 async function toPaired(d) {
   press("Claude Code");
   await until(() => expect(text()).toContain("电脑上显示的是"));
@@ -425,6 +427,86 @@ describe("the profile, what it may answer, the notice, the test turn", () => {
     press("下一步");
     expect(page().querySelector("form")).not.toBeNull();
     expect(text()).not.toContain("能回复谁");
+  });
+});
+
+describe("what the card offers is the site's (key billing D8)", () => {
+  it("each product it knows, with the billings and forms the site sends; nothing else; a site that says nothing: a subscription, as before", () => {
+    expect(offeredFrom(WITH_KEY)).toEqual([{ product: "claude_code", forms: { subscription: "full", key: "full" }, vendor: "Anthropic", processor: "Anthropic" }]);
+    expect(offeredFrom([{ product: "codex", forms: { key: "full" } }, { product: "claude_code", forms: { key: "unconfined", vendor: "full" } }, null])).toEqual([]);
+    expect(offeredFrom(null)).toEqual([{ product: "claude_code", forms: { subscription: "full" }, vendor: "Anthropic", processor: "Anthropic" }]);
+  });
+});
+
+describe("Claude Code on its owner's API key (key billing, once the site offers it)", () => {
+  it("§8.2's question after the profile, by the Agent's name; the key chosen: the line that asks the window for the key; 全部功能 on the key; made on the key", async () => {
+    const d = openCard(double(), WITH_KEY);
+    await toPaired(d);
+    await fillProfile();
+    await until(() => expect(text()).toContain(CONNECT_COPY.billingQuestion("代码助手")));
+    for (const line of [
+      "我的订阅（Pro、Max、Plus 等）",
+      CONNECT_COPY.billingSubscriptionHow("代码助手", "Anthropic"),
+      "我自己的 Anthropic API key",
+      CONNECT_COPY.billingKeyHow("代码助手"),
+      CONNECT_COPY.billingNote,
+    ])
+      expect(text()).toContain(line);
+    expect(text()).not.toContain("它");
+    expect(text()).not.toContain("赠送额度");
+    // Nothing chosen yet: no next step.
+    expect(within(page()).getByRole("button", { name: "下一步" }).disabled).toBe(true);
+    fireEvent.click(within(page()).getByLabelText(/我自己的 Anthropic API key/));
+    await flush();
+    expect(text()).toContain(CONNECT_COPY.keyRun("Anthropic"));
+    // (K7) Remembered after the first reply that went through, where only the owner's account can read it; never "never saved".
+    expect(CONNECT_COPY.keyRun("Anthropic")).toContain("只有你的账户能读");
+    expect(text()).not.toContain("不保存");
+    expect(page().querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND());
+    press("下一步");
+    await until(() => expect(text()).toContain("能回复谁"));
+    expect(text()).toContain(CONNECT_COPY.keyHow("代码助手", "Anthropic"));
+    expect(text()).not.toContain(CONNECT_COPY.fullHow("代码助手", "Claude Code", "Anthropic"));
+    press("下一步");
+    await until(() => expect(within(page()).getByRole("button", { name: "知道了" })).toBeTruthy());
+    press("知道了");
+    await until(() => expect(text()).toContain("✓ 连接好了，代码助手 可回复。"));
+    expect(d.sent.find(([k]) => k === "create")[1]).toMatchObject({ billing: "key" });
+    // Its window is started again asking for the key: the line with --key, never one without.
+    expect(page().querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND());
+  });
+
+  it("the subscription chosen: made on it, the line as before", async () => {
+    const d = openCard(double(), WITH_KEY);
+    await toPaired(d);
+    await fillProfile();
+    await until(() => expect(text()).toContain(CONNECT_COPY.billingQuestion("代码助手")));
+    fireEvent.click(within(page()).getByLabelText(/我的订阅/));
+    press("下一步");
+    await until(() => expect(text()).toContain(CONNECT_COPY.fullHow("代码助手", "Claude Code", "Anthropic")));
+    press("下一步");
+    await until(() => expect(within(page()).getByRole("button", { name: "知道了" })).toBeTruthy());
+    press("知道了");
+    await until(() => expect(text()).toContain("✓ 连接好了"));
+    expect(d.sent.find(([k]) => k === "create")[1]).toMatchObject({ billing: "subscription" });
+    expect(page().querySelector(".connect-command").textContent).toBe(CONNECT_RESTART_COMMAND());
+  });
+
+  it("the test turn refused the key: said plainly with what to do — the line asking for a key again — and no 重试", async () => {
+    const d = openCard(double({ tests: [{ state: "failed", code: "key_refused" }] }), WITH_KEY);
+    await toPaired(d);
+    await fillProfile();
+    await until(() => expect(text()).toContain(CONNECT_COPY.billingQuestion("代码助手")));
+    fireEvent.click(within(page()).getByLabelText(/我自己的 Anthropic API key/));
+    press("下一步");
+    await until(() => expect(text()).toContain("能回复谁"));
+    press("下一步");
+    await until(() => expect(within(page()).getByRole("button", { name: "知道了" })).toBeTruthy());
+    press("知道了");
+    await until(() => expect(text()).toContain(CONNECT_COPY.keyRefused("代码助手", "Anthropic")));
+    expect(within(page()).queryByRole("button", { name: "重试" })).toBeNull();
+    expect(page().querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND());
+    expect(text()).not.toContain("key_refused");
   });
 });
 

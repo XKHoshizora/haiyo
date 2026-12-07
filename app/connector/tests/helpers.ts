@@ -7,13 +7,23 @@ import type { Envelope, RunMcp } from "../src/protocol/frames.ts";
 export const FAKE_CLAUDE = join(import.meta.dirname, "fixtures", "fake-claude.mjs");
 
 export interface FakeScenario {
-  init: { tools: string[]; mcp_servers: unknown[]; memory_paths?: unknown } | null;
+  init: { tools: string[]; mcp_servers: unknown[]; memory_paths?: unknown; apiKeySource?: string } | null;
   text?: string;
   isError?: boolean;
   child?: boolean;
   hang?: boolean;
   toolUse?: string;
   initAfterStdin?: boolean;
+  cost?: number;
+  refused?: boolean;
+  /** The refusal's error kind (Agent SDK `SDKAssistantMessageError`; default authentication_failed). */
+  errorKind?: string;
+  retry?: boolean;
+  capped?: "error_max_turns" | "error_max_budget_usd";
+  /** What replaces the fields above in a launch carrying --bare (the key launch). */
+  bare?: Partial<Omit<FakeScenario, "bare" | "loggedIn">>;
+  /** What `claude auth status --json` answers. */
+  loggedIn?: boolean;
 }
 export interface FakeRecord {
   argv: string[];

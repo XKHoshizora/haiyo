@@ -225,6 +225,8 @@ const agentView = z.object({
       schedule: z.array(z.string()),
       /** Its computer's check of the product failed and no check has passed since (contracts.ts `ExternalCheckView`, review #31): it cannot reply. */
       checkFailed: z.boolean(),
+      /** Anthropic did not accept the key its computer's window holds, and no run has answered since (key billing D6): strangers' calls wait. */
+      keyRefused: z.boolean(),
     })
     .optional(),
   look: lookView,
@@ -250,7 +252,7 @@ type ExternalView = NonNullable<z.infer<typeof agentView>["external"]>;
  * (agents/store.ts `readOwnedAgent`, `lockAgent`), only with S8's switch on.
  */
 export const externalViewSql = (agentId: string): string =>
-  `(${standingSql(agentId)} || (select jsonb_build_object('product', xv.product, 'family', xv.family, 'route', xv.route, 'formWhy', xv.form_why, 'processor', xv.processor, 'connectionId', xv.connection_id, 'version', xvc.client_version, 'machine', xvc.machine, 'schedule', xv.schedule, 'checkFailed', xvc.check_failed is not null)
+  `(${standingSql(agentId)} || (select jsonb_build_object('product', xv.product, 'family', xv.family, 'route', xv.route, 'formWhy', xv.form_why, 'processor', xv.processor, 'connectionId', xv.connection_id, 'version', xvc.client_version, 'machine', xvc.machine, 'schedule', xv.schedule, 'checkFailed', xvc.check_failed is not distinct from 'self_check_failed', 'keyRefused', xvc.check_failed is not distinct from 'key_refused')
       from external_agents xv join principals xvp on xvp.id = xv.agent_id join external_connections xvc on xvc.id = xv.connection_id and xvc.owner_id = xvp.owner_id
      where xv.agent_id = ${agentId}))`;
 
@@ -272,6 +274,7 @@ function externalViewOf(raw: unknown, locked: ExternalStanding | null | undefine
     machine: string | null;
     schedule: unknown;
     checkFailed: boolean;
+    keyRefused: boolean;
   };
   const s = locked ?? parseStanding(raw)!;
   const schedule = Array.isArray(r.schedule) ? r.schedule.filter((t): t is string => typeof t === "string") : [];
@@ -291,6 +294,7 @@ function externalViewOf(raw: unknown, locked: ExternalStanding | null | undefine
     machine: r.machine ?? null,
     schedule,
     checkFailed: r.checkFailed === true,
+    keyRefused: r.keyRefused === true,
   };
 }
 

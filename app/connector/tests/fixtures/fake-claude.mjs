@@ -9,15 +9,27 @@
 //   hang: never answer (wait to be killed)
 //   toolUse: a tool name the model "calls" before answering
 //   initAfterStdin: the init event only once stdin is closed (a build that reads its whole prompt first); otherwise it comes first
+//   cost: the `result` event's total_cost_usd
+//   refused: the launch ends as a refused key or a missing login does (E1k): a synthetic assistant event whose `error` is `errorKind`
+//     (default authentication_failed), then a result with is_error, total_cost_usd 0 — no model turn; retry: a `system/api_retry` first
+//   capped: a cap ended the launch — the result's subtype (error_max_turns / error_max_budget_usd), is_error, the cost, no text
+//   bare: what replaces the fields above when the launch carries --bare (the key launch), e.g. {init: {..., apiKeySource: "ANTHROPIC_API_KEY"}}
+//   loggedIn: what `claude auth status --json` answers (default true), with an account's details beside it as the real one does
 // As the CLI does, print mode's stream-json output without --verbose is refused (exit 1, nothing on stdout).
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const here = import.meta.dirname;
-const scenario = JSON.parse(readFileSync(join(here, "scenario.json"), "utf8"));
+const all = JSON.parse(readFileSync(join(here, "scenario.json"), "utf8"));
 const n = readdirSync(here).filter((f) => /^record-\d+\.json$/.test(f)).length + 1;
 const argv = process.argv.slice(2);
+const scenario = argv.includes("--bare") && all.bare ? { ...all, ...all.bare } : all;
+if (argv[0] === "auth") {
+  writeFileSync(join(here, `record-${n}.json`), JSON.stringify({ argv, env: { ...process.env }, cwd: process.cwd(), pid: process.pid, mcpConfig: null, systemPrompt: null, stdinBeforeInit: false, stdin: null, childPid: null }));
+  process.stdout.write(JSON.stringify({ loggedIn: all.loggedIn ?? true, authMethod: "claude.ai", email: "someone@example.test", orgName: "Someone's Org" }));
+  process.exit(0);
+}
 if (argv.includes("-p") && argv[argv.indexOf("--output-format") + 1] === "stream-json" && !argv.includes("--verbose")) {
   process.stderr.write("Error: When using --print, --output-format=stream-json requires --verbose\n");
   process.exit(1);
@@ -83,7 +95,20 @@ save();
 if (scenario.hang) {
   setInterval(() => {}, 1000);
 } else {
+  const cost = typeof scenario.cost === "number" ? { total_cost_usd: scenario.cost } : {};
+  if (scenario.retry) emit({ type: "system", subtype: "api_retry", attempt: 1, max_retries: 10, retry_delay_ms: 1, error_status: null, error: "unknown" });
+  if (scenario.capped) {
+    emit({ type: "result", subtype: scenario.capped, is_error: true, ...cost });
+    process.exit(1);
+  }
+  if (scenario.refused) {
+    // As captured on a real machine (E1k): a synthetic assistant event carrying the error's kind, then an error result, nothing spent.
+    const kind = scenario.errorKind ?? "authentication_failed";
+    emit({ type: "assistant", error: kind, message: { model: "<synthetic>", usage: { input_tokens: 0, output_tokens: 0 }, content: [{ type: "text", text: "Invalid API key · Fix external API key" }] } });
+    emit({ type: "result", subtype: "success", is_error: true, total_cost_usd: 0, terminal_reason: "api_error", api_error_status: kind === "authentication_failed" ? 401 : null, result: "Invalid API key · Fix external API key" });
+    process.exit(1);
+  }
   if (scenario.toolUse) emit({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: scenario.toolUse, input: {} }] } });
   emit({ type: "assistant", message: { content: [{ type: "text", text: scenario.text ?? "" }] } });
-  emit({ type: "result", subtype: scenario.isError ? "error_during_execution" : "success", is_error: Boolean(scenario.isError), result: scenario.text ?? "" });
+  emit({ type: "result", subtype: scenario.isError ? "error_during_execution" : "success", is_error: Boolean(scenario.isError), result: scenario.text ?? "", ...cost });
 }

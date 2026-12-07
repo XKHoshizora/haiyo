@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ClaudeProduct } from "../../../connector/src/products/claude.ts";
 import { ConnectorClient, type ClientEvent } from "../../../connector/src/protocol/client.ts";
 import type { KeyStore, StoredKey } from "../../../connector/src/protocol/key.ts";
+import { NO_API_KEYS } from "../../../connector/src/apikey.ts";
 import { main, VERSION } from "../../../connector/src/main.ts";
 import { fakeClaude, removeDir, tempDir } from "../../../connector/tests/helpers.ts";
 import { WAITING_COPY } from "../../src/agents/external/waiting.ts";
@@ -84,7 +85,11 @@ function computer(scenario: Parameters<typeof fakeClaude>[0]) {
     main(["--site", SITE, "--code", code], {
       print: (l) => void printed.push(l),
       ask: async () => "书房的电脑",
+      // (Key billing) This computer's window holds no Anthropic key: nothing taken, nothing asked.
+      takeKey: () => null,
+      askKey: async () => ({ kind: "typed" as const, value: "" }),
       store,
+      apiKeys: NO_API_KEYS,
       platform: process.platform,
       findClaude: () => fake.command,
       pollEveryMs: 50,
@@ -141,7 +146,10 @@ describe("the app with EXTERNAL on, the real connector, a fake claude", () => {
     const owner = await signUp(app, `wiredm${Math.floor(Math.random() * 1e9)}`);
     expect(externalWire()).not.toBeNull();
     expect((app.deps.config as { external?: unknown }).external).toBeDefined();
-    expect((await call(owner, "GET", "/api/models")).json.external).toBe(true);
+    const models = (await call(owner, "GET", "/api/models")).json;
+    expect(models.external).toBe(true);
+    // What the connect card may offer comes from FORMS (key billing D8): Claude Code on a subscription; the key not until the flip.
+    expect(models.externalOffers).toEqual([{ product: "claude_code", forms: { subscription: "full" } }]);
     // Every route of this part is served, and only these are beyond the default app's (tests/readme.test.ts).
     const served = new Set(app.routeList.filter((r) => !r.derived).map((r) => `${r.method} ${r.url}`));
     for (const r of WHEN_WIRED) expect([r, served.has(r)]).toEqual([r, true]);

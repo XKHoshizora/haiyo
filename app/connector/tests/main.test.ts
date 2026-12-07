@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
-import { main, type MainIo } from "../src/main.ts";
+import type { ApiKeyStore } from "../src/apikey.ts";
+import { beginWindow, keyKeeper, main, type MainIo } from "../src/main.ts";
+import type { Hidden } from "../src/secret.ts";
 import { KeyNotPrivate, type KeyStore, type StoredKey } from "../src/protocol/key.ts";
 import { pairingCheck } from "../src/protocol/pairing.ts";
 
@@ -46,31 +48,67 @@ async function site(state: Record<string, unknown>) {
   return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, claims, close: () => server.close() };
 }
 
-function io(o: { answers?: string[]; connect?: MainIo["connect"] } = {}) {
+/** A stand-in for the system's protected store (K7): what is remembered per site, and every call. */
+class MemoryApiKeys implements ApiKeyStore {
+  where: string | null = "保存在测试的钥匙串里";
+  kept = new Map<string, string>();
+  saves = 0;
+  load(site: string): string | null {
+    return this.kept.get(site) ?? null;
+  }
+  save(site: string, key: string): boolean {
+    this.saves += 1;
+    if (this.where === null) return false;
+    this.kept.set(site, key);
+    return true;
+  }
+  forget(site: string): void {
+    this.kept.delete(site);
+  }
+}
+
+function io(o: { answers?: string[]; connect?: MainIo["connect"]; envKey?: string | null; pasted?: string | Hidden } = {}) {
   const printed: string[] = [];
   const asked: string[] = [];
+  const keyAsked: string[] = [];
   const store = new MemoryStore();
   const answers = [...(o.answers ?? [])];
-  const connects: Array<{ site: string; keys: StoredKey[] }> = [];
+  const connects: Array<{ site: string; keys: StoredKey[]; apiKey: string | null; remember: boolean }> = [];
+  const taken = { n: 0 };
+  const apiKeys = new MemoryApiKeys();
   const value: MainIo = {
     print: (l) => printed.push(l),
     ask: async (q) => {
       asked.push(q);
       return answers.shift() ?? "";
     },
+    takeKey: () => {
+      taken.n += 1;
+      return o.envKey ?? null;
+    },
+    askKey: async (q) => {
+      keyAsked.push(q);
+      const p = o.pasted ?? "";
+      return typeof p === "string" ? { kind: "typed", value: p } : p;
+    },
     store,
+    apiKeys,
     platform: "win32",
     findClaude: () => ({ command: "C:\\fake\\claude.exe", args: [] }),
     connect:
       o.connect ??
       (async (c) => {
-        connects.push({ site: c.site, keys: c.keys });
+        connects.push({ site: c.site, keys: c.keys, apiKey: c.apiKey, remember: c.remember });
         return 0;
       }),
     pollEveryMs: 1,
   };
-  return { value, printed, asked, store, connects };
+  return { value, printed, asked, keyAsked, store, connects, taken, apiKeys };
 }
+
+/** A connection kept for the site (a code-free start connects it). */
+const saveKey = async (t: ReturnType<typeof io>) =>
+  t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
 
 describe("haiyo-connect", () => {
   it("pairs: asks the machine's name once, shows the six digits, waits for 确认, keeps the key, connects — never printing the code", async () => {
@@ -180,6 +218,148 @@ describe("haiyo-connect", () => {
     assert.equal(t.connects.length, 0);
     assert.match(t.printed.at(-1)!, /连接 Agent/);
     s.close();
+  });
+
+  it("--key (key billing D1): asks for the key once, nothing of it shown or printed, after pairing; the window connects holding it", async () => {
+    const KEY = "sk-ant-api03-PASTED-0123456789abcdefghij";
+    const s = await site({ state: "confirmed", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1 });
+    const t = io({ answers: ["pc"], pasted: `  ${KEY}  ` });
+    assert.equal(await main(["--site", s.origin, "--code", "ABCD2345", "--key"], t.value), 0);
+    assert.equal(t.keyAsked.length, 1);
+    assert.match(t.keyAsked[0]!, /Anthropic API key/);
+    assert.deepEqual(t.connects.map((c) => c.apiKey), [KEY]);
+    // `--key` anywhere on the line; the key never on it, never printed, never asked as a name.
+    assert.equal(await main(["--key", "--site", s.origin], t.value), 0);
+    assert.equal(t.connects.at(-1)!.apiKey, KEY);
+    const all = [...t.printed, ...t.asked, ...t.keyAsked].join("\n");
+    assert.ok(!all.includes(KEY) && !all.includes(KEY.slice(-20)), "the key is never printed");
+    s.close();
+  });
+
+  it("the window's own ANTHROPIC_API_KEY is taken out of the environment first and used without asking — said only on a key Agent's line (--key, F9); without one, no key", async () => {
+    const t = io({ envKey: "sk-ant-from-env" });
+    t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
+    assert.equal(await main(["--site", "https://haiyo.org"], t.value), 0);
+    assert.equal(t.taken.n, 1, "taken before anything else");
+    assert.equal(t.keyAsked.length, 0);
+    assert.equal(t.connects.at(-1)!.apiKey, "sk-ant-from-env");
+    assert.ok(!t.printed.some((l) => l.includes("ANTHROPIC_API_KEY")), "not said on a line without --key");
+    assert.equal(await main(["--site", "https://haiyo.org", "--key"], t.value), 0);
+    assert.match(t.printed.at(-1)!, /ANTHROPIC_API_KEY/);
+    assert.equal(t.keyAsked.length, 0);
+    assert.ok(!t.printed.join("").includes("sk-ant-from-env"));
+    const none = io();
+    none.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
+    assert.equal(await main(["--site", "https://haiyo.org"], none.value), 0);
+    assert.equal(none.connects.at(-1)!.apiKey, null);
+    assert.equal(none.keyAsked.length, 0);
+  });
+
+  it("--key with nothing pasted: says the window holds no key and what that means, and connects without one", async () => {
+    const t = io({ pasted: "   " });
+    t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
+    assert.equal(await main(["--site", "https://haiyo.org", "--key"], t.value), 0);
+    assert.equal(t.connects.at(-1)!.apiKey, null);
+    assert.match(t.printed.at(-1)!, /留言/);
+    // `--key` twice, or with a value, is no line of ours.
+    assert.equal(await main(["--site", "https://haiyo.org", "--key", "--key"], t.value), 2);
+  });
+
+  it("--key in a terminal that cannot hide what is typed: said, with what to do, and nothing connected (exit 1); Ctrl+C at the prompt stops the program — never connected without its key (F8)", async () => {
+    const save = async (t: ReturnType<typeof io>) =>
+      t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
+    const piped = io({ pasted: { kind: "cannot_hide" } });
+    await save(piped);
+    assert.equal(await main(["--site", "https://haiyo.org", "--key"], piped.value), 1);
+    assert.match(piped.printed.at(-1)!, /PowerShell/);
+    assert.equal(piped.connects.length, 0);
+    const stopped = io({ pasted: { kind: "stopped" } });
+    await save(stopped);
+    assert.equal(await main(["--site", "https://haiyo.org", "--key"], stopped.value), 130);
+    assert.equal(stopped.connects.length, 0);
+  });
+
+  it("the window's start (F7): the login asked only when the window holds a key; stopped during that question, nothing connects afterwards", async () => {
+    const calls: string[] = [];
+    const probe = async () => void calls.push("probe");
+    assert.equal(await beginWindow({ apiKey: null, probe, stopped: () => false, start: () => calls.push("start") }), true);
+    assert.deepEqual(calls, ["start"], "no key: no question");
+    calls.length = 0;
+    assert.equal(await beginWindow({ apiKey: "sk", probe, stopped: () => false, start: () => calls.push("start") }), true);
+    assert.deepEqual(calls, ["probe", "start"]);
+    calls.length = 0;
+    let stop = false;
+    const slow = async () => {
+      calls.push("probe");
+      stop = true; // Ctrl+C while the question runs
+    };
+    assert.equal(await beginWindow({ apiKey: "sk", probe: slow, stopped: () => stop, start: () => calls.push("start") }), false);
+    assert.deepEqual(calls, ["probe"], "never started");
+  });
+
+  it("K7 — --key with a key this computer remembers: used without asking, said with where it is kept and how to remove it; never printed", async () => {
+    const KEY = "sk-ant-api03-REMEMBERED-0123456789abcdef";
+    const t = io();
+    await saveKey(t);
+    t.apiKeys.kept.set("https://haiyo.org", KEY);
+    assert.equal(await main(["--site", "https://haiyo.org", "--key"], t.value), 0);
+    assert.equal(t.keyAsked.length, 0);
+    assert.deepEqual([t.connects.at(-1)!.apiKey, t.connects.at(-1)!.remember], [KEY, false]);
+    assert.match(t.printed.at(-1)!, /保存在测试的钥匙串里/);
+    assert.match(t.printed.at(-1)!, /--forget-key/);
+    assert.ok(!t.printed.join("").includes(KEY) && !t.printed.join("").includes(KEY.slice(-20)));
+    // Without --key (a subscription Agent's line), nothing remembered is used.
+    assert.equal(await main(["--site", "https://haiyo.org"], t.value), 0);
+    assert.equal(t.connects.at(-1)!.apiKey, null);
+  });
+
+  it("K7 — a typed key is remembered only after a launch on it is accepted; the environment's never; a refusal forgets; the last connection revoked forgets", () => {
+    const KEY = "sk-ant-api03-TYPED-0123456789abcdef";
+    const printed: string[] = [];
+    const store = new MemoryApiKeys();
+    const keeper = keyKeeper({ site: "https://haiyo.org", apiKeys: store, key: KEY, remember: true, print: (l) => printed.push(l) });
+    keeper.onEvent({ type: "answered", offerId: "o1", seen: "subscription" });
+    keeper.onEvent({ type: "run_failed", offerId: "o2", code: "product_error" });
+    assert.equal(store.kept.size, 0, "not before a launch on the key was accepted");
+    keeper.onEvent({ type: "answered", offerId: "o3", seen: "key" });
+    assert.equal(store.kept.get("https://haiyo.org"), KEY);
+    assert.match(printed.at(-1)!, /--forget-key/);
+    keeper.onEvent({ type: "answered", offerId: "o4", seen: "key" });
+    assert.equal(store.saves, 1, "once");
+    keeper.onEvent({ type: "run_failed", offerId: "o5", code: "key_refused" });
+    assert.equal(store.kept.size, 0, "a refused key is forgotten");
+    store.kept.set("https://haiyo.org", KEY);
+    keeper.lastConnectionGone();
+    assert.equal(store.kept.size, 0, "a computer no longer connected keeps nothing");
+    // The environment's (or a remembered one) is never saved again.
+    const env = new MemoryApiKeys();
+    keyKeeper({ site: "https://haiyo.org", apiKeys: env, key: KEY, remember: false, print: () => {} }).onEvent({ type: "answered", offerId: "o6", seen: "key" });
+    assert.equal(env.saves, 0);
+    // Nothing here can keep it protected: said, nothing written anywhere.
+    const none = new MemoryApiKeys();
+    none.where = null;
+    const said: string[] = [];
+    keyKeeper({ site: "https://haiyo.org", apiKeys: none, key: KEY, remember: true, print: (l) => said.push(l) }).onEvent({ type: "answered", offerId: "o7", seen: "key" });
+    assert.match(said.at(-1)!, /没有保存/);
+    for (const l of [...printed, ...said]) assert.ok(!l.includes(KEY) && !l.includes(KEY.slice(-20)));
+  });
+
+  it("K7 — a typed key goes to the window to be remembered later; --forget-key deletes it and does nothing else", async () => {
+    const t = io({ pasted: "sk-typed" });
+    await saveKey(t);
+    assert.equal(await main(["--site", "https://haiyo.org", "--key"], t.value), 0);
+    assert.deepEqual([t.connects.at(-1)!.apiKey, t.connects.at(-1)!.remember], ["sk-typed", true]);
+    const env = io({ envKey: "sk-env" });
+    await saveKey(env);
+    assert.equal(await main(["--site", "https://haiyo.org", "--key"], env.value), 0);
+    assert.equal(env.connects.at(-1)!.remember, false, "the environment's is never remembered");
+    t.apiKeys.kept.set("https://haiyo.org", "sk-typed");
+    const before = t.connects.length;
+    assert.equal(await main(["--site", "https://haiyo.org", "--forget-key"], t.value), 0);
+    assert.equal(t.apiKeys.kept.size, 0);
+    assert.equal(t.connects.length, before, "nothing connected");
+    assert.match(t.printed.at(-1)!, /已删除/);
+    assert.equal(await main(["--site", "https://haiyo.org", "--forget-key", "--key"], t.value), 2);
   });
 
   it("without Claude Code installed: says so plainly, pairs nothing", async () => {

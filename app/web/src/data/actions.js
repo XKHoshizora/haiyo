@@ -1732,7 +1732,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      */
     loadModels: () =>
       attempt(() => api.getModels(), {
-        after: (res) => setModel({ ...applyModels(getModel(), res), ...(res && typeof res === "object" ? { externalAvailable: res.external === true } : {}) }),
+        after: (res) =>
+          setModel({
+            ...applyModels(getModel(), res),
+            ...(res && typeof res === "object" ? { externalAvailable: res.external === true, externalOffers: Array.isArray(res.externalOffers) ? res.externalOffers : null } : {}),
+          }),
         text: commonErrorText,
       }),
     /**
@@ -1740,6 +1744,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      * reader of the model's own field while the view model does not carry it: the page re-renders on every model change, so it is current.)
      */
     externalOn: () => getModel().externalAvailable === true,
+    /**
+     * What the connect card may offer, as the site said it (`externalOffers`: each product with its billings and forms — the service's
+     * `FORMS`, key billing D8); null before any read or from a site that does not say (the card then offers what it always did).
+     */
+    externalOffers: () => getModel().externalOffers ?? null,
   };
 
   const actions = {

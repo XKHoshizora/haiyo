@@ -7,7 +7,7 @@ import { lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { classOfCall } from "../metering/admit.ts";
-import { countsNominalSql, othersLimitOf, OWN_KEY_NOMINAL_MICRO } from "../metering/others.ts";
+import { chainsCountSql, countsNominalSql, othersLimitOf, OWN_KEY_NOMINAL_MICRO } from "../metering/others.ts";
 import { room, type PayClass } from "../metering/pool.ts";
 import { maxCostMicro } from "../metering/prices.ts";
 import { lockPots, readParts } from "../metering/wallet.ts";
@@ -90,12 +90,12 @@ async function askerUseToday(
   const forA = lifted ? " and r.lane = 'others' and r.caller_id = e.owner_id" : "";
   const { rows } = await q.query<{ micro: string }>(
     `with mine as (
-       select r.id, r.admitted_at, r.source, r.billing, coalesce(r.retry_of, r.id) as chain
+       select r.id, r.admitted_at, r.source, r.billing, coalesce(r.retry_of, r.id) as chain, r.external_cost_micro as cost
          from agent_runs r join errands e on e.id = r.errand_id
         where e.owner_id = $1 and e.target_owner_id = $2 and r.agent_id = e.target_id and r.purpose = 'reply'${forA})
      select ((select coalesce(sum(u.free_micro + u.balance_micro), 0) from usage_records u join mine m on m.id = u.run_id
                where u.created_at >= $3 and u.created_at < $4)
-             + $5::bigint * (select count(distinct chain) from mine where ${countsNominalSql("")} and admitted_at >= $3 and admitted_at < $4))::text as micro`,
+             + ${chainsCountSql(`select chain, cost from mine where ${countsNominalSql("")} and admitted_at >= $3 and admitted_at < $4`, "$5")})::text as micro`,
     [ownerId, targetOwnerId, from, to, OWN_KEY_NOMINAL_MICRO.toString()],
   );
   return { micro: BigInt(rows[0]!.micro) };

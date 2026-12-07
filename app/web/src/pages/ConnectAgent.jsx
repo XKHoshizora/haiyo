@@ -39,14 +39,37 @@ const CONNECTOR_BIN = "node app/connector/bin/haiyo-connect.mjs";
 export const CONNECT_COMMAND = (code, origin = window.location.origin) => `${CONNECTOR_BIN} --site ${origin} --code ${code}`;
 /** The line that brings a paired computer back online (main.ts: without `--code` it connects with the key kept for that site). */
 export const CONNECT_RESTART_COMMAND = (origin = window.location.origin) => `${CONNECTOR_BIN} --site ${origin}`;
+/**
+ * The same line for an Agent on its owner's own API key (docs/design/2026-12-08-external-key-billing.md D1, K7): `--key` — the window uses
+ * the key this computer remembers, else asks for it, nothing of it shown, and remembers it once a reply on it went through. The key itself is
+ * never on a line.
+ */
+export const CONNECT_KEY_COMMAND = (origin = window.location.origin) => `${CONNECT_RESTART_COMMAND(origin)} --key`;
+/** The line that deletes the key this computer remembers for this site (K7: `--forget-key`, and nothing else). */
+export const CONNECT_FORGET_COMMAND = (origin = window.location.origin) => `${CONNECT_RESTART_COMMAND(origin)} --forget-key`;
 
 /**
- * The products this pass offers, as the service decides them (contracts.ts `V1_PRODUCTS`, profile.ts `FORMS` keyed (product, billing)):
- * mirrored here because the web cannot import the service's constants; the service refuses any other at creation. `processor`: who reads
- * what it is given (§8.3's {公司}); `vendor`: whose subscription it runs on. Claude Code on a subscription is `full` since 2026-12-07 (the
- * E1 addendum): anyone may reach it, and on a subscription others' calls are 留言 its owner lets it answer.
+ * What each product is, beside what the site offers of it: `processor`, who reads what it is given (§8.3's {公司}); `vendor`, whose
+ * subscription or API key it runs on.
  */
-export const OFFERED = Object.freeze([{ product: "claude_code", forms: Object.freeze({ subscription: "full" }), vendor: "Anthropic", processor: "Anthropic" }]);
+const PRODUCT_META = Object.freeze({ claude_code: Object.freeze({ vendor: "Anthropic", processor: "Anthropic" }) });
+const FORM_NAMES = new Set(["full", "owner_only"]);
+/** A site that says nothing of what it offers (from before key billing): what it offered then — Claude Code on a subscription, 全部功能. */
+const BEFORE_OFFERS = Object.freeze([{ product: "claude_code", forms: Object.freeze({ subscription: "full" }) }]);
+
+/**
+ * The products the card offers, as the SERVICE decides them (`GET /api/models` `externalOffers`: profile.ts `FORMS` keyed (product,
+ * billing) — key billing D8, the one table creation reads too): each product this card knows, with the billings offered and the form each
+ * is given; anything else the site sends is left out. Claude Code on its owner's API key appears only once the site offers it.
+ */
+export function offeredFrom(raw) {
+  if (!Array.isArray(raw)) return BEFORE_OFFERS.map((o) => ({ ...o, ...PRODUCT_META[o.product] }));
+  return raw.flatMap((o) => {
+    if (!o || typeof o !== "object" || !Object.hasOwn(PRODUCT_META, o.product) || !o.forms || typeof o.forms !== "object") return [];
+    const forms = Object.fromEntries(["subscription", "key"].filter((b) => FORM_NAMES.has(o.forms[b])).map((b) => [b, o.forms[b]]));
+    return Object.keys(forms).length > 0 ? [{ product: o.product, forms, ...PRODUCT_META[o.product] }] : [];
+  });
+}
 
 /** How the connector names its system (contracts.ts `CONNECTOR_OS`), as people write it. */
 const OS_LABELS = { windows: "Windows", macos: "macOS", linux: "Linux" };
@@ -56,6 +79,14 @@ const osLabel = (os) => OS_LABELS[os] ?? os;
  * The card's lines. System wording, in no Agent's voice; an Agent is called by its name. §4.1's question, §8.3's owner line (with the
  * Agent's name where the design wrote 「它」) and §4.5's 仅主人 line (EXTERNAL_COPY.ownerOnly, the Agent by its name too) are the design's.
  */
+/** How the computer's window is stopped, said the same wherever the card asks for it (F9). */
+const STOP_WINDOW = "在电脑上运行那一行的窗口里按 Ctrl+C 停下";
+/** Where the computer keeps the key it remembers (K7), in words for anyone: per system, as the window says it. */
+const KEPT_WHERE = `加密保存在这台电脑上（Windows 用你的 Windows 账户加密，Mac 存在系统钥匙串里），只有你的账户能读，${PRODUCT_NAME} 看不到`;
+/** What the line with `--key` does, said after it (K7: remembered after the first reply that went through on it). */
+const keyAsked = (vendor) =>
+  `运行后会请你粘贴 ${vendor} API key（输入时不显示）。第一次用这个 key 回复成功后，这个 key 会${KEPT_WHERE}；以后运行这一行不用再粘贴。`;
+
 export const CONNECT_COPY = Object.freeze({
   entry: "连接我自己的 Agent",
   local: "在我电脑上运行的",
@@ -88,6 +119,28 @@ export const CONNECT_COPY = Object.freeze({
    */
   fullHow: (agent, product, vendor) =>
     `${agent} 用你的 ${product} 订阅回复。你找 ${agent}，${agent} 直接回复。别人找 ${agent}（在群里 @${agent}，或单独给 ${agent} 发消息），会先给你留言，你在 ${agent} 的「留言」里同意后，${agent} 再回复。${vendor} 不允许把订阅给别人用，违反可能被封号。`,
+  /** What the full form means on the owner's own API key (key billing §5): everyone answered at once, on the key, within the one number. */
+  keyHow: (agent, vendor) =>
+    `${agent} 用你自己的 ${vendor} API key 回复。你找 ${agent}，别人找 ${agent}（在群里 @${agent}，或单独给 ${agent} 发消息），${agent} 都会直接回复，费用记在你的 key 上。别人每天最多能花你多少，按「别人怎么用我的 Agent」里的额度算。`,
+  /**
+   * §8.2's question, verbatim but for the Agent's name where it wrote 「它」 (review #32) and the key's label (key billing R4: the vendor's own
+   * API key — relay credits are not supported).
+   */
+  billingQuestion: (agent) => `${agent} 用什么付费？`,
+  billingSubscription: "我的订阅（Pro、Max、Plus 等）",
+  billingSubscriptionHow: (agent, vendor) => `只在你找 ${agent} 时回复。别人找 ${agent}，先给你留言，你同意后 ${agent} 再回。${vendor} 不允许把订阅给别人用，违反可能被封号。`,
+  billingKey: (vendor) => `我自己的 ${vendor} API key`,
+  billingKeyHow: (agent) => `别人找 ${agent} 也会自动回复，费用记在你的 key 上。`,
+  billingNote: `${PRODUCT_NAME} 看不到你的 key，只按你选的来。`,
+  /** The key chosen while the computer's window runs the line (D1): that window is stopped and started again, asking for the key. */
+  keyRun: (vendor) => `要用 key：${STOP_WINDOW}，再在同一个文件夹里运行下面这一行。${keyAsked(vendor)}`,
+  /** The same for an Agent whose computer is not running the line now (F9): nothing to stop — the line is run in a terminal. */
+  keyStart: (vendor) => `在电脑上打开终端，进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），运行下面这一行。${keyAsked(vendor)}`,
+  /** The key the window holds was refused (D6), on the test step and on the 连接 card: no 重试 — the key is what to change. */
+  keyRefused: (agent, vendor) =>
+    `${vendor} 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），别人找 ${agent} 会先给你留言。这台电脑上保存的 key 已删除。要换 key：${STOP_WINDOW}，再运行下面那一行，粘贴新的 key。`,
+  /** K7: where the remembered key is, and how to remove it (the 连接 card of a key Agent). */
+  keyKept: `用过的 API key ${KEPT_WHERE}。要删除这个 key，在电脑上那个文件夹里运行下面这一行：`,
   ownerOnlyLine: EXTERNAL_COPY.ownerOnly,
   /** §8.3, the owner at connect, once — the Agent by its name where the design wrote 「它」. */
   connected: (agent, product, company) =>
@@ -108,23 +161,26 @@ export const CONNECT_COPY = Object.freeze({
 
 const FORM_WORDS = { full: "全部功能", owner_only: "仅主人" };
 
-/** One offered product (`OFFERED`), or null. */
-const offeredOf = (product) => OFFERED.find((p) => p.product === product) ?? null;
 
 /** Why a test turn failed, as the card says it: the site's own words for a code it knows, else the plain sentence — then what to do. */
-function testFailureLine(code, agent, product) {
+function testFailureLine(code, agent, product, vendor) {
   if (code === "self_check_failed") return CONNECT_COPY.selfCheckFailed(agent, product);
+  if (code === "key_refused") return CONNECT_COPY.keyRefused(agent, vendor);
   const known = typeof code === "string" && Object.hasOwn(EXTERNAL_COPY.failed, code);
   return `${known ? externalFailureLine(code, agent, product, false) : CONNECT_COPY.testFailed}${CONNECT_COPY.testNext}`;
 }
 
-/** Once paired: how Agent `agent` is brought back online, and the line with no code (`CONNECT_RESTART_COMMAND`). */
-export function RestartLine({ agent }) {
+/**
+ * Once paired: how Agent `agent` is brought back online, and the line with no code (`CONNECT_RESTART_COMMAND`) — for an Agent on its owner's
+ * own API key (`withKey`) the line with `--key`, the window asking for the key again (it keeps none): with how to stop the window that runs
+ * the line now (`running`), else how to run it in a terminal.
+ */
+export function RestartLine({ agent, withKey = false, vendor = "Anthropic", running = false }) {
   return (
     <div className="connect-restart">
-      <p className="muted">{CONNECT_COPY.restart(agent)}</p>
+      <p className="muted">{withKey ? (running ? CONNECT_COPY.keyRun(vendor) : CONNECT_COPY.keyStart(vendor)) : CONNECT_COPY.restart(agent)}</p>
       <pre className="connect-command">
-        <code>{CONNECT_RESTART_COMMAND()}</code>
+        <code>{withKey ? CONNECT_KEY_COMMAND() : CONNECT_RESTART_COMMAND()}</code>
       </pre>
     </div>
   );
@@ -318,16 +374,19 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
 
 // ───────── the card
 
-const STEPS = ["product", "pair", "profile", "form", "notices", "test"];
+const STEPS = ["product", "pair", "profile", "billing", "form", "notices", "test"];
 
 /**
  * 「连接我自己的 Agent」 (§8.1, as this pass offers it). `routes`: the connect routes (`CONNECT_ROUTES`, or a double); `onBack()`: back to
- * where it was entered (创建 Agent). The Agent is made at 知道了 with exactly what creation takes (`externalAgentCreate`); then its test turn.
- * (No billing question: each offered product has one billing in this pass — Claude Code a subscription. No memory switches: creation does
+ * where it was entered (创建 Agent); `offers`: what the site offers (`GET /api/models` `externalOffers`; absent: the store's last read). The
+ * Agent is made at 知道了 with exactly what creation takes (`externalAgentCreate`); then its test turn. The billing question (§8.2) is asked
+ * where §8.1 puts it, after the profile — only when the product is offered on both a subscription and a key (key billing D8); the key
+ * chosen, the card shows the line that starts the computer's window again asking for the key (`--key`). (No memory switches: creation does
  * not take them; they are the Agent's 编辑, as for any Agent.)
  */
-export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack }) {
+export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, offers }) {
   const { state, dispatch, actions } = useStore();
+  const offered = offeredFrom(offers !== undefined ? offers : actions.externalOffers?.());
   const formRef = useRef(null);
   const [random] = useState(randomPart);
   const [step, setStep] = useState("product");
@@ -351,17 +410,22 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
     };
   }, []);
 
-  const offered = offeredOf(product);
+  const chosen = offered.find((p) => p.product === product) ?? null;
   const label = productLabel(product) ?? "";
-  // The one billing each offered product has in this pass, and the form the service gives it (`FORMS`).
-  const [billing, form] = offered ? Object.entries(offered.forms)[0] : [null, null];
-  const next = () => setStep(STEPS[STEPS.indexOf(step) + 1]);
+  // The billings the service offers the product (`FORMS`): one is taken as it is; of two the owner answers §8.2's question.
+  const billings = chosen ? Object.keys(chosen.forms) : [];
+  const [picked, setPicked] = useState(null);
+  const billing = billings.length === 1 ? billings[0] : picked;
+  const form = chosen && billing ? chosen.forms[billing] : null;
+  /** The steps this card walks: the billing question only when there is one to answer. */
+  const steps = STEPS.filter((st) => st !== "billing" || billings.length > 1);
+  const next = () => setStep(steps[steps.indexOf(step) + 1]);
   const back = () => {
     setSaid(null);
-    const at = STEPS.indexOf(step);
+    const at = steps.indexOf(step);
     if (at <= 0 || step === "test") return onBack?.();
     // (A pairing is not stepped back into: going back from the profile starts at the product again.)
-    setStep(STEPS[at - 1] === "pair" ? "product" : STEPS[at - 1]);
+    setStep(steps[at - 1] === "pair" ? "product" : steps[at - 1]);
   };
 
   // ── the profile: the same rules as any Agent's (AgentForm's validators and limits).
@@ -473,7 +537,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
       <div className="page-body form">
         {step === "product" && (
           <ul className="member-rows" aria-label={CONNECT_COPY.local}>
-            {OFFERED.map((p) => (
+            {offered.map((p) => (
               <li key={p.product}>
                 <button
                   type="button"
@@ -548,15 +612,42 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
           </form>
         )}
 
-        {step === "form" && offered && (
+        {step === "billing" && chosen && (
+          <section aria-label="付费方式">
+            <fieldset className="connect-billing">
+              <legend>
+                <h3>{CONNECT_COPY.billingQuestion(name)}</h3>
+              </legend>
+              {billings.map((b) => (
+                <label key={b} className="connect-billing-option">
+                  <input type="radio" name="billing" value={b} checked={picked === b} onChange={() => setPicked(b)} />
+                  <span>
+                    <strong>{b === "key" ? CONNECT_COPY.billingKey(chosen.vendor) : CONNECT_COPY.billingSubscription}</strong>
+                    <span className="muted">{b === "key" ? CONNECT_COPY.billingKeyHow(name) : CONNECT_COPY.billingSubscriptionHow(name, chosen.vendor)}</span>
+                  </span>
+                </label>
+              ))}
+              <p className="muted">{CONNECT_COPY.billingNote}</p>
+            </fieldset>
+            {picked === "key" && <RestartLine agent={name} withKey running vendor={chosen.vendor} />}
+            <div className="form-actions">
+              <Btn variant="primary" disabled={picked === null} onClick={next}>
+                下一步
+              </Btn>
+            </div>
+          </section>
+        )}
+
+        {step === "form" && chosen && (
           <section aria-label="能回复谁">
             <h3>能回复谁</h3>
             <p>
               <strong>{FORM_WORDS[form] ?? form}</strong>
             </p>
             {form !== "full" && <Notice tone="info">{CONNECT_COPY.ownerOnlyLine(name)}</Notice>}
-            {billing === "subscription" && form === "owner_only" && <p className="muted">{CONNECT_COPY.ownerOnlyHow(name, label, offered.vendor)}</p>}
-            {billing === "subscription" && form === "full" && <p className="muted">{CONNECT_COPY.fullHow(name, label, offered.vendor)}</p>}
+            {billing === "subscription" && form === "owner_only" && <p className="muted">{CONNECT_COPY.ownerOnlyHow(name, label, chosen.vendor)}</p>}
+            {billing === "subscription" && form === "full" && <p className="muted">{CONNECT_COPY.fullHow(name, label, chosen.vendor)}</p>}
+            {billing === "key" && form === "full" && <p className="muted">{CONNECT_COPY.keyHow(name, chosen.vendor)}</p>}
             <div className="form-actions">
               <Btn variant="primary" onClick={next}>
                 下一步
@@ -565,9 +656,9 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
           </section>
         )}
 
-        {step === "notices" && offered && (
+        {step === "notices" && chosen && (
           <section aria-label="请先读一下">
-            <Notice tone="info">{CONNECT_COPY.connected(name, label, offered.processor)}</Notice>
+            <Notice tone="info">{CONNECT_COPY.connected(name, label, chosen.processor)}</Notice>
             {said && (
               <p className="field-msg" role={said.tone}>
                 {said.text}
@@ -598,12 +689,15 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
             ) : test.state === "failed" ? (
               <>
                 <p className="field-msg" role="alert">
-                  {test.text ?? testFailureLine(test.code, agentName, label)}
+                  {test.text ?? testFailureLine(test.code, agentName, label, chosen?.vendor ?? "Anthropic")}
                 </p>
                 <div className="form-actions">
-                  <Btn variant="primary" onClick={retryTest}>
-                    重试
-                  </Btn>
+                  {/* (A refused key is not tried again: the key in the window is what to change — key billing D6.) */}
+                  {test.code !== "key_refused" && (
+                    <Btn variant="primary" onClick={retryTest}>
+                      重试
+                    </Btn>
+                  )}
                   <Btn onClick={() => dispatch({ type: "nav", replace: true, patch: { agentView: "detail", agentId: created.id, agentTab: "profile", pane: "main" } })}>稍后再试</Btn>
                 </div>
               </>
@@ -612,7 +706,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
                 {CONNECT_COPY.testing}
               </p>
             )}
-            <RestartLine agent={agentName} />
+            <RestartLine agent={agentName} withKey={billing === "key"} running vendor={chosen?.vendor} />
           </section>
         )}
       </div>

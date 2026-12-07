@@ -1,6 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import { canReply, parseStanding, standingKind, type WithExternal } from "../agents/external/authority.ts";
-import { EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS } from "../agents/external/profile.ts";
+import { EXTERNAL_TAKES_ERRANDS } from "../agents/external/profile.ts";
 import { calledLastMinute, lockAccounts, overLaneLimit } from "../agents/runs.ts";
 import { agentModelOf, lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
@@ -344,14 +344,13 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     if (y.paused) return { state: "unavailable" };
     // External Agents, E1 (design P9, §4.5): an external target (its standing, read where the external seam is given) is asked while it can
     // reply (`canReply`: bound), never by a model — and only in a form that takes incoming errands: `owner_only` answers its owner alone, and
-    // another owner's errand runs only under a standing its own (`standingKind`: `key`, `hosted`). So v1's Claude Code (a subscription,
-    // `full` since 2026-12-07) is asked by no other owner's Agents: a subscription has no standing (§2.3, the vendor's terms) — and, in this
-    // pass, not by its owner's own either (profile.ts `EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS`: errands come later, the owner's decision). Anything else is an Agent that cannot be asked: `unavailable`
-    // (step 3's, not stored), the line every such Agent gets.
+    // another owner's errand runs only under a standing its own (`standingKind`: `key`, `hosted`). IN THIS PASS no external Agent takes an
+    // incoming errand at all, on a subscription or on a key (profile.ts `EXTERNAL_TAKES_ERRANDS`: errands come later, the owner's decision;
+    // key billing D9). Anything else is an Agent that cannot be asked: `unavailable` (step 3's, not stored), the line every such Agent gets.
     const seam = (config as WithExternal).external;
     const ext = seam === undefined ? null : parseStanding((await t.query<{ s: unknown }>(`select (${seam.standingSql("$1::uuid")}) as s`, [y.id])).rows[0]?.s);
     if (ext !== null) {
-      if (!canReply({ model: null, external: ext }) || ext.form === "owner_only" || (standingKind(ext) === null && (cross || !EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS))) return { state: "unavailable" };
+      if (!canReply({ model: null, external: ext }) || ext.form === "owner_only" || !EXTERNAL_TAKES_ERRANDS || (standingKind(ext) === null && cross)) return { state: "unavailable" };
     } else {
       const model = agentModelOf(y);
       if (model === null || !(await modelUsable(t, config, { ownerId: y.owner_id, model }))) return { state: "unavailable" };

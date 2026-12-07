@@ -60,12 +60,13 @@ export function profileOf(product: Product): ExternalProfile {
 export const EXTERNAL_MAY_ASK = false;
 
 /**
- * Whether an external Agent on a SUBSCRIPTION takes an incoming errand from its owner's own Agents (each turn would be the owner's act,
- * `owner_errand`; another owner's is refused by the standing whatever this says — errands/ask.ts). NOT IN THIS PASS (the owner's decision
+ * Whether an external Agent takes an incoming errand at all, whatever it is billed (key billing D9). NOT IN THIS PASS (the owner's decision
  * of 2026-12-07: before external Agents open, anyone may @ one and reach it directly; errands and Agent-to-Agent talk come later, with
- * their own design). The path is built and tested (E1); this is the one gate to lift.
+ * their own design). Lifted, it means what the standing says (errands/ask.ts): on a subscription only its owner's own Agents' errands (each
+ * turn the owner's act, `owner_errand`), on a key any owner's (`key`, a standing of its own). The path is built and tested (E1); this is the
+ * one gate to lift. (It replaces `EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS`, which let a key standing through.)
  */
-export const EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS = false;
+export const EXTERNAL_TAKES_ERRANDS = false;
 
 /**
  * THE forms (design §4.5's table; wiring 2026-12-08 "Form"): what an external Agent of a product, billed a way, is allowed to be — decided
@@ -81,8 +82,9 @@ export const EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS = false;
  * no resume (wiring ruling W1). macOS was not run: the same flags, and the connector's per-launch `init` assertion (tools, servers, memory
  * paths) refuses a launch that loads more, before anything is sent to the model. `full` changes who may REACH the Agent, not who pays:
  * on a subscription others' calls still have no standing (authority.ts `standingKind`), so each is a 留言 its owner releases (§2.3) and
- * another owner's errand finds it unavailable (errands/ask.ts). Key mode is still not offered: it is what would let others' calls run by
- * themselves.
+ * another owner's errand finds it unavailable (errands/ask.ts). Key mode (docs/design/2026-12-08-external-key-billing.md) is built but NOT
+ * offered: `claude_code.key` stays absent until the experiment E1k's behavioural half passes on a funded key — then the controller adds
+ * `key: "full"` here, the one gate (creation and the web's offered pairs, `externalOffersOf`, both read this table).
  */
 export const FORMS: Readonly<Partial<Record<Product, Readonly<Partial<Record<ExternalStanding["billing"], Form>>>>>> = {
   claude_code: { subscription: "full" },
@@ -90,3 +92,19 @@ export const FORMS: Readonly<Partial<Record<Product, Readonly<Partial<Record<Ext
 
 /** The form of a new external Agent of `product` billed `billing`; null: not offered. */
 export const formOf = (product: Product, billing: ExternalStanding["billing"]): Form | null => FORMS[product]?.[billing] ?? null;
+
+/** What the connect card may offer (key billing D8): each product of `products` with the billings `FORMS` lists for it, and their forms. */
+export interface ExternalOffer {
+  product: Product;
+  forms: Partial<Record<"subscription" | "key", Form>>;
+}
+export function externalOffersOf(products: readonly Product[]): ExternalOffer[] {
+  return products.flatMap((product) => {
+    const forms: ExternalOffer["forms"] = {};
+    for (const billing of ["subscription", "key"] as const) {
+      const form = formOf(product, billing);
+      if (form !== null) forms[billing] = form;
+    }
+    return Object.keys(forms).length > 0 ? [{ product, forms }] : [];
+  });
+}

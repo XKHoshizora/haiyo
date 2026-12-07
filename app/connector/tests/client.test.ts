@@ -81,6 +81,11 @@ class Fake implements Product {
   kills: Array<{ runId: string; why: string }> = [];
   /** The next kill's tree is not seen gone. */
   failKill = false;
+  /** Whether this window holds a key (key billing: a `key` run is launchable only with one). */
+  key = true;
+  canLaunch(billing: string): boolean {
+    return billing !== "key" || this.key;
+  }
   private ends = new Map<string, (e: RunEnd) => void>();
   start(run: RunInput): RunHandle {
     this.starts.push(run);
@@ -134,11 +139,11 @@ async function handshake(l: Link, clock: Clock, socketSeq: number): Promise<void
   assert.equal(auth.connectionId, CONN);
   assert.equal(auth.generation, 1);
   assert.ok(verify(null, authMessage(`nonce-${socketSeq}`, CONN, 1), publicKey, Buffer.from(auth.sig as string, "base64")));
-  assert.deepEqual(auth.capabilities, { slots: 2, sessions: false });
+  assert.deepEqual(auth.capabilities, { slots: 2, sessions: false, key: false });
   l.deliver({ type: "ready", socketSeq, agents: [] });
   await tick();
 }
-const offer = (clock: Clock, n: number, o: { attempt?: number; generation?: number; deadlineMs?: number } = {}) => ({
+const offer = (clock: Clock, n: number, o: { attempt?: number; generation?: number; deadlineMs?: number; billing?: string; budgetUsd?: number } = {}) => ({
   type: "run.offer",
   offerId: `30000000-0000-4000-8000-00000000000${n}`,
   runId: `40000000-0000-4000-8000-00000000000${n}`,
@@ -147,6 +152,8 @@ const offer = (clock: Clock, n: number, o: { attempt?: number; generation?: numb
   deadline: new Date(clock.now() + (o.deadlineMs ?? 60_000)).toISOString(),
   envelope: envelope(),
   mcp: mcp(),
+  ...(o.billing !== undefined ? { billing: o.billing } : {}),
+  ...(o.budgetUsd !== undefined ? { budgetUsd: o.budgetUsd } : {}),
 });
 
 describe("the client", () => {
@@ -189,6 +196,55 @@ describe("the client", () => {
     l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: new Date(clock.now() + 45_000).toISOString() });
     await tick();
     assert.equal(product.starts.length, 1);
+    client.stop();
+  });
+
+  it("key billing: who may pay goes to the product with the budget; a key run is never accepted by a window without a key; an unknown payer is no offer", async () => {
+    const { client, links, clock, product, events } = setup();
+    await client.start();
+    const l = links[0]!;
+    await handshake(l, clock, 1);
+    product.key = false;
+    l.deliver(offer(clock, 1, { billing: "key", budgetUsd: 0.2 }));
+    l.deliver(offer(clock, 2, { billing: "card" }));
+    await tick();
+    assert.equal(l.sent.filter((f) => f.type === "run.accept").length, 0);
+    assert.ok(events.some((e) => e.type === "offer_dropped" && e.why === "billing"));
+    product.key = true;
+    const o = offer(clock, 3, { billing: "key", budgetUsd: 0.2 });
+    l.deliver(o);
+    await tick();
+    l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: new Date(clock.now() + 45_000).toISOString() });
+    await tick();
+    assert.deepEqual([product.starts[0]!.billing, product.starts[0]!.budgetUsd], ["key", 0.2]);
+    // What the launch read goes with its end: the payer seen and the reported cost; a failure only the cost.
+    product.finish(o.runId, { ok: true, text: "ANSWER", truncated: false, seen: "key", costUsd: 0.0123 });
+    await tick();
+    assert.deepEqual(l.sent.at(-1), { type: "run.result", offerId: o.offerId, runId: o.runId, attempt: 1, text: "ANSWER", truncated: false, seen: "key", costUsd: 0.0123 });
+    const f = offer(clock, 4, { billing: "owner" });
+    l.deliver(f);
+    await tick();
+    l.deliver({ type: "run.accepted", offerId: f.offerId, leaseUntil: new Date(clock.now() + 45_000).toISOString() });
+    await tick();
+    assert.equal(product.starts[1]!.billing, "owner");
+    assert.equal(product.starts[1]!.budgetUsd, null);
+    product.finish(f.runId, { ok: false, code: "key_refused", costUsd: 0 });
+    await tick();
+    assert.deepEqual(l.sent.at(-1), { type: "run.failed", offerId: f.offerId, runId: f.runId, attempt: 1, code: "key_refused", costUsd: 0 });
+    client.stop();
+  });
+
+  it("an offer from a site before key billing (no billing) is today's launch: the login", async () => {
+    const { client, links, clock, product } = setup();
+    await client.start();
+    const l = links[0]!;
+    await handshake(l, clock, 1);
+    const o = offer(clock, 1);
+    l.deliver(o);
+    await tick();
+    l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: new Date(clock.now() + 45_000).toISOString() });
+    await tick();
+    assert.equal(product.starts[0]!.billing, "subscription");
     client.stop();
   });
 

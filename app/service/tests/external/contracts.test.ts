@@ -1,16 +1,19 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  CHECK_FAILURES,
   CONNECTOR_PAIR_PATH,
   CONNECTOR_STATUS_PATH,
   EXTERNAL_MIGRATIONS,
+  LAUNCH_BILLINGS,
   pairClaim,
   pairingCheck,
   pairingStatusMessage,
   pairStatus,
   V1_PRODUCTS,
 } from "../../src/agents/external/contracts.ts";
-import { formOf, FORMS } from "../../src/agents/external/profile.ts";
+import { EXTERNAL_TAKES_ERRANDS, externalOffersOf, formOf, FORMS } from "../../src/agents/external/profile.ts";
+import { parseInbound, readCostUsd, REPORTED_COST_CEILING_USD } from "../../src/agents/external/socket.ts";
 import { PRODUCTS } from "../../src/agents/external/kind.ts";
 import { loadConfig } from "../../src/config.ts";
 
@@ -75,11 +78,65 @@ describe("forms come from the site, by (product, billing)", () => {
     expect(V1_PRODUCTS).toEqual(["claude_code"]);
     expect(Object.keys(FORMS)).toEqual(["claude_code"]);
   });
+
+  it("what the connect card may offer is read from the same table (key billing D8): the key not before the controller's flip", () => {
+    expect(externalOffersOf(V1_PRODUCTS)).toEqual([{ product: "claude_code", forms: { subscription: "full" } }]);
+    // A product FORMS lists nothing for is not offered at all.
+    expect(externalOffersOf(["codex"])).toEqual([]);
+  });
+
+  it("no external Agent takes an incoming errand in this pass, on a subscription or on a key (key billing D9)", () => {
+    expect(EXTERNAL_TAKES_ERRANDS).toBe(false);
+  });
+});
+
+describe("key billing's frames (D2, D4, D5, D6)", () => {
+  const ref = { offerId: "6f9619ff-8b86-4d11-b42d-00c04fc964ff", runId: "7f9619ff-8b86-4d11-b42d-00c04fc964ff", attempt: 1 };
+
+  it("an offer says who may pay: key, subscription or the owner's own (login first)", () => {
+    expect(LAUNCH_BILLINGS).toEqual(["key", "subscription", "owner"]);
+  });
+
+  it("a result may say which payer its launch used and what the product reported it cost; a failure only the cost — never a key", () => {
+    expect(parseInbound({ type: "run.result", ...ref, text: "hi", seen: "key", costUsd: 0.0123 })).toMatchObject({ seen: "key", costUsd: 0.0123 });
+    expect(parseInbound({ type: "run.result", ...ref, text: "hi", seen: "subscription" })).toMatchObject({ seen: "subscription" });
+    // A connector from before key billing says neither: read as before.
+    expect(parseInbound({ type: "run.result", ...ref, text: "hi" })).toMatchObject({ text: "hi" });
+    expect(parseInbound({ type: "run.result", ...ref, text: "hi", seen: "vendor" })).toBeNull();
+    expect(parseInbound({ type: "run.failed", ...ref, code: "key_refused", costUsd: 0 })).toMatchObject({ code: "key_refused", costUsd: 0 });
+    // `seen` on a failure is not read (a strict object would refuse it; this one drops what it does not know).
+    expect(parseInbound({ type: "run.failed", ...ref, code: "key_refused", seen: "key" })).not.toHaveProperty("seen");
+  });
+
+  it("a reported cost is the owner's program's word (F3): kept only finite and 0 or more, never above the ceiling — the answer itself always read", () => {
+    expect(REPORTED_COST_CEILING_USD).toBe(12);
+    const read = (costUsd: unknown) => parseInbound({ type: "run.result", ...ref, text: "hi", costUsd });
+    // Negative, not a number, a value JSON reads as infinite: the frame and its answer read, the cost not known (the nominal counts).
+    for (const bad of [-1, "0.5", null, true, JSON.parse("1e400")]) {
+      const f = read(bad);
+      expect(f).toMatchObject({ type: "run.result", text: "hi" });
+      expect(f).not.toHaveProperty("costUsd");
+    }
+    expect(read(1e300)).toMatchObject({ costUsd: REPORTED_COST_CEILING_USD });
+    expect(read(Number.MAX_VALUE)).toMatchObject({ costUsd: REPORTED_COST_CEILING_USD });
+    expect(read(0.5)).toMatchObject({ costUsd: 0.5 });
+    expect(readCostUsd(Number.NaN)).toBeUndefined();
+    expect(parseInbound({ type: "run.failed", ...ref, code: "max_turns", costUsd: 1e9 })).toMatchObject({ costUsd: REPORTED_COST_CEILING_USD });
+  });
+
+  it("a refused key is kept for the owner's card as a failed self-check is (migration 111)", () => {
+    expect(CHECK_FAILURES).toEqual(["self_check_failed", "key_refused"]);
+  });
 });
 
 describe("the migrations this pass adds, and the switch", () => {
   it("106 is H1's, 107 is P1's", () => {
-    expect(EXTERNAL_MIGRATIONS).toEqual({ runProcessor: "106_external_run_processor", pairing: "107_external_pairing_claims", checkFailed: "108_external_check_failed" });
+    expect(EXTERNAL_MIGRATIONS).toEqual({
+      runProcessor: "106_external_run_processor",
+      pairing: "107_external_pairing_claims",
+      checkFailed: "108_external_check_failed",
+      keyBilling: "111_external_key_billing",
+    });
   });
 
   it("EXTERNAL: unset is off; {enabled} alone is read; anything else is refused", () => {

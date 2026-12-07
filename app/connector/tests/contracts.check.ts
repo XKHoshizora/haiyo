@@ -1,8 +1,18 @@
 // Compile-time only (`npm run typecheck`): the connector's own copies of the wire's shapes (src/protocol/frames.ts, pairing.ts) held to THE
 // CONTRACTS (app/service/src/agents/external/contracts.ts) and view.ts's `Envelope`. A contract changed there fails here.
-import type { CancelReason as SiteCancelReason, PairClaim, PairState as SitePairState, RunMcp as SiteRunMcp, RunOfferFrame } from "../../service/src/agents/external/contracts.ts";
+import type {
+  CancelReason as SiteCancelReason,
+  CheckFailure,
+  LaunchBilling as SiteLaunchBilling,
+  LaunchReport as SiteLaunchReport,
+  PairClaim,
+  PairState as SitePairState,
+  RunMcp as SiteRunMcp,
+  RunOfferFrame,
+} from "../../service/src/agents/external/contracts.ts";
+import type { FailCode, LaunchReport } from "../src/products/product.ts";
 import type { Envelope as SiteEnvelope } from "../../service/src/agents/external/view.ts";
-import type { CancelReason, Envelope, RunMcp, RunOffer } from "../src/protocol/frames.ts";
+import type { CancelReason, Envelope, LaunchBilling, RunMcp, RunOffer } from "../src/protocol/frames.ts";
 import type { Claim, PairState } from "../src/protocol/pairing.ts";
 
 type Assert<T extends true> = T;
@@ -18,3 +28,7 @@ export type OfferReads = Assert<RunOfferFrame extends RunOffer ? true : false>;
 /** A claim this connector sends is one the site accepts: the same fields; its OS one of the site's. */
 export type ClaimFields = Assert<Same<keyof Claim, keyof PairClaim>>;
 export type ClaimOs = Assert<Claim["os"] extends PairClaim["os"] ? true : false>;
+/** Key billing: who may pay is the site's three values; what a launch reports is what the site reads; every kept failure is one this sends. */
+export type LaunchBillingIsTheContract = Assert<Same<LaunchBilling, SiteLaunchBilling>>;
+export type LaunchReportReads = Assert<LaunchReport extends SiteLaunchReport ? true : false>;
+export type KeptFailuresAreSent = Assert<CheckFailure extends FailCode ? true : false>;

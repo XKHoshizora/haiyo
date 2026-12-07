@@ -192,7 +192,8 @@ async function detach(t: Tx, agentId: string, connectionId: string, to: string |
     );
     target = copy.rows[0]!.id;
   }
-  if (target !== null) await t.query("update external_agents set connection_id = $2, updated_at = now() where agent_id = $1", [agentId, target]);
+  // Another connection: what its window pays with is not known until its `ready` says (key billing D4) — `unknown` until then.
+  if (target !== null) await t.query("update external_agents set connection_id = $2, billing_seen = 'unknown', updated_at = now() where agent_id = $1", [agentId, target]);
   if (!shared) {
     await t.query("update external_connections set revoked_at = now(), generation = generation + 1, updated_at = now() where id = $1 and revoked_at is null", [connectionId]);
   }
@@ -457,8 +458,13 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
         false,
       );
       await t.query("update agents set producer = 'external' where principal_id = $1", [made.agent.id]);
+      // (Key billing D4) On a key, what its window said at its last authentication — the rule `ready` applies (hub.ts): the window is
+      // usually connected already when the Agent is made, and its next `ready` may be far off. Else unknown until a launch is read.
       await t.query(
-        "insert into external_agents (agent_id, connection_id, product, family, route, billing, form) values ($1, $2, $3, 'local', 'cli', $4, $5)",
+        `insert into external_agents (agent_id, connection_id, product, family, route, billing, form, billing_seen)
+         select $1, $2, $3, 'local', 'cli', $4, $5,
+                case when $4 <> 'key' then 'unknown' when xc.capabilities -> 'key' = 'true'::jsonb then 'key' else 'subscription' end
+           from external_connections xc where xc.id = $2`,
         [made.agent.id, b.connectionId, b.product, b.billing, form],
       );
       return made;

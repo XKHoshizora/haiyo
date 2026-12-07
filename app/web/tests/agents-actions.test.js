@@ -507,6 +507,21 @@ describe("usage and site models", () => {
       expect(model().externalAvailable).toBe(on);
     }
   });
+
+  it("what the connect card may offer is kept as the site said it (`externalOffers`, key billing D8): a list, else nothing", async () => {
+    const base = { siteModels: [], providerDefaults: { contextTokens: 16000, maxOutputTokens: 2048 }, external: true };
+    const offers = [{ product: "claude_code", forms: { subscription: "full", key: "full" } }];
+    for (const [answer, kept] of [
+      [{ ...base, externalOffers: offers }, offers],
+      [base, null],
+      [{ ...base, externalOffers: "all" }, null],
+    ]) {
+      const { actions } = await loaded({ api: { getModels: vi.fn(async () => answer) } });
+      expect(actions.externalOffers()).toBe(null);
+      await actions.loadModels();
+      expect(actions.externalOffers()).toEqual(kept);
+    }
+  });
 });
 
 describe("only the request decides ok or failed (M5)", () => {

@@ -2080,7 +2080,9 @@ are recovered, started (its sweep first: offers past 60 s, leases past 45 s → 
 stored outcome; then every 30 s), a queued run is offered at once on its connection's live socket (`ExternalHub.wake`, where the
 in-site worker is woken), and the routes of this part exist: pairing and 断开 above, and the two below (the owner's 留言 routes are served either way). Not wired —
 the switch off and no external row — none of it: no statement names an external table, none of these routes exists, and
-`GET /api/models` has no `external`. Switched off while external Agents exist, the app stays wired and refuses only what is new: a
+`GET /api/models` has no `external`. Switched on, it says `external: true` and `externalOffers` — each product of this pass with the
+billings `FORMS` (`src/agents/external/profile.ts`) offers and their forms, the one table creation reads too (Claude Code on a key is
+not offered until its experiment: docs/design/2026-12-08-external-key-billing.md). Switched off while external Agents exist, the app stays wired and refuses only what is new: a
 pairing code, a claim, a 确认, an external Agent (409 `external_off`), and a connector's socket (closed 1013 before `hello`: the client
 keeps its key and tries again later) — so those Agents read 不在线 and their queued runs end by their stored outcomes, never silently.
 At close the hub stops first (sockets closed 1001, what was under way waited for), before the database.
@@ -2089,7 +2091,13 @@ At close the hub stops first (sockets closed 1001, what was under way waited for
 The connector's WebSocket (subprotocol `haiyo-connector.1`; `src/agents/external/socket.ts`): `hello {nonce, serverTime, minVersion}`,
 the client's `auth` signed by its connection's key, `ready`, then `run.offer` / `run.accept` / `heartbeat` / `run.result` /
 `run.failed` / `run.cancel`, each fenced by one statement. Frames up to 1 MiB (the envelope); `/api/ws` keeps its own 4096 bytes on the
-same app (1009). Closed 4401 (not this connection any more: 断开, paired again), 4409 (another window of the key took over), 4426
+same app (1009). Key billing (docs/design/2026-12-08-external-key-billing.md): `auth.capabilities.key` says whether the window holds its
+owner's Anthropic API key (presence only; absent is false) — at `ready` a key-declared Agent's `billing_seen` reads `key` or
+`subscription` by it; `run.offer` says who may pay (`billing`: `key` for another person's words, `subscription`, or `owner` — the login
+first) and, for `key`, `budgetUsd` (what is left of the owner's one daily number for others, plus the run's nominal); `run.result` may
+carry `seen` and `costUsd` (the run's `billing` corrected to the payer seen, `agent_runs.external_cost_micro` kept), `run.failed`
+`costUsd`; `run.failed {code: "key_refused"}` turns the run's strangers' calls into one 留言, sets `billing_seen` to `unknown` and keeps
+the refusal on the connection until a result. Closed 4401 (not this connection any more: 断开, paired again), 4409 (another window of the key took over), 4426
 (client below `minVersion`, 1.2.0), 1013 (the site's switch is off). A plain `GET` is 404.
 
 #### `POST /api/mcp/run`
