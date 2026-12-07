@@ -114,7 +114,7 @@ describe("a picture drawn in a group", () => {
     expect(boxIn(row("小助手")).hasAttribute("data-failed")).toBe(true);
     // The row says what follows again; the card stays above it.
     expect(row("小助手").querySelector(".bubble").textContent.trim()).toBe("正在回复…");
-    await push(transport, { type: "message", message: wire(G1, 3, AG1, "这张没画成。", { pictureNote: { status: "not_made" }, pictureFailed: true }) });
+    await push(transport, { type: "message", message: wire(G1, 3, AG1, "这张没画成。", { pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: 1 }) });
     expect(row("小助手")).toBeNull();
     const card = stored(3).querySelector("figure.picture-wait[data-failed]");
     expect(card.querySelector(".picture-loader").contains(loaders[0].root)).toBe(true);

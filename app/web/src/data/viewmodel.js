@@ -471,6 +471,9 @@ function latestAttempts(messages) {
   return messages;
 }
 
+/** The owner message a reply that drew was for (`pictureFor`), when it says one that can be: else null. */
+const drewFor = (m) => (Number.isSafeInteger(m.pictureFor) && m.pictureFor > 0 ? m.pictureFor : null);
+
 /**
  * The owner's ONE quiet line under a reply whose picture was not made (`pictureNote`, sent to the Agent's owner alone; pictures in
  * chat, design 2026-12-07 §3): the fact only — 没发出：含锁起来的笔记 · 约 6 点：今日免费剩 x、余额 y，{when}重置 · 服务商拒绝（{类别}） ·
@@ -865,13 +868,14 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   if (picture) view.picture = picture;
   // An Agent's reply whose picture was set out to be drawn and did not come (`pictureFailed`, sent to every reader): its failed card,
   // where the picture would have been. Never beside a picture, never in an errand's thread. Its owner may ask for it again
-  // (`pictureRetry`: 重新生成) after a picture not made or a drawing service that failed — never after a refusal.
+  // (`pictureRetry`: 重新生成) after a picture not made or a drawing service that failed — never after a refusal; and only on a reply
+  // that says which message it drew for (`pictureFor`): one stored before replies said so could not be asked for again.
   else if (m.kind === "text" && m.pictureFailed === true && !view.relayed && !view.report) {
     view.pictureFailed = true;
-    if (keepsOwners(m.senderId) && (m.pictureNote?.status === "not_made" || m.pictureNote?.status === "unavailable")) view.pictureRetry = true;
+    if (keepsOwners(m.senderId) && drewFor(m) !== null && (m.pictureNote?.status === "not_made" || m.pictureNote?.status === "unavailable")) view.pictureRetry = true;
   }
   // The owner message a reply that drew was for (`pictureFor`, every reader): which replies are attempts at the same picture.
-  if (m.kind === "text" && Number.isSafeInteger(m.pictureFor) && m.pictureFor > 0) view.pictureFor = m.pictureFor;
+  if (m.kind === "text" && drewFor(m) !== null) view.pictureFor = drewFor(m);
   return view;
 }
 

@@ -258,6 +258,8 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
   if (agent && msg.picture) picture = <ImageBody msg={{ id: msg.id, src: msg.picture.url, text: msg.picture.name }} arrives={arrives} />;
   else if (agent && msg.pictureFailed) picture = <FailedPicture msg={msg} conv={conv} arrives={arrives} redrawing={redrawing} />;
   if (picture && !msg.text && !msg.quote) return picture;
+  // (A reply that was only its picture, which did not come and was drawn again since: its quiet line alone — no empty bubble.)
+  if (!picture && msg.pictureRedrawn && !msg.text && !msg.quote) return null;
   return (
     <>
       {picture}

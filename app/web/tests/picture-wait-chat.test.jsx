@@ -278,7 +278,7 @@ describe("while a picture is drawn", () => {
     await runPush(transport, { activity: "image" });
     await elapse(3000);
     await runPush(transport, { activity: null });
-    await push(transport, { type: "message", message: wire(A1, 3, AG1, "这张没画成。", { pictureNote: { status: "not_made" }, pictureFailed: true }) });
+    await push(transport, { type: "message", message: wire(A1, 3, AG1, "这张没画成。", { pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: 2 }) });
     const live = [...document.querySelectorAll('[aria-live="polite"]')].map((n) => n.textContent).filter((t) => t.includes("没画成"));
     expect(live).toEqual(["小助手：图片没画成。这张没画成。"]);
   });
@@ -435,6 +435,24 @@ describe("重新生成 on the failed card", () => {
     expect(toastText()).toBe("小助手已暂停，恢复后才能重新生成。");
     // (Pressable again.)
     expect(card().querySelector(".picture-loader").hasAttribute("inert")).toBe(false);
+  });
+
+  it("a card stored before replies said which message they drew for (no `pictureFor`) has none: a press could not name its message", async () => {
+    await openChat([...BASE, wire(A1, 3, AG1, "这张没画成。", { pictureNote: { status: "not_made" }, pictureFailed: true })]);
+    expect(card()).not.toBeNull();
+    expect(loaders[0].options.onRetry).toBeUndefined();
+    expect(loaders[0].press()).toBe(false);
+  });
+
+  it("a reply that was only its picture, drawn again since, leaves its quiet line alone: no card and no empty bubble", async () => {
+    await openChat([
+      ...BASE,
+      wire(A1, 3, AG1, "", { pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: 2 }),
+      wire(A1, 4, AG1, "", { attachment: still(8), pictureFor: 2 }),
+    ]);
+    expect(card()).toBeNull();
+    expect(stored(3).querySelector(".bubble")).toBeNull();
+    expect(stored(3).querySelector(".msg-picture-note").textContent).toBe("没画成，已重新画");
   });
 
   it("after a reload while its picture is drawn again, the card waits", async () => {
