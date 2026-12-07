@@ -76,6 +76,12 @@ const osLabel = (os) => OS_LABELS[os] ?? os;
  * The card's lines. System wording, in no Agent's voice; an Agent is called by its name. §4.1's question, §8.3's owner line (with the
  * Agent's name where the design wrote 「它」) and §4.5's 仅主人 line (EXTERNAL_COPY.ownerOnly, the Agent by its name too) are the design's.
  */
+/** How the computer's window is stopped, said the same wherever the card asks for it (F9). */
+const STOP_WINDOW = "在电脑上运行那一行的窗口里按 Ctrl+C 停下";
+/** What the line with `--key` does, said after it. */
+const keyAsked = (vendor) =>
+  `运行后会请你粘贴 ${vendor} API key（输入时不显示）。key 只留在那个窗口里，关掉窗口就没了；${PRODUCT_NAME} 和 haiyo-connect 都不保存这个 key。`;
+
 export const CONNECT_COPY = Object.freeze({
   entry: "连接我自己的 Agent",
   local: "在我电脑上运行的",
@@ -121,12 +127,13 @@ export const CONNECT_COPY = Object.freeze({
   billingKey: (vendor) => `我自己的 ${vendor} API key`,
   billingKeyHow: (agent) => `别人找 ${agent} 也会自动回复，费用记在你的 key 上。`,
   billingNote: `${PRODUCT_NAME} 看不到你的 key，只按你选的来。`,
-  /** The key chosen after the computer was paired (D1): the window that runs the line is started again, asking for the key. */
-  keyRun: (vendor) =>
-    `要用 key：在电脑上运行那一行的窗口里按 Ctrl+C 停下，再在同一个文件夹里运行下面这一行。运行后会请你粘贴 ${vendor} API key（输入时不显示）。key 只留在那个窗口里，关掉窗口就没了；${PRODUCT_NAME} 和 haiyo-connect 都不保存这个 key。`,
+  /** The key chosen while the computer's window runs the line (D1): that window is stopped and started again, asking for the key. */
+  keyRun: (vendor) => `要用 key：${STOP_WINDOW}，再在同一个文件夹里运行下面这一行。${keyAsked(vendor)}`,
+  /** The same for an Agent whose computer is not running the line now (F9): nothing to stop — the line is run in a terminal. */
+  keyStart: (vendor) => `在电脑上打开终端，进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），运行下面这一行。${keyAsked(vendor)}`,
   /** The key the window holds was refused (D6), on the test step and on the 连接 card: no 重试 — the key is what to change. */
   keyRefused: (agent, vendor) =>
-    `${vendor} 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），别人找 ${agent} 会先给你留言。换好 key 后，关掉那个窗口，再运行下面那一行。`,
+    `${vendor} 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），别人找 ${agent} 会先给你留言。要换 key：${STOP_WINDOW}，再运行下面那一行。`,
   ownerOnlyLine: EXTERNAL_COPY.ownerOnly,
   /** §8.3, the owner at connect, once — the Agent by its name where the design wrote 「它」. */
   connected: (agent, product, company) =>
@@ -158,12 +165,13 @@ function testFailureLine(code, agent, product, vendor) {
 
 /**
  * Once paired: how Agent `agent` is brought back online, and the line with no code (`CONNECT_RESTART_COMMAND`) — for an Agent on its owner's
- * own API key (`withKey`) the line with `--key`, the window asking for the key again (it keeps none).
+ * own API key (`withKey`) the line with `--key`, the window asking for the key again (it keeps none): with how to stop the window that runs
+ * the line now (`running`), else how to run it in a terminal.
  */
-export function RestartLine({ agent, withKey = false, vendor = "Anthropic" }) {
+export function RestartLine({ agent, withKey = false, vendor = "Anthropic", running = false }) {
   return (
     <div className="connect-restart">
-      <p className="muted">{withKey ? CONNECT_COPY.keyRun(vendor) : CONNECT_COPY.restart(agent)}</p>
+      <p className="muted">{withKey ? (running ? CONNECT_COPY.keyRun(vendor) : CONNECT_COPY.keyStart(vendor)) : CONNECT_COPY.restart(agent)}</p>
       <pre className="connect-command">
         <code>{withKey ? CONNECT_KEY_COMMAND() : CONNECT_RESTART_COMMAND()}</code>
       </pre>
@@ -614,7 +622,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
               ))}
               <p className="muted">{CONNECT_COPY.billingNote}</p>
             </fieldset>
-            {picked === "key" && <RestartLine agent={name} withKey vendor={chosen.vendor} />}
+            {picked === "key" && <RestartLine agent={name} withKey running vendor={chosen.vendor} />}
             <div className="form-actions">
               <Btn variant="primary" disabled={picked === null} onClick={next}>
                 下一步
@@ -691,7 +699,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
                 {CONNECT_COPY.testing}
               </p>
             )}
-            <RestartLine agent={agentName} withKey={billing === "key"} vendor={chosen?.vendor} />
+            <RestartLine agent={agentName} withKey={billing === "key"} running vendor={chosen?.vendor} />
           </section>
         )}
       </div>

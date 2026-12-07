@@ -245,7 +245,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
       {local && x.bound === true && x.checkFailed === true && <Notice tone="warn">{CONNECT_COPY.selfCheckFailedNow(agent.name, x.productLabel)}</Notice>}
       {local && x.bound === true && x.keyRefused === true && <Notice tone="warn">{CONNECT_COPY.keyRefused(agent.name, "Anthropic")}</Notice>}
       {local && x.bound === true && (x.online === false || x.checkFailed === true || x.keyRefused === true) && open !== "reconnect" && (
-        <RestartLine agent={agent.name} withKey={x.billing === "key"} />
+        <RestartLine agent={agent.name} withKey={x.billing === "key"} running={x.online === true} />
       )}
       {x.billing === "key" && x.billingSeen === "subscription" && <Notice tone="warn">{EXTERNAL_COPY.billingMismatch(x.productLabel, agent.name)}</Notice>}
       {open === "doorbell" && (

@@ -1189,7 +1189,7 @@ export const EXTERNAL_COPY = Object.freeze({
     // Key billing (docs/design/2026-12-08-external-key-billing.md D5, D6): the owner's own API key refused; a cap the key launch was given.
     key_refused: (agent) => `Anthropic 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），${agent} 这次没有回复。`,
     max_turns: (agent) => `${agent} 这次要查的东西太多，停下了，没有回复。`,
-    budget_spent: (agent) => `今天给别人用的额度快用完了，${agent} 这次没有回复完。`,
+    budget_spent: (agent) => `今天别人能花你的额度用完了，${agent} 这次停下了，什么也没有发出去。`,
   }),
   /** After a failure of `retrySaid`, where 重试 is offered. */
   retry: "可以重试。",

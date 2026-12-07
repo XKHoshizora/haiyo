@@ -492,8 +492,9 @@ describe("my external Agent's page", () => {
       expect(main).toContain(text);
     }
     // (Offline once paired: the line that brings it back needs no code — the pairing's is spent; on a key it asks for the key again, the
-    // window keeping none — key billing D1.)
-    expect(main).toContain(CONNECT_COPY.keyRun("Anthropic"));
+    // window keeping none — key billing D1. No window runs: it says to run the line in a terminal, never to stop a window — F9.)
+    expect(main).toContain(CONNECT_COPY.keyStart("Anthropic"));
+    expect(main).not.toContain("Ctrl+C");
     expect(document.querySelector('[aria-label="连接"] .connect-command').textContent).toBe(CONNECT_KEY_COMMAND());
     // (No model of the site: neither its model nor its thinking level is offered.)
     expect(main).not.toContain("未选择");
@@ -535,6 +536,11 @@ describe("my external Agent's page", () => {
     const card = document.querySelector('.main-col [aria-label="连接"]');
     expect(card.textContent).toContain(CONNECT_COPY.keyRefused("小助手", "Anthropic"));
     expect(card.textContent).not.toContain(CONNECT_COPY.selfCheckFailedNow("小助手", "Claude Code"));
+    // Its window runs (online): the line says how to stop it, in the same words as the notice (F9).
+    expect(card.textContent).toContain(CONNECT_COPY.keyRun("Anthropic"));
+    const stop = "在电脑上运行那一行的窗口里按 Ctrl+C 停下";
+    expect(CONNECT_COPY.keyRefused("小助手", "Anthropic")).toContain(stop);
+    expect(CONNECT_COPY.keyRun("Anthropic")).toContain(stop);
     expect(card.querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND());
     expect(CONNECT_KEY_COMMAND()).toBe(`${CONNECT_RESTART_COMMAND()} --key`);
     expect(card.textContent).not.toContain("它");
