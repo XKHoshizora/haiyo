@@ -23,12 +23,12 @@ import type { Config } from "../../src/config.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
 import type { Tx } from "../../src/db.ts";
 import { AppError } from "../../src/errors.ts";
-import { queueTurn } from "../../src/errands/store.ts";
+import { queueTurn, takeOwed } from "../../src/errands/store.ts";
 import { insertMessage } from "../../src/messages/model.ts";
 import { sendMessage } from "../../src/messages/send.ts";
 import { api, group, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
-import { pinMilestone1, seedErrand, setOwed } from "../helpers/errands.ts";
+import { seedErrand, setOwed } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
 import { grant } from "../helpers/metering.ts";
 import { scriptedGateway } from "../helpers/models.ts";
@@ -71,13 +71,6 @@ vi.mock("../../src/agents/store.ts", async (importOriginal) => {
 });
 
 const gateway = scriptedGateway();
-// (Catch-up merge, 2026-12-07.) This suite's errand cases were written against milestone 1's errands — an owner's interjection cancels its
-// Agent's answer and the SAME answer is queued again (the replacement that consumes `owner_interjection`); a late report queued from the
-// marker. Milestone 2 (shipped since: the owner's message passes the turn to the other side, reports go by obligation) has no external
-// rule yet: the external design's interjection and late-report rows are to be decided again on it at the wiring. Pinned to the clamp, as
-// milestone 1's own suites are (helpers/errands.ts `pinMilestone1`).
-pinMilestone1();
-
 const { app, db } = useApp({ ...hermetic({ ...SITE_ENV }, { social: { enabled: true } }), models: gateway, agentWorker: false });
 
 /**
@@ -965,8 +958,11 @@ describe("the owner's interjection: a row against the cancelled ANSWER's errand 
     await writeAsks(t, runId, [{ seq, rev: null, kind: "key", authorisedBy: null, caller: id.caller, via: "agent", errand: id.errand }], "new");
   }
 
-  it("one errand: Y's queued answer is cancelled and carries B's row against its turn; its replacement is asked EXACTLY the answer's rows, each copied as B's interjection (the key question too), and a downgrade at the offer drops nothing of it", async () => {
-    const { b, s, y, opening, due } = await errands({ older: false });
+  // E1 (wiring EI-11): re-pointed from milestone 1 (the catch-up's `pinMilestone1`) to milestone 2, as shipped. B's message in the open
+  // thread is B's side's act (D10): it passes the turn to the other side — X's step is queued — and Y's cancelled answer is NOT queued again.
+  // B's act stays written on the cancelled answer against its turn (the interjection's row); no other run of any step consumes it.
+  it("one errand: Y's queued answer is cancelled and carries B's row against its turn; the turn passes to X (milestone 2) — no answer of Y's replaces it, and X's step consumes nothing of B's act", async () => {
+    const { b, s, x, y, opening, due } = await errands({ older: false });
     const { seam } = fakeSeam();
     await withExt(async (t) => {
       await setStanding(t, y, standing(KEY));
@@ -974,13 +970,11 @@ describe("the owner's interjection: a row against the cancelled ANSWER's errand 
       const said = await send(t, b, s, "我来说两句", configWith(seam));
       const runs = await runsOf(t, y, s);
       expect(runs.find((r) => r.id === due.run.id)).toMatchObject({ status: "cancelled", error: "owner_spoke", asks: [k(opening, "key"), k(said.seq, "owner_interjection", b.id)] });
-      const replacement = runs.filter((r) => r.status === "queued");
-      expect(replacement).toMatchObject([{ asks: [k(opening, "owner_interjection", b.id), k(said.seq, "owner_interjection", b.id)] }]);
-      expect(replacement[0]!.calls).toEqual([opening, said.seq]);
-      // The self-check now sees a subscription: the interjection covers the replaced answer's question — nothing leaves.
-      const offer = await offerRun(t, replacement[0]!.id, SEEN_SUBSCRIPTION, configWith(seam));
-      expect([offer.offer?.run.id, offer.cancelled]).toEqual([replacement[0]!.id, null]);
-      expect((await runsOf(t, y, s)).find((r) => r.id === replacement[0]!.id)).toMatchObject({ offered: true, calls: [opening, said.seq], left: [] });
+      expect(runs.filter((r) => r.status === "queued")).toEqual([]);
+      const step = (await t.query<{ id: string }>("select id from agent_runs where agent_id = $1 and conversation_id = $2 and status = 'queued' and errand_step = 'step'", [x, s])).rows;
+      expect(step).toHaveLength(1);
+      expect(await consumeInterjection(t, step[0]!.id)).toBe(false);
+      expect((await runsOf(t, x, s)).find((r) => r.id === step[0]!.id)!.asks).toEqual([]);
       expect(await leftOf(t, y)).toEqual([]);
     });
   });
@@ -1035,29 +1029,32 @@ describe("the owner's interjection: a row against the cancelled ANSWER's errand 
     });
   });
 
-  it("competing errands: requeueOnce queues an OLDER errand's owed turn — it consumes nothing; the newer answer's exact replacement consumes the act, once, and is asked exactly the copied rows — not the intervening message it was queued with", async () => {
+  it("competing errands: B's words queue nothing of Y's in the cancelled answer's place — no OLDER errand's owed turn either; that one, taken later by the errands' own queue, consumes nothing, nor does Y's next answer of E (another turn): the act stays on the cancelled answer", async () => {
     const { b, e, older, s, x, y, opening, due } = await errands({ older: true });
     const { seam } = fakeSeam();
     await withExt(async (t) => {
       await setStanding(t, y, standing(KEY));
       await errandRow(t, due.run.id, opening);
       const said = await send(t, b, s, "我来说两句", configWith(seam));
-      const queued = await queuedOf(t, y, s);
-      expect(queued).toMatchObject([{ errand: older!.errand.id, asks: [] }]);
-      expect(await consumeInterjection(t, queued[0]!.id)).toBe(false);
-      // The older errand's report ends; the errands' own queue (S7) takes E's owed answer, and hands it to S3 as it queues it.
-      await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [queued[0]!.id]);
-      // An intervening message: `queueTurn` starts the answer asking the conversation's latest — this one.
-      const between = (await insertMessage(t, s, x, "text", { text: "我补充一下" }, null)).seq;
+      expect(await queuedOf(t, y, s)).toEqual([]);
+      // The errands' own queue takes what Y owes there (the older errand's late report): it consumes nothing of B's act.
+      const owed = await takeOwed(t, { agentId: y, conversationId: s });
+      expect(owed).toMatchObject({ errand: { errandId: older!.errand.id } });
+      expect(await consumeInterjection(t, owed!.run.id)).toBe(false);
+      await t.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [owed!.run.id]);
+      // Y's NEXT answer of E, once its turn comes again (after X's step; milestone 2's turn answers no call): B's message was counted on B's
+      // side (D10), so it is another turn than the cancelled one — it consumes nothing of B's act either, and is asked nothing copied.
+      await insertMessage(t, s, x, "text", { text: "我补充一下" }, null);
+      await t.query("update errands set next_side = 'target' where id = $1", [e.errand.id]);
       const later = await queueTurn(t, e.errand.id, "target", "answer");
       if (later === "deferred") throw new Error("E's answer not queued");
-      expect((await runsOf(t, y, s)).find((r) => r.id === later.run.id)!.calls).toEqual([between]);
-      expect(await consumeInterjection(t, later.run.id)).toBe(true);
-      expect((await runsOf(t, y, s)).find((r) => r.id === later.run.id)).toMatchObject({
-        calls: [opening, said.seq],
-        asks: [k(opening, "owner_interjection", b.id), k(said.seq, "owner_interjection", b.id)],
-      });
       expect(await consumeInterjection(t, later.run.id)).toBe(false);
+      expect((await runsOf(t, y, s)).find((r) => r.id === later.run.id)).toMatchObject({ calls: [], asks: [] });
+      // B's act stays where it was written: on the cancelled answer, against its turn.
+      expect((await runsOf(t, y, s)).find((r) => r.id === due.run.id)!.asks).toEqual([
+        expect.objectContaining(k(opening, "key")),
+        expect.objectContaining(k(said.seq, "owner_interjection", b.id)),
+      ]);
     });
   });
 
@@ -1116,6 +1113,8 @@ describe("the owner's interjection: a row against the cancelled ANSWER's errand 
     await withExt(async (t) => {
       await setStanding(t, y, standing(KEY));
       await send(t, b, s, "我来说两句", configWith(seam));
+      // (Milestone 2: B's words queue nothing of Y's; the errands' own queue takes the late report Y owes.)
+      await takeOwed(t, { agentId: y, conversationId: s });
       const [late] = await queuedOf(t, y, s);
       expect(late).toMatchObject({ errand: older!.errand.id });
       const id = await identity(t, late!.id);
