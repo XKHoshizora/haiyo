@@ -4090,8 +4090,8 @@ export class DbAgentPort implements AgentPort {
     const holds = fence;
     fence = async (t) => (await holds(t)) && (await t.query("select 1 from agent_runs where id = $1 and stop_asked", [run.id])).rowCount === 0;
     const head = (
-      await this.deps.db.query<{ errand_id: string | null; errand_step: ErrandStep | null; test: boolean }>(
-        `select errand_id, errand_step, exists (select 1 from external_run_asks k where k.run_id = agent_runs.id and k.kind = 'owner_test') as test
+      await this.deps.db.query<{ errand_id: string | null; errand_step: ErrandStep | null; external_mark: string | null; test: boolean }>(
+        `select errand_id, errand_step, external_mark, exists (select 1 from external_run_asks k where k.run_id = agent_runs.id and k.kind = 'owner_test') as test
            from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3 and producer = 'external'`,
         [run.id, run.agentId, run.conversationId],
       )
@@ -4200,6 +4200,13 @@ export class DbAgentPort implements AgentPort {
 
     const { replayed: _replayed, ...written } = said;
     const reply: AgentReply = { ...written, refs: null };
+    // Slice A, A1 (errands page D2): an errand TURN's answer is routed as an in-site one is (`posting`) — asked HERE, outside any
+    // transaction, on the text the post writes (`turnText`, the run's mark out), and handed to the claim, so the thread goes on, settles or
+    // consults its owner by judgement at this post, never through the sweep's lost-turn path. No `consult_owner` tool is offered to an
+    // external run: J2's `consults` reads a consultation from the text. (The result's arrival already moved its reply deadline, hub.ts
+    // `arrived`: this judge call cannot outlive the fence.)
+    const routable = reportsBuilt(this.deps.built) && (head.errand_step === "step" || head.errand_step === "answer");
+    const routed = routable ? await this.routedPost(run, { errand: head.errand_step }, "reply", turnText(reply, head.external_mark)) : undefined;
     type PostTx =
       | { outcome: "stale" }
       | {
@@ -4254,7 +4261,7 @@ export class DbAgentPort implements AgentPort {
       let posted: Awaited<ReturnType<typeof postAsAgent>> | null = null;
       let outcome: "posted" | "refused" | "empty";
       try {
-        posted = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, found.external_mark, this.deps.config, "reply", found.errand_id);
+        posted = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, found.external_mark, this.deps.config, "reply", found.errand_id, this.deps.built, undefined, routed);
         if (posted !== null && "refused" in posted) outcome = "refused";
         else if (!posted) outcome = "empty";
         else outcome = "posted";
@@ -4294,11 +4301,13 @@ export class DbAgentPort implements AgentPort {
       const { message, duplicate, triggered } = tx.posted;
       const turn = tx.posted.errand;
       if (turn) this.deps.log.info({ metric: "errand_turns", n: turn.n }, "errand turn: posted under its claim");
+      // (Slice A, A1, ruling R3: as `posting` — the thread finished at this post, its counts logged; the runs its ending stopped handed on.)
+      if (turn?.thread) this.threadTurns(turn.thread);
       if (!duplicate) this.deps.conversations.publish({ messages: [message, ...triggered.notices], conversations: [] }, this.deps.log);
       if (!duplicate && typeof message.body.proposalId === "string") this.deps.realtime.pushAgentChanged(run.ownerId, run.agentId);
       actOnTriggered(triggered, { announce: (called) => this.announce(called), log: this.deps.log, interrupt: (ids) => this.interruptRuns(ids), tell: (told) => this.actOnTold(told), ...afterWaiting(this.deps.config) });
       if (!duplicate) this.deps.proactive?.cancelled(run.conversationId);
-      if (turn) await this.afterErrand({ errandId: turn.errandId, queued: turn.queued });
+      if (turn) await this.afterErrand({ errandId: turn.errandId, queued: turn.queued, ...(turn.ended ? { ended: turn.ended } : {}) });
       // (Wiring EI-9) Each 留言 this answer answered: its caller's own message pushed to them again, its receipt now cleared — 已回复 without
       // a reload. To that caller alone (rendered for them), ids and a seq only.
       for (const r of tx.posted.receiptsChanged ?? []) this.deps.realtime.pushRefused(r.conversationId, r.readerId, r.seq);
@@ -4428,7 +4437,7 @@ export class DbAgentPort implements AgentPort {
    * noted (`RunFlags.consulted`), and B's `asks_you` hand (`asksYouLine`). Undefined for anything else (clamped, an acknowledgement, a run
    * that is no turn, no visible text): the post is then exactly as before.
    */
-  private async routedPost(run: RunTicket, flags: RunFlags | undefined, as: "reply" | "ack", text: string | null): Promise<RoutedPost | undefined> {
+  private async routedPost(run: RunTicket, flags: Pick<RunFlags, "errand" | "consulted"> | undefined, as: "reply" | "ack", text: string | null): Promise<RoutedPost | undefined> {
     if (as !== "reply" || !reportsBuilt(this.deps.built) || (flags?.errand !== "step" && flags?.errand !== "answer")) return undefined;
     const checks: RouteChecks = this.deps.errands?.routeChecks ?? (() => Promise.reject(new Error("errands: not built")));
     const route = await routeBeforePost(this.deps.db, checks, run.id, text, this.deps.built);

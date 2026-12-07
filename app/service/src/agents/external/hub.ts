@@ -544,16 +544,34 @@ export class ExternalHub implements HubControl {
   }
 
   /**
-   * `run.result {text}`: posted AND ended atomically through `postExternal` (under the connection's `for share` and run's `for update`
-   * locks, the fence verified inside that transaction before the write and the end committed before acknowledging — `done` for a reply
-   * posted, `cancelled` for one refused, `failed agent_error` for nothing to post, its 留言 settled). Answered `run.done` only once both
-   * committed, else `run.stale`.
+   * A RESULT ARRIVED within its reply time (errands page D3, ruling R4), in ONE statement under the fence's condition: its reported cost
+   * written as `reportCost` writes it, and its reply deadline moved to at least `DEADLINES.postSeconds` from now — so the judge call its
+   * post may make first (an errand turn's route, `postExternal`) cannot outlive the fence, and the sweep, which ends runs by their STORED
+   * deadline (§2.4, ruling G), leaves it alone meanwhile; a restart changes nothing. The lease is still the connector's to keep (it
+   * heartbeats a run whose result it holds until `run.done`). A frame that is stale moves and writes nothing.
+   */
+  private async arrived(s: Session, ref: RunRef, costUsd: number | undefined): Promise<void> {
+    await this.deps.db.query(
+      `update agent_runs r
+          set deadline_at = greatest(r.deadline_at, clock_timestamp() + make_interval(secs => $8)),
+              external_cost_micro = case when $7::bigint is null then r.external_cost_micro else least($7::bigint, coalesce(r.external_budget_micro, $7::bigint)) end
+         from external_agents xa join external_connections xc on xc.id = xa.connection_id
+        where xa.agent_id = r.agent_id and r.source = 'external' and ${FENCED}`,
+      [...fenceParams(s, ref), costUsd === undefined ? null : usdToMicro(costUsd).toString(), DEADLINES.postSeconds],
+    );
+  }
+
+  /**
+   * `run.result {text}`: its arrival recorded (`arrived`), then posted AND ended atomically through `postExternal` (under the connection's
+   * `for share` and run's `for update` locks, the fence verified inside that transaction before the write and the end committed before
+   * acknowledging — `done` for a reply posted, `cancelled` for one refused, `failed agent_error` for nothing to post, its 留言 settled).
+   * Answered `run.done` only once both committed, else `run.stale`.
    */
   async result(s: Session, ref: RunRef, text: string, truncated = false, report: LaunchReport = {}): Promise<void> {
     const fence = this.fence(s, ref);
     const run = await fence(this.deps.db);
     if (run === null) return void s.send({ type: "run.stale", offerId: ref.offerId });
-    await this.reportCost(s, ref, report.costUsd);
+    await this.arrived(s, ref, report.costUsd);
     const holds = async (t: Tx) => (await fence(t)) !== null;
     const outcome = await this.deps.port.postExternal(
       run,

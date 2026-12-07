@@ -31,6 +31,12 @@ export const DEADLINES = {
   leaseSeconds: 45,
   /** Local reply time, after acceptance. */
   replySeconds: 300,
+  /**
+   * A result that ARRIVED within its reply time may still be posted this long after its arrival (errands page D3, ruling R4): its post first
+   * asks the site's judge (an errand turn's route, one call bounded by `JUDGE.timeoutMs`), and the sweep must not end it meanwhile — so the
+   * arrival moves the stored deadline (hub.ts `arrived`), never a fence relaxed in memory.
+   */
+  postSeconds: 60,
   /** The owner's own run, bound, not done: after queueing. */
   ownHours: 12,
   /** Others' run on a key, not accepted: after queueing. */
