@@ -360,8 +360,9 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
   let summary = "思考过程";
   if (thinking) summary = line;
   else if (thinks && clock.textAt) summary = thoughtFor(clock.textAt - clock.start);
-  // A picture being drawn: its waiting box, the stage said under it.
-  const picture = usePictureWait(run.id, run.since, finishing ? null : run.activity ?? null);
+  // A picture being drawn: its waiting box, the stage said under it — but for a picture drawn again (重新生成, `redraws`): its failed card
+  // above waits for it, and the picture comes in this reply's message.
+  const picture = usePictureWait(run.redraws ? null : run.id, run.since, finishing ? null : run.activity ?? null);
   // What its tool looks at now, while one runs (a picture's box says it itself).
   const doing = finishing || picture.line ? null : activityStatus(run.activity);
   // While the site offers web search, what any reply writes shows its links as plain text until it is stored (a reply that
@@ -384,7 +385,7 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
           <Tag>Agent</Tag>
         </div>
         <LiveThinking key={run.id} text={reasoning} cut={stream?.reasoningCut} summary={summary} kept={clock} />
-        {picture.shown && <PictureWaitBox drawKey={run.id} shape={state.pictureSize} status={drawingStatus(picture.line, picture.seconds)} progress={run.progress ?? null} failed={picture.failed} />}
+        {picture.shown && <PictureWaitBox drawKey={run.id} shape={state.pictureSize} status={drawingStatus(picture.line, picture.seconds)} progress={run.progress ?? null} failed={picture.failed} canRetry />}
         {/* (While the box's line says it is drawing and nothing is written yet, the box is the one sign of the wait: no bubble.) */}
         {!(picture.line && !text) && (
           <div className="bubble">
@@ -437,7 +438,7 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
  */
 export function GroupReplying({ conv, row }) {
   const { state } = useStore();
-  const picture = usePictureWait(row.reply?.key ?? null, row.reply?.since ?? null, row.activity ?? null);
+  const picture = usePictureWait(row.run?.redraws ? null : row.reply?.key ?? null, row.reply?.since ?? null, row.activity ?? null);
   return (
     <li className="msg theirs streaming" aria-busy="true">
       <Avatar id={row.agentId} size={40} />
@@ -447,7 +448,7 @@ export function GroupReplying({ conv, row }) {
           <Tag>Agent</Tag>
           <span className="owner">主人：{nameOf(state, ownerOf(state, row.agentId))}</span>
         </div>
-        {picture.shown && <PictureWaitBox drawKey={row.reply.key} shape={state.pictureSize} status={drawingStatus(picture.line, picture.seconds)} progress={row.progress ?? null} failed={picture.failed} />}
+        {picture.shown && <PictureWaitBox drawKey={row.reply.key} shape={state.pictureSize} status={drawingStatus(picture.line, picture.seconds)} progress={row.progress ?? null} failed={picture.failed} canRetry={row.mine} />}
         {/* (While the box's line says it is drawing, the box is the one sign of the wait: no bubble.) */}
         {!picture.line && (
           <div className="bubble">

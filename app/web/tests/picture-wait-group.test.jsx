@@ -130,7 +130,8 @@ describe("a picture drawn in a group", () => {
     expect(card.querySelector(".picture-loader").getAttribute("aria-hidden")).toBeNull();
     expect(stored(3).querySelector(".msg-picture-note")).toBeNull();
     expect(told(loaders[0])).toEqual(["start", "fail"]);
-    expect(card.querySelector("button")).toBeNull();
+    // Not mine to ask again: no 重新生成 (the component shows it only when given one).
+    expect(loaders[0].options.onRetry).toBeUndefined();
   });
 
   it("my own Agent made a picture: kept through another tool, and it lands in the box's place", async () => {

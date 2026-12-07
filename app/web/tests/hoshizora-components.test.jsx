@@ -158,10 +158,10 @@ describe("the status line (AiTypingIndicator)", () => {
 });
 
 /** A box holding drawing `drawKey`'s card, as the page lays one out. */
-function Box({ drawKey = "run-1", failed = false, result = null, onDone = null, aspect = "280 / 280", progress = null }) {
+function Box({ drawKey = "run-1", failed = false, result = null, onDone = null, aspect = "280 / 280", progress = null, canRetry = false, onRetry = null }) {
   return (
     <div style={{ position: "relative", width: 280, height: 280 }}>
-      <PictureLoader drawKey={drawKey} aspect={aspect} failed={failed} result={result} onDone={onDone} progress={progress} />
+      <PictureLoader drawKey={drawKey} aspect={aspect} failed={failed} result={result} onDone={onDone} progress={progress} canRetry={canRetry} onRetry={onRetry} />
     </div>
   );
 }
@@ -315,6 +315,34 @@ describe("a picture being drawn (AiImageLoader)", () => {
     await frames(2000);
     expect(pending()).toBe(0);
     unmount();
+  });
+
+  it("the owner's failed card: the arrow, and its 重新生成 a real button with a Chinese name; a press goes to the page, which turns the card back to waiting", async () => {
+    const pressed = vi.fn();
+    const { container, rerender } = render(<Box drawKey="mine" failed canRetry onRetry={pressed} />);
+    const card = container.querySelector(".ail");
+    await frames(1000);
+    expect([card.dataset.state, card.dataset.fail]).toEqual(["failed", "glyph"]);
+    expect([card.getAttribute("role"), card.tabIndex]).toEqual(["button", 0]);
+    expect(card.getAttribute("aria-label")).toBe("图片。没画成。按下可重新生成");
+    expect(card.querySelector(".ail-retry").textContent).toBe("重新生成");
+    expect(container.querySelector(".picture-loader").hasAttribute("inert")).toBe(false);
+    await act(() => card.click());
+    expect(pressed).toHaveBeenCalledTimes(1);
+    rerender(<Box drawKey="mine" failed={false} canRetry onRetry={null} />);
+    expect(card.dataset.state).toBe("generating");
+    // Not pressable now (the page says so): no button shown, nothing to reach.
+    rerender(<Box drawKey="mine" failed canRetry onRetry={null} />);
+    const slot = container.querySelector(".picture-loader");
+    expect([slot.hasAttribute("inert"), slot.dataset.retry]).toEqual([true, "off"]);
+  });
+
+  it("someone else's failed card has no 重新生成: a group, out of the focus order", async () => {
+    const { container } = render(<Box drawKey="theirs" failed />);
+    const card = container.querySelector(".ail");
+    await frames(1000);
+    expect([card.getAttribute("role"), card.tabIndex]).toEqual(["group", -1]);
+    expect(card.getAttribute("aria-label")).toBe("图片。没画成");
   });
 
   it("a card nothing takes over is destroyed once the commit is done: no frame or timer left", async () => {

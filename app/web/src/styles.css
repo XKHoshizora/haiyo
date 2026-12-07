@@ -841,6 +841,8 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .attachment-image[data-arrival] img { opacity: 0; }
 .picture-loader { position: absolute; inset: 0; pointer-events: none; }
 .picture-loader .ail-frame { border-radius: 0; }
+/* The owner's card whose 重新生成 may not be pressed now (its reply not stored yet, or the vendor refused it): no button shown. */
+.picture-loader[data-retry="off"] .ail-retry { display: none; }
 /* The failure page the owner chose (`glyph`: the dots gather into a circular arrow, its middle at 43 % of the frame): with no header
    above the frame, the component centres 没画成 (and 重新生成) on the arrow — here they stand under it, as they do with its header. */
 .picture-loader .ail[data-fail="glyph"] .ail-frame:first-child .ail-fail { flex-flow: column nowrap; justify-content: flex-end; padding-bottom: 9%; }

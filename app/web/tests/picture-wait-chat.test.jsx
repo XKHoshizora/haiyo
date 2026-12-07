@@ -9,8 +9,8 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, screen } from "@testing-library/react";
-import { A1, AG1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, runOf, syncOf, wire } from "./fixtures.js";
-import { click, elapse, flush, goChats, goContacts, installBrowser, openApp, push } from "./harness.jsx";
+import { A1, AG1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, deferred, runOf, syncOf, wire } from "./fixtures.js";
+import { click, elapse, flush, goChats, goContacts, installBrowser, openApp, push, toastText } from "./harness.jsx";
 import { activityLine, forgetRevealed } from "../src/pages/AgentChatBits.jsx";
 import * as M from "../src/data/model.js";
 import { loaders } from "./hoshizora-fake.js";
@@ -36,13 +36,13 @@ afterEach(() => {
 /** The models answer of a site that draws pictures of `width` × `height` (`pictureSize`, the site's). */
 const drawing = (width, height) => ({ ...MODELS, picturesAvailable: true, picturePoints: "6", pictureModel: "画图模型", pictureVendor: "OpenAI", pictureSize: { width, height } });
 
-async function openChat(messages = BASE, models = MODELS) {
+async function openChat(messages = BASE, models = MODELS, { run = null, api = {} } = {}) {
   const lastSeq = messages.reduce((max, m) => Math.max(max, m.seq), 0);
   const record = agentOf(AG1, { model: { source: "site", id: "free-1" } });
   const app = await openApp({
     sync: () => syncOf([agentConv(A1, AG1, { lastSeq, readSeq: lastSeq })], messages, [...PRINCIPALS, agentPrincipal()]),
-    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run: null }), models: () => models },
-    api: { listProviders: vi.fn(async () => ({ providers: [] })) },
+    handlers: { agents: () => ({ agents: [record] }), agent: () => record, run: () => ({ run }), models: () => models },
+    api: { listProviders: vi.fn(async () => ({ providers: [] })), ...api },
   });
   await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
   return app;
@@ -74,9 +74,10 @@ describe("while a picture is drawn", () => {
     const [drawing] = loaders;
     expect(told(drawing)).toEqual(["start"]);
     expect(box().querySelector(".picture-frame .picture-loader").contains(drawing.root)).toBe(true);
-    // No header (the line under it says its stage); its progress pill only when the vendor reports (below); nothing to press here.
+    // No header (the line under it says its stage); its progress pill only when the vendor reports (below); no regenerate after a
+    // picture. My own Agent's card is made with 重新生成 (the owner's), which shows only once its reply is stored (below).
     expect(drawing.options).toMatchObject({ showHeader: false, showPill: true, failStyle: "glyph" });
-    expect(drawing.options.onRetry).toBeUndefined();
+    expect(typeof drawing.options.onRetry).toBe("function");
     expect(drawing.options.onRegenerate).toBeUndefined();
     // Its words: the component's own Chinese (the page's language), but for the page's 没画成 and its name 图片; it announces nothing.
     expect(drawing.options.labels).toEqual({ failed: "没画成" });
@@ -230,8 +231,8 @@ describe("while a picture is drawn", () => {
     expect(box().compareDocumentPosition(bubble().querySelector(".bubble")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(bubble().querySelector(".bubble").textContent).toContain("这张没画成。");
     // Stored (the service sends `pictureFailed` to every reader, the note to the owner): the card in its place, handed on — the same
-    // loader, still failed, nothing played again — above the words; the reason's line under them.
-    await push(transport, { type: "message", message: wire(A1, 3, AG1, "这张没画成。", { pictureNote: { status: "refused" }, pictureFailed: true }) });
+    // loader, still failed, nothing played again — above the words; the reason's line under them; and now its 重新生成 may be pressed.
+    await push(transport, { type: "message", message: wire(A1, 3, AG1, "这张没画成。", { pictureNote: { status: "unavailable" }, pictureFailed: true, pictureFor: 2 }) });
     expect(bubble()).toBeNull();
     const card = stored(3).querySelector("figure.picture-wait");
     expect(card.hasAttribute("data-failed")).toBe(true);
@@ -241,10 +242,8 @@ describe("while a picture is drawn", () => {
     expect(told(drawing)).toEqual(["start", "fail"]);
     expect(drawing.destroyed).toBe(false);
     expect(card.compareDocumentPosition(stored(3).querySelector(".bubble")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(stored(3).querySelector(".msg-picture-note").textContent).toBe("服务商拒绝");
-    // Nothing to press: no retry is given to it (the same request cannot be drawn again: one picture per message, its record).
-    expect(drawing.options.onRetry).toBeUndefined();
-    expect(card.querySelector("button")).toBeNull();
+    expect(stored(3).querySelector(".msg-picture-note").textContent).toBe("画图暂时不可用");
+    expect(card.querySelector(".picture-loader").hasAttribute("inert")).toBe(false);
   });
 
   it("a stored reply whose picture did not come shows the failed card after a reload, started and failed at once; 没画成 is not said again under it", async () => {
@@ -378,5 +377,85 @@ describe("while a picture is drawn", () => {
     expect(figure.hasAttribute("data-arrival")).toBe(false);
     expect(figure.querySelector(".picture-loader")).toBeNull();
     expect(loaders).toHaveLength(0);
+  });
+});
+
+// ───────── 重新生成 on a failed card (docs/design/2026-12-08-picture-retry.md): the owner asks for the picture again — a new reply
+
+describe("重新生成 on the failed card", () => {
+  /** History: my message 2 and my Agent's reply 3, whose picture did not come (`note`), drawn for message 2. */
+  const failedReply = (note = "not_made") => [...BASE, wire(A1, 3, AG1, "这张没画成。", { pictureNote: { status: note }, pictureFailed: true, pictureFor: 2 })];
+  const card = () => stored(3).querySelector("figure.picture-wait");
+
+  it("the owner's card has it: a press turns the card back to waiting at once and asks again; the new reply's picture develops on its own, and the old card becomes one quiet line", async () => {
+    const R = "00000000-0000-4000-8000-0000000e0a01";
+    const redrawPicture = vi.fn(async () => ({ run: runOf(R, "queued", { redraws: 2 }) }));
+    const { transport } = await openChat(failedReply(), MODELS, { api: { redrawPicture } });
+    const [loader] = loaders;
+    expect(told(loader)).toEqual(["start", "fail"]);
+    // A real button, reachable: the component's own (its name and its pill are its Chinese: 重新生成).
+    expect(card().querySelector(".picture-loader").hasAttribute("inert")).toBe(false);
+    expect(card().querySelector(".picture-loader").dataset.retry).toBeUndefined();
+    await act(async () => {
+      expect(loader.press()).toBe(true);
+    });
+    await flush();
+    // Waiting at once (a new task of the same card: the component's retry), and the request: this reply's seq.
+    expect(told(loader)).toEqual(["start", "fail", "start"]);
+    expect(redrawPicture).toHaveBeenCalledWith(A1, 3);
+    // Its run held: the card keeps waiting while the new reply draws; that reply's bubble shows no box of its own.
+    await push(transport, { type: "run", conversationId: A1, run: runOf(R, "running", { redraws: 2 }), activity: "image" });
+    await elapse(3000);
+    expect(told(loader)).toEqual(["start", "fail", "start"]);
+    expect(bubble().querySelector(".picture-wait")).toBeNull();
+    expect(list().querySelectorAll(".picture-wait")).toHaveLength(1);
+    // The new reply lands with its picture, drawn for the same message: it develops in a loader of its own; the old card is a line.
+    await push(transport, { type: "message", message: wire(A1, 4, AG1, "这次画好了。", { attachment: still(7), pictureFor: 2 }) });
+    expect(card()).toBeNull();
+    expect(stored(3).querySelector(".msg-picture-note").textContent).toBe("没画成，已重新画");
+    expect(loader.destroyed).toBe(true);
+    const figure = stored(4).querySelector("figure.attachment-image");
+    expect(figure.getAttribute("data-arrival")).not.toBeNull();
+    expect(figure.querySelector(".picture-loader").contains(loaders.at(-1).root)).toBe(true);
+  });
+
+  it("refused (the Agent paused meanwhile): the card fails again and why is said, the Agent by its name", async () => {
+    const answer = deferred();
+    const redrawPicture = vi.fn(() => answer.promise);
+    await openChat(failedReply("unavailable"), MODELS, { api: { redrawPicture } });
+    const [loader] = loaders;
+    await act(async () => {
+      loader.press();
+    });
+    await flush();
+    expect(told(loader)).toEqual(["start", "fail", "start"]);
+    await act(async () => answer.reject(apiError(409, "agent_paused")));
+    await flush();
+    expect(told(loader)).toEqual(["start", "fail", "start", "fail"]);
+    expect(toastText()).toBe("小助手已暂停，恢复后才能重新生成。");
+    // (Pressable again.)
+    expect(card().querySelector(".picture-loader").hasAttribute("inert")).toBe(false);
+  });
+
+  it("after a reload while its picture is drawn again, the card waits", async () => {
+    await openChat(failedReply(), MODELS, { run: runOf("00000000-0000-4000-8000-0000000e0a02", "running", { redraws: 2 }) });
+    expect(told(loaders[0])).toEqual(["start"]);
+    expect(card().hasAttribute("data-failed")).toBe(false);
+  });
+
+  it("no 重新生成 after the vendor refused it; none on the card in the reply being written, until its reply is stored", async () => {
+    await openChat(failedReply("refused"));
+    expect(loaders[0].options.onRetry).toBeUndefined();
+    expect(loaders[0].press()).toBe(false);
+    cleanup();
+    const { transport } = await openChat();
+    await runPush(transport);
+    await runPush(transport, { activity: "image" });
+    await elapse(2000);
+    await runPush(transport, { activity: null });
+    // My own Agent's card: made with it (so the stored reply carries the same card on), but shut while the reply is written.
+    const live = box().querySelector(".picture-loader");
+    expect(typeof loaders.at(-1).options.onRetry).toBe("function");
+    expect([live.hasAttribute("inert"), live.dataset.retry]).toEqual([true, "off"]);
   });
 });

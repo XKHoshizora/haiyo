@@ -39,6 +39,13 @@ export class AiImageLoader {
     this.options.onComplete?.();
   }
 
+  /** The test's hand: its 重新生成 pressed (the component calls `onRetry`, given only for the owner); false when it has none. */
+  press() {
+    if (typeof this.options.onRetry !== "function") return false;
+    this.options.onRetry();
+    return true;
+  }
+
   destroy() {
     this.destroyed = true;
     this.root.remove();

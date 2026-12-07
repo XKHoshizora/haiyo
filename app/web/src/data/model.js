@@ -1837,6 +1837,8 @@ function wireRun(run) {
   if (typeof run.resetsAt === "string") out.resetsAt = run.resetsAt;
   // A told reply's 重试 is offered until then (its whisper's day): the view stops offering it at that moment (viewmodel.js).
   if (isMoment(run.retryableUntil)) out.retryableUntil = run.retryableUntil;
+  // The owner's 重新生成 (`redraws`): the owner message whose picture this reply draws again.
+  if (Number.isSafeInteger(run.redraws) && run.redraws > 0) out.redraws = run.redraws;
   return out;
 }
 

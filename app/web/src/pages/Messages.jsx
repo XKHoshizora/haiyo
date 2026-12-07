@@ -1,4 +1,4 @@
-import React, { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { drawnTextOf, isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
@@ -132,13 +132,39 @@ function ImageBody({ msg, arrives = null }) {
 }
 
 /**
- * The failed card of a reply whose picture did not come (`pictureFailed`), in the waiting box's shape (the site's picture size): the loader of the drawing whose box
- * the reader just watched (`arrives`, read when it is first shown — the card goes on as it was), else one of its own.
+ * The failed card of a reply whose picture did not come (`pictureFailed`), in the waiting box's shape (the site's picture size): the loader
+ * of the drawing whose box the reader just watched (`arrives`, read when it is first shown — the card goes on as it was), else one of its
+ * own. Its owner's (`msg.pictureRetry`: the Agent's owner, after a picture not made or a drawing service that failed) carries 重新生成
+ * (docs/design/2026-12-08-picture-retry.md): a press turns the card back to waiting at once and asks for the picture again — a new reply
+ * of the Agent's; refused, the card fails again and why is said (the Agent by its name). While that reply draws (`redrawing`: its run
+ * redraws this message — also after a reload) the card waits.
  */
-function FailedPicture({ id, arrives = null }) {
-  const { state } = useStore();
-  const [drawKey] = useState(() => arrives ?? `message:${id}`);
-  return <PictureWaitBox drawKey={drawKey} shape={state.pictureSize} failed />;
+function FailedPicture({ msg, conv, arrives = null, redrawing = false }) {
+  const { state, dispatch, actions } = useStore();
+  const [drawKey] = useState(() => arrives ?? `message:${msg.id}`);
+  const [pressed, setPressed] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  // (Its run held: the run says the card waits from now on.)
+  useEffect(() => {
+    if (redrawing) setPressed(false);
+  }, [redrawing]);
+  const waiting = pressed || redrawing;
+  const press = async () => {
+    setPressed(true);
+    const agentId = conv.type === "group" ? msg.from : null;
+    const res = await actions.redrawPicture(conv.id, msg.seq, { agentId, name: nameOf(state, msg.from) });
+    if (!alive.current || res.ok) return;
+    setPressed(false);
+    dispatch({ type: "toast", text: res.text });
+  };
+  const retry = msg.pictureRetry === true;
+  return <PictureWaitBox drawKey={drawKey} shape={state.pictureSize} failed={!waiting} canRetry={retry} onRetry={retry && !waiting ? press : null} />;
 }
 
 /** One picture of an album: a square cell of the grid (cropped from the middle), a button that opens the viewer at it. */
@@ -200,7 +226,7 @@ function CitingAgentText({ msg, onJump }) {
   );
 }
 
-function Body({ msg, conv, agent, onJump, arrives = null }) {
+function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
   // An errand's report (托办, W3): the 转述 label, then the Agent's text drawn inert — never as the Agent's own words with live links.
   if (msg.report) return <ErrandReportBody msg={msg} conv={conv} />;
   // What is said in an errand's thread S (viewmodel's `relayed`): plain text, as a report — nothing in it opens, fetches or names anyone.
@@ -230,7 +256,7 @@ function Body({ msg, conv, agent, onJump, arrives = null }) {
   // box's shape. (`arrives`: the drawing whose box was just watched, ChatView — its loader goes on here.)
   let picture = null;
   if (agent && msg.picture) picture = <ImageBody msg={{ id: msg.id, src: msg.picture.url, text: msg.picture.name }} arrives={arrives} />;
-  else if (agent && msg.pictureFailed) picture = <FailedPicture id={msg.id} arrives={arrives} />;
+  else if (agent && msg.pictureFailed) picture = <FailedPicture msg={msg} conv={conv} arrives={arrives} redrawing={redrawing} />;
   if (picture && !msg.text && !msg.quote) return picture;
   return (
     <>
@@ -295,6 +321,9 @@ function ReplyVia({ via, agentId = null }) {
   );
 }
 
+/** What a reply whose picture was drawn again (重新生成) says in place of its failed card. */
+export const PICTURE_REDRAWN = "没画成，已重新画";
+
 /** The owner's quiet line under a reply whose picture was not made (data/viewmodel.js `pictureNoteLine`); a shortage of points links to 用量. */
 function PictureNote({ note }) {
   const { dispatch } = useStore();
@@ -340,9 +369,9 @@ function OthersReachedNotice({ msg }) {
  * One message of `conv`; `onJump(conversationId, seq)`: the chat's jump (to a message an Agent's reply found);
  * `thinkingOpen`: it takes the place of a bubble whose thinking the reader had open (read when it is first shown);
  * `pictureArrives`: it takes the place of a bubble whose picture's waiting box the reader watched — that drawing's key, or null (read
- * when it is first shown).
+ * when it is first shown); `pictureRedrawing`: its picture is being drawn again (重新生成), its failed card waits.
  */
-export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkingOpen = false, pictureArrives = null }) {
+export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkingOpen = false, pictureArrives = null, pictureRedrawing = false }) {
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
   const bubbleMenu = useBubbleMenu(() => messageActions({ state, dispatch, msg, onReply }));
@@ -435,7 +464,7 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}
         {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. One that also carries a picture shows the
             picture (its owner paid for it; Body draws no empty bubble under a picture alone). */}
-        {!(ownChat && msg.proposal && !msg.text && !msg.quote && !msg.picture) && <Body msg={msg} conv={conv} agent={agent} onJump={onJump} arrives={pictureArrives} />}
+        {!(ownChat && msg.proposal && !msg.text && !msg.quote && !msg.picture) && <Body msg={msg} conv={conv} agent={agent} onJump={onJump} arrives={pictureArrives} redrawing={pictureRedrawing} />}
         {/* What the reply looked up with its tools: one quiet line, for whoever reads the reply (its own per conversation);
             the web pages it was handed open from it (folded until the reader opens them). */}
         {agent && !msg.relayed && <ReplyLookups key={`${conv.id}:${msg.id}`} msg={msg} conv={conv} onJump={onJump} />}
@@ -449,6 +478,8 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         {/* A picture my own Agent was asked for and did not make (`pictureNote`, sent to me alone): the fact, one quiet line — with the
             way to 用量 when my points did not cover it. */}
         {thinking && msg.pictureNote && <PictureNote note={msg.pictureNote} />}
+        {/* (Its picture was drawn again — a later reply carries the new attempt: one quiet line in place of its failed card.) */}
+        {agent && msg.pictureRedrawn && <p className="muted msg-coverage msg-picture-note">{PICTURE_REDRAWN}</p>}
         <div className="msg-foot">
           {agent && msg.stopped && <Tag tone="muted">已停止</Tag>}
           {agent && msg.truncated && <Tag tone="muted">已截断</Tag>}

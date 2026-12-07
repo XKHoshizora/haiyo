@@ -278,15 +278,20 @@ export function ChatView({ conv }) {
   // develops in that box's loader (MessageItem `pictureArrives`: the drawing's key, the bubble's run id, read when it is first shown) —
   // any other picture is simply there. `arrivals`: message id → the key of the drawing it takes over.
   const arrivals = new Map();
-  const arrivalOf = agentChat && gone && gone.convId === conv.id && !detached && gone.runId !== showing ? arrivingPicture(gone.runId, newestFrom(conv.messages, conv.agentId)) : null;
+  const handedOver = agentChat && gone && gone.convId === conv.id && !detached && gone.runId !== showing;
+  const arrivalOf = handedOver ? arrivingPicture(gone.runId, newestFrom(conv.messages, conv.agentId)) : null;
   if (arrivalOf !== null) arrivals.set(arrivalOf, gone.runId);
+  // A picture drawn again (重新生成: its bubble showed no box — the failed card above waited): it develops in a loader of its own.
+  const redrawn = handedOver && gone.redraws !== null ? newestFrom(conv.messages, conv.agentId) : null;
+  if (redrawn?.picture && redrawn.seq > (gone.since ?? 0)) arrivals.set(redrawn.id, `message:${redrawn.id}`);
   useLayoutEffect(() => {
     shownStream.current = replying && conv.stream ? { convId: conv.id, runId: run.id, stream: conv.stream } : null;
     // A bubble that gave way here (to its stored message, its end, a newer reply) is not made again: what it had shown
     // is forgotten. Not when the conversation was left or a detached window hides it: made again, it goes on from there.
     const was = bubbleShown.current;
     if (was && was.convId === conv.id && !detached && was.runId !== showing) forgetRevealed(was.runId);
-    bubbleShown.current = showing ? { convId: conv.id, runId: showing } : null;
+    const shownRun = finishing ? finishing.run : run;
+    bubbleShown.current = showing ? { convId: conv.id, runId: showing, redraws: shownRun?.redraws ?? null, since: shownRun?.since ?? null } : null;
     if (finish && !finishing) setFinish(null);
   });
   useEffect(() => {
@@ -303,6 +308,11 @@ export function ChatView({ conv }) {
   // (A social conversation reads like a group where its Agent's replies are concerned: a row per Agent, and its state only.)
   const runsHeld = group || isSocialConv(conv);
   const groupRows = runsHeld && !detached ? conv.agentRuns ?? [] : [];
+  // The pictures being drawn again (重新生成), by Agent and owner message: the latest failed card of each waits meanwhile — mine, by the
+  // run that redraws it (in my Agent's conversation, or my Agent's row in a group).
+  const redrawing = new Set();
+  if (agentChat && replying && run.redraws) redrawing.add(`${conv.agentId}:${run.redraws}`);
+  for (const r of groupRows) if (r.kind === "replying" && r.mine && r.run?.redraws) redrawing.add(`${r.agentId}:${r.run.redraws}`);
   // The group rows of replies that draw (`reply`), as shown at the last commit: `{ convId, rows: [{ agentId, key }] }`, or null. One
   // that gives way in this render (its reply is held) hands its picture over as the bubble does (`arrivals`): a picture whose box
   // the reader watched develops in it — for every member, as every member saw the box.
@@ -776,7 +786,7 @@ export function ChatView({ conv }) {
               ) : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : (
-                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
+                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
               ),
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}
