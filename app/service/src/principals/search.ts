@@ -1,5 +1,6 @@
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
+import { externalCardColumn } from "../messages/principals.ts";
 import { discoverableSql, lookRevisionSql } from "../social/reach.ts";
 import {
   agentCardColumnsFor,
@@ -18,7 +19,8 @@ import {
 // and no third: their circle — friends, friends' Agents, Agents in a group with them now, Agents they added — matched by any fragment
 // of a name; and one exact person handle — that person, and their Agents. Every Agent passes `discoverableSql` for the caller, inside
 // the query that finds it, before anything is ordered, counted or cut: a hidden Agent is answered exactly as one that does not exist.
-// Every Agent is answered as the lookup's card (`AgentCard`, field included: fix round 1, F4).
+// Every Agent is answered as the lookup's card (`AgentCard`, field included: fix round 1, F4) — an external one with its mark while S8's
+// switch is on (wiring EI-7: `externalCardColumn("a")`, spliced when each query is made; off, every statement is as it was).
 
 /** Why an Agent is in the caller's circle, the first that holds: its owner is their friend, it is in a group with them, they added it. */
 export type CircleVia = "friend" | "group" | "contact";
@@ -133,7 +135,7 @@ export async function circleOf(q: Queryable, viewerId: string, term: string, con
        group by src.id
      ),
      named as (
-       select c.id, c.rank, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.owner_id, o.display_name as owner_name, a.intro, a.field
+       select c.id, c.rank, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.owner_id, o.display_name as owner_name, a.intro, a.field${externalCardColumn("a")}
          from candidates c
          join principals p on p.id = c.id
          left join principals o on o.id = p.owner_id
