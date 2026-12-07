@@ -1259,10 +1259,21 @@ function externalViaView(via) {
  * Why my external Agent's reply failed (§2.1's codes, §2.4), in its own words — the site's model words would be false for it —, or null
  * for an Agent that is not external, a run that did not fail, or a code of the site's (its words stay `runFailureText`'s).
  */
-export function externalFailureText(agent, run) {
+export function externalFailureText(agent, run, conv = null) {
   const x = agent?.external;
   if (!x || run?.status !== "failed" || !Object.hasOwn(EXTERNAL_COPY.failed, run.error ?? "")) return null;
-  return externalFailureLine(run.error, agent.name, x.productLabel, run.retryable === true);
+  return externalFailureLine(run.error, agent.name, x.productLabel, retryOffered(conv, agent, run));
+}
+
+/**
+ * Whether 重试 is offered for `agent`'s failed `run` in `conv`: as the run says (`retryable`) — except an EXTERNAL Agent's run in an
+ * errand's thread S (`conv.errand`; the errands page D4, fix wave W7): the errand's engine queues a lost turn or report once more by
+ * itself, and the owner's 重试 there only ever answers busy or nothing to retry. (The wire does not say whether a run of S is a turn or a
+ * report; neither needs the owner's 重试.) Everywhere else, and for an in-site Agent, unchanged.
+ */
+export function retryOffered(conv, agent, run) {
+  if (run?.retryable !== true) return false;
+  return !(agent?.external && conv?.errand);
 }
 
 /**

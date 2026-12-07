@@ -7,7 +7,7 @@
 import React, { useEffect, useReducer, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { MODEL_GONE, runFailureText } from "../data/errorTexts.js";
-import { externalFailureText } from "../data/viewmodel.js";
+import { externalFailureText, retryOffered } from "../data/viewmodel.js";
 import { ACTIVITY_ASK } from "../data/errandCopy.js";
 import { nameOf, ownerOf, publishBlock } from "../state/selectors.js";
 import { GrowingText, StreamingAgentText } from "../ui/AgentText.jsx";
@@ -558,7 +558,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
         tone="warn"
         action={
           <span className="notice-actions">
-            {run.retryable && !NOT_RETRIED.has(run.error) && (
+            {retryOffered(conv, state.agents[agent], run) && !NOT_RETRIED.has(run.error) && (
               <Btn small variant="primary" disabled={busy !== null} onClick={retry}>
                 <RotateCw size={13} aria-hidden="true" /> 重试
               </Btn>
@@ -590,7 +590,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
           </>
         )}
         {/* (My external Agent's failure in its own words; the site's model words would be false for it — W1 carried K5.) */}
-        {externalFailureText(state.agents[agent], run) ?? runFailureText(run, now, source)}
+        {externalFailureText(state.agents[agent], run, conv) ?? runFailureText(run, now, source)}
         {run.greets && <span className="notice-sub">{GREETING_FAILED_NEXT}</span>}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>
