@@ -726,6 +726,19 @@ export function carriedMaterial(told: boolean, messages: ReadonlyArray<{ parts: 
  * reason (also when the Agent was resumed meanwhile); a refused post is `cancelled` for the Agent's state — deleted,
  * paused, or no longer a member of the run's group (`removed`).
  */
+/**
+ * Key billing, a run's end (the controller's ruling of 2026-12-08, after the review of the errands page): an external run launched on the
+ * KEY with a budget (`external_launch` `key`, `external_budget_micro`: a stranger's words, hub.ts `offer`) whose product was started
+ * (`accepted_at`: the connector starts it only on `run.accepted`) and that ends with NO cost reported counts its budget — the most that
+ * launch was allowed to spend of its owner's one number for others — never the 6-point nominal: a launch killed at its reply time, by an
+ * interjection, a 停止, a 断开, a lost lease, or one whose answer came after its lease was lost (answered `run.stale`, which writes
+ * nothing), would otherwise spend the owner's key uncounted. A reported cost is written before its frame's end, under the fence
+ * (hub.ts `reportCost`), so this keeps it. Spliced into the ONE end statement of an external run (`recordIn` with `external`), never an
+ * in-site one; a run that was never accepted (an end from `queued`) and a run with no budget are unchanged.
+ */
+const KEY_COST_AT_END =
+  ", external_cost_micro = coalesce(r.external_cost_micro, case when r.external_launch = 'key' and r.accepted_at is not null and r.source = 'external' then r.external_budget_micro end)";
+
 function recorded(end: RunEnd, s: { posted: boolean; interrupted: Interruption | null; social: boolean; agent: AgentRow; removed: boolean }): RunEnd {
   if (s.posted) return end.status === "stopped" ? end : { status: "done" };
   if (s.interrupted) return interruptionEnd(s);
@@ -4727,8 +4740,9 @@ export class DbAgentPort implements AgentPort {
       // Agent's opening (or rewrite) is owed in this conversation — the notes pass finished while this reply held the slot — and then
       // takes it (`errandAfterEnd`), before what waited. Nothing owed: no statement more; errands off: the statement is as it was.
       const askOwed = config.errands.enabled && errand === null && !owes;
+      // (External only, `KEY_COST_AT_END`: a key launch that ends with no cost reported counts its budget. In-site: the statement as it was.)
       const updated = await t.query<RunRow & { owes_here?: boolean }>(
-        `update agent_runs as r set status = $2, error = $3, resets_at = $4, finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}${askOwed ? `, ${owedHereSql(this.deps.built)}` : ""}`,
+        `update agent_runs as r set status = $2, error = $3, resets_at = $4, finished_at = now()${external ? KEY_COST_AT_END : ""} where r.id = $1 returning ${RUN_COLUMNS}${askOwed ? `, ${owedHereSql(this.deps.built)}` : ""}`,
         [run.id, kept.status, error, resetsAt],
       );
       const owedHere = owes || updated.rows[0]?.owes_here === true;

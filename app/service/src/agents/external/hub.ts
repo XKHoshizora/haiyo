@@ -60,6 +60,20 @@ export interface RunRef {
   attempt?: number | undefined;
 }
 
+/**
+ * THE FENCE of a run frame, as SQL over `agent_runs r` joined with its `external_agents xa` and `external_connections xc` ($1 the offer,
+ * $2 the connection, $3 its generation, $4 its socket, $5 the run, $6 the attempt — `fenceParams`): the run still `running` under this
+ * offer (its attempt, when named), its lease held and its reply time not over (review #26), on this socket — the connection's live
+ * generation, its current `socket_seq`, AND the run's own `socket_seq` matching it (a replacement socket cannot post or fail until its
+ * heartbeat has moved the run to it). One text for the fence's read and for the cost a frame reports (`reportCost`).
+ */
+const FENCED = `r.offer_id = $1 and r.status = 'running' and r.producer = 'external' and r.generation = xc.generation
+            and r.socket_seq = xc.socket_seq
+            and xc.id = $2 and xc.generation = $3 and xc.socket_seq = $4 and xc.revoked_at is null
+            and r.lease_until > clock_timestamp() and r.deadline_at > clock_timestamp()
+            and ($5::uuid is null or r.id = $5) and ($6::int is null or r.attempt = $6)`;
+const fenceParams = (s: Session, ref: RunRef): unknown[] => [ref.offerId, s.connectionId, s.generation, s.socketSeq, ref.runId ?? null, ref.attempt ?? null];
+
 /** `slots` 1–4, default 2 (§4.4): read from the client's capabilities. */
 export const SLOTS = { min: 1, max: 4, fallback: 2 } as const;
 /** The preparer this hub prepares as (`agent_runs.prepared_by`): stable, so a restarted hub takes back the runs it prepared. */
@@ -503,16 +517,30 @@ export class ExternalHub implements HubControl {
       const { rows } = await q.query<{ id: string; agent_id: string; owner_id: string; conversation_id: string }>(
         `select r.id, r.agent_id, r.owner_id, r.conversation_id
            from agent_runs r join external_agents xa on xa.agent_id = r.agent_id join external_connections xc on xc.id = xa.connection_id
-          where r.offer_id = $1 and r.status = 'running' and r.producer = 'external' and r.generation = xc.generation
-            and r.socket_seq = xc.socket_seq
-            and xc.id = $2 and xc.generation = $3 and xc.socket_seq = $4 and xc.revoked_at is null
-            and r.lease_until > clock_timestamp() and r.deadline_at > clock_timestamp()
-            and ($5::uuid is null or r.id = $5) and ($6::int is null or r.attempt = $6)`,
-        [ref.offerId, s.connectionId, s.generation, s.socketSeq, ref.runId ?? null, ref.attempt ?? null],
+          where ${FENCED}`,
+        fenceParams(s, ref),
       );
       const r = rows[0];
       return r ? { id: r.id, agentId: r.agent_id, ownerId: r.owner_id, conversationId: r.conversation_id } : null;
     };
+  }
+
+  /**
+   * What the product said a launch cost (key billing D5; the controller's ruling of 2026-12-08 on unreported costs), written BEFORE the
+   * frame's end, in ONE statement under the fence's own condition (`FENCED`): only while the run is still running under this offer on
+   * this socket — so a frame that is stale writes nothing (a late result never counts twice), and a row the sweep is ending is waited for
+   * and then found ended (the statement re-reads its condition on the row it locked). Never above the run's own budget (F3). Written
+   * first so that the end (port-impl.ts `recordIn`) finds a cost and keeps it: an end with none counts a key launch's budget instead.
+   * Nothing when the product said nothing.
+   */
+  private async reportCost(s: Session, ref: RunRef, costUsd: number | undefined): Promise<void> {
+    if (costUsd === undefined) return;
+    await this.deps.db.query(
+      `update agent_runs r set external_cost_micro = least($7::bigint, coalesce(r.external_budget_micro, $7::bigint))
+         from external_agents xa join external_connections xc on xc.id = xa.connection_id
+        where xa.agent_id = r.agent_id and r.source = 'external' and ${FENCED}`,
+      [...fenceParams(s, ref), usdToMicro(costUsd).toString()],
+    );
   }
 
   /**
@@ -525,6 +553,7 @@ export class ExternalHub implements HubControl {
     const fence = this.fence(s, ref);
     const run = await fence(this.deps.db);
     if (run === null) return void s.send({ type: "run.stale", offerId: ref.offerId });
+    await this.reportCost(s, ref, report.costUsd);
     const holds = async (t: Tx) => (await fence(t)) !== null;
     const outcome = await this.deps.port.postExternal(
       run,
@@ -544,22 +573,15 @@ export class ExternalHub implements HubControl {
   }
 
   /**
-   * What the connector read of an ended run's launch (key billing D4, D5), each in one statement after the end committed:
-   * - the product's reported cost on the run (`external_cost_micro`, what the one counting rule counts when more than the nominal) — never
-   *   above the run's own budget when it had one (F3; socket.ts `readCostUsd` already held it to its ceiling);
-   * - the payer the launch actually used: the run's own `billing` follows it only for a run offered `owner` (F4: one that went to the login
-   *   is a subscription run) — a run offered `key`, or carrying another person's words, stays counted as key whatever is reported;
+   * Which payer an answered run's launch used (key billing D4, F4), each in one statement after the end committed (its reported cost is
+   * written before the end, `reportCost`):
+   * - the run's own `billing` follows it only for a run offered `owner` (F4: one that went to the login is a subscription run) — a run
+   *   offered `key`, or carrying another person's words, stays counted as key whatever is reported;
    * - the Agent's `billing_seen`, ONLY to `key` (F1: whether the window holds a key is the socket's word at `auth`; the owner's chat on the
    *   login says nothing of it), only for an Agent declared on a key, guarded by this socket so a newer window's reading is never overwritten.
    */
-  private async recordLaunch(s: Session, run: RunTicket, report: LaunchReport): Promise<void> {
+  private async recordLaunch(s: Session, run: RunTicket, report: Pick<LaunchReport, "seen">): Promise<void> {
     const { db } = this.deps;
-    if (report.costUsd !== undefined) {
-      await db.query(
-        "update agent_runs set external_cost_micro = least($2::bigint, coalesce(external_budget_micro, $2::bigint)) where id = $1 and source = 'external'",
-        [run.id, usdToMicro(report.costUsd).toString()],
-      );
-    }
     if (report.seen === undefined) return;
     await db.query(
       `update agent_runs r set billing = $2 from external_agents xa
@@ -591,10 +613,14 @@ export class ExternalHub implements HubControl {
     const fence = this.fence(s, ref);
     const run = await fence(this.deps.db);
     if (run === null) return void s.send({ type: "run.stale", offerId: ref.offerId });
-    if (code === "key_refused") return this.keyRefused(s, ref, run, fence, report);
-    // Why, as the connector named it (a fixed word of its own: `self_check_failed`, `timeout`, `product_missing`…): counted for the
-    // operator. The owner reads 不能回复 and 重试 (`agent_error`), as before.
+    if (code === "key_refused") return this.keyRefused(s, ref, run, fence);
+    // Why, as the connector named it (a fixed word of its own: `self_check_failed`, `timeout`, `product_missing`, `cancelled` — a launch
+    // the site stopped whose product had already said its cost…): counted for the operator. The owner reads 不能回复 and 重试 (`agent_error`),
+    // as before; an interrupted run ends by its interruption (port-impl.ts `recorded`).
     if (code !== undefined) this.deps.log.info({ metric: "external_run_failed", code, runId: run.id }, "external run: its product could not answer");
+    // A failure's reported cost counts as a result's does, written before the end; it never says which payer (a key is read from a
+    // result only: D4).
+    await this.reportCost(s, ref, report.costUsd);
     // A cap the key launch was given (key billing D5): the run fails with the cap's own code; anything else is `agent_error`.
     const end = code === "max_turns" || code === "budget_spent" ? CAPPED[code] : AGENT_ERROR;
     const ended = await this.deps.port.endExternalRun(run, end, "running", async (t) => (await fence(t)) !== null);
@@ -602,8 +628,6 @@ export class ExternalHub implements HubControl {
     if (ended && kept !== undefined) {
       await this.deps.db.query("update external_connections set check_failed = $2, updated_at = now() where id = $1", [s.connectionId, kept]);
     }
-    // A failure's reported cost counts as a result's does; it never says which payer (a key is read from a result only: D4).
-    if (ended) await this.recordLaunch(s, run, { costUsd: report.costUsd });
     s.send(ended ? { type: "run.done", offerId: ref.offerId, outcome: "failed" } : { type: "run.stale", offerId: ref.offerId });
   }
 
@@ -615,12 +639,15 @@ export class ExternalHub implements HubControl {
    * `unknown`, guarded by this socket: the next stranger's call is a 留言 at once) and the refusal kept on the connection for the owner's
    * card until a result clears it.
    */
-  private async keyRefused(s: Session, ref: RunRef, run: RunTicket, fence: (q: Queryable) => Promise<RunTicket | null>, report: LaunchReport): Promise<void> {
+  private async keyRefused(s: Session, ref: RunRef, run: RunTicket, fence: (q: Queryable) => Promise<RunTicket | null>): Promise<void> {
     const asks = (await asksOf(this.deps.db, [run.id])).get(run.id) ?? [];
     const strangers = asks.some((a) => a.kind === "key");
     const end: RunEnd = strangers && asks.every((a) => a.kind === "key") ? { status: "cancelled" } : KEY_REFUSED;
     const notices: WaitingNotice[] = [];
     const seam = this.deps.config.external;
+    // A refused key spent nothing (D6: no model turn, by its signature): its cost is 0 whatever the frame said, so the end never counts
+    // the run's budget for it.
+    await this.reportCost(s, ref, 0);
     const ended = await this.deps.port.endExternalRun(
       run,
       end,
@@ -630,7 +657,6 @@ export class ExternalHub implements HubControl {
     );
     if (ended) {
       if (notices.length > 0) void seam?.pushAfterCommit(notices);
-      await this.recordLaunch(s, run, { costUsd: report.costUsd });
       await this.writeSeen(s, run.agentId, "unknown");
       await this.deps.db.query("update external_connections set check_failed = 'key_refused', updated_at = now() where id = $1", [s.connectionId]);
       this.deps.log.info({ metric: "external_key_refused", runId: run.id }, "external run: the window's key was refused; strangers' calls wait as 留言");
