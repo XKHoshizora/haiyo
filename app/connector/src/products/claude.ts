@@ -12,10 +12,11 @@ import { ANSWER_MAX_CHARS, type KillWhy, type Product, type RunEnd, type RunHand
  * CLAUDE CODE AS A PRODUCT (wiring 2026-12-08 §3; design §4.5; review focus 1). One accepted run = one launch of the fixed block
  * (cli/claude.ts) in a fresh directory (runroot.ts), with:
  *  - the envelope's system text in the `--system-prompt-file`, the MCP config naming only the local shim (no token: relay.ts holds it);
- *  - THE `init` ASSERTION: the stream's `system/init` is read BEFORE anything is written to the product's stdin; unless its `tools` are
- *    exactly the site's tools, its `mcp_servers` exactly the shim and it has no `memory_paths`, the process tree is killed and the run
- *    fails `self_check_failed` — the message is never written, so it never reaches the model. After init, a tool call outside the site's
- *    tools is killed the same way;
+ *  - THE `init` ASSERTION: unless the stream's `system/init` shows exactly the site's tools, exactly the shim and no `memory_paths`, the
+ *    process tree is killed and the run fails `self_check_failed`, and NOTHING the launch produced is used. A build that shows its init
+ *    first has it checked before its message is written (the message then never reaches it); one that shows it only after reading its
+ *    whole stdin gets the message after `INIT_WAIT_MS` and must then show a passing init before any answer or tool call (review #10).
+ *    After init, a tool call outside the site's tools is killed the same way;
  *  - the message (the envelope's history and the turns to answer, `composeMessage`) on stdin, never in argv;
  *  - the answer: the `result` event's text, at most 8 000 characters — longer is cut THERE and said (`truncated`), never silently;
  *  - THE KILL of the whole tree (proc.ts) on the reply time (300 s after acceptance, sweep.ts `DEADLINES.replySeconds`: the site's own),
@@ -34,12 +35,21 @@ export interface ClaudeOptions {
   env?: Readonly<Record<string, string | undefined>>;
   /** The reply time (default the site's 300 s). */
   replyMs?: number;
+  /** How long a launch's init is awaited before the message is written anyway (default `INIT_WAIT_MS`). */
+  initWaitMs?: number;
   /** The shim's script (default ../mcp-shim.ts, run by this very node). */
   shim?: string;
 }
 
 /** sweep.ts `DEADLINES.replySeconds`: the site's reply time after acceptance. */
 export const REPLY_MS = 300_000;
+/**
+ * How long the init is awaited before the message is written (review #10). Not a limit — a wait: a build that reads its prompt first
+ * pays it once per reply (small beside the 300 s reply time); a build that shows its init first but slower than this gets its message
+ * before its check, and its output is still never used unless the init passes. The live check measures the real order and the init's
+ * delay; this number is revisited from that measurement.
+ */
+export const INIT_WAIT_MS = 2_000;
 const SHIM_SCRIPT = join(import.meta.dirname, "..", "mcp-shim.ts");
 
 /** Writes the MCP config naming only the shim (started by this node, with the relay's address: no secret). */
@@ -175,15 +185,26 @@ export class ClaudeProduct implements Product {
     return new Promise<RunEnd>((resolve) => {
       let ended = false;
       let initSeen = false;
+      let written = false;
       let answer: RunEnd | null = null;
       const allowed = new Set(tools.map(toolName));
+      const write = (): void => {
+        if (written) return;
+        written = true;
+        child.stdin?.end(message, "utf8");
+      };
       const end = (e: RunEnd): void => {
         if (ended) return;
         ended = true;
         clearTimeout(timer);
+        clearTimeout(initWait);
         resolve(e);
         void killTree(child);
       };
+      // BOTH ORDERS (review #10): a build that shows its init before reading stdin has it checked before the message is written; a build
+      // that reads its whole prompt first shows nothing until stdin is closed — after this wait the message is written, and its init must
+      // still come, and pass, before anything it produces is used (an answer or a tool call before a passing init: self_check_failed).
+      const initWait = setTimeout(write, this.o.initWaitMs ?? INIT_WAIT_MS);
       // The reply time; a product that never showed its init by then never passed the check.
       const timer = setTimeout(() => end({ ok: false, code: initSeen ? "timeout" : "self_check_failed" }), this.o.replyMs ?? REPLY_MS);
       k.onKill(() => end({ ok: false, code: "cancelled" }));
@@ -225,8 +246,9 @@ export class ClaudeProduct implements Product {
           if (e.type === "system" && e.subtype === "init") {
             if (!initHolds(e, tools)) return end({ ok: false, code: "self_check_failed" });
             initSeen = true;
-            // ONLY NOW the message: on stdin, then closed.
-            child.stdin?.end(message, "utf8");
+            clearTimeout(initWait);
+            // The message (unless already written: the build that reads stdin first), on stdin, then closed.
+            write();
           } else if (e.type === "result" || e.type === "assistant") {
             end({ ok: false, code: "self_check_failed" });
           }

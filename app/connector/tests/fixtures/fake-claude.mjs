@@ -8,14 +8,20 @@
 //   child: start a grandchild process (to show a tree kill) and record its pid
 //   hang: never answer (wait to be killed)
 //   toolUse: a tool name the model "calls" before answering
+//   initAfterStdin: the init event only once stdin is closed (a build that reads its whole prompt first); otherwise it comes first
+// As the CLI does, print mode's stream-json output without --verbose is refused (exit 1, nothing on stdout).
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const here = import.meta.dirname;
 const scenario = JSON.parse(readFileSync(join(here, "scenario.json"), "utf8"));
-const n = readdirSync(here).filter((f) => f.startsWith("record-")).length + 1;
+const n = readdirSync(here).filter((f) => /^record-\d+\.json$/.test(f)).length + 1;
 const argv = process.argv.slice(2);
+if (argv.includes("-p") && argv[argv.indexOf("--output-format") + 1] === "stream-json" && !argv.includes("--verbose")) {
+  process.stderr.write("Error: When using --print, --output-format=stream-json requires --verbose\n");
+  process.exit(1);
+}
 const at = (flag) => {
   const i = argv.indexOf(flag);
   return i >= 0 ? argv[i + 1] : undefined;
@@ -38,7 +44,11 @@ const rec = {
   stdin: null,
   childPid: null,
 };
-const save = () => writeFileSync(join(here, `record-${n}.json`), JSON.stringify(rec, null, 1));
+// Written whole, then moved into place: a test reading records never sees half a file.
+const save = () => {
+  writeFileSync(join(here, `record-${n}.tmp`), JSON.stringify(rec, null, 1));
+  renameSync(join(here, `record-${n}.tmp`), join(here, `record-${n}.json`));
+};
 save();
 const emit = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
 
@@ -61,9 +71,13 @@ if (scenario.child) {
   rec.childPid = child.pid;
   save();
 }
-if (scenario.init !== null) emit({ type: "system", subtype: "init", session_id: "00000000-0000-4000-8000-000000000000", ...scenario.init });
+const init = () => {
+  if (scenario.init !== null) emit({ type: "system", subtype: "init", session_id: "00000000-0000-4000-8000-000000000000", ...scenario.init });
+};
+if (!scenario.initAfterStdin) init();
 
 await end;
+if (scenario.initAfterStdin) init();
 rec.stdin = Buffer.concat(chunks).toString("utf8");
 save();
 if (scenario.hang) {

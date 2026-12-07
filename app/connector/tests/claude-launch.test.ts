@@ -83,6 +83,7 @@ const block = (mcpConfig: string, systemPrompt: string): string[] => [
   systemPrompt,
   "--output-format",
   "stream-json",
+  "--verbose",
 ];
 const GOOD_INIT = { tools: ["mcp__haiyo__read_more", "mcp__haiyo__read_attachment"], mcp_servers: [{ name: "haiyo", status: "connected" }] };
 
