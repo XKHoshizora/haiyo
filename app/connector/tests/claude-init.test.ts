@@ -4,13 +4,14 @@
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
+import { killTree } from "../src/proc.ts";
 import { ClaudeProduct } from "../src/products/claude.ts";
 import { alive, ENVELOPE_STDIN, envelope, fakeClaude, mcp, removeDir, SITE, tempDir, until, type FakeScenario } from "./helpers.ts";
 
 const dirs: string[] = [];
 after(() => dirs.forEach(removeDir));
 const env = { ...process.env } as Record<string, string>;
-function setup(scenario: FakeScenario, o: { replyMs?: number } = {}) {
+function setup(scenario: FakeScenario, o: { replyMs?: number; killTree?: typeof killTree } = {}) {
   const fake = fakeClaude(scenario);
   const root = join(tempDir("hy-root-"), "hy");
   dirs.push(fake.dir, dirname(root));
@@ -86,6 +87,19 @@ describe("the tree kill", () => {
     assert.deepEqual(await h.done, { ok: false, code: "timeout" });
     const rec = fake.records()[0]!;
     assert.ok(rec.childPid !== null);
+    await until(() => !alive(rec.pid) && !alive(rec.childPid!), "the whole tree gone");
+  });
+
+  it("a tree that could not be seen gone ends the run kill_failed — never a quiet cancelled (review #13)", async () => {
+    const { fake, product } = setup({ init: { tools: TOOLS, mcp_servers: SHIM }, hang: true, child: true }, {
+      // The real kill (nothing is left behind), reported as not confirmed.
+      killTree: async (c) => (await killTree(c), false),
+    });
+    const h = product.start(run);
+    await until(() => fake.records()[0]?.childPid != null && fake.records()[0]?.stdin !== null, "running, its child started");
+    const rec = fake.records()[0]!;
+    h.kill("cancel");
+    assert.deepEqual(await h.done, { ok: false, code: "kill_failed" });
     await until(() => !alive(rec.pid) && !alive(rec.childPid!), "the whole tree gone");
   });
 

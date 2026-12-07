@@ -10,23 +10,99 @@ export const DETACH = process.platform !== "win32";
 /** The system's own tool by absolute path (never one a PATH entry could stand in for). */
 export const systemTool = (name: string): string => join(process.env.SystemRoot ?? process.env.windir ?? "C:\\Windows", "System32", name);
 
-export function killTree(child: ChildProcess): Promise<void> {
+/**
+ * How long a kill is given to be seen done, per attempt (review #13). SIGKILL / TerminateProcess cannot be refused; what remains after them
+ * is the system tearing the processes down and reaping them, which takes milliseconds. A tree still there after this is held by something
+ * a retry will not move — reported, never assumed gone.
+ */
+export const KILL_SETTLE_MS = 1_000;
+/** Two attempts: the first takes the tree; the second takes anything the tree started while the first ran. */
+const ATTEMPTS = 2;
+const POLL_MS = 20;
+
+export interface KillDeps {
+  platform: NodeJS.Platform;
+  /** `process.kill` (a negative pid: the group). */
+  signal(pid: number, sig: NodeJS.Signals | 0): void;
+  /** Runs the system's `taskkill` with `args`; its exit status, or null if it could not run. */
+  taskkill(args: string[]): Promise<number | null>;
+  /** Whether process `pid` is still running. */
+  alive(pid: number): boolean;
+  settleMs: number;
+}
+
+const realDeps: KillDeps = {
+  platform: process.platform,
+  signal: (pid, sig) => void process.kill(pid, sig),
+  taskkill: (args) =>
+    new Promise((resolve) => {
+      const k = spawn(systemTool("taskkill.exe"), args, { stdio: "ignore", windowsHide: true });
+      k.on("error", () => resolve(null));
+      k.on("exit", (code) => resolve(code));
+    }),
+  alive: (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "EPERM";
+    }
+  },
+  settleMs: KILL_SETTLE_MS,
+};
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/** Waits until `gone()` holds, up to `ms`; whether it did. */
+async function until(gone: () => boolean, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  for (;;) {
+    if (gone()) return true;
+    if (Date.now() >= end) return false;
+    await sleep(Math.min(POLL_MS, ms));
+  }
+}
+
+/**
+ * Kills `child`'s whole tree and CHECKS it (review #13): true once it is seen gone, false if it could not be (the caller says so).
+ *  - POSIX: SIGKILL to the process group the product leads — even when the leader itself already exited, since a descendant can outlive
+ *    it in the group — then the group probed (`kill(-pgid, 0)`: ESRCH once nobody is left).
+ *  - Windows: `taskkill /PID <pid> /T /F`, its exit status read; the root re-checked either way (a zero status is not taken on trust).
+ *    128 is "no such process": the root is gone. A root that exited by itself leaves no tree `/T` can find; its children are the
+ *    product's own (the MCP shim ends with the relay — mcp-shim.ts).
+ */
+export async function killTree(child: ChildProcess, deps: Partial<KillDeps> = {}): Promise<boolean> {
+  const d: KillDeps = { ...realDeps, ...deps };
   const pid = child.pid;
-  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  if (process.platform === "win32") {
-    return new Promise((resolve) => {
-      const k = spawn(systemTool("taskkill.exe"), ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-      k.on("error", () => {
-        child.kill("SIGKILL");
-        resolve();
-      });
-      k.on("exit", () => resolve());
-    });
+  if (pid === undefined) return true;
+  if (d.platform === "win32") {
+    for (let i = 0; i < ATTEMPTS; i++) {
+      const status = await d.taskkill(["/PID", String(pid), "/T", "/F"]);
+      if (status === null) {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // checked below
+        }
+      }
+      if (await until(() => !d.alive(pid), d.settleMs)) return true;
+    }
+    return false;
   }
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch {
-    child.kill("SIGKILL");
+  const group = (): boolean => {
+    try {
+      d.signal(-pid, 0);
+      return false;
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "ESRCH";
+    }
+  };
+  for (let i = 0; i < ATTEMPTS; i++) {
+    try {
+      d.signal(-pid, "SIGKILL");
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ESRCH") return true;
+    }
+    if (await until(group, d.settleMs)) return true;
   }
-  return Promise.resolve();
+  return false;
 }

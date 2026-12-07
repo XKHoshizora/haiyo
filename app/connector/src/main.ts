@@ -132,6 +132,8 @@ const ON_LINE = {
   tooOld: "这个 haiyo-connect 版本太旧了，请换成新版本再运行。",
   selfCheck: "Claude Code 的启动检查没有通过，这次没有回复，消息也没有交给 Claude Code。请确认 Claude Code 是正常安装的版本。",
   stopped: "已停止，你的 Agent 现在不在线。",
+  killFailed:
+    "有一次回复用到的 Claude Code 进程没能确认全部结束。请打开任务管理器（Mac 上是活动监视器），结束名为 claude 的进程；之后 Agent 照常工作。",
   /** One of several connections of this window ended; the others go on (review #5: several Agents paired on this computer). */
   oneEnded: "这个窗口里有一个 Agent 的连接停止了（被另一个 haiyo-connect 窗口接管，或在网页上断开、重新连接过）。其他 Agent 照常在线；要再连接那个 Agent，请在 Haiyo 上重新点「连接 Agent」。",
 };
@@ -167,6 +169,8 @@ export function connectForReal(print: (l: string) => void): MainIo["connect"] {
               if (e.code !== CLOSE.replaced && e.code !== CLOSE.unauthenticated && e.code !== CLOSE.upgradeRequired) print(ON_LINE.lost);
             } else if (e.type === "run_failed" && e.code === "self_check_failed") {
               print(ON_LINE.selfCheck);
+            } else if (e.type === "kill_failed") {
+              print(ON_LINE.killFailed);
             } else if (e.type === "stopped") {
               live -= 1;
               if (live > 0) return print(ON_LINE.oneEnded);

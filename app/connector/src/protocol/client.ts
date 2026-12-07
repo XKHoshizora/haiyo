@@ -318,7 +318,9 @@ export class ConnectorClient {
   }
 
   protected finished(offerId: string, entry: Running, handle: RunHandle, end: RunEnd): void {
-    // Killed (cancelled, stale, lost): the run is not this process's any more — nothing is said.
+    // Processes of the run that could not be seen gone are said on this computer whatever the run's fate (review #13).
+    if (!end.ok && end.code === "kill_failed") this.emit({ type: "kill_failed", offerId });
+    // Killed (cancelled, stale, lost): the run is not this process's any more — nothing is said to the site.
     if (this.running.get(offerId) !== entry || entry.handle !== handle) return;
     entry.handle = null;
     if (!end.ok && end.code === "cancelled") return void this.running.delete(offerId);

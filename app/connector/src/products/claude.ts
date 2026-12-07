@@ -35,6 +35,8 @@ export interface ClaudeOptions {
   env?: Readonly<Record<string, string | undefined>>;
   /** The reply time (default the site's 300 s). */
   replyMs?: number;
+  /** The tree kill (default proc.ts `killTree`; tests stand in for its verdict). */
+  killTree?: (c: ChildProcess) => Promise<boolean>;
   /** How long a launch's init is awaited before the message is written anyway (default `INIT_WAIT_MS`). */
   initWaitMs?: number;
   /** The shim's script (default ../mcp-shim.ts, run by this very node). */
@@ -109,17 +111,20 @@ export class ClaudeProduct implements Product {
     let killedFor: KillWhy | null = null;
     let child: ChildProcess | null = null;
     let wake: (() => void) | null = null;
+    const tree = { gone: true };
+    const kill = this.o.killTree ?? killTree;
     const done = this.execute(run, {
       killed: () => killedFor,
       spawned: (c) => (child = c),
       onKill: (fn) => (wake = fn),
-    });
+      tree,
+    }).then((end): RunEnd => (tree.gone ? end : { ok: false, code: "kill_failed" }));
     return {
       done,
       kill: (why) => {
         if (killedFor !== null) return;
         killedFor = why;
-        if (child !== null) void killTree(child);
+        if (child !== null) void kill(child);
         wake?.();
       },
     };
@@ -127,8 +132,9 @@ export class ClaudeProduct implements Product {
 
   private async execute(
     run: RunInput,
-    k: { killed(): KillWhy | null; spawned(c: ChildProcess): void; onKill(fn: () => void): void },
+    k: { killed(): KillWhy | null; spawned(c: ChildProcess): void; onKill(fn: () => void): void; tree: { gone: boolean } },
   ): Promise<RunEnd> {
+    const kill = this.o.killTree ?? killTree;
     const { envelope, mcp } = run;
     // What the run needs, or nothing is started: an envelope with its history (no sessions: ruling W1), tools of the paired site only.
     let onSite = false;
@@ -166,8 +172,9 @@ export class ClaudeProduct implements Product {
       return { ok: false, code: k.killed() !== null ? "cancelled" : "product_error" };
     } finally {
       if (child !== null) {
-        await killTree(child);
-        await exited(child);
+        // The whole tree, CHECKED (review #13): a tree not seen gone ends the run `kill_failed` (start's `done`) — and is not waited on.
+        k.tree.gone = await kill(child);
+        if (k.tree.gone) await exited(child);
       }
       await relay?.close();
       if (dirs !== null) {
@@ -199,7 +206,7 @@ export class ClaudeProduct implements Product {
         clearTimeout(timer);
         clearTimeout(initWait);
         resolve(e);
-        void killTree(child);
+        void (this.o.killTree ?? killTree)(child);
       };
       // BOTH ORDERS (review #10): a build that shows its init before reading stdin has it checked before the message is written; a build
       // that reads its whole prompt first shows nothing until stdin is closed — after this wait the message is written, and its init must

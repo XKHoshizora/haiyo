@@ -79,6 +79,8 @@ class Link implements WsSocket {
 class Fake implements Product {
   starts: RunInput[] = [];
   kills: Array<{ runId: string; why: string }> = [];
+  /** The next kill's tree is not seen gone. */
+  failKill = false;
   private ends = new Map<string, (e: RunEnd) => void>();
   start(run: RunInput): RunHandle {
     this.starts.push(run);
@@ -89,7 +91,7 @@ class Fake implements Product {
       done,
       kill: (why) => {
         this.kills.push({ runId: run.runId, why });
-        settle({ ok: false, code: "cancelled" });
+        settle({ ok: false, code: this.failKill ? "kill_failed" : "cancelled" });
       },
     };
   }
@@ -382,6 +384,24 @@ describe("the client", () => {
     assert.equal(client.closeCount, 5);
     assert.deepEqual(client.lastClose, { code: 1011, clean: true });
     assert.ok(!("closes" in client), "no per-close array");
+    client.stop();
+  });
+
+  it("a run whose processes could not be seen gone is said (kill_failed event) even when the site had cancelled it (review #13)", async () => {
+    const { client, links, clock, product, events } = setup();
+    await client.start();
+    const l = links[0]!;
+    await handshake(l, clock, 1);
+    const o = offer(clock, 1);
+    l.deliver(o);
+    await tick();
+    l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: "x" });
+    await tick();
+    product.failKill = true;
+    l.deliver({ type: "run.cancel", offerId: o.offerId, reason: "timeout" });
+    await tick();
+    assert.ok(events.some((e) => e.type === "kill_failed" && e.offerId === o.offerId));
+    assert.ok(!l.types().includes("run.failed"), "the site's own cancel: nothing reported to it");
     client.stop();
   });
 
