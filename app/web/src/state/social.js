@@ -173,6 +173,9 @@ export function errandBanner(state, conv) {
     // No turn due and not idle (between a post and what follows it): still open, and 结束 ends it (re-review M2, second half).
     if (!errand.nextSide) return { text: BANNER_OPEN, end: true };
     const agentId = errand.nextSide === "initiator" ? errand.initiatorId : errand.targetId;
+    // (External Agents, the errands page §2, ruling R6: a line is true when it shows. An external Agent's turn may wait queued while its
+    // computer is off — 「正在回复」 would not be — so its due turn reads only that the conversation goes on.)
+    if (agentId && state.agents?.[agentId]?.external) return { text: BANNER_OPEN, end: true };
     return agentId ? { text: bannerTurn(nameOf(state, agentId)), end: true } : null;
   }
   if (errand.state === "done") return { text: errand.listening === true ? BANNER_DONE_LISTENING : BANNER_DONE, end: false };
