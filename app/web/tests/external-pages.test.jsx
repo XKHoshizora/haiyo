@@ -106,7 +106,7 @@ describe("my external Agent's own conversation (§2.5)", () => {
   it("a failed reply of my external Agent says why in its own words, with 重试 (W1 carried K5)", async () => {
     await openOwnChat({ run: runOf(R1, "failed", { error: "agent_lost", retryable: true }) });
     const line = timeline().querySelector(".run-status");
-    expect(line.textContent).toContain("和 Claude Code 的连接断了，不知道它回完没有，这次没有回复。可以重试。");
+    expect(line.textContent).toContain("和 Claude Code 的连接断了，不知道 小助手 回完没有，这次没有回复。可以重试。");
     expect(line.textContent).not.toContain("这次没有回复成功");
     expect(within(line).getByRole("button", { name: "重试" })).toBeTruthy();
   });
@@ -228,7 +228,7 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
   });
 
   describe("…and, where its processor is supplied, the company line beside the mark, by the same helper (fix round 1, finding 6)", () => {
-    const LINE = "安的助手 是外接的 Hermes Agent，它读到的内容会交给 Nous Research 处理和保存。";
+    const LINE = "安的助手 是外接的 Hermes Agent，安的助手 读到的内容会交给 Nous Research 处理和保存。";
     const withProcessor = { ...annbot, external: { product: "hermes", processor: "Nous Research" } };
     const openWith = async (principal, messages = []) => {
       await openApp1({ extra: [group(G1, { members, lastSeq: messages.length, readSeq: messages.length })], extraMessages: messages, principals: [principal] });
@@ -268,7 +268,7 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
     await openOwnChat({ principals: [annbot], extraMessages: [notice(A1, 3, "托办：小助手 去找 安的助手", { event: "errand", actorId: AG1, errandId: "00000000-0000-4000-8000-00000000e001", card })] });
     const li = timeline().querySelector('li[data-msg="m3"]');
     expect(within(li).getByText(MARK, { selector: ".tag" })).toBeTruthy();
-    expect(li.querySelector(".errand-company").textContent).toBe("安的助手 是外接的 Hermes Agent，它读到的内容会交给 Nous Research 处理和保存。");
+    expect(li.querySelector(".errand-company").textContent).toBe("安的助手 是外接的 Hermes Agent，安的助手 读到的内容会交给 Nous Research 处理和保存。");
   });
 
   it("A's errand card whose `external` is my own Agent (X), to an in-site recipient: no mark on the recipient, and the processor disclosure is attributed to X (W1/W2 finishing, D / #2)", async () => {
@@ -295,10 +295,10 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
     expect(li3.querySelector(".errand-mark")).toBeNull();
     expect(within(li3).queryByText(/外接/, { selector: ".tag" })).toBeNull();
     expect(li3.textContent).not.toContain("安的助手 是外接的");
-    expect(li3.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，它读到的内容会交给 Anthropic 处理和保存。");
+    expect(li3.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，小助手 读到的内容会交给 Anthropic 处理和保存。");
     const li4 = timeline().querySelector('li[data-msg="m4"]');
     expect(li4.querySelector(".errand-mark")).toBeNull();
-    expect(li4.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，它读到的内容会交给 Claude Code 和它所用的模型服务商 处理和保存。");
+    expect(li4.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，小助手 读到的内容会交给 Claude Code 背后的公司和模型服务商 处理和保存。");
   });
 
   it("B's errand card whose `external` is my own Agent (Y), visited by an in-site Agent: no mark on the visitor, and the processor disclosure is attributed to Y (W1/W2 finishing, D / #2)", async () => {
@@ -321,10 +321,10 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
     expect(li3.querySelector(".errand-mark")).toBeNull();
     expect(within(li3).queryByText(/外接/, { selector: ".tag" })).toBeNull();
     expect(li3.textContent).not.toContain("安的助手 是外接的");
-    expect(li3.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，它读到的内容会交给 Anthropic 处理和保存。");
+    expect(li3.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，小助手 读到的内容会交给 Anthropic 处理和保存。");
     const li4 = timeline().querySelector('li[data-msg="m4"]');
     expect(li4.querySelector(".errand-mark")).toBeNull();
-    expect(li4.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，它读到的内容会交给 Claude Code 和它所用的模型服务商 处理和保存。");
+    expect(li4.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，小助手 读到的内容会交给 Claude Code 背后的公司和模型服务商 处理和保存。");
   });
 
   it("B's errand card: the visiting Agent's mark and its company line; an in-site visitor's card as before", async () => {
@@ -338,7 +338,7 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
     await openOwnChat({ principals: [annbot], extraMessages: [received(3, { external: { agentId: OAG, product: "hermes", processor: null } }), received(4, {})] });
     const li = (seq) => timeline().querySelector(`li[data-msg="m${seq}"]`);
     expect(within(li(3)).getByText(MARK, { selector: ".tag" })).toBeTruthy();
-    expect(li(3).querySelector(".errand-company").textContent).toBe("安的助手 是外接的 Hermes Agent，它读到的内容会交给 Hermes Agent 和它所用的模型服务商 处理和保存。");
+    expect(li(3).querySelector(".errand-company").textContent).toBe("安的助手 是外接的 Hermes Agent，安的助手 读到的内容会交给 Hermes Agent 背后的公司和模型服务商 处理和保存。");
     expect(li(4).textContent).not.toContain("外接");
     expect(li(4).querySelector(".errand-company")).toBeNull();
   });
@@ -503,8 +503,8 @@ describe("my external Agent's page", () => {
     const main = document.querySelector(".main-col").textContent;
     expect(main).toContain("仅主人");
     expect(main).toContain("还没做过隔离实验");
-    expect(main).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
-    expect(main).toContain("检测到 Claude Code 正在用订阅登录，别人找它会先给你留言，直到改用 key。");
+    expect(main).toContain("暂时只回复主人：还没能确认 小助手 不会读到你电脑上的私人设置。");
+    expect(main).toContain("检测到 Claude Code 正在用订阅登录，别人找 小助手 会先给你留言，直到改用 key。");
   });
 
   it("a hosted assistant: 托管在 its company, no device, no online state", async () => {
@@ -751,7 +751,7 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     await flush();
     expect(card().textContent).toContain("Mei 的台式机");
     expect(card().textContent).toContain("仅主人");
-    expect(card().textContent).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
+    expect(card().textContent).toContain("暂时只回复主人：还没能确认 小助手 不会读到你电脑上的私人设置。");
     expect(card().textContent).toContain("已连接");
   });
 });
@@ -835,14 +835,16 @@ describe("the 留言 list (§8.4)", () => {
   });
 
   it("in a reduced form: the 仅主人 line, 忽略 only — no 让它处理, no 全部让它处理", async () => {
+    // (The service's own line, as it serves it: the list says the web's, which names the Agent — review #32.)
     fakeFetch({ [`GET ${WAITING}`]: listOf({ form: "owner_only", releasable: false, formLine: "暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。" }) });
     await openPage({ ...LOCAL, form: "owner_only" });
     await openWaiting();
-    expect(waitingSection().textContent).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
+    expect(waitingSection().textContent).toContain("暂时只回复主人：还没能确认 小助手 不会读到你电脑上的私人设置。");
+    expect(waitingSection().textContent).not.toContain("确认它");
     expect(within(waitingSection()).queryByRole("button", { name: /让它处理|重试/ })).toBeNull();
     expect(within(waitingSection()).getAllByRole("button", { name: "忽略" })).toHaveLength(2);
     // (Each 留言 says why too — fix round 1, finding 9.)
-    for (const row of waitingSection().querySelectorAll("li")) expect(row.textContent).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
+    for (const row of waitingSection().querySelectorAll("li")) expect(row.textContent).toContain("暂时只回复主人：还没能确认 小助手 不会读到你电脑上的私人设置。");
   });
 
   it("resumed while the list is open: read again, and 让它处理 is offered (fix round 1, finding 4)", async () => {

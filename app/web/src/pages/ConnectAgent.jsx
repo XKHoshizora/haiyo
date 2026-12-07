@@ -53,7 +53,7 @@ const osLabel = (os) => OS_LABELS[os] ?? os;
 
 /**
  * The card's lines. System wording, in no Agent's voice; an Agent is called by its name. §4.1's question, §8.3's owner line (with the
- * Agent's name where the design wrote 「它」) and §4.5's 仅主人 line (EXTERNAL_COPY.ownerOnly, the service's own words) are the design's.
+ * Agent's name where the design wrote 「它」) and §4.5's 仅主人 line (EXTERNAL_COPY.ownerOnly, the Agent by its name too) are the design's.
  */
 export const CONNECT_COPY = Object.freeze({
   entry: "连接我自己的 Agent",
@@ -73,9 +73,13 @@ export const CONNECT_COPY = Object.freeze({
   confirmRefused: "没有连接成功：电脑上的数字和这里的可能已经不一样了，或者配对码已失效。请重新获取配对码，再在电脑上运行新的一行。",
   notThis: "没有连接。请重新获取配对码，再在你自己的电脑上运行新的一行。",
   notFound: (product, machine) => `「${machine}」上没有找到 ${product}。请先在这台电脑上装好 ${product}，再重新获取配对码。`,
-  /** What 仅主人 means on a subscription, by the Agent's name (owner_only: others' calls are 留言, never released — §4.5, §2.3). */
+  /**
+   * What 仅主人 means on a subscription, by the Agent's name (owner_only: others' calls are 留言, never released — §4.5, §2.3): who can make
+   * it reply (the owner alone, in its own chat or by @ in a group), who reads a reply in a group (everyone there), and that the group's
+   * other words may go with the owner's (labelled context) — review #32.
+   */
   ownerOnlyHow: (agent, product, vendor) =>
-    `${agent} 用你的 ${product} 订阅回复，只回复你。别人找 ${agent}，会变成给你的留言，${agent} 不会回复他们。${vendor} 不允许把订阅给别人用。`,
+    `${agent} 用你的 ${product} 订阅回复，只有你能让 ${agent} 回复：在和 ${agent} 的会话里，或在群里 @${agent}。${agent} 在群里的回复，群里的人都能看到；群里别人说的话，也可能和你的话一起交给 ${agent}。别人找 ${agent}，会变成给你的留言，${agent} 不会回复他们。${vendor} 不允许把订阅给别人用。`,
   ownerOnlyLine: EXTERNAL_COPY.ownerOnly,
   /** §8.3, the owner at connect, once — the Agent by its name where the design wrote 「它」. */
   connected: (agent, product, company) =>
@@ -539,7 +543,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
             <p>
               <strong>{FORM_WORDS[form] ?? form}</strong>
             </p>
-            {form !== "full" && <Notice tone="info">{CONNECT_COPY.ownerOnlyLine}</Notice>}
+            {form !== "full" && <Notice tone="info">{CONNECT_COPY.ownerOnlyLine(name)}</Notice>}
             {billing === "subscription" && form === "owner_only" && <p className="muted">{CONNECT_COPY.ownerOnlyHow(name, label, offered.vendor)}</p>}
             <div className="form-actions">
               <Btn variant="primary" onClick={next}>

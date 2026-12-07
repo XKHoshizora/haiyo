@@ -115,8 +115,8 @@ export const CONNECTION_COPY = Object.freeze({
 });
 
 /** Why a press of the card was refused (its route's codes), else the common sentence. */
-function connectionRefusal(error) {
-  if (error?.code === "owner_only") return EXTERNAL_COPY.ownerOnly;
+function connectionRefusal(agentName, error) {
+  if (error?.code === "owner_only") return EXTERNAL_COPY.ownerOnly(agentName);
   return commonErrorText(error);
 }
 
@@ -189,7 +189,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
     try {
       answer = await work();
     } catch (err) {
-      if (alive.current) setSaid({ tone: "alert", text: connectionRefusal(err) });
+      if (alive.current) setSaid({ tone: "alert", text: connectionRefusal(agent.name, err) });
       return;
     } finally {
       if (alive.current) setBusy(false);
@@ -215,11 +215,11 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
   return (
     <section className="connection-card" aria-label="连接">
       <h3>连接</h3>
-      {x.form && x.form !== "full" && <Notice tone="info">{EXTERNAL_COPY.ownerOnly}</Notice>}
+      {x.form && x.form !== "full" && <Notice tone="info">{EXTERNAL_COPY.ownerOnly(agent.name)}</Notice>}
       <KV rows={rows} />
       {local && x.online === false && <p className="muted">{EXTERNAL_COPY.asleep(agent.name)}</p>}
       {local && x.bound === true && x.online === false && open !== "reconnect" && <RestartLine agent={agent.name} />}
-      {x.billing === "key" && x.billingSeen === "subscription" && <Notice tone="warn">{EXTERNAL_COPY.billingMismatch(x.productLabel)}</Notice>}
+      {x.billing === "key" && x.billingSeen === "subscription" && <Notice tone="warn">{EXTERNAL_COPY.billingMismatch(x.productLabel, agent.name)}</Notice>}
       {open === "doorbell" && (
         <div className="form-section connection-doorbell">
           <Field label="新的门铃 key">
@@ -323,7 +323,7 @@ function waitingOutcome(agentName, calls) {
 function waitingRefusal(agentName, error) {
   switch (error?.code) {
     case "owner_only":
-      return EXTERNAL_COPY.ownerOnly;
+      return EXTERNAL_COPY.ownerOnly(agentName);
     case "agent_offline":
       return `${agentName} 未连接，连接后才能让它处理留言。`;
     case "agent_paused":
@@ -367,6 +367,8 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
   // Read again whenever what decides the service's answer changes on this page (fix round 1, finding 4): paused or resumed, bound,
   // online, or its form — so 让它处理 is offered (or not) as the service would now answer.
   const x = agent.external ?? {};
+  // The service sends its 仅主人 line (`formLine`) for a reduced form; said here by the Agent's name — the service's own says 「它」 (review #32).
+  const formLine = EXTERNAL_COPY.ownerOnly(agent.name);
   const eligibility = `${Boolean(agent.paused)}|${x.bound}|${x.online}|${x.form}`;
   // …and whenever the 留言 push comes for this Agent (its inbox changed: a 留言 left, expired or handled — the push the tab's 新 follows
   // too; W1 carried K3), so an open list shows what arrived with no press and no reload.
@@ -402,7 +404,7 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
       {!list && !failure && <p className="muted">正在读取…</p>}
       {list && (
         <>
-          {list.formLine && <Notice tone="info">{list.formLine}</Notice>}
+          {list.formLine && <Notice tone="info">{formLine}</Notice>}
           {list.notice && <p className="muted">{list.notice}</p>}
           {failure && (
             <Notice tone="warn" action={<Btn small onClick={load}>重新读取</Btn>}>
@@ -438,8 +440,8 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
                           {n > 1 ? ` · ${n} 条` : ""}
                         </span>
                         <p>{g.firstLine}</p>
-                        {/* (A reduced form: each 留言 says why it can only be ignored — §8.3 "page and each 留言", the service's line.) */}
-                        {!list.releasable && list.formLine && <p className="muted">{list.formLine}</p>}
+                        {/* (A reduced form: each 留言 says why it can only be ignored — §8.3 "page and each 留言", the web's line by the Agent's name.) */}
+                        {!list.releasable && list.formLine && <p className="muted">{formLine}</p>}
                       </div>
                       <div className="member-actions">
                         {list.releasable && (

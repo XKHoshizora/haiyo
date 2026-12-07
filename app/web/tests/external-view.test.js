@@ -1,7 +1,6 @@
 // External Agents (design 2026-12-01 revision 4; task W2), the view model: the mark 「外接 · {产品}」 on every Agent that is external (the
 // owner's record and the public profile alike), the company line in the notices that carry it, the 留言 receipts under the sender's
 // message, and `replying` only once an external Agent's run is RUNNING (§2.5). An in-site Agent's view is unchanged: no key is added.
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import * as M from "../src/data/model.js";
 import { EXTERNAL_COPY, externalFailureText, externalRunLine, externalView, productLabel, runActive, toView } from "../src/data/viewmodel.js";
@@ -170,7 +169,7 @@ describe("an external reply's `via` and an external failure's words (W1 carried 
     const failed = (error) => runOf("r", "failed", { error, retryable: true });
     expect(externalFailureText(agent, failed("agent_offline"))).toBe("你的电脑一直不在线，小助手 这次没有回复。可以重试。");
     expect(externalFailureText(agent, failed("agent_no_answer"))).toBe("Claude Code 没有在时限内回复。可以重试。");
-    expect(externalFailureText(agent, failed("agent_lost"))).toBe("和 Claude Code 的连接断了，不知道它回完没有，这次没有回复。可以重试。");
+    expect(externalFailureText(agent, failed("agent_lost"))).toBe("和 Claude Code 的连接断了，不知道 小助手 回完没有，这次没有回复。可以重试。");
     expect(externalFailureText(agent, failed("agent_error"))).toBe("Claude Code 出错了，这次没有回复。可以重试。");
     expect(externalFailureText(agent, failed("agent_config"))).toBe("Claude Code 的设置有问题，这次没有回复。请检查电脑上的 Claude Code。");
     // 可以重试 only where 重试 is offered: a run that is not retryable says no such thing (fix round 1, finding 12).
@@ -189,12 +188,12 @@ describe("the company line (§3.5, §8.3) in the notices that carry it", () => {
 
   it("member_joined of an external Agent: the sentence, then the line naming its company", () => {
     const [m] = groupOf([notice(G1, 1, "小安邀请安的助手加入了群聊", { event: "member_joined", actorId: ANN, principalId: OAG, external: { agentId: OAG, product: "claude_code", processor: "Anthropic" } })], [annbot]);
-    expect(m.text).toBe("小安邀请安的助手加入了群聊。安的助手 是外接的 Claude Code，它读到的内容会交给 Anthropic 处理和保存。");
+    expect(m.text).toBe("小安邀请安的助手加入了群聊。安的助手 是外接的 Claude Code，安的助手 读到的内容会交给 Anthropic 处理和保存。");
   });
 
-  it("an unreadable processor: 「{产品} 和它所用的模型服务商」", () => {
+  it("an unreadable processor: 「{产品} 背后的公司和模型服务商」", () => {
     const [m] = groupOf([notice(G1, 1, "x", { event: "member_joined", actorId: ANN, principalId: OAG, external: { agentId: OAG, product: "opencode", processor: null } })], [annbot]);
-    expect(m.text).toBe("小安邀请安的助手加入了群聊。安的助手 是外接的 OpenCode，它读到的内容会交给 OpenCode 和它所用的模型服务商 处理和保存。");
+    expect(m.text).toBe("小安邀请安的助手加入了群聊。安的助手 是外接的 OpenCode，安的助手 读到的内容会交给 OpenCode 背后的公司和模型服务商 处理和保存。");
   });
 
   it("an in-site member_joined is unchanged; a malformed `external` adds nothing", () => {
@@ -211,7 +210,7 @@ describe("the company line (§3.5, §8.3) in the notices that carry it", () => {
 
   it("external_processor (the company changed; a later joiner's first open): the line with the company now", () => {
     const [m] = groupOf([notice(G1, 1, "x", { event: "external_processor", actorId: OAG, agentId: OAG, external: { agentId: OAG, product: "hermes", processor: "Nous Research" } })], [annbot]);
-    expect(m).toMatchObject({ text: "安的助手 是外接的 Hermes Agent，它读到的内容会交给 Nous Research 处理和保存。" });
+    expect(m).toMatchObject({ text: "安的助手 是外接的 Hermes Agent，安的助手 读到的内容会交给 Nous Research 处理和保存。" });
     expect(m.hidden).toBeUndefined();
   });
 
@@ -224,7 +223,7 @@ describe("the company line (§3.5, §8.3) in the notices that carry it", () => {
       [annbot],
     );
     expect(inSite.hidden).toBe(true);
-    expect(external.text).toBe("安的助手 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。");
+    expect(external.text).toBe("安的助手 是外接的 Codex，安的助手 读到的内容会交给 OpenAI 处理和保存。");
   });
 });
 
@@ -319,11 +318,21 @@ describe("the copy", () => {
     expect(EXTERNAL_COPY.mark("Codex")).toBe("外接 · Codex");
     expect(EXTERNAL_COPY.repliedBy("小安", "Codex")).toBe("由 小安 自己的 Codex 回复");
     expect(EXTERNAL_COPY.asleep("小助手")).toBe("电脑睡眠或关机时，小助手 不在线。");
-    expect(EXTERNAL_COPY.billingMismatch("Codex")).toBe("检测到 Codex 正在用订阅登录，别人找它会先给你留言，直到改用 key。");
+    expect(EXTERNAL_COPY.billingMismatch("Codex", "小助手")).toBe("检测到 Codex 正在用订阅登录，别人找 小助手 会先给你留言，直到改用 key。");
   });
 
-  it("the 仅主人 line is the service's own (agents/external/waiting.ts WAITING_COPY.ownerOnly), word for word", () => {
-    const service = readFileSync(new URL("../../service/src/agents/external/waiting.ts", import.meta.url), "utf8");
-    expect(service).toContain(`ownerOnly: "${EXTERNAL_COPY.ownerOnly}"`);
+  it("the 仅主人 line is §4.5's, the Agent by its name where the service's own says 「它」 (review #32)", () => {
+    expect(EXTERNAL_COPY.ownerOnly("小助手")).toBe("暂时只回复主人：还没能确认 小助手 不会读到你电脑上的私人设置。");
+  });
+
+  it("no line of the reduced form, the company or a failure calls the Agent 「它」 (review #32)", () => {
+    const lines = [
+      EXTERNAL_COPY.ownerOnly("小助手"),
+      EXTERNAL_COPY.company("小助手", "Claude Code", null),
+      EXTERNAL_COPY.company("小助手", "Claude Code", "Anthropic"),
+      EXTERNAL_COPY.billingMismatch("Claude Code", "小助手"),
+      ...Object.values(EXTERNAL_COPY.failed).map((line) => line("小助手", "Claude Code")),
+    ];
+    for (const line of lines) expect([line, line.includes("它")]).toEqual([line, false]);
   });
 });

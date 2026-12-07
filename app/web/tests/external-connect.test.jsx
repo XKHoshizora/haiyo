@@ -319,8 +319,12 @@ describe("the profile, what it may answer, the notice, the test turn", () => {
     // (No billing question: Claude Code is offered on a subscription only in this version.)
     expect(text()).not.toContain("用什么付费");
     expect(text()).toContain("仅主人");
-    expect(text()).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
+    expect(text()).toContain("暂时只回复主人：还没能确认 代码助手 不会读到你电脑上的私人设置。");
     expect(text()).toContain(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic"));
+    // (Said plainly: who can make it speak, and who reads its reply in a group — and that others' words there go with it.)
+    expect(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic")).toContain("只有你能让 代码助手 回复");
+    expect(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic")).toContain("群里的人都能看到");
+    expect(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic")).not.toContain("只回复你");
     press("下一步");
     await until(() => expect(text()).toContain(CONNECT_COPY.connected("代码助手", "Claude Code", "Anthropic")));
     expect(d.sent.some(([k]) => k === "create")).toBe(false);
@@ -345,8 +349,7 @@ describe("the profile, what it may answer, the notice, the test turn", () => {
     await toPaired(d);
     await fillProfile();
     await until(() => expect(text()).toContain("能回复谁"));
-    const formStep = text().replace(CONNECT_COPY.ownerOnlyLine, "");
-    expect(formStep).not.toContain("它");
+    expect(text()).not.toContain("它");
     press("下一步");
     await until(() => expect(text()).toContain("代码助手 由你自己的 Claude Code 回复"));
     expect(text()).not.toContain("它");
