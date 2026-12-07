@@ -4157,6 +4157,9 @@ export class DbAgentPort implements AgentPort {
       actOnTriggered(triggered, { announce: (called) => this.announce(called), log: this.deps.log, interrupt: (ids) => this.interruptRuns(ids), tell: (told) => this.actOnTold(told) });
       if (!duplicate) this.deps.proactive?.cancelled(run.conversationId);
       if (turn) await this.afterErrand({ errandId: turn.errandId, queued: turn.queued });
+      // (Wiring EI-9) Each 留言 this answer answered: its caller's own message pushed to them again, its receipt now cleared — 已回复 without
+      // a reload. To that caller alone (rendered for them), ids and a seq only.
+      for (const r of tx.posted.receiptsChanged ?? []) this.deps.realtime.pushRefused(r.conversationId, r.readerId, r.seq);
     }
     if (tx.recorded) await this.afterRecorded(run, tx.recorded, { leftOut: null, social: tx.recorded.social === true });
     if (tx.deferTake && endAs) await this.consumeIdle([{ agentId: run.agentId, conversationId: run.conversationId }]);
