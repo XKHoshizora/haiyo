@@ -533,7 +533,7 @@ export class ExternalHub implements HubControl {
    * serves no other live Agent. The database is the caller's (its `revoked_at`, generation, the Agent's row): every fence reads it, so a
    * frame of the old socket is stale from the caller's commit. Never ends a run: the caller does, or the sweep at its lease (`agent_lost`).
    */
-  async revoke(connectionId: string, o: { agentId?: string } = {}): Promise<void> {
+  async revoke(connectionId: string, o: { agentId?: string; offers?: readonly string[] } = {}): Promise<void> {
     const { agentId } = o;
     const serves =
       agentId === undefined
@@ -546,17 +546,22 @@ export class ExternalHub implements HubControl {
             )
           ).rowCount ?? 0;
     const whole = agentId === undefined || serves === 0;
-    // Its running runs: the Agent's (by its id: a re-pair may have moved its row to another connection already), else the connection's.
-    const { rows } = await this.deps.db.query<{ offer_id: string }>(
-      `select r.offer_id::text as offer_id from agent_runs r
-        where r.producer = 'external' and r.status = 'running' and r.offer_id is not null
-          and (r.agent_id = $2::uuid or ($3 and r.agent_id in (select xa.agent_id from external_agents xa where xa.connection_id = $1::uuid)))
-        order by r.created_at, r.id`,
-      [connectionId, agentId ?? null, whole],
-    );
+    // The offers to cancel: those the caller read under the binding's lock (review #6: never what a replacement accepted after its
+    // commit); else its running runs now — the Agent's (by its id), or the connection's.
+    const offers =
+      o.offers ??
+      (
+        await this.deps.db.query<{ offer_id: string }>(
+          `select r.offer_id::text as offer_id from agent_runs r
+            where r.producer = 'external' and r.status = 'running' and r.offer_id is not null
+              and (r.agent_id = $2::uuid or ($3 and r.agent_id in (select xa.agent_id from external_agents xa where xa.connection_id = $1::uuid)))
+            order by r.created_at, r.id`,
+          [connectionId, agentId ?? null, whole],
+        )
+      ).rows.map((r) => r.offer_id);
     const s = this.sessions.get(connectionId);
     if (!s) return;
-    for (const r of rows) s.send({ type: "run.cancel", offerId: r.offer_id, reason: "revoked" satisfies CancelReason });
+    for (const offerId of offers) s.send({ type: "run.cancel", offerId, reason: "revoked" satisfies CancelReason });
     if (!whole) {
       const gone = this.detached.get(s) ?? new Set<string>();
       gone.add(agentId!);

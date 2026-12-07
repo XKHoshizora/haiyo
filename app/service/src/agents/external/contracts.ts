@@ -170,9 +170,11 @@ export interface HubControl {
   cancel(runId: string, why: CancelReason): void;
   /**
    * The connection is no longer one: its socket closed (`CLOSE_REVOKED`), its running runs told `run.cancel {revoked}`. With `agentId`,
-   * only that Agent is detached and its runs cancelled; the socket stays while the connection serves another Agent.
+   * only that Agent is detached and its runs cancelled; the socket stays while the connection serves another Agent. With `offers`: the
+   * offers to cancel are exactly these — what ran on the connection as the caller read it under the binding's lock (review #6: never a run
+   * a replacement connection accepted after that commit); without, the running runs found now.
    */
-  revoke(connectionId: string, o?: { agentId?: string }): Promise<void>;
+  revoke(connectionId: string, o?: { agentId?: string; offers?: readonly string[] }): Promise<void>;
   /** A run was queued: offered now on the live sockets (X2), not at the next sweep. Never throws; without a socket, nothing. */
   wake(): void;
 }

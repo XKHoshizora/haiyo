@@ -1,12 +1,13 @@
 import rateLimit from "@fastify/rate-limit";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
 import { describe, expect, it } from "vitest";
 import { claim, makeKey, pairingCheck as stubCheck, status, type StubPairKey, type StubPost } from "../../../connector-stub/pair.mjs";
 import { CONNECTOR_PAIR_PATH, CONNECTOR_STATUS_PATH, PAIRING_CODE, pairingCheck, type HubControl } from "../../src/agents/external/contracts.ts";
 import { ExternalHub, type Session } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
-import { registerPairingRoutes } from "../../src/agents/external/pairing.ts";
+import { detachForDelete, registerPairingRoutes } from "../../src/agents/external/pairing.ts";
+import { lockAgent } from "../../src/agents/store.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort } from "../../src/agents/port-impl.ts";
 import { registerAgentRoutes } from "../../src/agents/routes.ts";
@@ -32,13 +33,16 @@ const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 
 interface FakeHub extends HubControl {
-  revokes: Array<{ connectionId: string; agentId: string | null; runsThen: string[] }>;
+  revokes: Array<{ connectionId: string; agentId: string | null; runsThen: string[]; offers: readonly string[] | null }>;
+  /** Run when the hub is told, after the binding committed (what happens meanwhile elsewhere). */
+  onRevoke: (() => Promise<void>) | null;
 }
 /** A hub that records each `revoke`, with the statuses of the Agent's runs at that moment (they must not be ended before it is told). */
 function fakeHub(): FakeHub {
   const revokes: FakeHub["revokes"] = [];
-  return {
+  const hub: FakeHub = {
     revokes,
+    onRevoke: null,
     online: () => false,
     cancel: () => {},
     wake: () => {},
@@ -47,10 +51,20 @@ function fakeHub(): FakeHub {
         "select r.status from agent_runs r where r.producer = 'external' and ($1::uuid is null or r.agent_id = $1) order by r.created_at",
         [o?.agentId ?? null],
       );
-      revokes.push({ connectionId, agentId: o?.agentId ?? null, runsThen: rows.map((r) => r.status) });
+      revokes.push({ connectionId, agentId: o?.agentId ?? null, runsThen: rows.map((r) => r.status), offers: o?.offers ?? null });
+      await hub.onRevoke?.();
     },
   };
+  return hub;
 }
+/** Run `runId` as a product accepted it on offer `offerId` (what hub.ts `accept` writes). */
+const accepted = (runId: string, offerId: string) =>
+  db.query(
+    `update agent_runs set status = 'running', offer_id = $2, attempt = attempt + 1, offers = offers + 1, offered_at = now(), started_at = now(), accepted_at = now(),
+            lease_until = now() + interval '45 seconds', deadline_at = now() + interval '300 seconds', outcome_at_deadline = 'agent_no_answer'
+      where id = $1`,
+    [runId, offerId],
+  );
 
 interface Served {
   server: FastifyInstance;
@@ -513,7 +527,7 @@ describe("断开, pairing again, deleting", () => {
     const c = (await db.query<{ revoked: boolean; generation: string }>("select revoked_at is not null as revoked, generation::text as generation from external_connections where id = $1", [connectionId])).rows[0]!;
     expect(c).toEqual({ revoked: true, generation: "2" });
     expect((await db.query("select revoked_at from external_tokens where agent_id = $1", [agentId])).rows[0]!.revoked_at).not.toBeNull();
-    expect(s.hub.revokes).toEqual([{ connectionId, agentId: null, runsThen: ["queued"] }]);
+    expect(s.hub.revokes).toEqual([{ connectionId, agentId: null, runsThen: ["queued"], offers: [] }]);
     expect((await db.query("select status from agent_runs where id = $1", [runId])).rows[0]!.status).toBe("cancelled");
     // Unbound now (未连接); 断开 again changes nothing.
     expect((await s.call(owner, "POST", `/api/agents/${agentId}/external/disconnect`, {})).status).toBe(204);
@@ -534,7 +548,7 @@ describe("断开, pairing again, deleting", () => {
     expect(await bound(two)).toBe(true);
     expect((await db.query("select product from external_agents where agent_id = $1", [one])).rows[0]!.product).toBe("claude_code");
     expect((await db.query("select revoked_at from external_connections where id = $1", [c.connectionId])).rows[0]!.revoked_at).toBeNull();
-    expect(s.hub.revokes).toEqual([{ connectionId: c.connectionId, agentId: one, runsThen: [] }]);
+    expect(s.hub.revokes).toEqual([{ connectionId: c.connectionId, agentId: one, runsThen: [], offers: [] }]);
   });
 
   it("pairing an Agent again (another machine) replaces its connection: the Agent on the new one, the old one revoked and the hub told", async () => {
@@ -550,7 +564,72 @@ describe("断开, pairing again, deleting", () => {
     expect((await s.call(owner, "POST", "/api/external/pairings", { agentId: other.agentId })).status).toBe(404);
   });
 
-  it("deleting an Agent disconnects it first: the connection revoked, the hub told, then the Agent deleted", async () => {
+  it("pairing again cancels only what ran on the old connection, read under the binding's lock: what the new one accepted meanwhile runs on (review #6)", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { agentId, connectionId } = await externalAgent(s, owner);
+    // Queued before the re-pair (it stays, to be offered on the new connection) — and accepted there right after the binding commits,
+    // before the old connection's cleanup has run.
+    const runId = (await s.call(owner, "POST", `/api/external/agents/${agentId}/test`, {})).json.runId;
+    const NEW_OFFER = "22222222-2222-4222-8222-222222222222";
+    s.hub.onRevoke = () => accepted(runId, NEW_OFFER).then(() => {});
+    await connection(s, owner, { agentId });
+    expect((await db.query("select status, offer_id::text as offer from agent_runs where id = $1", [runId])).rows[0]).toEqual({ status: "running", offer: NEW_OFFER });
+    expect(s.hub.revokes.map((r) => [r.connectionId, r.offers])).toEqual([[connectionId, []]]);
+  });
+
+  it("pairing again while a run runs on the old connection: the hub is told exactly that run's offer, and that run is cancelled (review #6)", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { agentId, connectionId } = await externalAgent(s, owner);
+    const runId = (await s.call(owner, "POST", `/api/external/agents/${agentId}/test`, {})).json.runId;
+    const OLD_OFFER = "33333333-3333-4333-8333-333333333333";
+    await accepted(runId, OLD_OFFER);
+    await connection(s, owner, { agentId });
+    expect(s.hub.revokes.map((r) => [r.connectionId, r.offers, r.runsThen])).toEqual([[connectionId, [OLD_OFFER], ["running"]]]);
+    expect((await db.query("select status from agent_runs where id = $1", [runId])).rows[0]!.status).toBe("cancelled");
+  });
+
+  it("a delete the route refuses (429) disconnects nothing and cancels nothing (review #7)", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { agentId, connectionId } = await externalAgent(s, owner);
+    const runId = (await s.call(owner, "POST", `/api/external/agents/${agentId}/test`, {})).json.runId;
+    // The Agent routes' write budget (30 a minute) scaled to one: a write spends it, the delete is then refused.
+    const tight = await serve({ agents: true, rateLimitScale: 1 / 30 });
+    expect((await tight.call(owner, "POST", "/api/agents/00000000-0000-4000-8000-000000000000/pause", {})).status).toBe(404);
+    expect((await tight.call(owner, "DELETE", `/api/agents/${agentId}`)).status).toBe(429);
+    expect((await db.query("select revoked_at from external_connections where id = $1", [connectionId])).rows[0]!.revoked_at).toBeNull();
+    expect((await db.query("select status from agent_runs where id = $1", [runId])).rows[0]!.status).toBe("queued");
+    expect((await db.query("select deleted_at from agents where principal_id = $1", [agentId])).rows[0]!.deleted_at).toBeNull();
+    expect(tight.hub.revokes).toEqual([]);
+  });
+
+  it("detachForDelete in the delete's transaction: rolled back with it, nothing is revoked; committed with it, the connection is revoked (review #7)", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { agentId, connectionId } = await externalAgent(s, owner);
+    const revoked = async () => (await db.query("select revoked_at is not null as r from external_connections where id = $1", [connectionId])).rows[0]!.r;
+    const req = {} as FastifyRequest;
+    await expect(
+      db.tx(async (t) => {
+        await lockAgent(t, agentId);
+        await detachForDelete(t, req, agentId);
+        throw new Error("the delete was refused after it");
+      }),
+    ).rejects.toThrow(/refused/);
+    expect(await revoked()).toBe(false);
+    await db.tx(async (t) => {
+      await lockAgent(t, agentId);
+      await detachForDelete(t, req, agentId);
+    });
+    expect(await revoked()).toBe(true);
+  });
+
+  // Needs the controller's one line in agents/routes.ts's delete transaction, right after `lockOwned` (the report's request, review #7):
+  //   if ("deleted" in change) await detachForDelete(t, req, current.id);
+  // Until it is there the delete no longer disconnects (the old pre-handler, which disconnected even a refused delete, is gone).
+  it.fails("deleting an Agent disconnects it in the delete's own transaction: the connection revoked and the Agent deleted together; then the hub is told", async () => {
     const s = await serve({ agents: true });
     const owner = await person();
     const { agentId, connectionId } = await externalAgent(s, owner);

@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from "node:crypto";
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { MICRO_PER_POINT } from "../../accounts/store.ts";
@@ -63,8 +63,9 @@ import { signedBy } from "./socket.ts";
  * 断开 (§2.2): the Agent detached under its locks — its connection revoked (generation raised) when it serves no other Agent, else the
  * Agent alone moved onto a revoked copy of it (unbound, its product and mark kept) — and its tokens void; after commit the hub is told
  * (`HubControl.revoke`: the socket closed or the Agent detached, `run.cancel {revoked}` to its running runs), and only then are the
- * Agent's active runs ended, `cancelled`, through the port's one external end. Pairing an Agent again replaces its connection the same
- * way (its queued runs stay, to be offered on the new one). Deleting an Agent is 断开 first (`preHandler` of `DELETE /api/agents/:id`).
+ * Agent's runs read under the binding's lock ended, `cancelled`, through the port's one external end (review #6). Pairing an Agent again
+ * replaces its connection the same way (its queued runs stay, to be offered on the new one). Deleting an Agent is 断开 first, in the
+ * delete's own transaction (`detachForDelete`, called by `DELETE /api/agents/:id`; review #7).
  *
  * THE SWITCH (`config.externalSwitch`): off, no new code, claim, 确认 or external Agent — each a plain sentence; what exists runs on.
  *
@@ -143,22 +144,41 @@ function viewOf(code: string, p: PairingRow): OwnerPairingView {
 
 const sameProducts = (a: readonly string[] | null, b: readonly string[]): boolean => a !== null && a.length === b.length && a.every((x, i) => x === b[i]);
 
+/** A run of the Agent's as the detaching transaction read it: what is cancelled after commit, and only while it is still so. */
+interface TakenRun {
+  id: string;
+  ownerId: string;
+  conversationId: string;
+  status: "queued" | "running";
+  offerId: string | null;
+}
+
 /**
- * What a 断开 or a re-pair took away from an Agent, for after commit: the connection it left, and whether that connection still serves
- * another Agent (then the hub detaches this one only).
+ * What a 断开 or a re-pair took away from an Agent, for after commit: the connection it left, whether that connection still serves
+ * another Agent (then the hub detaches this one only), and the Agent's runs (`from` those statuses) as they stood under the binding's
+ * lock — the old connection's, never one a replacement accepts after the commit (review #6).
  */
 interface Detached {
   agentId: string;
   connectionId: string;
   shared: boolean;
+  runs: TakenRun[];
 }
 
 /**
- * Detaches Agent `agentId` (its `external_agents` row locked by the caller, `connectionId` its connection) from that connection, in the
- * caller's transaction: the connection revoked and its generation raised when no other Agent is on it; else the Agent alone moved onto a
- * revoked copy (`to`: or onto connection `to`, a re-pair). The Agent's tokens are void either way (§2.2).
+ * Detaches Agent `agentId` (its `external_agents` row AND its connection's row locked `for update` by the caller, `connectionId` its
+ * connection) from that connection, in the caller's transaction: the connection revoked and its generation raised when no other Agent is
+ * on it; else the Agent alone moved onto a revoked copy (`to`: or onto connection `to`, a re-pair). The Agent's tokens are void either way
+ * (§2.2). Its runs `from` those statuses are read here, under those locks (an acceptance takes the connection `for share` first: none is
+ * accepted on the old connection meanwhile) — what is cancelled after commit.
  */
-async function detach(t: Tx, agentId: string, connectionId: string, to: string | null): Promise<Detached> {
+async function detach(t: Tx, agentId: string, connectionId: string, to: string | null, from: ReadonlyArray<"queued" | "running">): Promise<Detached> {
+  const taken = await t.query<{ id: string; owner_id: string; conversation_id: string; status: "queued" | "running"; offer_id: string | null }>(
+    `select id, owner_id, conversation_id, status, offer_id::text as offer_id from agent_runs
+      where agent_id = $1 and producer = 'external' and status = any($2::text[]) order by created_at, id`,
+    [agentId, [...from]],
+  );
+  const runs = taken.rows.map((r) => ({ id: r.id, ownerId: r.owner_id, conversationId: r.conversation_id, status: r.status, offerId: r.offer_id }));
   const shared =
     ((await t.query("select 1 from external_agents where connection_id = $1 and agent_id <> $2 limit 1", [connectionId, agentId])).rowCount ?? 0) > 0;
   let target = to;
@@ -177,7 +197,34 @@ async function detach(t: Tx, agentId: string, connectionId: string, to: string |
     await t.query("update external_connections set revoked_at = now(), generation = generation + 1, updated_at = now() where id = $1 and revoked_at is null", [connectionId]);
   }
   await t.query("update external_tokens set revoked_at = now() where agent_id = $1 and revoked_at is null", [agentId]);
-  return { agentId, connectionId, shared };
+  return { agentId, connectionId, shared, runs };
+}
+
+/** Agent `agentId`'s connection, locked `for update` with its `external_agents` row (after the Agent's own lock: the service's order). */
+async function lockBinding(t: Tx, agentId: string): Promise<{ connection_id: string; revoked: boolean } | undefined> {
+  const { rows } = await t.query<{ connection_id: string; revoked: boolean }>(
+    `select xa.connection_id, xc.revoked_at is not null as revoked
+       from external_agents xa join external_connections xc on xc.id = xa.connection_id
+      where xa.agent_id = $1 for update of xa, xc`,
+    [agentId],
+  );
+  return rows[0];
+}
+
+/** The deletes that detached an Agent in their transaction (`detachForDelete`), for the hub and the runs once the delete answered. */
+const deleting = new WeakMap<FastifyRequest, Detached>();
+
+/**
+ * DELETING AN AGENT IS 断开 FIRST (wiring §1), in THE DELETE'S OWN TRANSACTION (review #7): called by `DELETE /api/agents/:id`
+ * (agents/routes.ts) after its own checks and with the Agent locked (`lockOwned`), before its runs are touched — so a delete the route
+ * refuses (429, 404…) or rolls back disconnects nothing, and one that commits is detached with it. A bound external Agent is detached
+ * as by 断开; anything else (an in-site Agent, one unbound already) is left as it is. After the delete answered 2xx, the hub is told and
+ * the runs read here are cancelled (this file's `onSend` hook — registered with the pairing routes).
+ */
+export async function detachForDelete(t: Tx, req: FastifyRequest, agentId: string): Promise<void> {
+  const x = await lockBinding(t, agentId);
+  if (!x || x.revoked) return;
+  deleting.set(req, await detach(t, agentId, x.connection_id, null, ["queued", "running"]));
 }
 
 export interface PairingDeps {
@@ -202,18 +249,18 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
   const empty = z.object({});
 
   /**
-   * After a 断开 or a re-pair committed: the hub told FIRST (it finds the Agent's running runs to cancel), then the Agent's active runs —
-   * `from` those statuses — ended `cancelled` through the port's one external end.
+   * After a 断开, a re-pair or a delete committed: the hub told FIRST — exactly the offers that ran on the old connection, as the detaching
+   * transaction read them (review #6) — then those runs ended `cancelled` through the port's one external end, each only while it is
+   * still as it was read (its status and offer, under its lock): never a run accepted, re-offered or ended since.
    */
-  async function afterDetach(d: Detached | null, agentId: string, from: ReadonlyArray<"queued" | "running">): Promise<void> {
-    if (d !== null && o.hub !== null) await o.hub.revoke(d.connectionId, d.shared ? { agentId: d.agentId } : undefined);
-    const { rows } = await db.query<{ id: string; owner_id: string; conversation_id: string; status: "queued" | "running" }>(
-      "select id, owner_id, conversation_id, status from agent_runs where agent_id = $1 and producer = 'external' and status = any($2::text[]) order by created_at, id",
-      [agentId, [...from]],
-    );
-    for (const r of rows) {
-      const run: RunTicket = { id: r.id, agentId, ownerId: r.owner_id, conversationId: r.conversation_id };
-      await app.agentPort.endExternalRun(run, { status: "cancelled" }, r.status);
+  async function afterDetach(d: Detached): Promise<void> {
+    const offers = d.runs.filter((r) => r.status === "running" && r.offerId !== null).map((r) => r.offerId!);
+    if (o.hub !== null) await o.hub.revoke(d.connectionId, d.shared ? { agentId: d.agentId, offers } : { offers });
+    for (const r of d.runs) {
+      const run: RunTicket = { id: r.id, agentId: d.agentId, ownerId: r.ownerId, conversationId: r.conversationId };
+      const still = async (t: Tx): Promise<boolean> =>
+        ((await t.query("select 1 from agent_runs where id = $1 and status = $2 and offer_id is not distinct from $3::uuid", [r.id, r.status, r.offerId])).rowCount ?? 0) > 0;
+      await app.agentPort.endExternalRun(run, { status: "cancelled" }, r.status, still);
     }
   }
 
@@ -222,20 +269,13 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
     const d = await db.tx(async (t) => {
       if (!(await readOwnedAgent(t, ownerId, agentId))) throw notFound();
       await lockAgent(t, agentId);
-      const x = (
-        await t.query<{ connection_id: string; revoked: boolean }>(
-          `select xa.connection_id, xc.revoked_at is not null as revoked
-             from external_agents xa join external_connections xc on xc.id = xa.connection_id
-            where xa.agent_id = $1 for update of xa, xc`,
-          [agentId],
-        )
-      ).rows[0];
+      const x = await lockBinding(t, agentId);
       if (!x) throw notFound();
       // Already unbound: nothing to take away (断开 again changes nothing).
       if (x.revoked) return null;
-      return detach(t, agentId, x.connection_id, null);
+      return detach(t, agentId, x.connection_id, null, ["queued", "running"]);
     });
-    await afterDetach(d, agentId, ["queued", "running"]);
+    if (d !== null) await afterDetach(d);
   }
 
   // ───────── the owner's side
@@ -307,23 +347,19 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
       let detached: Detached | null = null;
       if (agent !== null) {
         // Pairing again replaces the Agent's connection (wiring §1): the Agent onto the new one, the old one revoked unless it serves another.
-        const old = (
-          await t.query<{ connection_id: string; revoked: boolean }>(
-            `select xa.connection_id, xc.revoked_at is not null as revoked
-               from external_agents xa join external_connections xc on xc.id = xa.connection_id where xa.agent_id = $1 for update of xa, xc`,
-            [agent.id],
-          )
-        ).rows[0];
+        // Its queued runs stay, to be offered on the new connection; what runs on the old one now is read here, under the binding's lock.
+        const old = await lockBinding(t, agent.id);
         if (!old) throw new Error("external pairing: an Agent paired again has no connection row");
-        const d = await detach(t, agent.id, old.connection_id, connectionId);
+        const d = await detach(t, agent.id, old.connection_id, connectionId, ["running"]);
         detached = old.revoked ? null : d;
       }
       const view = await pairingOf(t, code);
-      return { view: viewOf(code, view!), detached, agentId: agent?.id ?? null };
+      return { view: viewOf(code, view!), detached };
     });
     if (done === null) throw codeGone();
-    // Its queued runs stay, to be offered on the new connection; what ran on the old one is cancelled once the hub is told.
-    if (done.agentId !== null) await afterDetach(done.detached, done.agentId, ["running"]);
+    // What ran on the old connection is cancelled once the hub is told — that alone: the new connection may already have accepted the
+    // queued runs (review #6).
+    if (done.detached !== null) await afterDetach(done.detached);
     return done.view;
   });
 
@@ -492,17 +528,17 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
     return reply.code(204).send();
   });
 
-  // Deleting an Agent is 断开 first (wiring §1): before the delete route's own work, the owner's bound external Agent is disconnected.
-  app.addHook("preHandler", async (req) => {
-    if (req.method !== "DELETE" || req.routeOptions.url !== "/api/agents/:id") return;
-    const id = (req.params as { id?: unknown }).id;
-    if (typeof id !== "string") return;
-    const me = await requirePrincipal(req);
-    const bound = await db.query(
-      `select 1 from external_agents xa join principals p on p.id = xa.agent_id join external_connections xc on xc.id = xa.connection_id
-        where xa.agent_id = $1 and p.owner_id = $2 and xc.revoked_at is null`,
-      [id, me.id],
-    );
-    if ((bound.rowCount ?? 0) > 0) await disconnect(me.id, id);
+  // Deleting an Agent is 断开 first (wiring §1), in the delete's own transaction (`detachForDelete`, review #7): once that delete has
+  // answered 2xx — it committed — the hub is told and the runs it read are cancelled. Never for a delete refused or rolled back.
+  app.addHook("onSend", async (req, reply, payload) => {
+    const d = deleting.get(req);
+    if (d === undefined) return payload;
+    deleting.delete(req);
+    if (reply.statusCode >= 200 && reply.statusCode < 300) {
+      await afterDetach(d).catch(() =>
+        req.log.error({ agentId: d.agentId, code: "external_detach_after_delete" }, "a deleted external Agent's runs could not be stopped now; their leases end them"),
+      );
+    }
+    return payload;
   });
 }
