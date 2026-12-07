@@ -1704,6 +1704,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         after: (res) => setModel({ ...applyModels(getModel(), res), ...(res && typeof res === "object" ? { externalAvailable: res.external === true } : {}) }),
         text: commonErrorText,
       }),
+    /**
+     * Whether the site said external Agents are on, as the last read of its models held it (`externalAvailable`); false before any. (A
+     * reader of the model's own field while the view model does not carry it: the page re-renders on every model change, so it is current.)
+     */
+    externalOn: () => getModel().externalAvailable === true,
   };
 
   const actions = {
