@@ -228,6 +228,31 @@ describe("(3) the machine's name and the same six digits; 确认 sends them", ()
     expect(d.sent.filter(([k]) => k === "confirm")).toHaveLength(2);
   });
 
+  it("a 确认 whose answer was lost (it bound, the response dropped): the pairing is read once, and confirmed it goes on — never a second 确认", async () => {
+    for (const lostAnswer of [new TypeError("Failed to fetch"), refused("internal", 502)]) {
+      const d = double();
+      d.routes.confirm = async (code, body) => {
+        d.sent.push(["confirm", code, body]);
+        // (The service bound it; what came back never arrived.)
+        d.routes.pairing = async (c) => (d.sent.push(["pairing", c]), confirmed);
+        throw lostAnswer;
+      };
+      openCard(d);
+      press("Claude Code");
+      await until(() => expect(text()).toContain("电脑上显示的是"));
+      press("确认");
+      await until(() => expect(page().querySelector("form")).not.toBeNull());
+      expect(d.sent.filter(([k]) => k === "confirm")).toHaveLength(1);
+      expect(text()).not.toContain(CONNECT_COPY.confirmRefused);
+      await fillProfile();
+      await until(() => expect(text()).toContain("能回复谁"));
+      press("下一步");
+      press("知道了");
+      await until(() => expect(d.sent.find(([k]) => k === "create")?.[1].connectionId).toBe(CONN));
+      cleanup();
+    }
+  });
+
   it("a code claimed twice (void) says so and offers a new one", async () => {
     const d = openCard(double({ views: [open, { state: "void", claim: null, connectionId: null }] }));
     press("Claude Code");

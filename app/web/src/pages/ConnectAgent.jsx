@@ -213,21 +213,27 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
     setBusy(true);
     setLine(null);
     const { code } = pairing;
+    /** The connection the pairing was confirmed with, as it stands now (`OwnerPairingView.connectionId`), else null. */
+    const confirmedAs = async () => {
+      const view = await routes.pairing(code);
+      return view?.state === "confirmed" && typeof view.connectionId === "string" ? view.connectionId : null;
+    };
+    // Reported even if unmounted meanwhile, so a re-pair still updates the store.
+    const paired = (connectionId) => onPaired({ connectionId, machine: claim.machine, os: claim.os });
     try {
       const answer = await routes.confirm(code, { check: claim.check });
-      // The connection made: 确认's answer if it carries it, else the pairing as it stands now (`OwnerPairingView.connectionId`).
-      let connectionId = typeof answer?.connectionId === "string" ? answer.connectionId : null;
-      if (connectionId === null) {
-        const view = await routes.pairing(code);
-        connectionId = view?.state === "confirmed" && typeof view.connectionId === "string" ? view.connectionId : null;
-      }
+      // The connection made: 确认's answer if it carries it, else the pairing as it stands now.
+      const connectionId = typeof answer?.connectionId === "string" ? answer.connectionId : await confirmedAs();
       if (connectionId === null) {
         if (alive.current) lost(CONNECT_COPY.confirmRefused);
         return;
       }
-      // Reported even if unmounted meanwhile, so a re-pair still updates the store.
-      onPaired({ connectionId, machine: claim.machine, os: claim.os });
+      paired(connectionId);
     } catch (err) {
+      // 确认 may have bound with its answer lost on the way (a dropped connection, a proxy's error): the pairing is read once, and if it is
+      // confirmed the card goes on — a second 确认 would be refused, the code being spent (review #8).
+      const connectionId = await confirmedAs().catch(() => null);
+      if (connectionId !== null) return paired(connectionId);
       if (!alive.current) return;
       // A refused 确认 (a wrong check, another session, expired, claimed twice — all refused alike, and the code is void with it): a new code.
       // Anything else (the network, the service): said, the claim kept, 确认 can be pressed again.
