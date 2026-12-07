@@ -219,7 +219,10 @@ export function personClosedText(close, n, banner = false) {
   if (typeof close === "string" && close !== "closed" && Object.hasOwn(LINES, close)) return LINES[close](n);
   return BANNER_ENDED;
 }
-/** P's one-tap way out (R2-9): the card closes at once, with 撤销 for a few seconds; then A reads 「{P} 没有回答。」. */
+/**
+ * P's one-tap way out (R2-9), offered while the card is open: it closes at once, with 撤销 for a few seconds; then A reads 「{P} 没有回答。」
+ * (or, when P had replied, 「{P} 结束了这次提问。」 — one life §6).
+ */
 export const DECLINE = "不回答";
 /** The card while that 不回答 can still be taken back, and the way back. */
 export const DECLINED_HERE = "已选择不回答";
@@ -228,7 +231,7 @@ export const UNDO_DECLINE = "撤销";
 export const REPLY_THIS = "回复这个问题";
 /** A's card's second line for a friend: the handle in visible text, then 好友. */
 export const personWhose = (n) => (n.yHandle ? `@${n.yHandle} · ${PERSON_WHOSE}` : PERSON_WHOSE);
-/** A closed card (answered and settled, declined, expired, ended by A, unreachable) and a reply refused `errand_closed` (R2-1). */
+/** A closed card (`close` set, or its time passed: one life §6) and a reply refused `errand_closed` (R2-1). */
 export const QUESTION_ENDED = "这个问题已经结束";
 /** The composer's chip while the card is open (R2-1), and its × (by name, for a screen reader). */
 export const replyChip = (n) => `回复 ${n.a} 的问题`;

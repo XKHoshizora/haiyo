@@ -219,7 +219,7 @@ describe("2. no_reply: past the lifetime with no reply of P's", () => {
     expect(await errandRow(late.id)).toMatchObject({ state: "ended", end_cause: "no_reply" });
   });
 
-  test("with replies, unsettled at the lifetime: the thread's expiry (settled by the far fuse), X's final only, A reads fuse_hours; nothing for P", async () => {
+  test("with replies, open at its deadline: closed expired with no line (A reads 已办完 from `close`), X's final only; nothing for P", async () => {
     const { id, s } = await openCard();
     await reply(id, s);
     await loseRuns(id);

@@ -12,7 +12,7 @@ import { personReachSql } from "./person-reach.ts";
 import { discoverableSql } from "../social/reach.ts";
 import { BUILT, toPersonBuilt, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
-import { lockErrand, oweFinal, owePersonLate, personCloseSql, personNews, personSql, takeOwed } from "./store.ts";
+import { lockErrand, oweFinal, personCloseSql, personSql, takeOwed } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
 import type { DeliveryKind, EndCause, EndReason, ErrandCardM2, ErrandState, Fuse, LineCode, ReceivedCardM2, ReportKind, Side, VaultCardWire as FrozenVaultCardWire } from "./types.ts";
 
@@ -758,42 +758,23 @@ export async function addAsksYou(t: Tx, errandId: string, seq: number, built: Bu
  * (`CLOSING_HELD`): the obligation is in the same commit as the line, so no delivery can see one without the other. True iff the errand
  * opened and the obligations were written. The caller holds the errand's row (End: S → both Agents → the errand). None of its statements
  * — nothing written, false — until `m2Wire(built)`: as shipped End is milestone 1's.
- * An errand to a person (P5; N1, N10): no second owner — no target final, no B's line — and X's final only once the person replied.
+ * An errand to a person (one life §1, §7): never closed here — its one close (person-close.ts `closePerson`) owes X's final itself, and
+ * hands `endErrand` no `built`; a person card that never opened owes nothing. Asked of one anyway: nothing written, false.
  */
 export async function closeOpenedErrand(t: Tx, errandId: string, o: { line: TargetLineCode | null; built?: Built }): Promise<boolean> {
   const built = o.built ?? BUILT;
   if (!m2Wire(built)) return false;
-  // (An errand to a person, migration 086: its target owner is the person — no second owner's final or line, N1. Read as store.ts
-  // `personSql`, target_id = target_owner_id, so that this runs on a schema before 086 too.)
-  // (Task R1b: for a person errand, whether X's final was owed before — a card settled, answered again, closing again — and whether it is
-  // `done` now.)
-  const { rows } = await t.query<{ two: boolean; person: boolean; final?: boolean; done?: boolean }>(
+  // (Read as store.ts `personSql`, target_id = target_owner_id, so that this runs on a schema before 086 too.)
+  const { rows } = await t.query<{ two: boolean; person: boolean }>(
     `select target_owner_id <> owner_id and target_id <> target_owner_id as two, ${personSql()} as person from errands where id = $1 and opened_at is not null`,
     [errandId],
   );
-  if (rows[0]?.person === true) {
-    const more = await t.query<{ final: boolean; done: boolean }>(
-      `select exists (select 1 from errand_obligations o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'final') as final, e.state = 'done' as done
-         from errands e where e.id = $1`,
-      [errandId],
-    );
-    Object.assign(rows[0], more.rows[0]);
-  }
   const e = rows[0];
-  if (!e) return false;
+  if (!e || e.person) return false;
   // S5 K2 (S4 re-review #7): the statement that ended or settled the errand (store.ts `endErrand` / `settleErrand`) raised the card version
   // in this transaction: B's line and the closing mark the push without raising it again — one raise a commit.
   await versionRaised(t, errandId);
-  // P5 (N10): an errand to a person owes X's final only when the person replied — with no reply there is nothing to summarise, and A
-  // reads the ending's line alone. Task R1c: only when P said something no report of X's covers yet (store.ts `personNews`, asked only of
-  // a person errand: its column is 086's) — an interim or a final that told A everything is not told again. Task R1b: a card whose final
-  // was owed already (settled before, answered again) owes the news as a `late` report instead, on a settled card only (a late report
-  // never runs on an ended one: an ending of such a card is told by its line).
-  if (!e.person) await oweFinal(t, errandId, "initiator");
-  else if (await personNews(t, errandId)) {
-    if (!e.final) await oweFinal(t, errandId, "initiator");
-    else if (e.done) await owePersonLate(t, errandId);
-  }
+  await oweFinal(t, errandId, "initiator");
   if (e.two) {
     await oweFinal(t, errandId, "target");
     if (o.line !== null) await addTargetLine(t, errandId, o.line, built);
@@ -899,7 +880,7 @@ export interface WireOptions {
   errandsOn?: boolean;
   socialOn?: boolean;
   built?: Built;
-  /** Task R2 B: `ERRANDS.lifetimeHours` — a person card's `expiresAt` (absent: null). */
+  /** `ERRANDS.lifetimeHours` — a person card's `expiresAt` (absent: null). */
   lifetimeHours?: number;
 }
 

@@ -3,10 +3,12 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { lockConversation } from "../src/conversations/store.ts";
 import { createAskTool } from "../src/errands/ask.ts";
 import { saidSha256 } from "../src/errands/askback.ts";
+import { BUILT } from "../src/errands/basis.ts";
 import { deliver, storeAskNames } from "../src/errands/deliver.ts";
 import { CONTINUES_QUESTION, INTENT_QUESTION, ROUTE_QUESTION } from "../src/errands/judge.ts";
 import { postOpening, recordAccepted, type PostDeps } from "../src/errands/opening.ts";
 import { addDelivery } from "../src/errands/store.ts";
+import { sweep } from "../src/errands/sweep.ts";
 import { askPerson } from "../src/errands/to-person.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
@@ -20,12 +22,13 @@ import { scriptedGateway } from "./helpers/models.ts";
 pinToPerson();
 
 /**
- * An errand to a person, task R3 A (the third real-model run, tester's s07): ONE reply target per friend at any moment.
- *  1. The owner's reply under the report of a card that is still answerable (settled inside its lifetime) is a SUPPLEMENT on that card,
- *     reopening it — never a new card. A card really closed (ended, past its lifetime) still leads to a new card.
- *  2. A fresh named ask while a card to that friend is settled-but-answerable: the new card is made; the old one CLOSES in the
- *     transaction that posts the new opening (no line, no report for it).
- *  3. At most one answerable card per (owner, friend): where P's reply is admitted, the newest wins and an older settled one is closed.
+ * An errand to a person, task R3 A (the third real-model run, tester's s07): ONE reply target per friend at any moment — under one life
+ * (docs/design/2026-12-08-person-card-one-life.md §5, §7: this file's R3 groups replaced) by migration 086's index alone:
+ *  1. The owner's reply under the report of an OPEN card (X answered, the card still open) is a SUPPLEMENT on that card — never a new
+ *     card. A card really closed (ended by its owner, closed by its deadline) leads to a new card.
+ *  2. A fresh named ask while a card to that friend is open extends it (the same Agent) or is `busy` (another Agent of A's): never a
+ *     second card, never a supersede.
+ *  3. P replying with an old (closed) card's id never revives it.
  * Driven through the app's worker, errands service and judge seams (as errands-r2-person-card). Synthetic data.
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 2000, dailyLimit: 100_000 };
@@ -153,8 +156,6 @@ const reportsTo = async (id: string) =>
     "select m.body ->> 'text' as text from errand_deliveries d join messages m on m.id = d.message_id where d.errand_id = $1 and d.kind = 'report' order by m.seq",
     [id],
   )).rows.map((r) => r.text);
-const linesTo = async (id: string) =>
-  (await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line' order by created_at, id", [id])).rows.map((r) => r.code);
 async function cardOf(errandId: string, own = x.own): Promise<Record<string, unknown>> {
   const page = await api(app, a, "GET", `/api/conversations/${own}/messages?limit=100`);
   const m = (page.json.messages as Array<{ system?: { event: string; errandId?: string; card?: Record<string, unknown> } }>).find(
@@ -169,21 +170,21 @@ const syncOf = async (who: Actor, s: string) => {
 const lifetimeMs = () => app.deps.config.errands.lifetimeHours * 3_600_000;
 const tagOf = async (s: string, text: string) =>
   (await db.query<{ tag: string | null }>("select errand_reply_of as tag from messages where conversation_id = $1 and body ->> 'text' = $2", [s, text])).rows.map((r) => r.tag);
-/** A's person cards to 小周 that P can answer now: `open`, or `done`, inside the lifetime — the invariant counts at most one. */
+/** A's person cards to 小周 that P can answer now (one life: `open`, inside its deadline) — 086's index allows at most one. */
 const answerable = async () =>
   (await db.query<{ id: string }>(
-    `select id from errands where owner_id = $1 and target_id = $2 and target_kind = 'person' and state in ('open', 'done')
-        and opened_at + make_interval(hours => $3) > now() order by created_at`,
+    `select id from errands where owner_id = $1 and target_id = $2 and target_kind = 'person' and state = 'open'
+        and coalesce(person_last_at, opened_at) + make_interval(hours => $3) > now() order by created_at`,
     [a.id, zhou.id, app.deps.config.errands.lifetimeHours],
   )).rows.map((r) => r.id);
 
-/** A card X settled: P said yes, X's post routed `done`, X's final delivered to A (the s07 Saturday card). */
-async function settled(agent: { id: string; own: string } = x): Promise<{ id: string; s: string }> {
+/** One life (§2): the s07 Saturday card — P said yes, X's post routed `done`; the card stays OPEN, X's interim delivered to A. */
+async function answeredByX(agent: { id: string; own: string } = x): Promise<{ id: string; s: string }> {
   const card = await openCard(agent);
   await reply(card.id, card.s, "周六可以，中午来拿。");
   route = "done";
   expect(await runWith("好的，周六中午见。")).toBe(true);
-  expect((await errandRow(card.id)).state).toBe("done");
+  expect((await errandRow(card.id)).state).toBe("open");
   expect(await runWith("小周说周六中午可以来拿相机。")).toBe(true);
   expect(await reportsTo(card.id)).toHaveLength(1);
   route = "reply";
@@ -204,26 +205,52 @@ async function turn(text: string, replyToSeq?: number) {
   )).rows[0]!.id;
   return tool()({ runId, agentId: x.id, ownerId: a.id, conversationId: x.own });
 }
+/** A fresh named ask of `agent`'s to 小周 (no binding to a report), through `askPerson` itself. */
+async function namedAsk(agent: { id: string; own: string }, text: string) {
+  const seq = await db.tx(async (t) => {
+    await lockConversation(t, agent.own);
+    return Number((await insertMessage(t, agent.own, a.id, "text", { text }, `r3-named-${++txn}`)).seq);
+  });
+  const runId = (await db.query<{ id: string }>(
+    "insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, finished_at) values ('reply', 'done', $1, $2, $3, $3, 'own', 'human', now()) returning id",
+    [agent.own, agent.id, a.id],
+  )).rows[0]!.id;
+  return askPerson(
+    { db, config: app.deps.config, log },
+    {
+      ownerId: a.id,
+      agentId: agent.id,
+      personId: zhou.id,
+      ownConversationId: agent.own,
+      runId,
+      maxSeq: seq,
+      callSeqs: [seq],
+      redecide: async () => ({ outcome: "person", id: zhou.id }),
+      record: { v: 2, reason: "none", strong: true, saidSha256: saidSha256(text), turns: 1, asked: [], mapped: [], keys: [] },
+    },
+  );
+}
 const errandsOfA = async () => (await db.query<{ id: string }>("select id from errands where owner_id = $1 order by created_at", [a.id])).rows.map((r) => r.id);
 const extensionsOf = async (id: string) => (await db.query<{ revision: number }>("select revision from errand_extensions where errand_id = $1", [id])).rows;
+const sweepNow = () => sweep({ db, config: app.deps.config, log, post: async () => {}, notesPass: () => {}, built: BUILT });
 
-describe("R3 A1: the owner's reply under the report of a card still answerable is a supplement on that card", () => {
-  test("s07: Saturday settled, 「那就改到周日」 under its report → the same card, reopened, a supplement staged; no new card", async () => {
-    const sat = await settled();
+describe("one life §5: the owner's reply under the report of an open card is a supplement on that card", () => {
+  test("s07: X answered Saturday, 「那就改到周日」 under its report → the same open card, a supplement staged; no new card", async () => {
+    const sat = await answeredByX();
     const before = await errandsOfA();
     const got = await turn("那就改到周日");
-    expect(got.state).toBe("extended");
+    expect(got).toMatchObject({ state: "extended", reason: "staged" });
     expect(await errandsOfA()).toEqual(before);
     expect(await errandRow(sat.id)).toMatchObject({ state: "open" });
     expect(await extensionsOf(sat.id)).toHaveLength(1);
     expect(await answerable()).toEqual([sat.id]);
-    // A's card reads it open (the friend can answer, the supplement goes there); P's sync reads it open too.
-    expect(await cardOf(sat.id)).toMatchObject({ state: "open" });
-    expect(await syncOf(zhou, sat.s)).toMatchObject({ id: sat.id, state: "open" });
+    expect(await cardOf(sat.id)).toMatchObject({ state: "open", close: null });
+    expect(await syncOf(zhou, sat.s)).toMatchObject({ id: sat.id, state: "open", close: null });
   });
 
+  // (Kept from R3, re-pointed to an open card X answered.)
   test("quoting the report works the same: extended on that card", async () => {
-    const sat = await settled();
+    const sat = await answeredByX();
     const rep = (await db.query<{ seq: string }>(
       "select m.seq::text as seq from errand_deliveries d join messages m on m.id = d.message_id where d.errand_id = $1 and d.kind = 'report' order by m.seq desc limit 1",
       [sat.id],
@@ -232,16 +259,20 @@ describe("R3 A1: the owner's reply under the report of a card still answerable i
     expect(await errandsOfA()).toHaveLength(1);
   });
 
-  test("control: a card past its lifetime is closed — the reply under its report makes a NEW card, as today", async () => {
-    const sat = await settled();
+  // (Kept from R3, re-pointed: a card past its deadline is closed by the sweep — never `done`.)
+  test("control: a card closed by its deadline — the reply under its report makes a NEW card", async () => {
+    const sat = await answeredByX();
     await db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [sat.id, new Date(Date.now() - lifetimeMs() - 60_000)]);
+    await sweepNow();
+    expect(await errandRow(sat.id)).toMatchObject({ state: "ended", end_reason: "expired" });
     expect((await turn("那就改到周日")).state).toBe("started");
     expect(await errandsOfA()).toHaveLength(2);
-    expect(await errandRow(sat.id)).toMatchObject({ state: "done" });
+    expect(await errandRow(sat.id)).toMatchObject({ state: "ended" });
   });
 
-  test("control: a card the owner ended — the reply under its report makes a NEW card, as today", async () => {
-    const sat = await settled();
+  // (Kept from R3, re-pointed to an open card X answered.)
+  test("control: a card the owner ended — the reply under its report makes a NEW card", async () => {
+    const sat = await answeredByX();
     expect((await api(app, a, "POST", `/api/errands/${sat.id}/end`, {})).status).toBe(200);
     await idle();
     expect((await turn("那就改到周日")).state).toBe("started");
@@ -249,100 +280,51 @@ describe("R3 A1: the owner's reply under the report of a card still answerable i
   });
 });
 
-describe("R3 A2: a fresh named ask while a card is settled-but-answerable — the new card's post closes the old one", () => {
-  test("askPerson (no binding) beside a settled card: a new card is made, as today", async () => {
-    await settled();
-    const seq = await ownSay(a.id, "再问问小周周日能不能借相机", `r3-named-${++txn}`);
-    const runId = (await db.query<{ id: string }>(
-      "insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, finished_at) values ('reply', 'done', $1, $2, $3, $3, 'own', 'human', now()) returning id",
-      [x.own, x.id, a.id],
-    )).rows[0]!.id;
-    const out = await askPerson(
-      { db, config: app.deps.config, log },
-      {
-        ownerId: a.id,
-        agentId: x.id,
-        personId: zhou.id,
-        ownConversationId: x.own,
-        runId,
-        maxSeq: seq,
-        callSeqs: [seq],
-        redecide: async () => ({ outcome: "person", id: zhou.id }),
-        record: { v: 2, reason: "none", strong: true, saidSha256: saidSha256("再问问小周周日能不能借相机"), turns: 1, asked: [], mapped: [], keys: [] },
-      },
-    );
-    expect(out.state).toBe("started");
-    expect(await errandsOfA()).toHaveLength(2);
+describe("one life §5: one card per pair — a fresh named ask while a card is open never makes a second card", () => {
+  test("the same Agent: extended on the open card, nothing superseded", async () => {
+    const sat = await answeredByX();
+    const out = await namedAsk(x, "再问问小周周日能不能借相机");
+    expect(out).toMatchObject({ state: "extended", reason: "staged", errandId: sat.id });
+    expect(await errandsOfA()).toEqual([sat.id]);
+    expect(await errandRow(sat.id)).toMatchObject({ state: "open", end_reason: null });
+    expect(await answerable()).toEqual([sat.id]);
   });
 
-  test("the s07 sequence: Sunday's card posted → Saturday's closed in that commit, ONE answerable card, the two cards read differently", async () => {
-    const sat = await settled();
-    const linesBefore = await linesTo(sat.id);
+  test("another Agent of A's: `busy`, naming the Agent that is asking — nothing written, the open card untouched", async () => {
+    const created = await mustCreateAgent(app, a, { handle: "xb", name: "小帮", model: { source: "site", id: "fast" }, persona: "我是小帮。" });
+    const x2 = { id: created.id as string, own: created.conversationId as string };
+    const sat = await answeredByX();
+    const out = await namedAsk(x2, "帮我问问小周周日能不能借相机");
+    expect(out).toMatchObject({ state: "busy", busyAgentId: x.id });
+    expect(await errandsOfA()).toEqual([sat.id]);
+    expect(await errandRow(sat.id)).toMatchObject({ state: "open" });
+  });
+});
+
+describe("one life (kept from R3): P replying with an old card's id never revives it", () => {
+  test("the old card ended, a new card open in the same S: a reply with the old id is refused `errand_closed`, the old stays closed; the new one answers", async () => {
+    const sat = await answeredByX();
+    expect((await api(app, a, "POST", `/api/errands/${sat.id}/end`, {})).status).toBe(200);
+    await idle();
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status = 'queued'", [sat.s]);
     const sun = await openCard(x, "小周你好，我是阿丽的 Agent 小助，阿丽想改成周日借相机，可以吗？");
     expect(sun.s).toBe(sat.s);
-    expect(await errandRow(sat.id)).toMatchObject({ state: "ended", end_reason: "cancelled" });
-    // No line and no report is written for it: the new question takes its place.
-    expect(await linesTo(sat.id)).toEqual(linesBefore);
-    expect(await reportsTo(sat.id)).toHaveLength(1);
-    expect(await answerable()).toEqual([sun.id]);
-    // The owner's two cards: Saturday's closed (not 已办完: `answered` false, reason cancelled), Sunday's open.
-    expect(await cardOf(sat.id)).toMatchObject({ state: "ended", answered: false });
-    expect(await cardOf(sun.id)).toMatchObject({ state: "open" });
-    // The friend's S carries the newer card; a reply to Saturday's is refused (its card reads 这个问题已经结束), one to Sunday's goes there.
-    expect(await syncOf(zhou, sun.s)).toMatchObject({ id: sun.id, state: "open" });
     expect(await send(sat.id, sat.s, "周六那个呢")).toBe(409);
+    expect(await tagOf(sat.s, "周六那个呢")).toEqual([]);
+    expect(await errandRow(sat.id)).toMatchObject({ state: "ended", end_reason: "cancelled" });
+    expect(await answerable()).toEqual([sun.id]);
+    expect(await cardOf(sat.id)).toMatchObject({ state: "ended", close: "ended_self" });
+    expect(await syncOf(zhou, sun.s)).toMatchObject({ id: sun.id, state: "open", close: null });
     await reply(sun.id, sun.s, "周日也行");
     expect(await tagOf(sun.s, "周日也行")).toEqual([sun.id]);
     expect(await runWith("好的，周日见。")).toBe(true);
   });
 
-  test("control: an old card past its lifetime is left as it is (done: it closed after an answer)", async () => {
-    const sat = await settled();
-    await db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [sat.id, new Date(Date.now() - lifetimeMs() - 60_000)]);
-    await openCard();
+  test("a legacy `done` card (097's legacy-closed) is never answerable: a reply with its id is refused, it stays done", async () => {
+    const sat = await answeredByX();
+    await db.query("update errands set state = 'done', next_side = null where id = $1", [sat.id]);
+    expect(await send(sat.id, sat.s, "还要借吗")).toBe(409);
     expect(await errandRow(sat.id)).toMatchObject({ state: "done" });
-  });
-});
-
-describe("R3 A3: where P's reply is admitted, at most one card per (owner, friend) is answerable — the newest wins", () => {
-  /** The state the third run left (before R3): Saturday settled and still inside its lifetime beside Sunday's posted card, same S. */
-  async function both(): Promise<{ sat: { id: string; s: string }; sun: { id: string; s: string } }> {
-    const sat = await settled();
-    const sun = await openCard();
-    await db.query("update errands set state = 'done', end_reason = null, ended_by = null, ended_at = null where id = $1", [sat.id]);
-    return { sat, sun };
-  }
-
-  test("P replies with the older card's id: admitted to the newer (tagged there), the older closed — never an error to P", async () => {
-    const { sat, sun } = await both();
-    await reply(sat.id, sat.s, "周日中午我在家");
-    expect(await tagOf(sat.s, "周日中午我在家")).toEqual([sun.id]);
-    expect(await errandRow(sat.id)).toMatchObject({ state: "ended", end_reason: "cancelled" });
-    expect(await answerable()).toEqual([sun.id]);
-    expect(await runWith("好的，周日中午见。")).toBe(true);
-  });
-
-  test("P replies with the newer card's id: admitted there, the older one closed too", async () => {
-    const { sat, sun } = await both();
-    await reply(sun.id, sun.s, "周日可以");
-    expect(await tagOf(sun.s, "周日可以")).toEqual([sun.id]);
-    expect(await errandRow(sat.id)).toMatchObject({ state: "ended" });
-    expect(await answerable()).toEqual([sun.id]);
-    expect(await cardOf(sat.id)).toMatchObject({ state: "ended", answered: false });
-    expect(await runWith("好的。")).toBe(true);
-  });
-
-  test("two Agents of A's, each with a settled card to 小周 in its own S: a reply to the older is refused and closes it; the newer stays", async () => {
-    const created = await mustCreateAgent(app, a, { handle: "xb", name: "小帮", model: { source: "site", id: "fast" }, persona: "我是小帮。" });
-    const x2 = { id: created.id as string, own: created.conversationId as string };
-    const old = await settled();
-    const sun = await openCard(x2);
-    // (Both settled — what no post after R3 leaves, written straight.)
-    await db.query("update errands set state = 'done', end_reason = null, ended_by = null, ended_at = null where id = $1", [old.id]);
-    await db.query("update errands set state = 'done', end_seq = 1 where id = $1", [sun.id]);
-    expect(await send(old.id, old.s, "还要借吗")).toBe(409);
-    expect(await errandRow(old.id)).toMatchObject({ state: "ended" });
-    expect(await errandRow(sun.id)).toMatchObject({ state: "done" });
-    expect(await answerable()).toEqual([sun.id]);
+    expect(await answerable()).toEqual([]);
   });
 });

@@ -575,8 +575,8 @@ const FUSE_HOURS: Settling = { fuse: "hours", b: "fuse_hours" };
 const FUSE_TURNS: Settling = { fuse: "turns", b: "fuse_turns" };
 
 /**
- * What a closing at the sweep did (`settleBy`): the finals its settling queued — or, for an errand to a person whose lifetime ran out
- * with no reply of the person's (`noReply`), its ending's runs (`ended`; nothing queued: there is no final).
+ * What a closing at the sweep did (`settleBy`): the finals its settling queued — or, for an errand to a person (`closedPerson`), its
+ * close's runs (`ended`) and its final if one was queued; `noReply` when its deadline passed with no reply of the person's.
  */
 interface Closed {
   finals: QueuedTurn[];
@@ -590,10 +590,10 @@ interface Closed {
  * Open errand `e` (its row held, under the ending's locks) settles as `how` says, in the caller's transaction: `done` with its endpoint
  * frozen (store.ts `settleErrand`, the one version raise of the commit), A's closing line and the
  * closing (deliver.ts `closeOpenedErrand`): both finals owed (one for a same-owner thread), B's line. Null when it no longer settles.
- * P5 (N10): an errand to a PERSON at its lifetime's end (the far fuse's hours) with no reply of the person's since the opening is not
- * settled but ENDED — `expired`, cause `no_reply`, side `target`: A reads `no_reply`, nothing is sent or told to the person, no final
- * (nothing to summarise). With a reply it settles by the fuse as any thread does (X's final only: no second owner). Every road of the sweep
- * that reaches the lifetime comes here, so they all decide alike.
+ * An errand to a PERSON is never settled (one life §1): at its deadline or its turns' fuse it is CLOSED through `closePerson` — with no
+ * reply of the person's `expired`, cause `no_reply`, side `target` (A reads `no_reply`, nothing is sent or told to the person, no final);
+ * after a reply `expired` with no line (A reads 已办完 from `close`; X's final iff the person said something unreported); the fuse
+ * `fuse_turns`. Every road of the sweep that reaches the lifetime comes here, so they all decide alike.
  */
 async function settleBy(t: Tx, deps: SweepDeps, e: ErrandRow, how: Settling): Promise<Closed | null> {
   const built = deps.built ?? BUILT;

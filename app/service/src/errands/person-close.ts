@@ -1,7 +1,7 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import type { Config } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
-import { BUILT, lockForPost, type Built } from "./basis.ts";
+import { BUILT, lockForPost, type Built, type QueueClamp } from "./basis.ts";
 import { bumpCard, republishCards } from "./deliver.ts";
 import { pastLifetime, takeFinals } from "./engine.ts";
 import { removeSupplement } from "./extension.ts";
@@ -64,6 +64,13 @@ export async function personOpen(t: Queryable, e: ErrandRow, now: number, deps: 
   return "ok";
 }
 
+/**
+ * The queue's clamp right after a close: what is built, and no turns at all (`turnsPerSide` 0). A closed card owes no `step` — its
+ * ending dropped every obligation with no endpoint — and a `final` or a `late` is never held back by the turns' cap (basis.ts
+ * `heldBackSql` reads it of `step` / `answer` only), so the configured cap is not needed here, and none is pretended.
+ */
+const finalsClamp = (built: Built): QueueClamp => ({ built, turnsPerSide: 0 });
+
 /** What a close did: the runs its ending ended, and X's final when it was queued now (for the caller to announce). */
 export interface Closed {
   ended: EndedRuns;
@@ -101,7 +108,7 @@ export async function closePerson(t: Tx, e: ErrandRow, how: How, deps: { built?:
   let queued: QueuedTurn | null = null;
   if (await personNews(t, e.id)) {
     await oweFinal(t, e.id, "initiator");
-    queued = await takeFinals(t, e.id, { built, turnsPerSide: 1 });
+    queued = await takeFinals(t, e.id, finalsClamp(built));
   }
   await t.query("delete from errand_marks where starts_with(key, $1) or starts_with(key, $2)", [haltedPrefix(e.id), `errand-accepted:${e.id}:`]);
   await bumpCard(t, e.id, built);

@@ -17,8 +17,8 @@ pinToPerson();
 
 /**
  * An errand to a person, task R (etp-R-prompt.md; what twelve real-model conversations on the acceptance site showed), R1 — a person card
- * never waits on the owner and never locks the friend out: (a) a card consulting A holds nothing, (b) a card X settled stays answerable by P
- * until its lifetime ends (A's side reads 已办完, later words reach A as reports), (c) no report is told twice. Driven through the app's own
+ * never waits on the owner and never locks the friend out: (a) a card consulting A holds nothing, (b) one life (replacing R1b): a card X
+ * answered stays open until its one close (later words reach A as reports), (c) no report is told twice. Driven through the app's own
  * worker, errands service and judge seams, as the integrated fix round's suite drives them. `BUILT.toPerson` pinned for this file.
  * Synthetic data.
  */
@@ -183,18 +183,20 @@ async function consulting(): Promise<{ id: string; s: string }> {
   return card;
 }
 
-/** A card X settled: P said yes, X's post routed `done`, X's final delivered to A. */
-async function settled(): Promise<{ id: string; s: string }> {
+/** One life (§2): P said yes, X's post routed `done` — the card stays OPEN; X's interim delivered to A. */
+async function answeredByX(): Promise<{ id: string; s: string }> {
   const card = await openCard();
   await reply(card.id, card.s, "周六可以，几点？");
   route = "done";
   expect(await runWith("好的，周六见。")).toBe(true);
-  expect((await errandRow(card.id)).state).toBe("done");
+  expect((await errandRow(card.id)).state).toBe("open");
   expect(await runWith("小周说周六可以。")).toBe(true);
   expect(await reportsTo(card.id)).toHaveLength(1);
   route = "reply";
   return card;
 }
+const owedOf = async (id: string) =>
+  (await db.query<{ kind: string }>("select kind from errand_owed where errand_id = $1 order by kind", [id])).rows.map((r) => r.kind);
 
 describe("R1a: a card consulting A holds nothing", () => {
   test("P's reply while A is consulted gets X's step exactly as on a card that is not consulting; the card stays marked consulting for A", async () => {
@@ -208,49 +210,47 @@ describe("R1a: a card consulting A holds nothing", () => {
   });
 });
 
-describe("R1b: a card X settled stays answerable by P until its lifetime ends", () => {
-  test("P's tagged reply to a done card is admitted; X answers P; A gets a further report; A's card and A's sync read it open again meanwhile (R2 B: no masking), P's card stays answerable", async () => {
-    const { id, s } = await settled();
-    const lines = await linesTo(id);
-    // P's side: the same card, still answerable (S's errand, state done, its lifetime ahead).
+// One life (design 2026-12-08 §2, §6, §7: replaces R1b's "a card X settled stays answerable") — a card is open until its one close,
+// whatever X's post was routed: never `done`, never reopened; what X's done-routed post owes A is an interim report.
+describe("one life: a card X answered stays open until its one close", () => {
+  test("after X's done-routed post the card is open on both sides; P's tagged reply is admitted, X answers, A gets a further report; no line", async () => {
+    const { id, s } = await answeredByX();
     const p = await syncOf(zhou, s);
-    expect(p).toMatchObject({ id, state: "done", targetKind: "person" });
+    expect(p).toMatchObject({ id, state: "open", targetKind: "person", close: null });
     expect(Date.parse(p!.expiresAt as string)).toBeGreaterThan(Date.now());
+    expect(await syncOf(a, s)).toMatchObject({ state: "open", close: null });
     await reply(id, s, "对了，我带帐篷，要几顶？");
     expect(await queuedIn(s)).toEqual([{ step: "step", report: null }]);
-    // Meanwhile A reads the card as it is — open again, answered (task R2 B: R1b's masking is gone; A's one state is 「还可以回复」 either way).
-    expect((await cardOf(id)).state).toBe("open");
-    expect(await syncOf(a, s)).toMatchObject({ state: "open", answered: true });
+    expect(await cardOf(id)).toMatchObject({ state: "open", close: null });
+    route = "done";
     expect(await runWith("一顶就够，我也转告阿丽。")).toBe(true);
     expect((await xPosts(s)).at(-1)).toEqual({ text: "一顶就够，我也转告阿丽。", tag: id });
-    expect(await queuedIn(s)).toEqual([{ step: "report", report: "late" }]);
+    expect(await queuedIn(s)).toEqual([{ step: "report", report: "interim" }]);
     expect(await runWith("小周后来说他会带一顶帐篷。")).toBe(true);
     const reports = await reportsTo(id);
     expect(reports).toHaveLength(2);
     expect(reports[1]).toContain("帐篷");
-    expect((await cardOf(id)).answered).toBe(true);
-    // No closing line along the way (R2 B: none at the settling either).
-    expect(await linesTo(id)).toEqual(lines);
+    expect(await errandRow(id)).toMatchObject({ state: "open" });
+    // No line along the way: nothing closed.
+    expect(await linesTo(id)).toEqual([]);
   });
 
-  test("X's post on the answered card settles it again: the news reaches A as one report, no second final, no second line", async () => {
-    const { id, s } = await settled();
-    const lines = await linesTo(id);
+  test("X's plain reply on the answered card: no report owed, no final, no line — and P can still answer", async () => {
+    const { id, s } = await answeredByX();
     await reply(id, s, "我会准时到");
-    route = "done";
     expect(await runWith("好，到时见。")).toBe(true);
-    expect((await errandRow(id)).state).toBe("done");
-    expect(await queuedIn(s)).toEqual([{ step: "report", report: "late" }]);
-    expect(await runWith("小周说会准时到。")).toBe(true);
-    expect(await reportsTo(id)).toHaveLength(2);
-    expect(await linesTo(id)).toEqual(lines);
-    // Still answerable: once more.
-    route = "reply";
+    // (A plain `reply` route owes A nothing — §2; P's words reach A with the next report or the final.)
+    expect(await owedOf(id)).toEqual([]);
+    expect(await reportsTo(id)).toHaveLength(1);
+    expect(await linesTo(id)).toEqual([]);
+    expect(await errandRow(id)).toMatchObject({ state: "open" });
     await reply(id, s, "还有，我带零食");
+    expect(await queuedIn(s)).toEqual([{ step: "step", report: null }]);
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status = 'queued'", [s]);
   });
 
-  test("past its lifetime a settled card is closed: errand_closed, nothing stored", async () => {
-    const { id, s } = await settled();
+  test("past its deadline the card is closed to P's reply: errand_closed, nothing stored", async () => {
+    const { id, s } = await answeredByX();
     await db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [id, new Date(Date.now() - app.deps.config.errands.lifetimeHours * 3_600_000 - 60_000)]);
     expect(await send(id, s, "还在吗")).toBe(409);
     expect(await queuedIn(s)).toEqual([]);

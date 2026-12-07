@@ -17,10 +17,10 @@ pinToPerson();
 
 /**
  * An errand to a person, task R2 B (testers' s04, s05, s06, s11): a person card shows ONE state to its owner while the friend can still
- * answer. From the opening's post until the card really closes, A's card in A–X and A's `errand` in S read open (no masking of a card
- * reopened by P's reply), with its time (`expiresAt` on A's card too); A may end it and write in S in every open state, including after X
- * settled it; no closing line 「已办完」 is written while P can still answer; `answered` says whether, once closed, it closed after an
- * answer. Driven through the app's worker, errands service and judge seams (as errands-r-person). Synthetic data.
+ * answer. From the opening's post until the card closes, A's card in A–X and A's `errand` in S read open, with its time (`expiresAt` on
+ * A's card too); A may end it and write in S while it is open, whatever X's post was routed; no closing line 「已办完」 is written while
+ * it is open; one life (2026-12-08 §6): `close` says how it closed. Driven through the app's worker, errands service and judge seams (as
+ * errands-r-person). Synthetic data.
  */
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "UPSTREAM_TEST_KEY" }], timeoutMs: 2000, dailyLimit: 100_000 };
 const gateway = scriptedGateway();
@@ -186,108 +186,112 @@ async function consulting(): Promise<{ id: string; s: string }> {
   return card;
 }
 
-/** A card X settled: P said yes, X's post routed `done`, X's final delivered to A. */
-async function settled(): Promise<{ id: string; s: string }> {
+/** One life (§2): P said yes, X's post routed `done` — the card stays OPEN; X's interim delivered to A. */
+async function answeredByX(): Promise<{ id: string; s: string }> {
   const card = await openCard();
   await reply(card.id, card.s, "周六可以，几点？");
   route = "done";
   expect(await runWith("好的，周六见。")).toBe(true);
-  expect((await errandRow(card.id)).state).toBe("done");
+  expect((await errandRow(card.id)).state).toBe("open");
   expect(await runWith("小周说周六可以。")).toBe(true);
   expect(await reportsTo(card.id)).toHaveLength(1);
   route = "reply";
   return card;
 }
 
-describe("R2 B: the wire A reads of a person card while P can still answer", () => {
-  test("an open card: A's card carries its time (`expiresAt`, the opening's post + the lifetime) and `answered` false — no report yet", async () => {
+// One life (design 2026-12-08 §6, §7: replaces R2 B's `answered` and its `done`-inside-lifetime cases) — A reads ONE state while the card
+// is open, whatever X's post was routed, and once it closes how it closed (`close`); P reads only that it closed.
+describe("one life: the wire A reads of a person card — open until its one close, then how it closed", () => {
+  test("an open card: A's card carries `targetKind`, its time (`expiresAt`, the opening's post + the lifetime) and `close` null", async () => {
     const { id, s } = await openCard();
     const card = await cardOf(id);
     const at = (await openedAt(id)) + lifetimeMs();
-    expect(card).toMatchObject({ state: "open", answered: false });
+    expect(card).toMatchObject({ state: "open", targetKind: "person", close: null });
+    expect(card).not.toHaveProperty("answered");
     expect(Date.parse(card.expiresAt as string)).toBe(at);
-    expect(await syncOf(a, s)).toMatchObject({ id, state: "open", answered: false });
+    expect(await syncOf(a, s)).toMatchObject({ id, state: "open", close: null });
   });
 
-  test("consulting A after X's interim: open, `answered` true (a report reached A) — on A's card and A's sync", async () => {
+  test("after X's interim to A (a question for A): still open, `close` null — on A's card and A's sync", async () => {
     const { id, s } = await consulting();
-    expect(await cardOf(id)).toMatchObject({ state: "open", answered: true });
-    expect(await syncOf(a, s)).toMatchObject({ state: "open", answered: true });
+    expect(await cardOf(id)).toMatchObject({ state: "open", close: null });
+    expect(await syncOf(a, s)).toMatchObject({ state: "open", close: null });
   });
 
-  test("a card X settled: no closing line 「已办完」 is written for A while P can still answer; the card reads done with its time ahead", async () => {
-    const { id, s } = await settled();
-    expect(await linesTo(id)).not.toContain("done");
-    expect(await linesTo(id)).not.toContain("provisional");
+  test("after X's done-routed post: no closing line 「已办完」; the card reads open with its time ahead", async () => {
+    const { id, s } = await answeredByX();
+    expect(await linesTo(id)).toEqual([]);
     const card = await cardOf(id);
-    expect(card).toMatchObject({ state: "done", answered: true });
+    expect(card).toMatchObject({ state: "open", close: null });
     expect(Date.parse(card.expiresAt as string)).toBeGreaterThan(Date.now());
-    expect(await syncOf(a, s)).toMatchObject({ state: "done", answered: true });
+    expect(await syncOf(a, s)).toMatchObject({ state: "open", close: null });
   });
 
-  test("P answers a settled card again: A's card and A's sync read it as it is — open (no masking), nothing says it waits for A", async () => {
-    const { id, s } = await settled();
+  test("P answers again: A's card and A's sync read it open; X's next done-routed post reaches A as a further report", async () => {
+    const { id, s } = await answeredByX();
     await reply(id, s, "对了，我带帐篷，要几顶？");
-    expect((await cardOf(id)).state).toBe("open");
-    expect(await syncOf(a, s)).toMatchObject({ state: "open" });
+    expect(await cardOf(id)).toMatchObject({ state: "open", close: null });
+    expect(await syncOf(a, s)).toMatchObject({ state: "open", close: null });
+    route = "done";
     expect(await runWith("一顶就够，我也转告阿丽。")).toBe(true);
     expect(await runWith("小周后来说他会带一顶帐篷。")).toBe(true);
     expect(await reportsTo(id)).toHaveLength(2);
   });
 
-  // (Task R3 B, tester's s11: was `answered: true` — 已办完 beside the line 「已结束。」. A card its owner ended reads as ended, whatever
-  // preceded it; 已办完 stays for a card closed by its lifetime after an answer — the last test below.)
-  test("A's 结束 on a card X settled closes it for P — no repeated report; once closed it reads ended (not `answered`: no 已办完)", async () => {
-    const { id, s } = await settled();
+  test("A's 结束 after X answered closes it for P — no repeated report; A reads `ended_self`, P only `closed`", async () => {
+    const { id, s } = await answeredByX();
     expect(await end(id)).toBe(200);
     expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "cancelled" });
     expect(await queuedIn(s)).toEqual([]);
     expect(await reportsTo(id)).toHaveLength(1);
     expect(await send(id, s, "还在吗")).toBe(409);
-    expect(await cardOf(id)).toMatchObject({ state: "ended", reason: "cancelled", answered: false });
-    expect(await syncOf(a, s)).toMatchObject({ state: "ended", answered: false });
+    expect(await cardOf(id)).toMatchObject({ state: "ended", reason: "cancelled", close: "ended_self" });
+    expect(await syncOf(a, s)).toMatchObject({ state: "ended", close: "ended_self" });
+    expect(await syncOf(zhou, s)).toMatchObject({ state: "ended", close: "closed" });
     expect(await linesTo(id)).toContain("ended_self");
   });
 
-  test("R3 B: A's 结束 on a card P answered again after X settled it (reopened): ended, not `answered`", async () => {
-    const { id, s } = await settled();
+  test("A's 结束 after P said more: `ended_self`, never 已办完", async () => {
+    const { id, s } = await answeredByX();
     await reply(id, s, "对了，我带帐篷");
-    expect((await errandRow(id)).state).toBe("open");
     expect(await end(id)).toBe(200);
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status = 'queued'", [s]);
-    expect(await cardOf(id)).toMatchObject({ state: "ended", answered: false });
-    expect(await syncOf(a, s)).toMatchObject({ state: "ended", answered: false });
+    expect(await cardOf(id)).toMatchObject({ state: "ended", close: "ended_self" });
+    expect(await syncOf(a, s)).toMatchObject({ state: "ended", close: "ended_self" });
   });
 
-  test("A's 结束 on an open card before any report: closed, not `answered` (its own line 已结束 stands)", async () => {
+  test("A's 结束 on an open card before any report: `ended_self` (its own line 已结束 stands)", async () => {
     const { id, s } = await openCard();
     expect(await end(id)).toBe(200);
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status = 'queued'", [s]);
-    expect(await cardOf(id)).toMatchObject({ state: "ended", answered: false });
+    expect(await cardOf(id)).toMatchObject({ state: "ended", close: "ended_self" });
     expect(await linesTo(id)).toContain("ended_self");
   });
 
-  test("P's 不回答 after an interim: closed by P — not `answered` (「{P} 没有回答。」 stands)", async () => {
+  test("P's 不回答 after P replied: closed by P — `ended_other` (「{P} 结束了这次提问。」), never 已办完", async () => {
     const { id, s } = await consulting();
     expect((await api(app, zhou, "POST", `/api/errands/${id}/decline`, {})).status).toBe(200);
     await idle();
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status = 'queued'", [s]);
-    expect(await cardOf(id)).toMatchObject({ state: "ended", answered: false });
+    expect(await cardOf(id)).toMatchObject({ state: "ended", close: "ended_other" });
   });
 
-  test("A may write in S on a card X settled while P can still answer: admitted, tagged", async () => {
-    const { id, s } = await settled();
+  test("A may write in S on a card X answered while it is open: admitted, tagged; the card stays open", async () => {
+    const { id, s } = await answeredByX();
     expect(await aSend(s, "带两顶吧")).toBe(201);
     await idle();
     expect((await db.query("select errand_reply_of as tag from messages where conversation_id = $1 and sender_id = $2 and body ->> 'text' = '带两顶吧'", [s, a.id])).rows).toEqual([{ tag: id }]);
-    expect((await errandRow(id)).state).toBe("done");
+    expect((await errandRow(id)).state).toBe("open");
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status = 'queued'", [s]);
   });
 
-  test("past its lifetime a settled card is closed: A's 结束 refused, A's words go by the pair's rule", async () => {
-    const { id, s } = await settled();
+  test("past its deadline (before the sweep) the card is closed: A's 结束 refused, A's words go by the pair's rule, its time passed", async () => {
+    const { id, s } = await answeredByX();
     await db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [id, new Date(Date.now() - lifetimeMs() - 60_000)]);
     expect(await end(id)).toBe(404);
     expect(await aSend(s, "还在吗")).not.toBe(201);
-    expect(await cardOf(id)).toMatchObject({ state: "done", answered: true });
+    // (The row is not closed until the sweep; the web's one rule reads a passed `expiresAt` as closed.)
+    const card = await cardOf(id);
+    expect(Date.parse(card.expiresAt as string)).toBeLessThan(Date.now());
   });
 });

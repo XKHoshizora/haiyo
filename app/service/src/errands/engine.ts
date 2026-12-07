@@ -797,7 +797,7 @@ export async function oweUnread(
   if ((busy.rowCount ?? 0) > 0) return null;
   const run = await t.query<{ covers: string | null }>("select covers_seq::text as covers from agent_runs where id = $1", [runId]);
   // (By obligation, fix round 1, findings 6 and 7: unread past what the reports cover; past the cap, `late_spent` for A, nothing for B.)
-  // (P4, N3: a person errand's thread is its tagged messages — P's untagged chat with X after a settling is never a report's.)
+  // (P4, N3: a person errand's thread is its tagged messages — P's untagged chat with X is never a report's.)
   const person = isPerson(e) ? { person: true } : {};
   if (!(await unreadInThread(t, { errandId, upTo: Number(run.rows[0]?.covers ?? 0), ...(byObligation ? { byObligation } : {}), ...(side === "target" ? { side } : {}), ...person }))) return null;
   if (!(await oweLate(t, e, config, clamp, side))) return null;
