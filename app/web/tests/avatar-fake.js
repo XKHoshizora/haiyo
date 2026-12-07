@@ -18,6 +18,12 @@ export const fake = {
   images: [],
   /** The bytes `crop` resolves a file of. */
   cropped: "cropped-bytes",
+  /** The bytes `shrinkLook` resolves a file of (a look as it goes out); null: the picked file itself. */
+  shrunk: "shrunk-look-bytes",
+  /** A sentence: the next `shrinkLook` rejects with it. */
+  shrinkFail: null,
+  /** A promise `shrinkLook` waits for before it answers (a test holds the shrink step), or null. */
+  shrinkWait: null,
 };
 
 export const decodeAvatar = vi.fn(async (file) => {
@@ -34,10 +40,21 @@ export const decodeAvatar = vi.fn(async (file) => {
   return image;
 });
 
+/** The courtesy shrink of a look (src/ui/avatarImage.js `shrinkLook`): a WebP of `fake.shrunk`, or the picked file itself. */
+export const shrinkLook = vi.fn(async (file) => {
+  if (fake.shrinkWait) await fake.shrinkWait;
+  if (fake.shrinkFail) throw new AvatarProblem(fake.shrinkFail);
+  return fake.shrunk === null ? file : new File([fake.shrunk], "look.webp", { type: "image/webp" });
+});
+
 export const resetFake = () => {
   fake.size = { width: 800, height: 600 };
   fake.fail = null;
   fake.images.length = 0;
   fake.cropped = "cropped-bytes";
+  fake.shrunk = "shrunk-look-bytes";
+  fake.shrinkFail = null;
+  fake.shrinkWait = null;
   decodeAvatar.mockClear();
+  shrinkLook.mockClear();
 };

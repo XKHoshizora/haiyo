@@ -516,6 +516,9 @@ function plausibleBody(route: RouteEntry, fx: Fixture): Record<string, unknown> 
       return { agentId: fx.agent };
     case "POST /api/reports":
       return { agentId: fx.agent, reason: "spam" };
+    // The fixture's Agent's look is at revision 1, and its owner may see (so report) it.
+    case "POST /api/agents/:id/look/report":
+      return { revision: 1 };
     case "POST /api/agents/:id/persona-facts/:seq":
       return { move: false };
     case "PUT /api/agents/:id/contact-policy":

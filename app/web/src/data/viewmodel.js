@@ -1104,6 +1104,28 @@ export const proactiveLevelLabel = (id) => (PROACTIVE_LEVELS.find(([level]) => l
 /** The prototype's two private-reply choices, by the service's `replyMode`. */
 const PRIVATE_REPLY = { always: "收到消息时回复", mention: "仅在我点名时回复" };
 
+const LOOK_STATES = new Set(["none", "private", "shown"]);
+const LOOK_JOBS = new Set(["idle", "queued", "running", "failed", "no_model", "no_budget"]);
+/**
+ * My Agent's look as its record says it (`look`, the owner's view; design 2026-12-07 §6), or null when there is none to show or to say
+ * anything of: `{revision, state: none | private | shown, picture (state is not none), description, source: owner | writer | null, job,
+ * held, writer}` — `held`: an operator took a picture down, and new ones stay private until released; `job` is history (`no_model`: there
+ * was no vision model when that picture came); `writer`: a description can be drafted from the picture now (看图重写 is offered).
+ */
+export function ownLookView(look) {
+  if (!look || typeof look !== "object" || !LOOK_STATES.has(look.state) || !(Number.isSafeInteger(look.revision) && look.revision > 0)) return null;
+  return {
+    revision: look.revision,
+    state: look.state,
+    picture: look.state !== "none",
+    description: typeof look.description === "string" ? look.description : "",
+    source: look.source === "owner" || look.source === "writer" ? look.source : null,
+    job: LOOK_JOBS.has(look.job) ? look.job : "idle",
+    held: look.held === true,
+    writer: look.writer === true,
+  };
+}
+
 /**
  * My Agent in the shape the prototype's Agents page reads (`role` is the persona), plus the service's own fields.
  * `loaded` is false for an Agent known only by its principal entry (its record not fetched yet): nothing of it may be
@@ -1151,6 +1173,8 @@ function agentView(a, version, loaded) {
     proactiveReasoning: a.proactiveReasoning ?? "none",
     paused: Boolean(a.paused),
     deleted: Boolean(a.deleted),
+    /** Its look (形象) as only its owner is told it, or null (no picture, no takedown's hold): `ownLookView`. */
+    look: ownLookView(a.look),
     ownerId: ME,
     mine: true,
     conversationId: a.conversationId ?? null,
@@ -1435,6 +1459,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     memoryCatchUp: model.memoryCatchUp ?? null,
     /** principal id (the real one, mine too) → the version in its avatar URL; for an avatar of someone nobody names. */
     avatarVersions: versions,
+    /** Agent id → the revision of its look this reader may see (0 or absent: none); `lookRevisionFor` reads it. */
+    lookRevisions: model.lookRevisions ?? {},
     /** The site's Agent social switch (the sync's `social`): nothing of Agent social is shown, and no route of it called, while `enabled` is false. */
     social: { enabled: model.socialOn === true },
   };

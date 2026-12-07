@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
+import { lookFilesOf, storeLookFiles, swapLook } from "../src/agents/look-store.ts";
 import { sweepPendingBlobs } from "../src/attachments/pending.ts";
+import type { Db, Tx } from "../src/db.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
@@ -78,7 +80,8 @@ describe("PUT /api/agents/:id/look: one clean still image, in two sizes", () => 
     const input = await jpegWithGps(2400, 1800);
     expect(input.includes(GPS_MARK)).toBe(true);
     const res = await put(owner, agent.id, input);
-    expect(res).toEqual({ status: 200, json: { look: { revision: 1, state: "shown", description: "", source: null, job: "idle", held: false } } });
+    // `job`: SITE_ENV has no free-tier site model that sees images, so the description writer (task L2) has none to call: `no_model`.
+    expect(res).toEqual({ status: 200, json: { look: { revision: 1, state: "shown", description: "", source: null, job: "no_model", held: false, writer: false } } });
     const r = (await row(agent.id))!;
     expect(r.full_key).toMatch(/^look-/);
     expect(r.card_key).toMatch(/^look-/);
@@ -98,7 +101,7 @@ describe("PUT /api/agents/:id/look: one clean still image, in two sizes", () => 
     expect(await pending([r.full_key!, r.card_key!])).toEqual([]);
     expect(probe.puts.map((p) => p.key).sort()).toEqual([r.full_key!, r.card_key!].sort());
     // The owner's view.
-    expect((await api(app, owner, "GET", `/api/agents/${agent.id}`)).json.look).toEqual({ revision: 1, state: "shown", description: "", source: null, job: "idle", held: false });
+    expect((await api(app, owner, "GET", `/api/agents/${agent.id}`)).json.look).toEqual({ revision: 1, state: "shown", description: "", source: null, job: "no_model", held: false, writer: false });
     expect((await api(app, owner, "GET", "/api/agents")).json.agents[0].look).toMatchObject({ revision: 1 });
   });
 
@@ -142,7 +145,7 @@ describe("PUT /api/agents/:id/look: one clean still image, in two sizes", () => 
     const real = await put(stranger, agent.id, PNG, "image/png");
     expect(real).toEqual(await put(stranger, randomUUID(), PNG, "image/png"));
     expect(real.status).toBe(404);
-    expect((await app.inject({ method: "DELETE", url: `/api/agents/${agent.id}/look`, headers: { cookie: stranger.cookie } })).statusCode).toBe(404);
+    expect((await app.inject({ method: "DELETE", url: `/api/agents/${agent.id}/look?rev=1`, headers: { cookie: stranger.cookie } })).statusCode).toBe(404);
     expect((await app.inject({ method: "PUT", url: `/api/agents/${agent.id}/look`, headers: { "content-type": "image/png" }, payload: PNG })).statusCode).toBe(401);
     expect(await row(agent.id)).toBeNull();
     expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}`)).status).toBe(200);
@@ -288,7 +291,7 @@ describe("replacement, removal and the Agent's deletion purge the old files and 
     const { owner, agent, look } = await withLook("lk_repl");
     await db.query("update agent_looks set description = $2, description_source = 'owner' where agent_id = $1", [agent.id, DESCRIPTION_SECRET]);
     const res = await put(owner, agent.id, await plainPng(300, 400), "image/png");
-    expect(res.json.look).toEqual({ revision: 2, state: "shown", description: "", source: null, job: "idle", held: false });
+    expect(res.json.look).toEqual({ revision: 2, state: "shown", description: "", source: null, job: "no_model", held: false, writer: false });
     const now = (await row(agent.id))!;
     expect([now.description, now.description_source]).toEqual(["", null]);
     expect([await stored(look.full_key!), await stored(look.card_key!)]).toEqual([null, null]);
@@ -316,23 +319,41 @@ describe("replacement, removal and the Agent's deletion purge the old files and 
   it("a removal: state none, the next revision, files and text gone, the owner's view null, 404 for every size and revision; idempotent; the next upload goes on from the revision", async () => {
     const { owner, agent, look } = await withLook("lk_rm");
     await db.query("update agent_looks set description = $2, description_source = 'writer' where agent_id = $1", [agent.id, DESCRIPTION_SECRET]);
-    const res = await api(app, owner, "DELETE", `/api/agents/${agent.id}/look`);
+    const res = await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=1`);
     expect(res).toEqual({ status: 200, json: { look: null } });
     expect(await row(agent.id)).toMatchObject({ revision: 2, state: "none", full_key: null, card_key: null, description: "", description_source: null });
     expect([await stored(look.full_key!), await stored(look.card_key!)]).toEqual([null, null]);
     expect(await pending([look.full_key!, look.card_key!])).toEqual([]);
     for (const rev of [1, 2]) for (const size of ["card", "full"]) expect((await fetchLook(owner, agent.id, size, rev)).status).toBe(404);
     expect((await api(app, owner, "GET", `/api/agents/${agent.id}`)).json.look).toBeNull();
-    expect(await api(app, owner, "DELETE", `/api/agents/${agent.id}/look`)).toEqual({ status: 200, json: { look: null } });
+    // Nothing left to take away: the same answer, whatever revision the request was shown.
+    expect(await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=1`)).toEqual({ status: 200, json: { look: null } });
     expect((await row(agent.id))!.revision).toBe(2);
     expect((await put(owner, agent.id, await plainPng(8, 8), "image/png")).json.look.revision).toBe(3);
+  });
+
+  // Review finding 6 (2026-12-07): the removal names the revision it was shown, compared under the look's lock, so a tab showing an
+  // older picture never takes away a replacement made elsewhere.
+  it("a removal of another revision than the current one is 409 look_changed and changes nothing; without a revision it is 400", async () => {
+    const { owner, agent } = await withLook("lk_rm_stale");
+    expect((await put(owner, agent.id, await plainPng(30, 40), "image/png")).json.look.revision).toBe(2);
+    await db.query("update agent_looks set description = $2, description_source = 'owner' where agent_id = $1", [agent.id, DESCRIPTION_SECRET]);
+    const replaced = (await row(agent.id))!;
+    expect(await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=1`)).toMatchObject({ status: 409, json: { error: "look_changed" } });
+    expect(await row(agent.id)).toEqual(replaced);
+    expect([await stored(replaced.full_key!), await stored(replaced.card_key!)].map((b) => b !== null)).toEqual([true, true]);
+    expect(await pending([replaced.full_key!, replaced.card_key!])).toEqual([]);
+    for (const query of ["", "?rev=0", "?rev=two"]) expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look${query}`)).status).toBe(400);
+    expect(await row(agent.id)).toEqual(replaced);
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=2`)).status).toBe(200);
+    expect((await row(agent.id))!.state).toBe("none");
   });
 
   it("a removal whose file delete fails leaves the old keys held in pending_blobs (marked in the same transaction)", async () => {
     const { owner, agent, look } = await withLook("lk_rm_fail");
     probe.failDelete.add(look.full_key!);
     probe.failDelete.add(look.card_key!);
-    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look`)).status).toBe(200);
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=1`)).status).toBe(200);
     expect(await pending([look.full_key!, look.card_key!])).toEqual([look.full_key!, look.card_key!].sort());
     expect((await fetchLook(owner, agent.id, "full", 1)).status).toBe(404);
   });
@@ -349,8 +370,91 @@ describe("replacement, removal and the Agent's deletion purge the old files and 
   });
 });
 
+// Review finding 1 (2026-12-07): the swap's COMMIT may succeed with its answer lost (the connection dropped at COMMIT). Asked once, as
+// the pictures in chat do (images/pipeline.ts): the row naming the new files IS the commit; not naming them, they are discarded; not
+// known, they are left to the reference-aware sweep.
+describe("an upload whose COMMIT answer was lost", () => {
+  /**
+   * `db` whose transaction runs its work, then commits it (`committed`) or rolls it back, and answers with a lost connection either
+   * way; `readFails`: every query after that fails too (the connection is not back yet).
+   */
+  const droppedAtCommit = ({ committed, readFails }: { committed: boolean; readFails: boolean }): Db => {
+    let broken = false;
+    const lost = () => Object.assign(new Error("Connection terminated unexpectedly"), { code: undefined });
+    return {
+      ...db,
+      query: ((text: string, values?: unknown[]) => (broken ? Promise.reject(lost()) : db.query(text, values))) as Db["query"],
+      tx: (async (fn: (t: Tx) => Promise<unknown>) => {
+        const undo = new Error("rolled back");
+        await db.tx(async (t) => {
+          await fn(t);
+          if (!committed) throw undo;
+        }).catch((err: unknown) => {
+          if (err !== undo) throw err;
+        });
+        broken = readFails;
+        throw lost();
+      }) as Db["tx"],
+    } as Db;
+  };
+  const upload = async (agentId: string, d: Db) =>
+    storeLookFiles({ db: d, blobs }, { error: () => {} }, await lookFilesOf(await plainPng(40, 60)), (t, keys) => swapLook(t, agentId, keys, "no_model")).then(
+      (row) => ({ row }),
+      (err: unknown) => ({ err }),
+    );
+  /** The two keys the last upload wrote (`full`, then `card`). */
+  const written = () => probe.puts.slice(-2).map((p) => p.key);
+
+  it("committed: the row names the new files, so they are kept and the upload is the answer (nothing deleted, nothing left held)", async () => {
+    const { agent, look } = await withLook("lk_ack_kept");
+    const out = await upload(agent.id, droppedAtCommit({ committed: true, readFails: false }));
+    const [full, card] = written();
+    const now = (await row(agent.id))!;
+    expect([now.revision, now.full_key, now.card_key]).toEqual([2, full, card]);
+    expect(out).toEqual({ row: expect.objectContaining({ agent_id: agent.id, revision: 2, full_key: full, card_key: card }) });
+    expect([await stored(full!), await stored(card!)].map((b) => b !== null)).toEqual([true, true]);
+    expect(await pending([full!, card!])).toEqual([]);
+    // The previous files were held in that transaction: the sweep's now.
+    expect(await pending([look.full_key!, look.card_key!])).toEqual([look.full_key!, look.card_key!].sort());
+  });
+
+  it("rolled back: the row does not name them, so they are discarded and the error stands; the look is as it was", async () => {
+    const { agent, look } = await withLook("lk_ack_gone");
+    const out = await upload(agent.id, droppedAtCommit({ committed: false, readFails: false }));
+    const [full, card] = written();
+    expect(out).toEqual({ err: expect.objectContaining({ message: "Connection terminated unexpectedly" }) });
+    expect(await row(agent.id)).toMatchObject({ revision: 1, full_key: look.full_key, card_key: look.card_key });
+    expect([await stored(full!), await stored(card!)]).toEqual([null, null]);
+    expect(await pending([full!, card!])).toEqual([]);
+  });
+
+  it("not known (the read fails too): nothing is deleted; held, the sweep takes them unless a row names them", async () => {
+    for (const committed of [false, true]) {
+      const { agent } = await withLook(`lk_ack_unknown_${committed}`);
+      const out = await upload(agent.id, droppedAtCommit({ committed, readFails: true }));
+      const [full, card] = written();
+      expect(out).toEqual({ err: expect.objectContaining({ message: "Connection terminated unexpectedly" }) });
+      expect([await stored(full!), await stored(card!)].map((b) => b !== null)).toEqual([true, true]);
+      expect(await pending([full!, card!])).toEqual(committed ? [] : [full!, card!].sort());
+      await db.query("update pending_blobs set created_at = now() - interval '1 day' where key = any($1::text[])", [[full, card]]);
+      await sweepPendingBlobs({ db, blobs }, 60_000, { error: () => {} });
+      expect([await stored(full!), await stored(card!)].map((b) => b !== null)).toEqual([committed, committed]);
+    }
+  });
+});
+
+/** Everything pushed to `s` before now (one socket, in order) has arrived once its pong has. */
+async function settled(s: Awaited<ReturnType<typeof connect>>): Promise<void> {
+  await app.realtime.idle();
+  const from = s.events.length;
+  s.send(JSON.stringify({ type: "ping" }));
+  await s.next((e) => e.type === "pong", { from });
+}
+
 describe("pushes carry lookRevision per recipient", () => {
-  it("an upload and a removal reach the owner and a co-member with the revision each may see (0 once gone, 0 for a blocked co-member)", async () => {
+  // Review finding 2 (2026-12-07): a 0 only withdraws what that recipient could see before; when what they may see did not change, they
+  // are told nothing — a blocked co-member never learns that a look they may not see was uploaded, replaced or removed.
+  it("an upload, a replacement and a removal reach the owner and a co-member with the revision each may see (0 once gone); a blocked co-member, who could never see it, hears nothing of it", async () => {
     const owner = await signUp(app, "lk_push");
     const [co, blocked] = [await signUp(app, "lk_push_co"), await signUp(app, "lk_push_bl")];
     const agent = await mustCreateAgent(app, owner);
@@ -364,19 +468,55 @@ describe("pushes carry lookRevision per recipient", () => {
     expect((await put(owner, agent.id, await plainPng(20, 20), "image/png")).status).toBe(200);
     expect(await so.next(isLook)).toMatchObject({ type: "principal", id: agent.id, lookRevision: 1 });
     expect(await sc.next(isLook)).toMatchObject({ type: "principal", id: agent.id, lookRevision: 1 });
-    expect(await sb.next(isLook)).toMatchObject({ type: "principal", id: agent.id, lookRevision: 0 });
     expect(await so.next((e) => e.type === "agent")).toEqual({ type: "agent", id: agent.id });
 
-    const from = sc.events.length;
-    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look`)).status).toBe(200);
+    let from = sc.events.length;
+    expect((await put(owner, agent.id, await plainPng(24, 20), "image/png")).status).toBe(200);
+    expect(await sc.next(isLook, { from })).toMatchObject({ lookRevision: 2 });
+
+    from = sc.events.length;
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=2`)).status).toBe(200);
     expect(await sc.next(isLook, { from })).toMatchObject({ lookRevision: 0 });
+    await settled(sb);
+    expect(sb.events.filter(isLook)).toEqual([]);
 
     // An avatar change of an Agent with a look tells each recipient its revision too.
     expect((await put(owner, agent.id, await plainPng(20, 20), "image/png")).status).toBe(200);
     const after = sc.events.length;
     const avatar = await app.inject({ method: "PUT", url: `/api/agents/${agent.id}/avatar`, headers: { cookie: owner.cookie, "content-type": "image/png" }, payload: PNG });
     expect(avatar.statusCode).toBe(200);
-    expect(await sc.next((e) => e.type === "principal" && (e as unknown as { avatarVersion: number }).avatarVersion === 1, { from: after })).toMatchObject({ lookRevision: 3 });
+    expect(await sc.next((e) => e.type === "principal" && (e as unknown as { avatarVersion: number }).avatarVersion === 1, { from: after })).toMatchObject({ lookRevision: 4 });
+  });
+
+  // L1 fix round, finding 1: a look push names the Agent (its id and its owner-qualified handle). Discovery alone is no reason to be told
+  // of an Agent: only whoever already knows it is — its owner, a co-member, a blocker (agentSeenSql without discovery), and whoever was
+  // served its look while connected. The last ones also get the clearing 0 when the Agent is deleted, though discovery then fails.
+  it("an Agent discoverable to everyone: a connected stranger who never opened its look hears nothing of it; one who opened it hears each change, and 0 on the Agent's deletion", async () => {
+    const owner = await signUp(app, "lk_aud");
+    const [quiet, opener] = [await signUp(app, "lk_aud_q"), await signUp(app, "lk_aud_o")];
+    const agent = await mustCreateAgent(app, owner);
+    const [so, sq, sv] = [await connect(app, owner), await connect(app, quiet), await connect(app, opener)];
+    const isLook = (e: Push) => e.type === "principal" && (e as unknown as { id: string }).id === agent.id && "lookRevision" in e;
+    const named = (s: { events: Push[] }) => s.events.filter((e) => JSON.stringify(e).includes(agent.id));
+
+    expect((await put(owner, agent.id, await plainPng(20, 20), "image/png")).status).toBe(200);
+    expect(await so.next(isLook)).toMatchObject({ lookRevision: 1 });
+    await settled(sq);
+    await settled(sv);
+    expect([named(sq), named(sv)]).toEqual([[], []]);
+
+    // The opener is served the card (it is discoverable to them): from now on they hear of it.
+    expect((await fetchLook(opener, agent.id, "card", 1)).status).toBe(200);
+    expect((await put(owner, agent.id, await plainPng(30, 30), "image/png")).status).toBe(200);
+    expect(await sv.next(isLook)).toMatchObject({ id: agent.id, lookRevision: 2 });
+    await settled(sq);
+    expect(named(sq)).toEqual([]);
+
+    const from = sv.events.length;
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}`)).status).toBe(200);
+    expect(await sv.next(isLook, { from })).toMatchObject({ id: agent.id, lookRevision: 0 });
+    await settled(sq);
+    expect(named(sq)).toEqual([]);
   });
 });
 
@@ -390,10 +530,32 @@ describe("logs", () => {
     await fetchLook(owner, agent.id, "card", 1);
     await fetchLook(owner, agent.id, "card", 7);
     probe.failDelete.add((await row(agent.id))!.full_key!);
-    await api(app, owner, "DELETE", `/api/agents/${agent.id}/look`);
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=1`)).status).toBe(200);
     const text = lines.join("\n");
     expect(text.length).toBeGreaterThan(0);
     for (const secret of [DESCRIPTION_SECRET, GPS_MARK, "Exif", "pixel limit", "vips", "RIFF", "WEBP"]) expect([secret, text.includes(secret)]).toEqual([secret, false]);
+  });
+
+  // L1 fix round, finding 6: a storage error's message and stack can carry the store's path; a failed blob deletion logs the key and a
+  // fixed outcome code, in the discard and in the sweep alike.
+  it("a failed blob deletion logs the key and an outcome code, never the storage error's message or stack", async () => {
+    const { owner, agent, look } = await withLook("lk_log_del");
+    probe.failDelete.add(look.full_key!);
+    probe.failDelete.add(look.card_key!);
+    lines.length = 0;
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=1`)).status).toBe(200);
+    const swept: Array<Record<string, unknown>> = [];
+    await db.query("update pending_blobs set created_at = now() - interval '1 day' where key = any($1::text[])", [[look.full_key, look.card_key]]);
+    await sweepPendingBlobs({ db, blobs }, 60_000, { error: (details) => void swept.push(details) });
+    probe.failDelete.clear();
+    const discard = lines.filter((l) => l.includes(look.full_key!) || l.includes(look.card_key!));
+    expect(discard.length).toBeGreaterThan(0);
+    const sweep = swept.filter((d) => d.key === look.full_key || d.key === look.card_key).map((d) => JSON.stringify(d));
+    expect(sweep.length).toBe(2);
+    for (const [line, code] of [...discard.map((l) => [l, "blob_delete_failed"] as const), ...sweep.map((l) => [l, "blob_sweep_failed"] as const)]) {
+      expect(line).toContain(`"outcome":"${code}"`);
+      for (const secret of ["simulated blob store outage", "EIO", "stack", "at "]) expect([secret, line.includes(secret)]).toEqual([secret, false]);
+    }
   });
 });
 

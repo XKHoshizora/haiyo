@@ -124,6 +124,11 @@ export function initial() {
     windows: {},
     /** principal id → the version in its avatar URL (see the header). */
     avatarVersions: {},
+    /**
+     * Agent id → the revision of its look (形象) this reader may see, 0 for none (design 2026-12-07 §6): the latest word of whatever
+     * named it — a sync's or a read's principal (absent: 0), a card or search answer, a `principal` push, my own Agent's record.
+     */
+    lookRevisions: {},
     /** agent id → my Agent as the service answers it (deleted ones included). */
     agents: {},
     /** provider id → my model provider: {id, name, protocol (its first interface), baseUrl, keyLast4, endpoints?, models}. Never an API key. */
@@ -503,6 +508,58 @@ export function setAvatarVersion(state, principalId, version) {
   return { ...state, avatarVersions: { ...state.avatarVersions, [principalId]: version } };
 }
 
+// ───────── an Agent's look (形象, design 2026-12-07 §5-6)
+
+/** A look's revision as the wire says it (`lookRevision`): a positive whole number, else 0 — absent is 0, "none for you". */
+export const lookRevisionOf = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
+
+/** The revision of my own Agent's look as its record says it (`look`: null, or none: 0). */
+const ownLookRevision = (look) => (look && look.state !== "none" ? lookRevisionOf(look.revision) : 0);
+
+/** Sets one Agent's look revision (the latest word); the same state when nothing changes. */
+function putLookRevision(state, agentId, revision) {
+  const held = state.lookRevisions ?? {};
+  if (held[agentId] === revision) return state;
+  return { ...state, lookRevisions: { ...held, [agentId]: revision } };
+}
+
+/**
+ * The Agents an answer names (a sync's or a read's principals, a card, a search's entries): each one's `lookRevision`, absent as 0 —
+ * the answer was made for this reader (`lookRevisionSql`), and a record is replaced whole, never merged. People are not looked at.
+ */
+export function applyLooks(state, entries) {
+  let next = state;
+  for (const p of entries ?? []) {
+    if (p && typeof p.id === "string" && p.kind === "agent") next = putLookRevision(next, p.id, lookRevisionOf(p.lookRevision));
+  }
+  return next;
+}
+
+/** The entries a search answer lists that may be Agents' cards (its circle's, the exact Agent, the exact person's Agents), unchecked. */
+export const searchedEntries = (answer) => [
+  ...(Array.isArray(answer?.circle) ? answer.circle : []),
+  answer?.exact?.agent,
+  ...(Array.isArray(answer?.exact?.agents) ? answer.exact.agents : []),
+];
+
+/**
+ * A `principal` push: a look push always carries `lookRevision` (0: none for you now, an open viewer closes); an avatar or handle push
+ * carries it only when it is above 0, so there its absence is 0 too — for an Agent whose look is held (a person's push changes nothing).
+ */
+export function setLookRevision(state, principalId, revision) {
+  if (typeof principalId !== "string") return state;
+  if (revision === undefined && !(principalId in (state.lookRevisions ?? {}))) return state;
+  return putLookRevision(state, principalId, lookRevisionOf(revision));
+}
+
+/** My Agent's look as an answer of its own routes gave it (`PUT`/`DELETE …/look`: `{look}`): its record and its revision follow. */
+export function applyAgentLook(state, agentId, look) {
+  const agent = state.agents?.[agentId];
+  const kept = look && typeof look === "object" ? look : null;
+  const next = agent ? { ...state, agents: { ...state.agents, [agentId]: { ...agent, look: kept } } } : state;
+  return putLookRevision(next, agentId, ownLookRevision(kept));
+}
+
 // ───────── a reply in progress (runs and their streams)
 
 /**
@@ -701,7 +758,10 @@ export function applySync(state, sync) {
     groupRuns: filterValues(state.groupRuns, (_slots, id) => holdsGroupRuns(conversations[id]?.type)),
     // My whispers: the answered and expired ones of the conversations kept stay; the open ones are this snapshot's.
     whispers: answeredWhispers(state.whispers ?? {}, conversations),
+    // The looks of the Agents this snapshot names are its word; those of Agents it does not name (a card's) stay as last said.
+    lookRevisions: sameOwner ? state.lookRevisions ?? {} : {},
   };
+  next = applyLooks(next, sync.principals);
   next = putWhispers(next, sync.whispers);
   next = placeGreetings(next, state.greetings);
   for (const id of Object.keys(next.groupRuns)) next = pruneGroupSlots(next, id);
@@ -862,7 +922,7 @@ export function applyPrincipals(state, principals) {
   if (valid.length === 0) return state;
   const next = { ...state.principals };
   for (const p of valid) next[p.id] = withOwner(next[p.id], p);
-  return { ...state, principals: next, avatarVersions: raiseVersionsOf(state.avatarVersions, valid) };
+  return applyLooks({ ...state, principals: next, avatarVersions: raiseVersionsOf(state.avatarVersions, valid) }, valid);
 }
 
 /** Prepends an older page (`GET /api/conversations/:id/messages?before=`) and the people it names. */
@@ -1436,14 +1496,18 @@ export function bumpAvatar(state, version, principalId = state.me?.id) {
 
 const isAgentRecord = (a) => a && typeof a.id === "string" && typeof a.handle === "string" && typeof a.name === "string";
 
-/** The Agent's principal entry follows the Agent (its name now, for notices and senders); its avatar version only rises. */
+/**
+ * The Agent's principal entry follows the Agent (its name now, for notices and senders); its avatar version only rises. Its look's
+ * revision is its record's (the owner sees a private look too); a record that says nothing of a look (an older service) leaves it.
+ */
 function nameAgent(state, agent) {
   const entry = { ...(state.principals[agent.id] ?? {}), id: agent.id, handle: agent.handle, displayName: agent.name, kind: "agent" };
-  return {
+  const named = {
     ...state,
     principals: { ...state.principals, [agent.id]: entry },
     avatarVersions: raiseVersion(state.avatarVersions, agent.id, agent.avatarVersion),
   };
+  return "look" in agent ? putLookRevision(named, agent.id, ownLookRevision(agent.look)) : named;
 }
 
 /** `GET /api/agents`: the whole list (deleted ones included) replaces what is held. */

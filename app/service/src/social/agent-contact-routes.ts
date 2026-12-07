@@ -8,7 +8,7 @@ import { perPrincipalLimit } from "../limits.ts";
 import { answerPersonaFact } from "../memory/persona-aid.ts";
 import { positiveIntString, userText, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
-import { reportAgent, REPORT_REASONS } from "./reports.ts";
+import { reportAgent, REPORT_NOTE_MAX, REPORT_REASONS } from "./reports.ts";
 import { addContact, applyPolicy, approveContact, contactsOf, contactsOfAgent, declineContact, liftBar, removeContact, setBar, socialConversationsBetween } from "./agent-contacts.ts";
 
 // Lane A's route plugin (plan "Step 0 interfaces", Routes; README "Agent social"). Step 0 wired it in `app.ts` and registered NO route;
@@ -322,7 +322,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       schema: {
         params: empty,
         querystring: empty,
-        body: z.object({ agentId: uuidParam, reason: z.enum(REPORT_REASONS), note: userText(0, 500).optional() }),
+        body: z.object({ agentId: uuidParam, reason: z.enum(REPORT_REASONS), note: userText(0, REPORT_NOTE_MAX).optional() }),
         response: { 201: z.object({ id: z.string() }) },
       },
     },

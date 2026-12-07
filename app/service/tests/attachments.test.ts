@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { newBlobKey } from "../src/attachments/blob.ts";
-import { abandonedAfterMs, holdBlob, sweepPendingBlobs } from "../src/attachments/pending.ts";
+import { abandonedAfterMs, holdBlob, sweepPendingBlobs, type BlobLog } from "../src/attachments/pending.ts";
 import { contentDisposition, parseRange, sanitizeFileName } from "../src/attachments/routes.ts";
 import { MAX_CONCURRENT_UPLOADS } from "../src/attachments/slots.ts";
 import { sweepOrphans } from "../src/attachments/store.ts";
@@ -91,7 +91,7 @@ const backdateHeld = (key: string, ms: number) =>
 /** The sweep's tombstones of retired unsent uploads (`attachment_expiries`). */
 const tombstones = async () =>
   (await db.query<{ attachment_id: string; conversation_id: string; uploader_id: string }>("select attachment_id, conversation_id, uploader_id from attachment_expiries order by expired_at, attachment_id")).rows;
-const sweepHeld = (log?: { error: (details: { err: unknown; key: string }, msg: string) => void }) =>
+const sweepHeld = (log?: BlobLog) =>
   sweepPendingBlobs({ db, blobs }, abandonedAfterMs(app.deps.config), log);
 
 // --- tests ------------------------------------------------------------------------------------

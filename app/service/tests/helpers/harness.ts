@@ -244,7 +244,7 @@ export const NO_ANSWER_FLOOR = { ms: 0, jitterMs: 0 } as const;
  * runs outside the app's statement timeout.
  */
 export function useApp(
-  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "imageEngine" | "apns" | "errands" | "built">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "noteJudgeTimer" | "errandsSweepTimer"> & {
+  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "imageEngine" | "apns" | "errands" | "built">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "noteJudgeTimer" | "errandsSweepTimer" | "lookWriter"> & {
       memory?: boolean;
       tools?: boolean;
       greeting?: boolean;
@@ -277,6 +277,8 @@ export function useApp(
     pushNow: clock.now,
     // Nor the Agent social worker's (`app.noteJudge.runOnce()` works by hand).
     noteJudgeTimer: false,
+    // Nor the look's description writer (`app.lookWriter.runOnce()` writes by hand).
+    lookWriter: false,
     // Nor the errands' sweep by itself, unless the file asks (`app.errandsSweep.run()` by hand).
     ...(errandsSweepTimer ? {} : { errandsSweepTimer: false as const }),
     // What errands milestone 2 has built, when a file lifts it (default the constants).

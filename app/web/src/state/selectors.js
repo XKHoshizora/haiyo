@@ -27,6 +27,16 @@ export function myAgents(state) {
     .sort((a, b) => Number(a.deleted) - Number(b.deleted) || createdAtOf(a) - createdAtOf(b));
 }
 
+/**
+ * The revision of an Agent's look (形象) I may see now, 0 for none: what the data layer last heard (`lookRevisions`), else `said` — the
+ * answer in a page's hand that named it (a search's card), absent as 0.
+ */
+export function lookRevisionFor(state, agentId, said = 0) {
+  const held = state.lookRevisions?.[agentId];
+  const value = held === undefined ? said : held;
+  return Number.isSafeInteger(value) && value > 0 ? value : 0;
+}
+
 export const nameOf = (state, id) => entity(state, id)?.name || "未知";
 // A message's sender (or a quote's) whom nobody has named here: they left before this client saw them.
 export const senderName = (state, id) => entity(state, id)?.name || "已退出的成员";

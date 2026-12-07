@@ -173,6 +173,8 @@ export async function freshAccountingDay(db: Pick<Db, "tx">, now: Date, timezone
   return db.tx(async (t) => {
     let rows = 0;
     for (const table of PERSON_DAY_COUNTERS) rows += (await t.query(`delete from ${table} where day >= $1::date`, [day])).rowCount ?? 0;
+    // The look writer's budget (agents/look-writer.ts): each owner's day is a person's counter; the site's own (`site`) is a fuse, left.
+    rows += (await t.query("delete from look_days where day >= $1::date and scope <> 'site'", [day])).rowCount ?? 0;
     await t.query("delete from allowance_reminders where day >= $1::date and threshold in ('warn', 'empty')", [day]);
     return { rows };
   });
