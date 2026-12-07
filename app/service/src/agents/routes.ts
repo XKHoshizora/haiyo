@@ -18,6 +18,7 @@ import { avatarBudget, registerAvatarPut, registerRawImagePut, storeAvatar } fro
 import { socialOnSql } from "../social/reach.ts";
 import { parseStanding, type ExternalStanding } from "./external/authority.ts";
 import { PRODUCTS, standingSql, type Product } from "./external/kind.ts";
+import { detachForDelete } from "./external/pairing.ts";
 import { NAME_PART_PATTERN, swapAvatarKey } from "../principals/store.ts";
 import { agentName, userText, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -622,6 +623,8 @@ export function registerAgentRoutes(
           const { agent: current, external } = await lockOwned(t, me.id, req.params.id);
           // A deleted Agent stays deleted: deleting again is a no-op, anything else is refused.
           if (current.deleted && !("deleted" in change)) throw deletedError();
+          // An external Agent is disconnected in the delete's own transaction (external/pairing.ts): a refused delete changes nothing.
+          if ("deleted" in change) await detachForDelete(t, req, current.id);
           const changed = await setAgentState(t, current, change, droppedFiles);
           // Pausing or deleting ends the Agent's active reply for good, in this transaction (runs.ts); resuming a paused
           // Agent first ends what its pause could not see (`endWhatPauseMissed`). Given the configuration, a pause with errands off

@@ -629,7 +629,7 @@ describe("断开, pairing again, deleting", () => {
   // Needs the controller's one line in agents/routes.ts's delete transaction, right after `lockOwned` (the report's request, review #7):
   //   if ("deleted" in change) await detachForDelete(t, req, current.id);
   // Until it is there the delete no longer disconnects (the old pre-handler, which disconnected even a refused delete, is gone).
-  it.fails("deleting an Agent disconnects it in the delete's own transaction: the connection revoked and the Agent deleted together; then the hub is told", async () => {
+  it("deleting an Agent disconnects it in the delete's own transaction: the connection revoked and the Agent deleted together; then the hub is told", async () => {
     const s = await serve({ agents: true });
     const owner = await person();
     const { agentId, connectionId } = await externalAgent(s, owner);
