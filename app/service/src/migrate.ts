@@ -102,6 +102,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "107's Down drops the columns external_pairings.session_id, claimed_os, claimed_products, agent_id, connection_id and voided_at with their checks, and the trigger external_run_asks_test_evidence: which session asked for each pairing code, what system and products its connector named, which Agent a code paired again, which connection its confirm made and whether it was made void are lost for good, so an open code can then be confirmed from any session of its owner. The test turns' rows (external_run_asks kind owner_test) stay: the kind and seq checks are put back without them, not proved against them. A code claimed by then keeps its key and machine only, and the next Up retires it. No other row changes. It must be undone before 106 can be.",
   "108_external_check_failed":
     "108's Down drops external_connections.check_failed: whether each paired computer's last check of its product failed is lost, so until its next run an owner's card can read 可回复 for an Agent whose computer refused to run it. No other row changes. It must be undone before 107 can be.",
+  "109_look_descriptions_rewritten": "nothing: its Up only queued the descriptions the writer wrote, to be written again (agent_looks.job)",
 };
 
 /**
