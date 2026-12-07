@@ -70,7 +70,7 @@ function computer(scenario: Parameters<typeof fakeClaude>[0]) {
   const events: ClientEvent[] = [];
   let kept: StoredKey | null = null;
   let client: ConnectorClient | null = null;
-  const store: KeyStore = { save: (k) => void (kept = k), load: () => kept };
+  const store: KeyStore = { save: (k) => void (kept = k), load: () => (kept === null ? [] : [kept]), canKeepPrivately: () => true };
   cleanups.push(() => {
     client?.stop();
     removeDir(fake.dir);
@@ -84,12 +84,12 @@ function computer(scenario: Parameters<typeof fakeClaude>[0]) {
       platform: process.platform,
       findClaude: () => fake.command,
       pollEveryMs: 50,
-      connect: ({ site, key, binary, model }) =>
+      connect: ({ site, keys, binary, model }) =>
         new Promise<number>((resolve) => {
           const product = new ClaudeProduct({ binary, root: join(root, "runs"), site, model, replyMs: 20_000 });
           client = new ConnectorClient({
             url: `ws://127.0.0.1:${PORT}/api/connector/ws`,
-            key,
+            key: keys[0]!,
             product,
             version: VERSION,
             onEvent: (e) => {
