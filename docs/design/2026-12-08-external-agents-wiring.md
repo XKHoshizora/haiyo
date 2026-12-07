@@ -55,7 +55,9 @@ yes before the npm name is published (C5, before the public trial — not this p
   `FORMS`); `POST|GET …/agents/:id/test[/:runId]`; `POST /api/agents/:id/external/disconnect`. Connector side, no session, per-IP
   rate limit: `POST /api/connector/pair {code, publicKey, machine, os, products}` → `{check}` — **the first claim is final; a second
   claim voids the code for both sides**; `POST /api/connector/pair/:code/status {nonce, sig}` → `{state, connectionId?, generation?}`,
-  answered only to the claimed key. `check` = first 6 decimal digits of `HMAC-SHA256(key = code, raw public key)`. Migration 107 adds
+  answered only to the claimed key. `check` = the first four bytes of `HMAC-SHA256(key = code, raw public key)` read as a big-endian number, its last six decimal
+  digits, zero-padded (`contracts.ts pairingCheck`, fixed vectors in `tests/external/contracts.test.ts`; revised at X0 — "first 6
+  decimal digits" of a MAC was not a definition). Migration 107 adds
   `session_id`, `claimed_os`, `claimed_products`, `agent_id`, `connection_id` to `external_pairings`, and `owner_test`.
 - **The sweep** (unchanged, boot + every 30 s): offers past 60 s, leases past 45 s (`agent_lost`), runs past their stored deadline
   with their stored outcome, then re-offers to each live socket.
@@ -89,7 +91,8 @@ yes before the npm name is published (C5, before the public trial — not this p
 | # | Task (owner) | Files | Check |
 |---|---|---|---|
 | **X0** contracts first *(controller)* | the pairing wire + `check` function; `run.offer` fields (`envelope`, `mcp`, no `session`); hub adapter signatures and `hub.revoke/cancel`; migration numbers; `FORMS`; 帮我起草 vs ruling F | `agents/external/contracts.ts` (types + the check function), `profile.ts` | compiles; one unit test of `check` with fixed vectors used by P1 and C1 |
-| **X1** *(controller)* | EI-1, EI-3, `ReadMore` | `agents/runtime/context.ts`, `agents/context.ts`, `port-impl.ts` (plan type), `view.ts`, `mcp/server.ts` (obey projection) | parity fixtures incl. an album, a not-shown file, `asked` on an album; `read_more` / `read_attachment` under `owner_words` give only the owner's |
+| **X1** *(controller)* — **done** `e38b00d3`, `abd915c2` | EI-1, EI-3 (the tools) | `agents/runtime/context.ts` (`PlanStamp`, `build().stamps`), `agents/context.ts` (`BuiltContext.stamps`), `view.ts` (reads the stamps; `ProjectedEntry.files`, `Projection.texts`), `tokens.ts` (`RunLedger.projection`), `mcp/server.ts` | parity fixtures incl. an album (unit + real database), a not-shown file, `asked` on an album shown and not shown; under `owner_words` `read_attachment` serves only a file of the owner's own message and `read_more` pages in nothing outside the own conversation |
+| **X1b** *(controller, before X2)* | `ReadMore` (the earlier page) | `port-impl.ts` (one method that re-plans the window from the run's own plan pieces — `loadContext` with `upTo` — and returns `renderTurns` of it as text), `mcp/server.ts` deps | a page equals the history an envelope of that window would carry; `next` inside the window; under `owner_words` only the owner's words (today: nothing, by `server.ts`'s guard — X1b may widen it to the owner's own earlier words, never further) |
 | **H1** *(after X0)* | hub adapters, `revoke`, `cancel {interjection}`, F1, F2, EI-4, EI-5 test, EI-10 + migration 106, `ready` filter | `hub.ts`, `socket.ts`, `sweep.ts`, `messages/read.ts`, migration 106 | both `it.fails` of `external-e11.test.ts` pass; a `Rendered` failure ends the run; a revoked connection's socket closes and its run is cancelled |
 | **X2** *(controller, after X1 + H1)* | `wire.ts`, `app.ts`, `EXTERNAL`, the boot rule, `/api/models.external`, `maxPayload`, MCP rate limit, shutdown | `wire.ts`, `app.ts`, `config.ts`, `sync/ws.ts`, models route | no external rows + unset: the suite unchanged on a database with 100–107; a 5 KB frame passes on the connector socket and is refused on `/api/ws`; stub: offer with envelope and token, answer posted once; restart mid-run → stored outcome; rows + `enabled:false`: marks stay, queued runs end |
 | **P1** ∥ *(after X0)* | pairing, creation, test turn, disconnect; migration 107; pairing in the stub | `pairing.ts`, migration 107, `app/connector-stub` | wrong session, expired, reused, second claim, changed claim, wrong `check`: all refused alike; `status` only to the claimed key; test turn answered and not posted |
@@ -128,6 +131,12 @@ W1 with `--no-session-persistence`; `owner_words` binding the tools; the frame c
 redefined; the wire reset on stop; the whole pairing protocol; `owner_test`; `hub.revoke`; the exact launch block, `init` assertion,
 stdio shim; album acceptance reworded; the contracts-first row and the file overlaps; packaging moved out of this pass).
 **Accepted by deferring:** 6 and the rest of EI-2 (no product resumes in v1). **Not accepted as written:** 11 — whether 帮我起草
-is ruling F's persona aid was not verified by either side; X0 settles it. **Still unverified (for L):** whether two processes ever
+is ruling F's persona aid was not verified by either side; X0 settles it. **After X0 / X1 (2026-12-08):** 帮我起草 is `agents/persona.ts draftPersona`, a call of the Agent's own model — not ruling F's
+persona aid (`memory/persona-aid.ts`); it stays hidden for an external Agent (finding 11 settled). `ReadMore` was NOT built in X1: it
+needs the planner's window re-planned inside the port, a task of its own (X1b). Planning never narrows a plan to `owner_words` yet
+(`PlanView.ownerWordsOnly` is set by nobody): no v1 Agent can be `unconfined` (`FORMS`), so no Agent has a `context_choice`; the
+renderer still refuses an un-narrowed plan under it, and the tools obey the ledger. The variable is `EXTERNAL`, the config field
+`externalSwitch` (`config.external` is the seam's name already).
+**Still unverified (for L):** whether two processes ever
 overlap on acceptance during a deploy (`online` is per process); Claude Code beyond E1's report (the shim over HTTP, restart beside
 a personal session) — the E1 addendum.
