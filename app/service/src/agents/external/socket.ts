@@ -138,7 +138,7 @@ export async function raiseSocket(
       `update external_agents xa set billing_seen = $3, updated_at = now()
          from external_connections xc
         where xa.connection_id = $1 and xc.id = xa.connection_id and xc.generation = $2 and xc.revoked_at is null
-          and xa.billing = 'key' and xa.billing_seen is distinct from $3`,
+          and xa.billing = 'key'`, // no "is distinct from" filter: every authentication takes the rows' locks, so two windows of one connection are serialized and the one that raises the sequence last also wrote the reading last (review F5-b)
       [a.connectionId, a.generation, a.capabilities.key === true ? "key" : "subscription"],
     );
     const raised = await t.query<{ socket_seq: string; owner_id: string }>(

@@ -56,9 +56,13 @@ export function helperEnv(parent: NodeJS.ProcessEnv = process.env): Record<strin
   const keep = new Set(HELPER_ENV.map((k) => k.toUpperCase()));
   return Object.fromEntries(Object.entries(parent).filter((e): e is [string, string] => e[1] !== undefined && keep.has(e[0].toUpperCase())));
 }
+/** How long a keychain / DPAPI helper is given. */
+export const HELPER_MS = 15_000;
 /** Runs a helper (argv, never a shell), the secret only on its stdin, in a scrubbed environment. */
 export const runHelper: CommandRunner = (cmd, args, input) => {
-  const r = spawnSync(cmd, args, { input, encoding: "utf8", env: helperEnv(), windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  // A locked keychain's unlock dialog must not freeze a connected window (its heartbeats ride this event loop): past HELPER_MS the helper
+  // is killed and the call counts as failed — the key is then not remembered, or asked again (review K-1).
+  const r = spawnSync(cmd, args, { input, encoding: "utf8", env: helperEnv(), windowsHide: true, stdio: ["pipe", "pipe", "ignore"], timeout: HELPER_MS });
   return { ok: r.status === 0 && r.error === undefined, stdout: r.stdout ?? "" };
 };
 
