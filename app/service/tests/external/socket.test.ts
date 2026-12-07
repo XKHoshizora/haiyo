@@ -2,7 +2,7 @@ import fastifyWebsocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance } from "fastify";
 import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { ExternalHub } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
@@ -24,6 +24,7 @@ import { TestSocket } from "../helpers/ws.ts";
 const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 let server: FastifyInstance;
+let hub: ExternalHub;
 let url = "";
 
 beforeAll(async () => {
@@ -31,7 +32,7 @@ beforeAll(async () => {
   const config = { ...app.deps.config, external: seam } as Config & { external: typeof seam };
   const { conversations, reads } = app.deps;
   const port = createAgentPort({ db: app.deps.db, config, blobs: app.deps.blobs, realtime: app.realtime, conversations, reads, log: quiet });
-  const hub = new ExternalHub({ db: app.deps.db, config, port, log: quiet });
+  hub = new ExternalHub({ db: app.deps.db, config, port, log: quiet });
   server = Fastify();
   await server.register(fastifyWebsocket, { options: { maxPayload: MAX_CONNECTOR_FRAME } });
   registerConnectorSocket(server, { db: app.deps.db, hub, log: quiet, minVersion: "1.2.0" });
@@ -122,4 +123,22 @@ describe("the connector socket", () => {
     expect(b.socketSeq).toBe(a.socketSeq + 1);
     second.close();
   });
+
+  it("F1: once authenticated a socket may be silent 45 s, not the 10 s auth was given; at 45 s it is terminated (no close frame) and the hub forgets it in the same tick", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const p = await paired();
+      const s = await authed(p);
+      await s.next((e) => e.type === "ready");
+      await vi.advanceTimersByTimeAsync(44_000);
+      expect(s.isClosed).toBe(false);
+      expect(hub.online(p.connectionId)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(hub.online(p.connectionId)).toBe(false);
+      expect((await s.closed).code).toBe(1006);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
+

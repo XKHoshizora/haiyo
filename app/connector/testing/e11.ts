@@ -54,8 +54,11 @@ export class E11Connector extends ConnectorClient {
   /** Everything received, parsed. */
   readonly frames: E11Frame[] = [];
   readonly vendor: ClockVendor;
-  /** E11's switches: offers left unanswered; the next n accepts not written; the next n `run.accepted` lost with the socket. */
-  readonly faults = { neverAccept: false, loseAccept: 0, loseAccepted: 0 };
+  /**
+   * E11's switches: offers left unanswered; the next n accepts not written; the next n `run.accepted` lost with the socket; `reconnect`
+   * false holds the reconnect (a sleeping machine runs no timer: the scenario's `lid` releases it at wake and connects itself).
+   */
+  readonly faults = { neverAccept: false, loseAccept: 0, loseAccepted: 0, reconnect: true };
   private frozenUntil: number | null = null;
   private freezeTimer: unknown = null;
 
@@ -114,6 +117,14 @@ export class E11Connector extends ConnectorClient {
       return void this.socket?.drop();
     }
     super.onAccepted(f);
+  }
+
+  protected override scheduleReconnect(): void {
+    if (this.faults.reconnect) super.scheduleReconnect();
+  }
+  /** A new socket now (the scenario's wake after a socket lost while asleep). */
+  override async connect(): Promise<void> {
+    await super.connect();
   }
 
   private frozen(): boolean {
