@@ -43,6 +43,23 @@ describe("R-deadline: 72 hours from the card's last update", () => {
     expect(Date.parse((await h.syncOf(w.zhou, s))!.expiresAt as string)).toBe(after);
   });
 
+  test("review #5: X's step post moves the deadline AND pushes the card — its version rises, so A's card, banner and S's errand carry the new expiresAt", async () => {
+    const { id, s } = await h.openCard();
+    await h.reply(id, s, "周六可以，几点？");
+    // (P's reply an hour ago: X's answer, now, moves the deadline by that hour.)
+    await db.query("update errands set person_last_at = person_last_at - interval '1 hour' where id = $1", [id]);
+    await db.query("update messages set created_at = created_at - interval '1 hour' where errand_reply_of = $1", [id]);
+    const before = await h.cardOf(id);
+    expect(await h.runWith("上午九点，山脚见。")).toBe(true);
+    expect((await h.xPosts(s)).at(-1)?.text).toBe("上午九点，山脚见。");
+    const after = await h.cardOf(id);
+    const at = await lastAt(id);
+    expect(Date.parse(after.expiresAt as string)).toBe(at!.getTime() + h.lifetimeMs());
+    expect(Date.parse(after.expiresAt as string)).toBeGreaterThan(Date.parse(before.expiresAt as string));
+    expect(Number(after.version)).toBeGreaterThan(Number(before.version));
+    expect(Date.parse((await h.syncOf(w.zhou, s))!.expiresAt as string)).toBe(at!.getTime() + h.lifetimeMs());
+  });
+
   test("opened 100 hours ago, last update 30 hours ago: still open to P's reply (admitted, 201), and X's step is queued (not fuse-blocked)", async () => {
     const { id, s } = await h.openCard();
     await h.age(id, 100 * HOUR);

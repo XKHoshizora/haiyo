@@ -11,7 +11,7 @@ import { resolveModel } from "../models/resolve.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
 import { BUILT, extensionsBuilt, type Built, type QueueClamp } from "./basis.ts";
-import { CLOSING } from "./deliver.ts";
+import { bumpCard, CLOSING } from "./deliver.ts";
 import { endLostExtension, recoverExtension } from "./extension.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
@@ -258,6 +258,9 @@ export async function postTurn(
       }
       const plainReply = routing !== undefined && routing.route.outcome === "reply" && !consults(routing);
       if (claim.side === "initiator" && !plainReply && (await personNews(t, e.id))) await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
+      // (Review #5: the post moved the deadline — tagMessage wrote person_last_at — so the card is pushed: A's card, A's banner and S's
+      // `errand` carry the new `expiresAt`. At most one raise a commit: deliver.ts `markCardPush`.)
+      await bumpCard(t, e.id, clamp.built);
       return posted;
     }
     const grace = config.errands.routeGrace;
