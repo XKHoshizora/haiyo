@@ -6,6 +6,7 @@
 import { createPrivateKey, type KeyObject } from "node:crypto";
 import { ConnectorClient, realClock, type ClientEvent, type Clock, CLIENT_TIMES } from "../src/protocol/client.ts";
 import { readOffer, type RunOffer } from "../src/protocol/frames.ts";
+import type { WsSocket } from "../src/protocol/ws.ts";
 import type { KillWhy, Product, RunEnd, RunHandle, RunInput } from "../src/products/product.ts";
 
 export type E11Frame = { type: string; [field: string]: any };
@@ -53,6 +54,8 @@ export interface E11Init {
 export class E11Connector extends ConnectorClient {
   /** Everything received, parsed. */
   readonly frames: E11Frame[] = [];
+  /** Every close, in order (the scenario's observer; the program itself keeps only the last — review #29). */
+  readonly closes: Array<{ code: number; clean: boolean }> = [];
   readonly vendor: ClockVendor;
   /**
    * E11's switches: offers left unanswered; the next n accepts not written; the next n `run.accepted` lost with the socket; `reconnect`
@@ -88,6 +91,11 @@ export class E11Connector extends ConnectorClient {
   /** A frame as is (a scenario's late or foreign frame). */
   sendRaw(frame: Record<string, unknown>): boolean {
     return this.send(frame);
+  }
+
+  protected override closed(s: WsSocket, code: number, clean: boolean): void {
+    if (this.socket === s) this.closes.push({ code, clean });
+    super.closed(s, code, clean);
   }
 
   protected override onFrame(f: Record<string, unknown>): void {

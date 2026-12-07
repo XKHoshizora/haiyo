@@ -322,6 +322,22 @@ describe("the client", () => {
     assert.ok(events.some((e) => e.type === "stopped" && e.code === 4409));
   });
 
+  it("keeps only the last close and a count — a long-lived window does not grow a history per reconnect (review #29)", async () => {
+    const { client, links, clock } = setup();
+    await client.start();
+    for (let i = 0; i < 5; i++) {
+      await handshake(links[i]!, clock, i + 1);
+      links[i]!.end(i === 4 ? 1011 : 1006, i === 4);
+      await tick();
+      clock.advance(120_000);
+      await tick();
+    }
+    assert.equal(client.closeCount, 5);
+    assert.deepEqual(client.lastClose, { code: 1011, clean: true });
+    assert.ok(!("closes" in client), "no per-close array");
+    client.stop();
+  });
+
   it("stop() kills every running product", async () => {
     const { client, links, clock, product } = setup();
     await client.start();

@@ -92,8 +92,9 @@ export class ConnectorClient {
   ready = false;
   stopped = false;
   lastAck: number | null = null;
-  /** Every close this client saw. */
-  readonly closes: Array<{ code: number; clean: boolean }> = [];
+  /** The last close this client saw, and how many (never a history: a long-lived window reconnects without end — review #29). */
+  lastClose: { code: number; clean: boolean } | null = null;
+  closeCount = 0;
 
   protected readonly key: ConnectorKey;
   protected readonly product: Product;
@@ -171,7 +172,8 @@ export class ConnectorClient {
     if (this.socket !== s) return;
     this.socket = null;
     this.ready = false;
-    this.closes.push({ code, clean });
+    this.lastClose = { code, clean };
+    this.closeCount += 1;
     this.stopHeartbeat();
     this.emit({ type: "socket_closed", code, clean });
     // Offers of this socket not yet accepted are forgotten: the site offers them again (60 s).
