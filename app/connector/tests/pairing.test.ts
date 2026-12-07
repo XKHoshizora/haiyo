@@ -1,0 +1,145 @@
+// PAIRING (wiring 2026-12-08 §2 "Pairing", contracts.ts) and THE KEY (§3: the OS keychain when there is one without a native module,
+// else a 0600 file; nothing else under the owner's home).
+import assert from "node:assert/strict";
+import { createPublicKey, verify } from "node:crypto";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
+import { FileKeyStore, KeychainStore, newKey, publicKeyOf, type CommandRunner, type StoredKey } from "../src/protocol/key.ts";
+import { claimPairing, pairingCheck, pairingStatusMessage, waitForConfirmation } from "../src/protocol/pairing.ts";
+import { removeDir, tempDir } from "./helpers.ts";
+
+const dirs: string[] = [];
+after(() => dirs.forEach(removeDir));
+const raw = (byte: number): string => Buffer.alloc(32, byte).toString("base64");
+
+describe("the pairing check", () => {
+  it("is contracts.ts's arithmetic: its fixed vectors", () => {
+    assert.equal(pairingCheck("ABCD2345", raw(0)), "458640");
+    assert.equal(pairingCheck("ABCD2345", raw(1)), "742087");
+    assert.equal(pairingCheck("ZZZZ9999", raw(0)), "920133");
+    assert.equal(pairingCheck("ABCD2345", raw(255)), "240524");
+  });
+});
+
+/** A site's two connector routes, as contracts.ts defines them (a check the site computed; `status` answered only to the claimed key). */
+function fakeSite(o: { states: Array<Record<string, unknown>>; check?: (code: string, key: string) => string }) {
+  const claims: Array<Record<string, unknown>> = [];
+  let polls = 0;
+  let claimedKey: string | null = null;
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      const b = JSON.parse(body) as Record<string, string>;
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/api/connector/pair") {
+        claims.push(b);
+        claimedKey = b.publicKey!;
+        return void res.end(JSON.stringify({ check: (o.check ?? pairingCheck)(b.code!, b.publicKey!) }));
+      }
+      const m = /^\/api\/connector\/pair\/([A-Z2-9]{8})\/status$/.exec(req.url ?? "");
+      const key = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(claimedKey ?? "", "base64")]), format: "der", type: "spki" });
+      if (!m || !verify(null, pairingStatusMessage(m[1]!, b.nonce!), key, Buffer.from(b.sig!, "base64"))) return void res.writeHead(404).end(JSON.stringify({ error: "not_found" }));
+      const s = o.states[Math.min(polls++, o.states.length - 1)]!;
+      res.end(JSON.stringify(s));
+    });
+  });
+  return {
+    claims,
+    polls: () => polls,
+    url: async () => {
+      await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+      return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    },
+    close: () => server.close(),
+  };
+}
+
+describe("claiming a code, then waiting for the owner's 确认", () => {
+  it("claims with the public key, the machine, the OS and the products; the check shown is computed here and agrees; the status is asked with a signature until confirmed", async () => {
+    const site = fakeSite({ states: [{ state: "waiting" }, { state: "waiting" }, { state: "confirmed", connectionId: "20000000-0000-4000-8000-000000000001", generation: 3 }] });
+    const origin = await site.url();
+    const key = newKey();
+    const claimed = await claimPairing(origin, { code: "ABCD2345", publicKey: publicKeyOf(key), machine: "书房电脑", os: "windows", products: ["claude_code"] });
+    assert.deepEqual(claimed, { ok: true, check: pairingCheck("ABCD2345", publicKeyOf(key)) });
+    assert.deepEqual(site.claims[0], { code: "ABCD2345", publicKey: publicKeyOf(key), machine: "书房电脑", os: "windows", products: ["claude_code"] });
+    const state = await waitForConfirmation(origin, "ABCD2345", key, { everyMs: 1 });
+    assert.deepEqual(state, { state: "confirmed", connectionId: "20000000-0000-4000-8000-000000000001", generation: 3 });
+    assert.equal(site.polls(), 3);
+    site.close();
+  });
+
+  it("a check the site computed differently (another key reached it) is refused here: never waited on", async () => {
+    const site = fakeSite({ states: [{ state: "confirmed", connectionId: "x", generation: 1 }], check: () => "000000" });
+    const origin = await site.url();
+    const key = newKey();
+    assert.deepEqual(await claimPairing(origin, { code: "ABCD2345", publicKey: publicKeyOf(key), machine: "m", os: "linux", products: [] }), { ok: false, why: "check_mismatch" });
+    site.close();
+  });
+
+  it("void and expired end the wait", async () => {
+    for (const s of [{ state: "void" }, { state: "expired" }]) {
+      const site = fakeSite({ states: [s] });
+      const origin = await site.url();
+      const key = newKey();
+      await claimPairing(origin, { code: "ABCD2345", publicKey: publicKeyOf(key), machine: "m", os: "linux", products: [] });
+      assert.deepEqual(await waitForConfirmation(origin, "ABCD2345", key, { everyMs: 1 }), s);
+      site.close();
+    }
+  });
+
+  it("a refused claim (any 404) is one answer: not_found", async () => {
+    const server = createServer((_req, res) => res.writeHead(404).end("{\"error\":\"not_found\"}"));
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    assert.deepEqual(await claimPairing(origin, { code: "ABCD2345", publicKey: publicKeyOf(newKey()), machine: "m", os: "linux", products: [] }), { ok: false, why: "not_found" });
+    server.close();
+  });
+});
+
+const stored = (): StoredKey => ({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 2, privateKey: newKey() });
+
+describe("the key's store", () => {
+  it("a file: written 0600 in the connector's own folder, read back the same; the only file there", () => {
+    const dir = join(tempDir("hy-data-"), "haiyo-connect");
+    dirs.push(dir);
+    const store = new FileKeyStore(dir);
+    const k = stored();
+    store.save(k);
+    const back = store.load(k.site)!;
+    assert.equal(back.connectionId, k.connectionId);
+    assert.equal(back.generation, 2);
+    assert.equal(publicKeyOf(back.privateKey), publicKeyOf(k.privateKey));
+    assert.equal(store.load("https://other.example"), null);
+    const names = readdirSync(dir);
+    assert.equal(names.length, 1);
+    if (process.platform !== "win32") assert.equal(statSync(join(dir, names[0]!)).mode & 0o777, 0o600);
+    // The file holds the key and its binding, never a token or a code.
+    const text = readFileSync(join(dir, names[0]!), "utf8");
+    assert.ok(!/ABCD2345|token/i.test(text));
+  });
+
+  it("the keychain: the secret travels on stdin, never in a command's argv", () => {
+    const calls: Array<{ cmd: string; args: string[]; input?: string }> = [];
+    let kept = "";
+    const run: CommandRunner = (cmd, args, input) => {
+      calls.push({ cmd, args, ...(input === undefined ? {} : { input }) });
+      if (input !== undefined) kept = /-w ([A-Za-z0-9+/=]+)/.exec(input)?.[1] ?? input.trim();
+      return { ok: true, stdout: args.includes("-w") || args.includes("lookup") ? `${kept}\n` : "" };
+    };
+    for (const platform of ["darwin", "linux"] as const) {
+      calls.length = 0;
+      const store = new KeychainStore(platform, run);
+      const k = stored();
+      store.save(k);
+      const back = store.load(k.site)!;
+      assert.equal(publicKeyOf(back.privateKey), publicKeyOf(k.privateKey));
+      const secret = calls.find((c) => c.input !== undefined)!.input!;
+      for (const c of calls) for (const a of c.args) assert.ok(!secret.includes(a) || a.length < 20, `argv carries no secret (${c.cmd})`);
+      assert.ok(calls.every((c) => !c.args.some((a) => a.length > 64)));
+    }
+  });
+});
