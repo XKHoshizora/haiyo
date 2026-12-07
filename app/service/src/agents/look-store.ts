@@ -134,11 +134,14 @@ export async function swapLook(t: Tx, agentId: string, keys: { full: string; car
  * Drops the look of `agentId` in the caller's transaction (the Agent locked by the caller): `none`, the next revision, no files, no
  * text, the writer idle (a late result finds a stale revision). The files are held in `pending_blobs` in this transaction; their keys
  * are returned, to be discarded after commit. Nothing to drop (no row, or `none` already): null, and nothing changes. The one way a
- * look goes: removal by its owner, the Agent's deletion (`setAgentState`), and any future account erasure.
+ * look goes: removal by its owner, the Agent's deletion (`setAgentState`), and any future account erasure. `revision`: the one the
+ * owner's removal was shown, compared under the look's lock — another picture is current (replaced elsewhere since): 409 `look_changed`,
+ * and nothing changes.
  */
-export async function dropLook(t: Tx, agentId: string): Promise<string[] | null> {
+export async function dropLook(t: Tx, agentId: string, revision?: number): Promise<string[] | null> {
   const current = await lockLook(t, agentId);
   if (!current || current.state === "none") return null;
+  if (revision !== undefined && current.revision !== revision) throw new AppError(409, "look_changed");
   const previous = await holdFilesOf(t, current);
   await t.query(
     `update agent_looks set revision = revision + 1, state = 'none', full_key = null, card_key = null, description = '', description_source = null,

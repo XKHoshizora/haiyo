@@ -1419,9 +1419,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         ...agentWrite("look", agentId, (look) => setModel(applyAgentLook(getModel(), agentId, look))),
         map: (answer) => answer?.look ?? null,
       }),
-    /** Takes the look away (its files and its description go at once) → value: what the record's look is now (null, or a takedown's hold). */
-    removeAgentLook: (agentId) =>
-      attempt(() => api.deleteAgentLook(agentId), {
+    /**
+     * Takes the look shown (`revision`) away (its files and its description go at once) → value: what the record's look is now (null, or a
+     * takedown's hold). Replaced elsewhere since: 409 look_changed, nothing taken away, and the Agent read again (the new picture shown).
+     */
+    removeAgentLook: (agentId, revision) =>
+      attempt(() => api.deleteAgentLook(agentId, revision), {
         ...agentWrite("lookRemove", agentId, (look) => setModel(applyAgentLook(getModel(), agentId, look))),
         map: (answer) => answer?.look ?? null,
       }),

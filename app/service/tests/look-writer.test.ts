@@ -252,7 +252,7 @@ describe("the job: one call per revision, with the card pixels and the fixed tex
     hold = gateway.hang();
     running = app.lookWriter.runOnce();
     await hold.reached;
-    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look`)).status).toBe(200);
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=2`)).status).toBe(200);
     hold.release("模型写的");
     await running;
     r = await row(agent.id);

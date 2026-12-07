@@ -116,6 +116,8 @@ describe("what a refusal of the look says", () => {
     expect(agentErrorText("look", e("internal"))).toBe("形象没有保存成功，请再试一次。");
     expect(agentErrorText("look", e("network_error"))).toBe("连不上服务，请检查网络后重试。");
     expect(agentErrorText("lookRemove", e("internal"))).toBe("形象没有移除成功，请再试一次。");
+    // Replaced elsewhere since it was shown (review finding 6): nothing was taken away, and the new picture is to be looked at first.
+    expect(agentErrorText("lookRemove", { code: "look_changed", status: 409 })).toBe("形象刚换过，没有移除，请看一下新的形象。");
   });
   it("看图重写 by the service's reason; a failed draft invites writing by hand", () => {
     expect(agentErrorText("lookDraft", e("look_draft_unavailable", "no_model"))).toBe(LOOK_TEXT.noModel);

@@ -753,10 +753,11 @@ export function registerAgentRoutes(
   });
 
   // The owner takes the look away: the next revision, no files, no text (look-store.ts `dropLook`); the files held in the same
-  // transaction and deleted after it. Idempotent: without a look nothing changes and nobody is told.
+  // transaction and deleted after it. `?rev=N`: the revision the owner was shown — another picture current now (replaced elsewhere
+  // since) is 409 `look_changed` and nothing changes. Idempotent: without a look nothing changes and nobody is told.
   api.delete(
     "/api/agents/:id/look",
-    { schema: { params: idParams, querystring: empty, response: { 200: lookAnswer } } },
+    { schema: { params: idParams, querystring: z.object({ rev: z.string().regex(/^[1-9][0-9]{0,9}$/) }), response: { 200: lookAnswer } } },
     async (req) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
@@ -764,7 +765,7 @@ export function registerAgentRoutes(
         const current = await lockOwnedAgent(t, me.id, req.params.id);
         if (current.deleted) throw deletedError();
         const before = await app.realtime.lookAudience(t, current.id);
-        const dropped = await dropLook(t, current.id);
+        const dropped = await dropLook(t, current.id, Number(req.query.rev));
         return { dropped, look: (await lookViewsOf(t, [current.id])).get(current.id) ?? null, before };
       });
       if (dropped) {

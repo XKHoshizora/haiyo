@@ -419,7 +419,8 @@ const AGENT = {
     agent_deleted: AGENT_DELETED,
     not_found: AGENT_NOT_FOUND,
   },
-  lookRemove: { agent_deleted: AGENT_DELETED, not_found: AGENT_NOT_FOUND },
+  // The picture shown was replaced elsewhere since (409 look_changed): nothing was taken away; the new one is shown, to be looked at first.
+  lookRemove: { look_changed: "形象刚换过，没有移除，请看一下新的形象。", agent_deleted: AGENT_DELETED, not_found: AGENT_NOT_FOUND },
   // 看图重写 (its `look_draft_unavailable` is said by its reason: `agentErrorText`).
   lookDraft: {
     look_draft_failed: LOOK_TEXT.failed,

@@ -1584,9 +1584,11 @@ picture), `no_model` (no vision model to call), `no_budget` (the day's budget is
 
 #### `DELETE /api/agents/:id/look`
 
-*Session: required.* Body: none. Takes the look away: the next revision, no picture, no description; the files are
-deleted once it commits. Idempotent. → 200 `{"look": null}`; 409 `agent_deleted`; 404 `not_found` unless yours. Pushed
-as an upload is (`lookRevision` 0: close any viewer).
+*Session: required.* Body: none. `?rev=N`, required: the revision you were shown. Takes the look away: the next revision, no
+picture, no description; the files are deleted once it commits. Idempotent: with no picture there, nothing changes, whatever `rev`
+says. → 200 `{"look": null}` (or the takedown's hold); 409 `look_changed` when another revision is the current picture (replaced
+since, in another tab: nothing is taken away); 400 `invalid_request` without a valid `rev`; 409 `agent_deleted`; 404 `not_found`
+unless yours. Pushed as an upload is (`lookRevision` 0: close any viewer).
 
 #### `POST /api/agents/:id/look/report`
 

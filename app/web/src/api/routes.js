@@ -163,8 +163,11 @@ export const draftPersona = (body) => request("POST", "/api/agents/draft-persona
  * agent_deleted, 404 not_found. `options`: {onProgress(fraction 0..1), signal}.
  */
 export const putAgentLook = (agentId, file, options) => requestBytesWithProgress("PUT", `/api/agents/${seg(agentId)}/look`, file, pictureType(file), options);
-/** The owner takes the look away (its files and its description go) → {look}: null, or the hold an operator's takedown left. Idempotent. */
-export const deleteAgentLook = (agentId) => request("DELETE", `/api/agents/${seg(agentId)}/look`);
+/**
+ * The owner takes the look away (its files and its description go) → {look}: null, or the hold an operator's takedown left. Idempotent.
+ * `revision`: the one shown — another picture current now (replaced elsewhere since) is 409 look_changed, and nothing is taken away.
+ */
+export const deleteAgentLook = (agentId, revision) => request("DELETE", withQuery(`/api/agents/${seg(agentId)}/look`, { rev: String(revision) }));
 /**
  * 看图重写: a new description of the current look, written by the site's vision model and only returned (nothing is stored) →
  * {description}; 409 look_draft_unavailable with `reason` no_look | no_model | no_budget; 502 look_draft_failed. The owner saves it

@@ -194,7 +194,8 @@ export function LookField({ agent, disabled = false, onOwnChange }) {
 
   const remove = async () => {
     onOwnChange?.(true);
-    const res = await run("remove", () => settled(actions.removeAgentLook(agent.id)), (error) => error?.text ?? "");
+    // The revision shown: a picture replaced elsewhere since is not taken away (409 look_changed; the new one is read again).
+    const res = await run("remove", () => settled(actions.removeAgentLook(agent.id, look.revision)), (error) => error?.text ?? "");
     if (res.ok) {
       dispatch({ type: "toast", text: LOOK_COPY.removed });
       setRefocus(true); // the button that was pressed is gone: the first one takes the focus once it is enabled again

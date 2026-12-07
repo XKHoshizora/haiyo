@@ -106,7 +106,7 @@ const table = [
   ["getUsage", () => routes.getUsage(), "GET", "/api/usage", undefined],
   ["getModels", () => routes.getModels(), "GET", "/api/models", undefined],
   // An Agent's look (形象, design 2026-12-07 §6): the owner's removal, 看图重写 and its save; anyone's report of the revision shown.
-  ["deleteAgentLook", () => routes.deleteAgentLook(ID), "DELETE", `/api/agents/${ID}/look`, undefined],
+  ["deleteAgentLook", () => routes.deleteAgentLook(ID, 3), "DELETE", `/api/agents/${ID}/look?rev=3`, undefined],
   ["draftAgentLook", () => routes.draftAgentLook(ID), "POST", `/api/agents/${ID}/look/draft`, undefined],
   ["patchAgent (the look's description)", () => routes.patchAgent(ID, { lookDescription: "黑发", lookRevision: 3 }), "PATCH", `/api/agents/${ID}`, { lookDescription: "黑发", lookRevision: 3 }],
   ["reportAgentLook", () => routes.reportAgentLook(ID, { revision: 3, note: "不合适" }), "POST", `/api/agents/${ID}/look/report`, { revision: 3, note: "不合适" }],

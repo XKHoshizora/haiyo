@@ -92,7 +92,7 @@ describe("POST /api/agents/:id/look/report", () => {
     expect(next).toBe(w.revision + 1);
     expect(await report(w.co, w.agent.id, { revision: w.revision })).toEqual({ status: 404, json: { error: "not_found" } });
     // A removed look: the revision shown is gone too.
-    expect((await api(app, w.owner, "DELETE", `/api/agents/${w.agent.id}/look`)).status).toBe(200);
+    expect((await api(app, w.owner, "DELETE", `/api/agents/${w.agent.id}/look?rev=${next}`)).status).toBe(200);
     expect(await report(w.co, w.agent.id, { revision: next })).toEqual({ status: 404, json: { error: "not_found" } });
     // A revision never made.
     expect(await report(w.co, w.agent.id, { revision: next + 5 })).toEqual({ status: 404, json: { error: "not_found" } });

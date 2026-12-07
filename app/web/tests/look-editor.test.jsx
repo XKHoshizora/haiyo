@@ -182,12 +182,30 @@ describe("the 形象 field (once the Agent exists)", () => {
     const deleteAgentLook = vi.fn(async () => ({ look: null }));
     await openEdit(agent(LOOK(3, { description: "黑发", source: "owner" })), { deleteAgentLook });
     await click(within(field()).getByRole("button", { name: "移除形象" }));
-    expect(deleteAgentLook).toHaveBeenCalledWith(AG1);
+    // With the revision shown: the service takes away that picture only (review finding 6).
+    expect(deleteAgentLook).toHaveBeenCalledWith(AG1, 3);
     expect(dialog()).toBeNull();
     expect(toastText()).toBe("形象已移除");
     expect(queryBox()).toBeNull();
     expect(cardSrcs()).toEqual([]);
     expect(within(field()).getByRole("button", { name: "上传形象" })).toBe(document.activeElement);
+  });
+
+  // Review finding 6 (2026-12-07): another tab replaced the picture since this one was shown — the removal is refused (409 look_changed),
+  // nothing is taken away, the Agent is read again and the new picture is shown, with a line that says so (pressing again is not invited
+  // blindly: the owner sees the new picture first).
+  it("移除形象 refused because the picture was replaced elsewhere (409 look_changed): its sentence, and the new picture shown", async () => {
+    const deleteAgentLook = vi.fn(async () => {
+      throw apiError(409, "look_changed");
+    });
+    const app = await openEdit(agent(LOOK(3, { description: "黑发", source: "owner" })), { deleteAgentLook });
+    app.transport.handlers.agent = () => agent(LOOK(4, { job: "queued" }));
+    await click(within(field()).getByRole("button", { name: "移除形象" }));
+    expect(deleteAgentLook).toHaveBeenCalledWith(AG1, 3);
+    expect(toastText()).toBe("形象刚换过，没有移除，请看一下新的形象。");
+    await flush();
+    expect(cardSrcs()).toEqual([`/api/agents/${AG1}/look/card?rev=4`]);
+    expect(within(field()).getByRole("button", { name: "移除形象" })).toBeTruthy();
   });
 
   it("after an operator's takedown: its line under 形象 (also over a new picture, which stays private)", async () => {

@@ -298,7 +298,7 @@ test("another person opens the look from the chat header and from its card, repo
   await listRow(page, agent.name).first().click();
   await avatar.click();
   await expect(viewer.locator(".viewer-img")).toBeVisible();
-  expect((await ann.request.delete(`/api/agents/${agent.id}/look`)).status()).toBe(200);
+  expect((await ann.request.delete(`/api/agents/${agent.id}/look?rev=1`)).status()).toBe(200);
   await expect(viewer).toHaveCount(0);
   await expect(chat.locator(".chat-head").getByRole("button", { name: `查看${agent.name}的形象` })).toHaveCount(0);
   expect((await bo.request.get(`/api/agents/${agent.id}/look/full?rev=1`)).status()).toBe(404);

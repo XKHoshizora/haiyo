@@ -145,7 +145,7 @@ describe("PUT /api/agents/:id/look: one clean still image, in two sizes", () => 
     const real = await put(stranger, agent.id, PNG, "image/png");
     expect(real).toEqual(await put(stranger, randomUUID(), PNG, "image/png"));
     expect(real.status).toBe(404);
-    expect((await app.inject({ method: "DELETE", url: `/api/agents/${agent.id}/look`, headers: { cookie: stranger.cookie } })).statusCode).toBe(404);
+    expect((await app.inject({ method: "DELETE", url: `/api/agents/${agent.id}/look?rev=1`, headers: { cookie: stranger.cookie } })).statusCode).toBe(404);
     expect((await app.inject({ method: "PUT", url: `/api/agents/${agent.id}/look`, headers: { "content-type": "image/png" }, payload: PNG })).statusCode).toBe(401);
     expect(await row(agent.id)).toBeNull();
     expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}`)).status).toBe(200);
@@ -319,23 +319,41 @@ describe("replacement, removal and the Agent's deletion purge the old files and 
   it("a removal: state none, the next revision, files and text gone, the owner's view null, 404 for every size and revision; idempotent; the next upload goes on from the revision", async () => {
     const { owner, agent, look } = await withLook("lk_rm");
     await db.query("update agent_looks set description = $2, description_source = 'writer' where agent_id = $1", [agent.id, DESCRIPTION_SECRET]);
-    const res = await api(app, owner, "DELETE", `/api/agents/${agent.id}/look`);
+    const res = await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=1`);
     expect(res).toEqual({ status: 200, json: { look: null } });
     expect(await row(agent.id)).toMatchObject({ revision: 2, state: "none", full_key: null, card_key: null, description: "", description_source: null });
     expect([await stored(look.full_key!), await stored(look.card_key!)]).toEqual([null, null]);
     expect(await pending([look.full_key!, look.card_key!])).toEqual([]);
     for (const rev of [1, 2]) for (const size of ["card", "full"]) expect((await fetchLook(owner, agent.id, size, rev)).status).toBe(404);
     expect((await api(app, owner, "GET", `/api/agents/${agent.id}`)).json.look).toBeNull();
-    expect(await api(app, owner, "DELETE", `/api/agents/${agent.id}/look`)).toEqual({ status: 200, json: { look: null } });
+    // Nothing left to take away: the same answer, whatever revision the request was shown.
+    expect(await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=1`)).toEqual({ status: 200, json: { look: null } });
     expect((await row(agent.id))!.revision).toBe(2);
     expect((await put(owner, agent.id, await plainPng(8, 8), "image/png")).json.look.revision).toBe(3);
+  });
+
+  // Review finding 6 (2026-12-07): the removal names the revision it was shown, compared under the look's lock, so a tab showing an
+  // older picture never takes away a replacement made elsewhere.
+  it("a removal of another revision than the current one is 409 look_changed and changes nothing; without a revision it is 400", async () => {
+    const { owner, agent } = await withLook("lk_rm_stale");
+    expect((await put(owner, agent.id, await plainPng(30, 40), "image/png")).json.look.revision).toBe(2);
+    await db.query("update agent_looks set description = $2, description_source = 'owner' where agent_id = $1", [agent.id, DESCRIPTION_SECRET]);
+    const replaced = (await row(agent.id))!;
+    expect(await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=1`)).toMatchObject({ status: 409, json: { error: "look_changed" } });
+    expect(await row(agent.id)).toEqual(replaced);
+    expect([await stored(replaced.full_key!), await stored(replaced.card_key!)].map((b) => b !== null)).toEqual([true, true]);
+    expect(await pending([replaced.full_key!, replaced.card_key!])).toEqual([]);
+    for (const query of ["", "?rev=0", "?rev=two"]) expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look${query}`)).status).toBe(400);
+    expect(await row(agent.id)).toEqual(replaced);
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=2`)).status).toBe(200);
+    expect((await row(agent.id))!.state).toBe("none");
   });
 
   it("a removal whose file delete fails leaves the old keys held in pending_blobs (marked in the same transaction)", async () => {
     const { owner, agent, look } = await withLook("lk_rm_fail");
     probe.failDelete.add(look.full_key!);
     probe.failDelete.add(look.card_key!);
-    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look`)).status).toBe(200);
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=1`)).status).toBe(200);
     expect(await pending([look.full_key!, look.card_key!])).toEqual([look.full_key!, look.card_key!].sort());
     expect((await fetchLook(owner, agent.id, "full", 1)).status).toBe(404);
   });
@@ -512,7 +530,7 @@ describe("logs", () => {
     await fetchLook(owner, agent.id, "card", 1);
     await fetchLook(owner, agent.id, "card", 7);
     probe.failDelete.add((await row(agent.id))!.full_key!);
-    await api(app, owner, "DELETE", `/api/agents/${agent.id}/look`);
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=1`)).status).toBe(200);
     const text = lines.join("\n");
     expect(text.length).toBeGreaterThan(0);
     for (const secret of [DESCRIPTION_SECRET, GPS_MARK, "Exif", "pixel limit", "vips", "RIFF", "WEBP"]) expect([secret, text.includes(secret)]).toEqual([secret, false]);
@@ -525,7 +543,7 @@ describe("logs", () => {
     probe.failDelete.add(look.full_key!);
     probe.failDelete.add(look.card_key!);
     lines.length = 0;
-    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look`)).status).toBe(200);
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=1`)).status).toBe(200);
     const swept: Array<Record<string, unknown>> = [];
     await db.query("update pending_blobs set created_at = now() - interval '1 day' where key = any($1::text[])", [[look.full_key, look.card_key]]);
     await sweepPendingBlobs({ db, blobs }, 60_000, { error: (details) => void swept.push(details) });
