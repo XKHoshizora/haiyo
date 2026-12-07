@@ -59,6 +59,11 @@ test("connect Claude Code: a code and the one line, the six digits and 确认, t
   await stub.until(() => stub.ready, 10_000, "the connector's socket ready");
   await card.getByLabel("名称", { exact: true }).fill("代码助手");
   await card.getByRole("button", { name: "下一步" }).click();
+  // 用什么付费 (§8.2, asked since the key is offered — 2026-12-07): by the Agent's name; the subscription is chosen here.
+  await expect(card).toContainText("代码助手 用什么付费？");
+  await expect(card).toContainText("我自己的 Anthropic API key");
+  await card.getByRole("radio", { name: /我的订阅/ }).check();
+  await card.getByRole("button", { name: "下一步" }).click();
   // 能回复谁: 全部功能 — and what that means on a subscription, by the Agent's name (§8.2).
   await expect(card).toContainText("全部功能");
   await expect(card).toContainText("别人找 代码助手（在群里 @代码助手，或单独给 代码助手 发消息），会先给你留言");
