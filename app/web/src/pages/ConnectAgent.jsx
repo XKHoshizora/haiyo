@@ -30,10 +30,15 @@ export const CONNECT_ROUTES = {
 };
 
 /**
- * THE ONE LINE the owner runs on the computer, in this one place. ⚠ PLACEHOLDER — THE CONTROLLER SETS ITS FINAL TEXT: for the live check it
- * runs the built connector from the checkout (`<haiyo>` is where that checkout is); `npx haiyo-connect@<pinned>` replaces it at C5 (wiring §3).
+ * The connector as the one person who can run it today runs it — the owner, from a checkout (wiring §3: the live check runs the `bin` from
+ * the checkout; Node 24 runs its TypeScript directly, nothing is installed): a path relative to the checkout's top folder, which
+ * `CONNECT_COPY.run` names — so the line runs exactly as shown, no placeholder in it. `npx haiyo-connect@<pinned>` replaces it at C5.
  */
-export const CONNECT_COMMAND = (code, origin = window.location.origin) => `node <haiyo>/app/connector/bin/haiyo-connect.mjs --site ${origin} --code ${code}`;
+const CONNECTOR_BIN = "node app/connector/bin/haiyo-connect.mjs";
+/** THE ONE LINE the owner runs on the computer to pair it (the code is spent once confirmed). */
+export const CONNECT_COMMAND = (code, origin = window.location.origin) => `${CONNECTOR_BIN} --site ${origin} --code ${code}`;
+/** The line that brings a paired computer back online (main.ts: without `--code` it connects with the key kept for that site). */
+export const CONNECT_RESTART_COMMAND = (origin = window.location.origin) => `${CONNECTOR_BIN} --site ${origin}`;
 
 /**
  * The products this pass offers, as the service decides them (contracts.ts `V1_PRODUCTS`, profile.ts `FORMS` keyed (product, billing)):
@@ -48,14 +53,16 @@ const osLabel = (os) => OS_LABELS[os] ?? os;
 
 /**
  * The card's lines. System wording, in no Agent's voice; an Agent is called by its name. §4.1's question, §8.3's owner line (with the
- * Agent's name where the design wrote 「它」) and §4.5's 仅主人 line (EXTERNAL_COPY.ownerOnly, the service's own words) are the design's.
+ * Agent's name where the design wrote 「它」) and §4.5's 仅主人 line (EXTERNAL_COPY.ownerOnly, the Agent by its name too) are the design's.
  */
 export const CONNECT_COPY = Object.freeze({
   entry: "连接我自己的 Agent",
   local: "在我电脑上运行的",
   /** §4.1: the owner's question beside the machine's name, the same six digits on both screens. */
   check: (check, machine, os) => `电脑上显示的是 ${check} 吗？把「${machine} · ${osLabel(os)}」连接到你的账号？`,
-  run: "在这台电脑上打开终端，运行下面这一行。运行后会请你给这台电脑起个名字，然后显示 6 位数字：",
+  run: `在这台电脑上打开终端，先进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），再运行下面这一行（需要 Node.js 24 或更新版本）。运行后会请你给这台电脑起个名字，然后显示 6 位数字：`,
+  /** Once paired: the line with no code (the first one's code is spent), for a window closed or a computer restarted. */
+  restart: (agent) => `以后电脑上那个窗口关掉了，要让 ${agent} 重新上线：在同一个文件夹里运行下面这一行（不用配对码）：`,
   copy: "复制",
   copied: "已复制。",
   copyFailed: "没能复制。请选中上面这一行，手动复制。",
@@ -66,9 +73,13 @@ export const CONNECT_COPY = Object.freeze({
   confirmRefused: "没有连接成功：电脑上的数字和这里的可能已经不一样了，或者配对码已失效。请重新获取配对码，再在电脑上运行新的一行。",
   notThis: "没有连接。请重新获取配对码，再在你自己的电脑上运行新的一行。",
   notFound: (product, machine) => `「${machine}」上没有找到 ${product}。请先在这台电脑上装好 ${product}，再重新获取配对码。`,
-  /** What 仅主人 means on a subscription, by the Agent's name (owner_only: others' calls are 留言, never released — §4.5, §2.3). */
+  /**
+   * What 仅主人 means on a subscription, by the Agent's name (owner_only: others' calls are 留言, never released — §4.5, §2.3): who can make
+   * it reply (the owner alone, in its own chat or by @ in a group), who reads a reply in a group (everyone there), and that the group's
+   * other words may go with the owner's (labelled context) — review #32.
+   */
   ownerOnlyHow: (agent, product, vendor) =>
-    `${agent} 用你的 ${product} 订阅回复，只回复你。别人找 ${agent}，会变成给你的留言，${agent} 不会回复他们。${vendor} 不允许把订阅给别人用。`,
+    `${agent} 用你的 ${product} 订阅回复，只有你能让 ${agent} 回复：在和 ${agent} 的会话里，或在群里 @${agent}。${agent} 在群里的回复，群里的人都能看到；群里别人说的话，也可能和你的话一起交给 ${agent}。别人找 ${agent}，会变成给你的留言，${agent} 不会回复他们。${vendor} 不允许把订阅给别人用。`,
   ownerOnlyLine: EXTERNAL_COPY.ownerOnly,
   /** §8.3, the owner at connect, once — the Agent by its name where the design wrote 「它」. */
   connected: (agent, product, company) =>
@@ -78,10 +89,13 @@ export const CONNECT_COPY = Object.freeze({
   testFailed: "测试消息没有收到回复。",
   testUnread: "还不知道测试消息有没有收到回复。",
   /** What to do after a test turn that got no answer. */
-  testNext: "请确认电脑上运行那一行的窗口还开着，再按「重试」。",
+  testNext: "请确认电脑上运行那一行的窗口还开着（关掉了就运行下面那一行），再按「重试」。",
   /** The connector's own check of the product did not pass (wiring §3, `self_check_failed`): nothing was sent to the model. */
   selfCheckFailed: (agent, product) =>
-    `电脑上的 ${product} 没有通过 ${PRODUCT_NAME} 的安全检查，${agent} 这次没有回复。请关掉电脑上运行那一行的窗口，重新运行一次，再按「重试」。`,
+    `电脑上的 ${product} 没有通过 ${PRODUCT_NAME} 的安全检查，${agent} 这次没有回复。请关掉电脑上运行那一行的窗口，再运行下面那一行，然后按「重试」。`,
+  /** The same, on the Agent's 连接 card while the service reports the failed check (`external.checkFailed`, review #31): no 重试 there. */
+  selfCheckFailedNow: (agent, product) =>
+    `电脑上的 ${product} 没有通过 ${PRODUCT_NAME} 的安全检查，${agent} 现在不能回复。请关掉电脑上运行那一行的窗口，再运行下面那一行。`,
 });
 
 const FORM_WORDS = { full: "全部功能", owner_only: "仅主人" };
@@ -94,6 +108,18 @@ function testFailureLine(code, agent, product) {
   if (code === "self_check_failed") return CONNECT_COPY.selfCheckFailed(agent, product);
   const known = typeof code === "string" && Object.hasOwn(EXTERNAL_COPY.failed, code);
   return `${known ? externalFailureLine(code, agent, product, false) : CONNECT_COPY.testFailed}${CONNECT_COPY.testNext}`;
+}
+
+/** Once paired: how Agent `agent` is brought back online, and the line with no code (`CONNECT_RESTART_COMMAND`). */
+export function RestartLine({ agent }) {
+  return (
+    <div className="connect-restart">
+      <p className="muted">{CONNECT_COPY.restart(agent)}</p>
+      <pre className="connect-command">
+        <code>{CONNECT_RESTART_COMMAND()}</code>
+      </pre>
+    </div>
+  );
 }
 
 // ───────── (2) and (3): the code, the one line, the six digits — also the 连接 card's 重新连接
@@ -194,21 +220,27 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
     setBusy(true);
     setLine(null);
     const { code } = pairing;
+    /** The connection the pairing was confirmed with, as it stands now (`OwnerPairingView.connectionId`), else null. */
+    const confirmedAs = async () => {
+      const view = await routes.pairing(code);
+      return view?.state === "confirmed" && typeof view.connectionId === "string" ? view.connectionId : null;
+    };
+    // Reported even if unmounted meanwhile, so a re-pair still updates the store.
+    const paired = (connectionId) => onPaired({ connectionId, machine: claim.machine, os: claim.os });
     try {
       const answer = await routes.confirm(code, { check: claim.check });
-      // The connection made: 确认's answer if it carries it, else the pairing as it stands now (`OwnerPairingView.connectionId`).
-      let connectionId = typeof answer?.connectionId === "string" ? answer.connectionId : null;
-      if (connectionId === null) {
-        const view = await routes.pairing(code);
-        connectionId = view?.state === "confirmed" && typeof view.connectionId === "string" ? view.connectionId : null;
-      }
+      // The connection made: 确认's answer if it carries it, else the pairing as it stands now.
+      const connectionId = typeof answer?.connectionId === "string" ? answer.connectionId : await confirmedAs();
       if (connectionId === null) {
         if (alive.current) lost(CONNECT_COPY.confirmRefused);
         return;
       }
-      // Reported even if unmounted meanwhile, so a re-pair still updates the store.
-      onPaired({ connectionId, machine: claim.machine, os: claim.os });
+      paired(connectionId);
     } catch (err) {
+      // 确认 may have bound with its answer lost on the way (a dropped connection, a proxy's error): the pairing is read once, and if it is
+      // confirmed the card goes on — a second 确认 would be refused, the code being spent (review #8).
+      const connectionId = await confirmedAs().catch(() => null);
+      if (connectionId !== null) return paired(connectionId);
       if (!alive.current) return;
       // A refused 确认 (a wrong check, another session, expired, claimed twice — all refused alike, and the code is void with it): a new code.
       // Anything else (the network, the service): said, the claim kept, 确认 can be pressed again.
@@ -514,7 +546,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
             <p>
               <strong>{FORM_WORDS[form] ?? form}</strong>
             </p>
-            {form !== "full" && <Notice tone="info">{CONNECT_COPY.ownerOnlyLine}</Notice>}
+            {form !== "full" && <Notice tone="info">{CONNECT_COPY.ownerOnlyLine(name)}</Notice>}
             {billing === "subscription" && form === "owner_only" && <p className="muted">{CONNECT_COPY.ownerOnlyHow(name, label, offered.vendor)}</p>}
             <div className="form-actions">
               <Btn variant="primary" onClick={next}>
@@ -571,6 +603,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
                 {CONNECT_COPY.testing}
               </p>
             )}
+            <RestartLine agent={agentName} />
           </section>
         )}
       </div>

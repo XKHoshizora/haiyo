@@ -10,8 +10,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { elapse, flush, installBrowser } from "./harness.jsx";
 import { StoreProvider } from "../src/data/store.jsx";
-import { CONNECT_COMMAND, CONNECT_COPY, ConnectAgent, PairingStep } from "../src/pages/ConnectAgent.jsx";
+import { CONNECT_COMMAND, CONNECT_COPY, CONNECT_RESTART_COMMAND, ConnectAgent, PairingStep } from "../src/pages/ConnectAgent.jsx";
 import { AgentForm } from "../src/pages/AgentForm.jsx";
+import { PRODUCT_NAME } from "../src/brand.js";
 
 let clipboard;
 beforeEach(() => {
@@ -128,7 +129,11 @@ describe("(2) the code and the one line to run", () => {
     press("Claude Code");
     await until(() => expect(text()).toContain(CONNECT_COMMAND(CODE)));
     expect(d.sent.filter(([k]) => k === "pair")).toEqual([["pair", null]]);
-    expect(CONNECT_COMMAND(CODE)).toBe(`node <haiyo>/app/connector/bin/haiyo-connect.mjs --site ${window.location.origin} --code ${CODE}`);
+    // (Runnable as shown, from the folder the line before it names — the checkout's top folder: no placeholder in it.)
+    expect(CONNECT_COMMAND(CODE)).toBe(`node app/connector/bin/haiyo-connect.mjs --site ${window.location.origin} --code ${CODE}`);
+    expect(CONNECT_COMMAND(CODE)).not.toMatch(/[<>]/);
+    expect(text()).toContain(CONNECT_COPY.run);
+    expect(CONNECT_COPY.run).toContain(`${PRODUCT_NAME} 代码所在的文件夹`);
     expect(text()).toContain("配对码 10 分钟内有效，只能用一次。");
     expect(within(page()).getByRole("status").textContent).toContain(CONNECT_COPY.waiting);
     press("复制");
@@ -224,6 +229,31 @@ describe("(3) the machine's name and the same six digits; 确认 sends them", ()
     expect(d.sent.filter(([k]) => k === "confirm")).toHaveLength(2);
   });
 
+  it("a 确认 whose answer was lost (it bound, the response dropped): the pairing is read once, and confirmed it goes on — never a second 确认", async () => {
+    for (const lostAnswer of [new TypeError("Failed to fetch"), refused("internal", 502)]) {
+      const d = double();
+      d.routes.confirm = async (code, body) => {
+        d.sent.push(["confirm", code, body]);
+        // (The service bound it; what came back never arrived.)
+        d.routes.pairing = async (c) => (d.sent.push(["pairing", c]), confirmed);
+        throw lostAnswer;
+      };
+      openCard(d);
+      press("Claude Code");
+      await until(() => expect(text()).toContain("电脑上显示的是"));
+      press("确认");
+      await until(() => expect(page().querySelector("form")).not.toBeNull());
+      expect(d.sent.filter(([k]) => k === "confirm")).toHaveLength(1);
+      expect(text()).not.toContain(CONNECT_COPY.confirmRefused);
+      await fillProfile();
+      await until(() => expect(text()).toContain("能回复谁"));
+      press("下一步");
+      press("知道了");
+      await until(() => expect(d.sent.find(([k]) => k === "create")?.[1].connectionId).toBe(CONN));
+      cleanup();
+    }
+  });
+
   it("a code claimed twice (void) says so and offers a new one", async () => {
     const d = openCard(double({ views: [open, { state: "void", claim: null, connectionId: null }] }));
     press("Claude Code");
@@ -290,8 +320,12 @@ describe("the profile, what it may answer, the notice, the test turn", () => {
     // (No billing question: Claude Code is offered on a subscription only in this version.)
     expect(text()).not.toContain("用什么付费");
     expect(text()).toContain("仅主人");
-    expect(text()).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
+    expect(text()).toContain("暂时只回复主人：还没能确认 代码助手 不会读到你电脑上的私人设置。");
     expect(text()).toContain(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic"));
+    // (Said plainly: who can make it speak, and who reads its reply in a group — and that others' words there go with it.)
+    expect(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic")).toContain("只有你能让 代码助手 回复");
+    expect(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic")).toContain("群里的人都能看到");
+    expect(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic")).not.toContain("只回复你");
     press("下一步");
     await until(() => expect(text()).toContain(CONNECT_COPY.connected("代码助手", "Claude Code", "Anthropic")));
     expect(d.sent.some(([k]) => k === "create")).toBe(false);
@@ -304,6 +338,11 @@ describe("the profile, what it may answer, the notice, the test turn", () => {
     await until(() => expect(text()).toContain("✓ 连接好了，代码助手 可回复。"));
     expect(d.sent.filter(([k]) => k === "testRun")).toHaveLength(3);
     expect(within(page()).getByRole("button", { name: "进入会话" })).toBeTruthy();
+    // (Once paired, the line that brings it back online needs no code: the first one's code is spent.)
+    expect(CONNECT_RESTART_COMMAND()).toBe(`node app/connector/bin/haiyo-connect.mjs --site ${window.location.origin}`);
+    expect(page().querySelector(".connect-command").textContent).toBe(CONNECT_RESTART_COMMAND());
+    expect(text()).toContain(CONNECT_COPY.restart("代码助手"));
+    expect(text()).not.toContain(CODE);
   });
 
   it("the card never offers 定时处理, and no copy calls the Agent 「它」", async () => {
@@ -311,8 +350,7 @@ describe("the profile, what it may answer, the notice, the test turn", () => {
     await toPaired(d);
     await fillProfile();
     await until(() => expect(text()).toContain("能回复谁"));
-    const formStep = text().replace(CONNECT_COPY.ownerOnlyLine, "");
-    expect(formStep).not.toContain("它");
+    expect(text()).not.toContain("它");
     press("下一步");
     await until(() => expect(text()).toContain("代码助手 由你自己的 Claude Code 回复"));
     expect(text()).not.toContain("它");
@@ -324,6 +362,8 @@ describe("the profile, what it may answer, the notice, the test turn", () => {
     await toTest(d);
     await until(() => expect(text()).toContain("你的电脑一直不在线，代码助手 这次没有回复。"));
     expect(text()).toContain(CONNECT_COPY.testNext);
+    // (A window closed meanwhile is opened again by the line with no code — never the first one, whose code is spent.)
+    expect(page().querySelector(".connect-command").textContent).toBe(CONNECT_RESTART_COMMAND());
     noRawCode();
     press("重试");
     await until(() => expect(text()).toContain("✓ 连接好了，代码助手 可回复。"));

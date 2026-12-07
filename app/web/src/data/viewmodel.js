@@ -1149,9 +1149,9 @@ export const EXTERNAL_COPY = Object.freeze({
   /** Everywhere the Agent appears (§3.5). */
   mark: (product) => `外接 · ${product}`,
   /** The company line (§3.5, §8.3): join, first contact, errand notice, later joiners, a changed processor. */
-  company: (agent, product, company) => `${agent} 是外接的 ${product}，它读到的内容会交给 ${company ?? EXTERNAL_COPY.someCompany(product)} 处理和保存。`,
-  /** `{公司}` when the self-check could not read the processor (§3.5). */
-  someCompany: (product) => `${product} 和它所用的模型服务商`,
+  company: (agent, product, company) => `${agent} 是外接的 ${product}，${agent} 读到的内容会交给 ${company ?? EXTERNAL_COPY.someCompany(product)} 处理和保存。`,
+  /** `{公司}` when the self-check could not read the processor (§3.5; the design's 「它所用的」 said without 「它」 — review #32). */
+  someCompany: (product) => `${product} 背后的公司和模型服务商`,
   /** The card (§3.5). */
   repliedBy: (owner, product) => `由 ${owner} 自己的 ${product} 回复`,
   /** The owner, once their run was accepted (§2.5). */
@@ -1161,12 +1161,12 @@ export const EXTERNAL_COPY = Object.freeze({
   /** The 连接 card of a local Agent not online (§4.7). */
   asleep: (agent) => `电脑睡眠或关机时，${agent} 不在线。`,
   /** The self-check read a subscription where a key was declared (§8.2). */
-  billingMismatch: (product) => `检测到 ${product} 正在用订阅登录，别人找它会先给你留言，直到改用 key。`,
+  billingMismatch: (product, agent) => `检测到 ${product} 正在用订阅登录，别人找 ${agent} 会先给你留言，直到改用 key。`,
   /**
-   * §4.5's 仅主人 line, for the Agent's page (§8.3 "page and each 留言"). The service's `WAITING_COPY.ownerOnly` word for word (a test reads
-   * both): the 留言 list shows the service's own (`formLine`).
+   * §4.5's 仅主人 line, for the Agent's page, the connect card and each 留言 (§8.3), Agent `agent` by its name where the design and the
+   * service's `WAITING_COPY.ownerOnly` say 「它」 (review #32): the 留言 list says this one wherever the service sends its `formLine`.
    */
-  ownerOnly: "暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。",
+  ownerOnly: (agent) => `暂时只回复主人：还没能确认 ${agent} 不会读到你电脑上的私人设置。`,
   /** A completed reply's owner-only line (W1 carried K5; the design has no exact text: for the owner's review). */
   via: (product) => `由你自己的 ${product} 回复`,
   /** What paid it, after `via` (the same words as for review). */
@@ -1179,7 +1179,7 @@ export const EXTERNAL_COPY = Object.freeze({
   failed: Object.freeze({
     agent_offline: (agent) => `你的电脑一直不在线，${agent} 这次没有回复。`,
     agent_no_answer: (_agent, product) => `${product} 没有在时限内回复。`,
-    agent_lost: (_agent, product) => `和 ${product} 的连接断了，不知道它回完没有，这次没有回复。`,
+    agent_lost: (agent, product) => `和 ${product} 的连接断了，不知道 ${agent} 回完没有，这次没有回复。`,
     agent_error: (_agent, product) => `${product} 出错了，这次没有回复。`,
     agent_config: (_agent, product) => `${product} 的设置有问题，这次没有回复。请检查电脑上的 ${product}。`,
     // What the site could not hand over at all (the hub's refusals of an envelope, wiring §2 "Hub adapters"): said with what to do next.
@@ -1201,7 +1201,7 @@ const EXTERNAL_SEEN = new Set(["subscription", "key", "unknown"]);
 
 /**
  * An Agent's `external` as the service sends it, or null when it is not external (no object, no product): `{product, productLabel, mark}`
- * and, from the owner's record only, each of `family`, `route`, `form`, `formWhy`, `billing`, `billingSeen`, `bound`, `online`, `processor`
+ * and, from the owner's record only, each of `family`, `route`, `form`, `formWhy`, `billing`, `billingSeen`, `bound`, `online`, `checkFailed`, `processor`
  * (null: unreadable), `version`, `machine`, `schedule`, `doorbell` (set or not), `doorbellRotatedAt` that has its shape — anything else is left out, never defaulted.
  */
 export function externalView(raw) {
@@ -1220,6 +1220,9 @@ export function externalView(raw) {
   keep("billingSeen", (v) => EXTERNAL_SEEN.has(v));
   keep("bound", (v) => typeof v === "boolean");
   keep("online", (v) => typeof v === "boolean");
+  // Its computer's self-check of the product did not pass (wiring §3, `self_check_failed`; review #31): it cannot reply though bound and
+  // online. ⚠ The service's contract has no such field yet — this is the name the web reads.
+  keep("checkFailed", (v) => typeof v === "boolean");
   keep("processor", (v) => v === null || (typeof v === "string" && v !== ""));
   keep("version", (v) => typeof v === "string" && v !== "");
   keep("machine", (v) => typeof v === "string" && v !== "");

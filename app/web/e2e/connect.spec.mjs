@@ -64,6 +64,8 @@ test("connect Claude Code: a code and the one line, the six digits and 确认, t
   // The test turn: offered to the stub's socket, answered by it — and the card says so.
   await expect(card.getByRole("status").filter({ hasText: "连接好了，代码助手 可回复。" })).toBeVisible({ timeout: 30_000 });
   expect(stub.frames.filter((f) => f.type === "run.offer")).toHaveLength(1);
+  // Once paired: the line that brings it back online, with no code (the pairing's is spent).
+  await expect(card.locator(".connect-restart .connect-command")).toHaveText(`node app/connector/bin/haiyo-connect.mjs --site ${origin}`);
   await expect(card).not.toContainText("定时处理");
   // Left as it was found: the Agent deleted (断开 first, its connection revoked), so the service's next start — the switch off again —
   // finds nothing external alive and is the service every other spec runs against (src/agents/external/wire.ts).
