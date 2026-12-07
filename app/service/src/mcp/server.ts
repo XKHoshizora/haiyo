@@ -251,11 +251,24 @@ class RunTools {
     const after = await this.line(run);
     const bound = Math.min(run.ledger.shownFrom ?? run.coversSeq + 1, run.coversSeq + 1);
     const before = Math.min((args.before as number | undefined) ?? bound, bound);
-    if (before <= after + 1) return this.answered(raw, { output: { about: TOOL_MATERIAL, text: "", next: null, note: NOTHING_EARLIER } });
+    // (EI-3) A plan narrowed to its owner's own words pages in nothing of anyone else's: outside the owner's own conversation there is
+    // nothing earlier for it (narrower than "the owner's earlier words" on purpose, until the renderer of the earlier part filters them).
+    const narrowed = run.ledger.projection === "owner_words" && run.place !== "own";
+    if (narrowed || before <= after + 1) return this.answered(raw, { output: { about: TOOL_MATERIAL, text: "", next: null, note: NOTHING_EARLIER } });
     const page = this.deps.readMore ? await this.deps.readMore(this.deps.db, run, { after, before }) : null;
     if (page === null) return this.answered(raw, refused(UNUSABLE));
     const next = page.next !== null && page.next > after + 1 && page.next < before ? page.next : null;
     return this.answered(raw, { output: { about: TOOL_MATERIAL, text: page.text, next } });
+  }
+
+  /** Whether attachment `attachmentId` is a file of a message the run's owner sent in the run's conversation. */
+  private async ownersFile(run: FencedRun, attachmentId: string): Promise<boolean> {
+    const { rows } = await this.deps.db.query(
+      `select 1 from attachments a join messages m on m.id = a.message_id and m.conversation_id = a.conversation_id
+        where a.id = $1 and a.conversation_id = $2 and m.sender_id = $3`,
+      [attachmentId, run.conversationId, run.ownerId],
+    );
+    return rows.length === 1;
   }
 
   private async readAttachment(raw: string, run: FencedRun, args: Record<string, unknown>): Promise<Answer | Stale> {
@@ -271,6 +284,8 @@ class RunTools {
     const after = await this.line(run);
     const found = await findDownloadable(this.deps.db, run.agentId, attachmentId, { conversationId: run.conversationId, after, upTo: run.coversSeq }, true);
     if (found === null) return this.answered(raw, refused(FILE_NOT_SEEN));
+    // (EI-3) A plan narrowed to its owner's own words serves only a file of the owner's own message — whatever the ledger offered.
+    if (run.ledger.projection === "owner_words" && !(await this.ownersFile(run, attachmentId))) return this.answered(raw, refused(FILE_NOT_SEEN));
     const profile = (this.deps.profile ?? profileOf)(run.product);
     const clean = (s: string): string => withoutMark(s, run.mark);
     const name = clean(found.name);

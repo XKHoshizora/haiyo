@@ -1,7 +1,7 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import { describe, expect, it } from "vitest";
 import type { ExternalProfile } from "../../src/agents/external/profile.ts";
-import { issueRunToken, type RunLedger } from "../../src/agents/external/tokens.ts";
+import { issueRunToken, parseLedger, type RunLedger } from "../../src/agents/external/tokens.ts";
 import { OVER_CAP, UNUSABLE } from "../../src/agents/runtime/loop.ts";
 import { CALL_ATTACHMENT_MAX_BYTES, CALL_FILE_MAX_CHARS, FILE_MAX_CHARS, IMAGES_PER_CALL } from "../../src/agents/runtime/context.ts";
 import type { BlobStore } from "../../src/attachments/blob.ts";
@@ -77,7 +77,7 @@ interface Fixture {
  * image), then accepted (running, leased).
  */
 async function fixture(
-  o: { mayAsk?: boolean; spentChars?: number; spentImages?: number; spentBytes?: number; big?: Buffer; historyAfter?: (line: number, fileSeq: number) => number } = {},
+  o: { mayAsk?: boolean; spentChars?: number; spentImages?: number; spentBytes?: number; big?: Buffer; historyAfter?: (line: number, fileSeq: number) => number; projection?: "all" | "owner_words" } = {},
 ): Promise<Fixture> {
   const owner = await person();
   const ned = await person();
@@ -107,6 +107,9 @@ async function fixture(
   await say(g, mia, { attachmentId: image });
   const big = o.big ? await upload(g, mia, "big.txt", "text/plain", o.big) : null;
   if (big !== null) await say(g, mia, { attachmentId: big });
+  // (EI-3) The owner's own file, after the line: what `owner_words` still serves.
+  const mine = o.projection === undefined ? null : await upload(g, owner, "mine.txt", "text/plain", Buffer.from("主人自己的字", "utf8"));
+  if (mine !== null) await say(g, owner, { attachmentId: mine });
   const covers = await say(g, mia, { text: "请看看这个文件" });
   // A file in a group the Agent is not in.
   const other = await group(app, owner, "别处", [mia, ned]);
@@ -127,7 +130,8 @@ async function fixture(
   const token = await db.tx((t) =>
     issueRunToken(t, { runId: run.id, offerId: run.offer, attempt: 1 }, {
       expiresAt: new Date(Date.now() + 10 * 60_000),
-      offered: { f1: file, f2: away, f3: image, f4: early, f5: late, ...(big === null ? {} : { f6: big }) },
+      offered: { f1: file, f2: away, f3: image, f4: early, f5: late, ...(big === null ? {} : { f6: big }), ...(mine === null ? {} : { f7: mine }) },
+      ...(o.projection === undefined ? {} : { projection: o.projection }),
       historyAfter: o.historyAfter ? o.historyAfter(line, fileSeq) : line,
       shownFrom: covers,
       spent: { images: o.spentImages ?? 0, chars: o.spentChars ?? 0, bytes: o.spentBytes ?? 0 },
@@ -503,5 +507,41 @@ describe("fix round 1 (task review of M1)", () => {
     expect(got.isError).toBe(false);
     expect(Array.from(got.out.text as string)).toHaveLength(FILE_MAX_CHARS);
     expect(got.out).toMatchObject({ next: null, note: FILE_LIMIT });
+  });
+});
+
+describe("owner_words binds the run's tools too (wiring 2026-12-08, EI-3)", () => {
+  it("the ledger keeps the plan's projection; a ledger written before it had one is `all`", async () => {
+    const f = await fixture({ projection: "owner_words" });
+    expect((await ledger(f.runId)).projection).toBe("owner_words");
+    const g = await fixture();
+    expect((await ledger(g.runId)).projection).toBe("all");
+    const { projection: _gone, ...old } = await ledger(g.runId);
+    expect(parseLedger(old).projection).toBe("all");
+    expect(() => parseLedger({ ...old, projection: "everything" })).toThrow();
+  });
+
+  it("read_attachment serves only a file of the owner's own message — another person's offered file is FILE_NOT_SEEN, as one the Agent cannot see", async () => {
+    const s = await server();
+    const f = await fixture({ projection: "owner_words" });
+    expect((await tool(s, f.token, READ_ATTACHMENT, { ref: "f1" })).out).toEqual({ error: FILE_NOT_SEEN });
+    expect((await tool(s, f.token, READ_ATTACHMENT, { ref: "f3" })).out).toEqual({ error: FILE_NOT_SEEN });
+    const own = await tool(s, f.token, READ_ATTACHMENT, { ref: "f7" });
+    expect(own.isError).toBe(false);
+    expect(own.out.text).toContain("主人自己的字");
+    // Under `all` the same refs are served as ever.
+    const all = await fixture({ projection: "all" });
+    expect((await tool(s, all.token, READ_ATTACHMENT, { ref: "f1" })).out.text).toContain("文件里的字");
+  });
+
+  it("read_more outside the owner's own conversation gives nothing earlier, the renderer never asked (others' words are not paged in)", async () => {
+    let asked = 0;
+    const s = await server({ readMore: async () => (asked++, { text: "别人的话", next: null }) });
+    const f = await fixture({ projection: "owner_words" });
+    expect((await tool(s, f.token, READ_MORE, {})).out).toMatchObject({ note: NOTHING_EARLIER, text: "", next: null });
+    expect(asked).toBe(0);
+    const all = await fixture({ projection: "all" });
+    expect((await tool(s, all.token, READ_MORE, {})).out.text).toBe("别人的话");
+    expect(asked).toBe(1);
   });
 });

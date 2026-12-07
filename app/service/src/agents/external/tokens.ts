@@ -63,10 +63,19 @@ export interface RunLedger extends Spent {
    */
   historyAfter: number;
   shownFrom: number | null;
+  /**
+   * What the plan was narrowed to (wiring 2026-12-08, EI-3): `owner_words` when the owner chose it (§4.5, `external_agents.context_choice`)
+   * — then the run's tools obey it too (mcp/server.ts: only a file of the owner's own message is served, and nothing of anyone else's is
+   * paged in); `all` otherwise. A ledger written before this field is `all` (no Agent could choose then).
+   */
+  projection: Projected;
   results: number;
   asked: boolean;
   refused: number;
 }
+
+/** How far a run's plan reaches (`RunLedger.projection`). */
+export type Projected = "all" | "owner_words";
 
 /** What the offer hands `issueRunToken` (S2, from the plan it offers and the envelope it sends). */
 export interface TokenOffer {
@@ -78,6 +87,8 @@ export interface TokenOffer {
   historyAfter: number;
   shownFrom: number | null;
   spent: Spent;
+  /** `RunLedger.projection`; absent: `all`. */
+  projection?: Projected;
 }
 
 /** The plan's refs, each in its one form (`fileNumber`, as the in-site refs keep them), checked; two refs of one form are refused. */
@@ -105,10 +116,12 @@ export function parseLedger(v: unknown): RunLedger {
   for (const [ref, id] of Object.entries(offered)) if (!REF_SHAPE.test(ref) || fileNumber(ref) !== ref || typeof id !== "string" || !UUID_SHAPE.test(id)) throw new Error("external run token: a ref is malformed");
   if (o.shownFrom !== null) count(o.shownFrom);
   if (typeof o.asked !== "boolean") throw new Error("external run token: the ledger's ask is malformed");
+  if (o.projection !== undefined && o.projection !== "all" && o.projection !== "owner_words") throw new Error("external run token: the ledger's projection is malformed");
   return {
     offered: { ...(offered as Record<string, string>) },
     historyAfter: count(o.historyAfter),
     shownFrom: o.shownFrom as number | null,
+    projection: (o.projection as Projected | undefined) ?? "all",
     images: count(o.images),
     chars: count(o.chars),
     bytes: count(o.bytes),
@@ -144,7 +157,9 @@ export async function issueRunToken(t: Tx, run: { runId: string; offerId: string
     [run.runId, run.offerId, run.attempt, secret, offer.expiresAt],
   );
   if (rows.length !== 1) throw new Error("external run token: the run is not queued under that offer on a live connection");
-  const ledger: RunLedger = { offered, historyAfter, shownFrom: offer.shownFrom, ...spent, results: 0, asked: false, refused: 0 };
+  const projection = offer.projection ?? "all";
+  if (projection !== "all" && projection !== "owner_words") throw new Error("external run token: the projection is malformed");
+  const ledger: RunLedger = { offered, historyAfter, shownFrom: offer.shownFrom, projection, ...spent, results: 0, asked: false, refused: 0 };
   await t.query("update agent_runs set fetched = $2::jsonb where id = $1", [run.runId, JSON.stringify(ledger)]);
   return `${RUN_TOKEN_PREFIX}${run.runId}.${secret}`;
 }
