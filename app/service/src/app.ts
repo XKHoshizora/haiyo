@@ -66,6 +66,7 @@ import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./provider
 import { registerProviderRoutes } from "./providers/routes.ts";
 import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
+import { askOfExternalRun } from "./errands/ask.ts";
 import { BUILT, type Built } from "./errands/basis.ts";
 import { registerErrandRoutes } from "./errands/routes.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "./errands/seams.ts";
@@ -953,6 +954,9 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       blobs: deps.blobs,
       log: app.log,
       readMore: agentPort.readMore(),
+      // The errands' own ask, for an external run (errands/ask.ts `askOfExternalRun`). Reached only by a run stored `may_ask` — none in
+      // this pass (profile.ts `EXTERNAL_MAY_ASK`): the endpoint lists `ask_agent` to no run, and answers a call of it as not offered.
+      ask: askOfExternalRun(deps.db, (run) => deps.errands.ask(run)),
       profile: profileOf,
       perMinute: Math.max(1, Math.round(RUN_MCP_CALLS_PER_MINUTE * config.rateLimitScale)),
     });

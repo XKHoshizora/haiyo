@@ -159,3 +159,27 @@ a personal session) — the E1 addendum.
   its handler (1009). An app that is not wired is byte for byte as before.
 - **Shutdown:** `external.stop()` — the hub's timer, sockets closed 1001, the passes under way awaited — registered after the port is
   made, so it runs before the database's close.
+
+## 8. After the wiring review (2026-12-07, the controller's half of the one fix wave)
+
+Codex's review of `8507d704..3baad2c5` (`extagents-wiring-review-codex.md`). What changed in the decisions above:
+
+- **Switch (#1).** Wired while `EXTERNAL.enabled` or any external Agent exists — **deleted ones too** — or a connection is not revoked.
+  What a deleted Agent said keeps its company line and receipts (they are read through the wire). This is the page's "any external row";
+  §7's "only live rows" is withdrawn.
+- **`asked` (#15).** Written from the plan's stamps alone. An asked entry the plan left out (no room even for an album's lead and
+  caption) refuses the envelope `asked_unseen`; it is never rebuilt from its row. Open: such a run's 重试 meets the same plan — to
+  revisit with an explicit "left out" stamp if it is ever seen.
+- **`read_more` and errands (#16).** An errand's run gets no earlier page: its token's `historyAfter` is the last message it covers.
+- **留言 in the owner's envelope (#19, design §2.6).** `renderRun` appends `waitingPassage` to the system part of an owner's own run
+  (not an errand's, not the connection check): whole groups, newest first, into the tokens the plan's history left of its budget.
+- **停止 (#24).** `stopExternalRun`: the run ends `stopped` under the end's locks, the product is told `run.cancel {stopped}` (a new
+  `CancelReason`), and `postExternal` is fenced on `stop_asked`.
+- **EI-11 / #17 — NOT IN THIS PASS: an external Agent starts no errand.** E1 built the errand rows, `agent_lost` → 重试 and the
+  interjection's cancel, but X's own STEP (and extension) cannot be planned from a profile: `stepPlan`, `stepSnapshot`, `stepChecks`
+  and the route are a site model's (the toolbox's `consult_owner`, the snapshot's basis, the post's guard). Its external counterpart is
+  a design of its own. Until it exists `EXTERNAL_MAY_ASK = false` (profile.ts): `may_ask` is stored false at admission, `ask_agent` is
+  neither listed nor named. `app.ts` hands the endpoint the errands' own ask (`askOfExternalRun`) so nothing else is missing when the
+  gate lifts. With `owner_only` taking no incoming errand, no external Agent is a party to any errand in v1 — so #18's remaining
+  kinds (a lost opening or report still queued again once) are unreachable and are settled with the step design: a lost external
+  attempt of any kind stays owed for its owner's 重试.

@@ -1,5 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
+import { standingSql } from "../../src/agents/external/kind.ts";
+import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import type { Config } from "../../src/config.ts";
 import { createAskTool } from "../../src/errands/ask.ts";
 import { INTENT_QUESTION } from "../../src/errands/judge.ts";
@@ -11,10 +13,10 @@ import { SOCIAL_ON } from "../helpers/social.ts";
 
 /**
  * External Agents, task S1, fix round 2, F4 (re-review I6, carried K6): the errand judge's small call when the TARGET is an external Agent —
- * by fixture, before S7 makes the path reachable and changes its veto (`errands/ask.ts:257`, `canReply`). What is asserted is what the ask
- * does TODAY for such a target: a key judged no is `not_asked`, stored, its judge call debited; a key judged yes is debited BEFORE the
- * target is found unable to reply (no model: `unavailable`, not stored — S7's `canReply` changes that line, and this test with it); the
- * owner's judge allowance exhausted: `unavailable`, no call sent, nothing debited.
+ * with the seam on the configuration, as the wired app has it (wire.ts; re-pointed 2026-12-07 after X2 and E1). The target is v1's one
+ * form, `owner_only`: a key judged no is `not_asked`, stored, its judge call debited; a key judged yes is debited BEFORE the target is
+ * found unable to reply (`canReply`: an owner_only Agent takes no incoming errand — `unavailable`, not stored; a `full` form goes on:
+ * errands-m2.test.ts); the owner's judge allowance exhausted: `unavailable`, no call sent, nothing debited.
  */
 const JUDGE = {
   model: "jev-1",
@@ -27,12 +29,16 @@ const intentIs = (p: number): Record<string, number> =>
   Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "ask_contact" ? p : o === "mention" ? 1 - p : 0]));
 const { app, db } = useApp({ env: SITE_ENV, judge, agentWorker: false, config: { ...SOCIAL_ON, judge: JUDGE } });
 const log = { info: () => {}, debug: () => {}, warn: () => {}, error: () => {} } as unknown as FastifyBaseLogger;
-const config = (errands: Partial<Config["errands"]> = {}): Config => ({
+// The app as wire.ts builds it once anything external exists: the seam on the configuration (every Agent's standing read with its row).
+const seam = () => createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: log as never, db });
+const config = (errands: Partial<Config["errands"]> = {}): Config =>
+  ({
   ...app.deps.config,
+  external: seam(),
   judge: JUDGE,
   social: { ...app.deps.config.social, enabled: true },
   errands: { ...app.deps.config.errands, enabled: true, crossOwner: true, intentAt: 0.5, ...errands },
-});
+  }) as Config;
 
 let a: Actor;
 let x: { id: string; own: string };
@@ -62,11 +68,11 @@ beforeEach(async () => {
   a = await signUp(app, `exet${++n}x${Math.floor(Math.random() * 1e6)}`);
   const made = await mustCreateAgent(app, a, { handle: "xa", name: "小助", model: { source: "site", id: "fast" } });
   x = { id: made.id as string, own: made.conversationId as string };
-  // Y: an Agent of A's named 阿默, EXTERNAL as migration 103 records one (no model of its own; bound on a key).
+  // Y: an Agent of A's named 阿默, EXTERNAL in the one form v1 offers (profile.ts `FORMS`): Claude Code on a subscription, `owner_only`.
   y = (await mustCreateAgent(app, a, { handle: "amo", name: "阿默", model: { source: "site", id: "fast" } })).id as string;
   await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [y]);
   const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [a.id]);
-  await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'claude_code', 'local', 'cli', 'key', 'key', 'full')", [y, c.rows[0]!.id]);
+  await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'claude_code', 'local', 'cli', 'subscription', 'subscription', 'owner_only')", [y, c.rows[0]!.id]);
   await db.query("update principals set name_changed_at = now() - interval '30 days'");
 });
 
@@ -80,7 +86,7 @@ describe("the errand judge's call for an external TARGET (K6, by fixture)", () =
     expect(await count("errands where target_id = $1", [y])).toBe(0);
   });
 
-  test("judged yes: the call is debited BEFORE the target is found unable to reply — unavailable today (no model; S7's canReply), nothing stored, no errand", async () => {
+  test("judged yes: the call is debited BEFORE the target is found unable to reply — unavailable (an owner_only Agent takes no incoming errand: `canReply`, read through the wired seam), nothing stored, no errand", async () => {
     judge.answer(() => ({ intent: intentIs(0.9) }));
     // Step 3's `unavailable` (the target's): the judge was called and said yes.
     expect(await turn("让阿默去问问")).toEqual({ state: "unavailable" });

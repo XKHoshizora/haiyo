@@ -589,9 +589,16 @@ export function createAskTool(deps: AskToolDeps): AskTool {
  * handler answers it as unusable).
  */
 export function askFromRun(deps: AskToolDeps): AskTool {
-  const ask = createAskTool(deps);
+  return askOfExternalRun(deps.db, createAskTool(deps));
+}
+
+/**
+ * `ask` — THE errands' ask as the service built it (service.ts: its hooks, its continuation judge, its person arm) — for an external run's
+ * MCP `ask_agent` (app.ts hands it `deps.errands.ask`, so the external tool is the in-site tool itself, never a second one built apart).
+ */
+export function askOfExternalRun(db: Pick<AskToolDeps["db"], "query">, ask: AskTool): AskTool {
   return async (run) => {
-    const { rows } = await deps.db.query<{ producer: string; status: string }>("select producer, status from agent_runs where id = $1", [run.runId]);
+    const { rows } = await db.query<{ producer: string; status: string }>("select producer, status from agent_runs where id = $1", [run.runId]);
     if (rows[0]?.producer !== "external" || rows[0].status !== "running") throw new Error("errands: not an external asking run");
     return ask(run);
   };

@@ -50,6 +50,16 @@ export function profileOf(product: Product): ExternalProfile {
 }
 
 /**
+ * Whether an external Agent's own reply may be offered `ask_agent` (errands: its owner's initiator). NOT IN THIS PASS (2026-12-07, review
+ * #17): an errand it started would next need ITS step — a turn answering the other side — and a lifted step is planned, snapshotted,
+ * guarded and routed on a site model's terms (port-impl.ts `stepPlan`, `stepSnapshot`, `stepChecks`); its external counterpart is not
+ * built. Offering the tool would start errands whose next turn nobody can write. So the tool is not offered: `agent_runs.may_ask` is
+ * stored false at an external run's admission, the endpoint lists no `ask_agent` and the envelope's passage names none. The errands' own
+ * code for an external party (E1: asks, `agent_lost`, 重试, the interjection's cancel) stands, tested, for when the step is built.
+ */
+export const EXTERNAL_MAY_ASK = false;
+
+/**
  * THE forms (design §4.5's table; wiring 2026-12-08 "Form"): what an external Agent of a product, billed a way, is allowed to be — decided
  * by the site from the product's experiment, keyed (product, billing), NEVER from what a connector reports. A pair not listed is not
  * offered: creation refuses it and the web does not list it. Claude Code on a subscription is `owner_only` (experiment E1 showed tools

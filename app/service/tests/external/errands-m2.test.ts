@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import type { FastifyBaseLogger } from "fastify";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setHubControl, type HubControl } from "../../src/agents/external/contracts.ts";
+import { writeAsks } from "../../src/agents/external/authority.ts";
 import { ExternalHub, type Session } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
 import { AGENT_ERROR, LOST } from "../../src/agents/external/sweep.ts";
@@ -185,10 +186,11 @@ describe("an external X is a party to a milestone-2 errand: its step offered by 
     expect(await asksOf(th.run)).toHaveLength(1);
   });
 
-  // REQUEST (port-impl.ts, not this lane's): a lifted step is planned for an in-site run alone (`planIn`'s `inSite`; `#planRun` throws on
-  // `pending`), so an external X's step falls to the social arm, finds no call and ends `cancelled` before any offer. Un-skip once the port
-  // plans an external step with `planRun(profile)` by the same loaders (`stepPlan` from the profile, `stepSnapshot`, and the post's
-  // `StepPost`). See extagents-E1-report.md.
+  // NOT IN V1 (controller, 2026-12-07; review #17): an external X's STEP is not built — a lifted step is planned for an in-site run alone
+  // (`planIn`'s `inSite`: the model's terms, the toolbox's `consult_owner`, the snapshot's basis, the post's guard and route), and its
+  // external counterpart is a design of its own, not a wiring line. Until it is, an external run is never offered `ask_agent`
+  // (profile.ts `EXTERNAL_MAY_ASK`), so no external Agent starts an errand whose next turn nobody could write. Kept as the acceptance test
+  // of that work: un-skip it with the step path.
   it.skip("X's queued step is offered, accepted, answered: posted in S as X's turn, the turn passed to Y", async () => {
     const th = await stepDue();
     const { hub } = world();
@@ -203,6 +205,32 @@ describe("an external X is a party to a milestone-2 errand: its step offered by 
     expect(await runOf(th.run)).toMatchObject({ status: "done", error: null });
     const e = (await readErrand(db, th.errand.id))!;
     expect([e.state, e.initiatorTurns, e.nextSide]).toEqual(["open", 2, "target"]);
+  });
+
+  it("v1: an external Agent's own reply is never offered ask_agent — may_ask is stored false where an in-site reply's would be true, and the offer names no such tool", async () => {
+    const { hub, port } = world();
+    const a = await signUp(app, `exma${tag()}`);
+    const made = (await mustCreateAgent(app, a)) as { id: string; conversationId: string };
+    const connection = await makeExternal(a, made.id);
+    const seq = await say(made.conversationId, a.id, "帮我问问阿默周六有没有空");
+    await db.query("delete from agent_runs where agent_id = $1", [made.id]);
+    const run = (
+      await db.query<{ id: string }>(
+        `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
+         values ('reply', $1, $2, $3, 'queued', 'own', $3, array[$4::bigint], $4, 'human') returning id`,
+        [made.conversationId, made.id, a.id, seq],
+      )
+    ).rows[0]!.id;
+    await db.tx((t) => writeAsks(t, run, [{ seq, rev: null, kind: "owner_message", authorisedBy: a.id, caller: { id: a.id, lane: "own" }, via: "human", errand: null }], "new"));
+    void port;
+    const sock = await socketOf(connection);
+    hub.attach(sock);
+    await hub.ready(sock);
+    const [offer] = offersIn(sock);
+    expect(offer).toMatchObject({ type: "run.offer", runId: run });
+    expect((await db.query<{ may_ask: boolean | null }>("select may_ask from agent_runs where id = $1", [run])).rows[0]!.may_ask).toBe(false);
+    expect((offer as unknown as { mcp: { tools: string[] } }).mcp.tools).not.toContain("ask_agent");
+    expect(JSON.stringify((offer as unknown as { envelope: { system: string } }).envelope.system)).not.toContain("ask_agent");
   });
 });
 

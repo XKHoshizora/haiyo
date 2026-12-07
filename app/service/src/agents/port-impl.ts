@@ -53,7 +53,7 @@ import {
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
 import { asksOf, isTestTurn, leaveAsks, type Ask, type ExternalStanding, type WithExternal, type WithStanding } from "./external/authority.ts";
-import { profileOf, type ExternalProfile } from "./external/profile.ts";
+import { EXTERNAL_MAY_ASK, profileOf, type ExternalProfile } from "./external/profile.ts";
 import { hubControl } from "./external/contracts.ts";
 import { earlierPage } from "./external/earlier.ts";
 import type { Product } from "./external/kind.ts";
@@ -2825,7 +2825,8 @@ export class DbAgentPort implements AgentPort {
       // Its preparer (held since its plan, K3), and (S2, carried K4; fix round 1, K2) what this admitted plan is posted by: `may_ask` is
       // ALWAYS derived from the private plan / locked row (never trusted from caller-supplied `ExternalAdmitPlan`), and `external_mark` is
       // written ONLY from the private plan (`prepareExternalRun`), never overwritten by public re-admission (`admitExternalRun`).
-      const canAsk = privatePlan !== undefined ? privatePlan.mayAsk && mayAsk(config, agent, place, state) : mayAsk(config, agent, place, state);
+      // (And never in this pass: profile.ts `EXTERNAL_MAY_ASK` — an errand an external Agent started would need its step, which is not built.)
+      const canAsk = EXTERNAL_MAY_ASK && (privatePlan !== undefined ? privatePlan.mayAsk && mayAsk(config, agent, place, state) : mayAsk(config, agent, place, state));
       if (privatePlan !== undefined) {
         await t.query("update agent_runs set prepared_by = $2, external_mark = $3, may_ask = $4 where id = $1", [run.id, preparer, privatePlan.mark, canAsk]);
       } else {
