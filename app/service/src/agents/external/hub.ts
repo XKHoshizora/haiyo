@@ -367,7 +367,8 @@ export class ExternalHub implements HubControl {
    * `run.accept` (§4.2): locks the connection (`external_connections` `for share`: a socket replacement or revoke in flight is waited for,
    * and one starting now waits until acceptance commits) BEFORE the run's row (`for update`, the service's lock order); then — the clock
    * read after the locks — commits `running`, `accepted_at`, the accepting socket's `socket_seq`, its lease (45 s) and reply time (300 s,
-   * `agent_no_answer`) while the offer holds (60 s). Answered `run.accepted {offerId, leaseUntil}` after commit, or `run.stale`.
+   * `agent_no_answer`) while the offer holds (60 s) and the run's stored deadline is still ahead (review #26: an overdue run is the
+   * sweep's, by its stored outcome). Answered `run.accepted {offerId, leaseUntil}` after commit, or `run.stale`.
    */
   async accept(s: Session, ref: RunRef): Promise<void> {
     const accepted = await this.deps.db.tx(async (t) => {
@@ -393,7 +394,7 @@ export class ExternalHub implements HubControl {
                 processor = coalesce((select xa.processor from external_agents xa where xa.agent_id = r.agent_id), ''),
                 lease_until = clock_timestamp() + make_interval(secs => $2), deadline_at = clock_timestamp() + make_interval(secs => $3),
                 outcome_at_deadline = 'agent_no_answer'
-          where r.id = $1 and r.offered_at > clock_timestamp() - make_interval(secs => $4)
+          where r.id = $1 and r.offered_at > clock_timestamp() - make_interval(secs => $4) and r.deadline_at > clock_timestamp()
           returning ${RUN_COLUMNS}, r.owner_id, r.conversation_id, r.lease_until`,
         [fenced.rows[0].id, DEADLINES.leaseSeconds, DEADLINES.replySeconds, DEADLINES.offerSeconds, s.socketSeq],
       );
@@ -408,7 +409,7 @@ export class ExternalHub implements HubControl {
   /**
    * `heartbeat` (§4.2): locks the connection (`for share`) before the run (`for update`), then renews the lease (45 s) and MOVES the run
    * to this socket (`socket_seq = $3`, a reconnected socket of the same key) — never one whose lease is already lost (the sweep ends it
-   * `agent_lost`). Acknowledged: `heartbeat.ack {runs: [{offerId, leaseUntil}], stale: [offerId]}`.
+   * `agent_lost`) nor one past its reply time (review #26: the sweep ends it `agent_no_answer`). Acknowledged: `heartbeat.ack {runs: [{offerId, leaseUntil}], stale: [offerId]}`.
    */
   async heartbeat(s: Session, refs: readonly RunRef[]): Promise<void> {
     const runs: Array<{ offerId: string; leaseUntil: string }> = [];
@@ -431,7 +432,7 @@ export class ExternalHub implements HubControl {
         if (!fenced.rows[0]) return null;
         const { rows } = await t.query<{ lease_until: Date }>(
           `update agent_runs set lease_until = clock_timestamp() + make_interval(secs => $2), socket_seq = $3
-            where id = $1 and lease_until > clock_timestamp() returning lease_until`,
+            where id = $1 and lease_until > clock_timestamp() and deadline_at > clock_timestamp() returning lease_until`,
           [fenced.rows[0].id, DEADLINES.leaseSeconds, s.socketSeq],
         );
         return rows[0]?.lease_until ?? null;
@@ -444,7 +445,7 @@ export class ExternalHub implements HubControl {
 
   /**
    * The fence of a post or a failure report, as ONE statement: the run still `running` under this offer (its attempt, when named), its
-   * lease held, on this socket — the connection's live generation, its current `socket_seq`, AND the run's own `socket_seq` matching it
+   * lease held and its reply time not over (review #26), on this socket — the connection's live generation, its current `socket_seq`, AND the run's own `socket_seq` matching it
    * (a replacement socket cannot post or fail until its heartbeat has moved the run to it). The run's ticket, or null: stale.
    */
   private fence(s: Session, ref: RunRef): (q: Queryable) => Promise<RunTicket | null> {
@@ -455,7 +456,8 @@ export class ExternalHub implements HubControl {
           where r.offer_id = $1 and r.status = 'running' and r.producer = 'external' and r.generation = xc.generation
             and r.socket_seq = xc.socket_seq
             and xc.id = $2 and xc.generation = $3 and xc.socket_seq = $4 and xc.revoked_at is null
-            and r.lease_until > clock_timestamp() and ($5::uuid is null or r.id = $5) and ($6::int is null or r.attempt = $6)`,
+            and r.lease_until > clock_timestamp() and r.deadline_at > clock_timestamp()
+            and ($5::uuid is null or r.id = $5) and ($6::int is null or r.attempt = $6)`,
         [ref.offerId, s.connectionId, s.generation, s.socketSeq, ref.runId ?? null, ref.attempt ?? null],
       );
       const r = rows[0];

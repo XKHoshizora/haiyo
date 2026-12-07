@@ -688,3 +688,43 @@ describe("fix round 1 (Critical): socket replacement races, heartbeat transfer, 
     expect(await rowOf(run.id)).toMatchObject({ status: "failed", error: "agent_error" });
   });
 });
+
+/** The run's stored deadline put just behind the clock (the sweep has not come yet). */
+const overdue = (id: string) => db.query("update agent_runs set deadline_at = clock_timestamp() - interval '1 second' where id = $1", [id]);
+
+describe("the stored deadline holds inside the locked operations (review #26), as the run token's fence does", () => {
+  it("a queued run past its deadline, its offer still holding: run.accept is stale and the run stays queued for the sweep's stored outcome", async () => {
+    const { hub } = world();
+    const { run, connection } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const { offerId } = offerIn(s);
+    await overdue(run.id);
+    await hub.accept(s, { offerId });
+    expect(s.frames.at(-1)).toEqual({ type: "run.stale", offerId });
+    expect(await rowOf(run.id)).toMatchObject({ status: "queued", outcome: "agent_offline" });
+  });
+
+  it("an accepted run past its reply time, its lease still held: the heartbeat renews nothing, and neither run.result nor run.failed ends it — nothing posted", async () => {
+    const { hub } = world();
+    const { run, connection, own } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const { offerId } = offerIn(s);
+    await hub.accept(s, { offerId });
+    await overdue(run.id);
+    await hub.heartbeat(s, [{ offerId }]);
+    expect(s.frames.at(-1)).toEqual({ type: "heartbeat.ack", runs: [], stale: [offerId] });
+    await hub.result(s, { offerId }, "TOO-LATE 答案");
+    expect(s.frames.at(-1)).toEqual({ type: "run.stale", offerId });
+    await hub.failed(s, { offerId });
+    expect(s.frames.at(-1)).toEqual({ type: "run.stale", offerId });
+    expect((await fresh("select 1 from messages where conversation_id = $1 and sender_id = $2", [own, run.agentId])).length).toBe(0);
+    expect(await rowOf(run.id)).toMatchObject({ status: "running" });
+    // The sweep applies the stored outcome.
+    await hub.sweep();
+    expect(await rowOf(run.id)).toMatchObject({ status: "failed", error: "agent_no_answer" });
+  });
+});
