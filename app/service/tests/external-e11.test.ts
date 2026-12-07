@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StubClient, type StubClock, type StubEvent } from "../../connector-stub/stub.mjs";
+import { E11Connector } from "../../connector/testing/e11.ts";
 import { writeAsks, type Ask } from "../src/agents/external/authority.ts";
 import { ExternalHub } from "../src/agents/external/hub.ts";
 import { standingSql } from "../src/agents/external/kind.ts";
@@ -36,6 +37,10 @@ import { useApp } from "./helpers/harness.ts";
  *  - POSTGRES's clock cannot be faked: the 60 s offer, the 45 s lease and the 12 h deadline are crossed by moving the stored times back
  *    (`offered_at`, `lease_until`, `created_at` / `deadline_at`), exactly as long as the scenario's elapsed time says.
  * Scenarios marked FINDING assert the design where the built hub does not (yet): `it.fails`, so they turn red when the hub is fixed.
+ *
+ * THE CLIENT IS A PARAMETER (wiring 2026-12-08 §4, row C1): every scenario runs against the stub AND against the real connector
+ * (app/connector: its protocol client with E11's faults, testing/e11.ts; its product a vendor on the scenario's clock — the real product's
+ * launch is tested against a fake `claude` in app/connector/tests).
  */
 const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
 const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, acceptOpening: async () => "held", afterCommit: () => {} };
@@ -48,7 +53,14 @@ interface Site {
   close(): Promise<void>;
 }
 const sites = new Set<Site>();
-const stubs = new Set<StubClient>();
+/** A client the scenarios drive: the stub, or the real connector with the stub's surface. */
+type Client = StubClient | E11Connector;
+type ClientInit = { url: string; key: Paired["key"]; clock: StubClock; vendorMs: number; onEvent: (e: StubEvent) => void };
+const CLIENTS: Array<[string, (o: ClientInit) => Client]> = [
+  ["the stub (app/connector-stub)", (o) => new StubClient(o)],
+  ["haiyo-connect (app/connector)", (o) => new E11Connector(o)],
+];
+const stubs = new Set<Client>();
 
 async function site(): Promise<Site> {
   const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: app.deps.db });
@@ -217,476 +229,478 @@ const offerAged = (id: string, secs: number) => db.query("update agent_runs set 
 const leaseLapsed = (id: string) =>
   db.query("update agent_runs set lease_until = clock_timestamp() - interval '1 second', accepted_at = accepted_at - interval '46 seconds' where id = $1", [id]);
 
-function stub(p: Paired, url: string, o: { vendorMs?: number } = {}): { c: StubClient; clock: ReturnType<typeof manualClock>; events: StubEvent[] } {
-  const clock = manualClock();
-  const events: StubEvent[] = [];
-  const c = new StubClient({
-    url,
-    key: p.key,
-    clock,
-    vendorMs: o.vendorMs ?? 1_000,
-    onEvent: (e) => {
-      events.push(e);
-      trace.push(e.type === "socket_closed" ? `closed:${String(e.code)}` : e.type);
-    },
-  });
-  stubs.add(c);
-  return { c, clock, events };
-}
-const offersOf = (c: StubClient, runId: string) => c.frames.filter((f) => f.type === "run.offer" && f.runId === runId);
-const startsOf = (c: StubClient, runId: string) => c.vendor.starts.get(runId) ?? 0;
-const killsOf = (c: StubClient, runId: string) => c.vendor.kills.get(runId) ?? 0;
+describe.each(CLIENTS)("E11 against %s", (_client, make) => {
+  function stub(p: Paired, url: string, o: { vendorMs?: number } = {}): { c: Client; clock: ReturnType<typeof manualClock>; events: StubEvent[] } {
+    const clock = manualClock();
+    const events: StubEvent[] = [];
+    const c = make({
+      url,
+      key: p.key,
+      clock,
+      vendorMs: o.vendorMs ?? 1_000,
+      onEvent: (e) => {
+        events.push(e);
+        trace.push(e.type === "socket_closed" ? `closed:${String(e.code)}` : e.type);
+      },
+    });
+    stubs.add(c);
+    return { c, clock, events };
+  }
+  const offersOf = (c: Client, runId: string) => (c.frames as Array<{ type: string; [field: string]: any }>).filter((f) => f.type === "run.offer" && f.runId === runId);
+  const startsOf = (c: Client, runId: string) => c.vendor.starts.get(runId) ?? 0;
+  const killsOf = (c: Client, runId: string) => c.vendor.kills.get(runId) ?? 0;
 
-describe("E11 — a closed lid mid-offer", () => {
-  it("lid shut for 20 s right as the offer came: on wake the offer still holds (60 s) — accepted, executed once, posted once", async () => {
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, clock } = stub(p, s.url);
-    c.faults.neverAccept = true;
-    await c.start();
-    await waitUntil(() => offersOf(c, run).length === 1, "the offer");
-    const offer = offersOf(c, run)[0]!;
-    c.freeze(20_000);
-    await elapse(clock, 20_000);
-    c.faults.neverAccept = false;
-    c.accept(offer);
-    await waitUntil(() => startsOf(c, run) === 1, "the vendor started");
-    expect(await rowOf(run)).toMatchObject({ status: "running", attempt: 1, holds_lease: true, socket_seq: String(c.socketSeq) });
-    await elapse(clock, 1_000);
-    await waitUntil(async () => (await rowOf(run)).status === "done", "done");
-    expect(await posted(p)).toBe(1);
-    expect(startsOf(c, run)).toBe(1);
-  });
+  describe("E11 — a closed lid mid-offer", () => {
+    it("lid shut for 20 s right as the offer came: on wake the offer still holds (60 s) — accepted, executed once, posted once", async () => {
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, clock } = stub(p, s.url);
+      c.faults.neverAccept = true;
+      await c.start();
+      await waitUntil(() => offersOf(c, run).length === 1, "the offer");
+      const offer = offersOf(c, run)[0]!;
+      c.freeze(20_000);
+      await elapse(clock, 20_000);
+      c.faults.neverAccept = false;
+      c.accept(offer);
+      await waitUntil(() => startsOf(c, run) === 1, "the vendor started");
+      expect(await rowOf(run)).toMatchObject({ status: "running", attempt: 1, holds_lease: true, socket_seq: String(c.socketSeq) });
+      await elapse(clock, 1_000);
+      await waitUntil(async () => (await rowOf(run)).status === "done", "done");
+      expect(await posted(p)).toBe(1);
+      expect(startsOf(c, run)).toBe(1);
+    });
 
-  it("lid shut for 90 s: the site closes the silent socket (45 s idle, then ws's close wait), the offer expires (60 s); on wake the client reconnects, the run is offered again (new offerId, attempt 2) and executed once; the old offer's accept is stale", async () => {
-    serverTimers();
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, clock } = stub(p, s.url);
-    c.faults.neverAccept = true;
-    await c.start();
-    await waitUntil(() => offersOf(c, run).length === 1, "the offer");
-    const first = offersOf(c, run)[0]!;
-    c.freeze(90_000);
-    await elapse(clock, 80_000);
-    await waitUntil(() => !s.hub.online(p.connectionId), "the site took it offline");
-    await offerAged(run, 90);
-    // Nobody holds it meanwhile: queued, no lease.
-    expect(await rowOf(run)).toMatchObject({ status: "queued", attempt: 1, holds_lease: false });
-    c.faults.neverAccept = false;
-    await elapse(clock, 10_000);
-    await elapse(clock, 2_000);
-    await waitUntil(() => offersOf(c, run).length === 2, "the second offer");
-    const second = offersOf(c, run)[1]!;
-    expect(second.offerId).not.toBe(first.offerId);
-    expect(second.attempt).toBe(2);
-    await waitUntil(() => startsOf(c, run) === 1, "the vendor started");
-    c.sendRaw({ type: "run.accept", offerId: first.offerId, runId: run, attempt: 1 });
-    await waitUntil(() => c.frames.some((f) => f.type === "run.stale" && f.offerId === first.offerId), "the old offer stale");
-    await elapse(clock, 1_000);
-    await waitUntil(async () => (await rowOf(run)).status === "done", "done");
-    expect(await posted(p)).toBe(1);
-    expect(startsOf(c, run)).toBe(1);
-  }, 60_000);
-});
-
-describe("E11 — a closed lid mid-run", () => {
-  it("lid shut for 20 s while the vendor runs: on wake the last ack is < 30 s old, the heartbeat renews the lease (45 s) — posted once", async () => {
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, clock } = stub(p, s.url, { vendorMs: 60_000 });
-    await c.start();
-    await waitUntil(() => startsOf(c, run) === 1, "accepted");
-    await elapse(clock, 15_000);
-    c.freeze(20_000);
-    await elapse(clock, 20_000);
-    await waitUntil(() => c.count("heartbeat.ack") >= 3, "heartbeats acknowledged after wake");
-    expect(killsOf(c, run)).toBe(0);
-    expect(await rowOf(run)).toMatchObject({ status: "running", holds_lease: true });
-    await elapse(clock, 26_000);
-    await waitUntil(async () => (await rowOf(run)).status === "done", "done");
-    expect(await posted(p)).toBe(1);
-    expect(startsOf(c, run)).toBe(1);
+    it("lid shut for 90 s: the site closes the silent socket (45 s idle, then ws's close wait), the offer expires (60 s); on wake the client reconnects, the run is offered again (new offerId, attempt 2) and executed once; the old offer's accept is stale", async () => {
+      serverTimers();
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, clock } = stub(p, s.url);
+      c.faults.neverAccept = true;
+      await c.start();
+      await waitUntil(() => offersOf(c, run).length === 1, "the offer");
+      const first = offersOf(c, run)[0]!;
+      c.freeze(90_000);
+      await elapse(clock, 80_000);
+      await waitUntil(() => !s.hub.online(p.connectionId), "the site took it offline");
+      await offerAged(run, 90);
+      // Nobody holds it meanwhile: queued, no lease.
+      expect(await rowOf(run)).toMatchObject({ status: "queued", attempt: 1, holds_lease: false });
+      c.faults.neverAccept = false;
+      await elapse(clock, 10_000);
+      await elapse(clock, 2_000);
+      await waitUntil(() => offersOf(c, run).length === 2, "the second offer");
+      const second = offersOf(c, run)[1]!;
+      expect(second.offerId).not.toBe(first.offerId);
+      expect(second.attempt).toBe(2);
+      await waitUntil(() => startsOf(c, run) === 1, "the vendor started");
+      c.sendRaw({ type: "run.accept", offerId: first.offerId, runId: run, attempt: 1 });
+      await waitUntil(() => c.frames.some((f) => f.type === "run.stale" && f.offerId === first.offerId), "the old offer stale");
+      await elapse(clock, 1_000);
+      await waitUntil(async () => (await rowOf(run)).status === "done", "done");
+      expect(await posted(p)).toBe(1);
+      expect(startsOf(c, run)).toBe(1);
+    }, 60_000);
   });
 
-  it("lid shut for 100 s while the vendor runs: the lease lapses (45 s) → the sweep fails it agent_lost (重试 for the owner), never re-offered; on wake the client kills the vendor (no ack for > 30 s) and posts nothing", async () => {
-    serverTimers();
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, clock, events } = stub(p, s.url, { vendorMs: 300_000 });
-    await c.start();
-    await waitUntil(() => startsOf(c, run) === 1, "accepted");
-    c.freeze(100_000);
-    await elapse(clock, 80_000);
-    await waitUntil(() => !s.hub.online(p.connectionId), "the site took it offline");
-    await leaseLapsed(run);
-    expect(await s.hub.sweep()).toBe(1);
-    const ended = await rowOf(run);
-    expect(ended).toMatchObject({ status: "failed", error: "agent_lost", holds_lease: false });
-    expect(retryable({ status: ended.status as never, error: ended.error })).toBe(true);
-    await elapse(clock, 25_000);
-    expect(events.some((e) => e.type === "local_cancel" && e.why === "no_ack")).toBe(true);
-    expect(killsOf(c, run)).toBe(1);
-    await waitUntil(() => c.ready && c.count("ready") === 2, "reconnected");
-    await s.hub.sweep();
-    await io(100);
-    expect(offersOf(c, run)).toHaveLength(1);
-    expect(await posted(p)).toBe(0);
-    expect(startsOf(c, run)).toBe(1);
-  }, 60_000);
-});
+  describe("E11 — a closed lid mid-run", () => {
+    it("lid shut for 20 s while the vendor runs: on wake the last ack is < 30 s old, the heartbeat renews the lease (45 s) — posted once", async () => {
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, clock } = stub(p, s.url, { vendorMs: 60_000 });
+      await c.start();
+      await waitUntil(() => startsOf(c, run) === 1, "accepted");
+      await elapse(clock, 15_000);
+      c.freeze(20_000);
+      await elapse(clock, 20_000);
+      await waitUntil(() => c.count("heartbeat.ack") >= 3, "heartbeats acknowledged after wake");
+      expect(killsOf(c, run)).toBe(0);
+      expect(await rowOf(run)).toMatchObject({ status: "running", holds_lease: true });
+      await elapse(clock, 26_000);
+      await waitUntil(async () => (await rowOf(run)).status === "done", "done");
+      expect(await posted(p)).toBe(1);
+      expect(startsOf(c, run)).toBe(1);
+    });
 
-describe("E11 — a half-open socket", () => {
-  it("the client vanished without a FIN (TCP still up): socket.ts closes it after 45 s silent; the hub forgets it once ws's close wait (30 s) destroys it", async () => {
-    serverTimers();
-    const s = await site();
-    const p = await paired();
-    const { c, clock } = stub(p, s.url);
-    await c.start();
-    await waitUntil(() => c.ready, "ready");
-    c.halfOpen();
-    await elapse(clock, 44_000);
-    expect(s.hub.online(p.connectionId)).toBe(true);
-    await elapse(clock, 32_000);
-    await waitUntil(() => !s.hub.online(p.connectionId), "offline after the close wait");
-  }, 60_000);
-
-  it.fails("FINDING (§2.2 'none for 45 s → offline'): a half-open socket is still online 1 s after its 45 s of silence — ws waits 30 s more for a close frame before the hub detaches it", async () => {
-    serverTimers();
-    const s = await site();
-    const p = await paired();
-    const { c, clock } = stub(p, s.url);
-    await c.start();
-    await waitUntil(() => c.ready, "ready");
-    c.halfOpen();
-    await elapse(clock, 46_000);
-    await io(200);
-    expect(s.hub.online(p.connectionId)).toBe(false);
-  }, 60_000);
-
-  it("a running run on a half-open socket: its lease lapses (45 s) → agent_lost; run.cancel goes to a socket nobody reads; a reconnect of the same key does not revive it", async () => {
-    serverTimers();
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, clock } = stub(p, s.url, { vendorMs: Infinity });
-    await c.start();
-    await waitUntil(() => startsOf(c, run) === 1, "accepted");
-    const offerId = c.frame("run.accepted")!.offerId as string;
-    c.halfOpen();
-    await elapse(clock, 46_000);
-    await leaseLapsed(run);
-    await s.hub.sweep();
-    expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_lost" });
-    vi.useRealTimers();
-    serverFake = false;
-    // The same key comes back (a restarted process): its heartbeat of the old offer is stale; nothing is offered.
-    const again = stub(p, s.url);
-    await again.c.start();
-    await waitUntil(() => again.c.ready, "ready");
-    again.c.sendRaw({ type: "heartbeat", runs: [{ offerId }] });
-    await waitUntil(() => again.c.frames.some((f) => f.type === "heartbeat.ack" && (f.stale as string[]).includes(offerId)), "stale");
-    expect(offersOf(again.c, run)).toHaveLength(0);
-    expect(await posted(p)).toBe(0);
-  }, 60_000);
-
-  it("half-open seen by the client (it stops reading; the site's acks pile up unread): no ack for 30 s → the vendor is killed locally at 30–31 s — before the 45 s lease — and the socket replaced; the run then ends agent_lost, executed once", async () => {
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, clock, events } = stub(p, s.url, { vendorMs: Infinity });
-    await c.start();
-    await waitUntil(() => startsOf(c, run) === 1, "accepted");
-    await waitUntil(() => c.count("heartbeat.ack") >= 1, "the first ack");
-    c.stopReading();
-    await elapse(clock, 32_000);
-    const cancel = events.find((e) => e.type === "local_cancel" && e.why === "no_ack") as { silentMs: number } | undefined;
-    expect(cancel).toBeDefined();
-    expect(cancel!.silentMs).toBeGreaterThan(30_000);
-    expect(cancel!.silentMs).toBeLessThanOrEqual(31_000);
-    expect(cancel!.silentMs).toBeLessThan(45_000);
-    expect(killsOf(c, run)).toBe(1);
-    // The site still holds the lease (the heartbeats it did receive renewed it) — but no one executes the run.
-    expect(await rowOf(run)).toMatchObject({ status: "running", holds_lease: true });
-    await elapse(clock, 2_000);
-    await waitUntil(() => c.ready && c.count("ready") === 2, "a new socket");
-    await leaseLapsed(run);
-    await s.hub.sweep();
-    expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_lost" });
-    expect(offersOf(c, run)).toHaveLength(1);
-    expect(startsOf(c, run)).toBe(1);
-  }, 30_000);
-});
-
-describe("E11 — two sockets on one key", () => {
-  it("a second process with the same key: the first is closed 4409, kills its vendor and does NOT reconnect (no fight); the second is not offered the running run; its lease lapses → agent_lost; executed once", async () => {
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const a = stub(p, s.url, { vendorMs: Infinity });
-    await a.c.start();
-    await waitUntil(() => startsOf(a.c, run) === 1, "A accepted");
-    const b = stub(p, s.url);
-    await b.c.start();
-    await waitUntil(() => b.c.ready, "B ready");
-    expect(b.c.socketSeq).toBe(a.c.socketSeq! + 1);
-    await waitUntil(() => a.c.closes.some((x) => x.code === 4409), "A closed 4409");
-    expect(killsOf(a.c, run)).toBe(1);
-    await elapse(a.clock, 70_000);
-    await elapse(b.clock, 1_000);
-    expect(a.c.count("ready")).toBe(1);
-    expect(b.c.closes).toEqual([]);
-    expect(s.hub.online(p.connectionId)).toBe(true);
-    expect(offersOf(b.c, run)).toHaveLength(0);
-    expect(await rowOf(run)).toMatchObject({ status: "running", socket_seq: String(a.c.socketSeq) });
-    await leaseLapsed(run);
-    await s.hub.sweep();
-    expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_lost" });
-    expect(await posted(p)).toBe(0);
+    it("lid shut for 100 s while the vendor runs: the lease lapses (45 s) → the sweep fails it agent_lost (重试 for the owner), never re-offered; on wake the client kills the vendor (no ack for > 30 s) and posts nothing", async () => {
+      serverTimers();
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, clock, events } = stub(p, s.url, { vendorMs: 300_000 });
+      await c.start();
+      await waitUntil(() => startsOf(c, run) === 1, "accepted");
+      c.freeze(100_000);
+      await elapse(clock, 80_000);
+      await waitUntil(() => !s.hub.online(p.connectionId), "the site took it offline");
+      await leaseLapsed(run);
+      expect(await s.hub.sweep()).toBe(1);
+      const ended = await rowOf(run);
+      expect(ended).toMatchObject({ status: "failed", error: "agent_lost", holds_lease: false });
+      expect(retryable({ status: ended.status as never, error: ended.error })).toBe(true);
+      await elapse(clock, 25_000);
+      expect(events.some((e) => e.type === "local_cancel" && e.why === "no_ack")).toBe(true);
+      expect(killsOf(c, run)).toBe(1);
+      await waitUntil(() => c.ready && c.count("ready") === 2, "reconnected");
+      await s.hub.sweep();
+      await io(100);
+      expect(offersOf(c, run)).toHaveLength(1);
+      expect(await posted(p)).toBe(0);
+      expect(startsOf(c, run)).toBe(1);
+    }, 60_000);
   });
 
-  it("the replaced socket's late answer (sent before it read its 4409): stale under the fence — nothing posted, the run still running", async () => {
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const a = stub(p, s.url, { vendorMs: Infinity });
-    await a.c.start();
-    await waitUntil(() => startsOf(a.c, run) === 1, "A accepted");
-    const offerId = a.c.frame("run.accepted")!.offerId as string;
-    a.c.stopReading();
-    const b = stub(p, s.url);
-    await b.c.start();
-    await waitUntil(() => b.c.ready, "B ready");
-    a.c.sendRaw({ type: "run.result", offerId, runId: run, attempt: 1, text: "E11-LATE" });
-    await io(300);
-    expect(await posted(p)).toBe(0);
-    expect(await rowOf(run)).toMatchObject({ status: "running", socket_seq: String(a.c.socketSeq) });
+  describe("E11 — a half-open socket", () => {
+    it("the client vanished without a FIN (TCP still up): socket.ts closes it after 45 s silent; the hub forgets it once ws's close wait (30 s) destroys it", async () => {
+      serverTimers();
+      const s = await site();
+      const p = await paired();
+      const { c, clock } = stub(p, s.url);
+      await c.start();
+      await waitUntil(() => c.ready, "ready");
+      c.halfOpen();
+      await elapse(clock, 44_000);
+      expect(s.hub.online(p.connectionId)).toBe(true);
+      await elapse(clock, 32_000);
+      await waitUntil(() => !s.hub.online(p.connectionId), "offline after the close wait");
+    }, 60_000);
+
+    it.fails("FINDING (§2.2 'none for 45 s → offline'): a half-open socket is still online 1 s after its 45 s of silence — ws waits 30 s more for a close frame before the hub detaches it", async () => {
+      serverTimers();
+      const s = await site();
+      const p = await paired();
+      const { c, clock } = stub(p, s.url);
+      await c.start();
+      await waitUntil(() => c.ready, "ready");
+      c.halfOpen();
+      await elapse(clock, 46_000);
+      await io(200);
+      expect(s.hub.online(p.connectionId)).toBe(false);
+    }, 60_000);
+
+    it("a running run on a half-open socket: its lease lapses (45 s) → agent_lost; run.cancel goes to a socket nobody reads; a reconnect of the same key does not revive it", async () => {
+      serverTimers();
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, clock } = stub(p, s.url, { vendorMs: Infinity });
+      await c.start();
+      await waitUntil(() => startsOf(c, run) === 1, "accepted");
+      const offerId = c.frame("run.accepted")!.offerId as string;
+      c.halfOpen();
+      await elapse(clock, 46_000);
+      await leaseLapsed(run);
+      await s.hub.sweep();
+      expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_lost" });
+      vi.useRealTimers();
+      serverFake = false;
+      // The same key comes back (a restarted process): its heartbeat of the old offer is stale; nothing is offered.
+      const again = stub(p, s.url);
+      await again.c.start();
+      await waitUntil(() => again.c.ready, "ready");
+      again.c.sendRaw({ type: "heartbeat", runs: [{ offerId }] });
+      await waitUntil(() => again.c.frames.some((f) => f.type === "heartbeat.ack" && (f.stale as string[]).includes(offerId)), "stale");
+      expect(offersOf(again.c, run)).toHaveLength(0);
+      expect(await posted(p)).toBe(0);
+    }, 60_000);
+
+    it("half-open seen by the client (it stops reading; the site's acks pile up unread): no ack for 30 s → the vendor is killed locally at 30–31 s — before the 45 s lease — and the socket replaced; the run then ends agent_lost, executed once", async () => {
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, clock, events } = stub(p, s.url, { vendorMs: Infinity });
+      await c.start();
+      await waitUntil(() => startsOf(c, run) === 1, "accepted");
+      await waitUntil(() => c.count("heartbeat.ack") >= 1, "the first ack");
+      c.stopReading();
+      await elapse(clock, 32_000);
+      const cancel = events.find((e) => e.type === "local_cancel" && e.why === "no_ack") as { silentMs: number } | undefined;
+      expect(cancel).toBeDefined();
+      expect(cancel!.silentMs).toBeGreaterThan(30_000);
+      expect(cancel!.silentMs).toBeLessThanOrEqual(31_000);
+      expect(cancel!.silentMs).toBeLessThan(45_000);
+      expect(killsOf(c, run)).toBe(1);
+      // The site still holds the lease (the heartbeats it did receive renewed it) — but no one executes the run.
+      expect(await rowOf(run)).toMatchObject({ status: "running", holds_lease: true });
+      await elapse(clock, 2_000);
+      await waitUntil(() => c.ready && c.count("ready") === 2, "a new socket");
+      await leaseLapsed(run);
+      await s.hub.sweep();
+      expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_lost" });
+      expect(offersOf(c, run)).toHaveLength(1);
+      expect(startsOf(c, run)).toBe(1);
+    }, 30_000);
   });
 
-  it("the same process reconnects mid-run (the socket dropped, no close frame): the answer finished meanwhile is held, the new socket's first heartbeat MOVES the run, then it is posted once", async () => {
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, clock, events } = stub(p, s.url, { vendorMs: 500 });
-    await c.start();
-    await waitUntil(() => startsOf(c, run) === 1, "accepted");
-    const firstSeq = c.socketSeq!;
-    c.drop();
-    await waitUntil(() => c.closes.length === 1, "dropped");
-    await elapse(clock, 600, 100);
-    expect(events.some((e) => e.type === "result_held")).toBe(true);
-    await elapse(clock, 1_500, 100);
-    await waitUntil(async () => (await rowOf(run)).status === "done", "done");
-    expect(c.socketSeq).toBe(firstSeq + 1);
-    expect(await rowOf(run)).toMatchObject({ socket_seq: String(c.socketSeq) });
-    expect(await posted(p)).toBe(1);
-    expect(startsOf(c, run)).toBe(1);
-  });
-});
+  describe("E11 — two sockets on one key", () => {
+    it("a second process with the same key: the first is closed 4409, kills its vendor and does NOT reconnect (no fight); the second is not offered the running run; its lease lapses → agent_lost; executed once", async () => {
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const a = stub(p, s.url, { vendorMs: Infinity });
+      await a.c.start();
+      await waitUntil(() => startsOf(a.c, run) === 1, "A accepted");
+      const b = stub(p, s.url);
+      await b.c.start();
+      await waitUntil(() => b.c.ready, "B ready");
+      expect(b.c.socketSeq).toBe(a.c.socketSeq! + 1);
+      await waitUntil(() => a.c.closes.some((x) => x.code === 4409), "A closed 4409");
+      expect(killsOf(a.c, run)).toBe(1);
+      await elapse(a.clock, 70_000);
+      await elapse(b.clock, 1_000);
+      expect(a.c.count("ready")).toBe(1);
+      expect(b.c.closes).toEqual([]);
+      expect(s.hub.online(p.connectionId)).toBe(true);
+      expect(offersOf(b.c, run)).toHaveLength(0);
+      expect(await rowOf(run)).toMatchObject({ status: "running", socket_seq: String(a.c.socketSeq) });
+      await leaseLapsed(run);
+      await s.hub.sweep();
+      expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_lost" });
+      expect(await posted(p)).toBe(0);
+    });
 
-describe("E11 — a lost accept, a lost accepted", () => {
-  it("a lost run.accept: nobody holds a lease, the run stays queued; the offer holds at 59 s, expires at 61 s and is offered again (new offerId, attempt 2); executed once; the old offer's accept is stale", async () => {
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, clock } = stub(p, s.url);
-    c.faults.loseAccept = 1;
-    await c.start();
-    await waitUntil(() => offersOf(c, run).length === 1, "the offer");
-    await io(100);
-    expect(await rowOf(run)).toMatchObject({ status: "queued", attempt: 1, holds_lease: false });
-    expect(startsOf(c, run)).toBe(0);
-    await offerAged(run, 59);
-    await s.hub.offerQueued(p.connectionId);
-    expect(offersOf(c, run)).toHaveLength(1);
-    await offerAged(run, 2);
-    await s.hub.offerQueued(p.connectionId);
-    await waitUntil(() => offersOf(c, run).length === 2, "offered again");
-    const [first, second] = offersOf(c, run);
-    expect(second!.offerId).not.toBe(first!.offerId);
-    expect(second!.attempt).toBe(2);
-    await waitUntil(() => startsOf(c, run) === 1, "accepted");
-    c.sendRaw({ type: "run.accept", offerId: first!.offerId, runId: run, attempt: 1 });
-    await waitUntil(() => c.frames.some((f) => f.type === "run.stale" && f.offerId === first!.offerId), "stale");
-    await elapse(clock, 1_000);
-    await waitUntil(async () => (await rowOf(run)).status === "done", "done");
-    expect(await rowOf(run)).toMatchObject({ attempt: 2 });
-    expect(await posted(p)).toBe(1);
-    expect(startsOf(c, run)).toBe(1);
+    it("the replaced socket's late answer (sent before it read its 4409): stale under the fence — nothing posted, the run still running", async () => {
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const a = stub(p, s.url, { vendorMs: Infinity });
+      await a.c.start();
+      await waitUntil(() => startsOf(a.c, run) === 1, "A accepted");
+      const offerId = a.c.frame("run.accepted")!.offerId as string;
+      a.c.stopReading();
+      const b = stub(p, s.url);
+      await b.c.start();
+      await waitUntil(() => b.c.ready, "B ready");
+      a.c.sendRaw({ type: "run.result", offerId, runId: run, attempt: 1, text: "E11-LATE" });
+      await io(300);
+      expect(await posted(p)).toBe(0);
+      expect(await rowOf(run)).toMatchObject({ status: "running", socket_seq: String(a.c.socketSeq) });
+    });
+
+    it("the same process reconnects mid-run (the socket dropped, no close frame): the answer finished meanwhile is held, the new socket's first heartbeat MOVES the run, then it is posted once", async () => {
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, clock, events } = stub(p, s.url, { vendorMs: 500 });
+      await c.start();
+      await waitUntil(() => startsOf(c, run) === 1, "accepted");
+      const firstSeq = c.socketSeq!;
+      c.drop();
+      await waitUntil(() => c.closes.length === 1, "dropped");
+      await elapse(clock, 600, 100);
+      expect(events.some((e) => e.type === "result_held")).toBe(true);
+      await elapse(clock, 1_500, 100);
+      await waitUntil(async () => (await rowOf(run)).status === "done", "done");
+      expect(c.socketSeq).toBe(firstSeq + 1);
+      expect(await rowOf(run)).toMatchObject({ socket_seq: String(c.socketSeq) });
+      expect(await posted(p)).toBe(1);
+      expect(startsOf(c, run)).toBe(1);
+    });
   });
 
-  it("every accept lost: three offers while online, then none until the next ready; the ready offers it again and it is executed once", async () => {
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, clock } = stub(p, s.url);
-    c.faults.loseAccept = 3;
-    await c.start();
-    await waitUntil(() => offersOf(c, run).length === 1, "offer 1");
-    for (const k of [2, 3]) {
+  describe("E11 — a lost accept, a lost accepted", () => {
+    it("a lost run.accept: nobody holds a lease, the run stays queued; the offer holds at 59 s, expires at 61 s and is offered again (new offerId, attempt 2); executed once; the old offer's accept is stale", async () => {
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, clock } = stub(p, s.url);
+      c.faults.loseAccept = 1;
+      await c.start();
+      await waitUntil(() => offersOf(c, run).length === 1, "the offer");
+      await io(100);
+      expect(await rowOf(run)).toMatchObject({ status: "queued", attempt: 1, holds_lease: false });
+      expect(startsOf(c, run)).toBe(0);
+      await offerAged(run, 59);
+      await s.hub.offerQueued(p.connectionId);
+      expect(offersOf(c, run)).toHaveLength(1);
+      await offerAged(run, 2);
+      await s.hub.offerQueued(p.connectionId);
+      await waitUntil(() => offersOf(c, run).length === 2, "offered again");
+      const [first, second] = offersOf(c, run);
+      expect(second!.offerId).not.toBe(first!.offerId);
+      expect(second!.attempt).toBe(2);
+      await waitUntil(() => startsOf(c, run) === 1, "accepted");
+      c.sendRaw({ type: "run.accept", offerId: first!.offerId, runId: run, attempt: 1 });
+      await waitUntil(() => c.frames.some((f) => f.type === "run.stale" && f.offerId === first!.offerId), "stale");
+      await elapse(clock, 1_000);
+      await waitUntil(async () => (await rowOf(run)).status === "done", "done");
+      expect(await rowOf(run)).toMatchObject({ attempt: 2 });
+      expect(await posted(p)).toBe(1);
+      expect(startsOf(c, run)).toBe(1);
+    });
+
+    it("every accept lost: three offers while online, then none until the next ready; the ready offers it again and it is executed once", async () => {
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, clock } = stub(p, s.url);
+      c.faults.loseAccept = 3;
+      await c.start();
+      await waitUntil(() => offersOf(c, run).length === 1, "offer 1");
+      for (const k of [2, 3]) {
+        await offerAged(run, 61);
+        await s.hub.offerQueued(p.connectionId);
+        await waitUntil(() => offersOf(c, run).length === k, `offer ${k}`);
+      }
       await offerAged(run, 61);
       await s.hub.offerQueued(p.connectionId);
-      await waitUntil(() => offersOf(c, run).length === k, `offer ${k}`);
-    }
-    await offerAged(run, 61);
-    await s.hub.offerQueued(p.connectionId);
-    await io(200);
-    expect(offersOf(c, run)).toHaveLength(3);
-    expect(await rowOf(run)).toMatchObject({ status: "queued", offers: 3 });
-    await c.reconnectNow();
-    await waitUntil(() => offersOf(c, run).length === 4, "offered at the next ready");
-    await waitUntil(() => startsOf(c, run) === 1, "accepted");
-    await elapse(clock, 1_000);
-    await waitUntil(async () => (await rowOf(run)).status === "done", "done");
-    expect(await rowOf(run)).toMatchObject({ attempt: 4 });
-    expect(startsOf(c, run)).toBe(1);
+      await io(200);
+      expect(offersOf(c, run)).toHaveLength(3);
+      expect(await rowOf(run)).toMatchObject({ status: "queued", offers: 3 });
+      await c.reconnectNow();
+      await waitUntil(() => offersOf(c, run).length === 4, "offered at the next ready");
+      await waitUntil(() => startsOf(c, run) === 1, "accepted");
+      await elapse(clock, 1_000);
+      await waitUntil(async () => (await rowOf(run)).status === "done", "done");
+      expect(await rowOf(run)).toMatchObject({ attempt: 4 });
+      expect(startsOf(c, run)).toBe(1);
+    });
+
+    it("a lost run.accepted (the socket died right after the site committed): the client never starts the vendor; the run is held on the old socket, nobody heartbeats it, its lease lapses → agent_lost (重试 for the owner) — never re-offered, never executed", async () => {
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, clock, events } = stub(p, s.url);
+      c.faults.loseAccepted = 1;
+      await c.start();
+      await waitUntil(() => events.some((e) => e.type === "accepted_lost"), "accepted lost");
+      const held = await rowOf(run);
+      expect(held).toMatchObject({ status: "running", holds_lease: true });
+      await elapse(clock, 1_500, 100);
+      await waitUntil(() => c.count("ready") === 2, "reconnected");
+      await elapse(clock, 15_000);
+      expect(startsOf(c, run)).toBe(0);
+      await leaseLapsed(run);
+      await s.hub.sweep();
+      const ended = await rowOf(run);
+      expect(ended).toMatchObject({ status: "failed", error: "agent_lost" });
+      expect(retryable({ status: ended.status as never, error: ended.error })).toBe(true);
+      await s.hub.sweep();
+      expect(offersOf(c, run)).toHaveLength(1);
+      expect(await posted(p)).toBe(0);
+    });
   });
 
-  it("a lost run.accepted (the socket died right after the site committed): the client never starts the vendor; the run is held on the old socket, nobody heartbeats it, its lease lapses → agent_lost (重试 for the owner) — never re-offered, never executed", async () => {
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, clock, events } = stub(p, s.url);
-    c.faults.loseAccepted = 1;
-    await c.start();
-    await waitUntil(() => events.some((e) => e.type === "accepted_lost"), "accepted lost");
-    const held = await rowOf(run);
-    expect(held).toMatchObject({ status: "running", holds_lease: true });
-    await elapse(clock, 1_500, 100);
-    await waitUntil(() => c.count("ready") === 2, "reconnected");
-    await elapse(clock, 15_000);
-    expect(startsOf(c, run)).toBe(0);
-    await leaseLapsed(run);
-    await s.hub.sweep();
-    const ended = await rowOf(run);
-    expect(ended).toMatchObject({ status: "failed", error: "agent_lost" });
-    expect(retryable({ status: ended.status as never, error: ended.error })).toBe(true);
-    await s.hub.sweep();
-    expect(offersOf(c, run)).toHaveLength(1);
-    expect(await posted(p)).toBe(0);
-  });
-});
+  describe("E11 — the 45 s / 60 s / 30 s", () => {
+    it("45 s: past its lease a heartbeat and an answer are stale even before the sweep (the client kills its vendor on the stale ack); the sweep then fails it agent_lost", async () => {
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c } = stub(p, s.url, { vendorMs: Infinity });
+      await c.start();
+      await waitUntil(() => startsOf(c, run) === 1, "accepted");
+      const offerId = c.frame("run.accepted")!.offerId as string;
+      await leaseLapsed(run);
+      c.heartbeat();
+      await waitUntil(() => killsOf(c, run) === 1, "killed on the stale ack");
+      c.sendRaw({ type: "run.result", offerId, runId: run, attempt: 1, text: "E11-AFTER-LEASE" });
+      await waitUntil(() => c.frames.some((f) => f.type === "run.stale" && f.offerId === offerId), "stale answer");
+      expect(await posted(p)).toBe(0);
+      expect(await rowOf(run)).toMatchObject({ status: "running", holds_lease: false });
+      await s.hub.sweep();
+      expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_lost" });
+    });
 
-describe("E11 — the 45 s / 60 s / 30 s", () => {
-  it("45 s: past its lease a heartbeat and an answer are stale even before the sweep (the client kills its vendor on the stale ack); the sweep then fails it agent_lost", async () => {
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c } = stub(p, s.url, { vendorMs: Infinity });
-    await c.start();
-    await waitUntil(() => startsOf(c, run) === 1, "accepted");
-    const offerId = c.frame("run.accepted")!.offerId as string;
-    await leaseLapsed(run);
-    c.heartbeat();
-    await waitUntil(() => killsOf(c, run) === 1, "killed on the stale ack");
-    c.sendRaw({ type: "run.result", offerId, runId: run, attempt: 1, text: "E11-AFTER-LEASE" });
-    await waitUntil(() => c.frames.some((f) => f.type === "run.stale" && f.offerId === offerId), "stale answer");
-    expect(await posted(p)).toBe(0);
-    expect(await rowOf(run)).toMatchObject({ status: "running", holds_lease: false });
-    await s.hub.sweep();
-    expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_lost" });
+    it("the reply time (300 s after acceptance): the sweep fails it agent_no_answer and sends run.cancel {timeout}; the client kills the vendor at once", async () => {
+      const s = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, events } = stub(p, s.url, { vendorMs: Infinity });
+      await c.start();
+      await waitUntil(() => startsOf(c, run) === 1, "accepted");
+      await db.query("update agent_runs set deadline_at = clock_timestamp() - interval '1 second' where id = $1", [run]);
+      await s.hub.sweep();
+      await waitUntil(() => killsOf(c, run) === 1, "killed on run.cancel");
+      expect(events.some((e) => e.type === "local_cancel" && e.why === "cancel:timeout")).toBe(true);
+      expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_no_answer" });
+    });
   });
 
-  it("the reply time (300 s after acceptance): the sweep fails it agent_no_answer and sends run.cancel {timeout}; the client kills the vendor at once", async () => {
-    const s = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, events } = stub(p, s.url, { vendorMs: Infinity });
-    await c.start();
-    await waitUntil(() => startsOf(c, run) === 1, "accepted");
-    await db.query("update agent_runs set deadline_at = clock_timestamp() - interval '1 second' where id = $1", [run]);
-    await s.hub.sweep();
-    await waitUntil(() => killsOf(c, run) === 1, "killed on run.cancel");
-    expect(events.some((e) => e.type === "local_cancel" && e.why === "cancel:timeout")).toBe(true);
-    expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_no_answer" });
-  });
-});
+  describe("E11 — deadlines across a site restart", () => {
+    it("the owner's run queued (and offered) before a 13 h outage: the new process's boot sweep fails it agent_offline BEFORE any offer; the reconnecting client is offered nothing", async () => {
+      const s1 = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, clock } = stub(p, s1.url);
+      c.faults.neverAccept = true;
+      await c.start();
+      await waitUntil(() => offersOf(c, run).length === 1, "offered");
+      await s1.close();
+      await waitUntil(() => c.closes.length === 1, "the site went away");
+      await db.query("update agent_runs set created_at = created_at - interval '13 hours', deadline_at = deadline_at - interval '13 hours', offered_at = offered_at - interval '13 hours' where id = $1", [
+        run,
+      ]);
+      const s2 = await site();
+      await s2.hub.start();
+      expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_offline" });
+      c.url = s2.url;
+      c.faults.neverAccept = false;
+      await elapse(clock, 70_000);
+      await waitUntil(() => c.count("ready") === 2, "reconnected to the new process");
+      await io(200);
+      expect(offersOf(c, run)).toHaveLength(1);
+      expect(startsOf(c, run)).toBe(0);
+    });
 
-describe("E11 — deadlines across a site restart", () => {
-  it("the owner's run queued (and offered) before a 13 h outage: the new process's boot sweep fails it agent_offline BEFORE any offer; the reconnecting client is offered nothing", async () => {
-    const s1 = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, clock } = stub(p, s1.url);
-    c.faults.neverAccept = true;
-    await c.start();
-    await waitUntil(() => offersOf(c, run).length === 1, "offered");
-    await s1.close();
-    await waitUntil(() => c.closes.length === 1, "the site went away");
-    await db.query("update agent_runs set created_at = created_at - interval '13 hours', deadline_at = deadline_at - interval '13 hours', offered_at = offered_at - interval '13 hours' where id = $1", [
-      run,
-    ]);
-    const s2 = await site();
-    await s2.hub.start();
-    expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_offline" });
-    c.url = s2.url;
-    c.faults.neverAccept = false;
-    await elapse(clock, 70_000);
-    await waitUntil(() => c.count("ready") === 2, "reconnected to the new process");
-    await io(200);
-    expect(offersOf(c, run)).toHaveLength(1);
-    expect(startsOf(c, run)).toBe(0);
-  });
+    it("a restart mid-run, back within 30 s: the client's first heartbeat on the new process moves the run; posted once", async () => {
+      const s1 = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, clock } = stub(p, s1.url, { vendorMs: 10_000 });
+      await c.start();
+      await waitUntil(() => startsOf(c, run) === 1, "accepted");
+      await s1.close();
+      await waitUntil(() => c.closes.length === 1, "the site went away");
+      const s2 = await site();
+      await s2.hub.start();
+      expect(await rowOf(run)).toMatchObject({ status: "running", holds_lease: true });
+      c.url = s2.url;
+      await elapse(clock, 3_000, 100);
+      await waitUntil(() => c.count("ready") === 2, "reconnected");
+      await waitUntil(async () => (await rowOf(run)).socket_seq === String(c.socketSeq), "the run moved");
+      await elapse(clock, 8_000);
+      await waitUntil(async () => (await rowOf(run)).status === "done", "done");
+      expect(await posted(p)).toBe(1);
+      expect(startsOf(c, run)).toBe(1);
+    });
 
-  it("a restart mid-run, back within 30 s: the client's first heartbeat on the new process moves the run; posted once", async () => {
-    const s1 = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, clock } = stub(p, s1.url, { vendorMs: 10_000 });
-    await c.start();
-    await waitUntil(() => startsOf(c, run) === 1, "accepted");
-    await s1.close();
-    await waitUntil(() => c.closes.length === 1, "the site went away");
-    const s2 = await site();
-    await s2.hub.start();
-    expect(await rowOf(run)).toMatchObject({ status: "running", holds_lease: true });
-    c.url = s2.url;
-    await elapse(clock, 3_000, 100);
-    await waitUntil(() => c.count("ready") === 2, "reconnected");
-    await waitUntil(async () => (await rowOf(run)).socket_seq === String(c.socketSeq), "the run moved");
-    await elapse(clock, 8_000);
-    await waitUntil(async () => (await rowOf(run)).status === "done", "done");
-    expect(await posted(p)).toBe(1);
-    expect(startsOf(c, run)).toBe(1);
-  });
+    it("a restart mid-run, down past 45 s: the client killed its vendor at 30 s (no ack); the new process's boot sweep fails it agent_lost before any offer; the client's heartbeat finds nothing to move", async () => {
+      const s1 = await site();
+      const p = await paired();
+      const run = await ownRun(p);
+      const { c, clock } = stub(p, s1.url, { vendorMs: Infinity });
+      await c.start();
+      await waitUntil(() => startsOf(c, run) === 1, "accepted");
+      await s1.close();
+      await waitUntil(() => c.closes.length === 1, "the site went away");
+      await elapse(clock, 31_000);
+      expect(killsOf(c, run)).toBe(1);
+      await leaseLapsed(run);
+      const s2 = await site();
+      await s2.hub.start();
+      expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_lost" });
+      c.url = s2.url;
+      await elapse(clock, 70_000);
+      await waitUntil(() => c.ready && c.count("ready") === 2, "reconnected");
+      await io(200);
+      expect(offersOf(c, run)).toHaveLength(1);
+      expect(await posted(p)).toBe(0);
+      expect(startsOf(c, run)).toBe(1);
+    });
 
-  it("a restart mid-run, down past 45 s: the client killed its vendor at 30 s (no ack); the new process's boot sweep fails it agent_lost before any offer; the client's heartbeat finds nothing to move", async () => {
-    const s1 = await site();
-    const p = await paired();
-    const run = await ownRun(p);
-    const { c, clock } = stub(p, s1.url, { vendorMs: Infinity });
-    await c.start();
-    await waitUntil(() => startsOf(c, run) === 1, "accepted");
-    await s1.close();
-    await waitUntil(() => c.closes.length === 1, "the site went away");
-    await elapse(clock, 31_000);
-    expect(killsOf(c, run)).toBe(1);
-    await leaseLapsed(run);
-    const s2 = await site();
-    await s2.hub.start();
-    expect(await rowOf(run)).toMatchObject({ status: "failed", error: "agent_lost" });
-    c.url = s2.url;
-    await elapse(clock, 70_000);
-    await waitUntil(() => c.ready && c.count("ready") === 2, "reconnected");
-    await io(200);
-    expect(offersOf(c, run)).toHaveLength(1);
-    expect(await posted(p)).toBe(0);
-    expect(startsOf(c, run)).toBe(1);
-  });
-
-  it.fails("FINDING (§2.4 'first at boot, before any offer, so a restart changes no outcome'): a run queued in the last 30 s before a 13 h outage (never stamped) is OFFERED to a socket whose ready comes before the boot sweep — the offer stamps its past deadline and offers it anyway", async () => {
-    const p = await paired();
-    const run = await ownRun(p, { agoHours: 13 });
-    const s2 = await site();
-    const { c } = stub(p, s2.url);
-    c.faults.neverAccept = true;
-    await c.start();
-    await waitUntil(() => c.ready, "ready");
-    await io(500);
-    expect(offersOf(c, run)).toHaveLength(0);
+    it.fails("FINDING (§2.4 'first at boot, before any offer, so a restart changes no outcome'): a run queued in the last 30 s before a 13 h outage (never stamped) is OFFERED to a socket whose ready comes before the boot sweep — the offer stamps its past deadline and offers it anyway", async () => {
+      const p = await paired();
+      const run = await ownRun(p, { agoHours: 13 });
+      const s2 = await site();
+      const { c } = stub(p, s2.url);
+      c.faults.neverAccept = true;
+      await c.start();
+      await waitUntil(() => c.ready, "ready");
+      await io(500);
+      expect(offersOf(c, run)).toHaveLength(0);
+    });
   });
 });
