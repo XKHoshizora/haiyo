@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
 import { canReply, parseStanding, standingKind, type WithExternal } from "../agents/external/authority.ts";
+import { hubControl } from "../agents/external/contracts.ts";
 import { EXTERNAL_TAKES_ERRANDS } from "../agents/external/profile.ts";
 import { calledLastMinute, lockAccounts, overLaneLimit } from "../agents/runs.ts";
 import { agentModelOf, lockAgents } from "../agents/store.ts";
@@ -81,6 +82,12 @@ export interface AskDeps {
    * As shipped every ask is milestone 1's, statement for statement.
    */
   built?: Built;
+  /**
+   * External Agents, slice A (docs/design/2026-12-08-external-errands-and-agent-talk.md): whether an external Agent takes an incoming
+   * errand — tests lift it, as `built` lifts the errands' clamp; absent: the gate profile.ts `EXTERNAL_TAKES_ERRANDS`, which only the
+   * controller flips.
+   */
+  externalTakesErrands?: boolean;
   /**
    * Milestone 2 (S3 fix round 1, #1; D9, R10, §4): the continuation judgement — whether A's unnamed turn `said` answers the report `report`
    * (as delivered to A) X brought from its open thread (F1: or any report delivered to the speaking owner by its Agent, of either side,
@@ -350,7 +357,12 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     const seam = (config as WithExternal).external;
     const ext = seam === undefined ? null : parseStanding((await t.query<{ s: unknown }>(`select (${seam.standingSql("$1::uuid")}) as s`, [y.id])).rows[0]?.s);
     if (ext !== null) {
-      if (!canReply({ model: null, external: ext }) || ext.form === "owner_only" || !EXTERNAL_TAKES_ERRANDS || (standingKind(ext) === null && cross)) return { state: "unavailable" };
+      if (!canReply({ model: null, external: ext }) || ext.form === "owner_only" || !(deps.externalTakesErrands ?? EXTERNAL_TAKES_ERRANDS) || (standingKind(ext) === null && cross)) {
+        return { state: "unavailable" };
+      }
+      // Slice A, A3 (the errands page D4): its computer not online NOW (the hub's memory: per process, exact on one instance) — no thread
+      // is started that could only lapse; the asking Agent is told as for any Agent that cannot be asked. No hub: nothing is online.
+      if (!(hubControl()?.online(y.id) ?? false)) return { state: "unavailable" };
     } else {
       const model = agentModelOf(y);
       if (model === null || !(await modelUsable(t, config, { ownerId: y.owner_id, model }))) return { state: "unavailable" };
