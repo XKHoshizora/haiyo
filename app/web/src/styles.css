@@ -844,8 +844,9 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* The owner's card whose 重新生成 may not be pressed now (its reply not stored yet, or the vendor refused it): no button shown. */
 .picture-loader[data-retry="off"] .ail-retry { display: none; }
 /* The failure page the owner chose (`glyph`: the dots gather into a circular arrow, its middle at 43 % of the frame): with no header
-   above the frame, the component centres 没画成 (and 重新生成) on the arrow — here they stand under it, as they do with its header. */
-.picture-loader .ail[data-fail="glyph"] .ail-frame:first-child .ail-fail { flex-flow: column nowrap; justify-content: flex-end; padding-bottom: 9%; }
+   above the frame, the component centres 没画成 (and 重新生成) on the arrow — here they stand in one row under it, as with its header
+   the button does (a 3:2 card at 360 px is 129 px high: a row clears the arrow, a column would not). */
+.picture-loader .ail[data-fail="glyph"] .ail-frame:first-child .ail-fail { align-content: flex-end; padding-bottom: 8%; }
 .picture-stage { margin: 0; font-size: 12.5px; color: var(--ink-3); }
 /* The status line of a reply at work (ui/AiTypingIndicator.jsx): the owner's indicator in the page's colours — its words in the muted
    text colour (as the line always was), the sheen crossing them in the page's purple — and the seconds of 正在思考… N 秒 (or of a

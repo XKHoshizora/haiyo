@@ -106,8 +106,8 @@ describe("what the stylesheet says", () => {
     expect(rulesFor(rules, ".typing-after", null)[0].decl["font-variant-numeric"]).toBe("tabular-nums");
   });
 
-  it("the failure page's words and button stand under its circular arrow (the component centres them on it when it has no header)", () => {
+  it("the failure page's words and button stand in a row under its circular arrow (the component centres them on it when it has no header)", () => {
     const [glyph] = rulesFor(rules, '.picture-loader .ail[data-fail="glyph"] .ail-frame:first-child .ail-fail', null);
-    expect(glyph.decl).toMatchObject({ "flex-flow": "column nowrap", "justify-content": "flex-end" });
+    expect(glyph.decl).toMatchObject({ "align-content": "flex-end" });
   });
 });
