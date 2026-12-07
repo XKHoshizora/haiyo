@@ -271,3 +271,22 @@ describe("the Agent's card (a share link)", () => {
     expect(within(dialog()).queryByRole("button", { name: "查看小帮手的形象" })).toBeNull();
   });
 });
+
+// Review finding 20 (2026-12-07): the report dialog is drawn outside the viewer (a portal) but its keys pass through the viewer's handler
+// on their way up; the viewer's shortcuts must not take what is typed into the note.
+describe("keys typed into the report's note", () => {
+  it("reach the note: the viewer's + - 0 and arrows leave a key whose target is outside it or editable; on the viewer they still zoom", async () => {
+    await openVisitor();
+    await openChat("小帮手");
+    await click(lookButton());
+    await click(within(dialog()).getByRole("button", { name: "举报这张形象" }));
+    const report = [...document.querySelectorAll('[role="dialog"]')].at(-1);
+    const note = within(report).getByRole("textbox");
+    for (const key of ["+", "-", "0", "ArrowLeft", "ArrowRight"]) expect([key, fireEvent.keyDown(note, { key })]).toEqual([key, true]);
+    expect(viewerImg().dataset.scale).toBe("1");
+    // The report closed, a key on the viewer itself is its shortcut again.
+    await click(within(report).getByRole("button", { name: "取消" }));
+    expect(fireEvent.keyDown(document.querySelector(".viewer"), { key: "+" })).toBe(false);
+    expect(Number(viewerImg().dataset.scale)).toBeGreaterThan(1);
+  });
+});

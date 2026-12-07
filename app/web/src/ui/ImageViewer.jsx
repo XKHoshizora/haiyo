@@ -245,6 +245,9 @@ function Viewer({ images, index, opener, openedId, onShow, onClose, single = fal
   };
   const onKeyDown = (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Only the viewer's own keys: a key typed where text goes (a field in its bar), or in something drawn outside it whose events still
+    // pass through it on their way up (a dialog opened from its bar, such as 举报这张形象's note, is a portal), is not a shortcut.
+    if (!box.current?.contains(e.target) || e.target.isContentEditable || e.target.closest?.("input, textarea, select")) return;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
       go(e.key === "ArrowRight" ? index + 1 : index - 1);
