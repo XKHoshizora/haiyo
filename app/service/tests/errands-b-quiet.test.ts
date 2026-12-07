@@ -238,6 +238,13 @@ const ONBOARD_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // (First: written with today's text of the one counting rule's amount; the entries below turn the rest of that statement back.)
+  [
+    shapeOf("+ (select coalesce(sum(greatest($5::bigint, k.cost)), 0) from (select j.chain, coalesce(sum(j.cost), 0) as cost from (select coalesce(r.retry_of, r.id) as chain, r.external_cost_micro as cost from agent_runs r where"),
+    "+ $5::bigint * (select count(distinct coalesce(r.retry_of, r.id)) from agent_runs r where",
+    "key billing K2 (D5): others' use today counts each chain at the nominal or at what its product reported, when more (metering/others.ts chainsCountSql) — the same one statement, a subquery reshaped; no statement more, no lock more",
+  ],
+  [" and r.admitted_at < $3) j group by j.chain) k))::text as n", " and r.admitted_at < $3))::text as n", "key billing K2 (D5): the end of the same subquery"],
   // (First: it follows TZ's column, which the next entry turns back.)
   [
     " as hearer_zone, (select jsonb_build_object(?, lk.state, ?, lk.description) from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> ?) as look",
