@@ -43,7 +43,7 @@ import {
   unreadableNamed,
   type Verdict,
 } from "./resolve.ts";
-import type { AskTool } from "./seams.ts";
+import type { AfterCommit, AskTool } from "./seams.ts";
 import { BUILT, extensionsBuilt, toPersonBuilt, type Built } from "./basis.ts";
 import { storeAskNames } from "./deliver.ts";
 import { continuationOf, latestReportOf, newestOfPair, stageExtension } from "./extension.ts";
@@ -65,6 +65,11 @@ export interface AskDeps {
   log: Pick<FastifyBaseLogger, "info" | "error">;
   /** Called after an ask that started an errand has committed: the notes pass (A6a), which takes its lease first. */
   started?: (errandId: string) => void;
+  /**
+   * One life (review #3): after an ask that closed A's person card due to close (to-person.ts `askPerson`, R-open under its locks) has
+   * committed: the close's ended runs and queued final, and its outbox (the line, the cards) — the errands service's `afterCommit`.
+   */
+  afterCommit?: AfterCommit;
   /** After an ask that made a request to B has committed: B's phone is told someone waits (as the add route does; never waited for). */
   push?: Pick<Notifier, "requestWaiting">;
   /** After an ask that made a request to B has committed: A and B refetch their lists. */

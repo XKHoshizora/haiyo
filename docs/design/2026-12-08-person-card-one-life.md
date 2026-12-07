@@ -162,7 +162,11 @@ finals; unreported words → exactly one final; after route `done` with the inte
 interim written; (iii) written, not yet delivered → it survives, a final only for newer words; a queued and a running step never post
 after the close (both commit orders: close-then-post, post-then-close); supplement staged / passed / held → exactly one
 `supplement_unsent` unless its post committed first; nothing throws. Deadline: a reply at hour 71 moves `expiresAt`; after the deadline
-and before the sweep, a reply, a supplement, 结束, 不回答 and the hold's timer all find the card closed. Reports: an interim's
+and before the sweep, a reply, a supplement, 结束, 不回答 and the hold's timer all find the card closed. **The rule for a supplement's
+staging (fix round, review #3; this was the open question of the task-6/8 report):** `askPerson` asks `personOpen` under its locks
+(pairs → S → X → errand) before it stages anything — due to close (the deadline, P's way, X's side, a switch) → closed in place through
+`closePerson` and the turn goes on down the new-card path (a new card to P; a bound turn's answers its report); halted or otherwise
+closed → `unavailable`; X disabled by the operator cannot ask, as paused or deleted. Reports: an interim's
 `upto_seq` equals its run's endpoint; P corrects while the interim is written → regenerated once; a final after an interim does not
 contain the interim's range. Supplement: posted while P's step is owed / queued / running → the step still answers; 撤回 with a stale
 version refused. Ask: the five (state, reason) pairs, each also on a replay. Kept from R3: P replying with an old card's id never

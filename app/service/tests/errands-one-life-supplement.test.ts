@@ -12,7 +12,8 @@ import { lockConversation } from "../src/conversations/store.ts";
 import { BUILT, queueClamp } from "../src/errands/basis.ts";
 import { postOpening } from "../src/errands/opening.ts";
 import type { ErrandsDeps } from "../src/errands/seams.ts";
-import { takeOwed } from "../src/errands/store.ts";
+import { haltPerson } from "../src/errands/person-close.ts";
+import { lockErrand, takeOwed } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api } from "./helpers/actors.ts";
 import { HOLD, oneLife } from "./errands-one-life-harness.ts";
@@ -288,6 +289,54 @@ describe("§4: 撤回 is bound to the preview shown — the supplement's own win
     expect((await sendNow(id, { version: before.version, holdUntil: other })).status).toBe(404);
     expect((await sendNow(id, { version: before.version, holdUntil: before.holdUntil })).outcome).toBe("posted");
     expect((await h.xPosts(s)).map((p) => p.text)).toContain(SUPPLEMENT);
+  });
+});
+
+/** A's live card(s) to P: id and state. */
+const liveCards = async () =>
+  (await db.query<{ id: string; state: string }>(
+    "select id, state from errands where owner_id = $1 and target_id = $2 and state in ('drafting', 'holding', 'open') order by created_at",
+    [w.a.id, w.zhou.id],
+  )).rows;
+const extensionRows = async (id: string) => (await db.query("select 1 from errand_extensions where errand_id = $1", [id])).rowCount;
+
+describe("review #3: askPerson asks R-open under its locks before it stages a supplement", () => {
+  test("due to close (its deadline passed, the sweep not yet run): closed in place through the one close, and the turn becomes a NEW card", async () => {
+    const { id } = await h.openCard();
+    await h.age(id, h.lifetimeMs() + 60_000);
+    const turn = await askTurn("再问问小周周日行不行");
+    expect(turn.got.state).toBe("started");
+    expect(await h.errandRow(id)).toMatchObject({ state: "ended", end_reason: "expired", end_cause: "no_reply" });
+    expect(await h.linesOf(id)).toContain("no_reply");
+    expect(await h.linesOf(id)).not.toContain("supplement_unsent");
+    expect(await extensionRows(id)).toBe(0);
+    const live = await liveCards();
+    expect(live).toHaveLength(1);
+    expect(live[0]!.id).not.toBe(id);
+    // (The new card: its opening to be drafted by X.)
+    expect(live[0]!.state).toBe("drafting");
+    // (Nothing of it is left for the next test's worker.)
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where agent_id = $1 and status = 'queued'", [w.x.id]);
+  });
+
+  test("halted (an unfriending's mark, its close not yet made): `unavailable` — nothing staged, the card left to its close", async () => {
+    const { id } = await h.openCard();
+    await db.tx(async (t) => {
+      await lockErrand(t, id);
+      await haltPerson(t, id, { reason: "unavailable", cause: "unreachable", side: "target" });
+    });
+    const turn = await askTurn("跟小周说顺便带上三脚架");
+    expect(turn.got.state).toBe("unavailable");
+    expect(await extensionRows(id)).toBe(0);
+    expect((await liveCards()).map((c) => c.id)).toEqual([id]);
+  });
+
+  test("X disabled by the operator: X cannot ask now (as paused or deleted) — nothing staged on the card", async () => {
+    const { id } = await h.openCard();
+    await db.query("update agents set disabled_at = now() where principal_id = $1", [w.x.id]);
+    await expect(askTurn("跟小周说顺便带上三脚架")).rejects.toThrow();
+    expect(await extensionRows(id)).toBe(0);
+    await db.query("update agent_runs set status = 'done', finished_at = now() where status = 'running'");
   });
 });
 

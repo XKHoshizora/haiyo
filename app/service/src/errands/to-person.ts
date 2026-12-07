@@ -5,10 +5,11 @@ import type { Queryable, Tx } from "../db.ts";
 import { lockPairs, orderedPair } from "../social/pair.ts";
 import { type AskDeps, lockInstruction } from "./ask.ts";
 import { type AskRecord, storeRecord } from "./askback.ts";
-import { extensionsBuilt } from "./basis.ts";
+import { BUILT, extensionsBuilt } from "./basis.ts";
 import { storeAskNames } from "./deliver.ts";
 import { latestReportOf, stageExtension } from "./extension.ts";
 import { threadsReached } from "./limits.ts";
+import { type Closed, closePerson, personOpen } from "./person-close.ts";
 import { personReach } from "./person-reach.ts";
 import type { Decision } from "./resolve.ts";
 import { addDelivery, lockErrand } from "./store.ts";
@@ -124,13 +125,15 @@ export const askPersonNotBuilt: AskPerson = () => Promise.reject(new Error("erra
  *   7. A's account (`lockAccounts`).
  * Then:
  *  - an instruction stored already → its outcome, nothing written;
- *  - X deleted, paused or not A's → throws (as `askAgent`);
+ *  - X deleted, paused, disabled by the operator or not A's → throws (as `askAgent`);
  *  - R-k: the decision made again HERE (`ask.redecide`) no longer P → `unreachable`, nothing written (fix round 1, A: P is never
  *    re-selected, and nobody else is selected in P's place);
  *  - `personReach(A, X, P)` not `ok` → `unreachable`, whatever failed (no reason leaves it; the tool stores it);
  *  - A's live person errand to P (at most one, 086): X's `open` one, extensions built → the extension (`extended`: staged at R + 1, bound to
  *    the latest report it delivered to A; one not yet posted → `unavailable`); X's before its post (`drafting`, `holding`) → `unavailable`
- *    (not stored, 重试 extends it once open); another Agent's → `busy` with that Agent;
+ *    (not stored, 重试 extends it once open); another Agent's → `busy` with that Agent; X's `open` one is first asked R-open
+ *    (person-close.ts `personOpen`, under the errand's lock; one life §1, review #3): due to close → closed here (`closePerson`, told
+ *    after commit through `afterCommit`) and the ask goes on as a new errand below; halted or closed → `unavailable`;
  *  - a new errand: A's daily numbers (`threadsReached`, P as the target owner) → `limit`, read again under A's account row; A's calls a
  *    minute on others (`calledLastMinute`) → `too_often`;
  *  - the errand `drafting`, `target_kind` person, `target_id = target_owner_id = P`, `strong` (A named the friend), no S, the opening owed,
@@ -141,8 +144,13 @@ export const askPersonNotBuilt: AskPerson = () => Promise.reject(new Error("erra
 export const askPerson: AskPerson = async (deps, ask) => {
   const { config } = deps;
   let wrote = false as boolean;
+  // (Review #3: a card due to close, closed here — what its close ended and queued, told after commit.)
+  let closed: Closed | null = null;
+  let closedId: string | null = null;
   const out = await deps.db.tx(async (t): Promise<PersonOutcome> => {
     wrote = false;
+    closed = null;
+    closedId = null;
     await lockInstruction(t, ask.ownConversationId, ask.maxSeq);
     await lockPairs(t, [
       [ask.ownerId, ask.personId],
@@ -165,13 +173,15 @@ export const askPerson: AskPerson = async (deps, ask) => {
       if (was.outcome === "started") return { state: was.outcome, ...(was.errand_id ? { errandId: was.errand_id } : {}) };
       return { state: was.outcome === "limit" ? "limit" : "unreachable" };
     }
+    // (Review #3: X disabled by the operator cannot ask either, as paused or deleted.)
     const x = (
-      await t.query<{ owner_id: string; paused: boolean; deleted: boolean }>(
-        "select p.owner_id, a.paused, a.deleted_at is not null as deleted from agents a join principals p on p.id = a.principal_id where a.principal_id = $1",
+      await t.query<{ owner_id: string; paused: boolean; deleted: boolean; disabled: boolean }>(
+        `select p.owner_id, a.paused, a.deleted_at is not null as deleted, a.disabled_at is not null as disabled
+           from agents a join principals p on p.id = a.principal_id where a.principal_id = $1`,
         [ask.agentId],
       )
     ).rows[0];
-    if (!x || x.deleted || x.paused || x.owner_id !== ask.ownerId) throw new Error("errands: the asking Agent cannot ask now");
+    if (!x || x.deleted || x.paused || x.disabled || x.owner_id !== ask.ownerId) throw new Error("errands: the asking Agent cannot ask now");
 
     // P2 fix round 1, A (review 2): a person once selected is never re-selected — the decision made again no longer P (P unfriended
     // meanwhile, a namesake come) ends the ask as a lost way does (`unreachable`), never back through recipient selection.
@@ -199,7 +209,20 @@ export const askPerson: AskPerson = async (deps, ask) => {
     // card, below. R3 A1's reopen is gone.)
     if (live === undefined && (await threadsReached(t, config, ask.ownerId, ask.personId, now))) return { state: "limit" };
 
-    const thread = live === undefined ? null : await lockErrand(t, live.id);
+    let thread = live === undefined ? null : await lockErrand(t, live.id);
+    // One life (§1, review #3): staging a supplement is an act on the card — R-open asked under these locks ([pairs →] S → X → errand).
+    // Due to close (its deadline, P's way, X's side, a switch) → closed HERE through the one close, and this turn goes down the new-card
+    // path below (086's index admits it once the card is ended); halted or otherwise closed → `unavailable` (its close is the halt's).
+    if (thread !== null && thread.state === "open") {
+      const open = await personOpen(t, thread, now.getTime(), deps);
+      if (open !== "ok") {
+        if (!("close" in open)) return { state: "unavailable" };
+        closed = await closePerson(t, thread, open.close, { built: deps.built ?? BUILT });
+        if (closed === null) return { state: "unavailable" };
+        closedId = thread.id;
+        thread = null;
+      }
+    }
     await lockAccounts(t, [ask.ownerId]);
     if (thread !== null) {
       if (thread.state !== "open") return { state: "unavailable" };
@@ -229,6 +252,8 @@ export const askPerson: AskPerson = async (deps, ask) => {
     wrote = true;
     return { state: "started", errandId };
   });
+  const c = closed as Closed | null;
+  if (c !== null && closedId !== null) deps.afterCommit?.(closedId, { ended: c.ended, queued: c.queued });
   if (wrote && out.errandId !== undefined) deps.started?.(out.errandId);
   return out;
 };
