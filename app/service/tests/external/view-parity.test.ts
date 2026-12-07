@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
 import type { ExternalProfile } from "../../src/agents/external/profile.ts";
-import { ASKED_ONLY, project, renderEnvelope, renderTurns, type Offered, type Projection } from "../../src/agents/external/view.ts";
+import { ASKED_ONLY, NO_MARK_ECHO, project, renderEnvelope, renderTurns, type Offered, type Projection } from "../../src/agents/external/view.ts";
 import type { ModelCall, TurnPart } from "../../src/models/gateway.ts";
 import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
@@ -228,7 +228,8 @@ describe("parity (§3.1 T): the external envelope is the in-site call of the sam
     if (!out.ok) throw new Error(out.reason);
 
     expect(out.envelope.header).toEqual({ mark: MARK, place: "group" });
-    expect(out.envelope.system).toBe(`${call.system}\n\n${ASKED_ONLY}`);
+    expect(call.system).not.toContain(NO_MARK_ECHO);
+    expect(out.envelope.system).toBe(`${call.system}\n\n${ASKED_ONLY}\n${NO_MARK_ECHO}`);
     expect(out.envelope.system).toContain(MARK);
     expect(out.envelope.history).toEqual(renderTurns(call.messages, boundAlike(call.messages, view)));
     expect(JSON.stringify(out.envelope.history)).toContain("MIA-WORDS");
