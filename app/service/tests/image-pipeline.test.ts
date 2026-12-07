@@ -160,19 +160,54 @@ describe("progress, for an engine that reports it", () => {
     const w = await world("ip_progress");
     let late: ((p: number) => void) | undefined;
     const bytes = await plainPng(16, 16);
+    // (A report every 300 ms: each is past the pause between two said.)
+    let offset = 0;
+    const now = () => new Date(Date.now() + offset);
     const engine: ImageEngine = {
       model: "gpt-image-2.6-sunburst",
       async generate(_prompt, o) {
-        for (const p of [0.25, 0.5, 0.4, Number.NaN, 0.75, 1.2]) o.onProgress?.(p);
+        for (const p of [0.25, 0.5, 0.4, Number.NaN, 0.75, 1.2]) {
+          o.onProgress?.(p);
+          offset += 300;
+        }
         late = o.onProgress;
         return { kind: "made", bytes };
       },
     };
     const said: number[] = [];
-    const out = await drawPicture(pictures(engine).p, request(w, { progress: (p) => said.push(p) }));
+    const out = await drawPicture(pictures(engine, { now }).p, request(w, { progress: (p) => said.push(p) }));
     expect(out.kind).toBe("made");
     late?.(0.9);
     expect(said).toEqual([0.25, 0.5, 0.75, 0.99]);
+  });
+
+  it("a chatty engine is heard at most every 250 ms and on a rise of 1 % or more: its pushes stay few (the last before the end need not be said)", async () => {
+    const w = await world("ip_progress_chatty");
+    const bytes = await plainPng(16, 16);
+    let offset = 0;
+    const now = () => new Date(Date.now() + offset);
+    const engine: ImageEngine = {
+      model: "gpt-image-2.6-sunburst",
+      async generate(_prompt, o) {
+        // A burst in one instant, then 2 000 reports 5 ms apart, rising by 0.05 % each (10 s in all).
+        for (let i = 0; i < 100; i += 1) o.onProgress?.(0.001 * i);
+        for (let i = 1; i <= 2000; i += 1) {
+          offset += 5;
+          o.onProgress?.(0.1 + i * 0.0005);
+        }
+        return { kind: "made", bytes };
+      },
+    };
+    const said: Array<{ p: number; at: number }> = [];
+    const out = await drawPicture(pictures(engine, { now }).p, request(w, { progress: (p) => said.push({ p, at: offset }) }));
+    expect(out.kind).toBe("made");
+    expect(said[0]).toEqual({ p: 0, at: 0 });
+    expect(said.length).toBeLessThanOrEqual(1 + 10_000 / 250);
+    for (let i = 1; i < said.length; i += 1) {
+      expect(said[i]!.at - said[i - 1]!.at).toBeGreaterThanOrEqual(250);
+      expect(said[i]!.p - said[i - 1]!.p).toBeGreaterThanOrEqual(0.01 - 1e-9);
+    }
+    expect(said.at(-1)!.p).toBeLessThanOrEqual(0.99);
   });
 
   it("today's engine reports nothing, and a request with nowhere to send reports offers the engine none", async () => {

@@ -141,19 +141,30 @@ class NotStorable extends Error {}
 /** The most a reported progress is said to be before the picture is stored. */
 export const PROGRESS_CEILING = 0.99;
 
+/** The least rise, and the least time after the last report said, for another to be said: each said is a push to the run's audience. */
+export const PROGRESS_STEP = 0.01;
+export const PROGRESS_EVERY_MS = 250;
+
 /**
- * What an engine's reports become (`DrawRequest.progress`): finite numbers only, cut to 0..PROGRESS_CEILING, each above the last said
- * (a late or lower one is dropped), and none once the call has settled. Nothing when the request has nowhere to send them.
+ * What an engine's reports become (`DrawRequest.progress`): finite numbers only, cut to 0..PROGRESS_CEILING, each at least
+ * PROGRESS_STEP above the last said and PROGRESS_EVERY_MS after it (`now`: the pipeline's clock) — a late, lower or too early one is
+ * dropped, and the last before the end need not be said — and none once the call has settled. Nothing when the request has nowhere to
+ * send them.
  */
-function progressOf(req: DrawRequest): { options: { onProgress?: (progress: number) => void }; settle(): void } {
+function progressOf(req: DrawRequest, now: () => Date): { options: { onProgress?: (progress: number) => void }; settle(): void } {
   const tell = req.progress;
   let said = -1;
+  let saidAt = Number.NEGATIVE_INFINITY;
   let settled = false;
   const onProgress = (value: number) => {
     if (settled || typeof value !== "number" || !Number.isFinite(value) || req.signal.aborted) return;
     const p = Math.min(PROGRESS_CEILING, Math.max(0, value));
-    if (p <= said) return;
+    // (The rise compared with a hair's room: 0.25 then 0.26 is a rise of 1 %, whatever the floating point makes of it.)
+    if (p - said < PROGRESS_STEP - 1e-9) return;
+    const at = now().getTime();
+    if (at - saidAt < PROGRESS_EVERY_MS) return;
     said = p;
+    saidAt = at;
     tell!(p);
   };
   return { options: tell ? { onProgress } : {}, settle: () => void (settled = true) };
@@ -214,7 +225,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
 
   if (req.signal.aborted || !(await markDispatched(p.db, record.id))) return end("void", { kind: "not_made" });
   const started = Date.now();
-  const reports = progressOf(req);
+  const reports = progressOf(req, p.now);
   const outcome = await p.engine.generate(req.prompt, { signal: req.signal, timeoutMs: limit, safetyId: safetyIdOf(p.config.authSecret, req.run.ownerId), ...reports.options }).finally(reports.settle);
   // The breaker hears how the vendor did — not of the reply's own abort.
   if (!(outcome.kind === "unknown" && outcome.reason === "aborted")) {

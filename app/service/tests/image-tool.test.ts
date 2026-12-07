@@ -3,6 +3,7 @@ import { DRAW_OWNER_ONLY, DRAW_RULES } from "../src/agents/runtime/prompt.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_ALREADY, IMAGE_MADE, IMAGE_NOT_MADE, IMAGE_NO_POINTS_GROUP, IMAGE_PROMPT_LONG, IMAGE_UNAVAILABLE, IMAGE_VAULT, imageNoPoints, imageRefused, vaultHit } from "../src/agents/tools/image.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
+import { PROGRESS_EVERY_MS } from "../src/images/pipeline.ts";
 import { notReady } from "../src/images/settings.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -27,7 +28,11 @@ const engine: ImageEngine = {
   model: "gpt-image-2.6-sunburst",
   async generate(prompt, o) {
     vendor.prompts.push(prompt);
-    for (const p of vendor.progress) o.onProgress?.(p);
+    // (Its reports as a vendor would send them: apart by more than the pause between two that are said, images/pipeline.ts.)
+    for (const [i, p] of vendor.progress.entries()) {
+      if (i > 0) await new Promise((r) => setTimeout(r, PROGRESS_EVERY_MS + 20));
+      o.onProgress?.(p);
+    }
     return vendor.answer ?? { kind: "made", bytes: await plainPng(64, 48) };
   },
 };
