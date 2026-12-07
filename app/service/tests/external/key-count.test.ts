@@ -104,16 +104,34 @@ describe("the site's conversion (one point is $0.001 of list price) and a key ru
     expect(microToUsd(1_999n)).toBe(0.000001);
   });
 
-  it("is what is left of the owner's one number after this run's chain is counted, plus that chain's nominal", async () => {
+  it("is what is left of the owner's one number after this run's chain is counted, plus that chain's nominal — capped at a quarter of the number (fix wave W2)", async () => {
     const p = await placed();
     await setOwnerLimit(db, p.owner.id, 300n * POINT);
+    // Nothing used yet: the cap, ⌊300 / 4⌋ = 75 points — not the 306 left (four unreported ends, not one, fill the day).
+    expect(await othersBudgetMicro(db, config(), p.owner.id, new Date())).toBe(75n * POINT);
     await chainRun(p, { caller: (await person()).id, billing: "key", points: 100 });
-    // The run being offered: admitted, nothing reported yet — counted at its nominal.
+    // The run being offered: admitted, nothing reported yet — counted at its nominal. Left 194 + 6 = 200: still the cap.
     await chainRun(p, { caller: (await person()).id, billing: "key", points: null });
-    expect(await othersBudgetMicro(db, config(), p.owner.id, new Date())).toBe((300n - 100n - 6n + 6n) * POINT);
+    expect(await othersBudgetMicro(db, config(), p.owner.id, new Date())).toBe(75n * POINT);
+    // Left below the cap: what is left plus the nominal (300 − 100 − 6 − 140 = 54, + 6 = 60).
+    await chainRun(p, { caller: (await person()).id, billing: "key", points: 140 });
+    expect(await othersBudgetMicro(db, config(), p.owner.id, new Date())).toBe((300n - 100n - 6n - 140n + 6n) * POINT);
     // Past the number: only the run's own nominal is left to it.
     await chainRun(p, { caller: (await person()).id, billing: "key", points: 500 });
     expect(await othersBudgetMicro(db, config(), p.owner.id, new Date())).toBe(OWN_KEY_NOMINAL_MICRO);
+  });
+
+  it("the cap follows the owner's number, and is never below the nominal (fix wave W2)", async () => {
+    for (const [limit, want] of [
+      [1000n, 250n],
+      [100n, 25n],
+      [20n, 6n],
+      [10n, 6n],
+    ] as const) {
+      const p = await placed();
+      await setOwnerLimit(db, p.owner.id, limit * POINT);
+      expect(await othersBudgetMicro(db, config(), p.owner.id, new Date()), `N = ${limit}`).toBe(want * POINT);
+    }
   });
 });
 

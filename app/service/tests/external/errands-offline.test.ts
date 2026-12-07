@@ -176,6 +176,31 @@ describe("a turn whose computer stays off: no 留言, the engine's rule, then th
     expect((await answers(th)).map((r) => r.status)).toEqual(["failed", "queued"]);
   });
 
+  it("fix wave W2: a lost key turn counts its CAPPED budget — it no longer fills B's number and A's share, so the turn queued again is admitted and offered, and a second loss ends the thread by D4's rule (lost), not by money", async () => {
+    const th = await answerDue();
+    const hub = world();
+    const s = await socketOf(th.connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const first = s.frames.find((f) => f.type === "run.offer" && f.runId === th.run)!;
+    await hub.accept(s, { offerId: first.offerId });
+    await hub.heartbeat(s, [{ offerId: first.offerId }]);
+    await db.query("update agent_runs set lease_until = now() - interval '1 second' where id = $1", [th.run]);
+    await hub.sweep();
+    const lost = (await db.query<{ cost: string; budget: string }>("select external_cost_micro::text as cost, external_budget_micro::text as budget from agent_runs where id = $1", [th.run])).rows[0]!;
+    expect(lost.cost).toBe(lost.budget);
+    // B's number is 300 points by default: a quarter of it, never what was left of it.
+    expect(BigInt(lost.budget)).toBe(75_000_000n);
+    const again = (await answers(th))[1]!;
+    const second = s.frames.find((f) => f.type === "run.offer" && f.runId === again.id);
+    expect(second, "the turn queued again is admitted and offered").toBeDefined();
+    await hub.accept(s, { offerId: second!.offerId });
+    await hub.heartbeat(s, [{ offerId: second!.offerId }]);
+    await db.query("update agent_runs set lease_until = now() - interval '1 second' where id = $1", [again.id]);
+    await hub.sweep();
+    expect((await db.query<{ state: string; cause: string | null }>("select state, end_cause as cause from errands where id = $1", [th.errandId])).rows[0]).toEqual({ state: "ended", cause: "lost" });
+  });
+
   it("a refused key on a turn: no 留言 for B — the run fails `key_refused` and the engine queues the turn once more", async () => {
     const th = await answerDue();
     const hub = world();

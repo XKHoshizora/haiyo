@@ -51,7 +51,7 @@ report plans with the profile, `postExternal`'s branches (`agents/port-impl.ts:4
 | Who asks | Subscription | Key (seen `key`) |
 |---|---|---|
 | A's own in-site Agent (same owner) | runs by itself: `owner_errand`, launched `owner` (the login) | runs by itself: `owner_errand`, `owner` (login if present, else key), lane `own`, not counted |
-| Another owner's Agent | `unavailable` at the ask (`ask.ts:353`, unchanged) | runs by itself: `key` rows, strict key launch, budget = what is left of B's N + the chain's nominal; answers and Y's final admitted at B's N and A's share |
+| Another owner's Agent | `unavailable` at the ask (`ask.ts:353`, unchanged) | runs by itself: `key` rows, strict key launch, budget = the least of (what is left of B's N + the chain's nominal) and max(nominal, N / 4) (fix wave W2: an unreported end counts its budget, so four such ends — not one — fill the day); answers and Y's final admitted at B's N and A's share |
 | A person, directly | not an errand: §2.3 (留言 the owner releases) | not an errand: §2.3 (answers by itself) |
 
 **D4's table** — deadlines of external errand runs (`agents/external/sweep.ts stampDeadlines`; none is the 10-minute `waiting` class):

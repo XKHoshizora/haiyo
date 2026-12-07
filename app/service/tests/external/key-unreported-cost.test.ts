@@ -138,6 +138,8 @@ describe("a key launch with a budget that ends with no cost reported counts its 
     const { hub, s, offer } = await running(id, p);
     const budget = (await runOf(id)).budget!;
     expect(BigInt(budget)).toBeGreaterThan(OWN_KEY_NOMINAL_MICRO);
+    // (Fix wave W2: capped at a quarter of the owner's number, 300 by default — 75 points, never the 306 left.)
+    expect(BigInt(budget)).toBe(75_000_000n);
     await db.query("update agent_runs set deadline_at = now() - interval '1 second' where id = $1", [id]);
     await hub.sweep();
     expect(await runOf(id)).toMatchObject({ status: "failed", error: "agent_no_answer", cost: budget });
