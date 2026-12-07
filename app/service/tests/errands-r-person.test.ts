@@ -276,7 +276,9 @@ describe("R2: A's side of S while A's card is open there — the wire the web re
     const res = await api(app, a, "GET", "/api/sync");
     const conv = (res.json.conversations as Array<{ id: string; myRole?: string; canSend?: { ok: boolean }; errand?: Record<string, unknown> }>).find((c) => c.id === s)!;
     expect(conv.myRole).toBe("observer");
-    expect(conv.errand).toMatchObject({ id, targetKind: "person", state: "open", consulting: null });
+    // (One life §6: no `consulting` on the person wire; `close` null while open.)
+    expect(conv.errand).toMatchObject({ id, targetKind: "person", state: "open", close: null });
+    expect(conv.errand).not.toHaveProperty("consulting");
     expect(Date.parse(conv.errand!.expiresAt as string)).toBeGreaterThan(Date.now());
     // (The pair's rule may say no — `canSend` is P and X's verdict; the web reads the card for A: selectors.js `socialBlock`.)
     expect(await aSend(s, "油钱我来出")).toBe(201);

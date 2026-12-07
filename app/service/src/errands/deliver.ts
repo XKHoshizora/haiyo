@@ -12,7 +12,7 @@ import { personReachSql } from "./person-reach.ts";
 import { discoverableSql } from "../social/reach.ts";
 import { BUILT, toPersonBuilt, type Built } from "./basis.ts";
 import { guardHit } from "./guard.ts";
-import { answeredSql, lockErrand, oweFinal, owePersonLate, personNews, personSql, takeOwed } from "./store.ts";
+import { lockErrand, oweFinal, owePersonLate, personCloseSql, personNews, personSql, takeOwed } from "./store.ts";
 import { withoutLinksAndCalls } from "./text.ts";
 import type { DeliveryKind, EndCause, EndReason, ErrandCardM2, ErrandState, Fuse, LineCode, ReceivedCardM2, ReportKind, Side, VaultCardWire as FrozenVaultCardWire } from "./types.ts";
 
@@ -839,11 +839,13 @@ export interface ErrandCardWire {
    */
   supplement?: { text: string; holdUntil: string } | null;
   /**
-   * Task R2 B, a PERSON card only (absent for an Agent's): until when P can answer — the opening's post + `ERRANDS.lifetimeHours`, null
-   * before the post — and whether, once closed, it closed after an answer (deliver.ts `answeredSql`).
+   * One life (design 2026-12-08 §6), a PERSON card only (absent for an Agent's): `targetKind` marks it; `expiresAt` until when P can
+   * answer — the card's last update + `ERRANDS.lifetimeHours`, null before the post —; `close` null while it is not closed, else how it
+   * closed (store.ts `personCloseSql`). A person card carries no `consulting` (one life: X never consults through the card).
    */
+  targetKind?: "person";
   expiresAt?: string | null;
-  answered?: boolean;
+  close?: string | null;
 }
 
 /** B's card (`errand_received`). */
@@ -943,21 +945,21 @@ interface ErrandFacts {
   m2?: M2Facts;
   /** The integrated fix round, C (only once errands to a person are built; absent otherwise): the held supplement, or null. */
   supplement?: { text: string; holdUntil: string } | null;
-  /** Task R2 B (with `supplement`): when the opening was posted, and `answeredSql`. */
+  /** With `supplement`: the card's last update (else the opening's post), and how it closed (one life §6: store.ts `personCloseSql`). */
   opened_at?: Date | null;
-  answered?: boolean;
+  close?: string | null;
 }
 
 /**
  * SQL: the select-list item `supplement` of the cards' statement, only once errands to a person are built (the integrated fix round, C):
- * an open errand's supplement held at R + 1 (extension.ts `acceptExtension`) — X's exact text and when its post is due — or null. Task R2 B:
- * with the opening's post (`opened_at`) and store.ts `answeredSql` (`answered`). A function: store.ts's exports are read when it is called,
- * never while the import cycle loads.
+ * an open errand's supplement held at R + 1 (extension.ts `acceptExtension`) — X's exact text and when its post is due — or null. With
+ * the card's last update (`opened_at`) and how it closed (`close`, one life §6: store.ts `personCloseSql`). A function: store.ts's
+ * exports are read when it is called, never while the import cycle loads.
  */
 const heldSupplement = (): string => `,
             (select json_build_object('text', x.held_text, 'holdUntil', x.hold_until) from errand_extensions x
               where x.errand_id = e.id and x.revision = e.revision + 1 and x.held_text is not null and e.state = 'open') as supplement,
-            coalesce(e.person_last_at, e.opened_at) as opened_at, ${answeredSql("e")} as answered`;
+            coalesce(e.person_last_at, e.opened_at) as opened_at, ${personCloseSql("e")} as close`;
 
 /** What milestone 2's cards read of the errand (`M2_FACTS`, one `json` column): the counts, the routing state and the summaries. */
 interface M2Facts {
@@ -1083,8 +1085,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
     switch (m.body.event) {
       case "errand": {
         if (actor !== e.initiator_id) continue;
-        // (Task R2 B: a person card reads as it is — a card P answered again after X settled it is `open` again; R1b's masking is gone. The
-        // web shows A one state while P can still answer, from `expiresAt`.)
+        // (One life §6: a person card reads as it is — `targetKind`, `expiresAt`, `close`; the web's one rule reads open from them.)
         const isPersonCard = e.supplement !== undefined && e.target_id === e.target_owner_id;
         const card: ErrandCardWire = {
           state: e.state,
@@ -1101,15 +1102,19 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
           // (The integrated fix round, C: a PERSON card only, once built — X's held supplement while its hold runs, else null.)
           ...(isPersonCard
             ? {
+                targetKind: "person" as const,
                 supplement: live && e.supplement !== null && e.supplement !== undefined ? { text: e.supplement.text, holdUntil: new Date(e.supplement.holdUntil).toISOString() } : null,
-                // Task R2 B: until when P can answer, and `answeredSql`. One life (097, R-deadline): the card's last update (`person_last_at`,
-                // else the opening's post; selected as `opened_at`) + the lifetime; null before the post.
+                // Until when P can answer. One life (097, R-deadline): the card's last update (`person_last_at`, else the opening's post;
+                // selected as `opened_at`) + the lifetime; null before the post.
                 expiresAt: e.opened_at == null || o.lifetimeHours === undefined ? null : new Date(e.opened_at.getTime() + o.lifetimeHours * 3_600_000).toISOString(),
-                answered: e.answered === true,
+                close: e.close ?? null,
               }
             : {}),
         };
-        out.set(m.id, { ownerId: e.owner_id, card: e.m2 ? { ...card, ...ownerCardM2(e.m2) } : card });
+        // (One life §6: a person card has no `consulting` — X never consults its owner through the card.)
+        const more = e.m2 ? ownerCardM2(e.m2) : null;
+        if (more && isPersonCard) delete (more as Partial<ErrandCardM2>).consulting;
+        out.set(m.id, { ownerId: e.owner_id, card: more ? { ...card, ...more } : card });
         break;
       }
       case "errand_received": {

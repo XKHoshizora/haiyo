@@ -2,12 +2,14 @@
 // this one module, so a shape that differs at integration is a change here alone. The wire (etp-build-notes N12, etp-P2-report "Exact wire
 // shapes", etp-P3-prompt):
 // - sync's `errand` on S (the P–X conversation) for a person errand adds `targetKind: "person"`, `ownerId`, `ownerName`, `agentName`,
-//   `expiresAt` (ISO or null) and `consulting`; an Agent errand has no `targetKind` (and adds nothing here);
+//   `expiresAt` (ISO or null) and `close` (one life, design 2026-12-08 §6: null while open; to A how it closed — `answered`, `ended_self`,
+//   `ended_other`, or a line's code —, to P only `"closed"`); an Agent errand has no `targetKind` (and adds nothing here);
 // - a message of S: the opening is X's text whose wire carries `errand: { id }` (a report carries `errand` too, with `report: true`: not an
 //   opening); every message of the thread carries `errandReplyOf: <errand id>`;
-// - A's card (`system.card` of an `errand` event): `target` for a person is `{ kind: "person", id, name, handle }` (or null); an open
-//   person card carries `supplement`: X's held supplement `{ text, holdUntil }` while its preview runs, else null (撤回 / 立即发送 are the
-//   opening's routes, 立即发送 with the card's `version`);
+// - A's card (`system.card` of an `errand` event): for a person `targetKind: "person"`, `expiresAt`, `close` (as S's, A's values), and
+//   `target` `{ kind: "person", id, name, handle }` (or null: only the head's names read it); an open person card carries `supplement`:
+//   X's held supplement `{ text, holdUntil }` while its preview runs, else null (撤回 / 立即发送 are the opening's routes, both with the
+//   card's `version`);
 // - the send request takes an optional `errandReplyOf`; a reply or a decline to a card that is not open is refused `errand_closed`;
 // - `POST /api/errands/:id/decline` (P only; its path is built in api/routes.js `declineErrand`, where every path is).
 
@@ -20,7 +22,8 @@ const text = (v) => (typeof v === "string" && v !== "" ? v : null);
 
 /**
  * What S's `errand` adds for a person errand, read into the page's shape (data/model.js `errandField` spreads it): `{}` for an Agent
- * errand, so its shape is exactly what it was. A field out of its shape reads as its safe value: no name, no time, not consulting.
+ * errand, so its shape is exactly what it was. A field out of its shape reads as its safe value: no name, no time; `close` a non-empty
+ * string or null (one life §6: how it closed; a card with no time is closed by the one rule, state/questionOpen.js).
  */
 export function personErrandFields(errand) {
   if (!errand || typeof errand !== "object" || errand.targetKind !== "person") return {};
@@ -30,12 +33,12 @@ export function personErrandFields(errand) {
     ownerName: text(errand.ownerName),
     agentName: text(errand.agentName),
     expiresAt: text(errand.expiresAt),
-    // (The service sends the side consulted — `"initiator"` — or null: a non-empty value means consulting.)
-    consulting: text(errand.consulting) !== null,
-    // Task R2 B: whether, once closed, it closed after an answer (A's 已办完); anything but `true` reads as not.
-    answered: errand.answered === true,
+    close: text(errand.close),
   };
 }
+
+/** Whether A's card (`system.card` of an `errand` event) is a card to a friend: the wire's `targetKind` alone (one life §6). */
+export const isPersonCard = (card) => card?.targetKind === "person";
 
 /** The errand a message of S opens (X's opening: a text whose wire carries `errand: { id }`, never a report), or null. */
 export function questionOf(m) {

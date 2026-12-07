@@ -468,6 +468,10 @@ const personCard = (fields = {}) => ({
   conversationId: null,
   first: false,
   version: 2,
+  // (One life §6: what tells a person card, its deadline and how it closed.)
+  targetKind: "person",
+  expiresAt: new Date(NOW + 72 * 3600_000).toISOString(),
+  close: null,
   ...fields,
 });
 const cardMsg = (seq, card) => notice(A1, seq, "托办：小助手 去问 小安", { event: "errand", actorId: AG1, errandId: E1, card });
@@ -527,10 +531,10 @@ describe("(INT C) a held supplement on A's card to a friend", () => {
     expect(within(supplementBox(2)).queryByRole("button", { name: "立即发送" })).toBeNull();
   });
 
-  it("撤回 calls the withdraw route for the errand", async () => {
+  it("撤回 calls the withdraw route for the errand, with the card version its preview was shown at (one life §4)", async () => {
     const app = await openAX([ASK, cardMsg(2, openCard(held()))]);
     await click(within(supplementBox(2)).getByRole("button", { name: "撤回" }));
-    expect(app.api.withdrawErrand).toHaveBeenCalledWith(E1);
+    expect(app.api.withdrawErrand).toHaveBeenCalledWith(E1, 5);
     expect(within(supplementBox(2)).queryByRole("button", { name: "撤回" })).toBeNull();
   });
 

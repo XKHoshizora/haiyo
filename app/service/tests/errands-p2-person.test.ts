@@ -524,7 +524,8 @@ describe("the wire", () => {
     expect(s.x).not.toBe(s.y);
   });
 
-  test("sync's errand on S of a person errand: targetKind, ownerId, ownerName, agentName, expiresAt (the post + the lifetime), consulting — to A and to P", async () => {
+  // (One life §6: `consulting` and `answered` left the person wire; `close` — null while open — took their place.)
+  test("sync's errand on S of a person errand: targetKind, ownerId, ownerName, agentName, expiresAt (the post + the lifetime), close — to A and to P", async () => {
     const id = await holding();
     clockMs = T0 + 10_000;
     expect(await postOpening(postDeps(), id)).toBe("posted");
@@ -543,14 +544,12 @@ describe("the wire", () => {
           nextSide: "target",
           idle: false,
           listening: false,
-          consulting: null,
           targetKind: "person",
           ownerId: a.id,
           ownerName: "阿丽",
           agentName: "小助",
           expiresAt,
-          // (Task R2 B: whether X has reported to A — the web's 已办完 for a card that closed after an answer.)
-          answered: false,
+          close: null,
         },
       ]);
     }

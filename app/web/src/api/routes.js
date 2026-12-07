@@ -242,7 +242,9 @@ export const putOthersLimits = (body) => request("PUT", "/api/me/others-limits",
 export const seenOthersNotice = () => request("POST", "/api/me/others-limits/seen");
 
 // ───────── Errands (托办; app/service/README.md "Agent social", Errands): 404 until errands are built and while either switch is off
-export const withdrawErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/withdraw`, {});
+/** 撤回: an opening's (no version needed), or a held supplement's — `version`, the card version the preview was shown at (one life §4). */
+export const withdrawErrand = (errandId, version) =>
+  request("POST", `/api/errands/${seg(errandId)}/withdraw`, Number.isSafeInteger(version) ? { version } : {});
 export const endErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/end`, {});
 /** 不回答 on a question card (an errand to a person; P only). Refused `errand_closed` when the card is not open (data/personErrand.js). */
 export const declineErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/decline`, {});

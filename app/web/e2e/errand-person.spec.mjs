@@ -238,8 +238,8 @@ for (const [size, contextOptions] of SIZES) {
     await expect(messagesWith(pChat, ANSWER).locator(".tag", { hasText: threadTag(A_NAME) })).toBeVisible();
     expect((await historyOf(pat, s)).find((m) => m.text === ANSWER)?.errandReplyOf, "P's answer is tagged with the errand").toBeTruthy();
 
-    // ── X's step is routed done; X's report reaches A in A–X. (Task R2 B: no 已办完 while P can still answer — A's card still says P can
-    // reply, until when, with 结束.)
+    // ── X's step is routed done; X's report reaches A in A–X. (One life §6: the route settles nothing — A's card stays open, says P can
+    // reply and until when, with 结束; no 已办完.)
     await expect
       .poll(async () => (await judgeStub.requests()).some((r) => r.answer?.answers?.next?.choice === "done"), { message: "X's step routed done", timeout: 60_000 })
       .toBe(true);
@@ -253,15 +253,15 @@ for (const [size, contextOptions] of SIZES) {
     expect(thread.find((m) => m.text === STEP)?.errandReplyOf, "X's step in S is tagged").toBeTruthy();
     expect(thread.some((m) => m.text === REPORT)).toBe(false);
 
-    // ── P's card reads ended: nothing to press, the chip gone.
+    // ── P's card after X's post: still open (one life, design 2026-12-08 §6: a card is open until its one close, whatever X's post
+    // routed) — answerable, the chip on, and 不回答 still offered while it is open.
     // (Loaded again so the state is S's as the service has it now, whatever the socket brought before.)
     await pat.page.goto("/");
     const pChatAgain = await openChat(pat.page, X_NAME);
-    // (Batch R, 2026-12-07: a card X settled stays answerable until its lifetime — P is never locked out; only 不回答 is gone.)
     const settled = pChatAgain.getByRole("group", { name: questionHead(X_NAME, A_NAME) });
     await expect(settled).toContainText(ANSWER_WITHIN, { timeout: 30_000 });
     await expect(settled).not.toContainText(QUESTION_ENDED);
-    await expect(settled.getByRole("button", { name: "不回答" })).toHaveCount(0);
+    await expect(settled.getByRole("button", { name: "不回答" })).toBeVisible();
     await expect(chipOf(pChatAgain)).toContainText(chipText(A_NAME));
     await expect(messagesWith(pChatAgain, STEP)).toHaveCount(1);
     // P says one more thing later: X answers, and A reads a further report in A–X.
@@ -447,13 +447,13 @@ test("A's reply to the report, 402x874: 「那就改到周日」 under X's repor
   await openQuestion(pat);
   await sendText(pat.page, X_NAME, ANSWER);
   await expect(messageList(chat)).toContainText(REPORT, { timeout: 60_000 });
-  // (Task R2 B: settled by X, the card stays open to P — no 已办完.)
+  // (One life §6: whatever X's post routed, the card stays open to P — no 已办完.)
   await expect(card).toContainText(OPEN_FOR_P);
   await modelStub.quiet(3_000);
 
   // A answers the report, naming nobody. The continuation question reads it as an answer (judge-stub.mjs `ERRAND_ANSWERS`). (Task R3 A1,
-  // tester's s07: the card X settled is still answerable by P — A's one reply target to P — so A's answer is a SUPPLEMENT on that card,
-  // which reopens; never a second card telling A that P can still reply. Only a card really closed would start a new errand.)
+  // tester's s07; one life §2: the open card is A's one reply target to P — so A's answer is a SUPPLEMENT on that card; never a second
+  // card telling A that P can still reply. Only a card really closed would start a new errand.)
   const again = `${P_NAME}你好，${A_NAME}想把时间改到周日，可以吗？`;
   await modelStub.callTools([{ name: "ask_agent", input: {} }], SMALL);
   await modelStub.reply(`好，我去跟${P_NAME}说改到周日。`, SMALL);

@@ -1784,7 +1784,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     putOthersLimits: (body) => call(() => api.putOthersLimits(body)),
     seenOthersNotice: () => call(() => api.seenOthersNotice()),
     // Errands (托办, Step 0): thin, as the social ones are. Each route answers 404 until errands are built; nothing calls these yet.
-    withdrawErrand: (errandId) => call(() => api.withdrawErrand(errandId)),
+    withdrawErrand: (errandId, version) => call(() => (version === undefined ? api.withdrawErrand(errandId) : api.withdrawErrand(errandId, version))),
     endErrand: (errandId) => call(() => api.endErrand(errandId)),
     declineErrand,
     undoDecline,

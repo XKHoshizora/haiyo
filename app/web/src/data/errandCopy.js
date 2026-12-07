@@ -38,6 +38,8 @@ export const LINE_CODES = Object.freeze([
   "unreachable",
   "declined_by_person",
   "no_reply",
+  // One life (design 2026-12-08 §1, §4): a supplement not yet posted when the card closed was removed.
+  "supplement_unsent",
 ]);
 
 /** Each line's sentence, as the service stores it (conversations/system.ts `ERRAND_LINES`; tests/errand-copy.test.js compares the two). */
@@ -72,6 +74,7 @@ const LINES = Object.freeze({
   unreachable: (n) => `联系不上 ${n.y}，这次已结束。`,
   declined_by_person: (n) => `${n.y} 没有回答。`,
   no_reply: (n) => `${n.y} 还没回复，这次已结束。`,
+  supplement_unsent: (n) => `${n.x} 还没发出的补充没有发给 ${n.y}。`,
 });
 /** A line whose code this web does not know. */
 export const LINE_OTHER = "托办有了新进展";
@@ -201,8 +204,21 @@ export function timeLeft(ms) {
  * left, null when the card carries none).
  */
 export const personOpenLine = (n, ms) => (ms === null ? `${n.y} 还可以回复。` : `${n.y} 还可以回复，${timeLeft(ms)}内有效。`);
-/** Task R2 B: A's card to a friend, and A's banner, once the card closed after an answer (its lifetime passed, or A ended it after a report). */
+/** A's card to a friend once it closed after an answer (`close` `answered`: its deadline passed after P replied, or a legacy settled card). */
 export const PERSON_DONE = LINES.done();
+/** One life (§6): A's card to a friend and A's banner when P ended the question after replying (`close` `ended_other`). */
+export const personEndedOther = (n) => `${n.y} 结束了这次提问。`;
+/**
+ * One life (§6): what A's card to a friend (`banner` false) and A's banner in S (`banner` true) say once the card is closed — from the
+ * wire's `close` alone, never from the lines held: `answered` → 已办完 (the banner's 已办完。); `ended_other` → 「{P} 结束了这次提问。」;
+ * a line's code → that line's words; anything else (none yet: the deadline passed before the service closed it) → 这次已结束。
+ */
+export function personClosedText(close, n, banner = false) {
+  if (close === "answered") return banner ? BANNER_DONE : PERSON_DONE;
+  if (close === "ended_other") return personEndedOther(n);
+  if (typeof close === "string" && close !== "closed" && Object.hasOwn(LINES, close)) return LINES[close](n);
+  return BANNER_ENDED;
+}
 /** P's one-tap way out (R2-9): the card closes at once, with 撤销 for a few seconds; then A reads 「{P} 没有回答。」. */
 export const DECLINE = "不回答";
 /** The card while that 不回答 can still be taken back, and the way back. */

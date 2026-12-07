@@ -4,7 +4,7 @@ import { ME } from "../data/identities.js";
 import { nameOf } from "./selectors.js";
 import { questionIsOpen } from "./questionOpen.js";
 import { serverNow } from "../api/serverClock.js";
-import { BANNER_DONE, BANNER_DONE_LISTENING, BANNER_ENDED, BANNER_OPEN, bannerTurn, headerMine, headerTwoOwners, personOpenLine } from "../data/errandCopy.js";
+import { BANNER_DONE, BANNER_DONE_LISTENING, BANNER_ENDED, BANNER_OPEN, bannerTurn, headerMine, headerTwoOwners, personClosedText, personOpenLine } from "../data/errandCopy.js";
 
 const FROM_ME = `${ME}|`;
 const TO_ME = `|${ME}`;
@@ -181,20 +181,18 @@ export function errandBanner(state, conv) {
 }
 
 /**
- * The banner of an errand to a person, as A watches S (task R2 B): while P can still answer — open, consulting, X writing, or settled by X
- * inside its lifetime (the one rule, state/questionOpen.js: at its expiry the card, P's composer and this banner change together) — ONE
- * state: 「{P} 还可以回复，{time left}内有效。」 with 结束. The route's judgement (X writing, waiting for A) is no state: X's report says
- * what P wants decided. Closed by its lifetime after an answer (`answered`: settled and past its lifetime, or expired after a report):
- * 已办完。; any other ending — A's 结束 too, whatever preceded it (task R3 B: the service never says `answered` of it) —: 这次已结束。
+ * The banner of an errand to a person, as A watches S (task R2 B; one life §6): while the card is open (the one rule, state/questionOpen.js:
+ * at its expiry the card, P's composer and this banner change together) — ONE state: 「{P} 还可以回复，{time left}内有效。」 with 结束;
+ * what X is doing is no state. Once closed, the sentence of the wire's `close` (data/errandCopy.js `personClosedText`: `answered` 已办完。,
+ * `ended_other` 「{P} 结束了这次提问。」, a line's words, else 这次已结束。) and nothing to press. Before the post: none.
  */
 function personBanner(state, errand) {
   if (questionIsOpen(errand, errand.id, null)) {
     const at = Date.parse(errand.expiresAt ?? "");
     return { text: personOpenLine({ y: nameOf(state, errand.targetId) }, Number.isFinite(at) ? Math.max(0, at - serverNow()) : null), end: true };
   }
-  if (errand.state === "done" || (errand.state === "ended" && errand.answered === true)) return { text: BANNER_DONE, end: false };
-  if (errand.state === "open" || errand.state === "ended") return { text: BANNER_ENDED, end: false };
-  return null;
+  if (errand.state === "drafting" || errand.state === "holding") return null;
+  return { text: personClosedText(errand.close ?? null, { y: nameOf(state, errand.targetId), x: nameOf(state, errand.initiatorId) }, true), end: false };
 }
 
 /** The label of a speaker who is a supervising owner here (decided by the membership role alone), or null: 「主人」, with two owners 「{A}的主人」. */

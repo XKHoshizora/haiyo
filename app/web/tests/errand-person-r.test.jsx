@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // An errand to a person, task R (etp-R-prompt.md: what twelve real-model conversations on the acceptance site showed), the web's part:
-// R1b — a card X settled stays answerable by P until its lifetime ends (P's card: the same card, still answerable; A's: 已办完);
+// one life (replacing R1b) — a card is open until its one close, whatever X's post routed; closed after it;
 // R2 — A's side of S while A's card is open there: A can write whenever the banner says so, and nothing invites A where A cannot;
 // R3 — P is never told a relationship changed when one question ended; R6 — a fresh card reads 「3 天内可以回答」.
 // Fixtures stand in for the wire, as in errand-person.test.jsx; the canSend a person-card-only S really has is `no_access`.
@@ -40,7 +40,7 @@ const personErrand = (fields = {}) => ({
   nextSide: null,
   idle: false,
   listening: false,
-  consulting: null,
+  close: null,
   targetKind: "person",
   ownerId: BO,
   ownerName: "阿波",
@@ -153,21 +153,26 @@ describe("R6: the time left on a card", () => {
   });
 });
 
-describe("R1b: a card X settled stays answerable by P (P's side)", () => {
-  it("S's errand `done` inside its lifetime: the same card, still answerable — the chip on, the answer goes with the card's id; no 不回答 (already answered)", async () => {
-    const { api } = await openAsP(sOf({ errand: personErrand({ state: "done" }) }));
+// One life (design 2026-12-08 §6, §7: replaces R1b's "a card X settled stays answerable"): a card is open until its one real close —
+// whatever X's post routed — and closed after it; P may answer and decline while it is open.
+describe("one life: an open card stays answerable whatever X did; a closed one is closed (P's side)", () => {
+  it("open after X answered (P's turn): the same card, still answerable — the chip on, the answer goes with the card's id; 不回答 offered", async () => {
+    const { api } = await openAsP(sOf({ errand: personErrand({ nextSide: "target" }) }));
     expect(within(questionCard()).getByText("3 天内可以回答")).toBeTruthy();
-    expect(within(questionCard()).queryByRole("button", { name: "不回答" })).toBeNull();
+    expect(within(questionCard()).getByRole("button", { name: "不回答" })).toBeTruthy();
     expect(chip()).toBeTruthy();
     fireEvent.change(box(), { target: { value: "对了，我带帐篷" } });
     await click(sendButton());
     expect(api.sendMessage.mock.calls[0][1]).toMatchObject({ text: "对了，我带帐篷", errandReplyOf: E1 });
   });
 
-  it("past its lifetime a settled card is closed", async () => {
-    await openAsP(sOf({ errand: personErrand({ state: "done", expiresAt: new Date(NOW - H).toISOString() }) }));
-    expect(questionCard().querySelector(".errand-foot-state").textContent).toBe("这个问题已经结束");
-    expect(box()).toBeNull();
+  it("closed (`close` set; a legacy settled card too) — inside its old lifetime as well: 「这个问题已经结束」, no chip", async () => {
+    for (const errand of [{ state: "ended", close: "closed" }, { state: "done", close: "closed" }]) {
+      await openAsP(sOf({ errand: personErrand(errand) }));
+      expect(questionCard().querySelector(".errand-foot-state").textContent).toBe("这个问题已经结束");
+      expect(chip()).toBeNull();
+      cleanup();
+    }
   });
 });
 
@@ -192,8 +197,8 @@ describe("R3: P is never told a relationship changed when one question ended", (
 });
 
 describe("R2: A's side of S while A's card is open there", () => {
-  it("consulting: the banner says the card is open (task R2 B: no 「在等主人回话」), and A has the composer (no 「这段对话已结束」); A's words go as an ordinary send", async () => {
-    const { api } = await openAsA(watchedS({ consulting: "initiator" }));
+  it("open, P's turn: the banner says the card is open (no 「在等主人回话」), and A has the composer (no 「这段对话已结束」); A's words go as an ordinary send", async () => {
+    const { api } = await openAsA(watchedS({ nextSide: "target" }));
     expect(banner().textContent).toContain("还可以回复，3 天内有效。");
     expect(banner().textContent).not.toContain("在等主人回话");
     expect(document.body.textContent).not.toContain("这段对话已结束，不能再发送消息。");
@@ -210,10 +215,10 @@ describe("R2: A's side of S while A's card is open there", () => {
     expect(box()).toBeTruthy();
   });
 
-  it("the card closed (done past its lifetime, ended, expired): no composer, and nothing invites A to write", async () => {
-    // (Task R2 B: a card X settled inside its lifetime is open — A may write: errand-person.test.jsx.)
+  it("the card closed (a legacy settled card, ended, expired before the sweep): no composer, and nothing invites A to write", async () => {
+    // (One life §6: after a close A's composer follows the ordinary write rule — this fixture's says no.)
     const past = new Date(NOW - H).toISOString();
-    for (const errand of [{ state: "done", expiresAt: past }, { state: "ended" }, { state: "open", expiresAt: past }]) {
+    for (const errand of [{ state: "done", close: "answered" }, { state: "ended", close: "ended_self" }, { state: "open", expiresAt: past }]) {
       await openAsA(watchedS(errand));
       expect(box()).toBeNull();
       expect(banner().textContent).not.toContain("你可以直接在这里说");

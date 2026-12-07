@@ -30,7 +30,7 @@ import {
   lineText,
   notesChipText,
   openingLead,
-  PERSON_DONE,
+  personClosedText,
   personOpenLine,
   sentLine,
   supplementLead,
@@ -38,7 +38,8 @@ import {
 } from "../data/errandCopy.js";
 import { readErrandHint, writeErrandHint } from "../data/errandHint.js";
 import { useExpiryTick } from "./ErrandQuestion.jsx";
-import { personTargetOf, supplementOf } from "../data/personErrand.js";
+import { isPersonCard, personTargetOf, supplementOf } from "../data/personErrand.js";
+import { personIsOpen } from "../state/questionOpen.js";
 import { Check, ChevronRight, Info, Lock, X } from "../icons.js";
 import { isMyAgent, nameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
@@ -348,17 +349,6 @@ function NoteList({ id, notes, conv, errandId, holding, offered }) {
 
 const SENT = new Set(["open", "done"]);
 
-/**
- * Task R2 B: whether A's card to a friend is still open to P — `open`, or settled (`done`) with its `expiresAt` ahead by the service's
- * clock (an open card's expiry reached reads closed too; an open card with no time stays open). The service admits P's reply, A's words in
- * S and A's 结束 by the same rule.
- */
-function personAnswerable(card) {
-  if (card.state !== "open" && card.state !== "done") return false;
-  const at = typeof card.expiresAt === "string" ? Date.parse(card.expiresAt) : NaN;
-  if (!Number.isFinite(at)) return card.state === "open";
-  return at > serverNow();
-}
 /** The ms left of a card's `expiresAt` by the service's clock, or null when it carries none. */
 function msLeft(card) {
   const at = typeof card.expiresAt === "string" ? Date.parse(card.expiresAt) : NaN;
@@ -385,15 +375,19 @@ export function ErrandCard({ msg, conv }) {
   const card = msg.system.card;
   const errandId = msg.system.errandId;
   const left = useSecondsLeft(card.state === "holding" ? card.holdUntil : null);
-  // An ending held for the errand (its line) stands over a copy of the card that did not follow: nothing is offered again.
-  const ended = card.state === "ended" || errandEnded(conv, errandId);
+  // One life (§6): a card to a friend is told by the wire's `targetKind`, and once posted it is open or closed by the ONE rule
+  // (state/questionOpen.js `personIsOpen`: `open`, no `close`, `expiresAt` ahead) — its ending drawn from `close`, never from the lines held.
+  const personWire = isPersonCard(card);
+  const posted = personWire && card.state !== "drafting" && card.state !== "holding";
+  // An ending held for the errand (its line) stands over a copy of an Agent's card that did not follow: nothing is offered again.
+  const ended = personWire ? posted && !personIsOpen(card) : card.state === "ended" || errandEnded(conv, errandId);
   // X's supplement held on an open card to a friend (the integrated fix round, C): its own preview — X's words, the countdown, the bar,
   // 撤回 and 立即发送 (the opening's routes) — while its window runs.
   const supplement = card.state === "open" && !ended ? supplementOf(card) : null;
   const supplementLeft = useSecondsLeft(supplement ? supplement.holdUntil : null);
-  // Task R2 B: a card to a friend, sent and not closed — open, or settled by X inside its lifetime — reads ONE state: P can still answer,
-  // until when (drawn again each minute and at its expiry). The route's judgement is no state here: X's reports say it.
-  const personOpen = personTargetOf(card) !== null && !ended && personAnswerable(card);
+  // Task R2 B: a card to a friend, sent and open, reads ONE state: P can still answer, until when (drawn again each minute and at its
+  // expiry). What X is doing is no state here: X's reports say it.
+  const personOpen = posted && !ended;
   useExpiryTick(personOpen ? card.expiresAt : null, { everyMinute: true });
   // The window runs: the countdown, 撤回 and 这次别说 (none once it is over: the service posts the opening now).
   const holding = !ended && card.state === "holding" && left > 0;
@@ -411,11 +405,9 @@ export function ErrandCard({ msg, conv }) {
   // two friends of one name told apart on a phone too); everything else as an Agent's card. With no `target` at all (the recipient no
   // longer to be found, whoever it is) the head names them as asked and says no kind — neither 「Agent」 nor 「好友」.
   const person = personTargetOf(card) !== null;
-  // The ending's own sentence (its line held here, else the card's reason when that is a line's code), said in the footer.
-  // (Task R3: a card to a friend its owner ended — `cancelled`: A's 结束, or a newer question that took its place, which writes no line —
-  // reads the ended wording A's own line uses, 「已结束。」.)
-  const ownerEnded = ended && personTargetOf(card) !== null && card.reason === "cancelled";
-  const endingCode = ended ? (endingCodeOf(conv, errandId) ?? (ENDING_LINES.has(card.reason) ? card.reason : ownerEnded ? "ended_self" : null)) : null;
+  // The ending's own sentence (an Agent's card: its line held here, else the card's reason when that is a line's code), said in the footer.
+  // A card to a friend says the sentence of its `close` instead (data/errandCopy.js `personClosedText`).
+  const endingCode = ended && !personWire ? (endingCodeOf(conv, errandId) ?? (ENDING_LINES.has(card.reason) ? card.reason : null)) : null;
   const hasOpening = typeof card.opening === "string" && card.opening !== "";
   const sentTo = (SENT.has(card.state) || card.state === "ended") && typeof card.conversationId === "string" ? card.conversationId : null;
   // No button whose route answers 404 while the site's Agent social switch is off.
@@ -423,11 +415,11 @@ export function ErrandCard({ msg, conv }) {
   const withdrawOffered = holding && offered && pressed !== "withdraw";
   // 立即发送 (the owner's request of 2026-11-30): beside 撤回, the row's one primary action; it names the card version shown.
   const sendOffered = holding && offered && pressed !== "withdraw" && Number.isSafeInteger(card.version);
-  // (Task R2 B: a card to a friend offers 结束 whenever P can still answer — after X settled it too.)
-  const endOffered = sentTo !== null && (person ? personOpen : card.state === "open") && !ended && offered && pressed !== "end";
-  // Task R2 B: a card to a friend closed after an answer (`answered`): 已办完. Task R3 B (tester's s11): only one its lifetime closed —
-  // settled then past it, or expired after a report; a card its owner ended reads as ended (`ownerEnded`), whatever preceded it.
-  const personDone = person && sentTo !== null && !personOpen && !ownerEnded && (card.state === "done" || (card.state === "ended" && card.answered === true));
+  // (A card to a friend offers 结束 whenever it is open by the one rule.)
+  const endOffered = sentTo !== null && (personWire ? personOpen : card.state === "open") && !ended && offered && pressed !== "end";
+  // One life (§6): a card to a friend, posted and closed, says its `close`'s sentence — 已办完 for `answered`, 「{P} 结束了这次提问。」 for
+  // `ended_other`, a line's words for the rest; nothing to press.
+  const personClosed = personWire && posted && ended ? personClosedText(card.close ?? null, names) : null;
   // (A press on a supplement is keyed by its window: a later supplement is offered its own buttons.)
   const supplementKey = supplement ? `supplement:${supplement.holdUntil}` : null;
   const supplementHeld = supplement !== null && supplementLeft > 0;
@@ -483,7 +475,8 @@ export function ErrandCard({ msg, conv }) {
     setTried("withdraw-supplement");
     return decide(
       "withdraw-supplement",
-      actions.withdrawErrand(errandId).then(
+      // (One life §4: bound to the preview shown — the card version, as 立即发送's.)
+      actions.withdrawErrand(errandId, card.version).then(
         () => {
           setPressed(supplementKey);
           cardRef.current?.focus();
@@ -518,8 +511,8 @@ export function ErrandCard({ msg, conv }) {
     <span className="errand-foot-state errand-countdown">{holdingLine(left)}</span>
   ) : personOpen && sentTo ? (
     <span className="errand-foot-state errand-sent">{personOpenLine(names, msLeft(card))}</span>
-  ) : personDone ? (
-    <span className="errand-foot-state errand-ending">{PERSON_DONE}</span>
+  ) : personClosed ? (
+    <span className="errand-foot-state errand-ending">{personClosed}</span>
   ) : endingCode ? (
     <span className="errand-foot-state errand-ending">{lineText(endingCode, names)}</span>
   ) : sentTo ? (
