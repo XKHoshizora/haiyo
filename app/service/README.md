@@ -1607,6 +1607,9 @@ The operator works on the command line (it reads the database directly, as `repo
 - `look:list --held`: the Agents held by a takedown, with the look's revision and state.
 - `look:save <report id prefix> <dir>`: writes the reported picture (`full`, WebP) to `<dir>/look-<report>-r<revision>.webp`, never
   over a file already there; refused once that revision is no longer the current picture (there is nothing of it left).
+- `look:save --held <full handle> <dir>`: writes the held Agent's current `private` picture (`full`, WebP) — what `look:release` would
+  show — to `<dir>/look-held-<agent>-r<revision>.webp`, never over a file already there; refused when the Agent is not held or has no
+  picture uploaded since the takedown.
 - `look:hide <report id prefix>`: the takedown of the revision that report names, and of that revision only. Still the current
   picture: its files are deleted (held in `pending_blobs` in the same transaction, then discarded), its description cleared, the
   revision moves on with no picture, and the Agent is **held**: its later uploads are `private` (its owner alone sees them; the owner's

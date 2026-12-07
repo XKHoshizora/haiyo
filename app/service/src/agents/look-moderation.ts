@@ -161,6 +161,23 @@ export async function reportedLookFile(
 }
 
 /**
+ * The held Agent's current picture (`look:save --held <full handle>`; review finding 4): the `full` file of the `private` picture its
+ * owner uploaded while it is held — what `look:release` would show — so the operator can look at it first. `no_agent`: no live Agent
+ * has that handle; `not_held`: it is not held; `no_picture`: held, with no picture uploaded since.
+ */
+export async function heldLookFile(q: Queryable, handle: string): Promise<{ agentId: string; revision: number; key: string } | { refused: "no_agent" | "not_held" | "no_picture" }> {
+  const agentId = await liveAgentByHandle(q, handle);
+  if (agentId === null) return { refused: "no_agent" };
+  const { rows } = await q.query<{ revision: number; held: boolean; state: LookState; full_key: string | null }>(
+    "select revision, held, state, full_key from agent_looks where agent_id = $1",
+    [agentId],
+  );
+  const look = rows[0];
+  if (!look?.held) return { refused: "not_held" };
+  return look.state === "private" && look.full_key ? { agentId, revision: look.revision, key: look.full_key } : { refused: "no_picture" };
+}
+
+/**
  * `look:hide <report>`: the operator's takedown of the revision that report names (`takeDownLook`). Still the current picture: it goes
  * (files and text purged, the files deleted after commit), the Agent is held, and every open report of that revision is closed
  * `hidden`. No longer current (replaced or removed since): nothing changes — a replacement survives — and the open reports of that

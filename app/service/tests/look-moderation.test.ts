@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { fsBlobStore } from "../src/attachments/blob.ts";
-import { hideLook, listHeldLooks, listLookReports, releaseLook, reportedLookFile } from "../src/agents/look-moderation.ts";
+import { heldLookFile, hideLook, listHeldLooks, listLookReports, releaseLook, reportedLookFile } from "../src/agents/look-moderation.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
@@ -217,6 +217,23 @@ describe("look:list and look:save (in-process)", () => {
     expect(await reportedLookFile(db, id)).toEqual({ refused: "not_current" });
     expect(await reportedLookFile(db, "1234")).toEqual({ refused: "short" });
   });
+
+  // Review finding 4, its small part (2026-12-07): before look:release the operator can look at what it would show — the held Agent's
+  // current private picture.
+  it("save --held: the held Agent's current private picture (its full file); refused while not held, held with no picture, or no such Agent", async () => {
+    const w = await world();
+    const { revision } = await upload(w.owner, w.agent.id);
+    expect(await heldLookFile(db, w.handle)).toEqual({ refused: "not_held" });
+    await hideLook(deps, await report(w.co, w.agent.id, revision), log);
+    expect(await heldLookFile(db, w.handle)).toEqual({ refused: "no_picture" });
+    await upload(w.owner, w.agent.id);
+    const held = await upload(w.owner, w.agent.id);
+    expect(held).toMatchObject({ state: "private" });
+    expect(await heldLookFile(db, w.handle)).toEqual({ agentId: w.agent.id, revision: held.revision, key: (await look(w.agent.id)).full_key });
+    expect(await heldLookFile(db, `${w.owner.handle}.nobody`)).toEqual({ refused: "no_agent" });
+    await releaseLook(db, w.handle);
+    expect(await heldLookFile(db, w.handle)).toEqual({ refused: "not_held" });
+  });
 });
 
 const tsx = createRequire(import.meta.url).resolve("tsx/cli");
@@ -294,6 +311,25 @@ describe("the commands (cli.ts)", () => {
       const heldList = await cli("look:list", "--held");
       expect(heldList.stdout).toContain(w.handle);
       expect((await cli("look:save", id.slice(0, 8), dir)).code).not.toBe(0);
+
+      // Before releasing, the operator saves what the release would show: the held Agent's current private picture (finding 4).
+      const heldOut = mkdtempSync(path.join(tmpdir(), "af-lookmod-held-"));
+      try {
+        expect((await cli("look:save", "--held", w.handle, heldOut)).code).not.toBe(0); // held, no picture yet
+        const privately = await upload(w.owner, w.agent.id);
+        expect(privately.state).toBe("private");
+        const saved = await cli("look:save", "--held", w.handle, heldOut);
+        expect([saved.code, saved.stderr]).toEqual([0, ""]);
+        const files = readdirSync(heldOut);
+        expect(files).toHaveLength(1);
+        expect(readFileSync(path.join(heldOut, files[0]!)).equals(readFileSync(path.join(dir, (await look(w.agent.id)).full_key!)))).toBe(true);
+        // Never over a file already there; a handle that is not held is refused.
+        expect((await cli("look:save", "--held", w.handle, heldOut)).code).not.toBe(0);
+        expect((await cli("look:save", "--held", `${w.owner.handle}.nobody`, heldOut)).code).not.toBe(0);
+        expect(readdirSync(heldOut)).toHaveLength(1);
+      } finally {
+        rmSync(heldOut, { recursive: true, force: true });
+      }
 
       const released = await cli("look:release", w.handle);
       expect([released.code, released.stderr]).toEqual([0, ""]);

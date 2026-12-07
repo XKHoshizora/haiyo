@@ -24,7 +24,7 @@ const USAGE =
   "credits:grant --handle <h> --points <n> [--note <text>] | credits:show --handle <h> | tier:set --handle <h> --tier <name> | models:list | memory:stats [--days <n>] | accounting:fresh-day (once, the day SITE_TIMEZONE changes) | " +
   "demo:seed --email <address> [--handle <h>] [--name <text>] (password from DEMO_PASSWORD or asked) | " +
   "agent:disable <full handle> | agent:enable <full handle> | reports:list [--open] | reports:close <id prefix> --outcome disabled|dismissed (disabled also disables the Agent, as agent:disable) | " +
-  "look:list [--open|--held] | look:save <report id prefix> <dir> (the reported picture, while it is the current one) | look:hide <report id prefix> (that revision only; later uploads private until released) | look:release <full handle> | " +
+  "look:list [--open|--held] | look:save <report id prefix> <dir> (the reported picture, while it is the current one) | look:save --held <full handle> <dir> (the held Agent's current private picture: what look:release would show) | look:hide <report id prefix> (that revision only; later uploads private until released) | look:release <full handle> | " +
   "operator:bootstrap --email <address> [--name <text>] (only when no operator exists) | operator:recover --email <the owner's address> (the sole owner who lost everything)";
 
 function databaseUrl(): string {
@@ -376,6 +376,36 @@ if (command === "migrate") {
         );
       }
     }
+  } finally {
+    await db.close();
+  }
+} else if (command === "look:save" && args[0] === "--held") {
+  // The held Agent's current private picture (by its full handle): what look:release would show, saved for the operator to look at
+  // first. As look:save, never over a file already there.
+  const [, handle, out] = args;
+  if (handle === undefined || handle.startsWith("--")) throw new Error("look:save --held needs the Agent's full handle (<owner>.<name>)");
+  if (out === undefined || out.startsWith("--")) throw new Error("look:save --held needs a directory to write the file to");
+  const { heldLookFile } = await import("./agents/look-moderation.ts");
+  const { readLookFile } = await import("./agents/look-store.ts");
+  const config = loadConfig(); // the blob store, as the server uses it
+  const blobs = createBlobStore(config);
+  const db = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
+  try {
+    const r = await heldLookFile(db, handle);
+    if ("refused" in r) {
+      throw new Error(
+        r.refused === "no_agent" ? `no such Agent: ${handle}`
+        : r.refused === "not_held" ? "that Agent is not held: look:release has nothing to show (look:save <report> saves a reported picture)"
+        : "that Agent is held with no picture uploaded since: look:release would show nothing",
+      );
+    }
+    const bytes = await readLookFile(blobs, r.key);
+    if (bytes === null) throw new Error("the held picture was replaced or removed meanwhile; run look:save --held again");
+    const { writeFile } = await import("node:fs/promises");
+    const path = await import("node:path");
+    const file = path.join(out, `look-held-${r.agentId.slice(0, 8)}-r${r.revision}.webp`);
+    await writeFile(file, bytes, { flag: "wx" }); // never over a file already there
+    console.log(`saved held agent ${r.agentId.slice(0, 8)}'s current private picture (revision ${r.revision}) to ${file}`);
   } finally {
     await db.close();
   }
