@@ -43,9 +43,10 @@ export const CONNECT_RESTART_COMMAND = (origin = window.location.origin) => `${C
 /**
  * The products this pass offers, as the service decides them (contracts.ts `V1_PRODUCTS`, profile.ts `FORMS` keyed (product, billing)):
  * mirrored here because the web cannot import the service's constants; the service refuses any other at creation. `processor`: who reads
- * what it is given (§8.3's {公司}); `vendor`: whose subscription it runs on.
+ * what it is given (§8.3's {公司}); `vendor`: whose subscription it runs on. Claude Code on a subscription is `full` since 2026-12-07 (the
+ * E1 addendum): anyone may reach it, and on a subscription others' calls are 留言 its owner lets it answer.
  */
-export const OFFERED = Object.freeze([{ product: "claude_code", forms: Object.freeze({ subscription: "owner_only" }), vendor: "Anthropic", processor: "Anthropic" }]);
+export const OFFERED = Object.freeze([{ product: "claude_code", forms: Object.freeze({ subscription: "full" }), vendor: "Anthropic", processor: "Anthropic" }]);
 
 /** How the connector names its system (contracts.ts `CONNECTOR_OS`), as people write it. */
 const OS_LABELS = { windows: "Windows", macos: "macOS", linux: "Linux" };
@@ -80,6 +81,13 @@ export const CONNECT_COPY = Object.freeze({
    */
   ownerOnlyHow: (agent, product, vendor) =>
     `${agent} 用你的 ${product} 订阅回复，只有你能让 ${agent} 回复：在和 ${agent} 的会话里，或在群里 @${agent}。${agent} 在群里的回复，群里的人都能看到；群里别人说的话，也可能和你的话一起交给 ${agent}。别人找 ${agent}，会变成给你的留言，${agent} 不会回复他们。${vendor} 不允许把订阅给别人用。`,
+  /**
+   * What the full form means on a subscription (§8.2's subscription answer, by the Agent's name; §2.3: others' calls are 留言 the owner
+   * releases): the owner is answered at once; anyone else — an @ in a group, a message of their own — first becomes a 留言 for the owner,
+   * answered once the owner agrees there (the 留言 tab's 让它处理); and why: the vendor's terms.
+   */
+  fullHow: (agent, product, vendor) =>
+    `${agent} 用你的 ${product} 订阅回复。你找 ${agent}，${agent} 直接回复。别人找 ${agent}（在群里 @${agent}，或单独给 ${agent} 发消息），会先给你留言，你在 ${agent} 的「留言」里同意后，${agent} 再回复。${vendor} 不允许把订阅给别人用，违反可能被封号。`,
   ownerOnlyLine: EXTERNAL_COPY.ownerOnly,
   /** §8.3, the owner at connect, once — the Agent by its name where the design wrote 「它」. */
   connected: (agent, product, company) =>
@@ -548,6 +556,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
             </p>
             {form !== "full" && <Notice tone="info">{CONNECT_COPY.ownerOnlyLine(name)}</Notice>}
             {billing === "subscription" && form === "owner_only" && <p className="muted">{CONNECT_COPY.ownerOnlyHow(name, label, offered.vendor)}</p>}
+            {billing === "subscription" && form === "full" && <p className="muted">{CONNECT_COPY.fullHow(name, label, offered.vendor)}</p>}
             <div className="form-actions">
               <Btn variant="primary" onClick={next}>
                 下一步

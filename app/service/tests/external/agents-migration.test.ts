@@ -155,7 +155,7 @@ describe("103: the external Agents' records", () => {
 
   it("Down on a populated database drops what 103 made and nothing else (an external Agent becomes an ordinary Agent with no model; its runs remain); Up puts the schema back", async () => {
     expect(DOWN_REMOVES["103_external_agents"]).toMatch(/external_agents/);
-    expect(await last()).toBe("109_look_descriptions_rewritten");
+    expect(await last()).toBe("110_external_claude_full");
     const owner = await person();
     const x = await agent(owner);
     await external(x.id);
@@ -167,6 +167,7 @@ describe("103: the external Agents' records", () => {
     const offeredOwned = (await offeredOwner(url)).length === 1 && (await offeredOwner(url))[0]!.owner === OFFERED_OWNER;
     try {
       // The hub's (104), disclosures' (105) runs' processor (106), pairing claims (107) and failed checks (108) come after 103: taken back first.
+      await undoMigration(url, "110_external_claude_full", sure);
       await undoMigration(url, "109_look_descriptions_rewritten", sure);
       await undoMigration(url, "108_external_check_failed", sure);
       await undoMigration(url, "107_external_pairing_claims", sure);
@@ -189,7 +190,7 @@ describe("103: the external Agents' records", () => {
       expect((await db.query("select model_source from agents where principal_id = $1", [x.id])).rows).toEqual([{ model_source: null }]);
       expect((await db.query("select status from agent_runs where id = $1", [r.id])).rows).toEqual([{ status: "queued" }]);
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe("109_look_descriptions_rewritten");
+      expect(await last()).toBe("110_external_claude_full");
       // Every Agent and run there was is `site` again: no route makes one external.
       expect((await db.query("select producer from agents where principal_id = $1", [x.id])).rows).toEqual([{ producer: "site" }]);
       expect((await db.query("select producer from agent_runs where id = $1", [r.id])).rows).toEqual([{ producer: "site" }]);
@@ -222,6 +223,7 @@ describe("103 from zero: offered_at is 103's only when 103 added it (fix round 1
     try {
       await runMigrations(at, { quiet: true });
       expect(await offeredOwner(at)).toEqual([{ owner: OFFERED_OWNER }]);
+      await undoMigration(at, "110_external_claude_full", sure);
       await undoMigration(at, "109_look_descriptions_rewritten", sure);
       await undoMigration(at, "108_external_check_failed", sure);
       await undoMigration(at, "107_external_pairing_claims", sure);
@@ -234,6 +236,7 @@ describe("103 from zero: offered_at is 103's only when 103 added it (fix round 1
       await on(at, "alter table agent_runs add column offered_at timestamptz");
       await runMigrations(at, { quiet: true });
       expect(await offeredOwner(at)).toEqual([{ owner: null }]);
+      await undoMigration(at, "110_external_claude_full", sure);
       await undoMigration(at, "109_look_descriptions_rewritten", sure);
       await undoMigration(at, "108_external_check_failed", sure);
       await undoMigration(at, "107_external_pairing_claims", sure);

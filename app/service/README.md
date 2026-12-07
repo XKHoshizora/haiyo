@@ -2052,7 +2052,7 @@ unknown, expired, used, void, a wrong check) is the same 404 `not_found` with on
 `{id, handle, name, intro, field, conversationId, createdAt, external: {product, billing, form, connectionId}}`: made by the same code as
 `POST /api/agents` (403 `agent_limit`, 409 `handle_taken`) on a live connection of the caller's (else 404), with no model and web
 search, proactive replies and whispers elsewhere off; its form is the site's for (product, billing) — a pair not offered is 409
-`not_offered` with a `message` (in this pass: Claude Code on a subscription, 仅主人).
+`not_offered` with a `message` (in this pass: Claude Code on a subscription, `full` — others' calls are 留言 its owner releases).
 
 #### `POST /api/external/agents/:id/test`
 (session; 30 a minute) → 201 `{runId}`: the test turn, a run of the Agent's own conversation

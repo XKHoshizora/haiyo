@@ -33,9 +33,10 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * errand; 088, what a notification shows; 089, the Agent's look, whose Down holds every look file for the sweep; 090, a person's
  * time zone; 091, the back office's operators; 092, its audit and operations, whose Down refuses while an audit row exists; 093, pictures
  * in chat, whose Down refuses while a picture's record is open; 094, a picture's original, whose Down holds every original's file for the
- * sweep; 097, a person card's one life, whose Down refuses while a person card is open or done inside 720 hours; and 100 to 108, the
+ * sweep; 097, a person card's one life, whose Down refuses while a person card is open or done inside 720 hours; 100 to 108, the
  * external Agents' asks, 留言, billing, records, hub, disclosures, each run's processor, their pairing claims and test turn, and a
- * connection's failed self-check); for any other the operator is told to read the file's Down.
+ * connection's failed self-check; 109, the look's descriptions written again; and 110, Claude Code on a subscription in the full form);
+ * for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "073_others_columns_and_social_skeleton":
@@ -103,6 +104,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "108_external_check_failed":
     "108's Down drops external_connections.check_failed: whether each paired computer's last check of its product failed is lost, so until its next run an owner's card can read 可回复 for an Agent whose computer refused to run it. No other row changes. It must be undone before 107 can be.",
   "109_look_descriptions_rewritten": "nothing: its Up only queued the descriptions the writer wrote, to be written again (agent_looks.job)",
+  "110_external_claude_full":
+    "110's Down puts every Claude Code Agent on a subscription back in the form owner_only (仅主人; external_agents.form), also one made after its Up: its owner can no longer let it answer the 留言 others left (the release routes refuse 409 owner_only), the 留言 stay and expire or are ignored as before, and a released call whose run was not offered yet waits again at that offer. No row is deleted. It must be undone before 109.",
 };
 
 /**

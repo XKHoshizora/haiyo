@@ -106,7 +106,9 @@ const encId = encodeURIComponent;
  * - `doorbell(agentId, key)`: PUT /api/agents/:id/external/doorbell `{key}` → `{rotatedAt}` — Grok's doorbell key, 更换 (§5.1), never sent
  *   back (a hosted assistant's: not offered in this pass, no route yet);
  * - 重新连接 is the pairing again for this Agent (ConnectAgent.jsx `CONNECT_ROUTES`, `pair(agentId)`).
- * (定时处理 is hidden in this pass — wiring §4 W1: an `owner_only` Agent's 留言 are never released, so a schedule would release nothing.)
+ * (定时处理 is hidden in this pass — wiring §4 W1 — because nothing behind it is built: no route sets an Agent's times and nothing ticks them
+ * (the service's `releaseAllNow` is that tick, called by nobody yet), so a time set here would release nothing. Until 2026-12-07 it was
+ * moot as well: v1's Claude Code was `owner_only`, whose 留言 are never released; it is `full` now, and its owner releases them by hand.)
  */
 export const CONNECTION_ROUTES = {
   disconnect: api.disconnectExternal,
@@ -114,6 +116,11 @@ export const CONNECTION_ROUTES = {
 };
 /** The card's lines (not in the design: for the owner's review). The Agent by its name. */
 export const CONNECTION_COPY = Object.freeze({
+  /**
+   * Beside 「全部功能」 on a subscription (§2.3, §8.2): the full form lets anyone reach the Agent, but the vendor's terms make others'
+   * calls 留言 the owner agrees to first — said where the form is shown, so 全部功能 is not read as "answers anyone by itself".
+   */
+  othersWait: (agent) => `别人找 ${agent}，会先给你留言，你同意后 ${agent} 再回复。`,
   disconnected: (agent) => `已断开。${agent} 不再回复，正在回复的已取消。想再用，按「重新连接」。`,
   doorbellRotated: "门铃 key 已更换。",
   reconnected: (machine) => `已重新连接到「${machine}」。`,
@@ -136,7 +143,8 @@ function repairedExternal(machine) {
 
 /**
  * The 连接 card of my external Agent (§8.4): product and version, route, the device (or 「托管在 {公司}」), 已连接 / 未连接 and 在线 / 不在线,
- * the form and why (a reduced form with §4.5's 仅主人 line), 付费方式 declared and seen (§8.2's line when they disagree), Grok's doorbell key
+ * the form and why (a reduced form with §4.5's 仅主人 line; the full form on a subscription with what others' calls wait for,
+ * `CONNECTION_COPY.othersWait`), 付费方式 declared and seen (§8.2's line when they disagree), Grok's doorbell key
  * (set or not, never shown; 更换), 断开 — which asks nothing twice: it is undone by 重新连接, offered at once — and 重新连接 (a local Agent: the
  * pairing again). 定时处理 is hidden in this pass. What each press came to is said, and every refusal; the record is read again after a change.
  * `actions`: the routes (`CONNECTION_ROUTES`, or a double); `connect`: the pairing's (ConnectAgent.jsx `CONNECT_ROUTES`).
@@ -172,7 +180,18 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
     ...(x.route ? [["连接方式", ROUTE_LABELS[x.route]]] : []),
     ...(hosted ? [["运行在", `托管在 ${company}`]] : x.machine ? [["设备", x.machine]] : []),
     ...(state.length > 0 ? [["状态", state.join(" · ")]] : []),
-    ...(x.form ? [["能回复谁", <>{FORM_LABELS[x.form]}{x.formWhy && <Reason>{x.formWhy}</Reason>}</>]] : []),
+    ...(x.form
+      ? [
+          [
+            "能回复谁",
+            <>
+              {FORM_LABELS[x.form]}
+              {x.formWhy && <Reason>{x.formWhy}</Reason>}
+              {x.form === "full" && x.billing === "subscription" && <Reason>{CONNECTION_COPY.othersWait(agent.name)}</Reason>}
+            </>,
+          ],
+        ]
+      : []),
     ...(billing ? [["付费方式", billing]] : []),
     ...(doorbelled ? [["门铃 key", x.doorbell ? "已设置" : "未设置"]] : []),
   ];
@@ -330,10 +349,11 @@ function waitingRefusal(agentName, error) {
   switch (error?.code) {
     case "owner_only":
       return EXTERNAL_COPY.ownerOnly(agentName);
+    // (A press that met the Agent changed meanwhile. The Agent by its name; 「让它处理」 is only the button's.)
     case "agent_offline":
-      return `${agentName} 未连接，连接后才能让它处理留言。`;
+      return `${agentName} 未连接，连接后才能让 ${agentName} 处理留言。`;
     case "agent_paused":
-      return `${agentName} 已暂停全部会话，恢复后才能让它处理留言。`;
+      return `${agentName} 已暂停全部会话，恢复后才能让 ${agentName} 处理留言。`;
     case "agent_deleted":
       return `${agentName} 已删除。`;
     default:

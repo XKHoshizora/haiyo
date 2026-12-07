@@ -318,7 +318,7 @@ describe("pairing", () => {
 });
 
 describe("an external Agent", () => {
-  it("made on the caller's confirmed connection through createAgent: producer external, no model, the form FORMS gives (owner_only), web search, proactive and whisper off", async () => {
+  it("made on the caller's confirmed connection through createAgent: producer external, no model, the form FORMS gives (full), web search, proactive and whisper off", async () => {
     const s = await serve();
     const owner = await person();
     const { agentId, conversationId, connectionId } = await externalAgent(s, owner);
@@ -341,7 +341,7 @@ describe("an external Agent", () => {
       route: "cli",
       billing: "subscription",
       billing_seen: "unknown",
-      form: "owner_only",
+      form: "full",
       context_choice: null,
       conversation_id: conversationId,
     });

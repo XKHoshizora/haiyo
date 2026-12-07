@@ -12,6 +12,7 @@ import { click, elapse, flush, installBrowser, openApp, push } from "./harness.j
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
 import { AgentCard } from "../src/pages/AgentCard.jsx";
 import { CONNECT_COPY, CONNECT_RESTART_COMMAND } from "../src/pages/ConnectAgent.jsx";
+import { CONNECTION_COPY } from "../src/pages/Agents.jsx";
 
 beforeEach(() => installBrowser());
 afterEach(() => {
@@ -496,6 +497,8 @@ describe("my external Agent's page", () => {
     // (No model of the site: neither its model nor its thinking level is offered.)
     expect(main).not.toContain("未选择");
     expect(main).not.toContain("思考程度");
+    // (On a key the self-check saw, the full form answers others by itself: no line about 留言 waiting for the owner.)
+    expect(main).not.toContain(CONNECTION_COPY.othersWait("小助手"));
   });
 
   it("a reduced form says why and the 仅主人 line; a subscription seen where a key was declared says so", async () => {
@@ -857,6 +860,26 @@ describe("the 留言 list (§8.4)", () => {
     expect(waitingSection().textContent).toContain("已忽略 1 条");
   });
 
+  it("v1's own (Claude Code on a subscription, 全部功能, 2026-12-07): the card says what others' calls wait for, never the 仅主人 line; its 留言 are offered 让它处理 and 全部让它处理, and a press releases them", async () => {
+    const sent = fakeFetch({
+      [`GET ${WAITING}`]: listOf(),
+      [`POST ${WAITING}/release`]: (body) => ({ calls: body.calls.map((id) => ({ id, outcome: "queued", runId: R1 })) }),
+    });
+    await openPage({ ...LOCAL, billing: "subscription", billingSeen: "subscription" });
+    const card = document.querySelector('[aria-label="连接"]').textContent;
+    expect(card).toContain("全部功能");
+    expect(card).toContain(CONNECTION_COPY.othersWait("小助手"));
+    expect(CONNECTION_COPY.othersWait("小助手")).toBe("别人找 小助手，会先给你留言，你同意后 小助手 再回复。");
+    expect(card).not.toContain("仅主人");
+    expect(card).not.toContain("暂时只回复主人");
+    await openWaiting();
+    expect(waitingSection().textContent).not.toContain("暂时只回复主人");
+    expect(within(waitingSection().querySelectorAll("li")[0]).getByRole("button", { name: "让它处理" })).toBeTruthy();
+    await click(within(waitingSection()).getByRole("button", { name: "全部让它处理" }));
+    expect(sent.find((s) => s.key === `POST ${WAITING}/release`).body).toEqual({ calls: [C1, C2, C3] });
+    expect(waitingSection().textContent).toContain("已让 小助手 处理 3 条");
+  });
+
   it("in a reduced form: the 仅主人 line, 忽略 only — no 让它处理, no 全部让它处理", async () => {
     // (The service's own line, as it serves it: the list says the web's, which names the Agent — review #32.)
     fakeFetch({ [`GET ${WAITING}`]: listOf({ form: "owner_only", releasable: false, formLine: "暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。" }) });
@@ -961,7 +984,7 @@ describe("the 留言 list (§8.4)", () => {
     await openPage();
     await openWaiting();
     await click(within(waitingSection().querySelectorAll("li")[0]).getByRole("button", { name: "让它处理" }));
-    expect(waitingSection().textContent).toContain("小助手 未连接，连接后才能让它处理留言。");
+    expect(waitingSection().textContent).toContain("小助手 未连接，连接后才能让 小助手 处理留言。");
     expect(waitingSection().querySelectorAll("li")).toHaveLength(2);
   });
 
