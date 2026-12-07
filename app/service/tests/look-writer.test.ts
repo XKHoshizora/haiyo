@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { freshAccountingDay, siteDay } from "../src/accounts/store.ts";
 import { loadConfig } from "../src/config.ts";
 import { lookDescriptionText, lookInstruction, lookWriterModel } from "../src/agents/look-writer.ts";
@@ -9,6 +9,7 @@ import { useProbeBlobs } from "./helpers/blobs.ts";
 import { useApp } from "./helpers/harness.ts";
 import { jpegWithGps } from "./helpers/images.ts";
 import { scriptedGateway } from "./helpers/models.ts";
+import { closeAllSockets, connect } from "./helpers/ws.ts";
 
 /**
  * The Agent's look, task L2 (design docs/design/2026-12-07-agent-look.md §4, §6, with the controller's corrections of 2026-12-07): the
@@ -44,6 +45,7 @@ const gateway = scriptedGateway();
 const { blobs } = useProbeBlobs("af-look-writer-");
 const lines: string[] = [];
 const { app, db } = useApp({ blobs, env: ENV, models: gateway, logStream: { write: (line) => void lines.push(line) } });
+afterEach(closeAllSockets);
 
 async function put(who: Actor, agentId: string, width = 1200, height = 900) {
   const res = await app.inject({ method: "PUT", url: `/api/agents/${agentId}/look`, headers: { cookie: who.cookie, "content-type": "image/jpeg" }, payload: await jpegWithGps(width, height) });
@@ -303,6 +305,23 @@ describe("the job: one call per revision, with the card pixels and the fixed tex
     } finally {
       process.env.EYE_TEST_KEY = key;
     }
+  });
+
+  // Review finding 7 (2026-12-07): the current revision's card missing is a failure of that job, not a claim left running.
+  it("the current revision's card is missing: the claim is `failed` (its lease cleared), the owner's tabs are told, and nothing is called", async () => {
+    const { owner, agent } = await withLook("lw_no_card");
+    await blobs.delete((await row(agent.id)).card_key!);
+    const so = await connect(app, owner);
+    const from = so.events.length;
+    const before = gateway.calls.length;
+    expect(await app.lookWriter.runOnce()).toBe(true);
+    expect(gateway.calls.length).toBe(before);
+    const r = await row(agent.id);
+    expect([r.job, r.job_lease_until, r.description]).toEqual(["failed", null, ""]);
+    expect(await so.next((e) => e.type === "agent" && (e as unknown as { id: string }).id === agent.id, { from })).toEqual({ type: "agent", id: agent.id });
+    expect((await api(app, owner, "GET", `/api/agents/${agent.id}`)).json.look).toMatchObject({ job: "failed" });
+    // Nothing is claimed again.
+    expect(await app.lookWriter.runOnce()).toBe(false);
   });
 
   it("logs carry ids and outcome codes only: never the description", async () => {

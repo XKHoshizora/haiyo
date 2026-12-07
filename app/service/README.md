@@ -1540,7 +1540,8 @@ when there is no vision model to call), the worker claims it under a 2-minute le
 revision (a claim whose lease ran out before its call started may be claimed again); then `idle` with the description,
 `failed`, or `no_budget`. A result is written only for the revision it was asked for and only while the owner wrote
 nothing for it (a save of the owner's text drops a job still queued or out); a removal or the Agent's deletion leaves a
-late result nothing to write to. A call that started and never ended is `failed` once its time and a minute are past.
+late result nothing to write to. A call that started and never ended is `failed` once its time and a minute are past; a claim whose
+revision's `card` file is missing is `failed` at once.
 Each outcome is pushed to the owner's tabs (`agent`). Logs carry ids and outcome codes, never a description.
 
 **In the prompt** (`src/agents/runtime/prompt.ts` `lookPassage`; the gate is `lookHere` in `src/agents/port-impl.ts`, decided

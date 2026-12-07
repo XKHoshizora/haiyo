@@ -240,13 +240,19 @@ export function createLookWriter(deps: LookWriterDeps & { changed(ownerId: strin
     const language = await getMemoryLanguage(db, claimed.owner_id);
 
     // The start: still this claim (same revision, still running, its lease not over); the budget taken; the lease cleared (started).
+    // Its card missing while the claim is still this revision's (review finding 7): that job has failed — not a claim left running,
+    // which every later claim would find the same and the owner's box would wait on for ever.
     const start = await db.tx(async (t) => {
       const { rows: current } = await t.query<{ revision: number; job: string; ours: boolean | null }>(
         "select revision, job, job_lease_until > now() as ours from agent_looks where agent_id = $1 for update",
         [claimed.agent_id],
       );
       const r = current[0];
-      if (!r || r.revision !== claimed.revision || r.job !== "running" || r.ours !== true || card === null) return "gone" as const;
+      if (!r || r.revision !== claimed.revision || r.job !== "running" || r.ours !== true) return "gone" as const;
+      if (card === null) {
+        await t.query("update agent_looks set job = 'failed', job_lease_until = null, updated_at = now() where agent_id = $1", [claimed.agent_id]);
+        return "no_card" as const;
+      }
       if (!(await takeBudget(t, config, claimed.owner_id, new Date()))) {
         await t.query("update agent_looks set job = 'no_budget', job_lease_until = null, updated_at = now() where agent_id = $1", [claimed.agent_id]);
         return "no_budget" as const;
@@ -254,6 +260,11 @@ export function createLookWriter(deps: LookWriterDeps & { changed(ownerId: strin
       await t.query("update agent_looks set job_lease_until = null, updated_at = now() where agent_id = $1", [claimed.agent_id]);
       return "started" as const;
     });
+    if (start === "no_card") {
+      log.warn({ metric: "look_writer_failed", ...ids, code: "no_card" }, "look writer: no description");
+      deps.changed(claimed.owner_id, claimed.agent_id);
+      return true;
+    }
     if (start === "gone" || card === null) return true;
     if (start === "no_budget") {
       log.info({ metric: "look_writer_no_budget", ...ids }, "look writer: the day's budget is spent");
