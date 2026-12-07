@@ -71,16 +71,16 @@ describe("the connector's two pairing requests", () => {
 });
 
 describe("forms come from the site, by (product, billing)", () => {
-  it("Claude Code on a subscription is full (the E1 addendum, 2026-12-07); nothing else is offered in v1 — key mode neither", () => {
+  it("Claude Code on a subscription is full (the E1 addendum, 2026-12-07); and on its owner's own key since E1k passed (2026-12-07); no other product is offered in v1", () => {
     expect(formOf("claude_code", "subscription")).toBe("full");
-    expect(formOf("claude_code", "key")).toBeNull();
+    expect(formOf("claude_code", "key")).toBe("full");
     for (const p of PRODUCTS) if (p !== "claude_code") for (const b of ["subscription", "key", "vendor"] as const) expect(formOf(p, b)).toBeNull();
     expect(V1_PRODUCTS).toEqual(["claude_code"]);
     expect(Object.keys(FORMS)).toEqual(["claude_code"]);
   });
 
-  it("what the connect card may offer is read from the same table (key billing D8): the key not before the controller's flip", () => {
-    expect(externalOffersOf(V1_PRODUCTS)).toEqual([{ product: "claude_code", forms: { subscription: "full" } }]);
+  it("what the connect card may offer is read from the same table (key billing D8): the key since the controller's flip", () => {
+    expect(externalOffersOf(V1_PRODUCTS)).toEqual([{ product: "claude_code", forms: { subscription: "full", key: "full" } }]);
     // A product FORMS lists nothing for is not offered at all.
     expect(externalOffersOf(["codex"])).toEqual([]);
   });

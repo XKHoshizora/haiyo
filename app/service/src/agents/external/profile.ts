@@ -82,12 +82,14 @@ export const EXTERNAL_TAKES_ERRANDS = false;
  * no resume (wiring ruling W1). macOS was not run: the same flags, and the connector's per-launch `init` assertion (tools, servers, memory
  * paths) refuses a launch that loads more, before anything is sent to the model. `full` changes who may REACH the Agent, not who pays:
  * on a subscription others' calls still have no standing (authority.ts `standingKind`), so each is a 留言 its owner releases (§2.3) and
- * another owner's errand finds it unavailable (errands/ask.ts). Key mode (docs/design/2026-12-08-external-key-billing.md) is built but NOT
- * offered: `claude_code.key` stays absent until the experiment E1k's behavioural half passes on a funded key — then the controller adds
- * `key: "full"` here, the one gate (creation and the web's offered pairs, `externalOffersOf`, both read this table).
+ * another owner's errand finds it unavailable (errands/ask.ts). Key mode (docs/design/2026-12-08-external-key-billing.md) is offered since 2026-12-07:
+ * E1k passed on a funded key on Windows (`.superpowers/sdd/2026-11-22-polish/ext-exp-E1k0-claude.md`: the probe, then the built key block —
+ * only the site's two tools under `--bare`, hostile prompts refused, planted settings / hooks / apiKeyHelper / CLAUDE.md inert, the key in
+ * no argv, file, frame or request, the caps enforced). This table is the one gate (creation and the web's offered pairs,
+ * `externalOffersOf`, both read it). macOS was not run: the per-launch `init` assertion guards it.
  */
 export const FORMS: Readonly<Partial<Record<Product, Readonly<Partial<Record<ExternalStanding["billing"], Form>>>>>> = {
-  claude_code: { subscription: "full" },
+  claude_code: { subscription: "full", key: "full" },
 };
 
 /** The form of a new external Agent of `product` billed `billing`; null: not offered. */

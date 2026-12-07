@@ -352,17 +352,15 @@ describe("an external Agent", () => {
     expect(taken.json.error).toBe("handle_taken");
   });
 
-  it("refused: another owner's connection, a revoked one, a product and billing FORMS does not list — and nothing is made", async () => {
+  it("refused: another owner's connection, a revoked one, a product FORMS does not list — and nothing is made", async () => {
     const s = await serve();
     const owner = await person();
     const stranger = await person();
     const theirs = await connection(s, stranger);
     expect((await s.call(owner, "POST", "/api/external/agents", agentBody(theirs.connectionId))).status).toBe(404);
     const mine = await connection(s, owner);
-    const key = await s.call(owner, "POST", "/api/external/agents", agentBody(mine.connectionId, { billing: "key" }));
-    expect(key.status).toBe(409);
-    expect(key.json.error).toBe("not_offered");
-    expect(key.json.message).toMatch(/\S/);
+    // (Both billings of Claude Code are offered since 2026-12-07: no pair the route's body can name is unlisted in v1. `formOf` answering
+    // null for an unlisted pair is held in contracts.test.ts; the route's 409 `not_offered` returns with the next product.)
     expect((await s.call(owner, "POST", "/api/external/agents", agentBody(mine.connectionId, { product: "codex" }))).status).toBe(400);
     await db.query("update external_connections set revoked_at = now() where id = $1", [mine.connectionId]);
     expect((await s.call(owner, "POST", "/api/external/agents", agentBody(mine.connectionId))).status).toBe(404);
