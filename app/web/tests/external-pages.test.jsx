@@ -11,7 +11,7 @@ import { A1, AG1, AG2, ANN, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, a
 import { click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
 import { AgentCard } from "../src/pages/AgentCard.jsx";
-import { CONNECT_COPY, CONNECT_RESTART_COMMAND } from "../src/pages/ConnectAgent.jsx";
+import { CONNECT_COPY, CONNECT_KEY_COMMAND, CONNECT_RESTART_COMMAND } from "../src/pages/ConnectAgent.jsx";
 import { CONNECTION_COPY } from "../src/pages/Agents.jsx";
 
 beforeEach(() => installBrowser());
@@ -488,12 +488,13 @@ describe("my external Agent's page", () => {
   it("the 连接 card: product and version, route, device, connected and online, form, what pays", async () => {
     await openPage({ ...LOCAL, online: false });
     const main = document.querySelector(".main-col").textContent;
-    for (const text of ["Claude Code 2.1.0", "命令行", "Mei 的笔记本", "已连接 · 不在线", "全部功能", "我自己的 API key 或赠送额度 · 检测到：API key", "电脑睡眠或关机时，小助手 不在线。"]) {
+    for (const text of ["Claude Code 2.1.0", "命令行", "Mei 的笔记本", "已连接 · 不在线", "全部功能", "我自己的 Anthropic API key · 检测到：API key", "电脑睡眠或关机时，小助手 不在线。"]) {
       expect(main).toContain(text);
     }
-    // (Offline once paired: the line that brings it back needs no code — the pairing's is spent.)
-    expect(main).toContain(CONNECT_COPY.restart("小助手"));
-    expect(document.querySelector('[aria-label="连接"] .connect-command').textContent).toBe(CONNECT_RESTART_COMMAND());
+    // (Offline once paired: the line that brings it back needs no code — the pairing's is spent; on a key it asks for the key again, the
+    // window keeping none — key billing D1.)
+    expect(main).toContain(CONNECT_COPY.keyRun("Anthropic"));
+    expect(document.querySelector('[aria-label="连接"] .connect-command').textContent).toBe(CONNECT_KEY_COMMAND());
     // (No model of the site: neither its model nor its thinking level is offered.)
     expect(main).not.toContain("未选择");
     expect(main).not.toContain("思考程度");
@@ -522,7 +523,27 @@ describe("my external Agent's page", () => {
     expect([...main.querySelectorAll(".tag")].map((t) => t.textContent)).not.toContain("可回复");
     const card = main.querySelector('[aria-label="连接"]');
     expect(card.textContent).toContain(CONNECT_COPY.selfCheckFailedNow("小助手", "Claude Code"));
-    expect(card.querySelector(".connect-command").textContent).toBe(CONNECT_RESTART_COMMAND());
+    expect(card.querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND());
+    expect(card.textContent).not.toContain(CONNECT_COPY.keyRefused("小助手", "Anthropic"));
+  });
+
+  it("its window's key refused (`keyRefused`, key billing D6): the card says so and what to do — the line asking for a key again; on a subscription, the line as before", async () => {
+    await openApp1({ external: { ...LOCAL, keyRefused: true } });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }).closest("button"));
+    const card = document.querySelector('.main-col [aria-label="连接"]');
+    expect(card.textContent).toContain(CONNECT_COPY.keyRefused("小助手", "Anthropic"));
+    expect(card.textContent).not.toContain(CONNECT_COPY.selfCheckFailedNow("小助手", "Claude Code"));
+    expect(card.querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND());
+    expect(CONNECT_KEY_COMMAND()).toBe(`${CONNECT_RESTART_COMMAND()} --key`);
+    expect(card.textContent).not.toContain("它");
+    cleanup();
+    await openApp1({ external: { ...LOCAL, billing: "subscription", billingSeen: "subscription", online: false } });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }).closest("button"));
+    expect(document.querySelector('.main-col [aria-label="连接"] .connect-command').textContent).toBe(CONNECT_RESTART_COMMAND());
   });
 
   it("a self-check that passed (or none reported) reads 可回复 as before", async () => {

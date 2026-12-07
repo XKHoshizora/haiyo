@@ -68,14 +68,20 @@ billing half. **The gate stays closed** (`FORMS.claude_code.key` absent) until E
 ## 5. What people see (plain Chinese; an Agent by its name)
 
 - **Card, billing step** — where §8.1 puts it, after the profile (the Agent has a name), shown only when `FORMS` offers both billings; §8.2's
-  copy with the name for 「它」 and the label changed (R4): 「**{Agent} 用什么付费？**」 ○ 「**我的订阅**（Pro、Max 等）」 「只在你找 {Agent}
-  时回复。别人找 {Agent}，先给你留言，你同意后 {Agent} 再回。Anthropic 不允许把订阅给别人用，违反可能被封号。」 ○ 「**我自己的 Anthropic API key**」
-  「别人找 {Agent} 也会自动回复，费用记在你的 key 上，每天最多花多少按「别人怎么用我的 Agent」里的额度。」 「Haiyo 看不到你的 key，只按你选的来。」
-- **The line for a key Agent** carries `--key`; the card adds: 「运行后会请你粘贴 Anthropic API key（输入时不显示）。key 只留在这个窗口里，
-  关掉窗口就没了；Haiyo 和 haiyo-connect 都不保存它。」 The window: 「请粘贴你的 Anthropic API key，然后按回车（输入时不显示，不会保存）：」
-- **连接 card / test step:** declared key, seen subscription → the existing §8.2 line (`billingMismatch`); `key_refused` → 「Anthropic 没有接受
-  这个窗口里的 API key（可能填错了，或额度用完了），别人找 {Agent} 会先给你留言。换好 key 后，关掉那个窗口，再运行下面那一行。」 The window
-  prints the same without the Agent. Senders' lines are unchanged.
+  copy with the name for 「它」 and the key's label changed (R4): 「**{Agent} 用什么付费？**」 ○ 「**我的订阅**（Pro、Max、Plus 等）」 「只在你找
+  {Agent} 时回复。别人找 {Agent}，先给你留言，你同意后 {Agent} 再回。Anthropic 不允许把订阅给别人用，违反可能被封号。」 ○ 「**我自己的 Anthropic
+  API key**」 「别人找 {Agent} 也会自动回复，费用记在你的 key 上。」 「Haiyo 看不到你的 key，只按你选的来。」 The form step on a key: 「{Agent} 用你自己的
+  Anthropic API key 回复。你找 {Agent}，别人找 {Agent}（…），{Agent} 都会直接回复，费用记在你的 key 上。别人每天最多能花你多少，按「别人怎么用我的
+  Agent」里的额度算。」
+- **The line for a key Agent** carries `--key`. The computer was paired before the question (§8.1's order), so the key chosen, the card shows
+  the line that starts the window again: 「要用 key：在电脑上运行那一行的窗口里按 Ctrl+C 停下，再在同一个文件夹里运行下面这一行。运行后会请你粘贴
+  Anthropic API key（输入时不显示）。key 只留在那个窗口里，关掉窗口就没了；Haiyo 和 haiyo-connect 都不保存这个 key。」 The 连接 card's restart line
+  for a key Agent is the same. The window: 「请粘贴你的 Anthropic API key，然后按回车（输入时不显示，不会保存）：」 An Agent made while its window
+  is connected reads `billing_seen` from that window's last `auth` (the `ready` rule), so it need not wait for a reconnect.
+- **连接 card / test step:** declared key, seen subscription → the existing §8.2 line (`billingMismatch`); `key_refused` (the view's
+  `keyRefused`, told apart from `checkFailed`) → 「Anthropic 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），别人找 {Agent} 会先给你
+  留言。换好 key 后，关掉那个窗口，再运行下面那一行。」 with the `--key` line, and no 重试 on the test step. The window prints the same without the
+  Agent. A run's failure lines (owner): `key_refused`, `max_turns`, `budget_spent`. Senders' lines are unchanged.
 
 ## 6. Experiment E1k (the key half of E1), for the controller, with the owner's yes and a FUNDED key
 

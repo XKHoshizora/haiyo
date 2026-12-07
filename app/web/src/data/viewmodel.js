@@ -1186,6 +1186,10 @@ export const EXTERNAL_COPY = Object.freeze({
     too_large: (agent, product) => `这次要交给 ${product} 的内容太大了，${agent} 没有回复。少发几个文件，或者分几次发。`,
     asked_unseen: (agent) => `${agent} 没能读到你刚才那条消息，这次没有回复。`,
     owner_words: (agent) => `${agent} 只读你自己写的内容，这里的对话读不到，所以没有回复。`,
+    // Key billing (docs/design/2026-12-08-external-key-billing.md D5, D6): the owner's own API key refused; a cap the key launch was given.
+    key_refused: (agent) => `Anthropic 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），${agent} 这次没有回复。`,
+    max_turns: (agent) => `${agent} 这次要查的东西太多，停下了，没有回复。`,
+    budget_spent: (agent) => `今天给别人用的额度快用完了，${agent} 这次没有回复完。`,
   }),
   /** After a failure of `retrySaid`, where 重试 is offered. */
   retry: "可以重试。",
@@ -1201,7 +1205,7 @@ const EXTERNAL_SEEN = new Set(["subscription", "key", "unknown"]);
 
 /**
  * An Agent's `external` as the service sends it, or null when it is not external (no object, no product): `{product, productLabel, mark}`
- * and, from the owner's record only, each of `family`, `route`, `form`, `formWhy`, `billing`, `billingSeen`, `bound`, `online`, `checkFailed`, `processor`
+ * and, from the owner's record only, each of `family`, `route`, `form`, `formWhy`, `billing`, `billingSeen`, `bound`, `online`, `checkFailed`, `keyRefused`, `processor`
  * (null: unreadable), `version`, `machine`, `schedule`, `doorbell` (set or not), `doorbellRotatedAt` that has its shape — anything else is left out, never defaulted.
  */
 export function externalView(raw) {
@@ -1223,6 +1227,8 @@ export function externalView(raw) {
   // Its computer's self-check of the product did not pass (wiring §3, `self_check_failed`; review #31): it cannot reply though bound and
   // online. ⚠ The service's contract has no such field yet — this is the name the web reads.
   keep("checkFailed", (v) => typeof v === "boolean");
+  // Anthropic did not accept the key its computer's window holds (key billing D6): strangers' calls wait as 留言 until a run answers.
+  keep("keyRefused", (v) => typeof v === "boolean");
   keep("processor", (v) => v === null || (typeof v === "string" && v !== ""));
   keep("version", (v) => typeof v === "string" && v !== "");
   keep("machine", (v) => typeof v === "string" && v !== "");
