@@ -204,6 +204,11 @@ latest 80 messages, files included, by the service's estimate, plus the system t
 `{"model", "channels": [{"url", "apiKeyEnv"}], "timeoutMs", "dailyLimit"}`, one or two channels each naming in `apiKeyEnv`
 another variable that holds its key; unset or empty, the default: there are no proactive replies at all — Proactive
 replies, Configuration), `PROACTIVE` (their tunings, JSON, every field optional; same section),
+`LOOK` (the description writer of an Agent's look, JSON, every field optional; Agents and runs, The Agent's look: `model`
+(the id of a site model with `vision: true`; start-up refuses any other; default none: the cheapest free-tier site model
+that sees images, and with none the owner writes by hand), `perOwnerDay` and `siteDay` (the writer's calls one owner's looks,
+and the whole site, may make an accounting day, 1–100 000 and 1–10 000 000, default 10 and 300), `timeoutMs` (one call,
+1 000–120 000, default 30 000), `maxOutputTokens` (100–8 000, default 1 000; an answer cut at it is a failure)),
 `MEMORY` (an Agent's memory tunings, JSON, every field optional; Memory calls, Configuration),
 `EXTERNAL` (external Agents' switch, JSON `{"enabled"}`, default off: while off no new pairing, external Agent or connector
 socket is accepted — where an external Agent already exists its runs still end by their stored outcomes; docs/design/2026-12-08-external-agents-wiring.md),
@@ -781,6 +786,21 @@ checkpoint, receipt and security-log row is then gone for good:
 `node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
 before 091.
 
+**Migration 097 (a person card has one life: `097_person_card_one_life.sql`; docs/design/2026-12-08-person-card-one-life.md
+§8).** It comes after 093–096 of the lanes that merge before it. **Deploy it with the instance and its workers stopped**: it
+rewrites rows the old code counts, settles and reopens. Errands to a person only (no Agent errand is read or changed): it
+adds `errands.person_last_at` (when the card's thread last moved — the card's deadline is that, else its opening, + the
+lifetime) backfilled from the card's tagged messages; it closes the cards the old code reopened (`done`, their unfixed
+obligations and queued step, extension and interim runs gone; one `late` report fixed at S's last seq where the person said
+more than the reports reached); it removes every unposted supplement of a done card and tells its owner once
+(`supplement_unsent`); and it rebases the counters of the open cards to the new counting (X's posts after the opening; the
+person's replies that caused a step), so that none closes at once (`tests/errands-one-life-097.test.ts`). Its Down
+**refuses**, saying how many and changing nothing, while a person card is open or is done with its last update inside 720
+hours (the configuration's own maximum of `ERRANDS.lifetimeHours`: the old code would miscount the first and reopen the
+second); otherwise it drops the column. What Up rewrote is not put back:
+`node dist/cli.js migrate:down --name 097_person_card_one_life --i-understand-this-deletes-data --in-production`. It must
+be undone before the migration right under it in `migrations/`.
+
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
 then answer "the last migration applied is 073_others_columns_and_social_skeleton, not 076_others_reasoning: nothing was
@@ -1306,7 +1326,7 @@ principals, as for people; a changed avatar, or a handle its owner's rename chan
 **Agent** (owner only): `{"id", "handle", "name", "avatarVersion", "intro", "field", "persona", "personaVersion", "replyMode":
 "always" | "mention", "groupMentions": "members" | "owner", "chainBudget", "proactive", "proactiveLevel": "less" | "normal" | "more", "operatorDisabled": boolean, "othersReasoning", "proactiveReasoning", "memory", "memoryAsk", "sharedNotes", "whisperElsewhere", "webSearch"?, "ownerAppellation": string | null, "appellations": [{"principalId", "kind": "human" | "agent", "handle", "name", "appellation"}], "reasoning": "none" | "low" | "medium" | "high" |
 "xhigh" | "max", "model": {"source": "site", "id"} | {"source": "provider", "providerId", "model"} | null, "modelUsable", "paused",
-"deleted", "conversationId", "createdAt", "look": {"revision", "state": "none" | "private" | "shown", "description", "source": "owner" | "writer" | null, "job": "idle" | "queued" | "running" | "failed" | "no_model" | "no_budget", "held"} | null}`. `look` is the Agent's look (The Agent's look, below): null while it has no picture. `conversationId` is the Agent's dedicated conversation. `modelUsable` is
+"deleted", "conversationId", "createdAt", "look": {"revision", "state": "none" | "private" | "shown", "description", "source": "owner" | "writer" | null, "job": "idle" | "queued" | "running" | "failed" | "no_model" | "no_budget", "held", "writer"} | null}`. `look` is the Agent's look (The Agent's look, below): null while it has no picture. `conversationId` is the Agent's dedicated conversation. `modelUsable` is
 false when its model is not there to call any more — taken off its provider's list, unavailable there (no interface of
 its provider can call it: Model providers, Which interface a model is called through), or a site model the site no
 longer offers — and with no model chosen: its replies then fail `model_gone`, and none of its failed replies can be retried
@@ -1443,8 +1463,12 @@ for `GET /api/agents`.
 model and the reasoning level are checked together when either is sent. A `persona` that differs from the stored one
 raises `personaVersion` by one. `catchUp` (boolean, default `false`) goes only with `"memory": true` for an Agent whose memory is
 off: whether the next review may read what was said while it was off, and nothing earlier (An Agent's memory, *Turning it back on*); a `memory` that
-changes does what that section says, in the same transaction. → 200 Agent; 400 `invalid_request` for a value, model or reasoning level that does not
-fit, and for `catchUp` on any other update (memory already on, switching it off, no `memory`); 409 `agent_deleted`; 409 `proactive_unavailable` for `"proactive": true` while the site has no judgement model
+changes does what that section says, in the same transaction. `lookDescription` with `lookRevision` (both or neither): your
+text for that revision of the look (The Agent's look), under the persona's rule and far limit and stored as written (an
+empty one clears it); it wins over a draft still being written. → 200 Agent; 400 `invalid_request` for a value, model or reasoning level that does not
+fit, for `catchUp` on any other update (memory already on, switching it off, no `memory`), and for one of `lookDescription`
+and `lookRevision` without the other; 409 `look_changed` when the look is no longer that revision (the picture was replaced
+or removed: nothing of the save is kept); 409 `agent_deleted`; 409 `proactive_unavailable` for `"proactive": true` while the site has no judgement model
 (checked once the Agent is found yours and not deleted; an Agent left proactive when `JUDGE` is removed stays so, inert,
 and any edit that does not send `"proactive": true`, turning it off included, is accepted); 404 `not_found` unless yours.
 
@@ -1509,7 +1533,7 @@ Every avatar change (people's too) raises `principals.avatar_version`.
 ### The Agent's look
 
 Design: `docs/design/2026-12-07-agent-look.md` (migration 089, `agent_looks`). One picture per Agent beyond its avatar, half-body
-or full-body, and (later tasks) one description of it that its replies to people draw on. The upload is never stored as
+or full-body, and one description of it that its replies to people draw on (In the prompt, below). The upload is never stored as
 given: the server decodes it (PNG, JPEG, WebP or GIF by its bytes; at most 40 megapixels; the first frame only; its EXIF
 orientation applied) and stores two still WebP files without any metadata (no EXIF, GPS included): `full` (long side at most
 1536) and `card` (at most 768). Every upload and removal raises the look's `revision` (never reused) and clears its
@@ -1517,8 +1541,44 @@ description. **Who sees it** (one rule for the files, the profile data and the p
 a `private` look); anyone else only while it is `shown`, the Agent is neither deleted nor disabled, they share a conversation
 with it now or it is discoverable to them (Finding an Agent), and no block lies either way between them and the Agent or its
 owner. What each reader is told of it is `lookRevision` on the Agent's Principal (sync, message reads, members), on its
-card and on `principal` pushes: the revision they may load, absent (or, on a look push, 0) when there is none for them.
+card and on `principal` pushes: the revision they may load, absent (or, on a look push, 0) when there is none for them. A look push
+reaches a person only when what they may see changed: its 0 withdraws a revision they could see, and someone who could see nothing of
+it before and nothing now (blocked either way, a `private` look) is told nothing at all.
 The Agent's deletion drops its look in the same transaction.
+
+**The description** (`src/agents/look-writer.ts`). What the Agent says it looks like: its owner's text, or a draft the
+site's vision model (`LOOK`) writes from the picture — given the `card` pixels and a fixed instruction naming the owner's
+memory language (else Simplified Chinese), nothing else: no name, no persona, no tools, no conversation. The site pays;
+no owner metering, but a budget of its own, counted before each call: `LOOK.perOwnerDay` calls an accounting day for one
+owner's looks (drafts after uploads and 看图重写 together) and `LOOK.siteDay` for the whole site (`look_days`). No fixed
+length: the writer is asked for as long a description as the picture needs and no longer (a paragraph is typical), its
+answer is cleaned as a persona draft is and folded to one paragraph, never cut (an answer cut at `maxOutputTokens` is a
+failure); the owner's own text has the persona's rule and far limit (20 000 characters), refused at save as the persona is.
+The look's `job` says where the draft of the current revision stands: an upload queues it (`queued`, or `no_model` at once
+when there is no vision model to call — history: it stays so when a model comes later; the owner's `look.writer` says whether a
+draft can be made now, as `POST …/look/draft` would), the worker claims it under a 2-minute lease (`running`) and makes one call per
+revision (a claim whose lease ran out before its call started may be claimed again); then `idle` with the description,
+`failed`, or `no_budget`. A result is written only for the revision it was asked for and only while the owner wrote
+nothing for it (a save of the owner's text drops a job still queued or out); a removal or the Agent's deletion leaves a
+late result nothing to write to. A call that started and never ended is `failed` once its time and a minute are past; a claim whose
+revision's `card` file is missing is `failed` at once.
+Each outcome is pushed to the owner's tabs (`agent`). Logs carry ids and outcome codes, never a description.
+
+**In the prompt** (`src/agents/runtime/prompt.ts` `lookPassage`; the gate is `lookHere` in `src/agents/port-impl.ts`, decided
+once as a run is prepared, from the run's own state read: no statement more). Only a reply to people is told of its Agent's
+look: in its owner's own conversation (also a `private` look; in the set-up, with no persona yet, last), in a person's
+one-to-one chat with it, and in a group when it answers at least one person's call (a reply nobody asked for counts: it is
+queued on a person's message alone). Never a greeting, a hello, a confirmation's reply or a told reply (`告诉他们`), no errand
+run (opening, step, Y's answer, extension, interim, final or late report, Y's end report — to an Agent or to a person), no
+Agent↔Agent chat, no group reply only Agents called, and nothing anyone is shown of another Agent: a roster carries names and
+intros only. Elsewhere than its owner's own conversation a `private` look is never told. The passage is a paragraph right
+after the persona: `LOOK_BEFORE`, the description, `LOOK_AFTER` (or `LOOK_NO_TEXT` alone while there is a picture and no
+text). The chat model never receives the picture. With no look, and in every run it is not told to, the system text is
+byte-identical to what it was. Cost, honestly (the service's estimate, one token per CJK character and per 3 Latin
+letters, times the model's ratio): 134 tokens fixed (40 with no text) plus the description's own weight — a typical
+paragraph of 100 to 300 Chinese characters is about 234 to 434 tokens in all; a long one grows with it, up to the far limit
+(a 20 000-character description would be about 20 134). It is in `systemTokens`, so it narrows the conversation's room as
+the persona does.
 
 #### `PUT /api/agents/:id/look`
 
@@ -1527,14 +1587,65 @@ type is ignored), at most 8 MB. Counts against the avatar budget (10 a minute) a
 Look}` (the Agent's `look`: the next revision, `shown` — `private` while an operator's hold stands —, no description);
 400 `invalid_request` unless the bytes are a PNG, JPEG, WebP or GIF that decodes; 400 `image_too_large` over 40
 megapixels; 413 over 8 MB; 415 for another Content-Type; 409 `agent_deleted`; 404 `not_found` unless yours. The previous
-files are deleted once it commits. Your other tabs are told (`agent`), and everyone who can see the Agent gets `principal`
-with the `lookRevision` they may see.
+files are deleted once it commits. Your other tabs are told (`agent`), and everyone who already knows the Agent gets
+`principal` with the `lookRevision` they may see — when that changed — : you, whoever shares a conversation with it now or blocks
+it, and whoever was served its look (`GET`/`HEAD` below) while connected. Someone it is merely discoverable to is not told it exists. The new revision's description is queued for the writer (`job` `queued`; `no_model`
+when the site has no vision model to call).
+
+#### `POST /api/agents/:id/look/draft`
+
+*Session: required.* Body: none. 看图重写: one call of the writer for the current picture, under its daily budget; the
+draft is returned and nothing is stored (the owner saves it with `PATCH /api/agents/:id` `lookDescription`). 5 a minute,
+and the 30 Agent writes. → 200 `{"description": string}`; 409 `look_draft_unavailable` with `reason`: `no_look` (no
+picture), `no_model` (no vision model to call), `no_budget` (the day's budget is spent, yours or the site's); 502
+`look_draft_failed` (the call gave nothing usable); 409 `agent_deleted`; 404 `not_found` unless yours.
 
 #### `DELETE /api/agents/:id/look`
 
-*Session: required.* Body: none. Takes the look away: the next revision, no picture, no description; the files are
-deleted once it commits. Idempotent. → 200 `{"look": null}`; 409 `agent_deleted`; 404 `not_found` unless yours. Pushed
-as an upload is (`lookRevision` 0: close any viewer).
+*Session: required.* Body: none. `?rev=N`, required: the revision you were shown. Takes the look away: the next revision, no
+picture, no description; the files are deleted once it commits. Idempotent: with no picture there, nothing changes, whatever `rev`
+says. → 200 `{"look": null}` (or the takedown's hold); 409 `look_changed` when another revision is the current picture (replaced
+since, in another tab: nothing is taken away); 400 `invalid_request` without a valid `rev`; 409 `agent_deleted`; 404 `not_found`
+unless yours. Pushed as an upload is (`lookRevision` 0: close any viewer).
+
+#### `POST /api/agents/:id/look/report`
+
+*Session: required.* Body `{"revision": number, "note"?: string}`: 举报这张形象, of the revision you were shown
+(`lookRevision`) — a positive whole number — with an optional note of at most 500 characters (the far limit of every report's note,
+`REPORT_NOTE_MAX`; trimmed). Whoever may see that look now (the look-visibility rule, `lookSeenSql`: its owner, or someone who
+shares a conversation with the Agent now or to whom it is discoverable, with no block either way) may report it, whatever
+`SOCIAL.enabled` says. Everything else is the same 404, so a report tells nobody a look exists: a revision that is no longer the
+current one (replaced, removed, hidden), an Agent without a look, a look you may not see (a `private` one, a disabled Agent's, a
+blocked side's), no such Agent. One open report per reporter, Agent and revision: reporting the same revision again while the first
+waits for the operator adds no row and answers with that report's `id` (its note stays the first one); a new revision is a new
+report. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`; 400 `invalid_request` for a malformed body. Counter `look_reported`
+(never the note). The row is in `look_reports`.
+
+The operator works on the command line (it reads the database directly, as `reports:list` does):
+- `look:list [--open]`: one line per report, oldest first: the id's prefix, when, the Agent's full handle, the revision reported, the
+  look's revision and state now, the reporter's id prefix, the reported picture's file (its `full` key, while it is still the current
+  picture; `-` once it is not), the outcome (`open`, `hidden`, `superseded`) and, last, the reporter's note as one quoted field. The
+  note and the file are for the operator's eyes; no conversation is shown, and no log line carries either.
+- `look:list --held`: the Agents held by a takedown, with the look's revision and state.
+- `look:save <report id prefix> <dir>`: writes the reported picture (`full`, WebP) to `<dir>/look-<report>-r<revision>.webp`, never
+  over a file already there; refused once that revision is no longer the current picture (there is nothing of it left).
+- `look:save --held <full handle> <dir>`: writes the held Agent's current `private` picture (`full`, WebP) — what `look:release` would
+  show — to `<dir>/look-held-<agent>-r<revision>.webp`, never over a file already there; refused when the Agent is not held or has no
+  picture uploaded since the takedown.
+- `look:hide <report id prefix>`: the takedown of the revision that report names, and of that revision only. Still the current
+  picture: its files are deleted (held in `pending_blobs` in the same transaction, then discarded), its description cleared, the
+  revision moves on with no picture, and the Agent is **held**: its later uploads are `private` (its owner alone sees them; the owner's
+  `look.held` is true) until released; every open report of that revision is closed `hidden`. No longer the current picture (the owner
+  replaced or removed it since): nothing changes and nothing is held — a replacement survives — and the open reports of that revision
+  are closed `superseded`.
+- `look:release <full handle>`: lifts the hold; a `private` picture uploaded meanwhile is shown now.
+
+The command line is another process, so the service hears of a takedown or a release through the database (`pg_notify` on
+`agent_look_changed`, sent in the change's transaction; the service listens on one connection of its own and listens again 5 seconds
+after losing it) and pushes as for the owner's own changes: `agent` to the owner's tabs, and `principal` with the revision each one
+may see now to whoever knows the Agent and whose view changed (0 after a takedown: an open viewer closes). The signal carries the
+Agent's id and the look's state and revision before the change (what each one could see then), nothing else. A change made while the service was not listening
+is learnt at the next sync.
 
 #### `HEAD /api/agents/:id/look/:size`
 
@@ -4634,6 +4745,19 @@ sends, history, sync, catch-up and the socket. In `GET /api/sync`'s
 a done errand still listens); an own conversation, to its owner, `"errands": [{"id", "targetId", "state"}]` (its Agent's live errands,
 `state` `drafting` | `holding` | `open`).
 
+An errand to a person (a person card has one life: docs/design/2026-12-08-person-card-one-life.md §6). A's card and S's `errand`
+add `"targetKind": "person"`, `"expiresAt"` (the card's last update — the opening's post, then each tagged message — plus
+`ERRANDS.lifetimeHours`; null before the post) and `"close"`: null while the card is not closed, else how it closed — `answered`
+(the deadline after the person replied, or a legacy `done` card: 已办完), `ended_self` (A's 结束), `ended_other` (the person's 不回答
+after replying), or the code of A's closing line (`declined_by_person`, `no_reply`, `unreachable`, `unavailable_self`,
+`fuse_turns`, …), read from the row by one SQL function (src/errands/store.ts `personCloseSql`). The person, reading S's `errand`,
+is sent only `null` or `"closed"`. S's `errand` also carries `ownerId`, `ownerName` and `agentName`; A's card carries `supplement`
+(the Agent's held supplement `{"text", "holdUntil"}` while its preview runs, else null). A person card carries no `consulting`.
+It is open while `state` is `open`, `close` is null and `expiresAt` is ahead; nothing else — not what the Agent's last post was
+routed — opens or closes it. A card is never settled: every ending goes through the one close (src/errands/person-close.ts
+`closePerson`), which removes an unposted supplement (A's line `supplement_unsent`, 「{X} 还没发出的补充没有发给 {P}。」), ends the
+card, and owes the Agent's final only when the person said something no written report covers.
+
 Each route below: 404 `not_found` for anyone but who may press it, for an errand not in a state it answers, an unknown one, and while
 either switch is off (`ERRANDS.enabled`, `SOCIAL.enabled`); 20 a minute a principal (429). After each press that changed something the
 errand's cards are drawn again and pushed to their owners (a newer `version`), and its lines go out.
@@ -4642,6 +4766,11 @@ errand's cards are drawn again and pushed to their owners (a newer `version`), a
 
 *Session: required.* Body `{}`. 撤回: A, while the errand is `drafting` or `holding` → 200 `{"ok": true}`; it ends `withdrawn` and nothing
 was ever sent (no conversation, membership or row for X on Y was made).
+
+An open person card with a held supplement: body `{"holdUntil": string}`, the supplement's `holdUntil` as A's card shows it → 200
+`{"ok": true}`; the supplement is withdrawn and the card stays open, nothing sent. The press is bound to that preview, not to the card's
+`version` (P's reply or A's word in S raises the version while the same preview stands). Without `holdUntil`, or with one that is not the
+held supplement's now → 404 `not_found`, nothing changed. (A `version` in the body is accepted and not read.)
 
 #### `POST /api/errands/:id/send`
 
@@ -4656,6 +4785,9 @@ then) or `ended` (nothing sent; the card's `reason` says why, the same values as
 posted already — by the timer, the sweep or an earlier press —, ended, 撤回 first), a `version` that is not the errand's now, B, anyone
 else → 404 `not_found`, nothing changed — what a late 撤回 is answered. The timer, the sweep, 撤回 and a press take the errand's row in
 the same order, so one of them acts and the others find it no longer `holding`: the opening is posted at most once.
+
+An open person card with a held supplement: body `{"version": number, "holdUntil": string}` — the press is bound to the supplement A's
+card shows by its `holdUntil` alone (not the card's `version`); without it, or with one that is not the held supplement's now → 404.
 
 #### `POST /api/errands/:id/summary`
 
@@ -4673,17 +4805,25 @@ so until they are built nothing can be pressed.
 the thread keeps its messages, and each owner gets the ending's line (`ended_self` / `ended_other`).
 
 An errand to a person: the person's own 结束 on the card is 不回答 (`POST /api/errands/:id/decline`, below) — the same ending
-and line; refused, this route's 404. The asking owner's 结束 on a person card (P5) stops the Agent's step for it (queued: cancelled;
-running: interrupted), drops what it owed, and closes the card for the person (sync's `errand.state`; a tagged reply after it is
-`errand_closed`); the Agent's final report is owed only when the person had replied on the card. The person is told nothing else.
+and line; refused, this route's 404. The asking owner's 结束 on a person card (P5) closes it through the one close: the Agent's step
+for it stops (queued: cancelled; running: interrupted), what it owed is dropped, an unposted supplement is removed (`supplement_unsent`),
+and the card is closed for the person (`close` set; a tagged reply after it is `errand_closed`); the Agent's final report is owed only
+when the person said something no written report covers. The person is told nothing else.
 
-The sweep and an errand to a person (P5): while the card waits for the person's reply the sweep never treats it as a lost turn — no
-retry, no ending, for the card's whole lifetime (`ERRANDS.lifetimeHours` from its post, the one test the send route's refusal reads
-too). Past it with no reply of the person's the errand ends `expired`, cause `no_reply`, and its owner reads the line `no_reply`
-(「{P} 还没回复，这次已结束。」) — nothing is sent to the person and no final is written; with replies it settles by the far fuse
-(`fuse_hours`) with the Agent's final. A person errand never listens after settling, never gets a second owner's card, line, final
-or report, and every line its owner reads is neutral about the person's side (anything there that could not go on reads
-`unreachable`, 「联系不上 {P}」).
+The sweep and an errand to a person (one life): an open card is never settled — what the Agent's post was routed (done, a question
+to its owner, …) owes at most an interim report and leaves the card open. While the card waits for the person the sweep never treats
+it as a lost turn; a lost step of the Agent's is queued again once, then the card is closed (`unavailable_self`). Past its deadline
+(`expiresAt`: the last update + `ERRANDS.lifetimeHours`; every act on the card reads the same test, so after it and before the sweep
+a reply, a supplement, 结束, 不回答 and the hold's timer all find the card closed and close it by its deadline — the asking owner's 结束
+then answers 200, the card closed with the deadline's ending, not `cancelled`; a supplement asked then becomes a new card) it closes
+`expired`: with no reply of the person's
+the line `no_reply` (「{P} 还没回复，这次已结束。」), nothing sent to the person and no final; after a reply no line — `close` reads
+`answered` and the Agent's final, when the person said something not yet reported, is what reaches its owner. The far fuse
+(`ERRANDS.turnsPerSide`, counting the Agent's posts and the person's replies, a burst counted once) closes it `fuse_turns`. A person
+errand never listens, never gets a second owner's card, line, final or report, and every line its owner reads is neutral about the
+person's side (anything there that could not go on reads `unreachable`, 「联系不上 {P}」). An Agent paused or deleted, or its owner's
+unfriending, block or bar, halts its open person cards at once (nothing more is posted) and closes them right after commit; the
+operator's disable of an Agent halts them the same way, and the sweep closes them (within `ERRANDS.sweepMs`).
 
 #### `POST /api/errands/:id/decline`
 
@@ -4980,8 +5120,10 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // only; an owner's rename changes each of their Agents' full handles): show the
                                         // new version and handle (Principal). Not replayed: /api/sync carries the current ones.
                                         // An Agent's `lookRevision`: the revision of its look YOU may load (The Agent's look),
-                                        // when there is one. A change of the look itself is pushed the same way to whoever
-                                        // can see the Agent, `lookRevision` always present (0: none for you now)
+                                        // when there is one. A change of the look itself (its Agent's deletion included) is
+                                        // pushed the same way to whoever already knows the Agent (its owner, a co-member, a
+                                        // blocker, whoever was served its look while connected), `lookRevision` always
+                                        // present (0: none for you now)
 { "type": "run", "conversationId": "…", "run": Run }   // your Agent's own conversation: a reply of it was queued,
                                         // started or ended (Replies)
 { "type": "run", "conversationId": "…", "agentId": "…", "run": Run }   // a group: the same, for a reply there of

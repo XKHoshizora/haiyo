@@ -21,8 +21,14 @@ export function abandonedAfterMs(config: { uploadTotalTimeoutMs: number }): numb
   return config.uploadTotalTimeoutMs + PENDING_BLOB_GRACE_MS;
 }
 
+/**
+ * What happened to a held blob that did not go as planned, as a fixed code: the only thing logged besides the key. Never the error
+ * itself — a storage error's message and stack can carry the store's path (L1 fix round, finding 6).
+ */
+export type BlobOutcome = "blob_delete_failed" | "record_release_failed" | "blob_sweep_failed" | "referenced_kept";
+
 export interface BlobLog {
-  error(details: { err: unknown; key: string }, msg: string): void;
+  error(details: { key: string; outcome: BlobOutcome }, msg: string): void;
 }
 
 /** Records `key` as possibly unreferenced. Call (outside a transaction, or inside one that commits) before writing it. */
@@ -46,14 +52,14 @@ export async function releaseBlob(t: Tx, key: string): Promise<void> {
 export async function discardBlob(deps: { db: Queryable; blobs: BlobStore }, key: string, log: BlobLog): Promise<void> {
   try {
     await deps.blobs.delete(key);
-  } catch (err) {
-    log.error({ err, key }, "could not delete an unused blob; the sweep will retry it");
+  } catch {
+    log.error({ key, outcome: "blob_delete_failed" }, "could not delete an unused blob; the sweep will retry it");
     return;
   }
   try {
     await deps.db.query("delete from pending_blobs where key = $1", [key]);
-  } catch (err) {
-    log.error({ err, key }, "could not release the record of a deleted blob; the sweep will drop it");
+  } catch {
+    log.error({ key, outcome: "record_release_failed" }, "could not release the record of a deleted blob; the sweep will drop it");
   }
 }
 
@@ -96,12 +102,12 @@ export async function sweepPendingBlobs(
         if (!row) return false; // released meanwhile, or another sweep has it
         if (!row.referenced) await deps.blobs.delete(key);
         await t.query("delete from pending_blobs where key = $1", [key]);
-        if (row.referenced) log.error({ err: null, key }, "a held blob is referenced; dropped its record and kept the blob");
+        if (row.referenced) log.error({ key, outcome: "referenced_kept" }, "a held blob is referenced; dropped its record and kept the blob");
         return !row.referenced;
       });
       if (deleted) swept++;
-    } catch (err) {
-      log.error({ err, key }, "blob sweep: could not delete; it stays held and is retried next time");
+    } catch {
+      log.error({ key, outcome: "blob_sweep_failed" }, "blob sweep: could not delete; it stays held and is retried next time");
     }
   }
   return swept;

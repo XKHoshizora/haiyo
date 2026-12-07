@@ -4,7 +4,8 @@ import { z } from "zod";
 import { actOnTriggered, afterWaiting, maybeTrigger, noneTriggered, type Triggered } from "../agents/runs.ts";
 import { toPersonBuilt } from "../errands/built.ts";
 import type { PostDeps } from "../errands/opening.ts";
-import { afterSuperseded, closeBesideTarget, endPersonUnreachable, errandClosed, personSend, type PersonSend } from "../errands/person-thread.ts";
+import { closePersonNow } from "../errands/person-close.ts";
+import { errandClosed, personSend, type PersonSend } from "../errands/person-thread.ts";
 import { albumsUnavailable, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { hasVisibleText, messageText, positiveInt, positiveIntString, searchTerm, uuidParam } from "../schemas.ts";
@@ -89,7 +90,7 @@ export function registerMessageRoutes(app: FastifyInstance): void {
   const api = app.withTypeProvider<ZodTypeProvider>();
 
   const sendLimit = perPrincipalLimit(app, 120);
-  /** What ending a person errand's card needs (errands/person-thread.ts `endPersonUnreachable`), from the app. */
+  /** What closing a person errand's card needs (errands/person-close.ts `closePersonNow`), from the app. */
   const errandPostDeps = (): PostDeps => ({
     db,
     config,
@@ -145,24 +146,15 @@ export function registerMessageRoutes(app: FastifyInstance): void {
         return { ...sent, wire: rendered, triggered, thread };
       });
     } catch (err) {
+      // (One life: a reply refused because the card is due to close — its deadline, its way, X's side, a switch — closes it now, in a
+      // transaction of its own after the rollback, as R-open says then.)
       const lost = (gate as PersonSend | null)?.lost() ?? null;
-      if (lost !== null) await endPersonUnreachable(errandPostDeps(), lost);
-      // (Task R3 A3: P answered a card whose place another card of A's, in another S, has taken — the older settled cards closed now.)
-      const superseded = (gate as PersonSend | null)?.superseded() ?? null;
-      if (superseded !== null) {
-        const n = await closeBesideTarget(errandPostDeps(), superseded);
-        if (n > 0) req.log.info({ metric: "errand_person_superseded", at: "reply_refused", n }, "older person cards closed beside the reply target");
-      }
+      if (lost !== null) await closePersonNow(errandPostDeps(), lost);
       throw err;
     }
     const { message, duplicate, wire, triggered, lock, thread } = sentAll;
     // (H: a card whose turns changed — P's reply, A's interjection — is delivered again: its version was raised and its push marked.)
     if (thread !== null && (thread.queued !== null || thread.changed)) app.deps.errands.afterCommit(thread.errandId, thread.queued ? { queued: thread.queued } : {});
-    // (Task R3 A3: settled cards of A's to P closed at this reply — the reply target is a newer one — counted, their cards drawn again.)
-    if (thread !== null && thread.superseded.length > 0) {
-      req.log.info({ metric: "errand_person_superseded", at: "reply", n: thread.superseded.length }, "older person cards closed beside the reply target");
-      await afterSuperseded(errandPostDeps(), thread.superseded);
-    }
     if (!duplicate) conversations.publish({ messages: [message, ...triggered.notices], conversations: [] }, req.log);
     // (The message itself, published now, is rendered for its sender with what was refused: it is not pushed to them again.)
     const own = { ...triggered, refused: triggered.refused.filter((r) => !(r.conversationId === message.conversationId && r.seq === message.seq)) };

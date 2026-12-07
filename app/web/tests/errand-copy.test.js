@@ -71,6 +71,22 @@ describe("errandCopy", () => {
     expect(copy.lineText("declined_by_person", NAMES)).toBe("小米 没有回答。");
     expect(copy.lineText("no_reply", NAMES)).toBe("小米 还没回复，这次已结束。");
     expect(copy.lineText("surprise", NAMES)).toBe("托办有了新进展");
+    // (One life §4: the line a close writes when it removed X's unsent supplement — the service's sentence, read above as well.)
+    expect(copy.lineText("supplement_unsent", NAMES)).toBe("小林 还没发出的补充没有发给 小米。");
+  });
+
+  test("one life §6: a closed card to a friend says how it closed, from the wire's `close` alone", () => {
+    const n = { x: "小助", y: "小周" };
+    expect(copy.personClosedText("answered", n)).toBe("已办完");
+    expect(copy.personClosedText("answered", n, true)).toBe("已办完。");
+    expect(copy.personClosedText("ended_other", n)).toBe("小周 结束了这次提问。");
+    expect(copy.personClosedText("ended_other", n, true)).toBe("小周 结束了这次提问。");
+    expect(copy.personEndedOther(n)).toBe("小周 结束了这次提问。");
+    for (const code of ["ended_self", "declined_by_person", "no_reply", "unreachable", "supplement_unsent"]) {
+      expect([code, copy.personClosedText(code, n)]).toEqual([code, copy.lineText(code, n)]);
+    }
+    // (P's value, an unknown code, or none: the plain ended words.)
+    for (const close of ["closed", "surprise", null, undefined]) expect(copy.personClosedText(close, n)).toBe("这次已结束。");
   });
 
   test("an errand to a person: the question card, the chip and A's card for a friend say the design's words (Revision 2)", () => {

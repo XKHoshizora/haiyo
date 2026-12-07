@@ -32,9 +32,12 @@ import {
   stagedOf,
   unstageItem,
   applyAgent,
+  applyAgentLook,
   applyAgents,
   applyExternal,
   applyGone,
+  applyLooks,
+  searchedEntries,
   applyGroupRun,
   applyModels,
   applyMyHandle,
@@ -1433,6 +1436,34 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       attempt(() => api.uploadAgentAvatar(agentId, file), agentWrite("avatar", agentId, () => setModel(bumpAvatar(getModel(), 0, agentId)))),
     /** body: {name, intro?, field?, model} → value: {persona}, for the persona box (nothing is stored). */
     draftPersona: (body) => attempt(() => api.draftPersona(body), { text: agentText("draft") }),
+    /**
+     * The Agent's new look (形象, design 2026-12-07 §3): the picture as the page made it (`shrinkLook`), its sending told to
+     * `onProgress(fraction)` → value: the look; the Agent's record and its look's revision follow at once (the pushes say the same).
+     */
+    uploadAgentLook: (agentId, file, onProgress) =>
+      attempt(() => api.putAgentLook(agentId, file, { onProgress }), {
+        ...agentWrite("look", agentId, (look) => setModel(applyAgentLook(getModel(), agentId, look))),
+        map: (answer) => answer?.look ?? null,
+      }),
+    /**
+     * Takes the look shown (`revision`) away (its files and its description go at once) → value: what the record's look is now (null, or a
+     * takedown's hold). Replaced elsewhere since: 409 look_changed, nothing taken away, and the Agent read again (the new picture shown).
+     */
+    removeAgentLook: (agentId, revision) =>
+      attempt(() => api.deleteAgentLook(agentId, revision), {
+        ...agentWrite("lookRemove", agentId, (look) => setModel(applyAgentLook(getModel(), agentId, look))),
+        map: (answer) => answer?.look ?? null,
+      }),
+    /**
+     * 看图重写 → value: the new description (nothing is stored: the form saves it). A refusal's `error.reason` says why (no_look | no_model
+     * | no_budget); the Agent is fetched again then, so its look's state is the service's.
+     */
+    draftAgentLook: (agentId) =>
+      attempt(() => api.draftAgentLook(agentId), {
+        map: (answer) => (typeof answer?.description === "string" ? answer.description : null),
+        text: agentText("lookDraft"),
+        onFail: staleAgent(agentId),
+      }),
     /** edits: optional {persona?, intro?, field?}. On success the Agent is kept and the card reads confirmed. */
     confirmProposal: (agentId, proposalId, edits) =>
       attempt(
@@ -1790,10 +1821,13 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // Agent social (lane A, lane B): thin on purpose: the route's answer, or its error as it came (a 401 signs out). What a page
     // keeps of it is the page's: nothing is held here, and none is called while the site's switch is off (state.social.enabled).
     listAgentContacts: () => call(() => api.listAgentContacts()),
-    /** Finding people and Agents: my circle by a fragment; `exact: true` also the exact account name (routes.js `searchPrincipals`). */
-    searchPrincipals: (q, options) => call(() => api.searchPrincipals(q, options)),
-    /** An Agent's card by its id (a group's member, a share link): 404 when it is not to be found by me, whatever the reason. */
-    agentCard: (agentId) => call(() => api.agentCard(agentId)),
+    /**
+     * Finding people and Agents: my circle by a fragment; `exact: true` also the exact account name (routes.js `searchPrincipals`). The
+     * looks of the Agents it names are kept (their cards show them).
+     */
+    searchPrincipals: (q, options) => call(() => api.searchPrincipals(q, options), (answer) => setModel(applyLooks(getModel(), searchedEntries(answer)))),
+    /** An Agent's card by its id (a group's member, a share link): 404 when it is not to be found by me, whatever the reason. Its look is kept. */
+    agentCard: (agentId) => call(() => api.agentCard(agentId), (card) => setModel(applyLooks(getModel(), [card]))),
     // (What these change reaches the held `agentContacts` through the `social` fetch they ask for: nothing is kept here.)
     addAgentContact: (agentId) => call(() => api.addAgentContact(agentId), () => request({ social: true, sync: true })),
     approveAgentContact: (agentId, subjectId) => call(() => api.approveAgentContact(agentId, subjectId), () => request({ social: true, sync: true })),
@@ -1804,6 +1838,22 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     putBar: (personId) => call(() => api.putBar(realId(personId)), () => request({ social: true, sync: true })),
     deleteBar: (personId) => call(() => api.deleteBar(realId(personId)), () => request({ social: true })),
     reportAgent: (body) => call(() => api.reportAgent(body)),
+    /**
+     * 举报这张形象 (design 2026-12-07 §5): the revision shown, and a note when one was written. Not Agent social's: it is offered whether
+     * the site's switch is on or off.
+     */
+    reportAgentLook: (agentId, revision, note) => call(() => api.reportAgentLook(agentId, { revision, ...(note ? { note } : {}) })),
+    /**
+     * Whether the look an open viewer shows is still mine to see (asked again after a reconnect: the pushes sent while away were missed) →
+     * true, false (replaced, taken away, no longer mine), or null when that cannot be known now. Never throws.
+     */
+    lookStillShown: async (agentId, revision) => {
+      try {
+        return await api.lookStillShown(agentId, revision);
+      } catch {
+        return null;
+      }
+    },
     answerPersonaFact: (agentId, seq, move) => call(() => api.answerPersonaFact(agentId, seq, move)),
     // The people it names (who used my Agents today, whom I stopped) join the model: each is then a person the pages can draw by id,
     // a friend or not (the use page links to their profile, where 停止往来 lives).
@@ -1823,7 +1873,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     putOthersLimits: (body) => call(() => api.putOthersLimits(body)),
     seenOthersNotice: () => call(() => api.seenOthersNotice()),
     // Errands (托办, Step 0): thin, as the social ones are. Each route answers 404 until errands are built; nothing calls these yet.
-    withdrawErrand: (errandId) => call(() => api.withdrawErrand(errandId)),
+    // (`holdUntil`: a held supplement's window as shown — the preview its 撤回 is bound to; an opening's 撤回 passes none.)
+    withdrawErrand: (errandId, holdUntil) => call(() => (holdUntil === undefined ? api.withdrawErrand(errandId) : api.withdrawErrand(errandId, holdUntil))),
     endErrand: (errandId) => call(() => api.endErrand(errandId)),
     declineErrand,
     undoDecline,
@@ -1836,11 +1887,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /**
      * 立即发送 on A's held card (`seq` in `conversationId`; `version` the card version it shows): the answer's card (A's card now) is put in
      * place of the copy held at once (`applyMessageUpdate`: never over a newer copy), before the service's re-publish arrives. Resolves
-     * the answer ({ outcome, card }).
+     * the answer ({ outcome, card }). On a held supplement `holdUntil` is its window as shown (the press is bound to it, review #1).
      */
-    sendErrandNow: (conversationId, seq, errandId, version) =>
+    sendErrandNow: (conversationId, seq, errandId, version, holdUntil) =>
       call(
-        () => api.sendErrandNow(errandId, version),
+        () => (holdUntil === undefined ? api.sendErrandNow(errandId, version) : api.sendErrandNow(errandId, version, holdUntil)),
         (res) => {
           if (!res?.card || typeof res.card !== "object") return;
           const model = getModel();

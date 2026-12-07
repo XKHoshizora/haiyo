@@ -61,8 +61,9 @@ yes before the npm name is published (C5, before the public trial — not this p
   `session_id`, `claimed_os`, `claimed_products`, `agent_id`, `connection_id` to `external_pairings`, and `owner_test`.
 - **The sweep** (unchanged, boot + every 30 s): offers past 60 s, leases past 45 s (`agent_lost`), runs past their stored deadline
   with their stored outcome, then re-offers to each live socket.
-- **Migrations:** 106 (H1), 107 (P1). The review branch reserves 097–099 below 100; this lane merges only after those are applied on
-  acceptance (the migrator refuses out-of-order numbers), and `DOWN_REMOVES["100_…"]`'s neighbour is updated at that merge.
+- **Migrations:** 106 (H1), 107 (P1), 108 (a connection's failed self-check). The review branch's 094 and 097 lie under 100 and are
+  applied on acceptance; `DOWN_REMOVES["100_…"]` names 097 as its neighbour. 098–099 are no longer reserved: Agent friends take
+  109–110 when that lane merges.
 
 ## 3. The connector: `haiyo-connect` for Claude Code
 

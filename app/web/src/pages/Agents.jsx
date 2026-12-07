@@ -19,6 +19,7 @@ import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MemoryHearsay } from "./MemoryHearsay.jsx";
 import { AgentOthersTab } from "./AgentOthers.jsx";
 import { CONNECT_COPY, CONNECT_ROUTES, PairingStep, RestartLine } from "./ConnectAgent.jsx";
+import { AgentLook } from "./LookPicture.jsx";
 import { Plus, ChevronLeft, Pencil, Pause, Play, Trash2 } from "../icons.js";
 
 const groupMentionsLabel = (agent) => (GROUP_MENTIONS.find(([id]) => id === agent.groupMentions) ?? GROUP_MENTIONS[0])[1];
@@ -658,6 +659,21 @@ function AgentMemory({ agent }) {
   );
 }
 
+/**
+ * The 资料 tab's intro and rows, with the Agent's look (形象, design 2026-12-07 §3) beside them when it has one: card size, 240px wide on a
+ * wide page, above them and at most 280px tall on a phone; it opens large. Without a look they are drawn exactly as before.
+ */
+function ProfileWithLook({ agent, children }) {
+  const revision = agent.look?.picture ? agent.look.revision : 0;
+  if (revision === 0) return children;
+  return (
+    <div className="look-beside">
+      <AgentLook agentId={agent.id} name={agent.name} revision={revision} mine />
+      <div>{children}</div>
+    </div>
+  );
+}
+
 function DeleteModal({ agent, onClose }) {
   const { actions, dispatch } = useStore();
   const { busy, run } = useAction();
@@ -820,27 +836,29 @@ function AgentDetail({ agent }) {
             )}
             {tab === "profile" && (
               <>
-                <p className="lead">{agent.intro || "还没有简介。"}</p>
-                <KV
-                  rows={[
-                    ["主人", "你（不可修改）"],
-                    ["擅长领域", agent.field || "未填写"],
-                    // (An external Agent: its owner's own product replies — no model, level or proactive reply of the site's; §2.1, §9.)
-                    ...(external
-                      ? [["回复", `你自己的 ${external.productLabel}`]]
-                      : [
-                          ["模型", <><LabLogo lab={modelLab(state, agent.model)} size={16} />{modelLabel(state, agent.model) ?? "未选择"}{agent.model && !agent.modelUsable && <Reason>{MODEL_GONE.sentence}</Reason>}</>],
-                          ["思考程度", levelLabel(agentLevel(state, agent))],
-                        ]),
-                    ["人格文档", agent.persona ? excerpt(agent.persona) : "未填写（会先在会话里问你几个问题）"],
-                    ["私聊回复方式", agent.privateReply],
-                    [groupMentionsQuestion(agent.name), groupMentionsLabel(agent)],
-                    ["一次接话最多花费", `${formatPoints(agent.chainBudget ?? CHAIN_BUDGET_DEFAULT)} 点`],
-                    ...(external ? [] : othersRows(thinks ? agentLevel(state, agent, agent.othersReasoning) : null)),
-                    ...(external ? [] : proactiveRows(agent, thinks ? agentLevel(state, agent, agent.proactiveReasoning) : null)),
-                    ...appellationRows(agent),
-                  ]}
-                />
+                <ProfileWithLook agent={agent}>
+                  <p className="lead">{agent.intro || "还没有简介。"}</p>
+                  <KV
+                    rows={[
+                      ["主人", "你（不可修改）"],
+                      ["擅长领域", agent.field || "未填写"],
+                      // (An external Agent: its owner's own product replies — no model, level or proactive reply of the site's; §2.1, §9.)
+                      ...(external
+                        ? [["回复", `你自己的 ${external.productLabel}`]]
+                        : [
+                            ["模型", <><LabLogo lab={modelLab(state, agent.model)} size={16} />{modelLabel(state, agent.model) ?? "未选择"}{agent.model && !agent.modelUsable && <Reason>{MODEL_GONE.sentence}</Reason>}</>],
+                            ["思考程度", levelLabel(agentLevel(state, agent))],
+                          ]),
+                      ["人格文档", agent.persona ? excerpt(agent.persona) : "未填写（会先在会话里问你几个问题）"],
+                      ["私聊回复方式", agent.privateReply],
+                      [groupMentionsQuestion(agent.name), groupMentionsLabel(agent)],
+                      ["一次接话最多花费", `${formatPoints(agent.chainBudget ?? CHAIN_BUDGET_DEFAULT)} 点`],
+                      ...(external ? [] : othersRows(thinks ? agentLevel(state, agent, agent.othersReasoning) : null)),
+                      ...(external ? [] : proactiveRows(agent, thinks ? agentLevel(state, agent, agent.proactiveReasoning) : null)),
+                      ...appellationRows(agent),
+                    ]}
+                  />
+                </ProfileWithLook>
                 {/* (Keyed by the Agent: nothing open on one Agent's card is carried to another's — fix round 1, finding 3.) */}
                 {external && <ConnectionCard key={agent.id} agent={agent} />}
                 <Reason>人格文档只影响回复的方式，不授予任何权限。</Reason>

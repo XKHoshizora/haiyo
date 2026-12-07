@@ -93,11 +93,8 @@ describe("opening", () => {
     const download = dialog.getByRole("link", { name: "下载 照片3.png" });
     expect(download.getAttribute("href")).toBe(`/api/attachments/${idOf(3)}`);
     expect(download.getAttribute("download")).toBe("照片3.png");
-    const original = dialog.getByRole("link", { name: "在新标签页打开大图" });
-    expect(original.getAttribute("target")).toBe("_blank");
-    expect(original.getAttribute("rel")).toContain("noopener");
-    // The address ends in the file's name, so the tab is titled with it and a saved file is called by it (not by the id).
-    expect(original.getAttribute("href")).toBe(`/api/attachments/${idOf(3)}/${encodeURIComponent("照片3.png")}`);
+    // No "open in a new tab": the viewer already shows the picture, and 下载 saves it (owner, 2026-12-07).
+    expect(dialog.queryByRole("link", { name: /新标签页/ })).toBeNull();
     expect(dialog.getByRole("button", { name: "上一张" })).toBeTruthy();
     expect(dialog.getByRole("button", { name: "下一张" })).toBeTruthy();
   });

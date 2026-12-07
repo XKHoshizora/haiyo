@@ -33,14 +33,14 @@ export async function runSweep(
     deps,
     olderThanMinutes,
     {
-      error: ({ err, attachmentId }, msg) => log.error({ err, attachmentId }, msg),
+      error: (details, msg) => log.error(details, msg),
     },
     o,
   );
   // Also blobs no row came to reference: refused uploads whose delete failed, uploads cut off or
   // interrupted by a crash, replaced avatars. Only once they are past the upload deadline.
   const abandoned = await sweepPendingBlobs(deps, abandonedAfterMs(config), {
-    error: ({ err, key }, msg) => log.error({ err, key }, msg),
+    error: ({ key, outcome }, msg) => log.error({ key, outcome }, msg),
   });
   return { unsent, abandoned };
 }

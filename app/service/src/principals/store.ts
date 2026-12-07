@@ -175,13 +175,21 @@ export async function findAgentByHandle(q: Queryable, handle: string, viewerId: 
  * them (`discoverableSql`, the switch on). SQL boolean over `p`, a `principals` alias; `viewer` a SQL expression.
  */
 export const agentSeenSql = (p: string, viewer: string, config: Pick<Config, "social">): string =>
+  `(${agentKnownSql(p, viewer)}
+    or ${discoverableSql({ agent: `${p}.id`, viewer, socialOn: config.social.enabled ? "true" : "false" })})`;
+
+/**
+ * `agentSeenSql` without discovery: `viewer` already knows the Agent — it is theirs, it shares a conversation with them now, or they
+ * block it. Whom a change of the Agent may be told to unasked (`Hub.pushLookChanged`): being discoverable to someone is no reason to
+ * tell them it exists.
+ */
+export const agentKnownSql = (p: string, viewer: string): string =>
   `(${p}.owner_id = ${viewer}
     or exists (select 1 from memberships them
                  join memberships me on me.conversation_id = them.conversation_id
                                     and me.principal_id = ${viewer} and me.left_seq is null
                 where them.principal_id = ${p}.id and them.left_seq is null)
-    or exists (select 1 from blocks mine where mine.blocker_id = ${viewer} and mine.blocked_id = ${p}.id)
-    or ${discoverableSql({ agent: `${p}.id`, viewer, socialOn: config.social.enabled ? "true" : "false" })})`;
+    or exists (select 1 from blocks mine where mine.blocker_id = ${viewer} and mine.blocked_id = ${p}.id))`;
 
 /**
  * Whose avatar `viewerId` may load by id: any person's, and an Agent's only when the viewer can see it (`agentSeenSql`: owns it,

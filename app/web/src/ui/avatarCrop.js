@@ -328,6 +328,40 @@ export function imageSize(bytes) {
   return null;
 }
 
+// ───────── an Agent's look (形象): the courtesy shrink before it is sent (design 2026-12-07 §3)
+
+/**
+ * The long side a look is sent at, at most: what our iOS shell's picker is asked for (`photo.pick` `maxPixel`, design §3), above the
+ * service's largest kept size (1536, its `full`) — so the service's own re-encode, never this one, decides what anybody sees.
+ */
+export const LOOK_SIDE = 2048;
+/** What the service takes as a look (413 `too_large` above it): what is sent must fit. */
+export const MAX_LOOK_BYTES = 8 * 1024 * 1024;
+
+/** The kind of picture its first bytes say (the service's own sniff takes these four), or null for anything else. */
+export function pictureKind(bytes) {
+  const n = bytes.length;
+  const ascii = (at, text) => at + text.length <= n && [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0));
+  if (n >= 8 && bytes[0] === 0x89 && ascii(1, "PNG")) return "png";
+  if (n >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "jpeg";
+  if (ascii(0, "GIF87a") || ascii(0, "GIF89a")) return "gif";
+  if (ascii(0, "RIFF") && ascii(8, "WEBP")) return "webp";
+  return null;
+}
+
+/**
+ * How a picked picture goes out as a look. `{as: "picked"}`: as it is — a PNG, JPEG, WebP or GIF (`kind`, by its header) whose long side
+ * (`size`, from the header) is within LOOK_SIDE and whose `bytes` fit MAX_LOOK_BYTES: shrinking it would gain nothing and could lose its
+ * transparency or quality. Otherwise `{as: "shrunk", side: LOOK_SIDE, types}`: drawn again at most LOOK_SIDE on its long side and encoded
+ * in the first of `types` that fits — WebP, then PNG for a kind that can be transparent (a browser without a WebP encoder: Safari), then
+ * JPEG (on white).
+ */
+export function lookShrinkPlan({ size, bytes, kind }) {
+  if (kind && size && Math.max(size.width, size.height) <= LOOK_SIDE && bytes <= MAX_LOOK_BYTES) return { as: "picked" };
+  const clear = kind === "png" || kind === "webp" || kind === "gif";
+  return { as: "shrunk", side: LOOK_SIDE, types: clear ? ["image/webp", "image/png", "image/jpeg"] : ["image/webp", "image/jpeg"] };
+}
+
 /** The short side a decode needs at most: 512 pixels at the highest zoom. More is never seen in the saved picture. */
 export const DECODE_SHORT_SIDE = OUTPUT_SIZE * MAX_ZOOM;
 

@@ -75,10 +75,11 @@ describe("087: a person errand's held supplement", () => {
   });
 
   it("Down REFUSES while a supplement is held on an open errand — nothing changed; once its errand ended it drops what Up added; Up again gives the same", async () => {
-    const id = await passedExtension("down");
-    await hold(id);
     try {
+      // (The later migrations are taken back first: 097's Down refuses while a person card is open.)
       await undoAfter(url, NAME);
+      const id = await passedExtension("down");
+      await hold(id);
       await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/087 Down refused: 1 held supplement/);
       expect(await last()).toBe(NAME);
       expect(await picture()).toEqual(UP);

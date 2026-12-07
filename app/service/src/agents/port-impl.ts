@@ -70,7 +70,7 @@ import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
 import { GENERATE_IMAGE, type DrawScope, type PictureNote } from "./tools/image.ts";
 import { ledgerOn } from "../images/settings.ts";
 import { albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type StoredMessage } from "../messages/model.ts";
-import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
+import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, writtenSince, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
 import { citedFields, openingText, postAsAgent, postPictureAlone, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
 import { mayPropose } from "./persona.ts";
@@ -97,7 +97,7 @@ import {
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
 import { TEST_TURN } from "./runtime/prompt.ts";
-import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
+import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, lookPassage, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
@@ -142,6 +142,7 @@ import { closingLine, closingOf, endCancelled, fuseMet, pastLifetime, takeFinals
 import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { stepCovered } from "../errands/limits.ts";
+import { closePerson, personOpen } from "../errands/person-close.ts";
 import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, personSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
 import { onSnapshot } from "../db.ts";
@@ -447,6 +448,12 @@ interface RunState {
    * statement more, no lock more), through `to_jsonb`, so that it is null on a schema without the column rather than an error.
    */
   hearer_zone: string | null;
+  /**
+   * The Agent's look (task L3; agents/look-store.ts): its state and description, null with no picture (no row, or state `none`). Read by
+   * the begin's state read alone (`LOOK_STATE`: no statement more, no lock more), absent from every other; whether its reply is told of it
+   * is `lookHere`'s.
+   */
+  look?: { state: "private" | "shown"; description: string } | null;
 }
 const RUN_STATE =
   "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, confirms, retry_of, auto_attempt, progressed, " +
@@ -454,6 +461,34 @@ const RUN_STATE =
   "case when auto_attempt > 0 then (select o.created_at from agent_runs o where o.id = agent_runs.retry_of) end as original_at, " +
   "coalesce((select sc.type = 'agent_social' from conversations sc where sc.id = agent_runs.conversation_id), false) as social, " +
   "(select to_jsonb(za) ->> 'time_zone' from accounts za where za.principal_id = coalesce(agent_runs.caller_id, agent_runs.owner_id)) as hearer_zone";
+/**
+ * The look's column (task L3), read by the begin's state read alone (`lockRun`'s `withLook`): every other read of a run's state — its
+ * end, recovery, the sweep — reads exactly what it read before, also on a schema older than 089's `agent_looks` (errands-m2-084.test.ts
+ * runs recovery on 084's).
+ */
+const LOOK_STATE =
+  ", (select jsonb_build_object('state', lk.state, 'description', lk.description) from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> 'none') as look";
+
+/**
+ * Whether a reply is told of its Agent's look (task L3; design docs/design/2026-12-07-agent-look.md §4, with the controller's ruling of
+ * 2026-12-07), decided once at its preparation: ONLY a human-facing reply — its owner's own conversation, a person's one-to-one chat with
+ * it, a group reply that answers at least one person's call (`triggered_by` is `human` while any is left: runs.ts; a reply nobody asked
+ * for is queued on a person's message alone). Never a greeting, a hello or a confirmation's reply (nobody asked anything), a told reply
+ * (its owner's tell, answering no one), any errand run (its row names an errand: opening, step, answer, extension, report, end report —
+ * whose own plans never read it either), an Agent↔Agent chat, nor a group reply only Agents called. A `private` look (a held Agent's
+ * upload) is its owner's alone: their own conversation only. Nothing of another Agent's look is ever read.
+ */
+function lookHere(
+  state: Pick<RunState, "look" | "errand_id" | "greets" | "confirms" | "told" | "triggered_by">,
+  place: "own" | "group" | "social",
+  told: boolean,
+  other: "human" | "agent" | null,
+): boolean {
+  if (state.look == null || state.errand_id !== null || state.greets || state.confirms || state.told || told) return false;
+  if (place === "own") return true;
+  if (state.look.state !== "shown") return false;
+  return place === "group" ? state.triggered_by === "human" : other === "human";
+}
 
 /**
  * What a social reply was shown of its owner's notes, written with its admission (null when empty, also over an earlier attempt's): the
@@ -1605,12 +1640,13 @@ export class DbAgentPort implements AgentPort {
     run: RunTicket,
     open: "running" | "queued" = "running",
     standing: ((agentId: string) => string) | undefined = (this.deps.config as WithExternal).external?.standingSql,
+    withLook = false,
   ): Promise<{ agent: AgentRow & WithStanding; state: RunState & Partial<RunIdentity>; errand: ErrandRow | null }> {
     const agent = await lockAgent(t, run.agentId, run.conversationId, standing);
     await this.lockThread(t, run);
     const errand = await this.errandOf(t, run);
     // (An external run, `queued`: its row's identity read with it, for `ticketIsRow`. An in-site run's statement is as it always was.)
-    const state = await t.query<RunState & Partial<RunIdentity>>(`select ${RUN_STATE}${open === "queued" ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`, [run.id]);
+    const state = await t.query<RunState & Partial<RunIdentity>>(`select ${RUN_STATE}${withLook ? LOOK_STATE : ""}${open === "queued" ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`, [run.id]);
     // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here. (An external
     // run's plan, `planRun`, locks it `queued`: the worker never claims it.)
     if (state.rows[0]?.status !== open) throw new RunNotRunning(run.id, state.rows[0]?.status ?? null);
@@ -1653,6 +1689,18 @@ export class DbAgentPort implements AgentPort {
    * `ended`: what that ending did, for after commit (`afterErrand`).
    */
   private async errandAdmits(t: Tx, run: RunTicket, state: RunState, errand: ErrandRow | null, read: boolean): Promise<{ end: RunEnd; ended: ErrandNext | null } | null> {
+    // One life (§1): work on an OPEN person card in its S (a step, a supplement, an interim) is admitted only while R-open says so — a
+    // halted card admits nothing; one due to close (its deadline, P's way, X's side, a switch) is closed here, under the run's locks (S,
+    // X, the errand), through `closePerson`. (A final runs on a closed card: never asked.)
+    if (errand !== null && isPerson(errand) && errand.state === "open" && errand.conversationId === run.conversationId) {
+      const open = await personOpen(t, errand, Date.now(), this.deps);
+      if (open !== "ok") {
+        await t.query("update agent_runs set interrupted = coalesce(interrupted, 'errand_ended') where id = $1", [run.id]);
+        const closed = "close" in open ? await closePerson(t, errand, open.close, this.deps.built ? { built: this.deps.built } : {}) : null;
+        this.deps.log.info({ metric: "errand_access_ended", at: "begin", why: "closed" }, "errand run: refused at its begin; the person card is closed");
+        return { end: { status: "cancelled", error: "errand_ended" }, ended: closed === null ? null : { errandId: errand.id, ended: closed.ended, queued: closed.queued } };
+      }
+    }
     const access = await errandAccess(t, this.deps.config, run, state, errand, read, this.deps.built);
     if (access === "ok") return this.fuseAtAdmission(t, run, state, errand);
     if (access === "no_access" || errand === null) return { end: ACCESS_ENDED, ended: null };
@@ -1832,7 +1880,8 @@ export class DbAgentPort implements AgentPort {
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
     const mine = this.flagsOf(run.id);
     const opened = await db.tx(async (t) => {
-      const { agent, state, errand } = await this.lockRun(t, run);
+      // (The begin's read alone carries the look: `LOOK_STATE`.)
+      const { agent, state, errand } = await this.lockRun(t, run, "running", undefined, true);
       return this.planIn(t, run, agent, state, errand, now, this.siteModel);
     });
     return this.afterPlan(run, opened, mine, closing);
@@ -2012,6 +2061,9 @@ export class DbAgentPort implements AgentPort {
       // Whether the reply may carry a proposal's card (persona.ts `mayPropose`, the one check; fix round, review #3): else its system text
       // has no proposal rules.
       const proposes = mayPropose(state, run.conversationId === agent.conversationId);
+      // The Agent's look (task L3): its passage after the persona, for a human-facing reply alone (`lookHere`); else nothing — the text
+      // byte-identical to what it was.
+      const look = lookHere(state, place, told !== null, socialScene?.other.kind ?? null) ? lookPassage(state.look ?? null) : "";
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
@@ -2021,11 +2073,11 @@ export class DbAgentPort implements AgentPort {
           // Y's answer in an errand's conversation is offered no `read_file` (B6b): its passage does not name it.
           const tools: ToolsPrompt = offered && answering ? { ...(typeof said === "object" ? said : {}), noFile: true, ...(consulting ? { consult: true as const } : {}) } : said;
           const text = scene
-            ? groupSystemText({ ...agent, bare }, { displayName }, withRoster(scene, speakers), now, zone, mark, unasked, notes, told === null ? tools : "told", replyLanguage, calls.length)
+            ? groupSystemText({ ...agent, bare }, { displayName }, withRoster(scene, speakers), now, zone, mark, unasked, notes, told === null ? tools : "told", replyLanguage, calls.length, look)
 
             : socialScene
-              ? socialSystemText(agent, socialScene.owners, socialScene.other, now, zone, mark, notes, tools, replyLanguage, askedBy ?? undefined)
-              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", zone, notes, tools, replyLanguage, proposes);
+              ? socialSystemText(agent, socialScene.owners, socialScene.other, now, zone, mark, notes, tools, replyLanguage, askedBy ?? undefined, look)
+              : systemText(agent, { displayName }, now, agent.persona === "" ? "onboarding" : hello ? "hello" : "normal", zone, notes, tools, replyLanguage, proposes, look);
           // A new Agent's first reply greets its owner in its own words (`greets`): the fixed instruction last — with no persona yet
           // the set-up's start (`GREETING_LINE`), with one a hello in its persona's voice (`helloLine`; owner, 2026-12-04).
           if (state.greets && place === "own") {
@@ -2616,7 +2668,7 @@ export class DbAgentPort implements AgentPort {
       // (`planIn`), from the profile. A row that is another preparer's (offered, or admitted by another) is not planned at all.
       const first = await db
         .tx(async (t) => {
-          const { agent, state, errand } = await this.lockRun(t, run, "queued", standingSql);
+          const { agent, state, errand } = await this.lockRun(t, run, "queued", standingSql, true);
           if (takenFrom(state as RunIdentity, preparer)) return { taken: true as const };
           // (S2, carried K3) The row is this preparer's from here, BEFORE anything is loaded: a competing preparer (its own timeout or
           // give-up included) finds it `taken` and ends nothing of a run still loading here.
@@ -3274,6 +3326,9 @@ export class DbAgentPort implements AgentPort {
     // call, no row, a late one's slot unspent — e.g. a late one owed behind a final queued again after a restart, which read B's words
     // already. It ended doing all it was for. (A side's first report always holds the opening.)
     if (input.thread.length === 0) return { end: input.since !== null ? NOTHING_NEW : BUSY };
+    // One life (§3): a PERSON card's interim never records a message it gave cut as covered — it writes nothing (no call, no row); the
+    // words stay news, and the card's final, which pages whole, carries them.
+    if (isPerson(errand) && kind === "interim" && input.cutFirst === true) return { end: NOTHING_NEW };
     // Fix round 4, item 4: what this run is given — the endpoint of its range read whole (`ReportLoad.endpoint`) — is what its row will
     // cover (loaders.ts `reportEndSql`), recorded on the run (a report holds no turn: `errand_thread_seq` is free for it). Written again by
     // a later attempt of the same begin, from the same range.
@@ -3317,7 +3372,10 @@ export class DbAgentPort implements AgentPort {
   ): Promise<{ end: RunEnd } | FirstPlanOf<M>> {
     const { config } = this.deps;
     const { resolved, planned, covers, kind, range, before } = p;
-    const after = before !== null ? before.after : kind === "final" ? null : await coveredSince(t, errand.id);
+    // (One life, §3: a PERSON card's final starts after the last WRITTEN report — an interim that told A is never told again; none
+    // written: from the opening. An Agent's final reads from the opening, as before.)
+    const after =
+      before !== null ? before.after : kind === "final" ? (isPerson(errand) ? await writtenSince(t, errand.id) : null) : await coveredSince(t, errand.id);
     const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
     for (let weight = range.maxWeight; ; ) {
       const input = await loadReport(t, { ...range, maxWeight: weight, whole: true, after, from: before?.from ?? null });
@@ -3552,7 +3610,33 @@ export class DbAgentPort implements AgentPort {
       const page = await t.query("update agent_runs set errand_basis = $2 where id = $1 and errand_thread_seq < covers_seq returning id", [run.id, text]);
       if ((page.rowCount ?? 0) > 0) return { page: true };
     }
-    const added = await addReport(t, { errandId: e.id, side, kind: r.errand_report, text, ...(byObligation ? { byObligation } : {}) });
+    // One life (§3; ⚠ a report lost or told twice): a PERSON card's report records what ITS OWN run read — the endpoint that run's
+    // plan stored on its row (`errand_thread_seq`) — never `addReport`'s guess of the run by its start time. And an interim is FRESH
+    // (R2-7): a tagged message of P's that came after the run was queued (`covers_seq`: nothing later is in its input) → nothing is
+    // written, the run marked `notes_changed` and the interim owed again (taken at this run's end) — once: when the interim run before
+    // this one ended so, this one is written as it is (its endpoint is truthful; the newer words are still news).
+    let own: { uptoSeq: number } | null = null;
+    if (isPerson(e) && side === "initiator") {
+      const mine = await t.query<{ endpoint: string | null; covers: string }>("select errand_thread_seq::text as endpoint, covers_seq::text as covers from agent_runs where id = $1", [run.id]);
+      if (mine.rows[0]?.endpoint != null) own = { uptoSeq: Number(mine.rows[0].endpoint) };
+      if (r.errand_report === "interim") {
+        const newer = await t.query(
+          "select 1 from messages m where m.conversation_id = $1 and m.errand_reply_of = $2 and m.sender_id = $3 and m.seq > $4::bigint limit 1",
+          [run.conversationId, e.id, e.targetId, mine.rows[0]?.covers ?? "0"],
+        );
+        const before = await t.query<{ error: string | null }>(
+          `select error from agent_runs where errand_id = $1 and errand_step = 'report' and errand_report = 'interim' and id <> $2
+              and status not in ('queued', 'running') order by created_at desc, id desc limit 1`,
+          [e.id, run.id],
+        );
+        if ((newer.rowCount ?? 0) > 0 && before.rows[0]?.error !== "notes_changed") {
+          await t.query("update agent_runs set interrupted = coalesce(interrupted, 'notes_changed') where id = $1", [run.id]);
+          await owe(t, e.id, "initiator", "interim", { keep: true, ...queueClamp(config.errands.turnsPerSide, this.deps.built, config.errands.lifetimeHours) });
+          return null;
+        }
+      }
+    }
+    const added = await addReport(t, { errandId: e.id, side, kind: r.errand_report, text, ...(own ?? {}), ...(byObligation ? { byObligation } : {}) });
     // I3 step 4 (step 3's review #5; deliver.ts `bumpCard`'s rule: every writer of what a card shows raises its version in its own
     // transaction): a FINAL written changes its side's card — the summary no longer `running`, B's `endReport` — so a copy read during
     // the owner's paid retry can never replace the finished card. Lifted only (two statements; none clamped).

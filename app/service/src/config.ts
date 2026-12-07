@@ -133,6 +133,40 @@ const judgeSchema = z.strictObject({
   dailyLimit: z.number().int().min(1).max(10_000_000).default(40_000),
 });
 
+/**
+ * The description writer of an Agent's look (`LOOK`; agents/look-writer.ts, design docs/design/2026-12-07-agent-look.md §4): a site
+ * vision model the site pays for, called directly (the decision model's pattern: one call, a time limit, a daily budget, no owner
+ * metering). Every field has a default; unset or empty: all of them.
+ */
+export interface LookConfig {
+  /**
+   * The id of a site model with `vision: true` that writes the descriptions; null: the cheapest free-tier site model that sees images
+   * (agents/look-writer.ts `lookWriterModel`). None: the owner writes by hand.
+   */
+  model: string | null;
+  /**
+   * Calls one owner's looks may make an accounting day (uploads' drafts and 看图重写 together; 10), and the whole site's (300): counted
+   * before the call. The site pays them, so a small budget of their own bounds them — never the owner's points or memory allowance.
+   */
+  perOwnerDay: number;
+  siteDay: number;
+  /** How long one call may take, in ms. */
+  timeoutMs: number;
+  /**
+   * The most output tokens one call may use. Room for a long paragraph: the writer is asked for as long a description as the picture
+   * needs and no longer, and an answer cut at this limit is a failure (nothing is cut silently).
+   */
+  maxOutputTokens: number;
+}
+
+const lookSchema = z.strictObject({
+  model: z.string().min(1).max(64).nullable().default(null),
+  perOwnerDay: z.number().int().min(1).max(100_000).default(10),
+  siteDay: z.number().int().min(1).max(10_000_000).default(300),
+  timeoutMs: z.number().int().min(1000).max(120_000).default(30_000),
+  maxOutputTokens: z.number().int().min(100).max(8000).default(1000),
+});
+
 /** What the proactive replies are tuned by (`PROACTIVE`); every number is a site setting with this default. */
 export interface ProactiveConfig {
   debounceMs: number;
@@ -1153,6 +1187,8 @@ const envSchema = z.object({
   AGENT_GROUP_CONTEXT_TOKENS: wholeNumber(12_000, 2_000, 200_000),
   /** JSON object configuring the judgement model (see JudgeConfig); unset or empty: none, and no Agent replies unprompted. */
   JUDGE: jsonVariable(judgeSchema.nullable(), null),
+  /** JSON object configuring the look's description writer (see LookConfig); every field optional, unset or empty: all defaults. */
+  LOOK: jsonVariable(lookSchema, lookSchema.parse({})),
   /** JSON object of the proactive-reply tunings (see ProactiveConfig); every field optional, unset or empty: all defaults. */
   PROACTIVE: jsonVariable(proactiveSchema, proactiveSchema.parse({})),
   /** JSON object of an Agent's memory tunings (see MemoryConfig); every field optional, unset or empty: all defaults. */
@@ -1440,6 +1476,8 @@ export interface Config {
   agentGroupContextTokens: number;
   /** The judgement model that decides whether an Agent replies unprompted; null: not configured, nobody does. */
   judge: JudgeConfig | null;
+  /** The look's description writer. */
+  look: LookConfig;
   /** The proactive replies' tunings. */
   proactive: ProactiveConfig;
   /** The memory tunings. */
@@ -1597,6 +1635,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     }
     checkKeyVariable("JUDGE: a channel", channel.apiKeyEnv, new URL(channel.url).hostname, env);
   }
+  // The writer a site names must be a site model that sees images (strict, as every setting: an operator who named one must not believe
+  // descriptions are written when none could be).
+  if (e.LOOK.model !== null && !e.SITE_MODELS.some((m) => m.id === e.LOOK.model && m.vision)) {
+    throw new Error(`Invalid configuration: LOOK: model "${e.LOOK.model}" is not a site model with vision: true`);
+  }
   const duplicate = e.SITE_MODELS.find((m, i) => e.SITE_MODELS.findIndex((o) => o.id === m.id) !== i);
   if (duplicate) throw new Error(`Invalid configuration: SITE_MODELS: id "${duplicate.id}" appears more than once`);
   if (e.PROVIDER_DEFAULT_CONTEXT_TOKENS <= e.PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS) {
@@ -1661,6 +1704,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     agentChainLimit: e.AGENT_CHAIN_LIMIT,
     agentGroupContextTokens: e.AGENT_GROUP_CONTEXT_TOKENS,
     judge: e.JUDGE,
+    look: e.LOOK,
     proactive: e.PROACTIVE,
     memory: e.MEMORY,
     tools: e.TOOLS,

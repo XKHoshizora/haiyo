@@ -238,6 +238,12 @@ const ONBOARD_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // (First: it follows TZ's column, which the next entry turns back.)
+  [
+    " as hearer_zone, (select jsonb_build_object(?, lk.state, ?, lk.description) from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> ?) as look",
+    " as hearer_zone",
+    "the Agent's look, task L3: the run's state read also returns its Agent's look (port-impl.ts `RUN_STATE`, `lookHere`) — a column more, no statement more, no lock more (a subquery in the select list takes no row lock)",
+  ],
   [
     " as social, (select to_jsonb(za) ->> ? from accounts za where za.principal_id = coalesce(agent_runs.caller_id, agent_runs.owner_id)) as hearer_zone",
     " as social",

@@ -93,8 +93,10 @@ drafting and withdrawing supplements, 让 X 总结一下 — is bounded by A's o
   move to R + 1; a RUNNING step run is marked `notes_changed` (its end regenerates it free); `next_side` = `initiator` when a step is
   owed, queued or running, else `target`.
 - `removeSupplement(t, e)` (one function, `extension.ts`; used by 撤回 and R-close): the row at R + 1, its owed `extension`, its
-  instruction unrevisioned, its notes, its retry mark, `notes_revision` back. 撤回 is bound to the preview shown: `/withdraw` takes the
-  card `version` as 立即发送 does and refuses another. Close, timer, 立即发送 and 撤回 lock the same extension row: exactly one wins.
+  instruction unrevisioned, its notes, its retry mark, `notes_revision` back. 撤回 is bound to the preview shown: `/withdraw` (and a
+  supplement's 立即发送) takes the supplement's `holdUntil` as A's card shows it and compares it with the locked
+  `errand_extensions.hold_until` at R + 1 — not the card `version`, which a reply of P's or A's word raises while the same preview stands
+  (fix round, review #1). Close, timer, 立即发送 and 撤回 lock the same extension row: exactly one wins.
 - The ask tool's answer is read from the locked state NOW, also on a replay (`ask.ts:631-637` no longer returns the stored outcome for a
   person): `extended`+`staged` (staged by this turn) · `extended`+`posted` · `extended`+`unsent` (withdrawn, or removed by a close) ·
   `held`+`preview` (another supplement's text is on the card, its hold running) · `held`+`preparing` (another is being prepared). Both
@@ -135,7 +137,8 @@ Up, in order, person errands only (`target_id = target_owner_id`):
 1. `errands.person_last_at timestamptz`; backfilled with the latest `created_at` of the card's tagged messages.
 2. **Reopened legacy cards** (`open`, `end_seq` not null) become legacy-closed: unfixed obligations deleted; their queued step /
    extension / interim runs cancelled (`errand_ended`); `state = 'done'`, `next_side = null`; where a tagged message of P's lies beyond
-   the greatest report endpoint and no undischarged `late` stands, one fixed `late` inserted at S's last seq — a fixed late is admitted
+   the greatest report endpoint, no undischarged `late` stands and no `late` (a refused, discharged one included — the table, not the view:
+   fix round, review #2) is fixed at S's last seq already, one fixed `late` inserted at S's last seq — a fixed late is admitted
    on `done` with no listening window (`port-impl.ts:959`; the review's runs wrote such reports).
 3. **Every unposted supplement** of a `done` or reopened card: row removed as `removeSupplement` does, one `supplement_unsent` line delivery.
 4. **Live counters of ordinary open cards rebased** to this page's counting, so none closes at once: n = X's tagged messages in S
@@ -159,7 +162,11 @@ finals; unreported words → exactly one final; after route `done` with the inte
 interim written; (iii) written, not yet delivered → it survives, a final only for newer words; a queued and a running step never post
 after the close (both commit orders: close-then-post, post-then-close); supplement staged / passed / held → exactly one
 `supplement_unsent` unless its post committed first; nothing throws. Deadline: a reply at hour 71 moves `expiresAt`; after the deadline
-and before the sweep, a reply, a supplement, 结束, 不回答 and the hold's timer all find the card closed. Reports: an interim's
+and before the sweep, a reply, a supplement, 结束, 不回答 and the hold's timer all find the card closed. **The rule for a supplement's
+staging (fix round, review #3; this was the open question of the task-6/8 report):** `askPerson` asks `personOpen` under its locks
+(pairs → S → X → errand) before it stages anything — due to close (the deadline, P's way, X's side, a switch) → closed in place through
+`closePerson` and the turn goes on down the new-card path (a new card to P; a bound turn's answers its report); halted or otherwise
+closed → `unavailable`; X disabled by the operator cannot ask, as paused or deleted. Reports: an interim's
 `upto_seq` equals its run's endpoint; P corrects while the interim is written → regenerated once; a final after an interim does not
 contain the interim's range. Supplement: posted while P's step is owed / queued / running → the step still answers; 撤回 with a stale
 version refused. Ask: the five (state, reason) pairs, each also on a replay. Kept from R3: P replying with an old card's id never

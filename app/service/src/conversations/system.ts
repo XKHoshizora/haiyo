@@ -340,6 +340,9 @@ export const ERRAND_LINES: Readonly<Record<string, string>> = {
   declined_by_person: "{Y} 没有回答。",
   // An errand to a person (P5, N10; {Y} is the person): no reply within the card's lifetime — nothing more is sent to the person.
   no_reply: "{Y} 还没回复，这次已结束。",
+  // One life (design 2026-12-08 §4; {X} the Agent, {Y} the person): the card closed while X's supplement was staged or held — it is
+  // removed, never posted after the close.
+  supplement_unsent: "{X} 还没发出的补充没有发给 {Y}。",
 };
 /** What a line whose code is not in `ERRAND_LINES` says. */
 export const ERRAND_LINE_OTHER = "托办有了新进展";

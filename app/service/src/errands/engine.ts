@@ -12,11 +12,12 @@ import { resolveModel } from "../models/resolve.ts";
 import type { RunEnd } from "../agents/runtime/port.ts";
 import type { Tx } from "../db.ts";
 import { BUILT, extensionsBuilt, type Built, type QueueClamp } from "./basis.ts";
-import { CLOSING } from "./deliver.ts";
+import { bumpCard, CLOSING } from "./deliver.ts";
 import { endLostExtension, recoverExtension } from "./extension.ts";
 import { unreadInThread, unreportedSpeech } from "./loaders.ts";
 import type { Route, RunEnded } from "./seams.ts";
-import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, owePersonLate, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
+import { closePerson, type How } from "./person-close.ts";
+import { addDelivery, cardVersion, countMessage, countRoute, endErrand, endOrHalt, isHalted, isPerson, lineFor, lockErrand, owe, oweFinal, owedKey, personNews, personReplied, queueSummary, queueTurn, requeueOnce, settleErrand, takeOwed } from "./store.ts";
 import type { CounterChange, EndCause, ErrandRow, ErrandStep, Fuse, LineCode, Owed, QueuedTurn, ReportKind, RouteOutcome, RunErrand, Side } from "./types.ts";
 
 /**
@@ -133,16 +134,21 @@ export function routeCounters(r: RoutedPost, side: Side): Omit<CounterChange, "f
 /** D3: the far fuse is reached — either side's counted acts at `turnsPerSide` (the cap, once steps are built). */
 export const fuseReached = (e: Pick<ErrandRow, "initiatorFuse" | "targetFuse">, cap: number): boolean => e.initiatorFuse >= cap || e.targetFuse >= cap;
 
-/** D3: `lifetimeHours` (72) from `opened_at` have passed on this clock (the caller reads it after its last lock). */
-export const pastLifetime = (e: Pick<ErrandRow, "openedAt">, lifetimeHours: number, now = Date.now()): boolean =>
-  e.openedAt !== null && e.openedAt.getTime() + lifetimeHours * 3_600_000 <= now;
+/**
+ * D3: `lifetimeHours` (72) from `opened_at` have passed on this clock (the caller reads it after its last lock). One life (migration 097,
+ * R-deadline): a person card's from its LAST update (`lastAt`, `errands.person_last_at`) — `personDeadline(e)` = `lastAt ?? openedAt` +
+ * `lifetimeHours`; an Agent errand's `lastAt` is always null (its opening, as before). Its SQL twin is `coalesce(e.person_last_at,
+ * e.opened_at)` (store.ts `fuseBlockedSql`, sweep.ts `fuseHours`, the wire's `expiresAt`).
+ */
+export const pastLifetime = (e: Pick<ErrandRow, "openedAt"> & { lastAt?: Date | null }, lifetimeHours: number, now = Date.now()): boolean =>
+  e.openedAt !== null && (e.lastAt ?? e.openedAt).getTime() + lifetimeHours * 3_600_000 <= now;
 
 /**
  * D3 (R4, carried K4): which far fuse an open thread has met — 72 hours from `opened_at` first (on `now`, read by the caller after its last
  * lock), then either side's counted acts at `cap` — or null. THE decision (I3-6): what the admission, the post (`settleAtPost`) and the sweep
  * (sweep.ts `fuseOf`) settle with; the queue's statement reads the same two conditions in SQL (store.ts `fuseBlockedSql`).
  */
-export const fuseMet = (e: Pick<ErrandRow, "openedAt" | "initiatorFuse" | "targetFuse">, cap: number, lifetimeHours: number, now = Date.now()): "fuse_hours" | "fuse_turns" | null =>
+export const fuseMet = (e: Pick<ErrandRow, "openedAt" | "initiatorFuse" | "targetFuse"> & { lastAt?: Date | null }, cap: number, lifetimeHours: number, now = Date.now()): "fuse_hours" | "fuse_turns" | null =>
   pastLifetime(e, lifetimeHours, now) ? "fuse_hours" : fuseReached(e, cap) ? "fuse_turns" : null;
 
 /**
@@ -152,12 +158,29 @@ export const fuseMet = (e: Pick<ErrandRow, "openedAt" | "initiatorFuse" | "targe
  */
 export async function settleAtPost(
   t: Tx,
-  e: Pick<ErrandRow, "id" | "initiatorTurns" | "targetTurns" | "ownerId" | "targetOwnerId">,
+  e: Pick<ErrandRow, "id" | "initiatorTurns" | "targetTurns" | "ownerId" | "targetOwnerId" | "targetKind">,
   how: ThreadOutcome,
   config: { errands: { lifetimeHours: number } },
   clamp: QueueClamp,
 ): Promise<{ queued: QueuedTurn | null; thread: ThreadTurns } | null> {
   const fuse: Fuse | undefined = how === "fuse_turns" ? "turns" : how === "fuse_hours" ? "hours" : undefined;
+  // One life (§1, §3): a PERSON card is never settled — its turns' fuse and its deadline are closes (`closePerson`, in this transaction,
+  // under the post's locks); any other outcome (a route's `done`, `circles`, provisional) leaves it open (§2: what the route owes is the
+  // post's own). Every settle site that reaches here (postTurn, a run's end, the admission, errandRefusal, the sweep) closes alike.
+  if (isPerson(e)) {
+    const row = await lockErrand(t, e.id);
+    if (row !== null) {
+      if (fuse === undefined) return null;
+      const closeHow: How =
+        fuse === "turns"
+          ? { reason: "expired", fuse: "turns", line: "fuse_turns" }
+          : (await personReplied(t, row.id))
+            ? { reason: "expired", line: null }
+            : { reason: "expired", cause: "no_reply", side: "target" };
+      const closed = await closePerson(t, row, closeHow, clamp.built ? { built: clamp.built } : {});
+      return closed === null ? null : { queued: closed.queued, thread: { outcome: how, x: e.initiatorTurns, y: e.targetTurns } };
+    }
+  }
   const settled = await settleErrand(t, e.id, config.errands.lifetimeHours, { provisional: how === "provisional", ...(fuse ? { fuse } : {}), ...closing(clamp) });
   if (!settled) return null;
   // Fix round 1, finding 4 (D2, D3: "both finals owed"; D12: one final per owner): Y's final is owed in this commit too, at the same frozen
@@ -222,6 +245,25 @@ export async function postTurn(
       return stopped === null ? posted : { ...posted, queued: stopped.queued, ended: stopped.ended, thread: stopped.thread };
     }
     const routing = routed !== undefined && claim.side !== undefined ? routed : undefined;
+    // One life (docs/design/2026-12-08-person-card-one-life.md §2, §3): X's post on a PERSON card. Nothing settles and no route counter is
+    // read: the turns' fuse (this post took X's side to the cap) or the deadline closes the card through the one close (`settleAtPost`
+    // dispatches a person card to person-close.ts `closePerson`; the post stands); otherwise the route decides ONE thing — whether A is
+    // owed a report now: an interim iff P said something no written report covers (store.ts `personNews`) and the route is not a plain
+    // `reply` (`done`, `circles`, `owner`, `consults`, every `unsure_*`, and a post with no route at all: inconclusive goes to A, R2-6).
+    // Taken at X's run's end. Nothing is queued for P: P's next tagged reply owes X's step (person-thread.ts).
+    if (isPerson(e)) {
+      const fuse = fuseMet(e, cap, config.errands.lifetimeHours);
+      if (fuse !== null) {
+        const closed = await settleAtPost(t, e, fuse, config, clamp);
+        return closed === null ? posted : { ...posted, queued: closed.queued, thread: closed.thread };
+      }
+      const plainReply = routing !== undefined && routing.route.outcome === "reply" && !consults(routing);
+      if (claim.side === "initiator" && !plainReply && (await personNews(t, e.id))) await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
+      // (Review #5: the post moved the deadline — tagMessage wrote person_last_at — so the card is pushed: A's card, A's banner and S's
+      // `errand` carry the new `expiresAt`. At most one raise a commit: deliver.ts `markCardPush`.)
+      await bumpCard(t, e.id, clamp.built);
+      return posted;
+    }
     const grace = config.errands.routeGrace;
     if (routing !== undefined && grace === undefined) throw new Error("errands: a routed post needs ERRANDS.routeGrace");
     // (R4, carried K4: the 72 hours at the queue too — no turn is queued past them.)
@@ -248,15 +290,6 @@ export async function postTurn(
         else await owe(t, e.id, "initiator", "interim", { keep: true, ...clamp });
       }
       const other: Side = side === "initiator" ? "target" : "initiator";
-      // An errand to a PERSON (P4, N7): after X's post NOTHING is queued for the target — P answers when P likes (a tagged reply owes X its
-      // next step, person-thread.ts). P has no Agent: `endIfUnavailable` would read P's missing `agents` row as a deleted Agent.
-      // Task R1b: on a card A was already told was done and P answered again (`end_seq` kept, person-thread.ts `reopenSettled`), X's post
-      // that neither settles it nor consults A owes A a further report now (`late`, from where the reports reached): A's card reads 已办完
-      // and what came after arrives as a report. Taken at X's run's end.
-      if (isPerson(e)) {
-        if (e.endSeq !== null && !consults(routing)) await owePersonLate(t, e.id);
-        return posted;
-      }
       if (e.nextSide === other && e.conversationId !== null) {
         const otherAgent = other === "target" ? e.targetId : e.initiatorId;
         const unavail = await endIfUnavailable(t, e, other, otherAgent, clamp);
@@ -768,7 +801,7 @@ export async function oweUnread(
   if ((busy.rowCount ?? 0) > 0) return null;
   const run = await t.query<{ covers: string | null }>("select covers_seq::text as covers from agent_runs where id = $1", [runId]);
   // (By obligation, fix round 1, findings 6 and 7: unread past what the reports cover; past the cap, `late_spent` for A, nothing for B.)
-  // (P4, N3: a person errand's thread is its tagged messages — P's untagged chat with X after a settling is never a report's.)
+  // (P4, N3: a person errand's thread is its tagged messages — P's untagged chat with X is never a report's.)
   const person = isPerson(e) ? { person: true } : {};
   if (!(await unreadInThread(t, { errandId, upTo: Number(run.rows[0]?.covers ?? 0), ...(byObligation ? { byObligation } : {}), ...(side === "target" ? { side } : {}), ...person }))) return null;
   if (!(await oweLate(t, e, config, clamp, side))) return null;

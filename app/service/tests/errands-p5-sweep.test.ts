@@ -41,7 +41,8 @@ const HOURS = () => config().errands.lifetimeHours;
  * database's ran ~1.5 s ahead), more than the one second this file's edges sit from the end. Negative: past the end; positive: inside.
  */
 const openedFromEnd = (id: string, ms: number) =>
-  db.query("update errands set opened_at = $2 where id = $1", [id, new Date(Date.now() - HOURS() * 3_600_000 + ms)]);
+  // (One life, 097: the card's deadline runs from its last update, `person_last_at` — both clocks placed.)
+  db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [id, new Date(Date.now() - HOURS() * 3_600_000 + ms)]);
 
 let a: Actor;
 let zhou: Actor;
@@ -218,22 +219,23 @@ describe("2. no_reply: past the lifetime with no reply of P's", () => {
     expect(await errandRow(late.id)).toMatchObject({ state: "ended", end_cause: "no_reply" });
   });
 
-  test("with replies, unsettled at the lifetime: the thread's expiry (settled by the far fuse), X's final only, A reads fuse_hours; nothing for P", async () => {
+  test("with replies, open at its deadline: closed expired with no line (A reads 已办完 from `close`), X's final only; nothing for P", async () => {
     const { id, s } = await openCard();
     await reply(id, s);
     await loseRuns(id);
     const inS = await count("messages where conversation_id = $1", [s]);
     await openedFromEnd(id, -1_000);
     await sweep(sweepDeps());
-    expect(await errandRow(id)).toMatchObject({ state: "done", fuse: "hours", end_cause: null, listening_until: null });
+    // (One life, R-open: the deadline after P replied closes the card expired with no line — never settled by the far fuse.)
+    expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "expired", end_cause: null, listening_until: null });
     expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
-    expect((await linesOf(id)).map((l) => [l.owner_id, l.code])).toEqual([[a.id, "fuse_hours"]]);
+    expect((await linesOf(id)).map((l) => [l.owner_id, l.code])).toEqual([]);
     await nothingForP(id, s, inS);
   });
 });
 
 describe("3. every cross-owner extra is off for a person — at each ending", () => {
-  test("settled (X's post routed done): X's final only, no closing line for A (R2 B: the card stays answerable); no late listening; nothing for P", async () => {
+  test("X's post routed done (one life, §2): nothing settles — a person card is never `done`; no obligation fixed, no closing line; nothing for P", async () => {
     const { id, s } = await openCard();
     await reply(id, s);
     await db.query("update agent_runs set status = 'done', finished_at = now() where errand_id = $1", [id]);
@@ -241,14 +243,15 @@ describe("3. every cross-owner extra is off for a person — at each ending", ()
     await db.tx(async (t) => {
       await t.query("select id from conversations where id = $1 for update", [s]);
       const e = (await lockErrand(t, id))!;
-      expect(await settleAtPost(t, e, "done", config(), clamp())).not.toBeNull();
+      // (A settle site reached with a route's outcome leaves a person card open: what the route owes is the post's own, engine.ts `postTurn`.)
+      expect(await settleAtPost(t, e, "done", config(), clamp())).toBeNull();
     });
-    expect(await errandRow(id)).toMatchObject({ state: "done", listening_until: null });
-    expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
-    // (Task R2 B: a person card X settled is still answerable by P — A reads 「还可以回复」, not a closing line; 已办完 comes only when it truly closes.)
+    expect(await errandRow(id)).toMatchObject({ state: "open", listening_until: null, end_reason: null });
+    expect((await obligations(id)).filter((o) => (o as { kind: string }).kind === "final" || (o as { kind: string }).kind === "late")).toEqual([]);
     expect((await linesOf(id)).map((l) => l.code)).toEqual([]);
-    expect((await runsOf(id)).filter((r) => r.status === "queued").map((r) => [r.agent_id, r.errand_report])).toEqual([[x.id, "final"]]);
-    await nothingForP(id, s, inS);
+    // (The card is still open: `nothingForP` reads a closed card's sync — here only that nothing went to P's side.)
+    expect(await count("errand_deliveries where errand_id = $1 and owner_id <> $2", [id, a.id])).toBe(0);
+    expect(await count("messages where conversation_id = $1", [s])).toBe(inS);
   });
 
   test("an Agent thread's settling still listens (control)", async () => {
@@ -279,13 +282,16 @@ describe("3. every cross-owner extra is off for a person — at each ending", ()
     await nothingForP(id, s, inS);
   });
 
-  test("unreachable (P unfriends A, after a reply): no final, A reads unreachable; nothing for P", async () => {
+  // (One life, §1 and H5: every close owes one final iff P said something no report covers — an unreachable close after P's reply too.
+  // The unfriending halts the card; its AfterCommit closes it.)
+  test("unreachable (P unfriends A, after a reply): X's final only, A reads unreachable; nothing for P", async () => {
     const { id, s } = await openCard();
     await reply(id, s);
     const inS = await count("messages where conversation_id = $1", [s]);
     expect((await api(app, zhou, "DELETE", `/api/friends/${a.id}`)).status).toBe(200);
+    await app.deps.errands.idle();
     expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "unreachable" });
-    expect(await obligations(id)).toEqual([]);
+    expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
     expect((await linesOf(id)).map((l) => l.code)).toEqual(["unreachable"]);
     await nothingForP(id, s, inS);
   });
@@ -318,23 +324,26 @@ describe("3. every cross-owner extra is off for a person — at each ending", ()
     await db.query("update errands set target_fuse = $2 where id = $1", [id, config().errands.turnsPerSide]);
     const inS = await count("messages where conversation_id = $1", [s]);
     await sweep(sweepDeps());
-    expect(await errandRow(id)).toMatchObject({ state: "done", fuse: "turns", listening_until: null });
+    // (One life, §3: the fuse closes the card through the one close — expired, fuse turns, A reads fuse_turns.)
+    expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "expired", fuse: "turns", listening_until: null });
     expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
-    expect((await linesOf(id)).map((l) => l.code)).toEqual([]);
+    expect((await linesOf(id)).map((l) => l.code)).toEqual(["fuse_turns"]);
     await nothingForP(id, s, inS);
   });
 
-  test("provisional (X's consultations at the limit, X's turn, nothing running): settled provisionally, X's final only, no closing line for A (R2 B); nothing for P", async () => {
+  test("X's consultations at the limit on a person card (a legacy counter): nothing settles — the sweep requeues X's lost step as on any card (one life, §2)", async () => {
     const { id, s } = await openCard();
     await reply(id, s);
     await loseRuns(id);
     await db.query("update errands set initiator_consults = $2 where id = $1", [id, CONSULTS_LIMIT]);
     const inS = await count("messages where conversation_id = $1", [s]);
     await sweep(sweepDeps());
-    expect(await errandRow(id)).toMatchObject({ state: "done", provisional: true });
-    expect(await obligations(id)).toEqual([{ side: "initiator", kind: "final" }]);
+    expect(await errandRow(id)).toMatchObject({ state: "open", provisional: false, end_reason: null });
+    expect((await runsOf(id)).filter((r) => r.status === "queued").map((r) => r.errand_step)).toEqual(["step"]);
     expect((await linesOf(id)).map((l) => l.code)).toEqual([]);
-    await nothingForP(id, s, inS);
+    // (The card is still open: `nothingForP` reads a closed card's sync — here only that nothing went to P's side.)
+    expect(await count("errand_deliveries where errand_id = $1 and owner_id <> $2", [id, a.id])).toBe(0);
+    expect(await count("messages where conversation_id = $1", [s])).toBe(inS);
   });
 
   test("P's summary press on a person card: no route for P (404), nothing queued", async () => {

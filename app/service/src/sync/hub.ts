@@ -5,14 +5,15 @@ import type { Activity } from "../agents/runtime/port.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { currentMemberIds, peekConversation } from "../conversations/store.ts";
-import type { Db } from "../db.ts";
+import type { Db, Queryable } from "../db.ts";
+import type { LookState } from "../agents/look-store.ts";
 import type { Built } from "../errands/basis.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
 import { hasReceiptUpdate, toWireForReaders, type ReadEvents, type ReadMarker } from "../messages/read.ts";
-import { agentSeenSql, handleOf } from "../principals/store.ts";
+import { agentKnownSql, handleOf } from "../principals/store.ts";
 import { liveSessions } from "../session.ts";
 import type { SocialEvents } from "../social/events.ts";
-import { lookRevisionSql, socialOnSql } from "../social/reach.ts";
+import { lookRevisionSql, lookSeenSql, socialOnSql } from "../social/reach.ts";
 import { whispersPointingInto } from "../whispers/store.ts";
 import { wireWhispersOf, type WireWhisper } from "../whispers/wire.ts";
 import type { TicketOwner } from "./tickets.ts";
@@ -27,6 +28,8 @@ const WHISPER_QUEUE = "whispers:";
 const ENDED: ReadonlySet<string> = new Set(["told", "declined", "expired"]);
 /** Errands: the system events of an errand's cards and lines, pushed again to an open page when published again (`pushCharged`). */
 const ERRAND_EVENTS: ReadonlySet<string> = new Set(["errand", "errand_line", "errand_received", "errand_vault"]);
+/** Per connected (lower-cased) person a look change concerns, the revision of the look they may see (0: none): `Hub.lookAudience`. */
+export type LookAudience = ReadonlyMap<string, number>;
 /** A principal's 6th socket closes its oldest. */
 export const MAX_SOCKETS_PER_PRINCIPAL = 5;
 /** WebSocket-level ping interval; a socket that has not answered the previous ping by the next one is dropped. */
@@ -63,7 +66,7 @@ export type PushEvent =
   | { type: "social" }
   | { type: "agent"; id: string }
   // `lookRevision`: the revision of an Agent's look this recipient may see. On an avatar or handle change only when > 0 (absent: 0);
-  // on a look change (`pushLookChanged`) always, 0 included (none for you now: close any viewer).
+  // on a look change (`pushLookChanged`) when what you may see changed, 0 included (none for you now: close any viewer).
   | { type: "principal"; id: string; avatarVersion: number; handle: string; lookRevision?: number }
   // An Agent's own conversation: to its owner. `activity`: what its running reply's tool is doing (`pushActivity`).
   | { type: "run"; conversationId: string; run: WireRun; activity?: Activity | null }
@@ -169,6 +172,11 @@ export class Hub {
    * dropped one lets a very late, lower announcement through once, nothing worse). In this process only (see below).
    */
   private readonly announcedReads = new Map<string, Map<string, number>>();
+  /**
+   * Per connected (lower-cased) principal, the (lower-cased) Agents whose look they were served (`noteLookOpened`). Bounded by the
+   * sockets: a principal's entry goes with their last one (`forget`).
+   */
+  private readonly lookOpened = new Map<string, Set<string>>();
   private readonly unsubscribe: Array<() => void> = [];
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
@@ -258,25 +266,67 @@ export class Hub {
   }
 
   /**
-   * After a committed change of Agent `agentId`'s look (an upload, a removal, its Agent's deletion; later a takedown): tells every
-   * connected person who can see the Agent (`agentSeenSql`: its owner, whoever shares a conversation with it now, whoever blocks it, and
-   * whoever it is discoverable to) the revision of its look THEY may see (`lookRevisionSql`; 0: none for them, so an open viewer
-   * closes), with its `avatarVersion` and `handle` as `principal` carries them. Decided per recipient, in one query at delivery.
+   * Records that `viewerId` was served Agent `agentId`'s look (`GET/HEAD …/look/:size`): from now on they know the Agent, and
+   * `pushLookChanged` tells them of its look, its deletion included, even when discovery alone brought them to it. Kept only while
+   * they have a socket here (nothing could reach them otherwise), and forgotten with their last one.
+   */
+  noteLookOpened(agentId: string, viewerId: string): void {
+    const viewer = viewerId.toLowerCase();
+    if (!this.byPrincipal.has(viewer)) return;
+    const opened = this.lookOpened.get(viewer) ?? new Set<string>();
+    opened.add(agentId.toLowerCase());
+    this.lookOpened.set(viewer, opened);
+  }
+
+  /**
+   * The connected people a change of Agent `agentId`'s look concerns — whoever already knows the Agent (`agentKnownSql`: its owner,
+   * whoever shares a conversation with it now, whoever blocks it) and whoever was served its look while connected (`noteLookOpened`),
+   * never someone it is merely discoverable to (a push names it) — each with the revision of its look they may see (`lookSeenSql`; 0:
+   * none for them), its `avatarVersion` and `handle`. The look as it stands in `q` (a change's own transaction reads it before the
+   * change), or `as` it stood: its state and revision before a change another process made, with everything else as it is now.
+   */
+  private async lookAudienceRows(q: Queryable, agentId: string, as?: { state: LookState; revision: number }): Promise<Array<{ recipient: string; version: number; handle: string; look: number }>> {
+    const social = socialOnSql(this.deps.config);
+    const agent = agentId.toLowerCase();
+    const openers = [...this.lookOpened].filter(([, opened]) => opened.has(agent)).map(([viewer]) => viewer);
+    const look = as
+      ? `(select case when ${lookSeenSql({ look: "prev", viewer: "v.id", socialOn: social })} then $5::int else 0 end
+            from (select p.id as agent_id, $4::text as state) prev)`
+      : lookRevisionSql({ agent: "p.id", viewer: "v.id", socialOn: social });
+    const { rows } = await q.query<{ recipient: string; version: number; handle: string; look: number }>(
+      `select v.id as recipient, p.avatar_version as version, ${handleOf("p")} as handle, ${look} as look
+         from principals p
+         cross join unnest($2::uuid[]) as v (id)
+        where p.id = $1 and p.kind = 'agent' and (v.id = any($3::uuid[]) or ${agentKnownSql("p", "v.id")})`,
+      [agentId, [...this.byPrincipal.keys()], openers, ...(as ? [as.state, as.revision] : [])],
+    );
+    return rows;
+  }
+
+  /**
+   * What each connected person a change of Agent `agentId`'s look concerns may see of it before the change (lower-cased id → revision,
+   * 0 for none): read in the change's own transaction before it (`q`, the Agent locked), or — a change another process made — `as` the
+   * look stood (its state and revision then). `pushLookChanged` compares with it after the commit. Nobody connected: nothing is read.
+   */
+  async lookAudience(q: Queryable, agentId: string, as?: { state: LookState; revision: number }): Promise<LookAudience> {
+    if (this.stopped || this.byPrincipal.size === 0) return new Map();
+    return new Map((await this.lookAudienceRows(q, agentId, as)).map((r) => [r.recipient.toLowerCase(), r.look]));
+  }
+
+  /**
+   * After a committed change of Agent `agentId`'s look (an upload, a removal, its Agent's deletion, a takedown, a release): tells each
+   * connected person it concerns (`lookAudience`) the revision of its look THEY may see now — 0: none for them, so an open viewer
+   * closes — with its `avatarVersion` and `handle` as `principal` carries them, but only when that differs from what they could see
+   * before (`before`, `lookAudience` read before the change): a 0 withdraws only what they could see, and someone whose view did not
+   * change (blocked, the look private) learns nothing of it (review finding 2). Someone not in `before` (connected, or served the look,
+   * since) is told what they may see. Decided per recipient, in one query at delivery.
    * Never throws: the change is committed, and a client that missed it learns the revision at its next sync.
    */
-  async pushLookChanged(agentId: string): Promise<void> {
+  async pushLookChanged(agentId: string, before: LookAudience): Promise<void> {
     if (this.stopped || this.byPrincipal.size === 0) return;
     try {
-      const social = socialOnSql(this.deps.config);
-      const { rows } = await this.deps.db.query<{ recipient: string; version: number; handle: string; look: number }>(
-        `select v.id as recipient, p.avatar_version as version, ${handleOf("p")} as handle,
-                ${lookRevisionSql({ agent: "p.id", viewer: "v.id", socialOn: social })} as look
-           from principals p
-           cross join unnest($2::uuid[]) as v (id)
-          where p.id = $1 and p.kind = 'agent' and ${agentSeenSql("p", "v.id", this.deps.config)}`,
-        [agentId, [...this.byPrincipal.keys()]],
-      );
-      for (const r of rows) {
+      for (const r of await this.lookAudienceRows(this.deps.db, agentId)) {
+        if (before.get(r.recipient.toLowerCase()) === r.look) continue;
         this.push(r.recipient, { type: "principal", id: agentId.toLowerCase(), avatarVersion: r.version, handle: r.handle, lookRevision: r.look });
       }
     } catch (err) {
@@ -795,7 +845,10 @@ export class Hub {
     if (list) {
       const i = list.indexOf(conn);
       if (i >= 0) list.splice(i, 1);
-      if (list.length === 0) this.byPrincipal.delete(conn.principalId);
+      if (list.length === 0) {
+        this.byPrincipal.delete(conn.principalId);
+        this.lookOpened.delete(conn.principalId);
+      }
     }
     const sessions = this.bySession.get(conn.sessionId);
     if (sessions) {

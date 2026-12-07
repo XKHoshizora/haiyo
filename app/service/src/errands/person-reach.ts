@@ -2,7 +2,8 @@ import type { EndedRuns } from "../agents/group-leave.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { standingBarsSql } from "../social/reach.ts";
 import { blockedEitherWay } from "../social/relations.ts";
-import { endErrand, personSql } from "./store.ts";
+import { haltPerson } from "./person-close.ts";
+import { personSql } from "./store.ts";
 
 /**
  * Errands (托办): whether an owner's Agent may reach a PERSON for an errand (docs/design/2026-12-04-errand-to-person.md, R2-8; build notes
@@ -51,7 +52,7 @@ export async function personReach(q: Queryable, o: { ownerId: string; agentId: s
  * `unfriend`), a block either way (social/blocks.ts `blockPrincipal`: of a person, or of an Agent), a bar (social/agent-contacts.ts `setBar`,
  * a 停止往来 or a block's) — ends AT ONCE, in the transaction that makes the change and after it, every live person errand (`drafting`,
  * `holding`, `open`) it concerns whose way is gone now (`personReach`): ended `unavailable`, cause `unreachable`, side `target` (A reads
- * 「联系不上 {P}」, line `unreachable`; store.ts `endErrand` — its runs halted, A's line into the outbox). Concerned: P is one of the two and
+ * 「联系不上 {P}」, line `unreachable`; one life: an open card halted here and closed after commit, person-close.ts `haltPerson`). Concerned: P is one of the two and
  * the other is the errand's owner A or its Agent X. Nothing is owed by the ending (no `built`: no closing final — the person thread's
  * closing is P5's). The ids go back for the caller's `AfterCommit`.
  *
@@ -77,7 +78,10 @@ export async function endUnreachable(t: Tx, a: string, b: string, on = true): Pr
   );
   for (const e of rows) {
     if ((await personReach(t, { ownerId: e.owner_id, agentId: e.initiator_id, personId: e.target_id })) === "ok") continue;
-    const ended = await endErrand(t, e.id, "unavailable", { cause: "unreachable", side: "target" });
+    // (One life, §1: no S row is held here — an open card is HALTED, R-open bars it at once, and the caller's `AfterCommit` closes it
+    // through `closePerson` (deferred.ts `endDeferred`; the sweep after a crash): its final owed iff P said something unreported. A card
+    // not yet opened ends at once.)
+    const ended = await haltPerson(t, e.id, { reason: "unavailable", cause: "unreachable", side: "target" });
     if (ended === null) continue;
     out.ids.push(e.id);
     out.cancelled.push(...ended.cancelled);

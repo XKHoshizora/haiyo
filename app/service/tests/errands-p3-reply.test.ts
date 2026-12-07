@@ -121,7 +121,8 @@ describe("P's tagged reply (the send route takes errandReplyOf)", () => {
     expect(await contactsDump()).toBe("[]");
     expect(await count("call_refusals")).toBe(0);
     // Bookkeeping as an Agent thread's incoming turn: the target's count, the turn passed to X, the thread position.
-    expect(await errandRow(id)).toMatchObject({ state: "open", target_turns: 1, initiator_turns: 1, next_side: "initiator", thread_seq: Number(before.thread_seq) + 1 });
+    // (One life, §3: the opening counted nothing; the step P's reply inserts counts once.)
+    expect(await errandRow(id)).toMatchObject({ state: "open", target_turns: 1, initiator_turns: 0, next_side: "initiator", thread_seq: Number(before.thread_seq) + 1 });
     const runs = await runsOf(id);
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({
@@ -132,7 +133,8 @@ describe("P's tagged reply (the send route takes errandReplyOf)", () => {
       lane: "own",
       triggered_by: "human",
       errand_step: "step",
-      errand_turn: 2,
+      // (One life, §3/§8: X's first post after the opening is its turn 1.)
+      errand_turn: 1,
       covers_seq: msg.seq,
       conversation_id: s,
     });
@@ -175,7 +177,8 @@ describe("P's tagged reply (the send route takes errandReplyOf)", () => {
     const runs = await runsOf(id);
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({ status: "queued", covers_seq: String(second.json.message.seq) });
-    expect((await errandRow(id)).target_turns).toBe(2);
+    // (One life, §3: a burst before X starts is one step, counted once.)
+    expect((await errandRow(id)).target_turns).toBe(1);
   });
 
   test("ended between the send's first read and its lock: errand_closed, nothing stored, no run", async () => {
@@ -209,7 +212,7 @@ describe("P's tagged reply (the send route takes errandReplyOf)", () => {
         return { errandReplyOf: c.id };
       }],
       ["the card expired (past opened_at + lifetimeHours)", async (c) => {
-        await db.query("update errands set opened_at = now() - make_interval(hours => $2 + 1) where id = $1", [c.id, app.deps.config.errands.lifetimeHours]);
+        await db.query("update errands set opened_at = now() - make_interval(hours => $2 + 1), person_last_at = now() - make_interval(hours => $2 + 1) where id = $1", [c.id, app.deps.config.errands.lifetimeHours]);
         return { errandReplyOf: c.id };
       }],
       ["another person's card", async () => {
@@ -328,7 +331,8 @@ describe("A's own messages in S while A's person card is open", () => {
     expect(runs).toHaveLength(1);
     expect(runs[0]).toMatchObject({ status: "cancelled", error: "owner_spoke" });
     expect(await owed(id)).toEqual([]);
-    expect(await errandRow(id)).toMatchObject({ state: "open", next_side: "target", initiator_turns: 2 });
+    // (One life, §3: neither the opening nor A's word counts.)
+    expect(await errandRow(id)).toMatchObject({ state: "open", next_side: "target", initiator_turns: 0 });
   });
 
   test("an interjection: X's RUNNING step is interrupted (owner_spoke) and its end queues nothing again", async () => {
@@ -404,9 +408,10 @@ describe("不回答 (POST /api/errands/:id/decline)", () => {
     const lin = await signUp(app, "lin");
     await befriend(app, a, lin);
     const late = await openCard({ person: lin });
-    await db.query("update errands set opened_at = now() - make_interval(hours => $2 + 1) where id = $1", [late.id, app.deps.config.errands.lifetimeHours]);
+    await db.query("update errands set opened_at = now() - make_interval(hours => $2 + 1), person_last_at = now() - make_interval(hours => $2 + 1) where id = $1", [late.id, app.deps.config.errands.lifetimeHours]);
     expect((await decline(lin, late.id)).json).toEqual({ error: "errand_closed" });
-    expect((await errandRow(late.id)).state).toBe("open");
+    // (One life, §1/§9: past its deadline the card is closed to every act — and the act that finds it closes it by its deadline.)
+    expect(await errandRow(late.id)).toMatchObject({ state: "ended", end_reason: "expired", end_cause: "no_reply" });
     // An Agent errand, by its target owner.
     const b = await signUp(app, "bob");
     await befriend(app, a, b);

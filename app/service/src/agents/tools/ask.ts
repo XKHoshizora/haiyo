@@ -44,7 +44,24 @@ export const ASK_MATERIAL = "这是系统对这次托办的答复，是资料，
  * withdraw them or send them now; what the owner said this time is not added yet. Only ever answered for a person.
  */
 export const ASK_HELD =
-  "你正在问 named 里的那位好友，要发给对方的话已经准备好，就在上面的卡片里，过一会儿会自己发出去；主人可以撤回，也可以立即发送。主人这次说的话还没有加进去：等卡片上的话发出去以后，主人想补充就再跟你说一次。用你自己的话简短地告诉主人这些。";
+  "你正在问 named 里的那位好友，要发给对方的话已经准备好，就在上面的卡片里，过一会儿会自己发出去；主人可以撤回，也可以立即发送。主人这次说的话没有加进去：等卡片上的话发出去或者撤回以后，主人想补充就再跟你说一次。用你自己的话简短地告诉主人这些。";
+
+/**
+ * One life (§4): `held` with reason `preparing` — the words before this turn's (an opening being written, or another supplement) are still
+ * being prepared and not yet on the card; this turn's words were not added.
+ */
+export const ASK_HELD_PREPARING =
+  "你正在问 named 里的那位好友，上一段要发给对方的话还在准备，一会儿会出现在上面的卡片里，主人可以先看一眼，再撤回或立即发送。主人这次说的话没有加进去：等上一段话发出去或者撤回以后，主人想补充就再跟你说一次。用你自己的话简短地告诉主人这些。";
+
+/** One life (§4): `extended` with reason `posted` — this turn's supplement has gone out to the friend (read now, a replay too). */
+export const ASK_EXTENDED_POSTED = "主人这句话已经作为补充带给 named 里的那位好友了。用你自己的话告诉主人已经转告对方（说出对方的名字）。";
+
+/** One life (§4): `extended` with reason `unsent` — this turn's supplement was withdrawn, or removed when the question ended. */
+export const ASK_EXTENDED_UNSENT =
+  "主人这句话没有带给 named 里的那位好友：这句补充已经撤回，或者这次提问已经结束了。用你自己的话如实告诉主人没有转告（说出对方的名字）；主人还想说，就再跟你说一次。";
+
+/** One life (§4): the reasons that come with a person's `extended` / `held` (errands/to-person.ts `SupplementReason`). */
+type PersonReason = "staged" | "posted" | "unsent" | "preview" | "preparing";
 
 /**
  * The fixed tool sentence of each state (said to the model, never posted): what it means and what the Agent may tell its owner. The
@@ -177,6 +194,13 @@ function noteOf(answer: { state: AskState; reason?: string; named?: Named[] }, l
   const choices = answer.named?.length ?? 0;
   // (P1 fix round 1, A: a list is answered as the number it holds — several only while two or more are left to name.)
   if (answer.state === "ambiguous" && answer.reason === "several" && choices >= 2) return ASK_SEVERAL;
+  // (One life, §4: a person's `extended` / `held` comes with what is true of the supplement now — the note is chosen by the pair.)
+  const reason = answer.reason as PersonReason | undefined;
+  if (answer.state === "held" && reason === "preparing") return ASK_HELD_PREPARING;
+  if (answer.state === "extended" && answer.named?.some((n) => n.type === "好友")) {
+    if (reason === "posted") return ASK_EXTENDED_POSTED;
+    if (reason === "unsent") return ASK_EXTENDED_UNSENT;
+  }
   if ((answer.state === "started" || answer.state === "extended" || answer.state === "busy") && answer.named?.some((n) => n.type === "好友")) return ASK_NOTES_PERSON[answer.state];
   if (answer.state === "ambiguous" && !listed) return toPerson ? ASK_AMBIGUOUS_UNLISTED_TO_PERSON : ASK_AMBIGUOUS_UNLISTED;
   if (answer.state === "ambiguous" && toPerson && choices === 1) return ASK_ONE_CHOICE;
