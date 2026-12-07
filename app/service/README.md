@@ -4544,7 +4544,9 @@ The sweep and an errand to a person (one life): an open card is never settled �
 to its owner, …) owes at most an interim report and leaves the card open. While the card waits for the person the sweep never treats
 it as a lost turn; a lost step of the Agent's is queued again once, then the card is closed (`unavailable_self`). Past its deadline
 (`expiresAt`: the last update + `ERRANDS.lifetimeHours`; every act on the card reads the same test, so after it and before the sweep
-a reply, a supplement, 结束, 不回答 and the hold's timer all find the card closed) it closes `expired`: with no reply of the person's
+a reply, a supplement, 结束, 不回答 and the hold's timer all find the card closed and close it by its deadline — the asking owner's 结束
+then answers 200, the card closed with the deadline's ending, not `cancelled`; a supplement asked then becomes a new card) it closes
+`expired`: with no reply of the person's
 the line `no_reply` (「{P} 还没回复，这次已结束。」), nothing sent to the person and no final; after a reply no line — `close` reads
 `answered` and the Agent's final, when the person said something not yet reported, is what reaches its owner. The far fuse
 (`ERRANDS.turnsPerSide`, counting the Agent's posts and the person's replies, a burst counted once) closes it `fuse_turns`. A person

@@ -188,10 +188,12 @@ describe("past the deadline and before the sweep, every act finds the card close
     await closedByDeadline(id);
   });
 
-  test("A's 结束: refused, closed by the deadline (never cancelled)", async () => {
+  test("A's 结束: answered as done (review #7: the card IS closed, no error to A), closed by the deadline (never cancelled)", async () => {
     const { id } = await pastIt();
-    expect(await h.end(id)).toBe(404);
+    expect(await h.end(id)).toBe(200);
     await closedByDeadline(id);
+    // (Closed now: a second 结束 finds nothing to close.)
+    expect(await h.end(id)).toBe(404);
   });
 
   test("P's 不回答: refused, closed by the deadline", async () => {

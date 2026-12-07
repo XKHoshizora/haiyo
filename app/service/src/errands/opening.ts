@@ -402,8 +402,8 @@ export async function endThread(deps: PostDeps, errandId: string, byId: string):
     const e = await lockErrand(t, errandId);
     if (!e || e.conversationId !== s) return "not_found";
     // One life (§1): A's 结束 on a person card asks R-open under these locks — open → THE close (cancelled by A; one final iff P said
-    // something unreported; a supplement not yet posted told); due to close otherwise (its deadline, …) → closed as R-open says, and A's
-    // 结束 finds it closed; closed → nothing.
+    // something unreported; a supplement not yet posted told); due to close otherwise (its deadline, …) → closed as R-open says (its
+    // deadline's ending, not `cancelled`), and A's 结束 is answered as done — the card A asked to end IS closed (review #7); closed → nothing.
     if (isPerson(e)) {
       const open = await personOpen(t, e, (deps.now ?? Date.now)(), deps);
       const how = open === "ok" ? { reason: "cancelled" as const, by: byId } : "close" in open ? open.close : null;
@@ -413,7 +413,7 @@ export async function endThread(deps: PostDeps, errandId: string, byId: string):
         queued = closed.queued;
         changed = true;
       }
-      return open === "ok" && closed !== null ? "ended" : "not_found";
+      return closed !== null ? "ended" : "not_found";
     }
     if (e.state !== "open") return "not_found";
     ended = await endErrand(t, errandId, "cancelled", { by: byId, ...(deps.built ? { built: deps.built } : {}) });

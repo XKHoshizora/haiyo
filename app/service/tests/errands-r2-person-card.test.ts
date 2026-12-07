@@ -285,12 +285,12 @@ describe("one life: the wire A reads of a person card — open until its one clo
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status = 'queued'", [s]);
   });
 
-  test("past its deadline (before the sweep) the card is closed: A's 结束 refused, A's words go by the pair's rule, its time passed", async () => {
+  test("past its deadline (before the sweep) the card is closed: A's 结束 answered as done and the card closed by its deadline (review #7), A's words go by the pair's rule, its time passed", async () => {
     const { id, s } = await answeredByX();
     await db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [id, new Date(Date.now() - lifetimeMs() - 60_000)]);
-    expect(await end(id)).toBe(404);
+    expect(await end(id)).toBe(200);
+    expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "expired" });
     expect(await aSend(s, "还在吗")).not.toBe(201);
-    // (The row is not closed until the sweep; the web's one rule reads a passed `expiresAt` as closed.)
     const card = await cardOf(id);
     expect(Date.parse(card.expiresAt as string)).toBeLessThan(Date.now());
   });
