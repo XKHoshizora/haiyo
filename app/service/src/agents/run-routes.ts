@@ -132,7 +132,8 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
     async (req, reply) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
-      const queued = await db.tx((t) => redrawPicture(t, me.id, req.params.id, req.body.seq, config));
+      // (Whether its reply could draw now is the port's to say: the reads its offer and its drawing make.)
+      const queued = await db.tx((t) => redrawPicture(t, me.id, req.params.id, req.body.seq, config, (tx, agent) => app.agentPort.drawRefusal(tx, agent)));
       app.agentPort.announce(queued);
       return reply.code(201).send({ run: queued.run });
     },

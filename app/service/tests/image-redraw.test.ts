@@ -19,7 +19,10 @@ import { closeAllSockets } from "./helpers/ws.ts";
  * vendor that does not answer is simulated by the engine's `unknown` outcome, one that fails by `failed`, one that refuses by `refused`.
  */
 const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
-const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "40", SITE_TIMEZONE: "Asia/Shanghai", IMAGES: JSON.stringify(IMAGES) };
+/** The site's models, and one whose entry says it cannot use tools (`plain`): no reply of it is offered any. */
+const MODELS_ = JSON.parse(SITE_ENV.SITE_MODELS) as Array<Record<string, unknown>>;
+const SITE_MODELS = JSON.stringify([...MODELS_, { ...MODELS_.find((m) => m.id === "fast"), id: "plain", label: "Plain", model: "plain-1", tools: false }]);
+const ENV = { ...SITE_ENV, SITE_MODELS, FREE_DAILY_POINTS: "40", SITE_TIMEZONE: "Asia/Shanghai", IMAGES: JSON.stringify(IMAGES) };
 
 /** The fake engine: its next answers in order (then a picture), and every prompt it was sent. */
 const vendor = { answers: [] as ImageOutcome[], prompts: [] as string[] };
@@ -203,6 +206,33 @@ describe("a press of 重新生成", () => {
     ]);
     // Now a later reply has a card: the old one leaves nothing to do.
     expect((await redraw(owner, conv, failed.seq)).json.error).toBe("nothing_to_retry");
+  });
+
+  it("refused before any reply is queued when it could not draw: the Agent's model cannot use tools, the drawing service is off for a while", async () => {
+    const { owner, agent, conv, failed } = await failedOnce("rd_cannot");
+    const runsOf = async () => (await db.query("select count(*)::int as n from agent_runs where conversation_id = $1", [conv])).rows[0].n as number;
+    const before = await runsOf();
+    // A model that cannot use tools (its site entry says so): no reply of it is offered the tool.
+    expect((await api(app, owner, "PATCH", `/api/agents/${agent.id}`, { model: { source: "site", id: "plain" } })).status).toBe(200);
+    const plain = await redraw(owner, conv, failed.seq);
+    expect([plain.status, plain.json.error]).toEqual([409, "model_cannot_draw"]);
+    expect((await api(app, owner, "PATCH", `/api/agents/${agent.id}`, { model: FAST })).status).toBe(200);
+    // The site breaker open (the vendor failing for everyone): what the pipeline asks before it reserves anything.
+    const pictures = app.deps.pictures!;
+    const breaker = pictures.breaker;
+    pictures.breaker = { allows: () => false, record: () => false };
+    try {
+      const off = await redraw(owner, conv, failed.seq);
+      expect([off.status, off.json.error]).toEqual([409, "pictures_unavailable"]);
+    } finally {
+      pictures.breaker = breaker;
+    }
+    expect(await runsOf()).toBe(before);
+    expect((await records(conv)).map((r) => r.n)).toEqual([1]);
+    // As it was, the press is taken.
+    expect((await redraw(owner, conv, failed.seq)).status).toBe(201);
+    drawing("画好了。");
+    await app.agentWorker.runOnce();
   });
 
   it("an external Agent's reply is not found here, as for 重试 (its standing read with its row)", async () => {

@@ -3072,6 +3072,13 @@ export async function retryRun(
 const REDRAW_NOTES: ReadonlySet<string> = new Set(["not_made", "unavailable"]);
 
 /**
+ * Why a reply asked to draw a picture again could not draw now, by the reads its offer and its drawing make (agents/port-impl.ts
+ * `drawRefusal`): the site does not draw (`pictures_off`), the Agent's model cannot use tools (`model_cannot_draw`) or has none
+ * (`model_gone`), the drawing service is off for a while (`pictures_unavailable`: the site breaker). Null: it could.
+ */
+export type DrawRefusal = "pictures_off" | "model_cannot_draw" | "model_gone" | "pictures_unavailable";
+
+/**
  * `POST …/pictures/redraw` `{seq}`: the owner's 重新生成 on the failed picture card of reply `seq` (docs/design/2026-12-08-picture-retry.md)
  * — the owner asks for the same picture again. A new reply of the Agent answering again the owner message `T` the reply drew for
  * (`pictureFor`): queued as the owner's 重试 is — the owner's own (`lane` `own`, the owner as caller), `T` its one call, `owner_retry`
@@ -3086,7 +3093,14 @@ const REDRAW_NOTES: ReadonlySet<string> = new Set(["not_made", "unavailable"]);
  * latest record may not be drawn again; 409 `model_gone` while its model is not there to call; 429 over the owner's own
  * `agentRunsPerMinute`.
  */
-export async function redrawPicture(t: Tx, ownerId: string, conversationId: string, seq: number, config: RunLimits & Pick<Config, "siteModels">): Promise<Announced> {
+export async function redrawPicture(
+  t: Tx,
+  ownerId: string,
+  conversationId: string,
+  seq: number,
+  config: RunLimits & Pick<Config, "siteModels">,
+  canDraw: (t: Tx, agent: AgentRow & WithStanding) => Promise<DrawRefusal | null>,
+): Promise<Announced> {
   const place = await runSitePlace(t, conversationId);
   if (place === "social") throw notFound();
   // Whose reply it is, read before any lock (the Agent's row is locked after the conversation's), then held under them.
@@ -3136,6 +3150,9 @@ export async function redrawPicture(t: Tx, ownerId: string, conversationId: stri
   if (latest !== null && !REDRAWABLE.has(latest.state)) throw new AppError(409, "nothing_to_retry");
   const route = await modelRouteOf(t, config, agent);
   if (route === null) throw new AppError(409, "model_gone");
+  // Never a paid reply that cannot draw: what its offer and its drawing would read, asked now (`canDraw`: the port's).
+  const refusal = await canDraw(t, agent);
+  if (refusal !== null) throw new AppError(409, refusal);
   if (await overLaneLimit(t, ownerId, "own", config)) throw new AppError(429, "rate_limited");
   const queued = await queueRun(t, agent, conversationId, drewFor, "human", callerOf(ownerId, ownerId), [ownerId], [drewFor]);
   await t.query("update agent_runs set owner_retry = true, redraw_seq = $2 where id = $1", [queued.run.id, drewFor]);

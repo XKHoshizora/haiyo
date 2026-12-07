@@ -126,6 +126,7 @@ import {
   withTellable,
   toWireRun,
   type Announced,
+  type DrawRefusal,
   type Interruption,
   type Lane,
   type Next,
@@ -1381,6 +1382,27 @@ export class DbAgentPort implements AgentPort {
     return this.deps.now?.() ?? new Date();
   }
 
+  /** Whether a reply here may be offered tools at all, its model aside: `TOOLS.enabled` and a toolbox (`begin`, an errand's opening). */
+  private toolsOn(): boolean {
+    return this.deps.config.tools.enabled && this.deps.toolbox != null;
+  }
+
+  /**
+   * Whether a reply of `agent` asked to draw a picture again (重新生成: runs.ts `redrawPicture`, before its run is queued) could draw now,
+   * by the reads its offer and its drawing make: the site draws (`toolsOn`, `pictures`: `begin` offers the tool only then), the Agent's
+   * model may use tools (`siteModel.tools`, as `begin` asks of it), and the site breaker lets a picture through (as images/pipeline.ts
+   * asks before it reserves anything). Null when it could; else why not.
+   */
+  async drawRefusal(t: Tx, agent: AgentRow & WithStanding): Promise<DrawRefusal | null> {
+    const pictures = this.deps.pictures;
+    if (pictures == null || !this.toolsOn()) return "pictures_off";
+    const resolved = await this.siteModel.resolve(t, agent, agent.reasoning);
+    if (resolved === null) return "model_gone";
+    if (!this.siteModel.tools(resolved)) return "model_cannot_draw";
+    if (!pictures.breaker.allows()) return "pictures_unavailable";
+    return null;
+  }
+
   private flagsOf(runId: string): RunFlags {
     let flags = this.flags.get(runId);
     if (!flags) {
@@ -2141,7 +2163,7 @@ export class DbAgentPort implements AgentPort {
       // the owner's own reply to their own message, in their own conversation or addressing the Agent in a group; never a relay, a
       // member's call the owner retried, a reply nobody asked for, a greeting, a told reply, a confirmation, an errand's run or a social
       // conversation). Read only while the site can draw and the reply may be offered tools at all: one statement, none otherwise.
-      const mayOffer = told === null && !state.greets && !state.confirms && config.tools.enabled && source.tools(resolved) && this.deps.toolbox;
+      const mayOffer = told === null && !state.greets && !state.confirms && this.toolsOn() && source.tools(resolved);
       const drawFor = mayOffer && this.deps.pictures != null && !social && errand === null && state.lane === "own" && !unasked ? await ownerCallOf(t, run.id) : null;
       let offer: Offer | null =
         mayOffer
@@ -3064,7 +3086,7 @@ export class DbAgentPort implements AgentPort {
     const plain = { basis, resolved, key, ratio, covers, told: false, forOthers: false, social: null, mayAsk: false };
     // Its one tool (B4b): `search_own_words`, on attempt 1 only, where a reply may be offered tools at all (`TOOLS.enabled`, a model
     // that can use them, a toolbox), reserved in the plan as any reply's tools are; when they do not fit, none.
-    let offer: Offer | null = !person && errand.openingAttempt === 1 && config.tools.enabled && source.tools(resolved) && this.deps.toolbox ? this.deps.toolbox.offer(run, { place: "own", errand: "opening" }) : null;
+    let offer: Offer | null = !person && errand.openingAttempt === 1 && this.toolsOn() && source.tools(resolved) ? this.deps.toolbox!.offer(run, { place: "own", errand: "opening" }) : null;
     if (offer !== null && offer.tools.length === 0) offer = null;
     // What fits, in this order: the history with the tool, the history alone, then (when there was a history) the same without it. The
     // first that leaves the instruction whole is made; none → no call, and the errand ends (engine.ts `causeOf`: `context_too_small`).
