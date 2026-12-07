@@ -324,7 +324,8 @@ describe("fix round 1 (S5 review, BLOCK findings)", () => {
     expect(sOut.envelope.system).toBe(`${SYSTEM}\n\n${ASKED_ONLY}\n${NO_MARK_ECHO}`);
     expect(ownOut.envelope.system).toBe(`${SYSTEM}\n\n${ASKED_ONLY}`);
     expect(ownOut.envelope.system).not.toContain(NO_MARK_ECHO);
-    expect(NO_MARK_ECHO).toContain("〔…〕");
+    expect(NO_MARK_ECHO).toContain("〔名字｜身份〕");
+    expect(NO_MARK_ECHO).toContain("文件和引用的编号不在此列");
     expect(NO_MARK_ECHO).toContain("别人看不到");
     expect(NO_MARK_ECHO).toContain("不要给名字加〔〕");
   });

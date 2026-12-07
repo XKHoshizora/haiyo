@@ -47,7 +47,7 @@ export const ASKED_ONLY = "这次要你回答的，只有单独列出的「要�
  * `withoutMark` does not strip. Appended after `ASKED_ONLY` so in-site prompts stay byte-identical.
  */
 export const NO_MARK_ECHO =
-  "对话里像〔…〕这样的标记只是系统写给你看、说明谁在说话的，别人看不到；回复里任何地方都不要写这些标记，提到谁时直接用名字或称呼，不要给名字加〔〕。";
+  "每条消息开头〔名字｜身份〕这样的标记只说明这条消息是谁说的，别人看不到；回复里提到谁时直接用名字或称呼，不要照抄这个标记，也不要给名字加〔〕。（文件和引用的编号不在此列。）";
 
 /**
  * What the renderer reads of a prepared plan (`ExternalPrepared.plan`). `ownerWordsOnly`: planning narrowed the plan to the owner's own words
