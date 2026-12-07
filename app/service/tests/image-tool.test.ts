@@ -266,6 +266,8 @@ describe("a picture not made, and a reply that then says nothing", () => {
       expect(posted[0].text).toBe("");
       expect(posted[0].attachment).toBeUndefined();
       expect(posted[0].pictureNote).toMatchObject({ status: how });
+      // Nothing was drawn: no failed card (`pictureFailed` is for a picture that was set out to be drawn).
+      expect(posted[0].pictureFailed).toBeUndefined();
       expect(await records(conv)).toEqual([]);
       expect(await runOf(conv)).toEqual({ status: "done", error: null });
     }
@@ -329,6 +331,24 @@ describe("no picture: what the model is told, what the owner alone is shown, not
     expect(resultOf(gateway.calls.at(-1)!)).toEqual({ error: IMAGE_NO_POINTS_GROUP });
     expect((await fromAgent(owner, g, agent.id)).at(-1).pictureNote).toMatchObject({ status: "no_points" });
     expect((await fromAgent(member, g, agent.id)).at(-1).pictureNote).toBeUndefined();
+    expect((await fromAgent(member, g, agent.id)).at(-1).pictureFailed).toBeUndefined();
+  });
+
+  it("in a group a picture that did not come is a fact for every reader (`pictureFailed`, its failed card); why stays the owner's", async () => {
+    const owner = await signUp(app, "it_fail_g");
+    const member = await signUp(app, "it_fail_gm");
+    const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "简短。", handle: "sketchy" });
+    const g = await group(app, owner, "画", [member, await signUp(app, "it_fail_g3")]);
+    await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id });
+    vendor.answer = { kind: "refused", category: "sexual" };
+    await say(owner, g, "@sketchy 画一只猫");
+    draw();
+    gateway.reply("这张没画成。");
+    await app.agentWorker.runOnce();
+    const mine = (await fromAgent(owner, g, agent.id)).at(-1);
+    expect([mine.pictureNote, mine.pictureFailed]).toEqual([{ status: "refused", category: "色情" }, true]);
+    const theirs = (await fromAgent(member, g, agent.id)).at(-1);
+    expect([theirs.pictureNote, theirs.pictureFailed]).toEqual([undefined, true]);
   });
 
   it("the vendor refuses: the category in the model's material and on the owner's note; an error: 暂时用不了; no answer: 没画成 — each recorded once, never retried", async () => {
@@ -354,6 +374,7 @@ describe("no picture: what the model is told, what the owner alone is shown, not
       const reply = (await fromAgent(owner, conv, agent.id)).at(-1);
       expect(reply.attachment).toBeUndefined();
       expect(reply.pictureNote).toEqual(note);
+      expect(reply.pictureFailed).toBe(true);
       // Only the reply's own tokens were charged.
       const usage = (await db.query("select (free_micro + balance_micro)::text as charged from usage_records where owner_id = $1", [owner.id])).rows[0];
       expect(await freeUsed(owner.id)).toBe(usage.charged);

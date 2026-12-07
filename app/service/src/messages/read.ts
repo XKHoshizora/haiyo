@@ -34,6 +34,13 @@ import {
 import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from "./principals.ts";
 
 /**
+ * The notes of a picture the Agent set out to draw and that did not come — the drawing service refused it, failed, or gave no picture
+ * (pictures in chat): its reply shows the failed card to every reader (`pictureFailed`). Not a description held back (`vault`) nor a
+ * shortage of points (`no_points`): nothing was drawn at all, and why is the owner's alone.
+ */
+const FAILED_PICTURE: ReadonlySet<string> = new Set(["refused", "unavailable", "not_made"]);
+
+/**
  * What rendering a message needs of the configuration: the site models, whose labels `via` names them by when a message
  * is read (README "Wire shapes").
  */
@@ -464,10 +471,12 @@ function toWire(
   if (msg.kind === "text") {
     // Only an Agent's reply carries these (postAsAgent); nobody can send them. Its reasoning only to whom it is for.
     if (withReasoning && typeof msg.body.reasoning === "string" && msg.body.reasoning !== "") wire.reasoning = msg.body.reasoning;
-    // What a picture that was not made came to (pictures in chat): to whom the reasoning is for — the owner of the Agent that sent it.
-    if (withReasoning && msg.body.pictureNote !== undefined) {
+    // What a picture that was not made came to (pictures in chat): why, to whom the reasoning is for — the owner of the Agent that sent
+    // it; and that its picture did not come (`pictureFailed`, the reply's failed card), to every reader, as each of them watched it fail.
+    if (msg.body.pictureNote !== undefined) {
       const note = pictureNoteSchema.safeParse(msg.body.pictureNote);
-      if (note.success) wire.pictureNote = note.data;
+      if (note.success && withReasoning) wire.pictureNote = note.data;
+      if (note.success && FAILED_PICTURE.has(note.data.status)) wire.pictureFailed = true;
     }
     if (msg.body.stopped === true) wire.stopped = true;
     if (msg.body.ack === true) wire.ack = true;
