@@ -455,13 +455,16 @@ function viaView(via) {
 const POINTS_SHOWN = /^-?\d{1,12}(\.\d{1,6})?$/;
 
 /**
- * A picture asked for again (重新生成): of the replies of one Agent that drew for the same owner message (`pictureFor`), only the latest
- * shows its card; an earlier one whose picture did not come is said to have been drawn again (`pictureRedrawn`: one quiet line in place of
- * its card) — never a second failed card beside the new picture. In place, on the views of `messages` (fresh objects); returns them.
+ * A picture asked for again (重新生成): of the replies of one Agent that drew for the same owner message (`pictureFor`) and show a card
+ * (its picture, or its failed card), only the latest shows it; an earlier one whose picture did not come is said to have been drawn again
+ * (`pictureRedrawn`: one quiet line in place of its card) — never a second failed card beside the new one. A later reply that drew nothing
+ * (a description held back, points short: no card) leaves the card as it was, still to be pressed — the service's rule for a press
+ * (agents/runs.ts `redrawPicture`: a later reply WITH a card leaves nothing to redraw). In place, on the views of `messages` (fresh
+ * objects); returns them.
  */
 function latestAttempts(messages) {
   const latest = new Map();
-  for (const m of messages) if (m.pictureFor !== undefined) latest.set(`${m.from}:${m.pictureFor}`, m);
+  for (const m of messages) if (m.pictureFor !== undefined && (m.picture || m.pictureFailed)) latest.set(`${m.from}:${m.pictureFor}`, m);
   for (const m of messages) {
     if (!m.pictureFailed || m.pictureFor === undefined || latest.get(`${m.from}:${m.pictureFor}`) === m) continue;
     delete m.pictureFailed;

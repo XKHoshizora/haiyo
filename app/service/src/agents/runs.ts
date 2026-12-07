@@ -7,7 +7,7 @@ import { currentMembership, lockForWrite, peekConversation, type ConversationTyp
 import { appendSystem } from "../conversations/system.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
-import { notAcknowledgement, type MessageBody, type StoredMessage, type SystemEvent } from "../messages/model.ts";
+import { FAILED_PICTURE, notAcknowledgement, type MessageBody, type StoredMessage, type SystemEvent } from "../messages/model.ts";
 import { recordFor, REDRAWABLE } from "../images/records.ts";
 import { postingRun } from "../messages/read.ts";
 import { othersLimitOf, othersReached } from "../metering/others.ts";
@@ -3119,10 +3119,15 @@ export async function redrawPicture(t: Tx, ownerId: string, conversationId: stri
   // The message drawn for: the owner's own, after the Agent joined (a group).
   const asked = await t.query("select 1 from messages where conversation_id = $1 and seq = $2 and sender_id = $3 and kind in ('text', 'file')", [conversationId, drewFor, ownerId]);
   if (asked.rowCount === 0 || (place === "group" && (joinedSeq === null || drewFor <= joinedSeq))) throw new AppError(400, "invalid_request");
-  // The latest attempt only: a later reply that drew for the same message — or a record that may not be drawn again — leaves nothing to do.
+  // The latest attempt only: a later reply that drew for the same message and shows a card (its picture, or its failed card) — or a record
+  // that may not be drawn again — leaves nothing to do. A later one that drew nothing (a description held back, points short) does not:
+  // the card is still the one to press (the page's rule too: data/viewmodel.js `latestAttempts`).
   const later = await t.query(
-    "select 1 from messages where conversation_id = $1 and sender_id = $2 and seq > $3 and kind = 'text' and body -> 'pictureFor' = to_jsonb($4::bigint) limit 1",
-    [conversationId, agent.id, seq, drewFor],
+    `select 1 from messages
+      where conversation_id = $1 and sender_id = $2 and seq > $3 and kind = 'text' and body -> 'pictureFor' = to_jsonb($4::bigint)
+        and (body ? 'attachment' or body #>> '{pictureNote,status}' = any($5::text[]))
+      limit 1`,
+    [conversationId, agent.id, seq, drewFor, [...FAILED_PICTURE]],
   );
   if (later.rowCount !== 0) throw new AppError(409, "nothing_to_retry");
   const latest = await recordFor(t, { agentId: agent.id, conversationId, triggerSeq: drewFor });

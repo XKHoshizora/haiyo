@@ -17,6 +17,7 @@ import {
   albumText,
   attachmentsOf,
   coverageWireSchema,
+  FAILED_PICTURE,
   isAlbum,
   isAlbumFiles,
   MESSAGE_COLUMNS,
@@ -32,13 +33,6 @@ import {
   type WireMessage,
 } from "./model.ts";
 import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from "./principals.ts";
-
-/**
- * The notes of a picture the Agent set out to draw and that did not come — the drawing service refused it, failed, or gave no picture
- * (pictures in chat): its reply shows the failed card to every reader (`pictureFailed`). Not a description held back (`vault`) nor a
- * shortage of points (`no_points`): nothing was drawn at all, and why is the owner's alone.
- */
-const FAILED_PICTURE: ReadonlySet<string> = new Set(["refused", "unavailable", "not_made"]);
 
 /**
  * What rendering a message needs of the configuration: the site models, whose labels `via` names them by when a message

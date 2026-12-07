@@ -172,6 +172,36 @@ describe("a press of 重新生成", () => {
     expect((await redraw(owner, conv, plain.seq)).json.error).toBe("invalid_request");
   });
 
+  it("a press whose reply drew nothing (points short) leaves the card the latest: pressed again, it draws — reserved and charged as a first", async () => {
+    const { owner, agent, conv, asked, failed } = await failedOnce("rd_short");
+    const used = (micro: number) =>
+      db.query(
+        "insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, $2) on conflict (owner_id, day) do update set used_micro = excluded.used_micro",
+        [owner.id, micro],
+      );
+    // Points short for a picture (4 left, a picture is 6), not for the reply itself.
+    await used(36_000_000);
+    expect((await redraw(owner, conv, failed.seq)).status).toBe(201);
+    drawing("今天画不了。");
+    await app.agentWorker.runOnce();
+    const short = (await fromAgent(owner, conv, agent.id)).at(-1);
+    expect(short).toMatchObject({ pictureNote: { status: "no_points" }, pictureFor: asked });
+    expect(short.pictureFailed).toBeUndefined();
+    expect(await records(conv)).toEqual([{ n: 1, state: "unknown", seq: asked, charged: "0" }]);
+    // That reply has no card to press; the failed card is still the latest attempt, and its press is taken.
+    expect((await redraw(owner, conv, short.seq)).json.error).toBe("invalid_request");
+    await used(0);
+    expect((await redraw(owner, conv, failed.seq)).status).toBe(201);
+    drawing("画好了。");
+    await app.agentWorker.runOnce();
+    expect((await records(conv)).map((r) => [r.n, r.state, r.charged])).toEqual([
+      [1, "unknown", "0"],
+      [2, "captured", "6000000"],
+    ]);
+    // Now a later reply has a card: the old one leaves nothing to do.
+    expect((await redraw(owner, conv, failed.seq)).json.error).toBe("nothing_to_retry");
+  });
+
   it("only the Agent's owner: anyone else is told it does not exist (a member of the group, a stranger)", async () => {
     const owner = await signUp(app, "rd_g_owner");
     const member = await signUp(app, "rd_g_member");

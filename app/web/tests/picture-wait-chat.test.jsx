@@ -455,6 +455,23 @@ describe("重新生成 on the failed card", () => {
     expect(stored(3).querySelector(".msg-picture-note").textContent).toBe("没画成，已重新画");
   });
 
+  it("an attempt after it that drew nothing (points short, a held-back description) leaves the card as it was, still to be pressed", async () => {
+    for (const status of ["no_points", "vault"]) {
+      const redrawPicture = vi.fn(async () => ({ run: runOf(`00000000-0000-4000-8000-0000000e0b0${status.length}`, "queued", { redraws: 2 }) }));
+      await openChat([...failedReply(), wire(A1, 4, AG1, "这次没画。", { pictureNote: { status }, pictureFor: 2 })], MODELS, { api: { redrawPicture } });
+      expect(stored(3).querySelector(".msg-picture-note")).toBeNull();
+      const loader = loaders.at(-1);
+      expect(told(loader)).toEqual(["start", "fail"]);
+      expect(typeof loader.options.onRetry).toBe("function");
+      await act(async () => {
+        expect(loader.press()).toBe(true);
+      });
+      await flush();
+      expect(redrawPicture).toHaveBeenCalledWith(A1, 3);
+      cleanup();
+    }
+  });
+
   it("after a reload while its picture is drawn again, the card waits", async () => {
     await openChat(failedReply(), MODELS, { run: runOf("00000000-0000-4000-8000-0000000e0a02", "running", { redraws: 2 }) });
     expect(told(loaders[0])).toEqual(["start"]);

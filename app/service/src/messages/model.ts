@@ -310,6 +310,13 @@ export const pictureNoteSchema = z.union([
 ]);
 export type PictureNote = z.infer<typeof pictureNoteSchema>;
 
+/**
+ * The notes of a picture the Agent set out to draw and that did not come — the drawing service refused it, failed, or gave no picture
+ * (pictures in chat): its reply shows the failed card to every reader (`pictureFailed`: messages/read.ts). Not a description held back
+ * (`vault`) nor a shortage of points (`no_points`): nothing was drawn at all, and why is the owner's alone.
+ */
+export const FAILED_PICTURE: ReadonlySet<PictureNote["status"]> = new Set(["refused", "unavailable", "not_made"]);
+
 /** A count: an integer, 0 or more. */
 const count = () => z.number().int().min(0);
 /**
