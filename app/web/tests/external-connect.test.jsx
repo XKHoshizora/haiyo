@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { elapse, flush, installBrowser } from "./harness.jsx";
 import { StoreProvider } from "../src/data/store.jsx";
-import { CONNECT_COMMAND, CONNECT_COPY, ConnectAgent, PairingStep } from "../src/pages/ConnectAgent.jsx";
+import { CONNECT_COMMAND, CONNECT_COPY, CONNECT_RESTART_COMMAND, ConnectAgent, PairingStep } from "../src/pages/ConnectAgent.jsx";
 import { AgentForm } from "../src/pages/AgentForm.jsx";
 
 let clipboard;
@@ -128,7 +128,11 @@ describe("(2) the code and the one line to run", () => {
     press("Claude Code");
     await until(() => expect(text()).toContain(CONNECT_COMMAND(CODE)));
     expect(d.sent.filter(([k]) => k === "pair")).toEqual([["pair", null]]);
-    expect(CONNECT_COMMAND(CODE)).toBe(`node <haiyo>/app/connector/bin/haiyo-connect.mjs --site ${window.location.origin} --code ${CODE}`);
+    // (Runnable as shown, from the folder the line before it names — the checkout's top folder: no placeholder in it.)
+    expect(CONNECT_COMMAND(CODE)).toBe(`node app/connector/bin/haiyo-connect.mjs --site ${window.location.origin} --code ${CODE}`);
+    expect(CONNECT_COMMAND(CODE)).not.toMatch(/[<>]/);
+    expect(text()).toContain(CONNECT_COPY.run);
+    expect(CONNECT_COPY.run).toContain("Haiyo 代码所在的文件夹");
     expect(text()).toContain("配对码 10 分钟内有效，只能用一次。");
     expect(within(page()).getByRole("status").textContent).toContain(CONNECT_COPY.waiting);
     press("复制");
@@ -304,6 +308,11 @@ describe("the profile, what it may answer, the notice, the test turn", () => {
     await until(() => expect(text()).toContain("✓ 连接好了，代码助手 可回复。"));
     expect(d.sent.filter(([k]) => k === "testRun")).toHaveLength(3);
     expect(within(page()).getByRole("button", { name: "进入会话" })).toBeTruthy();
+    // (Once paired, the line that brings it back online needs no code: the first one's code is spent.)
+    expect(CONNECT_RESTART_COMMAND()).toBe(`node app/connector/bin/haiyo-connect.mjs --site ${window.location.origin}`);
+    expect(page().querySelector(".connect-command").textContent).toBe(CONNECT_RESTART_COMMAND());
+    expect(text()).toContain(CONNECT_COPY.restart("代码助手"));
+    expect(text()).not.toContain(CODE);
   });
 
   it("the card never offers 定时处理, and no copy calls the Agent 「它」", async () => {
@@ -324,6 +333,8 @@ describe("the profile, what it may answer, the notice, the test turn", () => {
     await toTest(d);
     await until(() => expect(text()).toContain("你的电脑一直不在线，代码助手 这次没有回复。"));
     expect(text()).toContain(CONNECT_COPY.testNext);
+    // (A window closed meanwhile is opened again by the line with no code — never the first one, whose code is spent.)
+    expect(page().querySelector(".connect-command").textContent).toBe(CONNECT_RESTART_COMMAND());
     noRawCode();
     press("重试");
     await until(() => expect(text()).toContain("✓ 连接好了，代码助手 可回复。"));

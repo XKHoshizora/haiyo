@@ -11,6 +11,7 @@ import { A1, AG1, AG2, ANN, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, a
 import { click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
 import { AgentCard } from "../src/pages/AgentCard.jsx";
+import { CONNECT_COPY, CONNECT_RESTART_COMMAND } from "../src/pages/ConnectAgent.jsx";
 
 beforeEach(() => installBrowser());
 afterEach(() => {
@@ -489,6 +490,9 @@ describe("my external Agent's page", () => {
     for (const text of ["Claude Code 2.1.0", "命令行", "Mei 的笔记本", "已连接 · 不在线", "全部功能", "我自己的 API key 或赠送额度 · 检测到：API key", "电脑睡眠或关机时，小助手 不在线。"]) {
       expect(main).toContain(text);
     }
+    // (Offline once paired: the line that brings it back needs no code — the pairing's is spent.)
+    expect(main).toContain(CONNECT_COPY.restart("小助手"));
+    expect(document.querySelector('[aria-label="连接"] .connect-command').textContent).toBe(CONNECT_RESTART_COMMAND());
     // (No model of the site: neither its model nor its thinking level is offered.)
     expect(main).not.toContain("未选择");
     expect(main).not.toContain("思考程度");

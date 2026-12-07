@@ -18,7 +18,7 @@ import { refusalText, settled, useAction } from "./useAction.js";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MemoryHearsay } from "./MemoryHearsay.jsx";
 import { AgentOthersTab } from "./AgentOthers.jsx";
-import { CONNECT_ROUTES, PairingStep } from "./ConnectAgent.jsx";
+import { CONNECT_ROUTES, PairingStep, RestartLine } from "./ConnectAgent.jsx";
 import { Plus, ChevronLeft, Pencil, Pause, Play, Trash2 } from "../icons.js";
 
 const groupMentionsLabel = (agent) => (GROUP_MENTIONS.find(([id]) => id === agent.groupMentions) ?? GROUP_MENTIONS[0])[1];
@@ -218,6 +218,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
       {x.form && x.form !== "full" && <Notice tone="info">{EXTERNAL_COPY.ownerOnly}</Notice>}
       <KV rows={rows} />
       {local && x.online === false && <p className="muted">{EXTERNAL_COPY.asleep(agent.name)}</p>}
+      {local && x.bound === true && x.online === false && open !== "reconnect" && <RestartLine agent={agent.name} />}
       {x.billing === "key" && x.billingSeen === "subscription" && <Notice tone="warn">{EXTERNAL_COPY.billingMismatch(x.productLabel)}</Notice>}
       {open === "doorbell" && (
         <div className="form-section connection-doorbell">

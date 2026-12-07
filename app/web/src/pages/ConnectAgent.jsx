@@ -30,10 +30,15 @@ export const CONNECT_ROUTES = {
 };
 
 /**
- * THE ONE LINE the owner runs on the computer, in this one place. ⚠ PLACEHOLDER — THE CONTROLLER SETS ITS FINAL TEXT: for the live check it
- * runs the built connector from the checkout (`<haiyo>` is where that checkout is); `npx haiyo-connect@<pinned>` replaces it at C5 (wiring §3).
+ * The connector as the one person who can run it today runs it — the owner, from a checkout (wiring §3: the live check runs the `bin` from
+ * the checkout; Node 24 runs its TypeScript directly, nothing is installed): a path relative to the checkout's top folder, which
+ * `CONNECT_COPY.run` names — so the line runs exactly as shown, no placeholder in it. `npx haiyo-connect@<pinned>` replaces it at C5.
  */
-export const CONNECT_COMMAND = (code, origin = window.location.origin) => `node <haiyo>/app/connector/bin/haiyo-connect.mjs --site ${origin} --code ${code}`;
+const CONNECTOR_BIN = "node app/connector/bin/haiyo-connect.mjs";
+/** THE ONE LINE the owner runs on the computer to pair it (the code is spent once confirmed). */
+export const CONNECT_COMMAND = (code, origin = window.location.origin) => `${CONNECTOR_BIN} --site ${origin} --code ${code}`;
+/** The line that brings a paired computer back online (main.ts: without `--code` it connects with the key kept for that site). */
+export const CONNECT_RESTART_COMMAND = (origin = window.location.origin) => `${CONNECTOR_BIN} --site ${origin}`;
 
 /**
  * The products this pass offers, as the service decides them (contracts.ts `V1_PRODUCTS`, profile.ts `FORMS` keyed (product, billing)):
@@ -55,7 +60,9 @@ export const CONNECT_COPY = Object.freeze({
   local: "在我电脑上运行的",
   /** §4.1: the owner's question beside the machine's name, the same six digits on both screens. */
   check: (check, machine, os) => `电脑上显示的是 ${check} 吗？把「${machine} · ${osLabel(os)}」连接到你的账号？`,
-  run: "在这台电脑上打开终端，运行下面这一行。运行后会请你给这台电脑起个名字，然后显示 6 位数字：",
+  run: "在这台电脑上打开终端，先进入 Haiyo 代码所在的文件夹（最外层、里面有 app 文件夹的那个），再运行下面这一行（需要 Node.js 24 或更新版本）。运行后会请你给这台电脑起个名字，然后显示 6 位数字：",
+  /** Once paired: the line with no code (the first one's code is spent), for a window closed or a computer restarted. */
+  restart: (agent) => `以后电脑上那个窗口关掉了，要让 ${agent} 重新上线：在同一个文件夹里运行下面这一行（不用配对码）：`,
   copy: "复制",
   copied: "已复制。",
   copyFailed: "没能复制。请选中上面这一行，手动复制。",
@@ -78,10 +85,10 @@ export const CONNECT_COPY = Object.freeze({
   testFailed: "测试消息没有收到回复。",
   testUnread: "还不知道测试消息有没有收到回复。",
   /** What to do after a test turn that got no answer. */
-  testNext: "请确认电脑上运行那一行的窗口还开着，再按「重试」。",
+  testNext: "请确认电脑上运行那一行的窗口还开着（关掉了就运行下面那一行），再按「重试」。",
   /** The connector's own check of the product did not pass (wiring §3, `self_check_failed`): nothing was sent to the model. */
   selfCheckFailed: (agent, product) =>
-    `电脑上的 ${product} 没有通过 ${PRODUCT_NAME} 的安全检查，${agent} 这次没有回复。请关掉电脑上运行那一行的窗口，重新运行一次，再按「重试」。`,
+    `电脑上的 ${product} 没有通过 ${PRODUCT_NAME} 的安全检查，${agent} 这次没有回复。请关掉电脑上运行那一行的窗口，再运行下面那一行，然后按「重试」。`,
 });
 
 const FORM_WORDS = { full: "全部功能", owner_only: "仅主人" };
@@ -94,6 +101,18 @@ function testFailureLine(code, agent, product) {
   if (code === "self_check_failed") return CONNECT_COPY.selfCheckFailed(agent, product);
   const known = typeof code === "string" && Object.hasOwn(EXTERNAL_COPY.failed, code);
   return `${known ? externalFailureLine(code, agent, product, false) : CONNECT_COPY.testFailed}${CONNECT_COPY.testNext}`;
+}
+
+/** Once paired: how Agent `agent` is brought back online, and the line with no code (`CONNECT_RESTART_COMMAND`). */
+export function RestartLine({ agent }) {
+  return (
+    <div className="connect-restart">
+      <p className="muted">{CONNECT_COPY.restart(agent)}</p>
+      <pre className="connect-command">
+        <code>{CONNECT_RESTART_COMMAND()}</code>
+      </pre>
+    </div>
+  );
 }
 
 // ───────── (2) and (3): the code, the one line, the six digits — also the 连接 card's 重新连接
@@ -571,6 +590,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack })
                 {CONNECT_COPY.testing}
               </p>
             )}
+            <RestartLine agent={agentName} />
           </section>
         )}
       </div>
