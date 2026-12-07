@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, type KeyObject } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { systemTool } from "../proc.ts";
@@ -28,6 +28,11 @@ export interface KeyStore {
   /** Throws `KeyNotPrivate` when the key cannot be kept readable by this account only (nothing is kept then). */
   save(k: StoredKey): void;
   load(site: string): StoredKey[];
+  /**
+   * Drops the key of one connection the site no longer knows (revoked: its Agent deleted, disconnected or paired again); the site's
+   * other keys stay. With none left, nothing of the site is kept (the file store removes its file, and its folder once empty).
+   */
+  forget(site: string, connectionId: string): void;
   /** Whether a key can be kept here privately — asked before a code is claimed, so a refusal binds nothing on the site. */
   canKeepPrivately(): boolean;
 }
@@ -139,9 +144,24 @@ export class FileKeyStore implements KeyStore {
     }
   }
   save(k: StoredKey): void {
-    const file = this.file(k.site);
+    this.put(k.site, withKey(this.load(k.site), k));
+  }
+  forget(site: string, connectionId: string): void {
+    const kept = this.load(site);
+    const rest = kept.filter((k) => k.connectionId !== connectionId);
+    if (rest.length === kept.length) return;
+    if (rest.length > 0) return this.put(site, rest);
+    rmSync(this.file(site), { force: true });
+    try {
+      rmdirSync(this.dir); // only when empty: another site's key keeps the folder
+    } catch {
+      /* not empty, or already gone */
+    }
+  }
+  private put(site: string, keys: readonly StoredKey[]): void {
+    const file = this.file(site);
     const tmp = `${file}.new`;
-    const text = encode(k.site, withKey(this.load(k.site), k));
+    const text = encode(site, keys);
     this.privateEmpty(tmp);
     // Into the file made private above ("r+": opened as it is, its access kept), then moved over the old one in the same folder (a move
     // keeps the file's own access list).
@@ -176,8 +196,20 @@ export class KeychainStore implements KeyStore {
     return true;
   }
   save(k: StoredKey): void {
-    const secret = encode(k.site, withKey(this.load(k.site), k));
-    const account = entryOf(k.site);
+    this.put(k.site, withKey(this.load(k.site), k));
+  }
+  forget(site: string, connectionId: string): void {
+    const kept = this.load(site);
+    const rest = kept.filter((k) => k.connectionId !== connectionId);
+    if (rest.length === kept.length) return;
+    if (rest.length > 0) return this.put(site, rest);
+    const account = entryOf(site);
+    if (this.platform === "darwin") this.run("/usr/bin/security", ["delete-generic-password", "-s", SERVICE, "-a", account]);
+    else this.run("secret-tool", ["clear", "service", SERVICE, "account", account]);
+  }
+  private put(site: string, keys: readonly StoredKey[]): void {
+    const secret = encode(site, keys);
+    const account = entryOf(site);
     const r =
       this.platform === "darwin"
         ? this.run("/usr/bin/security", ["-i"], `add-generic-password -U -s ${SERVICE} -a ${account} -w ${secret}\n`)
@@ -217,6 +249,15 @@ export function keyStore(platform: NodeJS.Platform = process.platform, run: Comm
     load(site) {
       const kept = chain.load(site);
       return kept.length > 0 ? kept : file.load(site);
+    },
+    forget(site, connectionId) {
+      // Wherever it was kept (a keychain that failed on save left it in the file).
+      try {
+        chain.forget(site, connectionId);
+      } catch {
+        /* the file below */
+      }
+      file.forget(site, connectionId);
     },
     canKeepPrivately: () => chain.canKeepPrivately(),
   };

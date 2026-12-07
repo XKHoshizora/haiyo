@@ -174,6 +174,10 @@ describe("the key's store", () => {
     const kept: Record<string, string> = {};
     const run: CommandRunner = (_cmd, args, input) => {
       const account = args.includes("-a") ? args[args.indexOf("-a") + 1]! : args.at(-1)!;
+      if (args[0] === "delete-generic-password" || args[0] === "clear") {
+        delete kept[account];
+        return { ok: true, stdout: "" };
+      }
       if (input !== undefined) {
         const m = /-a (\S+) -w (\S+)/.exec(input);
         if (m) kept[m[1]!] = m[2]!;
@@ -197,6 +201,14 @@ describe("the key's store", () => {
       assert.deepEqual(after.map((k) => [k.connectionId, k.generation]), [[a.connectionId, 3], [b.connectionId, 1]]);
       assert.equal(publicKeyOf(after[0]!.privateKey), publicKeyOf(a2.privateKey));
       assert.deepEqual(store.load("https://other.example"), []);
+      // A revoked connection's key is forgotten alone; with none left nothing of the site is kept.
+      store.forget(a.site, a.connectionId);
+      assert.deepEqual(store.load(a.site).map((k) => k.connectionId), [b.connectionId]);
+      store.forget(a.site, "20000000-0000-4000-8000-00000000ffff");
+      assert.equal(store.load(a.site).length, 1);
+      store.forget(a.site, b.connectionId);
+      assert.deepEqual(store.load(a.site), []);
+      if (store instanceof FileKeyStore) assert.equal(existsSync(dir), false, "the emptied data folder is removed");
       for (const k of Object.keys(kept)) delete kept[k];
     }
   });

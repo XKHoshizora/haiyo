@@ -90,3 +90,29 @@ describe("killTree", () => {
     assert.equal(await killTree(child(), deps), false);
   });
 });
+
+describe("the run root when the window stops", () => {
+  it("is removed only when empty — and on Windows the `hy` folder above it likewise", async () => {
+    const { mkdirSync, mkdtempSync, existsSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { removeRootIfEmpty } = await import("../src/runroot.ts");
+    const top = mkdtempSync(join(tmpdir(), "hy-root-"));
+    try {
+      const root = join(top, "hy", "0a1b2c3d");
+      mkdirSync(join(root, "left"), { recursive: true });
+      removeRootIfEmpty(root, "win32");
+      assert.equal(existsSync(join(root, "left")), true, "a root with a run's folder left in it stays");
+      rmSync(join(root, "left"), { recursive: true });
+      removeRootIfEmpty(root, "linux");
+      assert.equal(existsSync(root), false);
+      assert.equal(existsSync(join(top, "hy")), true, "elsewhere only the root itself");
+      mkdirSync(root);
+      removeRootIfEmpty(root, "win32");
+      assert.equal(existsSync(join(top, "hy")), false);
+      assert.equal(existsSync(top), true);
+    } finally {
+      rmSync(top, { recursive: true, force: true });
+    }
+  });
+});

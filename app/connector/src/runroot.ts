@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, rmdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, parse, resolve, sep } from "node:path";
 import { systemTool } from "./proc.ts";
@@ -56,6 +56,20 @@ export function prepareRoot(root: string, platform: NodeJS.Platform = process.pl
     return null;
   } catch {
     return "unsafe";
+  }
+}
+
+/**
+ * When the window stops: the root is removed if nothing is left in it (a run's folder Windows still held stays for the next start), and on
+ * Windows the `hy` folder above it likewise. Never recursive: only empty folders go.
+ */
+export function removeRootIfEmpty(root: string, platform: NodeJS.Platform = process.platform): void {
+  for (const dir of platform === "win32" ? [root, dirname(root)] : [root]) {
+    try {
+      rmdirSync(dir);
+    } catch {
+      return;
+    }
   }
 }
 

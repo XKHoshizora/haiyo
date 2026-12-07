@@ -22,6 +22,9 @@ class MemoryStore implements KeyStore {
   load(site: string): StoredKey[] {
     return [...this.kept.values()].filter((k) => k.site === site);
   }
+  forget(site: string, connectionId: string): void {
+    this.kept.delete(`${site} ${connectionId}`);
+  }
 }
 
 async function site(state: Record<string, unknown>) {

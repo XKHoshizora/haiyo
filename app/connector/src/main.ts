@@ -5,7 +5,7 @@ import { ConnectorClient, type ClientEvent } from "./protocol/client.ts";
 import { CLOSE } from "./protocol/frames.ts";
 import { KeyNotPrivate, keyStore, newKey, publicKeyOf, type KeyStore, type StoredKey } from "./protocol/key.ts";
 import { claimPairing, osOf, PAIRING_CODE, waitForConfirmation } from "./protocol/pairing.ts";
-import { defaultRoot } from "./runroot.ts";
+import { defaultRoot, removeRootIfEmpty } from "./runroot.ts";
 
 /**
  * `haiyo-connect --site <origin> --code <code>` (wiring 2026-12-08 §3 "For the owner"): pair this computer (the machine named once, the six
@@ -142,12 +142,16 @@ const ON_LINE = {
  * Stays connected (the real program): one client per kept key — each Agent paired on this computer has its own connection — all with
  * Claude Code, plain sentences on what happens; Ctrl+C stops them all. The window ends when every connection has ended.
  */
-export function connectForReal(print: (l: string) => void): MainIo["connect"] {
+export function connectForReal(print: (l: string) => void, store?: Pick<KeyStore, "forget">, root: string = defaultRoot()): MainIo["connect"] {
   return ({ site, keys, binary, model }) =>
     new Promise<number>((resolve) => {
       const u = new URL(site);
       const url = `${u.protocol === "https:" ? "wss:" : "ws:"}//${u.host}/api/connector/ws`;
-      const product = new ClaudeProduct({ binary, root: defaultRoot(), site, model });
+      const product = new ClaudeProduct({ binary, root, site, model });
+      const end = (code: number): void => {
+        removeRootIfEmpty(root);
+        resolve(code);
+      };
       let everReady = false;
       let live = keys.length;
       const clients = keys.map((key) => {
@@ -173,9 +177,18 @@ export function connectForReal(print: (l: string) => void): MainIo["connect"] {
               print(ON_LINE.killFailed);
             } else if (e.type === "stopped") {
               live -= 1;
+              // The site no longer knows this key (its Agent deleted, disconnected or paired again): nothing of it is kept here. A
+              // connection another window took over (`replaced`) keeps its key — that window is using it.
+              if (e.code === CLOSE.unauthenticated) {
+                try {
+                  store?.forget(site, key.connectionId);
+                } catch {
+                  /* a key that could not be removed is only a dead key */
+                }
+              }
               if (live > 0) return print(ON_LINE.oneEnded);
               print(e.code === CLOSE.replaced ? ON_LINE.replaced : e.code === CLOSE.upgradeRequired ? ON_LINE.tooOld : ON_LINE.revoked);
-              resolve(1);
+              end(1);
             }
           },
         });
@@ -183,7 +196,7 @@ export function connectForReal(print: (l: string) => void): MainIo["connect"] {
       const stop = (): void => {
         for (const c of clients) c.stop();
         print(ON_LINE.stopped);
-        resolve(0);
+        end(0);
       };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
@@ -195,16 +208,17 @@ export function connectForReal(print: (l: string) => void): MainIo["connect"] {
 export async function run(argv: string[]): Promise<number> {
   const print = (l: string): void => void process.stdout.write(`${l}\n`);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const store = keyStore();
   try {
     return await main(argv, {
       print,
       ask: (q) => rl.question(q),
-      store: keyStore(),
+      store,
       platform: process.platform,
       findClaude: () => findClaude(),
       connect: (o) => {
         rl.close();
-        return connectForReal(print)(o);
+        return connectForReal(print, store)(o);
       },
     });
   } finally {
