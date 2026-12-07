@@ -880,8 +880,13 @@ describe("thinking (an Agent whose reasoning level is not none)", () => {
     expect(bubbleText()).toContain("正在思考…");
     expect(bubbleText()).not.toContain("秒");
     expect(bubbleText()).not.toContain("正在回复");
+    // The status line says 正在思考… with the thinking icon; the count follows it as plain text, so its words stay as they are.
+    const indicator = () => bubbleLi().querySelector(".bubble .ati-root");
+    expect([indicator().dataset.label, indicator().dataset.icon]).toEqual(["正在思考…", "think"]);
     await elapse(1000);
     expect(bubbleText()).toContain("正在思考… 1 秒");
+    expect(indicator().dataset.label).toBe("正在思考…");
+    expect(bubbleLi().querySelector(".bubble .typing-after").textContent).toBe(" 1 秒");
     await elapse(1500);
     expect(bubbleText()).toContain("正在思考… 2 秒");
     // Its thinking streams: the line heads it — the same count, never back to 0; it is folded from the first moment (only the
@@ -892,6 +897,7 @@ describe("thinking (an Agent whose reasoning level is not none)", () => {
     expect(bubbleLi().querySelector("details .thinking-text").textContent).toBe("先想一想");
     expect(bubbleText()).toBe("");
     expect(bubbleLi().querySelector(".bubble .dots")).not.toBeNull();
+    expect(indicator()).toBeNull();
     await elapse(1000);
     expect(thinkingSummary()).toBe("正在思考… 3 秒");
     await deltaPush(transport, { reasoning: "，再想一想" });

@@ -16,6 +16,15 @@ afterEach(() => {
 // tests/avatar-crop.test.js.
 vi.mock("../src/ui/avatarImage.js", () => import("./avatar-fake.js"));
 
+// The owner's two components (a picture being drawn, a reply's status line) stand in for themselves the same way (tests/hoshizora-fake.js:
+// what the page tells them is kept for the tests to read); tests/hoshizora-components.test.jsx runs the real ones.
+vi.mock("../src/vendor/hoshizora-design/index.js", () => import("./hoshizora-fake.js"));
+afterEach(async () => {
+  const { loaders, indicators } = await import("./hoshizora-fake.js");
+  loaders.length = 0;
+  indicators.length = 0;
+});
+
 // The signed-in application is a lazy chunk (src/App.jsx). Tests that render <App> load it up front, so it is
 // ready the moment React asks for it and fake timers never wait on a module being read from disk.
 if (typeof document !== "undefined") await import("../src/AppShell.jsx");

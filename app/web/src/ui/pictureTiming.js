@@ -1,5 +1,5 @@
-// When the waiting box of a picture being drawn shows, what its line says when, and whether the picture that lands in its place shows
-// through its dots (pictures in chat; ui/PictureWait.jsx, pages/AgentChatBits.jsx). Pure.
+// When the waiting box of a picture being drawn shows, what its line says when, and whether the picture that lands in its place develops
+// in it (pictures in chat; ui/PictureWait.jsx, ui/AiImageLoader.jsx, pages/AgentChatBits.jsx). Pure.
 import { thumbMaxWidth, thumbSize } from "./thumbSize.js";
 
 /**
@@ -19,13 +19,13 @@ export const waitBoxSize = (viewportWidth) => thumbSize(SITE_PICTURE, { maxWidth
  */
 export const PICTURE_BOX_AFTER_MS = 1000;
 
-/** A picture whose box was shown at least this long before it landed shows through the dots; less, it is simply there (owner's rule). */
+/** A picture whose box was shown at least this long before it landed develops in it; less, it is simply there (owner's rule). */
 export const PICTURE_WATCHED_MS = 300;
 
 /**
- * The box's fade when the drawing ends without a picture (the run's push says no tool runs, not `picture`), in ms: the reduced-motion
- * arrival's length — long enough not to read as a flash, short enough not to linger over the Agent's words. (A picture that lands anyway
- * — a service that never says `picture` — takes the box's place again: `usePictureArrival`.)
+ * The box's fade when the drawing ends without a picture (the run's push says no tool runs, not `picture`), in ms: its dots start to fall
+ * back as it fades (ui/AiImageLoader.jsx `failed`) — long enough not to read as a flash, short enough not to linger over the Agent's words.
+ * (A picture that lands anyway — a service that never says `picture` — takes the box's place again: `usePictureArrival`.)
  */
 export const PICTURE_BOX_LEAVE_MS = 200;
 
@@ -35,14 +35,14 @@ export const PICTURE_BOX_LEAVE_MS = 200;
  */
 export const PICTURE_USUAL_MS = 30_000;
 
-/** The reduced-motion arrival: a plain fade this long (owner's rule; styles.css `picture-fade` lasts as long). */
-export const ARRIVE_FADE_MS = 200;
+/** What a reply says while its tool draws a picture (pages/AgentChatBits.jsx), and what the drawing's loader is called (ui/AiImageLoader.jsx). */
+export const DRAWING_LINE = "正在画图…";
 
 /** Which line the box says after `elapsedMs` of drawing: `usual` (正在画图… and how long it usually takes), then `long`. */
 export const pictureStage = (elapsedMs) => (elapsedMs < PICTURE_USUAL_MS ? "usual" : "long");
 
 /**
- * Whether the reply that takes the bubble's place shows its picture through the dots: it carries a picture (`picture`), it is the reply
+ * Whether the reply that takes the bubble's place develops its picture in the box: it carries a picture (`picture`), it is the reply
  * of the run whose box was shown (its `seq` after the run's `since`), and that box was shown at least PICTURE_WATCHED_MS by `now`
  * (`boxAt`: when it was first shown; null: never). Anything else — a picture of history, one from another device, after a reload — is
  * simply there.

@@ -50,8 +50,10 @@ describe("the one key helper", () => {
 
   it("no handler names Enter or Escape by itself: the key names are in src/ui/keys.js only", () => {
     const own = path.join(SRC, "ui", "keys.js");
+    // (src/vendor holds scripts copied verbatim from elsewhere, with their own key handling: not the app's handlers.)
+    const vendor = path.join(SRC, "vendor");
     const offenders = walk(SRC)
-      .filter((file) => /\.(jsx?|mjs)$/.test(file) && file !== own)
+      .filter((file) => /\.(jsx?|mjs)$/.test(file) && file !== own && !file.startsWith(vendor + path.sep))
       .filter((file) => /["'`](Enter|Escape|Esc)["'`]/.test(readFileSync(file, "utf8")))
       .map((file) => path.relative(SRC, file));
     expect(offenders).toEqual([]);

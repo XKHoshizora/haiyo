@@ -274,8 +274,11 @@ export function ChatView({ conv }) {
       ? newestFrom(conv.messages, conv.agentId)?.id ?? null
       : null;
   // The same moment, for a picture: the stored reply carries the picture whose waiting box the reader watched in the bubble, and it
-  // shows through the box's dots (MessageItem `pictureArrives`, read when it is first shown) — any other picture is simply there.
+  // develops in that box's loader (MessageItem `pictureArrives`: the drawing's key, the bubble's run id, read when it is first shown) —
+  // any other picture is simply there. `arrivals`: message id → the key of the drawing it takes over.
+  const arrivals = new Map();
   const arrivalOf = agentChat && gone && gone.convId === conv.id && !detached && gone.runId !== showing ? arrivingPicture(gone.runId, newestFrom(conv.messages, conv.agentId)) : null;
+  if (arrivalOf !== null) arrivals.set(arrivalOf, gone.runId);
   useLayoutEffect(() => {
     shownStream.current = replying && conv.stream ? { convId: conv.id, runId: run.id, stream: conv.stream } : null;
     // A bubble that gave way here (to its stored message, its end, a newer reply) is not made again: what it had shown
@@ -300,16 +303,17 @@ export function ChatView({ conv }) {
   const runsHeld = group || isSocialConv(conv);
   const groupRows = runsHeld && !detached ? conv.agentRuns ?? [] : [];
   // The group rows of replies that draw (`reply`), as shown at the last commit: `{ convId, rows: [{ agentId, key }] }`, or null. One
-  // that gives way in this render (its reply is held) hands its picture over as the bubble does (`arrivalOf`): a picture whose box
-  // the reader watched shows through the dots — for every member, as every member saw the box.
+  // that gives way in this render (its reply is held) hands its picture over as the bubble does (`arrivals`): a picture whose box
+  // the reader watched develops in it — for every member, as every member saw the box.
   const drawingShown = useRef(null);
   const drawingRows = groupRows.filter((r) => r.kind === "replying" && r.reply).map((r) => ({ agentId: r.agentId, key: r.reply.key }));
   const drew = drawingShown.current;
-  const groupArrivals = new Set(
-    drew && drew.convId === conv.id && !detached
-      ? drew.rows.filter((r) => !drawingRows.some((d) => d.key === r.key)).map((r) => arrivingPicture(r.key, newestFrom(conv.messages, r.agentId)))
-      : [],
-  );
+  if (drew && drew.convId === conv.id && !detached) {
+    for (const r of drew.rows.filter((row) => !drawingRows.some((d) => d.key === row.key))) {
+      const id = arrivingPicture(r.key, newestFrom(conv.messages, r.agentId));
+      if (id !== null) arrivals.set(id, r.key);
+    }
+  }
   useLayoutEffect(() => {
     drawingShown.current = { convId: conv.id, rows: drawingRows };
   });
@@ -769,7 +773,7 @@ export function ChatView({ conv }) {
               ) : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : (
-                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={msg.id === arrivalOf || groupArrivals.has(msg.id)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
+                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
               ),
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}

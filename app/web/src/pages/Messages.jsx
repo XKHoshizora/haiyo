@@ -13,7 +13,8 @@ import { MediaBody } from "../ui/MediaBody.jsx";
 import { FileCard } from "../ui/FileCard.jsx";
 import { useGrowOnSize } from "../ui/useGrowOnSize.js";
 import { thumbMaxWidth, thumbSize } from "../ui/thumbSize.js";
-import { DotField, usePictureArrival } from "../ui/PictureWait.jsx";
+import { usePictureArrival } from "../ui/PictureWait.jsx";
+import { PictureLoader } from "../ui/AiImageLoader.jsx";
 import { useTapToOpen } from "../ui/tapOpen.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
 import { canReply, messageActions, replyTarget } from "./messageActions.js";
@@ -84,10 +85,11 @@ function UnavailableCard({ name }) {
  * drawn in its own shape inside a box (ui/thumbSize.js; only an extreme shape is cut, from the middle). The wire carries no
  * width and height, so the box is reserved from the picture's natural size as soon as it is known (at once for a cached one);
  * until then the placeholder (3:2, styles.css) holds the place. What opens it: ui/tapOpen.js. An Agent's picture whose waiting
- * box the reader just watched (`arrives`, read when it is first shown; ui/PictureWait.jsx `usePictureArrival`) holds that box's
- * place and shape, its dots breathing, until it is decoded; then its own box, and it shows through the dots as they leave.
+ * box the reader just watched (`arrives`: that drawing's key, read when it is first shown; ui/PictureWait.jsx `usePictureArrival`)
+ * holds that box's place and shape, the drawing's loader over it (ui/AiImageLoader.jsx), until it is decoded; then its own box, where
+ * the loader develops it — and then the picture itself shows, as any other.
  */
-function ImageBody({ msg, arrives = false }) {
+function ImageBody({ msg, arrives = null }) {
   const [broken, setBroken] = useState(false);
   const [box, setBox] = useState(null);
   const img = useRef(null);
@@ -96,6 +98,7 @@ function ImageBody({ msg, arrives = false }) {
   const measure = (node) => setBox(thumbSize({ width: node.naturalWidth, height: node.naturalHeight }, { maxWidth: thumbMaxWidth(window.innerWidth) }));
   const arrival = usePictureArrival(arrives, img, measure);
   const frame = arrival.size ?? box;
+  const aspect = frame ? `${frame.width} / ${frame.height}` : undefined;
   useLayoutEffect(() => {
     if (img.current?.complete && img.current.naturalWidth) measure(img.current);
   }, [msg.src]);
@@ -109,7 +112,7 @@ function ImageBody({ msg, arrives = false }) {
         className="image-open"
         aria-haspopup="dialog"
         data-image={msg.id}
-        style={frame ? { aspectRatio: `${frame.width} / ${frame.height}` } : undefined}
+        style={aspect ? { aspectRatio: aspect } : undefined}
         {...tap}
       >
         <img
@@ -119,10 +122,9 @@ function ImageBody({ msg, arrives = false }) {
           loading={arrival.phase ? "eager" : "lazy"}
           onLoad={(e) => measure(e.currentTarget)}
           onError={() => setBroken(true)}
-          onAnimationEnd={arrival.settle}
         />
-        {arrival.dots && <DotField leaving={arrival.leaving} />}
       </button>
+      {arrival.phase && <PictureLoader drawKey={arrival.key} aspect={aspect} result={arrival.result} onDone={arrival.done} />}
     </figure>
   );
 }
@@ -186,7 +188,7 @@ function CitingAgentText({ msg, onJump }) {
   );
 }
 
-function Body({ msg, conv, agent, onJump, arrives = false }) {
+function Body({ msg, conv, agent, onJump, arrives = null }) {
   // An errand's report (托办, W3): the 转述 label, then the Agent's text drawn inert — never as the Agent's own words with live links.
   if (msg.report) return <ErrandReportBody msg={msg} conv={conv} />;
   // What is said in an errand's thread S (viewmodel's `relayed`): plain text, as a report — nothing in it opens, fetches or names anyone.
@@ -212,7 +214,7 @@ function Body({ msg, conv, agent, onJump, arrives = false }) {
       </>
     );
   // An Agent's reply that carries a picture (`msg.picture`; pictures in chat): the picture inside the reply, its words under it — and no
-  // empty bubble for a picture alone. (`arrives`: its waiting box was just watched, ChatView.)
+  // empty bubble for a picture alone. (`arrives`: the drawing whose waiting box was just watched, ChatView.)
   const picture = agent && msg.picture ? <ImageBody msg={{ id: msg.id, src: msg.picture.url, text: msg.picture.name }} arrives={arrives} /> : null;
   if (picture && !msg.text && !msg.quote) return picture;
   return (
@@ -322,9 +324,10 @@ function OthersReachedNotice({ msg }) {
 /**
  * One message of `conv`; `onJump(conversationId, seq)`: the chat's jump (to a message an Agent's reply found);
  * `thinkingOpen`: it takes the place of a bubble whose thinking the reader had open (read when it is first shown);
- * `pictureArrives`: it takes the place of a bubble whose picture's waiting box the reader watched (read when it is first shown).
+ * `pictureArrives`: it takes the place of a bubble whose picture's waiting box the reader watched — that drawing's key, or null (read
+ * when it is first shown).
  */
-export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkingOpen = false, pictureArrives = false }) {
+export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkingOpen = false, pictureArrives = null }) {
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
   const bubbleMenu = useBubbleMenu(() => messageActions({ state, dispatch, msg, onReply }));
