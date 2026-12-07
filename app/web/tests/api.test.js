@@ -105,6 +105,23 @@ const table = [
   ["listProviderModels", () => routes.listProviderModels(ID), "POST", `/api/providers/${ID}/models/list`, undefined],
   ["getUsage", () => routes.getUsage(), "GET", "/api/usage", undefined],
   ["getModels", () => routes.getModels(), "GET", "/api/models", undefined],
+  // External Agents (wiring 2026-12-08 §1 EI-8): 重试 of an external Agent's failure in a social conversation names the Agent.
+  ["retryRun (an Agent named)", () => routes.retryRun(ID, ID2, ID), "POST", `/api/conversations/${ID}/runs/retry`, { runId: ID2, agentId: ID }],
+  // The connect card's routes (service contracts.ts: OWNER_PAIRINGS_PATH, ownerConfirm, externalAgentCreate, TestTurn, DISCONNECT_PATH).
+  ["createPairing", () => routes.createPairing(), "POST", "/api/external/pairings", {}],
+  ["createPairing (an Agent again)", () => routes.createPairing(ID), "POST", "/api/external/pairings", { agentId: ID }],
+  ["getPairing", () => routes.getPairing("ABCD2345"), "GET", "/api/external/pairings/ABCD2345", undefined],
+  ["confirmPairing", () => routes.confirmPairing("ABCD2345", { check: "048213" }), "POST", "/api/external/pairings/ABCD2345/confirm", { check: "048213" }],
+  [
+    "createExternalAgent",
+    () => routes.createExternalAgent({ connectionId: ID, product: "claude_code", billing: "subscription", namePart: "coder", name: "代码助手" }),
+    "POST",
+    "/api/external/agents",
+    { connectionId: ID, product: "claude_code", billing: "subscription", namePart: "coder", name: "代码助手" },
+  ],
+  ["startExternalTest", () => routes.startExternalTest(ID), "POST", `/api/external/agents/${ID}/test`, {}],
+  ["getExternalTest", () => routes.getExternalTest(ID, ID2), "GET", `/api/external/agents/${ID}/test/${ID2}`, undefined],
+  ["disconnectExternal", () => routes.disconnectExternal(ID), "POST", `/api/agents/${ID}/external/disconnect`, {}],
 ];
 
 describe("routes.js builds the service's method, path and body", () => {

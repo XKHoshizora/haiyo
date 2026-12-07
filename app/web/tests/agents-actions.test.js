@@ -444,7 +444,8 @@ describe("replies in a group (batch 2C)", () => {
     const { actions, model, transport, view } = await inGroup(api);
     transport.socket.emit(ownerPush(runOf(R1, "failed", { error: "busy", retryable: true })));
     await expect(actions.retryRun(G1, AG1)).resolves.toMatchObject({ ok: true });
-    expect(api.retryRun).toHaveBeenCalledWith(G1, R1);
+    // (The Agent is named: a social conversation's external Agent's 重试 404s without it — wiring EI-8.)
+    expect(api.retryRun).toHaveBeenCalledWith(G1, R1, AG1);
     expect(model().groupRuns[G1][AG1].run).toMatchObject({ id: R2, status: "queued" });
     expect(model().runs[G1]).toBeUndefined();
     transport.socket.emit(ownerPush(runOf(R2, "failed", { error: "rate_limited", retryable: true })));
@@ -491,6 +492,20 @@ describe("usage and site models", () => {
     expect(model().usage).toEqual(usage);
     await expect(actions.loadModels()).resolves.toMatchObject({ ok: true });
     expect(model().siteModels.map((m) => m.id)).toEqual(["paid-1"]);
+  });
+
+  it("whether external Agents are on is read defensively from `/api/models` `external`: only `true` is on (wiring §4 W1)", async () => {
+    const base = { siteModels: [], providerDefaults: { contextTokens: 16000, maxOutputTokens: 2048 } };
+    for (const [answer, on] of [
+      [{ ...base, external: true }, true],
+      [{ ...base, external: false }, false],
+      [base, false],
+      [{ ...base, external: "yes" }, false],
+    ]) {
+      const { actions, model } = await loaded({ api: { getModels: vi.fn(async () => answer) } });
+      await actions.loadModels();
+      expect(model().externalAvailable).toBe(on);
+    }
   });
 });
 

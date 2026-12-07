@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { request } from "../api/http.js";
+import * as api from "../api/routes.js";
 import { MODEL_GONE, commonErrorText } from "../data/errorTexts.js";
 import { EXTERNAL_COPY, formatAt, formatPoints, proactiveLevelLabel } from "../data/viewmodel.js";
 import { OTHERS_NOTICE_BUTTON, OTHERS_NOTICE_LINK, OTHERS_STATES, othersNoticeText, othersStateOf, othersStateText } from "../data/othersCopy.js";
@@ -94,29 +95,21 @@ const SEEN_LABELS = { subscription: "订阅", key: "API key", unknown: "还没�
 
 const encId = encodeURIComponent;
 /**
- * The connection's own routes (W1 carried K8; proposed wire — no route exists in this branch: NEED FOR INTEGRATION, S2 / S8 / M3):
- * - `disconnect(agentId)`: POST /api/agents/:id/external/disconnect `{}` → `{}` — 断开 (§2.2: generation raised, sockets closed, tokens void,
- *   running runs cancelled);
- * - `schedule(agentId, times)`: PUT /api/agents/:id/external/schedule `{times: ["HH:MM", …]}` (at most SCHEDULE_MAX; `[]` turns it off) →
- *   `{schedule}`; 409 `owner_only` in a reduced form, 400 `too_many_times`;
- * - `doorbell(agentId, key)`: PUT /api/agents/:id/external/doorbell `{key}` → `{rotatedAt}` — Grok's doorbell key, 更换 (§5.1), never sent back;
+ * The connection's own routes:
+ * - `disconnect(agentId)`: contracts.ts `DISCONNECT_PATH` → 204 — 断开 (wiring §1: the Agent detached, its runs cancelled; the connection
+ *   revoked when it serves no other Agent);
+ * - `doorbell(agentId, key)`: PUT /api/agents/:id/external/doorbell `{key}` → `{rotatedAt}` — Grok's doorbell key, 更换 (§5.1), never sent
+ *   back (a hosted assistant's: not offered in this pass, no route yet);
  * - 重新连接 is the pairing again for this Agent (ConnectAgent.jsx `CONNECT_ROUTES`, `pair(agentId)`).
+ * (定时处理 is hidden in this pass — wiring §4 W1: an `owner_only` Agent's 留言 are never released, so a schedule would release nothing.)
  */
 export const CONNECTION_ROUTES = {
-  disconnect: (agentId) => request("POST", `/api/agents/${encId(agentId)}/external/disconnect`, {}),
-  schedule: (agentId, times) => request("PUT", `/api/agents/${encId(agentId)}/external/schedule`, { times }),
+  disconnect: api.disconnectExternal,
   doorbell: (agentId, key) => request("PUT", `/api/agents/${encId(agentId)}/external/doorbell`, { key }),
 };
-/** 定时处理: at most this many times a day (§8.4). */
-export const SCHEDULE_MAX = 4;
-/** The card's lines (§8.3's schedule line verbatim; the rest are not in the design: for the owner's review). */
+/** The card's lines (not in the design: for the owner's review). The Agent by its name. */
 export const CONNECTION_COPY = Object.freeze({
-  /** §8.3, exact. */
-  schedule: (agent) => `到了设定的时间，${agent} 会处理当时所有的留言，就像你按了"全部让它处理"。`,
-  scheduleMax: `一天最多 ${SCHEDULE_MAX} 个时间。`,
-  scheduleSaved: (times) => (times.length > 0 ? `定时处理已保存：${times.join("、")}。` : "已关掉定时处理。"),
-  disconnectAsk: (agent) => `断开后，${agent} 不再回复，正在回复的会取消。重新连接后才会回复。`,
-  disconnected: (agent) => `已断开。${agent} 不再回复，重新连接后才会回复。`,
+  disconnected: (agent) => `已断开。${agent} 不再回复，正在回复的已取消。想再用，按「重新连接」。`,
   doorbellRotated: "门铃 key 已更换。",
   reconnected: (machine) => `已重新连接到「${machine}」。`,
 });
@@ -124,39 +117,23 @@ export const CONNECTION_COPY = Object.freeze({
 /** Why a press of the card was refused (its route's codes), else the common sentence. */
 function connectionRefusal(error) {
   if (error?.code === "owner_only") return EXTERNAL_COPY.ownerOnly;
-  if (error?.code === "too_many_times") return CONNECTION_COPY.scheduleMax;
   return commonErrorText(error);
 }
 
 /**
- * What a confirmed re-pair tells of the Agent's `external`: bound to this machine, and the product's self-check read on it
- * (`form`, `formWhy`, `billingSeen`, `version`, `processor`). Fields the old machine held that this self-check did not supply
- * (`online`, old `formWhy`, old `billingSeen`, old `version`, old `processor`) are cleared rather than carried over (W1/W2 finishing, B / #1).
+ * What a confirmed re-pair tells of the Agent's `external`: bound to this machine; not known to be online until its socket says so. What the
+ * service decided of the Agent (its form, by `FORMS`) is not the machine's to change, so nothing else is touched (the records read again bring
+ * the rest).
  */
-function repairedExternal(machine, found) {
-  const f = found && typeof found === "object" ? found : null;
-  return {
-    bound: true,
-    online: null,
-    ...(typeof machine === "string" && machine !== "" ? { machine } : {}),
-    ...(f
-      ? {
-          ...(typeof f.form === "string" && f.form !== "" ? { form: f.form } : {}),
-          formWhy: typeof f.formWhy === "string" && f.formWhy !== "" ? f.formWhy : null,
-          billingSeen: typeof f.billingSeen === "string" ? f.billingSeen : null,
-          version: typeof f.version === "string" && f.version !== "" ? f.version : null,
-          processor: Object.hasOwn(f, "processor") ? f.processor : undefined,
-          ...(typeof f.route === "string" ? { route: f.route } : {}),
-        }
-      : {}),
-  };
+function repairedExternal(machine) {
+  return { bound: true, online: null, ...(typeof machine === "string" && machine !== "" ? { machine } : {}) };
 }
 
 /**
  * The 连接 card of my external Agent (§8.4): product and version, route, the device (or 「托管在 {公司}」), 已连接 / 未连接 and 在线 / 不在线,
- * the form and why (a reduced form with §4.5's 仅主人 line), 付费方式 declared and seen (§8.2's line when they disagree), 定时处理 (local, full
- * form, not Antigravity: at most four times a day, with §8.3's line), Grok's doorbell key (set or not, never shown; 更换), 断开 (asked first),
- * 重新连接 (a local Agent: the pairing again). What each press came to is said, and every refusal; the record is read again after a change.
+ * the form and why (a reduced form with §4.5's 仅主人 line), 付费方式 declared and seen (§8.2's line when they disagree), Grok's doorbell key
+ * (set or not, never shown; 更换), 断开 — which asks nothing twice: it is undone by 重新连接, offered at once — and 重新连接 (a local Agent: the
+ * pairing again). 定时处理 is hidden in this pass. What each press came to is said, and every refusal; the record is read again after a change.
  * `actions`: the routes (`CONNECTION_ROUTES`, or a double); `connect`: the pairing's (ConnectAgent.jsx `CONNECT_ROUTES`).
  */
 export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = CONNECT_ROUTES, pollMs = 2000 }) {
@@ -168,8 +145,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
   const x = agent.external;
   const local = x.family === "local";
   const hosted = x.family === "hosted";
-  const [open, setOpen] = useState(null); // null | "disconnect" | "schedule" | "doorbell" | "reconnect"
-  const [times, setTimes] = useState([]);
+  const [open, setOpen] = useState(null); // null | "doorbell" | "reconnect"
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState(null); // {tone, text}
@@ -185,10 +161,6 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
   const billing = hosted
     ? `${x.productLabel} 的账号`
     : [BILLING_LABELS[x.billing], x.billingSeen ? `检测到：${SEEN_LABELS[x.billingSeen]}` : null].filter(Boolean).join(" · ");
-  // 定时处理 handles 留言, which a hosted assistant never has; not offered for Antigravity (§8.4); in a reduced form a tick releases nothing
-  // (§2.3: the route refuses `owner_only`), so it is not offered there either (the row says what is set).
-  const scheduled = local && x.product !== "antigravity";
-  const schedulable = scheduled && x.form === "full" && typeof actions.schedule === "function";
   const doorbelled = hosted && x.product === "grok";
   const rows = [
     ["产品", x.version ? `${x.productLabel} ${x.version}` : x.productLabel],
@@ -197,7 +169,6 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
     ...(state.length > 0 ? [["状态", state.join(" · ")]] : []),
     ...(x.form ? [["能回复谁", <>{FORM_LABELS[x.form]}{x.formWhy && <Reason>{x.formWhy}</Reason>}</>]] : []),
     ...(billing ? [["付费方式", billing]] : []),
-    ...(scheduled ? [["定时处理", x.schedule?.length ? x.schedule.join("、") : "未设定"]] : []),
     ...(doorbelled ? [["门铃 key", x.doorbell ? "已设置" : "未设置"]] : []),
   ];
 
@@ -231,25 +202,15 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
     // and refresh the store (W1/W2 finishing, C / #3).
     await confirmed(change ? change(answer) : null);
   };
-  const openSchedule = () => {
-    setSaid(null);
-    setTimes(x.schedule?.length ? [...x.schedule] : ["09:00"]);
-    setOpen("schedule");
-  };
-  const saveSchedule = () => {
-    // (Each time once, in the day's order; an empty box is no time.)
-    const chosen = [...new Set(times.filter((t) => /^\d{2}:\d{2}$/.test(t)))].sort();
-    return press(
-      () => actions.schedule(agent.id, chosen),
-      () => CONNECTION_COPY.scheduleSaved(chosen),
-      (answer) => ({ schedule: Array.isArray(answer?.schedule) ? answer.schedule : chosen }),
-    );
+  // 断开 at once (it asks nothing twice: 重新连接 undoes it, and is offered right there); not offered while nothing is connected.
+  const disconnect = () => {
+    setOpen(null);
+    return press(() => actions.disconnect(agent.id), () => CONNECTION_COPY.disconnected(agent.name), () => ({ bound: false, online: undefined }));
   };
   const buttons = [
-    ...(schedulable ? [["schedule", "定时处理…", openSchedule]] : []),
     ...(doorbelled && typeof actions.doorbell === "function" ? [["doorbell", "更换", () => (setSaid(null), setKey(""), setOpen("doorbell"))]] : []),
     ...(local && connect ? [["reconnect", "重新连接", () => (setSaid(null), setOpen("reconnect"))]] : []),
-    ...(typeof actions.disconnect === "function" ? [["disconnect", "断开", () => (setSaid(null), setOpen("disconnect"))]] : []),
+    ...(typeof actions.disconnect === "function" && x.bound !== false ? [["disconnect", "断开", disconnect]] : []),
   ];
   return (
     <section className="connection-card" aria-label="连接">
@@ -258,30 +219,6 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
       <KV rows={rows} />
       {local && x.online === false && <p className="muted">{EXTERNAL_COPY.asleep(agent.name)}</p>}
       {x.billing === "key" && x.billingSeen === "subscription" && <Notice tone="warn">{EXTERNAL_COPY.billingMismatch(x.productLabel)}</Notice>}
-      {open === "schedule" && (
-        <fieldset className="form-section connection-schedule">
-          <legend>定时处理</legend>
-          <p className="muted">{CONNECTION_COPY.schedule(agent.name)}</p>
-          {times.map((t, i) => (
-            <div className="field connection-time" key={i}>
-              <input type="time" aria-label={`时间 ${i + 1}`} value={t} onChange={(event) => setTimes((cur) => cur.map((v, j) => (j === i ? event.target.value : v)))} />
-              <Btn small onClick={() => setTimes((cur) => cur.filter((_, j) => j !== i))}>
-                {`删除 ${t || `时间 ${i + 1}`}`}
-              </Btn>
-            </div>
-          ))}
-          <p className="field-hint">{CONNECTION_COPY.scheduleMax}</p>
-          <div className="stack-actions">
-            {times.length < SCHEDULE_MAX && <Btn small onClick={() => setTimes((cur) => [...cur, "12:00"])}>添加时间</Btn>}
-            <Btn variant="primary" disabled={busy} onClick={saveSchedule}>
-              {busy ? "处理中…" : "保存"}
-            </Btn>
-            <Btn disabled={busy} onClick={() => setOpen(null)}>
-              取消
-            </Btn>
-          </div>
-        </fieldset>
-      )}
       {open === "doorbell" && (
         <div className="form-section connection-doorbell">
           <Field label="新的门铃 key">
@@ -319,12 +256,12 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
           agentId={agent.id}
           routes={connect}
           pollMs={pollMs}
-          onPaired={({ machine, found }) => {
+          onPaired={({ machine }) => {
             if (alive.current) {
               setOpen(null);
               setSaid({ tone: "status", text: CONNECTION_COPY.reconnected(machine) });
             }
-            confirmed(repairedExternal(machine, found));
+            confirmed(repairedExternal(machine));
           }}
         />
       )}
@@ -338,7 +275,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
           {stale}
         </Notice>
       )}
-      {buttons.length > 0 && open !== "schedule" && open !== "doorbell" && (
+      {buttons.length > 0 && open !== "doorbell" && (
         <div className="stack-actions row-actions">
           {buttons.map(([id, label, onClick]) => (
             <Btn key={id} variant={id === "disconnect" ? "danger" : "ghost"} disabled={busy} onClick={onClick}>
@@ -346,28 +283,6 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
             </Btn>
           ))}
         </div>
-      )}
-      {open === "disconnect" && (
-        <Modal
-          title={`断开${agent.name}？`}
-          onClose={() => setOpen(null)}
-          footer={
-            <>
-              <Btn data-autofocus onClick={() => setOpen(null)}>
-                取消
-              </Btn>
-              <Btn
-                variant="danger"
-                disabled={busy}
-                onClick={() => press(() => actions.disconnect(agent.id), () => CONNECTION_COPY.disconnected(agent.name), () => ({ bound: false, online: undefined }))}
-              >
-                {busy ? "处理中…" : "确认断开"}
-              </Btn>
-            </>
-          }
-        >
-          <p>{CONNECTION_COPY.disconnectAsk(agent.name)}</p>
-        </Modal>
       )}
     </section>
   );
@@ -943,11 +858,15 @@ function AgentDetail({ agent }) {
 }
 
 export function AgentMain() {
-  const { state } = useStore();
+  const { state, actions } = useStore();
   const { nav } = state;
   // (Someone else's Agent, known from a group, has no page here.)
   const agent = isMyAgent(state, nav.agentId) ? state.agents[nav.agentId] : null;
-  if (nav.agentView === "create") return <AgentForm key="create" />;
+  // 「连接我自己的 Agent」 only while the site says external Agents are on (`/api/models` `external`: only `true` is on; absent or not read
+  // yet: off). The form reads the site's models as it opens; that read holds it (data/actions.js `externalOn`) — the view's field when
+  // the view model carries one.
+  const externalOn = typeof state.externalAvailable === "boolean" ? state.externalAvailable : actions.externalOn?.() === true;
+  if (nav.agentView === "create") return <AgentForm key="create" connectOffered={externalOn} />;
   if (!agent) return <div className="empty-main">选择一个 Agent</div>;
   // A form opens only on a loaded record (never an empty form that could wipe the persona) of an Agent not deleted.
   if (nav.agentView === "edit" && agent.loaded && !agent.deleted) return <AgentForm key={agent.id} agent={agent} />;

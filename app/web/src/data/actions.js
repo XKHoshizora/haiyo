@@ -1553,7 +1553,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       }
       const keep = (run) =>
         setModel(agentId ? applyGroupRun(getModel(), conversationId, agentId, { run }, { ordered: true }) : applyRun(getModel(), conversationId, run, { ordered: true }));
-      return attempt(() => api.retryRun(conversationId, failed), {
+      // (The Agent is named where the line names one: an external Agent's failure in a social conversation is found only by it — EI-8.)
+      return attempt(() => (agentId ? api.retryRun(conversationId, failed, agentId) : api.retryRun(conversationId, failed)), {
         after: (res) => {
           // In order: nothing of this reply's runs happened between the failed run and its retry.
           if ((heldRun(conversationId, agentId)?.id ?? null) === failed && res?.run) keep(res.run);
@@ -1694,8 +1695,20 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
           else if (error.code === "stale_whisper") void refreshWhisper(conversationId, whisperId);
         },
       }),
-    /** The site's models again (Settings and the Agent form open). */
-    loadModels: () => attempt(() => api.getModels(), { after: (res) => setModel(applyModels(getModel(), res)), text: commonErrorText }),
+    /**
+     * The site's models again (Settings and the Agent form open) — and whether external Agents are on (`external`, the service's switch:
+     * only `true` is on; absent or anything else is off). Held as `externalAvailable`, which `applyModels` leaves as it is.
+     */
+    loadModels: () =>
+      attempt(() => api.getModels(), {
+        after: (res) => setModel({ ...applyModels(getModel(), res), ...(res && typeof res === "object" ? { externalAvailable: res.external === true } : {}) }),
+        text: commonErrorText,
+      }),
+    /**
+     * Whether the site said external Agents are on, as the last read of its models held it (`externalAvailable`); false before any. (A
+     * reader of the model's own field while the view model does not carry it: the page re-renders on every model change, so it is current.)
+     */
+    externalOn: () => getModel().externalAvailable === true,
   };
 
   const actions = {

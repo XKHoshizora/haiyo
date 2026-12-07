@@ -202,9 +202,12 @@ export const getGroupRuns = (conversationId) => request("GET", `/api/conversatio
 export const stopRun = (conversationId, runId) => request("POST", `/api/conversations/${seg(conversationId)}/runs/${seg(runId)}/stop`);
 /**
  * Tries the failed reply `runId` again: the failure shown, named by its id (in a group as in an Agent's conversation). → {run};
- * 409 nothing_to_retry when nothing of it is left to answer (its calls refused since, or a later reply took it on).
+ * 409 nothing_to_retry when nothing of it is left to answer (its calls refused since, or a later reply took it on). `agentId`: the
+ * Agent whose failure it is, where the line names one (a group, a social conversation): an external Agent's failure in a social
+ * conversation is found only by it (external Agents wiring 2026-12-08 EI-8; the service's run-routes.ts ignores it elsewhere).
  */
-export const retryRun = (conversationId, runId) => request("POST", `/api/conversations/${seg(conversationId)}/runs/retry`, { runId });
+export const retryRun = (conversationId, runId, agentId = null) =>
+  request("POST", `/api/conversations/${seg(conversationId)}/runs/retry`, agentId ? { runId, agentId } : { runId });
 export const dismissRun = (conversationId, agentId) =>
   request("POST", `/api/conversations/${seg(conversationId)}/runs/dismiss`, agentId ? { agentId } : undefined);
 export const resetTopic = (conversationId) => request("POST", `/api/conversations/${seg(conversationId)}/topic`); // → {message}
@@ -298,6 +301,22 @@ export const listProviderModels = (providerId) => request("POST", `/api/provider
 export const getUsage = () => request("GET", "/api/usage");
 /** → {siteModels: [{id, label, tier, vision, pdf, reasoning, contextTokens}], providerDefaults: {contextTokens, maxOutputTokens}} */
 export const getModels = () => request("GET", "/api/models");
+
+// ───────── external Agents: the owner's connect card (service agents/external/contracts.ts, wiring 2026-12-08 §2 "Pairing")
+/** `OWNER_PAIRINGS_PATH` `{agentId?}` (`agentId`: pairing that external Agent again) → `OwnerPairingMade` {code, expiresAt}. */
+export const createPairing = (agentId = null) => request("POST", "/api/external/pairings", agentId ? { agentId } : {});
+/** → `OwnerPairingView` {state: open | claimed | confirmed | void | expired, claim: {machine, os, products, check} | null, connectionId}. */
+export const getPairing = (code) => request("GET", `/api/external/pairings/${seg(code)}`);
+/** body: `ownerConfirm` {check, contextChoice?}: binds only if `check` is the stored claim's. */
+export const confirmPairing = (code, body) => request("POST", `/api/external/pairings/${seg(code)}/confirm`, body);
+/** body: `externalAgentCreate` {connectionId, product, billing, namePart, name, intro?, field?, persona?} (strict: nothing else). */
+export const createExternalAgent = (body) => request("POST", "/api/external/agents", body);
+/** The test turn → {runId}. */
+export const startExternalTest = (agentId) => request("POST", `/api/external/agents/${seg(agentId)}/test`, {});
+/** → `TestTurn` {state: waiting | answered | failed, code}: status only, never the answer. */
+export const getExternalTest = (agentId, runId) => request("GET", `/api/external/agents/${seg(agentId)}/test/${seg(runId)}`);
+/** `DISCONNECT_PATH` → 204. */
+export const disconnectExternal = (agentId) => request("POST", `/api/agents/${seg(agentId)}/external/disconnect`, {});
 
 // ───────── search
 export const searchConversation = (conversationId, { q, before, limit }) =>

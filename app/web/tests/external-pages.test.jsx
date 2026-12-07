@@ -559,61 +559,30 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
   const card = () => document.querySelector('[aria-label="连接"]');
   const inCard = () => within(card());
 
-  it("断开: asked first; then the route, what came of it, and the record read again", async () => {
-    const sent = fakeFetch({ [`POST ${EXT}/disconnect`]: {} });
+  it("断开 asks nothing twice (it is undone by 重新连接): the route at once (204), what came of it, 重新连接 offered, 断开 no more", async () => {
+    const sent = fakeFetch({ [`POST ${EXT}/disconnect`]: { status: 204 } });
     await openPage();
     await click(inCard().getByRole("button", { name: "断开" }));
-    expect(sent.some((s) => s.key === `POST ${EXT}/disconnect`)).toBe(false);
-    expect(document.querySelector('[role="dialog"]').textContent).toContain("断开后，小助手 不再回复，正在回复的会取消。重新连接后才会回复。");
-    await click(within(document.querySelector('[role="dialog"]')).getByRole("button", { name: "确认断开" }));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(sent.find((s) => s.key === `POST ${EXT}/disconnect`).body).toEqual({});
-    expect(card().textContent).toContain("已断开。小助手 不再回复，重新连接后才会回复。");
+    expect(card().textContent).toContain("已断开。小助手 不再回复，正在回复的已取消。想再用，按「重新连接」。");
+    expect(card().textContent).toContain("未连接");
+    expect(inCard().getByRole("button", { name: "重新连接" })).toBeTruthy();
+    expect(inCard().queryByRole("button", { name: "断开" })).toBeNull();
   });
 
-  it("a refused 断开 says why", async () => {
+  it("a refused 断开 says why in a sentence, never the code, and 断开 stays offered", async () => {
     fakeFetch({ [`POST ${EXT}/disconnect`]: { status: 500, error: "internal" } });
     await openPage();
     await click(inCard().getByRole("button", { name: "断开" }));
-    await click(within(document.querySelector('[role="dialog"]')).getByRole("button", { name: "确认断开" }));
     expect(inCard().getByRole("alert")).toBeTruthy();
+    expect(card().textContent).not.toContain("internal");
+    expect(inCard().getByRole("button", { name: "断开" })).toBeTruthy();
   });
 
-  it("定时处理…: §8.3's line, at most four times a day, saved as chosen, and what came of it", async () => {
-    const sent = fakeFetch({ [`PUT ${EXT}/schedule`]: (body) => ({ schedule: body.times }) });
+  it("定时处理 is hidden: neither its row nor its button, even for a full form with times set", async () => {
     await openPage({ ...LOCAL, schedule: ["09:00"] });
-    await click(inCard().getByRole("button", { name: "定时处理…" }));
-    expect(card().textContent).toContain('到了设定的时间，小助手 会处理当时所有的留言，就像你按了"全部让它处理"。');
-    expect(card().textContent).toContain("一天最多 4 个时间。");
-    for (let i = 0; i < 3; i += 1) await click(inCard().getByRole("button", { name: "添加时间" }));
-    expect(inCard().getAllByLabelText(/^时间/)).toHaveLength(4);
-    expect(inCard().queryByRole("button", { name: "添加时间" })).toBeNull();
-    for (const [i, t] of ["18:00", "12:30"].entries()) fireEvent.change(inCard().getAllByLabelText(/^时间/)[i + 1], { target: { value: t } });
-    await click(inCard().getAllByRole("button", { name: /^删除/ })[3]);
-    await click(inCard().getByRole("button", { name: "保存" }));
-    expect(sent.find((s) => s.key === `PUT ${EXT}/schedule`).body).toEqual({ times: ["09:00", "12:30", "18:00"] });
-    expect(card().textContent).toContain("定时处理已保存：09:00、12:30、18:00。");
-  });
-
-  it("定时处理 emptied turns it off; a refusal (409 owner_only) says the 仅主人 line", async () => {
-    let refuse = false;
-    const sent = fakeFetch({ [`PUT ${EXT}/schedule`]: (body) => (refuse ? { status: 409, error: "owner_only" } : { schedule: body.times }) });
-    await openPage({ ...LOCAL, schedule: ["09:00"] });
-    await click(inCard().getByRole("button", { name: "定时处理…" }));
-    await click(inCard().getByRole("button", { name: /^删除/ }));
-    await click(inCard().getByRole("button", { name: "保存" }));
-    expect(sent.find((s) => s.key === `PUT ${EXT}/schedule`).body).toEqual({ times: [] });
-    expect(card().textContent).toContain("已关掉定时处理。");
-    refuse = true;
-    await click(inCard().getByRole("button", { name: "定时处理…" }));
-    await click(inCard().getByRole("button", { name: "保存" }));
-    expect(card().textContent).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
-  });
-
-  it("a reduced form offers 定时处理 not at all (a tick would release nothing); Antigravity and a hosted assistant neither", async () => {
-    await openPage({ ...LOCAL, form: "owner_only" });
-    expect(inCard().queryByRole("button", { name: "定时处理…" })).toBeNull();
-    cleanup();
-    await openPage({ ...LOCAL, product: "antigravity", billing: "key" });
+    expect(card().textContent).not.toContain("定时处理");
     expect(inCard().queryByRole("button", { name: "定时处理…" })).toBeNull();
   });
 
@@ -632,105 +601,7 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     expect(card().textContent).not.toContain("sk-new");
   });
 
-  it("one Agent's open 定时处理 is not carried to another: selecting B shows B's card, and a save sends B's own (fix round 1, finding 3)", async () => {
-    const EXT2 = `/api/agents/${AG2}/external`;
-    const sent = fakeFetch({ [`PUT ${EXT}/schedule`]: (body) => ({ schedule: body.times }), [`PUT ${EXT2}/schedule`]: (body) => ({ schedule: body.times }) });
-    const two = { ...agentOf(AG2, { model: null, external: { ...LOCAL, schedule: ["20:00"] } }), handle: "two", name: "二号" };
-    await openApp1({ external: { ...LOCAL, schedule: ["09:00"] }, principals: [{ ...agentPrincipal(AG2, "two", "二号"), ownerId: ME_ID }], handlers: { agents: () => ({ agents: [{ ...agentOf(AG1, { model: null, external: { ...LOCAL, schedule: ["09:00"] } }) }, two] }) } });
-    fireRail();
-    await flush();
-    await click(inList().getByText("小助手", { selector: ".row-name" }));
-    await click(inCard().getByRole("button", { name: "定时处理…" }));
-    fireEvent.change(inCard().getAllByLabelText(/^时间/)[0], { target: { value: "07:15" } });
-    await click(inList().getByText("二号", { selector: ".row-name" }));
-    expect(inCard().queryByRole("button", { name: "保存" })).toBeNull();
-    await click(inCard().getByRole("button", { name: "定时处理…" }));
-    await click(inCard().getByRole("button", { name: "保存" }));
-    expect(sent.some((s) => s.key === `PUT ${EXT}/schedule`)).toBe(false);
-    expect(sent.find((s) => s.key === `PUT ${EXT2}/schedule`).body).toEqual({ times: ["20:00"] });
-  });
-
-  it("save A's schedule, select B before the answer: A's record is still updated and the store still refreshes (W1/W2 finishing, C / #3)", async () => {
-    let releaseSchedule;
-    let savedSchedule = ["09:00"];
-    let reads = 0;
-    fakeFetch({
-      [`PUT ${EXT}/schedule`]: (body) =>
-        new Promise((resolve) => {
-          releaseSchedule = () => {
-            savedSchedule = body.times;
-            resolve({ schedule: body.times });
-          };
-        }),
-    });
-    const makeAgents = () => [
-      agentOf(AG1, { model: null, external: { ...LOCAL, schedule: savedSchedule } }),
-      { ...agentOf(AG2, { model: null, external: { ...LOCAL, schedule: ["20:00"] } }), handle: "two", name: "二号" },
-    ];
-    const listAgents = async () => {
-      reads += 1;
-      return { agents: makeAgents() };
-    };
-    await openApp1({
-      external: { ...LOCAL, schedule: ["09:00"] },
-      principals: [{ ...agentPrincipal(AG2, "two", "二号"), ownerId: ME_ID }],
-      handlers: { agents: () => ({ agents: makeAgents() }) },
-      api: { listAgents },
-    });
-    fireRail();
-    await flush();
-    await click(inList().getByText("小助手", { selector: ".row-name" }));
-    await click(inCard().getByRole("button", { name: "定时处理…" }));
-    fireEvent.change(inCard().getAllByLabelText(/^时间/)[0], { target: { value: "07:15" } });
-    await click(inCard().getByRole("button", { name: "保存" }));
-    // Select B before A's save answers: A's ConnectionCard unmounts while its request is in flight.
-    await click(inList().getByText("二号", { selector: ".row-name" }));
-    expect(card().textContent).toContain("20:00");
-    expect(reads).toBe(0);
-    releaseSchedule();
-    await flush();
-    expect(reads).toBe(1);
-    await click(inList().getByText("小助手", { selector: ".row-name" }));
-    expect(card().textContent).toContain("07:15");
-    expect(card().textContent).not.toContain("09:00");
-  });
-
-  it("save A's schedule, select B before the answer, and the refresh fails: A's record still holds the confirmed schedule (W1/W2 finishing, C / #3)", async () => {
-    let releaseSchedule;
-    let reads = 0;
-    fakeFetch({
-      [`PUT ${EXT}/schedule`]: (body) =>
-        new Promise((resolve) => {
-          releaseSchedule = () => resolve({ schedule: body.times });
-        }),
-    });
-    const two = { ...agentOf(AG2, { model: null, external: { ...LOCAL, schedule: ["20:00"] } }), handle: "two", name: "二号" };
-    const listAgents = async () => {
-      reads += 1;
-      throw Object.assign(new Error("internal"), { status: 500, code: "internal" });
-    };
-    await openApp1({
-      external: { ...LOCAL, schedule: ["09:00"] },
-      principals: [{ ...agentPrincipal(AG2, "two", "二号"), ownerId: ME_ID }],
-      handlers: { agents: () => ({ agents: [agentOf(AG1, { model: null, external: { ...LOCAL, schedule: ["09:00"] } }), two] }) },
-      api: { listAgents },
-    });
-    fireRail();
-    await flush();
-    await click(inList().getByText("小助手", { selector: ".row-name" }));
-    await click(inCard().getByRole("button", { name: "定时处理…" }));
-    fireEvent.change(inCard().getAllByLabelText(/^时间/)[0], { target: { value: "07:15" } });
-    await click(inCard().getByRole("button", { name: "保存" }));
-    await click(inList().getByText("二号", { selector: ".row-name" }));
-    releaseSchedule();
-    await flush();
-    expect(reads).toBe(1);
-    await click(inList().getByText("小助手", { selector: ".row-name" }));
-    expect(card().textContent).toContain("07:15");
-    expect(card().textContent).not.toContain("09:00");
-  });
-
-  it("re-pair A, select B before 确认 answers, and refresh fails: A's record still takes the confirmed self-check and refreshes (W1/W2 finishing, C / #3)", async () => {
+  it("re-pair A, select B before 确认 answers, and refresh fails: A's record still takes the confirmed machine (W1/W2 finishing, C / #3)", async () => {
     let polled = 0;
     let releaseConfirm;
     let reads = 0;
@@ -738,14 +609,8 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
       "POST /api/external/pairings": { code: "UNMT9999", expiresAt: "2026-12-03T10:10:00.000Z" },
       "GET /api/external/pairings/UNMT9999": () =>
         polled++ === 0
-          ? { state: "waiting" }
-          : {
-              state: "claimed",
-              machine: "Mei 的新电脑",
-              os: "macOS",
-              check: "551203",
-              products: [{ product: "claude_code", version: "2.2.0", form: "unconfined", formWhy: "还没做过隔离实验", billingSeen: "unknown", processor: "Anthropic" }],
-            },
+          ? { state: "open", claim: null, connectionId: null }
+          : { state: "claimed", claim: { machine: "Mei 的新电脑", os: "macos", products: ["claude_code"], check: "551203" }, connectionId: null },
       "POST /api/external/pairings/UNMT9999/confirm": () =>
         new Promise((resolve) => {
           releaseConfirm = () => resolve({ connectionId: "00000000-0000-4000-8000-00000000cc09" });
@@ -768,7 +633,6 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     await click(inCard().getByRole("button", { name: "重新连接" }));
     await elapse(2000);
     await elapse(2000);
-    await click(inCard().getByRole("radio", { name: "只给它看我自己说的话" }));
     await click(inCard().getByRole("button", { name: "确认" }));
     await click(inList().getByText("二号", { selector: ".row-name" }));
     releaseConfirm();
@@ -776,8 +640,7 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     expect(reads).toBe(1);
     await click(inList().getByText("小助手", { selector: ".row-name" }));
     expect(card().textContent).toContain("Mei 的新电脑");
-    expect(card().textContent).toContain("仅主人（还没确认它碰不到电脑上的文件和命令）");
-    expect(inCard().queryByRole("button", { name: "定时处理…" })).toBeNull();
+    expect(card().textContent).toContain("已连接");
   });
 
   it("断开 confirmed while the record cannot be read again: the card says 未连接 (not 已连接), and offers to read it again (fix round 1, finding 9)", async () => {
@@ -793,7 +656,6 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     await flush();
     await click(inList().getByText("小助手", { selector: ".row-name" }));
     await click(inCard().getByRole("button", { name: "断开" }));
-    await click(within(document.querySelector('[role="dialog"]')).getByRole("button", { name: "确认断开" }));
     await flush();
     expect(card().textContent).toContain("已断开。");
     expect(card().textContent).toContain("未连接");
@@ -818,7 +680,6 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     const head = () => document.querySelector(".main-col h2");
     expect(head().textContent).toContain("可回复");
     await click(inCard().getByRole("button", { name: "断开" }));
-    await click(within(document.querySelector('[role="dialog"]')).getByRole("button", { name: "确认断开" }));
     await flush();
     const check = () => {
       expect(head().textContent).toContain("未连接");
@@ -839,108 +700,77 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     check();
   });
 
-  it("重新连接: the pairing again for this Agent — its code, the check code, 确认 — and what came of it", async () => {
+  it("重新连接: the pairing again for this Agent — its code and the one line, the six digits, 确认 sending them — and what came of it", async () => {
     let polled = 0;
     const sent = fakeFetch({
       "POST /api/external/pairings": { code: "WXYZ6789", expiresAt: "2026-12-03T10:10:00.000Z" },
-      "GET /api/external/pairings/WXYZ6789": () => (polled++ === 0 ? { state: "waiting" } : { state: "claimed", machine: "Mei 的新电脑", os: "macOS", check: "105822", products: [{ product: "claude_code", form: "full" }] }),
+      "GET /api/external/pairings/WXYZ6789": () =>
+        polled++ === 0
+          ? { state: "open", claim: null, connectionId: null }
+          : { state: "claimed", claim: { machine: "Mei 的新电脑", os: "macos", products: ["claude_code"], check: "105822" }, connectionId: null },
       "POST /api/external/pairings/WXYZ6789/confirm": { connectionId: "00000000-0000-4000-8000-00000000cc02" },
     });
     await openPage({ ...LOCAL, bound: false });
     await click(inCard().getByRole("button", { name: "重新连接" }));
     expect(sent.find((s) => s.key === "POST /api/external/pairings").body).toEqual({ agentId: AG1 });
-    expect(card().textContent).toContain("haiyo-connect pair WXYZ6789");
+    expect(card().textContent).toContain(`--code WXYZ6789`);
     await elapse(2000);
     await elapse(2000);
     expect(card().textContent).toContain("电脑上显示的是 105822 吗？把「Mei 的新电脑 · macOS」连接到你的账号？");
     await click(inCard().getByRole("button", { name: "确认" }));
-    expect(sent.some((s) => s.key === "POST /api/external/pairings/WXYZ6789/confirm")).toBe(true);
+    expect(sent.find((s) => s.key === "POST /api/external/pairings/WXYZ6789/confirm").body).toEqual({ check: "105822" });
     expect(card().textContent).toContain("已重新连接到「Mei 的新电脑」。");
+    expect(card().textContent).toContain("已连接");
   });
 
-  it("re-pairing a full Agent to an unconfined machine, then a failed refresh: the card shows the reduced form from the confirmed self-check and does not offer 定时处理 (W1/W2 finishing, B / #1)", async () => {
-    let polled = 0;
-    const sent = fakeFetch({
-      "POST /api/external/pairings": { code: "UNCF1234", expiresAt: "2026-12-03T10:10:00.000Z" },
-      "GET /api/external/pairings/UNCF1234": () =>
-        polled++ === 0
-          ? { state: "waiting" }
-          : {
-              state: "claimed",
-              machine: "Mei 的新电脑",
-              os: "macOS",
-              check: "904211",
-              products: [{ product: "claude_code", version: "2.2.0", form: "unconfined", formWhy: "还没做过隔离实验", billingSeen: "subscription", processor: "Anthropic" }],
-            },
-      "POST /api/external/pairings/UNCF1234/confirm": { connectionId: "00000000-0000-4000-8000-00000000cc03" },
-    });
-    const listAgents = async () => {
-      throw Object.assign(new Error("internal"), { status: 500, code: "internal" });
-    };
-    const { transport } = await openApp1({ external: { ...LOCAL, schedule: ["09:00"] }, api: { listAgents } });
-    fireRail();
-    await flush();
-    await click(inList().getByText("小助手", { selector: ".row-name" }));
-    expect(card().textContent).toContain("全部功能");
-    expect(inCard().getByRole("button", { name: "定时处理…" })).toBeTruthy();
-    await click(inCard().getByRole("button", { name: "重新连接" }));
-    await elapse(2000);
-    await elapse(2000);
-    await click(inCard().getByRole("radio", { name: "只给它看我自己说的话" }));
-    await click(inCard().getByRole("button", { name: "确认" }));
-    await flush();
-    expect(sent.find((s) => s.key === "POST /api/external/pairings/UNCF1234/confirm").body).toEqual({ contextChoice: "owner_words" });
-    const check = () => {
-      expect(card().textContent).toContain("仅主人（还没确认它碰不到电脑上的文件和命令）");
-      expect(card().textContent).toContain("还没做过隔离实验");
-      expect(card().textContent).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
-      expect(card().textContent).toContain("Claude Code 2.2.0");
-      expect(card().textContent).toContain("Mei 的新电脑");
-      expect(card().textContent).toContain("检测到 Claude Code 正在用订阅登录，别人找它会先给你留言，直到改用 key。");
-      expect(card().textContent).not.toContain("全部功能");
-      expect(inCard().queryByRole("button", { name: "定时处理…" })).toBeNull();
-    };
-    check();
-    expect(inCard().getByRole("button", { name: "重新读取" })).toBeTruthy();
-    push(transport, { type: "waiting", agentId: AG1 });
-    await flush();
-    check();
-  });
-
-  it("re-pairing a reduced Agent to a full machine, then a failed refresh: 全部功能 is shown, the old reason is cleared, and 定时处理 is offered (W1/W2 finishing, B / #1)", async () => {
+  it("re-pairing keeps what the service decided of the Agent (its form): only the machine and the connection change", async () => {
     let polled = 0;
     fakeFetch({
-      "POST /api/external/pairings": { code: "FULL5678", expiresAt: "2026-12-03T10:10:00.000Z" },
-      "GET /api/external/pairings/FULL5678": () =>
+      "POST /api/external/pairings": { code: "KEEP2345", expiresAt: "2026-12-03T10:10:00.000Z" },
+      "GET /api/external/pairings/KEEP2345": () =>
         polled++ === 0
-          ? { state: "waiting" }
-          : {
-              state: "claimed",
-              machine: "Mei 的台式机",
-              os: "Linux",
-              check: "318405",
-              products: [{ product: "claude_code", version: "2.3.0", form: "full", billingSeen: "key", processor: "Anthropic" }],
-            },
-      "POST /api/external/pairings/FULL5678/confirm": { connectionId: "00000000-0000-4000-8000-00000000cc04" },
+          ? { state: "open", claim: null, connectionId: null }
+          : { state: "claimed", claim: { machine: "Mei 的台式机", os: "linux", products: ["claude_code"], check: "318405" }, connectionId: null },
+      "POST /api/external/pairings/KEEP2345/confirm": { connectionId: "00000000-0000-4000-8000-00000000cc04" },
     });
     const listAgents = async () => {
       throw Object.assign(new Error("internal"), { status: 500, code: "internal" });
     };
-    await openApp1({ external: { ...LOCAL, form: "owner_only", formWhy: "旧的隔离原因", billingSeen: "subscription" }, api: { listAgents } });
+    await openApp1({ external: { ...LOCAL, form: "owner_only", billing: "subscription", billingSeen: "subscription", bound: false }, api: { listAgents } });
     fireRail();
     await flush();
     await click(inList().getByText("小助手", { selector: ".row-name" }));
-    expect(inCard().queryByRole("button", { name: "定时处理…" })).toBeNull();
     await click(inCard().getByRole("button", { name: "重新连接" }));
     await elapse(2000);
     await elapse(2000);
     await click(inCard().getByRole("button", { name: "确认" }));
     await flush();
-    expect(card().textContent).toContain("全部功能");
-    expect(card().textContent).not.toContain("旧的隔离原因");
-    expect(card().textContent).not.toContain("暂时只回复主人");
-    expect(card().textContent).not.toContain("检测到 Claude Code 正在用订阅登录");
-    expect(inCard().getByRole("button", { name: "定时处理…" })).toBeTruthy();
+    expect(card().textContent).toContain("Mei 的台式机");
+    expect(card().textContent).toContain("仅主人");
+    expect(card().textContent).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
+    expect(card().textContent).toContain("已连接");
+  });
+});
+
+describe("the entry 「连接我自己的 Agent」 (wiring §4 W1): drawn only when the site says external Agents are on", () => {
+  const openCreate = async (models) => {
+    await openApp1({ external: null, api: { getModels: vi.fn(async () => models), getUsage: vi.fn(async () => ({})) } });
+    fireRail();
+    await flush();
+    await click(inList().getByRole("button", { name: "创建 Agent" }));
+    await flush();
+  };
+  it("`external: true`: shown on 创建 Agent, and it opens the connect card", async () => {
+    await openCreate({ ...MODELS, external: true });
+    await click(inMain().getByRole("button", { name: "连接我自己的 Agent" }));
+    expect(document.querySelector(".connect-agent")).not.toBeNull();
+  });
+  it("`external: false`, or not said at all (absent = off): not shown", async () => {
+    await openCreate({ ...MODELS, external: false });
+    expect(inMain().queryByRole("button", { name: "连接我自己的 Agent" })).toBeNull();
+    cleanup();
+    await openCreate(MODELS);
+    expect(inMain().queryByRole("button", { name: "连接我自己的 Agent" })).toBeNull();
   });
 });
 
