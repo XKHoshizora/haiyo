@@ -384,7 +384,7 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
           <Tag>Agent</Tag>
         </div>
         <LiveThinking key={run.id} text={reasoning} cut={stream?.reasoningCut} summary={summary} kept={clock} />
-        {picture.shown && <PictureWaitBox drawKey={run.id} shape={state.pictureSize} status={drawingStatus(picture.line, picture.seconds)} failed={picture.failed} />}
+        {picture.shown && <PictureWaitBox drawKey={run.id} shape={state.pictureSize} status={drawingStatus(picture.line, picture.seconds)} progress={run.progress ?? null} failed={picture.failed} />}
         {/* (While the box's line says it is drawing and nothing is written yet, the box is the one sign of the wait: no bubble.) */}
         {!(picture.line && !text) && (
           <div className="bubble">
@@ -447,7 +447,7 @@ export function GroupReplying({ conv, row }) {
           <Tag>Agent</Tag>
           <span className="owner">主人：{nameOf(state, ownerOf(state, row.agentId))}</span>
         </div>
-        {picture.shown && <PictureWaitBox drawKey={row.reply.key} shape={state.pictureSize} status={drawingStatus(picture.line, picture.seconds)} failed={picture.failed} />}
+        {picture.shown && <PictureWaitBox drawKey={row.reply.key} shape={state.pictureSize} status={drawingStatus(picture.line, picture.seconds)} progress={row.progress ?? null} failed={picture.failed} />}
         {/* (While the box's line says it is drawing, the box is the one sign of the wait: no bubble.) */}
         {!picture.line && (
           <div className="bubble">

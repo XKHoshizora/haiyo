@@ -1848,6 +1848,12 @@ const isActive = (status) => status === "queued" || status === "running";
  */
 const ACTIVITIES = new Set(["search", "file", "time", "web", "ask", "image", "picture"]);
 const isActivity = (value) => typeof value === "string" && ACTIVITIES.has(value);
+/**
+ * How far a picture being drawn is, as its vendor says (a `run` push's `progress` with `activity` image, only when the vendor says): a
+ * number in 0..1, kept on the push that carried it alone — a push without one says nothing of it (the page's loader keeps what it was
+ * last told, ui/AiImageLoader.jsx).
+ */
+const isProgress = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 
 /** Whether a message of the conversation's Agent after `since` is held (or shown in a detached window). */
 function heldReplyAfter(state, conversationId, since) {
@@ -1871,7 +1877,7 @@ function heldReplyAfter(state, conversationId, since) {
  * older one's stream. `activity`: what the push says its tool is doing now (`search`, `file`, `time`), kept on a run
  * that is running and in order only; every push says it anew (one without it: nothing is being looked at).
  */
-export function applyRun(state, conversationId, run, { ordered = true, since, activity } = {}) {
+export function applyRun(state, conversationId, run, { ordered = true, since, activity, progress } = {}) {
   const conv = state.conversations[conversationId];
   if (!conv) return state;
   if (run !== null && !(run && typeof run.id === "string" && typeof run.status === "string")) return state;
@@ -1897,6 +1903,7 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
     if (!next.posted && heldReplyAfter(state, conversationId, from)) next.posted = true;
   }
   if (next && ordered && !next.joined && next.status === "running" && isActivity(activity)) next.activity = activity;
+  if (next?.activity === "image" && isProgress(progress)) next.progress = progress;
   let streams = state.streams;
   if (prev && prev.id !== next?.id) streams = without(streams, prev.id);
   if (next && (next.status !== "running" || next.joined)) streams = without(streams, next.id);
@@ -2053,7 +2060,7 @@ export function ownsAgent(state, agentId) {
  */
 function slotValue(state, agentId, entry) {
   // What its tool is doing now (a push's `activity`), for either: a kind, never more.
-  const activity = isActivity(entry.activity) ? { activity: entry.activity } : {};
+  const activity = isActivity(entry.activity) ? { activity: entry.activity, ...(entry.activity === "image" && isProgress(entry.progress) ? { progress: entry.progress } : {}) } : {};
   if (ownsAgent(state, agentId) && isRun(entry.run)) return { run: wireRun(entry.run), ...activity };
   if ("state" in entry && isGroupState(entry.state)) return { state: entry.state, ...activity };
   return null;
@@ -2069,7 +2076,7 @@ function heldMessageOf(state, conversationId, agentId, since) {
 }
 
 /** My Agent's slot after `run` (or none): `applyRun`'s rules, for one Agent of the group (`activity` likewise). */
-function ownerSlot(prev, run, ordered, from, heldReply, activity) {
+function ownerSlot(prev, run, ordered, from, heldReply, activity, progress) {
   const prevRun = prev && "run" in prev ? prev.run : null;
   let next = run;
   if (next && next.status === "failed" && prev?.dismissed === next.id) next = null;
@@ -2097,6 +2104,7 @@ function ownerSlot(prev, run, ordered, from, heldReply, activity) {
     if (!slot.posted && heldReply(from)) slot.posted = true;
   }
   if (ordered && !slot.joined && next?.status === "running" && activity) slot.activity = activity;
+  if (slot.activity === "image" && progress !== undefined) slot.progress = progress;
   // A reply that draws (`drew`, kept for its run): the page keeps its picture's waiting box by the run (viewmodel `groupRunRow`).
   if (next && ((prev?.drew && prevRun?.id === next.id) || DRAWING.has(slot.activity))) slot.drew = true;
   return slot;
@@ -2112,7 +2120,7 @@ const DRAWING = new Set(["image", "picture"]);
  * until its reply is held (a later reply starts afresh): the page keeps its picture's waiting box by them (viewmodel
  * `groupRunRow`).
  */
-function memberSlot(prev, value, ordered, from, heldReply, activity) {
+function memberSlot(prev, value, ordered, from, heldReply, activity, progress) {
   if (!ordered && prev && !prev.joined && !prev.unknown) return prev;
   const slot = { state: value };
   if (!ordered) slot.joined = true;
@@ -2120,6 +2128,7 @@ function memberSlot(prev, value, ordered, from, heldReply, activity) {
     slot.since = from;
     if (value === "replying" && heldReply(from)) slot.posted = true;
     if (value === "replying" && activity) slot.activity = activity;
+    if (slot.activity === "image" && progress !== undefined) slot.progress = progress;
     if (value === "replying") {
       const same = prev && !prev.joined && !prev.posted && prev.state === "replying" && typeof prev.replyFrom === "number";
       if (same && prev.drew) slot.drew = true;
@@ -2137,7 +2146,7 @@ function putGroupSlot(state, conversationId, agentId, value, { ordered, since })
   const from = typeof since === "number" ? since : conv.lastSeq;
   const heldReply = (after) => heldMessageOf(state, conversationId, agentId, after);
   const next =
-    "run" in value ? ownerSlot(prev, value.run, ordered, from, heldReply, value.activity) : memberSlot(prev, value.state, ordered, from, heldReply, value.activity);
+    "run" in value ? ownerSlot(prev, value.run, ordered, from, heldReply, value.activity, value.progress) : memberSlot(prev, value.state, ordered, from, heldReply, value.activity, value.progress);
   if (next === prev) return state;
   return putGroupSlots(state, conversationId, emptySlot(next) ? without(slots, agentId) : { ...slots, [agentId]: next });
 }

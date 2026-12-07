@@ -9,8 +9,9 @@
 // A failed card nothing hands on (a stored reply after a reload) is a loader started and failed at once: the component has no way to
 // begin in its failed state, so its last moment plays — the dots, still on the ground, settle in 0.8 s and 没画成 fades in — once, as
 // the card is made; it never plays again (scrolled away and back it stays as it was).
-// It is only the waiting, the arrival and the failure: its card has no header, no progress, no buttons (no retry or regenerate is given
-// to it). It announces nothing (`announce: false`: the page announces the reply once, pages/ChatView.jsx); while it waits it is hidden
+// It is only the waiting, the arrival and the failure: its card has no header and no buttons (no retry or regenerate is given to it);
+// its progress pill shows only when the vendor reports how far it is (`progress`: never otherwise — a percentage is never made up). It
+// announces nothing (`announce: false`: the page announces the reply once, pages/ChatView.jsx); while it waits it is hidden
 // from assistive technology (the line under it says what happens), and once failed it is read in place by its own name (图片。没画成).
 // Its words are the component's own Chinese — the page's language (`locale`: the document's `lang`, index.html; named, since a card is
 // made before it is placed, where no ancestor's `lang` can be read) — but for `failed`, the page's
@@ -26,18 +27,21 @@ import { AiImageLoader } from "../vendor/hoshizora-design/ai-image-loader.mjs";
 const LABELS = { failed: "没画成" };
 const ALT = "图片";
 
-/** The loaders by drawing: `{ node, loader, task, owner, done, failed, settled }` (`node`: the element the card lives in, moved from box to box). */
+/**
+ * The loaders by drawing: `{ node, loader, task, owner, done, failed, settled, progress }` (`node`: the element the card lives in, moved
+ * from box to box; `progress`: the last it was told, -1 for none).
+ */
 const held = new Map();
 
 function make() {
-  const entry = { node: document.createElement("div"), loader: null, task: null, owner: null, done: null, failed: false, settled: false };
+  const entry = { node: document.createElement("div"), loader: null, task: null, owner: null, done: null, failed: false, settled: false, progress: -1 };
   const settle = () => {
     entry.settled = true;
     entry.done?.();
   };
   entry.loader = new AiImageLoader(entry.node, {
     showHeader: false,
-    showPill: false,
+    showPill: true,
     announce: false,
     // (The failure page the owner chose: the dots gather into a circular arrow.)
     failStyle: "glyph",
@@ -93,9 +97,10 @@ function letGo(drawKey, entry, owner) {
 /**
  * The card of drawing `drawKey`, filling its positioned parent: waiting while the picture is made; `failed` (the drawing ended without
  * one) — the dots fall back and it stays so, 没画成; `result` (the picture's decoded `<img>`) — it develops, then `onDone()` (also when it
- * could not use the picture): the picture itself takes over.
+ * could not use the picture): the picture itself takes over. `progress`: how far the vendor says it is (0..1), when it says — told only
+ * when it is a number in range above what it was last told (a late or lower one is not), so the pill never goes back or shows a guess.
  */
-export function PictureLoader({ drawKey, aspect, result = null, failed = false, onDone = null }) {
+export function PictureLoader({ drawKey, aspect, result = null, failed = false, progress = null, onDone = null }) {
   const slot = useRef(null);
   const holding = useRef(null);
   useLayoutEffect(() => {
@@ -121,5 +126,13 @@ export function PictureLoader({ drawKey, aspect, result = null, failed = false, 
   useLayoutEffect(() => {
     if (result) holding.current?.task.resolve(result);
   }, [result, drawKey]);
+  useLayoutEffect(() => {
+    const entry = holding.current;
+    if (!entry || entry.failed || typeof progress !== "number" || !Number.isFinite(progress)) return;
+    const p = Math.min(1, Math.max(0, progress));
+    if (p <= entry.progress) return;
+    entry.progress = p;
+    entry.task.setProgress(p);
+  }, [progress, drawKey]);
   return <div ref={slot} className="picture-loader" aria-hidden={failed ? undefined : "true"} style={{ "--ail-aspect": aspect, "--ail-max-width": "none" }} />;
 }

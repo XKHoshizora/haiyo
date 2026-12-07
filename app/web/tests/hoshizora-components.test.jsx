@@ -158,16 +158,16 @@ describe("the status line (AiTypingIndicator)", () => {
 });
 
 /** A box holding drawing `drawKey`'s card, as the page lays one out. */
-function Box({ drawKey = "run-1", failed = false, result = null, onDone = null, aspect = "280 / 280" }) {
+function Box({ drawKey = "run-1", failed = false, result = null, onDone = null, aspect = "280 / 280", progress = null }) {
   return (
     <div style={{ position: "relative", width: 280, height: 280 }}>
-      <PictureLoader drawKey={drawKey} aspect={aspect} failed={failed} result={result} onDone={onDone} />
+      <PictureLoader drawKey={drawKey} aspect={aspect} failed={failed} result={result} onDone={onDone} progress={progress} />
     </div>
   );
 }
 
 describe("a picture being drawn (AiImageLoader)", () => {
-  it("one card a drawing, started, under StrictMode's second mount too: no header, no progress, nothing to press, the page's words only, hidden from assistive technology", () => {
+  it("one card a drawing, started, under StrictMode's second mount too: no header, no pill shown, nothing to press, the page's words only, hidden from assistive technology", () => {
     const { container } = render(
       <StrictMode>
         <Box drawKey="strict" />
@@ -180,7 +180,7 @@ describe("a picture being drawn (AiImageLoader)", () => {
     const card = slot.querySelector(".ail");
     expect(card.dataset.state).toBe("generating");
     expect(card.querySelector(".ail-head")).toBeNull();
-    expect(card.querySelector(".ail-pills")).toBeNull();
+    expect(card.dataset.pct).toBe("off");
     // No action is given to it: a group, out of the focus order, its retry hidden.
     expect(card.getAttribute("role")).toBe("group");
     expect(card.tabIndex).toBe(-1);
@@ -190,6 +190,18 @@ describe("a picture being drawn (AiImageLoader)", () => {
     // (The component's own Chinese, the page's language: its waiting name; it makes no live region of its own.)
     expect(card.getAttribute("aria-label")).toBe("图片。生成中");
     expect(slot.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("its progress pill, with no header above the card: absent until the vendor reports; then its percentage, never going back", () => {
+    const { container, rerender } = render(<Box drawKey="pill" />);
+    const card = container.querySelector(".ail");
+    expect(card.querySelector(".ail-head")).toBeNull();
+    expect(card.dataset.pct).toBe("off");
+    rerender(<Box drawKey="pill" progress={0.42} />);
+    expect(card.dataset.pct).toBe("on");
+    expect(card.querySelector(".ail-percent").textContent).toBe("42%");
+    rerender(<Box drawKey="pill" progress={0.3} />);
+    expect(card.querySelector(".ail-percent").textContent).toBe("42%");
   });
 
   it("frames while it waits on screen; none off screen; none once it is gone", async () => {

@@ -86,6 +86,8 @@ export interface DrawScope {
   stored(picture: { recordId: string; attachment: AttachmentRef }): void;
   /** What the owner alone is shown with the reply (`RunFlags.pictureNote`). */
   note(note: PictureNote): void;
+  /** How far the vendor says the picture is (0..1, rising, never 1), for the page's live drawing signal (port-impl.ts `activity`). */
+  progress?(progress: number): void;
 }
 
 /** The run a call is for, as the tool reads it (index.ts `RunScope`, with `draw`). */
@@ -183,6 +185,7 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
     until: draw.until,
     signal,
     locked: draw.locked,
+    ...(draw.progress ? { progress: (value: number) => draw.progress!(value) } : {}),
   });
   switch (out.kind) {
     case "made":

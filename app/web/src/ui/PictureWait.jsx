@@ -17,9 +17,10 @@ import { useGrowOnSize } from "./useGrowOnSize.js";
  * site picture's shape at a picture's size (`shape`: the site's picture size; ui/pictureTiming.js `waitBoxSize`), the loader of drawing `drawKey` in it, and under it
  * `status` — the drawing's stage and the time it has drawn (`{ label, after }`: the words, then 12 秒). `failed`: the drawing ended without a picture — the
  * failed card, in the same box (also a stored reply's, pages/Messages.jsx): read in place by the loader's own name (图片。没画成), while a
- * box that waits is hidden from assistive technology (its stage line says it).
+ * box that waits is hidden from assistive technology (its stage line says it). `progress`: how far the vendor says the picture is, when it
+ * says (the loader's pill shows only then; never told, none shows).
  */
-export function PictureWaitBox({ drawKey, shape = null, status = null, failed = false }) {
+export function PictureWaitBox({ drawKey, shape = null, status = null, progress = null, failed = false }) {
   const [size] = useState(() => waitBoxSize(window.innerWidth, shape));
   // (It came after the list was laid out: a list at its newest message stays there.)
   useGrowOnSize(size.width, size.height);
@@ -28,7 +29,7 @@ export function PictureWaitBox({ drawKey, shape = null, status = null, failed = 
     <>
       <figure className="attachment-image picture-wait" data-failed={failed ? "" : undefined} style={{ width: size.width }}>
         <div className="picture-frame" style={{ aspectRatio: aspect }}>
-          <PictureLoader drawKey={drawKey} aspect={aspect} failed={failed} />
+          <PictureLoader drawKey={drawKey} aspect={aspect} progress={progress} failed={failed} />
         </div>
       </figure>
       {status && (

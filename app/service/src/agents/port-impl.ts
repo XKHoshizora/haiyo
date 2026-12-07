@@ -3797,6 +3797,8 @@ export class DbAgentPort implements AgentPort {
         note: (note) => {
           if (flags.picture === undefined) flags.pictureNote = note;
         },
+        // (How far the vendor says it is, when it says: on the drawing's live signal only — never written.)
+        progress: (value) => this.activity(run, "image", value),
       };
       const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, draw: drawScope };
       // (Carried too, as `"note"`: the owner's note of a picture not made — a reply that then says nothing, or is stopped, still delivers
@@ -3971,13 +3973,14 @@ export class DbAgentPort implements AgentPort {
    * `AgentPort.activity`: the kind, or null, to the run's owner with the run, and in a group to every other current member
    * with the Agent's state (`Hub.pushActivity`) — in its own conversation and in a group alike, though nothing of a group's
    * reply streams. Dropped like a delta once the Agent's pause, delete or removal has silenced the run, also one still
-   * waiting in the hub's queue; nothing for a run this process is not working on.
+   * waiting in the hub's queue; nothing for a run this process is not working on. `progress`: with a picture being drawn (`image`),
+   * how far its vendor says it is — when it says (images/pipeline.ts `progressOf`); live only, nothing of it is stored.
    */
-  activity(run: RunTicket, activity: Activity | null): void {
+  activity(run: RunTicket, activity: Activity | null, progress?: number): void {
     const flags = this.flags.get(run.id);
     // (An errand's opening shows its owner nothing of what it does, B4a: `search_own_words` has no activity.)
     if (!flags || flags.silenced || flags.errand === "opening") return;
-    this.deps.realtime.pushActivity(run.conversationId, run.id, activity, () => !flags.silenced);
+    this.deps.realtime.pushActivity(run.conversationId, run.id, activity, () => !flags.silenced, progress);
   }
 
   /**

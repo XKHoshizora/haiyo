@@ -32,9 +32,11 @@ export interface ImageEngine {
   /**
    * `prompt` to the vendor, once. `timeoutMs`: the most this request may take, body included; `signal`: the reply's own (its owner's
    * stop, the service closing, the worker's tool timer). `safetyId`: an opaque hash standing for the human who asked (never an id of
-   * ours, never a name), which the vendor's abuse handling may read.
+   * ours, never a name), which the vendor's abuse handling may read. `onProgress`: how far the vendor says it is (0..1), for an engine
+   * whose vendor reports it — called as it reports, never after the call settles; an engine that hears nothing never calls it (the
+   * OpenAI adapter: its answer carries no progress, measured 2026-12-08, so it asks for none).
    */
-  generate(prompt: string, o: { signal: AbortSignal; timeoutMs: number; safetyId: string }): Promise<ImageOutcome>;
+  generate(prompt: string, o: { signal: AbortSignal; timeoutMs: number; safetyId: string; onProgress?: (progress: number) => void }): Promise<ImageOutcome>;
 }
 
 /** Where an engine says how a call went: counts, classes and status codes only. */

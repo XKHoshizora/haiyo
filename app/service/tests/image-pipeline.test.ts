@@ -155,6 +155,42 @@ describe("a picture made", () => {
   });
 });
 
+describe("progress, for an engine that reports it", () => {
+  it("each report goes to the run's live signal as it comes — rising, within 0..0.99 (never 1 before the picture is stored); a late, lower or broken one is dropped; nothing after the call", async () => {
+    const w = await world("ip_progress");
+    let late: ((p: number) => void) | undefined;
+    const bytes = await plainPng(16, 16);
+    const engine: ImageEngine = {
+      model: "gpt-image-2.6-sunburst",
+      async generate(_prompt, o) {
+        for (const p of [0.25, 0.5, 0.4, Number.NaN, 0.75, 1.2]) o.onProgress?.(p);
+        late = o.onProgress;
+        return { kind: "made", bytes };
+      },
+    };
+    const said: number[] = [];
+    const out = await drawPicture(pictures(engine).p, request(w, { progress: (p) => said.push(p) }));
+    expect(out.kind).toBe("made");
+    late?.(0.9);
+    expect(said).toEqual([0.25, 0.5, 0.75, 0.99]);
+  });
+
+  it("today's engine reports nothing, and a request with nowhere to send reports offers the engine none", async () => {
+    const w = await world("ip_progress_none");
+    const offered: boolean[] = [];
+    const bytes = await plainPng(16, 16);
+    const engine: ImageEngine = {
+      model: "gpt-image-2.6-sunburst",
+      async generate(_prompt, o) {
+        offered.push(typeof o.onProgress === "function");
+        return { kind: "made", bytes };
+      },
+    };
+    await drawPicture(pictures(engine).p, request(w));
+    expect(offered).toEqual([false]);
+  });
+});
+
 describe("no picture: the record is closed, the reservation released, nothing left behind", () => {
   it("a picture the service cannot decode (40 MP and more, or not a picture) is `failed`", async () => {
     for (const [name, bytes] of [["big", pngClaiming(8000, 6000)], ["junk", Buffer.from("not a picture at all")]] as const) {

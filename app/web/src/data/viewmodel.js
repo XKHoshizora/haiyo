@@ -913,7 +913,7 @@ const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
  */
 function groupRunRow(conversationId, agentId, slot, offersAt, agent = null) {
   // A reply being written that runs a tool now: what kind of thing it looks at (its status line); no key otherwise.
-  const activity = slot.activity ? { activity: slot.activity } : {};
+  const activity = slot.activity ? { activity: slot.activity, ...(slot.progress !== undefined ? { progress: slot.progress } : {}) } : {};
   if ("run" in slot) {
     const run = offerAsOf(slot.run, offersAt);
     if (!run) return null;

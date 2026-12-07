@@ -103,6 +103,11 @@ export interface DrawRequest {
   /** The reply's own abort: its owner's stop, the service closing, the worker's tool timer. */
   signal: AbortSignal;
   /**
+   * Where how far the vendor is goes, for an engine that reports it (`ImageEngine.generate` `onProgress`): a number in 0..1, rising,
+   * never 1 (the picture is not stored yet) — the run's live drawing signal (port-impl.ts `activity`), never written anywhere.
+   */
+  progress?: (progress: number) => void;
+  /**
    * One transaction under the run's locks in the project's order — the run's conversation row, its Agent's row, its own (port-impl.ts
    * `lockRun`) — the run `running` (it rejects with `RunNotRunning` otherwise), with the run's `interrupted` mark as read under them.
    */
@@ -126,6 +131,27 @@ const safetyIdOf = (secret: string, ownerId: string): string => createHmac("sha2
 
 /** The store step refused the picture: the run is interrupted, or its record is no longer `dispatched`. */
 class NotStorable extends Error {}
+
+/** The most a reported progress is said to be before the picture is stored. */
+export const PROGRESS_CEILING = 0.99;
+
+/**
+ * What an engine's reports become (`DrawRequest.progress`): finite numbers only, cut to 0..PROGRESS_CEILING, each above the last said
+ * (a late or lower one is dropped), and none once the call has settled. Nothing when the request has nowhere to send them.
+ */
+function progressOf(req: DrawRequest): { options: { onProgress?: (progress: number) => void }; settle(): void } {
+  const tell = req.progress;
+  let said = -1;
+  let settled = false;
+  const onProgress = (value: number) => {
+    if (settled || typeof value !== "number" || !Number.isFinite(value) || req.signal.aborted) return;
+    const p = Math.min(PROGRESS_CEILING, Math.max(0, value));
+    if (p <= said) return;
+    said = p;
+    tell!(p);
+  };
+  return { options: tell ? { onProgress } : {}, settle: () => void (settled = true) };
+}
 
 export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn> {
   const { images } = p.config;
@@ -179,7 +205,8 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
 
   if (req.signal.aborted || !(await markDispatched(p.db, record.id))) return end("void", { kind: "not_made" });
   const started = Date.now();
-  const outcome = await p.engine.generate(req.prompt, { signal: req.signal, timeoutMs: limit, safetyId: safetyIdOf(p.config.authSecret, req.run.ownerId) });
+  const reports = progressOf(req);
+  const outcome = await p.engine.generate(req.prompt, { signal: req.signal, timeoutMs: limit, safetyId: safetyIdOf(p.config.authSecret, req.run.ownerId), ...reports.options }).finally(reports.settle);
   // The breaker hears how the vendor did — not of the reply's own abort.
   if (!(outcome.kind === "unknown" && outcome.reason === "aborted")) {
     const opened = p.breaker.record(outcome.kind === "made" ? "ok" : outcome.kind === "refused" ? "refused" : "error");

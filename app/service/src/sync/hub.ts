@@ -69,10 +69,10 @@ export type PushEvent =
   // on a look change (`pushLookChanged`) when what you may see changed, 0 included (none for you now: close any viewer).
   | { type: "principal"; id: string; avatarVersion: number; handle: string; lookRevision?: number }
   // An Agent's own conversation: to its owner. `activity`: what its running reply's tool is doing (`pushActivity`).
-  | { type: "run"; conversationId: string; run: WireRun; activity?: Activity | null }
+  | { type: "run"; conversationId: string; run: WireRun; activity?: Activity | null; progress?: number }
   // A group: to the Agent's owner, and what every other current member is told of it.
-  | { type: "run"; conversationId: string; agentId: string; run: WireRun; activity?: Activity | null }
-  | { type: "run"; conversationId: string; agentId: string; state: GroupRunState; activity?: Activity | null }
+  | { type: "run"; conversationId: string; agentId: string; run: WireRun; activity?: Activity | null; progress?: number }
+  | { type: "run"; conversationId: string; agentId: string; state: GroupRunState; activity?: Activity | null; progress?: number }
   | { type: "delta"; conversationId: string; runId: string; text?: string; reasoning?: string }
   | { type: "read"; conversationId: string; principalId: string; seq: number }
   // A whisper of yours, made or changed (answered, expired): to its owner only.
@@ -107,7 +107,7 @@ type Task =
    * Run `runId` of the conversation: `run` to the owner its row names (none: the owner is not told), its state to a
    * group's others. `activity` (`pushActivity`): what its tool is doing, with both — dropped if `wanted` says no by then.
    */
-  | { kind: "run"; conversationId: string; runId: string; run: WireRun | null; activity?: Activity | null; wanted?: () => boolean; ownerOnly?: true };
+  | { kind: "run"; conversationId: string; runId: string; run: WireRun | null; activity?: Activity | null; progress?: number; wanted?: () => boolean; ownerOnly?: true };
 
 interface Queue {
   tasks: Task[];
@@ -367,11 +367,13 @@ export class Hub {
    * for its status line: delivered as the run is (`announceRun`), the run, still `running`, to its owner with `activity`,
    * and in a group `activity` with the Agent's state to every other current member while that state is `replying`;
    * nothing of the tool itself (its name, input or output) to anyone. Through the conversation's queue, in order with
-   * the reply's other pushes; dropped if `wanted` says no by the time it is delivered (the reply was interrupted).
+   * the reply's other pushes; dropped if `wanted` says no by the time it is delivered (the reply was interrupted). `progress` (0..1):
+   * with a picture being drawn, how far its vendor says it is — to whoever is told the activity, with it.
    */
-  pushActivity(conversationId: string, runId: string, activity: Activity | null, wanted?: () => boolean): void {
+  pushActivity(conversationId: string, runId: string, activity: Activity | null, wanted?: () => boolean, progress?: number): void {
     const run: WireRun = { id: runId, status: "running", retryable: false };
-    this.enqueue(conversationId, { kind: "run", conversationId, runId, run, activity, ...(wanted ? { wanted } : {}) });
+    const how = activity === "image" && progress !== undefined ? { progress } : {};
+    this.enqueue(conversationId, { kind: "run", conversationId, runId, run, activity, ...how, ...(wanted ? { wanted } : {}) });
   }
 
   /**
@@ -740,7 +742,7 @@ export class Hub {
   private async announceRun(task: Extract<Task, { kind: "run" }>): Promise<void> {
     if (this.byPrincipal.size === 0) return;
     const { conversationId, runId, run } = task;
-    const tool = task.activity === undefined ? {} : { activity: task.activity };
+    const tool = task.activity === undefined ? {} : { activity: task.activity, ...(task.progress === undefined ? {} : { progress: task.progress }) };
     let audience: RunAudience | null;
     try {
       audience = await runAudience(this.deps.db, conversationId, runId);

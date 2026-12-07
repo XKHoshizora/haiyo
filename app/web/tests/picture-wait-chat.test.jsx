@@ -74,8 +74,8 @@ describe("while a picture is drawn", () => {
     const [drawing] = loaders;
     expect(told(drawing)).toEqual(["start"]);
     expect(box().querySelector(".picture-frame .picture-loader").contains(drawing.root)).toBe(true);
-    // Only the waiting and the arrival: no header, no progress, nothing to press (no retry or regenerate is given to it).
-    expect(drawing.options).toMatchObject({ showHeader: false, showPill: false });
+    // No header (the line under it says its stage); its progress pill only when the vendor reports (below); nothing to press here.
+    expect(drawing.options).toMatchObject({ showHeader: false, showPill: true, failStyle: "glyph" });
     expect(drawing.options.onRetry).toBeUndefined();
     expect(drawing.options.onRegenerate).toBeUndefined();
     // Its words: the component's own Chinese (the page's language), but for the page's 没画成 and its name 图片; it announces nothing.
@@ -352,6 +352,23 @@ describe("while a picture is drawn", () => {
     await push(transport, { type: "message", message: wire(A1, 3, AG1, "画好了。", { attachment: still(6) }) });
     await flush();
     expect(stored(3).querySelector(".image-open").style.aspectRatio).toBe("280 / 187");
+  });
+
+  it("how far the vendor says the picture is: the loader's pill is told only then — rising, a late or lower value ignored; never otherwise", async () => {
+    const { transport } = await openChat();
+    await runPush(transport);
+    await runPush(transport, { activity: "image" });
+    await elapse(1000);
+    const [drawing] = loaders;
+    // Today's engine says nothing: no pill, no number made up.
+    await elapse(5000);
+    expect(drawing.calls.filter(([kind]) => kind === "setProgress")).toEqual([]);
+    for (const progress of [0.25, 0.5, 0.4, Number.NaN, "0.9", 0.75]) await runPush(transport, { activity: "image", progress });
+    // (A push of the drawing without it says nothing of it: the pill keeps what it was told.)
+    await runPush(transport, { activity: "image" });
+    expect(drawing.calls.filter(([kind]) => kind === "setProgress")).toEqual([["setProgress", 0.25], ["setProgress", 0.5], ["setProgress", 0.75]]);
+    // Its options: the pill exists, and shows only once told.
+    expect(drawing.options.showPill).toBe(true);
   });
 
   it("a picture already in history is simply there", async () => {
