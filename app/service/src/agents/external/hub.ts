@@ -288,6 +288,10 @@ export class ExternalHub implements HubControl {
           const asked = asks.map((a) => a.seq).sort((a, b) => a - b);
           // Admission left every row that may not run and dropped refused callers' asks: the surviving asks match what the plan was made for.
           if (plan.admit.basis.calls !== "" && asked.join(",") !== plan.admit.basis.calls) throw new Error("external run: offered rows are not its plan's");
+          // THE SLOT (§4.4, review #25): the offers on one connection are reserved one at a time — this lock, held to the commit, makes a
+          // second offer's count below wait for this one's and see it (ready, a wake and the sweep may each be offering on it at once, in
+          // this process or another). Taken last, after every row lock of the admission; nothing waits on it holding another.
+          await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`external-slots:${s.connectionId}`]);
           const fenced = await t.query<{ offer_id: string; attempt: number; accept_by: Date }>(
             `update agent_runs r
                 set offered_at = clock_timestamp(),
@@ -302,8 +306,13 @@ export class ExternalHub implements HubControl {
                 and (r.offered_at is null or r.offered_at <= clock_timestamp() - make_interval(secs => $5))
                 and r.deadline_at > clock_timestamp()
                 and xa.agent_id = r.agent_id and xc.id = $2 and xc.generation = $3 and xc.socket_seq = $4 and xc.revoked_at is null
+                -- A free slot: the connection's runs running, or offered and still held, fewer than its slots (as offerQueued counts them).
+                and (select count(*) from agent_runs b join external_agents bx on bx.agent_id = b.agent_id
+                      where bx.connection_id = xc.id and b.producer = 'external' and b.id <> r.id
+                        and (b.status = 'running' or (b.status = 'queued' and b.offered_at > clock_timestamp() - make_interval(secs => $5))))
+                    < least(greatest(coalesce((xc.capabilities ->> 'slots')::int, $7), $8), $9)
               returning r.offer_id, r.attempt, r.offered_at + make_interval(secs => $5) as accept_by`,
-            [run.id, s.connectionId, s.generation, s.socketSeq, DEADLINES.offerSeconds, asked],
+            [run.id, s.connectionId, s.generation, s.socketSeq, DEADLINES.offerSeconds, asked, SLOTS.fallback, SLOTS.min, SLOTS.max],
           );
           const f = fenced.rows[0];
           if (!f) throw new NotOffered();

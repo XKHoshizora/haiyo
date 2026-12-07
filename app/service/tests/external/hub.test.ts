@@ -689,6 +689,21 @@ describe("fix round 1 (Critical): socket replacement races, heartbeat transfer, 
   });
 });
 
+describe("the connector's slots hold across passes offering at once (review #25)", () => {
+  it("ready, a wake and the sweep each offering on one connection of 1 slot, two runs queued: ONE offer is made", async () => {
+    const { hub } = world();
+    const { owner, run, connection } = await ownRun();
+    const b = await secondAgent(owner, connection);
+    await db.query("update external_connections set capabilities = '{\"slots\": 1}'::jsonb where id = $1", [connection]);
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await Promise.all([hub.offerQueued(connection), hub.offerQueued(connection), hub.offerQueued(connection)]);
+    expect(s.frames.filter((f) => f.type === "run.offer")).toHaveLength(1);
+    const offered = await fresh<{ id: string }>("select id from agent_runs where id = any($1::uuid[]) and offer_id is not null", [[run.id, b.id]]);
+    expect(offered).toHaveLength(1);
+  });
+});
+
 /** The run's stored deadline put just behind the clock (the sweep has not come yet). */
 const overdue = (id: string) => db.query("update agent_runs set deadline_at = clock_timestamp() - interval '1 second' where id = $1", [id]);
 
