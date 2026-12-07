@@ -72,6 +72,13 @@ const FENCED = `r.offer_id = $1 and r.status = 'running' and r.producer = 'exter
             and xc.id = $2 and xc.generation = $3 and xc.socket_seq = $4 and xc.revoked_at is null
             and r.lease_until > clock_timestamp() and r.deadline_at > clock_timestamp()
             and ($5::uuid is null or r.id = $5) and ($6::int is null or r.attempt = $6)`;
+/**
+ * The connector's failure codes that mean the product never got the run's message (fix wave W1): the offer could not be launched
+ * (`offer_incomplete`), the window holds no key for a key run (`key_missing`), its run folder could not be made safe (`run_root`), the
+ * product is not installed (`product_missing`). Such a launch cost nothing: its cost is recorded 0, so the end never counts a key run's
+ * budget for it. (`self_check_failed` is one only when the message was not written yet — the connector, which knows, says `costUsd: 0`.)
+ */
+const NEVER_LAUNCHED: ReadonlySet<string> = new Set(["offer_incomplete", "key_missing", "run_root", "product_missing"]);
 const fenceParams = (s: Session, ref: RunRef): unknown[] => [ref.offerId, s.connectionId, s.generation, s.socketSeq, ref.runId ?? null, ref.attempt ?? null];
 
 /** `slots` 1–4, default 2 (§4.4): read from the client's capabilities. */
@@ -637,8 +644,9 @@ export class ExternalHub implements HubControl {
     // as before; an interrupted run ends by its interruption (port-impl.ts `recorded`).
     if (code !== undefined) this.deps.log.info({ metric: "external_run_failed", code, runId: run.id }, "external run: its product could not answer");
     // A failure's reported cost counts as a result's does, written before the end; it never says which payer (a key is read from a
-    // result only: D4).
-    await this.reportCost(s, ref, report.costUsd);
+    // result only: D4). A failure that says the product never got the message (`NEVER_LAUNCHED`) cost nothing, whatever the frame says
+    // (fix wave W1: a connector installed before it said so counts the nominal too, never the run's budget).
+    await this.reportCost(s, ref, code !== undefined && NEVER_LAUNCHED.has(code) ? 0 : report.costUsd);
     // A cap the key launch was given (key billing D5): the run fails with the cap's own code; anything else is `agent_error`.
     const end = code === "max_turns" || code === "budget_spent" ? CAPPED[code] : AGENT_ERROR;
     const ended = await this.deps.port.endExternalRun(run, end, "running", async (t) => (await fence(t)) !== null);

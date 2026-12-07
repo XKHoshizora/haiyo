@@ -220,6 +220,23 @@ describe("a key launch with a budget that ends with no cost reported counts its 
     }
   });
 
+  it("a launch that never gave the message to the product costs NOTHING (fix wave W1): its failure counts the nominal, never the budget — the site says 0 for the codes that never launch, whatever the frame says, and keeps the 0 a connector reports for a self-check failed before the message", async () => {
+    for (const [code, report] of [
+      ["offer_incomplete", {}],
+      ["key_missing", {}],
+      ["run_root", {}],
+      ["product_missing", {}],
+      ["self_check_failed", { costUsd: 0 }],
+    ] as const) {
+      const p = await placed();
+      const id = await visitorRun(p);
+      const { hub, s, offer } = await running(id, p);
+      await hub.failed(s, { offerId: offer.offerId }, code, report);
+      expect(await runOf(id), code).toMatchObject({ status: "failed", cost: "0" });
+      expect(await used(p), code).toBe(OWN_KEY_NOMINAL_MICRO);
+    }
+  });
+
   it("unchanged: a launch never started (its offer lapsed, the run queued past its deadline) and the owner's own run (no budget)", async () => {
     const p = await placed();
     const id = await visitorRun(p);

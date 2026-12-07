@@ -6,7 +6,7 @@ import { DETACH, killTree } from "../proc.ts";
 import { MAX_FRAME, type Envelope, type LaunchBilling, type RenderedPart } from "../protocol/frames.ts";
 import { openRelay, type Relay } from "../relay.ts";
 import { makeRunDirs, prepareRoot, removeRunDirs, type RunDirs } from "../runroot.ts";
-import { ANSWER_MAX_CHARS, type KillWhy, type Product, type RunEnd, type RunHandle, type RunInput } from "./product.ts";
+import { ANSWER_MAX_CHARS, type FailCode, type KillWhy, type Product, type RunEnd, type RunHandle, type RunInput } from "./product.ts";
 
 /**
  * CLAUDE CODE AS A PRODUCT (wiring 2026-12-08 §3; design §4.5; review focus 1). One accepted run = one launch of the fixed block
@@ -241,14 +241,14 @@ export class ClaudeProduct implements Product {
       onSite = false;
     }
     if (envelope === null || mcp === null || envelope.history === null || typeof envelope.system !== "string" || !onSite || !mcp.tools.every((t) => SITE_TOOL.test(t))) {
-      return { ok: false, code: "offer_incomplete" };
+      return { ok: false, code: "offer_incomplete", costUsd: 0 };
     }
     const billing = run.billing ?? "subscription";
     const apiKey = this.o.apiKey ?? null;
     // (Key billing D2) A run only the key may pay for, in a window holding none: never launched (the client does not even accept one).
-    if (billing === "key" && apiKey === null) return { ok: false, code: "key_missing" };
-    if (prepareRoot(this.o.root) !== null) return { ok: false, code: "run_root" };
-    if (k.killed() !== null) return { ok: false, code: "cancelled" };
+    if (billing === "key" && apiKey === null) return { ok: false, code: "key_missing", costUsd: 0 };
+    if (prepareRoot(this.o.root) !== null) return { ok: false, code: "run_root", costUsd: 0 };
+    if (k.killed() !== null) return { ok: false, code: "cancelled", costUsd: 0 };
     let dirs: RunDirs | null = null;
     let relay: Relay | null = null;
     try {
@@ -260,7 +260,8 @@ export class ClaudeProduct implements Product {
       // (D3) The owner's own run on a key Agent: the login when this computer has one, else the key.
       let launch: Launch = billing === "key" || (billing === "owner" && !this.loggedIn && apiKey !== null) ? "key" : "subscription";
       for (;;) {
-        if (k.killed() !== null) return { ok: false, code: "cancelled" };
+        // (Before this launch: none yet, or only one whose credential was refused with no model turn — nothing spent either way.)
+        if (k.killed() !== null) return { ok: false, code: "cancelled", costUsd: 0 };
         const end = await this.launchOnce(launch, { dirs, mcpConfig, systemPromptFile, message: composeMessage(envelope), tools: mcp.tools, budgetUsd: run.budgetUsd ?? null, apiKey }, k);
         const credential = credentialOf(end);
         if (credential === null) return end;
@@ -350,17 +351,20 @@ export class ClaudeProduct implements Product {
       // that reads its whole prompt first shows nothing until stdin is closed — after this wait the message is written, and its init must
       // still come, and pass, before anything it produces is used (an answer or a tool call before a passing init: self_check_failed).
       const initWait = setTimeout(write, this.o.initWaitMs ?? INIT_WAIT_MS);
+      // (A failure before the message was written to its stdin: the model never had it — the launch cost nothing, said as 0 so that the
+      // site never counts a key run's budget for it. After it: whatever was spent is unknown, and nothing is said.)
+      const unsent = (code: FailCode): Driven => ({ ok: false, code, ...(written ? {} : { costUsd: 0 }) });
       // The reply time; a product that never showed its init by then never passed the check.
-      const timer = setTimeout(() => end({ ok: false, code: initSeen ? "timeout" : "self_check_failed" }), this.o.replyMs ?? REPLY_MS);
-      k.onKill(() => end({ ok: false, code: "cancelled" }));
-      if (k.killed() !== null) return end({ ok: false, code: "cancelled" });
+      const timer = setTimeout(() => end(initSeen ? { ok: false, code: "timeout" } : unsent("self_check_failed")), this.o.replyMs ?? REPLY_MS);
+      k.onKill(() => end(unsent("cancelled")));
+      if (k.killed() !== null) return end(unsent("cancelled"));
 
-      child.on("error", (e: NodeJS.ErrnoException) => end({ ok: false, code: e.code === "ENOENT" ? "product_missing" : "product_error" }));
+      child.on("error", (e: NodeJS.ErrnoException) => end(unsent(e.code === "ENOENT" ? "product_missing" : "product_error")));
       child.stdin?.on("error", () => {});
       child.on("close", () => {
         if (answer !== null) return end(answer);
-        if (k.killed() !== null) return end({ ok: false, code: "cancelled" });
-        end({ ok: false, code: initSeen ? "product_error" : "self_check_failed" });
+        if (k.killed() !== null) return end(unsent("cancelled"));
+        end(initSeen ? { ok: false, code: "product_error" } : unsent("self_check_failed"));
       });
 
       let buf = "";
@@ -389,13 +393,13 @@ export class ClaudeProduct implements Product {
         if (typeof e !== "object" || e === null) return;
         if (!initSeen) {
           if (e.type === "system" && e.subtype === "init") {
-            if (!initHolds(e, tools) || !payerHolds(e, launch)) return end({ ok: false, code: "self_check_failed" });
+            if (!initHolds(e, tools) || !payerHolds(e, launch)) return end(unsent("self_check_failed"));
             initSeen = true;
             clearTimeout(initWait);
             // The message (unless already written: the build that reads stdin first), on stdin, then closed.
             write();
           } else if (e.type === "result" || e.type === "assistant") {
-            end({ ok: false, code: "self_check_failed" });
+            end(unsent("self_check_failed"));
           }
           return;
         }

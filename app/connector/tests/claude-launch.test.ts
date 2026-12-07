@@ -147,16 +147,16 @@ describe("the launch block, every launch", () => {
     dirs.push(fake.dir, repo);
     mkdirSync(join(repo, ".git"));
     const product = new ClaudeProduct({ binary: fake.command, root: join(repo, "deep", "hy"), site: SITE, model: "sonnet", env: PARENT });
-    assert.deepEqual(await product.start(run(1)).done, { ok: false, code: "run_root" });
+    assert.deepEqual(await product.start(run(1)).done, { ok: false, code: "run_root", costUsd: 0 });
     assert.equal(fake.records().length, 0);
   });
 
   it("refuses an offer whose tools are not on the paired site, or that has no envelope: nothing is started", async () => {
     const { fake, product } = setup({ init: GOOD_INIT, text: "x" });
-    assert.deepEqual(await product.start({ ...run(1), mcp: mcp({ url: "https://elsewhere.example/api/mcp/run" }) }).done, { ok: false, code: "offer_incomplete" });
-    assert.deepEqual(await product.start({ ...run(2), envelope: null }).done, { ok: false, code: "offer_incomplete" });
-    assert.deepEqual(await product.start({ ...run(3), mcp: null }).done, { ok: false, code: "offer_incomplete" });
-    assert.deepEqual(await product.start({ ...run(4), envelope: envelope({ history: null }) }).done, { ok: false, code: "offer_incomplete" });
+    assert.deepEqual(await product.start({ ...run(1), mcp: mcp({ url: "https://elsewhere.example/api/mcp/run" }) }).done, { ok: false, code: "offer_incomplete", costUsd: 0 });
+    assert.deepEqual(await product.start({ ...run(2), envelope: null }).done, { ok: false, code: "offer_incomplete", costUsd: 0 });
+    assert.deepEqual(await product.start({ ...run(3), mcp: null }).done, { ok: false, code: "offer_incomplete", costUsd: 0 });
+    assert.deepEqual(await product.start({ ...run(4), envelope: envelope({ history: null }) }).done, { ok: false, code: "offer_incomplete", costUsd: 0 });
     assert.equal(fake.records().length, 0);
   });
 
@@ -176,7 +176,7 @@ describe("the launch block, every launch", () => {
     const root = join(tempDir("hy-root-"), "hy");
     dirs.push(dirname(root));
     const product = new ClaudeProduct({ binary: { command: join(root, "no-such-claude.exe"), args: [] }, root, site: SITE, model: "sonnet", env: PARENT });
-    assert.deepEqual(await product.start(run(1)).done, { ok: false, code: "product_missing" });
+    assert.deepEqual(await product.start(run(1)).done, { ok: false, code: "product_missing", costUsd: 0 });
     assert.equal(existsSync(root) ? readdirSync(root).length : 0, 0);
   });
 });
@@ -235,9 +235,9 @@ describe("the key launch and who pays (key billing)", () => {
 
   it("the init must name the payer: a key launch not on the env key, or a login launch on it, is killed before anything is used; a Console login passes", async () => {
     const wrongKey = keySetup({ init: GOOD_INIT, bare: { init: { ...GOOD_INIT, apiKeySource: "none" } }, text: "x" });
-    assert.deepEqual(await wrongKey.product.start(keyRun(1, "key")).done, { ok: false, code: "self_check_failed" });
+    assert.deepEqual(await wrongKey.product.start(keyRun(1, "key")).done, { ok: false, code: "self_check_failed", costUsd: 0 });
     const keyOnLogin = keySetup({ init: KEY_INIT, text: "x" });
-    assert.deepEqual(await keyOnLogin.product.start(keyRun(1, "subscription")).done, { ok: false, code: "self_check_failed" });
+    assert.deepEqual(await keyOnLogin.product.start(keyRun(1, "subscription")).done, { ok: false, code: "self_check_failed", costUsd: 0 });
     const console = keySetup({ init: { ...GOOD_INIT, apiKeySource: "/login managed key" }, text: "OK" });
     assert.deepEqual(await console.product.start(keyRun(1, "subscription")).done, { ok: true, text: "OK", truncated: false, seen: "subscription" });
   });
@@ -246,7 +246,7 @@ describe("the key launch and who pays (key billing)", () => {
     const { fake, product } = keySetup({ init: GOOD_INIT, text: "x" }, { apiKey: null });
     assert.equal(product.canLaunch("key"), false);
     assert.equal(product.canLaunch("owner"), true);
-    assert.deepEqual(await product.start(keyRun(1, "key")).done, { ok: false, code: "key_missing" });
+    assert.deepEqual(await product.start(keyRun(1, "key")).done, { ok: false, code: "key_missing", costUsd: 0 });
     assert.equal(fake.records().length, 0);
   });
 

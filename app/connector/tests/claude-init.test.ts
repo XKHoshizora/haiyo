@@ -23,7 +23,7 @@ const SHIM = [{ name: "haiyo", status: "connected" }];
 
 async function refused(init: FakeScenario["init"]): Promise<void> {
   const { fake, product } = setup({ init, text: "must never be produced" });
-  assert.deepEqual(await product.start(run).done, { ok: false, code: "self_check_failed" });
+  assert.deepEqual(await product.start(run).done, { ok: false, code: "self_check_failed", costUsd: 0 });
   const [rec] = fake.records();
   assert.ok(rec, "launched");
   assert.equal(rec.stdin, null, "nothing was written to its stdin");
