@@ -34,14 +34,24 @@ export interface ExternalNoticeMeta {
 }
 
 /**
- * §3.5: the vendor that is the processor whatever the product's configuration says — of a hosted assistant (the vendor runs it) and of a
- * key-only product (Antigravity, DeepSeek Harness: a key of that vendor).
+ * §3.5: the vendor that is the processor whatever the product's configuration says — of a hosted assistant (the vendor runs it), of a
+ * key-only product (Antigravity, DeepSeek Harness: a key of that vendor), and of Claude Code (the connector launches Claude Code with a
+ * scrubbed environment — `app/connector/src/cli/claude.ts` `launchEnv` / `KEEP` drops `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`,
+ * `CLAUDE_CODE_USE_BEDROCK|VERTEX|FOUNDRY`, etc., and `launchArgs` passes `--setting-sources ""` — so every run through the connector
+ * reaches Anthropic's own API).
  */
-const VENDORS: Readonly<Partial<Record<Product, string>>> = { antigravity: "Google", deepseek_harness: "DeepSeek", dots: "OpenAI", grok: "xAI", muse: "Meta" };
+const VENDORS: Readonly<Partial<Record<Product, string>>> = {
+  antigravity: "Google",
+  claude_code: "Anthropic",
+  deepseek_harness: "DeepSeek",
+  dots: "OpenAI",
+  grok: "xAI",
+  muse: "Meta",
+};
 
 /**
- * §3.5 resolved processor for structured metadata (`system.external.processor`): the vendor for hosted and key-only products, else the
- * trimmed self-check processor, else null when unreadable (W2 displays `{产品} 和它所用的模型服务商` for null).
+ * §3.5 resolved processor for structured metadata (`system.external.processor`): the vendor for vendor-fixed products (`VENDORS`), else
+ * the trimmed self-check processor, else null when unreadable (W2 displays `{产品} 所用的模型服务商` for null).
  */
 export function processorOf(x: ExternalOf): string | null {
   const read = x.processor?.trim() ?? "";
@@ -49,11 +59,11 @@ export function processorOf(x: ExternalOf): string | null {
 }
 
 /**
- * §3.5 `{公司}`, THE actual processor: the vendor for hosted and key-only products; for a local product the provider its self-check read
- * from the product's effective configuration (`external_agents.processor`); none read → 「{产品} 和它所用的模型服务商」.
+ * §3.5 `{公司}`, THE actual processor: the vendor for vendor-fixed products (`VENDORS`); for other local products the provider its
+ * self-check read from the product's effective configuration (`external_agents.processor`); none read → 「{产品} 所用的模型服务商」.
  */
 export function companyOf(x: ExternalOf): string {
-  return processorOf(x) ?? `${PRODUCT_NAMES[x.product]} 和它所用的模型服务商`;
+  return processorOf(x) ?? `${PRODUCT_NAMES[x.product]} 所用的模型服务商`;
 }
 
 /**
@@ -424,7 +434,7 @@ export interface ExternalProcessorEvent {
 
 /**
  * §3.5: a self-check (S2's hub, from C4's read-back) read processor `processor` for external Agent `agentId`. When the company the line
- * names changes (`companyOf`: never for a hosted or key-only product, whose company is the vendor), the change is stored with its time
+ * names changes (`companyOf`: never for a vendor-fixed product in `VENDORS`, whose company is the vendor), the change is stored with its time
  * (`processor_at`: when the processor last changed) and every conversation the Agent was a current member of before it is told, ONCE:
  * one `external_processor` notice each, in a transaction of its own — that conversation's row locked (`lockConversation`), then only
  * reads and the insert; no Agent's row is taken. A conversation that already has the notice of this change, or that the Agent joined

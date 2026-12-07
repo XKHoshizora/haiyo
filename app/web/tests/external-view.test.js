@@ -197,9 +197,16 @@ describe("the company line (§3.5, §8.3) in the notices that carry it", () => {
     expect(m.text).toBe("小安邀请安的助手加入了群聊。安的助手 是外接的 Claude Code，安的助手 读到的内容会交给 Anthropic 处理和保存。");
   });
 
-  it("an unreadable processor: 「{产品} 背后的公司和模型服务商」", () => {
+  it("an unreadable processor: 「{产品} 所用的模型服务商」", () => {
     const [m] = groupOf([notice(G1, 1, "x", { event: "member_joined", actorId: ANN, principalId: OAG, external: { agentId: OAG, product: "opencode", processor: null } })], [annbot]);
-    expect(m.text).toBe("小安邀请安的助手加入了群聊。安的助手 是外接的 OpenCode，安的助手 读到的内容会交给 OpenCode 背后的公司和模型服务商 处理和保存。");
+    expect(m.text).toBe("小安邀请安的助手加入了群聊。安的助手 是外接的 OpenCode，安的助手 读到的内容会交给 OpenCode 所用的模型服务商 处理和保存。");
+  });
+
+  it("claude_code with no read processor still names Anthropic (connector launch env fixes the vendor)", () => {
+    const [m] = groupOf([notice(G1, 1, "x", { event: "member_joined", actorId: ANN, principalId: OAG, external: { agentId: OAG, product: "claude_code", processor: null } })], [annbot]);
+    expect(m.text).toBe("小安邀请安的助手加入了群聊。安的助手 是外接的 Claude Code，安的助手 读到的内容会交给 Anthropic 处理和保存。");
+    expect(EXTERNAL_COPY.company("小助手", "Claude Code", null)).toBe("小助手 是外接的 Claude Code，小助手 读到的内容会交给 Anthropic 处理和保存。");
+    expect(EXTERNAL_COPY.company("小助手", "Codex", null)).toBe("小助手 是外接的 Codex，小助手 读到的内容会交给 Codex 所用的模型服务商 处理和保存。");
   });
 
   it("an in-site member_joined is unchanged; a malformed `external` adds nothing", () => {
@@ -336,6 +343,7 @@ describe("the copy", () => {
       EXTERNAL_COPY.ownerOnly("小助手"),
       EXTERNAL_COPY.company("小助手", "Claude Code", null),
       EXTERNAL_COPY.company("小助手", "Claude Code", "Anthropic"),
+      EXTERNAL_COPY.company("小助手", "Codex", null),
       EXTERNAL_COPY.billingMismatch("Claude Code", "小助手"),
       ...Object.values(EXTERNAL_COPY.failed).map((line) => line("小助手", "Claude Code")),
     ];

@@ -2,7 +2,7 @@ import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
 import { ExternalHub, type Session } from "../../src/agents/external/hub.ts";
-import { standingSql } from "../../src/agents/external/kind.ts";
+import { standingSql, type Product } from "../../src/agents/external/kind.ts";
 import { profileOf } from "../../src/agents/external/profile.ts";
 import { sweepExternal } from "../../src/agents/external/sweep.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
@@ -71,14 +71,15 @@ async function socketOf(c: string): Promise<Fake> {
 }
 
 /** An owner, their external Agent on a paired computer, and a queued run answering the owner's message in its own conversation. */
-async function ownRun(): Promise<{ owner: Actor; run: RunTicket; connection: string; own: string }> {
+async function ownRun(product: Product = "claude_code"): Promise<{ owner: Actor; run: RunTicket; connection: string; own: string }> {
   const owner = await person();
   const made = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
   await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [made.id]);
   const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [owner.id]);
-  await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'claude_code', 'local', 'cli', 'key', 'key', 'full')", [
+  await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, $3, 'local', 'cli', 'key', 'key', 'full')", [
     made.id,
     c.rows[0]!.id,
+    product,
   ]);
   const said = await db.query<{ seq: string }>(
     `with c as (update conversations set seq = seq + 1 where id = $1 returning seq)
@@ -482,23 +483,23 @@ describe("EI-5: a heartbeat moves a run only from the connection's current socke
 describe("EI-10: the run says who processed it", () => {
   it("acceptance writes the Agent's processor on the run; a later change of the Agent's is not the run's — the owner's `via` reads the run's", async () => {
     const { hub } = world();
-    const { owner, run, connection, own } = await ownRun();
-    await db.query("update external_agents set processor = 'Anthropic' where agent_id = $1", [run.agentId]);
+    const { owner, run, connection, own } = await ownRun("codex");
+    await db.query("update external_agents set processor = 'OpenAI' where agent_id = $1", [run.agentId]);
     const s = await socketOf(connection);
     hub.attach(s);
     await hub.ready(s);
     const { offerId } = offerIn(s);
     await hub.accept(s, { offerId });
     const processorOf = async () => (await fresh<{ processor: string | null }>("select processor from agent_runs where id = $1", [run.id]))[0]!.processor;
-    expect(await processorOf()).toBe("Anthropic");
+    expect(await processorOf()).toBe("OpenAI");
     await hub.result(s, { offerId }, "AGENT-ANSWER");
     await db.query("update external_agents set processor = 'SomebodyElse' where agent_id = $1", [run.agentId]);
-    expect(await processorOf()).toBe("Anthropic");
+    expect(await processorOf()).toBe("OpenAI");
     setExternalWire({ online: () => false });
     try {
       const listed = await api<{ messages: Array<{ sender: { id: string } | string; senderId?: string; via?: { processor?: string } }> }>(app, owner, "GET", `/api/conversations/${own}/messages`);
       const vias = listed.json.messages.map((m) => m.via).filter((v) => v !== undefined);
-      expect(vias).toEqual([expect.objectContaining({ source: "external", processor: "Anthropic" })]);
+      expect(vias).toEqual([expect.objectContaining({ source: "external", processor: "OpenAI" })]);
     } finally {
       setExternalWire(null);
     }
@@ -506,19 +507,38 @@ describe("EI-10: the run says who processed it", () => {
 
   it("a processor unknown at acceptance stays unknown for that run (the company line's fallback), whatever the Agent's later reads", async () => {
     const { hub } = world();
-    const { owner, run, connection, own } = await ownRun();
+    const { owner, run, connection, own } = await ownRun("codex");
     const s = await socketOf(connection);
     hub.attach(s);
     await hub.ready(s);
     const { offerId } = offerIn(s);
     await hub.accept(s, { offerId });
     await hub.result(s, { offerId }, "AGENT-ANSWER");
-    await db.query("update external_agents set processor = 'Anthropic' where agent_id = $1", [run.agentId]);
+    await db.query("update external_agents set processor = 'OpenAI' where agent_id = $1", [run.agentId]);
     setExternalWire({ online: () => false });
     try {
       const listed = await api<{ messages: Array<{ via?: { processor?: string } }> }>(app, owner, "GET", `/api/conversations/${own}/messages`);
       const vias = listed.json.messages.map((m) => m.via).filter((v) => v !== undefined);
-      expect(vias).toEqual([expect.objectContaining({ source: "external", processor: "Claude Code 和它所用的模型服务商" })]);
+      expect(vias).toEqual([expect.objectContaining({ source: "external", processor: "Codex 所用的模型服务商" })]);
+    } finally {
+      setExternalWire(null);
+    }
+  });
+
+  it("for claude_code, even an unread processor at acceptance reports Anthropic (connector launch env fixes the vendor)", async () => {
+    const { hub } = world();
+    const { owner, connection, own } = await ownRun("claude_code");
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const { offerId } = offerIn(s);
+    await hub.accept(s, { offerId });
+    await hub.result(s, { offerId }, "AGENT-ANSWER");
+    setExternalWire({ online: () => false });
+    try {
+      const listed = await api<{ messages: Array<{ via?: { processor?: string } }> }>(app, owner, "GET", `/api/conversations/${own}/messages`);
+      const vias = listed.json.messages.map((m) => m.via).filter((v) => v !== undefined);
+      expect(vias).toEqual([expect.objectContaining({ source: "external", processor: "Anthropic" })]);
     } finally {
       setExternalWire(null);
     }

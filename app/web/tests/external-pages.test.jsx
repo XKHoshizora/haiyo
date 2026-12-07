@@ -299,7 +299,7 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
     expect(li3.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，小助手 读到的内容会交给 Anthropic 处理和保存。");
     const li4 = timeline().querySelector('li[data-msg="m4"]');
     expect(li4.querySelector(".errand-mark")).toBeNull();
-    expect(li4.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，小助手 读到的内容会交给 Claude Code 背后的公司和模型服务商 处理和保存。");
+    expect(li4.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，小助手 读到的内容会交给 Anthropic 处理和保存。");
   });
 
   it("B's errand card whose `external` is my own Agent (Y), visited by an in-site Agent: no mark on the visitor, and the processor disclosure is attributed to Y (W1/W2 finishing, D / #2)", async () => {
@@ -325,7 +325,7 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
     expect(li3.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，小助手 读到的内容会交给 Anthropic 处理和保存。");
     const li4 = timeline().querySelector('li[data-msg="m4"]');
     expect(li4.querySelector(".errand-mark")).toBeNull();
-    expect(li4.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，小助手 读到的内容会交给 Claude Code 背后的公司和模型服务商 处理和保存。");
+    expect(li4.querySelector(".errand-company")?.textContent).toBe("小助手 是外接的 Claude Code，小助手 读到的内容会交给 Anthropic 处理和保存。");
   });
 
   it("B's errand card: the visiting Agent's mark and its company line; an in-site visitor's card as before", async () => {
@@ -339,7 +339,7 @@ describe("the mark everywhere an Agent is named, through one helper (W1 carried 
     await openOwnChat({ principals: [annbot], extraMessages: [received(3, { external: { agentId: OAG, product: "hermes", processor: null } }), received(4, {})] });
     const li = (seq) => timeline().querySelector(`li[data-msg="m${seq}"]`);
     expect(within(li(3)).getByText(MARK, { selector: ".tag" })).toBeTruthy();
-    expect(li(3).querySelector(".errand-company").textContent).toBe("安的助手 是外接的 Hermes Agent，安的助手 读到的内容会交给 Hermes Agent 背后的公司和模型服务商 处理和保存。");
+    expect(li(3).querySelector(".errand-company").textContent).toBe("安的助手 是外接的 Hermes Agent，安的助手 读到的内容会交给 Hermes Agent 所用的模型服务商 处理和保存。");
     expect(li(4).textContent).not.toContain("外接");
     expect(li(4).querySelector(".errand-company")).toBeNull();
   });
