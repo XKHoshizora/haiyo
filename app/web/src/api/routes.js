@@ -237,6 +237,11 @@ export const stopRun = (conversationId, runId) => request("POST", `/api/conversa
  */
 export const retryRun = (conversationId, runId, agentId = null) =>
   request("POST", `/api/conversations/${seg(conversationId)}/runs/retry`, agentId ? { runId, agentId } : { runId });
+/**
+ * 重新生成 on the failed picture card of reply `seq` (the owner's: a new reply that draws that message's picture again) → {run}, the run
+ * carrying `redraws`; 409 busy_run / agent_paused / agent_deleted / model_gone / nothing_to_retry, 400 invalid_request, 429 rate_limited.
+ */
+export const redrawPicture = (conversationId, seq) => request("POST", `/api/conversations/${seg(conversationId)}/pictures/redraw`, { seq });
 export const dismissRun = (conversationId, agentId) =>
   request("POST", `/api/conversations/${seg(conversationId)}/runs/dismiss`, agentId ? { agentId } : undefined);
 export const resetTopic = (conversationId) => request("POST", `/api/conversations/${seg(conversationId)}/topic`); // → {message}

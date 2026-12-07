@@ -310,6 +310,13 @@ export const pictureNoteSchema = z.union([
 ]);
 export type PictureNote = z.infer<typeof pictureNoteSchema>;
 
+/**
+ * The notes of a picture the Agent set out to draw and that did not come — the drawing service refused it, failed, or gave no picture
+ * (pictures in chat): its reply shows the failed card to every reader (`pictureFailed`: messages/read.ts). Not a description held back
+ * (`vault`) nor a shortage of points (`no_points`): nothing was drawn at all, and why is the owner's alone.
+ */
+export const FAILED_PICTURE: ReadonlySet<PictureNote["status"]> = new Set(["refused", "unavailable", "not_made"]);
+
 /** A count: an integer, 0 or more. */
 const count = () => z.number().int().min(0);
 /**
@@ -581,6 +588,11 @@ const wireShape = {
    * — the fact alone, for the reply's failed card (why stays in `pictureNote`, the owner's).
    */
   pictureFailed: z.literal(true).optional(),
+  /**
+   * An Agent's reply that drew (a picture, or a note of one not made), to every reader: the owner's message it drew for — the replies
+   * that are attempts at the same picture (the owner's 重新生成, docs/design/2026-12-08-picture-retry.md).
+   */
+  pictureFor: z.number().optional(),
   /** An Agent's reply that proposed a persona (agents/persona.ts): shown to the Agent's owner only. */
   proposal: z
     .object({

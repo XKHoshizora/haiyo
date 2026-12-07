@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DETECTION_WORDS, MODEL_REFUSED_OWN, agentErrorText, dayText, friendErrorText, groupErrorText, interfaceName, modelUnavailableText, noQuotaText, otherInterfaces, profileErrorText, noModelList, providerErrorText, replyErrorText, resetTimeText, routeChangeText, runFailureText, unlistedText } from "../src/data/errorTexts.js";
+import { DETECTION_WORDS, MODEL_REFUSED_OWN, agentErrorText, dayText, friendErrorText, groupErrorText, interfaceName, modelUnavailableText, noQuotaText, otherInterfaces, profileErrorText, noModelList, providerErrorText, redrawErrorText, replyErrorText, resetTimeText, routeChangeText, runFailureText, unlistedText } from "../src/data/errorTexts.js";
 
 const GENERIC = "操作没有成功，请稍后再试。";
 const err = (code, status = 400) => ({ code, status, reason: null });
@@ -432,5 +432,14 @@ describe("one provider, several interfaces: what the owner reads (§9)", () => {
       routeChangeText([{ model: "m", agents: [{ id: "a", name: "小助手" }], from: null, to: { protocol: "anthropic", origin: "https://a.example.com" } }]),
     ];
     for (const text of refusals) expect(text).not.toMatch(/稍后|稍等|再试一次|重试/);
+  });
+});
+
+describe("redrawErrorText (重新生成 refused)", () => {
+  it("says, the Agent by its name, why it could not draw now — before any reply was queued", () => {
+    expect(redrawErrorText(err("pictures_off", 409), "小助手")).toBe("小助手现在不能画图。");
+    expect(redrawErrorText(err("model_cannot_draw", 409), "小助手")).toBe("小助手现在用的模型不能画图，换一个支持工具的模型后再试。");
+    expect(redrawErrorText(err("pictures_unavailable", 409), "小助手")).toBe("画图暂时不可用，过一会儿再让小助手重新生成。");
+    expect(redrawErrorText(err("agent_paused", 409), "小助手")).toBe("小助手已暂停，恢复后才能重新生成。");
   });
 });

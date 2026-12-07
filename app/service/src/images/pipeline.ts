@@ -9,7 +9,7 @@ import type { Db, Tx } from "../db.ts";
 import type { AttachmentRef } from "../messages/model.ts";
 import { createBreaker, type Breaker } from "./breaker.ts";
 import type { ImageEngine } from "./engine.ts";
-import { closeRecord, markDispatched, markStored, recordFor, reserve, storeGenerated, type ClosedState, type PictureRecord } from "./records.ts";
+import { closeRecord, markDispatched, markStored, recordFor, REDRAWABLE, reserve, storeGenerated, type ClosedState, type PictureRecord } from "./records.ts";
 import { fuseMicroUsd, quoteOf, type Quote } from "./settings.ts";
 
 /**
@@ -94,6 +94,12 @@ export interface DrawRequest {
   run: { id: string; ownerId: string; agentId: string; conversationId: string };
   /** The owner's message the picture is for: the record's key. */
   triggerSeq: number;
+  /**
+   * The owner asked for it again (重新生成: the run's `redraw_seq`, docs/design/2026-12-08-picture-retry.md): when the message's latest
+   * record is another run's and ended without a picture that may be tried again (`REDRAWABLE`), the next attempt is reserved — as a
+   * first one is — instead of that record being the answer.
+   */
+  redraw?: boolean;
   /** What a later reply's context calls the picture: the start of the owner's message (cut to 30 characters when stored). */
   subject: string;
   /** What is sent to the vendor: already checked against the owner's vault (the tool's guard). Never stored, never logged. */
@@ -102,6 +108,11 @@ export interface DrawRequest {
   until: number | null;
   /** The reply's own abort: its owner's stop, the service closing, the worker's tool timer. */
   signal: AbortSignal;
+  /**
+   * Where how far the vendor is goes, for an engine that reports it (`ImageEngine.generate` `onProgress`): a number in 0..1, rising,
+   * never 1 (the picture is not stored yet) — the run's live drawing signal (port-impl.ts `activity`), never written anywhere.
+   */
+  progress?: (progress: number) => void;
   /**
    * One transaction under the run's locks in the project's order — the run's conversation row, its Agent's row, its own (port-impl.ts
    * `lockRun`) — the run `running` (it rejects with `RunNotRunning` otherwise), with the run's `interrupted` mark as read under them.
@@ -127,6 +138,38 @@ const safetyIdOf = (secret: string, ownerId: string): string => createHmac("sha2
 /** The store step refused the picture: the run is interrupted, or its record is no longer `dispatched`. */
 class NotStorable extends Error {}
 
+/** The most a reported progress is said to be before the picture is stored. */
+export const PROGRESS_CEILING = 0.99;
+
+/** The least rise, and the least time after the last report said, for another to be said: each said is a push to the run's audience. */
+export const PROGRESS_STEP = 0.01;
+export const PROGRESS_EVERY_MS = 250;
+
+/**
+ * What an engine's reports become (`DrawRequest.progress`): finite numbers only, cut to 0..PROGRESS_CEILING, each at least
+ * PROGRESS_STEP above the last said and PROGRESS_EVERY_MS after it (`now`: the pipeline's clock) — a late, lower or too early one is
+ * dropped, and the last before the end need not be said — and none once the call has settled. Nothing when the request has nowhere to
+ * send them.
+ */
+function progressOf(req: DrawRequest, now: () => Date): { options: { onProgress?: (progress: number) => void }; settle(): void } {
+  const tell = req.progress;
+  let said = -1;
+  let saidAt = Number.NEGATIVE_INFINITY;
+  let settled = false;
+  const onProgress = (value: number) => {
+    if (settled || typeof value !== "number" || !Number.isFinite(value) || req.signal.aborted) return;
+    const p = Math.min(PROGRESS_CEILING, Math.max(0, value));
+    // (The rise compared with a hair's room: 0.25 then 0.26 is a rise of 1 %, whatever the floating point makes of it.)
+    if (p - said < PROGRESS_STEP - 1e-9) return;
+    const at = now().getTime();
+    if (at - saidAt < PROGRESS_EVERY_MS) return;
+    said = p;
+    saidAt = at;
+    tell!(p);
+  };
+  return { options: tell ? { onProgress } : {}, settle: () => void (settled = true) };
+}
+
 export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn> {
   const { images } = p.config;
   const toolStarted = Date.now();
@@ -137,7 +180,9 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   // The message's record, read first without a lock (the common repeat: a second call in the same reply): its answer stands.
   const key = { agentId: req.run.agentId, conversationId: req.run.conversationId, triggerSeq: req.triggerSeq };
   const known = await recordFor(p.db, key);
-  if (known !== null) return { kind: "exists", record: known };
+  // (A redraw opens the next attempt after one that may be tried again; anything else of the message's record is the answer.)
+  const again = req.redraw === true && known !== null && known.runId !== req.run.id && REDRAWABLE.has(known.state);
+  if (known !== null && !again) return { kind: "exists", record: known };
   if (!p.breaker.allows()) {
     p.log.info({ metric: "image_refused", by: "breaker" }, "pictures: not drawn, the site breaker is open");
     return { kind: "unavailable" };
@@ -155,8 +200,9 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
     reserved = await req.locked(async (t) => {
       // Under the run's locks now: a record made meanwhile (another reply of the same message cannot run beside this one, but be sure).
       const meanwhile = await recordFor(t, key);
-      if (meanwhile !== null) return { exists: meanwhile };
-      return reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, subject: req.subject, quote: p.quote, fuseMicroUsd: p.fuseMicroUsd }, p.now());
+      if (meanwhile !== null && (!again || meanwhile.id !== known!.id)) return { exists: meanwhile };
+      const n = again ? known!.n + 1 : 1;
+      return reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, n, subject: req.subject, quote: p.quote, fuseMicroUsd: p.fuseMicroUsd }, p.now());
     });
   } catch (err) {
     if (err instanceof RunNotRunning) return { kind: "not_made" };
@@ -179,7 +225,8 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
 
   if (req.signal.aborted || !(await markDispatched(p.db, record.id))) return end("void", { kind: "not_made" });
   const started = Date.now();
-  const outcome = await p.engine.generate(req.prompt, { signal: req.signal, timeoutMs: limit, safetyId: safetyIdOf(p.config.authSecret, req.run.ownerId) });
+  const reports = progressOf(req, p.now);
+  const outcome = await p.engine.generate(req.prompt, { signal: req.signal, timeoutMs: limit, safetyId: safetyIdOf(p.config.authSecret, req.run.ownerId), ...reports.options }).finally(reports.settle);
   // The breaker hears how the vendor did — not of the reply's own abort.
   if (!(outcome.kind === "unknown" && outcome.reason === "aborted")) {
     const opened = p.breaker.record(outcome.kind === "made" ? "ok" : outcome.kind === "refused" ? "refused" : "error");

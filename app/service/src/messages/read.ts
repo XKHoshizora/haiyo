@@ -17,6 +17,7 @@ import {
   albumText,
   attachmentsOf,
   coverageWireSchema,
+  FAILED_PICTURE,
   isAlbum,
   isAlbumFiles,
   MESSAGE_COLUMNS,
@@ -32,13 +33,6 @@ import {
   type WireMessage,
 } from "./model.ts";
 import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from "./principals.ts";
-
-/**
- * The notes of a picture the Agent set out to draw and that did not come — the drawing service refused it, failed, or gave no picture
- * (pictures in chat): its reply shows the failed card to every reader (`pictureFailed`). Not a description held back (`vault`) nor a
- * shortage of points (`no_points`): nothing was drawn at all, and why is the owner's alone.
- */
-const FAILED_PICTURE: ReadonlySet<string> = new Set(["refused", "unavailable", "not_made"]);
 
 /**
  * What rendering a message needs of the configuration: the site models, whose labels `via` names them by when a message
@@ -478,6 +472,8 @@ function toWire(
       if (note.success && withReasoning) wire.pictureNote = note.data;
       if (note.success && FAILED_PICTURE.has(note.data.status)) wire.pictureFailed = true;
     }
+    // Which owner message a reply that drew was for, to every reader: replies that are attempts at the same picture (重新生成).
+    if (typeof msg.body.pictureFor === "number" && Number.isSafeInteger(msg.body.pictureFor)) wire.pictureFor = msg.body.pictureFor;
     if (msg.body.stopped === true) wire.stopped = true;
     if (msg.body.ack === true) wire.ack = true;
     if (msg.body.truncated === true) wire.truncated = true;

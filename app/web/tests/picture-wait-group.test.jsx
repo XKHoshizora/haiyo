@@ -51,7 +51,7 @@ const list = () => document.querySelector("ol.messages");
 /** The row of the Agent named `name` being written, or null. */
 const row = (name) => [...list().querySelectorAll("li.streaming")].find((li) => li.querySelector(".msg-meta strong").textContent === name) ?? null;
 const boxIn = (li) => li?.querySelector(".picture-wait") ?? null;
-const stageIn = (li) => li?.querySelector(".picture-stage")?.textContent ?? null;
+const stageIn = (li) => li?.querySelector(".picture-stage .sr-only")?.textContent ?? null;
 const told = (loader) => loader.calls.map(([kind]) => kind);
 const stored = (seq) => list().querySelector(`li[data-msg="m${seq}"]`);
 
@@ -114,7 +114,7 @@ describe("a picture drawn in a group", () => {
     expect(boxIn(row("小助手")).hasAttribute("data-failed")).toBe(true);
     // The row says what follows again; the card stays above it.
     expect(row("小助手").querySelector(".bubble").textContent.trim()).toBe("正在回复…");
-    await push(transport, { type: "message", message: wire(G1, 3, AG1, "这张没画成。", { pictureNote: { status: "not_made" }, pictureFailed: true }) });
+    await push(transport, { type: "message", message: wire(G1, 3, AG1, "这张没画成。", { pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: 1 }) });
     expect(row("小助手")).toBeNull();
     const card = stored(3).querySelector("figure.picture-wait[data-failed]");
     expect(card.querySelector(".picture-loader").contains(loaders[0].root)).toBe(true);
@@ -127,10 +127,11 @@ describe("a picture drawn in a group", () => {
     await openGroup([...BASE, wire(G1, 3, OAG, "这张没画成。", { pictureFailed: true })]);
     const card = stored(3).querySelector("figure.picture-wait[data-failed]");
     expect(card).not.toBeNull();
-    expect(card.getAttribute("aria-label")).toBe("图片没画成");
+    expect(card.querySelector(".picture-loader").getAttribute("aria-hidden")).toBeNull();
     expect(stored(3).querySelector(".msg-picture-note")).toBeNull();
     expect(told(loaders[0])).toEqual(["start", "fail"]);
-    expect(card.querySelector("button")).toBeNull();
+    // Not mine to ask again: no 重新生成 (the component shows it only when given one).
+    expect(loaders[0].options.onRetry).toBeUndefined();
   });
 
   it("my own Agent made a picture: kept through another tool, and it lands in the box's place", async () => {

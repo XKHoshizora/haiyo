@@ -455,6 +455,29 @@ function viaView(via) {
 const POINTS_SHOWN = /^-?\d{1,12}(\.\d{1,6})?$/;
 
 /**
+ * A picture asked for again (重新生成): of the replies of one Agent that drew for the same owner message (`pictureFor`) and show a card
+ * (its picture, or its failed card), only the latest shows it; an earlier one whose picture did not come is said to have been drawn again
+ * (`pictureRedrawn`: one quiet line in place of its card) — never a second failed card beside the new one. A later reply that drew nothing
+ * (a description held back, points short: no card) leaves the card as it was, still to be pressed — the service's rule for a press
+ * (agents/runs.ts `redrawPicture`: a later reply WITH a card leaves nothing to redraw). In place, on the views of `messages` (fresh
+ * objects); returns them.
+ */
+function latestAttempts(messages) {
+  const latest = new Map();
+  for (const m of messages) if (m.pictureFor !== undefined && (m.picture || m.pictureFailed)) latest.set(`${m.from}:${m.pictureFor}`, m);
+  for (const m of messages) {
+    if (!m.pictureFailed || m.pictureFor === undefined || latest.get(`${m.from}:${m.pictureFor}`) === m) continue;
+    delete m.pictureFailed;
+    delete m.pictureRetry;
+    m.pictureRedrawn = true;
+  }
+  return messages;
+}
+
+/** The owner message a reply that drew was for (`pictureFor`), when it says one that can be: else null. */
+const drewFor = (m) => (Number.isSafeInteger(m.pictureFor) && m.pictureFor > 0 ? m.pictureFor : null);
+
+/**
  * The owner's ONE quiet line under a reply whose picture was not made (`pictureNote`, sent to the Agent's owner alone; pictures in
  * chat, design 2026-12-07 §3): the fact only — 没发出：含锁起来的笔记 · 约 6 点：今日免费剩 x、余额 y，{when}重置 · 服务商拒绝（{类别}） ·
  * 画图暂时不可用. Null for anything that is not one of them — and for `not_made`, which the reply's failed card says itself (没画成:
@@ -847,8 +870,15 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   const picture = view.relayed || view.report ? null : pictureOf(m);
   if (picture) view.picture = picture;
   // An Agent's reply whose picture was set out to be drawn and did not come (`pictureFailed`, sent to every reader): its failed card,
-  // where the picture would have been. Never beside a picture, never in an errand's thread.
-  else if (m.kind === "text" && m.pictureFailed === true && !view.relayed && !view.report) view.pictureFailed = true;
+  // where the picture would have been. Never beside a picture, never in an errand's thread. Its owner may ask for it again
+  // (`pictureRetry`: 重新生成) after a picture not made or a drawing service that failed — never after a refusal; and only on a reply
+  // that says which message it drew for (`pictureFor`): one stored before replies said so could not be asked for again.
+  else if (m.kind === "text" && m.pictureFailed === true && !view.relayed && !view.report) {
+    view.pictureFailed = true;
+    if (keepsOwners(m.senderId) && drewFor(m) !== null && (m.pictureNote?.status === "not_made" || m.pictureNote?.status === "unavailable")) view.pictureRetry = true;
+  }
+  // The owner message a reply that drew was for (`pictureFor`, every reader): which replies are attempts at the same picture.
+  if (m.kind === "text" && drewFor(m) !== null) view.pictureFor = drewFor(m);
   return view;
 }
 
@@ -913,7 +943,7 @@ const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
  */
 function groupRunRow(conversationId, agentId, slot, offersAt, agent = null) {
   // A reply being written that runs a tool now: what kind of thing it looks at (its status line); no key otherwise.
-  const activity = slot.activity ? { activity: slot.activity } : {};
+  const activity = slot.activity ? { activity: slot.activity, ...(slot.progress !== undefined ? { progress: slot.progress } : {}) } : {};
   if ("run" in slot) {
     const run = offerAsOf(slot.run, offersAt);
     if (!run) return null;
@@ -1587,7 +1617,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const errandsOf = (m) => (personS ? errandThread && (openingOf(m, conv.social) !== null || replyOfMessage(m) !== null) : errandThread);
     const viewOf = (m) =>
       messageView(m, { alias, meId, pair: direct || agentChat, peerReadSeq: conv.peerReadSeq, now, nameOf, agentId: conv.agentId, keepsOwners, proposalAt: (seq) => proposalOnly.has(seq), social: model.socialOn === true, socialChat, errandThread: errandsOf(m), convSocial: conv.social ?? null });
-    const messages = held.map(viewOf);
+    const messages = latestAttempts(held.map(viewOf));
     const win = model.windows?.[conv.id] ?? null;
     const claimed = new Set();
     let lastPendingAt = null;
@@ -1715,6 +1745,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     picturePoints: typeof model.picturePoints === "string" ? model.picturePoints : null,
     pictureModel: typeof model.pictureModel === "string" ? model.pictureModel : null,
     pictureVendor: typeof model.pictureVendor === "string" ? model.pictureVendor : null,
+    // The size every picture is asked for (`GET /api/models` `pictureSize`), the shape of a picture's waiting box; null: not said.
+    pictureSize: model.pictureSize ?? null,
     // What one reply to someone else on my own key counts toward my one number (`GET /api/models` `othersOwnKeyPoints`); null: not said.
     othersOwnKeyPoints: typeof model.othersOwnKeyPoints === "string" ? model.othersOwnKeyPoints : null,
     /** {days, lines}: how far back turning an Agent's memory on again looks, as the site says; null when not said. */

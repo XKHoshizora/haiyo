@@ -3,6 +3,7 @@ import { DRAW_OWNER_ONLY, DRAW_RULES } from "../src/agents/runtime/prompt.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_ALREADY, IMAGE_MADE, IMAGE_NOT_MADE, IMAGE_NO_POINTS_GROUP, IMAGE_PROMPT_LONG, IMAGE_UNAVAILABLE, IMAGE_VAULT, imageNoPoints, imageRefused, vaultHit } from "../src/agents/tools/image.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
+import { PROGRESS_EVERY_MS } from "../src/images/pipeline.ts";
 import { notReady } from "../src/images/settings.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -10,7 +11,7 @@ import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
 import { scriptedGateway } from "./helpers/models.ts";
-import { closeAllSockets } from "./helpers/ws.ts";
+import { closeAllSockets, connect } from "./helpers/ws.ts";
 
 /**
  * Pictures in chat, T4 — the tool (design 2026-12-07 §3, §4, §5, §7), on the real port, toolbox, worker and database, with the scripted
@@ -21,12 +22,17 @@ import { closeAllSockets } from "./helpers/ws.ts";
 const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
 const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "20", SITE_TIMEZONE: "Asia/Shanghai", IMAGES: JSON.stringify(IMAGES) };
 
-/** The fake engine: what it answers next (default: a picture), and every prompt it was sent. */
-const vendor = { answer: null as ImageOutcome | null, prompts: [] as string[] };
+/** The fake engine: what it answers next (default: a picture), every prompt it was sent, and the progress it reports (default none, as today's). */
+const vendor = { answer: null as ImageOutcome | null, prompts: [] as string[], progress: [] as number[] };
 const engine: ImageEngine = {
   model: "gpt-image-2.6-sunburst",
-  async generate(prompt) {
+  async generate(prompt, o) {
     vendor.prompts.push(prompt);
+    // (Its reports as a vendor would send them: apart by more than the pause between two that are said, images/pipeline.ts.)
+    for (const [i, p] of vendor.progress.entries()) {
+      if (i > 0) await new Promise((r) => setTimeout(r, PROGRESS_EVERY_MS + 20));
+      o.onProgress?.(p);
+    }
     return vendor.answer ?? { kind: "made", bytes: await plainPng(64, 48) };
   },
 };
@@ -39,6 +45,7 @@ afterEach(async () => {
   expect(gateway.pending()).toBe(0);
   vendor.answer = null;
   vendor.prompts.length = 0;
+  vendor.progress = [];
   lines.length = 0;
   // (The gateway keeps every call of the file: each test reads its own from 0.)
   (gateway.calls as ModelCall[]).length = 0;
@@ -148,12 +155,50 @@ describe("the owner asks for a picture", () => {
   });
 });
 
+describe("how far a drawing is, when its engine says", () => {
+  it("an engine that reports 0.25 / 0.5 / 0.75: each rides the drawing's live signal to the owner (`activity` image, `progress`); today's reports nothing", async () => {
+    const { owner, agent, conv } = await owned("it_progress");
+    const socket = await connect(app, owner);
+    vendor.progress = [0.25, 0.5, 0.75];
+    await say(owner, conv, "画一只猫");
+    draw();
+    gateway.reply("画好了。");
+    await app.agentWorker.runOnce();
+    await socket.waitFor((e) => e.type === "run" && e.conversationId === conv && e.run?.status === "done");
+    const drawing = socket.events.filter((e) => e.type === "run" && e.conversationId === conv && e.activity === "image");
+    expect(drawing.map((e) => e.progress)).toEqual([undefined, 0.25, 0.5, 0.75]);
+    expect((await fromAgent(owner, conv, agent.id)).at(-1).attachment).toBeDefined();
+    // Nothing of it is kept: no column, no row carries it.
+    expect(JSON.stringify((await db.query("select * from agent_runs where conversation_id = $1", [conv])).rows)).not.toContain("0.75");
+
+    // Today's engine: no report.
+    vendor.progress = [];
+    const again = await owned("it_progress_none");
+    const theirs = await connect(app, again.owner);
+    await say(again.owner, again.conv, "画一只猫");
+    draw();
+    gateway.reply("画好了。");
+    await app.agentWorker.runOnce();
+    await theirs.waitFor((e) => e.type === "run" && e.conversationId === again.conv && e.run?.status === "done");
+    const plain = theirs.events.filter((e) => e.type === "run" && e.conversationId === again.conv && e.activity === "image");
+    expect(plain.length).toBeGreaterThan(0);
+    expect(plain.every((e) => !("progress" in e))).toBe(true);
+  });
+});
+
 describe("what the site says of drawing", () => {
   it("GET /api/models: that it draws, about what a picture costs, with which model, sent to whom", async () => {
     const owner = await signUp(app, "it_models");
     const models = (await api(app, owner, "GET", "/api/models")).json;
     expect([models.picturesAvailable, models.picturePoints, models.pictureModel, models.pictureVendor]).toEqual([true, "6", "gpt-image-2.6-sunburst", "OpenAI"]);
     expect(JSON.stringify(models)).not.toMatch(/IMAGES_API_KEY|api\.openai\.com/);
+  });
+
+  it("GET /api/models: the size every picture is asked for — the site's (IMAGES model size), for the waiting box's shape", async () => {
+    const owner = await signUp(app, "it_models_size");
+    const models = (await api(app, owner, "GET", "/api/models")).json;
+    const [width, height] = app.deps.config.images.model.size.split("x").map(Number);
+    expect(models.pictureSize).toEqual({ width, height });
   });
 });
 

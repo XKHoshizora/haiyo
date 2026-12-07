@@ -109,6 +109,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "110's Down puts every Claude Code Agent on a subscription back in the form owner_only (仅主人; external_agents.form), also one made after its Up: its owner can no longer let it answer the 留言 others left (the release routes refuse 409 owner_only), the 留言 stay and expire or are ignored as before, and a released call whose run was not offered yet waits again at that offer. No row is deleted. It must be undone before 109.",
   "111_external_key_billing":
     "111's Down drops agent_runs.external_cost_micro, external_launch and external_budget_micro: what every external run on a key reported it cost, who each run was offered to be paid by and its budget are lost for good, so each such chain counts the nominal 6 points toward its owner's daily number for others' use again, however much it reported, and a run offered before the Down keeps the billing it was admitted on whatever its launch reports. It clears external_connections.check_failed where it is key_refused (a computer whose key Anthropic refused reads 可回复 on its owner's card until its next run) and puts back the check that knew only self_check_failed. No other row changes. It must be undone before 110.",
+  "112_picture_redraw":
+    "112's Down REFUSES while any picture record is a later attempt (image_generations.n above 1: what was reserved and charged for a picture its owner asked for again with 重新生成). Otherwise it drops agent_runs.redraw_seq — a redraw still queued or running then answers its owner's message as an ordinary reply, from the message's first record — and holds the attempt at 1 again. No row is deleted. It must be undone before 111.",
 };
 
 /**

@@ -261,6 +261,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     " as refused",
     "task TZ fix round: a group reply's calls read at its start also return the person behind each (runs.ts `dropRefusedCalls` `answers`: whose clock it is told) — a column more, no statement more, no lock more",
   ],
+  [
+    "r.greets, r.redraw_seq::text as redraw_seq",
+    "r.greets",
+    "picture retry (docs/design/2026-12-08-picture-retry.md): the run columns (runs.ts `RUN_COLUMNS`) also return `redraw_seq`, a run that redraws its owner's picture — a column more, no statement more, no lock more",
+  ],
   ...ONBOARD_KNOWN,
   ...MULTIATTACH_KNOWN,
   ["case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id, ", "", "B11: the context's page read also returns the posting run's id"],

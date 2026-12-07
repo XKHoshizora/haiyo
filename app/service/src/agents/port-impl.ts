@@ -126,6 +126,7 @@ import {
   withTellable,
   toWireRun,
   type Announced,
+  type DrawRefusal,
   type Interruption,
   type Lane,
   type Next,
@@ -624,7 +625,7 @@ interface RunFlags {
    * Null for one offered none. Forgotten with the run's flags: no number outlives its reply. A reply offered the web
    * search also keeps the texts of the notes and hearsay it was shown (`shown`: its query guard's, never stored or logged).
    */
-  tools: { refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard; /** Pictures in chat: the owner's message the reply may draw for (`ownerCallOf`), for a reply offered `generate_image`. Never stored or logged. */ draw?: { triggerSeq: number; ownerText: string } } | null;
+  tools: { refs: RunRefs; heardTo: number; timeZone: string; shown?: readonly string[]; ownerAsked?: boolean; shownFrom: number | null; guard?: ErrandGuard; /** Pictures in chat: the owner's message the reply may draw for (`ownerCallOf`), for a reply offered `generate_image`; `redraw`: the owner pressed 重新生成 for it. Never stored or logged. */ draw?: { triggerSeq: number; ownerText: string; redraw?: boolean } } | null;
   /** A social reply: how many notes it was shown (its run's `shown_notes`), from `begin` once the call is admitted; 0 until then, and elsewhere. A count only. */
   shownNotes: number;
   /**
@@ -1379,6 +1380,27 @@ export class DbAgentPort implements AgentPort {
   /** The clock of automatic retries (`AgentPortDeps.now`). */
   private now(): Date {
     return this.deps.now?.() ?? new Date();
+  }
+
+  /** Whether a reply here may be offered tools at all, its model aside: `TOOLS.enabled` and a toolbox (`begin`, an errand's opening). */
+  private toolsOn(): boolean {
+    return this.deps.config.tools.enabled && this.deps.toolbox != null;
+  }
+
+  /**
+   * Whether a reply of `agent` asked to draw a picture again (重新生成: runs.ts `redrawPicture`, before its run is queued) could draw now,
+   * by the reads its offer and its drawing make: the site draws (`toolsOn`, `pictures`: `begin` offers the tool only then), the Agent's
+   * model may use tools (`siteModel.tools`, as `begin` asks of it), and the site breaker lets a picture through (as images/pipeline.ts
+   * asks before it reserves anything). Null when it could; else why not.
+   */
+  async drawRefusal(t: Tx, agent: AgentRow & WithStanding): Promise<DrawRefusal | null> {
+    const pictures = this.deps.pictures;
+    if (pictures == null || !this.toolsOn()) return "pictures_off";
+    const resolved = await this.siteModel.resolve(t, agent, agent.reasoning);
+    if (resolved === null) return "model_gone";
+    if (!this.siteModel.tools(resolved)) return "model_cannot_draw";
+    if (!pictures.breaker.allows()) return "pictures_unavailable";
+    return null;
   }
 
   private flagsOf(runId: string): RunFlags {
@@ -2141,7 +2163,7 @@ export class DbAgentPort implements AgentPort {
       // the owner's own reply to their own message, in their own conversation or addressing the Agent in a group; never a relay, a
       // member's call the owner retried, a reply nobody asked for, a greeting, a told reply, a confirmation, an errand's run or a social
       // conversation). Read only while the site can draw and the reply may be offered tools at all: one statement, none otherwise.
-      const mayOffer = told === null && !state.greets && !state.confirms && config.tools.enabled && source.tools(resolved) && this.deps.toolbox;
+      const mayOffer = told === null && !state.greets && !state.confirms && this.toolsOn() && source.tools(resolved);
       const drawFor = mayOffer && this.deps.pictures != null && !social && errand === null && state.lane === "own" && !unasked ? await ownerCallOf(t, run.id) : null;
       let offer: Offer | null =
         mayOffer
@@ -2232,7 +2254,8 @@ export class DbAgentPort implements AgentPort {
       const ownerWrote = offer?.web !== "offered" ? false : place === "own" ? state.lane === "own" && state.triggered_by === "human" : await ownerWroteACall(t, run.id);
       const shown = offer?.web === "offered" ? { shown: shownTexts(notes), ownerAsked: ownerWrote } : {};
       // (Pictures in chat: a reply offered `generate_image` keeps the owner's message it may draw for.)
-      const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text } } : {};
+      // (A redraw — the owner's 重新生成 for this very message, `redraw_seq` — may make the next attempt: tools/image.ts.)
+      const draw = offer?.draw === true && drawFor !== null ? { draw: { triggerSeq: drawFor.seq, ownerText: drawFor.text, ...(drawFor.redraw ? { redraw: true } : {}) } } : {};
       const tools = heardTo === null || refs === null ? null : { refs, heardTo, timeZone: zone, ...shown, ...draw };
       return { basis: basisOf(state, agent, levelOf(agent, state.lane, forOthers)), resolved, loaded, covers, key, ratio, offer, reserved, withoutTools, tools, told: told !== null, forOthers, social: socialNotes, mayAsk: ask };
     }
@@ -3063,7 +3086,7 @@ export class DbAgentPort implements AgentPort {
     const plain = { basis, resolved, key, ratio, covers, told: false, forOthers: false, social: null, mayAsk: false };
     // Its one tool (B4b): `search_own_words`, on attempt 1 only, where a reply may be offered tools at all (`TOOLS.enabled`, a model
     // that can use them, a toolbox), reserved in the plan as any reply's tools are; when they do not fit, none.
-    let offer: Offer | null = !person && errand.openingAttempt === 1 && config.tools.enabled && source.tools(resolved) && this.deps.toolbox ? this.deps.toolbox.offer(run, { place: "own", errand: "opening" }) : null;
+    let offer: Offer | null = !person && errand.openingAttempt === 1 && this.toolsOn() && source.tools(resolved) ? this.deps.toolbox!.offer(run, { place: "own", errand: "opening" }) : null;
     if (offer !== null && offer.tools.length === 0) offer = null;
     // What fits, in this order: the history with the tool, the history alone, then (when there was a history) the same without it. The
     // first that leaves the instruction whole is made; none → no call, and the errand ends (engine.ts `causeOf`: `context_too_small`).
@@ -3797,6 +3820,8 @@ export class DbAgentPort implements AgentPort {
         note: (note) => {
           if (flags.picture === undefined) flags.pictureNote = note;
         },
+        // (How far the vendor says it is, when it says: on the drawing's live signal only — never written.)
+        progress: (value) => this.activity(run, "image", value),
       };
       const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, draw: drawScope };
       // (Carried too, as `"note"`: the owner's note of a picture not made — a reply that then says nothing, or is stopped, still delivers
@@ -3971,13 +3996,14 @@ export class DbAgentPort implements AgentPort {
    * `AgentPort.activity`: the kind, or null, to the run's owner with the run, and in a group to every other current member
    * with the Agent's state (`Hub.pushActivity`) — in its own conversation and in a group alike, though nothing of a group's
    * reply streams. Dropped like a delta once the Agent's pause, delete or removal has silenced the run, also one still
-   * waiting in the hub's queue; nothing for a run this process is not working on.
+   * waiting in the hub's queue; nothing for a run this process is not working on. `progress`: with a picture being drawn (`image`),
+   * how far its vendor says it is — when it says (images/pipeline.ts `progressOf`); live only, nothing of it is stored.
    */
-  activity(run: RunTicket, activity: Activity | null): void {
+  activity(run: RunTicket, activity: Activity | null, progress?: number): void {
     const flags = this.flags.get(run.id);
     // (An errand's opening shows its owner nothing of what it does, B4a: `search_own_words` has no activity.)
     if (!flags || flags.silenced || flags.errand === "opening") return;
-    this.deps.realtime.pushActivity(run.conversationId, run.id, activity, () => !flags.silenced);
+    this.deps.realtime.pushActivity(run.conversationId, run.id, activity, () => !flags.silenced, progress);
   }
 
   /**
@@ -4339,7 +4365,9 @@ export class DbAgentPort implements AgentPort {
       const material = flags?.toldMaterial === true || (flags?.material === true && replayed !== false);
       // (Pictures in chat: what the owner alone is shown of a picture that was not made goes with the reply, never with its acknowledgement.)
       const noted = as === "reply" && flags?.pictureNote !== undefined && flags.picture === undefined ? { pictureNote: flags.pictureNote } : {};
-      const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted };
+      // (And which owner message it drew for: replies that are attempts at the same picture — the owner's 重新生成.)
+      const drewFor = as === "reply" && flags?.tools?.draw && (flags.picture !== undefined || flags.pictureNote !== undefined) ? { pictureFor: flags.tools.draw.triggerSeq } : {};
+      const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor };
       // Milestone 2, R2 (D6): a lifted step's text held to the guard and `reveals` HERE, outside any transaction, against the items of its
       // snapshot; the post re-validates the basis and re-runs the guard under basis.ts's order (`postAsAgent`'s `step`).
       const step = flags?.errand === "step" && flags.step !== undefined ? await this.stepChecks(run, reply, mark, flags.step) : undefined;

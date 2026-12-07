@@ -50,7 +50,8 @@ describe("093: pictures in chat", () => {
     ]);
     const bad = (sql: string, params: unknown[] = [id]) => expect(db.query(sql, params)).rejects.toThrow(/check|violates/);
     await bad("update image_generations set state = 'drawn' where id = $1");
-    await bad("update image_generations set n = 2 where id = $1");
+    // (An attempt is 1 or more: 112 lets a later attempt be 2, 3… — the owner's 重新生成; never 0.)
+    await bad("update image_generations set n = 0 where id = $1");
     await bad("update image_generations set trigger_seq = 0 where id = $1");
     await bad("update image_generations set subject = $2 where id = $1", [id, "长".repeat(31)]);
     await bad("update image_generations set reserved_micro = -1 where id = $1");

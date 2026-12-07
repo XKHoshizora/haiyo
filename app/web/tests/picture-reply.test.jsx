@@ -214,6 +214,12 @@ describe("the owner-facing lines", () => {
     const off = applyModels(M.initial(), base);
     expect([off.picturesAvailable, off.picturePoints, off.pictureModel, off.pictureVendor]).toEqual([false, null, null, null]);
     expect(applyModels(M.initial(), { ...base, picturesAvailable: true, picturePoints: 6 }).picturePoints).toBeNull();
+    // The size every picture is asked for (the waiting box's shape): whole pixels, only while the site draws; anything else is not said.
+    expect(applyModels(M.initial(), { ...base, picturesAvailable: true, pictureSize: { width: 1536, height: 1024 } }).pictureSize).toEqual({ width: 1536, height: 1024 });
+    expect(applyModels(M.initial(), { ...base, pictureSize: { width: 1536, height: 1024 } }).pictureSize).toBeNull();
+    for (const junk of [null, "1536x1024", { width: 0, height: 1024 }, { width: 1.5, height: 2 }]) {
+      expect(applyModels(M.initial(), { ...base, picturesAvailable: true, pictureSize: junk }).pictureSize).toBeNull();
+    }
   });
 
   it("the usage view keeps the days' pictures, a line of their own per Agent", () => {

@@ -7,7 +7,8 @@ import { currentMembership, lockForWrite, peekConversation, type ConversationTyp
 import { appendSystem } from "../conversations/system.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
-import { notAcknowledgement, type StoredMessage, type SystemEvent } from "../messages/model.ts";
+import { FAILED_PICTURE, notAcknowledgement, type MessageBody, type StoredMessage, type SystemEvent } from "../messages/model.ts";
+import { recordFor, REDRAWABLE } from "../images/records.ts";
 import { postingRun } from "../messages/read.ts";
 import { othersLimitOf, othersReached } from "../metering/others.ts";
 import { reach } from "../social/reach.ts";
@@ -160,6 +161,11 @@ export const wireRunSchema = z.object({
   resetsAt: z.string().optional(),
   /** A new Agent's first reply (`agent_runs.greets`): the chat says it is being greeted (owner, 2026-12-04). Absent on any other run. */
   greets: z.literal(true).optional(),
+  /**
+   * The owner's 重新生成 (`agent_runs.redraw_seq`): the owner message whose picture this reply draws again — the page shows the failed
+   * card of that message's latest reply waiting meanwhile (docs/design/2026-12-08-picture-retry.md). Absent on any other run.
+   */
+  redraws: z.number().optional(),
 });
 export type WireRun = z.infer<typeof wireRunSchema>;
 
@@ -183,10 +189,12 @@ export interface RunRow {
   route?: string | null;
   /** A new Agent's first reply (`agent_runs.greets`); absent: not read (as false). */
   greets?: boolean;
+  /** The owner message a redraw draws for again (`agent_runs.redraw_seq`, as text); null or absent: not one. */
+  redraw_seq?: string | null;
 }
 
 /** Columns of `agent_runs r` in the shape of `RunRow`. */
-export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets";
+export const RUN_COLUMNS = "r.id, r.status, r.error, r.resets_at, r.dismissed_at, r.greets, r.redraw_seq::text as redraw_seq";
 
 /**
  * Each failed one of `rows` refused `model_refused` gets its `route` (`RunRow.route`), in place: so `retryable` can tell whether the
@@ -220,6 +228,7 @@ export function toWireRun(r: RunRow, route?: string | null): WireRun {
     ...(offered && r.tellable === true && r.tellable_until ? { retryableUntil: r.tellable_until.toISOString() } : {}),
     ...(r.error === "no_quota" && r.resets_at ? { resetsAt: r.resets_at.toISOString() } : {}),
     ...(r.greets === true ? { greets: true as const } : {}),
+    ...(typeof r.redraw_seq === "string" ? { redraws: Number(r.redraw_seq) } : {}),
   };
 }
 
@@ -265,7 +274,7 @@ export async function runSitePlace(q: Queryable, conversationId: string): Promis
  */
 type StayAlias = "m" | "am";
 const latestInStay = (m: StayAlias): string =>
-  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.lane from agent_runs x
+  `lateral (select x.id, x.status, x.error, x.resets_at, x.dismissed_at, x.greets, x.redraw_seq, x.lane from agent_runs x
              where x.agent_id = ${m}.principal_id and x.conversation_id = ${m}.conversation_id and x.purpose = 'reply'
                and x.errand_report is null
                and x.covers_seq > ${m}.joined_seq
@@ -1044,9 +1053,9 @@ export async function ownerWroteACall(q: Queryable, runId: string): Promise<bool
  * Pictures in chat (design 2026-12-07 §4): what a reply may draw for — its seq is the picture's key (one per owner message, the same
  * for a retry of the run: a retry keeps its assignment), its text what releases a vault note the owner typed. Reads only.
  */
-export async function ownerCallOf(q: Queryable, runId: string): Promise<{ seq: number; text: string } | null> {
-  const { rows } = await q.query<{ seq: string; text: string | null }>(
-    `select m.seq::text as seq, m.body ->> 'text' as text
+export async function ownerCallOf(q: Queryable, runId: string): Promise<{ seq: number; text: string; redraw: boolean } | null> {
+  const { rows } = await q.query<{ seq: string; text: string | null; redraw: boolean }>(
+    `select m.seq::text as seq, m.body ->> 'text' as text, r.redraw_seq is not distinct from m.seq as redraw
        from agent_runs r
        join messages m on m.conversation_id = r.conversation_id and m.seq = any(coalesce(r.call_seqs, array[r.covers_seq]))
       where r.id = $1 and r.lane = 'own' and m.seq <= r.covers_seq and m.sender_id = r.owner_id and m.kind in ('text', 'file')
@@ -1054,7 +1063,7 @@ export async function ownerCallOf(q: Queryable, runId: string): Promise<{ seq: n
       limit 1`,
     [runId],
   );
-  return rows[0] ? { seq: Number(rows[0].seq), text: rows[0].text ?? "" } : null;
+  return rows[0] ? { seq: Number(rows[0].seq), text: rows[0].text ?? "", redraw: rows[0].redraw } : null;
 }
 
 /** The model of Agent `agentId` as its `agents` row says now (`agentModelOf`); null for none, or no such Agent. */
@@ -3049,9 +3058,105 @@ export async function retryRun(
   );
 
   // That it is its owner's own 重试 (`owner_retry`): the owner is there, so the system never tries it again by itself
-  // (`scheduleAutoRetry`) — what bounds the attempts of one call across a manual 重试; and a told reply's whisper, told again.
-  await t.query("update agent_runs set owner_retry = true, whisper_id = $2 where id = $1", [queued.run.id, failed.whisper_id]);
-  return queued;
+  // (`scheduleAutoRetry`) — what bounds the attempts of one call across a manual 重试; a told reply's whisper, told again; and a
+  // redraw (the owner's 重新生成) that failed, a redraw again (`redraw_seq`).
+  const again = await t.query<{ redraw_seq: string | null }>(
+    "update agent_runs set owner_retry = true, whisper_id = $2, redraw_seq = (select f.redraw_seq from agent_runs f where f.id = $3) where id = $1 returning redraw_seq::text as redraw_seq",
+    [queued.run.id, failed.whisper_id, failed.id],
+  );
+  const redraws = again.rows[0]?.redraw_seq;
+  return typeof redraws === "string" ? { ...queued, run: { ...queued.run, redraws: Number(redraws) } } : queued;
+}
+
+/** The notes of a picture that did not come after which its owner may ask for it again (重新生成): not `refused`, `vault` or `no_points`. */
+const REDRAW_NOTES: ReadonlySet<string> = new Set(["not_made", "unavailable"]);
+
+/**
+ * Why a reply asked to draw a picture again could not draw now, by the reads its offer and its drawing make (agents/port-impl.ts
+ * `drawRefusal`): the site does not draw (`pictures_off`), the Agent's model cannot use tools (`model_cannot_draw`) or has none
+ * (`model_gone`), the drawing service is off for a while (`pictures_unavailable`: the site breaker). Null: it could.
+ */
+export type DrawRefusal = "pictures_off" | "model_cannot_draw" | "model_gone" | "pictures_unavailable";
+
+/**
+ * `POST …/pictures/redraw` `{seq}`: the owner's 重新生成 on the failed picture card of reply `seq` (docs/design/2026-12-08-picture-retry.md)
+ * — the owner asks for the same picture again. A new reply of the Agent answering again the owner message `T` the reply drew for
+ * (`pictureFor`): queued as the owner's 重试 is — the owner's own (`lane` `own`, the owner as caller), `T` its one call, `owner_retry`
+ * (never tried again by the system on its own) — and `redraw_seq = T`: its tool may make the next attempt of `T`'s picture
+ * (tools/image.ts), reserved, charged and limited as a first attempt is; its reply and picture come in a new message.
+ * Checked in `retryRun`'s order, under the same locks (the conversation's row, a group's for write, then the Agent's): 404 unless `seq`
+ * is a reply of the caller's own Agent in their Agent conversation or in a group they are a current member of with that Agent (a social
+ * conversation's: never); 409 `agent_deleted` / `agent_paused`; 409 `busy_run` while the Agent has a reply queued or running there (never
+ * two attempts in flight); 400 `invalid_request` when the reply carries no failed picture that may be asked for again (its note is not
+ * `not_made` or `unavailable`, or says no message), when that message is not the owner's own, is from before the Agent's current stay
+ * in the group, or the Agent has no model; 409 `nothing_to_retry` (the quiet answer) when a later reply drew for the same message or its
+ * latest record may not be drawn again; 409 `model_gone` while its model is not there to call; 429 over the owner's own
+ * `agentRunsPerMinute`.
+ */
+export async function redrawPicture(
+  t: Tx,
+  ownerId: string,
+  conversationId: string,
+  seq: number,
+  config: RunLimits & Pick<Config, "siteModels">,
+  canDraw: (t: Tx, agent: AgentRow & WithStanding) => Promise<DrawRefusal | null>,
+): Promise<Announced> {
+  const place = await runSitePlace(t, conversationId);
+  if (place === "social") throw notFound();
+  // Whose reply it is, read before any lock (the Agent's row is locked after the conversation's), then held under them.
+  const of = await t.query<{ agent_id: string; body: MessageBody }>(
+    "select sender_id as agent_id, body from messages where conversation_id = $1 and seq = $2 and kind = 'text' and sender_id is not null",
+    [conversationId, seq],
+  );
+  const agentId = of.rows[0]?.agent_id;
+  let joinedSeq: number | null = null;
+  if (place === "group") {
+    if (agentId === undefined) {
+      await lockForWrite(t, conversationId, ownerId);
+      throw notFound();
+    }
+    joinedSeq = (await ownAgentInGroup(t, ownerId, conversationId, agentId)).joinedSeq;
+  } else if (agentId === undefined || (await ownedAgentOf(t, ownerId, conversationId)) !== agentId) {
+    throw notFound();
+  }
+  // (Its standing with its row, as 重试 reads it: an external Agent draws nothing here — the 404 of a reply that is not one to redraw.)
+  const agent = await lockAgent(t, agentId, conversationId, config.external?.standingSql);
+  if (standingOf(agent, config.external) !== null) throw notFound();
+  if (agent.deleted) throw new AppError(409, "agent_deleted");
+  if (agent.paused) throw new AppError(409, "agent_paused");
+  const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, conversationId]);
+  if (active.rowCount !== 0) throw new AppError(409, "busy_run");
+  const body = of.rows[0]!.body;
+  const note = body.pictureNote as { status?: unknown } | undefined;
+  const drewFor = body.pictureFor;
+  if (!canReply(agent) || typeof note?.status !== "string" || !REDRAW_NOTES.has(note.status) || typeof drewFor !== "number" || !Number.isSafeInteger(drewFor)) {
+    throw new AppError(400, "invalid_request");
+  }
+  // The message drawn for: the owner's own, after the Agent joined (a group).
+  const asked = await t.query("select 1 from messages where conversation_id = $1 and seq = $2 and sender_id = $3 and kind in ('text', 'file')", [conversationId, drewFor, ownerId]);
+  if (asked.rowCount === 0 || (place === "group" && (joinedSeq === null || drewFor <= joinedSeq))) throw new AppError(400, "invalid_request");
+  // The latest attempt only: a later reply that drew for the same message and shows a card (its picture, or its failed card) — or a record
+  // that may not be drawn again — leaves nothing to do. A later one that drew nothing (a description held back, points short) does not:
+  // the card is still the one to press (the page's rule too: data/viewmodel.js `latestAttempts`).
+  const later = await t.query(
+    `select 1 from messages
+      where conversation_id = $1 and sender_id = $2 and seq > $3 and kind = 'text' and body -> 'pictureFor' = to_jsonb($4::bigint)
+        and (body ? 'attachment' or body #>> '{pictureNote,status}' = any($5::text[]))
+      limit 1`,
+    [conversationId, agent.id, seq, drewFor, [...FAILED_PICTURE]],
+  );
+  if (later.rowCount !== 0) throw new AppError(409, "nothing_to_retry");
+  const latest = await recordFor(t, { agentId: agent.id, conversationId, triggerSeq: drewFor });
+  if (latest !== null && !REDRAWABLE.has(latest.state)) throw new AppError(409, "nothing_to_retry");
+  const route = await modelRouteOf(t, config, agent);
+  if (route === null) throw new AppError(409, "model_gone");
+  // Never a paid reply that cannot draw: what its offer and its drawing would read, asked now (`canDraw`: the port's).
+  const refusal = await canDraw(t, agent);
+  if (refusal !== null) throw new AppError(409, refusal);
+  if (await overLaneLimit(t, ownerId, "own", config)) throw new AppError(429, "rate_limited");
+  const queued = await queueRun(t, agent, conversationId, drewFor, "human", callerOf(ownerId, ownerId), [ownerId], [drewFor]);
+  await t.query("update agent_runs set owner_retry = true, redraw_seq = $2 where id = $1", [queued.run.id, drewFor]);
+  return { ...queued, run: { ...queued.run, redraws: drewFor } };
 }
 
 /**

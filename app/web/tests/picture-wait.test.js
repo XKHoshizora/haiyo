@@ -21,6 +21,14 @@ describe("the box and its line", () => {
     expect(PICTURE_FAILED_LINE).toBe("图片没画成");
   });
 
+  it("the box takes the size the site asks every picture for (`pictureSize`): each of its three shapes, as that picture is drawn", () => {
+    expect(waitBoxSize(1440, { width: 1024, height: 1024 })).toEqual({ width: 280, height: 280, cropped: false });
+    expect(waitBoxSize(1440, { width: 1536, height: 1024 })).toEqual({ width: 280, height: 187, cropped: false });
+    expect(waitBoxSize(1440, { width: 1024, height: 1536 })).toEqual({ width: 213, height: 320, cropped: false });
+    // Not said (an older service): the square, as before.
+    expect(waitBoxSize(1440, null)).toEqual(waitBoxSize(1440));
+  });
+
   it("the box takes the site picture's shape (a square by default) at a picture's size: 280 × 280 with columns, smaller on a phone", () => {
     expect(SITE_PICTURE).toEqual({ width: 1024, height: 1024 });
     expect(waitBoxSize(1440)).toEqual({ width: 280, height: 280, cropped: false });
@@ -93,5 +101,13 @@ describe("what the stylesheet says", () => {
   it("the status line is drawn in the page's colours: its words the muted text, the sheen the page's purple", () => {
     const [own] = rulesFor(rules, ".typing-indicator.ati-root", null);
     expect(own.decl).toMatchObject({ color: "var(--ink-3)", "--ati-dim": "var(--ink-3)", "--ati-bright": "var(--purple-dark)" });
+    // The line under a picture being drawn rises in the muted colour it always had; its count in figures of one width.
+    expect(rulesFor(rules, ".typing-indicator.typing-wave.ati-root", null)[0].decl["--ati-bright"]).toBe("var(--ink-3)");
+    expect(rulesFor(rules, ".typing-after", null)[0].decl["font-variant-numeric"]).toBe("tabular-nums");
+  });
+
+  it("the failure page's words and button stand in a row under its circular arrow (the component centres them on it when it has no header)", () => {
+    const [glyph] = rulesFor(rules, '.picture-loader .ail[data-fail="glyph"] .ail-frame:first-child .ail-fail', null);
+    expect(glyph.decl).toMatchObject({ "align-content": "flex-end" });
   });
 });

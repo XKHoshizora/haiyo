@@ -11,7 +11,7 @@ import { ME } from "./identities.js";
 import { cleanWithMentions } from "./mentions.js";
 import { isErrandClosed, withReplyOf } from "./personErrand.js";
 import { reportedOf } from "./reported.js";
-import { agentErrorText, commonErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
+import { agentErrorText, commonErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, redrawErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { heldAlbumTwin } from "./viewmodel.js";
 import { ALBUMS_OFF_REFILL_TEXT, ignoredText, retryHopeless } from "./uploadErrors.js";
@@ -1598,6 +1598,23 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
           }
           staleReply(conversationId, agentId)(error);
         },
+      });
+    },
+    /**
+     * 重新生成 on the failed picture card of my Agent's reply `seq` (in a group: my Agent `agentId`'s): a new reply that draws that message's
+     * picture again; its run, which says what it redraws, is held at once — while the run held is still the one held at the press (as
+     * `retryRun`: a run pushed meanwhile is newer than the answer). Refused, why — the Agent by its `name` (the page's).
+     */
+    redrawPicture: (conversationId, seq, { agentId = null, name } = {}) => {
+      const pressedOn = heldRun(conversationId, agentId)?.id ?? null;
+      const keep = (run) =>
+        setModel(agentId ? applyGroupRun(getModel(), conversationId, agentId, { run }, { ordered: true }) : applyRun(getModel(), conversationId, run, { ordered: true }));
+      return attempt(() => api.redrawPicture(conversationId, seq), {
+        after: (res) => {
+          if ((heldRun(conversationId, agentId)?.id ?? null) === pressedOn && res?.run) keep(res.run);
+        },
+        refetch: () => request(agentId ? { groupRuns: conversationId } : { run: conversationId }),
+        text: (error) => redrawErrorText(error, name ?? "这个 Agent"),
       });
     },
     /**

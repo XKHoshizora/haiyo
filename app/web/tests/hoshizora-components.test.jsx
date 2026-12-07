@@ -9,7 +9,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import React, { StrictMode } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 
-vi.unmock("../src/vendor/hoshizora-design/index.js");
+vi.unmock("../src/vendor/hoshizora-design/ai-image-loader.mjs");
+vi.unmock("../src/vendor/hoshizora-design/ai-typing-indicator.mjs");
 
 /** The wrappers over the real components (the page's own modules were loaded with the stand-ins: loaded again here). */
 let TypingStatus;
@@ -66,6 +67,8 @@ const context = () =>
 beforeEach(() => {
   observers = [];
   reduced = false;
+  // (The page's language, as index.html says it: the components take their Chinese from it.)
+  document.documentElement.lang = "zh-CN";
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "performance", "Date"] });
   vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
@@ -102,9 +105,12 @@ describe("the status line (AiTypingIndicator)", () => {
     expect(root.style.fontSize).toBe("16px");
     expect(root.querySelector(".ati-text.ati-shimmer").textContent).toBe("正在上网查找…");
     expect(root.querySelector(".ati-lens")).not.toBeNull();
-    // Its own live region is inside a hidden host: the line is read in place, never announced (the stored reply is, ChatView).
+    // It announces nothing (no live region of its own: the stored reply is announced, ChatView); unannounced it is a named image, so it
+    // is hidden and the line is read in place, as plain words.
     expect(container.querySelector(".typing-host").getAttribute("aria-hidden")).toBe("true");
-    expect(root.getAttribute("role")).toBe("status");
+    expect(root.getAttribute("role")).toBe("img");
+    expect(root.getAttribute("aria-live")).toBeNull();
+    expect(root.querySelector(".ati-status-text")).toBeNull();
     expect(container.querySelector(".typing-status > .sr-only").textContent).toBe("正在上网查找…");
     // One phrase and no elapsed time: it runs no timer of its own.
     expect(pending()).toBe(0);
@@ -152,16 +158,16 @@ describe("the status line (AiTypingIndicator)", () => {
 });
 
 /** A box holding drawing `drawKey`'s card, as the page lays one out. */
-function Box({ drawKey = "run-1", failed = false, result = null, onDone = null, aspect = "280 / 280" }) {
+function Box({ drawKey = "run-1", failed = false, result = null, onDone = null, aspect = "280 / 280", progress = null, canRetry = false, onRetry = null }) {
   return (
     <div style={{ position: "relative", width: 280, height: 280 }}>
-      <PictureLoader drawKey={drawKey} aspect={aspect} failed={failed} result={result} onDone={onDone} />
+      <PictureLoader drawKey={drawKey} aspect={aspect} failed={failed} result={result} onDone={onDone} progress={progress} canRetry={canRetry} onRetry={onRetry} />
     </div>
   );
 }
 
 describe("a picture being drawn (AiImageLoader)", () => {
-  it("one card a drawing, started, under StrictMode's second mount too: no header, no progress, nothing to press, the page's words only, hidden from assistive technology", () => {
+  it("one card a drawing, started, under StrictMode's second mount too: no header, no pill shown, nothing to press, the page's words only, hidden from assistive technology", () => {
     const { container } = render(
       <StrictMode>
         <Box drawKey="strict" />
@@ -174,14 +180,28 @@ describe("a picture being drawn (AiImageLoader)", () => {
     const card = slot.querySelector(".ail");
     expect(card.dataset.state).toBe("generating");
     expect(card.querySelector(".ail-head")).toBeNull();
-    expect(card.querySelector(".ail-pills")).toBeNull();
+    expect(card.dataset.pct).toBe("off");
     // No action is given to it: a group, out of the focus order, its retry hidden.
     expect(card.getAttribute("role")).toBe("group");
     expect(card.tabIndex).toBe(-1);
     // Nothing of the component's English: its words, its name and its status are the page's.
     const words = [slot.textContent, ...[...slot.querySelectorAll("[aria-label]")].map((n) => n.getAttribute("aria-label"))].join(" ");
     expect(words).not.toMatch(/[A-Za-z]/);
-    expect(card.getAttribute("aria-label")).toBe("图片. 正在画图…");
+    // (The component's own Chinese, the page's language: its waiting name; it makes no live region of its own.)
+    expect(card.getAttribute("aria-label")).toBe("图片。生成中");
+    expect(slot.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it("its progress pill, with no header above the card: absent until the vendor reports; then its percentage, never going back", () => {
+    const { container, rerender } = render(<Box drawKey="pill" />);
+    const card = container.querySelector(".ail");
+    expect(card.querySelector(".ail-head")).toBeNull();
+    expect(card.dataset.pct).toBe("off");
+    rerender(<Box drawKey="pill" progress={0.42} />);
+    expect(card.dataset.pct).toBe("on");
+    expect(card.querySelector(".ail-percent").textContent).toBe("42%");
+    rerender(<Box drawKey="pill" progress={0.3} />);
+    expect(card.querySelector(".ail-percent").textContent).toBe("42%");
   });
 
   it("frames while it waits on screen; none off screen; none once it is gone", async () => {
@@ -295,6 +315,34 @@ describe("a picture being drawn (AiImageLoader)", () => {
     await frames(2000);
     expect(pending()).toBe(0);
     unmount();
+  });
+
+  it("the owner's failed card: the arrow, and its 重新生成 a real button with a Chinese name; a press goes to the page, which turns the card back to waiting", async () => {
+    const pressed = vi.fn();
+    const { container, rerender } = render(<Box drawKey="mine" failed canRetry onRetry={pressed} />);
+    const card = container.querySelector(".ail");
+    await frames(1000);
+    expect([card.dataset.state, card.dataset.fail]).toEqual(["failed", "glyph"]);
+    expect([card.getAttribute("role"), card.tabIndex]).toEqual(["button", 0]);
+    expect(card.getAttribute("aria-label")).toBe("图片。没画成。按下可重新生成");
+    expect(card.querySelector(".ail-retry").textContent).toBe("重新生成");
+    expect(container.querySelector(".picture-loader").hasAttribute("inert")).toBe(false);
+    await act(() => card.click());
+    expect(pressed).toHaveBeenCalledTimes(1);
+    rerender(<Box drawKey="mine" failed={false} canRetry onRetry={null} />);
+    expect(card.dataset.state).toBe("generating");
+    // Not pressable now (the page says so): no button shown, nothing to reach.
+    rerender(<Box drawKey="mine" failed canRetry onRetry={null} />);
+    const slot = container.querySelector(".picture-loader");
+    expect([slot.hasAttribute("inert"), slot.dataset.retry]).toEqual([true, "off"]);
+  });
+
+  it("someone else's failed card has no 重新生成: a group, out of the focus order", async () => {
+    const { container } = render(<Box drawKey="theirs" failed />);
+    const card = container.querySelector(".ail");
+    await frames(1000);
+    expect([card.getAttribute("role"), card.tabIndex]).toEqual(["group", -1]);
+    expect(card.getAttribute("aria-label")).toBe("图片。没画成");
   });
 
   it("a card nothing takes over is destroyed once the commit is done: no frame or timer left", async () => {

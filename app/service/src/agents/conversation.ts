@@ -304,6 +304,11 @@ export interface AgentReply extends LookupFields {
    * made — stored as `pictureNote`, sent to that owner only (messages/read.ts). Never on an acknowledgement.
    */
   pictureNote?: PictureNote;
+  /**
+   * The owner's message the reply drew for (its picture, or its note), stored as `pictureFor` and sent to every reader: which replies
+   * are attempts at the same picture (the owner's 重新生成 asks again, runs.ts `redrawPicture`). Never on an acknowledgement.
+   */
+  pictureFor?: number;
 }
 
 /**
@@ -335,7 +340,7 @@ export async function postPictureAlone(
   agent: AgentRow,
   conversationId: string,
   run: { id: string; interrupted: string | null },
-  record: { id: string; attachmentId: string | null },
+  record: { id: string; attachmentId: string | null; triggerSeq: number },
   config: Pick<Config, "freeDailyMicro" | "siteTimezone">,
   now: Date,
 ): Promise<StoredMessage | null> {
@@ -349,7 +354,7 @@ export async function postPictureAlone(
   const file = await t.query<{ id: string; name: string; size: string; mime: string }>("select id, name, size, mime from attachments where id = $1 and message_id is null and inline", [record.attachmentId]);
   const f = file.rows[0];
   if (!f) return null;
-  const message = await insertMessage(t, conversationId, agent.id, "text", { text: "", attachment: pictureRef({ id: f.id, name: f.name, size: Number(f.size), inline: true, mime: f.mime }) }, run.id);
+  const message = await insertMessage(t, conversationId, agent.id, "text", { text: "", attachment: pictureRef({ id: f.id, name: f.name, size: Number(f.size), inline: true, mime: f.mime }), pictureFor: record.triggerSeq }, run.id);
   await capture(t, config, record.id, message.id, now);
   return message;
 }
@@ -625,6 +630,7 @@ export async function postAsAgent(
   if (reply.material === true) body.material = true;
   // (Pictures in chat: the owner's note of a picture that was not made — with the reply, and never beside a picture it does carry.)
   if (!ack && reply.pictureNote !== undefined && carried === null) body.pictureNote = reply.pictureNote;
+  if (!ack && reply.pictureFor !== undefined && (carried !== null || body.pictureNote !== undefined)) body.pictureFor = reply.pictureFor;
   if (ack) {
     body.ack = true;
     // The reply has produced something (what recovery reads after a restart: runtime/port.ts `passingEnding`).
