@@ -56,8 +56,11 @@ export function companyOf(x: ExternalOf): string {
   return processorOf(x) ?? `${PRODUCT_NAMES[x.product]} 和它所用的模型服务商`;
 }
 
-/** §8.3, exact copy — the one place it is spelt: 「{Agent} 是外接的 {产品}，它读到的内容会交给 {公司} 处理和保存。」 */
-const lineOf = (agent: string, product: Product, company: string): string => `${agent} 是外接的 ${PRODUCT_NAMES[product]}，它读到的内容会交给 ${company} 处理和保存。`;
+/**
+ * §8.3 — the one place it is spelt: 「{Agent} 是外接的 {产品}，{Agent} 读到的内容会交给 {公司} 处理和保存。」 (the Agent by its name where §8.3
+ * wrote 「它」, review #32; the web's `EXTERNAL_COPY.company` says the same).
+ */
+const lineOf = (agent: string, product: Product, company: string): string => `${agent} 是外接的 ${PRODUCT_NAMES[product]}，${agent} 读到的内容会交给 ${company} 处理和保存。`;
 
 /** The company line of external Agent `agent` (its display name) as it is now (§3.5). */
 export const companyLine = (agent: string, x: ExternalOf): string => lineOf(agent, x.product, companyOf(x));

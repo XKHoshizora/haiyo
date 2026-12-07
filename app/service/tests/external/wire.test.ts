@@ -168,12 +168,13 @@ describe("the mark: the public profile carries 「外接 · {产品}」 (§3.5)"
   });
 });
 
-describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它读到的内容会交给 {公司} 处理和保存。」)", () => {
+// (The Agent named where §8.3 wrote 「它」, review #32 — as the web's EXTERNAL_COPY.company says it.)
+describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，{Agent} 读到的内容会交给 {公司} 处理和保存。」)", () => {
   it("the line's copy, with the actual processor: the vendor for hosted and key-only products, else the self-check's, else 「{产品} 和它所用的模型服务商」", () => {
-    expect(companyLine("阿外", { product: "claude_code", processor: "Anthropic" })).toBe("阿外 是外接的 Claude Code，它读到的内容会交给 Anthropic 处理和保存。");
-    expect(companyLine("阿外", { product: "codex", processor: null })).toBe("阿外 是外接的 Codex，它读到的内容会交给 Codex 和它所用的模型服务商 处理和保存。");
-    expect(companyLine("阿外", { product: "antigravity", processor: "Somebody" })).toBe("阿外 是外接的 Antigravity，它读到的内容会交给 Google 处理和保存。");
-    expect(companyLine("阿外", { product: "grok", processor: null })).toBe("阿外 是外接的 Grok Bot，它读到的内容会交给 xAI 处理和保存。");
+    expect(companyLine("阿外", { product: "claude_code", processor: "Anthropic" })).toBe("阿外 是外接的 Claude Code，阿外 读到的内容会交给 Anthropic 处理和保存。");
+    expect(companyLine("阿外", { product: "codex", processor: null })).toBe("阿外 是外接的 Codex，阿外 读到的内容会交给 Codex 和它所用的模型服务商 处理和保存。");
+    expect(companyLine("阿外", { product: "antigravity", processor: "Somebody" })).toBe("阿外 是外接的 Antigravity，阿外 读到的内容会交给 Google 处理和保存。");
+    expect(companyLine("阿外", { product: "grok", processor: null })).toBe("阿外 是外接的 Grok Bot，阿外 读到的内容会交给 xAI 处理和保存。");
   });
 
   it("member_joined: the external Agent's own join carries its line; a person joining later does NOT repeat the line to existing members; an in-site Agent's join is as before; off, nothing is added", async () => {
@@ -183,7 +184,7 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
     const ned = await signUp(app, `wn${tag()}`);
     await named(ned, "奈德");
     await befriend(app, w.owner, ned);
-    const line = "阿外 是外接的 Claude Code，它读到的内容会交给 Anthropic 处理和保存。";
+    const line = "阿外 是外接的 Claude Code，阿外 读到的内容会交给 Anthropic 处理和保存。";
     await on(async () => {
       await addMember(w.owner, w.g, x.id);
       await addMember(w.owner, w.g, z.id);
@@ -199,7 +200,7 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
   it("Finding 6 — later human joiner receives external_processor disclosure ONCE on first open even after 50+ newer messages; existing members see no repeat; rejoining gets it once again", async () => {
     const w = await world();
     const x = await external(w.owner, "阿外", { processor: "Anthropic" });
-    const line = "阿外 是外接的 Claude Code，它读到的内容会交给 Anthropic 处理和保存。";
+    const line = "阿外 是外接的 Claude Code，阿外 读到的内容会交给 Anthropic 处理和保存。";
     await on(() => addMember(w.owner, w.g, x.id));
 
     const newcomer = await signUp(app, `wj${tag()}`);
@@ -269,7 +270,7 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
     const x = await external(owner, "阿外", { product: "grok" });
     const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}` })) as { id: string };
     const s = await on(() => seedSocial(app, { owner, agentId: x.id, visitor }));
-    expect(await notices(s.conversationId, "social_opened")).toEqual(["这是主人乙的 Agent。主人乙能看到你们的对话，也可能插话。阿外 是外接的 Grok Bot，它读到的内容会交给 xAI 处理和保存。"]);
+    expect(await notices(s.conversationId, "social_opened")).toEqual(["这是主人乙的 Agent。主人乙能看到你们的对话，也可能插话。阿外 是外接的 Grok Bot，阿外 读到的内容会交给 xAI 处理和保存。"]);
     const other = await signUp(app, `sw${tag()}`);
     const s2 = await on(() => seedSocial(app, { owner, agentId: z.id, visitor: other }));
     expect(await notices(s2.conversationId, "social_opened")).toEqual(["这是主人乙的 Agent。主人乙能看到你们的对话，也可能插话。"]);
@@ -318,7 +319,7 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
     const y = (await mustCreateAgent(app, b, { handle: `wy${tag()}`, name: "乙助" })) as { id: string; conversationId: string };
     const e = await seedErrand(app, { a, b, state: "open", x: x.id, y: y.id });
     const card = { event: "errand_received" as const, actorId: y.id, errandId: e.errand.id };
-    expect(await on(() => renderNotice(db, y.conversationId, card))).toBe("甲 的 阿外 替 甲 来找 乙助 谈一件事。阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。");
+    expect(await on(() => renderNotice(db, y.conversationId, card))).toBe("甲 的 阿外 替 甲 来找 乙助 谈一件事。阿外 是外接的 Codex，阿外 读到的内容会交给 OpenAI 处理和保存。");
     expect(await renderNotice(db, y.conversationId, card)).toBe("甲 的 阿外 替 甲 来找 乙助 谈一件事");
     const plain = await seedErrand(app, { a, b, state: "open", y: y.id });
     expect(await on(() => renderNotice(db, y.conversationId, { ...card, errandId: plain.errand.id }))).toMatch(/^甲 的 .+ 替 甲 来找 乙助 谈一件事$/);
@@ -343,7 +344,7 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
     // S8 on with both external and saved names: retains 旧阿外 and 旧乙外 (NOT the renamed names).
     const both = await on(() => discloseErrandReceived(db, e.errand.id, sentence, { x: "旧阿外", y: "旧乙外" }));
     expect(both).toEqual({
-      text: `${sentence}。旧阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。旧乙外 是外接的 Grok Bot，它读到的内容会交给 xAI 处理和保存。`,
+      text: `${sentence}。旧阿外 是外接的 Codex，旧阿外 读到的内容会交给 OpenAI 处理和保存。旧乙外 是外接的 Grok Bot，旧乙外 读到的内容会交给 xAI 处理和保存。`,
       external: [
         { agentId: x.id, product: "codex", processor: "OpenAI" },
         { agentId: y.id, product: "grok", processor: "xAI" },
@@ -353,7 +354,7 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
     // Deleted initiator (`x: null`): omits initiator line, keeps target line and single-object metadata.
     const onlyY = await on(() => discloseErrandReceived(db, e.errand.id, "甲 的 某人 替 甲 来找 旧乙外 谈一件事", { x: null, y: "旧乙外" }));
     expect(onlyY).toEqual({
-      text: "甲 的 某人 替 甲 来找 旧乙外 谈一件事。旧乙外 是外接的 Grok Bot，它读到的内容会交给 xAI 处理和保存。",
+      text: "甲 的 某人 替 甲 来找 旧乙外 谈一件事。旧乙外 是外接的 Grok Bot，旧乙外 读到的内容会交给 xAI 处理和保存。",
       external: { agentId: y.id, product: "grok", processor: "xAI" },
     });
 
@@ -385,7 +386,7 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
     );
     await on(() => deliver({ db, log: { info: () => {}, error: () => {} } }, e.errand.id));
     const got = await notices(y.conversationId, "errand_received");
-    expect(got.at(-1)).toBe("甲 的 旧阿外 替 甲 来找 乙助 谈一件事。旧阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。");
+    expect(got.at(-1)).toBe("甲 的 旧阿外 替 甲 来找 乙助 谈一件事。旧阿外 是外接的 Codex，旧阿外 读到的内容会交给 OpenAI 处理和保存。");
   });
 
   it("EI-6 — the delivered card's body carries system.external as appendSystem's does; a deleted initiator gets no line; with the switch off the card is the sentence alone, by the same statements", async () => {
@@ -415,7 +416,7 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
     };
     const lit = await deliverReceived(await seeded(), true);
     expect(lit.body).toMatchObject({
-      text: "甲 的 旧阿外 替 甲 来找 乙助 谈一件事。旧阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。",
+      text: "甲 的 旧阿外 替 甲 来找 乙助 谈一件事。旧阿外 是外接的 Codex，旧阿外 读到的内容会交给 OpenAI 处理和保存。",
       external: { agentId: x.id, product: "codex", processor: "OpenAI" },
     });
     const dark = await deliverReceived(await seeded(), false);
@@ -437,8 +438,8 @@ describe("the company line (§3.5, §8.3: 「{Agent} 是外接的 {产品}，它
     const y = await external(owner, "阿二", { product: "antigravity" });
     const z = (await mustCreateAgent(app, owner, { handle: `wz${tag()}` })) as { id: string };
     expect(await externalLines(db, [y.id, z.id, owner.id, x.id])).toEqual([
-      "阿二 是外接的 Antigravity，它读到的内容会交给 Google 处理和保存。",
-      "阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。",
+      "阿二 是外接的 Antigravity，阿二 读到的内容会交给 Google 处理和保存。",
+      "阿外 是外接的 Codex，阿外 读到的内容会交给 OpenAI 处理和保存。",
     ]);
   });
 
@@ -463,7 +464,7 @@ describe("the processor notice (§3.5: event `external_processor`, once in each 
     const x = await external(w.owner, "阿外", { product: "codex" });
     await addMember(w.owner, w.g, x.id);
     const posted = await discloseProcessor(db, x.id, "OpenAI");
-    const line = "阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。";
+    const line = "阿外 是外接的 Codex，阿外 读到的内容会交给 OpenAI 处理和保存。";
     expect(posted.map((m) => m.conversationId).sort()).toEqual([w.g, x.conversationId].sort());
     expect(posted.map((m) => [m.body.event, m.body.agentId, m.body.external, m.body.text])).toEqual(
       posted.map(() => ["external_processor", x.id, { agentId: x.id, product: "codex", processor: "OpenAI" }, line]),
@@ -502,7 +503,7 @@ describe("the processor notice (§3.5: event `external_processor`, once in each 
     await discloseProcessor(db, x.id, "OpenAI");
     const page = (await api<{ messages: Array<{ text: string; system?: Record<string, unknown> }> }>(app, w.mia, "GET", `/api/conversations/${w.g}/messages`)).json.messages;
     expect(page.at(-1)).toMatchObject({
-      text: "阿外 是外接的 Codex，它读到的内容会交给 OpenAI 处理和保存。",
+      text: "阿外 是外接的 Codex，阿外 读到的内容会交给 OpenAI 处理和保存。",
       system: { event: "external_processor", actorId: x.id, agentId: x.id, external: { agentId: x.id, product: "codex", processor: "OpenAI" } },
     });
     expect("company" in (page.at(-1)?.system ?? {}) || "product" in (page.at(-1)?.system ?? {})).toBe(false);
@@ -512,7 +513,7 @@ describe("the processor notice (§3.5: event `external_processor`, once in each 
       event: "external_processor",
       agentId: x.id,
       external: { agentId: x.id, product: "codex", processor: null },
-      text: "阿外 是外接的 Codex，它读到的内容会交给 Codex 和它所用的模型服务商 处理和保存。",
+      text: "阿外 是外接的 Codex，阿外 读到的内容会交给 Codex 和它所用的模型服务商 处理和保存。",
     });
     expect(await renderNotice(db, w.g, { event: "member_joined", actorId: w.owner.id, principalId: w.mia.id })).toBe("主人甲邀请米娅加入了群聊");
   });

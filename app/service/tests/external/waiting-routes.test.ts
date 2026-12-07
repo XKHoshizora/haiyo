@@ -135,7 +135,10 @@ describe("the owner's 留言 list", () => {
     const { id } = await leave(w);
     standings.set(w.x.id, standing({ form: "owner_only" }));
     const got = await list(w.owner, w.x.id);
-    expect(got.json).toMatchObject({ form: "owner_only", releasable: false, formLine: WAITING_COPY.ownerOnly });
+    // The Agent by its name, never 「它」 (review #32; the web's EXTERNAL_COPY.ownerOnly says the same).
+    expect(got.json).toMatchObject({ form: "owner_only", releasable: false, formLine: "暂时只回复主人：还没能确认 外接助手 不会读到你电脑上的私人设置。" });
+    expect(got.json.formLine).toBe(WAITING_COPY.ownerOnly("外接助手"));
+    expect(got.json.formLine).not.toContain("它");
     for (const calls of [[id], []]) {
       const r = await post(w.owner, w.x.id, "release", calls);
       expect([r.status, (r.json as unknown as { error: string }).error]).toEqual([409, "owner_only"]);
