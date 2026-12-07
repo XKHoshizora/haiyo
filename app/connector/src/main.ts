@@ -3,7 +3,7 @@ import { findClaude, type Binary } from "./cli/claude.ts";
 import { ClaudeProduct } from "./products/claude.ts";
 import { ConnectorClient, type ClientEvent } from "./protocol/client.ts";
 import { CLOSE } from "./protocol/frames.ts";
-import { keyStore, newKey, publicKeyOf, type KeyStore, type StoredKey } from "./protocol/key.ts";
+import { KeyNotPrivate, keyStore, newKey, publicKeyOf, type KeyStore, type StoredKey } from "./protocol/key.ts";
 import { claimPairing, osOf, PAIRING_CODE, waitForConfirmation } from "./protocol/pairing.ts";
 import { defaultRoot } from "./runroot.ts";
 
@@ -49,6 +49,10 @@ const SAY = {
   confirmed: "已确认，这台电脑已连接到你的 Haiyo。",
   void: "这次连接已取消。要再连接，请在 Haiyo 上重新点「连接 Agent」。",
   expired: "连接码已过期。请在 Haiyo 上重新点「连接 Agent」，用新的那一行。",
+  notPrivate:
+    "这台电脑的连接钥匙没法设成只有你能读，所以这次没有连接。请确认 haiyo-connect 的数据文件夹（Windows 上在 %LOCALAPPDATA%\\haiyo-connect）在你自己的电脑上，你的账户对它有完全控制权限，然后再运行这一行。",
+  notKept:
+    "这台电脑的连接钥匙没法设成只有你能读，所以没有保存，这次连接没有完成。请确认 haiyo-connect 的数据文件夹（Windows 上在 %LOCALAPPDATA%\\haiyo-connect）你的账户有完全控制权限，然后在 Haiyo 上重新点「连接 Agent」。",
 };
 
 function siteOf(raw: string | undefined): string | null {
@@ -96,6 +100,8 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   }
 
   const code = args.code;
+  // Before anything is claimed: a key this computer cannot keep private is never made (review #4).
+  if (!io.store.canKeepPrivately()) return io.print(SAY.notPrivate), 1;
   let machine = (await io.ask(SAY.askName)).trim();
   while (machine.length === 0 || machine.length > MACHINE_MAX) machine = (await io.ask(SAY.nameAgain)).trim();
   const privateKey = newKey();
@@ -106,7 +112,12 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   const state = await waitForConfirmation(site, code, privateKey, io.pollEveryMs === undefined ? {} : { everyMs: io.pollEveryMs });
   if (state.state !== "confirmed") return io.print(state.state === "void" ? SAY.void : SAY.expired), 1;
   const key: StoredKey = { site, connectionId: state.connectionId, generation: state.generation, privateKey };
-  io.store.save(key);
+  try {
+    io.store.save(key);
+  } catch (e) {
+    if (!(e instanceof KeyNotPrivate)) throw e;
+    return io.print(SAY.notKept), 1;
+  }
   io.print(SAY.confirmed);
   // Only the key just paired: an Agent paired earlier may be online in another window (connecting it here would take it over).
   return io.connect({ site, keys: [key], binary, model });

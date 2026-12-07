@@ -2,18 +2,29 @@
 // else a 0600 file; nothing else under the owner's home).
 import assert from "node:assert/strict";
 import { createPublicKey, verify } from "node:crypto";
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { FileKeyStore, KeychainStore, newKey, publicKeyOf, type CommandRunner, type StoredKey } from "../src/protocol/key.ts";
+import { systemTool } from "../src/proc.ts";
+import { FileKeyStore, KeychainStore, KeyNotPrivate, newKey, publicKeyOf, type CommandRunner, type StoredKey } from "../src/protocol/key.ts";
 import { claimPairing, pairingCheck, pairingStatusMessage, waitForConfirmation } from "../src/protocol/pairing.ts";
 import { removeDir, tempDir } from "./helpers.ts";
 
 const dirs: string[] = [];
 after(() => dirs.forEach(removeDir));
 const raw = (byte: number): string => Buffer.alloc(32, byte).toString("base64");
+/** A file's DACL as SDDL, read by the test itself (`icacls /save`, never the code under test). */
+function daclOf(file: string): string {
+  const out = join(tempDir("hy-acl-"), "acl");
+  dirs.push(dirname(out));
+  execFileSync(systemTool("icacls.exe"), [file, "/save", out], { stdio: "ignore", windowsHide: true });
+  const text = readFileSync(out, "utf16le");
+  rmSync(out);
+  return /D:[^\r\n]*/.exec(text)![0];
+}
 
 describe("the pairing check", () => {
   it("is contracts.ts's arithmetic: its fixed vectors", () => {
@@ -121,6 +132,40 @@ describe("the key's store", () => {
     // The file holds the key and its binding, never a token or a code.
     const text = readFileSync(join(dir, names[0]!), "utf8");
     assert.ok(!/ABCD2345|token/i.test(text));
+  });
+
+  it("Windows: the key file's access is set to its owner only — no inherited entry, nobody else — and checked BEFORE the key is written (review #4)", { skip: process.platform !== "win32" }, () => {
+    const dir = join(tempDir("hy-data-"), "haiyo-connect");
+    dirs.push(dir);
+    const store = new FileKeyStore(dir);
+    assert.equal(store.canKeepPrivately(), true);
+    store.save(stored());
+    const names = readdirSync(dir);
+    assert.equal(names.length, 1, "only the key file is left");
+    const dacl = daclOf(join(dir, names[0]!));
+    const me = /"(S-1-[0-9-]+)"/.exec(execFileSync(systemTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"], { encoding: "utf8" }))![1]!;
+    assert.match(dacl, /^D:P/, "protected: nothing inherited from the folder");
+    const aces = [...dacl.matchAll(/\(([^)]*)\)/g)].map((m) => m[1]!.split(";"));
+    assert.ok(aces.length > 0);
+    for (const ace of aces) assert.ok(ace[0] !== "A" || ace[5] === me, `only the owner is allowed (${ace[0]};${ace[5]})`);
+  });
+
+  it("Windows: a key that cannot be made private is not kept, and nothing of it was written (review #4)", () => {
+    const dir = join(tempDir("hy-data-"), "haiyo-connect");
+    dirs.push(dir);
+    const seen: string[] = [];
+    const run: CommandRunner = (cmd, args) => {
+      if (/whoami/i.test(cmd)) return { ok: true, stdout: '"pc\\someone","S-1-5-21-1-2-3-1001"\r\n' };
+      // At the moment its access is set, the file holds nothing.
+      const target = args[0]!;
+      if (existsSync(target)) seen.push(readFileSync(target, "utf8"));
+      return { ok: false, stdout: "" };
+    };
+    const store = new FileKeyStore(dir, { platform: "win32", run });
+    assert.equal(store.canKeepPrivately(), false);
+    assert.throws(() => store.save(stored()), KeyNotPrivate);
+    assert.deepEqual(readdirSync(dir), [], "no file left");
+    assert.ok(seen.length > 0 && seen.every((t) => t === ""), "no key bytes on disk before the access was set");
   });
 
   it("keeps a key per site AND connection: pairing a second Agent on this computer does not orphan the first; a re-pair of one connection replaces only its own (review #5)", () => {

@@ -5,12 +5,18 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { main, type MainIo } from "../src/main.ts";
-import type { KeyStore, StoredKey } from "../src/protocol/key.ts";
+import { KeyNotPrivate, type KeyStore, type StoredKey } from "../src/protocol/key.ts";
 import { pairingCheck } from "../src/protocol/pairing.ts";
 
 class MemoryStore implements KeyStore {
   kept = new Map<string, StoredKey>();
+  private = true;
+  failSave = false;
+  canKeepPrivately(): boolean {
+    return this.private;
+  }
   save(k: StoredKey): void {
+    if (this.failSave) throw new KeyNotPrivate("test");
     this.kept.set(`${k.site} ${k.connectionId}`, k);
   }
   load(site: string): StoredKey[] {
@@ -154,6 +160,23 @@ describe("haiyo-connect", () => {
     assert.equal(await main(["--site", "https://haiyo.org", "--model", "opus"], t.value), 0);
     assert.equal(await main(["--site", "https://haiyo.org"], t.value), 0);
     assert.deepEqual(models, ["opus", "sonnet"]);
+  });
+
+  it("a key that cannot be kept privately: refused before the code is claimed (nothing bound on the site), or — failing at the save — not kept; plain lines with the next step (review #4)", async () => {
+    const s = await site({ state: "confirmed", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1 });
+    const t = io({ answers: ["pc"] });
+    t.store.private = false;
+    assert.equal(await main(["--site", s.origin, "--code", "ABCD2345"], t.value), 1);
+    assert.equal(s.claims.length, 0, "never claimed");
+    assert.equal(t.asked.length, 0);
+    assert.match(t.printed.at(-1)!, /只有你/);
+    t.store.private = true;
+    t.store.failSave = true;
+    assert.equal(await main(["--site", s.origin, "--code", "ABCD2345"], t.value), 1);
+    assert.equal(t.store.kept.size, 0);
+    assert.equal(t.connects.length, 0);
+    assert.match(t.printed.at(-1)!, /连接 Agent/);
+    s.close();
   });
 
   it("without Claude Code installed: says so plainly, pairs nothing", async () => {

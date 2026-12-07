@@ -1,13 +1,15 @@
 import { spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, type KeyObject } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { systemTool } from "../proc.ts";
 
 /**
  * THE KEY (design §4.1; wiring §3): the Ed25519 key pair pairing binds, with what it is bound to (the site, the connection, its
  * generation). Kept in the OS keychain where one is reachable without a native module — macOS `security`, Linux `secret-tool` — the
- * secret passed on stdin, never in a command's argv; else (Windows, or no keychain) in ONE 0600 file in the connector's own data folder.
+ * secret passed on stdin, never in a command's argv; else (Windows, or no keychain) in ONE file per site in the connector's own data
+ * folder: 0600, and on Windows an owner-only access list set and checked before the key is written (below).
  * Nothing else of the connector is ever written under the owner's home.
  */
 export interface StoredKey {
@@ -23,8 +25,11 @@ export interface StoredKey {
  * site, in the order they were first saved.
  */
 export interface KeyStore {
+  /** Throws `KeyNotPrivate` when the key cannot be kept readable by this account only (nothing is kept then). */
   save(k: StoredKey): void;
   load(site: string): StoredKey[];
+  /** Whether a key can be kept here privately — asked before a code is claimed, so a refusal binds nothing on the site. */
+  canKeepPrivately(): boolean;
 }
 
 export const newKey = (): KeyObject => generateKeyPairSync("ed25519").privateKey;
@@ -67,20 +72,80 @@ export function dataDir(platform: NodeJS.Platform = process.platform, env: NodeJ
   return join(env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "haiyo-connect");
 }
 
+/** The key could not be made readable by its owner only: it is not kept (the caller says so). */
+export class KeyNotPrivate extends Error {}
+
+/**
+ * WINDOWS (review #4): a file's mode bits are not its access — a file under a folder with broader inherited access is readable by others
+ * whatever `chmod` says. So the key's file is made owner-only EXPLICITLY, while still empty, and checked, before a byte of the key is in
+ * it: `icacls /inheritance:r /grant:r *<own SID>:F` (the system's own tools by absolute path, never a shell), its exit status read, then
+ * the result read back as SDDL (`icacls /save`: locale-independent) — protected (nothing inherited) and allowing nobody but this account.
+ */
+function ownSid(run: CommandRunner): string | null {
+  const r = run(systemTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"]);
+  return r.ok ? (/"(S-1-[0-9-]+)"\s*$/.exec(r.stdout.trim())?.[1] ?? null) : null;
+}
+/** Whether `file`'s DACL is protected and allows only `sid` (deny entries are harmless). */
+function ownerOnly(file: string, sid: string, run: CommandRunner): boolean {
+  const out = `${file}.acl`;
+  try {
+    if (!run(systemTool("icacls.exe"), [file, "/save", out]).ok || !existsSync(out)) return false;
+    const dacl = /D:([^\r\n]*)/.exec(readFileSync(out, "utf16le"))?.[1];
+    if (dacl === undefined || !dacl.startsWith("P")) return false;
+    const aces = [...dacl.matchAll(/\(([^)]*)\)/g)].map((m) => m[1]!.split(";"));
+    return aces.length > 0 && aces.every((a) => a[0] !== "A" || a[5] === sid);
+  } finally {
+    rmSync(out, { force: true });
+  }
+}
+function makeOwnerOnly(file: string, run: CommandRunner): boolean {
+  const sid = ownSid(run);
+  if (sid === null) return false;
+  return run(systemTool("icacls.exe"), [file, "/inheritance:r", "/grant:r", `*${sid}:F`]).ok && ownerOnly(file, sid, run);
+}
+
 export class FileKeyStore implements KeyStore {
   private readonly dir: string;
-  constructor(dir: string = dataDir()) {
+  private readonly platform: NodeJS.Platform;
+  private readonly run: CommandRunner;
+  constructor(dir: string = dataDir(), o: { platform?: NodeJS.Platform; run?: CommandRunner } = {}) {
     this.dir = dir;
+    this.platform = o.platform ?? process.platform;
+    this.run = o.run ?? runCommand;
   }
   private file(site: string): string {
     return join(this.dir, `key-${entryOf(site)}`);
   }
-  save(k: StoredKey): void {
+  /** An empty file at `path`, private to this account (Windows: set and checked as above; elsewhere 0600) — or KeyNotPrivate. */
+  private privateEmpty(path: string): void {
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    writeFileSync(path, "", { mode: 0o600 });
+    chmodSync(path, 0o600);
+    if (this.platform === "win32" && !makeOwnerOnly(path, this.run)) {
+      rmSync(path, { force: true });
+      throw new KeyNotPrivate("the key's file could not be made private");
+    }
+  }
+  /** Whether a key can be kept here privately (checked before pairing: a refusal then binds nothing on the site). */
+  canKeepPrivately(): boolean {
+    const probe = join(this.dir, "probe.new");
+    try {
+      this.privateEmpty(probe);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      rmSync(probe, { force: true });
+    }
+  }
+  save(k: StoredKey): void {
     const file = this.file(k.site);
     const tmp = `${file}.new`;
-    writeFileSync(tmp, encode(k.site, withKey(this.load(k.site), k)), { mode: 0o600 });
-    chmodSync(tmp, 0o600);
+    const text = encode(k.site, withKey(this.load(k.site), k));
+    this.privateEmpty(tmp);
+    // Into the file made private above ("r+": opened as it is, its access kept), then moved over the old one in the same folder (a move
+    // keeps the file's own access list).
+    writeFileSync(tmp, text, { flag: "r+" });
     renameSync(tmp, file);
   }
   load(site: string): StoredKey[] {
@@ -105,6 +170,10 @@ export class KeychainStore implements KeyStore {
   constructor(platform: "darwin" | "linux", run: CommandRunner = runCommand) {
     this.platform = platform;
     this.run = run;
+  }
+  /** The keychain is the account's own. */
+  canKeepPrivately(): boolean {
+    return true;
   }
   save(k: StoredKey): void {
     const secret = encode(k.site, withKey(this.load(k.site), k));
@@ -149,5 +218,6 @@ export function keyStore(platform: NodeJS.Platform = process.platform, run: Comm
       const kept = chain.load(site);
       return kept.length > 0 ? kept : file.load(site);
     },
+    canKeepPrivately: () => chain.canKeepPrivately(),
   };
 }
