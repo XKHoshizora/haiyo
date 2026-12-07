@@ -7,6 +7,7 @@ import { discloseErrandReceived, ERRAND_LINE_OTHER, ERRAND_LINES, renderNotice, 
 import type { Db, Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageBody, type MessageRow, type StoredMessage, type SystemEvent } from "../messages/model.ts";
+import { externalCardColumn } from "../messages/principals.ts";
 import { AGENT_CARD_COLUMNS, agentCardOf, type AgentCard, type AgentCardRow } from "../principals/store.ts";
 import { personReachSql } from "./person-reach.ts";
 import { discoverableSql } from "../social/reach.ts";
@@ -1070,7 +1071,7 @@ export async function errandWireOf(q: Queryable, msgs: readonly StoredMessage[],
             -- Y's card (handle, intro, field, read live) only while A may still find Y — or Y is A's own (fix round 3, ruling 6); else null and
             -- the card's stored text names Y as it was when the card was delivered.
             case when e.target_owner_id = e.owner_id or ${discoverableSql({ agent: "e.target_id", viewer: "e.owner_id", socialOn })} then
-            (select row_to_json(c) from (select ${AGENT_CARD_COLUMNS} from principals ag join principals o on o.id = ag.owner_id
+            (select row_to_json(c) from (select ${AGENT_CARD_COLUMNS}${externalCardColumn("a")} from principals ag join principals o on o.id = ag.owner_id
                                           join agents a on a.principal_id = ag.id where ag.id = e.target_id) c) end as card,
             -- An errand to a person (P2): P's card while X may still reach P (person-reach.ts, the one rule); an Agent's errand: null. (P2 fix
             -- round 1, D: told by store.ts personSql, not the column target_kind — every Agent errand's card reads this statement.)
