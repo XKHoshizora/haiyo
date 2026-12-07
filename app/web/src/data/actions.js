@@ -1602,15 +1602,16 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     },
     /**
      * 重新生成 on the failed picture card of my Agent's reply `seq` (in a group: my Agent `agentId`'s): a new reply that draws that message's
-     * picture again; its run, which says what it redraws, is held at once (in order: nothing of the Agent's replies came between).
-     * Refused, why — the Agent by its `name` (the page's).
+     * picture again; its run, which says what it redraws, is held at once — while the run held is still the one held at the press (as
+     * `retryRun`: a run pushed meanwhile is newer than the answer). Refused, why — the Agent by its `name` (the page's).
      */
     redrawPicture: (conversationId, seq, { agentId = null, name } = {}) => {
+      const pressedOn = heldRun(conversationId, agentId)?.id ?? null;
       const keep = (run) =>
         setModel(agentId ? applyGroupRun(getModel(), conversationId, agentId, { run }, { ordered: true }) : applyRun(getModel(), conversationId, run, { ordered: true }));
       return attempt(() => api.redrawPicture(conversationId, seq), {
         after: (res) => {
-          if (res?.run) keep(res.run);
+          if ((heldRun(conversationId, agentId)?.id ?? null) === pressedOn && res?.run) keep(res.run);
         },
         refetch: () => request(agentId ? { groupRuns: conversationId } : { run: conversationId }),
         text: (error) => redrawErrorText(error, name ?? "这个 Agent"),

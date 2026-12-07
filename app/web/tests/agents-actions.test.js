@@ -350,6 +350,19 @@ describe("replies", () => {
     expect(model().runs[A1]).toMatchObject({ id: R2, status: "running" });
   });
 
+  it("a redraw answer that arrives after a newer run was pushed changes nothing", async () => {
+    const answer = deferred();
+    const { actions, model, transport } = await failedRun({ redrawPicture: vi.fn(() => answer.promise) });
+    const drawing = actions.redrawPicture(A1, 3, { name: "小助手" });
+    // The redraw ran and ended, and a later reply has begun, all before its answer came.
+    const R3 = "00000000-0000-4000-8000-0000000000e9";
+    transport.socket.emit({ type: "run", conversationId: A1, run: runOf(R2, "done", { redraws: 2 }) });
+    transport.socket.emit({ type: "run", conversationId: A1, run: runOf(R3, "running") });
+    answer.resolve({ run: runOf(R2, "queued", { redraws: 2 }) });
+    await drawing;
+    expect(model().runs[A1]).toMatchObject({ id: R3, status: "running" });
+  });
+
   it("dismissRun clears the failure; stopRun stops the current run; both say why when refused", async () => {
     const api = { dismissRun: vi.fn(async () => ({ ok: true })), stopRun: vi.fn(async () => ({ ok: true })) };
     const { actions, model, transport } = await failedRun(api);
