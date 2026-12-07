@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
+import { renderRun, runTokenIssuer } from "../../src/agents/external/hub.ts";
 import { profileOf, type ExternalProfile } from "../../src/agents/external/profile.ts";
+import { parseLedger } from "../../src/agents/external/tokens.ts";
 import type { ErrandStep, ReportKind } from "../../src/errands/types.ts";
 import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
@@ -134,6 +137,29 @@ describe("an external Agent's errand opening (I2)", () => {
     // (Fix round 2, I2) And its system text, byte for byte once each errand's own people are named alike.
     expect(await neutral(planned.system, ext.people)).toBe(await neutral(prepared.call.system, site.people));
     await p.releaseRun(site.id);
+  });
+});
+
+describe("an errand run's tools read nothing earlier (review 2026-12-07 #16)", () => {
+  it("the opening's token opens no window for read_more: its plan is the instruction alone, and the owner's chat before it stays out", async () => {
+    const p = port();
+    const ext = await opening(true);
+    // Something private the owner said to X before the instruction's errand: never part of an opening.
+    await errandAsks(ext.id);
+    const planned = await preparedPlan(p, ext, profileOf("claude_code"));
+    const offerId = randomUUID();
+    await db.query("update agent_runs r set offer_id = $2, offered_at = now(), attempt = 1, generation = (select xc.generation from external_agents xa join external_connections xc on xc.id = xa.connection_id where xa.agent_id = r.agent_id) where r.id = $1", [ext.id, offerId]);
+    const { ledger, covers } = await db.tx(async (t) => {
+      const asks = [{ seq: 1, rev: null, kind: "owner_errand", authorisedBy: ext.ownerId, caller: { id: ext.ownerId, lane: "own" }, via: "human", errand: { id: "e", step: "opening", report: null, turn: null, revision: 0 } }] as unknown as Ask[];
+      const rendered = await renderRun(t, planned as never, { standing: null as never, asks, offerId, attempt: 1 });
+      if (!rendered.ok) throw new Error(rendered.reason);
+      await runTokenIssuer("https://site.example.test")(t, { runId: ext.id, offerId, attempt: 1 }, rendered, planned as never);
+      const row = (await t.query<{ fetched: unknown; covers: string | null }>("select fetched, covers_seq::text as covers from agent_runs where id = $1", [ext.id])).rows[0]!;
+      return { ledger: parseLedger(row.fetched), covers: Number(row.covers ?? 0) };
+    });
+    // read_more's window is (historyAfter, min(shownFrom, covers + 1)) (mcp/server.ts): empty when historyAfter is the run's last seq.
+    expect(covers).toBeGreaterThan(0);
+    expect(ledger.historyAfter).toBeGreaterThanOrEqual(covers);
   });
 });
 

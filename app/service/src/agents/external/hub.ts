@@ -88,9 +88,10 @@ export function runToolsPassage(mayAsk: boolean): string {
 }
 
 /** The run an offer just fenced (by its fresh `offer_id`, in the offer's transaction): what the adapters read of it. */
-async function offeredRun(t: Tx, offerId: string): Promise<{ id: string; mayAsk: boolean; choice: "all" | "owner_words" | null; expiresAt: Date }> {
-  const { rows } = await t.query<{ id: string; may_ask: boolean | null; context_choice: "all" | "owner_words" | null; expires_at: Date }>(
-    `select r.id, r.may_ask, xa.context_choice, r.offered_at + make_interval(secs => $2) as expires_at
+async function offeredRun(t: Tx, offerId: string): Promise<{ id: string; mayAsk: boolean; choice: "all" | "owner_words" | null; expiresAt: Date; errandThrough: number | null }> {
+  const { rows } = await t.query<{ id: string; may_ask: boolean | null; context_choice: "all" | "owner_words" | null; expires_at: Date; errand_through: string | null }>(
+    `select r.id, r.may_ask, xa.context_choice, r.offered_at + make_interval(secs => $2) as expires_at,
+            case when r.errand_id is not null then coalesce(r.covers_seq, 0)::text end as errand_through
        from agent_runs r join external_agents xa on xa.agent_id = r.agent_id
       where r.offer_id = $1 and r.producer = 'external'`,
     // A token outlives no run it can serve: the offer holds 60 s, and an accepted run's reply time is 300 s after its acceptance (§2.4).
@@ -98,7 +99,7 @@ async function offeredRun(t: Tx, offerId: string): Promise<{ id: string; mayAsk:
   );
   const r = rows[0];
   if (!r) throw new Error("external run: the offered run is not found under its offer");
-  return { id: r.id, mayAsk: r.may_ask === true, choice: r.context_choice, expiresAt: r.expires_at };
+  return { id: r.id, mayAsk: r.may_ask === true, choice: r.context_choice, expiresAt: r.expires_at, errandThrough: r.errand_through === null ? null : Number(r.errand_through) };
 }
 
 /**
@@ -117,7 +118,7 @@ export const renderRun: RenderRun = async (t, plan, o) => {
  * THE TOKEN ADAPTER, for the site at `appOrigin`: the run's token and ledger (tokens.ts `issueRunToken`), issued after rendering with
  * what the envelope served — `offered`: each ref the envelope names a file by (`Rendered.served`: what `read_attachment` may serve, by
  * the ref the product is shown), where the plan's history starts (`historyAfter`: a group's asker's line, the own conversation's topic
- * start, else 0; `shownFrom`), what the envelope spent inline of the run's one allowance, and the owner's `context_choice` as the
+ * start, else 0 — for an errand's run, the last message it covers: `read_more` gives it nothing; `shownFrom`), what the envelope spent inline of the run's one allowance, and the owner's `context_choice` as the
  * ledger's projection. The run's MCP access: the endpoint's absolute address and the tools' names (the launch's `--allowedTools`).
  */
 export function runTokenIssuer(appOrigin: string): IssueToken {
@@ -128,7 +129,10 @@ export function runTokenIssuer(appOrigin: string): IssueToken {
     const token = await issueRunToken(t, ref, {
       expiresAt: run.expiresAt,
       offered: Object.fromEntries([...rendered.served].map(([key, off]) => [key, off.attachmentId])),
-      historyAfter: Math.max(plan.loaded.topicStart, line),
+      // An errand's run (opening, step, extension, report) is planned by its own loader — the instruction, the thread, the approved
+      // notes — never from the conversation's history: nothing earlier is its to page in (review 2026-12-07 #16). Its history starts at
+      // the last message it covers, so `read_more`'s window (mcp/server.ts: after this, before what the run covers) is empty.
+      historyAfter: Math.max(plan.loaded.topicStart, line, run.errandThrough ?? 0),
       shownFrom: plan.context.shownFrom,
       spent: { images: rendered.inline.images, chars: rendered.inline.chars, bytes: rendered.inline.bytes },
       projection: run.choice === "owner_words" ? "owner_words" : "all",
