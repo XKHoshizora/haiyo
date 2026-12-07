@@ -18,9 +18,10 @@ import { modelRouteOf, modelRoutes, modelUsable } from "../models/resolve.ts";
 import type { RunEnd } from "./runtime/port.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
-import { endCancelled, keepOwed, lateMessage, owedOf, ownerInThread, refuseReport, refuseReports, reportsBuilt, requeueReport, type CancelledRun } from "../errands/engine.ts";
+import { endCancelled, errandAsks, keepOwed, retryLostTurn, lateMessage, owedOf, ownerInThread, refuseReport, refuseReports, reportsBuilt, requeueReport, type CancelledRun } from "../errands/engine.ts";
 import { addDelivery, endErrand, endOrHalt, lockErrand, owedSql, requeueOnce } from "../errands/store.ts";
 import { queueClamp, type Built } from "../errands/basis.ts";
+import { hubControl } from "./external/contracts.ts";
 import type { ErrandStep, ReportKind } from "../errands/types.ts";
 import {
   asksOf,
@@ -1469,6 +1470,10 @@ export function actOnTriggered(
 ): void {
   for (const run of triggered.runs) to.announce(run);
   if (triggered.stopped.length > 0) to.interrupt(triggered.stopped);
+  // External Agents, E1 (wiring EI-11): every run stopped here was stopped by its owner's words (`interjection`); an external one's product
+  // is told so on its socket (`run.cancel {interjection}`) — the hub tells nothing of an in-site run, and nothing at all while none is wired.
+  const hub = triggered.stopped.length > 0 ? hubControl() : null;
+  for (const id of hub === null ? [] : triggered.stopped) hub!.cancel(id, "interjection");
   logCallerLimited(to.log, triggered.callerLimited);
   if (triggered.refused.length > 0 || triggered.reached.length > 0) to.tell({ notices: [], refused: triggered.refused, reached: triggered.reached });
   if (triggered.waiting !== undefined && triggered.waiting.length > 0) {
@@ -2667,7 +2672,9 @@ export async function authoriseRows(
   config: WithExternal,
   told: Pick<Told, "refused" | "waiting">,
 ): Promise<{ run: Ask[]; wait: Ask[] } | null> {
-  const asks = (await asksOf(t, [runId])).get(runId);
+  let asks = (await asksOf(t, [runId])).get(runId);
+  // E1: an errand's run is asked its errand's own authority (errands/engine.ts `errandAsks`), written here, the first time it is decided.
+  if (asks === undefined && (await errandAsks(t, runId, standing))) asks = (await asksOf(t, [runId])).get(runId);
   if (asks === undefined) return null;
   const split = partition({ ownerId: row.owner_id, asks }, standing);
   const { wait } = split;
@@ -2956,6 +2963,13 @@ export async function retryRun(
   // retry (external Agents design §2.4: 重试 for the owner), the owner being there as its observer: S8's route names that Agent
   // (`social.externalAgentId`, from the owner's view of it), and only then is anything read.
   if (place === "social" && (seam === undefined || social.externalAgentId === undefined)) throw notFound();
+  // External Agents, E1 (design §4.2): the named Agent's errand TURN lost after its product accepted it (`agent_lost`, never made again by
+  // itself) is made again by its errand's own operation (errands/engine.ts `retryLostTurn`), under S's row first (the lock order).
+  if (place === "social") {
+    await lockForWrite(t, conversationId, ownerId);
+    const turn = await retryLostTurn(t, ownerId, social.externalAgentId!, conversationId, runId, queueClamp(config.errands.turnsPerSide, undefined, config.errands.lifetimeHours));
+    if (turn !== undefined) return { ownerId: turn.ownerId, conversationId: turn.conversationId, run: turn.run };
+  }
   // Whose reply it is, read before any lock (the Agent's row is locked after the conversation's), then read again under them.
   // (A run that serves an errand is retried by no one here: its errand queues it again by its own rule — the 404 of a run that does not
   // exist; an external Agent's errand run is re-made by the errands' own operation, S7's.)
