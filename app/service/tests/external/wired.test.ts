@@ -74,7 +74,7 @@ function computer(scenario: Parameters<typeof fakeClaude>[0]) {
   const events: ClientEvent[] = [];
   let kept: StoredKey | null = null;
   let client: ConnectorClient | null = null;
-  const store: KeyStore = { save: (k) => void (kept = k), load: () => (kept === null ? [] : [kept]), canKeepPrivately: () => true };
+  const store: KeyStore = { save: (k) => void (kept = k), load: () => (kept === null ? [] : [kept]), canKeepPrivately: () => true, forget: () => void (kept = null) };
   cleanups.push(() => {
     client?.stop();
     removeDir(fake.dir);
