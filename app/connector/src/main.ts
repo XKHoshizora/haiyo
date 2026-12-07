@@ -16,6 +16,8 @@ import { defaultRoot } from "./runroot.ts";
 export const VERSION = "1.2.0";
 /** `--model` unless given: an explicit alias, never the product's default (E1 residual risk 4: omitted, the largest model spends the owner's plan). */
 export const DEFAULT_MODEL = "sonnet";
+/** A `--model` value: an alias or a model's full name (`claude-…`, `…[1m]`), as the connector has always accepted it. */
+const MODEL = /^[A-Za-z0-9._\-[\]]{1,64}$/;
 /** contracts.ts `pairClaim.machine`: 1–60 characters (the site's own limit). */
 const MACHINE_MAX = 60;
 
@@ -34,6 +36,7 @@ const SAY = {
   usage: "用法：haiyo-connect --site <Haiyo 网址> --code <连接码>。请复制 Haiyo 网页上给出的那一行，原样运行。",
   badSite: "网址不对。请复制 Haiyo 网页上给出的那一行，原样运行。",
   badCode: "连接码不对。请复制 Haiyo 网页上给出的那一行，原样运行。",
+  badModel: `--model 后面的模型名不对（只能是字母、数字和 . _ - [ ]，最多 64 个字，例如 sonnet）。请改正后再运行；不写 --model 就用 ${DEFAULT_MODEL}。`,
   noClaude: "这台电脑上没有找到 Claude Code。请先安装 Claude Code 并登录，再运行这一行。",
   notPaired: "这台电脑还没有连接到这个 Haiyo。请在 Haiyo 上点「连接 Agent」，运行网页给出的那一行（带 --code）。",
   askName: `给这台电脑起个名字（会显示在你的 Haiyo 上，最多 ${MACHINE_MAX} 个字）：`,
@@ -79,7 +82,9 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   const site = siteOf(args.site);
   if (site === null) return io.print(SAY.badSite), 2;
   if (args.code !== undefined && !PAIRING_CODE.test(args.code)) return io.print(SAY.badCode), 2;
-  const model = args.model !== undefined && /^[A-Za-z0-9._\-[\]]{1,64}$/.test(args.model) ? args.model : DEFAULT_MODEL;
+  // An explicit model that is not a model name is refused, never replaced: another model is another price (review #33).
+  if (args.model !== undefined && !MODEL.test(args.model)) return io.print(SAY.badModel), 2;
+  const model = args.model ?? DEFAULT_MODEL;
   const binary = io.findClaude();
   if (binary === null) return io.print(SAY.noClaude), 1;
 

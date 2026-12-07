@@ -123,6 +123,24 @@ describe("haiyo-connect", () => {
     assert.deepEqual(t.connects.map((c) => c.site), ["https://haiyo.org"]);
   });
 
+  it("an invalid explicit --model is refused before pairing or connecting (never silently another paid model); omitted, the default (review #33)", async () => {
+    const t = io({ answers: ["pc"] });
+    t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
+    for (const bad of ["opus 4", "x".repeat(65), "", "sonnet;rm"]) {
+      assert.equal(await main(["--site", "https://haiyo.org", "--code", "ABCD2345", "--model", bad], t.value), 2);
+      assert.equal(await main(["--site", "https://haiyo.org", "--model", bad], t.value), 2);
+    }
+    assert.equal(t.asked.length, 0, "nothing asked: no pairing begun");
+    assert.equal(t.connects.length, 0);
+    assert.match(t.printed.at(-1)!, /--model/);
+    assert.ok(!t.printed.join("").includes("sonnet;rm"), "the value is not echoed");
+    const models: string[] = [];
+    t.value.connect = async (c) => (models.push(c.model), 0);
+    assert.equal(await main(["--site", "https://haiyo.org", "--model", "opus"], t.value), 0);
+    assert.equal(await main(["--site", "https://haiyo.org"], t.value), 0);
+    assert.deepEqual(models, ["opus", "sonnet"]);
+  });
+
   it("without Claude Code installed: says so plainly, pairs nothing", async () => {
     const t = io({ answers: ["pc"] });
     t.value.findClaude = () => null;
