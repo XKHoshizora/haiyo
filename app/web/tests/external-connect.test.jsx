@@ -12,6 +12,7 @@ import { elapse, flush, installBrowser } from "./harness.jsx";
 import { StoreProvider } from "../src/data/store.jsx";
 import { CONNECT_COMMAND, CONNECT_COPY, CONNECT_RESTART_COMMAND, ConnectAgent, PairingStep } from "../src/pages/ConnectAgent.jsx";
 import { AgentForm } from "../src/pages/AgentForm.jsx";
+import { PRODUCT_NAME } from "../src/brand.js";
 
 let clipboard;
 beforeEach(() => {
@@ -132,7 +133,7 @@ describe("(2) the code and the one line to run", () => {
     expect(CONNECT_COMMAND(CODE)).toBe(`node app/connector/bin/haiyo-connect.mjs --site ${window.location.origin} --code ${CODE}`);
     expect(CONNECT_COMMAND(CODE)).not.toMatch(/[<>]/);
     expect(text()).toContain(CONNECT_COPY.run);
-    expect(CONNECT_COPY.run).toContain("Haiyo 代码所在的文件夹");
+    expect(CONNECT_COPY.run).toContain(`${PRODUCT_NAME} 代码所在的文件夹`);
     expect(text()).toContain("配对码 10 分钟内有效，只能用一次。");
     expect(within(page()).getByRole("status").textContent).toContain(CONNECT_COPY.waiting);
     press("复制");
