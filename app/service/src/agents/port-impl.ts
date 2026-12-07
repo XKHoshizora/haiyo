@@ -4806,7 +4806,11 @@ export async function recoverRuns(
   // Errands (B3; plan X22, T26): the moment replies began to be marked `material` — written once, at the first start that knows the
   // mark, and never again: the opening reads only the Agent's replies after it.
   await db.query("insert into errand_marks (key) values ('material_since') on conflict (key) do nothing");
-  const { rows } = await db.query<{ id: string }>("select id from agent_runs where status = 'running' and producer = 'site' order by started_at, id");
+  // An external Agent's running run is the hub's, passed by — while the external seam is on. Without it (`config.external` absent) no
+  // hub exists to end one, so every running run is this process's and the statement is as it always was: it names no column of the
+  // external Agents' migrations (the rollback walk of tests/errands-m2-084.test.ts starts up on a schema from before them).
+  const hub = (config as WithExternal).external !== undefined;
+  const { rows } = await db.query<{ id: string }>(`select id from agent_runs where status = 'running'${hub ? " and producer = 'site'" : ""} order by started_at, id`);
   let recovered = 0;
   for (const run of rows) {
     try {

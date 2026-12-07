@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { standingSql } from "../../src/agents/external/kind.ts";
+import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { recoverRuns, staleAfterMs, sweepStaleRuns } from "../../src/agents/port-impl.ts";
 import { signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
@@ -77,7 +79,10 @@ describe("the site's worker passes an external Agent's run by", () => {
   it("start-up recovery leaves an external running run as it is; an in-site one is recovered", async () => {
     const x = await runOf(await agentOf("external"), "running");
     const s = await runOf(await agentOf("site"), "running");
-    expect(await recoverRuns(db, app.deps.config, silent)).toBe(1);
+    // (Catch-up merge, 2026-12-07: recovery passes an external run by while the external seam is on — with a hub to end it. Without the
+    // seam its statement is as it always was, so that start-up can run on a schema from before the external Agents' migrations.)
+    const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: { warn: () => {} } as never, db });
+    expect(await recoverRuns(db, { ...app.deps.config, external: seam } as typeof app.deps.config, silent)).toBe(1);
     expect(await statusOf(x)).toEqual({ status: "running", producer: "external" });
     expect((await statusOf(s))!.status).not.toBe("running");
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [x]);
