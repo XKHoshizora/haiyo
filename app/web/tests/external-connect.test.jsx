@@ -1,21 +1,25 @@
 // @vitest-environment jsdom
-// External Agents (design 2026-12-01 revision 4, §8.1; task W1): the connect flow — the product, pairing with the check code (§4.1), the profile,
-// billing (§8.2), DeepSeek Harness's log switch, the self-check in words and the unconfined choice (§4.5), the notices (§8.3), the test message
-// and ✓ 「连接好了」 — over a double of the connect routes (none exists yet: NEED FOR INTEGRATION). The entry from 创建 Agent is drawn only where
-// it is offered.
+// External Agents (design 2026-12-01 revision 4, §8.1; wiring 2026-12-08 §3 "For the owner", task W1): the connect card against the routes
+// of the service's agents/external/contracts.ts — (1) Claude Code, the only product of `V1_PRODUCTS`, gets a code; (2) the ONE line to run on
+// the computer, with a copy button; (3) once a connector claimed the code, the machine's name and the same six digits, 确认 sends `check`;
+// then the profile, what the Agent may answer (`FORMS`: 仅主人 on a subscription), the owner's notice, and the test turn: 可回复, or why not
+// and what to do. Over a double of the routes (`routes`), answered in the contracts' shapes.
 import "./markdown-ready.js";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { elapse, flush, installBrowser } from "./harness.jsx";
 import { StoreProvider } from "../src/data/store.jsx";
-import { CONNECT_COPY, ConnectAgent, PairingStep } from "../src/pages/ConnectAgent.jsx";
+import { CONNECT_COMMAND, CONNECT_COPY, ConnectAgent, PairingStep } from "../src/pages/ConnectAgent.jsx";
 import { AgentForm } from "../src/pages/AgentForm.jsx";
 
+let clipboard;
 beforeEach(() => {
   installBrowser();
   // (Nothing reaches a network: whatever the store asks for by itself is answered 404.)
   vi.spyOn(globalThis, "fetch").mockImplementation(async () => ({ ok: false, status: 404, headers: { get: () => null }, text: async () => JSON.stringify({ error: "not_found" }) }));
+  clipboard = vi.fn(async () => {});
+  Object.defineProperty(navigator, "clipboard", { value: { writeText: clipboard }, configurable: true });
 });
 afterEach(() => {
   cleanup();
@@ -24,29 +28,29 @@ afterEach(() => {
 });
 
 const CODE = "ABCD2345";
+const CODE2 = "WXYZ6789";
 const CONN = "00000000-0000-4000-8000-00000000cc01";
 const AG = "00000000-0000-4000-8000-00000000ab01";
 const CONV = "00000000-0000-4000-8000-00000000ab02";
-const claimOf = (product, fields = {}) => ({
-  state: "claimed",
-  machine: "Mei 的笔记本",
-  os: "Windows",
-  check: "482913",
-  products: [{ product, version: "2.1.0", form: "unconfined", formWhy: "还没做过隔离实验", billingSeen: "unknown", processor: "Anthropic", ...fields }],
-});
+/** `OwnerPairingView` as GET …/pairings/:code answers it. */
+const open = { state: "open", claim: null, connectionId: null };
+const claimed = (claim = {}) => ({ state: "claimed", claim: { machine: "Mei 的笔记本", os: "windows", products: ["claude_code"], check: "048213", ...claim }, connectionId: null });
+const confirmed = { state: "confirmed", claim: claimed().claim, connectionId: CONN };
 
-/** A double of the connect routes: `sent` records each call and its body, in order. */
-function double({ claim = claimOf("claude_code"), before = [{ state: "waiting" }], create = null, confirm = null, tests = [{ status: "done" }] } = {}) {
+/** A double of the connect routes: `sent` records each call and its body, in order. `views`: the pairing views in turn (the last repeats). */
+function double({ views = [open, claimed()], confirm = null, create = null, tests = [{ state: "answered", code: null }] } = {}) {
   const sent = [];
-  const answers = [...before];
+  const queue = [...views];
+  let codes = 0;
   let runs = 0;
   const routes = {
-    pair: async (agentId) => (sent.push(["pair", agentId]), { code: CODE, expiresAt: "2026-12-03T10:10:00.000Z" }),
-    pairing: async (code) => (sent.push(["pairing", code]), answers.length > 0 ? answers.shift() : claim),
+    pair: async (agentId) => (sent.push(["pair", agentId]), { code: (codes += 1) === 1 ? CODE : CODE2, expiresAt: "2026-12-08T10:10:00.000Z" }),
+    pairing: async (code) => (sent.push(["pairing", code]), queue.length > 1 ? queue.shift() : queue[0]),
     confirm: async (code, body) => {
       sent.push(["confirm", code, body]);
       if (confirm) return confirm(code, body);
-      return { connectionId: CONN };
+      queue.splice(0, queue.length, confirmed);
+      return null;
     },
     create: async (body) => {
       sent.push(["create", body]);
@@ -57,7 +61,7 @@ function double({ claim = claimOf("claude_code"), before = [{ state: "waiting" }
     // (An Error in `tests` is a read that is refused.)
     testRun: async (agentId, runId) => {
       sent.push(["testRun", runId]);
-      const next = tests.shift() ?? { status: "done" };
+      const next = tests.shift() ?? { state: "answered", code: null };
       if (next instanceof Error) throw next;
       return next;
     },
@@ -69,17 +73,14 @@ const refused = (code, status = 409) => Object.assign(new Error(code), { status,
 const page = () => document.querySelector(".connect-agent");
 const text = () => page().textContent;
 const press = (name) => fireEvent.click(within(page()).getByRole("button", { name }));
-/**
- * Lets the page's work run, then checks. The clock is fake (`installBrowser`): the polls (`pollMs` 0, which a fake clock sets 1 ms ahead
- * when made inside a tick) are let run by moving it on a few milliseconds.
- */
+/** Lets the page's work run (the polls: `pollMs` 0 on the fake clock), then checks. */
 const until = async (fn) => {
   for (let i = 0; i < 10; i += 1) await elapse(1);
   await flush();
   return fn();
 };
 
-function open(d = double()) {
+function openCard(d = double()) {
   render(
     <StoreProvider>
       <ConnectAgent routes={d.routes} pollMs={0} />
@@ -87,8 +88,8 @@ function open(d = double()) {
   );
   return d;
 }
-async function toPaired(d, product = "Claude Code") {
-  press(product);
+async function toPaired(d) {
+  press("Claude Code");
   await until(() => expect(text()).toContain("电脑上显示的是"));
   press("确认");
   await until(() => expect(page().querySelector("form")).not.toBeNull());
@@ -98,122 +99,171 @@ async function fillProfile(name = "代码助手") {
   fireEvent.change(within(page()).getByLabelText("账号名"), { target: { value: "coder" } });
   press("下一步");
 }
+async function toTest(d) {
+  await toPaired(d);
+  await fillProfile();
+  await until(() => expect(text()).toContain("能回复谁"));
+  press("下一步");
+  await until(() => expect(within(page()).getByRole("button", { name: "知道了" })).toBeTruthy());
+  press("知道了");
+}
+/** No raw code of a refusal reaches the page. */
+const noRawCode = () => {
+  for (const code of ["not_found", "expired", "void", "agent_offline", "self_check_failed", "internal", "agent_limit", "handle_taken", "agent_mystery"]) expect(text()).not.toContain(code);
+};
 
 describe("(1) the product", () => {
-  it("「在我电脑上运行的」: the six local products; 「一直在线的助手（预览）」: the three hosted ones with what each says, none connectable yet", () => {
-    open();
-    expect(within(page()).getByRole("tab", { name: "在我电脑上运行的" })).toBeTruthy();
-    const local = [...within(page()).getByRole("list", { name: "在我电脑上运行的" }).querySelectorAll("strong")].map((x) => x.textContent);
-    expect(local).toEqual(["Claude Code", "Codex", "OpenCode", "Antigravity", "DeepSeek Harness", "Hermes Agent"]);
-    fireEvent.click(within(page()).getByRole("tab", { name: "一直在线的助手（预览）" }));
-    const hosted = within(page()).getByRole("list", { name: "一直在线的助手（预览）" });
-    expect(hosted.textContent).toContain("回复要几分钟；需要在电脑上设一次 Routine");
-    expect(hosted.textContent).toContain("只在你让 Muse 来看时回复");
-    expect(within(hosted).queryAllByRole("button")).toHaveLength(0);
-    expect(text()).toContain(CONNECT_COPY.hostedLater);
+  it("only Claude Code (the products of V1_PRODUCTS) is listed: no hosted assistants, no other product — hidden, not greyed", () => {
+    openCard();
+    const listed = [...page().querySelectorAll(".member-rows strong")].map((x) => x.textContent);
+    expect(listed).toEqual(["Claude Code"]);
+    expect(within(page()).queryAllByRole("tab")).toHaveLength(0);
+    for (const hidden of ["一直在线的助手", "Codex", "OpenCode", "Antigravity", "DeepSeek Harness", "Hermes", "Grok", "预览"]) expect(text()).not.toContain(hidden);
   });
 });
 
-describe("(2) pairing, with the check code (§4.1)", () => {
-  it("the code to type on the machine; once it is claimed, the same check code and the machine's name — nothing is bound before 确认", async () => {
-    const d = open();
+describe("(2) the code and the one line to run", () => {
+  it("open: one code asked for; the one line with the code and this site, a copy button that copies exactly it; nothing bound", async () => {
+    const d = openCard(double({ views: [open] }));
     press("Claude Code");
-    await flush();
-    expect(text()).toContain(`haiyo-connect pair ${CODE}`);
+    await until(() => expect(text()).toContain(CONNECT_COMMAND(CODE)));
+    expect(d.sent.filter(([k]) => k === "pair")).toEqual([["pair", null]]);
+    expect(CONNECT_COMMAND(CODE)).toBe(`node <haiyo>/app/connector/bin/haiyo-connect.mjs --site ${window.location.origin} --code ${CODE}`);
     expect(text()).toContain("配对码 10 分钟内有效，只能用一次。");
-    await until(() => expect(text()).toContain("电脑上显示的是 482913 吗？把「Mei 的笔记本 · Windows」连接到你的账号？"));
+    expect(within(page()).getByRole("status").textContent).toContain(CONNECT_COPY.waiting);
+    press("复制");
+    await flush();
+    expect(clipboard).toHaveBeenCalledWith(CONNECT_COMMAND(CODE));
+    expect(text()).toContain(CONNECT_COPY.copied);
+    expect(d.sent.some(([k]) => k === "confirm")).toBe(false);
+  });
+
+  it("a copy the browser refuses says how to copy it by hand", async () => {
+    clipboard.mockRejectedValue(new Error("denied"));
+    document.execCommand = () => false;
+    openCard(double({ views: [open] }));
+    press("Claude Code");
+    await until(() => expect(text()).toContain(CONNECT_COMMAND(CODE)));
+    press("复制");
+    await until(() => expect(text()).toContain(CONNECT_COPY.copyFailed));
+  });
+
+  it("a code that cannot be had says why, with a way on", async () => {
+    const d = double();
+    d.routes.pair = async () => {
+      throw refused("internal", 500);
+    };
+    openCard(d);
+    press("Claude Code");
+    await until(() => expect(page().querySelector('[role="alert"]')).not.toBeNull());
+    expect(within(page()).getByRole("button", { name: "重新获取配对码" })).toBeTruthy();
+    noRawCode();
+  });
+});
+
+describe("(3) the machine's name and the same six digits; 确认 sends them", () => {
+  it("claimed: the machine's name and its system, the six digits the computer shows; 确认 sends `check`, nothing before", async () => {
+    const d = openCard();
+    press("Claude Code");
+    await until(() => expect(text()).toContain("电脑上显示的是 048213 吗？把「Mei 的笔记本 · Windows」连接到你的账号？"));
+    expect(page().querySelector(".connect-digits").textContent).toBe("048213");
+    // (The one line is not shown once the code is claimed.)
+    expect(text()).not.toContain(CONNECT_COMMAND(CODE));
     expect(d.sent.some(([k]) => k === "confirm")).toBe(false);
     press("确认");
-    await until(() => expect(d.sent.find(([k]) => k === "confirm")?.[1]).toBe(CODE));
-    await until(() => expect(within(page()).getByLabelText("名称")).toBeTruthy());
+    await until(() => expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213" }]));
+  });
+
+  it("confirmed: the connection made is read from the pairing when 确认's answer does not carry it, and the Agent is made on it", async () => {
+    const d = openCard();
+    await toPaired(d);
+    expect(d.sent.filter(([k, code]) => k === "pairing" && code === CODE).length).toBeGreaterThan(1);
+    await fillProfile();
+    await until(() => expect(text()).toContain("能回复谁"));
+    press("下一步");
+    press("知道了");
+    await until(() => expect(d.sent.find(([k]) => k === "create")?.[1].connectionId).toBe(CONN));
+  });
+
+  it("…and from 确认's answer when it carries it", async () => {
+    const OTHER = "00000000-0000-4000-8000-00000000cc07";
+    const d = openCard(double({ confirm: () => ({ connectionId: OTHER }) }));
+    await toPaired(d);
+    await fillProfile();
+    await until(() => expect(text()).toContain("能回复谁"));
+    press("下一步");
+    press("知道了");
+    await until(() => expect(d.sent.find(([k]) => k === "create")?.[1].connectionId).toBe(OTHER));
+  });
+
+  it("a wrong check refused (the code is void with it): one plain sentence, 确认 gone, a new code offered — no raw code", async () => {
+    const d = openCard(double({ confirm: () => Promise.reject(refused("not_found", 404)) }));
+    press("Claude Code");
+    await until(() => expect(text()).toContain("电脑上显示的是"));
+    press("确认");
+    await until(() => expect(text()).toContain(CONNECT_COPY.confirmRefused));
+    expect(within(page()).queryByRole("button", { name: "确认" })).toBeNull();
+    expect(page().querySelector("form")).toBeNull();
+    noRawCode();
+    press("重新获取配对码");
+    await until(() => expect(d.sent.filter(([k]) => k === "pair")).toHaveLength(2));
+    expect(d.sent.some(([k, code]) => k === "pairing" && code === CODE2)).toBe(true);
+    expect(text()).not.toContain(CONNECT_COPY.confirmRefused);
+  });
+
+  it("a 确认 that fails for another reason keeps the claim: said, and 确认 can be pressed again", async () => {
+    let first = true;
+    const d = openCard(double({ confirm: () => (first ? ((first = false), Promise.reject(refused("internal", 500))) : { connectionId: CONN }) }));
+    press("Claude Code");
+    await until(() => expect(text()).toContain("电脑上显示的是"));
+    press("确认");
+    await until(() => expect(page().querySelector('[role="alert"]')).not.toBeNull());
+    noRawCode();
+    press("确认");
+    await until(() => expect(page().querySelector("form")).not.toBeNull());
+    expect(d.sent.filter(([k]) => k === "confirm")).toHaveLength(2);
+  });
+
+  it("a code claimed twice (void) says so and offers a new one", async () => {
+    const d = openCard(double({ views: [open, { state: "void", claim: null, connectionId: null }] }));
+    press("Claude Code");
+    await until(() => expect(text()).toContain(CONNECT_COPY.void));
+    press("重新获取配对码");
+    await until(() => expect(d.sent.filter(([k]) => k === "pair")).toHaveLength(2));
+  });
+
+  it("an expired code says so and offers a new one", async () => {
+    const d = openCard(double({ views: [open, { state: "expired", claim: null, connectionId: null }] }));
+    press("Claude Code");
+    await until(() => expect(text()).toContain(CONNECT_COPY.expired));
+    press("重新获取配对码");
+    await until(() => expect(d.sent.filter(([k]) => k === "pair")).toHaveLength(2));
+    noRawCode();
+  });
+
+  it("a computer that has no Claude Code: said before anything is bound, no 确认", async () => {
+    const d = openCard(double({ views: [open, claimed({ products: [] })] }));
+    press("Claude Code");
+    await until(() => expect(text()).toContain("「Mei 的笔记本」上没有找到 Claude Code。请先在这台电脑上装好 Claude Code，再重新获取配对码。"));
+    expect(within(page()).queryByRole("button", { name: "确认" })).toBeNull();
+    expect(d.sent.some(([k]) => k === "confirm")).toBe(false);
   });
 
   it("不是: nothing is bound, a new code is asked for, and it says so", async () => {
-    const d = open(double({ before: [] }));
+    const d = openCard();
     press("Claude Code");
     await until(() => expect(text()).toContain("电脑上显示的是"));
     press("不是");
     await until(() => expect(d.sent.filter(([k]) => k === "pair")).toHaveLength(2));
-    expect(text()).toContain("没有连接。请在电脑上重新配对。");
+    expect(text()).toContain(CONNECT_COPY.notThis);
     expect(d.sent.some(([k]) => k === "confirm")).toBe(false);
-  });
-
-  it("an expired code says so and offers a new one", async () => {
-    const d = open(double({ before: [{ state: "expired" }] }));
-    press("Claude Code");
-    await until(() => expect(text()).toContain("配对码已过期。"));
-    press("重新获取配对码");
-    await until(() => expect(d.sent.filter(([k]) => k === "pair")).toHaveLength(2));
-  });
-
-  it("a machine without the product: said before anything is bound (no 确认), and the flow does not go on (fix round 1, finding 1)", async () => {
-    const d = open(double({ claim: { ...claimOf("codex") } }));
-    press("Claude Code");
-    await until(() => expect(text()).toContain("「Mei 的笔记本」上没有找到 Claude Code。请先在这台电脑上装好 Claude Code，再重新配对。"));
-    expect(within(page()).queryByRole("button", { name: "确认" })).toBeNull();
-    expect(d.sent.some(([k]) => k === "confirm")).toBe(false);
-    expect(page().querySelector("form")).toBeNull();
-    press("重新获取配对码");
-    await until(() => expect(d.sent.filter(([k]) => k === "pair")).toHaveLength(2));
-  });
-
-  it("an expired code at 确认: said, 确认 no longer offered, a new code offered (fix round 1, finding 8)", async () => {
-    const d = open(double({ confirm: () => Promise.reject(refused("expired", 410)) }));
-    press("Claude Code");
-    await until(() => expect(text()).toContain("电脑上显示的是"));
-    press("确认");
-    await until(() => expect(text()).toContain("配对码已过期。"));
-    expect(within(page()).queryByRole("button", { name: "确认" })).toBeNull();
-    press("重新获取配对码");
-    await until(() => expect(d.sent.filter(([k]) => k === "pair")).toHaveLength(2));
-  });
-
-  it("renewing a code after expiry (poll or 确认) clears the previous error beside the new confirmation (W1/W2 finishing, E / #8)", async () => {
-    // Poll expiry → renew → new claim shows confirmation with no stale expiry error.
-    const d1 = open(double({ before: [{ state: "expired" }] }));
-    press("Claude Code");
-    await until(() => expect(text()).toContain("配对码已过期。"));
-    press("重新获取配对码");
-    await until(() => expect(text()).toContain("电脑上显示的是 482913 吗？"));
-    expect(text()).not.toContain("配对码已过期。");
-    expect(page().querySelector('[role="alert"]')).toBeNull();
-    expect(d1.sent.filter(([k]) => k === "pair")).toHaveLength(2);
-    cleanup();
-    // Expiry at 确认 → renew → new claim shows confirmation with no stale expiry error.
-    let confirms = 0;
-    const d2 = open(double({ confirm: () => (confirms++ === 0 ? Promise.reject(refused("expired", 410)) : { connectionId: CONN }) }));
-    press("Claude Code");
-    await until(() => expect(text()).toContain("电脑上显示的是"));
-    press("确认");
-    await until(() => expect(text()).toContain("配对码已过期。"));
-    press("重新获取配对码");
-    await until(() => expect(text()).toContain("电脑上显示的是 482913 吗？"));
-    expect(text()).not.toContain("配对码已过期。");
-    expect(page().querySelector('[role="alert"]')).toBeNull();
-    expect(d2.sent.filter(([k]) => k === "pair")).toHaveLength(2);
-  });
-
-  it("renewing a code after a missing product clears the previous error beside the new confirmation (W1/W2 finishing, E / #8)", async () => {
-    const d = open(double({ before: [{ ...claimOf("codex") }], claim: claimOf("claude_code") }));
-    press("Claude Code");
-    await until(() => expect(text()).toContain("「Mei 的笔记本」上没有找到 Claude Code。"));
-    press("重新获取配对码");
-    await until(() => expect(text()).toContain("电脑上显示的是 482913 吗？"));
-    expect(text()).not.toContain("没有找到 Claude Code");
-    expect(page().querySelector('[role="alert"]')).toBeNull();
-    expect(d.sent.filter(([k]) => k === "pair")).toHaveLength(2);
-  });
-
-  it("a product with its own Haiyo plugin says it can pair there too", async () => {
-    open(double({ claim: claimOf("hermes") }));
-    press("Hermes Agent");
-    await flush();
-    expect(text()).toContain("或者在 Hermes Agent 的 Haiyo 插件里填这个配对码。");
   });
 });
 
-describe("re-pairing an Agent that exists (重新连接; fix round 1, finding 1)", () => {
-  const repair = (d, onPaired = vi.fn()) => {
+describe("pairing an Agent that exists again (重新连接)", () => {
+  it("the code is asked for that Agent; 确认 sends the check and reports the machine", async () => {
+    const d = double();
+    const onPaired = vi.fn();
     render(
       <StoreProvider>
         <div className="connect-agent">
@@ -221,263 +271,113 @@ describe("re-pairing an Agent that exists (重新连接; fix round 1, finding 1)
         </div>
       </StoreProvider>,
     );
-    return onPaired;
-  };
-
-  it("onto a machine where the product is not found: said, nothing bound, nothing reported as reconnected", async () => {
-    const d = double({ claim: { ...claimOf("claude_code"), products: [] } });
-    const onPaired = repair(d);
-    await until(() => expect(text()).toContain("「Mei 的笔记本」上没有找到 Claude Code。"));
-    expect(within(page()).queryByRole("button", { name: "确认" })).toBeNull();
-    expect(d.sent.some(([k]) => k === "confirm")).toBe(false);
-    expect(onPaired).not.toHaveBeenCalled();
-  });
-
-  it("onto a machine where it is unconfined: §4.5's sentence and its choice, required before 确认, and sent with it", async () => {
-    const d = double();
-    const onPaired = repair(d);
-    await until(() => expect(text()).toContain("电脑上显示的是 482913 吗？"));
-    expect(text()).toContain(CONNECT_COPY.unconfined("Claude Code"));
-    expect(within(page()).getByRole("button", { name: "确认" }).disabled).toBe(true);
-    fireEvent.click(within(page()).getByRole("radio", { name: "只给它看我自己说的话" }));
+    await until(() => expect(text()).toContain("电脑上显示的是 048213 吗？"));
+    expect(d.sent[0]).toEqual(["pair", AG]);
     press("确认");
-    await until(() => expect(onPaired).toHaveBeenCalled());
-    expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { contextChoice: "owner_words" }]);
-  });
-
-  it("onto a machine where it is in full form: no choice asked, 确认 binds it", async () => {
-    const d = double({ claim: claimOf("claude_code", { form: "full" }) });
-    const onPaired = repair(d);
-    await until(() => expect(text()).toContain("电脑上显示的是"));
-    expect(within(page()).queryAllByRole("radio")).toHaveLength(0);
-    press("确认");
-    await until(() => expect(onPaired).toHaveBeenCalled());
-    expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, {}]);
+    await until(() => expect(onPaired).toHaveBeenCalledWith({ connectionId: CONN, machine: "Mei 的笔记本", os: "windows" }));
+    expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213" }]);
   });
 });
 
-describe("(3)–(8) the rest of the flow", () => {
-  it("a subscription, unconfined: §8.2's question, §4.5's sentence and choice, §8.3's line; the Agent made with all of it; the test; ✓ 连接好了", async () => {
-    const d = open();
+describe("the profile, what it may answer, the notice, the test turn", () => {
+  it("a subscription, 仅主人: the Agent made with exactly what creation takes; the test turn waiting, then 可回复", async () => {
+    const d = openCard(double({ tests: [{ state: "waiting", code: null }, { state: "waiting", code: null }, { state: "answered", code: null }] }));
     await toPaired(d);
-    // (3) the profile: an Agent's own rules (a name is needed).
-    press("下一步");
-    expect(text()).toContain("名称");
-    expect(page().querySelector("form")).not.toBeNull();
+    // (The profile asks for nothing creation does not take: no memory switches.)
+    expect(within(page()).queryAllByRole("switch")).toHaveLength(0);
     await fillProfile();
-    // (4) §8.2, exact.
-    await until(() => expect(text()).toContain("你的 Claude Code 用什么付费？"));
-    for (const line of ["我的订阅（Pro、Max、Plus 等）", "只在你找它时回复。别人找它，先给你留言，你同意后它再回。Anthropic 不允许把订阅给别人用，违反可能被封号。", "我自己的 API key 或赠送额度", "别人找它也会自动回复，费用记在你的 key 上。", "Haiyo 看不到你的 key，只按你选的来。"])
-      expect(text()).toContain(line);
-    expect(within(page()).getByRole("button", { name: "下一步" }).disabled).toBe(true);
-    fireEvent.click(within(page()).getByRole("radio", { name: /我的订阅/ }));
-    press("下一步");
-    // (6) the self-check in words: unconfined, why, the 仅主人 line, §4.5's sentence and its choice (none taken for the owner).
     await until(() => expect(text()).toContain("能回复谁"));
-    expect(text()).toContain("仅主人（还没确认它碰不到电脑上的文件和命令）");
-    expect(text()).toContain("还没做过隔离实验");
+    // (No billing question: Claude Code is offered on a subscription only in this version.)
+    expect(text()).not.toContain("用什么付费");
+    expect(text()).toContain("仅主人");
     expect(text()).toContain("暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。");
-    expect(text()).toContain("还没能确认 Claude Code 碰不到你电脑上的文件和命令。你找它时，群里或私信里别人的话也会交给它看，这些话可能诱导它在你的电脑上执行命令或读取文件。");
-    expect(within(page()).getByRole("button", { name: "下一步" }).disabled).toBe(true);
-    fireEvent.click(within(page()).getByRole("radio", { name: "只给它看我自己说的话" }));
-    expect(within(page()).getByRole("radio", { name: "照常给它看（我知道风险）" })).toBeTruthy();
+    expect(text()).toContain(CONNECT_COPY.ownerOnlyHow("代码助手", "Claude Code", "Anthropic"));
     press("下一步");
-    // (7) §8.3, exact, with the company the self-check read.
-    await until(() =>
-      expect(text()).toContain("代码助手 由你自己的 Claude Code 回复，和 Haiyo 里的 Agent 一样能看到对话、用你的记忆。它读到的内容会交给 Anthropic；Claude Code 也可能有自己的记忆，Haiyo 管不到那边，也删不掉。"),
-    );
+    await until(() => expect(text()).toContain(CONNECT_COPY.connected("代码助手", "Claude Code", "Anthropic")));
     expect(d.sent.some(([k]) => k === "create")).toBe(false);
     press("知道了");
-    await until(() => expect(text()).toContain("✓ 连接好了"));
-    expect(d.sent.find(([k]) => k === "create")[1]).toEqual({ connectionId: CONN, product: "claude_code", namePart: "coder", name: "代码助手", billing: "subscription", contextChoice: "owner_words" });
+    // (The clock is not moved: the turn is still waiting.)
+    await flush();
+    expect(text()).toContain(CONNECT_COPY.testing);
+    expect(d.sent.find(([k]) => k === "create")[1]).toEqual({ connectionId: CONN, product: "claude_code", billing: "subscription", namePart: "coder", name: "代码助手" });
     expect(d.sent).toContainEqual(["test", AG]);
+    await until(() => expect(text()).toContain("✓ 连接好了，代码助手 可回复。"));
+    expect(d.sent.filter(([k]) => k === "testRun")).toHaveLength(3);
+    expect(within(page()).getByRole("button", { name: "进入会话" })).toBeTruthy();
   });
 
-  it("a key-only product (Antigravity) asks no billing and is made on a key; full: no choice, no 仅主人 line", async () => {
-    const d = open(double({ claim: claimOf("antigravity", { form: "full", formWhy: undefined, processor: "Google" }) }));
-    await toPaired(d, "Antigravity");
+  it("the card never offers 定时处理, and no copy calls the Agent 「它」", async () => {
+    const d = openCard();
+    await toPaired(d);
     await fillProfile();
     await until(() => expect(text()).toContain("能回复谁"));
-    expect(text()).not.toContain("用什么付费");
-    expect(text()).toContain("全部功能");
-    expect(text()).not.toContain("暂时只回复主人");
-    expect(within(page()).queryAllByRole("radio")).toHaveLength(0);
+    const formStep = text().replace(CONNECT_COPY.ownerOnlyLine, "");
+    expect(formStep).not.toContain("它");
     press("下一步");
-    await until(() => expect(text()).toContain("它读到的内容会交给 Google；"));
-    press("知道了");
-    await until(() => expect(text()).toContain("✓ 连接好了"));
-    expect(d.sent.find(([k]) => k === "create")[1]).toEqual({ connectionId: CONN, product: "antigravity", namePart: "coder", name: "代码助手", billing: "key" });
+    await until(() => expect(text()).toContain("代码助手 由你自己的 Claude Code 回复"));
+    expect(text()).not.toContain("它");
+    expect(text()).not.toContain("定时处理");
   });
 
-  it("DeepSeek Harness: its log switch, off by default, sent as chosen", async () => {
-    const d = open(double({ claim: claimOf("deepseek_harness", { form: "owner_only", processor: "DeepSeek" }) }));
-    await toPaired(d, "DeepSeek Harness");
-    await fillProfile();
-    const logs = await until(() => within(page()).getByRole("switch", { name: /记录 Haiyo 的对话日志/ }));
-    expect(logs.checked).toBe(false);
-    fireEvent.click(logs);
-    press("下一步");
-    await until(() => expect(text()).toContain("能回复谁"));
-    press("下一步");
-    press("知道了");
-    await until(() => expect(text()).toContain("✓ 连接好了"));
-    expect(d.sent.find(([k]) => k === "create")[1]).toMatchObject({ product: "deepseek_harness", billing: "key", logs: true });
-  });
-
-  it("a key declared where the self-check sees a subscription says §8.2's line", async () => {
-    const d = open(double({ claim: claimOf("codex", { form: "full", billingSeen: "subscription", processor: "OpenAI" }) }));
-    await toPaired(d, "Codex");
-    await fillProfile();
-    await until(() => expect(text()).toContain("用什么付费"));
-    fireEvent.click(within(page()).getByRole("radio", { name: /我自己的 API key/ }));
-    press("下一步");
-    await until(() => expect(text()).toContain("检测到 Codex 正在用订阅登录，别人找它会先给你留言，直到改用 key。"));
-  });
-
-  it("an unreadable processor: 「{产品} 和它所用的模型服务商」", async () => {
-    const d = open(double({ claim: claimOf("opencode", { form: "full", processor: null }) }));
-    await toPaired(d, "OpenCode");
-    await fillProfile();
-    fireEvent.click(await until(() => within(page()).getByRole("radio", { name: /我自己的 API key/ })));
-    press("下一步");
-    press("下一步");
-    await until(() => expect(text()).toContain("它读到的内容会交给 OpenCode 和它所用的模型服务商；"));
-  });
-
-  it("a test message that gets no answer says why in the external words, and 重试 sends it again", async () => {
-    const d = open(double({ claim: claimOf("antigravity", { form: "full" }), tests: [{ status: "running" }, { status: "failed", error: "agent_no_answer" }, { status: "done" }] }));
-    await toPaired(d, "Antigravity");
-    await fillProfile();
-    await until(() => expect(text()).toContain("能回复谁"));
-    press("下一步");
-    press("知道了");
-    await until(() => expect(text()).toContain("Antigravity 没有在时限内回复。可以重试。"));
+  it("failed with a code the site knows: why, in one sentence, and what to do; 重试 sends a new test turn", async () => {
+    const d = openCard(double({ tests: [{ state: "failed", code: "agent_offline" }, { state: "answered", code: null }] }));
+    await toTest(d);
+    await until(() => expect(text()).toContain("你的电脑一直不在线，代码助手 这次没有回复。"));
+    expect(text()).toContain(CONNECT_COPY.testNext);
+    noRawCode();
     press("重试");
-    await until(() => expect(text()).toContain("✓ 连接好了"));
+    await until(() => expect(text()).toContain("✓ 连接好了，代码助手 可回复。"));
     expect(d.sent.filter(([k]) => k === "test")).toHaveLength(2);
   });
 
-  it("a refused connect says why and stays; nothing is made", async () => {
-    const d = open(
-      double({
-        claim: claimOf("antigravity", { form: "full" }),
-        create: () => {
-          throw Object.assign(new Error("x"), { status: 409, code: "agent_limit" });
-        },
-      }),
-    );
-    await toPaired(d, "Antigravity");
-    await fillProfile();
-    await until(() => expect(text()).toContain("能回复谁"));
-    press("下一步");
-    press("知道了");
-    await until(() => expect(page().querySelector('[role="alert"]')).not.toBeNull());
-    expect(text()).toContain("知道了");
-    expect(d.sent.some(([k]) => k === "test")).toBe(false);
-    // (Said as creating any Agent says it — fix round 1, finding 8.)
-    expect(text()).toContain("你的 Agent 数量已达到当前档位的上限。");
+  it("failed because the computer's check did not pass (self_check_failed): said plainly, with what to do", async () => {
+    const d = openCard(double({ tests: [{ state: "failed", code: "self_check_failed" }] }));
+    await toTest(d);
+    await until(() => expect(text()).toContain(CONNECT_COPY.selfCheckFailed("代码助手", "Claude Code")));
+    noRawCode();
   });
 
-  it("an account name already taken: back to the profile, said as creating any Agent says it (fix round 1, finding 8)", async () => {
-    const d = open(double({ claim: claimOf("antigravity", { form: "full" }), create: () => Promise.reject(refused("handle_taken")) }));
-    await toPaired(d, "Antigravity");
-    await fillProfile();
-    await until(() => expect(text()).toContain("能回复谁"));
-    press("下一步");
-    press("知道了");
-    await until(() => expect(page().querySelector("form")).not.toBeNull());
-    expect(text()).toContain("你已经有一个用这个账号名的 Agent 了，请换一个。");
+  it("failed with a code the card does not know, or none: the plain sentence and what to do — never the code", async () => {
+    for (const code of ["agent_mystery", null]) {
+      const d = openCard(double({ tests: [{ state: "failed", code }] }));
+      await toTest(d);
+      await until(() => expect(text()).toContain(CONNECT_COPY.testFailed));
+      expect(text()).toContain(CONNECT_COPY.testNext);
+      noRawCode();
+      cleanup();
+    }
   });
 
-  it("the log switch is the choice of this pairing: on, backed out of, paired again — off, and sent off (fix round 1, finding 4)", async () => {
-    const d = open(double({ claim: claimOf("deepseek_harness", { form: "owner_only", processor: "DeepSeek" }) }));
-    await toPaired(d, "DeepSeek Harness");
-    await fillProfile();
-    fireEvent.click(await until(() => within(page()).getByRole("switch", { name: /记录 Haiyo 的对话日志/ })));
-    // (Back to the profile, then to the product, and another pairing.)
-    fireEvent.click(within(page()).getByRole("button", { name: "返回" }));
-    fireEvent.click(within(page()).getByRole("button", { name: "返回" }));
-    await toPaired(d, "DeepSeek Harness");
-    press("下一步");
-    const logs = await until(() => within(page()).getByRole("switch", { name: /记录 Haiyo 的对话日志/ }));
-    expect(logs.checked).toBe(false);
-    press("下一步");
-    await until(() => expect(text()).toContain("能回复谁"));
-    press("下一步");
-    press("知道了");
-    await until(() => expect(text()).toContain("✓ 连接好了"));
-    expect(d.sent.find(([k]) => k === "create")[1]).toMatchObject({ logs: false });
-  });
-
-  it("a key declared while the self-check has not read the billing: the hold until it agrees is said (§2.3; fix round 1, finding 7)", async () => {
-    const d = open(double({ claim: claimOf("codex", { form: "full", billingSeen: "unknown", processor: "OpenAI" }) }));
-    await toPaired(d, "Codex");
-    await fillProfile();
-    fireEvent.click(await until(() => within(page()).getByRole("radio", { name: /我自己的 API key/ })));
-    press("下一步");
-    await until(() => expect(text()).toContain("能回复谁"));
-    expect(text()).toContain(CONNECT_COPY.billingUnverified("Codex"));
-  });
-
-  it("…a subscription declared, or a key the self-check read, says no such hold", async () => {
-    const d = open(double({ claim: claimOf("codex", { form: "full", billingSeen: "key", processor: "OpenAI" }) }));
-    await toPaired(d, "Codex");
-    await fillProfile();
-    fireEvent.click(await until(() => within(page()).getByRole("radio", { name: /我自己的 API key/ })));
-    press("下一步");
-    await until(() => expect(text()).toContain("能回复谁"));
-    expect(text()).not.toContain("先给你留言");
-  });
-
-  it("the test run: a later read refused says why; 重试 reads the same run again, it sends no second test (fix round 1, finding 5)", async () => {
-    const d = open(double({ claim: claimOf("antigravity", { form: "full" }), tests: [{ status: "running" }, refused("internal", 500), { status: "done" }] }));
-    await toPaired(d, "Antigravity");
-    await fillProfile();
-    await until(() => expect(text()).toContain("能回复谁"));
-    press("下一步");
-    press("知道了");
+  it("a read of the test turn refused: said, and 重试 reads the same run again — no second test turn", async () => {
+    const d = openCard(double({ tests: [{ state: "waiting", code: null }, refused("internal", 500), { state: "answered", code: null }] }));
+    await toTest(d);
     await until(() => expect(page().querySelector('[aria-label="测试"] [role="alert"]')).not.toBeNull());
-    expect(text()).not.toContain(CONNECT_COPY.testing);
+    noRawCode();
     press("重试");
-    await until(() => expect(text()).toContain("✓ 连接好了"));
+    await until(() => expect(text()).toContain("可回复"));
     expect(d.sent.filter(([k]) => k === "test")).toHaveLength(1);
     expect(d.sent.filter(([k]) => k === "testRun").map(([, runId]) => runId)).toEqual(["r1", "r1", "r1"]);
   });
 
-  it("the test run: the first read refused — 重试 reads that run again, no second test (fix round 1, finding 5)", async () => {
-    const d = open(double({ claim: claimOf("antigravity", { form: "full" }), tests: [refused("internal", 500), { status: "done" }] }));
-    await toPaired(d, "Antigravity");
-    await fillProfile();
-    await until(() => expect(text()).toContain("能回复谁"));
-    press("下一步");
-    press("知道了");
-    await until(() => expect(page().querySelector('[aria-label="测试"] [role="alert"]')).not.toBeNull());
-    press("重试");
-    await until(() => expect(text()).toContain("✓ 连接好了"));
-    expect(d.sent.filter(([k]) => k === "test")).toHaveLength(1);
-  });
-
-  it("the test run cancelled: an end, said, with 重试 sending a new test — it is not asked about forever (fix round 1, finding 5)", async () => {
-    const d = open(double({ claim: claimOf("antigravity", { form: "full" }), tests: [{ status: "cancelled" }, { status: "done" }] }));
-    await toPaired(d, "Antigravity");
-    await fillProfile();
-    await until(() => expect(text()).toContain("能回复谁"));
-    press("下一步");
-    press("知道了");
-    await until(() => expect(text()).toContain(CONNECT_COPY.testFailed));
-    for (let i = 0; i < 5; i += 1) await elapse(1);
-    expect(d.sent.filter(([k]) => k === "testRun")).toHaveLength(1);
-    press("重试");
-    await until(() => expect(text()).toContain("✓ 连接好了"));
-    expect(d.sent.filter(([k]) => k === "test")).toHaveLength(2);
+  it("a refused creation says why as creating any Agent says it, and stays; an account name taken goes back to the profile", async () => {
+    const d = openCard(double({ create: () => Promise.reject(refused("agent_limit")) }));
+    await toTest(d);
+    await until(() => expect(text()).toContain("你的 Agent 数量已达到当前档位的上限。"));
+    expect(d.sent.some(([k]) => k === "test")).toBe(false);
+    noRawCode();
+    cleanup();
+    const d2 = openCard(double({ create: () => Promise.reject(refused("handle_taken")) }));
+    await toTest(d2);
+    await until(() => expect(page().querySelector("form")).not.toBeNull());
+    expect(text()).toContain("你已经有一个用这个账号名的 Agent 了，请换一个。");
   });
 
   it("the profile keeps an Agent's rules: no name, no next step", async () => {
-    const d = open();
+    const d = openCard();
     await toPaired(d);
     press("下一步");
     expect(page().querySelector("form")).not.toBeNull();
-    expect(text()).not.toContain("用什么付费");
+    expect(text()).not.toContain("能回复谁");
   });
 });
 
@@ -488,7 +388,7 @@ describe("the entry from 创建 Agent", () => {
         <AgentForm {...props} />
       </StoreProvider>,
     );
-  it("drawn only where it is offered (nothing is switched on); it opens the connect flow", () => {
+  it("drawn only where it is offered; it opens the connect card", () => {
     form({});
     expect(screen.queryByRole("button", { name: "连接我自己的 Agent" })).toBeNull();
     cleanup();
