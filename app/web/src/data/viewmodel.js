@@ -1,7 +1,7 @@
 // Model → the state shape the prototype's pages and selectors read (people, agents, convs, order,
 // relations, blocks). The signed-in user appears as the alias id "me"; every other id is the real one.
 // Every avatar URL carries its principal's version (`avatarUrl(id, version)`), so a changed avatar shows at once.
-import { attachmentUrl, avatarUrl, groupAvatarUrl } from "../api/routes.js";
+import { attachmentUrl, avatarUrl, groupAvatarUrl, pictureOriginalUrl } from "../api/routes.js";
 import { isPast } from "./deadline.js";
 import { resetTimeText } from "./errorTexts.js";
 import { ME } from "./identities.js";
@@ -140,9 +140,27 @@ function readFiles(m) {
 
 /**
  * The ONE picture an Agent's TEXT reply carries (pictures in chat, design 2026-12-07 §10: the wire's `attachment` on a `text` message,
- * an inline still — the service sends it for an Agent's reply alone), as a file's view; null for every other message.
+ * an inline still — the service sends it for an Agent's reply alone), as a file's view; null for every other message. With
+ * `original` when the service names one (`originalOf`).
  */
-const pictureOf = (m) => (m.kind === "text" && m.attachments === undefined && isFile(m.attachment) && m.attachment.inline ? attachmentView(m.attachment) : null);
+const pictureOf = (m) => {
+  if (!(m.kind === "text" && m.attachments === undefined && isFile(m.attachment) && m.attachment.inline)) return null;
+  const original = originalOf(m.attachment);
+  return original ? { ...attachmentView(m.attachment), original } : attachmentView(m.attachment);
+};
+
+/** The types an original may be (the service's wire), and the name it is saved under — the service's own, 图片原图 and its extension. */
+const ORIGINAL_NAMES = { "image/png": "图片原图.png", "image/jpeg": "图片原图.jpg", "image/webp": "图片原图.webp", "image/gif": "图片原图.gif" };
+
+/**
+ * A reply picture's original, as the vendor made it (round 6: the wire's `attachment.original`, `{size, type}`, sent only when one is
+ * kept): `{size, type, url, name}` — where it is downloaded (pictureOriginalUrl) and under what name; null for none or anything else.
+ */
+function originalOf(a) {
+  const o = a.original;
+  if (!o || typeof o !== "object" || !Number.isSafeInteger(o.size) || o.size <= 0 || !Object.hasOwn(ORIGINAL_NAMES, o.type)) return null;
+  return { size: o.size, type: o.type, url: pictureOriginalUrl(a.id), name: ORIGINAL_NAMES[o.type] };
+}
 
 /** An album's files (`readFiles`), else null. */
 const albumFiles = (m) => readFiles(m).files;

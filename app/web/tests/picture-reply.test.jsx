@@ -221,3 +221,72 @@ describe("the owner-facing lines", () => {
     expect(toView(state, { now: Date.now() }).usage.recentPictures).toEqual([{ agentId: AG1, pictures: 2, pointsText: "12" }]);
   });
 });
+
+// ───────── round 6: the picture as the vendor made it (「下载原图」; the service's wire: `attachment.original`, GET /api/pictures/:id/original)
+
+import { G1, group } from "./fixtures.js";
+
+describe("the picture's original, as the vendor made it", () => {
+  const ORIGINAL = { size: 3_250_000, type: "image/png" };
+  const withOriginal = (seq, n, original = ORIGINAL, conversationId = A1, sender = AG1) =>
+    wire(conversationId, seq, sender, "画好了", { attachment: { ...still(n), original } });
+  const viewOf = (messages) => toView(M.applyAgents(M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 9, readSeq: 9 })], messages, [...PRINCIPALS, agentPrincipal()])), [agentOf(AG1)]), { now: Date.now() }).convs[A1].messages;
+
+  it("the view carries it — its size, its type, where it is downloaded and under what name — only for a reply's picture that has one", () => {
+    const [a, b, c, d] = viewOf([
+      withOriginal(1, 1),
+      drawn(2, "旧的一张", 2),
+      withOriginal(3, 3, { size: "3 MB", type: "text/html" }),
+      wire(A1, 4, ME_ID, "", { kind: "file", attachment: { id: idOf(4), name: "照片.png", size: 10, inline: true, original: ORIGINAL } }),
+    ]);
+    expect(a.picture.original).toEqual({ size: 3_250_000, type: "image/png", url: `/api/pictures/${idOf(1)}/original`, name: "图片原图.png" });
+    expect("original" in b.picture).toBe(false);
+    expect("original" in c.picture).toBe(false);
+    // An upload never has one, whatever it carries.
+    expect(d.original).toBeUndefined();
+    expect(d.picture).toBeUndefined();
+    for (const [type, ext] of [["image/jpeg", "jpg"], ["image/webp", "webp"], ["image/gif", "gif"]]) {
+      expect(viewOf([withOriginal(1, 1, { size: 5, type })])[0].picture.original.name).toBe(`图片原图.${ext}`);
+    }
+  });
+
+  it("the message's menu offers 下载原图 after 保存图片 for a picture that has one; one without offers what it did", () => {
+    const state = { people: {}, agents: { [AG1]: { name: "小助手" } }, account: { id: ME_ID } };
+    const [a, b] = viewOf([withOriginal(1, 1), drawn(2, "旧的一张", 2)]);
+    const actions = messageActions({ state, dispatch: () => {}, msg: a, onReply: () => {} });
+    expect(actions.map((x) => x.id)).toEqual(["reply", "copy", "save", "original"]);
+    expect(actions[3].label).toBe("下载原图");
+    expect(messageActions({ state, dispatch: () => {}, msg: b, onReply: () => {} }).map((x) => x.id)).toEqual(["reply", "copy", "save"]);
+    // It is the browser's own download: a same-origin link to the route, with `download`, pressed — nothing fetched into memory.
+    const pressed = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function press() {
+      pressed.push({ href: this.getAttribute("href"), download: this.getAttribute("download") });
+    });
+    actions[3].run();
+    expect(pressed).toEqual([{ href: `/api/pictures/${idOf(1)}/original`, download: "图片原图.png" }]);
+  });
+
+  it("the viewer shows 下载原图 beside 下载 for that picture — a link to the route, reachable as its neighbours — and nothing for one without", async () => {
+    await openChat([wire(A1, 1, ME_ID, "画两张"), withOriginal(2, 1), drawn(3, "旧的一张", 2)]);
+    fireEvent.click(within(row(2)).getByRole("button", { name: "图片.webp" }));
+    await flush();
+    const link = within(document.querySelector(".viewer")).getByRole("link", { name: "下载原图" });
+    expect(link.getAttribute("href")).toBe(`/api/pictures/${idOf(1)}/original`);
+    expect(link.getAttribute("download")).toBe("图片原图.png");
+    expect(link.getAttribute("title")).toBe("下载原图");
+    fireEvent.keyDown(document.querySelector(".viewer"), { key: "ArrowRight" });
+    await flush();
+    expect(within(document.querySelector(".viewer")).queryByRole("link", { name: "下载原图" })).toBeNull();
+    expect(within(document.querySelector(".viewer")).getByRole("link", { name: /^下载 / })).toBeTruthy();
+  });
+
+  it("in a group, every reader the original is sent to gets it: someone else's Agent's picture too", () => {
+    const OAG = "00000000-0000-4000-8000-0000000000b9";
+    const annBot = { ...agentPrincipal(OAG, "annbot", "安的助手"), ownerId: "00000000-0000-4000-8000-0000000000a1" };
+    const model = M.applySync(M.initial(), syncOf([group(G1, { lastSeq: 1, readSeq: 1, members: [{ id: ME_ID, role: "speaker", isCreator: true }, { id: OAG, role: "speaker", isCreator: false }] })], [withOriginal(1, 5, ORIGINAL, G1, OAG)], [...PRINCIPALS, annBot]));
+    const [m] = toView(model, { now: Date.now() }).convs[G1].messages;
+    expect(m.picture.original.url).toBe(`/api/pictures/${idOf(5)}/original`);
+    const state = { people: {}, agents: {}, account: { id: ME_ID } };
+    expect(messageActions({ state, dispatch: () => {}, msg: m, onReply: () => {} }).map((x) => x.id)).toContain("original");
+  });
+});

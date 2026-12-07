@@ -32,6 +32,7 @@ export {
   FlaskConical,
   Folder,
   Image,
+  ImageDown,
   ImageOff,
   ImagePlus,
   Info,

@@ -6,7 +6,8 @@ import type { BlobStore } from "../src/attachments/blob.ts";
 import { createBreaker } from "../src/images/breaker.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import { drawPicture, picturesOf, PICTURE_NAME, type DrawRequest, type Pictures } from "../src/images/pipeline.ts";
-import { recordFor } from "../src/images/records.ts";
+import { capture, recordFor } from "../src/images/records.ts";
+import { insertMessage, type MessageBody } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -207,25 +208,42 @@ describe("no picture: the record is closed, the reservation released, nothing le
     }
   });
 
-  it("the storing transaction committed but its answer was lost (the connection dropped at COMMIT): the file is NOT deleted under the stored record — the picture is the one made", async () => {
-    const w = await world("ip_lost_ack");
-    const { p } = pictures(fakeEngine({ kind: "made", bytes: await plainPng(64, 64) }).engine);
-    const base = request(w);
-    let calls = 0;
-    const lostAck: DrawRequest["locked"] = async (fn) => {
-      const out = await base.locked(fn);
-      // The second transaction is the store: it committed, and the caller hears an error instead of its answer.
-      if (++calls === 2) throw Object.assign(new Error("Connection terminated unexpectedly"), { code: undefined });
-      return out;
-    };
-    const out = await drawPicture(p, { ...base, locked: lostAck });
-    const record = await recordOf(w);
-    expect(record).toMatchObject({ state: "stored" });
-    const rows = await attachmentsOf(w);
-    expect(rows).toHaveLength(1);
-    // Its bytes are still there: a later post (or recovery) that charges for it delivers a real picture.
-    expect((await bytesOf(rows[0].blob_key)).length).toBe(rows[0].size);
-    expect(out).toEqual({ kind: "made", recordId: record!.id, attachment: { id: rows[0].id, name: PICTURE_NAME, size: rows[0].size, inline: true, mime: "image/webp" } });
+  it("the storing transaction committed but its answer was lost (the connection dropped at COMMIT): the files are NOT deleted under the stored record — nor once recovery has already posted it (`captured`) — the picture is the one made", async () => {
+    for (const meanwhile of ["stored", "captured"] as const) {
+      const w = await world(`ip_lost_ack_${meanwhile}`);
+      const { p } = pictures(fakeEngine({ kind: "made", bytes: await plainPng(64, 64) }).engine);
+      const base = request(w);
+      let calls = 0;
+      const lostAck: DrawRequest["locked"] = async (fn) => {
+        const out = await base.locked(fn);
+        // The second transaction is the store: it committed, and the caller hears an error instead of its answer.
+        if (++calls === 2) {
+          if (meanwhile === "captured") {
+            // Before the writer reads it back, shutdown recovery posts the picture and charges for it (the record moves on).
+            const stored = (await recordOf(w))!;
+            await db.tx(async (t) => {
+              await t.query("select 1 from conversations where id = $1 for update", [w.conv]);
+              const m = await insertMessage(t, w.conv, w.agentId, "text", { text: "画好了", attachment: { id: stored.attachmentId!, name: PICTURE_NAME, size: 1, inline: true, mime: "image/webp" } } as MessageBody, `recovered-${w.runId}`);
+              await capture(t, app.deps.config, stored.id, m.id, new Date());
+            });
+          }
+          throw Object.assign(new Error("Connection terminated unexpectedly"), { code: undefined });
+        }
+        return out;
+      };
+      const out = await drawPicture(p, { ...base, locked: lostAck });
+      const record = await recordOf(w);
+      expect(record).toMatchObject({ state: meanwhile });
+      const rows = await attachmentsOf(w);
+      expect(rows).toHaveLength(1);
+      // Its bytes are still there: a later post (or recovery) that charges for it delivers a real picture — and the original it names.
+      expect((await bytesOf(rows[0].blob_key)).length).toBe(rows[0].size);
+      const orig = (await db.query<{ original_key: string | null; original_size: string | null }>("select original_key, original_size::text as original_size from attachments where id = $1", [rows[0].id])).rows[0]!;
+      expect(orig.original_key).toMatch(/^att-/);
+      expect((await bytesOf(orig.original_key!)).length).toBe(Number(orig.original_size));
+      expect(await pending()).toBe(0);
+      expect(out).toEqual({ kind: "made", recordId: record!.id, attachment: { id: rows[0].id, name: PICTURE_NAME, size: rows[0].size, inline: true, mime: "image/webp" } });
+    }
   });
 });
 
