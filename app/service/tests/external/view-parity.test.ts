@@ -22,7 +22,7 @@ import { SOCIAL_ON } from "../helpers/social.ts";
 const MODELS = (JSON.parse(SITE_ENV.SITE_MODELS) as Array<{ id: string; contextTokens: number; maxOutputTokens: number; vision: boolean; pdf: boolean }>).map((m) =>
   m.id === "fast" ? { ...m, vision: true, pdf: true } : m,
 );
-const { app, db } = useApp({ env: { ...SITE_ENV, SITE_MODELS: JSON.stringify(MODELS) }, config: SOCIAL_ON, agentWorker: false });
+const { app, db } = useApp({ env: { ...SITE_ENV, SITE_MODELS: JSON.stringify(MODELS), ATTACHMENTS_PER_MESSAGE: "10" }, config: SOCIAL_ON, agentWorker: false });
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgAAACAAAB4iG8MwAAAABJRU5ErkJggg==", "base64");
 const MARK = "q9z7w2";
@@ -152,6 +152,52 @@ describe("parity (§3.1 T): the external envelope is the in-site call of the sam
     expect([...out.served.values()].map((s) => s.attachmentId).sort()).toEqual(carried.sort());
     if (image) expect(Buffer.from((image as { data: Uint8Array }).data).equals(await bytesOf(photo))).toBe(true);
     expect(out.envelope.asked.map((a) => a.place)).toEqual(seqs);
+  });
+
+  it("an album (wiring 2026-12-08, EI-1): one turn, its files in the sender's order — the same turns as the in-site call, each ref its own file, and `asked` repeats it", async () => {
+    const p = port();
+    const owner = await person();
+    const agent = await mustCreateAgent(app, owner, { model: { source: "site", id: "fast" }, persona: "A careful helper." });
+    const own = agent.conversationId as string;
+    const front = await upload(owner, own, "front.png", "image/png", PNG);
+    const note = await upload(owner, own, "note.txt", "text/plain", Buffer.from("ALBUM-NOTE 先看正面", "utf8"));
+    const back = await upload(owner, own, "back.png", "image/png", Buffer.concat([PNG, Buffer.from([0])]));
+    const sent = await api(app, owner, "POST", `/api/conversations/${own}/albums`, { text: "这三样一起看", attachmentIds: [front, note, back], clientTxn: `exvp-album-${n}` });
+    expect(sent.status).toBe(201);
+    const seqs = [sent.json.message.seq as number];
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where conversation_id = $1 and status = 'queued'", [own]);
+    const made = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
+       values ('reply', $1, $2, $3, 'queued', 'own', $3, $4::bigint[], $5, 'human') returning id`,
+      [own, agent.id, owner.id, seqs, seqs[0]],
+    );
+    const call = await inSite(p, { id: made.rows[0]!.id, agentId: agent.id as string, ownerId: owner.id, conversationId: own });
+
+    await makeExternal(agent.id as string, owner.id);
+    const plan = await external(p, { conversation: own, agentId: agent.id as string, ownerId: owner.id, callerId: owner.id, lane: "own", seqs, kind: "owner_message" });
+    const view = project(plan);
+    const out = renderEnvelope(view, { asked: seqs, session: { resume: false, epoch: 1 }, choice: null });
+    if (!out.ok) throw new Error(out.reason);
+
+    // The album sentence is the in-site call's (an album is shown), and the turns are the same parts in the same order.
+    expect(out.envelope.system).toBe(`${call.system}\n\n${ASKED_ONLY}`);
+    expect(out.envelope.history).toEqual(renderTurns(call.messages, boundAlike(call.messages, view)));
+    const last = out.envelope.history!.at(-1)!;
+    const idOf = (ref: string) => [...out.served.values()].find((o) => o.ref === ref)!.attachmentId;
+    expect(last.parts.map((x) => (x.type === "text" ? x.text.split("\n")[0] : idOf(x.ref)))).toEqual([
+      "[图片：front.png]",
+      front,
+      "[文件：note.txt]",
+      "ALBUM-NOTE 先看正面",
+      "[图片：back.png]",
+      back,
+      "这三样一起看",
+    ]);
+    expect([...out.served.values()].map((o) => o.attachmentId).sort()).toEqual([front, note, back].sort());
+    // `asked` is the album as shown, the text file by its ref (its content is in the history once).
+    expect(out.envelope.asked).toHaveLength(1);
+    expect(out.envelope.asked[0]!.parts.filter((x) => x.type === "attachment").map((x) => idOf((x as { ref: string }).ref))).toEqual([front, note, back]);
+    expect(JSON.stringify(out.envelope.asked)).not.toContain("ALBUM-NOTE");
   });
 
   it("a group: a visitor's photo and words, labelled with the run's mark — the same system text, roster and labelled turns", async () => {

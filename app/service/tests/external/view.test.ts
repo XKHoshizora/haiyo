@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ASKED_ONLY, cutAt, ENVELOPE_MAX_BYTES, project, renderEnvelope, renderTurns, type PlanView } from "../../src/agents/external/view.ts";
 import { heldDigest, prefixDigest } from "../../src/agents/external/sessions.ts";
 import { buildContext, fileKey, type LoadedContext } from "../../src/agents/context.ts";
-import { minimalTokens, type ContextEntry } from "../../src/agents/runtime/context.ts";
+import { filesOf, minimalTokens, NOT_SHOWN_MARK, notShownSuffix, type ContextEntry } from "../../src/agents/runtime/context.ts";
 import { NO_TOOLS } from "../../src/agents/runtime/prompt.ts";
 import type { BlobStore } from "../../src/attachments/blob.ts";
 import type { Downloadable } from "../../src/attachments/store.ts";
@@ -62,13 +62,15 @@ async function plan(
 ): Promise<PlanView> {
   // (Catch-up merge, 2026-12-07: the plan looks a file up by its message's seq and its id — context.ts `fileKey` — and reads the seq from
   // the entry's `source`; each entry with a file is given its place as its source, and its record is keyed so.)
-  entries = entries.map((e, i) => (e.attachment ? { ...e, source: { seq: places[i]!, senderId: "sender" } } : e));
+  entries = entries.map((e, i) => (filesOf(e).length > 0 ? { ...e, source: { seq: places[i]!, senderId: "sender" } } : e));
   const byId = new Map(atts.map((a) => [a.id, a]));
   const attachments = new Map<string, Downloadable>(
-    entries.flatMap((e, i) => {
-      const a = e.attachment ? byId.get(e.attachment.id) : undefined;
-      return a ? [[fileKey(places[i]!, a.id), { blobKey: `blob-${a.id}`, name: a.name, size: a.data.length, mime: a.mime, inline: a.mime.startsWith("image/") }] as [string, Downloadable]] : [];
-    }),
+    entries.flatMap((e, i) =>
+      filesOf(e).flatMap((f) => {
+        const a = byId.get(f.id);
+        return a ? [[fileKey(places[i]!, a.id), { blobKey: `blob-${a.id}`, name: a.name, size: a.data.length, mime: a.mime, inline: a.mime.startsWith("image/") }] as [string, Downloadable]] : [];
+      }),
+    ),
   );
   const loaded: LoadedContext = {
     system: { text: SYSTEM, rest: SYSTEM, passage: "" },
@@ -86,8 +88,16 @@ async function plan(
   };
   const blobs = memoryBlobs(Object.fromEntries(atts.map((a) => [`blob-${a.id}`, a.data])));
   const context = await buildContext(blobs, loaded, { vision: o.vision ?? true, pdf: true }, quiet);
-  return { system: SYSTEM, messages: context.messages, mark: o.mark ?? null, loaded, place: o.place ?? "own", mayAsk: o.mayAsk ?? false };
+  return { system: SYSTEM, messages: context.messages, mark: o.mark ?? null, loaded, context, place: o.place ?? "own", mayAsk: o.mayAsk ?? false };
 }
+
+/** An album (two files or more) of the person's, at `seq`. */
+const album = (text: string, atts: Att[], lead?: string): ContextEntry => ({
+  role: "user",
+  text,
+  ...(lead === undefined ? {} : { lead }),
+  attachments: atts.map((a) => ({ id: a.id, name: a.name, image: a.mime.startsWith("image/") })),
+});
 
 const fresh = { resume: false as const, epoch: 1 };
 
@@ -313,5 +323,95 @@ describe("fix round 1 (S5 review, BLOCK findings)", () => {
     if (!demoted.ok) throw new Error(demoted.reason);
     expect(demoted.inline).toEqual({ images: 0, chars: 0, bytes: 0 });
     expect(demoted.demoted).toBe(1);
+  });
+});
+
+describe("an album is one turn, written from the plan's own stamps (wiring 2026-12-08, EI-1)", () => {
+  const a1 = image("a1", "正面.png");
+  const a2 = textFile("a2", "说明.txt", "第一行\n第二行");
+  const a3 = image("a3", "背面.png", PNG2);
+
+  it("its files in the sender's order — each label, then its content as a ref (a picture) or inline (a text) — then the caption; each ref names its own file", async () => {
+    const v = await plan([user("先看这个"), agent("好"), album("这三样你看看", [a1, a2, a3])], [1, 2, 3], [a1, a2, a3]);
+    const p = project(v);
+    const out = renderEnvelope(p, { asked: [3], session: fresh, choice: null });
+    if (!out.ok) throw new Error(out.reason);
+    const turn = out.envelope.history!.at(-1)!;
+    expect(turn.role).toBe("user");
+    expect(turn.parts.map((x) => (x.type === "text" ? x.text : `${x.kind}:${[...out.served.values()].find((o) => o.ref === x.ref)!.attachmentId}`))).toEqual([
+      "[图片：正面.png]",
+      "image:a1",
+      "[文件：说明.txt]",
+      "第一行\n第二行",
+      "[图片：背面.png]",
+      "image:a3",
+      "这三样你看看",
+    ]);
+    // The one serializer: the history is `renderTurns` of the plan's own messages.
+    expect(out.envelope.history).toEqual(renderTurns(v.messages, p.refs));
+    expect([...out.served.values()].map((o) => [o.attachmentId, o.kind]).sort()).toEqual([["a1", "image"], ["a2", "text"], ["a3", "image"]]);
+    // The album's entry is ONE projected entry with its three files.
+    expect(p.entries.at(-1)).toMatchObject({ index: 2, place: 3, role: "user" });
+    expect(p.entries.at(-1)!.files.map((o) => o.attachmentId)).toEqual(["a1", "a2", "a3"]);
+    // What the envelope carries inline of the run's allowance is the text's own characters (an album's content part has no label line).
+    expect(out.inline).toEqual({ images: 0, chars: 7, bytes: Buffer.byteLength("第一行\n第二行", "utf8") });
+  });
+
+  it("a file the plan did not show is the plan's own note, and is never served", async () => {
+    const v = await plan([album("看图", [a1, a3])], [1], [a1, a3], { vision: false });
+    const out = renderEnvelope(project(v), { asked: [1], session: fresh, choice: null });
+    if (!out.ok) throw new Error(out.reason);
+    const texts = out.envelope.history![0]!.parts.map((x) => (x.type === "text" ? x.text : "REF"));
+    expect(texts).toEqual([`[图片：正面.png]${notShownSuffix("no_vision")}`, `[图片：背面.png]${notShownSuffix("no_vision")}`, "看图"]);
+    expect(texts.join("")).not.toContain(NOT_SHOWN_MARK + NOT_SHOWN_MARK);
+    expect(out.served.size).toBe(0);
+    expect(out.envelope.refs).toEqual([]);
+  });
+
+  it("`asked` on an album repeats it as shown: every file by its ref (a text's content never twice), in order, with its caption", async () => {
+    const v = await plan([album("这三样你看看", [a1, a2, a3])], [5], [a1, a2, a3]);
+    const out = renderEnvelope(project(v), { asked: [5], session: fresh, choice: null });
+    if (!out.ok) throw new Error(out.reason);
+    expect(out.envelope.asked).toHaveLength(1);
+    expect(out.envelope.asked[0]!.place).toBe(5);
+    const idOf = (ref: string) => [...out.served.values()].find((o) => o.ref === ref)!.attachmentId;
+    expect(out.envelope.asked[0]!.parts.map((x) => (x.type === "text" ? x.text : `ref:${idOf(x.ref)}`))).toEqual([
+      "[图片：正面.png]",
+      "ref:a1",
+      "[文件：说明.txt]",
+      "ref:a2",
+      "[图片：背面.png]",
+      "ref:a3",
+      "这三样你看看",
+    ]);
+  });
+
+  it("an asked album the plan loaded but did not show is named file by file — never dropped, never refused", async () => {
+    const big = "字".repeat(4000);
+    const v = await plan([album("旧的一组", [a1, a3], "阿青："), agent("收到"), user(big)], [1, 2, 3], [a1, a3], { budget: minimalTokens({ role: "user", text: big }) + 5 });
+    const out = renderEnvelope(project(v), { asked: [1, 3], session: fresh, choice: null });
+    if (!out.ok) throw new Error(out.reason);
+    expect(out.envelope.history).toHaveLength(1);
+    expect(out.envelope.asked.map((x) => x.place)).toEqual([1, 3]);
+    expect(out.envelope.asked[0]!.parts).toEqual([
+      { type: "text", text: "阿青：" },
+      { type: "text", text: "[图片：正面.png]" },
+      { type: "text", text: "[图片：背面.png]" },
+      { type: "text", text: "旧的一组" },
+    ]);
+  });
+
+  it("two files of one album with the same bytes are two refs, each its own", async () => {
+    const twin = image("a9", "正面.png");
+    const v = await plan([album("一样的两张", [a1, twin])], [1], [a1, twin]);
+    const out = renderEnvelope(project(v), { asked: [1], session: fresh, choice: null });
+    if (!out.ok) throw new Error(out.reason);
+    expect([...out.served.values()].map((o) => o.attachmentId).sort()).toEqual(["a1", "a9"]);
+    expect(new Set(out.envelope.refs.map((r) => r.ref)).size).toBe(2);
+  });
+
+  it("a plan without its stamps is refused outright — the view never guesses which entry a part is", async () => {
+    const v = await plan([user("你好")], [1], []);
+    expect(() => project({ ...v, context: { stamps: [{ at: 0, role: "user", parts: [{ type: "text", text: "别的" }], cut: false, files: [] }] } })).toThrow();
   });
 });

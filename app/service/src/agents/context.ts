@@ -58,6 +58,7 @@ import {
   UTF8_MAX_BYTES_PER_CHAR,
   type ContextAttachment,
   type ContextEntry,
+  type PlanStamp,
 } from "./runtime/context.ts";
 
 /**
@@ -265,6 +266,11 @@ export interface LeftOut {
 export interface BuiltContext {
   /** Never empty when `loadContext` found an owner's message (`hasOwnerTurn`). */
   messages: ModelCall["messages"];
+  /**
+   * What each entry `messages` shows was written as, oldest first (runtime/context.ts `PlanStamp`): the plan's own account, which the
+   * external view renders from (external Agents, wiring 2026-12-08 EI-1). Nothing in-site reads it.
+   */
+  stamps: readonly PlanStamp[];
   /**
    * Tokens of the system text and the turns — text in weight, images and PDFs at their constants — at ratio 1: what the
    * budget was planned in. Settlement falls back on it corrected by the model's learned ratio (`correctedEstimate`) when
@@ -1425,7 +1431,7 @@ export async function buildContext(
   for (const [slot, attachment, index] of plan.attachments(false)) await show(slot, index, attachment);
   plan.keepOlder();
   for (const [slot, attachment, index] of plan.attachments(true)) await show(slot, index, attachment);
-  const { messages, tokens, fixed } = plan.build();
+  const { messages, tokens, fixed, stamps } = plan.build();
   const oldest = plan.shownAt()[0];
   const shownFrom = oldest === undefined ? null : (loaded.places[oldest] ?? null);
   // The record: what the turn left unread, then the plan's, then the calls kept from the model as their text only (recorded apart from what it
@@ -1437,5 +1443,5 @@ export async function buildContext(
   const albums = plan.showsAlbum();
   const system = !albums && loaded.systemWithoutAlbumNote !== undefined ? loaded.systemWithoutAlbumNote : loaded.system;
   const shownChars = plan.shownChars();
-  return { messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, ...(shownChars.size > 0 ? { shownChars } : {}), albums, system };
+  return { messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, ...(shownChars.size > 0 ? { shownChars } : {}), albums, system, stamps };
 }

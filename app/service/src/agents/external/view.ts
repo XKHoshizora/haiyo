@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { fileKey, type LoadedContext } from "../context.ts";
 import type { ExternalPlanned } from "../port-impl.ts";
-import { attachmentLabel, CUT_FRONT, filesOf, isAlbumEntry, type ContextAttachment, type ContextEntry } from "../runtime/context.ts";
+import { attachmentLabel, filesOf, isAlbumEntry, type ContextEntry, type PlanStamp } from "../runtime/context.ts";
 import { NO_TOOLS } from "../runtime/prompt.ts";
 import type { ModelCall, TurnPart } from "../../models/gateway.ts";
 import type { Place } from "../../social/place.ts";
@@ -11,6 +11,9 @@ import type { Place } from "../../social/place.ts";
  * Agent is given is the plan the in-site path makes (`DbAgentPort.prepareExternalRun` → `planIn`'s `LoadedContext` and `buildContext`'s
  * turns, from the product's profile), written as the envelope's text. Nothing here chooses, cuts, orders or filters what the plan chose;
  * it only writes it, and says which attachment each offered part is (`project`), so the run's token may serve exactly those (§3.2).
+ * Which entry a part is, and which file, is the PLANNER's own account (`BuiltContext.stamps`, runtime/context.ts `PlanStamp`; wiring
+ * 2026-12-08, EI-1): the view never reads it back from a part's position or look — that second derivation is how albums broke it. An
+ * album is one entry, its files in the sender's order; a file the plan did not show is the plan's own "not shown" text.
  *
  * - `renderTurns` is THE serializer of a plan's turns: the fresh envelope's `history` is `renderTurns` of the plan's own messages, and the
  *   parity test applies it to the in-site call of the same rows (§3.1 T) — equal, but for §3.2's one named difference: a text file past the
@@ -40,6 +43,8 @@ export const ASKED_ONLY = "这次要你回答的，只有单独列出的「要�
  * (§4.5's `owner_words`; written need, S1/S4: planning sets it) — absent, it did not.
  */
 export type PlanView = Pick<Extract<ExternalPlanned, { planned: true }>, "system" | "messages" | "mark" | "loaded" | "place" | "mayAsk"> & {
+  /** What `buildContext` made of `loaded`: only its stamps are read (`BuiltContext.stamps`). */
+  context: { stamps: readonly PlanStamp[] };
   ownerWordsOnly?: boolean;
 };
 
@@ -73,7 +78,9 @@ export interface ProjectedEntry {
   place: number | null;
   role: "user" | "assistant";
   parts: TurnPart[];
-  /** The attachment its last part shows the content of, when the plan offered it; null otherwise. */
+  /** The files of the entry whose content the plan offered, in the sender's order (an album: up to all of them). */
+  files: Offered[];
+  /** The one offered file of a message with one file (what a session's digest reads, sessions.ts); null: none, or an album. */
   offered: Offered | null;
 }
 
@@ -94,6 +101,8 @@ export interface Projection {
   offered: ReadonlyMap<string, Offered>;
   /** Each offered part of `messages` (by identity), the attachment it is. */
   refs: ReadonlyMap<TurnPart, Offered>;
+  /** The offered parts that are a file's text, and whether each starts with the file's label line (a message's one file) or is the text alone (an album's). */
+  texts: ReadonlyMap<TurnPart, { labelled: boolean }>;
   /** The entries the plan loaded (for `asked`: a call it did not show is named as loaded). */
   loaded: Pick<LoadedContext, "entries" | "places">;
 }
@@ -193,109 +202,52 @@ function renderPart(p: TurnPart, refs: ReadonlyMap<TurnPart, Offered>, asRef: Re
   }
 }
 
-/**
- * An entry's one file, as this view reads entries (written before albums: one file a message). An album (runtime/context.ts
- * `isAlbumEntry`, two files or more) is a plan this code does not know yet — `align` refuses it (`Misaligned`), nothing is offered.
- */
-const fileOf = (e: Pick<ContextEntry, "attachments" | "attachment">): ContextAttachment | null => filesOf(e)[0] ?? null;
-
-/** The part of `e`'s attachment at `p`, if `p` is it: by name (`label`) or its content (`content`). */
-function attachmentAt(e: ContextEntry, p: TurnPart, found: { mime: string; inline: boolean } | undefined): "label" | "content" | null {
-  const a = fileOf(e);
-  if (a === null) return null;
-  const label = attachmentLabel(a);
-  switch (p.type) {
-    case "text":
-      if (p.text === label) return "label";
-      return !a.image && p.text.startsWith(`${label}\n`) ? "content" : null;
-    case "image":
-      return a.image && found?.inline === true && found.mime === p.mime ? "content" : null;
-    case "file":
-      return !a.image && p.name === a.name && found?.mime === "application/pdf" ? "content" : null;
-    default:
-      return null;
-  }
-}
-
 class Misaligned extends Error {
   constructor() {
-    super("the plan's turns are not its entries as ContextPlan keeps them");
+    super("the plan's stamps are not its turns");
     this.name = "Misaligned";
   }
 }
 
 /**
- * The entries `plan`'s turns show, and the attachments it offered. `buildContext`'s turns do not say which entry a part is, so they are
- * read back against the entries by `ContextPlan`'s own rule of what it keeps (runtime/context.ts): from the newest, the Agent's own
- * messages after the person's newest are not shown; the person's newest always is (whole, or cut from the front: `CUT_FRONT`, no
- * attachment); then each older entry whole while they fit — and once one did not, only a PINNED call is shown, whole or cut. Walking
- * backwards, an entry that is not the next part is one the plan left out: from there only pinned entries are read, so a part is never taken
- * for an older entry of the same look the plan left out. Anything else is a plan this code does not know: it throws, nothing is offered.
- * Each offered part is bound to its entry's attachment (`refFor`, `ProjectedEntry.offered`), never found again by its content.
+ * The entries `plan`'s turns show, and the attachments it offered — read from the planner's stamps (`PlanStamp`), each a loaded entry
+ * (`at`) with the very parts the turns hold. Checked, never trusted blindly: the stamps' parts, in order, must BE the turns' parts
+ * (identity) — anything else is a plan this code was not handed whole, and nothing is offered (`Misaligned`). Each offered part is
+ * bound to its entry's file (`refFor`) as the plan looked it up (by its message's seq and its id, context.ts `fileKey`).
  */
-function align(plan: PlanView): { entries: ProjectedEntry[]; offered: Map<string, Offered>; refs: Map<TurnPart, Offered> } {
+function align(plan: PlanView): { entries: ProjectedEntry[]; offered: Map<string, Offered>; refs: Map<TurnPart, Offered>; texts: Map<TurnPart, { labelled: boolean }> } {
   const { entries, places, attachments } = plan.loaded;
   const flat = plan.messages.flatMap((m) => m.parts.map((part) => ({ role: m.role, part })));
   const out: ProjectedEntry[] = [];
   const offered = new Map<string, Offered>();
   const refs = new Map<TurnPart, Offered>();
-  let end = flat.length;
-  /** The record of `e`'s file as the plan looked it up: by its message's seq and its id (context.ts `fileKey`; an entry with no source has none). */
-  const recordOf = (e: ContextEntry, file: ContextAttachment) => (e.source === undefined ? undefined : attachments.get(fileKey(e.source.seq, file.id)));
-  /** The parts `e` is at `end`, whole: its text, then its attachment; null when they are not. */
-  const whole = (e: ContextEntry): number | null => {
-    const file = fileOf(e);
-    const n = (e.text !== "" ? 1 : 0) + (file !== null ? 1 : 0);
-    if (n > end) return null;
-    const at = flat.slice(end - n, end);
-    if (at.some((x) => x.role !== e.role)) return null;
-    if (e.text !== "" && (at[0]!.part.type !== "text" || (at[0]!.part as { text: string }).text !== e.text)) return null;
-    if (file !== null && attachmentAt(e, at[n - 1]!.part, recordOf(e, file)) === null) return null;
-    return n;
-  };
-  const cut = (e: ContextEntry): number | null => {
-    const last = flat[end - 1];
-    return last !== undefined && last.role === e.role && last.part.type === "text" && last.part.text.startsWith(CUT_FRONT) ? 1 : null;
-  };
-  const take = (i: number, n: number): void => {
-    const e = entries[i]!;
-    const parts = flat.slice(end - n, end).map((x) => x.part);
-    end -= n;
-    const entry: ProjectedEntry = { index: i, place: places[i] ?? null, role: e.role, parts, offered: null };
-    out.push(entry);
-    const last = parts[parts.length - 1]!;
-    const file = fileOf(e);
-    if (file === null || n === 0) return;
-    const found = recordOf(e, file);
-    if (found === undefined || attachmentAt(e, last, found) !== "content") return;
-    const ref = refFor(file.id, last);
-    const kind = last.type === "image" ? "image" : last.type === "file" ? "pdf" : "text";
-    const off: Offered = { ref, attachmentId: file.id, kind, name: file.name, mime: found.mime };
-    entry.offered = off;
-    offered.set(ref, off);
-    refs.set(last, off);
-  };
-  let phase: "after" | "kept" | "pinned" = "after";
-  for (let i = entries.length - 1; i >= 0 && end > 0; i--) {
-    const e = entries[i]!;
-    if (e.text === "" && fileOf(e) === null) continue;
-    if (e.replay !== undefined || isAlbumEntry(e)) throw new Misaligned();
-    if (phase === "after") {
-      if (e.role !== "user") continue;
-      phase = "kept";
-      const n = whole(e) ?? cut(e);
-      if (n === null) throw new Misaligned();
-      take(i, n);
-      continue;
+  const texts = new Map<TurnPart, { labelled: boolean }>();
+  let at = 0;
+  for (const stamp of plan.context.stamps) {
+    const e = entries[stamp.at];
+    if (e === undefined || e.role !== stamp.role || e.replay !== undefined) throw new Misaligned();
+    for (const part of stamp.parts) {
+      const here = flat[at++];
+      if (here === undefined || here.part !== part || here.role !== stamp.role) throw new Misaligned();
     }
-    if (phase === "pinned" && e.pinned !== true) continue;
-    const n = whole(e) ?? (e.pinned === true ? cut(e) : null);
-    if (n !== null) take(i, n);
-    else if (e.pinned === true) throw new Misaligned();
-    else phase = "pinned";
+    const files: Offered[] = [];
+    for (const f of stamp.files) {
+      if (f.content === null) continue;
+      const found = e.source === undefined ? undefined : attachments.get(fileKey(e.source.seq, f.attachment.id));
+      if (found === undefined || !stamp.parts.includes(f.content)) throw new Misaligned();
+      const kind = f.content.type === "image" ? "image" : f.content.type === "file" ? "pdf" : "text";
+      const ref = refFor(f.attachment.id, f.content);
+      const off: Offered = { ref, attachmentId: f.attachment.id, kind, name: f.attachment.name, mime: found.mime };
+      files.push(off);
+      offered.set(ref, off);
+      refs.set(f.content, off);
+      if (kind === "text") texts.set(f.content, { labelled: f.labelled });
+    }
+    if (stamp.parts.length === 0) continue;
+    out.push({ index: stamp.at, place: places[stamp.at] ?? null, role: stamp.role, parts: stamp.parts, files, offered: !isAlbumEntry(e) && files.length === 1 ? files[0]! : null });
   }
-  if (end > 0) throw new Misaligned();
-  return { entries: out.reverse(), offered, refs };
+  if (at !== flat.length) throw new Misaligned();
+  return { entries: out, offered, refs, texts };
 }
 
 /**
@@ -303,7 +255,7 @@ function align(plan: PlanView): { entries: ProjectedEntry[]; offered: Map<string
  * it has none (`NO_TOOLS`: the first, the preamble's — a persona quoting it keeps it); absent, the system text is the plan's.
  */
 export function project(plan: PlanView, o: { tools?: string | null } = {}): Projection {
-  const { entries, offered, refs } = align(plan);
+  const { entries, offered, refs, texts } = align(plan);
   const at = o.tools == null ? -1 : plan.system.indexOf(NO_TOOLS);
   const system = at < 0 ? plan.system : plan.system.slice(0, at) + o.tools! + plan.system.slice(at + NO_TOOLS.length);
   return {
@@ -316,6 +268,7 @@ export function project(plan: PlanView, o: { tools?: string | null } = {}): Proj
     entries,
     offered,
     refs,
+    texts,
     loaded: { entries: plan.loaded.entries, places: plan.loaded.places },
   };
 }
@@ -344,10 +297,10 @@ function turnsOf(entries: readonly ProjectedEntry[]): ModelCall["messages"] {
   return out;
 }
 
-/** A text file's content as an offered part shows it (after its label's line): characters and UTF-8 bytes. */
-function fileUse(part: TurnPart, off: Offered): { chars: number; bytes: number } {
+/** A text file's content as an offered part shows it (after its label's line when the part starts with one): characters and UTF-8 bytes. */
+function fileUse(part: TurnPart, off: Offered, labelled: boolean): { chars: number; bytes: number } {
   const text = part.type === "text" ? part.text : "";
-  const content = text.slice(attachmentLabel({ name: off.name, image: false }).length + 1);
+  const content = labelled ? text.slice(attachmentLabel({ name: off.name, image: false }).length + 1) : text;
   return { chars: Array.from(content).length, bytes: Buffer.byteLength(content, "utf8") };
 }
 
@@ -365,8 +318,7 @@ export function renderEnvelope(
 ): Rendered {
   if (o.choice === "owner_words" && p.place !== "own" && !p.ownerWordsOnly) return { ok: false, reason: "owner_words" };
   const maxBytes = o.maxBytes ?? ENVELOPE_MAX_BYTES;
-  const files = new Set<TurnPart>();
-  for (const e of p.entries) if (e.offered?.kind === "text") files.add(e.parts[e.parts.length - 1]!);
+  const files = new Set<TurnPart>(p.texts.keys());
   const picked = askedOf(p, o.asked, files);
   if (!picked.ok) return { ok: false, reason: "asked_unseen", seqs: picked.missing };
   const sent = o.session.resume ? turnsOf(cutAt(p, o.session.upto).next) : p.messages;
@@ -391,7 +343,7 @@ export function renderEnvelope(
   const inline: InlineUse = { images: 0, chars: 0, bytes: 0 };
   for (const part of inSent) {
     if (asRef.has(part)) continue;
-    const use = fileUse(part, p.refs.get(part)!);
+    const use = fileUse(part, p.refs.get(part)!, p.texts.get(part)!.labelled);
     inline.chars += use.chars;
     inline.bytes += use.bytes;
   }
@@ -431,11 +383,18 @@ function askedOf(
     asked: picked.map((i) => {
       const e = entries[i]!;
       const shown = p.entries.find((x) => x.index === i);
-      const parts: RenderedPart[] =
-        shown === undefined
-          ? [...(e.text !== "" ? [{ type: "text" as const, text: e.text }] : []), ...(fileOf(e) ? [{ type: "text" as const, text: attachmentLabel(fileOf(e)!) }] : [])]
-          : renderTurns([{ role: shown.role, parts: shown.parts }], p.refs, files)[0]!.parts;
+      const parts: RenderedPart[] = shown === undefined ? byName(e) : renderTurns([{ role: shown.role, parts: shown.parts }], p.refs, files)[0]!.parts;
       return { place: places[i]!, parts };
     }),
   };
+}
+
+/**
+ * An entry the plan loaded but did not show, by name, in the order the plan writes one (runtime/context.ts `ContextPlan.build`): an
+ * album's lead, each file's label, then its quote and caption; a message with one file or none, its text and then its file's label.
+ */
+function byName(e: ContextEntry): RenderedPart[] {
+  const text = (t: string | undefined): RenderedPart[] => (t === undefined || t === "" ? [] : [{ type: "text", text: t }]);
+  const labels = filesOf(e).map((a): RenderedPart => ({ type: "text", text: attachmentLabel(a) }));
+  return isAlbumEntry(e) ? [...text(e.lead), ...labels, ...text(e.text)] : [...text(e.text), ...labels];
 }

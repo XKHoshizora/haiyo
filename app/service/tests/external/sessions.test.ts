@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { recordSession, startSession, type SessionKey } from "../../src/agents/external/sessions.ts";
 import { project, renderEnvelope, type PlanView } from "../../src/agents/external/view.ts";
 import type { LoadedContext } from "../../src/agents/context.ts";
-import type { ContextEntry } from "../../src/agents/runtime/context.ts";
+import type { ContextEntry, PlanStamp } from "../../src/agents/runtime/context.ts";
 import { NO_TOOLS } from "../../src/agents/runtime/prompt.ts";
-import type { ModelCall } from "../../src/models/gateway.ts";
+import type { ModelCall, TurnPart } from "../../src/models/gateway.ts";
 import { signUp } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { useApp } from "../helpers/harness.ts";
@@ -27,18 +27,22 @@ async function key(): Promise<SessionKey> {
 /** A plan of text entries only (no attachment: its turns are its entries, joined by side, as ContextPlan builds them). */
 function plan(entries: Array<[ContextEntry["role"], string, number]>, system = SYSTEM): PlanView {
   const messages: ModelCall["messages"] = [];
-  for (const [role, text] of entries) {
+  // The planner's stamps (runtime/context.ts `PlanStamp`): each entry, the very part of the turns it is.
+  const stamps: PlanStamp[] = [];
+  entries.forEach(([role, text], at) => {
+    const part: TurnPart = { type: "text", text };
     const last = messages[messages.length - 1];
-    if (last?.role === role) last.parts.push({ type: "text", text });
-    else messages.push({ role, parts: [{ type: "text", text }] });
-  }
+    if (last?.role === role) last.parts.push(part);
+    else messages.push({ role, parts: [part] });
+    stamps.push({ at, role, parts: [part], cut: false, files: [] });
+  });
   const loaded = {
     system: { text: system, rest: system, passage: "" },
     entries: entries.map(([role, text]) => ({ role, text, attachment: null })),
     places: entries.map(([, , place]) => place),
     attachments: new Map(),
   } as unknown as LoadedContext;
-  return { system, messages, mark: null, loaded, place: "own", mayAsk: false };
+  return { system, messages, mark: null, loaded, context: { stamps }, place: "own", mayAsk: false };
 }
 
 /** The run posted `text` exactly as the product wrote it, every file inline. */
