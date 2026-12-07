@@ -22,7 +22,7 @@ import type { Place } from "../../social/place.ts";
  *   refs, each serving its own; the same file shown alike in two runs has the same ref, so a session's prefix (§3.4, sessions.ts) is the same.
  * - `asked` (§2.3: "context is not narrowed; the ask is") repeats the entries of the seqs the run is asked to answer — its authorised seqs as
  *   the hub reads them — or, for an errand's run, its loader's instruction turn; the system text says only those are to be answered
- *   (`ASKED_ONLY`). An asked seq the plan did not load is never dropped silently: the envelope is refused (`asked_unseen`).
+ *   (`ASKED_ONLY`). An asked seq the plan did not load, or loaded and left out, is never dropped silently and never rebuilt from its row: the envelope is refused (`asked_unseen`).
  * - The owner's `context_choice` `owner_words` (§4.5, unconfined) is the one place context is narrowed, and planning narrows it: a plan
  *   outside the owner's own conversation that planning did not narrow (`ownerWordsOnly`) is refused (`owner_words`), never offered.
  *
@@ -351,8 +351,8 @@ export function renderEnvelope(
 }
 
 /**
- * `asked`'s entries: as shown when the plan shows them (an offered attachment by its ref), else as loaded (its attachment by name). `missing`:
- * asked seqs no loaded entry of a person's is at (for `"instruction"`, none at all) — never dropped silently.
+ * `asked`'s entries, as the plan shows them (an offered attachment by its ref). `missing`: asked seqs no loaded entry of a person's is
+ * at (for `"instruction"`, none at all), or whose entry the plan left out — never dropped silently, never rebuilt from the row.
  */
 function askedOf(
   p: Projection,
@@ -378,19 +378,23 @@ function askedOf(
     const missing = [...seqs].filter((s) => !found.has(s));
     if (missing.length > 0) return { ok: false, missing };
   }
+  // Written from the plan's stamps alone (review 2026-12-07 #15): an asked entry the plan loaded but left out (no room even for an
+  // album's lead and caption) is NOT rebuilt from its row — that would hand the connector a caption and file names the planner
+  // decided not to send. It is refused like one that was never loaded: never dropped silently, never restored.
+  const shownAt = new Map(p.entries.map((x) => [x.index, x]));
+  const unshown = picked.filter((i) => !shownAt.has(i)).map((i) => places[i]!);
+  if (unshown.length > 0) return { ok: false, missing: unshown };
   return {
     ok: true,
     asked: picked.map((i) => {
-      const e = entries[i]!;
-      const shown = p.entries.find((x) => x.index === i);
-      const parts: RenderedPart[] = shown === undefined ? byName(e) : renderTurns([{ role: shown.role, parts: shown.parts }], p.refs, files)[0]!.parts;
-      return { place: places[i]!, parts };
+      const shown = shownAt.get(i)!;
+      return { place: places[i]!, parts: renderTurns([{ role: shown.role, parts: shown.parts }], p.refs, files)[0]!.parts };
     }),
   };
 }
 
 /**
- * An entry the plan loaded but did not show, by name, in the order the plan writes one (runtime/context.ts `ContextPlan.build`): an
+ * An entry by name (an earlier page's, earlier.ts — never an `asked` one), in the order the plan writes one (runtime/context.ts `ContextPlan.build`): an
  * album's lead, each file's label, then its quote and caption; a message with one file or none, its text and then its file's label.
  */
 export function byName(e: ContextEntry): RenderedPart[] {

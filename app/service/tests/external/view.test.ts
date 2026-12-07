@@ -386,19 +386,15 @@ describe("an album is one turn, written from the plan's own stamps (wiring 2026-
     ]);
   });
 
-  it("an asked album the plan loaded but did not show is named file by file — never dropped, never refused", async () => {
+  it("an asked album the plan loaded but did not show is refused (asked_unseen) — never rebuilt from its row: `asked` is written from the plan's stamps alone (review #15)", async () => {
     const big = "字".repeat(4000);
     const v = await plan([album("旧的一组", [a1, a3], "阿青："), agent("收到"), user(big)], [1, 2, 3], [a1, a3], { budget: minimalTokens({ role: "user", text: big }) + 5 });
-    const out = renderEnvelope(project(v), { asked: [1, 3], session: fresh, choice: null });
+    // The plan left the album out whole (no room for its lead and caption): nothing of it — caption, names — may reach the connector.
+    expect(renderEnvelope(project(v), { asked: [1, 3], session: fresh, choice: null })).toEqual({ ok: false, reason: "asked_unseen", seqs: [1] });
+    const out = renderEnvelope(project(v), { asked: [3], session: fresh, choice: null });
     if (!out.ok) throw new Error(out.reason);
-    expect(out.envelope.history).toHaveLength(1);
-    expect(out.envelope.asked.map((x) => x.place)).toEqual([1, 3]);
-    expect(out.envelope.asked[0]!.parts).toEqual([
-      { type: "text", text: "阿青：" },
-      { type: "text", text: "[图片：正面.png]" },
-      { type: "text", text: "[图片：背面.png]" },
-      { type: "text", text: "旧的一组" },
-    ]);
+    expect(JSON.stringify(out.envelope)).not.toContain("旧的一组");
+    expect(JSON.stringify(out.envelope)).not.toContain("正面.png");
   });
 
   it("two files of one album with the same bytes are two refs, each its own", async () => {
