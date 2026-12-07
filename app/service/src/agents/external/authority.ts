@@ -155,6 +155,17 @@ export function partition(run: AskedRun, s: ExternalStanding): { run: Ask[]; wai
   return out;
 }
 
+/**
+ * The errands among `asks`' that Agent `agentId` was ASKED in — their target (slice A, A2; the errands page D4, ruling R2): an incoming
+ * errand's rows never become a 留言 (runs.ts `authoriseRows`, `leaveAsWaiting`, hub.ts `keyRefused`). Nothing read for rows of no errand.
+ */
+export async function incomingErrands(q: Queryable, agentId: string, asks: readonly Ask[]): Promise<Set<string>> {
+  const ids = [...new Set(asks.flatMap((a) => (a.errand === null ? [] : [a.errand.id])))];
+  if (ids.length === 0) return new Set();
+  const { rows } = await q.query<{ id: string }>("select id from errands where id = any($1::uuid[]) and target_id = $2", [ids, agentId]);
+  return new Set(rows.map((r) => r.id));
+}
+
 /** A call as the rules read it: its identity and whose message made it. */
 export interface CallIdentity {
   by: Caller;

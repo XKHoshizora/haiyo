@@ -945,15 +945,11 @@ export const runEnded = (async (
           if (settled) thread = settled.thread;
           break;
         }
-        // External Agents (design §4.2, wiring EI-11): an external run whose lease was lost after its product accepted it (`agent_lost`)
-        // has an UNKNOWN outcome — its product may have answered elsewhere — so it is never made again by itself. The turn stays owed (open,
-        // its side next, the thread's one retry untouched) and the thread idle (`idle_since`: no condition of the sweep takes up an idle
-        // thread; the far fuse still settles it); its owner's 重试 makes it again (`retryLostTurn`).
-        // (agents/external/sweep.ts `AgentErrorCode`: not in runtime/port.ts `RunErrorCode` yet — read as the string it is stored as.)
-        if (end.status === "failed" && (end.error as string) === "agent_lost") {
-          await t.query("update errands set idle_since = now() where id = $1", [e.id]);
-          break;
-        }
+        // External Agents (the errands page D4, slice A; correcting design §4.2 / wiring EI-11 for TURNS): an external turn lost after its
+        // product accepted it (`agent_lost`) goes by the rule below as any failed turn — queued once more, then that side unavailable — never
+        // left idle for its owner's 重试: a thread does not wait on an owner. Its product has only the site's tools and a stale attempt's post
+        // is fenced (§4.2), so the one cost of trying again is one more launch, counted by the key rule. (`retryLostTurn` stays for a turn
+        // left so before this rule.)
         const ownerSpoke = end.status === "cancelled" && end.error === "owner_spoke";
         const r = await again(ownerSpoke ? { free: true } : {});
         if (r === "spent") await lost();

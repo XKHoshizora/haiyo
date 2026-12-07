@@ -31,6 +31,7 @@ import {
   deferredAskOf,
   deferredAsksOf,
   externalChainNominal,
+  incomingErrands,
   interjectionAsk,
   leaveAsks,
   parseStanding,
@@ -2683,6 +2684,10 @@ export async function authoriseRows(
   const { wait } = split;
   if (wait.length > 0) {
     await leaveAsks(t, runId, wait.map((a) => a.seq));
+    // (Slice A, A2 — the errands page D4, ruling R2: the rows of an INCOMING errand's run that may not run now — its standing changed since
+    // they were written — leave it and become no 留言: none for its owner, no receipt to the asker. The run ends unauthorised and the
+    // errand goes by the engine's rule. An external initiator's late report keeps design §2.3's 留言.)
+    if ((await incomingErrands(t, row.agent_id, wait)).size > 0) return split;
     await leaveWaiting(
       t,
       config,

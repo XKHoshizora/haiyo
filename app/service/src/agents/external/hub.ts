@@ -9,7 +9,7 @@ import { TOOL_MATERIAL } from "../runtime/prompt.ts";
 import type { DbAgentPort } from "../port-impl.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { microToUsd, othersBudgetMicro, usdToMicro } from "../../metering/others.ts";
-import { asksOf, launchBillingOf, type WaitingNotice, type WithExternal } from "./authority.ts";
+import { asksOf, incomingErrands, launchBillingOf, type WaitingNotice, type WithExternal } from "./authority.ts";
 import { CHECK_FAILURES, CLOSE_REVOKED, type CancelReason, type HubControl, type IssueToken, type LaunchReport, type RenderRun, type RunOfferFrame } from "./contracts.ts";
 import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, type Product } from "./kind.ts";
@@ -660,7 +660,10 @@ export class ExternalHub implements HubControl {
   private async keyRefused(s: Session, ref: RunRef, run: RunTicket, fence: (q: Queryable) => Promise<RunTicket | null>): Promise<void> {
     const asks = (await asksOf(this.deps.db, [run.id])).get(run.id) ?? [];
     const strangers = asks.some((a) => a.kind === "key");
-    const end: RunEnd = strangers && asks.every((a) => a.kind === "key") ? { status: "cancelled" } : KEY_REFUSED;
+    // (Slice A, A2: an INCOMING errand's run never becomes a 留言 — `leaveAsWaiting` keeps its rows — so it fails `key_refused` and the
+    // errand goes by the engine's rule: the turn queued once more, then that side unavailable.)
+    const incoming = (await incomingErrands(this.deps.db, run.agentId, asks)).size > 0;
+    const end: RunEnd = strangers && !incoming && asks.every((a) => a.kind === "key") ? { status: "cancelled" } : KEY_REFUSED;
     const notices: WaitingNotice[] = [];
     const seam = this.deps.config.external;
     // A refused key spent nothing (D6: no model turn, by its signature): its cost is 0 whatever the frame said, so the end never counts
