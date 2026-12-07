@@ -16,8 +16,9 @@ import { openSocket as realOpen, type OpenSocket, type WsSocket } from "./ws.ts"
  *  - Heartbeat every 15 s, each acknowledged; `run.cancel`, `run.stale` (or an ack naming the offer stale) kill the product's process tree.
  *    THE LOCAL CANCEL: no acknowledgement for 30 s → every product killed (before the site's 45 s lease ends) and the socket, evidently
  *    dead, given up and replaced.
- *  - An answer finished while no socket was up is held until the next socket's heartbeat has moved its run (then sent) or found it stale
- *    (then dropped).
+ *  - A finished answer is KEPT until the site answers it `run.done` or `run.stale` — sent at once on a ready socket, and (re)sent on a
+ *    later socket once its heartbeat has moved the run there (a socket lost before the site's answer loses no paid reply); a stale run's
+ *    answer is dropped.
  *  - Closed 4409 (another window of this key took over), 4401 (the connection is no longer one: 断开, re-paired elsewhere), 4426 (too old):
  *    every product killed, no reconnect. Otherwise reconnect 1 s doubling to 60 s, ±20 % jitter.
  *
@@ -108,8 +109,12 @@ export class ConnectorClient {
   protected readonly running = new Map<string, Running>();
   /** offerId → accept sent, `run.accepted` not yet seen: the product is NOT started for these. */
   protected readonly pending = new Map<string, { runId: string; attempt: number; offer: RunOffer }>();
-  /** offerId → an answer finished while no socket was up. */
-  protected readonly unsent = new Map<string, Frame>();
+  /**
+   * offerId → a finished run's answer (`run.result` / `run.failed`), KEPT until the site acknowledges it with `run.done` or a definitive
+   * `run.stale` (review #23: a frame written to a socket that dies before the site's answer is not delivered). `sentOn`: the socket it was
+   * last written to — resent only on another one, once that socket's heartbeat has moved the run to it.
+   */
+  protected readonly results = new Map<string, { frame: Frame; sentOn: WsSocket | null }>();
   /** runId → the newest attempt offered here, and when (the attempt fence). */
   protected readonly seen = new Map<string, { attempt: number; at: number }>();
   /** The site's clock minus ours, from the hello (an offer's deadline is the site's time). */
@@ -237,7 +242,7 @@ export class ConnectorClient {
       case "run.done":
         if (typeof f.offerId === "string") {
           this.running.delete(f.offerId);
-          this.unsent.delete(f.offerId);
+          this.results.delete(f.offerId);
           this.emit({ type: "run.done", offerId: f.offerId });
         }
         return;
@@ -320,20 +325,25 @@ export class ConnectorClient {
     const ref = { offerId, runId: entry.runId, attempt: entry.attempt };
     const frame: Frame = end.ok ? { type: "run.result", ...ref, text: end.text, truncated: end.truncated } : { type: "run.failed", ...ref, code: end.code };
     this.emit({ type: end.ok ? "answered" : "run_failed", offerId, ...(end.ok ? {} : { code: end.code }) });
-    if (this.socket && this.ready) {
-      this.send(frame);
-      this.emit({ type: "result_sent", offerId });
-    } else {
-      this.unsent.set(offerId, frame);
-      this.emit({ type: "result_held", offerId });
-    }
+    const kept = { frame, sentOn: null as WsSocket | null };
+    this.results.set(offerId, kept);
+    if (this.socket && this.ready) this.sendResult(offerId, kept);
+    else this.emit({ type: "result_held", offerId });
+  }
+
+  /** Writes a kept answer on the current socket (it stays kept until `run.done` / `run.stale`). */
+  protected sendResult(offerId: string, kept: { frame: Frame; sentOn: WsSocket | null }): void {
+    const s = this.socket;
+    if (s === null || !this.send(kept.frame)) return void this.emit({ type: "result_held", offerId });
+    kept.sentOn = s;
+    this.emit({ type: "result_sent", offerId });
   }
 
   /** `run.cancel` / `run.stale` for an offer: forgotten if pending, killed if running. */
   protected onStale(offerId: unknown, why: "stale" | "cancel", reason?: string): void {
     if (typeof offerId !== "string") return;
     this.pending.delete(offerId);
-    this.unsent.delete(offerId);
+    this.results.delete(offerId);
     const r = this.running.get(offerId);
     if (!r) return;
     this.running.delete(offerId);
@@ -348,12 +358,9 @@ export class ConnectorClient {
     for (const offerId of stale) this.onStale(offerId, "stale");
     for (const { offerId } of runs) {
       if (typeof offerId !== "string") continue;
-      const held = this.unsent.get(offerId);
-      if (held) {
-        this.unsent.delete(offerId);
-        this.send(held);
-        this.emit({ type: "result_sent", offerId });
-      }
+      // The run is on THIS socket now: its answer, unless already written here, is (re)sent — the site's fence takes it on this socket only.
+      const kept = this.results.get(offerId);
+      if (kept && kept.sentOn !== this.socket) this.sendResult(offerId, kept);
     }
     this.emit({ type: "ack", runs: runs.length, stale: stale.length });
   }
@@ -412,7 +419,7 @@ export class ConnectorClient {
   protected killAll(why: KillWhy): void {
     for (const r of this.running.values()) r.handle?.kill(why);
     this.running.clear();
-    this.unsent.clear();
+    this.results.clear();
     this.pending.clear();
   }
 

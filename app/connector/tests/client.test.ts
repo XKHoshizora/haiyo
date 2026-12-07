@@ -247,6 +247,53 @@ describe("the client", () => {
     client.stop();
   });
 
+  it("a result SENT but not acknowledged is kept: lost with its socket, it is resent once the next socket's ack moved the run — once; run.done or run.stale forgets it (review #23)", async () => {
+    const { client, links, clock, product } = setup();
+    await client.start();
+    const a = links[0]!;
+    await handshake(a, clock, 1);
+    const accepted = async (l: Link, n: number) => {
+      const o = offer(clock, n);
+      l.deliver(o);
+      await tick();
+      l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: "x" });
+      await tick();
+      return o;
+    };
+    const o1 = await accepted(a, 1);
+    const o2 = await accepted(a, 2);
+    product.finish(o1.runId, { ok: true, text: "PAID-1", truncated: false });
+    product.finish(o2.runId, { ok: true, text: "PAID-2", truncated: false });
+    await tick();
+    const result = (o: typeof o1, text: string) => ({ type: "run.result", offerId: o.offerId, runId: o.runId, attempt: 1, text, truncated: false });
+    assert.deepEqual(a.sent.filter((f) => f.type === "run.result"), [result(o1, "PAID-1"), result(o2, "PAID-2")]);
+    // The same socket's next acks resend nothing (the site has it, or will answer it).
+    a.deliver({ type: "heartbeat.ack", runs: [{ offerId: o1.offerId, leaseUntil: "x" }, { offerId: o2.offerId, leaseUntil: "x" }], stale: [] });
+    await tick();
+    assert.equal(a.sent.filter((f) => f.type === "run.result").length, 2);
+    // The socket drops before either is acknowledged.
+    a.drop();
+    await tick();
+    clock.advance(1_300);
+    await tick();
+    const b = links[1]!;
+    await handshake(b, clock, 2);
+    assert.deepEqual(b.sent.at(-1), { type: "heartbeat", runs: [o1, o2].map((o) => ({ offerId: o.offerId, runId: o.runId, attempt: 1 })) });
+    assert.ok(!b.types().includes("run.result"), "not before the ack moved it");
+    b.deliver({ type: "heartbeat.ack", runs: [{ offerId: o1.offerId, leaseUntil: "x" }], stale: [o2.offerId] });
+    await tick();
+    assert.deepEqual(b.sent.filter((f) => f.type === "run.result"), [result(o1, "PAID-1")], "resent once; the stale one forgotten");
+    b.deliver({ type: "heartbeat.ack", runs: [{ offerId: o1.offerId, leaseUntil: "x" }], stale: [] });
+    await tick();
+    assert.equal(b.sent.filter((f) => f.type === "run.result").length, 1, "not again on the same socket");
+    b.deliver({ type: "run.done", offerId: o1.offerId, outcome: "done" });
+    await tick();
+    assert.equal(client.runs, 0);
+    client.heartbeat();
+    assert.deepEqual(b.sent.at(-1), { type: "heartbeat", runs: [] });
+    client.stop();
+  });
+
   it("run.cancel and run.stale kill the product; an ack naming it stale kills it; no ack for 30 s kills it and replaces the socket", async () => {
     const { client, links, clock, product } = setup();
     await client.start();
