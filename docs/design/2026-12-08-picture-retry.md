@@ -17,14 +17,17 @@ Owner's decision, 2026-12-08: the failed card's own 「重新生成」 is used. 
    check, site fuse, breaker, time), captured with its own reply's message. The earlier record is never touched.
 3. **Who.** Only the Agent's owner: the tool draws only for a message the owner wrote, so the one who asked is the owner. The route is
    the owner's (404 for anyone else, as 重试); the page gives the card a button only for the owner (`onRetry`), never for others.
-4. **When.** After a reply whose note is `not_made` or `unavailable`, which is the latest attempt for `T` (no later reply drew for `T`),
-   whose latest record is not `refused`, `stored`, `captured` or open. Not after `refused`, `vault`, `no_points` (400). Never two
+4. **When.** After a reply whose note is `not_made` or `unavailable` and that names `T` (`pictureFor`; a card stored before has no
+   button), which is the latest attempt for `T` — no later reply for `T` shows a card (its picture or a failed card; one that drew nothing,
+   points short or a description held back, leaves this card the one to press, on the page and at the route alike) — and whose latest
+   record is not `refused`, `stored`, `captured` or open. Not after `refused`, `vault`, `no_points` (400). Never two
    attempts in flight: a queued or running reply of the Agent there refuses the press (409 `busy_run`), and the key refuses a second
    `n + 1`. No numeric cap: each press is one paid attempt; the owner's points bound it.
-5. **Checks** (in `retryRun`'s order, same codes): the conversation's row and the Agent's (404 / `agent_deleted` / `agent_paused`),
-   `busy_run`, the reply and its note (400 `invalid_request`), a later attempt or a record that may not be redrawn (409
-   `nothing_to_retry`), the model's route (409 `model_gone`), the owner's own-lane rate (429). Admission of the run itself is the
-   ordinary one (it runs as any reply: points, limits, model).
+5. **Checks** (in `retryRun`'s order, same codes): the conversation's row and the Agent's, its standing with it (404 for an external
+   Agent / `agent_deleted` / `agent_paused`), `busy_run`, the reply and its note (400 `invalid_request`), a later attempt or a record that
+   may not be redrawn (409 `nothing_to_retry`), the model's route (409 `model_gone`), whether its reply could draw now — the port's
+   reads for its offer and its drawing (409 `pictures_off`, `model_cannot_draw`, `pictures_unavailable`) — and the owner's own-lane
+   rate (429). Admission of the run itself is the ordinary one (it runs as any reply: points, limits, model).
 6. **Where a second charge or a free picture cannot arise.** A record is charged once, at capture, exactly what it reserved
    (`image_generations_charge`; the state leaves `stored` under its row lock). A new attempt is a new record with its own reservation
    and capture. A redraw never follows a stored or captured picture (route and tool both refuse). An attempt that stores nothing
