@@ -6,6 +6,7 @@ import { CLOSE } from "./protocol/frames.ts";
 import { KeyNotPrivate, keyStore, newKey, publicKeyOf, type KeyStore, type StoredKey } from "./protocol/key.ts";
 import { claimPairing, osOf, PAIRING_CODE, waitForConfirmation } from "./protocol/pairing.ts";
 import { defaultRoot, prepareRoot, removeLeftovers, removeRootIfEmpty } from "./runroot.ts";
+import { apiKeyStore, type ApiKeyStore } from "./apikey.ts";
 import { readHidden, takeApiKey, windowKey, type Hidden } from "./secret.ts";
 
 /**
@@ -32,19 +33,27 @@ export interface MainIo {
   /** The owner's paste at `prompt`, nothing of it shown (secret.ts `readHidden`): typed, a terminal that cannot hide it, or Ctrl+C. */
   askKey(prompt: string): Promise<Hidden>;
   store: KeyStore;
+  /** Where this computer remembers the owner's API key (K7: the system's own protected store, or none). */
+  apiKeys: ApiKeyStore;
   platform: NodeJS.Platform;
   findClaude(): Binary | null;
   /**
    * Stays connected (each key its own connection) until the window closes or every connection ends; the program's exit code. `apiKey`: the
-   * owner's Anthropic API key this window holds (null: none) — handed to the key launch alone.
+   * owner's Anthropic API key this window holds (null: none) — handed to the key launch alone; `remember`: a key the owner typed, to be
+   * remembered once a launch on it is accepted (`keyKeeper`).
    */
-  connect(o: { site: string; keys: StoredKey[]; binary: Binary; model: string; apiKey: string | null }): Promise<number>;
+  connect(o: { site: string; keys: StoredKey[]; binary: Binary; model: string; apiKey: string | null; remember: boolean }): Promise<number>;
   pollEveryMs?: number;
 }
 
 const SAY = {
   usage: "用法：haiyo-connect --site <Haiyo 网址> --code <连接码> [--key]。请复制 Haiyo 网页上给出的那一行，原样运行。",
-  askKey: "请粘贴你的 Anthropic API key，然后按回车（输入时不显示，不会保存）：",
+  askKey: "请粘贴你的 Anthropic API key，然后按回车（输入时不显示）：",
+  /** K7: what this computer remembered is used, where it is and how to remove it. */
+  keyRemembered: (where: string) => `使用这台电脑上保存的 Anthropic API key（${where}）。要删除它，把这一行里的 --key 换成 --forget-key 运行一次。`,
+  keySaved: (where: string) => `这个 API key 回复成功了，已经${where}。下次运行这一行不用再粘贴；要删除它，把这一行里的 --key 换成 --forget-key 运行一次。`,
+  keyNotKept: "这台电脑上没有能加密保存 key 的地方，所以没有保存它；下次运行这一行还要再粘贴一次。",
+  keyForgotten: "已删除这台电脑上为这个 Haiyo 保存的 API key。以后要用 key，运行带 --key 的那一行，再粘贴一次。",
   keyFromEnv: "这个窗口里已经设置了 ANTHROPIC_API_KEY，就用它回复别人（不会保存）。",
   noKey: "没有输入 key：这个窗口不用 key，别人找你的 Agent 会先变成给你的留言。要用 key，关掉这个窗口，再运行那一行。",
   cannotHide:
@@ -82,13 +91,15 @@ function siteOf(raw: string | undefined): string | null {
   }
 }
 
-function parse(argv: string[]): { site?: string; code?: string; model?: string; key?: boolean } | null {
-  const o: { site?: string; code?: string; model?: string; key?: boolean } = {};
+function parse(argv: string[]): { site?: string; code?: string; model?: string; key?: boolean; forgetKey?: boolean } | null {
+  const o: { site?: string; code?: string; model?: string; key?: boolean; forgetKey?: boolean } = {};
   for (let i = 0; i < argv.length; i += 2) {
     // `--key` alone: this window answers others on the owner's own key (no value: the key is never typed on a command line).
-    if (argv[i] === "--key") {
-      if (o.key === true) return null;
-      o.key = true;
+    // `--forget-key` alone (K7): what this computer remembers for the site is deleted, and nothing else is done.
+    if (argv[i] === "--key" || argv[i] === "--forget-key") {
+      const flag = argv[i] === "--key" ? "key" : "forgetKey";
+      if (o[flag] === true) return null;
+      o[flag] = true;
       i -= 1;
       continue;
     }
@@ -106,17 +117,19 @@ function parse(argv: string[]): { site?: string; code?: string; model?: string; 
  * The key this window will hold (key billing D1, F8, F9): the window's own `ANTHROPIC_API_KEY` (not asked; said so only with `--key`, the
  * line of a key Agent — never to the owner of a subscription Agent whose window happens to have one), else — `--key` — the owner's paste,
  * nothing of it shown; an empty paste is none (said so). A terminal that cannot hide what is typed: said, nothing connected (exit 1).
- * Ctrl+C at the prompt: the program stops (exit 130), never connected without the key it asked for. Never printed, never kept.
+ * Ctrl+C at the prompt: the program stops (exit 130), never connected without the key it asked for. Never printed; with `--key` the key this
+ * computer remembers is used without asking (K7), and a typed one goes to the window to be remembered once a launch on it is accepted.
  */
-async function apiKeyOf(io: MainIo, fromEnv: string | null, wanted: boolean): Promise<{ key: string | null } | { exit: number }> {
-  const got = await windowKey({ fromEnv, wanted, ask: () => io.askKey(SAY.askKey) });
+async function apiKeyOf(io: MainIo, site: string, fromEnv: string | null, wanted: boolean): Promise<{ key: string | null; remember: boolean } | { exit: number }> {
+  const got = await windowKey({ fromEnv, wanted, ask: () => io.askKey(SAY.askKey), source: { remembered: () => io.apiKeys.load(site) } });
   if ("stop" in got) {
     if (got.stop === "cannot_hide") return io.print(SAY.cannotHide), { exit: 1 };
     return io.print(ON_LINE.stopped), { exit: 130 };
   }
-  if (fromEnv !== null && wanted) io.print(SAY.keyFromEnv);
+  if (got.from === "env" && wanted) io.print(SAY.keyFromEnv);
+  else if (got.from === "remembered") io.print(SAY.keyRemembered(io.apiKeys.where ?? ""));
   else if (wanted && got.key === null) io.print(SAY.noKey);
-  return got;
+  return { key: got.key, remember: got.from === "typed" };
 }
 
 export async function main(argv: string[], io: MainIo): Promise<number> {
@@ -126,6 +139,12 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   if (args === null || args.site === undefined) return io.print(SAY.usage), 2;
   const site = siteOf(args.site);
   if (site === null) return io.print(SAY.badSite), 2;
+  // (K7) Forgetting the remembered key is all this line does.
+  if (args.forgetKey === true) {
+    if (args.key === true || args.code !== undefined) return io.print(SAY.usage), 2;
+    io.apiKeys.forget(site);
+    return io.print(SAY.keyForgotten), 0;
+  }
   if (args.code !== undefined && !PAIRING_CODE.test(args.code)) return io.print(SAY.badCode), 2;
   // An explicit model that is not a model name is refused, never replaced: another model is another price (review #33).
   if (args.model !== undefined && !MODEL.test(args.model)) return io.print(SAY.badModel), 2;
@@ -137,9 +156,9 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
     // Every Agent paired on this computer with this site (one key per connection — review #5): all of them come back online.
     const keys = io.store.load(site);
     if (keys.length === 0) return io.print(SAY.notPaired), 1;
-    const held = await apiKeyOf(io, fromEnv, args.key === true);
+    const held = await apiKeyOf(io, site, fromEnv, args.key === true);
     if ("exit" in held) return held.exit;
-    return io.connect({ site, keys, binary, model, apiKey: held.key });
+    return io.connect({ site, keys, binary, model, apiKey: held.key, remember: held.remember });
   }
 
   const code = args.code;
@@ -163,9 +182,9 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   }
   io.print(SAY.confirmed);
   // Only the key just paired: an Agent paired earlier may be online in another window (connecting it here would take it over).
-  const held = await apiKeyOf(io, fromEnv, args.key === true);
+  const held = await apiKeyOf(io, site, fromEnv, args.key === true);
   if ("exit" in held) return held.exit;
-  return io.connect({ site, keys: [key], binary, model, apiKey: held.key });
+  return io.connect({ site, keys: [key], binary, model, apiKey: held.key, remember: held.remember });
 }
 
 const ON_LINE = {
@@ -177,7 +196,7 @@ const ON_LINE = {
   tooOld: "这个 haiyo-connect 版本太旧了，请换成新版本再运行。",
   selfCheck: "Claude Code 的启动检查没有通过，这次没有回复，消息也没有交给 Claude Code。请确认 Claude Code 是正常安装的版本。",
   keyRefused:
-    "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。换好 key 后，关掉这个窗口，再运行那一行。",
+    "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的 key 已删除。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。",
   stopped: "已停止，你的 Agent 现在不在线。",
   killFailed:
     "有一次回复用到的 Claude Code 进程没能确认全部结束。请打开任务管理器（Mac 上是活动监视器），结束名为 claude 的进程；之后 Agent 照常工作。",
@@ -196,6 +215,32 @@ const ON_LINE = {
 export const LEFTOVER_AFTER_MS = 3 * REPLY_MS;
 
 /**
+ * What the window does with its key as its runs end (K7): a key the owner typed is remembered after the FIRST launch on it the product
+ * accepted (an answer whose launch was on the key) — never one that was not — said with where it is kept, or that nothing here can keep it
+ * protected; a refused key is forgotten at once (the next start asks again); and when this computer's last connection to the site is
+ * revoked, the remembered key goes too — a computer no longer connected keeps nothing.
+ */
+export function keyKeeper(o: { site: string; apiKeys: ApiKeyStore; key: string | null; remember: boolean; print: (l: string) => void }) {
+  let pending = o.remember ? o.key : null;
+  return {
+    onEvent(e: ClientEvent): void {
+      if (e.type === "answered" && e.seen === "key" && pending !== null) {
+        const saved = o.apiKeys.where !== null && o.apiKeys.save(o.site, pending);
+        pending = null;
+        o.print(saved ? SAY.keySaved(o.apiKeys.where!) : SAY.keyNotKept);
+      } else if (e.type === "run_failed" && e.code === "key_refused") {
+        pending = null;
+        o.apiKeys.forget(o.site);
+      }
+    },
+    lastConnectionGone(): void {
+      pending = null;
+      o.apiKeys.forget(o.site);
+    },
+  };
+}
+
+/**
  * The window's start once it knows its key (key billing F7): whether this computer's product has a login is asked only when the window
  * holds a key (without one every run is on the login anyway), and the connections start only if the program was not stopped meanwhile —
  * Ctrl+C during that question never connects afterwards. Whether they started.
@@ -207,14 +252,20 @@ export async function beginWindow(o: { apiKey: string | null; probe: () => Promi
   return true;
 }
 
-export function connectForReal(print: (l: string) => void, store?: Pick<KeyStore, "forget">, root: string = defaultRoot()): MainIo["connect"] {
-  return ({ site, keys, binary, model, apiKey }) =>
+export function connectForReal(
+  print: (l: string) => void,
+  store?: Pick<KeyStore, "forget" | "load">,
+  root: string = defaultRoot(),
+  apiKeys: ApiKeyStore = apiKeyStore(),
+): MainIo["connect"] {
+  return ({ site, keys, binary, model, apiKey, remember }) =>
     new Promise<number>((resolve) => {
       const u = new URL(site);
       const url = `${u.protocol === "https:" ? "wss:" : "ws:"}//${u.host}/api/connector/ws`;
       // (R8, F7) An earlier window's leftovers, only under a root made safe first (this user's alone, outside any git work tree).
       if (prepareRoot(root) === null) removeLeftovers(root, LEFTOVER_AFTER_MS);
       const product = new ClaudeProduct({ binary, root, site, model, apiKey });
+      const keeper = keyKeeper({ site, apiKeys, key: apiKey, remember, print });
       const end = (code: number): void => {
         removeRootIfEmpty(root);
         resolve(code);
@@ -232,6 +283,7 @@ export function connectForReal(print: (l: string) => void, store?: Pick<KeyStore
           // (Key billing D4) Whether this window holds the owner's key — presence only.
           capabilities: { ...CAPABILITIES, key: apiKey !== null },
           onEvent: (e: ClientEvent) => {
+            keeper.onEvent(e);
             if (e.type === "ready") {
               if (!everReady) print(ON_LINE.ready);
               else if (away) print(ON_LINE.back);
@@ -253,6 +305,8 @@ export function connectForReal(print: (l: string) => void, store?: Pick<KeyStore
               if (e.code === CLOSE.unauthenticated) {
                 try {
                   store?.forget(site, key.connectionId);
+                  // (K7) This computer's last connection to the site gone: the remembered API key goes too.
+                  if (store !== undefined && store.load(site).length === 0) keeper.lastConnectionGone();
                 } catch {
                   /* a key that could not be removed is only a dead key */
                 }
@@ -291,11 +345,13 @@ export async function run(argv: string[]): Promise<number> {
   const print = (l: string): void => void process.stdout.write(`${l}\n`);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const store = keyStore();
+  const apiKeys = apiKeyStore();
   try {
     return await main(argv, {
       print,
       ask: (q) => rl.question(q),
       takeKey: () => fromEnv,
+      apiKeys,
       askKey: (prompt) => {
         // The line reader would echo what is typed: closed first, the key read raw.
         rl.close();
@@ -306,7 +362,7 @@ export async function run(argv: string[]): Promise<number> {
       findClaude: () => findClaude(),
       connect: (o) => {
         rl.close();
-        return connectForReal(print, store)(o);
+        return connectForReal(print, store, defaultRoot(), apiKeys)(o);
       },
     });
   } finally {

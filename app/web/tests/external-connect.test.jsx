@@ -459,6 +459,9 @@ describe("Claude Code on its owner's API key (key billing, once the site offers 
     fireEvent.click(within(page()).getByLabelText(/我自己的 Anthropic API key/));
     await flush();
     expect(text()).toContain(CONNECT_COPY.keyRun("Anthropic"));
+    // (K7) Remembered after the first reply that went through, where only the owner's account can read it; never "never saved".
+    expect(CONNECT_COPY.keyRun("Anthropic")).toContain("只有你的账户能读");
+    expect(text()).not.toContain("不保存");
     expect(page().querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND());
     press("下一步");
     await until(() => expect(text()).toContain("能回复谁"));

@@ -1,11 +1,12 @@
 /**
  * THE OWNER'S ANTHROPIC API KEY in this window (docs/design/2026-12-08-external-key-billing.md D1): held in this process's memory only,
- * handed to the key launch's environment and to nothing else — never argv, a file, the key store, a frame, an event or a log, never another
- * child (`icacls`, `taskkill`, `claude auth status`, the subscription launch). Nothing of it is stored in this pass.
+ * handed to the key launch's environment and to nothing else — never argv, a plain file, the pairing key's store, a frame, an event or a
+ * log, never another child (`icacls`, `taskkill`, `claude auth status`, the subscription launch) — but the system's own protected store
+ * that remembers it (K7, apikey.ts: its helper gets it on stdin only).
  *
- * Where it comes from, in this order: `ANTHROPIC_API_KEY` already in the window's environment (used without asking); a remembered key
- * (`KeySource.remembered` — the one seam for remembering it across restarts, which this pass does not: whether to is the owner's question);
- * else, when the line carries `--key`, the owner's paste at a prompt that shows nothing of what is typed.
+ * Where it comes from, in this order: `ANTHROPIC_API_KEY` already in the window's environment (used without asking, never remembered);
+ * with `--key`, the key this computer remembers for the site (K7: apikey.ts, the system's own protected store), else the owner's paste at
+ * a prompt that shows nothing of what is typed — remembered only once a launch on it was accepted (main.ts `keyKeeper`).
  */
 const ENV_KEY = "ANTHROPIC_API_KEY";
 
@@ -24,7 +25,7 @@ export function takeApiKey(env: NodeJS.ProcessEnv = process.env): string | null 
   return key;
 }
 
-/** Where a key may be remembered (none in this pass). */
+/** Where a key may be remembered (K7: apikey.ts `ApiKeyStore.load` for the site). */
 export interface KeySource {
   remembered(): string | null;
 }
@@ -34,24 +35,24 @@ export const NOTHING_REMEMBERED: KeySource = { remembered: () => null };
 export type Hidden = { kind: "typed"; value: string } | { kind: "cannot_hide" } | { kind: "stopped" };
 
 /**
- * The key this window holds: the environment's (already taken out of it: `fromEnv`), else a remembered one, else — `wanted` (`--key`) — the
- * owner's answer at `ask`; an empty answer is no key. `stop`: the owner stopped the program at the prompt (Ctrl+C), or this terminal cannot
- * hide what is typed — never a window connected without the key it was asked for by mistake.
+ * The key this window holds, and where from (`from`): the environment's (already taken out of it: `fromEnv`); else — `wanted` (`--key`) —
+ * the one this computer remembers, else the owner's answer at `ask`; an empty answer is no key. `stop`: the owner stopped the program at
+ * the prompt (Ctrl+C), or this terminal cannot hide what is typed — never a window connected without the key it was asked for by mistake.
  */
 export async function windowKey(o: {
   fromEnv: string | null;
   wanted: boolean;
   ask: () => Promise<Hidden>;
   source?: KeySource;
-}): Promise<{ key: string | null } | { stop: "cannot_hide" | "stopped" }> {
-  if (o.fromEnv !== null) return { key: o.fromEnv };
+}): Promise<{ key: string | null; from: "env" | "remembered" | "typed" | null } | { stop: "cannot_hide" | "stopped" }> {
+  if (o.fromEnv !== null) return { key: o.fromEnv, from: "env" };
+  if (!o.wanted) return { key: null, from: null };
   const kept = (o.source ?? NOTHING_REMEMBERED).remembered();
-  if (kept !== null && kept.trim() !== "") return { key: kept.trim() };
-  if (!o.wanted) return { key: null };
+  if (kept !== null && kept.trim() !== "") return { key: kept.trim(), from: "remembered" };
   const typed = await o.ask();
   if (typed.kind !== "typed") return { stop: typed.kind };
   const key = typed.value.trim();
-  return { key: key === "" ? null : key };
+  return key === "" ? { key: null, from: null } : { key, from: "typed" };
 }
 
 /** A terminal's input as `readHidden` uses it (process.stdin, or a test's stand-in). */

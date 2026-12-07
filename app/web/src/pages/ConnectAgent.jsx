@@ -40,10 +40,13 @@ export const CONNECT_COMMAND = (code, origin = window.location.origin) => `${CON
 /** The line that brings a paired computer back online (main.ts: without `--code` it connects with the key kept for that site). */
 export const CONNECT_RESTART_COMMAND = (origin = window.location.origin) => `${CONNECTOR_BIN} --site ${origin}`;
 /**
- * The same line for an Agent on its owner's own API key (docs/design/2026-12-08-external-key-billing.md D1): `--key` — the window asks for
- * the key, nothing of it shown, and keeps it in that window only. The key itself is never on a line.
+ * The same line for an Agent on its owner's own API key (docs/design/2026-12-08-external-key-billing.md D1, K7): `--key` — the window uses
+ * the key this computer remembers, else asks for it, nothing of it shown, and remembers it once a reply on it went through. The key itself is
+ * never on a line.
  */
 export const CONNECT_KEY_COMMAND = (origin = window.location.origin) => `${CONNECT_RESTART_COMMAND(origin)} --key`;
+/** The line that deletes the key this computer remembers for this site (K7: `--forget-key`, and nothing else). */
+export const CONNECT_FORGET_COMMAND = (origin = window.location.origin) => `${CONNECT_RESTART_COMMAND(origin)} --forget-key`;
 
 /**
  * What each product is, beside what the site offers of it: `processor`, who reads what it is given (§8.3's {公司}); `vendor`, whose
@@ -78,9 +81,11 @@ const osLabel = (os) => OS_LABELS[os] ?? os;
  */
 /** How the computer's window is stopped, said the same wherever the card asks for it (F9). */
 const STOP_WINDOW = "在电脑上运行那一行的窗口里按 Ctrl+C 停下";
-/** What the line with `--key` does, said after it. */
+/** Where the computer keeps the key it remembers (K7), in words for anyone: per system, as the window says it. */
+const KEPT_WHERE = `加密保存在这台电脑上（Windows 用你的 Windows 账户加密，Mac 存在系统钥匙串里），只有你的账户能读，${PRODUCT_NAME} 看不到`;
+/** What the line with `--key` does, said after it (K7: remembered after the first reply that went through on it). */
 const keyAsked = (vendor) =>
-  `运行后会请你粘贴 ${vendor} API key（输入时不显示）。key 只留在那个窗口里，关掉窗口就没了；${PRODUCT_NAME} 和 haiyo-connect 都不保存这个 key。`;
+  `运行后会请你粘贴 ${vendor} API key（输入时不显示）。第一次用这个 key 回复成功后，这个 key 会${KEPT_WHERE}；以后运行这一行不用再粘贴。`;
 
 export const CONNECT_COPY = Object.freeze({
   entry: "连接我自己的 Agent",
@@ -133,7 +138,9 @@ export const CONNECT_COPY = Object.freeze({
   keyStart: (vendor) => `在电脑上打开终端，进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），运行下面这一行。${keyAsked(vendor)}`,
   /** The key the window holds was refused (D6), on the test step and on the 连接 card: no 重试 — the key is what to change. */
   keyRefused: (agent, vendor) =>
-    `${vendor} 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），别人找 ${agent} 会先给你留言。要换 key：${STOP_WINDOW}，再运行下面那一行。`,
+    `${vendor} 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），别人找 ${agent} 会先给你留言。这台电脑上保存的 key 已删除。要换 key：${STOP_WINDOW}，再运行下面那一行，粘贴新的 key。`,
+  /** K7: where the remembered key is, and how to remove it (the 连接 card of a key Agent). */
+  keyKept: `用过的 API key ${KEPT_WHERE}。要删除这个 key，在电脑上那个文件夹里运行下面这一行：`,
   ownerOnlyLine: EXTERNAL_COPY.ownerOnly,
   /** §8.3, the owner at connect, once — the Agent by its name where the design wrote 「它」. */
   connected: (agent, product, company) =>

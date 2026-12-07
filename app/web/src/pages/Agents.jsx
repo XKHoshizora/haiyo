@@ -18,7 +18,7 @@ import { refusalText, settled, useAction } from "./useAction.js";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MemoryHearsay } from "./MemoryHearsay.jsx";
 import { AgentOthersTab } from "./AgentOthers.jsx";
-import { CONNECT_COPY, CONNECT_ROUTES, PairingStep, RestartLine } from "./ConnectAgent.jsx";
+import { CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine } from "./ConnectAgent.jsx";
 import { AgentLook } from "./LookPicture.jsx";
 import { Plus, ChevronLeft, Pencil, Pause, Play, Trash2 } from "../icons.js";
 
@@ -248,6 +248,14 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
         <RestartLine agent={agent.name} withKey={x.billing === "key"} running={x.online === true} />
       )}
       {x.billing === "key" && x.billingSeen === "subscription" && <Notice tone="warn">{EXTERNAL_COPY.billingMismatch(x.productLabel, agent.name)}</Notice>}
+      {local && x.billing === "key" && (
+        <div className="connect-forget">
+          <p className="muted">{CONNECT_COPY.keyKept}</p>
+          <pre className="connect-command connect-forget-command">
+            <code>{CONNECT_FORGET_COMMAND()}</code>
+          </pre>
+        </div>
+      )}
       {open === "doorbell" && (
         <div className="form-section connection-doorbell">
           <Field label="新的门铃 key">

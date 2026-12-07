@@ -51,14 +51,18 @@ describe("the key this window holds", () => {
   it("is the environment's, else a remembered one (none in this pass), else — asked for — the paste; an empty paste is none; a stop is a stop", async () => {
     let asked = 0;
     const ask = async (): Promise<Hidden> => (asked++, { kind: "typed", value: "  sk-pasted  " });
-    assert.deepEqual(await windowKey({ fromEnv: "sk-env", wanted: true, ask }), { key: "sk-env" });
+    const kept = { remembered: () => "sk-kept" };
+    assert.deepEqual(await windowKey({ fromEnv: "sk-env", wanted: true, ask, source: kept }), { key: "sk-env", from: "env" });
     assert.equal(asked, 0, "the environment's is used without asking");
-    assert.deepEqual(await windowKey({ fromEnv: null, wanted: false, ask }), { key: null });
-    assert.deepEqual(await windowKey({ fromEnv: null, wanted: true, ask }), { key: "sk-pasted" });
-    assert.deepEqual(await windowKey({ fromEnv: null, wanted: true, ask: async () => ({ kind: "typed", value: "   " }) }), { key: null });
+    assert.deepEqual(await windowKey({ fromEnv: null, wanted: false, ask }), { key: null, from: null });
+    assert.deepEqual(await windowKey({ fromEnv: null, wanted: true, ask }), { key: "sk-pasted", from: "typed" });
+    assert.deepEqual(await windowKey({ fromEnv: null, wanted: true, ask: async () => ({ kind: "typed", value: "   " }) }), { key: null, from: null });
     assert.deepEqual(await windowKey({ fromEnv: null, wanted: true, ask: async () => ({ kind: "stopped" }) }), { stop: "stopped" });
     assert.deepEqual(await windowKey({ fromEnv: null, wanted: true, ask: async () => ({ kind: "cannot_hide" }) }), { stop: "cannot_hide" });
-    assert.deepEqual(await windowKey({ fromEnv: null, wanted: false, ask, source: { remembered: () => "sk-kept" } }), { key: "sk-kept" });
+    // (K7) The remembered key, only on a key Agent's line (--key), not asked for.
+    assert.deepEqual(await windowKey({ fromEnv: null, wanted: true, ask, source: kept }), { key: "sk-kept", from: "remembered" });
+    assert.deepEqual(await windowKey({ fromEnv: null, wanted: false, ask, source: kept }), { key: null, from: null });
+    assert.equal(asked, 1);
   });
 
   it("is read with nothing shown: raw mode on and off again, no character written back; Backspace takes one back; Enter ends it", async () => {

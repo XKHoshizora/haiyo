@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ClaudeProduct } from "../../../connector/src/products/claude.ts";
 import { ConnectorClient, type ClientEvent } from "../../../connector/src/protocol/client.ts";
 import type { KeyStore, StoredKey } from "../../../connector/src/protocol/key.ts";
+import { NO_API_KEYS } from "../../../connector/src/apikey.ts";
 import { main, VERSION } from "../../../connector/src/main.ts";
 import { fakeClaude, removeDir, tempDir } from "../../../connector/tests/helpers.ts";
 import { WAITING_COPY } from "../../src/agents/external/waiting.ts";
@@ -88,6 +89,7 @@ function computer(scenario: Parameters<typeof fakeClaude>[0]) {
       takeKey: () => null,
       askKey: async () => ({ kind: "typed" as const, value: "" }),
       store,
+      apiKeys: NO_API_KEYS,
       platform: process.platform,
       findClaude: () => fake.command,
       pollEveryMs: 50,

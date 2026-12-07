@@ -11,7 +11,7 @@ import { A1, AG1, AG2, ANN, G1, ME_ID, MODELS, PRINCIPALS, agentConv, agentOf, a
 import { click, elapse, flush, installBrowser, openApp, push } from "./harness.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
 import { AgentCard } from "../src/pages/AgentCard.jsx";
-import { CONNECT_COPY, CONNECT_KEY_COMMAND, CONNECT_RESTART_COMMAND } from "../src/pages/ConnectAgent.jsx";
+import { CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_KEY_COMMAND, CONNECT_RESTART_COMMAND } from "../src/pages/ConnectAgent.jsx";
 import { CONNECTION_COPY } from "../src/pages/Agents.jsx";
 
 beforeEach(() => installBrowser());
@@ -544,12 +544,18 @@ describe("my external Agent's page", () => {
     expect(card.querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND());
     expect(CONNECT_KEY_COMMAND()).toBe(`${CONNECT_RESTART_COMMAND()} --key`);
     expect(card.textContent).not.toContain("它");
+    // (K7) Where the key it uses is kept, and the line that deletes it — never the key.
+    expect(card.textContent).toContain(CONNECT_COPY.keyKept);
+    expect(card.querySelector(".connect-forget-command").textContent).toBe(CONNECT_FORGET_COMMAND());
+    expect(CONNECT_FORGET_COMMAND()).toBe(`${CONNECT_RESTART_COMMAND()} --forget-key`);
     cleanup();
     await openApp1({ external: { ...LOCAL, billing: "subscription", billingSeen: "subscription", online: false } });
     fireRail();
     await flush();
     await click(inList().getByText("小助手", { selector: ".row-name" }).closest("button"));
     expect(document.querySelector('.main-col [aria-label="连接"] .connect-command').textContent).toBe(CONNECT_RESTART_COMMAND());
+    // A subscription Agent's computer keeps no key: no line to delete one.
+    expect(document.querySelector('.main-col [aria-label="连接"] .connect-forget-command')).toBeNull();
   });
 
   it("a self-check that passed (or none reported) reads 可回复 as before", async () => {
