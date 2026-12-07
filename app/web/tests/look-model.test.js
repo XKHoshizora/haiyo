@@ -99,7 +99,12 @@ describe("ownLookView: my Agent's look as the owner's view reads it", () => {
     expect(ownLookView(undefined)).toBeNull();
     expect(ownLookView({ revision: 0, state: "shown" })).toBeNull();
     expect(ownLookView({ revision: 2, state: "gone" })).toBeNull();
-    expect(ownLookView(LOOK(2, { state: "none", held: true }))).toEqual({ revision: 2, state: "none", picture: false, description: "", source: null, job: "idle", held: true });
+    expect(ownLookView(LOOK(2, { state: "none", held: true }))).toEqual({ revision: 2, state: "none", picture: false, description: "", source: null, job: "idle", held: true, writer: false });
+  });
+  it("`writer` (看图重写 can be served now) only when the service says true (review finding 19)", () => {
+    expect(ownLookView(LOOK(2, { writer: true })).writer).toBe(true);
+    expect(ownLookView(LOOK(2, { writer: "yes" })).writer).toBe(false);
+    expect(ownLookView(LOOK(2, { job: "no_model", writer: true }))).toMatchObject({ job: "no_model", writer: true });
   });
   it("a picture with its description, its source and its job; an unknown job reads idle", () => {
     expect(ownLookView(LOOK(5, { description: "黑发", source: "writer", job: "running" }))).toMatchObject({ revision: 5, picture: true, description: "黑发", source: "writer", job: "running" });

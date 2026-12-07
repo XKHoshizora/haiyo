@@ -302,9 +302,30 @@ describe("the job: one call per revision, with the card pixels and the fixed tex
       const draft = await api(app, owner, "POST", `/api/agents/${agent.id}/look/draft`);
       expect(draft).toMatchObject({ status: 409, json: { error: "look_draft_unavailable", reason: "no_model" } });
       expect(gateway.calls.length).toBe(before);
+      // The owner's view says the writer is not there now.
+      expect((await api(app, owner, "GET", `/api/agents/${agent.id}`)).json.look).toMatchObject({ job: "no_model", writer: false });
     } finally {
       process.env.EYE_TEST_KEY = key;
     }
+  });
+
+  // Review finding 19 (2026-12-07): `job` is history (no model when that picture came); whether 看图重写 can be offered is what the draft
+  // route can serve now, said on the owner's view as `writer`.
+  it("a picture uploaded while there was no vision model: once there is one, the owner's view says `writer` true (its job still `no_model`) and 看图重写 drafts", async () => {
+    const key = process.env.EYE_TEST_KEY;
+    delete process.env.EYE_TEST_KEY;
+    let made: Awaited<ReturnType<typeof withLook>>;
+    try {
+      made = await withLook("lw_model_later");
+      expect((await put(made.owner, made.agent.id)).json.look).toMatchObject({ job: "no_model", writer: false });
+    } finally {
+      process.env.EYE_TEST_KEY = key;
+    }
+    const { owner, agent } = made;
+    expect((await api(app, owner, "GET", `/api/agents/${agent.id}`)).json.look).toMatchObject({ job: "no_model", writer: true });
+    expect((await api(app, owner, "GET", "/api/agents")).json.agents.find((a: { id: string }) => a.id === agent.id).look).toMatchObject({ writer: true });
+    gateway.reply("后来才写的描述");
+    expect(await api(app, owner, "POST", `/api/agents/${agent.id}/look/draft`)).toEqual({ status: 200, json: { description: "后来才写的描述" } });
   });
 
   // Review finding 7 (2026-12-07): the current revision's card missing is a failure of that job, not a claim left running.

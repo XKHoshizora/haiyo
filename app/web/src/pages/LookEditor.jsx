@@ -32,8 +32,12 @@ const LOOK_UNREADABLE = "这张图片无法读取，请换一张。";
 /** The writer is at work on this revision: the box waits for its text (read-only). */
 export const lookWriting = (look) => Boolean(look?.picture) && (look.job === "queued" || look.job === "running") && look.description === "";
 
-/** The line a job that ended without a text says (it invites the owner to write); null for none. */
-export const lookJobLine = (job) => (job === "failed" ? LOOK_TEXT.failed : job === "no_budget" ? LOOK_TEXT.noBudget : job === "no_model" ? LOOK_TEXT.noModel : null);
+/**
+ * The line an empty box says while the writer is not at work (it invites the owner to write); null for none. No vision model now
+ * (`writer` false) says so whatever the job; the job's `no_model` is history — a model there now offers 看图重写 instead (review finding 19).
+ */
+export const lookJobLine = (look) =>
+  lookWriting(look) ? null : !look.writer ? LOOK_TEXT.noModel : look.job === "failed" ? LOOK_TEXT.failed : look.job === "no_budget" ? LOOK_TEXT.noBudget : null;
 
 /**
  * The description as the Agent form holds it (design §3-4): its own field, saved with 保存 together with the revision it is about, and
@@ -241,16 +245,18 @@ export function LookField({ agent, disabled = false, onOwnChange }) {
  * The description box (「{name}长什么样」), right under the picture; shown only while there is a picture. It is the form's field
  * (`value`, `onChange`), saved with 保存. While the writer works on the picture it is read-only and says so; it fills in by itself.
  * `line`: what is said under it — `{tone: "warn" | "hint", text, undo?}` — or nothing; the job's own line when the box is empty.
- * `onRewrite()`: 看图重写 (hidden while there is no model that sees pictures, `noModel`, and while the writer works); `rewriting`: it
+ * `onRewrite()`: 看图重写 (hidden while there is no model that sees pictures now — the look's `writer`, or a refusal that said so,
+ * `noModel` — and while the writer works); `rewriting`: it
  * is under way (the box waits for it). `error`: the far limit's sentence.
  */
 export function LookDescription({ agent, value, onChange, line, onRewrite, rewriting = false, noModel = false, disabled = false, error = "" }) {
   const id = useId();
   const look = agent.look;
   const writing = lookWriting(look) && !rewriting;
-  const jobLine = value.trim() === "" ? lookJobLine(look.job) : null;
+  const jobLine = value.trim() === "" ? lookJobLine(look) : null;
   const shown = line ?? (jobLine ? { tone: "hint", text: jobLine } : null);
-  const offered = !noModel && look.job !== "no_model" && !writing;
+  // What the writer can do now (`writer`), not what it could when this picture came (`job`).
+  const offered = !noModel && look.writer && !writing;
   const describedBy = [error && `${id}-error`, shown && `${id}-line`, `${id}-hint`].filter(Boolean).join(" ");
   return (
     <div className={`field look-text ${error ? "field-error" : ""}`}>

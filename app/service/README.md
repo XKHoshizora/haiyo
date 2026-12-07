@@ -1309,7 +1309,7 @@ principals, as for people; a changed avatar, or a handle its owner's rename chan
 **Agent** (owner only): `{"id", "handle", "name", "avatarVersion", "intro", "field", "persona", "personaVersion", "replyMode":
 "always" | "mention", "groupMentions": "members" | "owner", "chainBudget", "proactive", "proactiveLevel": "less" | "normal" | "more", "operatorDisabled": boolean, "othersReasoning", "proactiveReasoning", "memory", "memoryAsk", "sharedNotes", "whisperElsewhere", "webSearch"?, "ownerAppellation": string | null, "appellations": [{"principalId", "kind": "human" | "agent", "handle", "name", "appellation"}], "reasoning": "none" | "low" | "medium" | "high" |
 "xhigh" | "max", "model": {"source": "site", "id"} | {"source": "provider", "providerId", "model"} | null, "modelUsable", "paused",
-"deleted", "conversationId", "createdAt", "look": {"revision", "state": "none" | "private" | "shown", "description", "source": "owner" | "writer" | null, "job": "idle" | "queued" | "running" | "failed" | "no_model" | "no_budget", "held"} | null}`. `look` is the Agent's look (The Agent's look, below): null while it has no picture. `conversationId` is the Agent's dedicated conversation. `modelUsable` is
+"deleted", "conversationId", "createdAt", "look": {"revision", "state": "none" | "private" | "shown", "description", "source": "owner" | "writer" | null, "job": "idle" | "queued" | "running" | "failed" | "no_model" | "no_budget", "held", "writer"} | null}`. `look` is the Agent's look (The Agent's look, below): null while it has no picture. `conversationId` is the Agent's dedicated conversation. `modelUsable` is
 false when its model is not there to call any more — taken off its provider's list, unavailable there (no interface of
 its provider can call it: Model providers, Which interface a model is called through), or a site model the site no
 longer offers — and with no model chosen: its replies then fail `model_gone`, and none of its failed replies can be retried
@@ -1538,7 +1538,8 @@ length: the writer is asked for as long a description as the picture needs and n
 answer is cleaned as a persona draft is and folded to one paragraph, never cut (an answer cut at `maxOutputTokens` is a
 failure); the owner's own text has the persona's rule and far limit (20 000 characters), refused at save as the persona is.
 The look's `job` says where the draft of the current revision stands: an upload queues it (`queued`, or `no_model` at once
-when there is no vision model to call), the worker claims it under a 2-minute lease (`running`) and makes one call per
+when there is no vision model to call — history: it stays so when a model comes later; the owner's `look.writer` says whether a
+draft can be made now, as `POST …/look/draft` would), the worker claims it under a 2-minute lease (`running`) and makes one call per
 revision (a claim whose lease ran out before its call started may be claimed again); then `idle` with the description,
 `failed`, or `no_budget`. A result is written only for the revision it was asked for and only while the owner wrote
 nothing for it (a save of the owner's text drops a job still queued or out); a removal or the Agent's deletion leaves a

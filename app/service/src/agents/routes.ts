@@ -133,7 +133,9 @@ const agentSettings = {
 
 /**
  * The owner's view of the Agent's look (design 2026-12-07 §6): null while there is no picture (and no takedown hold). `description` is
- * shown to the owner alone; `source` says who wrote it (null: none); `job` is the description writer's state for this revision.
+ * shown to the owner alone; `source` says who wrote it (null: none); `job` is the description writer's state for this revision (history:
+ * `no_model` says there was no vision model when that picture came); `writer` whether a description can be drafted from the picture now
+ * (看图重写: what `POST …/look/draft` can serve, look-writer.ts `lookWriterReady`; review finding 19).
  */
 const lookView = z
   .object({
@@ -143,6 +145,7 @@ const lookView = z
     source: z.enum(["owner", "writer"]).nullable(),
     job: z.enum(["idle", "queued", "running", "failed", "no_model", "no_budget"]),
     held: z.boolean(),
+    writer: z.boolean(),
   })
   .nullable();
 
@@ -206,7 +209,7 @@ const confirmedView = agentView.extend({
  * what it calls its owner and the people and Agents the owner named (`ownerAppellation`, `appellations`), and whether its
  * model is there to call (`modelUsable`, models/resolve.ts `modelsUsable`).
  */
-const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: boolean, web = false, look: LookView | null = null): z.infer<typeof agentView> => ({
+const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: boolean, web = false, look: z.infer<typeof lookView> = null): z.infer<typeof agentView> => ({
   id: a.id,
   handle: a.handle,
   name: a.name,
@@ -257,6 +260,8 @@ export function registerAgentRoutes(
   // Whether the site offers web search now (tools/web/engine.ts `siteOffersWebSearch`): the view shows the Agent's switch only then.
   const web = siteOffersWebSearch(config, app.deps.webEngine);
   const api = app.withTypeProvider<ZodTypeProvider>();
+  /** The owner's view of a look, with whether the writer can draft its description now (read at each answer, as the draft route reads it). */
+  const ownLook = (look: LookView | null | undefined): z.infer<typeof lookView> => (look ? { ...look, writer: lookWriterReady(config) } : null);
   /** The owner's view of `agent`. */
   const viewOf = async (agent: AgentRow) =>
     toView(
@@ -264,7 +269,7 @@ export function registerAgentRoutes(
       (await appellationEntriesOf(db, [agent.id])).get(agent.id)!,
       (await modelsUsable(db, config, agent.ownerId, [agent.model]))[0]!,
       web,
-      (await lookViewsOf(db, [agent.id])).get(agent.id) ?? null,
+      ownLook((await lookViewsOf(db, [agent.id])).get(agent.id)),
     );
 
   // Create, edit, pause, resume, delete, avatar, new topics and confirming or discarding a proposal share one budget.
@@ -385,7 +390,7 @@ export function registerAgentRoutes(
       const named = await appellationEntriesOf(db, ids);
       const usable = await modelsUsable(db, config, me.id, agents.map((a) => a.model));
       const looks = await lookViewsOf(db, ids);
-      return { agents: agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, web, looks.get(a.id) ?? null)) };
+      return { agents: agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, web, ownLook(looks.get(a.id)))) };
     },
   );
 
@@ -749,7 +754,7 @@ export function registerAgentRoutes(
     app.realtime.pushAgentChanged(me.id, id);
     await app.realtime.pushLookChanged(id, before);
     if (job === "queued") app.lookWriter.wake();
-    return { look: lookViewOf(row) };
+    return { look: ownLook(lookViewOf(row)) };
   });
 
   // The owner takes the look away: the next revision, no files, no text (look-store.ts `dropLook`); the files held in the same
@@ -773,7 +778,7 @@ export function registerAgentRoutes(
         app.realtime.pushAgentChanged(me.id, req.params.id);
         await app.realtime.pushLookChanged(req.params.id, before);
       }
-      return { look };
+      return { look: ownLook(look) };
     },
   );
 

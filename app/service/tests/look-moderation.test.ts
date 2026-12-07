@@ -116,7 +116,7 @@ describe("look:hide — one revision, the reported one", () => {
     ]);
     // Others: the old address is gone; the owner's view says held, no picture.
     expect(await fetchCard(w.co, w.agent.id, revision)).toBe(404);
-    expect((await api(app, w.owner, "GET", `/api/agents/${w.agent.id}`)).json.look).toEqual({ revision: revision + 1, state: "none", description: "", source: null, job: "idle", held: true });
+    expect((await api(app, w.owner, "GET", `/api/agents/${w.agent.id}`)).json.look).toEqual({ revision: revision + 1, state: "none", description: "", source: null, job: "idle", held: true, writer: false });
     // The same report again, or the other one of that revision: closed already.
     expect(await hideLook(deps, a, log)).toEqual({ refused: "already" });
     expect(await hideLook(deps, b, log)).toEqual({ refused: "already" });

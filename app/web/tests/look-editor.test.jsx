@@ -23,7 +23,8 @@ afterEach(() => {
 });
 
 const SITE = { source: "site", id: "free-1" };
-const LOOK = (revision, fields = {}) => ({ revision, state: "shown", description: "", source: null, job: "idle", held: false, ...fields });
+// `writer`: whether 看图重写 can be served now (a vision model is there), as the service says on the owner's view.
+const LOOK = (revision, fields = {}) => ({ revision, state: "shown", description: "", source: null, job: "idle", held: false, writer: true, ...fields });
 const agent = (look = null, fields = {}) => agentOf(AG1, { model: SITE, look, ...fields });
 const HINT = "半身或全身的图都可以，不用裁剪。别人在小助手的资料里也看得到这张图，请用你有权使用的图片。";
 const BOX_HINT = "上传形象后会自动写好，可以改。小助手被问到长相时会照这个说。";
@@ -304,11 +305,11 @@ describe("the description box (「小助手长什么样」)", () => {
   });
 
   it.each([
-    ["failed", LOOK_TEXT.failed, true],
-    ["no_budget", LOOK_TEXT.noBudget, true],
-    ["no_model", LOOK_TEXT.noModel, false],
-  ])("a job that ended %s: the box is empty and writable, its line says so; 看图重写 offered: %s", async (job, line, offered) => {
-    await openEdit(agent(LOOK(2, { job })));
+    ["failed", {}, LOOK_TEXT.failed, true],
+    ["no_budget", {}, LOOK_TEXT.noBudget, true],
+    ["no_model", { writer: false }, LOOK_TEXT.noModel, false],
+  ])("a job that ended %s: the box is empty and writable, its line says so; 看图重写 offered: %s", async (job, fields, line, offered) => {
+    await openEdit(agent(LOOK(2, { job, ...fields })));
     expect(box().readOnly).toBe(false);
     expect(box().value).toBe("");
     expect(box().closest(".field").textContent).toContain(line);
@@ -316,6 +317,17 @@ describe("the description box (「小助手长什么样」)", () => {
     // Once something is written, the invitation goes.
     typeBox("自己写的");
     expect(box().closest(".field").textContent).not.toContain(line);
+  });
+
+  // Review finding 19 (2026-12-07): `job` is history — `no_model` says there was no vision model when that picture came. Whether 看图重写
+  // is offered (and the no-model line said) is what the service can do now (`writer`).
+  it("a picture that came while there was no vision model, and there is one now: 看图重写 offered, no no-model line; no vision model now: hidden, its line, whatever the job", async () => {
+    const app = await openEdit(agent(LOOK(2, { job: "no_model", writer: true })));
+    expect(inMain().getByRole("button", { name: "看图重写" })).toBeTruthy();
+    expect(box().closest(".field").textContent).not.toContain(LOOK_TEXT.noModel);
+    await app.change(agent(LOOK(2, { job: "idle", writer: false })));
+    expect(inMain().queryByRole("button", { name: "看图重写" })).toBeNull();
+    expect(box().closest(".field").textContent).toContain(LOOK_TEXT.noModel);
   });
 
   it("看图重写 only fills the box (nothing is saved): its line, and 撤销 puts back what was there", async () => {

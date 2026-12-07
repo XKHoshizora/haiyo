@@ -1109,7 +1109,8 @@ const LOOK_JOBS = new Set(["idle", "queued", "running", "failed", "no_model", "n
 /**
  * My Agent's look as its record says it (`look`, the owner's view; design 2026-12-07 §6), or null when there is none to show or to say
  * anything of: `{revision, state: none | private | shown, picture (state is not none), description, source: owner | writer | null, job,
- * held}` — `held`: an operator took a picture down, and new ones stay private until released.
+ * held, writer}` — `held`: an operator took a picture down, and new ones stay private until released; `job` is history (`no_model`: there
+ * was no vision model when that picture came); `writer`: a description can be drafted from the picture now (看图重写 is offered).
  */
 export function ownLookView(look) {
   if (!look || typeof look !== "object" || !LOOK_STATES.has(look.state) || !(Number.isSafeInteger(look.revision) && look.revision > 0)) return null;
@@ -1121,6 +1122,7 @@ export function ownLookView(look) {
     source: look.source === "owner" || look.source === "writer" ? look.source : null,
     job: LOOK_JOBS.has(look.job) ? look.job : "idle",
     held: look.held === true,
+    writer: look.writer === true,
   };
 }
 
