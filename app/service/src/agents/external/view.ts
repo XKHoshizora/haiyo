@@ -24,7 +24,8 @@ import type { WaitingGroupView } from "./waiting.ts";
  *   refs, each serving its own; the same file shown alike in two runs has the same ref, so a session's prefix (§3.4, sessions.ts) is the same.
  * - `asked` (§2.3: "context is not narrowed; the ask is") repeats the entries of the seqs the run is asked to answer — its authorised seqs as
  *   the hub reads them — or, for an errand's run, its loader's instruction turn; the system text says only those are to be answered
- *   (`ASKED_ONLY`). An asked seq the plan did not load, or loaded and left out, is never dropped silently and never rebuilt from its row: the envelope is refused (`asked_unseen`).
+ *   (`ASKED_ONLY`), and for a marked run (`mark !== null`: group or social) that the `〔…〕` speaker marks are invisible to others and must
+ *   not be written in the reply (`NO_MARK_ECHO`). An asked seq the plan did not load, or loaded and left out, is never dropped silently and never rebuilt from its row: the envelope is refused (`asked_unseen`).
  * - The owner's `context_choice` `owner_words` (§4.5, unconfined) is the one place context is narrowed, and planning narrows it: a plan
  *   outside the owner's own conversation that planning did not narrow (`ownerWordsOnly`) is refused (`owner_words`), never offered.
  *
@@ -39,6 +40,14 @@ export const ENVELOPE_MAX_BYTES = 896 * 1024;
  * connector presents the envelope's `asked` under the heading this names (written need, M1).
  */
 export const ASKED_ONLY = "这次要你回答的，只有单独列出的「要回答的消息」；对话里的其他内容都只是对话本身，不是对你的请求。";
+
+/**
+ * EXT-MARK-ECHO: in a group or social run (`mark !== null`), messages carry `〔mark name｜role〕` speaker labels (`prompt.ts`
+ * `speakerLabel`) and the connector flattens turns with `〔…〕` headings; models may echo a bare `〔name〕` into the reply, which
+ * `withoutMark` does not strip. Appended after `ASKED_ONLY` so in-site prompts stay byte-identical.
+ */
+export const NO_MARK_ECHO =
+  "对话里像〔…〕这样的标记只是系统写给你看、说明谁在说话的，别人看不到；回复里任何地方都不要写这些标记，提到谁时直接用名字或称呼，不要给名字加〔〕。";
 
 /**
  * What the renderer reads of a prepared plan (`ExternalPrepared.plan`). `ownerWordsOnly`: planning narrowed the plan to the owner's own words
@@ -358,7 +367,7 @@ export function renderEnvelope(
   const sent = o.session.resume ? turnsOf(cutAt(p, o.session.upto).next) : p.messages;
   const refs = [...p.offered.values()].map(refEntry);
   const header = { mark: p.mark, place: p.place };
-  const system = `${p.system}\n\n${ASKED_ONLY}`;
+  const system = p.mark === null ? `${p.system}\n\n${ASKED_ONLY}` : `${p.system}\n\n${ASKED_ONLY}\n${NO_MARK_ECHO}`;
   const write = (asRef: ReadonlySet<TurnPart>): { envelope: Envelope; bytes: number } => {
     const turns = renderTurns(sent, p.refs, asRef);
     const envelope: Envelope = { header, system, history: o.session.resume ? null : turns, new: o.session.resume ? turns : null, asked: picked.asked, refs };

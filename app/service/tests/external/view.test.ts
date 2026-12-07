@@ -1,6 +1,6 @@
 import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
-import { ASKED_ONLY, cutAt, ENVELOPE_MAX_BYTES, project, renderEnvelope, renderTurns, type PlanView } from "../../src/agents/external/view.ts";
+import { ASKED_ONLY, cutAt, ENVELOPE_MAX_BYTES, NO_MARK_ECHO, project, renderEnvelope, renderTurns, type PlanView } from "../../src/agents/external/view.ts";
 import { heldDigest, prefixDigest } from "../../src/agents/external/sessions.ts";
 import { buildContext, fileKey, type LoadedContext } from "../../src/agents/context.ts";
 import { filesOf, minimalTokens, NOT_SHOWN_MARK, notShownSuffix, type ContextEntry } from "../../src/agents/runtime/context.ts";
@@ -310,6 +310,23 @@ describe("fix round 1 (S5 review, BLOCK findings)", () => {
     if (!out.ok) throw new Error(out.reason);
     expect(out.envelope.system).toBe(`${SYSTEM}\n\n${ASKED_ONLY}`);
     expect(ASKED_ONLY).toContain("要回答的消息");
+  });
+
+  it("EXT-MARK-ECHO: a marked run (group or social) carries NO_MARK_ECHO after ASKED_ONLY; an unmarked run (own) does not", async () => {
+    const g = await plan([user("〔k7f2ab 阿哲｜群成员〕你好")], [2], [], { place: "group", mark: "k7f2ab" });
+    const s = await plan([user("〔k7f2ab 阿哲｜对方〕你好")], [2], [], { place: "social", mark: "k7f2ab" });
+    const own = await plan([user("你好")], [2], [], { place: "own", mark: null });
+    const gOut = renderEnvelope(project(g), { asked: [2], session: fresh, choice: null });
+    const sOut = renderEnvelope(project(s), { asked: [2], session: fresh, choice: null });
+    const ownOut = renderEnvelope(project(own), { asked: [2], session: fresh, choice: null });
+    if (!gOut.ok || !sOut.ok || !ownOut.ok) throw new Error("unexpected render failure");
+    expect(gOut.envelope.system).toBe(`${SYSTEM}\n\n${ASKED_ONLY}\n${NO_MARK_ECHO}`);
+    expect(sOut.envelope.system).toBe(`${SYSTEM}\n\n${ASKED_ONLY}\n${NO_MARK_ECHO}`);
+    expect(ownOut.envelope.system).toBe(`${SYSTEM}\n\n${ASKED_ONLY}`);
+    expect(ownOut.envelope.system).not.toContain(NO_MARK_ECHO);
+    expect(NO_MARK_ECHO).toContain("〔…〕");
+    expect(NO_MARK_ECHO).toContain("别人看不到");
+    expect(NO_MARK_ECHO).toContain("不要给名字加〔〕");
   });
 
   it("F7: what the envelope carries inline is counted for the run's allowance (characters and bytes); a file made a ref counts nothing", async () => {
