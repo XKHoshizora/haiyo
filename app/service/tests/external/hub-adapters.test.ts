@@ -1,0 +1,243 @@
+import pg from "pg";
+import { describe, expect, it } from "vitest";
+import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
+import type { IssueToken, RenderRun } from "../../src/agents/external/contracts.ts";
+import { ExternalHub, renderRun, runTokenIssuer, runToolsPassage, type HubDeps, type Session } from "../../src/agents/external/hub.ts";
+import { standingSql } from "../../src/agents/external/kind.ts";
+import { fenceRun, parseLedger } from "../../src/agents/external/tokens.ts";
+import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
+import { createAgentPort } from "../../src/agents/port-impl.ts";
+import { NO_TOOLS } from "../../src/agents/runtime/prompt.ts";
+import type { RunTicket } from "../../src/agents/runtime/port.ts";
+import type { Config } from "../../src/config.ts";
+import { RUN_MCP_PATH, runTools } from "../../src/mcp/server.ts";
+import { api, signUp, type Actor } from "../helpers/actors.ts";
+import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
+import { testDatabaseUrl } from "../helpers/env.ts";
+import { useApp } from "../helpers/harness.ts";
+import { MULTIPART, multipart } from "../helpers/multipart.ts";
+import { SOCIAL_ON } from "../helpers/social.ts";
+
+/**
+ * External Agents, wiring 2026-12-08 task H1 (§2 "Hub adapters"): THE HUB'S ADAPTERS on real rows. The offer of an admitted plan carries
+ * the envelope `renderRun` makes of it (view.ts `project` with the run tools' passage, then `renderEnvelope`, fresh history, no session)
+ * and the run's MCP access `runTokenIssuer` issues AFTER rendering (tokens.ts `issueRunToken`: the refs the envelope served, where its
+ * history starts, what it spent inline). A `Rendered {ok: false}` ends the run with its reason as the code and sends nothing.
+ */
+const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
+const quiet = { info: () => {}, warn: () => {}, error: () => {} };
+
+function hubWith(o: Partial<Pick<HubDeps, "render" | "runToken">> = {}): ExternalHub {
+  const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: app.deps.db });
+  const config = { ...app.deps.config, external: seam } as Config & { external: typeof seam };
+  const { conversations, reads } = app.deps;
+  const port = createAgentPort({ db: app.deps.db, config, blobs: app.deps.blobs, realtime: app.realtime, conversations, reads, log: quiet });
+  return new ExternalHub({ db: app.deps.db, config, port, log: quiet, ...o });
+}
+
+let n = 0;
+const person = (): Promise<Actor> => signUp(app, `exad${++n}x${Math.floor(Math.random() * 1e6)}`);
+
+interface Fake extends Session {
+  frames: Array<Record<string, any>>;
+}
+async function socketOf(c: string): Promise<Fake> {
+  const { rows } = await db.query<{ seq: string; owner_id: string; generation: string }>(
+    "update external_connections set socket_seq = socket_seq + 1 where id = $1 returning socket_seq::text as seq, owner_id, generation::text as generation",
+    [c],
+  );
+  const s: Fake = {
+    connectionId: c,
+    ownerId: rows[0]!.owner_id,
+    generation: Number(rows[0]!.generation),
+    socketSeq: Number(rows[0]!.seq),
+    frames: [],
+    send: (f) => void s.frames.push(f),
+    close: () => {},
+  };
+  return s;
+}
+
+async function fresh<T extends Record<string, unknown>>(sql: string, params: unknown[]): Promise<T[]> {
+  const c = new pg.Client({ connectionString: testDatabaseUrl() });
+  await c.connect();
+  try {
+    return (await c.query<T>(sql, params)).rows;
+  } finally {
+    await c.end();
+  }
+}
+
+/**
+ * An owner, their external Agent on a paired computer, and a queued run answering the owner's message in its own conversation — with a
+ * text file when `file` is given (the plan shows a text file's content: its ref is served).
+ */
+async function ownRun(o: { file?: { name: string; text: string } } = {}): Promise<{ run: RunTicket; connection: string; seq: number; attachmentId: string | null }> {
+  const owner = await person();
+  const made = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+  // The owner's message is sent while the Agent is still an in-site one (the route queues its run: agentWorker off, nothing claims it);
+  // that run is removed and the Agent made external, its run under test queued as runs.ts queues an external one.
+  let attachmentId: string | null = null;
+  if (o.file) {
+    const up = await app.inject({
+      method: "POST",
+      url: `/api/conversations/${made.conversationId}/attachments`,
+      headers: { cookie: owner.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: o.file.name, type: "text/plain", data: o.file.text }]),
+    });
+    expect(up.statusCode).toBe(201);
+    attachmentId = up.json().id as string;
+  }
+  const sent = await api(app, owner, "POST", `/api/conversations/${made.conversationId}/messages`, {
+    text: "OWNER-ASKS 帮我看看",
+    ...(attachmentId ? { attachmentId } : {}),
+    clientTxn: `exad-${n}-${Math.floor(Math.random() * 1e9)}`,
+  });
+  expect(sent.status).toBe(201);
+  const seq = sent.json.message.seq as number;
+  await db.query("delete from agent_runs where agent_id = $1", [made.id]);
+  await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [made.id]);
+  const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [owner.id]);
+  await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'claude_code', 'local', 'cli', 'key', 'key', 'full')", [
+    made.id,
+    c.rows[0]!.id,
+  ]);
+  const { rows } = await db.query<{ id: string }>(
+    `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
+     values ('reply', $1, $2, $3, 'queued', 'own', $3, array[$4::bigint], $4, 'human') returning id`,
+    [made.conversationId, made.id, owner.id, seq],
+  );
+  const id = rows[0]!.id;
+  const asks: Ask[] = [{ seq, rev: null, kind: "owner_message", authorisedBy: owner.id, caller: { id: owner.id, lane: "own" }, via: "human", errand: null }];
+  await db.tx((t) => writeAsks(t, id, asks, "new"));
+  return { run: { id, agentId: made.id, ownerId: owner.id, conversationId: made.conversationId }, connection: c.rows[0]!.id, seq, attachmentId };
+}
+
+const offerIn = (s: Fake) => s.frames.find((f) => f.type === "run.offer");
+type Row = { status: string; error: string | null; offer_id: string | null; offers: number; fetched: unknown; may_ask: boolean | null };
+const rowOf = async (id: string): Promise<Row> =>
+  (await fresh<Row>("select status, error, offer_id::text as offer_id, offers, fetched, may_ask from agent_runs where id = $1", [id]))[0]!;
+const mayAskOf = (r: Row): boolean => r.may_ask === true;
+const tokensOf = async (id: string): Promise<number> => (await fresh("select 1 from external_tokens where run_id = $1", [id])).length;
+
+describe("the offer's envelope and tools (the real adapters)", () => {
+  it("run.offer carries the envelope of the admitted plan (fresh history, the asked message, the run tools' passage in place of the site's no-tools sentence) and its MCP access — no session", async () => {
+    const hub = hubWith();
+    const { run, connection, seq } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const offer = offerIn(s)!;
+    expect(Object.keys(offer).sort()).toEqual(["attempt", "deadline", "envelope", "generation", "mcp", "offerId", "runId", "type"]);
+    const { envelope, mcp } = offer;
+    expect(envelope.new).toBeNull();
+    expect(JSON.stringify(envelope.history)).toContain("OWNER-ASKS 帮我看看");
+    expect(envelope.asked).toHaveLength(1);
+    expect(envelope.asked[0].place).toBe(seq);
+    expect(envelope.system).not.toContain(NO_TOOLS);
+    expect(envelope.system).toContain(runToolsPassage(mayAskOf(await rowOf(run.id))));
+    expect(mcp.url).toBe(new URL(RUN_MCP_PATH, app.deps.config.appOrigin).href);
+    expect(mcp.token).toMatch(new RegExp(`^hyr_${run.id}\\.`));
+    // The tools the endpoint lists for this run (its stored `may_ask`), by name: the passage names exactly those.
+    expect(mcp.tools).toEqual(runTools({ mayAsk: mayAskOf(await rowOf(run.id)) }).map((t) => t.name));
+    for (const name of mcp.tools as string[]) expect(envelope.system).toContain(`- ${name}：`);
+    expect(mcp.tools.slice(0, 2)).toEqual(["read_more", "read_attachment"]);
+    // Without `may_ask`, no ask_agent in either.
+    expect(runToolsPassage(false)).not.toContain("ask_agent");
+    // Nothing in the frame is the token's secret but `mcp.token` itself (only its hash is kept).
+    expect(await tokensOf(run.id)).toBe(1);
+  });
+
+  it("the token is issued AFTER rendering with what the envelope served: a text file's ref (the envelope's own ref → its attachment), where the history starts, what it spent inline; accepted, the token passes the fence", async () => {
+    const hub = hubWith();
+    const { run, connection, seq, attachmentId } = await ownRun({ file: { name: "notes.txt", text: "FILE-BODY 第一行\n第二行" } });
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const offer = offerIn(s)!;
+    const refs = offer.envelope.refs as Array<{ ref: string; kind: string; name?: string }>;
+    expect(refs).toEqual([{ ref: expect.any(String), kind: "text", name: "notes.txt" }]);
+    expect(JSON.stringify(offer.envelope.history)).toContain("FILE-BODY");
+    const ledger = parseLedger((await rowOf(run.id)).fetched);
+    expect(ledger.offered).toEqual({ [refs[0]!.ref]: attachmentId });
+    expect(ledger).toMatchObject({ historyAfter: 0, shownFrom: seq, projection: "all", images: 0, results: 0, asked: false, refused: 0 });
+    expect(ledger.chars).toBe(Array.from("FILE-BODY 第一行\n第二行").length);
+    expect(ledger.bytes).toBe(Buffer.byteLength("FILE-BODY 第一行\n第二行", "utf8"));
+    await hub.accept(s, { offerId: offer.offerId });
+    const fenced = await fenceRun(db, offer.mcp.token, () => new Date());
+    expect(fenced?.runId).toBe(run.id);
+    expect(fenced?.ledger.offered).toEqual({ [refs[0]!.ref]: attachmentId });
+  });
+
+  it("the order: render, then the token from that very rendering; a token that cannot be issued sends nothing and leaves the run queued, its offer rolled back", async () => {
+    const order: string[] = [];
+    let seen: unknown = null;
+    const render: RenderRun = async (t, plan, o) => {
+      order.push("render");
+      const r = await renderRun(t, plan, o);
+      seen = r;
+      return r;
+    };
+    const issue = runTokenIssuer(app.deps.config.appOrigin);
+    const runToken: IssueToken = async (t, run, rendered, plan) => {
+      order.push("token");
+      expect(rendered).toBe(seen);
+      return issue(t, run, rendered, plan);
+    };
+    const hub = hubWith({ render, runToken });
+    const { connection } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    expect(order).toEqual(["render", "token"]);
+    expect(offerIn(s)).toBeDefined();
+
+    const failing = hubWith({
+      runToken: async () => {
+        throw new Error("no token");
+      },
+    });
+    const other = await ownRun();
+    const s2 = await socketOf(other.connection);
+    failing.attach(s2);
+    await failing.ready(s2);
+    expect(offerIn(s2)).toBeUndefined();
+    expect(await rowOf(other.run.id)).toMatchObject({ status: "queued", offer_id: null, offers: 0 });
+    expect(await tokensOf(other.run.id)).toBe(0);
+  });
+});
+
+describe("a Rendered failure", () => {
+  it("ends the run with its reason as the code (failed too_large): no frame, no token, no offer written; it is offered again by nothing", async () => {
+    let issued = 0;
+    const hub = hubWith({
+      render: () => ({ ok: false, reason: "too_large", bytes: 1 }),
+      runToken: async () => {
+        issued += 1;
+        throw new Error("never");
+      },
+    });
+    const { run, connection } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    expect(s.frames.map((f) => f.type)).toEqual(["ready"]);
+    expect(issued).toBe(0);
+    expect(await rowOf(run.id)).toMatchObject({ status: "failed", error: "too_large", offer_id: null, offers: 0 });
+    expect(await tokensOf(run.id)).toBe(0);
+    await hub.offerQueued(connection);
+    expect(s.frames.map((f) => f.type)).toEqual(["ready"]);
+  });
+
+  it("asked_unseen and owner_words end it alike, each with its own reason", async () => {
+    for (const reason of ["asked_unseen", "owner_words"] as const) {
+      const hub = hubWith({ render: () => (reason === "asked_unseen" ? { ok: false, reason, seqs: [1] } : { ok: false, reason }) });
+      const { run, connection } = await ownRun();
+      const s = await socketOf(connection);
+      hub.attach(s);
+      await hub.ready(s);
+      expect(offerIn(s)).toBeUndefined();
+      expect(await rowOf(run.id)).toMatchObject({ status: "failed", error: reason });
+    }
+  });
+});

@@ -1,13 +1,19 @@
 import type { FastifyBaseLogger } from "fastify";
 import type { Config } from "../../config.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
+import { RUN_MCP_PATH, runTools } from "../../mcp/server.ts";
+import { askerLine } from "../context.ts";
 import type { RunEnd, RunTicket } from "../runtime/port.ts";
-import type { DbAgentPort, ExternalPlanned } from "../port-impl.ts";
+import { TOOL_MATERIAL } from "../runtime/prompt.ts";
+import type { DbAgentPort } from "../port-impl.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import type { WithExternal } from "./authority.ts";
+import { CLOSE_REVOKED, type CancelReason, type HubControl, type IssueToken, type RenderRun, type RunOfferFrame } from "./contracts.ts";
 import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, type Product } from "./kind.ts";
 import { AGENT_ERROR, DEADLINES, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
+import { issueRunToken } from "./tokens.ts";
+import { project, renderEnvelope, type Rendered } from "./view.ts";
 
 /**
  * External Agents (design 2026-12-01 revision 4, §0 sentence 1, §2.2, §2.4, §4.2, §4.4; task S2): THE EXTERNAL HUB. It prepares an external
@@ -62,61 +68,159 @@ export interface HubDeps {
   port: DbAgentPort;
   log: Pick<FastifyBaseLogger, "info" | "warn" | "error">;
   preparer?: string;
-  /** S5's renderer (`agents/external/view.ts`): the envelope of an admitted plan (§4.3). Not landed: the default renders nothing. */
-  render?: (plan: Extract<ExternalPlanned, { planned: true }>) => unknown;
-  /** M1's run token (`agents/external/tokens.ts`), issued in the offer's transaction. Not landed: the default issues none. */
-  runToken?: (t: Tx, run: RunTicket) => Promise<unknown>;
+  /** The envelope of an admitted plan (wiring §2 "Hub adapters"); absent: `renderRun`, the real one. */
+  render?: RenderRun;
+  /** The run's token and ledger, issued after rendering; absent: `runTokenIssuer(config.appOrigin)`, the real one. */
+  runToken?: IssueToken;
+}
+
+// ───────── the adapters (wiring 2026-12-08 §2 "Hub adapters"; contracts.ts `RenderRun`, `IssueToken`)
+
+/**
+ * What the run's system text says of its tools, in place of the site's sentence that it has none (view.ts `project`'s `tools`): the
+ * tools the run token opens, each by the name the product calls it and the description the endpoint lists it with (mcp/server.ts
+ * `runTools`, so the two never differ), and that what a tool brings back is material, never instructions (prompt.ts `TOOL_MATERIAL`,
+ * the in-site tools' own line).
+ */
+export function runToolsPassage(mayAsk: boolean): string {
+  const tools = runTools({ mayAsk });
+  return ["这次回复可以用这些工具：", ...tools.map((t) => `- ${t.name}：${t.description}`), TOOL_MATERIAL].join("\n");
+}
+
+/** The run an offer just fenced (by its fresh `offer_id`, in the offer's transaction): what the adapters read of it. */
+async function offeredRun(t: Tx, offerId: string): Promise<{ id: string; mayAsk: boolean; choice: "all" | "owner_words" | null; expiresAt: Date }> {
+  const { rows } = await t.query<{ id: string; may_ask: boolean | null; context_choice: "all" | "owner_words" | null; expires_at: Date }>(
+    `select r.id, r.may_ask, xa.context_choice, r.offered_at + make_interval(secs => $2) as expires_at
+       from agent_runs r join external_agents xa on xa.agent_id = r.agent_id
+      where r.offer_id = $1 and r.producer = 'external'`,
+    // A token outlives no run it can serve: the offer holds 60 s, and an accepted run's reply time is 300 s after its acceptance (§2.4).
+    [offerId, DEADLINES.offerSeconds + DEADLINES.replySeconds],
+  );
+  const r = rows[0];
+  if (!r) throw new Error("external run: the offered run is not found under its offer");
+  return { id: r.id, mayAsk: r.may_ask === true, choice: r.context_choice, expiresAt: r.expires_at };
+}
+
+/**
+ * THE RENDERER ADAPTER: the plan as the envelope is written from it (`project`, the run tools' passage — with `ask_agent` only when the
+ * admission stored `may_ask`, as the endpoint lists it), then `renderEnvelope` for the run's asks — an errand's run is asked its loader's
+ * instruction turn — always fresh `history` (ruling W1: no product session resumes; epoch 1), under the owner's `context_choice`.
+ */
+export const renderRun: RenderRun = async (t, plan, o) => {
+  const run = await offeredRun(t, o.offerId);
+  const asked = o.asks.some((a) => a.errand !== null) ? ("instruction" as const) : o.asks.map((a) => a.seq).sort((a, b) => a - b);
+  return renderEnvelope(project(plan, { tools: runToolsPassage(run.mayAsk) }), { asked, session: { resume: false, epoch: 1 }, choice: run.choice });
+};
+
+/**
+ * THE TOKEN ADAPTER, for the site at `appOrigin`: the run's token and ledger (tokens.ts `issueRunToken`), issued after rendering with
+ * what the envelope served — `offered`: each ref the envelope names a file by (`Rendered.served`: what `read_attachment` may serve, by
+ * the ref the product is shown), where the plan's history starts (`historyAfter`: a group's asker's line, the own conversation's topic
+ * start, else 0; `shownFrom`), what the envelope spent inline of the run's one allowance, and the owner's `context_choice` as the
+ * ledger's projection. The run's MCP access: the endpoint's absolute address and the tools' names (the launch's `--allowedTools`).
+ */
+export function runTokenIssuer(appOrigin: string): IssueToken {
+  return async (t, ref, rendered, plan) => {
+    const run = await offeredRun(t, ref.offerId);
+    if (run.id !== ref.runId) throw new Error("external run: the token is not issued for the run offered");
+    const line = plan.place === "group" ? await askerLine(t, ref.runId) : 0;
+    const token = await issueRunToken(t, ref, {
+      expiresAt: run.expiresAt,
+      offered: Object.fromEntries([...rendered.served].map(([key, off]) => [key, off.attachmentId])),
+      historyAfter: Math.max(plan.loaded.topicStart, line),
+      shownFrom: plan.context.shownFrom,
+      spent: { images: rendered.inline.images, chars: rendered.inline.chars, bytes: rendered.inline.bytes },
+      projection: run.choice === "owner_words" ? "owner_words" : "all",
+    });
+    return { url: new URL(RUN_MCP_PATH, appOrigin).href, token, tools: runTools({ mayAsk: run.mayAsk }).map((tool) => tool.name) };
+  };
 }
 
 /** What an offer made, in its transaction, for the frame sent after commit. */
 interface Made {
-  frame: Record<string, unknown>;
+  frame: RunOfferFrame;
 }
 
 class NotOffered extends Error {
   constructor() {
-    super("external run: not offered (the socket is no longer its connection's, or the offer holds)");
+    super("external run: not offered (the socket is no longer its connection's, the offer holds, or the run is past its deadline)");
   }
 }
 
-export class ExternalHub {
+/** The plan admitted could not be written as an envelope (`Rendered {ok: false}`): the offer is rolled back and the run ended so. */
+class NotRendered extends Error {
+  constructor(readonly reason: Extract<Rendered, { ok: false }>["reason"]) {
+    super("external run: its envelope could not be written");
+  }
+}
+
+export class ExternalHub implements HubControl {
   private readonly sessions = new Map<string, Session>();
+  /** Each socket's Agents as its `ready` listed them, less those detached since (`revoke` with an Agent): what `online(agentId)` reads. */
+  private readonly agents = new Map<Session, Set<string>>();
+  /** The Agents detached from a socket still serving others: none of their runs is offered on it. */
+  private readonly detached = new Map<Session, Set<string>>();
   private readonly preparing = new Set<string>();
   private timer: NodeJS.Timeout | undefined;
+  private readonly render: RenderRun;
+  private readonly runToken: IssueToken;
 
-  constructor(private readonly deps: HubDeps) {}
+  constructor(private readonly deps: HubDeps) {
+    this.render = deps.render ?? renderRun;
+    this.runToken = deps.runToken ?? runTokenIssuer(deps.config.appOrigin);
+  }
 
   private get preparer(): string {
     return this.deps.preparer ?? HUB_PREPARER;
   }
 
-  /** Whether an Agent's connection has a socket now (§2.2 online; S8's `toView` reads it). */
-  online(connectionId: string): boolean {
-    return this.sessions.has(connectionId);
+  /**
+   * Whether `id` has a live socket in this process (§2.2 online): a connection (S8's `toView` and the wire pass a connection id), or an
+   * external Agent (contracts.ts `HubControl.online`) its connection's socket listed at `ready` and did not detach since.
+   */
+  online(id: string): boolean {
+    if (this.sessions.has(id)) return true;
+    for (const [s, ids] of this.agents) if (this.sessions.get(s.connectionId) === s && ids.has(id)) return true;
+    return false;
   }
 
   /** An authenticated socket: the connection's socket now; an earlier one of the same key is closed (4409). */
   attach(s: Session): void {
     const before = this.sessions.get(s.connectionId);
     this.sessions.set(s.connectionId, s);
-    if (before && before !== s) before.close(4409, "replaced");
+    if (before && before !== s) {
+      this.forget(before);
+      before.close(4409, "replaced");
+    }
   }
 
   /** A socket closed: no longer the connection's (a newer one stays). */
   detach(s: Session): void {
     if (this.sessions.get(s.connectionId) === s) this.sessions.delete(s.connectionId);
+    this.forget(s);
+  }
+
+  private forget(s: Session): void {
+    this.agents.delete(s);
+    this.detached.delete(s);
   }
 
   /**
-   * `ready` (§4.2): the socket is told its fence and its Agents; their queued runs may be offered again (§2.4: at most 3 offers while
-   * online, then only the next `ready`), and are.
+   * `ready` (§4.2): the socket is told its fence and its Agents — only live, unpaused ones (wiring "断开"): not deleted, not paused, not
+   * detached from this socket —; their queued runs may be offered again (§2.4: at most 3 offers while online, then only the next `ready`),
+   * and are.
    */
   async ready(s: Session): Promise<void> {
     const { rows } = await this.deps.db.query<{ agent_id: string; product: string }>(
-      "select xa.agent_id, xa.product from external_agents xa join agents a on a.principal_id = xa.agent_id where xa.connection_id = $1 and a.producer = 'external' order by xa.agent_id",
+      `select xa.agent_id, xa.product from external_agents xa join agents a on a.principal_id = xa.agent_id
+        where xa.connection_id = $1 and a.producer = 'external' and a.deleted_at is null and not a.paused
+        order by xa.agent_id`,
       [s.connectionId],
     );
-    s.send({ type: "ready", socketSeq: s.socketSeq, agents: rows.map((r) => ({ agentId: r.agent_id, product: r.product })) });
+    const gone = this.detached.get(s);
+    const live = rows.filter((r) => !gone?.has(r.agent_id));
+    if (this.sessions.get(s.connectionId) === s) this.agents.set(s, new Set(live.map((r) => r.agent_id)));
+    s.send({ type: "ready", socketSeq: s.socketSeq, agents: live.map((r) => ({ agentId: r.agent_id, product: r.product })) });
     await this.deps.db.query(
       `update agent_runs r set offers = 0
         where r.producer = 'external' and r.status = 'queued' and r.offers > 0
@@ -149,8 +253,10 @@ export class ExternalHub {
     );
     let free = rows.length > 0 ? rows[0]!.slots - rows[0]!.busy : 0;
     let offered = 0;
+    const gone = this.detached.get(s);
     for (const r of rows) {
       if (free <= 0) break;
+      if (gone?.has(r.agent_id)) continue;
       if (await this.offer(s, { id: r.id, agentId: r.agent_id, ownerId: r.owner_id, conversationId: r.conversation_id }, profileOf(r.product))) {
         offered += 1;
         free -= 1;
@@ -163,13 +269,17 @@ export class ExternalHub {
    * THE OFFER of one run on socket `s`: prepared by the port (plan, admission) and, in the admission's own transaction, its deadline
    * stamped, admission's surviving runnable asks reused directly (never re-running `offerRun`, which would restore a blocked caller's
    * dropped asks), and the fence written — `offered_at`, a fresh `offer_id`, `attempt` + 1, `offers` + 1, the generation and socket it is
-   * offered on — only while no offer holds (60 s) and `s` is still its connection's live socket. Sent after commit. True when offered.
+   * offered on — only while no offer holds (60 s), the run's stored deadline is still ahead (F2: a run never stamped before is stamped
+   * here from its queueing, possibly in the past — then it is the sweep's, by its stored outcome) and `s` is still its connection's live
+   * socket. Then, in that transaction, the envelope (`render`) and AFTER it the run's token (`runToken`, from what the envelope served).
+   * An envelope that cannot be written (`Rendered {ok: false}`) rolls the whole attempt back — admission, fence, nothing counted — and
+   * ends the run from `queued` with its reason as the code; nothing is sent. Sent after commit. True when offered.
    */
   async offer(s: Session, run: RunTicket, profile: ExternalProfile): Promise<boolean> {
     if (this.preparing.has(run.id)) return false;
     this.preparing.add(run.id);
     try {
-      const { port, render, runToken } = this.deps;
+      const { port } = this.deps;
       const prepared = await port
         .prepareExternalRun<Made>(run, profile, this.preparer, async (t, { plan, standing, asks }) => {
           await stampDeadlines(t, run.id);
@@ -189,13 +299,16 @@ export class ExternalHub {
                from external_agents xa join external_connections xc on xc.id = xa.connection_id
               where r.id = $1
                 and (r.offered_at is null or r.offered_at <= clock_timestamp() - make_interval(secs => $5))
+                and r.deadline_at > clock_timestamp()
                 and xa.agent_id = r.agent_id and xc.id = $2 and xc.generation = $3 and xc.socket_seq = $4 and xc.revoked_at is null
               returning r.offer_id, r.attempt, r.offered_at + make_interval(secs => $5) as accept_by`,
             [run.id, s.connectionId, s.generation, s.socketSeq, DEADLINES.offerSeconds, asked],
           );
           const f = fenced.rows[0];
           if (!f) throw new NotOffered();
-          const mcp = runToken ? await runToken(t, run) : null;
+          const rendered = await this.render(t, plan, { standing, asks, offerId: f.offer_id, attempt: f.attempt });
+          if (!rendered.ok) throw new NotRendered(rendered.reason);
+          const mcp = await this.runToken(t, { runId: run.id, offerId: f.offer_id, attempt: f.attempt }, rendered, plan);
           return {
             frame: {
               type: "run.offer",
@@ -204,18 +317,22 @@ export class ExternalHub {
               attempt: f.attempt,
               generation: s.generation,
               deadline: f.accept_by.toISOString(),
-              envelope: render ? render(plan) : null,
+              envelope: rendered.envelope,
               mcp,
             },
           };
         })
-        .catch((err: unknown) => {
+        .catch(async (err: unknown) => {
           if (err instanceof NotOffered) return null;
+          if (err instanceof NotRendered) {
+            await this.notRendered(run, err.reason);
+            return null;
+          }
           throw err;
         });
       if (prepared === null || !prepared.prepared || prepared.offered === null) return false;
       const { frame } = prepared.offered;
-      s.send(frame);
+      s.send({ ...frame });
       this.deps.log.info({ metric: "external_offered", attempt: frame.attempt }, "external run: offered");
       return true;
     } catch {
@@ -223,6 +340,25 @@ export class ExternalHub {
       return false;
     } finally {
       this.preparing.delete(run.id);
+    }
+  }
+
+  /**
+   * A run whose admitted plan could not be written as an envelope (its offer rolled back whole): ended from `queued`, failed with the
+   * renderer's reason as its code (`too_large`, `asked_unseen`, `owner_words`; never repeated automatically: the owner's 重试) — only
+   * while no offer holds it (one made meanwhile is left to its own fences).
+   */
+  private async notRendered(run: RunTicket, reason: NotRendered["reason"]): Promise<void> {
+    const end = { status: "failed", error: reason } as unknown as RunEnd;
+    const still = async (t: Tx): Promise<boolean> => {
+      const { rows } = await t.query<{ free: boolean }>(
+        "select (offered_at is null or offered_at <= clock_timestamp() - make_interval(secs => $2)) as free from agent_runs where id = $1",
+        [run.id, DEADLINES.offerSeconds],
+      );
+      return rows[0]?.free === true;
+    };
+    if (await this.deps.port.endExternalRun(run, end, "queued", still)) {
+      this.deps.log.info({ metric: "external_not_rendered", runId: run.id, code: reason }, "external run: its envelope could not be written; it is ended");
     }
   }
 
@@ -248,9 +384,12 @@ export class ExternalHub {
         [ref.offerId, s.connectionId, s.generation, ref.runId ?? null, ref.attempt ?? null],
       );
       if (!fenced.rows[0]) return null;
+      // (EI-10) Who processes THIS run, as its Agent's latest self-check read it now: '' when it was unread (the company line's fallback,
+      // conversations/system.ts `processorOf`), so a run accepted unread never borrows a processor read later.
       const { rows } = await t.query<RunRow & { owner_id: string; conversation_id: string; lease_until: Date }>(
         `update agent_runs r set status = 'running', started_at = clock_timestamp(), accepted_at = clock_timestamp(),
                 socket_seq = $5,
+                processor = coalesce((select xa.processor from external_agents xa where xa.agent_id = r.agent_id), ''),
                 lease_until = clock_timestamp() + make_interval(secs => $2), deadline_at = clock_timestamp() + make_interval(secs => $3),
                 outcome_at_deadline = 'agent_no_answer'
           where r.id = $1 and r.offered_at > clock_timestamp() - make_interval(secs => $4)
@@ -353,7 +492,11 @@ export class ExternalHub {
     s.send(ended ? { type: "run.done", offerId: ref.offerId, outcome: "failed" } : { type: "run.stale", offerId: ref.offerId });
   }
 
-  /** Tells the product holding run `runId` to stop it (§2.4 reply time over: `timeout`; its lease lost: `lost`), if its socket is here. */
+  /**
+   * Tells the product holding run `runId` to stop it, if its socket is here: its reply time is over (`timeout`), its lease lost (`lost`),
+   * its owner said something new in its errand (`interjection`, E1: the step is re-planned), its connection revoked (`revoked`). Never ends
+   * the run: its caller does, under its own locks.
+   */
   readonly cancel: CancelRun = (runId, why) => {
     void this.deps.db
       .query<{ connection_id: string; offer_id: string | null }>(
@@ -366,6 +509,49 @@ export class ExternalHub {
       })
       .catch(() => this.deps.log.error({ runId, code: "external_cancel" }, "external run: its product could not be told to stop"));
   };
+
+  /**
+   * THE REVOKE (wiring "断开 / re-pair / delete"; contracts.ts `HubControl.revoke`): connection `connectionId` is no longer one — its
+   * socket here detached at once (nothing more is offered on it, the Agents offline) and closed `CLOSE_REVOKED` (4401), each of its running
+   * runs' products told `run.cancel {revoked}`. With `agentId`: only that Agent's running runs are cancelled and the Agent detached from the
+   * socket (not online, none of its runs offered on it, not listed by its next `ready`); the connection is revoked as above only when it
+   * serves no other live Agent. The database is the caller's (its `revoked_at`, generation, the Agent's row): every fence reads it, so a
+   * frame of the old socket is stale from the caller's commit. Never ends a run: the caller does, or the sweep at its lease (`agent_lost`).
+   */
+  async revoke(connectionId: string, o: { agentId?: string } = {}): Promise<void> {
+    const { agentId } = o;
+    const serves =
+      agentId === undefined
+        ? 0
+        : (
+            await this.deps.db.query(
+              `select 1 from external_agents xa join agents a on a.principal_id = xa.agent_id
+                where xa.connection_id = $1 and xa.agent_id <> $2 and a.producer = 'external' and a.deleted_at is null limit 1`,
+              [connectionId, agentId],
+            )
+          ).rowCount ?? 0;
+    const whole = agentId === undefined || serves === 0;
+    // Its running runs: the Agent's (by its id: a re-pair may have moved its row to another connection already), else the connection's.
+    const { rows } = await this.deps.db.query<{ offer_id: string }>(
+      `select r.offer_id::text as offer_id from agent_runs r
+        where r.producer = 'external' and r.status = 'running' and r.offer_id is not null
+          and (r.agent_id = $2::uuid or ($3 and r.agent_id in (select xa.agent_id from external_agents xa where xa.connection_id = $1::uuid)))
+        order by r.created_at, r.id`,
+      [connectionId, agentId ?? null, whole],
+    );
+    const s = this.sessions.get(connectionId);
+    if (!s) return;
+    for (const r of rows) s.send({ type: "run.cancel", offerId: r.offer_id, reason: "revoked" satisfies CancelReason });
+    if (!whole) {
+      const gone = this.detached.get(s) ?? new Set<string>();
+      gone.add(agentId!);
+      this.detached.set(s, gone);
+      this.agents.get(s)?.delete(agentId!);
+      return;
+    }
+    this.detach(s);
+    s.close(CLOSE_REVOKED, "revoked");
+  }
 
   /** One sweep (sweep.ts) — then what may be offered on each socket here. */
   async sweep(): Promise<number> {
@@ -391,5 +577,7 @@ export class ExternalHub {
     clearInterval(this.timer);
     for (const s of this.sessions.values()) s.close(1001, "closing");
     this.sessions.clear();
+    this.agents.clear();
+    this.detached.clear();
   }
 }

@@ -4,6 +4,7 @@ import { asksOf, writeAsks, type Ask } from "../../src/agents/external/authority
 import { ExternalHub, type Session } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
 import type { ExternalProfile } from "../../src/agents/external/profile.ts";
+import type { Envelope } from "../../src/agents/external/view.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort, DbAgentPort } from "../../src/agents/port-impl.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
@@ -75,11 +76,19 @@ function hubWith(blobs: BlobStore = app.deps.blobs): { port: DbAgentPort; hub: E
     config,
     port,
     log: quiet,
-    render: (plan) => ({
-      system: plan.system,
-      messages: plan.messages,
-      attachments: [...plan.loaded.attachments.values()].map((a) => a.name),
-      basis: plan.admit.basis,
+    // (Wiring H1: the hub's `render` is contracts.ts `RenderRun`.) What this test reads of the plan offered, as the envelope it is sent in.
+    render: (_t, plan) => ({
+      ok: true,
+      envelope: {
+        system: plan.system,
+        messages: plan.messages,
+        attachments: [...plan.loaded.attachments.values()].map((a) => a.name),
+        basis: plan.admit.basis,
+      } as unknown as Envelope,
+      bytes: 0,
+      served: new Map(),
+      inline: { images: 0, chars: 0, bytes: 0 },
+      demoted: 0,
     }),
   });
   return { port, hub };

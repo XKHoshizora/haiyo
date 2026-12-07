@@ -12,8 +12,9 @@ import type { Config } from "../../src/config.ts";
 import type { Db } from "../../src/db.ts";
 import { runEnded } from "../../src/errands/engine.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../../src/errands/seams.ts";
+import { setExternalWire } from "../../src/messages/principals.ts";
 import { hermetic } from "../errands-b-config.ts";
-import { signUp, type Actor } from "../helpers/actors.ts";
+import { api, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
 import { seedErrand } from "../helpers/errands.ts";
@@ -285,6 +286,242 @@ describe("the answer", () => {
     await hub.failed(s, { offerId });
     expect(s.frames.at(-1)).toEqual({ type: "run.done", offerId, outcome: "failed" });
     expect(await rowOf(run.id)).toMatchObject({ status: "failed", error: "agent_error" });
+  });
+});
+
+/** A second external Agent of `owner` on connection `connection`, with a queued run answering a message of the owner in its own conversation. */
+async function secondAgent(owner: Actor, connection: string): Promise<RunTicket> {
+  const made = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+  await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [made.id]);
+  await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'claude_code', 'local', 'cli', 'key', 'key', 'full')", [
+    made.id,
+    connection,
+  ]);
+  const said = await db.query<{ seq: string }>(
+    `with c as (update conversations set seq = seq + 1 where id = $1 returning seq)
+     insert into messages (conversation_id, seq, sender_id, kind, body) select $1, c.seq, $2, 'text', '{"text":"OWNER-ASKS-B"}'::jsonb from c returning seq::text as seq`,
+    [made.conversationId, owner.id],
+  );
+  const seq = Number(said.rows[0]!.seq);
+  const { rows } = await db.query<{ id: string }>(
+    `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
+     values ('reply', $1, $2, $3, 'queued', 'own', $3, array[$4::bigint], $4, 'human') returning id`,
+    [made.conversationId, made.id, owner.id, seq],
+  );
+  const asks: Ask[] = [{ seq, rev: null, kind: "owner_message", authorisedBy: owner.id, caller: { id: owner.id, lane: "own" }, via: "human", errand: null }];
+  await db.tx((t) => writeAsks(t, rows[0]!.id, asks, "new"));
+  return { id: rows[0]!.id, agentId: made.id, ownerId: owner.id, conversationId: made.conversationId };
+}
+
+/** `pred` true within a few seconds (the hub's cancel reads the run outside the caller's await). */
+async function eventually(pred: () => boolean): Promise<void> {
+  for (let i = 0; i < 200 && !pred(); i++) await new Promise((r) => setTimeout(r, 10));
+  expect(pred()).toBe(true);
+}
+
+describe("the hub's control (wiring H1): revoke, cancel's reasons, ready's Agents", () => {
+  it("revoke(connection): the socket closed 4401, its running run told run.cancel {revoked}, the connection offline at once; nothing ends the run (its caller does)", async () => {
+    const { hub } = world();
+    const { run, connection } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const { offerId } = offerIn(s);
+    await hub.accept(s, { offerId });
+    await hub.revoke(connection);
+    expect(s.closed).toEqual({ code: 4401, reason: "revoked" });
+    expect(s.frames).toContainEqual({ type: "run.cancel", offerId, reason: "revoked" });
+    expect(hub.online(connection)).toBe(false);
+    expect(hub.online(run.agentId)).toBe(false);
+    expect(await rowOf(run.id)).toMatchObject({ status: "running" });
+  });
+
+  it("revoke(connection, {agentId}) on a connection serving another Agent: only that Agent's running run is cancelled and it is detached — not online, its runs offered no more; the socket stays", async () => {
+    const { hub } = world();
+    const { owner, run, connection } = await ownRun();
+    const b = await secondAgent(owner, connection);
+    await db.query("update external_connections set capabilities = '{\"slots\": 4}'::jsonb where id = $1", [connection]);
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const offers = s.frames.filter((f) => f.type === "run.offer");
+    expect(offers.map((f) => f.runId).sort()).toEqual([run.id, b.id].sort());
+    const mine = offers.find((f) => f.runId === run.id)!;
+    const theirs = offers.find((f) => f.runId === b.id)!;
+    await hub.accept(s, { offerId: mine.offerId });
+    await hub.accept(s, { offerId: theirs.offerId });
+    await hub.revoke(connection, { agentId: run.agentId });
+    expect(s.closed).toBeNull();
+    expect(s.frames.filter((f) => f.type === "run.cancel")).toEqual([{ type: "run.cancel", offerId: mine.offerId, reason: "revoked" }]);
+    expect(hub.online(connection)).toBe(true);
+    expect(hub.online(run.agentId)).toBe(false);
+    expect(hub.online(b.agentId)).toBe(true);
+    // A new queued run of the detached Agent is not offered on this socket.
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [run.id]);
+    const again = await secondRunOf(owner, run);
+    await hub.offerQueued(connection);
+    expect(s.frames.some((f) => f.type === "run.offer" && f.runId === again)).toBe(false);
+  });
+
+  it("revoke(connection, {agentId}) of the connection's only Agent revokes the connection: closed 4401", async () => {
+    const { hub } = world();
+    const { run, connection } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    await hub.revoke(connection, { agentId: run.agentId });
+    expect(s.closed).toEqual({ code: 4401, reason: "revoked" });
+    expect(hub.online(connection)).toBe(false);
+  });
+
+  it("cancel {interjection}: the product holding the run is told run.cancel with that reason", async () => {
+    const { hub } = world();
+    const { run, connection } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const { offerId } = offerIn(s);
+    await hub.accept(s, { offerId });
+    hub.cancel(run.id, "interjection");
+    await eventually(() => s.frames.some((f) => f.type === "run.cancel"));
+    expect(s.frames.at(-1)).toEqual({ type: "run.cancel", offerId, reason: "interjection" });
+  });
+
+  it("ready lists only live, unpaused Agents: a paused one and a deleted one are not listed", async () => {
+    const { hub } = world();
+    const { owner, run, connection } = await ownRun();
+    const paused = await secondAgent(owner, connection);
+    const deleted = await secondAgent(owner, connection);
+    await db.query("update agents set paused = true where principal_id = $1", [paused.agentId]);
+    await db.query("update agents set deleted_at = now() where principal_id = $1", [deleted.agentId]);
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    expect(s.frames[0]).toEqual({ type: "ready", socketSeq: s.socketSeq, agents: [{ agentId: run.agentId, product: "claude_code" }] });
+  });
+});
+
+/** Another queued run of `run`'s Agent, answering a new message of its owner. */
+async function secondRunOf(owner: Actor, run: RunTicket): Promise<string> {
+  const said = await db.query<{ seq: string }>(
+    `with c as (update conversations set seq = seq + 1 where id = $1 returning seq)
+     insert into messages (conversation_id, seq, sender_id, kind, body) select $1, c.seq, $2, 'text', '{"text":"OWNER-ASKS-AGAIN"}'::jsonb from c returning seq::text as seq`,
+    [run.conversationId, owner.id],
+  );
+  const seq = Number(said.rows[0]!.seq);
+  const { rows } = await db.query<{ id: string }>(
+    `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
+     values ('reply', $1, $2, $3, 'queued', 'own', $3, array[$4::bigint], $4, 'human') returning id`,
+    [run.conversationId, run.agentId, owner.id, seq],
+  );
+  const asks: Ask[] = [{ seq, rev: null, kind: "owner_message", authorisedBy: owner.id, caller: { id: owner.id, lane: "own" }, via: "human", errand: null }];
+  await db.tx((t) => writeAsks(t, rows[0]!.id, asks, "new"));
+  return rows[0]!.id;
+}
+
+describe("F2: a never-stamped overdue run is not offered", () => {
+  it("queued 13 h ago and never seen: the offer stamps its deadline in the past and offers nothing — no frame, no fence written; the sweep then ends it agent_offline", async () => {
+    const { hub } = world();
+    const { run, connection } = await ownRun();
+    await db.query("update agent_runs set created_at = now() - interval '13 hours' where id = $1", [run.id]);
+    const s = await socketOf(connection);
+    hub.attach(s);
+    expect(await hub.offer(s, run, profileOf("claude_code"))).toBe(false);
+    expect(s.frames).toEqual([]);
+    expect(await rowOf(run.id)).toMatchObject({ status: "queued", offer_id: null, attempt: 0, offers: 0 });
+    await hub.sweep();
+    expect(await rowOf(run.id)).toMatchObject({ status: "failed", error: "agent_offline" });
+  });
+});
+
+describe("EI-5: a heartbeat moves a run only from the connection's current socket at its live generation", () => {
+  it("a replacement in flight is waited for, and the replaced socket's heartbeat is then stale — the run stays on the socket it was on", async () => {
+    const { hub } = world();
+    const { run, connection } = await ownRun();
+    const s1 = await socketOf(connection);
+    hub.attach(s1);
+    await hub.ready(s1);
+    const { offerId } = offerIn(s1);
+    await hub.accept(s1, { offerId });
+    const other = new pg.Client({ connectionString: testDatabaseUrl() });
+    await other.connect();
+    try {
+      await other.query("begin");
+      await other.query("update external_connections set socket_seq = socket_seq + 1 where id = $1", [connection]);
+      let done = false;
+      const beating = hub.heartbeat(s1, [{ offerId }]).finally(() => {
+        done = true;
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(done).toBe(false);
+      await other.query("commit");
+      await beating;
+    } finally {
+      await other.end();
+    }
+    expect(s1.frames.at(-1)).toEqual({ type: "heartbeat.ack", runs: [], stale: [offerId] });
+    expect(await rowOf(run.id)).toMatchObject({ status: "running", socket_seq: String(s1.socketSeq) });
+  });
+
+  it("after the connection's generation rose (paired again), even its current socket's heartbeat is stale and moves nothing", async () => {
+    const { hub } = world();
+    const { run, connection } = await ownRun();
+    const s1 = await socketOf(connection);
+    hub.attach(s1);
+    await hub.ready(s1);
+    const { offerId } = offerIn(s1);
+    await hub.accept(s1, { offerId });
+    await db.query("update external_connections set generation = generation + 1 where id = $1", [connection]);
+    const s2 = await socketOf(connection);
+    await hub.heartbeat(s2, [{ offerId }]);
+    expect(s2.frames.at(-1)).toEqual({ type: "heartbeat.ack", runs: [], stale: [offerId] });
+    expect(await rowOf(run.id)).toMatchObject({ status: "running", socket_seq: String(s1.socketSeq) });
+  });
+});
+
+describe("EI-10: the run says who processed it", () => {
+  it("acceptance writes the Agent's processor on the run; a later change of the Agent's is not the run's — the owner's `via` reads the run's", async () => {
+    const { hub } = world();
+    const { owner, run, connection, own } = await ownRun();
+    await db.query("update external_agents set processor = 'Anthropic' where agent_id = $1", [run.agentId]);
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const { offerId } = offerIn(s);
+    await hub.accept(s, { offerId });
+    const processorOf = async () => (await fresh<{ processor: string | null }>("select processor from agent_runs where id = $1", [run.id]))[0]!.processor;
+    expect(await processorOf()).toBe("Anthropic");
+    await hub.result(s, { offerId }, "AGENT-ANSWER");
+    await db.query("update external_agents set processor = 'SomebodyElse' where agent_id = $1", [run.agentId]);
+    expect(await processorOf()).toBe("Anthropic");
+    setExternalWire({ online: () => false });
+    try {
+      const listed = await api<{ messages: Array<{ sender: { id: string } | string; senderId?: string; via?: { processor?: string } }> }>(app, owner, "GET", `/api/conversations/${own}/messages`);
+      const vias = listed.json.messages.map((m) => m.via).filter((v) => v !== undefined);
+      expect(vias).toEqual([expect.objectContaining({ source: "external", processor: "Anthropic" })]);
+    } finally {
+      setExternalWire(null);
+    }
+  });
+
+  it("a processor unknown at acceptance stays unknown for that run (the company line's fallback), whatever the Agent's later reads", async () => {
+    const { hub } = world();
+    const { owner, run, connection, own } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const { offerId } = offerIn(s);
+    await hub.accept(s, { offerId });
+    await hub.result(s, { offerId }, "AGENT-ANSWER");
+    await db.query("update external_agents set processor = 'Anthropic' where agent_id = $1", [run.agentId]);
+    setExternalWire({ online: () => false });
+    try {
+      const listed = await api<{ messages: Array<{ via?: { processor?: string } }> }>(app, owner, "GET", `/api/conversations/${own}/messages`);
+      const vias = listed.json.messages.map((m) => m.via).filter((v) => v !== undefined);
+      expect(vias).toEqual([expect.objectContaining({ source: "external", processor: "Claude Code 和它所用的模型服务商" })]);
+    } finally {
+      setExternalWire(null);
+    }
   });
 });
 

@@ -3,6 +3,7 @@ import type { Db, Queryable, Tx } from "../../db.ts";
 import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import type { Announced } from "../runs.ts";
 import { asksOf, leaveAsks, type ExternalSeam, type WaitingNotice } from "./authority.ts";
+import type { CancelReason } from "./contracts.ts";
 import { sweepWaiting } from "./waiting.ts";
 
 /**
@@ -101,8 +102,11 @@ export interface ExternalEnds {
   announce(a: Announced): void;
 }
 
-/** What the sweep may tell the hub: a running run's product to be told `run.cancel` (its reply time is over, or its lease lost). */
-export type CancelRun = (runId: string, why: "timeout" | "lost") => void;
+/**
+ * A running run's product to be told `run.cancel`, and why (contracts.ts `CancelReason`): the sweep says `timeout` (its reply time is
+ * over) or `lost` (its lease lost); the errands' interjection (`interjection`) and a revoked connection (`revoked`) are the hub's others.
+ */
+export type CancelRun = (runId: string, why: CancelReason) => void;
 
 interface Overdue {
   id: string;
