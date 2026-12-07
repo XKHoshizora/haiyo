@@ -78,8 +78,11 @@ export const WAITING_COPY = {
   noticeGroup: (sender: string, group: string, agent: string): string => `${sender} 在「${group}」里找 你的 ${agent}`,
   /** The owner, past `NOTICE_AGENT_PER_HOUR` pushed notices of one Agent in an hour: the fold line. */
   noticeFold: (n: number, agent: string): string => `${n} 人给 你的 ${agent} 留了言`,
-  /** The owner, a reduced form (§4.5's 仅主人 line, "page and each 留言"); shown for `unconfined` too, which answers as 仅主人. */
-  ownerOnly: "暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。",
+  /**
+   * The owner, a reduced form (§4.5's 仅主人 line, "page and each 留言"); shown for `unconfined` too, which answers as 仅主人. The Agent
+   * by its name where §4.5 wrote 「它」 (review #32), as the web's `EXTERNAL_COPY.ownerOnly`.
+   */
+  ownerOnly: (agent: string): string => `暂时只回复主人：还没能确认 ${agent} 不会读到你电脑上的私人设置。`,
 } as const;
 
 /** What a deleted or unknown principal is called in a line (as conversations/system.ts `renderNotice` does). */

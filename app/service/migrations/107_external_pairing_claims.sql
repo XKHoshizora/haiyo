@@ -24,6 +24,10 @@ alter table external_pairings
   add column agent_id uuid references principals (id) on delete cascade,
   add column connection_id uuid references external_connections (id) on delete set null,
   add column voided_at timestamptz;
+-- A code claimed before this Up (only after a Down of 107, which keeps 103's `claimed_key` and drops `claimed_os` and
+-- `claimed_products`) cannot be made whole: it is retired before the check below, as any code is at its 10 minutes (review #30).
+-- Nothing else goes — the connection a confirmed code made, and the Agents on it, stay.
+delete from external_pairings where claimed_key is not null;
 alter table external_pairings
   add constraint external_pairings_claimed_os check (claimed_os in ('windows', 'macos', 'linux')),
   -- The claim is one: key, machine, system and products together (103's own check ties the key, machine and time).
@@ -57,7 +61,8 @@ create trigger external_run_asks_test_evidence before insert on external_run_ask
 -- Down Migration
 -- (Every pairing code's session, claimed system and products, the Agent it paired again, the connection its confirm made, and whether it
 -- was made void are lost: an open code can then be confirmed from any session of its owner. The test turns' rows stay — the checks are put
--- back `not valid`, so they are not proved against them — and the code before 107 reads such a row as an owner's act it does not know.)
+-- back `not valid`, so they are not proved against them — and the code before 107 reads such a row as an owner's act it does not know.
+-- A code claimed by then keeps its key and machine only: the next Up retires it.)
 drop trigger external_run_asks_test_evidence on external_run_asks;
 drop function external_run_asks_test_evidence();
 alter table external_run_asks drop constraint external_run_asks_seq_check;

@@ -72,7 +72,7 @@ export function registerExternalRoutes(app: FastifyInstance, o: { seam?: () => E
     return {
       form: standing.form,
       releasable: !reduced && standing.bound && !agent.paused && !agent.deleted,
-      formLine: reduced ? WAITING_COPY.ownerOnly : null,
+      formLine: reduced ? WAITING_COPY.ownerOnly(agent.name) : null,
       notice: await latestNotice(db, me.id, agent.id),
       groups: await listWaiting(db, me.id, agent.id),
     };

@@ -115,6 +115,19 @@ export interface TestTurn {
   /** Why it failed, as the card says it (a code of `RUN_FAILURES`' kind; never the product's words). */
   code: string | null;
 }
+/**
+ * The connector's failures the site KEEPS for the computer's owner (review #31): its own check of the product did not pass (wiring §3, the
+ * `init` assertion) — nothing was sent to the model, and every run will fail so until it passes. Kept on the connection
+ * (`external_connections.check_failed`, migration 108) from that run's end until a check passes (a result sent after it); any other code
+ * of `run.failed` is counted, never kept. An allowlist: never the product's words.
+ */
+export const CHECK_FAILURES = ["self_check_failed"] as const;
+export type CheckFailure = (typeof CHECK_FAILURES)[number];
+/** What the owner's view of an external Agent (`GET /api/agents/:id` `external`, agents/routes.ts) says of it: `checkFailed` while one is kept. */
+export interface ExternalCheckView {
+  checkFailed: boolean;
+}
+
 /** `POST /api/agents/:id/external/disconnect` → 204. */
 export const DISCONNECT_PATH = (agentId: string): string => `/api/agents/${agentId}/external/disconnect`;
 
@@ -171,9 +184,11 @@ export interface HubControl {
   cancel(runId: string, why: CancelReason): void;
   /**
    * The connection is no longer one: its socket closed (`CLOSE_REVOKED`), its running runs told `run.cancel {revoked}`. With `agentId`,
-   * only that Agent is detached and its runs cancelled; the socket stays while the connection serves another Agent.
+   * only that Agent is detached and its runs cancelled; the socket stays while the connection serves another Agent. With `offers`: the
+   * offers to cancel are exactly these — what ran on the connection as the caller read it under the binding's lock (review #6: never a run
+   * a replacement connection accepted after that commit); without, the running runs found now.
    */
-  revoke(connectionId: string, o?: { agentId?: string }): Promise<void>;
+  revoke(connectionId: string, o?: { agentId?: string; offers?: readonly string[] }): Promise<void>;
   /** A run was queued: offered now on the live sockets (X2), not at the next sweep. Never throws; without a socket, nothing. */
   wake(): void;
 }
@@ -197,6 +212,8 @@ export const EXTERNAL_MIGRATIONS = {
   runProcessor: "106_external_run_processor",
   /** P1: `external_pairings.session_id`, `claimed_os`, `claimed_products`, `agent_id`, `connection_id`; the ask kind `owner_test`. */
   pairing: "107_external_pairing_claims",
+  /** Fix round (review #31): `external_connections.check_failed`. */
+  checkFailed: "108_external_check_failed",
 } as const;
 
 /** A form as creation stores it (`external_agents.form`), from `formOf` — never from what a connector reports. */
