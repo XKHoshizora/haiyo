@@ -1,13 +1,13 @@
 // The image viewer: a picture of the conversation opened in the same window, built by hand. A dialog over a dark
 // backdrop; the picture fitted to the window; a bar with who sent it, when and its file name, and the buttons (close,
-// download, open the original in a new tab); the conversation's other pictures one step away (keys, buttons, a swipe);
-// zoom by wheel, pinch, double click or tap, and `+` `-` `0`. Its pieces: the arithmetic is ui/imageZoom.js, the
+// download — and for an Agent's picture whose original the vendor made is kept, 下载原图);
+// the conversation's other pictures one step away (keys, buttons, a swipe); zoom by wheel, pinch, double click or tap, and `+` `-` `0`. Its pieces: the arithmetic is ui/imageZoom.js, the
 // dialog itself (inert page, focus, Esc) is the one modal layer of ui/layers.js; its history entry is the viewer key of state/appHistory.js.
 import React, { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "../data/store.jsx";
 import { senderName } from "../state/selectors.js";
-import { ChevronLeft, ChevronRight, Download, ExternalLink, ImageOff, RotateCw, X } from "../icons.js";
+import { ChevronLeft, ChevronRight, Download, ImageDown, ImageOff, RotateCw, X } from "../icons.js";
 import { IconBtn, Btn } from "./primitives.jsx";
 import { useLayer } from "./layers.js";
 import { useVisualViewportBox } from "./visualViewport.js";
@@ -44,8 +44,12 @@ export function viewerImages(messages) {
   return messages.flatMap((m) => {
     if (m.hidden) return [];
     if (m.kind === "image") return m.src ? [m] : [];
-    // An Agent's reply that carries a picture (`picture`, data/viewmodel.js): one entry under the message's own id, named by its file.
-    if (m.kind === "text" && m.picture?.url) return [{ id: m.id, kind: "image", from: m.from, at: m.at, atTitle: m.atTitle, createdAt: m.createdAt, src: m.picture.url, text: m.picture.name }];
+    // An Agent's reply that carries a picture (`picture`, data/viewmodel.js): one entry under the message's own id, named by its file
+    // (with the vendor's original, when one is kept: 下载原图).
+    if (m.kind === "text" && m.picture?.url) {
+      const original = m.picture.original ? { original: m.picture.original } : {};
+      return [{ id: m.id, kind: "image", from: m.from, at: m.at, atTitle: m.atTitle, createdAt: m.createdAt, src: m.picture.url, text: m.picture.name, ...original }];
+    }
     if (m.kind !== "album") return [];
     return m.attachments
       .filter((a) => a.inline && a.url)
@@ -86,7 +90,17 @@ export function ImageViewerProvider({ messages, children }) {
   );
 }
 
-function Viewer({ images, index, opener, openedId, onShow, onClose }) {
+/**
+ * One picture in the viewer, outside any conversation's list (an Agent's look, design 2026-12-07 §3): nothing to step through, nothing to
+ * download or open elsewhere, and a layer with its own history entry (Back closes it, as a dialog's does). `image`: `{id, src, text (its
+ * name, said by the bar and as the dialog's), who}` — a new `id` starts it afresh (fit, loading). `extra`: what the bar carries before its
+ * close button (举报这张形象). `opener`: where the focus goes back to.
+ */
+export function SingleImageViewer({ image, opener = null, extra = null, onClose }) {
+  return createPortal(<Viewer images={[image]} index={0} opener={opener} openedId={image.id} onShow={() => {}} onClose={onClose} single extra={extra} />, document.body);
+}
+
+function Viewer({ images, index, opener, openedId, onShow, onClose, single = false, extra = null }) {
   const { state } = useStore();
   const msg = images[index];
   const box = useRef(null);
@@ -109,8 +123,9 @@ function Viewer({ images, index, opener, openedId, onShow, onClose }) {
   const last = images.length - 1;
   const go = (to) => to >= 0 && to <= last && onShow(to);
 
-  // Back to the picture that opened it: the very node, or — when the list drew it again meanwhile — its new one.
-  useLayer(box, { onClose, history: false, returnTo: () => (opener?.isConnected ? opener : document.querySelector(`[data-image="${CSS.escape(openedId)}"]`)) });
+  // Back to the picture that opened it: the very node, or — when the list drew it again meanwhile — its new one. A conversation's viewer
+  // keeps its entry as a key of the conversation's (state/appHistory.js); a single picture's is a layer's own entry.
+  useLayer(box, { onClose, history: single, returnTo: () => (opener?.isConnected ? opener : document.querySelector(`[data-image="${CSS.escape(openedId)}"]`)) });
 
   // A button that went away (the end of the list, Retry) leaves the focus in the dialog, on an arrow or the close button.
   useEffect(() => {
@@ -230,6 +245,9 @@ function Viewer({ images, index, opener, openedId, onShow, onClose }) {
   };
   const onKeyDown = (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Only the viewer's own keys: a key typed where text goes (a field in its bar), or in something drawn outside it whose events still
+    // pass through it on their way up (a dialog opened from its bar, such as 举报这张形象's note, is a portal), is not a shortcut.
+    if (!box.current?.contains(e.target) || e.target.isContentEditable || e.target.closest?.("input, textarea, select")) return;
     if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
       e.preventDefault();
       go(e.key === "ArrowRight" ? index + 1 : index - 1);
@@ -243,15 +261,17 @@ function Viewer({ images, index, opener, openedId, onShow, onClose }) {
     }
   };
 
-  const who = senderName(state, msg.from);
+  const who = msg.who ?? senderName(state, msg.from);
   return (
     <div className="viewer" style={visible ?? undefined} role="dialog" aria-modal="true" aria-labelledby={nameId} tabIndex={-1} ref={box} onKeyDown={onKeyDown} onPointerDown={keepFocus}>
       <header className="viewer-bar" onClick={(e) => e.target === e.currentTarget && onClose()}>
         <div className="viewer-meta">
           <strong className="viewer-who">{who}</strong>
-          <time dateTime={msg.createdAt ?? undefined} title={msg.atTitle || undefined}>
-            {msg.at}
-          </time>
+          {msg.at && (
+            <time dateTime={msg.createdAt ?? undefined} title={msg.atTitle || undefined}>
+              {msg.at}
+            </time>
+          )}
           <span id={nameId} className="viewer-name">
             {msg.text}
           </span>
@@ -262,12 +282,20 @@ function Viewer({ images, index, opener, openedId, onShow, onClose }) {
           </span>
         )}
         <div className="viewer-actions">
-          <a className="icon-btn viewer-btn" href={msg.src} download={msg.text} aria-label={`下载 ${msg.text}`} title="下载">
-            <Download size={20} aria-hidden="true" />
-          </a>
-          <a className="icon-btn viewer-btn" href={`${msg.src}/${encodeURIComponent(msg.text)}`} target="_blank" rel="noopener noreferrer" aria-label="在新标签页打开原图" title="在新标签页打开原图">
-            <ExternalLink size={20} aria-hidden="true" />
-          </a>
+          {!single && (
+            <>
+              <a className="icon-btn viewer-btn" href={msg.src} download={msg.text} aria-label={`下载 ${msg.text}`} title="下载">
+                <Download size={20} aria-hidden="true" />
+              </a>
+              {/* The picture as the vendor made it (round 6): the browser's own download, as 下载's — only for a picture that has one. */}
+              {msg.original && (
+                <a className="icon-btn viewer-btn" href={msg.original.url} download={msg.original.name} aria-label="下载原图" title="下载原图">
+                  <ImageDown size={20} aria-hidden="true" />
+                </a>
+              )}
+            </>
+          )}
+          {extra}
           <IconBtn label="关闭" className="viewer-btn" data-autofocus="" onClick={onClose}>
             <X size={22} aria-hidden="true" />
           </IconBtn>

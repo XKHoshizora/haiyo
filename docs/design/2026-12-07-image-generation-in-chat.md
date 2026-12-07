@@ -214,3 +214,40 @@ Order: T1, T2 and T3 in parallel, then T4, then T5 and T6. The switch goes on �
 [D1] https://www.alibabacloud.com/help/en/model-studio/qwen-image-api · [V1] https://docs.volcengine.com/docs/6492/2172373 · [B1] https://docs.bfl.ai/api_integration/integration_guidelines.md ·
 [C1] https://help.openai.com/en/articles/11084440 · [M1] https://support.google.com/gemini/answer/14286560 · [P1] https://creator.poe.com/docs/poe-bot-monetization-api-documentation ·
 [J1] https://docs.midjourney.com/docs/discord-quick-start · [A1] https://support.claude.com/en/articles/9002504
+
+## Original, kept for download (2026-12-07)
+
+The product owner's decision of 2026-12-07 (「现在就应该做下载原图功能」): beside the WebP the chat shows, the vendor's own file is
+kept, so that a person who wants the picture elsewhere (software that does not read WebP, print, editing) can download it.
+
+- **What is stored.** The vendor's bytes exactly as received (a PNG of ~3–4 MB today), and only once the shared re-encode has
+  decoded them: so it is a real PNG, JPEG, WebP or GIF, and its type is the one the decoder read from the bytes' header (never the
+  answer's word). Nothing is added and nothing is stripped: it came from the vendor and holds nothing of the user's. Its only size
+  bound is the engine's (`DECODED_MAX_BYTES`, 20 MB). It does not count against the Agent's attachment quota (a full quota must not
+  cost the picture: below).
+- **When, and where.** After the picture, never inside it (revised 2026-12-07 after review). The picture's own storing step is the
+  picture alone. The original's key is held in `pending_blobs` right before its own write, in a task of its own that never rejects;
+  once the picture's transaction has committed, a second transaction of its own (`nameOriginal`) names it on the attachment row
+  (`attachments.original_key`, `original_size`, `original_mime`: migration 094, all three or none) and releases its journal record.
+  The picture never waits on it: after `stored`, the original is waited for no longer than the time the tool has left (the same
+  remaining time the vendor request is cut at; no new number), and a late one is discarded. A crash at any point leaves either a row
+  that names it or a held key that the pending-blob sweep deletes.
+- **Failure.** Writing the original failing — or its journal record gone by the time the row is written — never fails the picture:
+  the original's file is discarded through the journal, and the picture is stored and posted as before, with no original. Nobody is
+  told (one WARN line: a failure class, no name, no byte).
+- **Who may fetch it.** Exactly who may fetch the picture: `GET`/`HEAD /api/pictures/:id/original` (`:id`: the picture's attachment
+  id) asks the picture's own route's one statement (`findDownloadable`: the attachment's message visible to the reader now, under
+  VISIBLE_JOIN) and answers the same 404 to everyone else — and when the picture has no original. The wire's `attachment.original`
+  (`{size, type}`) is on the reply's picture for every reader the reply is shown to (the same rule), and only when an original exists.
+  An Agent's context never reads it (its label is text; its file tool never asks for the original).
+- **Lifetime.** It lives and dies with the picture's attachment row. The one path that deletes such a row (`retire`: the orphan
+  sweep, and a discarded record's `retirePictures`) holds BOTH keys in its transaction and deletes both files after its commit; the
+  pending-blob sweep never deletes a key an attachment names by either column. A sent attachment's row is never deleted (it
+  restrict-references its message, conversation and uploader; an Agent's or an account's removal keeps it), so there is no other
+  path. 094's Down holds every original's key in `pending_blobs` for the sweep, then drops the columns (as 089's does for looks);
+  093's Down can only run after 094's.
+- **Wire.** `attachment.original: { size: number, type: string }` on an Agent's reply picture. Download `GET /api/pictures/:id/original`
+  (and `HEAD`): `Content-Disposition: attachment; filename="file.png"; filename*=UTF-8''图片原图.png` (the extension from the type),
+  `nosniff`, and the attachment routes' `private, no-store`, sandbox CSP and byte ranges; no rate limit (as theirs). A picture made
+  before this has no `original`.
+- **Money.** Nothing changes: the price is per picture.

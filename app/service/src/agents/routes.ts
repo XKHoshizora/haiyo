@@ -14,6 +14,8 @@ import { toWireFor } from "../messages/read.ts";
 import { modelsUsable } from "../models/resolve.ts";
 import { avatarBudget, registerAvatarPut, registerRawImagePut, storeAvatar } from "../principals/avatar-upload.ts";
 import { socialOnSql } from "../social/reach.ts";
+import { REPORT_NOTE_MAX } from "../social/reports.ts";
+import type { LookAudience } from "../sync/hub.ts";
 import { NAME_PART_PATTERN, swapAvatarKey } from "../principals/store.ts";
 import { agentName, userText, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -22,7 +24,9 @@ import { expireOfAgent } from "../whispers/store.ts";
 import { rememberAbout } from "../memory/about.ts";
 import { createAgent, queueConfirmation, resetTopic } from "./conversation.ts";
 import { leaveGroupsOfDeleted } from "./group-leave.ts";
-import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, LOOK_SIZES, lookFileFor, lookFilesOf, lookViewOf, lookViewsOf, readLookFile, storeLookFiles, swapLook, type LookSize, type LookView } from "./look-store.ts";
+import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, LOOK_SIZES, lookFileFor, lookFilesOf, lookViewOf, lookViewsOf, readLookFile, saveLookDescription, storeLookFiles, swapLook, type LookSize, type LookView } from "./look-store.ts";
+import { draftLookDescription, lookWriterReady } from "./look-writer.ts";
+import { reportLook } from "./look-moderation.ts";
 import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona, recordNotKept } from "./persona.ts";
 import { endWhatPauseMissed, interruptRuns, wireRunSchema } from "./runs.ts";
 import { hasVerticalSpace } from "./runtime/prompt.ts";
@@ -129,7 +133,9 @@ const agentSettings = {
 
 /**
  * The owner's view of the Agent's look (design 2026-12-07 §6): null while there is no picture (and no takedown hold). `description` is
- * shown to the owner alone; `source` says who wrote it (null: none); `job` is the description writer's state for this revision.
+ * shown to the owner alone; `source` says who wrote it (null: none); `job` is the description writer's state for this revision (history:
+ * `no_model` says there was no vision model when that picture came); `writer` whether a description can be drafted from the picture now
+ * (看图重写: what `POST …/look/draft` can serve, look-writer.ts `lookWriterReady`; review finding 19).
  */
 const lookView = z
   .object({
@@ -139,6 +145,7 @@ const lookView = z
     source: z.enum(["owner", "writer"]).nullable(),
     job: z.enum(["idle", "queued", "running", "failed", "no_model", "no_budget"]),
     held: z.boolean(),
+    writer: z.boolean(),
   })
   .nullable();
 
@@ -202,7 +209,7 @@ const confirmedView = agentView.extend({
  * what it calls its owner and the people and Agents the owner named (`ownerAppellation`, `appellations`), and whether its
  * model is there to call (`modelUsable`, models/resolve.ts `modelsUsable`).
  */
-const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: boolean, web = false, look: LookView | null = null): z.infer<typeof agentView> => ({
+const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: boolean, web = false, look: z.infer<typeof lookView> = null): z.infer<typeof agentView> => ({
   id: a.id,
   handle: a.handle,
   name: a.name,
@@ -253,6 +260,8 @@ export function registerAgentRoutes(
   // Whether the site offers web search now (tools/web/engine.ts `siteOffersWebSearch`): the view shows the Agent's switch only then.
   const web = siteOffersWebSearch(config, app.deps.webEngine);
   const api = app.withTypeProvider<ZodTypeProvider>();
+  /** The owner's view of a look, with whether the writer can draft its description now (read at each answer, as the draft route reads it). */
+  const ownLook = (look: LookView | null | undefined): z.infer<typeof lookView> => (look ? { ...look, writer: lookWriterReady(config) } : null);
   /** The owner's view of `agent`. */
   const viewOf = async (agent: AgentRow) =>
     toView(
@@ -260,7 +269,7 @@ export function registerAgentRoutes(
       (await appellationEntriesOf(db, [agent.id])).get(agent.id)!,
       (await modelsUsable(db, config, agent.ownerId, [agent.model]))[0]!,
       web,
-      (await lookViewsOf(db, [agent.id])).get(agent.id) ?? null,
+      ownLook((await lookViewsOf(db, [agent.id])).get(agent.id)),
     );
 
   // Create, edit, pause, resume, delete, avatar, new topics and confirming or discarding a proposal share one budget.
@@ -381,7 +390,7 @@ export function registerAgentRoutes(
       const named = await appellationEntriesOf(db, ids);
       const usable = await modelsUsable(db, config, me.id, agents.map((a) => a.model));
       const looks = await lookViewsOf(db, ids);
-      return { agents: agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, web, looks.get(a.id) ?? null)) };
+      return { agents: agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, web, ownLook(looks.get(a.id)))) };
     },
   );
 
@@ -404,13 +413,22 @@ export function registerAgentRoutes(
         params: idParams,
         querystring: empty,
         // Strict: the name part (so the handle) and the owner are not keys, so naming them is a 400. `catchUp` only with `memory` turned back on.
-        body: z.strictObject({ name: agentName.optional(), ...agentSettings, catchUp: z.boolean().optional() }),
+        // `lookDescription` with `lookRevision`, both or neither: the owner's text for that revision of the look (design 2026-12-07 §4), under
+        // the persona's rule and far limit (no shorter cap: the owner's ruling of 2026-12-07); a picture changed since is 409 `look_changed`.
+        body: z.strictObject({
+          name: agentName.optional(),
+          ...agentSettings,
+          catchUp: z.boolean().optional(),
+          lookDescription: persona.optional(),
+          lookRevision: z.number().int().min(1).max(2_147_483_647).optional(),
+        }),
         response: { 200: agentView },
       },
     },
     async (req) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
+      if ((req.body.lookDescription === undefined) !== (req.body.lookRevision === undefined)) throw new AppError(400, "invalid_request");
       // Turning memory off or on writes rows of the Agent's groups: their rows first, before the Agent's (the lock order;
       // memory/pipeline.ts `lockSwitchGroups`). Only when it switches: a `memory` that is what it already is takes nothing. What it
       // is now is looked at first, outside the transaction. When it switches after all (another request switched it since the look),
@@ -425,7 +443,9 @@ export function registerAgentRoutes(
         const current = await lockOwnedAgent(t, me.id, req.params.id);
         if (current.deleted) throw deletedError();
         assertProactiveAvailable(config, req.body.proactive);
-        const { chainBudget: budget, catchUp, ...fields } = req.body;
+        const { chainBudget: budget, catchUp, lookDescription, lookRevision, ...fields } = req.body;
+        // The look's text (the look's row after the Agent's: the lock order of every look write).
+        if (lookDescription !== undefined && !(await saveLookDescription(t, current.id, lookRevision!, lookDescription))) throw new AppError(409, "look_changed");
         // Turning memory off or on: what it does to what memory would read, waits for or is waiting on, in this same transaction
         // (memory/pipeline.ts `memorySwitched`). Whether to look back at what was said while it was off is said only when turning it on.
         const switching = req.body.memory !== undefined && req.body.memory !== current.memory;
@@ -484,10 +504,13 @@ export function registerAgentRoutes(
         await writeLimit(req, me.id);
         // A delete drops the Agent's look in its transaction (store.ts `setAgentState`): the files held there, discarded after commit.
         const droppedFiles: string[] = [];
+        // A delete: what each connected person who knows the Agent could see of its look before (read under its lock).
+        let lookBefore: LookAudience = new Map();
         const { agent, changed, interrupted, whispers } = await db.tx(async (t) => {
           const current = await lockOwnedAgent(t, me.id, req.params.id);
           // A deleted Agent stays deleted: deleting again is a no-op, anything else is refused.
           if (current.deleted && !("deleted" in change)) throw deletedError();
+          if ("deleted" in change && !current.deleted) lookBefore = await app.realtime.lookAudience(t, current.id);
           const changed = await setAgentState(t, current, change, droppedFiles);
           // Pausing or deleting ends the Agent's active reply for good, in this transaction (runs.ts); resuming a paused
           // Agent first ends what its pause could not see (`endWhatPauseMissed`). Given the configuration, a pause with errands off
@@ -523,7 +546,7 @@ export function registerAgentRoutes(
         pushWhispers(app.realtime, whispers);
         if (droppedFiles.length > 0) {
           await discardLookFiles(app.deps, droppedFiles, req.log);
-          await app.realtime.pushLookChanged(agent.id);
+          await app.realtime.pushLookChanged(agent.id, lookBefore);
         }
         if ("deleted" in change) {
           // The delete has committed: a failure of the leaving (even of its first query) is not the client's; the start-up sweep finishes it.
@@ -718,36 +741,97 @@ export function registerAgentRoutes(
     if (!seen) throw notFound();
     if (seen.deleted) throw deletedError();
     const files = await lookFilesOf(body);
+    // The writer's job for the new revision: queued, or `no_model` at once when the site has no vision model to call (agents/look-writer.ts).
+    const job = lookWriterReady(config) ? "queued" : "no_model";
+    // What each connected person who knows the Agent could see of its look before (read under its lock): who is told of the change.
+    let before: LookAudience = new Map();
     const row = await storeLookFiles(app.deps, req.log, files, async (t, keys) => {
       const current = await lockOwnedAgent(t, me.id, id);
       if (current.deleted) throw deletedError();
-      return swapLook(t, id, keys);
+      before = await app.realtime.lookAudience(t, id);
+      return swapLook(t, id, keys, job);
     });
     app.realtime.pushAgentChanged(me.id, id);
-    await app.realtime.pushLookChanged(id);
-    return { look: lookViewOf(row) };
+    await app.realtime.pushLookChanged(id, before);
+    if (job === "queued") app.lookWriter.wake();
+    return { look: ownLook(lookViewOf(row)) };
   });
 
   // The owner takes the look away: the next revision, no files, no text (look-store.ts `dropLook`); the files held in the same
-  // transaction and deleted after it. Idempotent: without a look nothing changes and nobody is told.
+  // transaction and deleted after it. `?rev=N`: the revision the owner was shown — another picture current now (replaced elsewhere
+  // since) is 409 `look_changed` and nothing changes. Idempotent: without a look nothing changes and nobody is told.
   api.delete(
     "/api/agents/:id/look",
-    { schema: { params: idParams, querystring: empty, response: { 200: lookAnswer } } },
+    { schema: { params: idParams, querystring: z.object({ rev: z.string().regex(/^[1-9][0-9]{0,9}$/) }), response: { 200: lookAnswer } } },
     async (req) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
-      const { dropped, look } = await db.tx(async (t) => {
+      const { dropped, look, before } = await db.tx(async (t) => {
         const current = await lockOwnedAgent(t, me.id, req.params.id);
         if (current.deleted) throw deletedError();
-        const dropped = await dropLook(t, current.id);
-        return { dropped, look: (await lookViewsOf(t, [current.id])).get(current.id) ?? null };
+        const before = await app.realtime.lookAudience(t, current.id);
+        const dropped = await dropLook(t, current.id, Number(req.query.rev));
+        return { dropped, look: (await lookViewsOf(t, [current.id])).get(current.id) ?? null, before };
       });
       if (dropped) {
         await discardLookFiles(app.deps, dropped, req.log);
         app.realtime.pushAgentChanged(me.id, req.params.id);
-        await app.realtime.pushLookChanged(req.params.id);
+        await app.realtime.pushLookChanged(req.params.id, before);
       }
-      return { look };
+      return { look: ownLook(look) };
+    },
+  );
+
+  // 看图重写: a new draft of the description from the current picture, under the writer's daily budget, returned and never stored (the
+  // owner saves it with the form, `PATCH` `lookDescription`). 5 a minute. Refused 409 `look_draft_unavailable` with `reason`: `no_look`,
+  // `no_model` (no vision model to call), `no_budget` (the day's budget is spent); a call that gave nothing usable: 502 `look_draft_failed`.
+  const lookDraftLimit = perPrincipalLimit(app, 5);
+  api.post(
+    "/api/agents/:id/look/draft",
+    { schema: { params: idParams, querystring: empty, response: { 200: z.object({ description: z.string() }) } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await writeLimit(req, me.id);
+      await lookDraftLimit(req, me.id);
+      const agent = await readOwnedAgent(db, me.id, req.params.id);
+      if (!agent) throw notFound();
+      if (agent.deleted) throw deletedError();
+      const closing = new AbortController();
+      const drafting = draftLookDescription({ ...app.deps, log: req.log }, me.id, agent.id, closing.signal);
+      drafts.set(closing, drafting.catch(() => {}));
+      try {
+        const drafted = await drafting;
+        if ("refused" in drafted) throw new AppError(409, "look_draft_unavailable", { reason: drafted.refused });
+        if ("failed" in drafted) throw new AppError(502, "look_draft_failed");
+        return { description: drafted.text };
+      } finally {
+        drafts.delete(closing);
+      }
+    },
+  );
+
+  // 举报这张形象 (design §5): a report of revision `revision` — the one the reporter was shown — of the look, with an optional note (the
+  // report's far limit, as POST /api/reports). Whoever may see that revision now may report it, the social switch on or off; anything
+  // else (another revision, no look, a look not theirs to see, no Agent) is the same 404, so a report tells nobody a look exists. One
+  // open report per reporter, Agent and revision: a repeat is answered with the first. Five a minute, as POST /api/reports. Never the note in a log.
+  const lookReportLimit = perPrincipalLimit(app, 5);
+  api.post(
+    "/api/agents/:id/look/report",
+    {
+      schema: {
+        params: idParams,
+        querystring: empty,
+        body: z.object({ revision: z.number().int().min(1).max(2_147_483_647), note: userText(0, REPORT_NOTE_MAX).optional() }),
+        response: { 201: z.object({ id: z.string() }) },
+      },
+    },
+    async (req, reply) => {
+      const me = await requirePrincipal(req);
+      await lookReportLimit(req, me.id);
+      const id = await reportLook(db, config, { reporterId: me.id, agentId: req.params.id, revision: req.body.revision, note: req.body.note ?? "" });
+      if (id === null) throw notFound();
+      req.log.info({ metric: "look_reported" }, "a look was reported");
+      return reply.code(201).send({ id });
     },
   );
 
@@ -777,6 +861,8 @@ export function registerAgentRoutes(
     if (!id.success || rev === undefined || !REVISION.test(rev) || Number(rev) > 2_147_483_647) throw notFound();
     const key = await lookFileFor(db, { agentId: id.data, viewerId, size, revision: Number(rev), socialOn: socialOnSql(config) });
     if (!key) throw notFound();
+    // Served: the viewer knows the Agent now, so its look's changes reach them, its deletion's 0 included (`Hub.pushLookChanged`).
+    app.realtime.noteLookOpened(id.data, viewerId);
     return key;
   };
   // Declared before the GET, so Fastify does not derive a HEAD from it (that one would read the whole file).

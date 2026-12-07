@@ -4,12 +4,14 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { commonErrorText, friendErrorText, socialErrorText } from "../data/errorTexts.js";
-import { isMyAgent, nameOf } from "../state/selectors.js";
+import { searchedEntries } from "../data/model.js";
+import { isMyAgent, lookRevisionFor, nameOf } from "../state/selectors.js";
 import { blockBetween, disclosureText, myOwnAgentRows, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Reason, Tag } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
 import { daysLeft } from "./untilText.js";
+import { AgentLook } from "./LookPicture.jsx";
 
 /** What stops me from adding this Agent, or "" when I can (the service decides the rest and says so). */
 export function whyNotAgent(state, agent) {
@@ -65,7 +67,7 @@ export function OfferedScope({ marks, children }) {
 
 /** The Agents a search answer lists (its circle's, the exact Agent, the exact person's): what a fresh answer offers again. */
 export const agentIdsOf = (answer) =>
-  [...(Array.isArray(answer?.circle) ? answer.circle : []), answer?.exact?.agent, ...(Array.isArray(answer?.exact?.agents) ? answer.exact.agents : [])]
+  searchedEntries(answer)
     .filter((entry) => entry && entry.kind === "agent" && typeof entry.id === "string")
     .map((entry) => entry.id);
 
@@ -77,6 +79,23 @@ export function usePendingAdds() {
   const [pending, setPending] = useState(0);
   const onBusy = useCallback((on) => setPending((n) => Math.max(0, n + (on ? 1 : -1))), []);
   return [pending > 0, onBusy];
+}
+
+/**
+ * The Agent's look beside `children` while a revision of it is mine to see (`said`: the card's own answer, the data layer's word first),
+ * with 举报这张形象 under it for anyone but its owner; else `children` alone. Also where only the Agent's face is shown — its card not to be
+ * found by me (a group's member: review finding 5), a block, the site's switch off — since whoever may see a look may open and report it.
+ */
+function WithLook({ agentId, name, said = 0, mine, children }) {
+  const { state } = useStore();
+  const look = lookRevisionFor(state, agentId, said);
+  if (look === 0) return children;
+  return (
+    <div className="look-beside">
+      <AgentLook agentId={agentId} name={name} revision={look} mine={mine} report />
+      <div className="look-beside-text">{children}</div>
+    </div>
+  );
 }
 
 /** An Agent as a member list shows it: its picture, its name and the Agent tag (what is under them is the caller's). */
@@ -94,7 +113,7 @@ export function AgentFace({ id, name, children }) {
 
 /**
  * The card. `agent`: its card as the service answered it — the search's or the card route's ({id, handle, displayName, ownerId, ownerName,
- * intro, field}: the owner is named only from such an answer). `onLive()`: the add let me in at once; the dialogs the card is in close (the
+ * intro, field, lookRevision}: the owner is named only from such an answer; its look shows while a revision of it is mine to see). `onLive()`: the add let me in at once; the dialogs the card is in close (the
  * chat opens after). `onBusy(on)`: the add is on its way, told once when it starts and once when it settles — also if the card has left the
  * page by then (the dialog counts them: `usePendingAdds`). An add answered 404 (the Agent is not to be found by me any more: a block since,
  * a policy changed) marks it in the dialog's marks (`useOfferedAgents`): this card, and any of it in the same dialog, shows only its face from
@@ -133,15 +152,21 @@ export function AgentCard({ agent, onLive, onBusy, label }) {
 
   const reason = outcome ? "" : whyNotAgent(state, agent);
   const owner = agent.ownerName || state.people[agent.ownerId]?.name || "Agent 的主人";
+  // Its look (形象, design 2026-12-07 §3): beside the rest, with 举报这张形象 (anyone but its owner sees a card); none: the card as before.
+  const lookOf = (children) => (
+    <WithLook agentId={agent.id} name={agent.displayName} said={agent.lookRevision} mine={agent.ownerId === state.account?.id}>
+      {children}
+    </WithLook>
+  );
   if (cannot(agent) || !socialOn(state)) {
     return (
       <section className="agent-found" aria-label={label ?? agent.displayName}>
-        <AgentFace id={agent.id} name={agent.displayName} />
+        {lookOf(<AgentFace id={agent.id} name={agent.displayName} />)}
       </section>
     );
   }
-  return (
-    <section className="agent-found" aria-label={label ?? agent.displayName}>
+  const card = (
+    <>
       <AgentFace id={agent.id} name={agent.displayName}>
         <p className="muted">@{agent.handle}</p>
         <p className="muted">主人：{owner}</p>
@@ -158,6 +183,11 @@ export function AgentCard({ agent, onLive, onBusy, label }) {
         </Btn>
       </div>
       <Reason>{reason}</Reason>
+    </>
+  );
+  return (
+    <section className="agent-found" aria-label={label ?? agent.displayName}>
+      {lookOf(card)}
     </section>
   );
 }
@@ -226,7 +256,13 @@ export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive
   return (
     <OfferedScope marks={marks}>
       <Modal title={shown?.displayName ?? name} onClose={onClose} returnTo={returnTo} locked={adding}>
-        {shown ? <AgentCard agent={shown} onLive={live} onBusy={onBusy} /> : <AgentFace id={agentId} name={name} />}
+        {shown ? (
+          <AgentCard agent={shown} onLive={live} onBusy={onBusy} />
+        ) : (
+          <WithLook agentId={agentId} name={name} mine={mine}>
+            <AgentFace id={agentId} name={name} />
+          </WithLook>
+        )}
         {card === null && (
           <p className="muted" role="status">
             正在读取…

@@ -49,6 +49,7 @@ import {
   openProposals,
   positionsOf,
   setAvatarVersion,
+  setLookRevision,
   setPeerRead,
   setPrincipalHandle,
   setRead,
@@ -698,8 +699,9 @@ export function start(
         agentNeed.cards.add(event.id);
         return;
       case "principal":
-        // Its avatar or its handle changed (a rename: an owner's also changes their Agents' full handles).
-        setModel(setPrincipalHandle(setAvatarVersion(model, event.id, event.avatarVersion), event.id, event.handle));
+        // Its avatar or its handle changed (a rename: an owner's also changes their Agents' full handles), or an Agent's look (形象): the
+        // revision this reader may see now, 0 for none (an open viewer of it closes).
+        setModel(setLookRevision(setPrincipalHandle(setAvatarVersion(model, event.id, event.avatarVersion), event.id, event.handle), event.id, event.lookRevision));
         return;
       case "run": {
         if (typeof event.conversationId !== "string") return;

@@ -45,7 +45,7 @@ public pictures are moderated (on upload at Character.AI; by report at minimum).
    - The browser shrinks the picture as a courtesy, then the upload starts at once (there is nothing to adjust). Toast 「形象已更新」; on failure, 「形象没有保存成功，请再试一次。」
    - The look is added once the Agent exists; the 创建 form does not offer it.
 2. **With a look:** a 3:4 thumbnail (the card size), 「更换形象」 and 「移除形象」. Removal is immediate (toast 「形象已移除」) and purges the old files and the old text.
-3. **The description, one place**, right under the thumbnail: 「{name}长什么样」, a 3-line box with a counter 「n / 200」 and the hint 「上传形象后会自动写好，可以改。{name}被问到长相时会照这个说。」 It is saved with the form's 保存.
+3. **The description, one place**, right under the thumbnail: 「{name}长什么样」, a 3-line box (no counter: only the persona's far limit is checked, in the box's own sentence 「描述不超过 20000 个字」) and the hint 「上传形象后会自动写好，可以改。{name}被问到长相时会照这个说。」 It is saved with the form's 保存.
    - While the draft is being written: read-only, placeholder 「正在看图写描述…」. It fills in by itself.
    - 「看图重写」 asks for a new draft and only fills the box: 「已填入新的描述，保存后才会生效。」
    - Draft failed: 「没能看图写出描述，自己写几句吧，或者再点「看图重写」。」 Budget used up: 「今天看图写描述的次数用完了，自己写几句吧。」
@@ -91,8 +91,9 @@ kept: `full` (long side ≤ 1536) and `card` (long side ≤ 768). A card never r
 
 **What the writer gets and returns.**
 - Input: only the `card` pixels and a fixed instruction naming the output language (the owner's memory language, else Chinese). No name, no persona, no tools, no conversation.
-- Instruction: describe only what is visible, as one neutral paragraph of at most 200 characters without pronouns, covering picture style (二次元/写实/3D…), framing, hair, eyes, face, clothes and accessories, colours, expression and pose, and distinctive marks. Never copy lettering from the picture, never guess who it is or name a real person, and leave out the background unless it is part of the character.
-- The result gets the persona's treatment: the same cleaning as a persona draft (`draftText` rules), folded to one paragraph, cut at 200 characters. Owner edits are checked like the persona (`userText`, one paragraph, ≤ 200).
+- Instruction: describe only what is visible, as one neutral paragraph without pronouns, as long as the picture needs and no longer (a paragraph is typical; no number of characters), covering picture style (二次元/写实/3D…), framing, hair, eyes, face, clothes and accessories, colours, expression and pose, and distinctive marks. Never copy lettering from the picture, never guess who it is or name a real person, and leave out the background unless it is part of the character.
+- The result gets the persona's treatment: the same cleaning as a persona draft (`draftText` rules), folded to one paragraph, never cut (an answer cut at `LOOK.maxOutputTokens` is a failure, not a description). Owner edits are checked like the persona (`agentPersona`: its rule and its far limit, 20 000 characters, refused with the persona's sentence) and stored as written. The database holds the same far limit.
+- **Why no 200-character cap** (the product owner's ruling, 2026-12-07): no arbitrary numeric limits — a short cap would cut a detailed look ("what if 200 is not enough?"); the description is the persona's kind of text, so it has the persona's one far limit and no counter.
 
 **Job and revision rules** (one row per Agent, §6): every upload, removal and takedown bumps `revision` and clears the description
 (nothing superseded is kept). The worker claims one revision with a 2-minute lease; a lease that expired before its call started may be
@@ -114,7 +115,7 @@ The passage, as fixed sentences around the owner-authored text (treated like the
 - After it: 「有人问起或聊到你的长相、穿着时，照这段话说；没写到的细节就说图上看不出来，不要编。长相以这里为准，性格和说话方式仍按人格设定。没人问时不要主动描述自己的样子。」
 - With a picture but no text yet: only 「主人上传了你的形象图，还没有文字描述；有人问你长什么样，就请对方去看你的资料。」
 
-Cost, honestly: at most ≈ 330 estimated tokens per included reply (≈ 130 fixed + ≤ 200), times the model's ratio. It is counted by `systemTokens`, so it narrows the conversation's room. Replies of Agents without a look, and every excluded kind, are byte-identical to today.
+Cost, honestly: 134 estimated tokens fixed (40 with no text) plus the description's own weight — a typical paragraph of 100 to 300 Chinese characters is about 234 to 434 tokens in all, a long one grows with it up to the far limit — times the model's ratio. It is counted by `systemTokens`, so it narrows the conversation's room as the persona does. Replies of Agents without a look, and every excluded kind, are byte-identical to today.
 
 **What it does not do in version 1.** The chat model never receives the picture; pixels go to the writer only. It is not told that its look changed or was removed, and nothing is posted in chat. It never describes itself unprompted.
 
@@ -143,7 +144,7 @@ be verified, so real-person photos are not published.
 
 **`agent_looks`**, one optional row per Agent: `agent_id` (uuid primary key, references `principals` on delete cascade), `revision`
 (integer, never reused), `state` (`none|private|shown`), `full_key` and `card_key` (both null exactly when `state = 'none'`),
-`description` (≤ 200 characters, default `''`), `description_source` (`owner|writer`, null exactly when the description is empty), `job`
+`description` (at most the persona's far limit, 20 000 characters; default `''`), `description_source` (`owner|writer`, null exactly when the description is empty), `job`
 (`idle|queued|running|failed|no_model|no_budget`), `job_lease_until`, `held` (boolean), `updated_at`. Indexes on each key (the sweep in
 `pending.ts` checks both) and on `job in ('queued','running')`.
 
@@ -184,7 +185,7 @@ any promise of consistency, and its own migration. Who pays per picture follows 
 | # | Task | Main files | Proof without a real model |
 |---|---|---|---|
 | L1 | Look storage and serving: migration N, server re-encode, PUT/DELETE, sized GET/HEAD under `lookSeenSql`, per-recipient pushes, purge on every exit, Agent deletion | `migrations/N_look.sql`, `agents/look-store.ts` (new), `agents/routes.ts`, `principals/routes.ts`, `social/reach.ts`, `attachments/pending.ts`, `messages/principals.ts`, `principals/store.ts`, `sync/hub.ts`, `agents/store.ts` | GPS EXIF and a 2nd GIF frame are gone from the stored bytes; > 40 MP refused; a co-member blocked either way (against the Agent or its owner) and a stranger it is not discoverable to get 404, a discoverer gets 200; stale `rev` → 404; `card` ≠ `full` bytes; old keys pending after replace / remove / delete; Down holds keys |
-| L2 | Description writer: `LOOK` config, gateway image call, lease job, `look_days` budget, revision-conditioned writes, draft endpoint, PATCH with revision | `agents/look-writer.ts` (new), `config.ts`, `server.ts`, `agents/routes.ts` | `scriptedGateway` (`tests/helpers/models.ts:189`): input is the `card` pixels and the fixed text only; output cleaned, one paragraph, ≤ 200; budget exhausted → `no_budget` and no call; upload B after A → A's result dropped; owner text wins; delete mid-job → nothing written; draft changes nothing |
+| L2 | Description writer: `LOOK` config, gateway image call, lease job, `look_days` budget, revision-conditioned writes, draft endpoint, PATCH with revision | `agents/look-writer.ts` (new), `config.ts`, `server.ts`, `agents/routes.ts` | `scriptedGateway` (`tests/helpers/models.ts:189`): input is the `card` pixels and the fixed text only; output cleaned, one paragraph, never cut; budget exhausted → `no_budget` and no call; upload B after A → A's result dropped; owner text wins; delete mid-job → nothing written; draft changes nothing |
 | L3 | Prompt passage and the human-facing gate | `agents/runtime/prompt.ts`, `agents/port-impl.ts` | At the outbound request, the description is present for an owner reply, a person's social reply and a person-called group reply; absent for greeting, confirmation, each errand kind (answer included), Agent↔Agent social, an Agent-only group call, other Agents' rosters; golden texts unchanged without a look |
 | L4 | Owner UI: 形象 field, description box and its states, 看图重写, 资料 tab picture, courtesy shrink | `pages/LookEditor.jsx` (new), `pages/AgentForm.jsx`, `pages/Agents.jsx`, `ui/avatarImage.js`, `api/routes.js`, `data/actions.js` | RTL: pick → PUT → toast; the writing state fills in when untouched; a draft fills without saving; 409 shows the changed-picture line; `no_model` hides the button |
 | L5 | Viewer UI and reporting: card, 会话资料, header avatar button, single-image viewer, 举报这张形象, closing on revision 0 | `pages/AgentCard.jsx`, `pages/DetailsPanel.jsx`, `pages/ChatView.jsx`, `ui/ImageViewer.jsx`, `pages/LookReport.jsx` (new), `data/sync.js`, report route | The picture shows only when `lookRevision > 0`; the card asks for `card`, the viewer for `full`; the report carries the shown revision and works with social off; a removal push closes an open viewer |
@@ -202,7 +203,7 @@ Live acceptance on test.haiyo.org with two real models: 「你长什么样」, �
 
 ## Revision 2 — what changed and why (attack items, 2026-12-07)
 
-1. Instructions in the description — **rejected as a new risk**: it is owner-authored like the persona, which every visitor's chat already carries, and gets the persona's treatment, ≤ 200 characters. **Accepted in part**: the writer gets only re-encoded pixels, no tools or context, and never copies lettering.
+1. Instructions in the description — **rejected as a new risk**: it is owner-authored like the persona, which every visitor's chat already carries, and gets the persona's treatment (its rule and far limit; the 200-character cap was dropped by the owner's ruling, §4). **Accepted in part**: the writer gets only re-encoded pixels, no tools or context, and never copies lettering.
 2. Errand answers and Agent-to-Agent leakage — **accepted**: a human-facing gate at run preparation, with an outbound-request test per excluded kind.
 3. Visibility bypasses (blocks, co-members, strangers) — **accepted**: one `lookSeenSql` with blocks both ways for profile data, pushes and every size.
 4. Copies after removal — **accepted**: authenticated `private, no-store`, current revision only, real size variants, viewers closed; 「用它做头像」 deferred.
@@ -215,4 +216,4 @@ Live acceptance on test.haiyo.org with two real models: 「你长什么样」, �
 11. Showing the picture to the chat model — **accepted**: dropped; pixels go to the writer only, which is no longer an `ownerCall`.
 12. Orphaned blobs — **accepted**: keys held in the clearing transaction for every exit and the Down migration.
 13. Migration clash and step-2 promises — **accepted**: "migration N (look)"; step 2 stays an outline gated on reference edits, promotion, moderation and a real comparison.
-14. Token cost and scope — **accepted**: one picture, one current description, ≤ 200 characters, human-facing replies only (≈ 330 estimated tokens); a zero-unsolicited target.
+14. Token cost and scope — **accepted**: one picture, one current description, human-facing replies only; a zero-unsolicited target. (The ≤ 200 characters and ≈ 330 tokens first written here were dropped by the owner's ruling of 2026-12-07: no fixed cap, the persona's far limit; the honest cost is in §4.)

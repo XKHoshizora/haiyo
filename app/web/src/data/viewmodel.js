@@ -1,7 +1,7 @@
 // Model → the state shape the prototype's pages and selectors read (people, agents, convs, order,
 // relations, blocks). The signed-in user appears as the alias id "me"; every other id is the real one.
 // Every avatar URL carries its principal's version (`avatarUrl(id, version)`), so a changed avatar shows at once.
-import { attachmentUrl, avatarUrl, groupAvatarUrl } from "../api/routes.js";
+import { attachmentUrl, avatarUrl, groupAvatarUrl, pictureOriginalUrl } from "../api/routes.js";
 import { isPast } from "./deadline.js";
 import { resetTimeText } from "./errorTexts.js";
 import { ME } from "./identities.js";
@@ -140,9 +140,27 @@ function readFiles(m) {
 
 /**
  * The ONE picture an Agent's TEXT reply carries (pictures in chat, design 2026-12-07 §10: the wire's `attachment` on a `text` message,
- * an inline still — the service sends it for an Agent's reply alone), as a file's view; null for every other message.
+ * an inline still — the service sends it for an Agent's reply alone), as a file's view; null for every other message. With
+ * `original` when the service names one (`originalOf`).
  */
-const pictureOf = (m) => (m.kind === "text" && m.attachments === undefined && isFile(m.attachment) && m.attachment.inline ? attachmentView(m.attachment) : null);
+const pictureOf = (m) => {
+  if (!(m.kind === "text" && m.attachments === undefined && isFile(m.attachment) && m.attachment.inline)) return null;
+  const original = originalOf(m.attachment);
+  return original ? { ...attachmentView(m.attachment), original } : attachmentView(m.attachment);
+};
+
+/** The types an original may be (the service's wire), and the name it is saved under — the service's own, 图片原图 and its extension. */
+const ORIGINAL_NAMES = { "image/png": "图片原图.png", "image/jpeg": "图片原图.jpg", "image/webp": "图片原图.webp", "image/gif": "图片原图.gif" };
+
+/**
+ * A reply picture's original, as the vendor made it (round 6: the wire's `attachment.original`, `{size, type}`, sent only when one is
+ * kept): `{size, type, url, name}` — where it is downloaded (pictureOriginalUrl) and under what name; null for none or anything else.
+ */
+function originalOf(a) {
+  const o = a.original;
+  if (!o || typeof o !== "object" || !Number.isSafeInteger(o.size) || o.size <= 0 || !Object.hasOwn(ORIGINAL_NAMES, o.type)) return null;
+  return { size: o.size, type: o.type, url: pictureOriginalUrl(a.id), name: ORIGINAL_NAMES[o.type] };
+}
 
 /** An album's files (`readFiles`), else null. */
 const albumFiles = (m) => readFiles(m).files;
@@ -1086,6 +1104,28 @@ export const proactiveLevelLabel = (id) => (PROACTIVE_LEVELS.find(([level]) => l
 /** The prototype's two private-reply choices, by the service's `replyMode`. */
 const PRIVATE_REPLY = { always: "收到消息时回复", mention: "仅在我点名时回复" };
 
+const LOOK_STATES = new Set(["none", "private", "shown"]);
+const LOOK_JOBS = new Set(["idle", "queued", "running", "failed", "no_model", "no_budget"]);
+/**
+ * My Agent's look as its record says it (`look`, the owner's view; design 2026-12-07 §6), or null when there is none to show or to say
+ * anything of: `{revision, state: none | private | shown, picture (state is not none), description, source: owner | writer | null, job,
+ * held, writer}` — `held`: an operator took a picture down, and new ones stay private until released; `job` is history (`no_model`: there
+ * was no vision model when that picture came); `writer`: a description can be drafted from the picture now (看图重写 is offered).
+ */
+export function ownLookView(look) {
+  if (!look || typeof look !== "object" || !LOOK_STATES.has(look.state) || !(Number.isSafeInteger(look.revision) && look.revision > 0)) return null;
+  return {
+    revision: look.revision,
+    state: look.state,
+    picture: look.state !== "none",
+    description: typeof look.description === "string" ? look.description : "",
+    source: look.source === "owner" || look.source === "writer" ? look.source : null,
+    job: LOOK_JOBS.has(look.job) ? look.job : "idle",
+    held: look.held === true,
+    writer: look.writer === true,
+  };
+}
+
 /**
  * My Agent in the shape the prototype's Agents page reads (`role` is the persona), plus the service's own fields.
  * `loaded` is false for an Agent known only by its principal entry (its record not fetched yet): nothing of it may be
@@ -1133,6 +1173,8 @@ function agentView(a, version, loaded) {
     proactiveReasoning: a.proactiveReasoning ?? "none",
     paused: Boolean(a.paused),
     deleted: Boolean(a.deleted),
+    /** Its look (形象) as only its owner is told it, or null (no picture, no takedown's hold): `ownLookView`. */
+    look: ownLookView(a.look),
     ownerId: ME,
     mine: true,
     conversationId: a.conversationId ?? null,
@@ -1417,6 +1459,8 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     memoryCatchUp: model.memoryCatchUp ?? null,
     /** principal id (the real one, mine too) → the version in its avatar URL; for an avatar of someone nobody names. */
     avatarVersions: versions,
+    /** Agent id → the revision of its look this reader may see (0 or absent: none); `lookRevisionFor` reads it. */
+    lookRevisions: model.lookRevisions ?? {},
     /** The site's Agent social switch (the sync's `social`): nothing of Agent social is shown, and no route of it called, while `enabled` is false. */
     social: { enabled: model.socialOn === true },
   };

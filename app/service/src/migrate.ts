@@ -32,8 +32,9 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * person errand or a tagged message exists; 087, a person errand's held supplement, whose Down refuses while one is held on an open
  * errand; 088, what a notification shows; 089, the Agent's look, whose Down holds every look file for the sweep; 090, a person's
  * time zone; 091, the back office's operators; 092, its audit and operations, whose Down refuses while an audit row exists; 093, pictures
- * in chat, whose Down refuses while a picture's record is open; and 097, a person card's one life, whose Down refuses while a person card
- * is open or done inside 720 hours); for any other the operator is told to read the file's Down.
+ * in chat, whose Down refuses while a picture's record is open; 094, a picture's original, whose Down holds every original's file for the
+ * sweep; and 097, a person card's one life, whose Down refuses while a person card is open or done inside 720 hours); for any other the
+ * operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "073_others_columns_and_social_skeleton":
@@ -80,6 +81,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "097's Down REFUSES, saying how many and changing nothing, while an errand to a person is open (the code before 097 would count its turns by its own rules and settle it) or is done with its last update (errands.person_last_at, else its opening) inside 720 hours, the configuration's own maximum of ERRANDS.lifetimeHours (that code would reopen it when the person answers). End the open person cards and wait until the done ones are older first. Stop the instance and its workers, then roll back. Otherwise it drops errands.person_last_at: when each person card's thread last moved is lost, and the code before 097 reads a card's lifetime from its opening again. What Up rewrote is not put back: the rebased counters of open cards, the reopened cards it closed (with the late reports it owed for them) and the unposted supplements it removed and told (supplement_unsent). No Agent errand changes. It must be undone before the migration right under it in migrations/.",
   "093_image_generations":
     "093's Down REFUSES, saying how many and changing nothing, while a picture's record is open (image_generations in state reserved, dispatched or stored: a reservation on its owner's points, or a picture not yet posted) — start the service once with this code, whose start-up reconciliation closes every open record, then undo. Otherwise it drops the tables image_generations and image_days: every picture's record is lost (what it cost, the usage page's recent pictures, the 画图 line under a reply, the label a later reply reads) with the site's daily picture counts. The pictures themselves stay as attachments of their messages, and what was charged stays in free_usage and balance_ledger. The code before 093 shows a reply that carries a picture as its words only. It must be undone before the migration right under it in migrations/.",
+  "094_image_originals":
+    "094's Down drops the columns attachments.original_key, original_size and original_mime: every picture's original (the vendor's own file, kept for download) is lost for good. Every original's file is first held in pending_blobs, so the sweep deletes the files. The pictures themselves (the WebP shown in chat) stay as attachments of their messages; the code before 094 offers no original. No other row changes. It must be undone before 093.",
 };
 
 /**

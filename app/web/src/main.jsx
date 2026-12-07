@@ -4,6 +4,7 @@ import { App } from "./App.jsx";
 import "./styles.css";
 import "./styles/social.css";
 import "./styles/others.css";
+import "./styles/look.css";
 import { installStaleChunkReload } from "./staleChunk.js";
 import { startShell } from "./shell/bridge.js";
 import { startKbdFlags } from "./ui/kbdFlags.js";

@@ -13,6 +13,7 @@ import { useMediaQuery } from "../ui/pointer.js";
 import { ChevronDown, ChevronLeft, Lock, Sparkles } from "../icons.js";
 import { AgentAppellations } from "./AgentAppellations.jsx";
 import { AvatarEditor } from "./AvatarEditor.jsx";
+import { LookDescription, LookField, useLookDescription } from "./LookEditor.jsx";
 import { useDecision } from "./AgentChatBits.jsx";
 import { LEVELS, ModelPicker, choiceList, effectiveLevel, modelKey, useModelSources } from "./ModelPicker.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
@@ -135,8 +136,13 @@ function NamePartInput({ prefix, ...input }) {
   );
 }
 
-/** The persona as it is sent: NUL dropped (the service refuses it), trimmed (the service stores it trimmed). */
+/**
+ * The persona as it is sent: NUL dropped (the service refuses it), trimmed (the service stores it trimmed). The look's description is sent
+ * the same way: it is checked like the persona (design 2026-12-07 §4), with its far limit and no shorter one.
+ */
 const personaOf = (text) => text.replaceAll("\u0000", "").trim();
+/** What the description box says when its text is over the persona's far limit (the only limit it has). */
+const LOOK_TOO_LONG = `描述不超过 ${PERSONA_MAX} 个字`;
 
 /** The editable fields of a record (an Agent of the view model, or none), as the form holds them. */
 const recordFields = (a) => ({
@@ -387,6 +393,9 @@ export function AgentForm({ agent = null }) {
   const refusalRef = useRef(null);
   const barRef = useRef(null);
 
+  // The look's description (形象): the form's own field, saved with 保存 together with the revision it is about (LookEditor.jsx).
+  const look = useLookDescription({ agent, run, asSent: personaOf, onChangedElsewhere: () => setChangedElsewhere(true) });
+
   // The bar covers the foot of the form's scroll area: what the browser scrolls to (Tab, an error, the refusal) is kept clear of it by its
   // height as drawn — one line of status or two, the home indicator's room — and its distance from the foot, plus `BAR_FOCUS_GAP`. That
   // distance is its `bottom` AND the form's own bottom padding (a desktop's 28px: the stuck bar keeps clear of the padding too, while the
@@ -488,6 +497,7 @@ export function AgentForm({ agent = null }) {
     persona: chars(persona) > PERSONA_MAX ? `人格文档不超过 ${PERSONA_MAX} 个字` : "",
     chainBudget: budgetProblem(f.chainBudget),
     ownerAppellation: appellationProblem(f.ownerAppellation),
+    lookDescription: look.picture && chars(look.sent) > PERSONA_MAX ? LOOK_TOO_LONG : "",
   };
   const invalid = Object.values(errors).some(Boolean);
   // A field's error shows once the form was submitted, or — for the fields a draft is written from — once 帮我起草 was pressed.
@@ -580,6 +590,9 @@ export function AgentForm({ agent = null }) {
   const refused = (error) => {
     if (error?.code === "busy_here") return;
     const code = error?.error?.code ?? "unknown";
+    // The picture changed since the description was typed (nothing of the save was kept): said under the box, which shows the new one's
+    // text once the Agent is read again; 保存 again sends the rest.
+    if (look.refused(code)) return;
     setRefusal({ code, text: refusalText(error) });
     if (code === "agent_limit") actions.loadUsage();
     if (code === "handle_taken") focusInvalid(formRef.current);
@@ -665,6 +678,8 @@ export function AgentForm({ agent = null }) {
     // The two levels of replies for others: sent only when I picked one (the service runs the effective level of what is saved).
     if (thinks && edited.current.has("othersReasoning") && othersReasoning !== record.othersReasoning) patch.othersReasoning = othersReasoning;
     if (thinks && proactiveAsked && edited.current.has("proactiveReasoning") && proactiveReasoning !== record.proactiveReasoning) patch.proactiveReasoning = proactiveReasoning;
+    // The look's description, with the revision it was written for (a picture changed since refuses the whole save: `refused`).
+    Object.assign(patch, look.patch());
     const changes = Object.keys(patch).length > 0;
     if (!changes) {
       back();
@@ -833,6 +848,16 @@ export function AgentForm({ agent = null }) {
                   <AvatarEditor id={null} onPick={pickAvatar} disabled={busy !== null} />
                 )}
               </div>
+              {/* The look (形象): once the Agent exists (the picture is stored at once, as the avatar is); its description is the form's. */}
+              {agent && (
+                <div className="field">
+                  <span className="field-label">形象</span>
+                  <LookField agent={agent} disabled={busy !== null} onOwnChange={look.ownChange} />
+                </div>
+              )}
+              {agent && look.picture && (
+                <LookDescription agent={agent} {...look.box} rewriting={busy === "lookDraft"} disabled={busy !== null} error={shown("lookDescription")} />
+              )}
               <Field label={agent ? `${agent.name}怎么称呼你` : "怎么称呼你"} hint="最多 20 个字。只影响怎么叫你，不影响谁是主人。" error={shown("ownerAppellation")}>
                 <input value={f.ownerAppellation} onChange={set("ownerAppellation")} autoComplete="off" placeholder="留空就用你的名字" />
               </Field>

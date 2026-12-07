@@ -3,19 +3,13 @@ import { createPortal } from "react-dom";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { Avatar, Btn } from "../ui/primitives.jsx";
-import { PICK_ACCEPT, pickProblem } from "../ui/avatarCrop.js";
-import { PICK_MAX_PIXEL, pickPhoto, shellOffers } from "../shell/bridge.js";
-import { lost, shown } from "../ui/focusRules.js";
+import { PICK_ACCEPT } from "../ui/avatarCrop.js";
 import { AvatarDialog } from "./AvatarDialog.jsx";
 import { useAction } from "./useAction.js";
+import { usePhotoPicker } from "./usePhotoPicker.js";
 
-/** What the line under the buttons says when the shell's picker failed: its answer came too late to open the file input, the next press does. */
-export const PICK_AGAIN = "没能打开相册，再点一次";
-/**
- * How long after asking the shell for a photo a press does nothing (ms): the system's picker covers the page within a second, so a press on the
- * page after this means it never appeared — that press opens the file input, and the shell's answer, should it still come, is dropped.
- */
-export const PICK_GRACE_MS = 3_000;
+// (The picker's words and its wait for the shell are the look's field's too: usePhotoPicker.js.)
+export { PICK_AGAIN, PICK_GRACE_MS } from "./usePhotoPicker.js";
 
 /**
  * Pick a picture, adjust it in the 调整头像 dialog (`AvatarDialog`), and use what the dialog saves: a 512 × 512 crop, never
@@ -49,30 +43,24 @@ export function AvatarEditor({
   const { busy, run } = useAction();
   const [picked, setPicked] = useState(null); // the file in the dialog
   const [held, setHeld] = useState(null); // {file, url}: the saved crop of a form that sends it later
-  const [error, setError] = useState("");
   const urlRef = useRef(null);
-  const inputRef = useRef(null);
   const rootRef = useRef(null);
-  const browseRef = useRef(null);
   const [refocus, setRefocus] = useState(false);
-  const picking = useRef(null); // {since, before}: the shell's picker was asked for at `since`, the focus on `before` then
-  const inputNext = useRef(false); // the shell's picker failed: the next press opens the file input
-  const fromShell = useRef(false); // the file in the dialog came from the shell's picker
-  const alive = useRef(true);
   const holding = typeof onPick === "function";
+  const picker = usePhotoPicker({ onFile: (file) => setPicked(file) });
+  const { browseRef, error } = picker;
 
   const discard = () => {
     if (urlRef.current) URL.revokeObjectURL(urlRef.current);
     urlRef.current = null;
     setHeld(null);
   };
-  useEffect(() => {
-    alive.current = true;
-    return () => {
-      alive.current = false;
+  useEffect(
+    () => () => {
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);
-    };
-  }, []);
+    },
+    [],
+  );
 
   // Focus goes to the first button only when it is enabled again (it is disabled while the removal was busy).
   useEffect(() => {
@@ -80,7 +68,7 @@ export function AvatarEditor({
       browseRef.current?.focus();
       setRefocus(false);
     }
-  }, [refocus, busy]);
+  }, [refocus, busy, browseRef]);
 
   // The dialog is in the body, so it would outlive this page when the layout stops drawing it (a wide window narrowed to one column while
   // the dialog of the page beside the list was open): it closes with the page.
@@ -93,31 +81,6 @@ export function AvatarEditor({
     window.addEventListener("resize", lost);
     return () => window.removeEventListener("resize", lost);
   }, [open]);
-
-  const choose = (event) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (file) consider(file, false);
-  };
-
-  /** A picked file (from the file input or, `shell`, the shell's picker): refused with a reason, or into the dialog. */
-  const consider = (file, shell) => {
-    const problem = pickProblem(file);
-    setError(problem);
-    // A refusal is shown twice: in the line under the buttons, which stays, and as a notice — on a phone the line is small and, coming
-    // back from the photo picker, easy to take for "nothing happened" (and to pick again). It is read out once: by the notice (the
-    // line is no alert of its own), every time, also for the same file picked again.
-    if (problem) dispatch({ type: "toast", text: problem });
-    else {
-      fromShell.current = shell;
-      setPicked(file);
-    }
-  };
-  // A photo of the shell's picker that cannot be read (it passed the bridge's checks, not the decoder): the next press opens the file input,
-  // not the same picker again.
-  const unreadable = () => {
-    if (fromShell.current) inputNext.current = true;
-  };
 
   /** What the dialog's 保存 does with the crop: "" when taken, else the sentence to show in the dialog. */
   const take = async (cropped) => {
@@ -132,7 +95,7 @@ export function AvatarEditor({
     const res = await run("avatar", () => upload(cropped), () => "");
     if (!res.ok) return errorText ? errorText(res.error) : "头像没有保存成功，请再试一次。";
     setPicked(null);
-    setError("");
+    picker.setError("");
     dispatch({ type: "toast", text: doneText });
     return "";
   };
@@ -148,52 +111,6 @@ export function AvatarEditor({
       setRefocus(true); // the button that was pressed is gone: the first one takes the focus once nothing is busy
     }
   };
-  // Inside our iOS shell that offers it, the shell shows the system's photo picker (one tap to choose; WebKit's own panel asks to confirm a
-  // single photo again on iOS 27). Its answer comes after the press's user activation has ended, so a failure cannot open the file input then:
-  // the line under the buttons says to press again, and that press opens the file input. Everywhere else: the file input, as always.
-  const browse = () => {
-    const pending = picking.current;
-    if (pending) {
-      // A second press while the picker is up does nothing; one after PICK_GRACE_MS means the picker never appeared: the file input,
-      // and the shell's answer is no longer awaited.
-      if (Date.now() - pending.since < PICK_GRACE_MS) return;
-      picking.current = null;
-    } else if (!inputNext.current && shellOffers("photo.pick")) {
-      pickFromShell();
-      return;
-    }
-    inputNext.current = false;
-    setError((e) => (e === PICK_AGAIN ? "" : e));
-    inputRef.current?.click();
-  };
-  const pickFromShell = async () => {
-    const pending = { since: Date.now(), before: document.activeElement };
-    picking.current = pending;
-    let result;
-    try {
-      result = await pickPhoto({ maxPixel: PICK_MAX_PIXEL });
-    } catch {
-      result = { fallback: true };
-    }
-    // Gone, or a later press took the file input instead: the answer is stale.
-    if (!alive.current || picking.current !== pending) return;
-    picking.current = null;
-    const opener = browseRef.current;
-    // The layout no longer draws this editor (the page beside the list, gone in one column): nothing of the answer is applied — a dialog
-    // would open over another page.
-    if (!shown(opener)) return;
-    if (result.file) {
-      consider(result.file, true);
-      return;
-    }
-    if (!result.cancelled) {
-      inputNext.current = true;
-      setError(PICK_AGAIN);
-      dispatch({ type: "toast", text: PICK_AGAIN }); // read out (the line is no alert of its own), as a refused file is
-    }
-    // Back to the button only when the focus is where it was, or lost: not taken from a field the person went on to meanwhile.
-    if (document.activeElement === pending.before || lost()) opener.focus();
-  };
 
   // The first button is one element in every state (its label changes), so the dialog's focus return always finds it. It is not
   // disabled while the dialog stores the avatar: the page is inert under the dialog then, and the dialog's own closing commit is
@@ -201,7 +118,7 @@ export function AvatarEditor({
   // It is disabled while the page's own save is under way (that save leaves the page, dialog and crop with it) and while a removal runs.
   const buttons = (
     <>
-      <Btn ref={browseRef} disabled={disabled || (!holding && busy === "remove")} onClick={browse}>
+      <Btn ref={browseRef} disabled={disabled || (!holding && busy === "remove")} onClick={picker.browse}>
         {holding ? (held ? "换一张" : "选择头像") : "更换头像"}
       </Btn>
       {/* Not "取消": the form around it has its own. */}
@@ -223,7 +140,7 @@ export function AvatarEditor({
         current ?? <Avatar id={id} size={84} />
       )}
       <div className="stack-actions row-actions">
-        <input ref={inputRef} type="file" accept={PICK_ACCEPT} hidden aria-label="选择头像图片" onChange={choose} />
+        <input ref={picker.inputRef} type="file" accept={PICK_ACCEPT} hidden aria-label="选择头像图片" onChange={picker.choose} />
         {buttons}
       </div>
       <p className={error ? "field-msg" : "field-hint"}>
@@ -236,7 +153,7 @@ export function AvatarEditor({
             key={picked.name + picked.size + picked.lastModified}
             file={picked}
             onCancel={() => setPicked(null)}
-            onUnreadable={unreadable}
+            onUnreadable={picker.unreadable}
             onSave={take}
             saveLabel={holding ? "确定" : "保存"}
             savingLabel={holding ? "确定" : "保存中…"}

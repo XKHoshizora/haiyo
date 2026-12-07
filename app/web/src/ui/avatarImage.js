@@ -2,6 +2,7 @@
 // square out of it. Everything it computes is in avatarCrop.js; this file only talks to the DOM, so tests replace it whole.
 import {
   MAX_AVATAR_BYTES,
+  MAX_LOOK_BYTES,
   OUTPUT_SIZE,
   QUALITY_STEPS,
   containerSize,
@@ -10,8 +11,10 @@ import {
   decodeResize,
   exifOrientation,
   imageSize,
+  lookShrinkPlan,
   mayBeUnknownFormat,
   orientedSize,
+  pictureKind,
   sizeProblem,
   sourceRect,
   withExifOrientation,
@@ -27,6 +30,37 @@ export class AvatarProblem extends Error {
 
 /** The longest side of the picture the stage paints (a copy of the oriented picture; the saved crop is cut from the original). */
 const PREVIEW_SIDE = 1600;
+
+/** A copy of `canvas` on white: a JPEG has no transparency, and a transparent picture would come out black. */
+function onWhite(canvas) {
+  const flat = document.createElement("canvas");
+  flat.width = canvas.width;
+  flat.height = canvas.height;
+  const ctx = flat.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, flat.width, flat.height);
+  ctx.drawImage(canvas, 0, 0);
+  return flat;
+}
+
+const EXTENSION = { "image/webp": "webp", "image/png": "png", "image/jpeg": "jpg" };
+
+/**
+ * The canvas as a file of at most `maxBytes`, named `name` and its type's extension: the first of `types` this browser encodes (a JPEG on
+ * white), each tried at the qualities of QUALITY_STEPS in turn (a PNG once: it has none); null when nothing fits.
+ */
+async function encodeUnder(canvas, types, maxBytes, name) {
+  let flat = null;
+  for (const type of types) {
+    const source = type === "image/jpeg" ? (flat ??= onWhite(canvas)) : canvas;
+    for (const quality of type === "image/png" ? [undefined] : QUALITY_STEPS) {
+      const blob = await new Promise((resolve) => source.toBlob(resolve, type, quality));
+      if (!blob || blob.type !== type) break; // this browser cannot encode this type: the next one
+      if (blob.size <= maxBytes) return new File([blob], `${name}.${EXTENSION[type]}`, { type });
+    }
+  }
+  return null;
+}
 
 let engineTurns = null;
 
@@ -175,24 +209,13 @@ export async function decodeAvatar(file) {
     ctx.setTransform(...cropTransform(rect, out, orientation, full.width, full.height));
     ctx.drawImage(bitmap, 0, 0, bitmap.width, bitmap.height, 0, 0, full.width, full.height);
   };
-  /** A copy on white: a JPEG has no transparency, and a transparent picture would come out black. */
-  const onWhite = (canvas) => {
-    const flat = document.createElement("canvas");
-    flat.width = canvas.width;
-    flat.height = canvas.height;
-    const ctx = flat.getContext("2d");
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, flat.width, flat.height);
-    ctx.drawImage(canvas, 0, 0);
-    return flat;
-  };
 
   return {
     width: size.width,
     height: size.height,
-    /** The whole oriented picture into `canvas`, at most `PREVIEW_SIDE` on its long side. */
-    paint(canvas) {
-      const k = Math.min(1, PREVIEW_SIDE / Math.max(size.width, size.height));
+    /** The whole oriented picture into `canvas`, at most `longSide` (the stage's `PREVIEW_SIDE` unless said) on its long side. */
+    paint(canvas, longSide = PREVIEW_SIDE) {
+      const k = Math.min(1, longSide / Math.max(size.width, size.height));
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       canvas.width = Math.max(1, Math.round(size.width * k));
@@ -205,19 +228,34 @@ export async function decodeAvatar(file) {
     async crop(view) {
       const canvas = document.createElement("canvas");
       draw(canvas, sourceRect(view, size.width, size.height), OUTPUT_SIZE, "high");
-      let flat = null;
-      for (const type of ["image/webp", "image/jpeg"]) {
-        const source = type === "image/jpeg" ? (flat ??= onWhite(canvas)) : canvas;
-        for (const quality of QUALITY_STEPS) {
-          const blob = await new Promise((resolve) => source.toBlob(resolve, type, quality));
-          if (!blob || blob.type !== type) break; // this browser cannot encode this type: the next one
-          if (blob.size <= MAX_AVATAR_BYTES) return new File([blob], type === "image/webp" ? "avatar.webp" : "avatar.jpg", { type });
-        }
-      }
+      const made = await encodeUnder(canvas, ["image/webp", "image/jpeg"], MAX_AVATAR_BYTES, "avatar");
+      if (made) return made;
       throw new AvatarProblem("头像处理失败，请换一张图片。");
     },
     close() {
       bitmap.close?.();
     },
   };
+}
+
+/**
+ * The picked picture as an Agent's look goes out (the courtesy shrink, design 2026-12-07 §3; `lookShrinkPlan`): the file itself when the
+ * service can take it as it is, else the whole oriented picture drawn again at most LOOK_SIDE on its long side and encoded to fit
+ * MAX_LOOK_BYTES. Nothing is cut: the whole picture is kept. Rejects with an `AvatarProblem` in the avatar's sentences (a picture this
+ * browser cannot open, more pixels than a phone can decode).
+ */
+export async function shrinkLook(file) {
+  const head = new Uint8Array(await file.slice(0, HEAD_BYTES).arrayBuffer());
+  const plan = lookShrinkPlan({ size: imageSize(head), bytes: file.size, kind: pictureKind(head) });
+  if (plan.as === "picked") return file;
+  const image = await decodeAvatar(file);
+  try {
+    const canvas = document.createElement("canvas");
+    image.paint(canvas, plan.side);
+    const made = await encodeUnder(canvas, plan.types, MAX_LOOK_BYTES, "look");
+    if (made) return made;
+    throw new AvatarProblem("形象处理失败，请换一张图片。");
+  } finally {
+    image.close();
+  }
 }

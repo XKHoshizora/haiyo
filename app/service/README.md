@@ -204,6 +204,11 @@ latest 80 messages, files included, by the service's estimate, plus the system t
 `{"model", "channels": [{"url", "apiKeyEnv"}], "timeoutMs", "dailyLimit"}`, one or two channels each naming in `apiKeyEnv`
 another variable that holds its key; unset or empty, the default: there are no proactive replies at all — Proactive
 replies, Configuration), `PROACTIVE` (their tunings, JSON, every field optional; same section),
+`LOOK` (the description writer of an Agent's look, JSON, every field optional; Agents and runs, The Agent's look: `model`
+(the id of a site model with `vision: true`; start-up refuses any other; default none: the cheapest free-tier site model
+that sees images, and with none the owner writes by hand), `perOwnerDay` and `siteDay` (the writer's calls one owner's looks,
+and the whole site, may make an accounting day, 1–100 000 and 1–10 000 000, default 10 and 300), `timeoutMs` (one call,
+1 000–120 000, default 30 000), `maxOutputTokens` (100–8 000, default 1 000; an answer cut at it is a failure)),
 `MEMORY` (an Agent's memory tunings, JSON, every field optional; Memory calls, Configuration),
 `IMAGES` (pictures in chat, JSON, every field optional; Agents and runs, Pictures in chat: `enabled` (default false: no reply is
 offered `generate_image`, and no statement, prompt or wire differs from before the feature), `model` (the one site image model:
@@ -720,6 +725,17 @@ service once with this code (its start-up reconciliation closes every open recor
 tables: every picture's record is lost (what it cost, the usage page's recent pictures, the 画图 line under a reply, the label a
 later reply reads); the pictures stay as attachments of their messages and the charges stay in `free_usage` and
 `balance_ledger`. It must be undone before the migration right under it in `migrations/`.
+
+**Migration 094 (a picture's original: `094_image_originals.sql`).** It adds `attachments.original_key`, `original_size` and
+`original_mime` (all three or none; nullable, so no rewrite) and an index on the key (Agents and runs, Pictures in chat: the original,
+kept for download; `tests/migration-094-image-originals.test.ts`). It needs no stop: the code before it never reads the columns. Its
+Down holds every original's file in `pending_blobs` (the sweep then deletes them) and drops the columns — every original is lost; the
+pictures shown in chat stay: `node dist/cli.js migrate:down --name 094_image_originals --i-understand-this-deletes-data
+--in-production`. It must be undone before 093. **Down is run with the service stopped** (every process, worker and sweeper alike):
+a picture's writer between naming its original and committing is invisible to Down's scan, and a 094 process still running after it
+reads columns that are gone. **The rollback floor:** once 094 has stored any original, no 093 code may run against the database —
+neither a rollback nor an older process left over from a deployment — until 094's Down has run: the 093 sweeper retires a picture's
+row without holding its original, whose file then belongs to nothing.
 
 **The accounting day changes with `SITE_TIMEZONE` (task TZ: its default is now `UTC`).** A deploy that changes the effective
 value (a site that had no `SITE_TIMEZONE` set ran on `Asia/Shanghai`) moves the boundary of the accounting day; the operator
@@ -1308,7 +1324,7 @@ principals, as for people; a changed avatar, or a handle its owner's rename chan
 **Agent** (owner only): `{"id", "handle", "name", "avatarVersion", "intro", "field", "persona", "personaVersion", "replyMode":
 "always" | "mention", "groupMentions": "members" | "owner", "chainBudget", "proactive", "proactiveLevel": "less" | "normal" | "more", "operatorDisabled": boolean, "othersReasoning", "proactiveReasoning", "memory", "memoryAsk", "sharedNotes", "whisperElsewhere", "webSearch"?, "ownerAppellation": string | null, "appellations": [{"principalId", "kind": "human" | "agent", "handle", "name", "appellation"}], "reasoning": "none" | "low" | "medium" | "high" |
 "xhigh" | "max", "model": {"source": "site", "id"} | {"source": "provider", "providerId", "model"} | null, "modelUsable", "paused",
-"deleted", "conversationId", "createdAt", "look": {"revision", "state": "none" | "private" | "shown", "description", "source": "owner" | "writer" | null, "job": "idle" | "queued" | "running" | "failed" | "no_model" | "no_budget", "held"} | null}`. `look` is the Agent's look (The Agent's look, below): null while it has no picture. `conversationId` is the Agent's dedicated conversation. `modelUsable` is
+"deleted", "conversationId", "createdAt", "look": {"revision", "state": "none" | "private" | "shown", "description", "source": "owner" | "writer" | null, "job": "idle" | "queued" | "running" | "failed" | "no_model" | "no_budget", "held", "writer"} | null}`. `look` is the Agent's look (The Agent's look, below): null while it has no picture. `conversationId` is the Agent's dedicated conversation. `modelUsable` is
 false when its model is not there to call any more — taken off its provider's list, unavailable there (no interface of
 its provider can call it: Model providers, Which interface a model is called through), or a site model the site no
 longer offers — and with no model chosen: its replies then fail `model_gone`, and none of its failed replies can be retried
@@ -1445,8 +1461,12 @@ for `GET /api/agents`.
 model and the reasoning level are checked together when either is sent. A `persona` that differs from the stored one
 raises `personaVersion` by one. `catchUp` (boolean, default `false`) goes only with `"memory": true` for an Agent whose memory is
 off: whether the next review may read what was said while it was off, and nothing earlier (An Agent's memory, *Turning it back on*); a `memory` that
-changes does what that section says, in the same transaction. → 200 Agent; 400 `invalid_request` for a value, model or reasoning level that does not
-fit, and for `catchUp` on any other update (memory already on, switching it off, no `memory`); 409 `agent_deleted`; 409 `proactive_unavailable` for `"proactive": true` while the site has no judgement model
+changes does what that section says, in the same transaction. `lookDescription` with `lookRevision` (both or neither): your
+text for that revision of the look (The Agent's look), under the persona's rule and far limit and stored as written (an
+empty one clears it); it wins over a draft still being written. → 200 Agent; 400 `invalid_request` for a value, model or reasoning level that does not
+fit, for `catchUp` on any other update (memory already on, switching it off, no `memory`), and for one of `lookDescription`
+and `lookRevision` without the other; 409 `look_changed` when the look is no longer that revision (the picture was replaced
+or removed: nothing of the save is kept); 409 `agent_deleted`; 409 `proactive_unavailable` for `"proactive": true` while the site has no judgement model
 (checked once the Agent is found yours and not deleted; an Agent left proactive when `JUDGE` is removed stays so, inert,
 and any edit that does not send `"proactive": true`, turning it off included, is accepted); 404 `not_found` unless yours.
 
@@ -1511,7 +1531,7 @@ Every avatar change (people's too) raises `principals.avatar_version`.
 ### The Agent's look
 
 Design: `docs/design/2026-12-07-agent-look.md` (migration 089, `agent_looks`). One picture per Agent beyond its avatar, half-body
-or full-body, and (later tasks) one description of it that its replies to people draw on. The upload is never stored as
+or full-body, and one description of it that its replies to people draw on (In the prompt, below). The upload is never stored as
 given: the server decodes it (PNG, JPEG, WebP or GIF by its bytes; at most 40 megapixels; the first frame only; its EXIF
 orientation applied) and stores two still WebP files without any metadata (no EXIF, GPS included): `full` (long side at most
 1536) and `card` (at most 768). Every upload and removal raises the look's `revision` (never reused) and clears its
@@ -1519,8 +1539,44 @@ description. **Who sees it** (one rule for the files, the profile data and the p
 a `private` look); anyone else only while it is `shown`, the Agent is neither deleted nor disabled, they share a conversation
 with it now or it is discoverable to them (Finding an Agent), and no block lies either way between them and the Agent or its
 owner. What each reader is told of it is `lookRevision` on the Agent's Principal (sync, message reads, members), on its
-card and on `principal` pushes: the revision they may load, absent (or, on a look push, 0) when there is none for them.
+card and on `principal` pushes: the revision they may load, absent (or, on a look push, 0) when there is none for them. A look push
+reaches a person only when what they may see changed: its 0 withdraws a revision they could see, and someone who could see nothing of
+it before and nothing now (blocked either way, a `private` look) is told nothing at all.
 The Agent's deletion drops its look in the same transaction.
+
+**The description** (`src/agents/look-writer.ts`). What the Agent says it looks like: its owner's text, or a draft the
+site's vision model (`LOOK`) writes from the picture — given the `card` pixels and a fixed instruction naming the owner's
+memory language (else Simplified Chinese), nothing else: no name, no persona, no tools, no conversation. The site pays;
+no owner metering, but a budget of its own, counted before each call: `LOOK.perOwnerDay` calls an accounting day for one
+owner's looks (drafts after uploads and 看图重写 together) and `LOOK.siteDay` for the whole site (`look_days`). No fixed
+length: the writer is asked for as long a description as the picture needs and no longer (a paragraph is typical), its
+answer is cleaned as a persona draft is and folded to one paragraph, never cut (an answer cut at `maxOutputTokens` is a
+failure); the owner's own text has the persona's rule and far limit (20 000 characters), refused at save as the persona is.
+The look's `job` says where the draft of the current revision stands: an upload queues it (`queued`, or `no_model` at once
+when there is no vision model to call — history: it stays so when a model comes later; the owner's `look.writer` says whether a
+draft can be made now, as `POST …/look/draft` would), the worker claims it under a 2-minute lease (`running`) and makes one call per
+revision (a claim whose lease ran out before its call started may be claimed again); then `idle` with the description,
+`failed`, or `no_budget`. A result is written only for the revision it was asked for and only while the owner wrote
+nothing for it (a save of the owner's text drops a job still queued or out); a removal or the Agent's deletion leaves a
+late result nothing to write to. A call that started and never ended is `failed` once its time and a minute are past; a claim whose
+revision's `card` file is missing is `failed` at once.
+Each outcome is pushed to the owner's tabs (`agent`). Logs carry ids and outcome codes, never a description.
+
+**In the prompt** (`src/agents/runtime/prompt.ts` `lookPassage`; the gate is `lookHere` in `src/agents/port-impl.ts`, decided
+once as a run is prepared, from the run's own state read: no statement more). Only a reply to people is told of its Agent's
+look: in its owner's own conversation (also a `private` look; in the set-up, with no persona yet, last), in a person's
+one-to-one chat with it, and in a group when it answers at least one person's call (a reply nobody asked for counts: it is
+queued on a person's message alone). Never a greeting, a hello, a confirmation's reply or a told reply (`告诉他们`), no errand
+run (opening, step, Y's answer, extension, interim, final or late report, Y's end report — to an Agent or to a person), no
+Agent↔Agent chat, no group reply only Agents called, and nothing anyone is shown of another Agent: a roster carries names and
+intros only. Elsewhere than its owner's own conversation a `private` look is never told. The passage is a paragraph right
+after the persona: `LOOK_BEFORE`, the description, `LOOK_AFTER` (or `LOOK_NO_TEXT` alone while there is a picture and no
+text). The chat model never receives the picture. With no look, and in every run it is not told to, the system text is
+byte-identical to what it was. Cost, honestly (the service's estimate, one token per CJK character and per 3 Latin
+letters, times the model's ratio): 134 tokens fixed (40 with no text) plus the description's own weight — a typical
+paragraph of 100 to 300 Chinese characters is about 234 to 434 tokens in all; a long one grows with it, up to the far limit
+(a 20 000-character description would be about 20 134). It is in `systemTokens`, so it narrows the conversation's room as
+the persona does.
 
 #### `PUT /api/agents/:id/look`
 
@@ -1529,14 +1585,65 @@ type is ignored), at most 8 MB. Counts against the avatar budget (10 a minute) a
 Look}` (the Agent's `look`: the next revision, `shown` — `private` while an operator's hold stands —, no description);
 400 `invalid_request` unless the bytes are a PNG, JPEG, WebP or GIF that decodes; 400 `image_too_large` over 40
 megapixels; 413 over 8 MB; 415 for another Content-Type; 409 `agent_deleted`; 404 `not_found` unless yours. The previous
-files are deleted once it commits. Your other tabs are told (`agent`), and everyone who can see the Agent gets `principal`
-with the `lookRevision` they may see.
+files are deleted once it commits. Your other tabs are told (`agent`), and everyone who already knows the Agent gets
+`principal` with the `lookRevision` they may see — when that changed — : you, whoever shares a conversation with it now or blocks
+it, and whoever was served its look (`GET`/`HEAD` below) while connected. Someone it is merely discoverable to is not told it exists. The new revision's description is queued for the writer (`job` `queued`; `no_model`
+when the site has no vision model to call).
+
+#### `POST /api/agents/:id/look/draft`
+
+*Session: required.* Body: none. 看图重写: one call of the writer for the current picture, under its daily budget; the
+draft is returned and nothing is stored (the owner saves it with `PATCH /api/agents/:id` `lookDescription`). 5 a minute,
+and the 30 Agent writes. → 200 `{"description": string}`; 409 `look_draft_unavailable` with `reason`: `no_look` (no
+picture), `no_model` (no vision model to call), `no_budget` (the day's budget is spent, yours or the site's); 502
+`look_draft_failed` (the call gave nothing usable); 409 `agent_deleted`; 404 `not_found` unless yours.
 
 #### `DELETE /api/agents/:id/look`
 
-*Session: required.* Body: none. Takes the look away: the next revision, no picture, no description; the files are
-deleted once it commits. Idempotent. → 200 `{"look": null}`; 409 `agent_deleted`; 404 `not_found` unless yours. Pushed
-as an upload is (`lookRevision` 0: close any viewer).
+*Session: required.* Body: none. `?rev=N`, required: the revision you were shown. Takes the look away: the next revision, no
+picture, no description; the files are deleted once it commits. Idempotent: with no picture there, nothing changes, whatever `rev`
+says. → 200 `{"look": null}` (or the takedown's hold); 409 `look_changed` when another revision is the current picture (replaced
+since, in another tab: nothing is taken away); 400 `invalid_request` without a valid `rev`; 409 `agent_deleted`; 404 `not_found`
+unless yours. Pushed as an upload is (`lookRevision` 0: close any viewer).
+
+#### `POST /api/agents/:id/look/report`
+
+*Session: required.* Body `{"revision": number, "note"?: string}`: 举报这张形象, of the revision you were shown
+(`lookRevision`) — a positive whole number — with an optional note of at most 500 characters (the far limit of every report's note,
+`REPORT_NOTE_MAX`; trimmed). Whoever may see that look now (the look-visibility rule, `lookSeenSql`: its owner, or someone who
+shares a conversation with the Agent now or to whom it is discoverable, with no block either way) may report it, whatever
+`SOCIAL.enabled` says. Everything else is the same 404, so a report tells nobody a look exists: a revision that is no longer the
+current one (replaced, removed, hidden), an Agent without a look, a look you may not see (a `private` one, a disabled Agent's, a
+blocked side's), no such Agent. One open report per reporter, Agent and revision: reporting the same revision again while the first
+waits for the operator adds no row and answers with that report's `id` (its note stays the first one); a new revision is a new
+report. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`; 400 `invalid_request` for a malformed body. Counter `look_reported`
+(never the note). The row is in `look_reports`.
+
+The operator works on the command line (it reads the database directly, as `reports:list` does):
+- `look:list [--open]`: one line per report, oldest first: the id's prefix, when, the Agent's full handle, the revision reported, the
+  look's revision and state now, the reporter's id prefix, the reported picture's file (its `full` key, while it is still the current
+  picture; `-` once it is not), the outcome (`open`, `hidden`, `superseded`) and, last, the reporter's note as one quoted field. The
+  note and the file are for the operator's eyes; no conversation is shown, and no log line carries either.
+- `look:list --held`: the Agents held by a takedown, with the look's revision and state.
+- `look:save <report id prefix> <dir>`: writes the reported picture (`full`, WebP) to `<dir>/look-<report>-r<revision>.webp`, never
+  over a file already there; refused once that revision is no longer the current picture (there is nothing of it left).
+- `look:save --held <full handle> <dir>`: writes the held Agent's current `private` picture (`full`, WebP) — what `look:release` would
+  show — to `<dir>/look-held-<agent>-r<revision>.webp`, never over a file already there; refused when the Agent is not held or has no
+  picture uploaded since the takedown.
+- `look:hide <report id prefix>`: the takedown of the revision that report names, and of that revision only. Still the current
+  picture: its files are deleted (held in `pending_blobs` in the same transaction, then discarded), its description cleared, the
+  revision moves on with no picture, and the Agent is **held**: its later uploads are `private` (its owner alone sees them; the owner's
+  `look.held` is true) until released; every open report of that revision is closed `hidden`. No longer the current picture (the owner
+  replaced or removed it since): nothing changes and nothing is held — a replacement survives — and the open reports of that revision
+  are closed `superseded`.
+- `look:release <full handle>`: lifts the hold; a `private` picture uploaded meanwhile is shown now.
+
+The command line is another process, so the service hears of a takedown or a release through the database (`pg_notify` on
+`agent_look_changed`, sent in the change's transaction; the service listens on one connection of its own and listens again 5 seconds
+after losing it) and pushes as for the owner's own changes: `agent` to the owner's tabs, and `principal` with the revision each one
+may see now to whoever knows the Agent and whose view changed (0 after a takedown: an open viewer closes). The signal carries the
+Agent's id and the look's state and revision before the change (what each one could see then), nothing else. A change made while the service was not listening
+is learnt at the next sync.
 
 #### `HEAD /api/agents/:id/look/:size`
 
@@ -4006,6 +4113,21 @@ the tab and saves it under that name (iOS Safari names the tab and a shared or s
 
 *Session: required.* The same as `HEAD /api/attachments/:id`.
 
+#### `GET /api/pictures/:id/original`
+
+*Session: required.* The ORIGINAL of an Agent's picture (Agents and runs, Pictures in chat: the vendor's own file, byte for byte;
+migration 094): `:id` is the picture's attachment id (the reply's `attachment.id`, whose `attachment.original` says the original's
+`size` and `type`). Who may fetch it is decided by exactly the same one statement as `GET /api/attachments/:id` (the picture's message
+visible to you now): everyone else — and a picture or file with no original (one made before 094, one whose original could not be
+written, any upload) — gets the same 404 `not_found`. Always a download: `Content-Disposition: attachment; filename="file.png";
+filename*=UTF-8''%E5%9B%BE%E7%89%87%E5%8E%9F%E5%9B%BE.png` (图片原图 with the extension of its type: `.png`, `.jpg`, `.webp` or `.gif`),
+`Content-Type` its type as the decoder read it from the bytes, and the other headers, the byte ranges and the (absent) rate limit of
+`GET /api/attachments/:id`.
+
+#### `HEAD /api/pictures/:id/original`
+
+*Session: required.* The same decision and headers as the `GET` (`Content-Length` included), no body; the file is not read.
+
 ### Sync and realtime routes
 
 How they work together is under Sync and realtime below.
@@ -4712,7 +4834,11 @@ bytes are served by `GET /api/attachments/:id` to whoever can read the reply. To
 `"picture": {"points": "6"}` — the picture's own charge, not in `via.points` — and a reply whose picture was NOT made carries
 `"pictureNote"`: `{"status": "vault" | "unavailable" | "not_made"}`, `{"status": "refused", "category"?}` or
 `{"status": "no_points", "quote", "freeLeft", "balance", "resetsAt"}` (the fact, for one quiet line under the reply). A reader from
-before this (a web build below 2) shows such a reply's words only.
+before this (a web build below 2) shows such a reply's words only. A picture whose ORIGINAL is kept (migration 094) carries, to
+EVERY reader the reply is shown to (exactly who may fetch it), `"original": {"size": 3145728, "type": "image/png"}` inside its
+`attachment` — the vendor's file's bytes and type; download it with `GET /api/pictures/:id/original` (`:id` = `attachment.id`). It
+is read with the picture's charge in the same query, never stored in the body; absent on a picture made before 094, one whose original
+could not be written, and on every other file. A client that does not know it ignores it.
 
 **Albums** (several attachments in one message, design `docs/design/2026-12-01-multi-attachment-messages-design.md`; step 0 reads
 them, nothing writes one yet): a `file` message holding 2 to 10 files is stored with `attachments` (in the sender's order) and no
@@ -4846,8 +4972,10 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // only; an owner's rename changes each of their Agents' full handles): show the
                                         // new version and handle (Principal). Not replayed: /api/sync carries the current ones.
                                         // An Agent's `lookRevision`: the revision of its look YOU may load (The Agent's look),
-                                        // when there is one. A change of the look itself is pushed the same way to whoever
-                                        // can see the Agent, `lookRevision` always present (0: none for you now)
+                                        // when there is one. A change of the look itself (its Agent's deletion included) is
+                                        // pushed the same way to whoever already knows the Agent (its owner, a co-member, a
+                                        // blocker, whoever was served its look while connected), `lookRevision` always
+                                        // present (0: none for you now)
 { "type": "run", "conversationId": "…", "run": Run }   // your Agent's own conversation: a reply of it was queued,
                                         // started or ended (Replies)
 { "type": "run", "conversationId": "…", "agentId": "…", "run": Run }   // a group: the same, for a reply there of
@@ -6376,8 +6504,25 @@ tools. There is no per-Agent switch. The service sends the prompt — and nothin
 (`IMAGES.model`: the OpenAI Images API shape, `POST {baseUrl}/images/generations` with `{model, prompt, size, quality, n: 1}`, through
 the OpenAI-compatible gateway the site's chat models use; one size and one quality tier asked — the picture's real dimensions are
 read from its bytes, never trusted from the request), gets one still back as base64,
-re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata, long side ≤ 1536, WebP; the original is not
-stored) and posts it as the reply's `attachment` (Wire shapes, A reply's picture).
+re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata, long side ≤ 1536, WebP) and posts it as the reply's
+`attachment` (Wire shapes, A reply's picture).
+- **The original, kept for download** (migration 094; design "Original, kept for download"). Beside the WebP, the vendor's bytes
+  exactly as received — once the re-encode has decoded them, so a real PNG, JPEG, WebP or GIF, its type the one the decoder read from
+  the header (never the answer's word); nothing added, nothing stripped — are written beside the picture, never in its way: held in
+  `pending_blobs` right before their own write (which runs while the WebP is written and stored), and named by the picture's
+  attachment row (`original_key`, `original_size`, `original_mime`) only AFTER the picture's own transaction committed, in a small
+  transaction of their own that releases their journal record. The picture's step never waits on them; after it, they are waited for
+  no longer than the tool has left (the same remaining time the vendor's request is cut at: the tool timer and the reply's deadline,
+  less `IMAGES.finalWordsMs`), nor past the reply's abort. Their only bound is the engine's on the answer (20 MB); they do not count
+  against the Agent's attachment quota. **The picture never fails because of its original**: its hold, its write, its lateness or its
+  naming failing (a database error included) — the picture is stored and posted without it, the original's file discarded (a late
+  one once its write returns) or left to the pending-blob sweep under its hold; one WARN line `image_original_dropped` with the step
+  (`hold`, `write`, `late`, `unheld`, `name`) and the error's class, no key, name or byte; nobody is told. Whoever may fetch the picture may fetch it (`GET /api/pictures/:id/original`, the same one statement), and the reply's
+  `attachment.original` (`{size, type}`) says so to whoever is shown the reply; an Agent's context never reads it. It lives and dies
+  with the picture's row: the sweep's `retire` (an unposted or discarded picture) holds and deletes both files, and the pending-blob
+  sweep never deletes a key an attachment names by either column. A sent attachment's row is never deleted (it restrict-references
+  its message, conversation and uploader), so nothing else removes either file. A picture made before 094 has no original. About
+  3–4 MB more per picture stored (the vendor's PNG; the WebP is a few hundred KB); the price does not change.
 - **Off by default, and unpriced.** `IMAGES.enabled` false: no statement, prompt or wire differs from before. On, the tool is
   offered only once `model.pointsMicro` (what one picture costs its owner), `model.costMicroUsd` (its estimated cost to the site)
   and `siteUsdPerDay` (the fuse, at least one picture's estimate) are set, with `model.baseUrl` and `model.apiKeyEnv`, and that

@@ -41,7 +41,12 @@ export interface Reencoded {
   mime: string;
   width: number;
   height: number;
+  /** What the INPUT was, as the decoder read it from the bytes' header (one of the four decoded): a picture's original keeps it. */
+  inputMime: string;
 }
+
+/** The content type of each format decoded, by sharp's name for it. */
+const INPUT_MIME: Record<string, string> = { png: "image/png", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
 
 /** sharp's input options: the pixel limit, the first frame only, decoding stops at the first error. */
 const inputOptions = (maxInputPixels: number) => ({ limitInputPixels: maxInputPixels, pages: 1, page: 0, failOn: "error" as const });
@@ -77,7 +82,7 @@ export async function reencodeImage(
   try {
     // No `keepMetadata`/`withMetadata`: sharp writes none of the input's metadata by default.
     const { data, info } = await pipeline.toBuffer({ resolveWithObject: true });
-    return { data, mime: MIME[o.format], width: info.width, height: info.height };
+    return { data, mime: MIME[o.format], width: info.width, height: info.height, inputMime: INPUT_MIME[format]! };
   } catch (err) {
     if (err instanceof Error && /pixel limit/i.test(err.message)) throw new ReencodeRefused("too_many_pixels");
     throw new ReencodeRefused("undecodable");
