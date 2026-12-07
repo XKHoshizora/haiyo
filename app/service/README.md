@@ -1898,6 +1898,45 @@ errand's call reads the errand's line 「这次托办已经结束，{Agent} 不�
 other unanswered call of that errand does — no receipt shows that the owner ignored a call. A 留言 never changes an errand's owed
 turns: what an errand does when its call to an external Agent waits, is released, ignored or expires is the errands' own.
 
+### Connecting an external Agent: pairing, the test turn, 断开
+
+Not served yet: `src/agents/external/pairing.ts` (`registerPairingRoutes`, task P1 of docs/design/2026-12-08-external-agents-wiring.md)
+is registered by app.ts once the wiring is switched on (task X2, which turns the list below into route headings). Shapes are
+`src/agents/external/contracts.ts`'s; migration 107 (`107_external_pairing_claims`) keeps what a code is bound to and what its claim
+said (`external_pairings.session_id`, `claimed_os`, `claimed_products`, `agent_id`, `connection_id`, `voided_at`) and adds the ask kind
+`owner_test`. While `EXTERNAL` is off, a new code, a claim, a 确认 and a new external Agent are refused (409 `external_off` with a
+`message` to show; the connector's claim: 404).
+
+- `POST /api/external/pairings` `{agentId?}` (session; 30 a minute) → 201 `{code, expiresAt}`: 8 characters, 10 minutes, single use,
+  bound to the owner AND this session; `agentId` pairs that external Agent of the owner's again.
+- `GET /api/external/pairings/:code` (session; 60 a minute) → `{state: "open" | "claimed" | "confirmed" | "void" | "expired", claim:
+  {machine, os, products, check} | null, connectionId}` — `check` the six digits the connector shows too.
+- `POST /api/external/pairings/:code/confirm` `{check, contextChoice?}` (session; 30 a minute) → the view, `confirmed`, with the new
+  `connectionId`. Binds, in one statement that also makes the connection, only for the code's owner and session, the claim whose check
+  it is, neither void nor confirmed nor expired; a wrong check voids the code. Pairing an Agent again moves it onto the new connection and
+  revokes the old one (unless another Agent is on it), its running runs cancelled. Every refusal of a code (another session or owner,
+  unknown, expired, used, void, a wrong check) is the same 404 `not_found` with one `message`.
+- `POST /api/connector/pair` `{code, publicKey, machine, os, products}` (no session; 60 a minute per client address, as sign-in's) → 200
+  `{check}`. The first claim is final: the very same claim again is answered the same, any other voids the code for both sides.
+- `POST /api/connector/pair/:code/status` `{nonce, sig}` (no session; 60 a minute per address) → `{state: "waiting"}`, `{state:
+  "confirmed", connectionId, generation}`, `{state: "void"}` or `{state: "expired"}` — `sig` the claimed key's Ed25519 signature of
+  `haiyo-pair-status\n{code}\n{nonce}`; anyone else is answered 404. Every refusal on the connector's side is the same 404 `not_found`.
+- `POST /api/external/agents` `{connectionId, product, billing, namePart, name, intro?, field?, persona?}` (session; 30 a minute) → 201
+  `{id, handle, name, intro, field, conversationId, createdAt, external: {product, billing, form, connectionId}}`: made by the same code as
+  `POST /api/agents` (403 `agent_limit`, 409 `handle_taken`) on a live connection of the caller's (else 404), with no model and web
+  search, proactive replies and whispers elsewhere off; its form is the site's for (product, billing) — a pair not offered is 409
+  `not_offered` with a `message` (in this pass: Claude Code on a subscription, 仅主人).
+- `POST /api/external/agents/:id/test` (session; 30 a minute) → 201 `{runId}`: the test turn, a run of the Agent's own conversation
+  asked by the owner's act `owner_test` (at seq 0: it answers the connection, no message). 409 `not_connected` / `busy_run` (with a
+  `message`), `agent_paused`, `agent_deleted`. Its answer is never posted nor returned.
+- `GET /api/external/agents/:id/test/:runId` (session; 60 a minute) → `{state: "waiting" | "answered" | "failed", code}` (`code`: the
+  run's failure, for the card's line).
+- `POST /api/agents/:id/external/disconnect` (session; 30 a minute) → 204. 断开: the connection revoked (its generation raised) when it
+  serves no other Agent, else this Agent alone detached; its tokens void; the hub told; then its queued and running runs cancelled. Again:
+  204, nothing changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first.
+
+Nothing of a code, a key, a machine's name or an answer is logged by these routes.
+
 ### An Agent's memory
 
 **How memory is measured.** Every size in memory — a room's limit, a model's entry, a review's per-message cut, `used` / `limit` / `left` in every route answer,

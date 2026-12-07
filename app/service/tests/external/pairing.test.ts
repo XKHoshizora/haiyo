@@ -1,0 +1,567 @@
+import rateLimit from "@fastify/rate-limit";
+import Fastify, { type FastifyInstance } from "fastify";
+import { serializerCompiler, validatorCompiler } from "fastify-type-provider-zod";
+import { describe, expect, it } from "vitest";
+import { claim, makeKey, pairingCheck as stubCheck, status, type StubPairKey, type StubPost } from "../../../connector-stub/pair.mjs";
+import { CONNECTOR_PAIR_PATH, CONNECTOR_STATUS_PATH, PAIRING_CODE, pairingCheck, type HubControl } from "../../src/agents/external/contracts.ts";
+import { ExternalHub, type Session } from "../../src/agents/external/hub.ts";
+import { standingSql } from "../../src/agents/external/kind.ts";
+import { registerPairingRoutes } from "../../src/agents/external/pairing.ts";
+import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
+import { createAgentPort } from "../../src/agents/port-impl.ts";
+import { registerAgentRoutes } from "../../src/agents/routes.ts";
+import { redactUrl } from "../../src/app.ts";
+import type { Config } from "../../src/config.ts";
+import { AppError, registerErrorHandling } from "../../src/errors.ts";
+import { runEnded } from "../../src/errands/engine.ts";
+import { errandsNotBuilt, type ErrandsDeps } from "../../src/errands/seams.ts";
+import { clientIp, perPrincipalLimit } from "../../src/limits.ts";
+import { hermetic } from "../errands-b-config.ts";
+import { cookieHeaderFrom, signIn, signUp, type Actor } from "../helpers/actors.ts";
+import { SITE_ENV } from "../helpers/agents.ts";
+import { useApp } from "../helpers/harness.ts";
+
+/**
+ * External Agents, the wiring pass, task P1 (docs/design/2026-12-08-external-agents-wiring.md §1 "Test turn", "断开 / re-pair / delete /
+ * second machine", "Switch"; §2 "Pairing"): agents/external/pairing.ts on real rows — the owner's code, the connector's claim (as the stub
+ * connector makes it, app/connector-stub/pair.mjs), the six digits, the owner's 确认 in one statement; the external Agent made on the
+ * connection; the test turn; 断开, pairing again and deleting. The routes are not in app.ts (task X2 registers them): each test serves
+ * them on a Fastify of its own that shares the test app's database, sessions and port, with a fake hub that records what it is asked.
+ */
+const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
+const quiet = { info: () => {}, warn: () => {}, error: () => {} };
+
+interface FakeHub extends HubControl {
+  revokes: Array<{ connectionId: string; agentId: string | null; runsThen: string[] }>;
+}
+/** A hub that records each `revoke`, with the statuses of the Agent's runs at that moment (they must not be ended before it is told). */
+function fakeHub(): FakeHub {
+  const revokes: FakeHub["revokes"] = [];
+  return {
+    revokes,
+    online: () => false,
+    cancel: () => {},
+    revoke: async (connectionId, o) => {
+      const { rows } = await db.query<{ status: string }>(
+        "select r.status from agent_runs r where r.producer = 'external' and ($1::uuid is null or r.agent_id = $1) order by r.created_at",
+        [o?.agentId ?? null],
+      );
+      revokes.push({ connectionId, agentId: o?.agentId ?? null, runsThen: rows.map((r) => r.status) });
+    },
+  };
+}
+
+interface Served {
+  server: FastifyInstance;
+  hub: FakeHub;
+  /** Every line the server logged. */
+  log: string[];
+  /** The stub connector's transport. */
+  post: StubPost;
+  call(actor: { cookie: string } | null, method: "GET" | "POST" | "DELETE", url: string, body?: unknown): Promise<{ status: number; json: any }>;
+}
+/** The pairing routes on a server of their own (switch on unless said), sharing the app's deps, sessions and port; `agents`: with the Agent routes (delete). */
+async function serve(o: { enabled?: boolean; agents?: boolean } = {}): Promise<Served> {
+  const log: string[] = [];
+  const server = Fastify({ logger: { level: "info", stream: { write: (l: string) => void log.push(l) } }, disableRequestLogging: true });
+  server.setValidatorCompiler(validatorCompiler);
+  server.setSerializerCompiler(serializerCompiler);
+  registerErrorHandling(server);
+  await server.register(rateLimit, { global: false, keyGenerator: clientIp, errorResponseBuilder: () => new AppError(429, "rate_limited") });
+  server.decorate("deps", { ...app.deps, config: { ...app.deps.config, externalSwitch: { enabled: o.enabled ?? true } } });
+  server.decorate("auth", app.auth);
+  server.decorate("agentPort", app.agentPort);
+  server.decorate("realtime", app.realtime);
+  if (o.agents) registerAgentRoutes(server, { draftRuns: new Set(), readLimit: perPrincipalLimit(server, 60) });
+  const hub = fakeHub();
+  registerPairingRoutes(server, { hub });
+  await server.ready();
+  const call: Served["call"] = async (actor, method, url, body) => {
+    const res = await server.inject({ method, url, headers: actor ? { cookie: actor.cookie } : {}, ...(body === undefined ? {} : { payload: body as object }) });
+    return { status: res.statusCode, json: res.body ? JSON.parse(res.body) : null };
+  };
+  return { server, hub, log, call, post: (path, body) => call(null, "POST", path, body) };
+}
+
+let n = 0;
+const person = (): Promise<Actor> => signUp(app, `expr${++n}x${Math.floor(Math.random() * 1e6)}`);
+/** The same person signed in again: another session. */
+async function again(a: Actor): Promise<Actor> {
+  const res = await signIn(app, a.email, a.password);
+  return { ...a, cookie: cookieHeaderFrom(res.headers["set-cookie"]) };
+}
+const MACHINE = "MACHINE-NAME-书房的电脑";
+
+/** Code → claimed (by `key`) on `s`. */
+async function claimed(s: Served, owner: Actor, o: { agentId?: string; key?: StubPairKey } = {}): Promise<{ code: string; key: StubPairKey; check: string }> {
+  const made = await s.call(owner, "POST", "/api/external/pairings", o.agentId ? { agentId: o.agentId } : {});
+  expect(made.status).toBe(201);
+  const key = o.key ?? makeKey();
+  const c = await claim(s.post, { code: made.json.code, key, machine: MACHINE, os: "windows", products: ["claude_code"] });
+  if (!c.ok) throw new Error(`claim refused ${c.status}`);
+  return { code: made.json.code, key, check: c.check };
+}
+/** A confirmed connection of `owner`'s. */
+async function connection(s: Served, owner: Actor, o: { agentId?: string } = {}): Promise<{ connectionId: string; key: StubPairKey; code: string }> {
+  const { code, key, check } = await claimed(s, owner, o);
+  const ok = await s.call(owner, "POST", `/api/external/pairings/${code}/confirm`, { check });
+  expect(ok.status).toBe(200);
+  return { connectionId: ok.json.connectionId, key, code };
+}
+const agentBody = (connectionId: string, over: Record<string, unknown> = {}) => ({
+  connectionId,
+  product: "claude_code",
+  billing: "subscription",
+  namePart: `cc${++n}`,
+  name: "书房的克劳德",
+  ...over,
+});
+/** An external Agent of `owner`'s on a new connection. */
+async function externalAgent(s: Served, owner: Actor): Promise<{ agentId: string; conversationId: string; connectionId: string; key: StubPairKey }> {
+  const c = await connection(s, owner);
+  const made = await s.call(owner, "POST", "/api/external/agents", agentBody(c.connectionId));
+  expect(made.status).toBe(201);
+  return { agentId: made.json.id, conversationId: made.json.conversationId, connectionId: c.connectionId, key: c.key };
+}
+
+describe("pairing", () => {
+  it("the owner's code (8 characters, 10 minutes, this session), the connector's claim, the same six digits on both screens, the owner's 确认: a connection, which the connector learns by its signed question", async () => {
+    const s = await serve();
+    const owner = await person();
+    const made = await s.call(owner, "POST", "/api/external/pairings", {});
+    expect(made.status).toBe(201);
+    expect(made.json.code).toMatch(PAIRING_CODE);
+    const row = (
+      await db.query<{ session_id: string | null; owner_id: string; life: number; expires_at: Date }>(
+        "select session_id, owner_id, extract(epoch from expires_at - created_at)::int as life, expires_at from external_pairings where code = $1",
+        [made.json.code],
+      )
+    ).rows[0]!;
+    expect(row.life).toBe(600);
+    expect(made.json.expiresAt).toBe(row.expires_at.toISOString());
+    expect(row.owner_id).toBe(owner.id);
+    expect(row.session_id).not.toBeNull();
+
+    expect((await s.call(owner, "GET", `/api/external/pairings/${made.json.code}`)).json).toEqual({ state: "open", claim: null, connectionId: null });
+
+    const key = makeKey();
+    const c = await claim(s.post, { code: made.json.code, key, machine: MACHINE, os: "macos", products: ["claude_code", "codex"] });
+    expect(c).toEqual({ ok: true, check: stubCheck(made.json.code, key.publicKey), agrees: true });
+    if (!c.ok) return;
+    expect(c.check).toBe(pairingCheck(made.json.code, key.publicKey));
+    expect(await status(s.post, made.json.code, key)).toEqual({ ok: true, state: "waiting" });
+
+    const look = await s.call(owner, "GET", `/api/external/pairings/${made.json.code}`);
+    expect(look.json).toEqual({ state: "claimed", claim: { machine: MACHINE, os: "macos", products: ["claude_code", "codex"], check: c.check }, connectionId: null });
+
+    const ok = await s.call(owner, "POST", `/api/external/pairings/${made.json.code}/confirm`, { check: c.check });
+    expect(ok.status).toBe(200);
+    expect(ok.json.state).toBe("confirmed");
+    const conn = (await db.query<{ owner_id: string; kind: string; machine: string; public_key: string; generation: string; revoked_at: Date | null }>(
+      "select owner_id, kind, machine, public_key, generation::text as generation, revoked_at from external_connections where id = $1",
+      [ok.json.connectionId],
+    )).rows[0]!;
+    expect(conn).toEqual({ owner_id: owner.id, kind: "connector", machine: MACHINE, public_key: key.publicKey, generation: "1", revoked_at: null });
+    expect(await status(s.post, made.json.code, key)).toEqual({ ok: true, state: "confirmed", connectionId: ok.json.connectionId, generation: 1 });
+    expect((await s.call(owner, "GET", `/api/external/pairings/${made.json.code}`)).json.connectionId).toBe(ok.json.connectionId);
+  });
+
+  it("refused ALIKE on the owner's side: another session, another owner, expired, reused, a second claim, a claim changed between look and 确认, a wrong check (which voids the code)", async () => {
+    const s = await serve();
+    const owner = await person();
+    const answers: Array<{ status: number; json: any }> = [];
+    const confirm = async (who: Actor, code: string, check: string) => {
+      const r = await s.call(who, "POST", `/api/external/pairings/${code}/confirm`, { check });
+      answers.push(r);
+      return r;
+    };
+
+    // Another session of the same owner: neither the look nor the confirm; the owner's own session still can.
+    const a = await claimed(s, owner);
+    const other = await again(owner);
+    expect((await s.call(other, "GET", `/api/external/pairings/${a.code}`)).status).toBe(404);
+    await confirm(other, a.code, a.check);
+    // Another owner.
+    await confirm(await person(), a.code, a.check);
+    expect((await confirm(owner, a.code, a.check)).status).toBe(200);
+    // Reused: confirmed once.
+    await confirm(owner, a.code, a.check);
+
+    // Expired.
+    const b = await claimed(s, owner);
+    await db.query("update external_pairings set created_at = now() - interval '11 minutes', expires_at = now() - interval '1 minute' where code = $1", [b.code]);
+    await confirm(owner, b.code, b.check);
+
+    // A second claim (another key): void for both sides.
+    const c = await claimed(s, owner);
+    const second = await claim(s.post, { code: c.code, key: makeKey(), machine: "其他电脑", os: "linux", products: [] });
+    expect(second.ok).toBe(false);
+    await confirm(owner, c.code, c.check);
+    expect(await status(s.post, c.code, c.key)).toEqual({ ok: true, state: "void" });
+
+    // A claim changed between the owner's look and the 确认: the look shows one claim; a second claim comes; the 确认 of what was seen is refused.
+    const d = await claimed(s, owner);
+    const seen = (await s.call(owner, "GET", `/api/external/pairings/${d.code}`)).json;
+    expect(seen.claim.check).toBe(d.check);
+    await claim(s.post, { code: d.code, key: makeKey(), machine: MACHINE, os: "windows", products: ["claude_code"] });
+    expect((await s.call(owner, "GET", `/api/external/pairings/${d.code}`)).json).toEqual({ state: "void", claim: null, connectionId: null });
+    await confirm(owner, d.code, seen.claim.check);
+
+    // A wrong check: refused, and the code is void (the right one is refused after it).
+    const e = await claimed(s, owner);
+    const wrong = e.check === "000000" ? "000001" : "000000";
+    await confirm(owner, e.code, wrong);
+    await confirm(owner, e.code, e.check);
+    expect(await status(s.post, e.code, e.key)).toEqual({ ok: true, state: "void" });
+
+    // An unknown code.
+    await confirm(owner, "ABCDEFGH", "123456");
+
+    const refused = answers.filter((r) => r.status !== 200);
+    expect(refused).toHaveLength(answers.length - 1);
+    expect(refused.length).toBe(9);
+    for (const r of refused) expect(r).toEqual(refused[0]);
+    expect(refused[0]!.status).toBe(404);
+    // A plain sentence with the next step, never a bare code.
+    expect(typeof refused[0]!.json.message).toBe("string");
+    expect(refused[0]!.json.message).toMatch(/配对码/);
+    expect(await db.query("select 1 from external_connections where owner_id = $1", [owner.id]).then((r) => r.rowCount)).toBe(1);
+  });
+
+  it("the connector's side: the first claim is final (the same claim again is answered the same), a second claim voids the code; unknown, expired, used, void: one 404", async () => {
+    const s = await serve();
+    const owner = await person();
+    const replies: Array<{ status: number; json: any }> = [];
+    const raw = async (body: Record<string, unknown>) => {
+      const r = await s.post(CONNECTOR_PAIR_PATH, body);
+      if (r.status !== 200) replies.push(r);
+      return r;
+    };
+    const made = (await s.call(owner, "POST", "/api/external/pairings", {})).json;
+    const key = makeKey();
+    const body = { code: made.code, publicKey: key.publicKey, machine: MACHINE, os: "windows", products: ["claude_code"] };
+    const first = await raw(body);
+    expect(first).toEqual({ status: 200, json: { check: pairingCheck(made.code, key.publicKey) } });
+    // The same connector asking again (a retry): the same answer; the claim did not change.
+    expect(await raw(body)).toEqual(first);
+    // Another machine name with the same key is another claim: void.
+    await raw({ ...body, machine: "别的名字" });
+    expect(await status(s.post, made.code, key)).toEqual({ ok: true, state: "void" });
+    await raw(body);
+
+    await raw({ ...body, code: "ABCDEFGH" });
+    const old = (await s.call(owner, "POST", "/api/external/pairings", {})).json;
+    await db.query("update external_pairings set created_at = now() - interval '11 minutes', expires_at = now() - interval '1 minute' where code = $1", [old.code]);
+    await raw({ ...body, code: old.code });
+    const used = await connection(s, owner);
+    await raw({ ...body, code: used.code });
+
+    expect(replies.length).toBe(5);
+    for (const r of replies) expect(r).toEqual({ status: 404, json: { error: "not_found" } });
+    // A body that is not a claim is the router's 400, before any of it is read.
+    expect((await s.post(CONNECTOR_PAIR_PATH, { code: made.code })).status).toBe(400);
+  });
+
+  it("status is answered only to the claimed key: another key's signature, a bad one, an unclaimed or unknown code — the same 404", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { code, key } = await claimed(s, owner);
+    expect(await status(s.post, code, key)).toEqual({ ok: true, state: "waiting" });
+    expect(await status(s.post, code, makeKey())).toEqual({ ok: false, status: 404 });
+    const bad = await s.post(CONNECTOR_STATUS_PATH(code), { nonce: "n".repeat(24), sig: Buffer.alloc(64).toString("base64") });
+    expect(bad).toEqual({ status: 404, json: { error: "not_found" } });
+    const open = (await s.call(owner, "POST", "/api/external/pairings", {})).json.code;
+    expect(await status(s.post, open, key)).toEqual({ ok: false, status: 404 });
+    expect(await status(s.post, "ABCDEFGH", key)).toEqual({ ok: false, status: 404 });
+    await db.query("update external_pairings set created_at = now() - interval '11 minutes', expires_at = now() - interval '1 minute' where code = $1", [code]);
+    expect(await status(s.post, code, key)).toEqual({ ok: true, state: "expired" });
+  });
+
+  it("while the switch is off: no new pairing, no claim and no new external Agent — each a plain sentence", async () => {
+    const on = await serve();
+    const owner = await person();
+    const c = await connection(on, owner);
+    const pending = (await on.call(owner, "POST", "/api/external/pairings", {})).json.code;
+    const off = await serve({ enabled: false });
+    const made = await off.call(owner, "POST", "/api/external/pairings", {});
+    expect(made.status).toBe(409);
+    expect(made.json.error).toBe("external_off");
+    expect(made.json.message).toMatch(/\S/);
+    const agent = await off.call(owner, "POST", "/api/external/agents", agentBody(c.connectionId));
+    expect(agent).toEqual(made);
+    expect((await claim(off.post, { code: pending, key: makeKey(), machine: MACHINE, os: "windows", products: [] })).ok).toBe(false);
+    expect(await db.query("select 1 from external_agents xa join external_connections xc on xc.id = xa.connection_id where xc.owner_id = $1", [owner.id]).then((r) => r.rowCount)).toBe(0);
+  });
+});
+
+describe("an external Agent", () => {
+  it("made on the caller's confirmed connection through createAgent: producer external, no model, the form FORMS gives (owner_only), web search, proactive and whisper off", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { agentId, conversationId, connectionId } = await externalAgent(s, owner);
+    const row = (await db.query(
+      `select a.producer, a.model_source, a.web_search, a.proactive, a.whisper_elsewhere, xa.connection_id, xa.product, xa.family, xa.route, xa.billing, xa.billing_seen, xa.form, xa.context_choice,
+              ac.conversation_id
+         from agents a join external_agents xa on xa.agent_id = a.principal_id join agent_conversations ac on ac.agent_id = a.principal_id
+        where a.principal_id = $1`,
+      [agentId],
+    )).rows[0];
+    expect(row).toEqual({
+      producer: "external",
+      model_source: null,
+      web_search: false,
+      proactive: false,
+      whisper_elsewhere: false,
+      connection_id: connectionId,
+      product: "claude_code",
+      family: "local",
+      route: "cli",
+      billing: "subscription",
+      billing_seen: "unknown",
+      form: "owner_only",
+      context_choice: null,
+      conversation_id: conversationId,
+    });
+    // The handle check is createAgent's.
+    const taken = await s.call(owner, "POST", "/api/external/agents", agentBody(connectionId, { namePart: (await db.query<{ handle: string }>("select handle from principals where id = $1", [agentId])).rows[0]!.handle }));
+    expect(taken.status).toBe(409);
+    expect(taken.json.error).toBe("handle_taken");
+  });
+
+  it("refused: another owner's connection, a revoked one, a product and billing FORMS does not list — and nothing is made", async () => {
+    const s = await serve();
+    const owner = await person();
+    const stranger = await person();
+    const theirs = await connection(s, stranger);
+    expect((await s.call(owner, "POST", "/api/external/agents", agentBody(theirs.connectionId))).status).toBe(404);
+    const mine = await connection(s, owner);
+    const key = await s.call(owner, "POST", "/api/external/agents", agentBody(mine.connectionId, { billing: "key" }));
+    expect(key.status).toBe(409);
+    expect(key.json.error).toBe("not_offered");
+    expect(key.json.message).toMatch(/\S/);
+    expect((await s.call(owner, "POST", "/api/external/agents", agentBody(mine.connectionId, { product: "codex" }))).status).toBe(400);
+    await db.query("update external_connections set revoked_at = now() where id = $1", [mine.connectionId]);
+    expect((await s.call(owner, "POST", "/api/external/agents", agentBody(mine.connectionId))).status).toBe(404);
+    expect(await db.query("select 1 from agents a join principals p on p.id = a.principal_id where p.owner_id = $1", [owner.id]).then((r) => r.rowCount)).toBe(0);
+  });
+});
+
+const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, acceptOpening: async () => "held", afterCommit: () => {} };
+/** The real hub over a port with the external seam (as tests/external/hub.test.ts builds it). */
+function realHub(): ExternalHub {
+  const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: app.deps.db });
+  const config = { ...app.deps.config, errands: { ...app.deps.config.errands, enabled: true }, social: { ...app.deps.config.social, enabled: true }, external: seam } as Config & {
+    external: typeof seam;
+  };
+  const { conversations, reads } = app.deps;
+  const port = createAgentPort({ db: app.deps.db, config, blobs: app.deps.blobs, realtime: app.realtime, conversations, reads, log: quiet, errands });
+  return new ExternalHub({ db: app.deps.db, config, port, log: quiet });
+}
+interface Fake extends Session {
+  frames: Array<Record<string, any>>;
+}
+async function socketOf(c: string): Promise<Fake> {
+  const { rows } = await db.query<{ seq: string; owner_id: string; generation: string }>(
+    "update external_connections set socket_seq = socket_seq + 1 where id = $1 returning socket_seq::text as seq, owner_id, generation::text as generation",
+    [c],
+  );
+  const s: Fake = {
+    connectionId: c,
+    ownerId: rows[0]!.owner_id,
+    generation: Number(rows[0]!.generation),
+    socketSeq: Number(rows[0]!.seq),
+    frames: [],
+    send: (f) => void s.frames.push(f),
+    close: () => {},
+  };
+  return s;
+}
+const ANSWER = "TEST-ANSWER 我在，能回复";
+
+describe("the test turn", () => {
+  it("queued as the owner's act `owner_test` (seq 0) in the Agent's own conversation, answering no call; status only, `waiting`; refused while a run is active there", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { agentId, conversationId } = await externalAgent(s, owner);
+    const t = await s.call(owner, "POST", `/api/external/agents/${agentId}/test`, {});
+    expect(t.status).toBe(201);
+    const run = (await db.query("select status, conversation_id, lane, caller_id, call_seqs::text[] as call_seqs, covers_seq::text as covers, producer from agent_runs where id = $1", [t.json.runId])).rows[0];
+    expect(run).toEqual({ status: "queued", conversation_id: conversationId, lane: "own", caller_id: owner.id, call_seqs: [], covers: "0", producer: "external" });
+    const asks = (await db.query("select seq::text as seq, kind, authorised_by, via from external_run_asks where run_id = $1", [t.json.runId])).rows;
+    expect(asks).toEqual([{ seq: "0", kind: "owner_test", authorised_by: owner.id, via: "human" }]);
+    expect((await s.call(owner, "GET", `/api/external/agents/${agentId}/test/${t.json.runId}`)).json).toEqual({ state: "waiting", code: null });
+    const busy = await s.call(owner, "POST", `/api/external/agents/${agentId}/test`, {});
+    expect(busy.status).toBe(409);
+    expect(busy.json.error).toBe("busy_run");
+    // Somebody else: the 404 of an id that does not exist.
+    const stranger = await person();
+    expect((await s.call(stranger, "GET", `/api/external/agents/${agentId}/test/${t.json.runId}`)).status).toBe(404);
+    expect((await s.call(stranger, "POST", `/api/external/agents/${agentId}/test`, {})).status).toBe(404);
+  });
+
+  it("the table takes a test turn's row only at seq 0, in the Agent's own conversation, the owner's", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { agentId } = await externalAgent(s, owner);
+    const runId = (await s.call(owner, "POST", `/api/external/agents/${agentId}/test`, {})).json.runId;
+    const row = (k: string, seq: number) =>
+      db.query(
+        `insert into external_run_asks (run_id, conversation_id, seq, kind, authorised_by, caller_id, lane, via)
+         select r.id, r.conversation_id, $2, $3, case when $3 = 'key' then null else r.owner_id end, r.caller_id, r.lane, 'human' from agent_runs r where r.id = $1`,
+        [runId, seq, k],
+      );
+    await expect(row("owner_test", 1)).rejects.toThrow(/test turn/);
+    // Seq 0 is the test turn's alone.
+    await expect(row("key", 0)).rejects.toThrow(/seq_check/);
+  });
+
+  it("its state as the card reads it: `waiting` while queued or running, `answered` once done, else `failed` with the run's code — never the answer", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { agentId } = await externalAgent(s, owner);
+    const runId = (await s.call(owner, "POST", `/api/external/agents/${agentId}/test`, {})).json.runId;
+    const read = async (status: string, error: string | null) => {
+      await db.query("update agent_runs set status = $2, error = $3, started_at = coalesce(started_at, now()), finished_at = case when $2 in ('queued', 'running') then null else now() end where id = $1", [runId, status, error]);
+      return (await s.call(owner, "GET", `/api/external/agents/${agentId}/test/${runId}`)).json;
+    };
+    expect(await read("running", null)).toEqual({ state: "waiting", code: null });
+    expect(await read("failed", "agent_lost")).toEqual({ state: "failed", code: "agent_lost" });
+    expect(await read("cancelled", null)).toEqual({ state: "failed", code: "cancelled" });
+    expect(await read("done", null)).toEqual({ state: "answered", code: null });
+    // A run that is no test turn is not read here.
+    const other = (await db.query<{ id: string }>("select id from agent_runs where id <> $1 limit 1", [runId])).rows[0];
+    if (other) expect((await s.call(owner, "GET", `/api/external/agents/${agentId}/test/${other.id}`)).status).toBe(404);
+  });
+
+  // Pinned for the planner's owner (port-impl.ts `#planRun`, not P1's file — the report's request): a run with no owner's turn ends `busy`
+  // ("hasOwnerTurn"), as a greeting would without its `GREETING_TURN`; the test turn needs its own informing turn there.
+  it.fails("offered like an owner's run by the hub and accepted: still `waiting`; a failure is `failed` with its code", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { agentId, connectionId } = await externalAgent(s, owner);
+    const runId = (await s.call(owner, "POST", `/api/external/agents/${agentId}/test`, {})).json.runId;
+    const hub = realHub();
+    const sock = await socketOf(connectionId);
+    hub.attach(sock);
+    await hub.ready(sock);
+    const offer = sock.frames.find((f) => f.type === "run.offer");
+    expect([offer?.runId, (await db.query("select status, error from agent_runs where id = $1", [runId])).rows[0]]).toEqual([runId, { status: "queued", error: null }]);
+    await hub.accept(sock, { offerId: offer!.offerId });
+    expect(sock.frames.some((f) => f.type === "run.accepted")).toBe(true);
+    expect((await s.call(owner, "GET", `/api/external/agents/${agentId}/test/${runId}`)).json).toEqual({ state: "waiting", code: null });
+    await hub.failed(sock, { offerId: offer!.offerId });
+    expect((await s.call(owner, "GET", `/api/external/agents/${agentId}/test/${runId}`)).json).toEqual({ state: "failed", code: "agent_error" });
+    hub.stop();
+  });
+
+  // Pinned for the post's owner (port-impl.ts `postExternal`, not P1's file — the report's request): a test turn's answer is never posted.
+  // (It fails today first at the plan, as the test above.)
+  it.fails("answered: NOTHING is posted in the Agent's conversation, and the card reads `answered` (status only, never the answer)", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { agentId, connectionId, conversationId } = await externalAgent(s, owner);
+    const runId = (await s.call(owner, "POST", `/api/external/agents/${agentId}/test`, {})).json.runId;
+    const hub = realHub();
+    const sock = await socketOf(connectionId);
+    hub.attach(sock);
+    await hub.ready(sock);
+    const offer = sock.frames.find((f) => f.type === "run.offer")!;
+    await hub.accept(sock, { offerId: offer.offerId });
+    await hub.result(sock, { offerId: offer.offerId }, ANSWER);
+    hub.stop();
+    expect(await db.query("select 1 from messages where conversation_id = $1", [conversationId]).then((r) => r.rowCount)).toBe(0);
+    const state = await s.call(owner, "GET", `/api/external/agents/${agentId}/test/${runId}`);
+    expect(state.json).toEqual({ state: "answered", code: null });
+    expect(JSON.stringify(state.json)).not.toContain("TEST-ANSWER");
+  });
+});
+
+describe("断开, pairing again, deleting", () => {
+  it("断开 an Agent its connection serves alone: the connection revoked (generation raised), its tokens void, the hub told `revoke(connection)` BEFORE its runs end, then they are cancelled — 204", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { agentId, connectionId } = await externalAgent(s, owner);
+    const runId = (await s.call(owner, "POST", `/api/external/agents/${agentId}/test`, {})).json.runId;
+    await db.query(
+      `insert into external_tokens (kind, owner_id, agent_id, connection_id, family, token_hash, generation, expires_at)
+       values ('access', $1, $2, $3, gen_random_uuid(), 'hash-1', 1, now() + interval '1 hour')`,
+      [owner.id, agentId, connectionId],
+    );
+    const off = await s.call(owner, "POST", `/api/agents/${agentId}/external/disconnect`, {});
+    expect(off.status).toBe(204);
+    const c = (await db.query<{ revoked: boolean; generation: string }>("select revoked_at is not null as revoked, generation::text as generation from external_connections where id = $1", [connectionId])).rows[0]!;
+    expect(c).toEqual({ revoked: true, generation: "2" });
+    expect((await db.query("select revoked_at from external_tokens where agent_id = $1", [agentId])).rows[0]!.revoked_at).not.toBeNull();
+    expect(s.hub.revokes).toEqual([{ connectionId, agentId: null, runsThen: ["queued"] }]);
+    expect((await db.query("select status from agent_runs where id = $1", [runId])).rows[0]!.status).toBe("cancelled");
+    // Unbound now (未连接); 断开 again changes nothing.
+    expect((await s.call(owner, "POST", `/api/agents/${agentId}/external/disconnect`, {})).status).toBe(204);
+    expect(s.hub.revokes).toHaveLength(1);
+    // Not the owner's: 404.
+    expect((await s.call(await person(), "POST", `/api/agents/${agentId}/external/disconnect`, {})).status).toBe(404);
+  });
+
+  it("断开 one of two Agents on one connection: only that Agent is detached (unbound, its mark kept), `revoke(connection, {agentId})`; the connection and the other Agent stay", async () => {
+    const s = await serve();
+    const owner = await person();
+    const c = await connection(s, owner);
+    const one = (await s.call(owner, "POST", "/api/external/agents", agentBody(c.connectionId))).json.id;
+    const two = (await s.call(owner, "POST", "/api/external/agents", agentBody(c.connectionId))).json.id;
+    expect((await s.call(owner, "POST", `/api/agents/${one}/external/disconnect`, {})).status).toBe(204);
+    const bound = async (id: string) => ((await db.query(`select ${standingSql("$1::uuid")} as s`, [id])).rows[0]!.s as { bound: boolean }).bound;
+    expect(await bound(one)).toBe(false);
+    expect(await bound(two)).toBe(true);
+    expect((await db.query("select product from external_agents where agent_id = $1", [one])).rows[0]!.product).toBe("claude_code");
+    expect((await db.query("select revoked_at from external_connections where id = $1", [c.connectionId])).rows[0]!.revoked_at).toBeNull();
+    expect(s.hub.revokes).toEqual([{ connectionId: c.connectionId, agentId: one, runsThen: [] }]);
+  });
+
+  it("pairing an Agent again (another machine) replaces its connection: the Agent on the new one, the old one revoked and the hub told", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { agentId, connectionId } = await externalAgent(s, owner);
+    const fresh = await connection(s, owner, { agentId });
+    expect((await db.query("select connection_id from external_agents where agent_id = $1", [agentId])).rows[0]!.connection_id).toBe(fresh.connectionId);
+    expect((await db.query("select revoked_at is not null as r from external_connections where id = $1", [connectionId])).rows[0]!.r).toBe(true);
+    expect(s.hub.revokes.map((r) => [r.connectionId, r.agentId])).toEqual([[connectionId, null]]);
+    // Someone else's Agent cannot be paired again by this owner: refused as the code is made.
+    const other = await externalAgent(s, await person());
+    expect((await s.call(owner, "POST", "/api/external/pairings", { agentId: other.agentId })).status).toBe(404);
+  });
+
+  it("deleting an Agent disconnects it first: the connection revoked, the hub told, then the Agent deleted", async () => {
+    const s = await serve({ agents: true });
+    const owner = await person();
+    const { agentId, connectionId } = await externalAgent(s, owner);
+    const gone = await s.call(owner, "DELETE", `/api/agents/${agentId}`);
+    expect(gone.status).toBe(200);
+    expect((await db.query("select revoked_at is not null as r from external_connections where id = $1", [connectionId])).rows[0]!.r).toBe(true);
+    expect(s.hub.revokes.map((r) => r.connectionId)).toEqual([connectionId]);
+    expect((await db.query("select deleted_at is not null as d from agents where principal_id = $1", [agentId])).rows[0]!.d).toBe(true);
+  });
+});
+
+describe("what is logged", () => {
+  it("nothing of a code, a key, a machine's name or an answer: the whole flow, every line the routes wrote", async () => {
+    const s = await serve();
+    const owner = await person();
+    const { code, key, check } = await claimed(s, owner);
+    await s.call(owner, "POST", `/api/external/pairings/${code}/confirm`, { check: check === "000000" ? "000001" : "000000" });
+    const c = await connection(s, owner);
+    await status(s.post, c.code, c.key);
+    await claim(s.post, { code: "ABCDEFGH", key, machine: MACHINE, os: "windows", products: [] });
+    const made = (await s.call(owner, "POST", "/api/external/agents", agentBody(c.connectionId))).json;
+    await s.call(owner, "POST", `/api/external/agents/${made.id}/test`, {});
+    await s.call(owner, "POST", `/api/agents/${made.id}/external/disconnect`, {});
+    const log = s.log.join("\n");
+    // (Not the six digits: they are shown on both screens, and six digits may stand in any log line's time.)
+    for (const secret of [code, c.code, key.publicKey, c.key.publicKey, MACHINE, ANSWER]) expect(log).not.toContain(secret);
+  });
+
+  // Pinned for X2 (app.ts `redactUrl`, not P1's file — the report's request): the request log carries the path, and these paths carry a code.
+  it.fails("the request log redacts the code in the pairing paths", () => {
+    expect(redactUrl("/api/external/pairings/ABCDEFGH", "/api/external/pairings/:code")).not.toContain("ABCDEFGH");
+    expect(redactUrl("/api/external/pairings/ABCDEFGH/confirm", "/api/external/pairings/:code/confirm")).not.toContain("ABCDEFGH");
+    expect(redactUrl(CONNECTOR_STATUS_PATH("ABCDEFGH"), "/api/connector/pair/:code/status")).not.toContain("ABCDEFGH");
+  });
+});
