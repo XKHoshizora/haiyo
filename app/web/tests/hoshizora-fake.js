@@ -56,10 +56,12 @@ export class AiTypingIndicator {
     indicators.push(this);
   }
 
-  /** What it shows, on its element: `data-label`, `data-icon` (no text: the page gives the words). */
+  /** What it shows, on its element: `data-label`, `data-icon` (none for its `wave`), `data-variant` (no text: the page gives the words). */
   show() {
     this.el.dataset.label = this.options.label;
-    this.el.dataset.icon = this.options.icon;
+    if (this.options.icon === undefined) delete this.el.dataset.icon;
+    else this.el.dataset.icon = this.options.icon;
+    this.el.dataset.variant = this.options.variant;
   }
 
   update(next) {

@@ -48,7 +48,9 @@ async function openChat(messages = BASE) {
 const list = () => document.querySelector("ol.messages");
 const bubble = () => list().querySelector("li.streaming");
 const box = () => list().querySelector(".picture-wait");
-const stage = () => list().querySelector(".picture-stage")?.textContent ?? null;
+/** The line under the box: its words (as read), and how long it has drawn after them (`12 秒`). */
+const stage = () => list().querySelector(".picture-stage .sr-only")?.textContent ?? null;
+const drawnFor = () => list().querySelector(".picture-stage .typing-after")?.textContent ?? null;
 /** What a loader was told, by kind (`resolve`'s picture as its element). */
 const told = (loader) => loader.calls.map(([kind]) => kind);
 const stored = (seq) => list().querySelector(`li[data-msg="m${seq}"]`);
@@ -81,15 +83,22 @@ describe("while a picture is drawn", () => {
     expect(box().querySelector(".picture-frame").style.aspectRatio).toBe("280 / 280");
     expect(box().querySelector(".picture-loader").style.getPropertyValue("--ail-aspect")).toBe("280 / 280");
     expect(box().compareDocumentPosition(bubble().querySelector(".msg-foot")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // The box is hidden from assistive technology as it always was; its stage is the reply's status line, with a picture being made's icon.
+    // The box is hidden from assistive technology as it always was; the line under it says the drawing's stage.
     expect(box().querySelector(".picture-loader").getAttribute("aria-hidden")).toBe("true");
     expect(stage()).toBe("正在画图… 一般十几秒到半分钟");
-    expect(list().querySelector(".picture-stage .ati-root").dataset.icon).toBe("write");
+    // Its letters rise in turn (`wave`: the words alone, no icon — the black card above says work goes on); how long it has drawn after
+    // them, the page's own count (from when the page first saw it draw), not the component's.
+    const line = list().querySelector(".picture-stage .ati-root");
+    expect([line.dataset.variant, line.dataset.icon]).toEqual(["wave", undefined]);
+    expect(drawnFor()).toBe(" 1 秒");
     // The box and its line are the one sign of the wait (round 5, the owner): no typing bubble under them; 停止生成 stays.
     expect(bubble().querySelector(".bubble")).toBeNull();
     expect(bubble().querySelector(".msg-foot").textContent).toContain("停止生成");
     await elapse(29_000);
     expect(stage()).toBe("比平时久一点，还在画");
+    expect(drawnFor()).toBe(" 30 秒");
+    await elapse(35_000);
+    expect(drawnFor()).toBe(" 1 分 05 秒");
     expect(list().querySelector(".picture-stage .ati-root").dataset.label).toBe("比平时久一点，还在画");
     // The drawing is over and the run does not say `picture` (the run's push says no tool runs: the model writes again): no stage any
     // more; the loader is told it failed (its dots fall back, 没画成) and the box stays — the failed card, read in place by its own name.

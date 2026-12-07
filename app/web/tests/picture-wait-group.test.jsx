@@ -51,7 +51,7 @@ const list = () => document.querySelector("ol.messages");
 /** The row of the Agent named `name` being written, or null. */
 const row = (name) => [...list().querySelectorAll("li.streaming")].find((li) => li.querySelector(".msg-meta strong").textContent === name) ?? null;
 const boxIn = (li) => li?.querySelector(".picture-wait") ?? null;
-const stageIn = (li) => li?.querySelector(".picture-stage")?.textContent ?? null;
+const stageIn = (li) => li?.querySelector(".picture-stage .sr-only")?.textContent ?? null;
 const told = (loader) => loader.calls.map(([kind]) => kind);
 const stored = (seq) => list().querySelector(`li[data-msg="m${seq}"]`);
 

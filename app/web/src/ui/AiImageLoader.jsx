@@ -39,6 +39,8 @@ function make() {
     showHeader: false,
     showPill: false,
     announce: false,
+    // (The failure page the owner chose: the dots gather into a circular arrow.)
+    failStyle: "glyph",
     locale: document.documentElement.lang || undefined,
     alt: ALT,
     labels: LABELS,

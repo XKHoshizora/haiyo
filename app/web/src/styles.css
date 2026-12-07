@@ -841,13 +841,19 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .attachment-image[data-arrival] img { opacity: 0; }
 .picture-loader { position: absolute; inset: 0; pointer-events: none; }
 .picture-loader .ail-frame { border-radius: 0; }
+/* The failure page the owner chose (`glyph`: the dots gather into a circular arrow, its middle at 43 % of the frame): with no header
+   above the frame, the component centres 没画成 (and 重新生成) on the arrow — here they stand under it, as they do with its header. */
+.picture-loader .ail[data-fail="glyph"] .ail-frame:first-child .ail-fail { flex-flow: column nowrap; justify-content: flex-end; padding-bottom: 9%; }
 .picture-stage { margin: 0; font-size: 12.5px; color: var(--ink-3); }
 /* The status line of a reply at work (ui/AiTypingIndicator.jsx): the owner's indicator in the page's colours — its words in the muted
-   text colour (as the line always was), the sheen crossing them in the page's purple — and the seconds of 正在思考… N 秒 after it, plain. */
+   text colour (as the line always was), the sheen crossing them in the page's purple — and the seconds of 正在思考… N 秒 (or of a
+   picture being drawn) after it, plain, in figures of one width so the line does not shiver as they change. */
 .typing-status { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; vertical-align: middle; }
 .typing-host { display: inline-flex; min-width: 0; }
 .typing-indicator.ati-root { color: var(--ink-3); --ati-dim: var(--ink-3); --ati-bright: var(--purple-dark); }
-.typing-after { color: var(--ink-3); font-weight: 500; line-height: 1.3; white-space: pre; }
+/* The line under a picture being drawn (`wave`): its letters rise in the muted text colour the line always had. */
+.typing-indicator.typing-wave.ati-root { --ati-bright: var(--ink-3); }
+.typing-after { color: var(--ink-3); font-weight: 500; line-height: 1.3; white-space: pre; font-variant-numeric: tabular-nums; }
 .card {
   padding: 12px 14px; border-radius: 12px; background: rgba(255, 255, 255, 0.85); border: 1px solid var(--line-strong);
   width: min(520px, 100%); font-size: 14px; text-align: left;

@@ -1,6 +1,7 @@
 // While an Agent draws a picture (pictures in chat), the place the picture will land: a box of the site picture's shape with the
-// drawing's loader in it (ui/AiImageLoader.jsx: dots rising into a floating cloud), and under it the drawing's stage, the reply's own
-// status line (ui/AiTypingIndicator.jsx; pages/AgentChatBits.jsx says which and when; the box stays once the picture is made). When the
+// drawing's loader in it (ui/AiImageLoader.jsx: dots rising into a floating cloud), and under it the drawing's stage and how long it has
+// been drawing, its letters rising in turn (ui/AiTypingIndicator.jsx `wave`; pages/AgentChatBits.jsx says which and when; the box stays
+// once the picture is made). When the
 // reply lands with its picture, the picture takes the box's place and shape until it is decoded, then develops in the same loader
 // (`usePictureArrival`, pages/Messages.jsx) — only the picture whose waiting the reader watched; then the picture itself is there, as
 // any other. When the drawing ends without one, the box stays as the failed card (the loader's failed state: its dots fallen back,
@@ -14,7 +15,7 @@ import { useGrowOnSize } from "./useGrowOnSize.js";
 /**
  * The box of a picture being drawn, where it will land (StreamBubble: above the reply's words, as the stored reply has its picture): the
  * site picture's shape at a picture's size (ui/pictureTiming.js `waitBoxSize`), the loader of drawing `drawKey` in it, and under it
- * `status` — the drawing's stage (`{ label, icon }`, as the reply's status line). `failed`: the drawing ended without a picture — the
+ * `status` — the drawing's stage and the time it has drawn (`{ label, after }`: the words, then 12 秒). `failed`: the drawing ended without a picture — the
  * failed card, in the same box (also a stored reply's, pages/Messages.jsx): read in place by the loader's own name (图片。没画成), while a
  * box that waits is hidden from assistive technology (its stage line says it).
  */
@@ -32,7 +33,7 @@ export function PictureWaitBox({ drawKey, status = null, failed = false }) {
       </figure>
       {status && (
         <p className="picture-stage">
-          <TypingStatus label={status.label} icon={status.icon} size="sm" />
+          <TypingStatus label={status.label} after={status.after} size="sm" variant="wave" />
         </p>
       )}
     </>
