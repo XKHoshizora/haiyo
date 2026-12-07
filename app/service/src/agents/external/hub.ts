@@ -3,6 +3,7 @@ import type { Config } from "../../config.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import { RUN_MCP_PATH, runTools } from "../../mcp/server.ts";
 import { askerLine } from "../context.ts";
+import { partTokens } from "../runtime/context.ts";
 import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import { TOOL_MATERIAL } from "../runtime/prompt.ts";
 import type { DbAgentPort } from "../port-impl.ts";
@@ -13,7 +14,8 @@ import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, type Product } from "./kind.ts";
 import { AGENT_ERROR, DEADLINES, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
 import { issueRunToken } from "./tokens.ts";
-import { project, renderEnvelope, type Rendered } from "./view.ts";
+import { project, renderEnvelope, waitingPassage, type Rendered } from "./view.ts";
+import { waitingForEnvelope } from "./waiting.ts";
 
 /**
  * External Agents (design 2026-12-01 revision 4, §0 sentence 1, §2.2, §2.4, §4.2, §4.4; task S2): THE EXTERNAL HUB. It prepares an external
@@ -88,9 +90,9 @@ export function runToolsPassage(mayAsk: boolean): string {
 }
 
 /** The run an offer just fenced (by its fresh `offer_id`, in the offer's transaction): what the adapters read of it. */
-async function offeredRun(t: Tx, offerId: string): Promise<{ id: string; mayAsk: boolean; choice: "all" | "owner_words" | null; expiresAt: Date; errandThrough: number | null }> {
-  const { rows } = await t.query<{ id: string; may_ask: boolean | null; context_choice: "all" | "owner_words" | null; expires_at: Date; errand_through: string | null }>(
-    `select r.id, r.may_ask, xa.context_choice, r.offered_at + make_interval(secs => $2) as expires_at,
+async function offeredRun(t: Tx, offerId: string): Promise<{ id: string; agentId: string; mayAsk: boolean; choice: "all" | "owner_words" | null; expiresAt: Date; errandThrough: number | null }> {
+  const { rows } = await t.query<{ id: string; agent_id: string; may_ask: boolean | null; context_choice: "all" | "owner_words" | null; expires_at: Date; errand_through: string | null }>(
+    `select r.id, r.agent_id, r.may_ask, xa.context_choice, r.offered_at + make_interval(secs => $2) as expires_at,
             case when r.errand_id is not null then coalesce(r.covers_seq, 0)::text end as errand_through
        from agent_runs r join external_agents xa on xa.agent_id = r.agent_id
       where r.offer_id = $1 and r.producer = 'external'`,
@@ -99,7 +101,7 @@ async function offeredRun(t: Tx, offerId: string): Promise<{ id: string; mayAsk:
   );
   const r = rows[0];
   if (!r) throw new Error("external run: the offered run is not found under its offer");
-  return { id: r.id, mayAsk: r.may_ask === true, choice: r.context_choice, expiresAt: r.expires_at, errandThrough: r.errand_through === null ? null : Number(r.errand_through) };
+  return { id: r.id, agentId: r.agent_id, mayAsk: r.may_ask === true, choice: r.context_choice, expiresAt: r.expires_at, errandThrough: r.errand_through === null ? null : Number(r.errand_through) };
 }
 
 /**
@@ -111,8 +113,18 @@ export const renderRun: RenderRun = async (t, plan, o) => {
   const run = await offeredRun(t, o.offerId);
   // (An errand's run and the owner's connection check — `owner_test`, seq 0: no message — are asked the last turn their plan was given.)
   const asked = o.asks.some((a) => a.errand !== null || a.kind === "owner_test") ? ("instruction" as const) : o.asks.map((a) => a.seq).sort((a, b) => a - b);
-  return renderEnvelope(project(plan, { tools: runToolsPassage(run.mayAsk) }), { asked, session: { resume: false, epoch: 1 }, choice: run.choice });
+  // (§2.6 「今天谁找过我？」; review 2026-12-07 #19) An owner's own message in the Agent's own conversation is planned with the open
+  // 留言 as material — the answers an in-site Agent would have given itself — fitted into what the plan's history left of its room
+  // (history first: a 留言 that does not fit is left out, never a message). Not an errand's run, not the connection check.
+  const material =
+    plan.place === "own" && asked !== "instruction"
+      ? waitingPassage(await waitingForEnvelope(t, run.agentId), plan.loaded.budget - turnsTokens(plan.messages, plan.loaded.planRatio), plan.loaded.planRatio)
+      : null;
+  return renderEnvelope(project(plan, { tools: runToolsPassage(run.mayAsk), material }), { asked, session: { resume: false, epoch: 1 }, choice: run.choice });
 };
+
+/** What a plan's turns weigh, as the planner weighs them (runtime/context.ts `partTokens`). */
+const turnsTokens = (messages: Parameters<RenderRun>[1]["messages"], ratio: number): number => messages.reduce((n, m) => n + m.parts.reduce((k, p) => k + partTokens(p, ratio), 0), 0);
 
 /**
  * THE TOKEN ADAPTER, for the site at `appOrigin`: the run's token and ledger (tokens.ts `issueRunToken`), issued after rendering with

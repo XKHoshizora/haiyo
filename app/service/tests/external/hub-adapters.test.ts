@@ -5,13 +5,14 @@ import type { IssueToken, RenderRun } from "../../src/agents/external/contracts.
 import { ExternalHub, renderRun, runTokenIssuer, runToolsPassage, type HubDeps, type Session } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
 import { fenceRun, parseLedger } from "../../src/agents/external/tokens.ts";
+import { WAITING_HEAD, waitingPassage } from "../../src/agents/external/view.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort } from "../../src/agents/port-impl.ts";
 import { NO_TOOLS } from "../../src/agents/runtime/prompt.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
 import type { Config } from "../../src/config.ts";
 import { RUN_MCP_PATH, runTools } from "../../src/mcp/server.ts";
-import { api, signUp, type Actor } from "../helpers/actors.ts";
+import { api, group, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
 import { useApp } from "../helpers/harness.ts";
@@ -72,7 +73,7 @@ async function fresh<T extends Record<string, unknown>>(sql: string, params: unk
  * An owner, their external Agent on a paired computer, and a queued run answering the owner's message in its own conversation — with a
  * text file when `file` is given (the plan shows a text file's content: its ref is served).
  */
-async function ownRun(o: { file?: { name: string; text: string } } = {}): Promise<{ run: RunTicket; connection: string; seq: number; attachmentId: string | null }> {
+async function ownRun(o: { file?: { name: string; text: string } } = {}): Promise<{ run: RunTicket; connection: string; seq: number; attachmentId: string | null; owner: Actor }> {
   const owner = await person();
   const made = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
   // The owner's message is sent while the Agent is still an in-site one (the route queues its run: agentWorker off, nothing claims it);
@@ -110,7 +111,7 @@ async function ownRun(o: { file?: { name: string; text: string } } = {}): Promis
   const id = rows[0]!.id;
   const asks: Ask[] = [{ seq, rev: null, kind: "owner_message", authorisedBy: owner.id, caller: { id: owner.id, lane: "own" }, via: "human", errand: null }];
   await db.tx((t) => writeAsks(t, id, asks, "new"));
-  return { run: { id, agentId: made.id, ownerId: owner.id, conversationId: made.conversationId }, connection: c.rows[0]!.id, seq, attachmentId };
+  return { run: { id, agentId: made.id, ownerId: owner.id, conversationId: made.conversationId }, connection: c.rows[0]!.id, seq, attachmentId, owner };
 }
 
 const offerIn = (s: Fake) => s.frames.find((f) => f.type === "run.offer");
@@ -204,6 +205,66 @@ describe("the offer's envelope and tools (the real adapters)", () => {
     expect(offerIn(s2)).toBeUndefined();
     expect(await rowOf(other.run.id)).toMatchObject({ status: "queued", offer_id: null, offers: 0 });
     expect(await tokensOf(other.run.id)).toBe(0);
+  });
+});
+
+describe("「今天谁找过我？」 (design §2.6; review 2026-12-07 #19): the owner's own envelope carries the open 留言", () => {
+  /** A group of the owner's where `caller` called the Agent: one waiting call with `text`. */
+  async function left(run: RunTicket, owner: Actor, caller: Actor, title: string, text: string): Promise<void> {
+    const g = await group(app, owner, title, [caller, await person()]);
+    const { rows } = await db.query<{ seq: string }>(
+      `with c as (update conversations set seq = seq + 1 where id = $1 returning seq)
+       insert into messages (conversation_id, seq, sender_id, kind, body) select $1, c.seq, $2, 'text', $3::jsonb from c returning seq::text as seq`,
+      [g, caller.id, JSON.stringify({ text })],
+    );
+    await db.query(
+      "insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, receipt_to, converted) values ($1, $2, $3, $4, $5, 'others', 'human', $5, false)",
+      [run.agentId, run.ownerId, g, rows[0]!.seq, caller.id],
+    );
+  }
+
+  it("an owner's message in the Agent's own conversation: the system part names who left what where, as material — and an Agent with none is told nothing of it", async () => {
+    const hub = hubWith();
+    const { run, connection, owner } = await ownRun();
+    const mia = await person();
+    await db.query("update principals set display_name = '米娅' where id = $1", [mia.id]);
+    await left(run, owner, mia, "楼里的群", "WAITING-TEXT 周六的聚餐你主人来不来？");
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const system = offerIn(s)!.envelope.system as string;
+    expect(system).toContain(WAITING_HEAD);
+    expect(system).toContain("WAITING-TEXT 周六的聚餐你主人来不来？");
+    expect(system).toContain("米娅");
+    expect(system).toContain("楼里的群");
+
+    const none = await ownRun();
+    const s2 = await socketOf(none.connection);
+    hub.attach(s2);
+    await hub.ready(s2);
+    expect(offerIn(s2)!.envelope.system).not.toContain(WAITING_HEAD);
+  });
+
+  it("fitted into what the plan left: newest first, a group that does not fit and everything older dropped — never part of one, never the history's room", () => {
+    const g = (name: string, text: string) => ({
+      conversation: { id: "c", type: "group", title: "群" },
+      sender: { id: "p", displayName: name },
+      lane: "others" as const,
+      errand: false,
+      calls: [{ id: "i", seq: 1, text, at: "2026-12-07T03:00:00.000Z", expiresAt: "2026-12-14T03:00:00.000Z", retry: false, lane: "others" as const, errand: false }],
+      firstLine: text,
+      at: "2026-12-07T03:00:00.000Z",
+      retry: false,
+    });
+    const groups = [g("新的", "NEWEST"), g("中间", "MIDDLE ".repeat(400)), g("旧的", "OLDEST")];
+    expect(waitingPassage([], 10_000)).toBeNull();
+    const all = waitingPassage(groups, 100_000)!;
+    expect(all.indexOf("NEWEST")).toBeLessThan(all.indexOf("OLDEST"));
+    const tight = waitingPassage(groups, 200)!;
+    expect(tight).toContain("NEWEST");
+    expect(tight).not.toContain("MIDDLE");
+    expect(tight).not.toContain("OLDEST");
+    expect(waitingPassage(groups, 1)).toBeNull();
   });
 });
 
