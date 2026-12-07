@@ -35,7 +35,8 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * in chat, whose Down refuses while a picture's record is open; 094, a picture's original, whose Down holds every original's file for the
  * sweep; 097, a person card's one life, whose Down refuses while a person card is open or done inside 720 hours; 100 to 108, the
  * external Agents' asks, 留言, billing, records, hub, disclosures, each run's processor, their pairing claims and test turn, and a
- * connection's failed self-check; 109, the look's descriptions written again; and 110, Claude Code on a subscription in the full form);
+ * connection's failed self-check; 109, the look's descriptions written again; 110, Claude Code on a subscription in the full form; and 111,
+ * Claude Code on a key: a refused key kept and each run's reported cost);
  * for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
@@ -106,6 +107,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "109_look_descriptions_rewritten": "nothing: its Up only queued the descriptions the writer wrote, to be written again (agent_looks.job)",
   "110_external_claude_full":
     "110's Down puts every Claude Code Agent on a subscription back in the form owner_only (仅主人; external_agents.form), also one made after its Up: its owner can no longer let it answer the 留言 others left (the release routes refuse 409 owner_only), the 留言 stay and expire or are ignored as before, and a released call whose run was not offered yet waits again at that offer. No row is deleted. It must be undone before 109.",
+  "111_external_key_billing":
+    "111's Down drops agent_runs.external_cost_micro: what every external run on a key reported it cost is lost for good, so each such chain counts the nominal 6 points toward its owner's daily number for others' use again, however much it reported. It clears external_connections.check_failed where it is key_refused (a computer whose key Anthropic refused reads 可回复 on its owner's card until its next run) and puts back the check that knew only self_check_failed. No other row changes. It must be undone before 110.",
 };
 
 /**

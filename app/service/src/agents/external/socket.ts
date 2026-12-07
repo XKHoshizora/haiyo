@@ -3,6 +3,7 @@ import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
 import { z } from "zod";
 import type { Db } from "../../db.ts";
+import { SEEN_BILLINGS } from "./contracts.ts";
 import type { ExternalHub, Session } from "./hub.ts";
 
 /**
@@ -75,10 +76,24 @@ const runRef = z.object({ offerId: z.uuid(), runId: z.uuid().optional(), attempt
 const inbound = z.discriminatedUnion("type", [
   runRef.extend({ type: z.literal("run.accept") }),
   z.object({ type: z.literal("heartbeat"), runs: z.array(runRef).max(16).default([]) }),
-  runRef.extend({ type: z.literal("run.result"), text: z.string().max(MAX_CONNECTOR_FRAME), truncated: z.boolean().optional() }),
-  // `code`: the connector's own word for why (haiyo-connect: `self_check_failed`, `timeout`, `product_missing`…); a word, never text.
-  runRef.extend({ type: z.literal("run.failed"), code: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/).optional() }),
+  // `seen`: which payer the launch used, read from its `init` (key billing D4); `costUsd`: the product's own `total_cost_usd` (D5).
+  runRef.extend({
+    type: z.literal("run.result"),
+    text: z.string().max(MAX_CONNECTOR_FRAME),
+    truncated: z.boolean().optional(),
+    seen: z.enum(SEEN_BILLINGS).optional(),
+    costUsd: z.number().nonnegative().optional(),
+  }),
+  // `code`: the connector's own word for why (haiyo-connect: `self_check_failed`, `key_refused`, `timeout`, `product_missing`…); a word,
+  // never text. No `seen`: a key is never read from a failure (D4).
+  runRef.extend({ type: z.literal("run.failed"), code: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/).optional(), costUsd: z.number().nonnegative().optional() }),
 ]);
+
+/** The run frames after `ready`, as this route reads them (exported for its tests). */
+export const parseInbound = (raw: unknown): z.infer<typeof inbound> | null => {
+  const f = inbound.safeParse(raw);
+  return f.success ? f.data : null;
+};
 
 export interface ConnectorSocketDeps {
   db: Db;
@@ -185,10 +200,9 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps)
           authing = true;
           return await authenticate(raw);
         }
-        const frame = inbound.safeParse(raw);
+        const f = parseInbound(raw);
         // Any other frame is dropped (§4.2: anything a fence does not match is dropped).
-        if (!frame.success) return;
-        const f = frame.data;
+        if (f === null) return;
         if (f.type === "run.accept") await hub.accept(session, f);
         else if (f.type === "heartbeat") await hub.heartbeat(session, f.runs);
         else if (f.type === "run.result") await hub.result(session, f, f.text, f.truncated === true);

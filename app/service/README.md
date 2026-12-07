@@ -2080,7 +2080,9 @@ are recovered, started (its sweep first: offers past 60 s, leases past 45 s → 
 stored outcome; then every 30 s), a queued run is offered at once on its connection's live socket (`ExternalHub.wake`, where the
 in-site worker is woken), and the routes of this part exist: pairing and 断开 above, and the two below (the owner's 留言 routes are served either way). Not wired —
 the switch off and no external row — none of it: no statement names an external table, none of these routes exists, and
-`GET /api/models` has no `external`. Switched off while external Agents exist, the app stays wired and refuses only what is new: a
+`GET /api/models` has no `external`. Switched on, it says `external: true` and `externalOffers` — each product of this pass with the
+billings `FORMS` (`src/agents/external/profile.ts`) offers and their forms, the one table creation reads too (Claude Code on a key is
+not offered until its experiment: docs/design/2026-12-08-external-key-billing.md). Switched off while external Agents exist, the app stays wired and refuses only what is new: a
 pairing code, a claim, a 确认, an external Agent (409 `external_off`), and a connector's socket (closed 1013 before `hello`: the client
 keeps its key and tries again later) — so those Agents read 不在线 and their queued runs end by their stored outcomes, never silently.
 At close the hub stops first (sockets closed 1001, what was under way waited for), before the database.

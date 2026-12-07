@@ -141,7 +141,10 @@ describe("the app with EXTERNAL on, the real connector, a fake claude", () => {
     const owner = await signUp(app, `wiredm${Math.floor(Math.random() * 1e9)}`);
     expect(externalWire()).not.toBeNull();
     expect((app.deps.config as { external?: unknown }).external).toBeDefined();
-    expect((await call(owner, "GET", "/api/models")).json.external).toBe(true);
+    const models = (await call(owner, "GET", "/api/models")).json;
+    expect(models.external).toBe(true);
+    // What the connect card may offer comes from FORMS (key billing D8): Claude Code on a subscription; the key not until the flip.
+    expect(models.externalOffers).toEqual([{ product: "claude_code", forms: { subscription: "full" } }]);
     // Every route of this part is served, and only these are beyond the default app's (tests/readme.test.ts).
     const served = new Set(app.routeList.filter((r) => !r.derived).map((r) => `${r.method} ${r.url}`));
     for (const r of WHEN_WIRED) expect([r, served.has(r)]).toEqual([r, true]);

@@ -117,11 +117,12 @@ export interface TestTurn {
 }
 /**
  * The connector's failures the site KEEPS for the computer's owner (review #31): its own check of the product did not pass (wiring §3, the
- * `init` assertion) — nothing was sent to the model, and every run will fail so until it passes. Kept on the connection
- * (`external_connections.check_failed`, migration 108) from that run's end until a check passes (a result sent after it); any other code
- * of `run.failed` is counted, never kept. An allowlist: never the product's words.
+ * `init` assertion) — nothing was sent to the model, and every run will fail so until it passes —, or Anthropic did not accept the API key
+ * the window holds (`key_refused`, key billing D6: wrong, or no credit left; migration 111). Kept on the connection
+ * (`external_connections.check_failed`) from that run's end until a result clears it; any other code of `run.failed` is counted, never
+ * kept. An allowlist: never the product's words.
  */
-export const CHECK_FAILURES = ["self_check_failed"] as const;
+export const CHECK_FAILURES = ["self_check_failed", "key_refused"] as const;
 export type CheckFailure = (typeof CHECK_FAILURES)[number];
 /** What the owner's view of an external Agent (`GET /api/agents/:id` `external`, agents/routes.ts) says of it: `checkFailed` while one is kept. */
 export interface ExternalCheckView {
@@ -132,6 +133,17 @@ export interface ExternalCheckView {
 export const DISCONNECT_PATH = (agentId: string): string => `/api/agents/${agentId}/external/disconnect`;
 
 // ───────── the socket's frames this pass adds to (hub.ts sends them; the connector reads them)
+
+/**
+ * Who may pay for a run's launch (key billing D2; authority.ts `launchBillingOf`), decided by the site per run, never by the connector:
+ * - `key`: only the owner's own Anthropic API key, the key launch (`--bare`, which cannot read a login) — any run carrying another person's
+ *   words under the key standing; a connector without a key never accepts it;
+ * - `subscription`: only the product's own login, the key never passed — an Agent its owner declared on a subscription;
+ * - `owner`: a key Agent's run of its owner's own acts — the login when the computer has one, else the key.
+ * An offer without the field is `subscription` (a site from before it).
+ */
+export const LAUNCH_BILLINGS = ["key", "subscription", "owner"] as const;
+export type LaunchBilling = (typeof LAUNCH_BILLINGS)[number];
 
 /** `run.offer` as it is sent once the adapters are in (wiring §2): the envelope and the run's MCP access; NO `session` (ruling W1: nothing resumes). */
 export interface RunOfferFrame {
@@ -144,6 +156,25 @@ export interface RunOfferFrame {
   deadline: string;
   envelope: Envelope;
   mcp: RunMcp;
+  /** Who may pay for its launch (`LaunchBilling`). */
+  billing: LaunchBilling;
+  /**
+   * The most the launch may spend, in US dollars (`--max-budget-usd`; key billing D5): only on a `key` run — what is left of its owner's one
+   * daily number for others, plus the run's own nominal (authority.ts `budgetOf`). Null: no budget (the owner's own acts, a subscription).
+   */
+  budgetUsd: number | null;
+}
+
+/**
+ * What the connector read of a launch, with its end (key billing D4, D5; socket.ts): `seen` — which payer the launch actually used, from its
+ * `init` (`run.result` only: a key is never written from a failure); `costUsd` — the product's own `total_cost_usd` (a list-price
+ * estimate), on a result or a failure.
+ */
+export const SEEN_BILLINGS = ["key", "subscription"] as const;
+export type SeenBilling = (typeof SEEN_BILLINGS)[number];
+export interface LaunchReport {
+  seen?: SeenBilling | undefined;
+  costUsd?: number | undefined;
 }
 /** The run's tools: where (the site's `RUN_MCP_PATH`, absolute), the bearer token (held in memory only), and the tools' names (the launch's `--allowedTools`). */
 export interface RunMcp {
@@ -214,6 +245,8 @@ export const EXTERNAL_MIGRATIONS = {
   pairing: "107_external_pairing_claims",
   /** Fix round (review #31): `external_connections.check_failed`. */
   checkFailed: "108_external_check_failed",
+  /** Key billing K1: `check_failed` keeps `key_refused`; `agent_runs.external_cost_micro`. */
+  keyBilling: "111_external_key_billing",
 } as const;
 
 /** A form as creation stores it (`external_agents.form`), from `formOf` — never from what a connector reports. */

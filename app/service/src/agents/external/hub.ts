@@ -345,6 +345,9 @@ export class ExternalHub implements HubControl {
               deadline: f.accept_by.toISOString(),
               envelope: rendered.envelope,
               mcp,
+              // (K1: today's launch for every run until K3 decides it per run — no key Agent can exist: FORMS offers none.)
+              billing: "subscription",
+              budgetUsd: null,
             },
           };
         })
