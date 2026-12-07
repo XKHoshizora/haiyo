@@ -342,6 +342,8 @@ export function uploadAttachment(conversationId, file, options) {
   return upload(attachmentUploadUrl(conversationId), form, options);
 }
 export const attachmentUrl = (attachmentId) => `/api/attachments/${seg(attachmentId)}`;
+/** An Agent's picture as the vendor made it (round 6: `attachment.original`): downloaded as an attachment (Content-Disposition). */
+export const pictureOriginalUrl = (attachmentId) => `/api/pictures/${seg(attachmentId)}/original`;
 /**
  * A principal's avatar. `version` is its `avatarVersion` (or, for my own avatar just after I changed it, a newer
  * cache-buster): a changed avatar is a new URL, fetched again at once. The service ignores it.

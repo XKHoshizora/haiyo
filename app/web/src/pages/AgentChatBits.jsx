@@ -166,9 +166,11 @@ function useRunClock(runId, text) {
 }
 
 /**
- * The waiting box of a reply's picture (pictures in chat; ui/PictureWait.jsx), kept on the reply's record (`runClock`: a bubble made again
- * keeps it): `drawFrom` — when this page first saw its tool drawing (`drawing`: `run.activity` image); `boxAt` — when the box first
- * showed, once it had been drawing PICTURE_BOX_AFTER_MS (a quick refusal never shows one), with the run's `since` to know its reply by;
+ * The waiting box of a reply's picture (pictures in chat; ui/PictureWait.jsx) — one rule for the reply being written in an Agent's own
+ * conversation (StreamBubble: `key` its run id) and an Agent's row in a group (GroupReplying: its `reply.key`; null for a reply that never
+ * drew: nothing) — kept on the reply's record (`runClock` by `key`: a bubble or row made again keeps it): `drawFrom` — when this page
+ * first saw its tool drawing (`drawing`: `activity` image); `boxAt` — when the box first showed, once it had been drawing
+ * PICTURE_BOX_AFTER_MS (a quick refusal never shows one), with the reply's `since` (where it began) to know its reply by;
  * `madeAt` — when the run first said `picture` (the picture is stored, the reply not posted yet): from then on the box keeps its place,
  * whatever the run says next, until the bubble gives way to the stored reply, whose picture lands in it (ChatView, `arrivingPicture`);
  * `leftAt` — when the drawing ended without it (the run's push says no tool runs: no picture was stored): the box leaves, fading for
@@ -176,21 +178,23 @@ function useRunClock(runId, text) {
  * (null while the bubble finishes). `line`: the drawing's stage (`pictureStageLine`), only while it draws — none once it is made (the
  * bubble's own 正在回复… says what follows). Renders again at the moments that change what it shows, and at no other.
  */
-function usePictureWait(clock, run, activity) {
-  const drawing = activity === "image";
+export function usePictureWait(key, since, activity) {
   const [, rerender] = useReducer((n) => n + 1, 0);
-  // Whether this bubble showed this run's box while it drew (a bubble made again after the drawing ended did not: nothing to fade).
-  const saw = useRef({ runId: null, box: false });
-  if (saw.current.runId !== run.id) saw.current = { runId: run.id, box: false };
+  // Whether this bubble showed this reply's box while it drew (a bubble made again after the drawing ended did not: nothing to fade).
+  const saw = useRef({ key: null, box: false });
+  if (saw.current.key !== key) saw.current = { key, box: false };
+  // (No key: nothing of a picture is kept for this reply — it never drew. The hooks above and below run all the same.)
+  const clock = key === null ? NO_PICTURE : runClock(key);
+  const drawing = key !== null && activity === "image";
   const now = Date.now();
   if (drawing && clock.drawFrom === null) clock.drawFrom = now;
   if (drawing && clock.boxAt === null && now - clock.drawFrom >= PICTURE_BOX_AFTER_MS) {
     clock.boxAt = now;
-    clock.since = typeof run.since === "number" ? run.since : null;
+    clock.since = typeof since === "number" ? since : null;
   }
-  if (activity === "picture" && clock.madeAt === null && clock.leftAt === null) clock.madeAt = now;
+  if (key !== null && activity === "picture" && clock.madeAt === null && clock.leftAt === null) clock.madeAt = now;
   if (drawing && clock.boxAt !== null) saw.current.box = true;
-  if (!drawing && clock.madeAt === null && clock.boxAt !== null && clock.leftAt === null) clock.leftAt = saw.current.box ? now : 0;
+  if (key !== null && !drawing && clock.madeAt === null && clock.boxAt !== null && clock.leftAt === null) clock.leftAt = saw.current.box ? now : 0;
   const leaving = clock.leftAt !== null;
   const shown = clock.boxAt !== null && (!leaving || now - clock.leftAt < PICTURE_BOX_LEAVE_MS);
   const elapsed = drawing ? now - clock.drawFrom : 0;
@@ -206,8 +210,11 @@ function usePictureWait(clock, run, activity) {
   return { shown, leaving, line: shown && drawing && !leaving ? pictureStageLine(elapsed) : null };
 }
 
+/** What a reply that never drew reads as: no box, ever (never written to). */
+const NO_PICTURE = Object.freeze({ drawFrom: null, boxAt: null, since: null, leftAt: null, madeAt: null });
+
 /**
- * The stored reply (`reply`, the newest of the Agent's) that takes the place of `runId`'s bubble, when its picture shows through the
+ * The stored reply (`reply`, the newest of the Agent's) that takes the place of `runId`'s bubble (or group row: its `reply.key`), when its picture shows through the
  * waiting box's dots (ui/pictureTiming.js `pictureArrives`): its id, or null — the picture is then simply there. Makes no record.
  */
 export function arrivingPicture(runId, reply, now = Date.now()) {
@@ -309,8 +316,8 @@ function StopButton({ conversationId, agentId = null, runId, disabled = false, o
  * announced instead (ChatView). While its tool runs (`run.activity`) it says what kind of thing it looks at
  * (`activityLine`: 正在查聊天记录…, 正在看文件…, 正在看时间…) — in place of 正在回复… / 正在思考… before any text, under the
  * text written so far after it. A picture being drawn (`image`) gets its waiting box above the words, where the stored reply has
- * its picture (`usePictureWait`, ui/PictureWait.jsx): the box's own line then says it is drawing, and the bubble keeps its dots
- * only — where the words will come. A picture made (`picture`) keeps the box until the reply lands in it; a drawing that ends without
+ * its picture (`usePictureWait`, ui/PictureWait.jsx): the box's own line then says it is drawing, and with nothing written yet there is
+ * no bubble under it — the box is the one sign of the wait (owner, round 5); words written before it stay in their bubble. A picture made (`picture`) keeps the box until the reply lands in it; a drawing that ends without
  * one fades it away.
  */
 export function StreamBubble({ conv, finishing = null, onReveal = null, onFinished = null }) {
@@ -331,14 +338,15 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
   if (thinking) summary = line;
   else if (thinks && clock.textAt) summary = thoughtFor(clock.textAt - clock.start);
   // A picture being drawn: its waiting box, the stage said under it.
-  const picture = usePictureWait(clock, run, finishing ? null : run.activity ?? null);
+  const picture = usePictureWait(run.id, run.since, finishing ? null : run.activity ?? null);
   // What its tool looks at now, while one runs (a picture's box says it itself).
   const doing = finishing || picture.line ? null : activityLine(run.activity);
   // While the site offers web search, what any reply writes shows its links as plain text until it is stored (a reply that
   // searched keeps them so, WebSources.jsx): this page may not have seen it search (a reload, another tab).
   const linksPlain = state.webSearchAvailable === true ? PLAIN_LINKS : null;
   // (While its thinking streams, the line heads it, folded: the bubble keeps the dots only; so it does for the frame before
-  // the first characters of the text of a reply that thought, and while a picture's box says it is drawing.)
+  // the first characters of the text of a reply that thought, and — under words written before a drawing — while a picture's box
+  // says it is drawing.)
   const waiting = <Writing text={doing ?? (picture.line ? "" : thinking ? (reasoning ? "" : line) : undefined)} />;
   return (
     <li className="msg theirs streaming" aria-busy="true">
@@ -350,37 +358,40 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
         </div>
         <LiveThinking key={run.id} text={reasoning} cut={stream?.reasoningCut} summary={summary} kept={clock} />
         {picture.shown && <PictureWaitBox line={picture.line} leaving={picture.leaving} />}
-        <div className="bubble">
-          {text ? (
-            <>
-              <CitesContext.Provider value={linksPlain}>
-                <StreamingAgentText
-                  key={run.id}
-                  text={text}
-                  paced
-                  ended={Boolean(stream.cut) || Boolean(finishing)}
-                  endWithin={stream.cut ? REVEAL_END_MS : REVEAL_FINISH_MS}
-                  all={stopped === run.id || (!finishing && run.status !== "running")}
-                  resumeAt={revealedSoFar.get(run.id) ?? 0}
-                  placeholder={thinks ? <Writing text="" /> : waiting}
-                  onShown={(upTo, length) => {
-                    noteRevealed(run.id, upTo);
-                    onReveal?.(run.id, upTo >= length);
-                    if (finishing && upTo >= length) onFinished?.();
-                  }}
-                />
-              </CitesContext.Provider>
-              {stream.cut && <StreamCutNote />}
-              {doing && (
-                <p className="muted">
-                  <Writing text={doing} />
-                </p>
-              )}
-            </>
-          ) : (
-            waiting
-          )}
-        </div>
+        {/* (While the box's line says it is drawing and nothing is written yet, the box is the one sign of the wait: no bubble.) */}
+        {!(picture.line && !text) && (
+          <div className="bubble">
+            {text ? (
+              <>
+                <CitesContext.Provider value={linksPlain}>
+                  <StreamingAgentText
+                    key={run.id}
+                    text={text}
+                    paced
+                    ended={Boolean(stream.cut) || Boolean(finishing)}
+                    endWithin={stream.cut ? REVEAL_END_MS : REVEAL_FINISH_MS}
+                    all={stopped === run.id || (!finishing && run.status !== "running")}
+                    resumeAt={revealedSoFar.get(run.id) ?? 0}
+                    placeholder={thinks ? <Writing text="" /> : waiting}
+                    onShown={(upTo, length) => {
+                      noteRevealed(run.id, upTo);
+                      onReveal?.(run.id, upTo >= length);
+                      if (finishing && upTo >= length) onFinished?.();
+                    }}
+                  />
+                </CitesContext.Provider>
+                {stream.cut && <StreamCutNote />}
+                {doing && (
+                  <p className="muted">
+                    <Writing text={doing} />
+                  </p>
+                )}
+              </>
+            ) : (
+              waiting
+            )}
+          </div>
+        )}
         <div className="msg-foot">
           <StopButton key={run.id} conversationId={conv.id} runId={run.id} disabled={Boolean(finishing)} onStopping={(on) => setStopped(on ? run.id : null)} />
         </div>
@@ -393,10 +404,13 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
  * An Agent's reply being written in a group (`row` of `conv.agentRuns`): its identity line as a finished Agent message has it
  * (name, Agent tag, 主人：<name>), then 正在回复… only — or, while its tool runs (`row.activity`), what kind of thing it
  * looks at (`activityLine`) — nothing streams in a group, nor is any thinking shown. Its owner may stop it; nobody else
- * has a control.
+ * has a control. A reply that draws (`row.reply`) gets the same waiting box as in an Agent's own conversation, under its name
+ * line where its stored reply has its picture (`usePictureWait`): every member who sees the row sees it — and while its line says it
+ * is drawing, no bubble under it.
  */
 export function GroupReplying({ conv, row }) {
   const { state } = useStore();
+  const picture = usePictureWait(row.reply?.key ?? null, row.reply?.since ?? null, row.activity ?? null);
   return (
     <li className="msg theirs streaming" aria-busy="true">
       <Avatar id={row.agentId} size={40} />
@@ -406,9 +420,13 @@ export function GroupReplying({ conv, row }) {
           <Tag>Agent</Tag>
           <span className="owner">主人：{nameOf(state, ownerOf(state, row.agentId))}</span>
         </div>
-        <div className="bubble">
-          <Writing text={activityLine(row.activity) ?? undefined} />
-        </div>
+        {picture.shown && <PictureWaitBox line={picture.line} leaving={picture.leaving} />}
+        {/* (While the box's line says it is drawing, the box is the one sign of the wait: no bubble.) */}
+        {!picture.line && (
+          <div className="bubble">
+            <Writing text={activityLine(row.activity) ?? undefined} />
+          </div>
+        )}
         {row.mine && (
           <div className="msg-foot">
             <StopButton key={row.run.id} conversationId={conv.id} agentId={row.agentId} runId={row.run.id} />

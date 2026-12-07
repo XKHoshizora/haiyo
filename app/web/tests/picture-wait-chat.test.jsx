@@ -70,10 +70,11 @@ describe("while a picture is drawn", () => {
     // A square at a picture's size, above the bubble — where the stored reply has its picture.
     expect(box().style.width).toBe("280px");
     expect(box().querySelector(".picture-frame").style.aspectRatio).toBe("280 / 280");
-    expect(box().compareDocumentPosition(bubble().querySelector(".bubble")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(box().compareDocumentPosition(bubble().querySelector(".msg-foot")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(stage()).toBe("正在画图… 一般十几秒到半分钟");
-    // The box says it: the bubble keeps its dots only.
-    expect(bubble().querySelector(".bubble").textContent.trim()).toBe("");
+    // The box and its line are the one sign of the wait (round 5, the owner): no typing bubble under them; 停止生成 stays.
+    expect(bubble().querySelector(".bubble")).toBeNull();
+    expect(bubble().querySelector(".msg-foot").textContent).toContain("停止生成");
     // The sheen is a copy of the words, hidden from assistive technology.
     expect(list().querySelector(".picture-sheen").getAttribute("aria-hidden")).toBe("true");
     await elapse(29_000);
@@ -136,6 +137,23 @@ describe("while a picture is drawn", () => {
     let m = M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 2, readSeq: 2 })], BASE, [...PRINCIPALS, agentPrincipal()]));
     m = M.applyRun(m, A1, runOf(R1, "running"), { activity: "picture" });
     expect(m.runs[A1].activity).toBe("picture");
+  });
+
+  it("words written before the drawing stay in their bubble while the box draws (round 5): no 正在画图… line under them, and no dots", async () => {
+    const { transport } = await openChat();
+    await runPush(transport);
+    await push(transport, { type: "delta", conversationId: A1, runId: R1, text: "好的，我来画一下。" });
+    await elapse(2000);
+    await runPush(transport, { activity: "image" });
+    await elapse(1000);
+    expect(box()).not.toBeNull();
+    expect(stage()).toBe("正在画图… 一般十几秒到半分钟");
+    expect(bubble().querySelector(".bubble").textContent.trim()).toBe("好的，我来画一下。");
+    expect(bubble().querySelectorAll(".bubble .dots")).toHaveLength(0);
+    // Made: the Agent writes on — what follows is said in the bubble again.
+    await runPush(transport, { activity: "picture" });
+    expect(stage()).toBeNull();
+    expect(bubble().querySelector(".bubble").textContent).toContain("好的，我来画一下。");
   });
 
   it("a drawing refused within the first second never shows a box", async () => {

@@ -64,6 +64,8 @@ export interface Downloadable {
   size: number;
   mime: string;
   inline: boolean;
+  /** Only when asked (`withOriginal`): a picture's original (migration 094), or null when it has none. */
+  original?: { key: string; size: number; mime: string } | null;
 }
 
 /**
@@ -74,6 +76,9 @@ export interface Downloadable {
  * only when its message is in that conversation, after seq `after` and at most `upTo` (what a group reply's file tool may
  * read: agents/tools/file.ts). `notSocial`: and never one in a social conversation (`agent_social`) unless `within` names that
  * conversation: what an Agent's tool may read in its own conversation (the same one statement, so the tool has no access rule of its own).
+ * `withOriginal`: the same statement also reads the picture's original (migration 094) — what `GET /api/pictures/:id/original` asks, so
+ * the original is fetched by exactly the picture's own rule; nothing else asks for it (an Agent's tools never do), and without it the
+ * statement is the one it was.
  */
 export async function findDownloadable(
   q: Queryable,
@@ -81,9 +86,10 @@ export async function findDownloadable(
   attachmentId: string,
   within: { conversationId: string; after: number; upTo: number } | null = null,
   notSocial = false,
+  withOriginal = false,
 ): Promise<Downloadable | null> {
-  const { rows } = await q.query<{ blob_key: string; name: string; size: string; mime: string; inline: boolean }>(
-    `select a.blob_key, a.name, a.size, a.mime, a.inline
+  const { rows } = await q.query<{ blob_key: string; name: string; size: string; mime: string; inline: boolean; original_key?: string | null; original_size?: string | null; original_mime?: string | null }>(
+    `select a.blob_key, a.name, a.size, a.mime, a.inline${withOriginal ? ", a.original_key, a.original_size, a.original_mime" : ""}
        from attachments a
        join messages m on m.id = a.message_id and m.conversation_id = a.conversation_id
        ${VISIBLE_JOIN}
@@ -93,7 +99,10 @@ export async function findDownloadable(
     [readerId, attachmentId, within?.conversationId ?? null, within?.after ?? 0, within?.upTo ?? 0, notSocial],
   );
   const r = rows[0];
-  return r ? { blobKey: r.blob_key, name: r.name, size: Number(r.size), mime: r.mime, inline: r.inline } : null;
+  if (!r) return null;
+  const found: Downloadable = { blobKey: r.blob_key, name: r.name, size: Number(r.size), mime: r.mime, inline: r.inline };
+  if (withOriginal) found.original = r.original_key && r.original_mime ? { key: r.original_key, size: Number(r.original_size), mime: r.original_mime } : null;
+  return found;
 }
 
 /**
@@ -188,7 +197,7 @@ export interface SweepLog {
  * send holds is passed over), records its blob as possibly unreferenced (`holdBlob`, pending.ts), writes the `attachment_expiries`
  * tombstone, deletes the row and COMMITS; only then is the blob deleted (`discardBlob`). A crash or a failing delete after the commit
  * leaves a held blob, which `sweepPendingBlobs` deletes after the upload deadline; a failure before it leaves the row and its bytes as
- * they were. `keepStoredPictures` (pictures in chat, design 2026-12-07 §8; passed only while `IMAGES.enabled`): a row a `stored`
+ * they were. A picture's original (migration 094) is held and deleted with it, the same way. `keepStoredPictures` (pictures in chat, design 2026-12-07 §8; passed only while `IMAGES.enabled`): a row a `stored`
  * picture record still names is passed over too — it is that record's to post or discard. Whether it was retired; throws when the
  * transaction fails (nothing changed).
  */
@@ -210,28 +219,30 @@ async function retire(
     // `for update` — the send itself waiting for that attachment — would be a deadlock.
     await t.query("select 1 from conversations where id = $1 for key share", [conversationId]);
     await t.query("select 1 from principals where id = $1 for key share", [uploaderId]);
-    const found = await t.query<{ blob_key: string }>(
+    const found = await t.query<{ blob_key: string; original_key: string | null }>(
       o.keepStoredPictures
-        ? `select a.blob_key from attachments a
+        ? `select a.blob_key, a.original_key from attachments a
             where a.id = $1 and a.message_id is null
               and not exists (select 1 from image_generations g where g.attachment_id = a.id and g.state = 'stored')
               for update of a skip locked`
-        : "select blob_key from attachments where id = $1 and message_id is null for update skip locked",
+        : "select blob_key, original_key from attachments where id = $1 and message_id is null for update skip locked",
       [id],
     );
     const row = found.rows[0];
     if (!row) return undefined; // just sent, being sent, already swept — or a stored picture's
-    await holdBlob(t, row.blob_key);
+    // A picture's original (migration 094) lives and dies with its row: both keys are held, both files deleted after the commit.
+    const keys = row.original_key === null ? [row.blob_key] : [row.blob_key, row.original_key];
+    for (const k of keys) await holdBlob(t, k);
     await t.query(
       `insert into attachment_expiries (attachment_id, conversation_id, uploader_id) values ($1, $2, $3)
        on conflict (attachment_id) do nothing`,
       [id, conversationId, uploaderId],
     );
     await t.query("delete from attachments where id = $1", [id]);
-    return row.blob_key;
+    return keys;
   });
   if (key === undefined) return false;
-  await discardBlob(deps, key, { error: ({ outcome }, msg) => log.error({ outcome, attachmentId: id }, msg) });
+  for (const k of key) await discardBlob(deps, k, { error: ({ outcome }, msg) => log.error({ outcome, attachmentId: id }, msg) });
   return true;
 }
 
@@ -276,7 +287,8 @@ export async function sweepOrphans(
  * its own: so the Agent is where the run left it, and nothing of a person's write rule is asked — the reply's post asks its own).
  * Under the per-uploader lock the quota is checked for the uploader — the Agent (413 `too_large` `{reason: "quota"}`) — then the row
  * is inserted, unlinked, an inline still, and the blob's pending record released in the same transaction. The caller discards the
- * blob if this throws.
+ * blob if this throws. The picture's original is not named here (`nameOriginal`, in a transaction of its own afterwards): nothing
+ * of the original can abort the picture's step.
  */
 export async function storeGenerated(t: Tx, a: Omit<NewAttachment, "inline">, quotaBytes: number): Promise<AttachmentRef> {
   await t.query("select pg_advisory_xact_lock($1::int, hashtext($2::text))", [QUOTA_LOCK_CLASS, a.uploaderId]);
@@ -288,4 +300,32 @@ export async function storeGenerated(t: Tx, a: Omit<NewAttachment, "inline">, qu
     [a.conversationId, a.uploaderId, a.blobKey, a.name, a.size, a.mime],
   );
   return { id: rows[0]!.id, name: a.name, size: a.size, inline: true, mime: a.mime };
+}
+
+/** `nameOriginal` found the original's journal record gone (the sweep took it after its deadline): the row must not name it. */
+export class OriginalUnheld extends Error {}
+
+/**
+ * Names a stored picture's original (design 2026-12-07 "Original, kept for download"; migration 094): the vendor's own file, written
+ * under a held key of its own, AFTER the picture's own transaction committed. In the caller's transaction (its own, small): the
+ * picture's row `attachmentId` — still there, naming no original yet — gets `original_key`, `original_size`, `original_mime`, and the
+ * original's journal record is released. Throws, changing nothing, when the row is gone or already names one (`Error`) or the record
+ * is gone (`OriginalUnheld`): the caller then discards the file. Not counted in the quota (a full quota must not cost the picture;
+ * its only bound is the engine's on the vendor's answer).
+ */
+export async function nameOriginal(t: Tx, attachmentId: string, original: GeneratedOriginal): Promise<void> {
+  const named = await t.query(
+    "update attachments set original_key = $2, original_size = $3, original_mime = $4 where id = $1 and original_key is null",
+    [attachmentId, original.key, original.size, original.mime],
+  );
+  if (named.rowCount !== 1) throw new Error(`attachment ${attachmentId} is gone, or already names an original`);
+  const released = await t.query("delete from pending_blobs where key = $1", [original.key]);
+  if (released.rowCount !== 1) throw new OriginalUnheld(`blob ${original.key} is no longer held; it was swept after its deadline`);
+}
+
+/** A picture's original as its storing step names it: its held key, its size, and its type as the decoder read it. */
+export interface GeneratedOriginal {
+  key: string;
+  size: number;
+  mime: string;
 }

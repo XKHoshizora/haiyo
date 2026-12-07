@@ -131,8 +131,8 @@ command stops and says so.
 - **For the review notes.** Mika and Ren are made-up people this command seeds; they never reply (the app shows them as
   真人, people). Their five lines are in English; the app's interface is Chinese. Mochi replies when the reviewer
   writes to it or mentions it in the group.
-- The account does not expire. Its sessions end after 7 days without use, like everyone's: a reviewer who comes back
-  later signs in again.
+- The account does not expire. Its sessions end after 90 days without use, like everyone's: a reviewer who comes back
+  later than that signs in again.
 
 ## Configuration (`src/config.ts`)
 
@@ -725,6 +725,17 @@ service once with this code (its start-up reconciliation closes every open recor
 tables: every picture's record is lost (what it cost, the usage page's recent pictures, the 画图 line under a reply, the label a
 later reply reads); the pictures stay as attachments of their messages and the charges stay in `free_usage` and
 `balance_ledger`. It must be undone before the migration right under it in `migrations/`.
+
+**Migration 094 (a picture's original: `094_image_originals.sql`).** It adds `attachments.original_key`, `original_size` and
+`original_mime` (all three or none; nullable, so no rewrite) and an index on the key (Agents and runs, Pictures in chat: the original,
+kept for download; `tests/migration-094-image-originals.test.ts`). It needs no stop: the code before it never reads the columns. Its
+Down holds every original's file in `pending_blobs` (the sweep then deletes them) and drops the columns — every original is lost; the
+pictures shown in chat stay: `node dist/cli.js migrate:down --name 094_image_originals --i-understand-this-deletes-data
+--in-production`. It must be undone before 093. **Down is run with the service stopped** (every process, worker and sweeper alike):
+a picture's writer between naming its original and committing is invisible to Down's scan, and a 094 process still running after it
+reads columns that are gone. **The rollback floor:** once 094 has stored any original, no 093 code may run against the database —
+neither a rollback nor an older process left over from a deployment — until 094's Down has run: the 093 sweeper retires a picture's
+row without holding its original, whose file then belongs to nothing.
 
 **The accounting day changes with `SITE_TIMEZONE` (task TZ: its default is now `UTC`).** A deploy that changes the effective
 value (a site that had no `SITE_TIMEZONE` set ran on `Asia/Shanghai`) moves the boundary of the accounting day; the operator
@@ -3376,9 +3387,14 @@ their address), the reset mail to ignore it if it was not the reader's own doing
 
 **Mail delivery** (`src/auth/mail-sender.ts`, `src/auth/mailer.ts`; migration `050_mail_delivery.sql`; `tests/mail-send.test.ts`, `tests/config-mail.test.ts`). `mail_outbox` stays the source of truth: a mail is a row first (written in the transaction of the work that causes it, as ever), with `deliver` (the row is to be sent: `MAIL_MODE` was `resend` when it was queued and its address was not over the cap), `status` `queued` | `sent` | `failed` | `expired` | `capped`, `attempts`, `next_attempt_at`, `expires_at`, `sent_at`, `last_error` (a short code such as `http_500`, `network`, `timeout`, `expired`, `capped` — never the provider's words or the address) and `provider_id`. In `outbox` mode nothing more happens: rows have `deliver` false and stay `queued` (there that word means nothing; `inbox:list` shows them as ever), and rows written in `outbox` mode are never sent after a later switch to `resend`. In `resend` mode an in-process sender looks every 3 seconds for due rows with `deliver`, claims them one at a time (`for update skip locked`, adding the try and leasing the row for a minute, so two passes or a process that dies mid-call never send one twice), and calls `POST https://api.resend.com/emails` with `Authorization: Bearer <RESEND_API_KEY>`, `Idempotency-Key: mail-<row id>-<first 16 hex of sha256(address, subject, text)>` (the key follows the content, so a database wiped and a row id reused cannot collide with an older mail at the provider, which keeps keys 24 hours) and the JSON `{from, to:[address], subject, text, html?, reply_to?}` (https://resend.com/docs/api-reference/emails/send-email). 2xx: `sent`, with the provider's id. Network error, timeout, 409 `concurrent_idempotent_requests`, 429, 5xx, (a retry is never set later than the mail's `expires_at`, so a row is closed on time): tried again after 1, 4 and 10 minutes, then every 15 minutes, until the mail's `expires_at` (set at queue time from the routes' own link lifetimes: a reset 1 hour, a verification 24 hours, a registration notice 24 hours); the tries stay counted in `attempts`. Any other answer (other 4xx, 409 `invalid_idempotent_request`) fails the mail at once. **401/403** (a refused or restricted key, an unverified sending domain) is not a failure of the mail: it puts the whole sender in a pause — one error log line (code only), no further calls, rows stay `queued` and still expire — with one probe every 5 minutes with the oldest due row; the first success ends the pause (one info line). `mail:status` shows it as a warning line while queued rows wait on such an answer. A row never goes out after `expires_at`: it ends `expired`. A call in flight when the service stops is abandoned and its row is tried again after the lease. **Per-address cap** (counted case-insensitively; the count and the insert run in one transaction under an advisory lock on the address and kind, so a burst of simultaneous requests cannot all find room; note that anyone can use the cap to hold back the mails of an address they do not own, with the same answer for everyone): `MAIL_PER_ADDRESS_HOUR` (default 5) mails of one kind to one address in an hour are delivered, whichever IPs ask; over it a row is still written by the same statements, with status `capped` (its own column in `mail:status`, not counted as failed) and not sent, and the route answers as for any other request (no difference for the caller, with the account known or not). Requests never wait for delivery and answer the same whatever the provider does. `npm run mail:status` prints, per day of the last 7, the queued, sent, failed, expired, capped and retry numbers, from the outbox itself (no counter table). Each mail also carries an HTML version (`html` beside `text` in the call; the idempotency key is unchanged).
 
-Sessions last 7 days from sign-in (the cookie's `Max-Age`; with `rememberMe: false` the cookie ends with the
-browser session and the session after a day). Sign-out and a password reset end sessions at once: their
-WebSockets close with 4001; an expired session's sockets close within 30 s.
+Sessions last 90 days from their last use (`SESSION_LIFETIME_SECONDS` in `src/auth/auth.ts`): someone who opens the app at
+least once in 90 days is never asked for the password again; a device left unused for 90 days is signed out (the bound for a
+lost or forgotten device). The first signed-in request of a new day (whatever the route: `requirePrincipal`) moves the stored
+expiry to 90 days from then — at most once a day per session (Better Auth's `updateAge`, one day), one `update "session"` —
+and its reply, error replies too, carries the session cookie re-set with `Max-Age` 90 days; the rest of the day's requests
+write nothing and set no cookie. With `rememberMe: false` the cookie ends with the browser session and the session a day after
+sign-in, never extended. Sign-out and a password reset end sessions at once: their WebSockets close with 4001; an expired
+session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 
 #### `POST /api/register`
 
@@ -4072,6 +4088,21 @@ the tab and saves it under that name (iOS Safari names the tab and a shared or s
 
 *Session: required.* The same as `HEAD /api/attachments/:id`.
 
+#### `GET /api/pictures/:id/original`
+
+*Session: required.* The ORIGINAL of an Agent's picture (Agents and runs, Pictures in chat: the vendor's own file, byte for byte;
+migration 094): `:id` is the picture's attachment id (the reply's `attachment.id`, whose `attachment.original` says the original's
+`size` and `type`). Who may fetch it is decided by exactly the same one statement as `GET /api/attachments/:id` (the picture's message
+visible to you now): everyone else — and a picture or file with no original (one made before 094, one whose original could not be
+written, any upload) — gets the same 404 `not_found`. Always a download: `Content-Disposition: attachment; filename="file.png";
+filename*=UTF-8''%E5%9B%BE%E7%89%87%E5%8E%9F%E5%9B%BE.png` (图片原图 with the extension of its type: `.png`, `.jpg`, `.webp` or `.gif`),
+`Content-Type` its type as the decoder read it from the bytes, and the other headers, the byte ranges and the (absent) rate limit of
+`GET /api/attachments/:id`.
+
+#### `HEAD /api/pictures/:id/original`
+
+*Session: required.* The same decision and headers as the `GET` (`Content-Length` included), no body; the file is not read.
+
 ### Sync and realtime routes
 
 How they work together is under Sync and realtime below.
@@ -4749,7 +4780,11 @@ bytes are served by `GET /api/attachments/:id` to whoever can read the reply. To
 `"picture": {"points": "6"}` — the picture's own charge, not in `via.points` — and a reply whose picture was NOT made carries
 `"pictureNote"`: `{"status": "vault" | "unavailable" | "not_made"}`, `{"status": "refused", "category"?}` or
 `{"status": "no_points", "quote", "freeLeft", "balance", "resetsAt"}` (the fact, for one quiet line under the reply). A reader from
-before this (a web build below 2) shows such a reply's words only.
+before this (a web build below 2) shows such a reply's words only. A picture whose ORIGINAL is kept (migration 094) carries, to
+EVERY reader the reply is shown to (exactly who may fetch it), `"original": {"size": 3145728, "type": "image/png"}` inside its
+`attachment` — the vendor's file's bytes and type; download it with `GET /api/pictures/:id/original` (`:id` = `attachment.id`). It
+is read with the picture's charge in the same query, never stored in the body; absent on a picture made before 094, one whose original
+could not be written, and on every other file. A client that does not know it ignores it.
 
 **Albums** (several attachments in one message, design `docs/design/2026-12-01-multi-attachment-messages-design.md`; step 0 reads
 them, nothing writes one yet): a `file` message holding 2 to 10 files is stored with `attachments` (in the sender's order) and no
@@ -5207,8 +5242,8 @@ after `CLOSE_GRACE_MS`, 2 s), then waits for what is under way until the deadlin
 
 **Expired sessions.** The push's own timer (every 10 minutes, with the counters; it always runs, with or without APNs and
 whatever `MEMORY.changesSweepMs` says) deletes the phones of expired sessions — a session row goes only when its cookie is
-shown again, so an abandoned phone's token would otherwise stay — counted as `push_devices_expired`. Sessions last 7 days
-from their last use, so a phone whose app was not opened for a week gets no more pushes.
+shown again, so an abandoned phone's token would otherwise stay — counted as `push_devices_expired`. Sessions last 90 days
+from their last use, so a phone whose app was not opened for 90 days gets no more pushes.
 
 **Counters in the log.** Never a token, a conversation's or a request's id, a person or any text. `{"metric": "push",
 "sent", "removed", "present", "coalesced", "stale", "failed": {"<class>": n}}` every 10 minutes when anything was
@@ -6415,8 +6450,25 @@ tools. There is no per-Agent switch. The service sends the prompt — and nothin
 (`IMAGES.model`: the OpenAI Images API shape, `POST {baseUrl}/images/generations` with `{model, prompt, size, quality, n: 1}`, through
 the OpenAI-compatible gateway the site's chat models use; one size and one quality tier asked — the picture's real dimensions are
 read from its bytes, never trusted from the request), gets one still back as base64,
-re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata, long side ≤ 1536, WebP; the original is not
-stored) and posts it as the reply's `attachment` (Wire shapes, A reply's picture).
+re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata, long side ≤ 1536, WebP) and posts it as the reply's
+`attachment` (Wire shapes, A reply's picture).
+- **The original, kept for download** (migration 094; design "Original, kept for download"). Beside the WebP, the vendor's bytes
+  exactly as received — once the re-encode has decoded them, so a real PNG, JPEG, WebP or GIF, its type the one the decoder read from
+  the header (never the answer's word); nothing added, nothing stripped — are written beside the picture, never in its way: held in
+  `pending_blobs` right before their own write (which runs while the WebP is written and stored), and named by the picture's
+  attachment row (`original_key`, `original_size`, `original_mime`) only AFTER the picture's own transaction committed, in a small
+  transaction of their own that releases their journal record. The picture's step never waits on them; after it, they are waited for
+  no longer than the tool has left (the same remaining time the vendor's request is cut at: the tool timer and the reply's deadline,
+  less `IMAGES.finalWordsMs`), nor past the reply's abort. Their only bound is the engine's on the answer (20 MB); they do not count
+  against the Agent's attachment quota. **The picture never fails because of its original**: its hold, its write, its lateness or its
+  naming failing (a database error included) — the picture is stored and posted without it, the original's file discarded (a late
+  one once its write returns) or left to the pending-blob sweep under its hold; one WARN line `image_original_dropped` with the step
+  (`hold`, `write`, `late`, `unheld`, `name`) and the error's class, no key, name or byte; nobody is told. Whoever may fetch the picture may fetch it (`GET /api/pictures/:id/original`, the same one statement), and the reply's
+  `attachment.original` (`{size, type}`) says so to whoever is shown the reply; an Agent's context never reads it. It lives and dies
+  with the picture's row: the sweep's `retire` (an unposted or discarded picture) holds and deletes both files, and the pending-blob
+  sweep never deletes a key an attachment names by either column. A sent attachment's row is never deleted (it restrict-references
+  its message, conversation and uploader), so nothing else removes either file. A picture made before 094 has no original. About
+  3–4 MB more per picture stored (the vendor's PNG; the WebP is a few hundred KB); the price does not change.
 - **Off by default, and unpriced.** `IMAGES.enabled` false: no statement, prompt or wire differs from before. On, the tool is
   offered only once `model.pointsMicro` (what one picture costs its owner), `model.costMicroUsd` (its estimated cost to the site)
   and `siteUsdPerDay` (the fuse, at least one picture's estimate) are set, with `model.baseUrl` and `model.apiKeyEnv`, and that

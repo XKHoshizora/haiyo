@@ -1,7 +1,7 @@
 // Model → the state shape the prototype's pages and selectors read (people, agents, convs, order,
 // relations, blocks). The signed-in user appears as the alias id "me"; every other id is the real one.
 // Every avatar URL carries its principal's version (`avatarUrl(id, version)`), so a changed avatar shows at once.
-import { attachmentUrl, avatarUrl, groupAvatarUrl } from "../api/routes.js";
+import { attachmentUrl, avatarUrl, groupAvatarUrl, pictureOriginalUrl } from "../api/routes.js";
 import { isPast } from "./deadline.js";
 import { resetTimeText } from "./errorTexts.js";
 import { ME } from "./identities.js";
@@ -140,9 +140,27 @@ function readFiles(m) {
 
 /**
  * The ONE picture an Agent's TEXT reply carries (pictures in chat, design 2026-12-07 §10: the wire's `attachment` on a `text` message,
- * an inline still — the service sends it for an Agent's reply alone), as a file's view; null for every other message.
+ * an inline still — the service sends it for an Agent's reply alone), as a file's view; null for every other message. With
+ * `original` when the service names one (`originalOf`).
  */
-const pictureOf = (m) => (m.kind === "text" && m.attachments === undefined && isFile(m.attachment) && m.attachment.inline ? attachmentView(m.attachment) : null);
+const pictureOf = (m) => {
+  if (!(m.kind === "text" && m.attachments === undefined && isFile(m.attachment) && m.attachment.inline)) return null;
+  const original = originalOf(m.attachment);
+  return original ? { ...attachmentView(m.attachment), original } : attachmentView(m.attachment);
+};
+
+/** The types an original may be (the service's wire), and the name it is saved under — the service's own, 图片原图 and its extension. */
+const ORIGINAL_NAMES = { "image/png": "图片原图.png", "image/jpeg": "图片原图.jpg", "image/webp": "图片原图.webp", "image/gif": "图片原图.gif" };
+
+/**
+ * A reply picture's original, as the vendor made it (round 6: the wire's `attachment.original`, `{size, type}`, sent only when one is
+ * kept): `{size, type, url, name}` — where it is downloaded (pictureOriginalUrl) and under what name; null for none or anything else.
+ */
+function originalOf(a) {
+  const o = a.original;
+  if (!o || typeof o !== "object" || !Number.isSafeInteger(o.size) || o.size <= 0 || !Object.hasOwn(ORIGINAL_NAMES, o.type)) return null;
+  return { size: o.size, type: o.type, url: pictureOriginalUrl(a.id), name: ORIGINAL_NAMES[o.type] };
+}
 
 /** An album's files (`readFiles`), else null. */
 const albumFiles = (m) => readFiles(m).files;
@@ -858,21 +876,26 @@ const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
 
 /**
  * One row of a group's Agent replies (model.js `groupRuns`), or null when there is nothing to show:
- * - `replying`: being written (its owner gets `run`, to stop it), and `activity` while its tool runs (what it looks at);
+ * - `replying`: being written (its owner gets `run`, to stop it), and `activity` while its tool runs (what it looks at); a reply
+ *   that draws also `reply: {key, since}` — what its picture's waiting box is kept by, and where the reply began (AgentChatBits);
  * - `status`: my Agent's reply failed, was halted, or its Agent was taken out — the status line, with `run`;
  * - `unavailable`: someone else's Agent could not reply (no reason is known, nor shown).
  */
-function groupRunRow(agentId, slot, offersAt) {
+function groupRunRow(conversationId, agentId, slot, offersAt) {
   // A reply being written that runs a tool now: what kind of thing it looks at (its status line); no key otherwise.
   const activity = slot.activity ? { activity: slot.activity } : {};
   if ("run" in slot) {
     const run = offerAsOf(slot.run, offersAt);
     if (!run) return null;
-    if (runActive(run.status)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity };
+    // A reply that draws (`drew`, model.js): what the page keeps its picture's waiting box by — its run, and where it began.
+    const reply = slot.drew ? { reply: { key: run.id, since: typeof slot.since === "number" ? slot.since : null } } : {};
+    if (runActive(run.status)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity, ...reply };
     if (run.status === "failed" || (run.status === "cancelled" && ENDED_IN_GROUP.has(run.error))) return { agentId, mine: true, kind: "status", run };
     return null;
   }
-  if (slot.state === "replying") return slot.posted || slot.unknown ? null : { agentId, mine: false, kind: "replying", ...activity };
+  // (Someone else's: no run id is ever sent — the conversation, the Agent and where its drawing was first seen stand for it.)
+  const reply = slot.drew && typeof slot.replyFrom === "number" ? { reply: { key: `${conversationId}:${agentId}:${slot.replyFrom}`, since: slot.replyFrom } } : {};
+  if (slot.state === "replying") return slot.posted || slot.unknown ? null : { agentId, mine: false, kind: "replying", ...activity, ...reply };
   if (slot.state === "unavailable") return { agentId, mine: false, kind: "unavailable" };
   return null;
 }
@@ -906,7 +929,7 @@ function groupRunRows(conv, slots, offersAt) {
   const at = new Map(conv.members.map((m, i) => [m.id, i]));
   const place = (id) => at.get(id) ?? Number.MAX_SAFE_INTEGER;
   return Object.entries(slots ?? {})
-    .map(([agentId, slot]) => groupRunRow(agentId, slot, offersAt))
+    .map(([agentId, slot]) => groupRunRow(conv.id, agentId, slot, offersAt))
     .filter(Boolean)
     .sort((a, b) => place(a.agentId) - place(b.agentId) || (a.agentId < b.agentId ? -1 : 1));
 }

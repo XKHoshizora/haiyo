@@ -252,6 +252,11 @@ describe("opening, closing and the keyboard", () => {
       const pop = document.querySelector(".model-pop");
       expect(document.activeElement).not.toBe(search());
       expect(pop.contains(document.activeElement), "the focus is in the sheet").toBe(true);
+      // The dimmed page comes AFTER the sheet in the body and is live: before it, the modal layer made it inert and a tap where the
+      // button is fell through to the inert page (the sheet stayed open).
+      const scrim = document.querySelector(".model-scrim");
+      expect(pop.compareDocumentPosition(scrim) & Node.DOCUMENT_POSITION_FOLLOWING, "the scrim follows the sheet").toBeTruthy();
+      expect(scrim.hasAttribute("inert")).toBe(false);
       act(() => search().focus());
       expect(document.activeElement).toBe(search());
     } finally {

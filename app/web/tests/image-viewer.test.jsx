@@ -93,7 +93,7 @@ describe("opening", () => {
     const download = dialog.getByRole("link", { name: "下载 照片3.png" });
     expect(download.getAttribute("href")).toBe(`/api/attachments/${idOf(3)}`);
     expect(download.getAttribute("download")).toBe("照片3.png");
-    const original = dialog.getByRole("link", { name: "在新标签页打开原图" });
+    const original = dialog.getByRole("link", { name: "在新标签页打开大图" });
     expect(original.getAttribute("target")).toBe("_blank");
     expect(original.getAttribute("rel")).toContain("noopener");
     // The address ends in the file's name, so the tab is titled with it and a saved file is called by it (not by the id).
