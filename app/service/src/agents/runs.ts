@@ -3105,7 +3105,9 @@ export async function redrawPicture(t: Tx, ownerId: string, conversationId: stri
   } else if (agentId === undefined || (await ownedAgentOf(t, ownerId, conversationId)) !== agentId) {
     throw notFound();
   }
-  const agent = await lockAgent(t, agentId, conversationId);
+  // (Its standing with its row, as 重试 reads it: an external Agent draws nothing here — the 404 of a reply that is not one to redraw.)
+  const agent = await lockAgent(t, agentId, conversationId, config.external?.standingSql);
+  if (standingOf(agent, config.external) !== null) throw notFound();
   if (agent.deleted) throw new AppError(409, "agent_deleted");
   if (agent.paused) throw new AppError(409, "agent_paused");
   const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, conversationId]);

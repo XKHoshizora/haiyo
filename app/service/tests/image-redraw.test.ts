@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
+import type { WithExternal } from "../src/agents/external/authority.ts";
+import { standingSql } from "../src/agents/external/kind.ts";
+import { createWaitingSeam } from "../src/agents/external/waiting.ts";
 import { GENERATE_IMAGE, IMAGE_MADE, IMAGE_NOT_MADE, IMAGE_UNAVAILABLE } from "../src/agents/tools/image.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -200,6 +203,25 @@ describe("a press of 重新生成", () => {
     ]);
     // Now a later reply has a card: the old one leaves nothing to do.
     expect((await redraw(owner, conv, failed.seq)).json.error).toBe("nothing_to_retry");
+  });
+
+  it("an external Agent's reply is not found here, as for 重试 (its standing read with its row)", async () => {
+    const { owner, agent, conv, failed } = await failedOnce("rd_external");
+    await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [agent.id]);
+    const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [owner.id]);
+    await db.query(
+      "insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form, processor) values ($1, $2, 'claude_code', 'local', 'cli', 'key', 'key', 'full', null)",
+      [agent.id, c.rows[0]!.id],
+    );
+    const config = app.deps.config as WithExternal;
+    config.external = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: { warn: () => {} } as never, db });
+    try {
+      const res = await redraw(owner, conv, failed.seq);
+      expect([res.status, res.json.error]).toEqual([404, "not_found"]);
+    } finally {
+      delete config.external;
+    }
+    expect((await records(conv)).map((r) => r.n)).toEqual([1]);
   });
 
   it("only the Agent's owner: anyone else is told it does not exist (a member of the group, a stranger)", async () => {
