@@ -48,10 +48,12 @@ export const ASK_HELD =
 
 /**
  * One life (§4): `held` with reason `preparing` — the words before this turn's (an opening being written, or another supplement) are still
- * being prepared and not yet on the card; this turn's words were not added.
+ * being prepared and not yet on the card; this turn's words were not added. ETP-W1: once on the card they go out by themselves a few
+ * seconds later unless withdrawn — nothing waits for the owner's look — and where the card is is not said (an opening's card comes after
+ * this reply, a supplement's is the card already shown).
  */
 export const ASK_HELD_PREPARING =
-  "你正在问 named 里的那位好友，上一段要发给对方的话还在准备，一会儿会出现在上面的卡片里，主人可以先看一眼，再撤回或立即发送。主人这次说的话没有加进去：等上一段话发出去或者撤回以后，主人想补充就再跟你说一次。用你自己的话简短地告诉主人这些。";
+  "你正在问 named 里的那位好友，上一段要发给对方的话还在准备，准备好后会显示在卡片上，几秒后自己发出去，不等主人确认；主人在这之前可以撤回，也可以立即发送。主人这次说的话没有加进去：等上一段话发出去或者撤回以后，主人想补充就再跟你说一次。用你自己的话简短地告诉主人这些。";
 
 /** One life (§4): `extended` with reason `posted` — this turn's supplement has gone out to the friend (read now, a replay too). */
 export const ASK_EXTENDED_POSTED = "主人这句话已经作为补充带给 named 里的那位好友了。用你自己的话告诉主人已经转告对方（说出对方的名字）。";
@@ -144,10 +146,12 @@ export const ASK_SEVERAL =
  * (the `Agent` in `named`) is asking that friend already; nothing was sent, and the owner can add to it there.
  */
 export const ASK_NOTES_PERSON: Readonly<Record<"started" | "extended" | "busy", string>> = {
-  // (Task R2 D: what happens next said as it is — the words appear on the card above and go out by themselves in a moment; no negative
-  // about sending that a model could turn into "it was not sent".)
+  // (Task R2 D: what happens next said as it is — the words appear on a card and go out by themselves; no negative about sending that a
+  // model could turn into "it was not sent". ETP-W1: a few seconds after they are on the card, unless withdrawn — nothing waits for the
+  // owner's look; and where the card is is not said: it comes after this reply as a rule, but a retried turn answered `started` again may
+  // find it shown already.)
   started:
-    "已经开始办了：你要替主人去问 named 里的那位好友，对方是人，不是 Agent。接下来你会另外写一段要发给对方的话，这段话会出现在上面的卡片里，主人先看一眼，过一会儿会自己发出去，主人也可以撤回或立即发送。现在用你自己的话告诉主人，你这就去问对方（说出对方的名字）；要发的话不写在这条回复里，对方的回答还没有来。",
+    "已经开始办了：你要替主人去问 named 里的那位好友，对方是人，不是 Agent。接下来你会另外写一段要发给对方的话，写好后会显示在卡片上，几秒后自己发出去，不等主人确认；主人在这之前可以撤回，也可以立即发送。现在用你自己的话告诉主人，你这就去问对方（说出对方的名字）；要发的话不写在这条回复里，对方的回答还没有来。",
   extended: "这是给正在问 named 里那位好友的那件事的补充，主人这句话会写进上面卡片的补充里，过一会儿会自己带给对方。用你自己的话告诉主人你会转告对方（说出对方的名字）。",
   busy: "named 里的那个 Agent 已经在替主人问 named 里的那位好友了，这次什么都还没发。用你自己的话告诉主人：那个 Agent 正在问对方（说出两边的名字），想补充什么，可以去跟那个 Agent 说。",
 };
