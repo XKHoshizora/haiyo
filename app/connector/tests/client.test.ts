@@ -1,0 +1,338 @@
+// THE CLIENT'S PROTOCOL (design §4.2; wiring §3; review focus 2) against an in-memory site: authentication, the vendor never started
+// before `run.accepted`, stale offers dropped, a reconnect that keeps a running run's lease, local cancel. (The same client against the
+// REAL hub: app/service/tests/external-e11.test.ts.)
+import assert from "node:assert/strict";
+import { generateKeyPairSync, verify } from "node:crypto";
+import { describe, it } from "node:test";
+import { authMessage, ConnectorClient, SUBPROTOCOL, type Clock } from "../src/protocol/client.ts";
+import type { WsSocket } from "../src/protocol/ws.ts";
+import type { Product, RunEnd, RunHandle, RunInput } from "../src/products/product.ts";
+import { envelope, mcp } from "./helpers.ts";
+
+function manualClock(): Clock & { advance(ms: number): void } {
+  let now = Date.parse("2026-12-08T10:00:00Z");
+  const timers = new Set<{ at: number; fn: () => void }>();
+  return {
+    now: () => now,
+    setTimeout: (fn, ms) => {
+      const t = { at: now + ms, fn };
+      timers.add(t);
+      return t;
+    },
+    clearTimeout: (h) => void timers.delete(h as { at: number; fn: () => void }),
+    advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        const due = [...timers].filter((t) => t.at <= end).sort((a, b) => a.at - b.at)[0];
+        if (!due) break;
+        timers.delete(due);
+        now = Math.max(now, due.at);
+        due.fn();
+      }
+      now = end;
+    },
+  };
+}
+
+/** One in-memory socket: what the client sent (parsed), and the site's side to send and close. */
+class Link implements WsSocket {
+  sent: Array<Record<string, any>> = [];
+  writing = true;
+  answerClose = true;
+  closed = false;
+  private onMsg: Array<(t: string) => void> = [];
+  private onEnd: Array<(c: { code: number; clean: boolean }) => void> = [];
+  send(text: string): boolean {
+    if (!this.writing || this.closed) return false;
+    this.sent.push(JSON.parse(text) as Record<string, any>);
+    return true;
+  }
+  close(code = 1000): void {
+    this.end(code, true);
+  }
+  drop(): void {
+    this.end(1006, false);
+  }
+  stopReading(): void {}
+  resumeReading(): void {}
+  onMessage(fn: (t: string) => void): void {
+    this.onMsg.push(fn);
+  }
+  onClose(fn: (c: { code: number; clean: boolean }) => void): void {
+    this.onEnd.push(fn);
+  }
+  /** The site sends `frame`. */
+  deliver(frame: Record<string, unknown>): void {
+    for (const fn of this.onMsg) fn(JSON.stringify(frame));
+  }
+  end(code: number, clean: boolean): void {
+    if (this.closed) return;
+    this.closed = true;
+    for (const fn of this.onEnd) fn({ code, clean });
+  }
+  types(): string[] {
+    return this.sent.map((f) => f.type as string);
+  }
+}
+
+/** A product that records starts and kills and finishes when told. */
+class Fake implements Product {
+  starts: RunInput[] = [];
+  kills: Array<{ runId: string; why: string }> = [];
+  private ends = new Map<string, (e: RunEnd) => void>();
+  start(run: RunInput): RunHandle {
+    this.starts.push(run);
+    let settle!: (e: RunEnd) => void;
+    const done = new Promise<RunEnd>((r) => (settle = r));
+    this.ends.set(run.runId, settle);
+    return {
+      done,
+      kill: (why) => {
+        this.kills.push({ runId: run.runId, why });
+        settle({ ok: false, code: "cancelled" });
+      },
+    };
+  }
+  finish(runId: string, end: RunEnd): void {
+    this.ends.get(runId)!(end);
+  }
+}
+
+const tick = () => new Promise((r) => setImmediate(r));
+const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+const CONN = "20000000-0000-4000-8000-000000000001";
+
+function setup() {
+  const clock = manualClock();
+  const links: Link[] = [];
+  const product = new Fake();
+  const events: Array<Record<string, unknown>> = [];
+  const client = new ConnectorClient({
+    url: "ws://site.test/api/connector/ws",
+    key: { connectionId: CONN, generation: 1, privateKey },
+    product,
+    version: "1.2.0",
+    clock,
+    open: async (_url, protocol) => {
+      assert.equal(protocol, SUBPROTOCOL);
+      const l = new Link();
+      links.push(l);
+      return l;
+    },
+    onEvent: (e) => events.push(e),
+  });
+  return { clock, links, product, events, client };
+}
+
+/** hello → auth → ready on link `l`; checks the auth frame's signature. */
+async function handshake(l: Link, clock: Clock, socketSeq: number): Promise<void> {
+  l.deliver({ type: "hello", nonce: `nonce-${socketSeq}`, serverTime: new Date(clock.now()).toISOString(), minVersion: "1.2.0" });
+  const auth = l.sent.find((f) => f.type === "auth")!;
+  assert.ok(auth, "auth sent");
+  assert.equal(auth.connectionId, CONN);
+  assert.equal(auth.generation, 1);
+  assert.ok(verify(null, authMessage(`nonce-${socketSeq}`, CONN, 1), publicKey, Buffer.from(auth.sig as string, "base64")));
+  assert.deepEqual(auth.capabilities, { slots: 2, sessions: false });
+  l.deliver({ type: "ready", socketSeq, agents: [] });
+  await tick();
+}
+const offer = (clock: Clock, n: number, o: { attempt?: number; generation?: number; deadlineMs?: number } = {}) => ({
+  type: "run.offer",
+  offerId: `30000000-0000-4000-8000-00000000000${n}`,
+  runId: `40000000-0000-4000-8000-00000000000${n}`,
+  attempt: o.attempt ?? 1,
+  generation: o.generation ?? 1,
+  deadline: new Date(clock.now() + (o.deadlineMs ?? 60_000)).toISOString(),
+  envelope: envelope(),
+  mcp: mcp(),
+});
+
+describe("the client", () => {
+  it("authenticates by signing the hello's nonce, then heartbeats at once (no runs)", async () => {
+    const { client, links, clock } = setup();
+    await client.start();
+    await handshake(links[0]!, clock, 7);
+    assert.equal(client.socketSeq, 7);
+    assert.ok(client.ready);
+    assert.deepEqual(links[0]!.sent.at(-1), { type: "heartbeat", runs: [] });
+    client.stop();
+  });
+
+  it("NEVER starts the product before run.accepted: an offer is accepted (with its offer, run and attempt), the product starts only on run.accepted", async () => {
+    const { client, links, clock, product } = setup();
+    await client.start();
+    const l = links[0]!;
+    await handshake(l, clock, 1);
+    const o = offer(clock, 1);
+    l.deliver(o);
+    await tick();
+    assert.deepEqual(l.sent.at(-1), { type: "run.accept", offerId: o.offerId, runId: o.runId, attempt: 1 });
+    clock.advance(20_000);
+    await tick();
+    assert.equal(product.starts.length, 0, "not before run.accepted");
+    // A run.accepted for an offer this client never accepted starts nothing.
+    l.deliver({ type: "run.accepted", offerId: "30000000-0000-4000-8000-000000000099", leaseUntil: new Date(clock.now() + 45_000).toISOString() });
+    await tick();
+    assert.equal(product.starts.length, 0);
+    l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: new Date(clock.now() + 45_000).toISOString() });
+    await tick();
+    assert.equal(product.starts.length, 1);
+    assert.equal(product.starts[0]!.runId, o.runId);
+    assert.deepEqual(product.starts[0]!.envelope, o.envelope);
+    // Answered with its fences.
+    product.finish(o.runId, { ok: true, text: "ANSWER", truncated: false });
+    await tick();
+    assert.deepEqual(l.sent.at(-1), { type: "run.result", offerId: o.offerId, runId: o.runId, attempt: 1, text: "ANSWER", truncated: false });
+    // A second run.accepted of the same offer starts nothing again.
+    l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: new Date(clock.now() + 45_000).toISOString() });
+    await tick();
+    assert.equal(product.starts.length, 1);
+    client.stop();
+  });
+
+  it("drops a stale offer: another generation, a past deadline, an attempt not newer than one seen, a run it is running — none accepted", async () => {
+    const { client, links, clock, product } = setup();
+    await client.start();
+    const l = links[0]!;
+    await handshake(l, clock, 1);
+    const accepts = () => l.sent.filter((f) => f.type === "run.accept").length;
+    l.deliver(offer(clock, 1, { generation: 2 }));
+    l.deliver(offer(clock, 2, { deadlineMs: -1_000 }));
+    l.deliver({ ...offer(clock, 3), offerId: "not an id" });
+    await tick();
+    assert.equal(accepts(), 0);
+    const o = offer(clock, 4, { attempt: 3 });
+    l.deliver(o);
+    await tick();
+    assert.equal(accepts(), 1);
+    l.deliver({ ...offer(clock, 4, { attempt: 2 }), offerId: "30000000-0000-4000-8000-000000000044" });
+    await tick();
+    assert.equal(accepts(), 1, "an older attempt of a run seen");
+    l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: "x" });
+    await tick();
+    assert.equal(product.starts.length, 1);
+    l.deliver({ ...offer(clock, 4, { attempt: 4 }), offerId: "30000000-0000-4000-8000-000000000045" });
+    await tick();
+    assert.equal(accepts(), 1, "a run running here is never accepted twice");
+    client.stop();
+  });
+
+  it("a reconnect keeps a running run's lease: the new socket's first frame after auth is a heartbeat naming the run; the product is not killed; an answer finished meanwhile is sent only once the ack moved it", async () => {
+    const { client, links, clock, product, events } = setup();
+    await client.start();
+    const a = links[0]!;
+    await handshake(a, clock, 1);
+    const o = offer(clock, 1);
+    a.deliver(o);
+    await tick();
+    a.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: "x" });
+    await tick();
+    a.drop();
+    await tick();
+    product.finish(o.runId, { ok: true, text: "DONE-WHILE-AWAY", truncated: false });
+    await tick();
+    assert.ok(events.some((e) => e.type === "result_held"));
+    clock.advance(1_300);
+    await tick();
+    const b = links[1]!;
+    assert.ok(b, "reconnected (1 s ±20 %)");
+    await handshake(b, clock, 2);
+    const afterAuth = b.sent.slice(b.sent.findIndex((f) => f.type === "auth") + 1);
+    assert.deepEqual(afterAuth[0], { type: "heartbeat", runs: [{ offerId: o.offerId, runId: o.runId, attempt: 1 }] });
+    assert.equal(product.kills.length, 0);
+    assert.ok(!b.types().includes("run.result"), "not before the ack moved it");
+    b.deliver({ type: "heartbeat.ack", runs: [{ offerId: o.offerId, leaseUntil: "x" }], stale: [] });
+    await tick();
+    assert.deepEqual(b.sent.at(-1), { type: "run.result", offerId: o.offerId, runId: o.runId, attempt: 1, text: "DONE-WHILE-AWAY", truncated: false });
+    client.stop();
+  });
+
+  it("run.cancel and run.stale kill the product; an ack naming it stale kills it; no ack for 30 s kills it and replaces the socket", async () => {
+    const { client, links, clock, product } = setup();
+    await client.start();
+    const l = links[0]!;
+    await handshake(l, clock, 1);
+    const run = async (n: number) => {
+      const o = offer(clock, n);
+      l.deliver(o);
+      await tick();
+      l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: "x" });
+      await tick();
+      return o;
+    };
+    const o1 = await run(1);
+    l.deliver({ type: "run.cancel", offerId: o1.offerId, reason: "timeout" });
+    await tick();
+    assert.deepEqual(product.kills.at(-1), { runId: o1.runId, why: "cancel" });
+    const o2 = await run(2);
+    l.deliver({ type: "run.stale", offerId: o2.offerId });
+    await tick();
+    assert.deepEqual(product.kills.at(-1), { runId: o2.runId, why: "stale" });
+    const o3 = await run(3);
+    l.deliver({ type: "heartbeat.ack", runs: [], stale: [o3.offerId] });
+    await tick();
+    assert.deepEqual(product.kills.at(-1), { runId: o3.runId, why: "stale" });
+    // Nothing is said for a killed run: no result, no failure.
+    assert.ok(!l.types().includes("run.result") && !l.types().includes("run.failed"));
+    const o4 = await run(4);
+    l.deliver({ type: "heartbeat.ack", runs: [{ offerId: o4.offerId, leaseUntil: "x" }], stale: [] });
+    clock.advance(30_500);
+    await tick();
+    assert.equal(product.kills.length, 3, "30 s is not yet over 30 s");
+    clock.advance(1_000);
+    await tick();
+    assert.deepEqual(product.kills.at(-1), { runId: o4.runId, why: "lost" });
+    assert.ok(l.closed, "the socket given up");
+    client.stop();
+  });
+
+  it("a product failure is reported with its code and fences; a cancelled end says nothing", async () => {
+    const { client, links, clock, product } = setup();
+    await client.start();
+    const l = links[0]!;
+    await handshake(l, clock, 1);
+    const o = offer(clock, 1);
+    l.deliver(o);
+    await tick();
+    l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: "x" });
+    await tick();
+    product.finish(o.runId, { ok: false, code: "self_check_failed" });
+    await tick();
+    assert.deepEqual(l.sent.at(-1), { type: "run.failed", offerId: o.offerId, runId: o.runId, attempt: 1, code: "self_check_failed" });
+    client.stop();
+  });
+
+  it("4409 (another window took over): the product is killed and the client stops for good — no reconnect", async () => {
+    const { client, links, clock, product, events } = setup();
+    await client.start();
+    const l = links[0]!;
+    await handshake(l, clock, 1);
+    const o = offer(clock, 1);
+    l.deliver(o);
+    await tick();
+    l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: "x" });
+    await tick();
+    l.end(4409, true);
+    await tick();
+    assert.equal(product.kills.length, 1);
+    clock.advance(120_000);
+    await tick();
+    assert.equal(links.length, 1);
+    assert.ok(client.stopped);
+    assert.ok(events.some((e) => e.type === "stopped" && e.code === 4409));
+  });
+
+  it("stop() kills every running product", async () => {
+    const { client, links, clock, product } = setup();
+    await client.start();
+    const l = links[0]!;
+    await handshake(l, clock, 1);
+    const o = offer(clock, 1);
+    l.deliver(o);
+    await tick();
+    l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: "x" });
+    await tick();
+    client.stop();
+    assert.equal(product.kills.length, 1);
+  });
+});
