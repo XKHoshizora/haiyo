@@ -1,13 +1,14 @@
 import pg from "pg";
 import { describe, expect, it } from "vitest";
 import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
-import type { IssueToken, RenderRun } from "../../src/agents/external/contracts.ts";
+import { setHubControl, type IssueToken, type RenderRun } from "../../src/agents/external/contracts.ts";
 import { ExternalHub, renderRun, runTokenIssuer, runToolsPassage, type HubDeps, type Session } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
 import { fenceRun, parseLedger } from "../../src/agents/external/tokens.ts";
 import { WAITING_HEAD, waitingPassage } from "../../src/agents/external/view.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
-import { createAgentPort } from "../../src/agents/port-impl.ts";
+import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts";
+import { stopRun } from "../../src/agents/runs.ts";
 import { NO_TOOLS } from "../../src/agents/runtime/prompt.ts";
 import type { RunTicket } from "../../src/agents/runtime/port.ts";
 import type { Config } from "../../src/config.ts";
@@ -33,8 +34,13 @@ function hubWith(o: Partial<Pick<HubDeps, "render" | "runToken">> = {}): Externa
   const config = { ...app.deps.config, external: seam } as Config & { external: typeof seam };
   const { conversations, reads } = app.deps;
   const port = createAgentPort({ db: app.deps.db, config, blobs: app.deps.blobs, realtime: app.realtime, conversations, reads, log: quiet });
+  lastPort = port;
+  lastConfig = config;
   return new ExternalHub({ db: app.deps.db, config, port, log: quiet, ...o });
 }
+/** The port and configuration of the hub `hubWith` made last. */
+let lastPort: DbAgentPort;
+let lastConfig: Config;
 
 let n = 0;
 const person = (): Promise<Actor> => signUp(app, `exad${++n}x${Math.floor(Math.random() * 1e6)}`);
@@ -265,6 +271,65 @@ describe("「今天谁找过我？」 (design §2.6; review 2026-12-07 #19): the
     expect(tight).not.toContain("MIDDLE");
     expect(tight).not.toContain("OLDEST");
     expect(waitingPassage(groups, 1)).toBeNull();
+  });
+});
+
+describe("停止 on an external run (review 2026-12-07 #24)", () => {
+  async function accepted(): Promise<{ hub: ExternalHub; s: Fake; run: RunTicket; owner: Actor; offerId: string }> {
+    const hub = hubWith();
+    const { run, connection, owner } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const offerId = offerIn(s)!.offerId as string;
+    await hub.accept(s, { offerId });
+    expect((await rowOf(run.id)).status).toBe("running");
+    return { hub, s, run, owner, offerId };
+  }
+  const messagesOf = async (run: RunTicket): Promise<number> =>
+    (await fresh("select 1 from messages where conversation_id = $1 and sender_id = $2", [run.conversationId, run.agentId])).length;
+
+  it("the owner stops it: ended stopped under its locks (never failed, never tried again), its product told run.cancel {stopped}; an answer after that is stale and posts nothing", async () => {
+    const { hub, s, run, offerId } = await accepted();
+    setHubControl(hub);
+    try {
+      const out = await db.tx((t) => stopRun(t, run.ownerId, run.conversationId, run.id, lastConfig));
+      expect(out.running).toBe(true);
+      expect(await lastPort.stopExternalRun(run.id)).toBe(true);
+      expect(await rowOf(run.id)).toMatchObject({ status: "stopped", error: null });
+      await expect.poll(() => s.frames.some((f) => f.type === "run.cancel" && f.offerId === offerId && f.reason === "stopped")).toBe(true);
+      await hub.result(s, { offerId }, "LATE-ANSWER 来不及了");
+      expect(s.frames.at(-1)).toEqual({ type: "run.stale", offerId });
+      expect(await messagesOf(run)).toBe(0);
+      expect((await fresh("select 1 from agent_runs where agent_id = $1 and status = 'queued'", [run.agentId])).length).toBe(0);
+    } finally {
+      setHubControl(null, hub);
+    }
+  });
+
+  it("an answer that arrives after 停止 was asked but before the run was ended is not posted either: the post is fenced on the stop", async () => {
+    const { hub, s, run, offerId } = await accepted();
+    await db.tx((t) => stopRun(t, run.ownerId, run.conversationId, run.id, lastConfig));
+    await hub.result(s, { offerId }, "RACING-ANSWER 正好答完");
+    expect(await messagesOf(run)).toBe(0);
+    expect(s.frames.at(-1)).toEqual({ type: "run.stale", offerId });
+    expect(await lastPort.stopExternalRun(run.id)).toBe(true);
+    expect(await rowOf(run.id)).toMatchObject({ status: "stopped", error: null });
+  });
+
+  it("an in-site run is none of its business: null, nothing changed", async () => {
+    hubWith();
+    const owner = await person();
+    const made = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
+    const id = (
+      await db.query<{ id: string }>(
+        `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, lane, caller_id, call_seqs, covers_seq, triggered_by)
+         values ('reply', $1, $2, $3, 'queued', 'own', $3, '{}', 0, 'human') returning id`,
+        [made.conversationId, made.id, owner.id],
+      )
+    ).rows[0]!.id;
+    expect(await lastPort.stopExternalRun(id)).toBeNull();
+    expect((await rowOf(id)).status).toBe("queued");
   });
 });
 

@@ -95,8 +95,10 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
         // This process's worker stops it within 50 ms; a later attempt of it ends stopped (the stop is kept in its row).
         // A run nobody here is working on (another instance's, or one left by a process that is gone) would never read
         // the flag: it is released now, as recovery would end it.
+        // An external Agent's run is nobody's here either, but it is not lost: its product is told to stop and the run ends stopped
+        // (port-impl.ts `stopExternalRun`; null: no external run).
         if (app.agentWorker.isWorking(req.params.runId)) app.agentPort.stopAsked(req.params.runId);
-        else await app.agentPort.releaseRun(req.params.runId);
+        else if ((await app.agentPort.stopExternalRun(req.params.runId)) === null) await app.agentPort.releaseRun(req.params.runId);
       }
       return { ok: true as const };
     },

@@ -54,6 +54,7 @@ import {
 import { maxCallsOf } from "./replay.ts";
 import { asksOf, isTestTurn, leaveAsks, type Ask, type ExternalStanding, type WithExternal, type WithStanding } from "./external/authority.ts";
 import { profileOf, type ExternalProfile } from "./external/profile.ts";
+import { hubControl } from "./external/contracts.ts";
 import { earlierPage } from "./external/earlier.ts";
 import type { Product } from "./external/kind.ts";
 import type { ReadMore } from "../mcp/server.ts";
@@ -3985,6 +3986,11 @@ export class DbAgentPort implements AgentPort {
     fence: (t: Tx) => Promise<boolean>,
     endAs?: (outcome: "posted" | "refused" | "empty") => RunEnd,
   ): Promise<"posted" | "refused" | "empty" | "stale"> {
+    // (Review 2026-12-07 #24) 停止 fences the post: once its owner asked the run to stop (`stop_asked`, kept in its row by runs.ts
+    // `stopRun`), nothing of it is posted any more — an answer that raced the stop is stale, as one after the run's end is. Read where
+    // the caller's fence is read: under the run's row lock, before any write.
+    const holds = fence;
+    fence = async (t) => (await holds(t)) && (await t.query("select 1 from agent_runs where id = $1 and stop_asked", [run.id])).rowCount === 0;
     const head = (
       await this.deps.db.query<{ errand_id: string | null; errand_step: ErrandStep | null; test: boolean }>(
         `select errand_id, errand_step, exists (select 1 from external_run_asks k where k.run_id = agent_runs.id and k.kind = 'owner_test') as test
@@ -4483,6 +4489,25 @@ export class DbAgentPort implements AgentPort {
     const flags = this.flags.get(run.id);
     this.flags.delete(run.id);
     if (recorded) await this.afterRecorded(run, recorded, { leftOut: flags?.leftOut ?? null, social: flags !== undefined ? flags.place === "social" : recorded.social === true });
+  }
+
+  /**
+   * (Review 2026-12-07 #24) 停止 of a RUNNING external run, after runs.ts `stopRun` kept the stop in its row: the in-site worker never
+   * holds such a run, so there is nobody to read the flag — the run is ended `stopped` here, under the end's own locks (never "lost":
+   * no failure line, nothing tried again), and its product is told to stop on its socket (`run.cancel {stopped}`, when a hub is wired
+   * and the socket is this process's; elsewhere its next renewal or result is answered stale). Null when `runId` is no external run
+   * (the caller goes on as for any run); false when it was no longer running.
+   */
+  async stopExternalRun(runId: string): Promise<boolean | null> {
+    const { rows } = await this.deps.db.query<{ agent_id: string; owner_id: string; conversation_id: string }>(
+      "select agent_id, owner_id, conversation_id from agent_runs where id = $1 and producer = 'external' and purpose = 'reply'",
+      [runId],
+    );
+    const r = rows[0];
+    if (!r) return null;
+    // Told first: the row still names its offer whatever the end writes.
+    hubControl()?.cancel(runId, "stopped");
+    return this.endExternalRun({ id: runId, agentId: r.agent_id, ownerId: r.owner_id, conversationId: r.conversation_id }, { status: "stopped" }, "running");
   }
 
   /**

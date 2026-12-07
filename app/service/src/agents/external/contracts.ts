@@ -140,9 +140,10 @@ export interface RunMcp {
 }
 /**
  * Why a running run's product is told to stop: its reply time is over, its lease was lost (sweep.ts), its owner said something new in
- * the errand it is working on (E1: the step is re-planned), or its connection was revoked (断开, a re-pair, a deleted Agent).
+ * the errand it is working on (E1: the step is re-planned), its connection was revoked (断开, a re-pair, a deleted Agent), or its owner
+ * pressed 停止 (`stopped`).
  */
-export type CancelReason = "timeout" | "lost" | "interjection" | "revoked";
+export type CancelReason = "timeout" | "lost" | "interjection" | "revoked" | "stopped";
 export interface RunCancelFrame {
   type: "run.cancel";
   offerId: string;

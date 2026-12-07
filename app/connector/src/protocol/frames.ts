@@ -45,7 +45,7 @@ export interface RunOffer {
 }
 
 /** contracts.ts `CancelReason`. */
-export type CancelReason = "timeout" | "lost" | "interjection" | "revoked";
+export type CancelReason = "timeout" | "lost" | "interjection" | "revoked" | "stopped";
 
 /** Close codes (socket.ts `CONNECTOR_CLOSE`, contracts.ts `CLOSE_REVOKED`). */
 export const CLOSE = { unauthenticated: 4401, replaced: 4409, upgradeRequired: 4426, shutdown: 1001 } as const;
