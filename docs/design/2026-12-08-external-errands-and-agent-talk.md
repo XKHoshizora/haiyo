@@ -130,7 +130,13 @@ stays `unavailable`, not a 留言. Offline at the ask → `unavailable`; mid-thr
 
 ## 7. Open unknowns
 
-U1 F1's and F2's readings are confirmed by A1's and A2's first tests. U2 whether a multi-page final (`pagedReportPlan`) of an external Agent
-is offered page by page as separate launches — A4 asserts a one-page final only. U3 whether `external_run_asks`' trigger admits a `key`
+U1 F1's and F2's readings are confirmed by A1's and A2's first tests (red before: an unrouted answer queued nothing at its post; an
+offered, never-accepted turn was stamped `waiting`). U2 whether a multi-page final (`pagedReportPlan`) of an external Agent is offered
+page by page as separate launches — A4 shows a ONE-page final of an external Y offered, posted and written; multi-page is not run.
+
+**As built (slice A, gate closed):** A1 `7f07e7f2`, A2 `856d955b` (the 留言 rule is for INCOMING errands: `authority.ts incomingErrands`;
+an external initiator's late report keeps §2.3's 留言, which authority-runs re-review #7 pins), A3 `fead15ea` (the gate read through an
+optional `externalTakesErrands` that tests lift), A4 `ff9f0f94` (also: Y's report refused at admission ends `failed no_quota` as in-site,
+never through `admissionRefused`), A5 `8a94d08d`, A6 `e0c74170`, A7 `1dc19f79`. U3 whether `external_run_asks`' trigger admits a `key`
 row on a lane-`own` run (slice C only). U4 `online` is per process: A3's check is exact on one instance only (the wiring notes it). U5
 Claude Code's answers to an errand's instruction turn and their cost (E-ERR R1–R2). U6 friend chat's shape when `lane/afriends` merges.
