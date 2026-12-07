@@ -73,16 +73,16 @@ describe("while a picture is drawn", () => {
     expect(drawing.options).toMatchObject({ showHeader: false, showPill: false });
     expect(drawing.options.onRetry).toBeUndefined();
     expect(drawing.options.onRegenerate).toBeUndefined();
-    // Its words in the page's language: the one seen (its frame's, as the drawing fails) and the rest.
-    expect(drawing.options.labels).toEqual({ creating: "正在画图…", waiting: "正在画图…", ready: "画好了", failed: "没画成", regenerate: "重画", again: "" });
-    expect(drawing.options.alt).toBe("图片");
+    // Its words: the component's own Chinese (the page's language), but for the page's 没画成 and its name 图片; it announces nothing.
+    expect(drawing.options.labels).toEqual({ failed: "没画成" });
+    expect(drawing.options).toMatchObject({ alt: "图片", announce: false });
     // A square at a picture's size, above the bubble — where the stored reply has its picture; the loader takes the box's shape.
     expect(box().style.width).toBe("280px");
     expect(box().querySelector(".picture-frame").style.aspectRatio).toBe("280 / 280");
     expect(box().querySelector(".picture-loader").style.getPropertyValue("--ail-aspect")).toBe("280 / 280");
     expect(box().compareDocumentPosition(bubble().querySelector(".msg-foot")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // The box is hidden from assistive technology as it always was; its stage is the reply's status line, with a picture being made's icon.
-    expect(box().getAttribute("aria-hidden")).toBe("true");
+    expect(box().querySelector(".picture-loader").getAttribute("aria-hidden")).toBe("true");
     expect(stage()).toBe("正在画图… 一般十几秒到半分钟");
     expect(list().querySelector(".picture-stage .ati-root").dataset.icon).toBe("write");
     // The box and its line are the one sign of the wait (round 5, the owner): no typing bubble under them; 停止生成 stays.
@@ -92,7 +92,7 @@ describe("while a picture is drawn", () => {
     expect(stage()).toBe("比平时久一点，还在画");
     expect(list().querySelector(".picture-stage .ati-root").dataset.label).toBe("比平时久一点，还在画");
     // The drawing is over and the run does not say `picture` (the run's push says no tool runs: the model writes again): no stage any
-    // more; the loader is told it failed (its dots fall back, 没画成) and the box stays — the failed card, read in place as 图片没画成.
+    // more; the loader is told it failed (its dots fall back, 没画成) and the box stays — the failed card, read in place by its own name.
     await runPush(transport, { activity: null });
     expect(stage()).toBeNull();
     expect(told(drawing)).toEqual(["start", "fail"]);
@@ -100,7 +100,7 @@ describe("while a picture is drawn", () => {
     await elapse(60_000);
     expect(box()).not.toBeNull();
     expect(box().hasAttribute("data-failed")).toBe(true);
-    expect([box().getAttribute("role"), box().getAttribute("aria-label"), box().getAttribute("aria-hidden")]).toEqual(["img", "图片没画成", null]);
+    expect(box().querySelector(".picture-loader").getAttribute("aria-hidden")).toBeNull();
     expect(box().style.width).toBe("280px");
     expect(drawing.destroyed).toBe(false);
     // The reply lands with its picture anyway: it takes the box's place and shape until it is decoded, a loader of its own over it (the
@@ -239,7 +239,7 @@ describe("while a picture is drawn", () => {
     await openChat([...BASE, wire(A1, 3, AG1, "这张没画成，换个说法再让我画吧。", { pictureNote: { status: "not_made" }, pictureFailed: true })]);
     const card = stored(3).querySelector("figure.picture-wait");
     expect(card).not.toBeNull();
-    expect([card.getAttribute("role"), card.getAttribute("aria-label")]).toEqual(["img", "图片没画成"]);
+    expect(card.querySelector(".picture-loader").getAttribute("aria-hidden")).toBeNull();
     // The waiting box's size (no picture's own shape to take), the card a loader told to fail as it was made.
     expect(card.style.width).toBe("280px");
     expect(card.querySelector(".picture-frame").style.aspectRatio).toBe("280 / 280");

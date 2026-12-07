@@ -8,25 +8,24 @@
 import React, { useEffect, useState } from "react";
 import { PictureLoader } from "./AiImageLoader.jsx";
 import { TypingStatus } from "./AiTypingIndicator.jsx";
-import { PICTURE_FAILED_LINE, waitBoxSize } from "./pictureTiming.js";
+import { waitBoxSize } from "./pictureTiming.js";
 import { useGrowOnSize } from "./useGrowOnSize.js";
 
 /**
  * The box of a picture being drawn, where it will land (StreamBubble: above the reply's words, as the stored reply has its picture): the
  * site picture's shape at a picture's size (ui/pictureTiming.js `waitBoxSize`), the loader of drawing `drawKey` in it, and under it
  * `status` — the drawing's stage (`{ label, icon }`, as the reply's status line). `failed`: the drawing ended without a picture — the
- * failed card, in the same box (also a stored reply's, pages/Messages.jsx): read in place as 图片没画成, while a box that waits is
- * hidden from assistive technology (its stage line says it).
+ * failed card, in the same box (also a stored reply's, pages/Messages.jsx): read in place by the loader's own name (图片。没画成), while a
+ * box that waits is hidden from assistive technology (its stage line says it).
  */
 export function PictureWaitBox({ drawKey, status = null, failed = false }) {
   const [size] = useState(() => waitBoxSize(window.innerWidth));
   // (It came after the list was laid out: a list at its newest message stays there.)
   useGrowOnSize(size.width, size.height);
   const aspect = `${size.width} / ${size.height}`;
-  const read = failed ? { role: "img", "aria-label": PICTURE_FAILED_LINE } : { "aria-hidden": "true" };
   return (
     <>
-      <figure className="attachment-image picture-wait" {...read} data-failed={failed ? "" : undefined} style={{ width: size.width }}>
+      <figure className="attachment-image picture-wait" data-failed={failed ? "" : undefined} style={{ width: size.width }}>
         <div className="picture-frame" style={{ aspectRatio: aspect }}>
           <PictureLoader drawKey={drawKey} aspect={aspect} failed={failed} />
         </div>

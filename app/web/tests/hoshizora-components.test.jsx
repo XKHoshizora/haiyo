@@ -9,7 +9,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import React, { StrictMode } from "react";
 import { act, cleanup, render } from "@testing-library/react";
 
-vi.unmock("../src/vendor/hoshizora-design/index.js");
+vi.unmock("../src/vendor/hoshizora-design/ai-image-loader.mjs");
+vi.unmock("../src/vendor/hoshizora-design/ai-typing-indicator.mjs");
 
 /** The wrappers over the real components (the page's own modules were loaded with the stand-ins: loaded again here). */
 let TypingStatus;
@@ -66,6 +67,8 @@ const context = () =>
 beforeEach(() => {
   observers = [];
   reduced = false;
+  // (The page's language, as index.html says it: the components take their Chinese from it.)
+  document.documentElement.lang = "zh-CN";
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame", "performance", "Date"] });
   vi.stubGlobal("IntersectionObserver", FakeIntersectionObserver);
   vi.stubGlobal("ResizeObserver", FakeResizeObserver);
@@ -102,9 +105,12 @@ describe("the status line (AiTypingIndicator)", () => {
     expect(root.style.fontSize).toBe("16px");
     expect(root.querySelector(".ati-text.ati-shimmer").textContent).toBe("正在上网查找…");
     expect(root.querySelector(".ati-lens")).not.toBeNull();
-    // Its own live region is inside a hidden host: the line is read in place, never announced (the stored reply is, ChatView).
+    // It announces nothing (no live region of its own: the stored reply is announced, ChatView); unannounced it is a named image, so it
+    // is hidden and the line is read in place, as plain words.
     expect(container.querySelector(".typing-host").getAttribute("aria-hidden")).toBe("true");
-    expect(root.getAttribute("role")).toBe("status");
+    expect(root.getAttribute("role")).toBe("img");
+    expect(root.getAttribute("aria-live")).toBeNull();
+    expect(root.querySelector(".ati-status-text")).toBeNull();
     expect(container.querySelector(".typing-status > .sr-only").textContent).toBe("正在上网查找…");
     // One phrase and no elapsed time: it runs no timer of its own.
     expect(pending()).toBe(0);
@@ -181,7 +187,9 @@ describe("a picture being drawn (AiImageLoader)", () => {
     // Nothing of the component's English: its words, its name and its status are the page's.
     const words = [slot.textContent, ...[...slot.querySelectorAll("[aria-label]")].map((n) => n.getAttribute("aria-label"))].join(" ");
     expect(words).not.toMatch(/[A-Za-z]/);
-    expect(card.getAttribute("aria-label")).toBe("图片. 正在画图…");
+    // (The component's own Chinese, the page's language: its waiting name; it makes no live region of its own.)
+    expect(card.getAttribute("aria-label")).toBe("图片。生成中");
+    expect(slot.querySelector('[role="status"]')).toBeNull();
   });
 
   it("frames while it waits on screen; none off screen; none once it is gone", async () => {

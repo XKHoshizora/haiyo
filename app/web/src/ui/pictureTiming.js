@@ -28,9 +28,9 @@ export const PICTURE_WATCHED_MS = 300;
  */
 export const PICTURE_USUAL_MS = 30_000;
 
-/** What a reply says while its tool draws a picture (pages/AgentChatBits.jsx), and what the drawing's loader is called (ui/AiImageLoader.jsx). */
+/** What a reply says while its tool draws a picture (pages/AgentChatBits.jsx). */
 export const DRAWING_LINE = "正在画图…";
-/** What a failed card is read as (ui/PictureWait.jsx), and what is announced of a reply that carries one (pages/ChatView.jsx). */
+/** What is announced of a reply that carries a failed card (pages/ChatView.jsx). */
 export const PICTURE_FAILED_LINE = "图片没画成";
 
 /** Which line the box says after `elapsedMs` of drawing: `usual` (正在画图… and how long it usually takes), then `long`. */

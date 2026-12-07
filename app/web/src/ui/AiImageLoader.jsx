@@ -10,19 +10,20 @@
 // begin in its failed state, so its last moment plays — the dots, still on the ground, settle in 0.8 s and 没画成 fades in — once, as
 // the card is made; it never plays again (scrolled away and back it stays as it was).
 // It is only the waiting, the arrival and the failure: its card has no header, no progress, no buttons (no retry or regenerate is given
-// to it), and is hidden from assistive technology — the page's own lines and the box's name say what happens. Its shape is its box's
-// (`aspect`, as CSS writes a ratio; the component's `--ail-aspect`), its width the box's (`--ail-max-width` none).
+// to it). It announces nothing (`announce: false`: the page announces the reply once, pages/ChatView.jsx); while it waits it is hidden
+// from assistive technology (the line under it says what happens), and once failed it is read in place by its own name (图片。没画成).
+// Its words are the component's own Chinese — the page's language (`locale`: the document's `lang`, index.html; named, since a card is
+// made before it is placed, where no ancestor's `lang` can be read) — but for `failed`, the page's
+// 没画成 (the 画图 the page says everywhere, where the component says 生成失败), and its `alt`, 图片. Its theme is the page's (index.html
+// pins `light`). Its shape is its box's (`aspect`, as CSS writes a ratio; the component's `--ail-aspect`), its width the box's
+// (`--ail-max-width` none).
 // The component itself keeps its frames to the screen: none while its card is off screen or the tab hidden, none once it has settled, a
 // still cloud under reduced motion (it reads the same media query as the page).
 import React, { useLayoutEffect, useRef } from "react";
-import { AiImageLoader } from "../vendor/hoshizora-design/index.js";
-import { DRAWING_LINE } from "./pictureTiming.js";
+import { AiImageLoader } from "../vendor/hoshizora-design/ai-image-loader.mjs";
 
-/**
- * What the loader would say, in the page's language. Only `failed` is ever seen — in its frame, as the drawing ends without a picture; the
- * rest is the hidden card's accessible name and status (`regenerate` and `again` belong to the retry it is never given).
- */
-const LABELS = { creating: DRAWING_LINE, waiting: DRAWING_LINE, ready: "画好了", failed: "没画成", regenerate: "重画", again: "" };
+/** What the page says where the component would say otherwise (above): only these; the rest is the component's own Chinese. */
+const LABELS = { failed: "没画成" };
 const ALT = "图片";
 
 /** The loaders by drawing: `{ node, loader, task, owner, done, failed, settled }` (`node`: the element the card lives in, moved from box to box). */
@@ -37,6 +38,8 @@ function make() {
   entry.loader = new AiImageLoader(entry.node, {
     showHeader: false,
     showPill: false,
+    announce: false,
+    locale: document.documentElement.lang || undefined,
     alt: ALT,
     labels: LABELS,
     onComplete: settle,
@@ -116,5 +119,5 @@ export function PictureLoader({ drawKey, aspect, result = null, failed = false, 
   useLayoutEffect(() => {
     if (result) holding.current?.task.resolve(result);
   }, [result, drawKey]);
-  return <div ref={slot} className="picture-loader" aria-hidden="true" style={{ "--ail-aspect": aspect, "--ail-max-width": "none" }} />;
+  return <div ref={slot} className="picture-loader" aria-hidden={failed ? undefined : "true"} style={{ "--ail-aspect": aspect, "--ail-max-width": "none" }} />;
 }

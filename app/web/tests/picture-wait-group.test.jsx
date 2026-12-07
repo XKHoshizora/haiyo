@@ -127,7 +127,7 @@ describe("a picture drawn in a group", () => {
     await openGroup([...BASE, wire(G1, 3, OAG, "这张没画成。", { pictureFailed: true })]);
     const card = stored(3).querySelector("figure.picture-wait[data-failed]");
     expect(card).not.toBeNull();
-    expect(card.getAttribute("aria-label")).toBe("图片没画成");
+    expect(card.querySelector(".picture-loader").getAttribute("aria-hidden")).toBeNull();
     expect(stored(3).querySelector(".msg-picture-note")).toBeNull();
     expect(told(loaders[0])).toEqual(["start", "fail"]);
     expect(card.querySelector("button")).toBeNull();
