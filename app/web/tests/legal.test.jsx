@@ -63,7 +63,7 @@ describe("the documents' versions", () => {
   });
 
   it("the privacy policy's version was raised for the errands' check (plan W7, T35): everyone agrees again; the terms' stays", () => {
-    expect(LEGAL_VERSIONS.privacy).toBe("2026-11-29.1");
+    expect(LEGAL_VERSIONS.privacy).toBe("2026-12-07.1");
     expect(LEGAL_VERSIONS.terms).toBe("2026-11-23.2");
   });
 });
