@@ -125,7 +125,8 @@ async function connected(scenario: Parameters<typeof fakeClaude>[0]) {
     return v.json?.claim ? v.json : null;
   });
   // The same six digits on both screens (the connector prints them in its one sentence; the code itself is never printed).
-  expect(pc.printed.join("\n")).toContain(view.claim.check);
+  // The claim commits on the server before the connector receives its HTTP response and prints the line, so wait for it.
+  await until("the connector's check digits", () => pc.printed.some((l) => l.includes(view.claim.check)));
   expect(pc.printed.join("\n")).not.toContain(made.json.code);
   const ok = await call(owner, "POST", `/api/external/pairings/${made.json.code}/confirm`, { check: view.claim.check });
   expect(ok.status).toBe(200);
