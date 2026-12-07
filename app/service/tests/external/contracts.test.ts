@@ -68,8 +68,8 @@ describe("the connector's two pairing requests", () => {
 });
 
 describe("forms come from the site, by (product, billing)", () => {
-  it("Claude Code on a subscription is owner_only; nothing else is offered in v1", () => {
-    expect(formOf("claude_code", "subscription")).toBe("owner_only");
+  it("Claude Code on a subscription is full (the E1 addendum, 2026-12-07); nothing else is offered in v1 — key mode neither", () => {
+    expect(formOf("claude_code", "subscription")).toBe("full");
     expect(formOf("claude_code", "key")).toBeNull();
     for (const p of PRODUCTS) if (p !== "claude_code") for (const b of ["subscription", "key", "vendor"] as const) expect(formOf(p, b)).toBeNull();
     expect(V1_PRODUCTS).toEqual(["claude_code"]);

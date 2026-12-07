@@ -33,7 +33,8 @@ import { scriptedJudge } from "../helpers/judge.ts";
 /**
  * External Agents, task E1 (wiring page §1 EI-11, §4 E1; design §2.3, §4.2, §4.4, S7): an external Agent as a party to a MILESTONE-2
  * errand — by the same loaders, offered by THE hub (agents/external/hub.ts) on a socket as the hub sees it. X is A's Claude Code on a
- * subscription, `owner_only` (the one form v1 offers, profile.ts `FORMS`); Y is B's in-site Agent. What is asserted: frames, rows, states.
+ * subscription, `full` (the one form v1 offers, profile.ts `FORMS`; `owner_only` before 2026-12-07 — X's own turns are its owner's act,
+ * `owner_errand`, in either); Y is B's in-site Agent. What is asserted: frames, rows, states.
  */
 const JUDGE = {
   model: "jev-1",
@@ -95,8 +96,8 @@ async function socketOf(c: string): Promise<Fake> {
 }
 
 /**
- * Agent `agentId` of `owner`'s made external — as P1's creation makes Claude Code on a subscription, `owner_only`, unless `form`/`billing`
- * say otherwise. Its connection.
+ * Agent `agentId` of `owner`'s made external — as P1's creation makes Claude Code on a subscription, `full`, unless `form`/`billing` say
+ * otherwise. Its connection.
  */
 async function makeExternal(owner: Actor, agentId: string, o: { form?: "owner_only" | "full"; billing?: "subscription" | "key" } = {}): Promise<string> {
   const billing = o.billing ?? "subscription";
@@ -104,7 +105,7 @@ async function makeExternal(owner: Actor, agentId: string, o: { form?: "owner_on
   const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [owner.id]);
   await db.query(
     "insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'claude_code', 'local', 'cli', $3, $3, $4)",
-    [agentId, c.rows[0]!.id, billing, o.form ?? "owner_only"],
+    [agentId, c.rows[0]!.id, billing, o.form ?? "full"],
   );
   return c.rows[0]!.id;
 }
@@ -161,7 +162,7 @@ const liveRuns = async (agentId: string, s: string) =>
   (await db.query<{ id: string; step: string | null }>("select id, errand_step as step from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running')", [agentId, s])).rows;
 const offersIn = (s: Fake) => s.frames.filter((f) => f.type === "run.offer");
 const ticket = (th: Thread) => ({ id: th.run, agentId: th.x, ownerId: th.a.id, conversationId: th.s });
-const standingOfX = { hosted: false, billing: "subscription", billingSeen: "subscription", form: "owner_only", bound: true } as const;
+const standingOfX = { hosted: false, billing: "subscription", billingSeen: "subscription", form: "full", bound: true } as const;
 
 /** X's step as the hub runs it once accepted: its rows written by the offer (`authoriseRows` → `errandAsks`), running on `offerId`, leased. */
 async function running(th: Thread, offerId: string | null = null): Promise<void> {
@@ -307,28 +308,33 @@ describe("the owner's interjection (EI-11): the hub tells X's product `run.cance
   });
 });
 
-describe("owner_only (§4.5, v1's Claude Code) takes no incoming errands: the asker is told as for any Agent that cannot be asked", () => {
+describe("incoming errands as the form and the standing let them (§4.5, §2.3): owner_only none; on a subscription (v1's Claude Code, full since 2026-12-07) only its owner's own; another owner's is told as for any Agent that cannot be asked", () => {
   const log = quiet as unknown as FastifyBaseLogger;
   let k = "";
 
-  /** A's in-site X asked, in A's own conversation, to have A's Agent 阿默 (`y`) ask: what the ask tool answers. */
-  async function ask(o: { form: "owner_only" | "full"; billing: "subscription" | "key" }) {
+  /**
+   * An in-site X asked, in its owner's own conversation, to have A's Agent 阿默 (`y`, made external as `o` says) ask: what the ask tool
+   * answers. X is A's own (`across` false: A's own errand), or B's (`across`: another owner's errand, X reaching 阿默 by a live row).
+   */
+  async function ask(o: { form: "owner_only" | "full"; billing: "subscription" | "key"; across?: boolean }) {
     k = tag();
     const a = await signUp(app, `e1o${k}`);
-    const made = await mustCreateAgent(app, a, { handle: "xa", name: "小助", model: { source: "site", id: "fast" } });
+    const asker = o.across === true ? await signUp(app, `e1p${k}`) : a;
+    const made = await mustCreateAgent(app, asker, { handle: "xa", name: "小助", model: { source: "site", id: "fast" } });
     const x = { id: made.id as string, own: made.conversationId as string };
     const y = (await mustCreateAgent(app, a, { handle: "amo", name: "阿默", model: { source: "site", id: "fast" } })).id as string;
     const c = await makeExternal(a, y, o);
+    if (o.across === true) await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', 'approved')", [y, x.id, asker.id]);
     await db.query("update principals set name_changed_at = now() - interval '30 days'");
-    const seq = await say(x.own, a.id, "让阿默去问问周末的安排");
+    const seq = await say(x.own, asker.id, o.across === true ? `让 @${a.handle}.amo 去问问周末的安排` : "让阿默去问问周末的安排");
     const { rows } = await db.query<{ id: string }>(
       `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, started_at)
        values ('reply', 'running', $1, $2, $3, $3, 'own', 'human', $4, array[$4::bigint], now()) returning id`,
-      [x.own, x.id, a.id, seq],
+      [x.own, x.id, asker.id, seq],
     );
     judge.answer(() => ({ intent: intentIs(0.9) }));
     const { config } = world();
-    const out = await createAskTool({ db, judge, config, log })({ runId: rows[0]!.id, agentId: x.id, ownerId: a.id, conversationId: x.own });
+    const out = await createAskTool({ db, judge, config, log })({ runId: rows[0]!.id, agentId: x.id, ownerId: asker.id, conversationId: x.own });
     const errands = (await db.query<{ n: number }>("select count(*)::int as n from errands where target_id = $1", [y])).rows[0]!.n;
     return { out, errands, connection: c };
   }
@@ -346,6 +352,22 @@ describe("owner_only (§4.5, v1's Claude Code) takes no incoming errands: the as
     expect(r.out).toMatchObject({ state: "started" });
     expect(r.errands).toBe(1);
   });
+
+  it("v1's Claude Code (a subscription, full): its owner's own Agent's errand goes on — every turn of it the owner's act (`owner_errand`)", async () => {
+    const r = await ask({ form: "full", billing: "subscription" });
+    expect(r.out).toMatchObject({ state: "started" });
+    expect(r.errands).toBe(1);
+  });
+
+  it("v1's Claude Code (a subscription, full): another owner's errand finds it unavailable — no standing of its own runs others' turns — and no errand", async () => {
+    const r = await ask({ form: "full", billing: "subscription", across: true });
+    expect(r.out).toEqual({ state: "unavailable" });
+    expect(r.errands).toBe(0);
+    // The same ask of a key the self-check saw goes on: the standing, not the form, is what the subscription lacks.
+    const keyed = await ask({ form: "full", billing: "key", across: true });
+    expect(keyed.out).toMatchObject({ state: "started" });
+    expect(keyed.errands).toBe(1);
+  });
 });
 
 describe("askFromRun (§4.4): the MCP `ask_agent` of an external run — once a reply, never after another tool's result", () => {
@@ -356,7 +378,7 @@ describe("askFromRun (§4.4): the MCP `ask_agent` of an external run — once a 
     const made = await mustCreateAgent(app, a, { handle: "xa", name: "小助", model: { source: "site", id: "fast" } });
     const x = { id: made.id as string, own: made.conversationId as string };
     const y = (await mustCreateAgent(app, a, { handle: "amo", name: "阿默", model: { source: "site", id: "fast" } })).id as string;
-    await makeExternal(a, x.id);
+    await makeExternal(a, x.id, { form: "owner_only" });
     await db.query("update principals set name_changed_at = now() - interval '30 days'");
     const seq = await say(x.own, a.id, "让阿默去问问周末的安排");
     const { rows } = await db.query<{ id: string; offer: string }>(

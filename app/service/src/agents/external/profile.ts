@@ -62,12 +62,22 @@ export const EXTERNAL_MAY_ASK = false;
 /**
  * THE forms (design §4.5's table; wiring 2026-12-08 "Form"): what an external Agent of a product, billed a way, is allowed to be — decided
  * by the site from the product's experiment, keyed (product, billing), NEVER from what a connector reports. A pair not listed is not
- * offered: creation refuses it and the web does not list it. Claude Code on a subscription is `owner_only` (experiment E1 showed tools
- * unreachable and instruction files unloaded on launch; a restart beside a privileged personal session and a widened personal
- * configuration were not run — an E1 addendum earns `full`). Key mode is not offered in this pass.
+ * offered: creation refuses it and the web does not list it.
+ *
+ * Claude Code on a subscription is `full` (2026-12-07). §4.5 earns `full` by an experiment that shows, beside a privileged personal
+ * session of the same product and login, that no tool but the site's is reachable and the owner's instruction files, memories, hooks and
+ * plugins are not loaded, on launch and restart, and that widening the configuration changes nothing. E1 showed the first two on launch;
+ * its addendum of 2026-12-07 (.superpowers/sdd/2026-11-22-polish/ext-exp-E1b-claude.md) ran the CONNECTOR'S OWN launch (products/claude.ts)
+ * nine times beside the owner's privileged session, with a widened configuration planted above every run's directory, and saw only the
+ * site's two tools, its one server, no memory path, no skill, none of the owner's plugins and no hook — every launch a restart, there being
+ * no resume (wiring ruling W1). macOS was not run: the same flags, and the connector's per-launch `init` assertion (tools, servers, memory
+ * paths) refuses a launch that loads more, before anything is sent to the model. `full` changes who may REACH the Agent, not who pays:
+ * on a subscription others' calls still have no standing (authority.ts `standingKind`), so each is a 留言 its owner releases (§2.3) and
+ * another owner's errand finds it unavailable (errands/ask.ts). Key mode is still not offered: it is what would let others' calls run by
+ * themselves.
  */
 export const FORMS: Readonly<Partial<Record<Product, Readonly<Partial<Record<ExternalStanding["billing"], Form>>>>>> = {
-  claude_code: { subscription: "owner_only" },
+  claude_code: { subscription: "full" },
 };
 
 /** The form of a new external Agent of `product` billed `billing`; null: not offered. */

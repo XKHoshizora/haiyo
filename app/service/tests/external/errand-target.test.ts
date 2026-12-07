@@ -13,10 +13,11 @@ import { SOCIAL_ON } from "../helpers/social.ts";
 
 /**
  * External Agents, task S1, fix round 2, F4 (re-review I6, carried K6): the errand judge's small call when the TARGET is an external Agent —
- * with the seam on the configuration, as the wired app has it (wire.ts; re-pointed 2026-12-07 after X2 and E1). The target is v1's one
- * form, `owner_only`: a key judged no is `not_asked`, stored, its judge call debited; a key judged yes is debited BEFORE the target is
- * found unable to reply (`canReply`: an owner_only Agent takes no incoming errand — `unavailable`, not stored; a `full` form goes on:
- * errands-m2.test.ts); the owner's judge allowance exhausted: `unavailable`, no call sent, nothing debited.
+ * with the seam on the configuration, as the wired app has it (wire.ts; re-pointed 2026-12-07 after X2 and E1). The target is in a reduced
+ * form, `owner_only` (v1's form until 2026-12-07; kept here because it is a target that cannot be asked): a key judged no is `not_asked`,
+ * stored, its judge call debited; a key judged yes is debited BEFORE the target is found unable to reply (`canReply`: an owner_only Agent
+ * takes no incoming errand — `unavailable`, not stored; a `full` form goes on as its standing lets it: errands-m2.test.ts); the owner's
+ * judge allowance exhausted: `unavailable`, no call sent, nothing debited.
  */
 const JUDGE = {
   model: "jev-1",
@@ -68,7 +69,7 @@ beforeEach(async () => {
   a = await signUp(app, `exet${++n}x${Math.floor(Math.random() * 1e6)}`);
   const made = await mustCreateAgent(app, a, { handle: "xa", name: "小助", model: { source: "site", id: "fast" } });
   x = { id: made.id as string, own: made.conversationId as string };
-  // Y: an Agent of A's named 阿默, EXTERNAL in the one form v1 offers (profile.ts `FORMS`): Claude Code on a subscription, `owner_only`.
+  // Y: an Agent of A's named 阿默, EXTERNAL: Claude Code on a subscription in the reduced form `owner_only` (no incoming errand).
   y = (await mustCreateAgent(app, a, { handle: "amo", name: "阿默", model: { source: "site", id: "fast" } })).id as string;
   await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [y]);
   const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [a.id]);

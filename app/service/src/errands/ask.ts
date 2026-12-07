@@ -342,9 +342,11 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
 
     if (y.paused) return { state: "unavailable" };
     // External Agents, E1 (design P9, §4.5): an external target (its standing, read where the external seam is given) is asked while it can
-    // reply (`canReply`: bound), never by a model — and only in a form that takes incoming errands: `owner_only` (v1's Claude Code) answers
-    // its owner alone, and another owner's errand runs only under a standing its own (`standingKind`: `key`, `hosted`). Anything else is an
-    // Agent that cannot be asked: `unavailable` (step 3's, not stored), the line every such Agent gets.
+    // reply (`canReply`: bound), never by a model — and only in a form that takes incoming errands: `owner_only` answers its owner alone, and
+    // another owner's errand runs only under a standing its own (`standingKind`: `key`, `hosted`). So v1's Claude Code (a subscription,
+    // `full` since 2026-12-07) is asked by its owner's own Agents — each of its turns the owner's act, `owner_errand` — and by no other
+    // owner's: a subscription has no standing (§2.3, the vendor's terms). Anything else is an Agent that cannot be asked: `unavailable`
+    // (step 3's, not stored), the line every such Agent gets.
     const seam = (config as WithExternal).external;
     const ext = seam === undefined ? null : parseStanding((await t.query<{ s: unknown }>(`select (${seam.standingSql("$1::uuid")}) as s`, [y.id])).rows[0]?.s);
     if (ext !== null) {
