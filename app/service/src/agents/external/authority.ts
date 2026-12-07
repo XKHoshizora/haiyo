@@ -1,7 +1,8 @@
 import type { Queryable, Tx } from "../../db.ts";
 import type { ErrandStep, ReportKind } from "../../errands/types.ts";
-import { countsNominalSql, OWN_KEY_NOMINAL_MICRO } from "../../metering/others.ts";
+import { chainsCountSql, countsNominalSql, OWN_KEY_NOMINAL_MICRO } from "../../metering/others.ts";
 import type { Askers, Caller, TriggeredBy } from "../runs.ts";
+import type { LaunchBilling } from "./contracts.ts";
 
 /**
  * Who authorised an external Agent's run, and what exactly it is asked to answer (design 2026-12-01, revision 4, §2.3, ruling C; task
@@ -77,6 +78,21 @@ export function parseStanding(v: unknown): ExternalStanding | null {
 export function standingKind(s: ExternalStanding): StandingKind | null {
   if (s.hosted) return "hosted";
   return s.form === "full" && s.billing === "key" && s.billingSeen === "key" ? "key" : null;
+}
+
+/**
+ * WHO MAY PAY for an offered run's launch (key billing D2; contracts.ts `LaunchBilling`), from the Agent's standing and the rows the run is
+ * asked — decided here, beside the evaluator, never by the connector:
+ * - a row of the key standing (another person's words) → `key`: only the key launch, which cannot read a login;
+ * - an Agent declared on a subscription → `subscription`: only its login;
+ * - its connection check (`owner_test` alone) while the key is seen → `key`: it tests what strangers' calls will run on;
+ * - otherwise (the owner's own acts on a key Agent) → `owner`: the login when the computer has one, else the key.
+ */
+export function launchBillingOf(s: ExternalStanding, asks: readonly Ask[]): LaunchBilling {
+  if (asks.some((a) => a.kind === "key")) return "key";
+  if (s.billing !== "key") return "subscription";
+  if (asks.length > 0 && asks.every((a) => a.kind === "owner_test") && s.billingSeen === "key") return "key";
+  return "owner";
 }
 
 /** The errand turn a row (and a 留言) belongs to (§2.3 Identity kept): the run's `errand_*` columns. */
@@ -528,14 +544,18 @@ export const canReply = (agent: { model: unknown } & WithStanding): boolean =>
  * count toward its chain budget — `OWN_KEY_NOMINAL_MICRO` for each ADMITTED chain (an original call and its retries, linked by
  * `retry_of`: runs.ts's external 重试 sets it to the chain's first run) in lane `others` that THE counting rule counts (metering/others.ts
  * `countsNominalSql`, the one predicate every reader shares: `source` `external` with its persisted billing `key` or `vendor` — an
- * external Agent's runs are never `provider`); such chains have no usage rows. One statement, only for an external Agent.
+ * external Agent's runs are never `provider`); such chains have no usage rows — or, when more, what their product reported they cost
+ * (metering/others.ts `chainsCountSql`, key billing D5). One statement, only for an external Agent.
  */
 export async function externalChainNominal(q: Queryable, agentId: string, conversationId: string, since: number): Promise<bigint> {
   const { rows } = await q.query<{ n: string }>(
-    `select ($4::bigint * count(distinct coalesce(r.retry_of, r.id)))::text as n
-       from agent_runs r
-      where r.agent_id = $1 and r.conversation_id = $2 and r.purpose = 'reply' and r.covers_seq > $3
-        and r.lane = 'others' and ${countsNominalSql("r")}`,
+    `select ${chainsCountSql(
+      `select coalesce(r.retry_of, r.id) as chain, r.external_cost_micro as cost
+         from agent_runs r
+        where r.agent_id = $1 and r.conversation_id = $2 and r.purpose = 'reply' and r.covers_seq > $3
+          and r.lane = 'others' and ${countsNominalSql("r")}`,
+      "$4",
+    )}::text as n`,
     [agentId, conversationId, since, OWN_KEY_NOMINAL_MICRO.toString()],
   );
   return BigInt(rows[0]!.n);
