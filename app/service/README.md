@@ -2091,7 +2091,13 @@ At close the hub stops first (sockets closed 1001, what was under way waited for
 The connector's WebSocket (subprotocol `haiyo-connector.1`; `src/agents/external/socket.ts`): `hello {nonce, serverTime, minVersion}`,
 the client's `auth` signed by its connection's key, `ready`, then `run.offer` / `run.accept` / `heartbeat` / `run.result` /
 `run.failed` / `run.cancel`, each fenced by one statement. Frames up to 1 MiB (the envelope); `/api/ws` keeps its own 4096 bytes on the
-same app (1009). Closed 4401 (not this connection any more: 断开, paired again), 4409 (another window of the key took over), 4426
+same app (1009). Key billing (docs/design/2026-12-08-external-key-billing.md): `auth.capabilities.key` says whether the window holds its
+owner's Anthropic API key (presence only; absent is false) — at `ready` a key-declared Agent's `billing_seen` reads `key` or
+`subscription` by it; `run.offer` says who may pay (`billing`: `key` for another person's words, `subscription`, or `owner` — the login
+first) and, for `key`, `budgetUsd` (what is left of the owner's one daily number for others, plus the run's nominal); `run.result` may
+carry `seen` and `costUsd` (the run's `billing` corrected to the payer seen, `agent_runs.external_cost_micro` kept), `run.failed`
+`costUsd`; `run.failed {code: "key_refused"}` turns the run's strangers' calls into one 留言, sets `billing_seen` to `unknown` and keeps
+the refusal on the connection until a result. Closed 4401 (not this connection any more: 断开, paired again), 4409 (another window of the key took over), 4426
 (client below `minVersion`, 1.2.0), 1013 (the site's switch is off). A plain `GET` is 404.
 
 #### `POST /api/mcp/run`

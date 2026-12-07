@@ -135,7 +135,9 @@ describe("the offer's envelope and tools (the real adapters)", () => {
     hub.attach(s);
     await hub.ready(s);
     const offer = offerIn(s)!;
-    expect(Object.keys(offer).sort()).toEqual(["attempt", "deadline", "envelope", "generation", "mcp", "offerId", "runId", "type"]);
+    expect(Object.keys(offer).sort()).toEqual(["attempt", "billing", "budgetUsd", "deadline", "envelope", "generation", "mcp", "offerId", "runId", "type"]);
+    // (Key billing D2) The owner's own message to a key Agent: the login first, no budget.
+    expect([offer.billing, offer.budgetUsd]).toEqual(["owner", null]);
     const { envelope, mcp } = offer;
     expect(envelope.new).toBeNull();
     expect(JSON.stringify(envelope.history)).toContain("OWNER-ASKS 帮我看看");

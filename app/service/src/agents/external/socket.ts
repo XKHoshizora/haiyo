@@ -205,8 +205,8 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps)
         if (f === null) return;
         if (f.type === "run.accept") await hub.accept(session, f);
         else if (f.type === "heartbeat") await hub.heartbeat(session, f.runs);
-        else if (f.type === "run.result") await hub.result(session, f, f.text, f.truncated === true);
-        else await hub.failed(session, f, f.code);
+        else if (f.type === "run.result") await hub.result(session, f, f.text, f.truncated === true, { seen: f.seen, costUsd: f.costUsd });
+        else await hub.failed(session, f, f.code, { costUsd: f.costUsd });
       } catch {
         log.error({ code: "connector_frame" }, "connector socket: a frame could not be handled; the socket is closed");
         socket.close(1011, "internal");

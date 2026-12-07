@@ -555,8 +555,11 @@ describe("断开, pairing again, deleting", () => {
     const s = await serve();
     const owner = await person();
     const { agentId, connectionId } = await externalAgent(s, owner);
+    // (Key billing D4) What the old window paid with says nothing of the new one's: unknown until its `ready` says.
+    await db.query("update external_agents set billing = 'key', billing_seen = 'key' where agent_id = $1", [agentId]);
     const fresh = await connection(s, owner, { agentId });
     expect((await db.query("select connection_id from external_agents where agent_id = $1", [agentId])).rows[0]!.connection_id).toBe(fresh.connectionId);
+    expect((await db.query("select billing_seen from external_agents where agent_id = $1", [agentId])).rows[0]!.billing_seen).toBe("unknown");
     expect((await db.query("select revoked_at is not null as r from external_connections where id = $1", [connectionId])).rows[0]!.r).toBe(true);
     expect(s.hub.revokes.map((r) => [r.connectionId, r.agentId])).toEqual([[connectionId, null]]);
     // Someone else's Agent cannot be paired again by this owner: refused as the code is made.

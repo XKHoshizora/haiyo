@@ -192,7 +192,8 @@ async function detach(t: Tx, agentId: string, connectionId: string, to: string |
     );
     target = copy.rows[0]!.id;
   }
-  if (target !== null) await t.query("update external_agents set connection_id = $2, updated_at = now() where agent_id = $1", [agentId, target]);
+  // Another connection: what its window pays with is not known until its `ready` says (key billing D4) — `unknown` until then.
+  if (target !== null) await t.query("update external_agents set connection_id = $2, billing_seen = 'unknown', updated_at = now() where agent_id = $1", [agentId, target]);
   if (!shared) {
     await t.query("update external_connections set revoked_at = now(), generation = generation + 1, updated_at = now() where id = $1 and revoked_at is null", [connectionId]);
   }
