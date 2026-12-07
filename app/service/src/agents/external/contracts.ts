@@ -177,6 +177,18 @@ export interface HubControl {
   wake(): void;
 }
 
+/**
+ * THE HUB OF THIS PROCESS, for code that is handed no app (runs.ts, the errands): what wire.ts bound, or null while nothing external is
+ * wired — then there is no external run to cancel, wake or revoke. Set and unset by wire.ts alone (`only`: unset only while it is
+ * still that one, so an app closing does not take away the hub of an app built after it — tests).
+ */
+let control: HubControl | null = null;
+export const hubControl = (): HubControl | null => control;
+export function setHubControl(c: HubControl | null, only?: HubControl): void {
+  if (only !== undefined && control !== only) return;
+  control = c;
+}
+
 // ───────── migrations this pass adds (097–099 are the review branch's; 100–105 are the lane's)
 
 export const EXTERNAL_MIGRATIONS = {

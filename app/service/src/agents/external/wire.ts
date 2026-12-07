@@ -4,6 +4,7 @@ import type { Db } from "../../db.ts";
 import { setExternalWire, type ExternalWire } from "../../messages/principals.ts";
 import type { DbAgentPort } from "../port-impl.ts";
 import type { WithExternal } from "./authority.ts";
+import { setHubControl } from "./contracts.ts";
 import { ExternalHub } from "./hub.ts";
 import { standingSql } from "./kind.ts";
 import { createWaitingSeam, type WaitingPush, type WaitingSeam } from "./waiting.ts";
@@ -17,7 +18,8 @@ import { createWaitingSeam, type WaitingPush, type WaitingSeam } from "./waiting
  *    outcomes), the wire is set (`setExternalWire`: the mark, the company line, online), and app.ts registers the connector's socket,
  *    the pairing routes and the run tools' endpoint.
  *  - NOT WANTED — the switch is off and nothing external is live: none of it. `buildExternal` returns null, no statement reads an
- *    external table, no route of these exists, and the site is the site without this feature.
+ *    external table, none of these routes exists (the owner's 留言 routes, routes.ts, are served either way: an in-site Agent has
+ *    none), and the site is the site without this feature.
  *
  * "Off" with rows refuses only new pairings, new external Agents and connector sockets (pairing.ts `switchOn`; socket.ts `accepts`):
  * what exists keeps its mark and its 留言, and its queued runs end by their stored outcomes (the sweep), never silently.
@@ -88,6 +90,7 @@ export function buildExternal(deps: { db: Db }): ExternalBuilt {
       const bound = hub;
       wire = { online: (id) => bound.online(id) };
       setExternalWire(wire);
+      setHubControl(bound);
       return hub;
     },
     async stop() {
@@ -95,6 +98,7 @@ export function buildExternal(deps: { db: Db }): ExternalBuilt {
       await hub?.idle();
       // Only its own: another app built later in the same process (tests) keeps the wire it set.
       if (wire !== null) setExternalWire(null, wire);
+      if (hub !== null) setHubControl(null, hub);
       wire = null;
     },
   };

@@ -1,12 +1,10 @@
 /**
+ * (The owner's three 留言 routes, `/api/agents/:id/waiting…`, are served always: an in-site Agent has none.)
  * The routes that exist only while external Agents are wired (src/agents/external/wire.ts: `EXTERNAL.enabled`, or an external row):
  * documented in the README like any route, served by the default app NOT at all (tests/readme.test.ts), and every one of them by a
  * wired app (tests/external/wired.test.ts).
  */
 export const WHEN_WIRED = [
-  "GET /api/agents/:id/waiting",
-  "POST /api/agents/:id/waiting/release",
-  "POST /api/agents/:id/waiting/dismiss",
   "POST /api/external/pairings",
   "GET /api/external/pairings/:code",
   "POST /api/external/pairings/:code/confirm",

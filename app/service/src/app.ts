@@ -940,10 +940,11 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     ]);
   });
   registerRunRoutes(app, { readLimit: ownReads });
-  // External Agents (wiring 2026-12-08 §2). The owner's 留言 (S4) wherever a seam is on the configuration (this app's, or a test's
-  // own); the rest only with this app's hub: the connector's socket (refused 1013 while the switch is off: a client tries again
-  // later), pairing, creation, the test turn and 断开, and the run tools' endpoint (60 calls a minute per token, design §5.1).
-  if (config.external !== undefined) registerExternalRoutes(app);
+  // External Agents (wiring 2026-12-08 §2). The owner's 留言 (S4) are served always, as before the wiring: without the seam every
+  // Agent is in-site and has none (an empty list to its owner, the 404 of a thing that does not exist to anyone else). The rest only
+  // with this app's hub: the connector's socket (refused 1013 while the switch is off: a client tries again later), pairing, creation,
+  // the test turn and 断开, and the run tools' endpoint (60 calls a minute per token, design §5.1).
+  registerExternalRoutes(app);
   if (externalHub) {
     registerConnectorSocket(app, { db: deps.db, hub: externalHub, log: app.log, minVersion: CONNECTOR_MIN_VERSION, accepts: () => config.externalSwitch.enabled });
     registerPairingRoutes(app, { hub: externalHub });

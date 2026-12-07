@@ -147,7 +147,8 @@ a personal session) — the E1 addendum.
 - **The decision is taken once, at build** (`wire.ts externalWanted`): wired while `EXTERNAL.enabled`, or while something external is
   LIVE — an external Agent not deleted, or a connection not revoked. Deleted Agents and revoked connections do not count (nothing of
   theirs can run): a site whose last external Agent was deleted, with the switch off, is the site without the feature. Not wired: no
-  seam, no wire, no hub, and NONE of the routes (留言, pairing, the socket, the run tools) — the app's own 404.
+  seam, no wire, no hub, and none of the pairing, socket and run-tool routes — the app's own 404. (The owner's three 留言 routes are
+  served either way, as before the wiring: an in-site Agent has none.)
 - **A queued run is offered at once** (`ExternalHub.wake`, called where the in-site worker is woken and after a test turn is queued).
   §2 named only `ready` and the 30 s sweep: an owner's message to a connected Agent would have waited up to 30 s.
 - **Off with something live:** wired; a connector socket is closed 1013 before `hello` (the client keeps its key and retries), new codes,

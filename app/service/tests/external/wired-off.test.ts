@@ -1,5 +1,6 @@
 import { WebSocket } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
+import { hubControl } from "../../src/agents/external/contracts.ts";
 import { CONNECTOR_WS_PATH } from "../../src/agents/external/socket.ts";
 import { externalRowsExist, externalWanted } from "../../src/agents/external/wire.ts";
 import { buildApp } from "../../src/app.ts";
@@ -74,6 +75,7 @@ describe("EXTERNAL unset, an external row exists", () => {
     await second.ready();
     expect((second.deps.config as { external?: unknown }).external).toBeDefined();
     expect(externalWire()).not.toBeNull();
+    expect(hubControl()).not.toBeNull();
     const urls = urlsOf(second);
     for (const u of EXTERNAL_ROUTES) expect([u, urls.has(u)]).toEqual([u, true]);
     // Its stored outcome, not silence: failed `agent_offline`.
@@ -95,8 +97,9 @@ describe("EXTERNAL unset, an external row exists", () => {
 
     await second.close();
     built.length = 0;
-    // The wire is the closing app's own: unset with it.
+    // The wire and the hub's handle are the closing app's own: unset with it.
     expect(externalWire()).toBeNull();
+    expect(hubControl()).toBeNull();
 
     // Its last external Agent deleted and its connection revoked: nothing external is alive — the next start is the plain site again.
     await db.query("update agents set deleted_at = now() where principal_id = $1", [x.agentId]);

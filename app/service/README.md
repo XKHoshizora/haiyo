@@ -1902,7 +1902,8 @@ turns: what an errand does when its call to an external Agent waits, is released
 
 Served only while external Agents are wired (`src/agents/external/wire.ts`: `EXTERNAL {"enabled": true}`, or any external Agent or
 connection is live — then the seam, the hub and its sweep run too, see "External Agents: the wiring" below); on a site without
-them none of these routes exists (the app's own 404). `src/agents/external/pairing.ts` (`registerPairingRoutes`); shapes are
+them none of the routes of this section exists (the app's own 404; the owner's 留言 routes above are served always — an in-site Agent
+has none). `src/agents/external/pairing.ts` (`registerPairingRoutes`); shapes are
 `src/agents/external/contracts.ts`'s; migration 107 (`107_external_pairing_claims`) keeps what a code is bound to and what its claim
 said (`external_pairings.session_id`, `claimed_os`, `claimed_products`, `agent_id`, `connection_id`, `voided_at`) and adds the ask kind
 `owner_test`. While `EXTERNAL` is off, a new code, a claim, a 确认 and a new external Agent are refused (409 `external_off` with a
@@ -1964,7 +1965,7 @@ is any external Agent not deleted, or any connection not revoked? — and is **w
 configuration (`config.external`: every Agent's standing is read with its row), the hub is built and, once the runs of the last start
 are recovered, started (its sweep first: offers past 60 s, leases past 45 s → `agent_lost`, runs past their stored deadline → their
 stored outcome; then every 30 s), a queued run is offered at once on its connection's live socket (`ExternalHub.wake`, where the
-in-site worker is woken), and the routes of this part exist: the owner's 留言, pairing and 断开 above, and the two below. Not wired —
+in-site worker is woken), and the routes of this part exist: pairing and 断开 above, and the two below (the owner's 留言 routes are served either way). Not wired —
 the switch off and no external row — none of it: no statement names an external table, none of these routes exists, and
 `GET /api/models` has no `external`. Switched off while external Agents exist, the app stays wired and refuses only what is new: a
 pairing code, a claim, a 确认, an external Agent (409 `external_off`), and a connector's socket (closed 1013 before `hello`: the client
