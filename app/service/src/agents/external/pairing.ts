@@ -13,7 +13,7 @@ import { requirePrincipal } from "../../session.ts";
 import { createAgent } from "../conversation.ts";
 import { agentField, agentIntro, agentPersona } from "../persona.ts";
 import type { RunTicket } from "../runtime/port.ts";
-import { queueRun } from "../runs.ts";
+import { overLaneLimit, queueRun } from "../runs.ts";
 import { lockAgent, readOwnedAgent } from "../store.ts";
 import { parseStanding, writeAsks } from "./authority.ts";
 import {
@@ -95,6 +95,8 @@ export const PAIRING_COPY = {
   notOffered: (product: string) => `${product} 用这种付费方式暂时还不能连接，请选另一种付费方式。`,
   notConnected: (agent: string) => `${agent} 还没有连接电脑。请先重新连接，再试一次。`,
   busy: (agent: string) => `${agent} 正在回复，等这次回复结束后再试一次。`,
+  /** The owner's own replies this minute used up (the web's own words for a reply's `rate_limited`). */
+  tooMany: "回复太频繁了，请稍等一分钟再试。",
 } as const;
 
 const codeGone = (): AppError => new AppError(404, "not_found", { message: PAIRING_COPY.codeGone });
@@ -451,6 +453,9 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
       if (!standing.bound) throw new AppError(409, "not_connected", { message: PAIRING_COPY.notConnected(agent.name) });
       const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, agent.conversationId]);
       if ((active.rowCount ?? 0) > 0) throw new AppError(409, "busy_run", { message: PAIRING_COPY.busy(agent.name) });
+      // A reply of the owner's own lane, held to its minute as every one is (runs.ts `overLaneLimit`, under the owner's account lock —
+      // the lock order's last step, after the Agent's — held until the run is queued): a test card is no way around it (review #12).
+      if (await overLaneLimit(t, me.id, "own", config())) throw new AppError(429, "rate_limited", { message: PAIRING_COPY.tooMany });
       // Shown the conversation as it is (its latest message), asked nothing of it: no call, one row of the owner's act at seq 0.
       const latest = await t.query<{ seq: string }>("select seq::text as seq from conversations where id = $1", [agent.conversationId]);
       const queued = await queueRun(t, { id: agent.id, ownerId: me.id }, agent.conversationId, Number(latest.rows[0]!.seq), "human", { id: me.id, lane: "own" }, [me.id], []);

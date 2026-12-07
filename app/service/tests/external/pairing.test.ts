@@ -62,14 +62,22 @@ interface Served {
   call(actor: { cookie: string } | null, method: "GET" | "POST" | "DELETE", url: string, body?: unknown): Promise<{ status: number; json: any }>;
 }
 /** The pairing routes on a server of their own (switch on unless said), sharing the app's deps, sessions and port; `agents`: with the Agent routes (delete). */
-async function serve(o: { enabled?: boolean; agents?: boolean } = {}): Promise<Served> {
+async function serve(o: { enabled?: boolean; agents?: boolean; runsPerMinute?: number; rateLimitScale?: number } = {}): Promise<Served> {
   const log: string[] = [];
   const server = Fastify({ logger: { level: "info", stream: { write: (l: string) => void log.push(l) } }, disableRequestLogging: true });
   server.setValidatorCompiler(validatorCompiler);
   server.setSerializerCompiler(serializerCompiler);
   registerErrorHandling(server);
   await server.register(rateLimit, { global: false, keyGenerator: clientIp, errorResponseBuilder: () => new AppError(429, "rate_limited") });
-  server.decorate("deps", { ...app.deps, config: { ...app.deps.config, externalSwitch: { enabled: o.enabled ?? true } } });
+  server.decorate("deps", {
+    ...app.deps,
+    config: {
+      ...app.deps.config,
+      externalSwitch: { enabled: o.enabled ?? true },
+      ...(o.runsPerMinute === undefined ? {} : { agentRunsPerMinute: o.runsPerMinute }),
+      ...(o.rateLimitScale === undefined ? {} : { rateLimitScale: o.rateLimitScale }),
+    },
+  });
   server.decorate("auth", app.auth);
   server.decorate("agentPort", app.agentPort);
   server.decorate("realtime", app.realtime);
@@ -398,6 +406,20 @@ describe("the test turn", () => {
     const stranger = await person();
     expect((await s.call(stranger, "GET", `/api/external/agents/${agentId}/test/${t.json.runId}`)).status).toBe(404);
     expect((await s.call(stranger, "POST", `/api/external/agents/${agentId}/test`, {})).status).toBe(404);
+  });
+
+  it("takes the owner's own-lane reply limit as any reply of theirs does (review #12): over it, 429 with what to do, and nothing queued", async () => {
+    const s = await serve({ runsPerMinute: 1 });
+    const owner = await person();
+    const { agentId } = await externalAgent(s, owner);
+    const first = await s.call(owner, "POST", `/api/external/agents/${agentId}/test`, {});
+    expect(first.status).toBe(201);
+    // Ended (so the Agent is not busy), it still counts in the owner's minute.
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [first.json.runId]);
+    const second = await s.call(owner, "POST", `/api/external/agents/${agentId}/test`, {});
+    expect([second.status, second.json.error]).toEqual([429, "rate_limited"]);
+    expect(second.json.message).toMatch(/一分钟再试/);
+    expect(await db.query("select 1 from agent_runs where agent_id = $1", [agentId]).then((r) => r.rowCount)).toBe(1);
   });
 
   it("the table takes a test turn's row only at seq 0, in the Agent's own conversation, the owner's", async () => {
