@@ -8,7 +8,7 @@ import { TOOL_MATERIAL } from "../runtime/prompt.ts";
 import type { DbAgentPort } from "../port-impl.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import type { WithExternal } from "./authority.ts";
-import { CLOSE_REVOKED, type CancelReason, type HubControl, type IssueToken, type RenderRun, type RunOfferFrame } from "./contracts.ts";
+import { CHECK_FAILURES, CLOSE_REVOKED, type CancelReason, type HubControl, type IssueToken, type RenderRun, type RunOfferFrame } from "./contracts.ts";
 import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, type Product } from "./kind.ts";
 import { AGENT_ERROR, DEADLINES, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
@@ -492,10 +492,17 @@ export class ExternalHub implements HubControl {
       (posted) => (posted === "posted" ? { status: "done" } : posted === "refused" ? { status: "cancelled" } : AGENT_ERROR),
     );
     if (outcome === "stale") return void s.send({ type: "run.stale", offerId: ref.offerId });
+    // A result is sent only after the connector's check of the product passed: a failed check kept for the owner is over (review #31).
+    await this.deps.db.query("update external_connections set check_failed = null, updated_at = now() where id = $1 and check_failed is not null", [s.connectionId]);
     s.send({ type: "run.done", offerId: ref.offerId, outcome });
   }
 
-  /** `run.failed`: the product reported it could not answer — fenced under the run's lock, then ended `failed agent_error` (重试 for the owner). */
+  /**
+   * `run.failed`: the product reported it could not answer — fenced under the run's lock, then ended `failed agent_error` (重试 for the
+   * owner). A failure of `CHECK_FAILURES` (its check of the product did not pass) is then kept on the connection for the owner's card
+   * (`checkFailed`, review #31) until a result clears it — after the end's commit, by one statement of its own: the end holds the
+   * connection `for share`, and two failures at once upgrading it there would wait on each other.
+   */
   async failed(s: Session, ref: RunRef, code?: string): Promise<void> {
     const fence = this.fence(s, ref);
     const run = await fence(this.deps.db);
@@ -504,6 +511,10 @@ export class ExternalHub implements HubControl {
     // operator. The owner reads 不能回复 and 重试 (`agent_error`), as before.
     if (code !== undefined) this.deps.log.info({ metric: "external_run_failed", code, runId: run.id }, "external run: its product could not answer");
     const ended = await this.deps.port.endExternalRun(run, AGENT_ERROR, "running", async (t) => (await fence(t)) !== null);
+    const kept = CHECK_FAILURES.find((c) => c === code);
+    if (ended && kept !== undefined) {
+      await this.deps.db.query("update external_connections set check_failed = $2, updated_at = now() where id = $1", [s.connectionId, kept]);
+    }
     s.send(ended ? { type: "run.done", offerId: ref.offerId, outcome: "failed" } : { type: "run.stale", offerId: ref.offerId });
   }
 

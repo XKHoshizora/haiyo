@@ -542,10 +542,15 @@ describe("the owner's view (`agents/routes.ts` toView: `external {…, form, bil
       version: "0.4.2",
       machine: "MacBook-Pro",
       schedule: ["09:00", "21:00"],
+      checkFailed: false,
     };
     const first = (await on(() => view(owner, x.id))).json.external as Record<string, unknown>;
     expect(first).toEqual(expected);
     expect("connectionId" in first).toBe(false);
+    // Its computer's self-check failed (review #31: hub.ts keeps it on the connection until a check passes): bound, yet the card knows.
+    await db.query("update external_connections set check_failed = 'self_check_failed' where id = $1", [x.connectionId]);
+    expect((await on(() => view(owner, x.id))).json.external).toEqual({ ...expected, checkFailed: true });
+    await db.query("update external_connections set check_failed = null where id = $1", [x.connectionId]);
     // Passing agentId into online must NOT mark the Agent online: S2's hub.online takes connectionId.
     online.add(x.id);
     expect((await on(() => view(owner, x.id))).json.external).toEqual({ ...expected, online: false });

@@ -79,7 +79,7 @@ describe("forms come from the site, by (product, billing)", () => {
 
 describe("the migrations this pass adds, and the switch", () => {
   it("106 is H1's, 107 is P1's", () => {
-    expect(EXTERNAL_MIGRATIONS).toEqual({ runProcessor: "106_external_run_processor", pairing: "107_external_pairing_claims" });
+    expect(EXTERNAL_MIGRATIONS).toEqual({ runProcessor: "106_external_run_processor", pairing: "107_external_pairing_claims", checkFailed: "108_external_check_failed" });
   });
 
   it("EXTERNAL: unset is off; {enabled} alone is read; anything else is refused", () => {

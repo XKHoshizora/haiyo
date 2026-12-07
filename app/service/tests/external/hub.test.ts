@@ -704,6 +704,59 @@ describe("the connector's slots hold across passes offering at once (review #25)
   });
 });
 
+describe("a failed self-check of the computer is kept for its owner until a check passes (review #31)", () => {
+  const checkOf = async (c: string) => (await fresh<{ check_failed: string | null }>("select check_failed from external_connections where id = $1", [c]))[0]!.check_failed;
+  /** A new run of `run`'s Agent offered and accepted on `s`: its offer. */
+  async function acceptedOn(hub: ExternalHub, s: Fake, owner: Actor, run: RunTicket): Promise<string> {
+    await db.query("update agent_runs set status = 'cancelled', finished_at = now() where agent_id = $1 and status in ('queued', 'running')", [run.agentId]);
+    const id = await secondRunOf(owner, run);
+    await hub.offerQueued(s.connectionId);
+    const offer = s.frames.filter((f) => f.type === "run.offer" && f.runId === id).at(-1)!;
+    await hub.accept(s, { offerId: offer.offerId });
+    return offer.offerId;
+  }
+
+  it("run.failed {self_check_failed} keeps it on the connection with the run's end; another code (not on the allowlist) keeps nothing; a stale frame nothing", async () => {
+    const { hub } = world();
+    const { owner, run, connection } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const first = offerIn(s).offerId;
+    await hub.accept(s, { offerId: first });
+    await hub.failed(s, { offerId: first }, "timeout");
+    expect(await checkOf(connection)).toBeNull();
+    const second = await acceptedOn(hub, s, owner, run);
+    await hub.failed(s, { offerId: second }, "self_check_failed");
+    expect(s.frames.at(-1)).toEqual({ type: "run.done", offerId: second, outcome: "failed" });
+    expect(await checkOf(connection)).toBe("self_check_failed");
+    // The run itself ends as any failure of the product does (重试 for the owner).
+    expect(await fresh("select status, error from agent_runs where offer_id = $1", [second])).toEqual([{ status: "failed", error: "agent_error" }]);
+    await db.query("update external_connections set check_failed = null where id = $1", [connection]);
+    await hub.failed(s, { offerId: second }, "self_check_failed");
+    expect(s.frames.at(-1)).toEqual({ type: "run.stale", offerId: second });
+    expect(await checkOf(connection)).toBeNull();
+  });
+
+  it("cleared only by a check that passed — a result from the product (it answered after its check); never by a run.failed of another code", async () => {
+    const { hub } = world();
+    const { owner, run, connection } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const first = offerIn(s).offerId;
+    await hub.accept(s, { offerId: first });
+    await hub.failed(s, { offerId: first }, "self_check_failed");
+    const second = await acceptedOn(hub, s, owner, run);
+    await hub.failed(s, { offerId: second }, "product_error");
+    expect(await checkOf(connection)).toBe("self_check_failed");
+    const third = await acceptedOn(hub, s, owner, run);
+    await hub.result(s, { offerId: third }, "AGENT-ANSWER 好了");
+    expect(s.frames.at(-1)).toEqual({ type: "run.done", offerId: third, outcome: "posted" });
+    expect(await checkOf(connection)).toBeNull();
+  });
+});
+
 /** The run's stored deadline put just behind the clock (the sweep has not come yet). */
 const overdue = (id: string) => db.query("update agent_runs set deadline_at = clock_timestamp() - interval '1 second' where id = $1", [id]);
 

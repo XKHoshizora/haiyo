@@ -215,6 +215,8 @@ const agentView = z.object({
       machine: z.string().nullable(),
       /** §8.4 定时处理: daily times configured on the Agent (empty array when unset). */
       schedule: z.array(z.string()),
+      /** Its computer's check of the product failed and no check has passed since (contracts.ts `ExternalCheckView`, review #31): it cannot reply. */
+      checkFailed: z.boolean(),
     })
     .optional(),
   look: lookView,
@@ -240,7 +242,7 @@ type ExternalView = NonNullable<z.infer<typeof agentView>["external"]>;
  * (agents/store.ts `readOwnedAgent`, `lockAgent`), only with S8's switch on.
  */
 export const externalViewSql = (agentId: string): string =>
-  `(${standingSql(agentId)} || (select jsonb_build_object('product', xv.product, 'family', xv.family, 'route', xv.route, 'formWhy', xv.form_why, 'processor', xv.processor, 'connectionId', xv.connection_id, 'version', xvc.client_version, 'machine', xvc.machine, 'schedule', xv.schedule)
+  `(${standingSql(agentId)} || (select jsonb_build_object('product', xv.product, 'family', xv.family, 'route', xv.route, 'formWhy', xv.form_why, 'processor', xv.processor, 'connectionId', xv.connection_id, 'version', xvc.client_version, 'machine', xvc.machine, 'schedule', xv.schedule, 'checkFailed', xvc.check_failed is not null)
       from external_agents xv join principals xvp on xvp.id = xv.agent_id join external_connections xvc on xvc.id = xv.connection_id and xvc.owner_id = xvp.owner_id
      where xv.agent_id = ${agentId}))`;
 
@@ -261,6 +263,7 @@ function externalViewOf(raw: unknown, locked: ExternalStanding | null | undefine
     version: string | null;
     machine: string | null;
     schedule: unknown;
+    checkFailed: boolean;
   };
   const s = locked ?? parseStanding(raw)!;
   const schedule = Array.isArray(r.schedule) ? r.schedule.filter((t): t is string => typeof t === "string") : [];
@@ -279,6 +282,7 @@ function externalViewOf(raw: unknown, locked: ExternalStanding | null | undefine
     version: r.version ?? null,
     machine: r.machine ?? null,
     schedule,
+    checkFailed: r.checkFailed === true,
   };
 }
 
