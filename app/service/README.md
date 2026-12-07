@@ -1900,8 +1900,8 @@ turns: what an errand does when its call to an external Agent waits, is released
 
 ### Connecting an external Agent: pairing, the test turn, 断开
 
-Served only while external Agents are wired (`src/agents/external/wire.ts`: `EXTERNAL {"enabled": true}`, or any external Agent or
-connection is live — then the seam, the hub and its sweep run too, see "External Agents: the wiring" below); on a site without
+Served only while external Agents are wired (`src/agents/external/wire.ts`: `EXTERNAL {"enabled": true}`, or any external Agent (a deleted
+one too) or live connection exists — then the seam, the hub and its sweep run too, see "External Agents: the wiring" below); on a site without
 them none of the routes of this section exists (the app's own 404; the owner's 留言 routes above are served always — an in-site Agent
 has none). `src/agents/external/pairing.ts` (`registerPairingRoutes`); shapes are
 `src/agents/external/contracts.ts`'s; migration 107 (`107_external_pairing_claims`) keeps what a code is bound to and what its claim
@@ -1961,7 +1961,7 @@ Nothing of a code, a key, a machine's name or an answer is logged by these route
 ### External Agents: the wiring
 
 `src/agents/external/wire.ts` (design docs/design/2026-12-08-external-agents-wiring.md §2). At build the app reads one statement —
-is any external Agent not deleted, or any connection not revoked? — and is **wired** when `EXTERNAL.enabled` is true or one is: the seam is on the
+is there any external Agent (deleted ones too: what they said is still read, with its company line and receipts), or any connection not revoked? — and is **wired** when `EXTERNAL.enabled` is true or one is: the seam is on the
 configuration (`config.external`: every Agent's standing is read with its row), the hub is built and, once the runs of the last start
 are recovered, started (its sweep first: offers past 60 s, leases past 45 s → `agent_lost`, runs past their stored deadline → their
 stored outcome; then every 30 s), a queued run is offered at once on its connection's live socket (`ExternalHub.wake`, where the

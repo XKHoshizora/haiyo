@@ -13,11 +13,11 @@ import { createWaitingSeam, type WaitingPush, type WaitingSeam } from "./waiting
  * External Agents: THE WIRING (docs/design/2026-12-08-external-agents-wiring.md §2, task X2). Everything external in a process hangs
  * off one decision, taken once at build (`externalWanted`):
  *
- *  - WANTED — the switch is on (`EXTERNAL {"enabled": true}`), or something external is live (`externalRowsExist`): the seam is installed
+ *  - WANTED — the switch is on (`EXTERNAL {"enabled": true}`), or something external exists (`externalRowsExist`): the seam is installed
  *    (`config.external`: every statement reads an Agent's standing), the hub is built and started (offers, the sweep, the stored
  *    outcomes), the wire is set (`setExternalWire`: the mark, the company line, online), and app.ts registers the connector's socket,
  *    the pairing routes and the run tools' endpoint.
- *  - NOT WANTED — the switch is off and nothing external is live: none of it. `buildExternal` returns null, no statement reads an
+ *  - NOT WANTED — the switch is off and nothing external exists (no external Agent, deleted ones included, and no live connection): none of it. `buildExternal` returns null, no statement reads an
  *    external table, none of these routes exists (the owner's 留言 routes, routes.ts, are served either way: an in-site Agent has
  *    none), and the site is the site without this feature.
  *
@@ -30,14 +30,17 @@ import { createWaitingSeam, type WaitingPush, type WaitingSeam } from "./waiting
  */
 
 /**
- * Whether anything external is LIVE: an external Agent not deleted, or a connection not revoked (one statement; false on a schema
- * without the tables: before migration 103). Deleted Agents and revoked connections do not count — nothing of theirs can run, be
- * called or be offered any more — so a site whose last external Agent was deleted, with the switch off, is the site without the feature.
+ * Whether anything external EXISTS to run or to be read: an external Agent — deleted ones too — or a connection not revoked (one
+ * statement over two small tables; false on a schema without them: before migration 103). A deleted Agent can no longer run, but what
+ * it said stays in its conversations, and what those messages disclose is read through the wire (messages/read.ts: the owner's `via`
+ * with the company that processed a reply, a caller's receipt): a site must not lose that because its last external Agent was deleted
+ * (review 2026-12-07 #1; the wiring page's "any external row"). A revoked connection with no Agent says nothing to anyone and does not
+ * count. Nothing NEW comes of being wired with the switch off: pairings, Agents and sockets are refused by the switch itself.
  */
 export async function externalRowsExist(db: Db): Promise<boolean> {
   try {
     const { rows } = await db.query<{ any: boolean }>(
-      `select (exists (select 1 from agents a where a.producer = 'external' and a.deleted_at is null)
+      `select (exists (select 1 from agents a where a.producer = 'external')
             or exists (select 1 from external_connections xc where xc.revoked_at is null)) as any`,
     );
     return rows[0]?.any === true;

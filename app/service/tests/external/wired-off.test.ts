@@ -101,11 +101,18 @@ describe("EXTERNAL unset, an external row exists", () => {
     expect(externalWire()).toBeNull();
     expect(hubControl()).toBeNull();
 
-    // Its last external Agent deleted and its connection revoked: nothing external is alive — the next start is the plain site again.
+    // Its last external Agent deleted and its connection revoked: nothing of it can run any more, but what it SAID is still in its
+    // conversations — the owner's `via` (which company processed a reply) and a caller's receipt are read through the wire. So the
+    // next start is still wired (review 2026-12-07 #1); new things stay refused by the switch, as above.
     await db.query("update agents set deleted_at = now() where principal_id = $1", [x.agentId]);
-    expect(await externalRowsExist(db)).toBe(true); // (the connection still stands)
     await db.query("update external_connections set revoked_at = now()");
-    expect(await externalRowsExist(db)).toBe(false);
-    expect(await externalWanted(db, app.deps.config)).toBe(false);
+    expect(await externalRowsExist(db)).toBe(true);
+    expect(await externalWanted(db, app.deps.config)).toBe(true);
+    const third = await buildApp({ config: app.deps.config, db: app.deps.db, blobs: app.deps.blobs }, { agentWorker: false, staleRunSweep: false, heartbeat: false, pushTimer: false, mail: { sender: false }, noteJudgeTimer: false, errandsSweepTimer: false });
+    built.push(third);
+    await third.ready();
+    expect(externalWire()).not.toBeNull();
+    await third.close();
+    built.length = 0;
   });
 });
