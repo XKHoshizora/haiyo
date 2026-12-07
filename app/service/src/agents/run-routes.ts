@@ -10,7 +10,7 @@ import { modelRouteOf } from "../models/resolve.ts";
 import { canReply, parseStanding } from "./external/authority.ts";
 import { externalViewSql } from "./routes.ts";
 import { readOwnedAgent } from "./store.ts";
-import { dismissRun, externalRoute, groupRuns, haltAgents, latestRun, ownedAgentOf, retryRun, stopRun, toWireRun, wireRunSchema, withRefusedRoutes } from "./runs.ts";
+import { dismissRun, externalRoute, groupRuns, haltAgents, latestRun, ownedAgentOf, redrawPicture, retryRun, stopRun, toWireRun, wireRunSchema, withRefusedRoutes } from "./runs.ts";
 
 const empty = z.object({});
 const idParams = z.object({ id: uuidParam });
@@ -24,6 +24,8 @@ const agentBody = z.object({ agentId: uuidParam.optional() }).nullish();
  * any in-site retry — `{ runId, agentId: null }` or an extra `agentId` answers exactly as before this branch (never 400).
  */
 const retryBody = z.object({ runId: uuidParam, agentId: z.unknown().optional() });
+/** The reply whose failed picture card was pressed (重新生成), by its seq. */
+const redrawBody = z.object({ seq: z.number().int().positive() });
 
 /**
  * The owner's view of their Agent's replies, per conversation (README "Replies"). For anyone else, and for a
@@ -118,6 +120,19 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
       const queued = await db.tx((t) =>
         named === undefined ? retryRun(t, me.id, req.params.id, req.body.runId, config) : retryRun(t, me.id, req.params.id, req.body.runId, config, { externalAgentId: named }),
       );
+      app.agentPort.announce(queued);
+      return reply.code(201).send({ run: queued.run });
+    },
+  );
+
+  // The owner's 重新生成 on a failed picture card (runs.ts `redrawPicture`): a new reply that draws that message's picture again.
+  api.post(
+    "/api/conversations/:id/pictures/redraw",
+    { schema: { params: idParams, querystring: empty, body: redrawBody, response: { 201: z.object({ run: wireRunSchema }) } } },
+    async (req, reply) => {
+      const me = await requirePrincipal(req);
+      await writeLimit(req, me.id);
+      const queued = await db.tx((t) => redrawPicture(t, me.id, req.params.id, req.body.seq, config));
       app.agentPort.announce(queued);
       return reply.code(201).send({ run: queued.run });
     },

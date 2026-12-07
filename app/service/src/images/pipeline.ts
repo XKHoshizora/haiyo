@@ -9,7 +9,7 @@ import type { Db, Tx } from "../db.ts";
 import type { AttachmentRef } from "../messages/model.ts";
 import { createBreaker, type Breaker } from "./breaker.ts";
 import type { ImageEngine } from "./engine.ts";
-import { closeRecord, markDispatched, markStored, recordFor, reserve, storeGenerated, type ClosedState, type PictureRecord } from "./records.ts";
+import { closeRecord, markDispatched, markStored, recordFor, REDRAWABLE, reserve, storeGenerated, type ClosedState, type PictureRecord } from "./records.ts";
 import { fuseMicroUsd, quoteOf, type Quote } from "./settings.ts";
 
 /**
@@ -94,6 +94,12 @@ export interface DrawRequest {
   run: { id: string; ownerId: string; agentId: string; conversationId: string };
   /** The owner's message the picture is for: the record's key. */
   triggerSeq: number;
+  /**
+   * The owner asked for it again (重新生成: the run's `redraw_seq`, docs/design/2026-12-08-picture-retry.md): when the message's latest
+   * record is another run's and ended without a picture that may be tried again (`REDRAWABLE`), the next attempt is reserved — as a
+   * first one is — instead of that record being the answer.
+   */
+  redraw?: boolean;
   /** What a later reply's context calls the picture: the start of the owner's message (cut to 30 characters when stored). */
   subject: string;
   /** What is sent to the vendor: already checked against the owner's vault (the tool's guard). Never stored, never logged. */
@@ -163,7 +169,9 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   // The message's record, read first without a lock (the common repeat: a second call in the same reply): its answer stands.
   const key = { agentId: req.run.agentId, conversationId: req.run.conversationId, triggerSeq: req.triggerSeq };
   const known = await recordFor(p.db, key);
-  if (known !== null) return { kind: "exists", record: known };
+  // (A redraw opens the next attempt after one that may be tried again; anything else of the message's record is the answer.)
+  const again = req.redraw === true && known !== null && known.runId !== req.run.id && REDRAWABLE.has(known.state);
+  if (known !== null && !again) return { kind: "exists", record: known };
   if (!p.breaker.allows()) {
     p.log.info({ metric: "image_refused", by: "breaker" }, "pictures: not drawn, the site breaker is open");
     return { kind: "unavailable" };
@@ -181,8 +189,9 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
     reserved = await req.locked(async (t) => {
       // Under the run's locks now: a record made meanwhile (another reply of the same message cannot run beside this one, but be sure).
       const meanwhile = await recordFor(t, key);
-      if (meanwhile !== null) return { exists: meanwhile };
-      return reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, subject: req.subject, quote: p.quote, fuseMicroUsd: p.fuseMicroUsd }, p.now());
+      if (meanwhile !== null && (!again || meanwhile.id !== known!.id)) return { exists: meanwhile };
+      const n = again ? known!.n + 1 : 1;
+      return reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, n, subject: req.subject, quote: p.quote, fuseMicroUsd: p.fuseMicroUsd }, p.now());
     });
   } catch (err) {
     if (err instanceof RunNotRunning) return { kind: "not_made" };

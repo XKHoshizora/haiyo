@@ -2,7 +2,7 @@ import { formatPoints, nextSiteMidnight } from "../../accounts/store.ts";
 import type { Db } from "../../db.ts";
 import { refusalWords } from "../../images/engine.ts";
 import { drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
-import { recordFor, type PictureRecord } from "../../images/records.ts";
+import { recordFor, REDRAWABLE, type PictureRecord } from "../../images/records.ts";
 import type { AttachmentRef, PictureNote } from "../../messages/model.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { cleanModelText } from "../../schemas.ts";
@@ -19,7 +19,9 @@ import type { RunRefs } from "./refs.ts";
  *
  *  - ONE picture per owner message: the first call that reserves makes the message's record (images/records.ts); every later call —
  *    in the same reply, in an automatic retry, in the owner's 重试 — is answered from that record, whatever its prompt, and nothing is
- *    sent to the vendor again.
+ *    sent to the vendor again. The one exception is the owner's own 重新生成 on the failed card (a redraw run, `DrawScope.redraw`):
+ *    after an attempt that ended without a picture that may be tried again, it makes the NEXT attempt, a record of its own, paid as
+ *    the first would be (docs/design/2026-12-08-picture-retry.md).
  *  - Before anything is reserved or sent, the prompt is held to the owner's vault (`vaultHit`): the pure verbatim guard
  *    (vault/verbatim.ts `guardHitBeyond`) over the owner's vault notes and this Agent's — only what the owner's own triggering message
  *    itself contains is let through (the owner typed it), piece by piece: typing one fact of a note releases that fact, not the rest of
@@ -61,7 +63,7 @@ export const IMAGE_NO_POINTS_GROUP = "这次画不了图，原因只有主人自
 /** The vendor refused: with the categories this service knows (`refusalWords`), or without any. */
 export const imageRefused = (words: string): string => (words ? `画图服务没有画这张：它认为内容不合规（${words}）。` : "画图服务没有画这张：它认为内容不合规。");
 export const IMAGE_UNAVAILABLE = "画图暂时用不了。";
-export const IMAGE_NOT_MADE = "这张没画成。要再试，请主人再说一次。";
+export const IMAGE_NOT_MADE = "这张没画成。主人可以在这张图的卡片上点「重新生成」再试一次，也可以再说一次。";
 /** A later reply to the same message, whose picture an earlier reply carried. */
 export const IMAGE_ALREADY = "这条消息已经画过一张图了，在你前面那条回复里。这次不再画；主人想再要一张，请主人再说一次。";
 export const IMAGE_PROMPT_LONG = `描述太长了（最多 ${PROMPT_MAX} 个字），写短一些再试。`;
@@ -77,6 +79,8 @@ export { pictureNoteSchema, type PictureNote } from "../../messages/model.ts";
 export interface DrawScope {
   /** The owner's message the picture is for (runs.ts `ownerCallOf`): the record's key, and what releases a vault note the owner typed. */
   triggerSeq: number;
+  /** The owner pressed 重新生成 for it (the run's `redraw_seq`): the next attempt may be made (images/pipeline.ts `DrawRequest.redraw`). */
+  redraw?: boolean;
   ownerText: string;
   /** When the reply's tools must be done (the worker's deadline, epoch ms); null when not known. */
   until: number | null;
@@ -167,9 +171,11 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
   const prompt = cleanModelText(input.prompt);
   if (prompt === "") return error(UNUSABLE);
   const quotePoints = formatPoints(p.quote.pointsMicro);
-  // One picture per owner message: a message that has its record is answered from it, whatever is asked now.
+  // One picture per owner message: a message that has its record is answered from it, whatever is asked now — but for the owner's
+  // 重新生成 (`redraw`) after an attempt that may be tried again (another run's: this run's own record answers its own second call).
   const known = await recordFor(deps.db, { agentId: scope.agentId, conversationId: scope.conversationId, triggerSeq: draw.triggerSeq });
-  if (known !== null) return fromRecord(scope, draw, known);
+  const again = draw.redraw === true && known !== null && known.runId !== scope.id && REDRAWABLE.has(known.state);
+  if (known !== null && !again) return fromRecord(scope, draw, known);
   // (Said, never cut: a description is sent whole or not at all.)
   if (Array.from(prompt).length > PROMPT_MAX) return error(IMAGE_PROMPT_LONG);
   if (vaultHit(prompt, draw.ownerText, await vaultItems(deps.db, scope.ownerId, scope.agentId))) {
@@ -180,6 +186,7 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
   const out = await drawPicture(p, {
     run: { id: scope.id, ownerId: scope.ownerId, agentId: scope.agentId, conversationId: scope.conversationId },
     triggerSeq: draw.triggerSeq,
+    ...(draw.redraw ? { redraw: true } : {}),
     subject: Array.from(cleanModelText(draw.ownerText).replace(/\s+/g, " ")).slice(0, 30).join(""),
     prompt,
     until: draw.until,

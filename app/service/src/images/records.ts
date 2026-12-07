@@ -40,6 +40,11 @@ export type PictureState = (typeof OPEN_STATES)[number] | "captured" | "refused"
 /** The endings without a picture, and the open state each may be reached from. */
 const CLOSES = { void: ["reserved"], refused: ["dispatched"], failed: ["dispatched"], unknown: ["dispatched"], discarded: ["stored"] } as const satisfies Record<string, readonly PictureState[]>;
 export type ClosedState = keyof typeof CLOSES;
+/**
+ * The endings after which the owner may ask for the picture again (重新生成, docs/design/2026-12-08-picture-retry.md): the vendor failed
+ * or never answered, or the request never left — never `refused` (the vendor refused those words), never a picture made.
+ */
+export const REDRAWABLE: ReadonlySet<PictureState> = new Set(["failed", "unknown", "void", "discarded"]);
 
 export interface PictureRecord {
   id: string;
@@ -48,6 +53,8 @@ export interface PictureRecord {
   conversationId: string;
   /** The owner's message the picture is for (the key, with the Agent and the conversation). */
   triggerSeq: number;
+  /** Which attempt for that message (1, then one more each time its owner asks again: 112). */
+  n: number;
   runId: string | null;
   state: PictureState;
   model: string;
@@ -65,6 +72,7 @@ interface Row {
   agent_id: string;
   conversation_id: string;
   trigger_seq: string;
+  n: number;
   run_id: string | null;
   state: PictureState;
   model: string;
@@ -77,7 +85,7 @@ interface Row {
 }
 
 const COLUMNS = (g = "") =>
-  ["id", "owner_id", "agent_id", "conversation_id", "trigger_seq::text as trigger_seq", "run_id", "state", "model", "reserved_micro::text as reserved", "free_micro::text as free", "balance_micro::text as balance", "subject", "refusal_class", "attachment_id"]
+  ["id", "owner_id", "agent_id", "conversation_id", "trigger_seq::text as trigger_seq", "n", "run_id", "state", "model", "reserved_micro::text as reserved", "free_micro::text as free", "balance_micro::text as balance", "subject", "refusal_class", "attachment_id"]
     .map((c) => `${g}${c}`)
     .join(", ");
 
@@ -87,6 +95,7 @@ const toRecord = (r: Row): PictureRecord => ({
   agentId: r.agent_id,
   conversationId: r.conversation_id,
   triggerSeq: Number(r.trigger_seq),
+  n: r.n,
   runId: r.run_id,
   state: r.state,
   model: r.model,
@@ -121,9 +130,9 @@ export async function openPictureParts(q: Queryable, ownerId: string, except: st
   return rows.map((r) => ({ run: r.run_id, cls: "AB" as const, promised: BigInt(r.reserved), over: 0n }));
 }
 
-/** The record of the picture for one owner message (the key), whatever its state; null when the message has none. */
+/** The record of the picture for one owner message (the key) — its latest attempt — whatever its state; null when the message has none. */
 export async function recordFor(q: Queryable, key: { agentId: string; conversationId: string; triggerSeq: number }): Promise<PictureRecord | null> {
-  const { rows } = await q.query<Row>(`select ${COLUMNS()} from image_generations where agent_id = $1 and conversation_id = $2 and trigger_seq = $3 and n = 1`, [
+  const { rows } = await q.query<Row>(`select ${COLUMNS()} from image_generations where agent_id = $1 and conversation_id = $2 and trigger_seq = $3 order by n desc limit 1`, [
     key.agentId,
     key.conversationId,
     key.triggerSeq,
@@ -166,14 +175,14 @@ export type Reserved = { record: PictureRecord; at80: boolean } | { refused: "no
  * 1. the quote must fit WHOLE beside every promise on the owner's pots — every running reply's hold and every other open picture
  *    (pool.ts `tool`, class `AB`) — else `no_points`, with what is left of the day's allowance and the balance;
  * 2. the site's money fuse of the site day (`takeImageFuse`, at the quote's estimated cost) — else `site_fuse`;
- * 3. the record, `reserved`.
- * A refusal writes NOTHING (no record: the same message may be tried again). A second reservation for the same message violates the
+ * 3. the record, `reserved` — attempt `n` (1, or the next after one that may be tried again: a redraw).
+ * A refusal writes NOTHING (no record: the same message may be tried again). A second reservation of the same attempt violates the
  * key (`image_generations_key`) and throws: the caller reads the record first (`recordFor`), under the same locks.
  */
 export async function reserve(
   t: Tx,
   config: Pick<Config, "freeDailyMicro" | "siteTimezone">,
-  o: { ownerId: string; agentId: string; conversationId: string; runId: string; triggerSeq: number; subject: string; quote: Quote; fuseMicroUsd: bigint },
+  o: { ownerId: string; agentId: string; conversationId: string; runId: string; triggerSeq: number; n?: number; subject: string; quote: Quote; fuseMicroUsd: bigint },
   now: Date,
 ): Promise<Reserved> {
   const { pots } = await lockPots(t, config, o.ownerId, now);
@@ -183,9 +192,9 @@ export async function reserve(
   if (fuse === null) return { refused: "site_fuse" };
   const { rows } = await t.query<Row>(
     `insert into image_generations (owner_id, agent_id, conversation_id, trigger_seq, n, requester_id, run_id, state, model, price_version, reserved_micro, subject)
-     values ($1, $2, $3, $4, 1, $1, $5, 'reserved', $6, $7, $8, $9)
+     values ($1, $2, $3, $4, $10, $1, $5, 'reserved', $6, $7, $8, $9)
      returning ${COLUMNS()}`,
-    [o.ownerId, o.agentId, o.conversationId, o.triggerSeq, o.runId, o.quote.model, o.quote.priceVersion, o.quote.pointsMicro.toString(), Array.from(o.subject).slice(0, 30).join("")],
+    [o.ownerId, o.agentId, o.conversationId, o.triggerSeq, o.runId, o.quote.model, o.quote.priceVersion, o.quote.pointsMicro.toString(), Array.from(o.subject).slice(0, 30).join(""), o.n ?? 1],
   );
   return { record: toRecord(rows[0]!), at80: fuse.at80 };
 }

@@ -581,6 +581,11 @@ const wireShape = {
    * — the fact alone, for the reply's failed card (why stays in `pictureNote`, the owner's).
    */
   pictureFailed: z.literal(true).optional(),
+  /**
+   * An Agent's reply that drew (a picture, or a note of one not made), to every reader: the owner's message it drew for — the replies
+   * that are attempts at the same picture (the owner's 重新生成, docs/design/2026-12-08-picture-retry.md).
+   */
+  pictureFor: z.number().optional(),
   /** An Agent's reply that proposed a persona (agents/persona.ts): shown to the Agent's owner only. */
   proposal: z
     .object({
