@@ -153,10 +153,10 @@ export async function dropLook(t: Tx, agentId: string): Promise<string[] | null>
  * An operator's takedown of revision `revision` of the look of `agentId` (task L6, `look:hide`; the Agent locked by the caller): when
  * that revision is still the current picture, it goes as a removal goes (`dropLook`: the next revision, no files, no text, the writer
  * idle) and the Agent is `held`, so later uploads stay `private` until `releaseLook`. The files are held in `pending_blobs` in this
- * transaction; their keys are returned, to be discarded after commit. When the revision is no longer the current picture (replaced or
- * removed since) nothing changes — a replacement survives — and the answer says which revision is current.
+ * transaction; their keys are returned, to be discarded after commit, with the state it had (`was`). When the revision is no longer the
+ * current picture (replaced or removed since) nothing changes — a replacement survives — and the answer says which revision is current.
  */
-export async function takeDownLook(t: Tx, agentId: string, revision: number): Promise<{ taken: string[] } | { current: number }> {
+export async function takeDownLook(t: Tx, agentId: string, revision: number): Promise<{ taken: string[]; was: LookState } | { current: number }> {
   const current = await lockLook(t, agentId);
   if (!current || current.state === "none" || current.revision !== revision) return { current: current?.revision ?? 0 };
   const taken = await holdFilesOf(t, current);
@@ -166,22 +166,22 @@ export async function takeDownLook(t: Tx, agentId: string, revision: number): Pr
       where agent_id = $1`,
     [agentId],
   );
-  return { taken };
+  return { taken, was: current.state };
 }
 
 /**
  * Lifts an operator's hold on the look of `agentId` (task L6, `look:release`; the Agent locked by the caller): later uploads are shown
  * again, and a `private` picture uploaded while held is shown now (its revision unchanged: others never had it). `wasHeld` false:
- * there was no hold, and nothing changed. `shown`: a picture became visible to others.
+ * there was no hold, and nothing changed. `shown`: a picture became visible to others. `was`: the look's state and revision before.
  */
-export async function releaseHeldLook(t: Tx, agentId: string): Promise<{ wasHeld: boolean; shown: boolean }> {
+export async function releaseHeldLook(t: Tx, agentId: string): Promise<{ wasHeld: false; shown: false } | { wasHeld: true; shown: boolean; was: { state: LookState; revision: number } }> {
   const current = await lockLook(t, agentId);
   if (!current?.held) return { wasHeld: false, shown: false };
   await t.query(
     `update agent_looks set held = false, state = case when state = 'private' then 'shown' else state end, updated_at = now() where agent_id = $1`,
     [agentId],
   );
-  return { wasHeld: true, shown: current.state === "private" };
+  return { wasHeld: true, shown: current.state === "private", was: { state: current.state, revision: current.revision } };
 }
 
 /**

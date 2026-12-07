@@ -163,12 +163,22 @@ describe("held: later uploads are private until look:release", () => {
 });
 
 describe("pushes: the takedown and the release reach the server from another process", () => {
-  it("a hide pushes lookRevision 0 to a viewer and `agent` to the owner; the held upload is 0 for them; the release pushes the revision they may now see", async () => {
+  // Review finding 2 (2026-12-07): a 0 only withdraws what that recipient could see before. The held uploads are private: a co-member
+  // hears nothing of them; a co-member blocked by the owner, who could never see the look, hears nothing at all.
+  it("a hide pushes lookRevision 0 to a viewer and `agent` to the owner; held uploads tell the viewer nothing; the release pushes the revision they may now see; a blocked co-member hears nothing of any of it", async () => {
     const w = await world();
     const { revision } = await upload(w.owner, w.agent.id);
-    const [so, sc] = [await connect(app, w.owner), await connect(app, w.co)];
+    await db.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [w.other.id, w.owner.id]);
+    const [so, sc, sx] = [await connect(app, w.owner), await connect(app, w.co), await connect(app, w.other)];
     const isLook = (e: Push) => e.type === "principal" && (e as unknown as { id: string }).id === w.agent.id && "lookRevision" in e;
     const id = await report(w.co, w.agent.id, revision);
+    /** Everything pushed to `s` before now has arrived once its pong has. */
+    const settled = async (s: typeof sc) => {
+      await app.realtime.idle();
+      const at = s.events.length;
+      s.send(JSON.stringify({ type: "ping" }));
+      await s.next((e) => e.type === "pong", { from: at });
+    };
 
     let from = { o: so.events.length, c: sc.events.length };
     await hideLook(deps, id, log);
@@ -176,14 +186,18 @@ describe("pushes: the takedown and the release reach the server from another pro
     expect(await so.next((e) => e.type === "agent" && (e as unknown as { id: string }).id === w.agent.id, { from: from.o })).toEqual({ type: "agent", id: w.agent.id });
 
     from = { o: so.events.length, c: sc.events.length };
+    await upload(w.owner, w.agent.id);
     const held = await upload(w.owner, w.agent.id);
-    expect(await sc.next(isLook, { from: from.c })).toMatchObject({ lookRevision: 0 });
-    expect(await so.next(isLook, { from: from.o })).toMatchObject({ lookRevision: held.revision });
+    expect(await so.next((e) => isLook(e) && (e as unknown as { lookRevision: number }).lookRevision === held.revision, { from: from.o })).toBeTruthy();
+    await settled(sc);
+    expect(sc.events.slice(from.c).filter(isLook)).toEqual([]);
 
     from = { o: so.events.length, c: sc.events.length };
     await releaseLook(db, w.handle);
     expect(await sc.next(isLook, { from: from.c })).toMatchObject({ lookRevision: held.revision });
     expect(await so.next((e) => e.type === "agent" && (e as unknown as { id: string }).id === w.agent.id, { from: from.o })).toEqual({ type: "agent", id: w.agent.id });
+    await settled(sx);
+    expect(sx.events.filter(isLook)).toEqual([]);
   });
 });
 

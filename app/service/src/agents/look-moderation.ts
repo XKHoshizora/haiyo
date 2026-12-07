@@ -210,7 +210,7 @@ export async function hideLook(
       "update look_reports set handled_at = now(), outcome = $3 where agent_id = $1 and revision = $2 and handled_at is null",
       [report.agent_id, report.revision, outcome],
     );
-    if ("taken" in taken) await signalLookChanged(t, report.agent_id);
+    if ("taken" in taken) await signalLookChanged(t, report.agent_id, { state: taken.was, revision: report.revision });
     return { report, taken, closed: closed.rowCount ?? 0 };
   });
   if ("refused" in done) return done;
@@ -230,7 +230,8 @@ export async function releaseLook(db: Db, handle: string): Promise<{ agentId: st
     if (agentId === null) return null;
     await lockAgent(t, agentId);
     const released = await releaseHeldLook(t, agentId);
-    if (released.wasHeld) await signalLookChanged(t, agentId);
-    return { agentId, ...released };
+    if (!released.wasHeld) return { agentId, ...released };
+    await signalLookChanged(t, agentId, released.was);
+    return { agentId, wasHeld: true, shown: released.shown };
   });
 }

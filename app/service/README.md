@@ -1524,7 +1524,9 @@ description. **Who sees it** (one rule for the files, the profile data and the p
 a `private` look); anyone else only while it is `shown`, the Agent is neither deleted nor disabled, they share a conversation
 with it now or it is discoverable to them (Finding an Agent), and no block lies either way between them and the Agent or its
 owner. What each reader is told of it is `lookRevision` on the Agent's Principal (sync, message reads, members), on its
-card and on `principal` pushes: the revision they may load, absent (or, on a look push, 0) when there is none for them.
+card and on `principal` pushes: the revision they may load, absent (or, on a look push, 0) when there is none for them. A look push
+reaches a person only when what they may see changed: its 0 withdraws a revision they could see, and someone who could see nothing of
+it before and nothing now (blocked either way, a `private` look) is told nothing at all.
 The Agent's deletion drops its look in the same transaction.
 
 **The description** (`src/agents/look-writer.ts`). What the Agent says it looks like: its owner's text, or a draft the
@@ -1568,8 +1570,8 @@ Look}` (the Agent's `look`: the next revision, `shown` — `private` while an op
 400 `invalid_request` unless the bytes are a PNG, JPEG, WebP or GIF that decodes; 400 `image_too_large` over 40
 megapixels; 413 over 8 MB; 415 for another Content-Type; 409 `agent_deleted`; 404 `not_found` unless yours. The previous
 files are deleted once it commits. Your other tabs are told (`agent`), and everyone who already knows the Agent gets
-`principal` with the `lookRevision` they may see: you, whoever shares a conversation with it now or blocks it, and whoever
-was served its look (`GET`/`HEAD` below) while connected. Someone it is merely discoverable to is not told it exists. The new revision's description is queued for the writer (`job` `queued`; `no_model`
+`principal` with the `lookRevision` they may see — when that changed — : you, whoever shares a conversation with it now or blocks
+it, and whoever was served its look (`GET`/`HEAD` below) while connected. Someone it is merely discoverable to is not told it exists. The new revision's description is queued for the writer (`job` `queued`; `no_model`
 when the site has no vision model to call).
 
 #### `POST /api/agents/:id/look/draft`
@@ -1621,7 +1623,8 @@ The operator works on the command line (it reads the database directly, as `repo
 The command line is another process, so the service hears of a takedown or a release through the database (`pg_notify` on
 `agent_look_changed`, sent in the change's transaction; the service listens on one connection of its own and listens again 5 seconds
 after losing it) and pushes as for the owner's own changes: `agent` to the owner's tabs, and `principal` with the revision each one
-may see now to whoever knows the Agent (0 after a takedown: an open viewer closes). A change made while the service was not listening
+may see now to whoever knows the Agent and whose view changed (0 after a takedown: an open viewer closes). The signal carries the
+Agent's id and the look's state and revision before the change (what each one could see then), nothing else. A change made while the service was not listening
 is learnt at the next sync.
 
 #### `HEAD /api/agents/:id/look/:size`

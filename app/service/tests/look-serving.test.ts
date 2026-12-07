@@ -425,8 +425,18 @@ describe("an upload whose COMMIT answer was lost", () => {
   });
 });
 
+/** Everything pushed to `s` before now (one socket, in order) has arrived once its pong has. */
+async function settled(s: Awaited<ReturnType<typeof connect>>): Promise<void> {
+  await app.realtime.idle();
+  const from = s.events.length;
+  s.send(JSON.stringify({ type: "ping" }));
+  await s.next((e) => e.type === "pong", { from });
+}
+
 describe("pushes carry lookRevision per recipient", () => {
-  it("an upload and a removal reach the owner and a co-member with the revision each may see (0 once gone, 0 for a blocked co-member)", async () => {
+  // Review finding 2 (2026-12-07): a 0 only withdraws what that recipient could see before; when what they may see did not change, they
+  // are told nothing — a blocked co-member never learns that a look they may not see was uploaded, replaced or removed.
+  it("an upload, a replacement and a removal reach the owner and a co-member with the revision each may see (0 once gone); a blocked co-member, who could never see it, hears nothing of it", async () => {
     const owner = await signUp(app, "lk_push");
     const [co, blocked] = [await signUp(app, "lk_push_co"), await signUp(app, "lk_push_bl")];
     const agent = await mustCreateAgent(app, owner);
@@ -440,19 +450,24 @@ describe("pushes carry lookRevision per recipient", () => {
     expect((await put(owner, agent.id, await plainPng(20, 20), "image/png")).status).toBe(200);
     expect(await so.next(isLook)).toMatchObject({ type: "principal", id: agent.id, lookRevision: 1 });
     expect(await sc.next(isLook)).toMatchObject({ type: "principal", id: agent.id, lookRevision: 1 });
-    expect(await sb.next(isLook)).toMatchObject({ type: "principal", id: agent.id, lookRevision: 0 });
     expect(await so.next((e) => e.type === "agent")).toEqual({ type: "agent", id: agent.id });
 
-    const from = sc.events.length;
-    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look`)).status).toBe(200);
+    let from = sc.events.length;
+    expect((await put(owner, agent.id, await plainPng(24, 20), "image/png")).status).toBe(200);
+    expect(await sc.next(isLook, { from })).toMatchObject({ lookRevision: 2 });
+
+    from = sc.events.length;
+    expect((await api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=2`)).status).toBe(200);
     expect(await sc.next(isLook, { from })).toMatchObject({ lookRevision: 0 });
+    await settled(sb);
+    expect(sb.events.filter(isLook)).toEqual([]);
 
     // An avatar change of an Agent with a look tells each recipient its revision too.
     expect((await put(owner, agent.id, await plainPng(20, 20), "image/png")).status).toBe(200);
     const after = sc.events.length;
     const avatar = await app.inject({ method: "PUT", url: `/api/agents/${agent.id}/avatar`, headers: { cookie: owner.cookie, "content-type": "image/png" }, payload: PNG });
     expect(avatar.statusCode).toBe(200);
-    expect(await sc.next((e) => e.type === "principal" && (e as unknown as { avatarVersion: number }).avatarVersion === 1, { from: after })).toMatchObject({ lookRevision: 3 });
+    expect(await sc.next((e) => e.type === "principal" && (e as unknown as { avatarVersion: number }).avatarVersion === 1, { from: after })).toMatchObject({ lookRevision: 4 });
   });
 
   // L1 fix round, finding 1: a look push names the Agent (its id and its owner-qualified handle). Discovery alone is no reason to be told
@@ -465,13 +480,6 @@ describe("pushes carry lookRevision per recipient", () => {
     const [so, sq, sv] = [await connect(app, owner), await connect(app, quiet), await connect(app, opener)];
     const isLook = (e: Push) => e.type === "principal" && (e as unknown as { id: string }).id === agent.id && "lookRevision" in e;
     const named = (s: { events: Push[] }) => s.events.filter((e) => JSON.stringify(e).includes(agent.id));
-    // Everything pushed before the pong (one socket, in order) has arrived once the pong has.
-    const settled = async (s: typeof sq) => {
-      await app.realtime.idle();
-      const from = s.events.length;
-      s.send(JSON.stringify({ type: "ping" }));
-      await s.next((e) => e.type === "pong", { from });
-    };
 
     expect((await put(owner, agent.id, await plainPng(20, 20), "image/png")).status).toBe(200);
     expect(await so.next(isLook)).toMatchObject({ lookRevision: 1 });

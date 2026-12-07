@@ -792,10 +792,12 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // and to whoever knows the Agent the revision they may see now (0: an open viewer closes). Ids only in its logs.
   const lookChanges = listenLookChanges({
     connect: () => new pg.Client(deps.db.pool.options as pg.ClientConfig),
-    onChange: async (agentId) => {
+    onChange: async (agentId, before) => {
       const { rows } = await deps.db.query<{ owner_id: string }>("select owner_id from principals where id = $1 and kind = 'agent'", [agentId]);
       if (rows[0]) app.realtime.pushAgentChanged(rows[0].owner_id, agentId);
-      await app.realtime.pushLookChanged(agentId);
+      // What each one could see before: the look as it stood (`before`), everything else as it is now (a takedown and a release change
+      // nothing but the look).
+      await app.realtime.pushLookChanged(agentId, await app.realtime.lookAudience(deps.db, agentId, before));
     },
     log: app.log,
   });

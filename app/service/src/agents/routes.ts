@@ -15,6 +15,7 @@ import { modelsUsable } from "../models/resolve.ts";
 import { avatarBudget, registerAvatarPut, registerRawImagePut, storeAvatar } from "../principals/avatar-upload.ts";
 import { socialOnSql } from "../social/reach.ts";
 import { REPORT_NOTE_MAX } from "../social/reports.ts";
+import type { LookAudience } from "../sync/hub.ts";
 import { NAME_PART_PATTERN, swapAvatarKey } from "../principals/store.ts";
 import { agentName, userText, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -498,10 +499,13 @@ export function registerAgentRoutes(
         await writeLimit(req, me.id);
         // A delete drops the Agent's look in its transaction (store.ts `setAgentState`): the files held there, discarded after commit.
         const droppedFiles: string[] = [];
+        // A delete: what each connected person who knows the Agent could see of its look before (read under its lock).
+        let lookBefore: LookAudience = new Map();
         const { agent, changed, interrupted, whispers } = await db.tx(async (t) => {
           const current = await lockOwnedAgent(t, me.id, req.params.id);
           // A deleted Agent stays deleted: deleting again is a no-op, anything else is refused.
           if (current.deleted && !("deleted" in change)) throw deletedError();
+          if ("deleted" in change && !current.deleted) lookBefore = await app.realtime.lookAudience(t, current.id);
           const changed = await setAgentState(t, current, change, droppedFiles);
           // Pausing or deleting ends the Agent's active reply for good, in this transaction (runs.ts); resuming a paused
           // Agent first ends what its pause could not see (`endWhatPauseMissed`). Given the configuration, a pause with errands off
@@ -537,7 +541,7 @@ export function registerAgentRoutes(
         pushWhispers(app.realtime, whispers);
         if (droppedFiles.length > 0) {
           await discardLookFiles(app.deps, droppedFiles, req.log);
-          await app.realtime.pushLookChanged(agent.id);
+          await app.realtime.pushLookChanged(agent.id, lookBefore);
         }
         if ("deleted" in change) {
           // The delete has committed: a failure of the leaving (even of its first query) is not the client's; the start-up sweep finishes it.
@@ -734,13 +738,16 @@ export function registerAgentRoutes(
     const files = await lookFilesOf(body);
     // The writer's job for the new revision: queued, or `no_model` at once when the site has no vision model to call (agents/look-writer.ts).
     const job = lookWriterReady(config) ? "queued" : "no_model";
+    // What each connected person who knows the Agent could see of its look before (read under its lock): who is told of the change.
+    let before: LookAudience = new Map();
     const row = await storeLookFiles(app.deps, req.log, files, async (t, keys) => {
       const current = await lockOwnedAgent(t, me.id, id);
       if (current.deleted) throw deletedError();
+      before = await app.realtime.lookAudience(t, id);
       return swapLook(t, id, keys, job);
     });
     app.realtime.pushAgentChanged(me.id, id);
-    await app.realtime.pushLookChanged(id);
+    await app.realtime.pushLookChanged(id, before);
     if (job === "queued") app.lookWriter.wake();
     return { look: lookViewOf(row) };
   });
@@ -753,16 +760,17 @@ export function registerAgentRoutes(
     async (req) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
-      const { dropped, look } = await db.tx(async (t) => {
+      const { dropped, look, before } = await db.tx(async (t) => {
         const current = await lockOwnedAgent(t, me.id, req.params.id);
         if (current.deleted) throw deletedError();
+        const before = await app.realtime.lookAudience(t, current.id);
         const dropped = await dropLook(t, current.id);
-        return { dropped, look: (await lookViewsOf(t, [current.id])).get(current.id) ?? null };
+        return { dropped, look: (await lookViewsOf(t, [current.id])).get(current.id) ?? null, before };
       });
       if (dropped) {
         await discardLookFiles(app.deps, dropped, req.log);
         app.realtime.pushAgentChanged(me.id, req.params.id);
-        await app.realtime.pushLookChanged(req.params.id);
+        await app.realtime.pushLookChanged(req.params.id, before);
       }
       return { look };
     },
