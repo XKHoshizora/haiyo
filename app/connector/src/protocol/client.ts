@@ -334,8 +334,16 @@ export class ConnectorClient {
   protected finished(offerId: string, entry: Running, handle: RunHandle, end: RunEnd): void {
     // Processes of the run that could not be seen gone are said on this computer whatever the run's fate (review #13).
     if (!end.ok && end.code === "kill_failed") this.emit({ type: "kill_failed", offerId });
-    // Killed (cancelled, stale, lost): the run is not this process's any more — nothing is said to the site.
-    if (this.running.get(offerId) !== entry || entry.handle !== handle) return;
+    // Killed (cancelled, stale, lost): the run is not this process's any more — no answer is said to the site. Only what the product had
+    // already said the launch cost (Claude Code says it in its last event alone, so only when that event came before the kill) is
+    // reported, once, on the socket up now, as a failure `cancelled`: the site keeps it while the run is still fenced there (its owner's
+    // interjection) and answers `run.stale` otherwise — then it counts the launch's budget (key billing; the ruling of 2026-12-08).
+    if (this.running.get(offerId) !== entry || entry.handle !== handle) {
+      if (end.costUsd !== undefined && this.socket && this.ready) {
+        this.send({ type: "run.failed", offerId, runId: entry.runId, attempt: entry.attempt, code: "cancelled", costUsd: end.costUsd });
+      }
+      return;
+    }
     entry.handle = null;
     if (!end.ok && end.code === "cancelled") return void this.running.delete(offerId);
     const ref = { offerId, runId: entry.runId, attempt: entry.attempt };

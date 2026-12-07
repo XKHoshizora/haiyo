@@ -727,6 +727,23 @@ export function carriedMaterial(told: boolean, messages: ReadonlyArray<{ parts: 
  * reason (also when the Agent was resumed meanwhile); a refused post is `cancelled` for the Agent's state — deleted,
  * paused, or no longer a member of the run's group (`removed`).
  */
+/**
+ * Key billing, a run's end (the controller's ruling of 2026-12-08, after the review of the errands page): an external run launched on the
+ * KEY with a budget (`external_launch` `key`, `external_budget_micro`: a stranger's words, hub.ts `offer`) whose product SHOWED it had
+ * the run (`progressed`, fix wave W3: `accepted_at` is written before the connector even receives `run.accepted`, so a socket drop there
+ * starts nothing — the evidence is the connector's first heartbeat naming the run after acceptance, which it sends only for a run it
+ * started, or any frame of the run but a failure saying the product never got the message; hub.ts `heartbeat`, `arrived`, `reportCost`)
+ * and that ends with NO cost reported counts its budget — the most that launch was allowed to spend of its owner's one number for
+ * others — never the 6-point nominal: a launch killed at its reply time, by an
+ * interjection, a 停止, a 断开, a lost lease, or one whose answer came after its lease was lost (answered `run.stale`, which writes
+ * nothing), would otherwise spend the owner's key uncounted. A reported cost is written before its frame's end, under the fence
+ * (hub.ts `reportCost`), so this keeps it. Spliced into the ONE end statement of an external run (`recordIn` with `external`), never an
+ * in-site one; a run that was never accepted, or shown started, and a run with no budget are unchanged (the nominal). A late frame of the
+ * same offer that reports a cost replaces a charge still exactly the budget (hub.ts `lateCost`).
+ */
+const KEY_COST_AT_END =
+  ", external_cost_micro = coalesce(r.external_cost_micro, case when r.external_launch = 'key' and r.progressed and r.source = 'external' then r.external_budget_micro end)";
+
 function recorded(end: RunEnd, s: { posted: boolean; interrupted: Interruption | null; social: boolean; agent: AgentRow; removed: boolean }): RunEnd {
   if (s.posted) return end.status === "stopped" ? end : { status: "done" };
   if (s.interrupted) return interruptionEnd(s);
@@ -2881,6 +2898,18 @@ export class DbAgentPort implements AgentPort {
         try {
           billing = (await admitExternal(t, config, run.id, agent, errand, () => new Date())).billing;
         } catch (err) {
+          // (Slice A, A4: as `begin`'s, R5 D12) Y's report refused for A's share or B's one number never ends the errand again: it ends HERE,
+          // `failed no_quota`, its refusal recorded on its obligation (`no_summary_b`, engine.ts `reportEnded`), nothing offered.
+          const targetReport =
+            errand !== null &&
+            state.errand_step === "report" &&
+            (state.errand_report === "final" || state.errand_report === "late") &&
+            run.agentId === errand.targetId &&
+            errand.ownerId !== errand.targetOwnerId;
+          if (targetReport && (err instanceof AskerRefused || err instanceof OthersLimit)) {
+            this.deps.log.info({ metric: err instanceof AskerRefused ? "errand_per_asker_refused" : "others_limit_refused", at: "admission" }, "errand report: refused at admission; no summary for B");
+            return ended({ end: { status: "failed", error: "no_quota" } as RunEnd });
+          }
           const refusal = await this.admissionRefused(t, run, agent, state, errand, err, "queued");
           if (refusal === null) throw err;
           await settleWaitingRun(t, run.id);
@@ -4103,8 +4132,8 @@ export class DbAgentPort implements AgentPort {
     const holds = fence;
     fence = async (t) => (await holds(t)) && (await t.query("select 1 from agent_runs where id = $1 and stop_asked", [run.id])).rowCount === 0;
     const head = (
-      await this.deps.db.query<{ errand_id: string | null; errand_step: ErrandStep | null; test: boolean }>(
-        `select errand_id, errand_step, exists (select 1 from external_run_asks k where k.run_id = agent_runs.id and k.kind = 'owner_test') as test
+      await this.deps.db.query<{ errand_id: string | null; errand_step: ErrandStep | null; external_mark: string | null; test: boolean }>(
+        `select errand_id, errand_step, external_mark, exists (select 1 from external_run_asks k where k.run_id = agent_runs.id and k.kind = 'owner_test') as test
            from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3 and producer = 'external'`,
         [run.id, run.agentId, run.conversationId],
       )
@@ -4213,6 +4242,13 @@ export class DbAgentPort implements AgentPort {
 
     const { replayed: _replayed, ...written } = said;
     const reply: AgentReply = { ...written, refs: null };
+    // Slice A, A1 (errands page D2): an errand TURN's answer is routed as an in-site one is (`posting`) — asked HERE, outside any
+    // transaction, on the text the post writes (`turnText`, the run's mark out), and handed to the claim, so the thread goes on, settles or
+    // consults its owner by judgement at this post, never through the sweep's lost-turn path. No `consult_owner` tool is offered to an
+    // external run: J2's `consults` reads a consultation from the text. (The result's arrival already moved its reply deadline, hub.ts
+    // `arrived`: this judge call cannot outlive the fence.)
+    const routable = reportsBuilt(this.deps.built) && (head.errand_step === "step" || head.errand_step === "answer");
+    const routed = routable ? await this.routedPost(run, { errand: head.errand_step }, "reply", turnText(reply, head.external_mark)) : undefined;
     type PostTx =
       | { outcome: "stale" }
       | {
@@ -4267,7 +4303,7 @@ export class DbAgentPort implements AgentPort {
       let posted: Awaited<ReturnType<typeof postAsAgent>> | null = null;
       let outcome: "posted" | "refused" | "empty";
       try {
-        posted = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, found.external_mark, this.deps.config, "reply", found.errand_id);
+        posted = await postAsAgent(t, run.agentId, run.conversationId, run.id, reply, found.external_mark, this.deps.config, "reply", found.errand_id, this.deps.built, undefined, routed);
         if (posted !== null && "refused" in posted) outcome = "refused";
         else if (!posted) outcome = "empty";
         else outcome = "posted";
@@ -4307,11 +4343,13 @@ export class DbAgentPort implements AgentPort {
       const { message, duplicate, triggered } = tx.posted;
       const turn = tx.posted.errand;
       if (turn) this.deps.log.info({ metric: "errand_turns", n: turn.n }, "errand turn: posted under its claim");
+      // (Slice A, A1, ruling R3: as `posting` — the thread finished at this post, its counts logged; the runs its ending stopped handed on.)
+      if (turn?.thread) this.threadTurns(turn.thread);
       if (!duplicate) this.deps.conversations.publish({ messages: [message, ...triggered.notices], conversations: [] }, this.deps.log);
       if (!duplicate && typeof message.body.proposalId === "string") this.deps.realtime.pushAgentChanged(run.ownerId, run.agentId);
       actOnTriggered(triggered, { announce: (called) => this.announce(called), log: this.deps.log, interrupt: (ids) => this.interruptRuns(ids), tell: (told) => this.actOnTold(told), ...afterWaiting(this.deps.config) });
       if (!duplicate) this.deps.proactive?.cancelled(run.conversationId);
-      if (turn) await this.afterErrand({ errandId: turn.errandId, queued: turn.queued });
+      if (turn) await this.afterErrand({ errandId: turn.errandId, queued: turn.queued, ...(turn.ended ? { ended: turn.ended } : {}) });
       // (Wiring EI-9) Each 留言 this answer answered: its caller's own message pushed to them again, its receipt now cleared — 已回复 without
       // a reload. To that caller alone (rendered for them), ids and a seq only.
       for (const r of tx.posted.receiptsChanged ?? []) this.deps.realtime.pushRefused(r.conversationId, r.readerId, r.seq);
@@ -4443,7 +4481,7 @@ export class DbAgentPort implements AgentPort {
    * noted (`RunFlags.consulted`), and B's `asks_you` hand (`asksYouLine`). Undefined for anything else (clamped, an acknowledgement, a run
    * that is no turn, no visible text): the post is then exactly as before.
    */
-  private async routedPost(run: RunTicket, flags: RunFlags | undefined, as: "reply" | "ack", text: string | null): Promise<RoutedPost | undefined> {
+  private async routedPost(run: RunTicket, flags: Pick<RunFlags, "errand" | "consulted"> | undefined, as: "reply" | "ack", text: string | null): Promise<RoutedPost | undefined> {
     if (as !== "reply" || !reportsBuilt(this.deps.built) || (flags?.errand !== "step" && flags?.errand !== "answer")) return undefined;
     const checks: RouteChecks = this.deps.errands?.routeChecks ?? (() => Promise.reject(new Error("errands: not built")));
     const route = await routeBeforePost(this.deps.db, checks, run.id, text, this.deps.built);
@@ -4755,8 +4793,9 @@ export class DbAgentPort implements AgentPort {
       // Agent's opening (or rewrite) is owed in this conversation — the notes pass finished while this reply held the slot — and then
       // takes it (`errandAfterEnd`), before what waited. Nothing owed: no statement more; errands off: the statement is as it was.
       const askOwed = config.errands.enabled && errand === null && !owes;
+      // (External only, `KEY_COST_AT_END`: a key launch that ends with no cost reported counts its budget. In-site: the statement as it was.)
       const updated = await t.query<RunRow & { owes_here?: boolean }>(
-        `update agent_runs as r set status = $2, error = $3, resets_at = $4, finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}${askOwed ? `, ${owedHereSql(this.deps.built)}` : ""}`,
+        `update agent_runs as r set status = $2, error = $3, resets_at = $4, finished_at = now()${external ? KEY_COST_AT_END : ""} where r.id = $1 returning ${RUN_COLUMNS}${askOwed ? `, ${owedHereSql(this.deps.built)}` : ""}`,
         [run.id, kept.status, error, resetsAt],
       );
       const owedHere = owes || updated.rows[0]?.owes_here === true;

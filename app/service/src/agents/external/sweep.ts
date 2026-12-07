@@ -1,8 +1,9 @@
 import type { FastifyBaseLogger } from "fastify";
+import type { JudgeConfig } from "../../config.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import type { RunEnd, RunTicket } from "../runtime/port.ts";
 import type { Announced } from "../runs.ts";
-import { asksOf, leaveAsks, type Ask, type ExternalSeam, type WaitingNotice } from "./authority.ts";
+import { asksOf, incomingErrands, leaveAsks, type Ask, type ExternalSeam, type WaitingNotice } from "./authority.ts";
 import type { CancelReason } from "./contracts.ts";
 import { sweepWaiting } from "./waiting.ts";
 
@@ -41,6 +42,20 @@ export const DEADLINES = {
   hostedClaimedMinutes: 10,
 } as const;
 
+/** Beyond the judge's worst case, what a post after its judge call is allowed (its own transaction, the database): seconds. */
+export const POST_MARGIN_SECONDS = 30;
+
+/**
+ * How long a result that ARRIVED within its reply time may still be posted after its arrival (errands page D3, ruling R4; fix wave W6):
+ * its post first asks the site's judge — an errand turn's route, one call that errands/judge.ts bounds by `timeoutMs` × the channels it
+ * may fall back across — and the sweep must not end it meanwhile, so the arrival moves the stored deadline (hub.ts `arrived`), never a
+ * fence relaxed in memory. Derived from the judge's CONFIGURED worst case plus `POST_MARGIN_SECONDS`, so a judged answer never loses its
+ * fence at that maximum; capped from the run's acceptance (fix wave W5: `replySeconds` + this).
+ */
+export const postSecondsOf = (judge: Pick<JudgeConfig, "timeoutMs" | "channels"> | null): number =>
+  // (No judge configured: no judge call is made — the route answers unsure at once — so the margin alone.)
+  (judge === null ? 0 : Math.ceil((judge.timeoutMs * Math.max(1, judge.channels.length)) / 1000)) + POST_MARGIN_SECONDS;
+
 /** How often the sweep runs (§2.4: every 30 s, and first at boot). */
 export const SWEEP_EVERY_MS = 30_000;
 
@@ -78,15 +93,22 @@ export const CAPPED: Readonly<Record<"max_turns" | "budget_spent", RunEnd>> = { 
  * each from `created_at`, so it is the same absolute time whenever it is stamped. One statement; nothing for an in-site run.
  */
 export async function stampDeadlines(q: Queryable, runId: string | null = null): Promise<number> {
+  // (Slice A, A2 — the errands page D4, ruling R2: an ERRAND run has a class of its own, read first, and none is `waiting`: a turn —
+  // a step, an answer, an extension — 10 min, `agent_offline`, then the engine's rule; anything else of an errand — a report, an
+  // opening — the owner's 12 h, `agent_offline`. So no row of an errand run ever becomes a 留言 at its deadline.)
   const { rowCount } = await q.query(
     `update agent_runs r
         set deadline_at = r.created_at + case
               when x.hosted then make_interval(mins => $2)
+              when x.turn then make_interval(mins => $3)
+              when x.errand then make_interval(hours => $4)
               when x.others_key then make_interval(mins => $3)
               else make_interval(hours => $4) end,
-            outcome_at_deadline = case when x.hosted then 'agent_no_answer' when x.others_key then 'waiting' else 'agent_offline' end
+            outcome_at_deadline = case when x.hosted then 'agent_no_answer' when x.errand then 'agent_offline' when x.others_key then 'waiting' else 'agent_offline' end
        from (select q.id,
                     coalesce((select xa.family = 'hosted' from external_agents xa where xa.agent_id = q.agent_id), false) as hosted,
+                    q.errand_step is not null as errand,
+                    q.errand_step in ('step', 'answer', 'extension') as turn,
                     q.lane = 'others'
                       and exists (select 1 from external_run_asks k where k.run_id = q.id and k.kind = 'key')
                       and not exists (select 1 from external_run_asks k where k.run_id = q.id and k.kind not in ('key', 'hosted')) as others_key
@@ -132,13 +154,19 @@ interface Overdue {
  * pushed after commit.
  */
 export async function leaveAsWaiting(t: Tx, seam: ExternalSeam | undefined, runId: string, notices: WaitingNotice[], only?: (a: Ask) => boolean): Promise<void> {
-  const asks = ((await asksOf(t, [runId])).get(runId) ?? []).filter((a) => only === undefined || only(a));
-  if (asks.length === 0 || seam === undefined) return;
+  const all = ((await asksOf(t, [runId])).get(runId) ?? []).filter((a) => only === undefined || only(a));
+  if (all.length === 0 || seam === undefined) return;
   const { rows } = await t.query<{ agent_id: string; owner_id: string; conversation_id: string; caller_id: string | null; lane: "own" | "others"; asker_ids: string[] | null }>(
     "select r.agent_id, p.owner_id, r.conversation_id, r.caller_id, r.lane, r.asker_ids::text[] as asker_ids from agent_runs r join principals p on p.id = r.agent_id where r.id = $1",
     [runId],
   );
   const r = rows[0]!;
+  // (Slice A, A2 — the errands page D4, ruling R2: a row of an INCOMING errand's run — its Agent the errand's target — never becomes a 留言:
+  // no 留言 for its owner, no receipt to the asker about its turn or report; it stays the ended run's own, and the errand goes by the
+  // engine's rule. An external initiator's own late report keeps design §2.3's 留言, released by its owner.)
+  const incoming = await incomingErrands(t, r.agent_id, all);
+  const asks = all.filter((a) => a.errand === null || !incoming.has(a.errand.id));
+  if (asks.length === 0) return;
   await leaveAsks(
     t,
     runId,

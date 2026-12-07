@@ -105,14 +105,28 @@ export async function othersUseToday(q: Queryable, config: Pick<Config, "siteTim
 }
 
 /**
+ * The share of N one launch answering others may be given at most (fix wave W2): a quarter. Why: a launch that ends with no cost reported
+ * counts its whole budget (port-impl.ts `KEY_COST_AT_END`), so with no cap ONE killed or lost launch would fill the owner's day — and
+ * with it an errand's asker's share, refusing the very turn the errand queues again; at a quarter it takes four such ends. The real spend
+ * still cannot pass N (a budget is never more than what is left plus the nominal). A technical bound to tune on measured costs, not a
+ * rule anyone is told.
+ */
+export const LAUNCH_BUDGET_SHARE_DIVISOR = 4n;
+
+/**
  * What a key run of `ownerId`'s may spend (key billing D5, `--max-budget-usd`), in micro-points: what is left of the owner's N after others'
  * use today — the run's own chain counted in it, at its nominal while nothing is reported — plus that nominal (a run that stays within its
- * nominal adds nothing to the day). Past N, the nominal alone. No lock: a bound for one launch, read in its offer's transaction; nothing is
- * reserved against N (two runs in flight may together pass it by what they spend, as in-site replies in flight may).
+ * nominal adds nothing to the day), capped at ⌊N / 4⌋ but never below the nominal (`LAUNCH_BUDGET_SHARE_DIVISOR`, fix wave W2): the
+ * least of `left + nominal` and `max(nominal, N / 4)`. Past N, the nominal alone. No lock: a bound for one launch, read in its offer's
+ * transaction; nothing is reserved against N (two runs in flight may together pass it by what they spend, as in-site replies in flight may).
  */
 export async function othersBudgetMicro(q: Queryable, config: Pick<Config, "others" | "siteTimezone">, ownerId: string, now: Date): Promise<bigint> {
-  const left = (await othersLimitOf(q, config, ownerId)) - (await othersUseToday(q, config, ownerId, now));
-  return (left > 0n ? left : 0n) + OWN_KEY_NOMINAL_MICRO;
+  const limit = await othersLimitOf(q, config, ownerId);
+  const left = limit - (await othersUseToday(q, config, ownerId, now));
+  const open = (left > 0n ? left : 0n) + OWN_KEY_NOMINAL_MICRO;
+  const quarter = limit / LAUNCH_BUDGET_SHARE_DIVISOR;
+  const cap = quarter > OWN_KEY_NOMINAL_MICRO ? quarter : OWN_KEY_NOMINAL_MICRO;
+  return open < cap ? open : cap;
 }
 
 /** Whether others' use today has reached the owner's N (no lock: what a call is refused by before any run exists). */

@@ -334,4 +334,12 @@ describe("S's `errand` (the observing owner's sync)", () => {
     expect(banner({ ...S_ERRAND, listening: false })).toEqual({ text: "已办完。", end: false });
     expect(banner({ ...S_ERRAND, state: "ended" })).toEqual({ text: "这次已结束。", end: false });
   });
+
+  it("slice A, A7 (errands page §2, ruling R6): an EXTERNAL Agent's due turn never reads 「正在回复」 — its run may only be queued while its computer is off — but 「对话进行中。」; an in-site Agent's as before", () => {
+    const open = { ...S_ERRAND, state: "open", nextSide: "target", listening: false };
+    const named = (external) => ({ account: { id: ME_ID }, people: {}, agents: { [Y]: { id: Y, name: "阿默", displayName: "阿默", ...(external ? { external: { product: "claude_code", mark: "外接 · Claude Code" } } : {}) } } });
+    const conv = { type: "social", myRole: "observer", errand: held(open) };
+    expect(errandBanner(named(true), conv)).toEqual({ text: "对话进行中。", end: true });
+    expect(errandBanner(named(false), conv).text).toMatch(/正在回复…$/);
+  });
 });

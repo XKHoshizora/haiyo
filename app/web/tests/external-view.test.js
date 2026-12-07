@@ -3,7 +3,7 @@
 // message, and `replying` only once an external Agent's run is RUNNING (§2.5). An in-site Agent's view is unchanged: no key is added.
 import { describe, expect, it } from "vitest";
 import * as M from "../src/data/model.js";
-import { EXTERNAL_COPY, externalFailureText, externalRunLine, externalView, productLabel, runActive, toView } from "../src/data/viewmodel.js";
+import { EXTERNAL_COPY, externalFailureText, externalRunLine, externalView, productLabel, retryOffered, runActive, toView } from "../src/data/viewmodel.js";
 import { ME } from "../src/data/identities.js";
 import { A1, AG1, AG2, ANN, BO, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, notice, runOf, syncOf, wire } from "./fixtures.js";
 
@@ -197,6 +197,20 @@ describe("an external reply's `via` and an external failure's words (W1 carried 
     expect(externalFailureText(agent, runOf("r", "failed", { error: "busy" }))).toBeNull();
     expect(externalFailureText({ name: "x" }, runOf("r", "failed", { error: "agent_lost" }))).toBeNull();
     expect(externalFailureText(agent, runOf("r", "done"))).toBeNull();
+  });
+
+  it("fix wave W7: no 重试 for an external Agent's failed run in an errand's thread — the errand queues it again by itself, and 重试 there would only answer busy or nothing to retry; everywhere else as the run says", () => {
+    const agent = { name: "小助手", external: { productLabel: "Claude Code", family: "local" } };
+    const lost = runOf("r", "failed", { error: "agent_lost", retryable: true });
+    const thread = { type: "agent_social", errand: { id: "e1", state: "open", nextSide: "target" } };
+    expect(retryOffered(thread, agent, lost)).toBe(false);
+    expect(externalFailureText(agent, lost, thread)).toBe("和 Claude Code 的连接断了，不知道 小助手 回完没有，这次没有回复。");
+    // The same run anywhere else: offered, said.
+    expect(retryOffered({ type: "agent" }, agent, lost)).toBe(true);
+    expect(externalFailureText(agent, lost, { type: "agent" })).toMatch(/可以重试。$/);
+    // An in-site Agent in an errand's thread: as its run says.
+    expect(retryOffered(thread, { name: "站内" }, lost)).toBe(true);
+    expect(retryOffered(thread, agent, runOf("r", "failed", { error: "agent_lost", retryable: false }))).toBe(false);
   });
 });
 

@@ -11,7 +11,7 @@ import { issueRunToken } from "../../src/agents/external/tokens.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort, type DbAgentPort } from "../../src/agents/port-impl.ts";
 import { OVER_CAP } from "../../src/agents/runtime/loop.ts";
-import { groupRuns, retryRun } from "../../src/agents/runs.ts";
+import { retryRun } from "../../src/agents/runs.ts";
 import { ASK_NOTES } from "../../src/agents/tools/ask.ts";
 import type { Config } from "../../src/config.ts";
 import { lockConversation } from "../../src/conversations/store.ts";
@@ -236,29 +236,28 @@ describe("an external X is a party to a milestone-2 errand: its step offered by 
   });
 });
 
-describe("agent_lost (design §4.2): an external turn is never requeued — it stays owed, and its owner's 重试 makes it again", () => {
-  it("X's step lost its lease: failed agent_lost, nothing queued, the thread's one retry untouched, the sweep queues nothing; 重试 offered and made", async () => {
+describe("agent_lost (the errands page D4, slice A A2 — correcting design §4.2 / EI-11 for turns): a lost external turn goes by the engine's rule — never idle waiting for its owner", () => {
+  it("X's step lost its lease: failed agent_lost, queued once more at its end (the thread's one retry spent), never idle; a second loss ends the thread on X's side", async () => {
     const th = await stepDue();
     const { port, config } = world();
     await running(th);
     expect(await port.endExternalRun(ticket(th), LOST, "running")).toBe(true);
     expect(await runOf(th.run)).toMatchObject({ status: "failed", error: "agent_lost" });
-    expect(await liveRuns(th.x, th.s)).toEqual([]);
-    // Still X's turn, owed: open, X next, nothing spent — and idle, so no condition of the sweep takes it on by itself.
-    expect(await errandRow(th.errand.id)).toMatchObject({ state: "open", next_side: "initiator", idle: true, requeued: false, initiator_turns: 1 });
+    const again = await liveRuns(th.x, th.s);
+    expect(again.map((r) => r.step)).toEqual(["step"]);
+    expect(await errandRow(th.errand.id)).toMatchObject({ state: "open", next_side: "initiator", idle: false, requeued: true, initiator_turns: 1 });
+    // The owner's 重试 of the lost run adds nothing while its turn is queued again: busy.
+    await expect(db.tx((t) => retryRun(t, th.a.id, th.s, th.run, config, { externalAgentId: th.x }))).rejects.toMatchObject({ status: 409 });
+    // Lost again: the retry is spent — the thread ends on X's side, nothing left owed for a 重试.
+    await db.query(
+      `update agent_runs set status = 'running', producer = 'external', started_at = now(), accepted_at = now(), lease_until = now() + interval '45 seconds',
+              attempt = 1, offers = 1, generation = 1, offered_at = now() where id = $1`,
+      [again[0]!.id],
+    );
+    expect(await port.endExternalRun({ ...ticket(th), id: again[0]!.id }, LOST, "running")).toBe(true);
+    expect((await errandRow(th.errand.id)).state).toBe("ended");
     await sweep({ db, config, log: quiet, post: async () => {}, notesPass: () => {}, built: LIFTED });
-    expect(await liveRuns(th.x, th.s)).toEqual([]);
-    expect(await errandRow(th.errand.id)).toMatchObject({ state: "open", next_side: "initiator", requeued: false });
-    // A's screen in S: X's failed step, offered 重试.
-    const shown = await groupRuns(db, th.a.id, th.s, config);
-    expect(shown.find((r) => r.agentId === th.x)).toMatchObject({ state: "unavailable", run: { id: th.run, status: "failed", error: "agent_lost", retryable: true } });
-    // The 重试: X's step queued again — the owner's act, free — and the thread no longer idle.
-    const again = await db.tx((t) => retryRun(t, th.a.id, th.s, th.run, config, { externalAgentId: th.x }));
-    expect(again.run).toMatchObject({ status: "queued" });
-    expect(await liveRuns(th.x, th.s)).toEqual([{ id: again.run.id, step: "step" }]);
-    expect(await errandRow(th.errand.id)).toMatchObject({ state: "open", next_side: "initiator", idle: false, requeued: false });
-    // Pressed again while that run is queued: busy, nothing more.
-    await expect(db.tx((t) => retryRun(t, th.a.id, th.s, th.run, config, { externalAgentId: th.x }))).rejects.toMatchObject({ status: 409, code: "busy_run" });
+    expect((await liveRuns(th.x, th.s)).filter((r) => r.step === "step")).toEqual([]);
   });
 
   it("any other failure of the turn (its product's error) goes by the engine's rule as before: queued again once, never idle", async () => {

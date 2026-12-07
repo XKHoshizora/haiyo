@@ -9,11 +9,11 @@ import { TOOL_MATERIAL } from "../runtime/prompt.ts";
 import type { DbAgentPort } from "../port-impl.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { microToUsd, othersBudgetMicro, usdToMicro } from "../../metering/others.ts";
-import { asksOf, launchBillingOf, type WaitingNotice, type WithExternal } from "./authority.ts";
+import { asksOf, incomingErrands, launchBillingOf, type WaitingNotice, type WithExternal } from "./authority.ts";
 import { CHECK_FAILURES, CLOSE_REVOKED, type CancelReason, type HubControl, type IssueToken, type LaunchReport, type RenderRun, type RunOfferFrame } from "./contracts.ts";
 import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, type Product } from "./kind.ts";
-import { AGENT_ERROR, CAPPED, DEADLINES, KEY_REFUSED, leaveAsWaiting, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
+import { AGENT_ERROR, CAPPED, DEADLINES, KEY_REFUSED, leaveAsWaiting, postSecondsOf, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
 import { issueRunToken } from "./tokens.ts";
 import { project, renderEnvelope, waitingPassage, type Rendered } from "./view.ts";
 import { waitingForEnvelope } from "./waiting.ts";
@@ -59,6 +59,27 @@ export interface RunRef {
   runId?: string | undefined;
   attempt?: number | undefined;
 }
+
+/**
+ * THE FENCE of a run frame, as SQL over `agent_runs r` joined with its `external_agents xa` and `external_connections xc` ($1 the offer,
+ * $2 the connection, $3 its generation, $4 its socket, $5 the run, $6 the attempt — `fenceParams`): the run still `running` under this
+ * offer (its attempt, when named), its lease held and its reply time not over (review #26), on this socket — the connection's live
+ * generation, its current `socket_seq`, AND the run's own `socket_seq` matching it (a replacement socket cannot post or fail until its
+ * heartbeat has moved the run to it). One text for the fence's read and for the cost a frame reports (`reportCost`).
+ */
+const FENCED = `r.offer_id = $1 and r.status = 'running' and r.producer = 'external' and r.generation = xc.generation
+            and r.socket_seq = xc.socket_seq
+            and xc.id = $2 and xc.generation = $3 and xc.socket_seq = $4 and xc.revoked_at is null
+            and r.lease_until > clock_timestamp() and r.deadline_at > clock_timestamp()
+            and ($5::uuid is null or r.id = $5) and ($6::int is null or r.attempt = $6)`;
+/**
+ * The connector's failure codes that mean the product never got the run's message (fix wave W1): the offer could not be launched
+ * (`offer_incomplete`), the window holds no key for a key run (`key_missing`), its run folder could not be made safe (`run_root`), the
+ * product is not installed (`product_missing`). Such a launch cost nothing: its cost is recorded 0, so the end never counts a key run's
+ * budget for it. (`self_check_failed` is one only when the message was not written yet — the connector, which knows, says `costUsd: 0`.)
+ */
+const NEVER_LAUNCHED: ReadonlySet<string> = new Set(["offer_incomplete", "key_missing", "run_root", "product_missing"]);
+const fenceParams = (s: Session, ref: RunRef): unknown[] => [ref.offerId, s.connectionId, s.generation, s.socketSeq, ref.runId ?? null, ref.attempt ?? null];
 
 /** `slots` 1–4, default 2 (§4.4): read from the client's capabilities. */
 export const SLOTS = { min: 1, max: 4, fallback: 2 } as const;
@@ -481,7 +502,7 @@ export class ExternalHub implements HubControl {
         );
         if (!fenced.rows[0]) return null;
         const { rows } = await t.query<{ lease_until: Date }>(
-          `update agent_runs set lease_until = clock_timestamp() + make_interval(secs => $2), socket_seq = $3
+          `update agent_runs set lease_until = clock_timestamp() + make_interval(secs => $2), socket_seq = $3, progressed = true
             where id = $1 and lease_until > clock_timestamp() and deadline_at > clock_timestamp() returning lease_until`,
           [fenced.rows[0].id, DEADLINES.leaseSeconds, s.socketSeq],
         );
@@ -503,12 +524,8 @@ export class ExternalHub implements HubControl {
       const { rows } = await q.query<{ id: string; agent_id: string; owner_id: string; conversation_id: string }>(
         `select r.id, r.agent_id, r.owner_id, r.conversation_id
            from agent_runs r join external_agents xa on xa.agent_id = r.agent_id join external_connections xc on xc.id = xa.connection_id
-          where r.offer_id = $1 and r.status = 'running' and r.producer = 'external' and r.generation = xc.generation
-            and r.socket_seq = xc.socket_seq
-            and xc.id = $2 and xc.generation = $3 and xc.socket_seq = $4 and xc.revoked_at is null
-            and r.lease_until > clock_timestamp() and r.deadline_at > clock_timestamp()
-            and ($5::uuid is null or r.id = $5) and ($6::int is null or r.attempt = $6)`,
-        [ref.offerId, s.connectionId, s.generation, s.socketSeq, ref.runId ?? null, ref.attempt ?? null],
+          where ${FENCED}`,
+        fenceParams(s, ref),
       );
       const r = rows[0];
       return r ? { id: r.id, agentId: r.agent_id, ownerId: r.owner_id, conversationId: r.conversation_id } : null;
@@ -516,15 +533,79 @@ export class ExternalHub implements HubControl {
   }
 
   /**
-   * `run.result {text}`: posted AND ended atomically through `postExternal` (under the connection's `for share` and run's `for update`
-   * locks, the fence verified inside that transaction before the write and the end committed before acknowledging — `done` for a reply
-   * posted, `cancelled` for one refused, `failed agent_error` for nothing to post, its 留言 settled). Answered `run.done` only once both
-   * committed, else `run.stale`.
+   * What the product said a launch cost (key billing D5; the controller's ruling of 2026-12-08 on unreported costs), written BEFORE the
+   * frame's end, in ONE statement under the fence's own condition (`FENCED`): only while the run is still running under this offer on
+   * this socket — so a frame that is stale writes nothing (a late result never counts twice), and a row the sweep is ending is waited for
+   * and then found ended (the statement re-reads its condition on the row it locked). Never above the run's own budget (F3). Written
+   * first so that the end (port-impl.ts `recordIn`) finds a cost and keeps it: an end with none counts a key launch's budget instead.
+   * `ran` (fix wave W3): the frame shows the product had the run (any failure but one that says it never got the message) — recorded as
+   * `progressed`, the evidence the end's budget rule asks for. Nothing when there is neither.
+   */
+  private async reportCost(s: Session, ref: RunRef, costUsd: number | undefined, ran = false): Promise<void> {
+    if (costUsd === undefined && !ran) return;
+    await this.deps.db.query(
+      `update agent_runs r
+          set external_cost_micro = case when $7::bigint is null then r.external_cost_micro else least($7::bigint, coalesce(r.external_budget_micro, $7::bigint)) end,
+              progressed = r.progressed or $8
+         from external_agents xa join external_connections xc on xc.id = xa.connection_id
+        where xa.agent_id = r.agent_id and r.source = 'external' and ${FENCED}`,
+      [...fenceParams(s, ref), costUsd === undefined ? null : usdToMicro(costUsd).toString(), ran],
+    );
+  }
+
+  /**
+   * A LATE frame's reported cost (fix wave W3): the run already ended — on this connection's live binding, under THIS offer and attempt
+   * (an offer id is one attempt's; a later attempt has another) — charged exactly its budget (an unreported end, port-impl.ts
+   * `KEY_COST_AT_END`): the product's own number replaces the budget, never above it, so the charge can only go down, and only once (a
+   * charge that is no longer the budget is left alone). Nothing else of the frame is used; it is answered `run.stale` as before.
+   */
+  private async lateCost(s: Session, ref: RunRef, costUsd: number | undefined): Promise<void> {
+    if (costUsd === undefined) return;
+    await this.deps.db.query(
+      `update agent_runs r set external_cost_micro = least($5::bigint, r.external_budget_micro)
+         from external_agents xa join external_connections xc on xc.id = xa.connection_id
+        where r.offer_id = $1 and xa.agent_id = r.agent_id and xc.id = $2 and r.generation = $3 and xc.generation = $3 and xc.revoked_at is null
+          and r.producer = 'external' and r.status not in ('queued', 'running') and ($4::int is null or r.attempt = $4) and ($6::uuid is null or r.id = $6)
+          and r.external_launch = 'key' and r.external_budget_micro is not null and r.external_cost_micro = r.external_budget_micro`,
+      [ref.offerId, s.connectionId, s.generation, ref.attempt ?? null, usdToMicro(costUsd).toString(), ref.runId ?? null],
+    );
+  }
+
+  /**
+   * A RESULT ARRIVED within its reply time (errands page D3, ruling R4), in ONE statement under the fence's condition: its reported cost
+   * written as `reportCost` writes it, and its reply deadline moved to at least `postSecondsOf(JUDGE)` from now (fix wave W6: the judge's
+   * configured worst case plus a margin) but never past its acceptance + its reply time + that allowance (W5: a result re-sent on each new
+   * socket extends nothing more) — so the judge call its
+   * post may make first (an errand turn's route, `postExternal`) cannot outlive the fence, and the sweep, which ends runs by their STORED
+   * deadline (§2.4, ruling G), leaves it alone meanwhile; a restart changes nothing. The lease is still the connector's to keep (it
+   * heartbeats a run whose result it holds until `run.done`). A frame that is stale moves and writes nothing.
+   */
+  private async arrived(s: Session, ref: RunRef, costUsd: number | undefined): Promise<void> {
+    await this.deps.db.query(
+      `update agent_runs r
+          set deadline_at = greatest(r.deadline_at, least(clock_timestamp() + make_interval(secs => $8), r.accepted_at + make_interval(secs => $9 + $8))),
+              progressed = true,
+              external_cost_micro = case when $7::bigint is null then r.external_cost_micro else least($7::bigint, coalesce(r.external_budget_micro, $7::bigint)) end
+         from external_agents xa join external_connections xc on xc.id = xa.connection_id
+        where xa.agent_id = r.agent_id and r.source = 'external' and ${FENCED}`,
+      [...fenceParams(s, ref), costUsd === undefined ? null : usdToMicro(costUsd).toString(), postSecondsOf(this.deps.config.judge), DEADLINES.replySeconds],
+    );
+  }
+
+  /**
+   * `run.result {text}`: its arrival recorded (`arrived`), then posted AND ended atomically through `postExternal` (under the connection's
+   * `for share` and run's `for update` locks, the fence verified inside that transaction before the write and the end committed before
+   * acknowledging — `done` for a reply posted, `cancelled` for one refused, `failed agent_error` for nothing to post, its 留言 settled).
+   * Answered `run.done` only once both committed, else `run.stale`.
    */
   async result(s: Session, ref: RunRef, text: string, truncated = false, report: LaunchReport = {}): Promise<void> {
     const fence = this.fence(s, ref);
     const run = await fence(this.deps.db);
-    if (run === null) return void s.send({ type: "run.stale", offerId: ref.offerId });
+    if (run === null) {
+      await this.lateCost(s, ref, report.costUsd);
+      return void s.send({ type: "run.stale", offerId: ref.offerId });
+    }
+    await this.arrived(s, ref, report.costUsd);
     const holds = async (t: Tx) => (await fence(t)) !== null;
     const outcome = await this.deps.port.postExternal(
       run,
@@ -532,7 +613,10 @@ export class ExternalHub implements HubControl {
       holds,
       (posted) => (posted === "posted" ? { status: "done" } : posted === "refused" ? { status: "cancelled" } : AGENT_ERROR),
     );
-    if (outcome === "stale") return void s.send({ type: "run.stale", offerId: ref.offerId });
+    if (outcome === "stale") {
+      await this.lateCost(s, ref, report.costUsd);
+      return void s.send({ type: "run.stale", offerId: ref.offerId });
+    }
     // A result is sent only after the connector's check of the product passed: a failed check kept for the owner is over (review #31). A
     // refused key only by a result on a key (F1): the owner's chat answered on the login says nothing of the key.
     await this.deps.db.query(
@@ -544,22 +628,15 @@ export class ExternalHub implements HubControl {
   }
 
   /**
-   * What the connector read of an ended run's launch (key billing D4, D5), each in one statement after the end committed:
-   * - the product's reported cost on the run (`external_cost_micro`, what the one counting rule counts when more than the nominal) — never
-   *   above the run's own budget when it had one (F3; socket.ts `readCostUsd` already held it to its ceiling);
-   * - the payer the launch actually used: the run's own `billing` follows it only for a run offered `owner` (F4: one that went to the login
-   *   is a subscription run) — a run offered `key`, or carrying another person's words, stays counted as key whatever is reported;
+   * Which payer an answered run's launch used (key billing D4, F4), each in one statement after the end committed (its reported cost is
+   * written before the end, `reportCost`):
+   * - the run's own `billing` follows it only for a run offered `owner` (F4: one that went to the login is a subscription run) — a run
+   *   offered `key`, or carrying another person's words, stays counted as key whatever is reported;
    * - the Agent's `billing_seen`, ONLY to `key` (F1: whether the window holds a key is the socket's word at `auth`; the owner's chat on the
    *   login says nothing of it), only for an Agent declared on a key, guarded by this socket so a newer window's reading is never overwritten.
    */
-  private async recordLaunch(s: Session, run: RunTicket, report: LaunchReport): Promise<void> {
+  private async recordLaunch(s: Session, run: RunTicket, report: Pick<LaunchReport, "seen">): Promise<void> {
     const { db } = this.deps;
-    if (report.costUsd !== undefined) {
-      await db.query(
-        "update agent_runs set external_cost_micro = least($2::bigint, coalesce(external_budget_micro, $2::bigint)) where id = $1 and source = 'external'",
-        [run.id, usdToMicro(report.costUsd).toString()],
-      );
-    }
     if (report.seen === undefined) return;
     await db.query(
       `update agent_runs r set billing = $2 from external_agents xa
@@ -589,12 +666,27 @@ export class ExternalHub implements HubControl {
    */
   async failed(s: Session, ref: RunRef, code?: string, report: LaunchReport = {}): Promise<void> {
     const fence = this.fence(s, ref);
+    // (Its cost as this frame says it: a launch that never got the message cost nothing, W1.)
+    const costUsd = code !== undefined && NEVER_LAUNCHED.has(code) ? 0 : report.costUsd;
     const run = await fence(this.deps.db);
-    if (run === null) return void s.send({ type: "run.stale", offerId: ref.offerId });
-    if (code === "key_refused") return this.keyRefused(s, ref, run, fence, report);
-    // Why, as the connector named it (a fixed word of its own: `self_check_failed`, `timeout`, `product_missing`…): counted for the
-    // operator. The owner reads 不能回复 and 重试 (`agent_error`), as before.
+    if (run === null) {
+      await this.lateCost(s, ref, costUsd);
+      return void s.send({ type: "run.stale", offerId: ref.offerId });
+    }
+    if (code === "key_refused") return this.keyRefused(s, ref, run, fence);
+    // Why, as the connector named it (a fixed word of its own: `self_check_failed`, `timeout`, `product_missing`, `cancelled` — a launch
+    // the site stopped whose product had already said its cost…): counted for the operator. The owner reads 不能回复 and 重试 (`agent_error`),
+    // as before; an interrupted run ends by its interruption (port-impl.ts `recorded`).
     if (code !== undefined) this.deps.log.info({ metric: "external_run_failed", code, runId: run.id }, "external run: its product could not answer");
+    // A failure's reported cost counts as a result's does, written before the end; it never says which payer (a key is read from a
+    // result only: D4). A failure that says the product never got the message (`NEVER_LAUNCHED`) cost nothing, whatever the frame says
+    // (fix wave W1: a connector installed before it said so counts the nominal too, never the run's budget).
+    // Any failure but one of those shows the product had the run (W3: the evidence the end's budget rule asks for).
+    await this.reportCost(s, ref, costUsd, code === undefined || !NEVER_LAUNCHED.has(code));
+    // The connector's report of a launch it killed on the site's word (`cancelled`: 停止, an interjection, a timeout, a revoke — the
+    // product had already said its cost) is a COST, never an end (fix wave W4): the site's own canceller ends the run as it ends it
+    // (停止 `stopped`, an interjection by its lease, a timeout by the sweep) — never `agent_error` with 重试.
+    if (code === "cancelled") return;
     // A cap the key launch was given (key billing D5): the run fails with the cap's own code; anything else is `agent_error`.
     const end = code === "max_turns" || code === "budget_spent" ? CAPPED[code] : AGENT_ERROR;
     const ended = await this.deps.port.endExternalRun(run, end, "running", async (t) => (await fence(t)) !== null);
@@ -602,8 +694,7 @@ export class ExternalHub implements HubControl {
     if (ended && kept !== undefined) {
       await this.deps.db.query("update external_connections set check_failed = $2, updated_at = now() where id = $1", [s.connectionId, kept]);
     }
-    // A failure's reported cost counts as a result's does; it never says which payer (a key is read from a result only: D4).
-    if (ended) await this.recordLaunch(s, run, { costUsd: report.costUsd });
+    if (!ended) await this.lateCost(s, ref, costUsd);
     s.send(ended ? { type: "run.done", offerId: ref.offerId, outcome: "failed" } : { type: "run.stale", offerId: ref.offerId });
   }
 
@@ -615,12 +706,18 @@ export class ExternalHub implements HubControl {
    * `unknown`, guarded by this socket: the next stranger's call is a 留言 at once) and the refusal kept on the connection for the owner's
    * card until a result clears it.
    */
-  private async keyRefused(s: Session, ref: RunRef, run: RunTicket, fence: (q: Queryable) => Promise<RunTicket | null>, report: LaunchReport): Promise<void> {
+  private async keyRefused(s: Session, ref: RunRef, run: RunTicket, fence: (q: Queryable) => Promise<RunTicket | null>): Promise<void> {
     const asks = (await asksOf(this.deps.db, [run.id])).get(run.id) ?? [];
     const strangers = asks.some((a) => a.kind === "key");
-    const end: RunEnd = strangers && asks.every((a) => a.kind === "key") ? { status: "cancelled" } : KEY_REFUSED;
+    // (Slice A, A2: an INCOMING errand's run never becomes a 留言 — `leaveAsWaiting` keeps its rows — so it fails `key_refused` and the
+    // errand goes by the engine's rule: the turn queued once more, then that side unavailable.)
+    const incoming = (await incomingErrands(this.deps.db, run.agentId, asks)).size > 0;
+    const end: RunEnd = strangers && !incoming && asks.every((a) => a.kind === "key") ? { status: "cancelled" } : KEY_REFUSED;
     const notices: WaitingNotice[] = [];
     const seam = this.deps.config.external;
+    // A refused key spent nothing (D6: no model turn, by its signature): its cost is 0 whatever the frame said, so the end never counts
+    // the run's budget for it.
+    await this.reportCost(s, ref, 0);
     const ended = await this.deps.port.endExternalRun(
       run,
       end,
@@ -630,7 +727,6 @@ export class ExternalHub implements HubControl {
     );
     if (ended) {
       if (notices.length > 0) void seam?.pushAfterCommit(notices);
-      await this.recordLaunch(s, run, { costUsd: report.costUsd });
       await this.writeSeen(s, run.agentId, "unknown");
       await this.deps.db.query("update external_connections set check_failed = 'key_refused', updated_at = now() where id = $1", [s.connectionId]);
       this.deps.log.info({ metric: "external_key_refused", runId: run.id }, "external run: the window's key was refused; strangers' calls wait as 留言");

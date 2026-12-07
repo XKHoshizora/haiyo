@@ -83,6 +83,8 @@ class Fake implements Product {
   failKill = false;
   /** Whether this window holds a key (key billing: a `key` run is launchable only with one). */
   key = true;
+  /** What the next killed run ends with (default: `cancelled`) — e.g. its answer, when its last event came just before the kill. */
+  killEnd: RunEnd | null = null;
   canLaunch(billing: string): boolean {
     return billing !== "key" || this.key;
   }
@@ -96,7 +98,7 @@ class Fake implements Product {
       done,
       kill: (why) => {
         this.kills.push({ runId: run.runId, why });
-        settle({ ok: false, code: this.failKill ? "kill_failed" : "cancelled" });
+        settle(this.killEnd ?? { ok: false, code: this.failKill ? "kill_failed" : "cancelled" });
       },
     };
   }
@@ -404,6 +406,38 @@ describe("the client", () => {
     product.finish(o.runId, { ok: false, code: "self_check_failed" });
     await tick();
     assert.deepEqual(l.sent.at(-1), { type: "run.failed", offerId: o.offerId, runId: o.runId, attempt: 1, code: "self_check_failed" });
+    client.stop();
+  });
+
+  it("a killed launch whose product had already said its cost reports that cost once, as `cancelled` — never its answer; without a cost, nothing (key billing, 2026-12-08)", async () => {
+    const { client, links, clock, product } = setup();
+    await client.start();
+    const l = links[0]!;
+    await handshake(l, clock, 1);
+    const run = async (n: number) => {
+      const o = offer(clock, n, { billing: "key", budgetUsd: 0.2 });
+      l.deliver(o);
+      await tick();
+      l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: "x" });
+      await tick();
+      return o;
+    };
+    // Its last event (the answer with the cost) came just before the site's cancel: only the cost is said.
+    const o1 = await run(1);
+    product.killEnd = { ok: true, text: "已经写完的回答", truncated: false, seen: "key", costUsd: 0.0123 };
+    l.deliver({ type: "run.cancel", offerId: o1.offerId, reason: "interjection" });
+    await tick();
+    await tick();
+    assert.deepEqual(l.sent.filter((f) => f.type === "run.failed" || f.type === "run.result"), [
+      { type: "run.failed", offerId: o1.offerId, runId: o1.runId, attempt: 1, code: "cancelled", costUsd: 0.0123 },
+    ]);
+    // Killed before the product said any cost (Claude Code's ordinary case): nothing is said — the site counts the budget.
+    product.killEnd = null;
+    const o2 = await run(2);
+    l.deliver({ type: "run.stale", offerId: o2.offerId });
+    await tick();
+    await tick();
+    assert.equal(l.sent.filter((f) => f.type === "run.failed" || f.type === "run.result").length, 1);
     client.stop();
   });
 

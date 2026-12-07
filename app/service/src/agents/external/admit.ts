@@ -102,6 +102,13 @@ export async function admitExternal(
     const answer = await askerAdmissible(t, config, errand, at);
     if (answer !== "ok") throw new AskerRefused(answer);
   }
+  // (Slice A, A4 — the errands page F4: Y's final or late report for another owner's errand, its automatic run (lane `others`), meets A's
+  // share of B's number as the in-site Y's does — up to the whole share (`{ kind: "report" }`, port-impl.ts `askerHook`). B's own press
+  // runs on lane `own` and never meets it.)
+  if (errand !== null && run.errand_step === "report" && run.lane === "others" && run.agent_id === errand.targetId && errand.ownerId !== errand.targetOwnerId) {
+    const report = await askerAdmissible(t, config, errand, at, { kind: "report" });
+    if (report !== "ok") throw new AskerRefused(report);
+  }
   // Somebody other than the owner caused it: the owner's one number, as in-site (`othersAdmissible` takes the same account lock, held),
   // by THE counting rule every reader shares (the owner's external key and vendor chains count, as their provider chains do).
   if (run.lane === "others" && !(await othersAdmissible(t, config, agent.ownerId, at))) throw new OthersLimit();
