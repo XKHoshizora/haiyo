@@ -13,9 +13,12 @@ import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands lane B, fix round 4: the items of the re-review of fix rounds 2 and 3 on X's report run and its admission (a target-side
@@ -120,7 +123,7 @@ describe("item 2: no target report at M1", () => {
          select $1, 0, 'owner', o.id, to_char(o.updated_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'), false, 'use' from owner_notes o where o.id = $2`,
         [e.errand.id, note.rows[0]!.id],
       );
-      await t.query("update errands set initiator_owed = 'late' where id = $1", [e.errand.id]);
+      await setOwed(t, e.errand.id, "initiator", "late");
     });
     const before = (await readErrand(db, e.errand.id))!;
     const ticket = await db.tx(async (t) => {
@@ -170,7 +173,7 @@ describe("item 3: a thread is bounded by message sequences, not timestamps", () 
     await db.tx(async (t) => {
       await lockConversation(t, e.s!);
       await insertMessage(t, e.s!, b.id, "text", { text: "旧事：周日也行。" }, "old-b");
-      await t.query("update errands set initiator_owed = 'late' where id = $1", [e.errand.id]);
+      await setOwed(t, e.errand.id, "initiator", "late");
     });
     // B's send: its transaction begins (its `created_at` is now) ...
     let go!: () => void;
@@ -216,7 +219,7 @@ describe("item 4: coverage is what was actually read", () => {
       await lockConversation(t, e.s!);
       await insertMessage(t, e.s!, b.id, "text", { text: "更正：是周日，不是周六。" }, "b-fix");
       await insertMessage(t, e.s!, a.id, "text", { text: LONG }, "a-long");
-      await t.query("update errands set initiator_owed = 'late' where id = $1", [e.errand.id]);
+      await setOwed(t, e.errand.id, "initiator", "late");
     });
     expect(await takeX(e)).not.toBe(null);
     r.gateway.reply("对方更正说是周日。");
@@ -241,7 +244,7 @@ describe("item 4: coverage is what was actually read", () => {
       await lockConversation(t, e.s!);
       await insertMessage(t, e.s!, b.id, "text", { text: "更正：是周日。" }, "b-fix");
       await insertMessage(t, e.s!, a.id, "text", { text: LONG }, "a-long");
-      await t.query("update errands set initiator_owed = 'late' where id = $1", [e.errand.id]);
+      await setOwed(t, e.errand.id, "initiator", "late");
     });
     expect(await takeX(e)).not.toBe(null);
     r.gateway.reply("对方更正说是周日。");
@@ -278,7 +281,7 @@ describe("item 6: a settled errand's queued final in the social switch's bulk ca
 });
 
 describe("item 5: an empty late run loses nothing", () => {
-  it("one late report written, then a captionless file (a late run with nothing to read), then B's text → B's text still gets a late report", async () => {
+  it("one late report written, then a captionless file, then B's text while its run is queued → the file is reported by its count, as the last late report under the cap", async () => {
     const r = rig();
     const a = await signUp(app, "Ea");
     const b = await signUp(app, "Eb");
@@ -292,11 +295,13 @@ describe("item 5: an empty late run loses nothing", () => {
     // ... and B's text arrives while that run is queued.
     await says(b, e.s!, "其实周日全天都行。");
     const calls = r.gateway.calls.length;
-    r.gateway.reply("对方又说周日全天都行。");
+    // Since albums' step 1 a file is something to report (design 2026-12-01 §7.2): the file's run reports it, by its count alone ...
+    r.gateway.reply("对方发来了一个文件。");
     expect(await r.worker.runOnce()).toBe(true);
-    expect(r.gateway.calls.length).toBe(calls);
-    expect(await r.worker.runOnce()).toBe(true);
-    expect(said(r.gateway.calls.at(-1)!)).toEqual(["其实周日全天都行。"]);
+    expect(r.gateway.calls.length).toBe(calls + 1);
+    expect(reportData(r.gateway.calls.at(-1)!).thread).toEqual([{ from: "their_owner", files: 1 }]);
+    // ... as late report two of two (`lateReports`): it is a written report, so it counts, and B's text that came while it was queued is
+    // past the cap (read in S by 查看对话, as any message after the last late report).
     expect(await r.worker.runOnce()).toBe(false);
     expect(await reportsOf(e.errand.id)).toEqual([[1, "final"], [2, "late"], [3, "late"]]);
   });

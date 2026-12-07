@@ -208,7 +208,15 @@ test("while an Agent acknowledges and looks, the list shows no unread and no new
   // Ann reads another conversation while her Agent works; its row in the list is what is looked at.
   const dm = bo.displayName;
   await sendApi(bo, directId, `你好 ${uniq(4)}`);
+  const row = listRow(ann.page, agent.name).first();
   await openChat(ann.page, agent.name);
+  // The new Agent's hello (agentApi waits until it has ended) is a new message, unread until its conversation has been on screen a
+  // moment (ChatView's READ_DELAY_MS): Ann reads it first, so the badge looked at below is only what this round brings. (On the page, and
+  // stored: the service's own count, which a later refresh of the row reads.)
+  await expect(row.locator(".badge")).toHaveCount(0);
+  await expect
+    .poll(async () => (await (await ann.request.get(`/api/conversations/${agent.conversationId}`)).json()).unread, { message: "the hello is read" })
+    .toBe(0);
   const tag = uniq(4);
   const ack = `我去翻翻聊天记录。${tag}`;
   const part = `翻到了，周五晚上七点`;
@@ -219,7 +227,6 @@ test("while an Agent acknowledges and looks, the list shows no unread and no new
   await sendText(ann.page, agent.name, question);
   await modelStub.holding(1);
   await openChat(ann.page, dm);
-  const row = listRow(ann.page, agent.name).first();
   await expect(row.locator(".row-preview")).toContainText(question);
 
   // The first round goes on: the acknowledgement is posted, the tool runs, the answer is being written (held).
@@ -486,8 +493,28 @@ test("a file posted before a member joined cannot be read for that member's call
   expect(sentText(second).includes(file.name)).toBe(false);
 });
 
-test("a time round: 正在看时间…, then the answer; the clock leaves no line under it and nothing of what was looked up on the wire", async ({ people }) => {
-  const ann = await people.member("Ann", { open: false });
+/**
+ * What Tokyo (UTC+09:00, no daylight saving) reads at each minute from `from` to `to` (ms): the clock tool's answer, and the
+ * system text's 今天是 line. Written out here, not with the service's formatter.
+ */
+function tokyoReadings(from, to) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const days = "日一二三四五六";
+  const out = [];
+  for (let minute = Math.floor(from / 60_000); minute <= Math.floor(to / 60_000); minute++) {
+    const at = new Date(minute * 60_000 + 9 * 3600_000);
+    const [y, m, d, w] = [at.getUTCFullYear(), at.getUTCMonth() + 1, at.getUTCDate(), days[at.getUTCDay()]];
+    out.push({
+      clock: { date: `${y}-${pad(m)}-${pad(d)}`, weekday: `周${w}`, time: `${pad(at.getUTCHours())}:${pad(at.getUTCMinutes())}`, zone: "UTC+09:00" },
+      today: `今天是${y}年${m}月${d}日星期${w}。`,
+    });
+  }
+  return out;
+}
+
+test("a time round: 正在看时间…, then the answer in the asker's own clock; the clock leaves no line under it and nothing of what was looked up on the wire", async ({ people }) => {
+  // Ann's browser is in Tokyo (the suite's others are in Shanghai): her app says so, and the Agent is told her time, not the site's.
+  const ann = await people.member("Ann", { open: false, contextOptions: { timezoneId: "Asia/Tokyo" } });
   const agent = await agentApi(ann, { name: `钟表${uniq(4)}` });
   const gate = await slowLineAfter(ann.context, isLookingAtTime);
   const traffic = recordTraffic(ann.context);
@@ -497,14 +524,26 @@ test("a time round: 正在看时间…, then the answer; the clock leaves no lin
   const answer = `现在是下午，别忘了喝水。${tag}`;
   await modelStub.callTools([{ name: "current_time", input: {} }]);
   await modelStub.reply(answer);
+  const asked = Date.now();
   await sendText(ann.page, agent.name, `现在几点了？${tag}`);
   await expect(streamingBubble(chat)).toContainText("正在看时间…");
   gate.release();
   const reply = agentMessagesWith(chat, answer);
   await expect(reply).toHaveCount(1);
   await expect(lookupLine(reply)).toHaveCount(0);
-  const [, second] = await modelStub.calls();
-  expect(sentText(second)).toContain("Asia/Shanghai");
+  const readings = tokyoReadings(asked, Date.now());
+  const [first, second] = await modelStub.calls();
+  // The clock answered in Tokyo's time, its zone an offset; the system text's date is Tokyo's, in both calls.
+  const told = second.body.messages.filter((m) => m.role === "tool").map((m) => JSON.parse(m.content));
+  expect(told).toHaveLength(1);
+  expect(readings.map((r) => r.clock)).toContainEqual(told[0]);
+  for (const call of [first, second]) {
+    const system = call.body.messages.find((m) => m.role === "system").content;
+    expect(readings.some((r) => system.includes(r.today)), `Tokyo's date in: ${system.slice(0, 120)}`).toBe(true);
+    // Never the site's zone, nor Shanghai's offset.
+    expect(sentText(call)).not.toContain("Asia/Shanghai");
+    expect(sentText(call)).not.toContain("UTC+08:00");
+  }
   const frames = traffic.frames.filter((f) => f.includes(answer));
   expect(frames.length, "frames of the answer").toBeGreaterThan(0);
   for (const frame of frames) for (const key of ['"found"', '"queries"', '"cites"']) expect(frame.includes(key), `${key} in ${frame.slice(0, 200)}`).toBe(false);

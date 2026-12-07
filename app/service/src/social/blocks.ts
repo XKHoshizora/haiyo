@@ -1,8 +1,10 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { appendDirectNotice } from "../conversations/store.ts";
 import type { Tx } from "../db.ts";
+import type { Built } from "../errands/basis.ts";
 import type { StoredMessage } from "../messages/model.ts";
-import { endGrants, liftBlockBar, setBar } from "./agent-contacts.ts";
+import { endUnreachable } from "../errands/person-reach.ts";
+import { endGrants, liftBlockBar, setBar, withPersonEndings } from "./agent-contacts.ts";
 import { lockPair } from "./pair.ts";
 
 // The read-only pair questions live in relations.ts (a leaf module conversations can import).
@@ -31,7 +33,7 @@ const SAME_PAIR =
  * Nothing changes (and nothing is to be announced) when the block existed already: `created` is false and
  * no request is cancelled, since none can be sent while it exists.
  */
-export async function blockPrincipal(t: Tx, blocker: string, blocked: string): Promise<BlockResult> {
+export async function blockPrincipal(t: Tx, blocker: string, blocked: string, built?: Built, people = true): Promise<BlockResult> {
   await lockPair(t, blocker, blocked);
   const ins = await t.query(
     "insert into blocks (blocker_id, blocked_id) values ($1, $2) on conflict do nothing",
@@ -60,8 +62,12 @@ export async function blockPrincipal(t: Tx, blocker: string, blocked: string): P
     // (Errands A13a: the blocker's live errands toward that Agent end `declined` with it, whichever of the blocker's Agents asked, and so
     // do that Agent's live errands toward the blocker's Agents (fix round 5); the rows of the blocker's Agents on it are left as they were —
     // see the lane report on D22. The blocker is the actor: for the other errands' owners it is the other side's ending, fix round 5 item 1.)
-    if (kind === "agent") ended = await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker, actor: blocker });
-    else if (kind === "human") ended = await setBar(t, blocker, blocked, "block");
+    // (An errand to a person, P2: a person's block of the asking Agent ends it at once, after the grants — errands/person-reach.ts; a
+    // block between two people goes through `setBar`, which ends it the same way. `people`: whether person errands are looked for at all —
+    // errands/person-reach.ts `personEndingsOn`, the route's; off, no statement of theirs.)
+    // (P3 fix round 1, I: the person errands between the two are locked inside `endGrants`, before any run row — `persons` —, then ended.)
+    if (kind === "agent") ended = withPersonEndings(await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker, actor: blocker, ...(built ? { built } : {}), ...(people ? { persons: [blocker, blocked] as const } : {}) }), await endUnreachable(t, blocker, blocked, people));
+    else if (kind === "human") ended = await setBar(t, blocker, blocked, "block", built, people);
   }
   return { created, cancelledRequestIds: cancelled.rows.map((r) => r.id), notices: notice ? [notice] : [], ended };
 }

@@ -550,7 +550,8 @@ describe("verification landing", () => {
     await screen.findByText("邮箱已验证，现在可以登录了。");
     expect(place()).toBe("/verify");
     fireEvent.click(screen.getByRole("link", { name: "去登录" }));
-    await screen.findByRole("button", { name: "登录" });
+    // (The sign-in screen loads lazily: on a busy machine longer than the default wait — seen in the cloud, 2026-12-07.)
+    await screen.findByRole("button", { name: "登录" }, { timeout: 5000 });
     expect(place()).toBe("/signin");
   });
 
@@ -1027,6 +1028,9 @@ describe("session lifecycle", () => {
         () => (settled = true),
       );
       await waitFor(() => expect(screen.getByTestId("app").dataset.key).toBe("1"));
+      // The new layer starts in an effect of that render (AuthRoot's `layer.start`), which React flushes in a later task than the commit
+      // that `waitFor` saw — this update came from a promise, outside act: wait for the start itself, as for the first layer above.
+      await waitFor(() => expect(layers[1]?.start).toHaveBeenCalled());
       expect(fetchMock.mock.calls[0][1].headers["X-Account"]).toBe(ANN.id);
       // Retired before who is signed in was asked (nothing of it is applied, nobody is signed out by it from then on).
       expect(layers[0].retire.mock.invocationCallOrder[0]).toBeLessThan(getMe.mock.invocationCallOrder[1]);

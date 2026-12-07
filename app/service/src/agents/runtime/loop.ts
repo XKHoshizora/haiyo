@@ -1,5 +1,6 @@
 import { cutToWeight, weight } from "../../metering/tokens.ts";
 import type { ToolCall } from "../../models/gateway.ts";
+import type { FileCredit } from "./port.ts";
 
 /**
  * The rules of a reply's tool rounds that need nothing but the calls themselves (README "Agents and runs", Tools in a
@@ -161,4 +162,29 @@ export function cutResult(output: unknown, maxWeight: number): unknown {
   const text = typeof output === "string" ? output : (JSON.stringify(output) ?? "null");
   if (weight(text) <= maxWeight) return output === undefined ? null : output;
   return cutToWeight(text, Math.max(0, maxWeight - weight(CUT_MARK))) + CUT_MARK;
+}
+
+/** A JSON string literal's body up to its last whole character: unescaped characters and complete escapes only. */
+const WHOLE_JSON_CHARS = /^(?:[^"\\]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*/;
+
+/**
+ * What a model call is given of a file page (T4 part 4, item A): `credit` (tools/file.ts: the characters `[from, to)` of the file the
+ * page's `text` holds) as `cutResult` sent `output`. Sent whole: the credit as it is. Cut: only the characters of `text` that came
+ * through whole before the mark — `text` is the page's last key, so a cut keeps a prefix of it — and `to` brought back to them, `total`
+ * kept (where the file ends is known, not what was given). Null when nothing of the text came through: a page that delivered no
+ * character credits nothing. A text the run's mark was taken out of (a group) has fewer characters than the file's range: what came
+ * through is counted as that many of the file's, never more.
+ */
+export function creditAfterCut(credit: FileCredit, output: unknown, sent: unknown): FileCredit | null {
+  if (credit.to <= credit.from) return null;
+  if (sent === output) return credit;
+  if (typeof sent !== "string" || !sent.endsWith(CUT_MARK) || output === null || typeof output !== "object" || typeof (output as { text?: unknown }).text !== "string") return null;
+  const kept = sent.slice(0, -CUT_MARK.length);
+  const whole = JSON.stringify(output);
+  // The JSON before the text's characters: everything up to and including its opening quote.
+  const head = JSON.stringify({ ...output, text: "" }).slice(0, -2);
+  if (!whole.startsWith(head) || !whole.startsWith(kept) || kept.length <= head.length) return null;
+  const body = WHOLE_JSON_CHARS.exec(kept.slice(head.length))![0];
+  const chars = Math.min(Array.from(JSON.parse(`"${body}"`) as string).length, credit.to - credit.from);
+  return chars > 0 ? { ...credit, to: credit.from + chars } : null;
 }

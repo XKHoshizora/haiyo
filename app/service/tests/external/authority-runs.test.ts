@@ -28,7 +28,7 @@ import { insertMessage } from "../../src/messages/model.ts";
 import { sendMessage } from "../../src/messages/send.ts";
 import { api, group, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
-import { seedErrand } from "../helpers/errands.ts";
+import { pinMilestone1, seedErrand, setOwed } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
 import { grant } from "../helpers/metering.ts";
 import { scriptedGateway } from "../helpers/models.ts";
@@ -36,7 +36,7 @@ import { seedSocial } from "../helpers/social.ts";
 import { hermetic } from "../errands-b-config.ts";
 
 /**
- * External Agents, task S3, fix round 2 — the root shape (migration 083: one row per sequence a run is asked, `external_run_asks`; one
+ * External Agents, task S3, fix round 2 — the root shape (migration 100: one row per sequence a run is asked, `external_run_asks`; one
  * writer, `writeAsks`; one evaluator, `partition`), through runs.ts itself, asserting OUTCOMES: the runs with their ROWS, the 留言 rows,
  * the refusal rows, or no row. Every counter-example of both reviews is a case here (`extagents-S3-review-codex.md`,
  * `extagents-S3-rereview-codex.md`).
@@ -71,10 +71,17 @@ vi.mock("../../src/agents/store.ts", async (importOriginal) => {
 });
 
 const gateway = scriptedGateway();
+// (Catch-up merge, 2026-12-07.) This suite's errand cases were written against milestone 1's errands — an owner's interjection cancels its
+// Agent's answer and the SAME answer is queued again (the replacement that consumes `owner_interjection`); a late report queued from the
+// marker. Milestone 2 (shipped since: the owner's message passes the turn to the other side, reports go by obligation) has no external
+// rule yet: the external design's interjection and late-report rows are to be decided again on it at the wiring. Pinned to the clamp, as
+// milestone 1's own suites are (helpers/errands.ts `pinMilestone1`).
+pinMilestone1();
+
 const { app, db } = useApp({ ...hermetic({ ...SITE_ENV }, { social: { enabled: true } }), models: gateway, agentWorker: false });
 
 /**
- * Other features' columns a few paths read (S6's billing; `source` admitting `external`; S1's `offered_at`, 081's on its branch — 083 owns
+ * Other features' columns a few paths read (S6's billing; `source` admitting `external`; S1's `offered_at`, 081's on its branch — 100 owns
  * no column of `agent_runs`), and the two stand-in tables.
  */
 const DDL = `
@@ -292,9 +299,9 @@ async function writerRefuses(t: Tx, fn: () => Promise<unknown>): Promise<boolean
   return err instanceof Error && err.message.startsWith("external: ");
 }
 /**
- * The release behind an `owner_release` row (tasks S4, S4R, migration 084: such a row is accepted only for ONE released call of ITS run):
+ * The release behind an `owner_release` row (tasks S4, S4R, migration 101: such a row is accepted only for ONE released call of ITS run):
  * the call (a 留言 of the run's conversation, caller, lane and errand tuple at `seq`), released by the owner's act and made part of run
- * `runId`. The rows' other checks (083's) are then the only ones that can refuse. (`rev` is the row's, which 084 does not bind.)
+ * `runId`. The rows' other checks (100's) are then the only ones that can refuse. (`rev` is the row's, which 101 does not bind.)
  */
 async function releasedFor(t: Tx, w: World, runId: string, seq: number, _rev: number): Promise<void> {
   const call = (
@@ -938,7 +945,7 @@ describe("the owner's interjection: a row against the cancelled ANSWER's errand 
     await db.query("update errands set initiator_turns = 1, thread_seq = 1 where id = $1", [e.errand.id]);
     const due = await db.tx((t) => queueTurn(t, e.errand.id, "target", "answer"));
     if (due === "deferred" || due.errand.errandId !== e.errand.id) throw new Error("answer not queued");
-    if (older) await db.query("update errands set initiator_owed = 'late' where id = $1", [older.errand.id]);
+    if (older) await setOwed(db, older.errand.id, "initiator", "late");
     return { a, b, e, older, s: e.s!, x, y, opening, due };
   }
   /** Run `runId`'s identity: caller and errand turn (what its rows must carry). */

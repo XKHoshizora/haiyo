@@ -8,9 +8,9 @@ import { isEscape } from "./keys.js";
 /** How long a finger rests on a bubble before the menu opens (ms), and how far it may wander (px) before it is a scroll. */
 export const HOLD_MS = 450;
 export const SLOP = 10;
-/** What a press may start on: the bubble of a text, a picture, a file card. */
+/** What a press may start on: the bubble of a text, a picture, a file card, a picture of an album. */
 /** (A media bubble starts a hold only on its name line: the player's own controls — scrubber, volume — are the player's.) */
-const TARGETS = ".bubble, .attachment-image, .attachment-media .media-meta, .file-card";
+const TARGETS = ".bubble, .attachment-image, .attachment-media .media-meta, .file-card, .album-cell";
 const GAP = 6;
 const MARGIN = 8;
 
@@ -53,6 +53,16 @@ export function placeMenu({ anchor, size, bounds, gap = GAP, margin = MARGIN }) 
   return { left: clamp(anchor.left, bounds.left + margin, bounds.right - margin - size.w), top: y, flipped };
 }
 
+/**
+ * The most room the menu may take: `bounds` (the message list) less the margins on each side. Wider or taller (an album's 回复 and ten
+ * 下载 {name} on a phone), it wraps its names and scrolls inside (styles.css `.bubble-menu`). Nothing for bounds without room.
+ */
+export function menuLimits(bounds, margin = MARGIN) {
+  const w = bounds.right - bounds.left - 2 * margin;
+  const h = bounds.bottom - bounds.top - 2 * margin;
+  return { ...(w > 0 ? { maxWidth: w } : {}), ...(h > 0 ? { maxHeight: h } : {}) };
+}
+
 /** The menu that is open (one at a time): how to close it. */
 let closeOpen = null;
 
@@ -76,14 +86,14 @@ export function BubbleMenu({ anchor, bounds, actions, onClose, label = "消息�
     const leave = () => onClose({ restore: false });
     document.addEventListener("pointerdown", away, true);
     // The person's own scroll (a finger moving the page, the wheel) closes it; the list's own scrolling (a reply streaming in, a picture
-    // growing) does not.
-    document.addEventListener("touchmove", leave, { passive: true, capture: true });
-    document.addEventListener("wheel", leave, { passive: true, capture: true });
+    // growing) does not, nor does their scrolling inside the menu itself (a long one scrolls: `menuLimits`).
+    document.addEventListener("touchmove", away, { passive: true, capture: true });
+    document.addEventListener("wheel", away, { passive: true, capture: true });
     window.addEventListener("resize", leave);
     return () => {
       document.removeEventListener("pointerdown", away, true);
-      document.removeEventListener("touchmove", leave, { capture: true });
-      document.removeEventListener("wheel", leave, { capture: true });
+      document.removeEventListener("touchmove", away, { capture: true });
+      document.removeEventListener("wheel", away, { capture: true });
       window.removeEventListener("resize", leave);
     };
   }, [onClose]);
@@ -92,7 +102,10 @@ export function BubbleMenu({ anchor, bounds, actions, onClose, label = "消息�
     const at = list.indexOf(document.activeElement);
     const go = (i) => {
       e.preventDefault();
-      list[(i + list.length) % list.length]?.focus({ preventScroll: true });
+      const item = list[(i + list.length) % list.length];
+      item?.focus({ preventScroll: true });
+      // (Inside a menu that scrolls, the item is brought into its view; the page is not moved by the focus.)
+      item?.scrollIntoView?.({ block: "nearest" });
     };
     if (e.key === "ArrowDown") go(at + 1);
     else if (e.key === "ArrowUp") go(at < 0 ? -1 : at - 1);
@@ -110,7 +123,7 @@ export function BubbleMenu({ anchor, bounds, actions, onClose, label = "消息�
       className="bubble-menu"
       role="menu"
       aria-label={label}
-      style={place ? { left: place.left, top: place.top } : { left: 0, top: 0, visibility: "hidden" }}
+      style={{ ...menuLimits(bounds), ...(place ? { left: place.left, top: place.top } : { left: 0, top: 0, visibility: "hidden" }) }}
       data-flipped={place?.flipped ? "" : undefined}
       onKeyDown={onKeyDown}
     >

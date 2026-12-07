@@ -46,7 +46,7 @@ const idParams = z.object({ id: uuidParam });
  */
 export function registerWhisperRoutes(app: FastifyInstance): void {
   const { db, config } = app.deps;
-  const wire: WireOptions = { timeZone: config.siteTimezone, elsewhereTtlHours: config.whispers.elsewhereTtlHours };
+  const wire: WireOptions = { elsewhereTtlHours: config.whispers.elsewhereTtlHours };
   const api = app.withTypeProvider<ZodTypeProvider>();
   const readLimit = perPrincipalLimit(app, 120);
   const answerLimit = perPrincipalLimit(app, 30);

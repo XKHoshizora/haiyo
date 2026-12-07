@@ -5,7 +5,7 @@
 // ✓ 「连接好了」. `PairingStep` is also the 连接 card's 重新连接 (Agents.jsx): a re-pair of an Agent that exists.
 //
 // THE WIRE (no route exists in this branch: each is a NEED FOR INTEGRATION of the W1 report, built here against the design's records —
-// `external_pairings`, `external_connections`, `external_agents`, migration 086): `CONNECT_ROUTES`, injectable (`routes`) so the page is tested
+// `external_pairings`, `external_connections`, `external_agents`, migration 103): `CONNECT_ROUTES`, injectable (`routes`) so the page is tested
 // against a double. Nothing is switched on: the entry is drawn only where the caller offers it (AgentForm's `connectOffered`), which no page does
 // yet. Hosted assistants' steps come after their experiments (E7–E9): their products are listed as 预览 with what each says, not connectable.
 import React, { useCallback, useEffect, useRef, useState } from "react";

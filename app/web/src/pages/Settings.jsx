@@ -23,7 +23,7 @@ import { MEMORY_LANGUAGES, languageName } from "../data/memoryLanguages.js";
 import { PROVIDERS_PAGE, choiceList, modelKey, pickerGroups, staleRows, useModelSources } from "./ModelPicker.jsx";
 import { ModelSelect } from "./ModelSelect.jsx";
 import { Select } from "../ui/Select.jsx";
-import { refusalText, settled, useAction } from "./useAction.js";
+import { refusalText, settled, useAction, useRowWrite } from "./useAction.js";
 import { LEGAL_LINK_NAMES, LEGAL_PATHS } from "../legal/docs.js";
 
 /** The rows under 关于: each public page and what it is about. */
@@ -66,6 +66,81 @@ function SettingsRow({ name, note, onOpen, href }) {
   );
 }
 
+/** 通知里显示什么: each option says what the notification shows (the service's `notificationDetail`; the default `full`). */
+export const NOTIFICATION_QUESTION = "通知里显示什么";
+export const NOTIFICATION_OPTIONS = [
+  ["full", "谁发的，和消息内容"],
+  ["sender", "只显示是谁发的"],
+  ["none", "只提示有新消息"],
+];
+
+/**
+ * 通知 in the settings list: one question, three answers, saved at once (a row that saves itself, as the memory settings are: the
+ * account's own, `PATCH /api/me` on a choice; nothing is toasted, a refusal is said under it and the choice stays as the service holds
+ * it). The service reads it at the next push, on every phone of the account.
+ *
+ * What the page shows is what the account has (NOTIF fix round 1, G): `GET /api/me` is read when the list is opened, and again whenever
+ * the app learns the account anew — the sync's `me` (`state.account`, data/model.js `applySync`), replaced by every full sync, which
+ * the data layer runs on each (re)connection (data/sync.js `connect`), so also when the app comes back to the front. And choosing the
+ * answer already checked saves it again, so a page that was stale can always be made true.
+ */
+function NotificationSetting() {
+  const { state, actions } = useStore();
+  const id = useId();
+  const [detail, setDetail] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const { pending, error, write } = useRowWrite();
+  // A read that began before a save is not shown over it.
+  const saves = useRef(0);
+  const account = state.account;
+  useEffect(() => {
+    let alive = true;
+    const at = saves.current;
+    actions.loadNotificationDetail().then((res) => {
+      if (!alive || saves.current !== at) return;
+      setDetail((shown) => (res.ok ? res.value : shown === null || shown === "" ? "" : shown));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [actions, attempt, account]);
+  const choose = async (value) => {
+    saves.current += 1;
+    if (await write(() => actions.setNotificationDetail(value))) setDetail(value);
+  };
+  const unread = detail === null || detail === "";
+  return (
+    <li className="rows-setting">
+      <fieldset className="checks notification-detail" role="radiogroup" aria-labelledby={`${id}-q`} aria-describedby={error ? `${id}-error` : undefined} disabled={unread || pending}>
+        <legend id={`${id}-q`}>{NOTIFICATION_QUESTION}</legend>
+        {NOTIFICATION_OPTIONS.map(([value, label]) => (
+          <label key={value}>
+            {/* (A click on the answer already checked fires no change: it is saved again from its click.) */}
+            <input
+              type="radio"
+              name={`${id}-detail`}
+              value={value}
+              checked={detail === value}
+              onChange={() => choose(value)}
+              onClick={() => {
+                if (detail === value) choose(value);
+              }}
+            />
+            <span>{label}</span>
+          </label>
+        ))}
+      </fieldset>
+      {detail === null && <p className="field-hint">正在读取…</p>}
+      {detail === "" && (
+        <Reason>
+          没能读取这项设置，请重试。 <Btn small onClick={() => { setDetail(null); setAttempt((n) => n + 1); }}>重试</Btn>
+        </Reason>
+      )}
+      {error && <p id={`${id}-error`} className="field-msg" role="alert">{error}</p>}
+    </li>
+  );
+}
+
 export function SettingsList() {
   const { state, dispatch } = useStore();
   const phone = usePhone();
@@ -91,7 +166,9 @@ export function SettingsList() {
         <SettingsRow name={SETTINGS_PAGE_NAMES.others} note="别人每天最多能花你多少点" onOpen={() => open({ settingsPage: "others" })} />
         <SettingsRow name={SETTINGS_PAGE_NAMES.memory} note="记住的关于你的事，可以在这里整理" onOpen={() => open({ settingsPage: "memory" })} />
         <SettingsRow name={SETTINGS_PAGE_NAMES.blocks} note="你拉黑的人和 Agent，可在这里解除" onOpen={() => open({ settingsPage: "blocks" })} />
+        <li className="rows-label">通知</li>
         {notificationsOff && <li className="rows-note">通知已关闭。想收到新消息提醒，请在系统设置里找到 {PRODUCT_NAME}，打开通知。</li>}
+        <NotificationSetting />
         {/* (A phone has no profile page open beside this list: the way out of the account is here.) */}
         {phone && signOut && (
           <li>

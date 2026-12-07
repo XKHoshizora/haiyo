@@ -156,12 +156,28 @@ export function fuseLine(log: Pick<EngineLog, "info">): void {
   log.info({ metric: "web_site_fuse", share: 80 }, "web search: 80 % of the site's money for searches today is used");
 }
 
+/**
+ * Errands milestone 2 (R6, D11): what X's errand run (its lifted step; R7's extension) adds to its query's guard, from what its input
+ * was read with (port-impl.ts `stepSnapshot`): the errand's four names (`names`: A's, B's, X's and Y's, as the errand froze them and as
+ * they are now), refused anywhere in a query as a group member's name is. The texts of every note A's card lists at the run's revision
+ * — theirs to say to Y, never to send out of the service — are what such a run was shown (`RunScope.shown`), so the guard reads them
+ * there. In memory only, never stored or logged. Absent for every other run: its guard is exactly what it was.
+ */
+export interface ErrandGuard {
+  readonly names: readonly string[];
+}
+
+/** A run's scope as the web search reads it: `RunScope`, and an errand run's own guard items (`ErrandGuard`) when it has them. */
+export type WebScope = RunScope & { readonly errandGuard?: ErrandGuard };
+
 /** Runs one `search_web` call for `scope`'s reply (see above). */
-export async function searchWebTool(deps: WebToolDeps, scope: RunScope, input: { query: string }, signal: AbortSignal): Promise<ToolOutcome> {
+export async function searchWebTool(deps: WebToolDeps, scope: WebScope, input: { query: string }, signal: AbortSignal): Promise<ToolOutcome> {
   const query = cleanText(input.query);
   if (scope.holdSearch === undefined) return { output: { error: WEB_UNAVAILABLE } };
   const ctx = await guardReads(deps.db, scope);
-  const guarded = guardQuery(query, { shown: scope.shown ?? [], ...ctx });
+  // (X's errand run: the four names besides who is in S — R6, D11.)
+  const extra = scope.errandGuard;
+  const guarded = guardQuery(query, { shown: scope.shown ?? [], ...ctx, ...(extra === undefined ? {} : { names: [...ctx.names, ...extra.names] }) });
   if (guarded === "length") return { output: { error: WEB_QUERY_LENGTH } };
   if (guarded === "private") {
     deps.log.info({ metric: "web_query_refused" }, "web search: a query was refused before it left the service");
@@ -177,7 +193,7 @@ export async function searchWebTool(deps: WebToolDeps, scope: RunScope, input: {
     // Anything but what the fuse held is a refusal (its words, or none known): the engine is never called then.
     if (typeof pre !== "object" || pre === null || typeof pre.day !== "string") return { output: { error: typeof pre === "string" ? pre : WEB_UNAVAILABLE } };
     held = pre;
-    found = await deps.engine.searchWeb(query, { signal });
+    found = await deps.engine.searchWeb(query, { signal, timeZone: deps.timeZone });
   } finally {
     deps.slots.release(scope.agentId);
   }

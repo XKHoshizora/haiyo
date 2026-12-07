@@ -1,14 +1,19 @@
 import { stayOf } from "../agents/summary/store.ts";
 import type { Queryable } from "../db.ts";
+import { attachmentsSql } from "../messages/model.ts";
 import { cutToWeight, lastToWeight, weight } from "../metering/tokens.ts";
+import { handleOf } from "../principals/store.ts";
+import { readRecord } from "./askback.ts";
+import { BUILT, type Built } from "./built.ts";
 import { disclosedSet } from "./store.ts";
 import { withoutLinksAndCalls, withoutQuoted } from "./text.ts";
-import type { Disclosed } from "./types.ts";
+import type { Disclosed, Side } from "./types.ts";
 
 /**
  * Errands (托办), lane B: what a run of an errand is given to read (docs/design/2026-11-28-errands-plan.md, B4a, B9; v2 §3.2, §3.5). SQL
  * only; no logging (the caller counts). Nothing here reads notes beyond the disclosed set, hearsay, a summary, a replay, a group, a file
- * or a report; only a report reads S (its own thread), and an opening nothing of S or of anything B wrote.
+ * or a report; only a report reads S (its own thread), and an opening nothing of S or of anything B wrote — except (F1) the one report
+ * its owner answers, as delivered to that owner in this own conversation (`answeringOf`).
  */
 
 /**
@@ -38,17 +43,22 @@ export interface OpeningLoad {
   history: OpeningTurn[];
   /** X's replies in the history's span that were shown (`read`) and left out (`skipped`: not material-free, or before `material_since`). */
   replies: { read: number; skipped: number };
+  /** F1: the report this errand's owner answers (an ended thread's, as delivered to that owner: `answeringOf`), on both attempts; else null. */
+  answering: string | null;
 }
 
 /**
  * One message of the thread a report is shown, oldest first: who wrote it (`from`: a label of the system's) and its text, cleaned. A file
  * message's caption is something its writer said (fix round 3, ruling 3): `caption` marks it (the file itself is never read or shown).
+ * A file message also carries `files`, how many files came with it (design 2026-12-01 §7.2) — with no caption too (`text` empty then):
+ * that someone sent files is something to report; their names and contents never are.
  */
 export interface ReportTurn {
   from: "you" | "them" | "your_owner" | "their_owner";
   text: string;
   seq: number;
   caption?: true;
+  files?: number;
 }
 
 /** What `loadReport` read. */
@@ -60,11 +70,25 @@ export interface ReportLoad {
   /** Where the previous report of this side ended (`reportEndSql`): this one covers what came after it; null for the side's first report. */
   since: number | null;
   /**
-   * Fix round 4, item 4: the highest seq such that every message of the range up to it was given (a message with nothing to read — a file
-   * with no caption, a system line — is passed over, never withheld). The report run records it as what its row covers.
+   * Fix round 4, item 4: the highest seq such that every message of the range up to it was given (a message with nothing to read — a text
+   * with nothing left once cleaned, a system line — is passed over, never withheld; a file with no caption is given, design 2026-12-01
+   * §7.2). The report run records it as what its row covers.
    */
   endpoint: number;
+  /**
+   * Milestone 2 (R1, D12), `whole` only: nothing readable is left of the range after `endpoint` (then `endpoint` is `upTo`) — this page is
+   * the report's last. Not whole: always true (milestone 1's range is one call; what does not fit is owed as a late report).
+   */
+  last: boolean;
+  /**
+   * Milestone 2 (R1; fix round 1, finding 5), `whole` only: this page ends INSIDE the message just after `endpoint` — one too heavy for a
+   * page alone — having given its cleaned text up to this many characters; the next page goes on from there (`from`). Null otherwise.
+   */
+  cut: number | null;
 }
+
+/** The most characters a page may have given of one message (`ReportLoad.cut`, kept on the run as `errand_turn`, a smallint). */
+export const CUT_MAX = 32_767;
 
 /** The largest bigint: "no such seq" in a bound below. */
 const NO_SEQ = "9223372036854775807";
@@ -88,20 +112,30 @@ const IN_THREAD = (m: string): string => `${m}.seq >= ${OPENING_SEQ}
                                                   and o.client_txn = 'errand:' || n.id::text || ':opening'
                                   where n.conversation_id = e.conversation_id and n.id <> e.id and o.seq > ${OPENING_SEQ}), ${NO_SEQ})`;
 
+/**
+ * An errand to a PERSON (P4; build notes N3, N7; R2-5): SQL, whether message `m` is of errand `e`'s thread — its tag (`errand_reply_of`)
+ * and nothing else: X's opening and posts, P's chip replies, A's words while the card was open. Nothing else of S (P's untagged chat with
+ * X, X's visitor replies, another card's thread) is ever read by an errand run. Needs `e`.
+ */
+const TAGGED = (m: string): string => `${m}.errand_reply_of = e.id`;
+
+/** SQL: the thread of errand `e` as a loader reads it — a person errand's tag (`TAGGED`), else `IN_THREAD` (an Agent's: unchanged). */
+const THREAD = (m: string, person?: boolean): string => (person === true ? TAGGED(m) : IN_THREAD(m));
+
 /** SQL: what of message `m` a report may read — text and file messages (a file's caption), never fixed ones, of the errand's four principals. */
 const READABLE = (m: string): string => `${m}.kind in ('text', 'file') and (${m}.body -> 'fixed') is distinct from 'true'::jsonb
         and ${m}.sender_id in (e.initiator_id, e.target_id, e.owner_id, e.target_owner_id)`;
 
 /**
- * Fix round 3, ruling 3; fix round 4, item 4: SQL, the seq a report row `p` covered up to — its endpoint. The frozen `errand_reports` has no
- * column for it (the fix round 3 report's need 1), so it is read from the report run that wrote the row — of `p`'s errand, kind and side's
- * Agent, begun at or before the row was made, the latest (an Agent's report runs of one errand follow one another in S, one active run
- * there: the store's `reportWritten` rule read the other way) — which recorded, as its `errand_thread_seq` (a report holds no turn, so
- * the column is free for it), the endpoint of what it was given (`ReportLoad.endpoint`). A row no run recorded that for (written straight
- * into the database) is taken to cover nothing: the next report reads the thread from its opening (B's words may be read twice; never
- * lost). Needs `e` (the errand's row) in scope.
+ * Fix round 3, ruling 3; fix round 4, item 4: SQL, the seq a report row `p` covered up to — its endpoint: the row's own `upto_seq` (084;
+ * store.ts `addReport` records it by the rule below, and 084 filled it so for every row before it). A row without one (written straight
+ * into the database) reads it, as before 084, from the report run that wrote the row — of `p`'s errand, kind and side's Agent, begun at
+ * or before the row was made, the latest (an Agent's report runs of one errand follow one another in S, one active run there: the
+ * store's `reportWritten` rule read the other way) — which recorded, as its `errand_thread_seq` (a report holds no turn, so the column is
+ * free for it), the endpoint of what it was given (`ReportLoad.endpoint`). A row no run recorded that for is taken to cover nothing: the
+ * next report reads the thread from its opening (B's words may be read twice; never lost). Needs `e` (the errand's row) in scope.
  */
-const reportEndSql = (p: string): string => `coalesce(
+const reportEndSql = (p: string): string => `coalesce(${p}.upto_seq,
     (select r.errand_thread_seq from agent_runs r
       where r.errand_id = ${p}.errand_id and r.errand_step = 'report' and r.errand_report = ${p}.kind
         and r.agent_id = case when ${p}.side = 'initiator' then e.initiator_id else e.target_id end
@@ -110,7 +144,7 @@ const reportEndSql = (p: string): string => `coalesce(
     ${OPENING_MESSAGE} - 1, 0)`;
 
 /** Where the initiator's latest report ended (`reportEndSql`); null when it has written none. */
-async function initiatorSince(q: Queryable, errandId: string): Promise<number | null> {
+export async function initiatorSince(q: Queryable, errandId: string): Promise<number | null> {
   const prev = await q.query<{ since: string }>(
     `select ${reportEndSql("p")}::text as since
        from errands e join errand_reports p on p.errand_id = e.id and p.side = 'initiator'
@@ -119,6 +153,34 @@ async function initiatorSince(q: Queryable, errandId: string): Promise<number | 
     [errandId],
   );
   return prev.rows[0] ? Number(prev.rows[0].since) : null;
+}
+
+/** Where the target's latest report ended (`reportEndSql`); null when Y has written none. */
+export async function targetSince(q: Queryable, errandId: string): Promise<number | null> {
+  const prev = await q.query<{ since: string }>(
+    `select ${reportEndSql("p")}::text as since
+       from errands e join errand_reports p on p.errand_id = e.id and p.side = 'target'
+      where e.id = $1
+      order by p.n desc limit 1`,
+    [errandId],
+  );
+  return prev.rows[0] ? Number(prev.rows[0].since) : null;
+}
+
+/**
+ * Milestone 2 (R1, R5; fix round 1, findings 6 and 7): how far `side`'s reports cover, once reports go by obligation — the GREATEST
+ * endpoint of its reports (`reportEndSql`), never below its errand's frozen `end_seq` once one stands (a final covers the thread to it, and a
+ * late report only what came after: also while the side's final is refused and not written yet). A final the owner asks for after a late
+ * report is written after it with a lower endpoint: it never rewinds where the next late report reads from. Null with neither.
+ */
+export async function coveredSince(q: Queryable, errandId: string, side: Side = "initiator"): Promise<number | null> {
+  const { rows } = await q.query<{ since: string | null }>(
+    `select greatest(e.end_seq, (select max(${reportEndSql("p")}) from errand_reports p where p.errand_id = e.id and p.side = $2))::text as since
+       from errands e where e.id = $1`,
+    [errandId, side],
+  );
+  const since = rows[0]?.since ?? null;
+  return since === null ? null : Number(since);
 }
 
 /**
@@ -132,26 +194,30 @@ async function initiatorSince(q: Queryable, errandId: string): Promise<number | 
  * `oweUnread`), so that `endpoint` never passes a message the model was not given. Only a range's first message too heavy alone is given
  * cut (its beginning, to the weight), or the range could never move. System lines, fixed messages and the files themselves are never read;
  * nor is anything outside S. Only the initiator's side: the disclosed set is the asker's (fix round 4, item 2).
+ *
+ * Milestone 2 (R1, D12), `whole`: the range is read WHOLE, a page at a time (`reportPage`): the page after `after` (null: from the
+ * errand's opening — a final; the previous report's endpoint — a late; where the obligation's previous page ended — a later page,
+ * `pageBefore`), to `maxWeight`, with `last` when nothing readable is left to `upTo`. Nothing of the range is left for another report.
+ * Without `whole`, milestone 1's statements exactly.
  */
-export async function loadReport(
-  q: Queryable,
-  o: { errandId: string; revision: number; conversationId: string; side: "initiator"; upTo: number; maxWeight: number },
-): Promise<ReportLoad> {
+export async function loadReport(q: Queryable, o: ReportRange | (ReportRange & WholeFrom)): Promise<ReportLoad> {
   // Fix round 4, item 2: the disclosed set read here is the ASKER's (A's listed notes, A's instructions). At M1 only X reports; Y's end
   // report (B9y, M2) is given the thread and Y's persona only (v2 §3.6), never this — a target side is refused before anything is read.
   if (o.side !== "initiator") throw new Error("loadReport: only the initiator's report reads the asker's disclosed set (a target report is B9y, M2)");
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
   const since = await initiatorSince(q, o.errandId);
+  if ("whole" in o) return { disclosed, since, ...(await reportPage(q, o)) };
   const LIMIT = 500;
-  const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }>(
+  const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean; files: number }>(
     `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
+            case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files,
             case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
                  when m.sender_id = e.owner_id then 'your_owner' else 'their_owner' end as who
        from errands e
        join messages m on m.conversation_id = e.conversation_id
       where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq > $4::bigint)
         and ${READABLE("m")}
-        and ${IN_THREAD("m")}
+        and ${THREAD("m", o.person)}
       order by m.seq
       limit ${LIMIT}`,
     [o.errandId, o.conversationId, o.upTo, since],
@@ -163,51 +229,452 @@ export async function loadReport(
   for (const m of rows) {
     const seq = Number(m.seq);
     const text = withoutLinksAndCalls(m.text ?? "").trim();
-    if (text === "") continue;
+    // A file message is given with its count of files (design 2026-12-01 §7.2), a captionless one too: someone sent files.
+    const files = m.caption && m.files > 0 ? { files: m.files } : {};
+    const turn = (said: string): ReportTurn => ({ from: m.who, text: said, seq, ...(m.caption ? { caption: true as const } : {}), ...files });
+    if (text === "" && files.files === undefined) continue;
     const left = o.maxWeight - used;
-    if (weight(text) <= left) {
-      thread.push({ from: m.who, text, seq, ...(m.caption ? { caption: true as const } : {}) });
-      used += weight(text);
+    // A file entry occupies the prompt whether or not it has a caption (its count is written out): it is weighed before its caption is fitted.
+    const fileCost = files.files === undefined ? 0 : weight(`files: ${files.files}`);
+    if (fileCost + weight(text) <= left) {
+      thread.push(turn(text));
+      used += fileCost + weight(text);
       continue;
     }
-    const cut = thread.length === 0 ? cutToWeight(text, left).trim() : "";
-    if (cut !== "") {
-      thread.push({ from: m.who, text: cut, seq, ...(m.caption ? { caption: true as const } : {}) });
+    const cut = thread.length === 0 ? cutToWeight(text, Math.max(0, left - fileCost)).trim() : "";
+    // The first entry is always given (a report must move on): a file entry without room for its caption goes alone.
+    if (cut !== "" || (thread.length === 0 && files.files !== undefined)) {
+      thread.push(turn(cut));
       endpoint = seq;
     } else endpoint = seq - 1;
     break;
   }
-  return { disclosed, thread, since, endpoint };
+  return { disclosed, thread, since, endpoint, last: true, cut: null };
 }
 
 /**
- * Fix round 4, items 4 and 5: whether the initiator's thread still holds something to read past its latest report's endpoint (none
- * written: from the opening) — a message of the thread whose cleaned text is not empty, in what the run that just ended was to cover
- * (`upTo`: a part it was not given) or, while the thread still listens, after it (a message that came while that run was queued or
- * running and was not owed then: e.g. behind an empty late run that was counted against the cap). By the same reading as `loadReport`, so
- * what it finds a next report is given.
+ * Where a `whole` read begins: after seq `after` (null: the errand's opening) and, when the page before ended inside the next message
+ * (`ReportLoad.cut`), `from` that many characters into it.
  */
-export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: number }): Promise<boolean> {
-  const since = await initiatorSince(q, o.errandId);
-  let after = since;
+export interface WholeFrom {
+  whole: true;
+  after: number | null;
+  from?: number | null;
+}
+
+/** What `loadReport` is asked for: an errand's X report at a revision, its range up to `upTo`, a page of at most `maxWeight`. */
+export interface ReportRange {
+  errandId: string;
+  revision: number;
+  conversationId: string;
+  side: "initiator";
+  upTo: number;
+  maxWeight: number;
+  /** An errand to a PERSON (P4): its thread is its tagged messages (`TAGGED`); absent, an Agent's statements exactly. */
+  person?: boolean;
+}
+
+/** What `loadEndReport` read (milestone 2, R5; D12; v2 §3.6): Y's report input — the thread only, labels reversed, never `disclosedSet`. */
+export interface EndReportLoad {
+  /** Who X (the asking Agent) and A (the asking owner) are — from `errands` + `principals`, never `disclosedSet`. */
+  from: { name: string; handle: string; owner: string };
+  /** One page of this errand's thread, oldest first, labels from Y's perspective (`you` = Y, `them` = X, `your_owner` = B, `their_owner` = A). */
+  thread: ReportTurn[];
+  /** Where the target's latest report ended (`reportEndSql`); null when Y has written none. */
+  since: number | null;
+  /** The highest seq such that every message of the range up to it was given (`reportPage`'s rule). */
+  endpoint: number;
+  /** Nothing readable is left of the range after `endpoint` (then `endpoint` is `upTo`) — this page is the report's last. */
+  last: boolean;
+  /** This page ends inside the message just after `endpoint` (too heavy alone), having given its cleaned text up to this many characters; null otherwise. */
+  cut: number | null;
+}
+
+/** What `loadEndReport` is asked for: an errand's Y report (`final` or `late`), one page of its whole range up to `upTo` to `maxWeight`. */
+export interface EndReportRange {
+  errandId: string;
+  conversationId: string;
+  upTo: number;
+  maxWeight: number;
+  after: number | null;
+  from?: number | null;
+}
+
+/**
+ * Milestone 2, R5 (D12; v2 §3.6): Y's report input — and NOTHING else: who X (the asking Agent) and A (its owner) are, and one page of
+ * THIS errand's thread (`IN_THREAD`, `READABLE`, through `withoutLinksAndCalls`) after `o.after` (null: from the opening; a late report:
+ * after `coveredSince("target")`; a later page: `pageBefore`) up to `o.upTo`, oldest first to `o.maxWeight`, with LABELS REVERSED from Y's
+ * perspective (`you` = Y, `them` = X, `your_owner` = B, `their_owner` = A). NEVER reads `disclosedSet`, A's or B's notes, A's instructions,
+ * `opening_text`, hearsay, summaries, replays, files or other conversations. SQL only; nothing logged.
+ */
+export async function loadEndReport(q: Queryable, o: EndReportRange): Promise<EndReportLoad> {
+  const head = await q.query<{ x: string; x_handle: string; a: string }>(
+    `select coalesce(e.initiator_name, px.display_name) as x, ${handleOf("px")} as x_handle,
+            coalesce(e.owner_name, pa.display_name) as a
+       from errands e
+       join principals px on px.id = e.initiator_id
+       join principals pa on pa.id = e.owner_id
+      where e.id = $1`,
+    [o.errandId],
+  );
+  const h = head.rows[0];
+  if (!h) throw new Error("errands: no such errand");
+  const since = await targetSince(q, o.errandId);
+  const page = await reportPage(q, {
+    errandId: o.errandId,
+    conversationId: o.conversationId,
+    side: "target",
+    upTo: o.upTo,
+    maxWeight: o.maxWeight,
+    after: o.after,
+    from: o.from ?? null,
+  });
+  return { from: { name: h.x, handle: h.x_handle, owner: h.a }, since, ...page };
+}
+
+/** A page of a report's range (`reportPage`): its messages, the endpoint of what it gave, whether it is the range's last. */
+type Page = Pick<ReportLoad, "thread" | "endpoint" | "last" | "cut">;
+
+/** SQL: sender label of message `m` from `side`'s perspective (X's vs Y's reversed labels, D12). */
+const whoSql = (side: Side): string =>
+  side === "initiator"
+    ? `case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
+            when m.sender_id = e.owner_id then 'your_owner' else 'their_owner' end`
+    : `case when m.sender_id = e.target_id then 'you' when m.sender_id = e.initiator_id then 'them'
+            when m.sender_id = e.target_owner_id then 'your_owner' else 'their_owner' end`;
+
+/**
+ * Milestone 2 (R1, R5; D12, "the whole outcome, paged"): ONE page of report range `o` — the thread's readable messages (as milestone 1 reads
+ * them: `READABLE`, `IN_THREAD`, through `withoutLinksAndCalls`) after `o.after` (null: from the errand's opening) up to `o.upTo`, oldest
+ * first, until their weight reaches `o.maxWeight`. `endpoint` never passes a message the page was not given; `last` when nothing readable
+ * is left after it to `upTo` (then the endpoint is `upTo`: the report covers its whole range). Read in batches, so no row cap cuts a range.
+ * Fix round 1, finding 5: a page's first message too heavy alone is given in parts, never cut and dropped — this page its beginning to the
+ * weight (`cut`: how far, its endpoint just before it), the next page on from there (`o.from`), until its end. (A message is at most
+ * `MESSAGE_TEXT_MAX` characters; past `CUT_MAX`, should one ever be longer, the rest of it is passed over.)
+ */
+async function reportPage(
+  q: Queryable,
+  o: { errandId: string; conversationId: string; side: Side; upTo: number; maxWeight: number; after: number | null; from?: number | null; person?: boolean },
+): Promise<Page> {
+  const BATCH = 200;
+  const thread: ReportTurn[] = [];
+  let used = 0;
+  let after = o.after;
+  let from = o.from ?? 0;
   for (;;) {
-    const { rows } = await q.query<{ seq: string; text: string | null }>(
-      `select m.seq::text as seq, m.body ->> 'text' as text
+    const { rows } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean; files: number }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
+              case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files,
+              ${whoSql(o.side)} as who
          from errands e
          join messages m on m.conversation_id = e.conversation_id
-        where e.id = $1 and ($2::bigint is null or m.seq > $2::bigint)
-          and (m.seq <= $3 or coalesce(e.listening_until > now(), false))
-          and nullif(btrim(m.body ->> 'text'), '') is not null
+        where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq > $4::bigint)
+          and ${READABLE("m")}
+          and ${THREAD("m", o.person)}
+        order by m.seq
+        limit ${BATCH}`,
+      [o.errandId, o.conversationId, o.upTo, after],
+    );
+    for (const m of rows) {
+      const seq = Number(m.seq);
+      const whole = withoutLinksAndCalls(m.text ?? "").trim();
+      // A file message is given with its count of files (design 2026-12-01 §7.2), a captionless one too: someone sent files.
+      const count = m.caption && m.files > 0 ? m.files : 0;
+      if (whole === "" && count === 0) continue;
+      // The first message with something in it, when the page before ended inside it: what it had not given.
+      const skip = from;
+      from = 0;
+      const text = whole.slice(skip);
+      const left = o.maxWeight - used;
+      const caption = m.caption ? { caption: true as const } : {};
+      // The count goes with the message's beginning only (a page that goes on inside its caption gave the count already). It occupies the
+      // prompt whether or not there is a caption (written out), so it is weighed before the caption is fitted.
+      const files = count > 0 && skip === 0 ? { files: count } : {};
+      const fileCost = files.files === undefined ? 0 : weight(`files: ${files.files}`);
+      const said = text.trim() !== "";
+      if (!said && files.files === undefined) continue;
+      if (fileCost + (said ? weight(text) : 0) <= left || (!said && thread.length === 0)) {
+        // (A file entry with no caption that starts a page is always given: a report must move on.)
+        thread.push({ from: m.who, text: text.trim(), seq, ...caption, ...files });
+        used += fileCost + (said ? weight(text) : 0);
+        continue;
+      }
+      if (thread.length === 0) {
+        // Too heavy alone: its beginning, to the weight (at least one character, so the range always moves); the next page goes on there.
+        const head = cutToWeight(text, Math.max(0, left - fileCost)) || Array.from(text)[0]!;
+        const cut = skip + head.length;
+        thread.push({ from: m.who, text: head.trim(), seq, ...caption, ...files });
+        if (cut <= CUT_MAX) return { thread, endpoint: seq - 1, last: false, cut };
+        const more = await readableAfter(q, o, seq);
+        return { thread, endpoint: more ? seq : o.upTo, last: !more, cut: null };
+      }
+      // It starts the next page: this one ends just before it.
+      return { thread, endpoint: seq - 1, last: false, cut: null };
+    }
+    if (rows.length < BATCH) return { thread, endpoint: o.upTo, last: true, cut: null };
+    after = Number(rows.at(-1)!.seq);
+  }
+}
+
+/** Whether report range `o` holds a readable message with something in it after `seq` (to `o.upTo`): `reportPage`'s reading. */
+async function readableAfter(q: Queryable, o: { errandId: string; conversationId: string; upTo: number; person?: boolean }, seq: number): Promise<boolean> {
+  let after = seq;
+  for (;;) {
+    const { rows } = await q.query<{ seq: string; text: string | null; files: number }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text,
+              case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files
+         from errands e
+         join messages m on m.conversation_id = e.conversation_id
+        where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and m.seq > $4::bigint
+          and ${READABLE("m")}
+          and ${THREAD("m", o.person)}
+        order by m.seq
+        limit 100`,
+      [o.errandId, o.conversationId, o.upTo, after],
+    );
+    if (rows.some((m) => m.files > 0 || withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
+    if (rows.length < 100) return false;
+    after = Number(rows.at(-1)!.seq);
+  }
+}
+
+/**
+ * Milestone 2 (R1; D12): the page of a report obligation that report run `runId` continues — the latest other report run of the same
+ * errand, Agent, kind and endpoint (`covers_seq`: one obligation's runs share it) whose page was posted (its running summary on the run,
+ * `errand_basis`, and its page's endpoint, `errand_thread_seq`, short of what it covers) — or null when the run is the obligation's first
+ * page. `after`: where this run's page begins; `summary`: what the pages before it came to (X's own earlier answer, never logged).
+ */
+export async function pageBefore(q: Queryable, runId: string): Promise<{ after: number; from: number | null; summary: string } | null> {
+  // (`from`, fix round 1, finding 5: how far that page went into the message after its endpoint — kept on its run as `errand_turn`, which a
+  // report, holding no turn, leaves free.)
+  const { rows } = await q.query<{ after: string; cut: number | null; summary: string }>(
+    `select p.errand_thread_seq::text as after, p.errand_turn as cut, p.errand_basis as summary
+       from agent_runs r
+       join agent_runs p on p.errand_id = r.errand_id and p.agent_id = r.agent_id and p.errand_step = 'report'
+                        and p.errand_report = r.errand_report and p.covers_seq = r.covers_seq and p.id <> r.id
+      where r.id = $1 and r.errand_step = 'report' and p.errand_basis is not null and p.errand_thread_seq < p.covers_seq
+      order by p.errand_thread_seq desc, coalesce(p.errand_turn, 0) desc, p.created_at desc, p.id desc
+      limit 1`,
+    [runId],
+  );
+  const p = rows[0];
+  return p ? { after: Number(p.after), from: p.cut, summary: p.summary } : null;
+}
+
+/**
+ * R1S (S2: late obligations are derived, never merged), R5 (both sides): whether errand `errandId`'s thread holds words of the OTHER
+ * owner (`target_owner_id` B for `side` `"initiator"`, `owner_id` A for `side` `"target"`, across owners: `lateMessage`'s writer of a late
+ * one) that no report of `side` covers — past `after` (the endpoint of the late obligation just discharged; null: none) and past what
+ * `side`'s reports cover (`coveredSince`) — written while the thread listened (`created_at` at or before `listening_until`; a thread that
+ * stopped listening, `null`, has none), readable as a report reads them (`READABLE`, `IN_THREAD`, a cleaned text not empty or a file).
+ */
+export async function unreportedSpeech(q: Queryable, errandId: string, after: number | null, side: Side = "initiator"): Promise<boolean> {
+  const covered = await coveredSince(q, errandId, side);
+  const writer = side === "initiator" ? "e.target_owner_id" : "e.owner_id";
+  let from = Math.max(after ?? -1, covered ?? -1);
+  for (;;) {
+    const { rows } = await q.query<{ seq: string; text: string | null; files: number }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text,
+              case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files
+         from errands e
+         join messages m on m.conversation_id = e.conversation_id
+        where e.id = $1 and m.seq > $2::bigint and e.owner_id <> e.target_owner_id and m.sender_id = ${writer}
+          and m.created_at <= e.listening_until
+          and (nullif(btrim(m.body ->> 'text'), '') is not null or m.kind = 'file')
           and ${READABLE("m")}
           and ${IN_THREAD("m")}
         order by m.seq
         limit 100`,
+      [errandId, from],
+    );
+    if (rows.some((m) => m.files > 0 || withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
+    if (rows.length < 100) return false;
+    from = Number(rows.at(-1)!.seq);
+  }
+}
+
+/**
+ * Fix round 4, items 4 and 5 (and R5 for `side: "target"`): whether `side`'s thread still holds something to read past its latest report's
+ * endpoint (none written: from the opening) — a message of the thread whose cleaned text is not empty, or a file message whatever its
+ * caption (design 2026-12-01 §7.2: a captionless album or file sent there is something to report), in what the run that just ended was
+ * to cover (`upTo`: a part it was not given) or, while the thread still listens, after it (a message that came while that run was queued or
+ * running and was not owed then: e.g. behind an empty late run that was counted against the cap). By the same reading as `loadReport` /
+ * `loadEndReport`, so what it finds a next report is given. For `side: "target"`, only A's own words across owners (B never needs Y to
+ * relay B's own words).
+ */
+export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: number; byObligation?: boolean; side?: Side; person?: boolean }): Promise<boolean> {
+  const side = o.side ?? "initiator";
+  // (By obligation, fix round 1: past what the reports cover, `coveredSince`.)
+  const since = o.byObligation === true ? await coveredSince(q, o.errandId, side) : side === "initiator" ? await initiatorSince(q, o.errandId) : await targetSince(q, o.errandId);
+  const onlyOtherOwner = side === "target" ? " and e.owner_id <> e.target_owner_id and m.sender_id = e.owner_id" : "";
+  let after = since;
+  for (;;) {
+    const { rows } = await q.query<{ seq: string; text: string | null; files: number }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text,
+              case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files
+         from errands e
+         join messages m on m.conversation_id = e.conversation_id
+        where e.id = $1 and ($2::bigint is null or m.seq > $2::bigint)
+          and (m.seq <= $3 or coalesce(e.listening_until > now(), false))
+          and (nullif(btrim(m.body ->> 'text'), '') is not null or m.kind = 'file')${onlyOtherOwner}
+          and ${READABLE("m")}
+          and ${THREAD("m", o.person)}
+        order by m.seq
+        limit 100`,
       [o.errandId, after, o.upTo],
     );
-    if (rows.some((m) => withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
+    if (rows.some((m) => m.files > 0 || withoutLinksAndCalls(m.text ?? "").trim() !== "")) return true;
     if (rows.length < 100) return false;
     after = Number(rows.at(-1)!.seq);
   }
+}
+
+/** What `loadStep` read: X's step's whole input (D5), nothing else. */
+export interface StepLoad {
+  /** Y's name and handle (the disclosed set's names at the run's revision). */
+  to: { name: string; handle: string };
+  /** The opening as displayed (`errands.opening_text`), or null. */
+  opening: string | null;
+  /**
+   * A's released instructions of revisions 1 to the run's (never revision 0's: the raw instruction the opening carried out), in order. An
+   * errand to a person: from revision 0 (the integrated fix round, H).
+   */
+  instructions: string[];
+  /** The notes A's committed card lists at their permitted versions (`disclosedSet`'s rule at the run's revision): their texts. */
+  notes: string[];
+  /** This errand's thread from its opening through `upTo`, cleaned and labelled, oldest first, its newest part to `maxWeight`. */
+  thread: ReportTurn[];
+  /** Messages of the thread left out for the weight (the oldest; the opening is its own item whatever is left out). */
+  leftOut: number;
+}
+
+/**
+ * Milestone 2, R2 (D5): X's step's input — and NOTHING else: Y's name and handle; the opening as displayed (`opening_text`); the notes
+ * listed on A's committed card at their permitted versions (`disclosedSet`'s notes at `revision`, the run's own: a note staged above it,
+ * unlisted, in the vault unless typed, named or said, or no longer at its listed version is not there); A's released instructions of
+ * revisions 1 to `revision` (`errand_instructions`, never revision 0's raw instruction, which the opening carried out); and this errand's
+ * thread (`IN_THREAD`: from its opening message, before the next opening of S) through `upTo` — X's, Y's, A's and B's text messages and
+ * file captions (`READABLE`), each through `withoutLinksAndCalls`, labelled as a report labels them (`you`, `them`, `your_owner`,
+ * `their_owner`) — its NEWEST messages to `maxWeight` (the one that crosses it keeps its newest part: `lastToWeight`). No hearsay, no
+ * vault, no summary, no replay, no other conversation, no file. SQL only, nothing logged; the caller reads it in ONE snapshot with
+ * `guardState` (port-impl.ts `stepPlan`).
+ */
+export async function loadStep(
+  q: Queryable,
+  o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number; person?: boolean },
+): Promise<StepLoad> {
+  // (P4, N7: a person errand's thread is its tagged messages alone — `THREAD`; everything else read here is the same for it.)
+  // (The integrated fix round, H: a person errand's step and supplement read the WHOLE outward instruction — revision 0, the original ask
+  // the opening carried out, and every later one, in order — so a condition A gave in the first ask ("if he asks when, say two") is there
+  // when P asks. An Agent errand's statement is unchanged: revisions 1 to R.)
+  const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
+  const instructions = await q.query<{ text: string | null }>(
+    `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+               from messages m
+              where m.conversation_id = i.own_conversation_id and m.seq = any(i.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text') as text
+       from errand_instructions i join errands e on e.id = i.errand_id
+      where i.errand_id = $1 and i.revision >= ${o.person === true ? 0 : 1} and i.revision <= $2
+      order by i.revision, i.created_at, i.id`,
+    [o.errandId, o.revision],
+  );
+  const thread: ReportTurn[] = [];
+  let used = 0;
+  let leftOut = 0;
+  let before: string | null = null;
+  // Newest first, a batch at a time, until the weight is reached; then the rest is only counted.
+  for (let full = false; ; ) {
+    const { rows }: { rows: Array<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }> } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }>(
+      `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
+              case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
+                   when m.sender_id = e.owner_id then 'your_owner' else 'their_owner' end as who
+         from errands e
+         join messages m on m.conversation_id = e.conversation_id
+        where e.id = $1 and m.conversation_id = $2 and m.seq <= $3 and ($4::bigint is null or m.seq < $4::bigint)
+          and ${READABLE("m")}
+          and ${THREAD("m", o.person)}
+        order by m.seq desc
+        limit 200`,
+      [o.errandId, o.conversationId, o.upTo, before],
+    );
+    for (const m of rows) {
+      const text = withoutLinksAndCalls(m.text ?? "").trim();
+      if (text === "") continue;
+      if (full) {
+        leftOut++;
+        continue;
+      }
+      const left = o.maxWeight - used;
+      const shown = weight(text) <= left ? text : lastToWeight(text, left).trim();
+      if (shown !== "") {
+        thread.push({ from: m.who, text: shown, seq: Number(m.seq), ...(m.caption ? { caption: true as const } : {}) });
+        used += weight(shown);
+      } else leftOut++;
+      if (shown !== text) full = true;
+    }
+    if (rows.length < 200) break;
+    before = rows.at(-1)!.seq;
+  }
+  return {
+    to: { name: disclosed.names.y, handle: disclosed.names.yHandle },
+    opening: disclosed.opening,
+    instructions: instructions.rows.map((r) => r.text ?? "").filter((t) => t !== ""),
+    notes: disclosed.notes.map((n) => n.text),
+    thread: thread.reverse(),
+    leftOut,
+  };
+}
+
+/** What `loadExtension` read: X's extension's whole input (D7) — a step's at revision R, and the extension's own instruction apart. */
+export interface ExtensionLoad extends StepLoad {
+  /**
+   * The extension's own instruction: the text of A's messages its `errand_extensions` row names (`call_seqs`, in A's own conversation, A's
+   * own), joined by a line break; null when it names none (a 说 on the vault card: no words of A's).
+   */
+  instruction: string | null;
+}
+
+/**
+ * Milestone 2, R7 (D7, "publish before first use"): X's extension run's input — and NOTHING else. The run is at revision R + 1 (`revision`,
+ * its own `errand_revision`), which nothing has published yet: everything of the errand is read at R (`loadStep` at `revision - 1`: the
+ * opening as displayed, the notes A's committed card lists at R, A's released instructions of revisions 1 to R, this errand's thread
+ * through `upTo`), so a note staged at R + 1 by the extension's pass is not there, nor is the instruction row stored at R + 1. The
+ * extension's own instruction is read apart (`instruction`) from its `errand_extensions` row: the text of A's messages at its call seqs in
+ * A's own conversation (A's own TEXT messages only — fix round 1, finding 1: a file's caption sharing those seqs is never an instruction,
+ * as the notes pass never read it, notes.ts; so are the released instructions, `loadStep`). SQL only, nothing logged; the caller reads it in ONE snapshot with `guardState` at R.
+ */
+export async function loadExtension(
+  q: Queryable,
+  o: { errandId: string; revision: number; conversationId: string; upTo: number; maxWeight: number; person?: boolean },
+): Promise<ExtensionLoad> {
+  const step = await loadStep(q, { ...o, revision: o.revision - 1 });
+  const { rows } = await q.query<{ text: string | null }>(
+    `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+               from messages m
+              where m.conversation_id = e.own_conversation_id and m.seq = any(x.call_seqs) and m.sender_id = e.owner_id and m.kind = 'text') as text
+       from errand_extensions x join errands e on e.id = x.errand_id
+      where x.errand_id = $1 and x.revision = $2`,
+    [o.errandId, o.revision],
+  );
+  const text = rows[0]?.text ?? null;
+  return { ...step, instruction: text === null || text.trim() === "" ? null : text };
+}
+
+/**
+ * F1: the report errand `errandId`'s opening answers — its starting instruction's record names that report's message (askback.ts
+ * `AskRecord.answers`, written by an unnamed turn bound to an ended thread) — as delivered: the message's text, in this own conversation,
+ * a report. Null for every other errand (no record, no `answers`, the message gone). Two statements, three with a record.
+ */
+async function answeringOf(q: Queryable, errandId: string, ownConversationId: string): Promise<string | null> {
+  const row = await q.query<{ id: string }>("select id from errand_instructions where errand_id = $1 and outcome = 'started' and revision = 0 limit 1", [errandId]);
+  if (!row.rows[0]) return null;
+  const answers = (await readRecord(q, row.rows[0].id))?.answers;
+  if (typeof answers !== "string") return null;
+  const { rows } = await q.query<{ text: string | null }>(
+    "select body ->> 'text' as text from messages where id = $1 and conversation_id = $2 and (body -> 'report') = 'true'::jsonb",
+    [answers, ownConversationId],
+  );
+  const text = rows[0]?.text?.trim() ?? "";
+  return text === "" ? null : text;
 }
 
 /**
@@ -221,7 +688,21 @@ export async function unreadInThread(q: Queryable, o: { errandId: string; upTo: 
  */
 export async function loadOpening(
   q: Queryable,
-  o: { errandId: string; revision: number; attempt: 1 | 2; ownConversationId: string; ownerId: string; agentId: string; maxWeight: number },
+  o: {
+    errandId: string;
+    revision: number;
+    attempt: 1 | 2;
+    ownConversationId: string;
+    ownerId: string;
+    agentId: string;
+    maxWeight: number;
+    built?: Pick<Built, "extensions">;
+    /**
+     * An errand to a PERSON (P4; P2 review, finding 1): no history — nothing of the owner's conversation with X but the instruction (and
+     * the report it answers) is read, on either attempt. Absent: an Agent's opening, its statements exactly.
+     */
+    person?: boolean;
+  },
 ): Promise<OpeningLoad> {
   const disclosed = await disclosedSet(q, o.errandId, { revision: o.revision });
   const seqs = await q.query<{ seq: string }>(
@@ -232,8 +713,11 @@ export async function loadOpening(
   const instructionSeqs = seqs.rows.map((r) => Number(r.seq));
   const instructionSeq = instructionSeqs.length === 0 ? 0 : Math.max(...instructionSeqs);
   const instruction = disclosed.instructions.filter((t) => t !== "").join("\n");
-  const none = { disclosed, instruction, instructionSeq, history: [], replies: { read: 0, skipped: 0 } };
-  if (o.attempt === 2 || instructionSeq === 0) return none;
+  // F1 fix round 1, item 6: only an errand an unnamed turn started answers a report, and only once extensions are built (the binding is
+  // theirs) — until then no statement is added to an opening's load.
+  const answering = (o.built ?? BUILT).extensions ? await answeringOf(q, o.errandId, o.ownConversationId) : null;
+  const none = { disclosed, instruction, instructionSeq, history: [], replies: { read: 0, skipped: 0 }, answering };
+  if (o.attempt === 2 || instructionSeq === 0 || o.person === true) return none;
   const topic = (await stayOf(q, o.agentId, o.ownConversationId))?.topic ?? 0;
   const history: OpeningTurn[] = [];
   let read = 0;

@@ -12,10 +12,13 @@ import { addDelivery } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { seedErrand, type SeededErrand, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands: 立即发送 (send now; the owner's request of 2026-11-30), `POST /api/errands/:id/send` — A, while the errand is `holding` at the
@@ -317,9 +320,12 @@ describe("立即发送 (send now)", () => {
     for (let i = 0; i < 4; i++) {
       const s = await holding({ dueIn: "-1 seconds", befriended: i > 0 });
       const { version } = await cardOf(s);
+      // The deadline is seeded on PostgreSQL's clock, the timer reads the service's: pinned to the deadline itself, the timer is due
+      // (never `early` by a clock skew between the two), and the race is the one between the press and the timer.
+      const due = (await db.query<{ at: Date }>("select hold_until as at from errands where id = $1", [s.errand.id])).rows[0]!.at.getTime();
       const [pressed, timer] = await Promise.all([
         post(a, sendUrl(s), { version }),
-        postOpening(postDeps(), s.errand.id),
+        postOpening({ ...postDeps(), now: () => due }, s.errand.id),
       ]);
       const won = [
         pressed.status === 200 && pressed.json.outcome === "posted",

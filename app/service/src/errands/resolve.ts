@@ -27,7 +27,8 @@
  *    `co` when a name is shared (an untainted owner-key occurrence disjoint from some occurrence of the name key; every owner so
  *    typed counts, two or more ask back; an owner key equal to the shared name asks back) → one Agent,
  *    a failed handle, eligibility (by handle: discoverable, listed, a relationship or a confirmed first contact; by name: an untainted
- *    occurrence and own, or history, or a friend's or live-row Agent with its owner's name typed) → in a clarification, a selection
+ *    occurrence and own, or history, or a friend's or live-row Agent with its owner's name typed or its name unique among the candidates
+ *    — P1 fix round 1, E) → in a clarification, a selection
  *    outside S asks back about it → strength.
  *  - CLARIFICATION (A8, R-f, R-i): the turn after an ask-back is read with the earlier turns. The Agents the ask-back's mapping holds carry
  *    the keys stored when it was shown; in the EARLIER turns a key denotes only by that mapping (never a current name, never a newcomer);
@@ -274,7 +275,6 @@ export function typedRange(f: Folded, o: Occurrence): [number, number] {
 /** What the rules read of an Agent (A0): flags are the statement's; `circle`: in C (else only in U, read by its handle). */
 export interface Flags {
   own: boolean;
-  fresh: boolean;
   friend: boolean;
   rowLive: boolean;
   history: boolean;
@@ -294,13 +294,23 @@ export interface Row extends Flags {
   self: boolean;
   circle: boolean;
   /**
+   * An errand to a person, P1 (docs/design/2026-12-04-errand-to-person.md, R2-4): the row is one of the owner's current human friends, read
+   * as a candidate (`personRow`). Its keys are its display name and `@handle`; it has no owner keys (`ownerName` null, `ownerHandle` ""),
+   * no eligibility and no strength — the friendship and the blocks are its eligibility, re-read under locks at the post (P2). A key of a
+   * person counts only where it occurs untainted (`read`).
+   */
+  person?: boolean;
+  /**
    * R-f: the keys as stored when an ask-back was shown, for every Agent its mapping holds; in a clarification they replace the current
    * ones, and only they denote in the earlier turns.
    */
   stored?: RowKeys;
 }
 
-/** An Agent's keys (A3): its name key (null under `KEY_MIN`), its handle key, and its owner's keys (name — null under `KEY_MIN` — and handle). */
+/**
+ * An Agent's keys (A3): its name key (null under `KEY_MIN`), its handle key, and its owner's keys (name — null under `KEY_MIN` — and handle).
+ * A person's (P1): its name key, `@handle`, and no owner keys — `ownerName` null and `ownerHandle` "" (the empty key occurs nowhere).
+ */
 export interface RowKeys {
   name: string | null;
   handle: string;
@@ -314,8 +324,9 @@ const nameKey = (s: string): string | null => {
 };
 
 /** A row's keys now (or as stored, R-f). */
-export function keysOf(r: Pick<Row, "name" | "handle" | "ownerName" | "ownerHandle" | "stored">): RowKeys {
+export function keysOf(r: Pick<Row, "name" | "handle" | "ownerName" | "ownerHandle" | "stored" | "person">): RowKeys {
   if (r.stored) return r.stored;
+  if (r.person) return { name: nameKey(r.name), handle: `@${r.handle.toLowerCase()}`, ownerName: null, ownerHandle: "" };
   return {
     name: nameKey(r.name),
     handle: `@${r.handle.toLowerCase()}`,
@@ -325,6 +336,32 @@ export function keysOf(r: Pick<Row, "name" | "handle" | "ownerName" | "ownerHand
 }
 
 export type Kind = "name" | "handle";
+
+/**
+ * P1: one of the owner's current human friends as a candidate row (`Row.person`): `handle` is the person's handle (no `@`), `stored` the
+ * keys an ask-back stored for it (R-f). Every flag false (none is read for a person), in the circle (its name is a key), never X.
+ */
+export function personRow(p: { id: string; name: string; handle: string; stored?: RowKeys }): Row {
+  return {
+    id: p.id,
+    name: p.name,
+    handle: p.handle,
+    ownerId: p.id,
+    ownerName: "",
+    ownerHandle: "",
+    self: false,
+    circle: true,
+    person: true,
+    own: false,
+    friend: false,
+    rowLive: false,
+    history: false,
+    comemberOnly: false,
+    discX: true,
+    only: true,
+    ...(p.stored ? { stored: p.stored } : {}),
+  };
+}
 
 /**
  * A judged key as read: its kind and string, the Agents it denotes (D(k): by their keys now, the mapped ones by their stored keys), those
@@ -382,10 +419,19 @@ export function read(input: string | readonly string[], rows: readonly Row[]): R
     if (o === undefined) occCache.set(key, (o = occurrences(folded, key)));
     return o;
   };
+  const byId = new Map(rows.map((r) => [r.id, r]));
   const keys: KeyRead[] = [];
-  for (const k of byKey.values()) {
-    const o = occ(k.key);
+  for (const got of byKey.values()) {
+    // P1 fix round 1, C: a person's `@handle` is matched whole — inside a longer handle (`@zhou` in `@zhou.bot`: followed by `.` and a WORD
+    // character) it is no occurrence at all, in any turn. A handle key of no person is as before (an Agent's handle is `owner.part`).
+    const whole = got.kind === "handle" && got.ids.every((id) => byId.get(id)?.person === true);
+    const o = whole ? occ(got.key).filter((x) => !(folded.chars[x.at + x.len] === "." && isWord(folded.chars[x.at + x.len + 1]))) : occ(got.key);
     if (o.length === 0) continue;
+    // P1: a person's key counts only where it occurs untainted (a friend's `@zhou` inside an Agent's `@zhou.bot`, a name typed as `/name`
+    // denote no one): the person is left out of a key typed only tainted. A key of no person is as before.
+    const notPerson = (id: string): boolean => byId.get(id)?.person !== true;
+    const k = o.some((x) => !x.tainted) ? got : { ...got, ids: got.ids.filter(notPerson), mapped: got.mapped.filter(notPerson) };
+    if (k.ids.length === 0) continue;
     const slice = (x: Occurrence): string => {
       const [from, to] = typedRange(folded, x);
       return text.slice(from, to);
@@ -393,7 +439,6 @@ export function read(input: string | readonly string[], rows: readonly Row[]): R
     keys.push({ ...k, occ: o, who: slice(o.find((x) => !x.tainted) ?? o[0]!), first: slice(o[0]!) });
   }
   keys.sort((x, y) => x.occ[0]!.at - y.occ[0]!.at || (x.kind < y.kind ? -1 : x.kind > y.kind ? 1 : 0) || (x.key < y.key ? -1 : 1));
-  const byId = new Map(rows.map((r) => [r.id, r]));
   const ownerOcc = (id: string): Occurrence[] => {
     const r = byId.get(id);
     const k = keysById.get(id);
@@ -458,11 +503,36 @@ export function unreadableNamed(r: Reading, replyAt: number, named: readonly str
  */
 export function judged(r: Reading, c?: Clarify): KeyRead[] {
   if (c === undefined) return r.keys;
-  const reply = r.keys.filter((k) => k.occ.some((o) => o.at >= c.replyAt)).map((k) => ({ ...k, who: k.first }));
+  // P1 fix round 1, D (i): in the reply, a person's key equal to an owner key (name or handle) of an Agent the ask-back holds names that
+  // owner — the answer the ask-back invited ("小林的") — and no person candidate; the key keeps only what else it denotes.
+  const ownerKeys = new Set<string>();
+  for (const id of c.asked) {
+    const k = r.keysById.get(id);
+    if (k === undefined || r.rows.get(id)?.person === true) continue;
+    if (k.ownerName !== null) ownerKeys.add(k.ownerName);
+    ownerKeys.add(k.ownerHandle);
+  }
+  const isPerson = (id: string): boolean => r.rows.get(id)?.person === true;
+  const reply = r.keys
+    .filter((k) => k.occ.some((o) => o.at >= c.replyAt))
+    .map((k) => (ownerKeys.has(k.key) ? { ...k, ids: k.ids.filter((id) => !isPerson(id)), mapped: k.mapped.filter((id) => !isPerson(id)) } : k))
+    .filter((k) => k.ids.length > 0)
+    .map((k) => ({ ...k, who: k.first }));
   if (reply.length > 0) return reply;
   return r.keys
     .filter((k) => k.occ.some((o) => o.at < c.replyAt) && k.mapped.some((id) => c.asked.has(id)))
     .map((k) => ({ ...k, ids: k.mapped, who: k.first }));
+}
+
+/**
+ * J3b (docs/design/2026-12-06-recipient-list-check.md, "Measured": reading (c)): what INTENT is shown beside `k` — the typed text (`who`) of
+ * the OTHER keys of `keys` (the keys this decision judges: `judged`, at most `JUDGED_MAX`), in their order (first occurrence), without
+ * `k` and without any text equal to `k`'s own `who`, each text once. Typed spans only: nothing about whom a key denotes (R2-2).
+ */
+export function othersOf(keys: readonly KeyRead[], k: KeyRead): string[] {
+  const out: string[] = [];
+  for (const o of keys) if (keyId(o) !== keyId(k) && o.who !== k.who && o.who !== "" && !out.includes(o.who)) out.push(o.who);
+  return out;
 }
 
 // ---------- decide
@@ -481,7 +551,7 @@ export interface Selection {
   confirmed: boolean;
 }
 
-export type AskBackReason = "cap" | "many" | "outside" | "handle_failed" | "not_eligible" | "first_contact";
+export type AskBackReason = "cap" | "many" | "several" | "outside" | "handle_failed" | "not_eligible" | "first_contact";
 
 export type Decision =
   | { outcome: "veto" }
@@ -489,9 +559,11 @@ export type Decision =
   | { outcome: "unavailable" }
   | { outcome: "not_asked" }
   | { outcome: "not_named" }
-  | { outcome: "ambiguous"; asked: string[]; reason: "cap" | "many" | "outside" }
+  | { outcome: "ambiguous"; asked: string[]; reason: "cap" | "many" | "several" | "outside" }
   | { outcome: "whose"; asked: [string]; reason: "handle_failed" | "not_eligible" | "first_contact" }
-  | { outcome: "selected"; selection: Selection; strong: boolean };
+  | { outcome: "selected"; selection: Selection; strong: boolean }
+  /** P1 (R2-4): the one candidate is a person, one of the owner's friends — no eligibility, strength or first contact is read for it. */
+  | { outcome: "person"; id: string };
 
 /**
  * A7.6's `co`, as written (integration part 3, item 1): some untainted occurrence, in `region`, of an owner key (name or handle) of `y`'s
@@ -517,13 +589,15 @@ function undecidable(r: Reading, k: KeyRead): boolean {
 }
 
 /** A9/A10 with R-a, R-g: whether the selected Agent may be the recipient. */
-export function eligibility(f: Flags, s: Pick<Selection, "by" | "co" | "untainted" | "confirmed">): "ok" | "not_eligible" | "first_contact" {
+export function eligibility(f: Flags, s: Pick<Selection, "by" | "unique" | "co" | "untainted" | "confirmed">): "ok" | "not_eligible" | "first_contact" {
   if (!f.discX || !f.only) return "not_eligible";
   if (s.by === "handle") return f.own || f.history || f.friend || f.rowLive || s.confirmed ? "ok" : "first_contact";
   if (!s.untainted) return "not_eligible";
   if (f.own) return "ok";
-  if (f.fresh || f.comemberOnly) return "not_eligible";
-  return f.history || ((f.friend || f.rowLive) && s.co) ? "ok" : "not_eligible";
+  if (f.comemberOnly) return "not_eligible";
+  // P1 fix round 1, E (owner's test 2026-12-05): a friend's or a live row's Agent by its name alone, the name unique among the candidates
+  // read — no owner's name needed; with a same-named candidate the narrowing (`co`) or the ask-back stays.
+  return f.history || ((f.friend || f.rowLive) && (s.co || s.unique)) ? "ok" : "not_eligible";
 }
 
 /** A7.10 with R-b, R-c: STRONG by handle with a relationship (own, history, a friend's), by a name only it has in the circle when own or with history. */
@@ -537,6 +611,36 @@ export function inOrder(r: Reading, ids: Iterable<string>): string[] {
   for (const k of r.keys) for (const id of k.ids) if (!first.has(id) || first.get(id)! > k.occ[0]!.at) first.set(id, k.occ[0]!.at);
   return [...new Set(ids)].sort((x, y) => (first.get(x) ?? Infinity) - (first.get(y) ?? Infinity) || (x < y ? -1 : x > y ? 1 : 0));
 }
+
+/** P1 fix round 1, D (ii): the type words an ask-back's choices are shown with (ask.ts `Named.type`), folded. */
+const TYPE_WORDS = { person: foldKey("好友"), agent: foldKey("Agent") } as const;
+
+/**
+ * P1 fix round 1, D (ii): the one type word (好友 → a person, Agent → an Agent) the reply (from `replyAt`) holds outside every key's
+ * occurrence (the occurrence rules of a key: `Agent` not glued to letters), or null — none, or both.
+ */
+function typeWordIn(r: Reading, replyAt: number): "person" | "agent" | null {
+  const covered = (o: Occurrence): boolean => r.keys.some((k) => k.occ.some((q) => q.at < o.at + o.len && o.at < q.at + q.len));
+  const found = (w: string): boolean => occurrences(r.folded, w).some((o) => o.at >= replyAt && !covered(o));
+  const person = found(TYPE_WORDS.person);
+  const agent = found(TYPE_WORDS.agent);
+  return person === agent ? null : person ? "person" : "agent";
+}
+
+/**
+ * R2 A (an errand to a person): whether text `r` is only names — every letter and number of it inside an occurrence of a key or of a type
+ * word (好友 / Agent): 「小周」「@zhou」「好友小周」. Such a reply carries no request of its own; nothing is read from it alone.
+ */
+export function onlyNames(r: Reading): boolean {
+  const covered = new Array<boolean>(r.folded.chars.length).fill(false);
+  const cover = (o: Occurrence): void => {
+    for (let i = o.at; i < o.at + o.len; i++) covered[i] = true;
+  };
+  for (const k of r.keys) for (const o of k.occ) cover(o);
+  for (const w of Object.values(TYPE_WORDS)) for (const o of occurrences(r.folded, w)) cover(o);
+  return r.folded.chars.every((ch, i) => covered[i] || !LETTER_NUMBER.test(ch));
+}
+const LETTER_NUMBER = /^[\p{L}\p{N}]$/u;
 
 /** A7 from step 2 (step 1, a stored row, is the caller's), on judged keys `k` with their verdicts. */
 export function decide(r: Reading, verdicts: ReadonlyMap<string, Verdict>, c?: Clarify): Decision {
@@ -555,7 +659,9 @@ export function decide(r: Reading, verdicts: ReadonlyMap<string, Verdict>, c?: C
   const verdict = (k: KeyRead): Verdict => verdicts.get(keyId(k)) ?? "unavailable";
   if (keys.some((k) => verdict(k) === "unavailable")) return { outcome: "unavailable" };
   const passed = keys.filter((k) => verdict(k) === "pass");
-  if (passed.length === 0) return { outcome: "not_asked" };
+  // P1 fix round 1, B: a person's key the judge failed is as if it were not there — with no Agent's key judged, the turn named nobody
+  // (`none`: what it was before friends were candidates). `not_asked` is for an Agent's key judged and failed.
+  if (passed.length === 0) return keys.every((k) => k.ids.every((id) => r.rows.get(id)?.person === true)) ? { outcome: "none" } : { outcome: "not_asked" };
 
   // A8: `co` read in the reply when an Agent the key denotes has an owner key there, else in the earlier text.
   const regionFor = (k: KeyRead): ((o: Occurrence) => boolean) => {
@@ -564,6 +670,10 @@ export function decide(r: Reading, verdicts: ReadonlyMap<string, Verdict>, c?: C
     return inReply ? (o) => o.at >= c.replyAt : (o) => o.at < c.replyAt;
   };
   const coOf = (y: Row, k: KeyRead): boolean => co(r, y, k, regionFor(k));
+  // P1 fix round 1, D (ii): in a clarification, the type word the ask-back's choices were shown with (好友 / Agent), typed in the reply,
+  // narrows a name shared by a person and an Agent to the one of that type — the owner said which one, as an owner typed does (`co`).
+  const typeWord = c === undefined ? null : typeWordIn(r, c.replyAt);
+  const byType = new Set<string>();
   const denoted = new Map<string, Set<string>>();
   for (const k of passed) {
     let n = k.ids;
@@ -571,13 +681,33 @@ export function decide(r: Reading, verdicts: ReadonlyMap<string, Verdict>, c?: C
       const narrowed = k.ids.filter((id) => coOf(r.rows.get(id)!, k));
       if (narrowed.length === 1) n = narrowed;
     }
+    if (typeWord !== null && k.kind === "name" && n.length > 1) {
+      const ofType = n.filter((id) => (r.rows.get(id)?.person === true) === (typeWord === "person"));
+      if (ofType.length === 1) {
+        n = ofType;
+        byType.add(ofType[0]!);
+      }
+    }
     denoted.set(keyId(k), new Set(n));
   }
   const t = new Set([...denoted.values()].flatMap((s) => [...s]));
-  if (t.size > 1) return { outcome: "ambiguous", asked: inOrder(r, t), reason: "many" };
+  if (t.size > 1) {
+    // P1 (R2-4): passed keys that cannot name the same candidate (two of them denote disjoint sets) with a person among T — "小周和小李", a
+    // friend and an Agent — are several recipients: one at a time (`several`). One key denoting several, or Agents alone: as before.
+    const sets = [...denoted.values()];
+    const disjoint = sets.some((p, i) => sets.some((q, j) => j > i && ![...p].some((x) => q.has(x))));
+    const people = [...t].some((x) => r.rows.get(x)?.person === true);
+    return { outcome: "ambiguous", asked: inOrder(r, t), reason: people && disjoint ? "several" : "many" };
+  }
   const id = [...t][0]!;
   const y = r.rows.get(id)!;
   if (y.self) return { outcome: "not_named" };
+  if (y.person) {
+    // P1: a person — the friendship and the blocks are its eligibility (read by the loader, re-read under locks at the post, P2). A8: one
+    // outside S asks back about it, as an Agent does.
+    if (c !== undefined && !c.asked.has(id)) return { outcome: "ambiguous", asked: [id], reason: "outside" };
+    return { outcome: "person", id };
+  }
 
   const yKeys = r.keysById.get(id)!;
   const handleKey = keys.find((k) => k.kind === "handle" && k.key === yKeys.handle && k.ids.includes(id));
@@ -589,7 +719,7 @@ export function decide(r: Reading, verdicts: ReadonlyMap<string, Verdict>, c?: C
     by,
     key,
     unique: key.ids.length === 1,
-    co: coOf(y, key),
+    co: coOf(y, key) || byType.has(id),
     untainted: key.occ.some((o) => !o.tainted),
     confirmed: c !== undefined && c.firstContact === id,
   };

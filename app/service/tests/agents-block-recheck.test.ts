@@ -177,6 +177,20 @@ describe("a block made after a call, as the reply begins", () => {
     expect(callsHere()).toEqual([]);
   });
 
+  it("the same for a reply its model's interface refused (model_refused): nothing of it stands — 409 nothing_to_retry before model_refused (T4 fix round 2)", async () => {
+    const w = await world();
+    await say(w.mia, w.g, "@helper_bot MIA-ASK-r4b 在吗？");
+    await db.query("update agent_runs set status = 'failed', error = 'model_refused', finished_at = now() where agent_id = $1 and status = 'queued'", [w.agent.id]);
+    await block(w.mia, w.owner);
+    expect(await api(app, w.owner, "POST", `/api/conversations/${w.g}/runs/retry`, { runId: await latestRunId(db, w.g, w.agent.id) })).toEqual({
+      status: 409,
+      json: { error: "nothing_to_retry" },
+    });
+    expect(await latest(w.agent.id, w.g)).toMatchObject({ status: "failed" });
+    expect(await app.agentWorker.runOnce()).toBe(false);
+    expect(callsHere()).toEqual([]);
+  });
+
   it("a call that waited, from someone blocked since: no second answer, no call", async () => {
     const w = await world();
     await say(w.mia, w.g, "@helper_bot MIA-ASK-r5 在吗？");

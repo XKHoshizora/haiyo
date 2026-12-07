@@ -61,19 +61,95 @@ export function testClock(): TestClock {
  */
 const HARNESS_STATEMENT_TIMEOUT = "110s";
 
-/** Empties every table but the migrations', taking them in name order (a known order: tests/harness.test.ts). */
-async function truncateAll(db: Db): Promise<void> {
+/** The first words of the clean-up's one statement (tests/harness.test.ts finds it at work by them). */
+export const CLEAN_UP_MARK = "/* harness clean-up */";
+
+/**
+ * Every table but the migrations', children before the tables they reference (foreign keys; ties in name order) — the order a DELETE of
+ * each, whole, is allowed in. Read once per process: the schema does not change under a test run.
+ */
+let deleteOrder: Promise<string[]> | null = null;
+async function tablesChildrenFirst(c: Pick<Db, "query">): Promise<string[]> {
+  const tables = (
+    await c.query<{ t: string }>("select tablename as t from pg_tables where schemaname = 'public' and tablename <> $1 order by tablename", [MIGRATIONS_TABLE])
+  ).rows.map((r) => r.t);
+  const fks = (
+    await c.query<{ child: string; parent: string }>(
+      `select ch.relname as child, pa.relname as parent from pg_constraint k
+         join pg_class ch on ch.oid = k.conrelid join pg_class pa on pa.oid = k.confrelid
+        where k.contype = 'f' and k.connamespace = 'public'::regnamespace and k.conrelid <> k.confrelid`,
+    )
+  ).rows;
+  const out: string[] = [];
+  const left = new Set(tables);
+  while (left.size > 0) {
+    // A table goes once no table still left references it.
+    const next = [...left].filter((t) => !fks.some((f) => f.parent === t && left.has(f.child)));
+    if (next.length === 0) throw new Error("harness: a cycle of foreign keys between tables; no DELETE order");
+    for (const t of next) {
+      out.push(t);
+      left.delete(t);
+    }
+  }
+  return out;
+}
+
+/**
+ * Tables the clean-up never deletes from itself: their rows go by the stated cascade of a parent it deletes (R2S D5). The external
+ * Agents' three (migration 100) are refused their own DELETE as well — a row of `external_run_asks` goes only with its run, one of
+ * `external_run_asks_left` only with that row, one of `external_deferred_asks` only with its call — and go by those cascades.
+ */
+const BY_CASCADE: ReadonlySet<string> = new Set(["errand_obligations", "external_run_asks", "external_run_asks_left", "external_deferred_asks"]);
+
+/**
+ * Insert-only tables (migration 092: the back office's audit and its checkpoints) and the trigger that refuses every update, delete and
+ * truncate of them — the design's named interim until the service runs as a non-owner role. No cascade reaches them, so the clean-up sets
+ * that one trigger aside around its own delete, INSIDE its transaction (an `alter table … disable trigger` is transactional: nothing else
+ * ever sees it off). What the test database's owner can do here, the site's owner credential can do too: the design says so plainly.
+ */
+const INSERT_ONLY: ReadonlyMap<string, string> = new Map([
+  ["admin_audit", "admin_audit_insert_only"],
+  ["admin_checkpoints", "admin_checkpoints_insert_only"],
+]);
+
+/**
+ * Empties every table but the migrations' by DELETE, children first (`tablesChildrenFirst`), and restarts every sequence — in ONE
+ * statement (several in one simple query), in one transaction. Not TRUNCATE (R2 fix round 2, F1): migration 084 refuses every TRUNCATE
+ * that reaches `errand_owed` — and a TRUNCATE of `errands`, `errand_reports`, `errand_deliveries` or any table they reference reaches it by
+ * its cascade. A report obligation (`errand_obligations`) is refused its own DELETE too ("a report obligation ends only by its report or
+ * a told refusal") but for its errand's cascade (R2S D5): the clean-up deletes no obligation itself and sets no trigger aside — it deletes
+ * the errands, and every obligation goes with its errand (`errand_id … on delete cascade`, which the trigger lets through once the errand
+ * is gone). Its other references (the outbox row, the report, the message it names) are deferred to the commit, so the children-first
+ * order deletes those before the errands, as it does every other table.
+ */
+export async function truncateAll(db: Db, once = false): Promise<void> {
   await db.tx(async (c) => {
     await c.query(`set local statement_timeout = '${HARNESS_STATEMENT_TIMEOUT}'`);
-    const { rows } = await c.query<{ t: string }>(
-      `select format('%I.%I', schemaname, tablename) as t
-         from pg_tables
-        where schemaname = 'public' and tablename <> $1
-        order by tablename`,
-      [MIGRATIONS_TABLE],
-    );
-    if (rows.length === 0) return;
-    await c.query(`truncate ${rows.map((r) => r.t).join(", ")} restart identity cascade`);
+    // (`once`: the table list is read for this call and not remembered — for a caller about to change the schema, errands-m2-084.)
+    if (!once)
+      deleteOrder ??= tablesChildrenFirst(c).catch((e: unknown) => {
+        deleteOrder = null;
+        throw e;
+      });
+    const tables = once ? await tablesChildrenFirst(c) : await deleteOrder!;
+    if (tables.length === 0) return;
+    // (The sequences OWNED by the tables emptied — what `restart identity` restarted: never the migrations table's.)
+    const sequences = (
+      await c.query<{ s: string }>(
+        `select format('%I.%I', n.nspname, s.relname) as s
+           from pg_class s join pg_namespace n on n.oid = s.relnamespace
+           join pg_depend d on d.classid = 'pg_class'::regclass and d.objid = s.oid and d.refclassid = 'pg_class'::regclass and d.deptype in ('a', 'i')
+           join pg_class tb on tb.oid = d.refobjid
+          where s.relkind = 'S' and n.nspname = 'public' and tb.relname = any($1::text[])`,
+        [tables],
+      )
+    ).rows;
+    const q = (t: string): string => `"${t.replace(/"/g, '""')}"`;
+    const statements = tables.filter((t) => !BY_CASCADE.has(t)).map((t) => `delete from public.${q(t)}`);
+    const guarded = [...INSERT_ONLY].filter(([t]) => tables.includes(t));
+    const off = guarded.map(([t, trigger]) => `alter table public.${q(t)} disable trigger ${q(trigger)}`);
+    const on = guarded.map(([t, trigger]) => `alter table public.${q(t)} enable trigger ${q(trigger)}`);
+    await c.query(`${CLEAN_UP_MARK} ${[...off, ...statements, ...on, ...sequences.map((r) => `alter sequence ${r.s} restart`)].join("; ")}`);
   });
 }
 
@@ -172,7 +248,7 @@ export const NO_ANSWER_FLOOR = { ms: 0, jitterMs: 0 } as const;
  * runs outside the app's statement timeout.
  */
 export function useApp(
-  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "apns" | "errands">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "noteJudgeTimer" | "errandsSweepTimer"> & {
+  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "imageEngine" | "apns" | "errands" | "built">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "noteJudgeTimer" | "errandsSweepTimer"> & {
       memory?: boolean;
       tools?: boolean;
       greeting?: boolean;
@@ -180,7 +256,7 @@ export function useApp(
       errandsSweepTimer?: boolean;
     } = {},
 ): { app: FastifyInstance; db: Db; clock: TestClock } {
-  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, ...overrides } =
+  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, errandsBuilt, ...overrides } =
     extra;
   const clock = testClock();
   const options: BuildOptions = {
@@ -207,6 +283,8 @@ export function useApp(
     noteJudgeTimer: false,
     // Nor the errands' sweep by itself, unless the file asks (`app.errandsSweep.run()` by hand).
     ...(errandsSweepTimer ? {} : { errandsSweepTimer: false as const }),
+    // What errands milestone 2 has built, when a file lifts it (default the constants).
+    ...(errandsBuilt ? { errandsBuilt } : {}),
   };
   let instance: FastifyInstance | undefined;
   let database: Db | undefined;
@@ -251,7 +329,9 @@ export function useApp(
     // names AGENTS or its config `agents`: a test that scripts a failure sees the failure.
     const config = env?.AGENTS !== undefined || configured?.agents !== undefined ? swept : { ...swept, agents: { autoRetryDelaysMs: [] } };
     database = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
-    instance = await buildApp({ config, db: database, ...overrides }, options);
+    // (I3's flip: a file's `errandsBuilt` is the whole app's world — the app's `built` too, which the social routes' endings and recovery
+    // read — unless the file gives `built` itself; one built for the errands and another for the routes would end nothing either way.)
+    instance = await buildApp({ config, db: database, ...(errandsBuilt && overrides.built === undefined ? { built: errandsBuilt } : {}), ...overrides }, options);
     await instance.ready();
   });
 
@@ -262,6 +342,20 @@ export function useApp(
 
   afterAll(async () => {
     await instance?.close();
+    // The database is emptied BEFORE each test, so a file's last test leaves its rows to the next file. An errand to a person, a tagged
+    // message or a held supplement makes 086's and 087's Down refuse — a migration test that rolls back in its beforeAll would be refused
+    // by rows that are none of its business (seen in the cloud's shards, 2026-12-06). A file that leaves such rows empties the errands
+    // (and what hangs on them) as it goes. One cheap look for every file; a schema below 086 has no such column: nothing to do.
+    if (database) {
+      const left = await database
+        .query("select exists (select 1 from errands where target_id = target_owner_id) or exists (select 1 from messages where errand_reply_of is not null) as found")
+        .then((r) => r.rows[0]?.found === true, () => false); // (a schema below 086 has no such column: nothing to do)
+      // So do audit rows the back office wrote: 092's Down refuses while one exists (a schema below 092 has no such table: nothing to do).
+      const audited = await database.query("select exists (select 1 from admin_audit) as found").then((r) => r.rows[0]?.found === true, () => false);
+      // By the harness's own clean-up (children first): `truncate errands cascade` is refused by the obligations' guard, and a first
+      // version of this swallowed that refusal and cleaned nothing (2026-12-07).
+      if (left || audited) await truncateAll(database, true);
+    }
     await database?.close();
     for (const [name, value] of previous) {
       if (value === undefined) delete process.env[name];

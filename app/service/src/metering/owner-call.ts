@@ -6,7 +6,7 @@ import type { Config } from "../config.ts";
 import type { Db, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { ModelError, type ModelErrorCode, type ModelGateway } from "../models/gateway.ts";
-import type { Resolved } from "../models/resolve.ts";
+import { KeyOriginError, type Resolved } from "../models/resolve.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { admitRun } from "./admit.ts";
 import { deliverReminder, remindInSettlement, type Reminded } from "./reminders.ts";
@@ -120,6 +120,8 @@ export async function ownerCall(deps: OwnerCallDeps, spec: OwnerCallSpec, closin
       try {
         resolved = await spec.choose(t);
       } catch (err) {
+        // The key is not for the origin the model is called at (design §2): nothing is sent, and that is what the owner is told.
+        if (err instanceof KeyOriginError) throw new AppError(400, "address_not_allowed");
         if (!(err instanceof KeyUnreadableError)) throw err;
         // As a key the provider refused: its owner must save it again.
         log.error({ err }, spec.keyUnreadableMessage);

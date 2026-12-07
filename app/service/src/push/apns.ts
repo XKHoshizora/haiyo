@@ -158,8 +158,12 @@ export interface ApnsNotification {
   env: PushEnv;
   /** `apns-collapse-id` (at most 64 bytes): a later push with the same one replaces the earlier on the phone. */
   collapseId: string;
-  /** The JSON payload, as it is sent (at most 4 KB). */
-  payload: string;
+  /**
+   * The JSON payload (at most 4 KB): as it is sent, or what makes it — called once a place is held, right before each attempt, the
+   * first and every retry (push/notify.ts: what a push says is decided when it is sent). It must not reject; if it does, the push
+   * is not sent (`rejected`).
+   */
+  payload: string | (() => Promise<string>);
 }
 
 export interface ApnsClient {
@@ -289,7 +293,7 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
   }
 
   /** One attempt on `session` (the caller's: it decides what becomes of that connection afterwards). */
-  function attempt(session: http2.ClientHttp2Session, n: ApnsNotification, jwt: string): Promise<Attempt> {
+  function attempt(session: http2.ClientHttp2Session, n: ApnsNotification & { payload: string }, jwt: string): Promise<Attempt> {
     return new Promise((resolve) => {
       let settled = false;
       const done = (a: Attempt) => {
@@ -391,12 +395,20 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
     for (let tries = 0; ; tries++) {
       if (closed) return { outcome: "failed", why: "closed" };
       if (paused(n)) return { outcome: "failed", why: "paused" };
+      // What it says, made now: the place is held, and this attempt goes next.
+      let payload: string;
+      try {
+        payload = typeof n.payload === "string" ? n.payload : await n.payload();
+      } catch {
+        return { outcome: "failed", why: "rejected" };
+      }
+      if (closed) return { outcome: "failed", why: "closed" };
       let session: http2.ClientHttp2Session | null = null;
       const jwt = providerToken();
       let a: Attempt;
       try {
         session = connection(n.env);
-        a = await attempt(session, n, jwt);
+        a = await attempt(session, { ...n, payload }, jwt);
       } catch {
         a = { error: "network" };
       }

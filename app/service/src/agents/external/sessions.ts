@@ -4,7 +4,7 @@ import { cutAt, refOf, type ProjectedEntry, type Projection, type SessionStart }
 
 /**
  * External Agents (design 2026-12-01 revision 4, §3.4, ruling A's P5; task S5): THE SESSIONS' PREFIX DIGEST. One product session per
- * (Agent, conversation, `epoch`) — `external_sessions` (migration 086). After a run POSTED, the hub records what the session now holds: the
+ * (Agent, conversation, `epoch`) — `external_sessions` (migration 103). After a run POSTED, the hub records what the session now holds: the
  * digest of the projection the run delivered, cut at its last placed entry (`prefix_upto`), and the answer the site posted — the product's
  * session holds its own answer, so a resume is exact only when that answer is the one the site shows. A later run RESUMES that session only
  * when its own fresh projection, cut at `prefix_upto`, has the same digest — its answer at the cut included — and then it is sent only what

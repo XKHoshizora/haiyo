@@ -9,7 +9,7 @@ import type { Askers, Caller, TriggeredBy } from "../runs.ts";
  * require on a subscription: there only an owner's act makes a run, and the act freezes the sequences (and revisions) it asks and the
  * caller it answers for — never the context, which stays the Agent's full projection. A call no act covers becomes a 留言 (S4).
  *
- * THE SHAPE (migration 083): one row per sequence a run is asked (`external_run_asks`), each naming exactly ONE authority (`AskKind`).
+ * THE SHAPE (migration 100): one row per sequence a run is asked (`external_run_asks`), each naming exactly ONE authority (`AskKind`).
  * - ONE writer, `writeAsks`: validates the rows against their run and inserts them; the table's trigger repeats the checks no writer can
  *   bypass (the run's conversation, caller, lane and errand turn; an owner's act signed by the run's owner; an interjection only on an
  *   errand answer). Rows are never updated nor deleted but with their run.

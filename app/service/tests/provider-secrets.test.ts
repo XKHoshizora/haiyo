@@ -24,7 +24,7 @@ const NEEDLE = "SECRET-1234567890";
 const SECRET = "a-provider-key-secret-of-32-chars-or-more";
 /** A failure's `detail` when the upstream's answer held a piece of the key (provider-ux.test.ts): its text is dropped. */
 const redacted = (upstreamStatus: string) => ({ upstreamStatus, message: null, redacted: true });
-const LISTED = { ok: true, mode: "list", latencyMs: expect.any(Number) };
+const LISTED = { ok: true, mode: "list", protocol: "openai_chat", latencyMs: expect.any(Number) };
 
 /** The provider row a key is sealed for. */
 const ROW = { ownerId: "0b9d2a52-7a3e-4c43-9e0a-5f1f4f2b8c11", providerId: "6d1f0c8e-2b7a-4f6e-8a3d-9c5e1b2a7f40" } as const;
@@ -159,10 +159,10 @@ describe("a provider's key never comes back", () => {
     expect(await call("POST", `/api/providers/${id}/test`)).toEqual({ status: 200, json: LISTED });
     // The upstream echoes the key: what it said is dropped, and the answer says so.
     mode = "reject";
-    expect(await call("POST", `/api/providers/${id}/test`)).toEqual({ status: 200, json: { ok: false, error: "provider_rejected", upstreamStatus: "401", detail: redacted("401") } });
+    expect(await call("POST", `/api/providers/${id}/test`)).toEqual({ status: 200, json: { ok: false, error: "provider_rejected", protocol: "openai_chat", upstreamStatus: "401", detail: redacted("401") } });
     expect(await call("POST", `/api/providers/${id}/models/refresh`)).toEqual({ status: 502, json: { error: "provider_rejected" } });
     mode = "html";
-    expect(await call("POST", `/api/providers/${id}/test`)).toEqual({ status: 200, json: { ok: false, error: "provider_unavailable", upstreamStatus: "500", detail: redacted("500") } });
+    expect(await call("POST", `/api/providers/${id}/test`)).toEqual({ status: 200, json: { ok: false, error: "provider_unavailable", protocol: "openai_chat", upstreamStatus: "500", detail: redacted("500") } });
     expect(await call("POST", `/api/providers/${id}/models/refresh`)).toEqual({ status: 502, json: { error: "provider_unavailable" } });
     // The key really was sent, every time, to the upstream and nowhere else.
     expect(stub.requests.length).toBe(6);
@@ -228,7 +228,13 @@ describe("a provider's key never comes back", () => {
     // A name that holds the key is never answered.
     expect(await list(id)).toEqual({
       status: 200,
-      json: { ok: true, listed: [{ name: "model-a", vision: false, pdf: false, reasoning: false, chat: true, known: false, added: false }], source: "upstream" },
+      json: {
+        ok: true,
+        listed: [{ name: "model-a", vision: false, pdf: false, reasoning: false, chat: true, known: false, added: false, via: "openai_chat" }],
+        source: "upstream",
+        unlisted: [],
+        listingRev: 1,
+      },
     });
     mode = "reject";
     expect(await list(id)).toEqual({ status: 200, json: { ok: false, error: "provider_rejected", upstreamStatus: "401", detail: redacted("401") } });

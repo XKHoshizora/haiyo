@@ -1,6 +1,6 @@
 import { z } from "zod";
 import catalogFile from "./model-catalog.json" with { type: "json" };
-import { modelLevels, type ModelLevel } from "./store.ts";
+import { modelLevels, type ModelLevel } from "./levels.ts";
 
 /**
  * What a provider's model can do, as far as its name tells: hints for its owner, who can change them when adding it
@@ -29,6 +29,35 @@ export interface NameHints {
  */
 export const ABILITY_KEYS = ["reportedTools", "audioIn", "videoIn", "imageOut", "videoOut", "audioOut"] as const;
 export type Abilities = { [K in (typeof ABILITY_KEYS)[number]]?: true };
+
+/**
+ * Which maker's models a name belongs to, as far as the interface rules need it (providers/interfaces.ts `familyOf`,
+ * `modelRoute`): a model of Anthropic's is served on Anthropic Messages, a model of Google's on Gemini, every other
+ * maker's — OpenAI's included — on what relays implement most completely.
+ */
+export type ModelFamily = "anthropic" | "google" | "other";
+
+/** The makers whose family is Anthropic's or Google's, by the names a listing's `owned_by` and the catalogue's `lab` use. */
+const ANTHROPIC_MAKERS = new Set(["anthropic", "claude"]);
+const GOOGLE_MAKERS = new Set(["google", "gemini", "vertex", "vertex-ai"]);
+/** `owned_by` values that name nobody: the listing does not say whose model it is. */
+const UNNAMED_MAKERS = new Set(["custom", "system", "organization-owner", "user"]);
+
+/**
+ * The family of the maker `maker` names, by the wire literals of §3 and nothing else: `anthropic` / `claude` →
+ * anthropic; `google` / `gemini` / `vertex` / `vertex-ai` → google; any other name → other. `custom`, `system`,
+ * `organization-owner`, `user` and an empty value name nobody: undefined, and the caller looks further (the catalogue's
+ * lab). So is anything that is not a text. Nothing is trimmed or lower-cased: `GOOGLE` is not `google`, and a value
+ * with spaces around it is another value.
+ */
+export function makerFamily(maker: unknown): ModelFamily | undefined {
+  if (typeof maker !== "string") return undefined;
+  if (maker === "" || UNNAMED_MAKERS.has(maker)) return undefined;
+  if (ANTHROPIC_MAKERS.has(maker)) return "anthropic";
+  if (GOOGLE_MAKERS.has(maker)) return "google";
+  return "other";
+}
+
 /** The abilities among `from`'s keys (a `ModelHints`'), and nothing else of it. */
 export function abilitiesOf(from: Abilities): Abilities {
   const out: Abilities = {};
@@ -59,6 +88,12 @@ export interface ModelHints extends NameHints, Abilities {
   contextTokens?: number;
   /** The levels the model's own lab offers, when the catalogue has them (only for the model itself, like the abilities: not by prefix). */
   reasoningLevels?: ModelLevel[];
+  /**
+   * Which maker's models the name belongs to, as far as the catalogue knows: the family of the `lab` of the entry
+   * found for it (design §3 `familyOf`). Not a hint: it is never shown and never sent, and it is not enumerable, so
+   * spreading or copying `modelHints(name)` gives exactly what it gave before. Read it directly.
+   */
+  family?: ModelFamily;
 }
 
 const catalogEntry = z.strictObject({
@@ -118,6 +153,25 @@ function longestPrefix(name: string): CatalogEntry | undefined {
 const DATE_SUFFIX = /-(?:\d{8}|\d{4}-\d{2}-\d{2})$/;
 /** A name without a trailing `-latest`, then without a trailing date. */
 const undated = (name: string): string => (name.endsWith("-latest") ? name.slice(0, -"-latest".length) : name).replace(DATE_SUFFIX, "");
+/** The name a model's hints are read from: trimmed, lower case, only its last `/` part (`openai/gpt-6-sol` is `gpt-6-sol`). */
+const lastPart = (raw: string): string => {
+  const lower = raw.trim().toLowerCase();
+  return lower.slice(lower.lastIndexOf("/") + 1);
+};
+
+/**
+ * The catalogue's entry for `name` (a `lastPart`): the model itself — as it is, or without a trailing `-latest` and date —
+ * else the entry of the longest id it starts with, followed by `-`, unless the name rules call it no chat model
+ * (`gpt-4o-mini-tts` is not `gpt-4o-mini`). `itself` is the model's own entry when it has one. Undefined when the
+ * catalogue does not know the name.
+ */
+function findEntry(name: string): { entry: CatalogEntry; itself?: CatalogEntry } | undefined {
+  const short = undated(name);
+  const itself = at(name) ?? at(short);
+  if (itself) return { entry: itself, itself };
+  const prefix = longestPrefix(short);
+  return prefix && (inferModelHints(name).chat || !prefix.chat) ? { entry: prefix } : undefined;
+}
 
 /** What a snapshot entry says of the abilities (its `tools` is `reportedTools` from here on). */
 type EntryAbilities = Pick<CatalogEntry, "id" | "tools" | "audioIn" | "videoIn" | "imageOut" | "videoOut" | "audioOut">;
@@ -156,30 +210,35 @@ for (const entry of CATALOG) index(undated(entry.id), entry);
  * has its base's (`o1-mini` never called tools as `o1` does, nor took its levels; a relay's `gpt-4-all` is its own thing).
  * So whatever a page calls the catalogue's word is one kind of match. Such a model's tools are learned from its replies
  * instead (providers/store.ts `markToolsOn`, `markToolsOff`), and it is offered every level.
+ *
+ * Beside the hints, `family`: the family of the lab of the entry found for the name (undefined when none is found, or
+ * its lab names nobody). It is not a hint — never shown, never sent — and not enumerable, so that what a caller spreads
+ * or copies is what it was.
  */
 export function modelHints(raw: string): ModelHints {
-  const lower = raw.trim().toLowerCase();
-  const name = lower.slice(lower.lastIndexOf("/") + 1);
-  const short = undated(name);
-  const guessed = inferModelHints(name);
-  const itself = at(name) ?? at(short);
-  let entry = itself;
-  if (!entry) {
-    const prefix = longestPrefix(short);
-    if (prefix && (guessed.chat || !prefix.chat)) entry = prefix;
-  }
-  if (!entry) return { ...guessed, known: false };
-  return {
-    vision: entry.vision,
-    pdf: entry.pdf,
-    reasoning: entry.reasoning,
-    chat: entry.chat,
-    known: true,
-    label: entry.name,
-    ...(entry.contextTokens === undefined ? {} : { contextTokens: entry.contextTokens }),
-    ...(itself?.reasoningLevels === undefined ? {} : { reasoningLevels: itself.reasoningLevels }),
-    ...(itself === undefined ? {} : ABLE.get(itself.id)),
-  };
+  const name = lastPart(raw);
+  const found = findEntry(name);
+  if (found === undefined) return withFamily({ ...inferModelHints(name), known: false }, undefined);
+  const { entry, itself } = found;
+  return withFamily(
+    {
+      vision: entry.vision,
+      pdf: entry.pdf,
+      reasoning: entry.reasoning,
+      chat: entry.chat,
+      known: true,
+      label: entry.name,
+      ...(entry.contextTokens === undefined ? {} : { contextTokens: entry.contextTokens }),
+      ...(itself?.reasoningLevels === undefined ? {} : { reasoningLevels: itself.reasoningLevels }),
+      ...(itself === undefined ? {} : ABLE.get(itself.id)),
+    },
+    makerFamily(entry.lab),
+  );
+}
+
+/** `hints` with its `family` — the family of the lab of the entry the lookup found, which the caller passes. Not enumerable. */
+function withFamily(hints: ModelHints, family: ModelFamily | undefined): ModelHints {
+  return Object.defineProperty(hints, "family", { value: family, enumerable: false, writable: true, configurable: true });
 }
 
 /** Names of models that do not chat: embeddings, rerankers, speech, image and video generation, moderation, music. */

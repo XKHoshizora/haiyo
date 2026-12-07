@@ -13,7 +13,7 @@ import { seedSocial, SOCIAL_ON } from "../helpers/social.ts";
 
 /**
  * External Agents, task S1: the SHARED ADMISSION STEP of an external Agent's run (design 2026-12-01 revision 4, §1 The seam, §2.7, §7;
- * agents/port-impl.ts `DbAgentPort.admitExternalRun`), on real rows of migration 086 — an Agent whose persisted producer is `external`,
+ * agents/port-impl.ts `DbAgentPort.admitExternalRun`), on real rows of migration 103 — an Agent whose persisted producer is `external`,
  * its `external_agents` row and its connection (the standing is the one expression, agents/external/kind.ts `standingSql`). Every
  * assertion is on rows, read on a connection of its own after commit where the claim is that something survives.
  */
@@ -27,7 +27,7 @@ interface External {
   conversationId: string;
   connectionId: string;
 }
-/** An external Agent of `owner`'s as migration 086 records one: producer `external`, no model, its connection and its `external_agents` row. */
+/** An external Agent of `owner`'s as migration 103 records one: producer `external`, no model, its connection and its `external_agents` row. */
 async function externalAgent(owner: Actor, o: { billing?: "key" | "subscription"; billingSeen?: "key" | "subscription" | "unknown" } = {}): Promise<External> {
   const made = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };
   await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [made.id]);

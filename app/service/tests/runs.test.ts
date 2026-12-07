@@ -600,7 +600,8 @@ describe("the run routes are the owner's", () => {
 describe("closing the app", () => {
   it("abandons a call in flight without posting, ends its run as recovery would (failed, retryable), and does not hang", async () => {
     const own = scriptedGateway();
-    const other = await buildApp({ config: app.deps.config, db, models: own }, { agentWorker: false, answerFloor: NO_ANSWER_FLOOR });
+    // (No greeting, as the harness's apps: an Agent created with a persona greets too since 2026-12-04, and this run is the one scripted.)
+    const other = await buildApp({ config: app.deps.config, db, models: own }, { agentWorker: false, answerFloor: NO_ANSWER_FLOOR, greeting: false });
     await other.ready();
     const owner = await signUp(other, "cleo");
     const agent = await mustCreateAgent(other, owner, { model: FAST, persona: PERSONA });

@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from "vitest";
 import { runMigrations, undoMigration } from "../src/migrate.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
+import { lastMigration, undoAfter } from "./helpers/migrations.ts";
 
 /**
  * Migrations 079 (the errands' tables and the six `agent_runs` columns) and 080 (`principals.name_changed_at`), errands Step 0. Nothing
@@ -96,10 +97,17 @@ describe("079: errands", () => {
     expect(await errand(w, { state: "ended", end_reason: "withdrawn" })).toBeTruthy();
   });
 
-  test("a side's marker takes only its side's values", async () => {
+  test("a side's obligation takes only its side's values (084: errand_owed, where 079 had a marker column a side), once per kind", async () => {
     const w = await world();
-    await expect(errand(w, { initiator_owed: "answer" })).rejects.toThrow(/errands_initiator_owed_check/);
-    await expect(errand(w, { target_owed: "opening" })).rejects.toThrow(/errands_target_owed_check/);
+    const e = await errand(w);
+    const owe = (side: string, kind: string) => db.query("insert into errand_owed (errand_id, side, kind, revision) values ($1, $2, $3, 0)", [e, side, kind]);
+    await expect(owe("initiator", "answer")).rejects.toThrow(/errand_owed_side_kind/);
+    await expect(owe("target", "opening")).rejects.toThrow(/errand_owed_side_kind/);
+    await expect(owe("initiator", "surprise")).rejects.toThrow(/errand_owed_kind_check/);
+    await owe("initiator", "opening");
+    // (R2S: once per errand, side and kind while owed — `errand_owed_open`; the rows' own key is their id.)
+    await expect(owe("initiator", "opening")).rejects.toThrow(/errand_owed_open/);
+    await owe("target", "answer");
   });
 
   test("errand_instructions: one row per (own conversation, max_seq); an outcome the tool alone says is never stored", async () => {
@@ -143,6 +151,9 @@ describe("079: errands", () => {
 });
 
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
+/** The last migration, from the folder. Every migration applied after 080 is taken back before it each time, newest first (`undoAfter`). */
+const TIP = lastMigration();
+const undoAbove080 = () => undoAfter(url, "080_name_changed_at");
 /**
  * What `information_schema` (and the catalogue's constraints and indexes) says of the public schema. The columns in their order, but
  * not the raw `ordinal_position`: Postgres never reuses the number of a dropped column, so a Down and an Up move the numbers of the
@@ -163,16 +174,11 @@ async function schemaNow(): Promise<unknown> {
 
 describe("080: principals.name_changed_at", () => {
   test("after 080 every existing principal's name_changed_at is its created_at (12 and 105 principals); one made after has now()", async () => {
-    // The external Agents' asks, 留言, billing, records, hub and disclosures (083 to 088) are applied after 080: taken back first.
-    expect(await last()).toBe("088_external_disclosures");
+    expect(await last()).toBe(TIP);
     try {
       for (const count of [12, 105]) {
-        await undoMigration(url, "088_external_disclosures", sure);
-        await undoMigration(url, "087_external_hub", sure);
-        await undoMigration(url, "086_external_agents", sure);
-        await undoMigration(url, "085_external_billing", sure);
-        await undoMigration(url, "084_external_waiting", sure);
-        await undoMigration(url, "083_external_run_asks", sure);
+        expect(await last()).toBe(TIP);
+        await undoAbove080();
         await undoMigration(url, "080_name_changed_at", sure);
         const base = Date.UTC(2026, 0, 1);
         for (let i = 0; i < count; i++) await human(new Date(base + i * 3_600_000 + i));
@@ -193,7 +199,7 @@ describe("080: principals.name_changed_at", () => {
   }, 120_000);
 
   test("Up, Down, Up of 080 then 079 on a populated database leaves the schema as the first Up left it", async () => {
-    expect(await last()).toBe("088_external_disclosures");
+    expect(await last()).toBe(TIP);
     try {
       const before = await schemaNow();
       // Populated: an errand with every child row, a run that served it, a delivery.
@@ -206,12 +212,7 @@ describe("080: principals.name_changed_at", () => {
       await db.query("insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, report_id) values ($1, $2, $3, 'report', 'initiator', 1, $4)", [e, w.a, w.x, rep]);
       await db.query("insert into errand_judge_usage (owner_id, day) values ($1, current_date)", [w.a]);
       await db.query("insert into errand_marks (key) values ('sweep')");
-      await undoMigration(url, "088_external_disclosures", sure);
-      await undoMigration(url, "087_external_hub", sure);
-      await undoMigration(url, "086_external_agents", sure);
-      await undoMigration(url, "085_external_billing", sure);
-      await undoMigration(url, "084_external_waiting", sure);
-      await undoMigration(url, "083_external_run_asks", sure);
+      await undoAbove080();
       await undoMigration(url, "080_name_changed_at", sure);
       await undoMigration(url, "079_errands", sure);
       expect(await last()).toBe("078_deferred_calls");
@@ -219,7 +220,7 @@ describe("080: principals.name_changed_at", () => {
       // The run that served the errand is still there, as an ordinary run.
       expect((await db.query("select 1 from agent_runs where id = $1", [r])).rowCount).toBe(1);
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe("088_external_disclosures");
+      expect(await last()).toBe(TIP);
       expect(await schemaNow()).toEqual(before);
     } finally {
       await runMigrations(url, { quiet: true });

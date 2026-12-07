@@ -4,7 +4,7 @@
 // being written (never streamed), my Agent's status line, someone else's Agent's 暂时无法回复, and 让 Agent 停下. Each
 // shows what the view model says (`conv.run`, `conv.stream`, `conv.agentRuns`, `msg.proposal`…); none of them derives it
 // again from the model.
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useReducer, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { MODEL_GONE, runFailureText } from "../data/errorTexts.js";
 import { externalFailureText } from "../data/viewmodel.js";
@@ -12,6 +12,8 @@ import { ACTIVITY_ASK } from "../data/errandCopy.js";
 import { nameOf, ownerOf, publishBlock } from "../state/selectors.js";
 import { GrowingText, StreamingAgentText } from "../ui/AgentText.jsx";
 import { CitesContext } from "../ui/cites.jsx";
+import { PictureWaitBox } from "../ui/PictureWait.jsx";
+import { PICTURE_BOX_AFTER_MS, PICTURE_BOX_LEAVE_MS, PICTURE_USUAL_MS, pictureArrives, pictureStage } from "../ui/pictureTiming.js";
 import { REVEAL_END_MS, REVEAL_FINISH_MS } from "../ui/reveal.js";
 import { Avatar, Btn, Field, IconBtn, Modal, Notice, Reason, Tag, focusInvalid } from "../ui/primitives.jsx";
 import { refusalText, settled, useAction, useNow } from "./useAction.js";
@@ -26,6 +28,9 @@ export const IMAGE_HINT = "当前模型看不到图片，只会知道文件名";
 const PERSONA_MAX = 20000;
 const INTRO_MAX = 40;
 const FIELD_MAX = 20;
+/** A proposal's 称呼 (the form's 怎么称呼你) and each of its 关于你 items, as the service checks them. */
+const APPELLATION_MAX = 20;
+const ABOUT_ITEM_MAX = 100;
 const chars = (text) => [...text].length;
 
 /** Whether the Agent's model sees images: true or false, or null when that is not known here (no model, not loaded). */
@@ -82,9 +87,17 @@ function Writing({ text = "正在回复…" }) {
 }
 
 /** What a reply says while its tool runs, by the kind of the tool's work (a run's `activity`; `ask`: an errand, 托办, data/errandCopy.js). */
-const ACTIVITY_LINES = { search: "正在查聊天记录…", file: "正在看文件…", time: "正在看时间…", web: "正在上网查找…", ask: ACTIVITY_ASK };
-/** The line for `activity` (`search`, `file`, `time`, `web`, `ask`), or null for none — or for a kind this page does not know. */
+const ACTIVITY_LINES = { search: "正在查聊天记录…", file: "正在看文件…", time: "正在看时间…", web: "正在上网查找…", ask: ACTIVITY_ASK, image: "正在画图…" };
+/** The line for `activity` (`search`, `file`, `time`, `web`, `ask`, `image`: a picture being made), or null for none — or for a kind this page does not know. */
 export const activityLine = (activity) => (typeof activity === "string" && Object.hasOwn(ACTIVITY_LINES, activity) ? ACTIVITY_LINES[activity] : null);
+
+/**
+ * What the waiting box of a picture being drawn says under it, by how long it has been drawing (ui/pictureTiming.js `pictureStage`): what
+ * is true of it — it is drawing, and how long that usually takes; past the usual time, that it is taking longer. The page's own status,
+ * never the Agent's words.
+ */
+const PICTURE_STAGE_LINES = { usual: `${ACTIVITY_LINES.image} 一般十几秒到半分钟`, long: "比平时久一点，还在画" };
+export const pictureStageLine = (elapsedMs) => PICTURE_STAGE_LINES[pictureStage(elapsedMs)];
 
 /** Whole seconds as the thinking lines say them: `59 秒`, and from a minute on `2 分 05 秒` (a model may think for many). */
 const secondsText = (seconds) => (seconds < 60 ? `${seconds} 秒` : `${Math.floor(seconds / 60)} 分 ${String(seconds % 60).padStart(2, "0")} 秒`);
@@ -122,14 +135,14 @@ export const thoughtFor = (ms) => `思考了 ${secondsText(Math.max(1, Math.floo
  * false when it came while its bubble was not shown — a time this page did not see). The service's run carries no
  * times; these survive leaving the conversation and coming back (the bubble is made again), for the newest
  * RUN_CLOCKS_KEPT replies. With them, `thinkingOpen`: whether the reader has that reply's thinking open (folded until
- * the reader opens it, LiveThinking).
+ * the reader opens it, LiveThinking), and its picture's waiting box (`usePictureWait`: `drawFrom`, `boxAt`, `since`, `leftAt`, `madeAt`).
  */
 const runClocks = new Map();
 const RUN_CLOCKS_KEPT = 50;
 function runClock(runId) {
   let clock = runClocks.get(runId);
   if (clock === undefined) {
-    clock = { start: Date.now(), textAt: null, thinkingOpen: false };
+    clock = { start: Date.now(), textAt: null, thinkingOpen: false, drawFrom: null, boxAt: null, since: null, leftAt: null, madeAt: null };
     runClocks.set(runId, clock);
     if (runClocks.size > RUN_CLOCKS_KEPT) runClocks.delete(runClocks.keys().next().value);
   }
@@ -151,6 +164,64 @@ function useRunClock(runId, text) {
   if (!text) seen.text = true;
   else if (clock.textAt === null) clock.textAt = seen.text ? Date.now() : false;
   return clock;
+}
+
+/**
+ * The waiting box of a reply's picture (pictures in chat; ui/PictureWait.jsx) — one rule for the reply being written in an Agent's own
+ * conversation (StreamBubble: `key` its run id) and an Agent's row in a group (GroupReplying: its `reply.key`; null for a reply that never
+ * drew: nothing) — kept on the reply's record (`runClock` by `key`: a bubble or row made again keeps it): `drawFrom` — when this page
+ * first saw its tool drawing (`drawing`: `activity` image); `boxAt` — when the box first showed, once it had been drawing
+ * PICTURE_BOX_AFTER_MS (a quick refusal never shows one), with the reply's `since` (where it began) to know its reply by;
+ * `madeAt` — when the run first said `picture` (the picture is stored, the reply not posted yet): from then on the box keeps its place,
+ * whatever the run says next, until the bubble gives way to the stored reply, whose picture lands in it (ChatView, `arrivingPicture`);
+ * `leftAt` — when the drawing ended without it (the run's push says no tool runs: no picture was stored): the box leaves, fading for
+ * PICTURE_BOX_LEAVE_MS (`leaving`) — only for a bubble that saw it draw (one made again later has no box at all). `activity`: the run's
+ * (null while the bubble finishes). `line`: the drawing's stage (`pictureStageLine`), only while it draws — none once it is made (the
+ * bubble's own 正在回复… says what follows). Renders again at the moments that change what it shows, and at no other.
+ */
+export function usePictureWait(key, since, activity) {
+  const [, rerender] = useReducer((n) => n + 1, 0);
+  // Whether this bubble showed this reply's box while it drew (a bubble made again after the drawing ended did not: nothing to fade).
+  const saw = useRef({ key: null, box: false });
+  if (saw.current.key !== key) saw.current = { key, box: false };
+  // (No key: nothing of a picture is kept for this reply — it never drew. The hooks above and below run all the same.)
+  const clock = key === null ? NO_PICTURE : runClock(key);
+  const drawing = key !== null && activity === "image";
+  const now = Date.now();
+  if (drawing && clock.drawFrom === null) clock.drawFrom = now;
+  if (drawing && clock.boxAt === null && now - clock.drawFrom >= PICTURE_BOX_AFTER_MS) {
+    clock.boxAt = now;
+    clock.since = typeof since === "number" ? since : null;
+  }
+  if (key !== null && activity === "picture" && clock.madeAt === null && clock.leftAt === null) clock.madeAt = now;
+  if (drawing && clock.boxAt !== null) saw.current.box = true;
+  if (key !== null && !drawing && clock.madeAt === null && clock.boxAt !== null && clock.leftAt === null) clock.leftAt = saw.current.box ? now : 0;
+  const leaving = clock.leftAt !== null;
+  const shown = clock.boxAt !== null && (!leaving || now - clock.leftAt < PICTURE_BOX_LEAVE_MS);
+  const elapsed = drawing ? now - clock.drawFrom : 0;
+  let due = null;
+  if (drawing && clock.boxAt === null) due = clock.drawFrom + PICTURE_BOX_AFTER_MS;
+  else if (drawing && !leaving && elapsed < PICTURE_USUAL_MS) due = clock.drawFrom + PICTURE_USUAL_MS;
+  else if (shown && leaving) due = clock.leftAt + PICTURE_BOX_LEAVE_MS;
+  useEffect(() => {
+    if (due === null) return undefined;
+    const timer = setTimeout(rerender, Math.max(0, due - Date.now()));
+    return () => clearTimeout(timer);
+  }, [due]);
+  return { shown, leaving, line: shown && drawing && !leaving ? pictureStageLine(elapsed) : null };
+}
+
+/** What a reply that never drew reads as: no box, ever (never written to). */
+const NO_PICTURE = Object.freeze({ drawFrom: null, boxAt: null, since: null, leftAt: null, madeAt: null });
+
+/**
+ * The stored reply (`reply`, the newest of the Agent's) that takes the place of `runId`'s bubble (or group row: its `reply.key`), when its picture shows through the
+ * waiting box's dots (ui/pictureTiming.js `pictureArrives`): its id, or null — the picture is then simply there. Makes no record.
+ */
+export function arrivingPicture(runId, reply, now = Date.now()) {
+  const clock = runClocks.get(runId);
+  if (!clock || !reply) return null;
+  return pictureArrives({ picture: Boolean(reply.picture), seq: reply.seq, since: clock.since, boxAt: clock.boxAt, now }) ? reply.id : null;
 }
 
 /**
@@ -245,7 +316,10 @@ function StopButton({ conversationId, agentId = null, runId, disabled = false, o
  * all the text received is shown. Busy for assistive technology while it grows: the stored reply that replaces it is
  * announced instead (ChatView). While its tool runs (`run.activity`) it says what kind of thing it looks at
  * (`activityLine`: 正在查聊天记录…, 正在看文件…, 正在看时间…) — in place of 正在回复… / 正在思考… before any text, under the
- * text written so far after it.
+ * text written so far after it. A picture being drawn (`image`) gets its waiting box above the words, where the stored reply has
+ * its picture (`usePictureWait`, ui/PictureWait.jsx): the box's own line then says it is drawing, and with nothing written yet there is
+ * no bubble under it — the box is the one sign of the wait (owner, round 5); words written before it stay in their bubble. A picture made (`picture`) keeps the box until the reply lands in it; a drawing that ends without
+ * one fades it away.
  */
 export function StreamBubble({ conv, finishing = null, onReveal = null, onFinished = null }) {
   const { state } = useStore();
@@ -264,14 +338,17 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
   let summary = "思考过程";
   if (thinking) summary = line;
   else if (thinks && clock.textAt) summary = thoughtFor(clock.textAt - clock.start);
-  // What its tool looks at now, while one runs.
-  const doing = finishing ? null : activityLine(run.activity);
+  // A picture being drawn: its waiting box, the stage said under it.
+  const picture = usePictureWait(run.id, run.since, finishing ? null : run.activity ?? null);
+  // What its tool looks at now, while one runs (a picture's box says it itself).
+  const doing = finishing || picture.line ? null : activityLine(run.activity);
   // While the site offers web search, what any reply writes shows its links as plain text until it is stored (a reply that
   // searched keeps them so, WebSources.jsx): this page may not have seen it search (a reload, another tab).
   const linksPlain = state.webSearchAvailable === true ? PLAIN_LINKS : null;
   // (While its thinking streams, the line heads it, folded: the bubble keeps the dots only; so it does for the frame before
-  // the first characters of the text of a reply that thought.)
-  const waiting = <Writing text={doing ?? (thinking ? (reasoning ? "" : line) : undefined)} />;
+  // the first characters of the text of a reply that thought, and — under words written before a drawing — while a picture's box
+  // says it is drawing.)
+  const waiting = <Writing text={doing ?? (picture.line ? "" : thinking ? (reasoning ? "" : line) : undefined)} />;
   return (
     <li className="msg theirs streaming" aria-busy="true">
       <Avatar id={conv.agentId} size={40} />
@@ -281,37 +358,41 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
           <Tag>Agent</Tag>
         </div>
         <LiveThinking key={run.id} text={reasoning} cut={stream?.reasoningCut} summary={summary} kept={clock} />
-        <div className="bubble">
-          {text ? (
-            <>
-              <CitesContext.Provider value={linksPlain}>
-                <StreamingAgentText
-                  key={run.id}
-                  text={text}
-                  paced
-                  ended={Boolean(stream.cut) || Boolean(finishing)}
-                  endWithin={stream.cut ? REVEAL_END_MS : REVEAL_FINISH_MS}
-                  all={stopped === run.id || (!finishing && run.status !== "running")}
-                  resumeAt={revealedSoFar.get(run.id) ?? 0}
-                  placeholder={thinks ? <Writing text="" /> : waiting}
-                  onShown={(upTo, length) => {
-                    noteRevealed(run.id, upTo);
-                    onReveal?.(run.id, upTo >= length);
-                    if (finishing && upTo >= length) onFinished?.();
-                  }}
-                />
-              </CitesContext.Provider>
-              {stream.cut && <StreamCutNote />}
-              {doing && (
-                <p className="muted">
-                  <Writing text={doing} />
-                </p>
-              )}
-            </>
-          ) : (
-            waiting
-          )}
-        </div>
+        {picture.shown && <PictureWaitBox line={picture.line} leaving={picture.leaving} />}
+        {/* (While the box's line says it is drawing and nothing is written yet, the box is the one sign of the wait: no bubble.) */}
+        {!(picture.line && !text) && (
+          <div className="bubble">
+            {text ? (
+              <>
+                <CitesContext.Provider value={linksPlain}>
+                  <StreamingAgentText
+                    key={run.id}
+                    text={text}
+                    paced
+                    ended={Boolean(stream.cut) || Boolean(finishing)}
+                    endWithin={stream.cut ? REVEAL_END_MS : REVEAL_FINISH_MS}
+                    all={stopped === run.id || (!finishing && run.status !== "running")}
+                    resumeAt={revealedSoFar.get(run.id) ?? 0}
+                    placeholder={thinks ? <Writing text="" /> : waiting}
+                    onShown={(upTo, length) => {
+                      noteRevealed(run.id, upTo);
+                      onReveal?.(run.id, upTo >= length);
+                      if (finishing && upTo >= length) onFinished?.();
+                    }}
+                  />
+                </CitesContext.Provider>
+                {stream.cut && <StreamCutNote />}
+                {doing && (
+                  <p className="muted">
+                    <Writing text={doing} />
+                  </p>
+                )}
+              </>
+            ) : (
+              waiting
+            )}
+          </div>
+        )}
         <div className="msg-foot">
           <StopButton key={run.id} conversationId={conv.id} runId={run.id} disabled={Boolean(finishing)} onStopping={(on) => setStopped(on ? run.id : null)} />
         </div>
@@ -324,10 +405,13 @@ export function StreamBubble({ conv, finishing = null, onReveal = null, onFinish
  * An Agent's reply being written in a group (`row` of `conv.agentRuns`): its identity line as a finished Agent message has it
  * (name, Agent tag, 主人：<name>), then 正在回复… only — or, while its tool runs (`row.activity`), what kind of thing it
  * looks at (`activityLine`) — nothing streams in a group, nor is any thinking shown. Its owner may stop it; nobody else
- * has a control.
+ * has a control. A reply that draws (`row.reply`) gets the same waiting box as in an Agent's own conversation, under its name
+ * line where its stored reply has its picture (`usePictureWait`): every member who sees the row sees it — and while its line says it
+ * is drawing, no bubble under it.
  */
 export function GroupReplying({ conv, row }) {
   const { state } = useStore();
+  const picture = usePictureWait(row.reply?.key ?? null, row.reply?.since ?? null, row.activity ?? null);
   return (
     <li className="msg theirs streaming" aria-busy="true">
       <Avatar id={row.agentId} size={40} />
@@ -337,9 +421,13 @@ export function GroupReplying({ conv, row }) {
           <Tag>Agent</Tag>
           <span className="owner">主人：{nameOf(state, ownerOf(state, row.agentId))}</span>
         </div>
-        <div className="bubble">
-          <Writing text={activityLine(row.activity) ?? undefined} />
-        </div>
+        {picture.shown && <PictureWaitBox line={picture.line} leaving={picture.leaving} />}
+        {/* (While the box's line says it is drawing, the box is the one sign of the wait: no bubble.) */}
+        {!picture.line && (
+          <div className="bubble">
+            <Writing text={activityLine(row.activity) ?? undefined} />
+          </div>
+        )}
         {row.mine && (
           <div className="msg-foot">
             <StopButton key={row.run.id} conversationId={conv.id} agentId={row.agentId} runId={row.run.id} />
@@ -420,6 +508,17 @@ export function useDecision() {
   return { mounted, busy, refusal, pending, decide };
 }
 
+/**
+ * The page's line while a new Agent greets its owner (owner, 2026-12-04): what is happening, in the page's voice — never a message, never
+ * the Agent speaking.
+ */
+export const greetingLine = (name) => `已创建。${name} 正在向你打招呼…`;
+
+/**
+ * What a set-up greeting that could not be made adds to the failed-reply line (a greeting is never retried: `run.greets`): how to go on.
+ */
+export const GREETING_FAILED_NEXT = "给它发一条消息，就会开始设定。";
+
 /** How a reply in a group ended that trying again cannot change: a member halted it, or its Agent was taken out. */
 const NOT_RETRIED = new Set(["halted", "agent_removed"]);
 
@@ -492,6 +591,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
         )}
         {/* (My external Agent's failure in its own words; the site's model words would be false for it — W1 carried K5.) */}
         {externalFailureText(state.agents[agent], run) ?? runFailureText(run, now, source)}
+        {run.greets && <span className="notice-sub">{GREETING_FAILED_NEXT}</span>}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>
     </li>
@@ -553,18 +653,36 @@ function foldedText(text) {
   return head === text ? null : `${head}…`;
 }
 
+/** Where a proposal's 关于你 goes on 确认, as the Agent's 使用共用的“关于我” says (memory/about.ts on the service). */
+const aboutWhere = (state, agentId) =>
+  state.agents[agentId]?.sharedNotes === false ? `确认后，这几条会记进${nameOf(state, agentId)}自己的记忆。` : "确认后，这几条会记进你的「关于我」。";
+
 /**
- * The proposal opened in an editor (its 简介 / 擅长领域 only when it proposes them). Confirming sends only what I changed
- * (nothing changed: no edits), and only that is checked: a value the Agent proposed is the proposal's, not mine.
- * `busy` is the card's: one decision at a time, from the card or from here.
+ * What a confirmed card says of a 关于你 item that was not written (the service's `notKept`, fix round): the memory writer refuses it
+ * (`rule`), or there was no room left where it would go (`full`).
  */
-function ProposalEditor({ proposal, name, busy, onClose, onConfirm }) {
+const notKeptLine = (state, agentId, n) =>
+  n.why === "full"
+    ? `没有记下：「${n.text}」（${state.agents[agentId]?.sharedNotes === false ? `${nameOf(state, agentId)}自己的记忆` : "「关于我」"}已经记满了）`
+    : `没有记下：「${n.text}」（这类内容不会记进笔记）`;
+
+/**
+ * The proposal opened in an editor (its 简介 / 擅长领域 / 怎么称呼你 / 关于你 only when it proposes them). Confirming sends only
+ * what I changed (nothing changed: no edits), and only that is checked: a value the Agent proposed is the proposal's, not mine.
+ * The 称呼 emptied is taken out (怎么称呼你 stays as it is); a 关于你 item emptied or removed is not written. `busy` is the card's:
+ * one decision at a time, from the card or from here.
+ */
+function ProposalEditor({ proposal, name, where, busy, onClose, onConfirm }) {
   const mounted = useMounted();
   const hasIntro = typeof proposal.intro === "string";
   const hasField = typeof proposal.field === "string";
+  const hasCall = typeof proposal.appellation === "string";
+  const proposedAbout = Array.isArray(proposal.about) ? proposal.about : [];
   const [persona, setPersona] = useState(proposal.persona ?? "");
   const [intro, setIntro] = useState(proposal.intro ?? "");
   const [field, setField] = useState(proposal.field ?? "");
+  const [call, setCall] = useState(proposal.appellation ?? "");
+  const [about, setAbout] = useState(proposedAbout);
   const [tried, setTried] = useState(false);
   const [refusal, setRefusal] = useState(null);
   const edits = {};
@@ -572,15 +690,20 @@ function ProposalEditor({ proposal, name, busy, onClose, onConfirm }) {
   if (body !== (proposal.persona ?? "")) edits.persona = body;
   if (hasIntro && intro.trim() !== proposal.intro) edits.intro = intro.trim();
   if (hasField && field.trim() !== proposal.field) edits.field = field.trim();
+  if (hasCall && call.trim() !== proposal.appellation) edits.appellation = call.trim() === "" ? null : call.trim();
+  const kept = about.map((item) => item.trim()).filter((item) => item !== "");
+  if (kept.length !== proposedAbout.length || kept.some((item, i) => item !== proposedAbout[i])) edits.about = kept;
   const errors = {
     persona: !("persona" in edits) ? "" : !body ? "人格文档不能为空" : chars(body) > PERSONA_MAX ? `人格文档不超过 ${PERSONA_MAX} 个字` : "",
     intro: "intro" in edits && chars(edits.intro) > INTRO_MAX ? `简介不超过 ${INTRO_MAX} 个字` : "",
     field: "field" in edits && chars(edits.field) > FIELD_MAX ? `擅长领域不超过 ${FIELD_MAX} 个字` : "",
+    call: typeof edits.appellation === "string" && chars(edits.appellation) > APPELLATION_MAX ? `称呼不超过 ${APPELLATION_MAX} 个字` : "",
+    about: "about" in edits && kept.some((item) => chars(item) > ABOUT_ITEM_MAX) ? `每一条不超过 ${ABOUT_ITEM_MAX} 个字` : "",
   };
   const shown = (key) => (tried ? errors[key] : "");
   const submit = async () => {
     setTried(true);
-    if (errors.persona || errors.intro || errors.field) {
+    if (errors.persona || errors.intro || errors.field || errors.call || errors.about) {
       focusInvalid();
       return;
     }
@@ -617,6 +740,31 @@ function ProposalEditor({ proposal, name, busy, onClose, onConfirm }) {
           <input value={field} onChange={(e) => setField(e.target.value)} />
         </Field>
       )}
+      {hasCall && (
+        <Field label={`${name}怎么称呼你`} hint="清空：不改现在的称呼" error={shown("call")}>
+          <input value={call} onChange={(e) => setCall(e.target.value)} />
+        </Field>
+      )}
+      {proposedAbout.length > 0 && (
+        <fieldset className="proposal-about-edit">
+          <legend>关于你</legend>
+          {about.map((item, i) => (
+            <div className="proposal-about-row" key={i}>
+              <input aria-label={`关于你第 ${i + 1} 条`} value={item} onChange={(e) => setAbout(about.map((x, j) => (j === i ? e.target.value : x)))} />
+              <IconBtn label={`删除关于你第 ${i + 1} 条`} onClick={() => setAbout(about.filter((_, j) => j !== i))}>
+                <X size={16} aria-hidden="true" />
+              </IconBtn>
+            </div>
+          ))}
+          {about.length === 0 && <p className="field-hint">都删掉了：确认后不会记下任何一条。</p>}
+          {shown("about") && (
+            <p className="field-msg" role="alert">
+              {shown("about")}
+            </p>
+          )}
+          <Reason>{where}</Reason>
+        </fieldset>
+      )}
       <Reason>{`确认后，${name}从下一次回复起按新的人格文档回复。人格文档只影响回复的方式，不授予任何权限。`}</Reason>
       {refusal && (
         <p className="field-msg" role="alert">
@@ -628,8 +776,8 @@ function ProposalEditor({ proposal, name, busy, onClose, onConfirm }) {
 }
 
 /**
- * The persona an Agent proposes in a reply (`msg.proposal`): the persona (folded beyond a few lines), the 简介 and
- * 擅长领域 it names, and by its state 确认 / 修改后确认 / 放弃 or what became of it. A refusal (the proposal went stale or
+ * The persona an Agent proposes in a reply (`msg.proposal`): the persona (folded beyond a few lines), the 简介, 擅长领域 and
+ * 怎么称呼你 it names, its 关于你 list (what it learned about me, written to my notes on 确认; user test of 2026-12-04), and by its state 确认 / 修改后确认 / 放弃 or what became of it. A refusal (the proposal went stale or
  * was superseded meanwhile) fetches the card again (the actions do), and its sentence stays on the card until the card
  * shows its real state.
  */
@@ -640,6 +788,10 @@ export function ProposalCard({ msg, conv }) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const persona = p.persona ?? "";
+  // 关于你: what the Agent learned about me, kept out of its persona; offered only while its memory is on (the service sends none else).
+  const about = Array.isArray(p.about) ? p.about : [];
+  // Once confirmed: the items that were not written, and the 称呼 set in the profile that was kept in place of the card's (fix round).
+  const notKept = Array.isArray(p.notKept) ? p.notKept : [];
   const folded = foldedText(persona);
   const open = p.status === "open";
   // A deleted Agent's proposals can no longer be decided (an open one is then only "not confirmed").
@@ -670,10 +822,37 @@ export function ProposalCard({ msg, conv }) {
             <dd>{p.field}</dd>
           </div>
         )}
+        {p.appellation && (
+          <div>
+            <dt>{`${nameOf(state, conv.agentId)}怎么称呼你`}</dt>
+            <dd>
+              {p.keptAppellation ?? p.appellation}
+              {p.keptAppellation && <span className="field-hint">{`保留了你在资料里设的称呼，没有改成「${p.appellation}」。`}</span>}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>人格文档</dt>
           <dd className="proposal-persona">{folded === null || expanded ? persona : folded}</dd>
         </div>
+        {about.length > 0 && (
+          <div>
+            <dt>关于你</dt>
+            <dd>
+              <ul className="proposal-about" aria-label="关于你">
+                {about.map((item, i) => (
+                  <li key={i}>{item}</li>
+                ))}
+              </ul>
+              {open && <span className="field-hint">{aboutWhere(state, conv.agentId)}</span>}
+              {notKept.map((n, i) => (
+                <span className="field-hint proposal-not-kept" key={i}>
+                  {notKeptLine(state, conv.agentId, n)}
+                </span>
+              ))}
+            </dd>
+          </div>
+        )}
       </dl>
       {folded !== null && (
         <Btn small variant="text" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
@@ -699,7 +878,7 @@ export function ProposalCard({ msg, conv }) {
           {refusal}
         </p>
       )}
-      {editing && decidable && <ProposalEditor proposal={p} name={nameOf(state, conv.agentId)} busy={busy} onClose={() => setEditing(false)} onConfirm={confirmEdited} />}
+      {editing && decidable && <ProposalEditor proposal={p} name={nameOf(state, conv.agentId)} where={aboutWhere(state, conv.agentId)} busy={busy} onClose={() => setEditing(false)} onConfirm={confirmEdited} />}
     </div>
   );
 }

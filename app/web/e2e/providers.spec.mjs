@@ -1,17 +1,23 @@
 // A person's own model providers in a real browser. The provider that answers is the local model stub
 // (support/model-stub.mjs) at http://127.0.0.1, an address the form itself refuses (it asks for https, its own check
-// before any request, also when editing): the provider is added in the form at an https address, and the one request
-// that adds it goes on with the stub's address in its place. Everything else is done in the page — 同步模型 (which
-// opens by itself for a provider added without models), 测试连接, an Agent choosing its model and answering with it.
-// The form's own handling of a typed key is then shown on providers at an https address that is never called: a key
-// typed in reaches the service once and stays nowhere in the page or the browser's storage.
+// before any request, also when editing): the provider is added in the form at an https address, and the requests that
+// detect its interfaces and add it go on with the stub's address in its place. The stub serves two interfaces, OpenAI Chat
+// Completions and Anthropic Messages (design 2026-12-04 §4, §11): one address, 检测接口 finds both and ticks them.
+// Everything else is done in the page — 同步模型 (which opens by itself for a provider added without models), 测试连接, an
+// Agent choosing its model and answering with it. The form's own handling of a typed key is then shown on providers at an
+// https address that is never called (their interface ticked by hand; the first save's detection is answered in the spec with
+// nothing present): a key typed in reaches the service once per request and stays nowhere in the page or the browser's storage.
+// Last, a provider of one interface as the migration left it (§1: its model pinned there; the page shown its address as https):
+// ticking Chat asks before the Agent on its GPT model moves (§6), and the next reply goes through Chat.
 import { randomBytes } from "node:crypto";
 import { test, expect } from "./support/fixtures.mjs";
 import { uniq } from "./support/accounts.mjs";
-import { chatPane, chooseModelUi, chooseOptionUi, createAgentUi, expectStored, goTo, openAgentDetail, sendText } from "./support/app.mjs";
+import { chatPane, chooseModelUi, chooseOptionUi, createAgentUi, expectStored, goTo, openAgentDetail, openChat, openSettingsCard, sendText } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
+import { pinAsMigrated } from "./support/db.mjs";
 import { STUB_MODELS, modelStub } from "./support/model-stub.mjs";
 import { capture } from "./support/shots.mjs";
+import { agentApi } from "./support/tools.mjs";
 
 test.beforeEach(async () => {
   test.skip(!canControlService, "needs the local service and its model stub");
@@ -36,6 +42,44 @@ const providerRow = (section, name) => section.getByRole("list", { name: "我的
 const toast = (page, text) => page.getByRole("status").filter({ hasText: text });
 const editForm = (page) => page.getByRole("region", { name: "编辑模型供应商" });
 
+/** 各接口地址, opened. */
+async function openInterfaces(form) {
+  const toggle = form.getByRole("button", { name: /^各接口地址/ });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  return form.getByRole("list", { name: "各接口地址" });
+}
+
+/** An interface ticked by hand (at an address that is never called, nothing is detected). */
+async function tickByHand(form, name = "OpenAI Chat Completions") {
+  await (await openInterfaces(form)).getByRole("checkbox", { name, exact: true }).check();
+}
+
+/**
+ * The first save detects once even with a tick made by hand (design §11). At the address that is never called, its answer is given
+ * here, as the service gives it when that address answers every probe with a 404 (nothing present): the spec does not wait on a
+ * name lookup of a host that does not exist.
+ */
+async function nothingDetectedAt(page) {
+  const detected = ["openai_chat", "openai_responses", "anthropic", "gemini"].map((protocol) => ({ protocol, result: "not_detected", upstreamStatus: "404" }));
+  await page.route("**/api/providers/detect", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ detected }) }));
+}
+
+/**
+ * At 375, 860 and 1280 px nothing of the page goes sideways, the document nor any scrolling part of it (the form scrolls in its own
+ * box: what overflows there does not widen the document). The viewport is put back after.
+ */
+async function holdsWidths(page) {
+  const before = page.viewportSize();
+  for (const width of [375, 860, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const wide = await page.evaluate(() =>
+      [document.documentElement, ...document.querySelectorAll(".page-body, .modal-body")].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.className || el.tagName),
+    );
+    expect(wide, `nothing sideways at ${width} px`).toEqual([]);
+  }
+  await page.setViewportSize(before);
+}
+
 /** Everything of the page a key could be left in: the markup, every field's value, and both storages. */
 const leftovers = (page) =>
   page.evaluate(() => {
@@ -44,17 +88,19 @@ const leftovers = (page) =>
     return [document.documentElement.outerHTML, ...values, ...stored(localStorage), ...stored(sessionStorage)].join("\n");
   });
 
-test("my own provider: added in the form, 同步模型 opens with its model list; two found by search are saved with 完成; 测试连接 reaches it; an Agent on one answers through it; the key is nowhere in the page", async ({ people }) => {
+test("my own provider from one address: 检测接口 finds the stub's two interfaces and ticks them; added, 同步模型 opens with its model list; two found by search are saved with 完成; 测试连接 reaches it; an Agent on one answers through it; the key is nowhere in the page", async ({ people }) => {
   const ann = await people.member("Ann");
   const page = ann.page;
   const name = `我的演示供应商${uniq(4)}`;
   const key = fakeKey();
-  // The request that adds a provider goes on with the stub's address for the https one typed (see the header).
-  await page.route("**/api/providers", async (route) => {
+  // The requests that detect and add a provider go on with the stub's address for the https one typed (see the header).
+  const atStub = async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     const body = JSON.parse(route.request().postData() ?? "{}");
     await route.continue({ postData: JSON.stringify({ ...body, baseUrl: modelStub.baseUrl }) });
-  });
+  };
+  await page.route("**/api/providers", atStub);
+  await page.route("**/api/providers/detect", atStub);
 
   const section = await openProviders(page);
   await section.getByRole("button", { name: "添加供应商" }).click();
@@ -62,10 +108,33 @@ test("my own provider: added in the form, 同步模型 opens with its model list
   await expect(add).toContainText("保存后从供应商的模型列表里挑选模型。");
   await expect(add.getByRole("button", { name: "添加模型" })).toHaveCount(0);
   await add.getByLabel("名称", { exact: true }).fill(name);
-  await add.getByLabel("接口地址", { exact: true }).fill(NEVER_CALLED);
+  await add.getByLabel("地址", { exact: true }).fill(NEVER_CALLED);
   await add.getByLabel("密钥", { exact: true }).fill(key);
+
+  // One address, 检测接口: a word for every interface; the two the stub serves are ticked, each asked once with a model of its own
+  // (by its maker: the stub's Claude on Messages); Responses is asked too and refused; Gemini has no Google model to ask with.
+  await add.getByRole("button", { name: "检测接口", exact: true }).click();
+  await expect(add.locator(".detect-line")).toHaveText("OpenAI Chat Completions 已检测到 · OpenAI Responses 未检测到 · Anthropic Messages 已检测到 · Gemini API 未检测到");
+  await expect(add.getByRole("button", { name: /^各接口地址/ })).toContainText("OpenAI Chat Completions、Anthropic Messages");
+  expect((await modelStub.probes()).sort()).toEqual([
+    ["/v1/chat/completions", "stub-chat"],
+    ["/v1/messages", "claude-sonnet-5-5"],
+    ["/v1/responses", "stub-chat"],
+  ]);
+  const rows = await openInterfaces(add);
+  await expect(rows.getByRole("checkbox", { name: "OpenAI Chat Completions", exact: true })).toBeChecked();
+  await expect(rows.getByRole("checkbox", { name: "Anthropic Messages", exact: true })).toBeChecked();
+  await expect(rows.getByRole("checkbox", { name: "OpenAI Responses", exact: true })).not.toBeChecked();
+  await expect(rows.getByRole("listitem").filter({ hasText: "OpenAI Responses" })).toContainText("未检测到，可手动勾选");
+  await holdsWidths(page);
+  await capture(page, "settings-providers-detected");
+  // Nothing was a model call of an Agent's: the probes take no scripted step and are not among the stub's calls.
+  expect(await modelStub.calls()).toEqual([]);
+
   await add.getByRole("button", { name: "保存并选择模型", exact: true }).click();
   await expect(editForm(page).getByRole("status").filter({ hasText: "已添加。请选择要使用的模型。" })).toBeVisible();
+  // Detected already for exactly what was typed: the save did not ask again.
+  expect(await modelStub.probes()).toHaveLength(3);
 
   // Added without models: 同步模型 opens by itself with the provider's own list, asked for with the key.
   const sync = page.getByRole("dialog", { name: `${name} 的模型（${STUB_MODELS.length}）` });
@@ -76,8 +145,14 @@ test("my own provider: added in the form, 同步模型 opens with its model list
   await expect(chatRows.filter({ hasText: "claude-sonnet-5-5" })).toContainText("Claude Sonnet 5.5");
   await expect(chatRows.filter({ hasText: "stub-chat" })).toContainText("未收录");
   await expect(sync.getByRole("button", { name: /可能不是对话模型/ })).toHaveAttribute("aria-expanded", "false");
+  // Every model list (detection's, 同步模型's) was read at the stub's own address with the key typed, and no other.
   const listing = () => modelStub.state().then((s) => s.requests.filter((r) => r.method === "GET").map((r) => [r.path, r.authorization]));
-  expect(await listing()).toEqual([["/v1/models", `Bearer ${key}`]]);
+  const listed = await listing();
+  expect(listed.length).toBeGreaterThanOrEqual(2);
+  for (const [path, authorization] of listed) {
+    expect(path).toMatch(/\/models$/);
+    expect(authorization).toContain(key);
+  }
 
   await sync.getByRole("searchbox", { name: "搜索模型" }).fill("STUB");
   await expect(chatRows).toHaveCount(2);
@@ -95,13 +170,14 @@ test("my own provider: added in the form, 同步模型 opens with its model list
   const row = providerRow(section, name);
   await expect(row).toContainText("2 个模型");
   await expect(row).toContainText(`密钥 …${key.slice(-4)}`);
+  await expect(row).toContainText("OpenAI Chat Completions、Anthropic Messages · ");
 
   // 测试连接: one tiny real call to its first saved model, with the key (its model list is not asked for again).
   await row.getByRole("button", { name: "测试连接" }).click();
   await expect(row.getByRole("status")).toHaveText(/^用 stub-chat 发了一句话，用时 \d+\.\d 秒$/);
   const [probe] = await modelStub.waitForCalls(1);
   expect([probe.path, probe.authorization, probe.body.model]).toEqual(["/v1/chat/completions", `Bearer ${key}`, "stub-chat"]);
-  expect(await listing()).toEqual([["/v1/models", `Bearer ${key}`]]);
+  expect(await listing()).toEqual(listed);
 
   // An Agent on one of the two answers through the provider, with that key.
   const agent = `自带模型${uniq(4)}`;
@@ -125,6 +201,7 @@ test("keys typed into the form are sent once and kept nowhere; a save refused wi
   const main = `主力供应商${tag}`;
   const spare = `备用供应商${tag}`;
   const keys = [fakeKey(), fakeKey(), fakeKey()];
+  await nothingDetectedAt(ann.page);
   const section = await openProviders(ann.page);
 
   // Two providers added in the form.
@@ -132,8 +209,9 @@ test("keys typed into the form are sent once and kept nowhere; a save refused wi
     await section.getByRole("button", { name: "添加供应商" }).click();
     const add = ann.page.getByRole("region", { name: "添加模型供应商" });
     await add.getByLabel("名称", { exact: true }).fill(name);
-    await add.getByLabel("接口地址", { exact: true }).fill(NEVER_CALLED);
+    await add.getByLabel("地址", { exact: true }).fill(NEVER_CALLED);
     await add.getByLabel("密钥", { exact: true }).fill(keys[i]);
+    await tickByHand(add);
     await add.getByRole("button", { name: "保存并选择模型", exact: true }).click();
     const added = editForm(ann.page);
     await expect(added.getByRole("status").filter({ hasText: "已添加。请选择要使用的模型。" })).toBeVisible();
@@ -189,12 +267,14 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
   const ann = await people.member("Ann");
   const page = ann.page;
   const name = `档位供应商${uniq(4)}`;
+  await nothingDetectedAt(page);
   const section = await openProviders(page);
   await section.getByRole("button", { name: "添加供应商" }).click();
   const add = page.getByRole("region", { name: "添加模型供应商" });
   await add.getByLabel("名称", { exact: true }).fill(name);
-  await add.getByLabel("接口地址", { exact: true }).fill(NEVER_CALLED);
+  await add.getByLabel("地址", { exact: true }).fill(NEVER_CALLED);
   await add.getByLabel("密钥", { exact: true }).fill(fakeKey());
+  await tickByHand(add);
   await add.getByRole("button", { name: "保存并选择模型", exact: true }).click();
   const form = editForm(page);
   // (The address is never called: the model list that opens by itself fails; the models are added by hand.)
@@ -269,6 +349,8 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
   await page.getByRole("button", { name: "创建 Agent", exact: true }).click();
   const agentForm = page.getByRole("region", { name: "创建 Agent" });
   const offered = async () => {
+    // (思考程度 is in 回复方式, closed on a phone; nothing to open at this size.)
+    await openSettingsCard(agentForm, "回复方式");
     await agentForm.getByLabel("思考程度", { exact: true }).click();
     const list = page.getByRole("listbox", { name: "思考程度", exact: true });
     const texts = await list.getByRole("option").allTextContents();
@@ -291,5 +373,76 @@ test("思考档位 under 高级 for every model that thinks: one the catalogue d
   const detail = await openAgentDetail(page, agentName);
   await detail.getByRole("button", { name: "编辑" }).click();
   const agentEdit = page.getByRole("region", { name: "编辑 Agent" });
+  await openSettingsCard(agentEdit, "回复方式");
   await expect(agentEdit.getByLabel("思考程度", { exact: true })).toContainText("很高");
+});
+
+test("a provider of one interface with a GPT model sent there, as the migration left it: ticking OpenAI Chat Completions asks first, naming the Agent and both interfaces; 保存 sends the save again with the confirmation, and the Agent's next reply goes through Chat", async ({ people }) => {
+  const ann = await people.member("Ann");
+  const page = ann.page;
+  const tag = uniq(4);
+  const name = `迁移供应商${tag}`;
+  const model = "gpt-4o-e2e";
+  // As the migration leaves a provider of before (design §1, §3): its one interface, Anthropic Messages, and a GPT model pinned
+  // there by the migration (`interfaceBy: "migration"`), a pin that counts only while it is the one interface.
+  const res = await ann.request.post("/api/providers", { data: { name, protocol: "anthropic", baseUrl: modelStub.baseUrl, apiKey: fakeKey(), models: [{ name: model }] } });
+  expect(res.status(), await res.text()).toBe(201);
+  const provider = await res.json();
+  expect(await pinAsMigrated(provider.id, "anthropic")).toBe(1);
+  const agentName = `迁移${tag}`;
+  await agentApi(ann, { name: agentName, model: { source: "provider", providerId: provider.id, model } });
+  // The page asks for https before any save, also of an address it does not send (see the header): the providers it reads show
+  // the stub's address as an https one. Ticking an interface sends only `interfaces`, so the stored address is never touched.
+  const stubOrigin = new URL(modelStub.baseUrl).origin;
+  await page.route("**/api/providers", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, body: (await answer.text()).replaceAll(stubOrigin, "https://stub.example.test") });
+  });
+  await page.reload();
+
+  // Before: the reply goes through Messages.
+  await modelStub.reply("从原来的接口回答。");
+  const chat = await openChat(page, agentName);
+  await sendText(page, agentName, `你好 ${uniq(4)}`);
+  await expectStored(chat, "从原来的接口回答。");
+  const [before] = await modelStub.waitForCalls(1);
+  expect([before.path, before.body.model]).toEqual(["/v1/messages", model]);
+
+  // Every save of the form, as sent.
+  const patches = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH" && request.url().endsWith(`/api/providers/${provider.id}`)) patches.push(request.postDataJSON());
+  });
+  const section = await openProviders(page);
+  await providerRow(section, name).getByRole("button", { name: "编辑" }).click();
+  const form = editForm(page);
+  const modelRow = form.getByRole("list", { name: "模型列表" }).getByRole("listitem").filter({ hasText: model });
+  await expect(modelRow.locator(".model-route")).toHaveText("Anthropic Messages（原来的接口）");
+  await expect(form.getByLabel("地址", { exact: true })).toHaveValue("https://stub.example.test");
+  await tickByHand(form);
+  await holdsWidths(page);
+  await form.getByRole("button", { name: "保存", exact: true }).click();
+
+  // The question: the Agent, its model, from Messages to Chat; nothing is saved yet.
+  const question = page.getByRole("dialog", { name: "确认保存" });
+  await expect(question).toContainText(`${agentName}（${model}）：Anthropic Messages · `);
+  await expect(question).toContainText("→ OpenAI Chat Completions");
+  await expect(question).toContainText("确定保存吗？");
+  await holdsWidths(page);
+  await capture(page, "settings-providers-route-change");
+  expect(patches).toEqual([{ interfaces: ["openai_chat", "anthropic"] }]);
+  await question.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(question).toBeHidden();
+  await expect(toast(page, "供应商已保存")).toBeVisible();
+  expect(patches).toEqual([{ interfaces: ["openai_chat", "anthropic"] }, { interfaces: ["openai_chat", "anthropic"], confirm: true }]);
+  await expect(providerRow(section, name)).toContainText("OpenAI Chat Completions、Anthropic Messages · ");
+
+  // After: the GPT model goes through Chat (its family's interface), the Agent unchanged.
+  await modelStub.reply("从新的接口回答。");
+  await openChat(page, agentName);
+  await sendText(page, agentName, `再说一句 ${uniq(4)}`);
+  await expectStored(chatPane(page, agentName), "从新的接口回答。");
+  const [, after] = await modelStub.waitForCalls(2);
+  expect([after.path, after.body.model]).toEqual(["/v1/chat/completions", model]);
 });

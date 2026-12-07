@@ -13,9 +13,12 @@ import { exactTs } from "../src/memory/write.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway, type ScriptedGateway } from "./helpers/models.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands lane B, fix round 3: the controller's rulings 1–3 and 5 on X's report run (its post's access check, the count of late reports,
@@ -219,7 +222,7 @@ describe("ruling 3: every report knows what it covers", () => {
     await db.tx(async (t) => {
       await lockConversation(t, e.s!);
       await insertMessage(t, e.s!, b.id, "text", { text: "旧事：周日也行。" }, "old-b");
-      await t.query("update errands set initiator_owed = 'late' where id = $1", [e.errand.id]);
+      await setOwed(t, e.errand.id, "initiator", "late");
     });
     // A new thread on the pair opens in the same S (its own opening), and stops the old one listening.
     const f = await seedErrand(app, { a, b, x: e.x, y: e.y, state: "open" });
@@ -249,7 +252,7 @@ describe("ruling 3: every report knows what it covers", () => {
     r.gateway.reply("对方发了周日的路线图。");
     expect(await r.worker.runOnce()).toBe(true);
     const data = reportData(r.gateway.calls.at(-1)!);
-    expect(data.thread).toEqual([{ from: "their_owner", caption: "这是周日的路线图" }]);
+    expect(data.thread).toEqual([{ from: "their_owner", caption: "这是周日的路线图", files: 1 }]);
     expect(r.gateway.calls.at(-1)!.system).not.toContain("route-secret-name");
     expect(await reportsOf(e.errand.id)).toEqual([
       [1, "final"],

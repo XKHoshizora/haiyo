@@ -228,7 +228,7 @@ describe("the site's small calls for an Agent without a model of its own (§2.7)
     await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, $3)", [spent.id, today(), app.deps.config.memory.judgePerOwnerDay]);
     const p = (await db.query<{ persona: string; v: number }>("select persona, persona_version as v from agents where principal_id = $1", [other.id])).rows[0]!;
     const asked = judge.calls.length;
-    await runPersonaAid({ db, config: app.deps.config, judge, conversations: app.deps.conversations, log: app.log }, { id: other.id, ownerId: spent.id, persona: p.persona, personaVersion: p.v }, new AbortController().signal);
+    await runPersonaAid({ db, config: app.deps.config, judge, conversations: app.deps.conversations, log: app.log }, { id: other.id, ownerId: spent.id, persona: p.persona, personaVersion: p.v, names: { agent: "", owner: "" } }, new AbortController().signal);
     expect(judge.calls.length).toBe(asked);
     expect(
       (await db.query("select 1 from messages where conversation_id = $1 and kind = 'system' and body ->> 'event' = 'persona_fact'", [other.conversationId])).rowCount,

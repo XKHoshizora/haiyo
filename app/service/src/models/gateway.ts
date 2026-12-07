@@ -21,7 +21,8 @@ import {
 import type { Protocol, ReasoningLevel } from "../config.ts";
 import { AppError } from "../errors.ts";
 import { hasVisibleText } from "../schemas.ts";
-import { guardedFetch } from "../providers/guard.ts";
+import { addressNotAllowed, guardedFetch } from "../providers/guard.ts";
+import { keyMaySend } from "../providers/interfaces.ts";
 import { createProviderProbe, keyRefused, PROBE_GUARD, ProviderCallError, type ProviderCallCode } from "../providers/probe.ts";
 import type { Slots } from "../slots.ts";
 import { ChatReasoningTap, ThinkTags } from "./chat-reasoning.ts";
@@ -100,6 +101,13 @@ export interface ModelCall {
   /** Used as the SDK provider's `baseURL` as it is: each protocol appends its own path (README, "Calling a model"). */
   baseUrl: string;
   apiKey: string;
+  /**
+   * A provider model's call: the origins its saved key was entered for (design 2026-12-04 §2, §12). Every request of the call is
+   * held to them on its final url as it is dispatched (providers/interfaces.ts `keyMaySend`): one on another origin is refused
+   * `address_not_allowed` and nothing is sent. (No redirect is ever followed: providers/guard.ts.) Absent (a site model: the
+   * operator's key): not held to any.
+   */
+  keyOrigins?: readonly string[];
   model: string;
   /** Empty: no system text is sent. */
   system: string;
@@ -204,10 +212,11 @@ export interface ModelGateway {
 
 /**
  * The codes a model call fails with: those of a provider call (the address guard's, the provider's refusal, the rest),
- * and `thinking_exhausted`: the model stopped at its output limit having only thought — no answer, though reasoning
- * came or reasoning tokens were reported.
+ * `thinking_exhausted`: the model stopped at its output limit having only thought — no answer, though reasoning came or
+ * reasoning tokens were reported; and `model_refused`: the provider will not serve this model on the interface it was
+ * called through (`interfaceRefusal`) — permanent, never retried, not passing.
  */
-export type ModelErrorCode = ProviderCallCode | "thinking_exhausted";
+export type ModelErrorCode = ProviderCallCode | "thinking_exhausted" | "model_refused";
 
 /**
  * THE rule of a model call that failed for a reason that clears by itself (a transient failure): the provider could not
@@ -229,6 +238,7 @@ const MESSAGES: Readonly<Record<ModelErrorCode, string>> = {
   provider_unavailable: "The model provider could not be reached or did not answer properly.",
   address_not_allowed: "The model provider's address is not allowed.",
   thinking_exhausted: "The model used its whole output limit thinking and gave no answer.",
+  model_refused: "The model provider does not serve this model on the interface it was called through.",
 };
 
 /**
@@ -414,6 +424,124 @@ function refuses(err: unknown, field: OptionalField): boolean {
   return false;
 }
 
+/** The codes that say the model is not served here (design 2026-12-04-provider-endpoints §7). */
+const REFUSAL_CODES: ReadonlySet<string> = new Set(["model_not_supported", "model_not_found", "unsupported_model", "model_not_available"]);
+/** Words that say the model is not served here, read only in a body with no code (§7). */
+const NOT_ON_INTERFACE =
+  /model_not_supported|model_not_found|unsupported_model|无可用渠道|(?:model|模型).{0,120}?(?:not supported|does not support|unsupported|not available|not found|does not exist|only supported|不支持|不存在|不可用)|(?:not supported|does not support|unsupported|不支持).{0,120}?(?:model|模型)/i;
+/** A body that speaks of what was sent (an image, a file…): the request is refused, not the model (§7). */
+const MEDIA_WORDS = /image|vision|pdf|audio|video|file|attachment|图片|文件/i;
+/** Statuses whose meaning is their own, whatever their body says: a key refused, a timeout, too many requests. */
+const OWN_MEANING: ReadonlySet<number> = new Set([401, 403, 408, 429]);
+/** The code the measured Responses refusal carries beside its `error.type: "model_not_supported"` (2026-12-04). */
+const MEASURED_CODE = "2020";
+/** Words that reject something. */
+const REJECTING = String.raw`not supported|does not support|doesn't support|unsupported|not allowed|not available|not enabled|cannot|can't|invalid|不支持|不可用|无效`;
+/**
+ * Words rejecting an optional field (`NAMES`), within one sentence: "This model does not support tools", "tool_choice is
+ * not supported", "Unsupported parameters for this model:\n- tools". A sentence ends at `.`, `。`, `!` or `！`; a line
+ * break does not (a list of what was rejected goes on its own lines). A body refusing by its words that says so is about
+ * the field, not the model; one that merely names the field ("Tools are available on Chat") is not.
+ */
+const FIELD_REJECTED: readonly RegExp[] = Object.values(NAMES).map(
+  (name) => new RegExp(String.raw`(?:${REJECTING})[^.。!！]{0,60}?(?:${name.source})|(?:${name.source})[^.。!！]{0,60}?(?:${REJECTING})`, "i"),
+);
+/** What comes just before an occurrence of a plain-word model id that names the model: "model m", "模型：vision", "model `m`". */
+const MODEL_BEFORE = /(?:model|模型)\s*[:：]?\s*["'`“‘「]?$/i;
+const OPENING = new Set(['"', "'", "`", "“", "‘", "「", "(", "（", "["]);
+const CLOSING = new Set(['"', "'", "`", "”", "’", "」", ")", "）", "]"]);
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * A character that continues a word or id written next to it: a letter, digit, `_` or `-` — but not one of a script
+ * written without spaces between words (Chinese, Japanese, Korean), which may stand right against an id: "模型<id>不存在".
+ */
+const ID_CHAR = String.raw`(?:(?![\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}])[\p{L}\p{N}_\-])`;
+
+/**
+ * `message` with the occurrences of `model` that name the model taken out: whole ids only (not inside a longer word or
+ * id: `ID_CHAR`, or a `.` joining one); and when the id is a plain word ("m", "vision") that the message may use as a
+ * word, only where it is quoted or follows "model" / "模型" — so "vision input" keeps its media word.
+ */
+function withoutModel(message: string, model: string): string {
+  if (model === "") return message;
+  const plain = /^\p{L}+$/u.test(model);
+  const whole = new RegExp(String.raw`(?<!${ID_CHAR}|\.)${escapeRegExp(model)}(?!${ID_CHAR}|\.${ID_CHAR})`, "gu");
+  return message.replace(whole, (found: string, at: number) => {
+    const names =
+      !plain || MODEL_BEFORE.test(message.slice(Math.max(0, at - 12), at)) || (OPENING.has(message[at - 1] ?? "") && CLOSING.has(message[at + found.length] ?? ""));
+    return names ? "" : found;
+  });
+}
+
+/** What an upstream refusal is, when it is one: by its structured code, or by its text. */
+type InterfaceRefusal = { status: number; by: "code" | "text" };
+
+const record = (v: unknown): Record<string, unknown> | undefined => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
+
+/**
+ * `interfaceRefusal`'s reading (§7), looking through causes for the upstream's answer:
+ * 1. on a 4xx but 401, 403, 408 and 429, structured first: `error.code` or `code` one of `REFUSAL_CODES` → by code;
+ *    `error.type` one of them with no code beside it, or `model_not_supported` beside the measured `MEASURED_CODE` (both
+ *    measured bodies carry it there) → by code; any other `error.code` / `code` (non-empty) → not; Anthropic's
+ *    `not_found_error` → by code when its message starts `model:`, else not;
+ * 2. a body with no code, on 400, 404 or 422: its message (`error.message`, `message`, a string `error`, a body that is
+ *    a JSON string, or a body that is not JSON and not HTML), whole, with the occurrences naming the model taken out
+ *    (`withoutModel`), matching `NOT_ON_INTERFACE` and neither `TOO_LONG` nor `MEDIA_WORDS`, and not rejecting an optional
+ *    field (`FIELD_REJECTED`: that is the field's refusal, handled as always) → by text.
+ * Only read here; nothing of the body is kept.
+ */
+function refusalOf(err: unknown, model: string): InterfaceRefusal | null {
+  const seen = new Set<unknown>();
+  let answer: APICallError | undefined;
+  for (let e: unknown = err; e != null && !seen.has(e); e = (e as { cause?: unknown }).cause) {
+    seen.add(e);
+    if (APICallError.isInstance(e)) {
+      answer = e;
+      break;
+    }
+  }
+  const status = answer?.statusCode;
+  if (answer === undefined || status === undefined || status < 400 || status >= 500 || OWN_MEANING.has(status)) return null;
+  const raw = answer.responseBody ?? "";
+  let decoded: unknown;
+  let isJson = false;
+  try {
+    decoded = JSON.parse(raw);
+    isJson = true;
+  } catch {
+    // not JSON: read as text below
+  }
+  const parsed = record(decoded);
+  const error = record(parsed?.error);
+  const codes = [error?.code, parsed?.code].flatMap((c) => ((typeof c === "string" && c !== "") || typeof c === "number" ? [String(c)] : []));
+  const type = typeof error?.type === "string" ? error.type : undefined;
+  if (codes.some((c) => REFUSAL_CODES.has(c))) return { status, by: "code" };
+  if (type !== undefined && REFUSAL_CODES.has(type) && (codes.length === 0 || (type === "model_not_supported" && codes.join() === MEASURED_CODE))) {
+    return { status, by: "code" };
+  }
+  if (codes.length > 0) return null;
+  if (type === "not_found_error") return typeof error?.message === "string" && error.message.startsWith("model:") ? { status, by: "code" } : null;
+  if (status !== 400 && status !== 404 && status !== 422) return null;
+  const message = isJson
+    ? typeof decoded === "string"
+      ? decoded
+      : [error?.message, parsed?.message, parsed?.error].find((m): m is string => typeof m === "string")
+    : /^\s*</.test(raw)
+      ? undefined
+      : raw;
+  if (message === undefined) return null;
+  const text = withoutModel(message, model);
+  const refused = NOT_ON_INTERFACE.test(text) && !TOO_LONG.test(text) && !MEDIA_WORDS.test(text) && !FIELD_REJECTED.some((words) => words.test(text));
+  return refused ? { status, by: "text" } : null;
+}
+
+/**
+ * Whether `err` is the upstream saying it does not serve `model` on the interface it was called through (§7): a permanent
+ * refusal, `model_refused` — never retried, never said to pass. `refusalOf` is the rule.
+ */
+export const interfaceRefusal = (err: unknown, model: string): boolean => refusalOf(err, model) !== null;
+
 /**
  * The call's provider options: the protocol's own, with the reasoning level's merged in, per provider namespace; a
  * Responses call whose upstream refused the summary asks for none (`reasoningSummary: null`: left out, where the SDK
@@ -494,7 +622,7 @@ export function createModelGateway(options: GatewayOptions): ModelGateway {
   const probe = createProviderProbe(guardedFetch({ ...guard, ...PROBE_GUARD }));
   const refusals = new Refusals();
   return {
-    stream: (call) => streamCall(call, silenceAllowed(call), refusals),
+    stream: (call) => streamCall(call, keyBound(silenceAllowed(call), call.keyOrigins), refusals),
     async listModels(p) {
       try {
         return await probe.listModels(p);
@@ -503,6 +631,20 @@ export function createModelGateway(options: GatewayOptions): ModelGateway {
       }
     },
   };
+}
+
+/**
+ * `fetch` with every request held to `keyOrigins` (`ModelCall.keyOrigins`) on its final url, the one it is dispatched to: a url on
+ * no origin the key was entered for is refused `address_not_allowed` (the guard's refusal) before anything is sent. The innermost
+ * wrapper, so what any wrapper above it did to the request is what is checked. `keyOrigins` absent: `fetch` itself.
+ */
+function keyBound(fetch: typeof globalThis.fetch, keyOrigins: readonly string[] | undefined): typeof globalThis.fetch {
+  if (keyOrigins === undefined) return fetch;
+  return ((input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!keyMaySend(url, keyOrigins)) return Promise.reject(addressNotAllowed());
+    return fetch(input, init);
+  }) as typeof globalThis.fetch;
 }
 
 /** The SDK's model for the call's protocol, at `baseUrl` as it is, with the key, every request through the guard. */
@@ -772,7 +914,11 @@ const sendsReplay = (call: ModelCall, sent: readonly OptionalField[], lowered: b
  * call with an input), having reasoned — reasoning came, or the upstream reported reasoning tokens — ends
  * `thinking_exhausted`, with the usage it reported, instead of finishing.
  *
- * First of all, a request that sent an earlier reply's tool use in its own form (`sendsReplay`) and was answered 400 or
+ * Before anything else, an upstream that does not serve the model on this interface (`interfaceRefusal`) ends the call
+ * `model_refused` at once, after that one request: nothing is lowered, left out or remembered — but words rejecting an
+ * optional field (`FIELD_REJECTED`) are about that field, and handled as they always were.
+ *
+ * Next, a request that sent an earlier reply's tool use in its own form (`sendsReplay`) and was answered 400 or
  * 422 before anything came back is made once more with that replay lowered (`replay_lowered`, counted by the caller):
  * that is the request the conversation makes with no replay, and it gets all of the above as any call does — its own
  * refusal of a field included. Nothing is remembered of the first one, nor is any field taken for refused by it.
@@ -812,6 +958,10 @@ async function* streamCall(call: ModelCall, fetch: typeof globalThis.fetch, refu
         }
         return;
       } catch (err) {
+        // A permanent refusal of the model on this interface is thrown at once: no lowering, no field drop (§7). One rule,
+        // `refusalOf`: words rejecting an optional field are that field's refusal, handled as always.
+        const refusal = call.signal.aborted ? null : refusalOf(err, call.model);
+        if (refusal !== null) throw new ModelError("model_refused", refusal.status);
         if (native && !started && !call.signal.aborted && rejected(err)) {
           lowered = true;
           yield { type: "replay_lowered" };

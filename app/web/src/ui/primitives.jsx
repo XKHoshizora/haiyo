@@ -134,10 +134,10 @@ export function IdentityLine({ id, showOwner = true, extra }) {
 }
 
 const NOTICE_ICON = { info: Info, warn: CircleAlert, ok: CircleCheck, pause: CirclePause };
-export function Notice({ tone = "info", children, action }) {
+export function Notice({ tone = "info", children, action, ref }) {
   const Icon = NOTICE_ICON[tone] || Info;
   return (
-    <div className={`notice notice-${tone}`} role={tone === "warn" ? "alert" : "status"}>
+    <div ref={ref} className={`notice notice-${tone}`} role={tone === "warn" ? "alert" : "status"}>
       <Icon size={18} aria-hidden="true" />
       <div className="notice-body">{children}</div>
       {action}
@@ -147,7 +147,7 @@ export function Notice({ tone = "info", children, action }) {
 
 export function Btn({ variant = "ghost", small, reason, className = "", children, ref, ...rest }) {
   return (
-    <button ref={ref} type="button" className={`btn btn-${variant} ${small ? "btn-sm" : ""} ${className}`} title={rest.disabled ? reason : undefined} {...rest}>
+    <button ref={ref} type="button" className={`btn btn-${variant} ${small ? "btn-sm" : ""} ${className}`} title={rest.disabled || rest["aria-disabled"] ? reason : undefined} {...rest}>
       {children}
     </button>
   );

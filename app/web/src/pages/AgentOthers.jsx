@@ -1,7 +1,7 @@
 // The 「别人」 tab of an Agent's page (plan A11b; design §1): who may add it (the one question), the people in, the requests waiting, and
 // 「它和别人的对话」. Step 0 mounts it (Agents.jsx, while the site's Agent social switch is on and the Agent is live). Nothing here is drawn
 // or asked while the switch is off; a save that would end accesses is asked first (`dryRun`) and says how many.
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
 import { socialErrorText } from "../data/errorTexts.js";
@@ -30,6 +30,10 @@ const groupsUnchanged = (name) => `这不改变谁能在群里 @ ${name}，那�
 const PICKED_LABEL = "只让其中几位好友";
 
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+/** The form's value of what the service holds. */
+const formOf = (res) => ({ policy: res.policy, picked: res.picked, picks: res.picks });
+/** Whether the form says something other than what the service holds (what 保存 would change). */
+const edited = (form, held) => form.policy !== held.policy || form.picked !== held.picked || !sameSet(form.picks, held.picks);
 
 /** @param {{agent: {id: string, name: string}}} props */
 export function AgentOthersTab({ agent }) {
@@ -44,7 +48,12 @@ export function AgentOthersTab({ agent }) {
   const [ask, setAsk] = useState(null);
   const stamp = state.agentContacts;
 
-  // Loaded when the tab opens, and again whenever the `social` fetch brought something new (a request came, a row ended).
+  /** The service's value the form was last set from (or compared against): an unedited form follows the next one. */
+  const heldRef = useRef(null);
+
+  // Loaded when the tab opens, and again whenever the `social` fetch brought something new (a request came, a row ended). The tab is
+  // keyed by the Agent (Agents.jsx), so another Agent's page starts from its own setting. A form the owner has not edited follows the
+  // service's new value; one they have edited stays theirs (review #5 of lane friends-default).
   useEffect(() => {
     if (!on) return undefined;
     let alive = true;
@@ -52,8 +61,10 @@ export function AgentOthersTab({ agent }) {
       .getAgentContacts(agent.id)
       .then((res) => {
         if (!alive) return;
+        const prev = heldRef.current;
+        heldRef.current = res;
         setHeld(res);
-        setForm((was) => was ?? { policy: res.policy, picked: res.picked, picks: res.picks });
+        setForm((was) => (was === null || !prev || !edited(was, prev) ? formOf(res) : was));
       })
       .catch(() => alive && setHeld((was) => was ?? "failed"));
     return () => {
@@ -73,7 +84,7 @@ export function AgentOthersTab({ agent }) {
   if (held === null || form === null) return <p className="muted">正在读取…</p>;
   if (held === "failed") return <Notice tone="warn">暂时读不到这些内容，请稍后再试。</Notice>;
 
-  const changed = form.policy !== held.policy || form.picked !== held.picked || !sameSet(form.picks, held.picks);
+  const changed = edited(form, held);
   const body = (dryRun) => ({
     policy: form.policy,
     picked: form.policy === "contacts" && form.picked,
@@ -83,8 +94,9 @@ export function AgentOthersTab({ agent }) {
   const reload = async () => {
     try {
       const res = await actions.getAgentContacts(agent.id);
+      heldRef.current = res;
       setHeld(res);
-      setForm({ policy: res.policy, picked: res.picked, picks: res.picks });
+      setForm(formOf(res));
     } catch {
       // (what is held stays; the next `social` push loads it again)
     }

@@ -6,15 +6,16 @@ import { createErrands } from "../src/errands/service.ts";
 import type { ErrandRow } from "../src/errands/types.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand } from "./helpers/errands.ts";
+import { CLAMPED, seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { setOwnerLimit } from "./helpers/others.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
  * Errands, lane A, A5 (docs/design/2026-11-28-errands-plan.md; v2 §4; T11, T12; X9): the per-asker numbers. Per asking owner A, per target
- * owner B, per site day: admitted `answer` runs of A's errands on B's Agents (8), and what B's side of A's errands settled, against
- * `askerTurnShare` (0.85) of ⌊N × askerShare⌋ for an answer and the whole of it for a report (N: B's own number, else 300).
+ * owner B, per site day: what B's side of A's errands settled, against `askerTurnShare` (0.85) of ⌊N × askerShare⌋ for an answer and the
+ * whole of it for a report (N: B's own number, else 300). (I3's flip removed the count of answers, `askerTurnsPerDay` 8 → `asker_turns`:
+ * no number of answers refuses anything now, clamped or lifted — "the turns" below says so.)
  */
 const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
 const config = (): Pick<Config, "errands" | "others" | "siteTimezone"> => app.deps.config;
@@ -58,22 +59,24 @@ beforeEach(async () => {
 });
 
 describe("askerAdmissible: the turns", () => {
-  test("7 admitted answer runs today → ok; 8 → asker_turns", async () => {
-    for (let i = 0; i < 7; i++) await yRun();
+  test("no count of answers refuses (askerTurnsPerDay removed): 8, then 41 admitted answer runs today → ok, clamped or lifted", async () => {
+    for (let i = 0; i < 8; i++) await yRun();
     expect(await admit()).toBe("ok");
-    await yRun();
-    expect(await admit()).toBe("asker_turns");
+    for (let i = 0; i < 33; i++) await yRun();
+    expect(await admit()).toBe("ok");
+    expect(await db.tx((t) => askerAdmissible(t, config(), errand, new Date(), { built: CLAMPED }))).toBe("ok");
   });
 
-  test("yesterday's thread counts today's turns only; turns of every thread of A's on B's Agents count together", async () => {
-    for (let i = 0; i < 12; i++) await yRun({ at: yesterday() });
-    for (let i = 0; i < 4; i++) await yRun();
+  test("yesterday's points are not today's; the points of every thread of A's on B's Agents count together", async () => {
+    await yRun({ at: yesterday(), micro: 120n * POINT });
+    await yRun({ micro: 100n * POINT });
     // A second thread of A's toward another of B's Agents, today.
     const other = (await seedErrand(app, { a, b, state: "open" })).errand;
-    for (let i = 0; i < 3; i++) await yRun({ e: other, conversation: (await db.query<{ c: string }>("select conversation_id as c from errands where id = $1", [other.id])).rows[0]!.c });
+    const sOther = (await db.query<{ c: string }>("select conversation_id as c from errands where id = $1", [other.id])).rows[0]!.c;
+    await yRun({ e: other, conversation: sOther, micro: 27n * POINT });
     expect(await admit()).toBe("ok");
-    await yRun();
-    expect(await admit()).toBe("asker_turns");
+    await yRun({ e: other, conversation: sOther, micro: 500_000n });
+    expect(await admit()).toBe("asker_share");
   });
 
   test("A's ordinary chat with Y counts toward neither number", async () => {
@@ -123,16 +126,17 @@ describe("askerAdmissible: the points", () => {
     expect(await admit()).toBe("ok");
   });
 
-  test("a report is not refused by the turns", async () => {
+  test("a report is refused only at the whole share: answers' threshold reached, a report is still admitted", async () => {
     for (let i = 0; i < 8; i++) await yRun();
-    expect(await admit()).toBe("asker_turns");
+    await yRun({ micro: 130n * POINT });
+    expect(await admit()).toBe("asker_share");
     expect(await admit("report")).toBe("ok");
   });
 
   test("the service's seam passes `o` on: a report through `createErrands` is a report", async () => {
     const errands = createErrands({ db, judge: null, config: app.deps.config, log: { info: () => {}, error: () => {} } });
-    for (let i = 0; i < 8; i++) await yRun();
-    expect(await db.tx((t) => errands.askerAdmissible(t, config(), errand, new Date()))).toBe("asker_turns");
+    await yRun({ micro: 130n * POINT });
+    expect(await db.tx((t) => errands.askerAdmissible(t, config(), errand, new Date()))).toBe("asker_share");
     expect(await db.tx((t) => errands.askerAdmissible(t, config(), errand, new Date(), { kind: "report" }))).toBe("ok");
   });
 });

@@ -1,9 +1,11 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { appendDirectNotice, ensureDirect } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
+import type { Built } from "../errands/basis.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { handleOf, type PublicPrincipal } from "../principals/store.ts";
-import { endGrants } from "./agent-contacts.ts";
+import { endUnreachable } from "../errands/person-reach.ts";
+import { endGrants, withPersonEndings } from "./agent-contacts.ts";
 import { lockPair, orderedPair } from "./pair.ts";
 import { areFriends, blockBetween } from "./relations.ts";
 
@@ -151,6 +153,9 @@ export async function unfriend(
   t: Tx,
   actor: string,
   other: string,
+  built?: Built,
+  /** Whether person errands are looked for (errands/person-reach.ts `personEndingsOn`; the route passes the configuration's). */
+  people = true,
 ): Promise<Outcome<{ conversationId: string | null; notices: StoredMessage[]; ended: EndedRuns & { errands?: string[] } }>> {
   await lockPair(t, actor, other);
   const [lo, hi] = orderedPair(actor, other);
@@ -174,13 +179,20 @@ export async function unfriend(
   const grants = [...byAgent].map(([agentId, subjectIds]) => ({ agentId, subjectIds }));
   // No group run is touched (A-5 review m8). The unfriend is the actor's act (errands: for the other owner's errands the ending is the
   // other side's — they read `unavailable`; the actor's own read `declined`), and the errands it ended go back for `AfterCommit`.
-  const done = grants.length === 0 ? null : await endGrants(t, { grants }, "left", { groups: false, actor });
-  const ended: EndedRuns & { errands?: string[] } = {
-    cancelled: done?.cancelled ?? [],
-    running: done?.running ?? [],
-    ...(done?.idle?.length ? { idle: done.idle } : {}),
-    ...(done?.errands?.length ? { errands: done.errands } : {}),
-  };
+  // (P3 fix round 1, I: the person errands between the two are locked inside `endGrants`, after the Agents' rows and before any run row —
+  // `persons`; without grants `endUnreachable` takes each errand's row before its runs on its own.)
+  const done = grants.length === 0 ? null : await endGrants(t, { grants }, "left", { groups: false, actor, ...(built ? { built } : {}), ...(people ? { persons: [actor, other] as const } : {}) });
+  // An errand to a person (P2, N9): the friendship was its ground — A's live errand to the other ends at once, after the grants (the lock
+  // order; errands/person-reach.ts), whether or not any contact row existed.
+  const ended: EndedRuns & { errands?: string[] } = withPersonEndings(
+    {
+      cancelled: done?.cancelled ?? [],
+      running: done?.running ?? [],
+      ...(done?.idle?.length ? { idle: done.idle } : {}),
+      ...(done?.errands?.length ? { errands: done.errands } : {}),
+    },
+    await endUnreachable(t, actor, other, people),
+  );
   return { ok: true, conversationId: notice?.conversationId ?? null, notices: notice ? [notice] : [], ended };
 }
 

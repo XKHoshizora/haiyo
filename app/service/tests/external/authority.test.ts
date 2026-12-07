@@ -24,7 +24,7 @@ import {
 import { groupRunState, type Caller, type TriggeredBy } from "../../src/agents/runs.ts";
 
 /**
- * External Agents, task S3, fix round 2 (the root shape: one row per asked sequence, migration 083): THE evaluator (`partition`) and what
+ * External Agents, task S3, fix round 2 (the root shape: one row per asked sequence, migration 100): THE evaluator (`partition`) and what
  * is decided through it — a fresh call (`decideCall`), a 重试 (`retryAsks`) — as pure functions; the interjection's row; `canReply`, the
  * standing handed in, the `replying` state (§2.5). Each rule here has a one-line mutation named in the S3 report that turns a test of this
  * file or of authority-runs.test.ts red. The integration file holds runs.ts and the writer to them through the database.
@@ -58,9 +58,9 @@ const split = (asks: Ask[], s: ExternalStanding) => {
   return { run: seqsOf(p.run), wait: seqsOf(p.wait) };
 };
 
-describe("the kinds: one per row, the same list as migration 083's check", () => {
+describe("the kinds: one per row, the same list as migration 100's check", () => {
   it("ASK_KINDS is exactly the kinds external_run_asks admits", () => {
-    const sql = readFileSync(new URL("../../migrations/083_external_run_asks.sql", import.meta.url), "utf8");
+    const sql = readFileSync(new URL("../../migrations/100_external_run_asks.sql", import.meta.url), "utf8");
     const listed = /kind text not null check \(kind in \(([^)]*)\)\)/.exec(sql)![1]!.split(",").map((k) => k.trim().replace(/'/g, ""));
     expect([...ASK_KINDS].sort()).toEqual(listed.sort());
   });
@@ -150,9 +150,9 @@ describe("the interjection's replacement (item 1)", () => {
   });
 });
 
-describe("migration 083 owns only its own objects (item 7)", () => {
+describe("migration 100 owns only its own objects (item 7)", () => {
   it("its Up alters no other table, and its Down drops exactly what its Up created — never agent_runs.offered_at", () => {
-    const sql = readFileSync(new URL("../../migrations/083_external_run_asks.sql", import.meta.url), "utf8");
+    const sql = readFileSync(new URL("../../migrations/100_external_run_asks.sql", import.meta.url), "utf8");
     const [up, down] = sql.split("-- Down Migration");
     const code = (s: string) => s.replace(/--.*$/gm, "");
     expect(code(up!)).not.toMatch(/alter table/i);

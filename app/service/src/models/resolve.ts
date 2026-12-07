@@ -1,7 +1,9 @@
 import type { AgentRow } from "../agents/store.ts";
 import { REASONING_LEVELS, type Config, type ReasoningAllowance, type ReasoningLevel, type SiteModel } from "../config.ts";
 import type { Queryable } from "../db.ts";
-import { listProviders, loadProviderForCall } from "../providers/store.ts";
+import { KeyUnreadableError } from "../providers/crypto.ts";
+import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis, type RoutableModel } from "../providers/interfaces.ts";
+import { listProviders, loadProviderForCall, providerInterfaces, toolsOf } from "../providers/store.ts";
 import type { ModelCall } from "./gateway.ts";
 
 /** An Agent's model, ready to call: where and how, what it can take, and (site models) what it costs. */
@@ -27,6 +29,12 @@ export interface Resolved {
   /** Provider models only (always set for them): the `providers` row the model is on — what its learned ratio is kept under (metering/tokens.ts `ratioKey`). */
   providerId?: string;
   /**
+   * Provider models only (always set for them): the interface the model is called through (providers/interfaces.ts `modelRoute`;
+   * `call.protocol` is the same), and why. What was learned of it and its ratio are kept by it (design §8).
+   */
+  via?: ModelCall["protocol"];
+  basis?: RouteBasis;
+  /**
    * Whether its replies may be offered tools (agents/port-impl.ts `begin`): a site model's `tools` (configuration, the
    * operator's); a provider model's unless its entry says `tools: false` (absent: not known yet — offered until a reply
    * finds it unable, `markToolsOff`).
@@ -50,9 +58,38 @@ function siteCallable(config: Pick<Config, "siteModels">, id: string): { site: S
 const listedOn = <M extends { name: string }>(models: readonly M[], name: string): M | undefined => models.find((m) => m.name === name);
 
 /**
+ * The interface a listed provider model is called through, why, and that interface's effective address (design §2, §3:
+ * providers/interfaces.ts `modelRoute`, `effectiveBaseUrl`); null when it cannot be called through any (`unavailable`:
+ * declared only on interfaces the provider does not have, or not on an address that listed it). The one statement of a
+ * provider model's route, for `resolveModel`, `modelsUsable` and agents/store.ts `assertModelChoice`.
+ */
+export function providerRoute(model: RoutableModel, interfaces: ProviderInterfaces): { via: ModelCall["protocol"]; basis: RouteBasis; baseUrl: string } | null {
+  const route = modelRoute(model, interfaces);
+  if (route.via === undefined) return null;
+  const endpoint = interfaces.endpoints.find((e) => e.protocol === route.via)!;
+  return { via: route.via, basis: route.basis, baseUrl: effectiveBaseUrl(interfaces.baseUrl, interfaces.baseAsTyped, route.via, endpoint.baseUrl) };
+}
+
+/**
+ * The saved key was not entered for the origin of the address a model would be called at (design §2, §12: interfaces.ts
+ * `keyMaySend`), so nothing is called. A `KeyUnreadableError` too: every caller that cannot open a key already stops there
+ * and calls nothing, and its owner's way out is the same — save the key again (for that address). A reply ends
+ * `address_not_allowed` (agents/port-impl.ts), an owner call (a persona draft, a memory call) is refused 400 `address_not_allowed`
+ * (metering/owner-call.ts). Says nothing of the key or the address.
+ */
+export class KeyOriginError extends KeyUnreadableError {
+  constructor() {
+    super();
+    this.name = "KeyOriginError";
+    this.message = "the provider's saved key was not entered for the origin of the address the model is called at: it is not sent there";
+  }
+}
+
+/**
  * Whether each of `models` (models of `ownerId`'s Agents) is there to call, by what `resolveModel` needs besides opening
- * the key (`siteCallable`, `listedOn`): a site model still configured with its key variable set, a model still on the
- * list of a provider of the owner's. False with no model chosen: nothing can be called, as `resolveModel` finds too. The
+ * the key (`siteCallable`, `listedOn`, `providerRoute`): a site model still configured with its key variable set, a model
+ * still on the list of a provider of the owner's and routed to one of its interfaces (an unavailable one is not: design §3).
+ * False with no model chosen: nothing can be called, as `resolveModel` finds too. The
  * owner's view of an Agent (`modelUsable`), whether its failed replies may be tried again (runs.ts `retryable`) and
  * whether it is offered for a reply nobody asked for (proactive/candidates.ts); a reply on a model that is not fails
  * `model_gone`. A provider's saved key that cannot be opened is not looked at (no key is opened here): such an Agent says
@@ -60,17 +97,49 @@ const listedOn = <M extends { name: string }>(models: readonly M[], name: string
  * any model is a provider's.
  */
 export async function modelsUsable(q: Queryable, config: Pick<Config, "siteModels">, ownerId: string, models: ReadonlyArray<AgentRow["model"]>): Promise<boolean[]> {
-  const providers = models.some((m) => m?.source === "provider") ? await listProviders(q, ownerId) : [];
-  return models.map((m) => {
-    if (m === null) return false;
-    if (m.source === "site") return siteCallable(config, m.id) !== null;
-    return providers.some((p) => p.id === m.providerId && listedOn(p.models, m.model) !== undefined);
-  });
+  return (await modelRoutes(q, config, ownerId, models)).map((route) => route !== null);
 }
 
 /** `modelsUsable` of one Agent's model. */
 export async function modelUsable(q: Queryable, config: Pick<Config, "siteModels">, agent: Pick<AgentRow, "model" | "ownerId">): Promise<boolean> {
   return (await modelsUsable(q, config, agent.ownerId, [agent.model]))[0]!;
+}
+
+/** The upstream a site model is called at (`ModelCall.upstreamId`). */
+const siteUpstream = (id: string): string => `site:${id}`;
+/** The upstream a provider model is called at: its provider, its interface and that interface's address (design §8). */
+const providerUpstream = (providerId: string, via: ModelCall["protocol"], baseUrl: string): string => `provider:${providerId}:${via}@${baseUrl}`;
+
+/**
+ * A call's route: the upstream it goes to (`upstreamId`: the site model, or the provider, the interface and its address), the
+ * protocol and the model's name there. What a run records when it is admitted (metering/admit.ts `admitRun`, `agent_runs.route`),
+ * so that a run whose model the upstream refused on that route (`model_refused`, design §7) is tried again only on another one
+ * (agents/runs.ts `retryable`, `retryRun`). Holds no key and no secret.
+ */
+export const routeOf = (call: Pick<ModelCall, "upstreamId" | "protocol" | "model">): string => `${call.upstreamId ?? ""} ${call.protocol} ${call.model}`;
+
+/**
+ * Each of `models`' route as `resolveModel` would call it (`routeOf`), read as `modelsUsable` reads it — without opening any key;
+ * null for one that is not there to call (`modelsUsable` false). One read of the owner's providers when any model is a provider's.
+ */
+export async function modelRoutes(q: Queryable, config: Pick<Config, "siteModels">, ownerId: string, models: ReadonlyArray<AgentRow["model"]>): Promise<Array<string | null>> {
+  const providers = models.some((m) => m?.source === "provider") ? await listProviders(q, ownerId) : [];
+  return models.map((m) => {
+    if (m === null) return null;
+    if (m.source === "site") {
+      const site = siteCallable(config, m.id)?.site;
+      return site ? routeOf({ upstreamId: siteUpstream(site.id), protocol: site.protocol, model: site.model }) : null;
+    }
+    const provider = providers.find((p) => p.id === m.providerId);
+    const listed = provider ? listedOn(provider.models, m.model) : undefined;
+    const route = provider && listed ? providerRoute(listed, providerInterfaces(provider)) : null;
+    return route ? routeOf({ upstreamId: providerUpstream(m.providerId, route.via, route.baseUrl), protocol: route.via, model: listed!.name }) : null;
+  });
+}
+
+/** `modelRoutes` of one Agent's model. */
+export async function modelRouteOf(q: Queryable, config: Pick<Config, "siteModels">, agent: Pick<AgentRow, "model" | "ownerId">): Promise<string | null> {
+  return (await modelRoutes(q, config, agent.ownerId, [agent.model]))[0]!;
 }
 
 /**
@@ -118,14 +187,18 @@ export function outputLimit(replyLimit: number, contextTokens: number, level: Re
  * The Agent's model (or, for a persona draft, the model its owner chose) as something to call, or null when there is
  * none to call: no model chosen, a site model that is
  * no longer configured or whose key variable is unset, a provider that is not (or no longer) the owner's, or a model
- * no longer on its list. A site model's upstream key is read from `process.env[apiKeyEnv]` now (configuration never
+ * no longer on its list or that no interface of its provider can call (`providerRoute`: unavailable). A provider model is
+ * called through the interface `providerRoute` gives it (`via`), at that interface's effective address, and its levels
+ * are those `via` sends. A site model's upstream key is read from `process.env[apiKeyEnv]` now (configuration never
  * holds it); a provider's key is opened from the database (`loadProviderForCall`, which throws `KeyUnreadableError`
- * when `PROVIDER_KEY_SECRET` changed). Site and provider models share everything after this.
+ * when `PROVIDER_KEY_SECRET` changed — null instead when the model is not there to call anyway, `modelsUsable`: unavailable
+ * decides first), and goes only to an origin it was entered for (`KeyOriginError` otherwise).
+ * Site and provider models share everything after this.
  *
  * The call is sized for the Agent's `reasoning` level (absent, as for a persona draft: `none`): its output limit is
  * `outputLimit` at `callLevel`. It sends the thinking switch (Chat Completions only, src/models/gateway.ts) for a site
  * model whose configuration sets `thinkingSwitch`, and for a provider model its owner marked as one that reasons; and it
- * names its upstream (`site:<id>`; `provider:<id>@<baseUrl>`, so a provider's new address is a new upstream), under
+ * names its upstream (`site:<id>`; `provider:<id>:<via>@<baseUrl>`, so a provider's other interface or new address is a new upstream), under
  * which the gateway remembers what that upstream refused.
  */
 export async function resolveModel(
@@ -155,7 +228,7 @@ export async function resolveModel(
         thinkingSwitch: site.thinkingSwitch === true,
         // It lists a level other than `none` (which is no thinking level), or takes the thinking switch.
         thinks: site.reasoning.some((level) => level !== "none") || site.thinkingSwitch === true,
-        upstreamId: `site:${site.id}`,
+        upstreamId: siteUpstream(site.id),
       },
       contextTokens: site.contextTokens,
       vision: site.vision,
@@ -168,26 +241,44 @@ export async function resolveModel(
     };
   }
 
-  const provider = await loadProviderForCall(q, agent.ownerId, choice.providerId, config.providerKeySecret);
+  let provider: Awaited<ReturnType<typeof loadProviderForCall>>;
+  try {
+    provider = await loadProviderForCall(q, agent.ownerId, choice.providerId, config.providerKeySecret);
+  } catch (err) {
+    // A model there is nothing to call on is that whatever its key (design §3: unavailable everywhere, as `modelsUsable` says):
+    // read without the key, nothing to call → null; else the key's own failure stands.
+    if (err instanceof KeyUnreadableError && !(await modelsUsable(q, config, agent.ownerId, [choice]))[0]) return null;
+    throw err;
+  }
   const listed = provider ? listedOn(provider.models, choice.model) : undefined;
   if (!provider || !listed) return null;
-  // The levels it lists (every level when it lists none), `none` always among them; a model that does not reason has `none` alone.
+  // The interface it is called through and that interface's address (design §3); none: unavailable, nothing to call.
+  const route = providerRoute(listed, provider.interfaces);
+  if (route === null) return null;
+  const { via, basis, baseUrl } = route;
+  // The saved key goes only to an origin it was entered for (design §2, §12): nothing is resolved to call at an address on another,
+  // and the call carries the origins, so the gateway holds every request to them on its final url as it is sent (`keyOrigins`).
+  if (!keyMaySend(baseUrl, provider.keyOrigins)) throw new KeyOriginError();
+  // The levels it lists (every level when it lists none) as `via` sends them, `none` always among them; a model that does not
+  // reason has `none` alone.
   const lists: readonly ReasoningLevel[] | undefined = listed.reasoningLevels;
-  const reasoningAllowed: readonly ReasoningLevel[] = !listed.reasoning ? ["none"] : sendableLevels(provider.protocol, lists ?? REASONING_LEVELS);
+  const reasoningAllowed: readonly ReasoningLevel[] = !listed.reasoning ? ["none"] : sendableLevels(via, lists ?? REASONING_LEVELS);
   const reasoning = callLevel(reasoningAllowed, wanted);
   return {
     source: "provider",
     name: listed.name,
     call: {
-      protocol: provider.protocol,
-      baseUrl: provider.baseUrl,
+      protocol: via,
+      baseUrl,
       apiKey: provider.apiKey,
+      keyOrigins: provider.keyOrigins,
       model: listed.name,
       maxOutputTokens: outputLimit(config.providerDefaultMaxOutputTokens, listed.contextTokens, reasoning, config.reasoningAllowanceTokens),
       thinkingSwitch: listed.reasoning,
       thinks: listed.reasoning,
-      // Its address too: what an upstream refused is forgotten when the provider is pointed elsewhere.
-      upstreamId: `provider:${choice.providerId}@${provider.baseUrl}`,
+      // Its interface and its address too (design §8): what an upstream refused is its own on each interface, and forgotten when
+      // the provider is pointed elsewhere.
+      upstreamId: providerUpstream(choice.providerId, via, baseUrl),
     },
     contextTokens: listed.contextTokens,
     vision: listed.vision,
@@ -195,7 +286,10 @@ export async function resolveModel(
     reasoningAllowed,
     reasoning,
     providerId: choice.providerId,
-    tools: listed.tools !== false,
-    toolsUnknown: listed.tools === undefined,
+    via,
+    basis,
+    // Its owner's word, else what was learned on the interface it is called through (providers/store.ts `toolsOf`).
+    tools: toolsOf(listed, via) !== false,
+    toolsUnknown: toolsOf(listed, via) === undefined,
   };
 }

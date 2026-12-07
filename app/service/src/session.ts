@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { fromNodeHeaders } from "better-auth/node";
 import { z } from "zod";
+import { noteTimeZone } from "./accounts/zone.ts";
 import { authCall } from "./auth/auth.ts";
 import type { Queryable } from "./db.ts";
 import { AppError } from "./errors.ts";
@@ -10,6 +11,7 @@ import { memoryChoice, memoryModelUsable } from "./memory/call.ts";
 import { MEMORY_LANGUAGE_CODES } from "./memory/language.ts";
 import { getDream, getMemoryLanguage, getMemoryModel, getNewNotes } from "./memory/store.ts";
 import { handleChangeAvailableAt } from "./principals/store.ts";
+import { NOTIFICATION_DETAILS, shownNotificationDetail } from "./push/detail.ts";
 import { perPrincipalLimit } from "./limits.ts";
 
 export interface Principal {
@@ -19,6 +21,22 @@ export interface Principal {
   avatarVersion: number;
   email: string;
   sessionId: string;
+}
+
+/** The `Set-Cookie` values Better Auth answered a request's session lookup with, until its reply is sent. */
+const sessionCookies = new WeakMap<FastifyRequest, string[]>();
+
+/**
+ * Every reply carries the session cookie its request's `requirePrincipal` had re-set: a session is extended by whichever signed-in
+ * request comes first on a new day (not only `GET /api/me`), and its cookie must follow, or the browser drops it at the expiry of the
+ * sign-in. Also on an error reply (the extension has happened). Only a map lookup per reply: no statement, nothing logged.
+ * Registered before any route (app.ts).
+ */
+export function relaySessionCookies(app: FastifyInstance): void {
+  app.addHook("onSend", async (req, reply, payload) => {
+    for (const cookie of sessionCookies.get(req) ?? []) void reply.header("set-cookie", cookie);
+    return payload;
+  });
 }
 
 /**
@@ -32,7 +50,13 @@ export interface Principal {
  * Only while the site requires them (`LEGAL.required`, config.ts `LegalConfig`); off, nobody is refused for them.
  */
 export async function requirePrincipal(req: FastifyRequest, { beforeTerms = false }: { beforeTerms?: boolean } = {}): Promise<Principal> {
-  const session = await authCall(() => req.server.auth.api.getSession({ headers: fromNodeHeaders(req.headers) }));
+  const { headers, response: session } = await authCall(() =>
+    req.server.auth.api.getSession({ headers: fromNodeHeaders(req.headers), returnHeaders: true }),
+  );
+  // The cookie Better Auth re-set (the session extended, once a day at most; or a dead session's cookie cleared) goes out with
+  // whatever this request answers, by `relaySessionCookies`: without it the browser would drop the cookie at its old expiry.
+  const cookies = headers.getSetCookie();
+  if (cookies.length > 0) sessionCookies.set(req, cookies);
   if (!session || !session.user.emailVerified) throw new AppError(401, "unauthenticated");
   const { rows } = await req.server.deps.db.query<{ id: string; handle: string; display_name: string; avatar_version: number; accepted: boolean }>(
     `select p.id, p.handle, p.display_name, p.avatar_version,
@@ -98,6 +122,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
             memoryModelUsable: z.boolean(),
             dream: z.boolean(),
             memoryLanguage: z.enum(MEMORY_LANGUAGE_CODES).nullable(),
+            notificationDetail: z.enum(NOTIFICATION_DETAILS),
             handleChangeAvailableAt: z.string().nullable(),
             termsRequired: z.boolean(),
             termsAccepted: z.boolean(),
@@ -109,6 +134,8 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       // Also before the acceptance: it is what tells the web to ask.
       const p = await requirePrincipal(req, { beforeTerms: true });
       const { db, config } = app.deps;
+      // The zone the client says it is in (`X-Time-Zone`): kept when it is a real one and changed (accounts/zone.ts; never fails this).
+      await noteTimeZone(db, req, p.id);
       // False: the terms or the privacy policy has a version this account has not accepted (or it was made before them).
       const accepted = await termsAccepted(db, p.id);
       const newNotes = await getNewNotes(db, p.id);
@@ -117,6 +144,9 @@ export function registerSessionRoutes(app: FastifyInstance): void {
       const usable = await memoryModelUsable(db, config, p.id, memoryModel);
       const dream = await getDream(db, p.id);
       const memoryLanguage = await getMemoryLanguage(db, p.id);
+      // What a notification shows on their phones (push/detail.ts): `full` until they choose; `none` on a schema without the setting
+      // (what the pushes then say).
+      const notificationDetail = await shownNotificationDetail(db, p.id);
       // When the handle may be changed again (once a year); null: now.
       const handleChangeAt = await handleChangeAvailableAt(db, p.id);
       return {
@@ -130,6 +160,7 @@ export function registerSessionRoutes(app: FastifyInstance): void {
         memoryModelUsable: usable,
         dream,
         memoryLanguage,
+        notificationDetail,
         handleChangeAvailableAt: handleChangeAt === null ? null : handleChangeAt.toISOString(),
         // Whether the site asks for them at all (`LEGAL.required`): false, and nobody is asked, whatever `termsAccepted` says.
         termsRequired: config.legal.required,

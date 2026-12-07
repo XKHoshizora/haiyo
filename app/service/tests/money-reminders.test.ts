@@ -33,12 +33,13 @@ const PAID = { source: "site", id: "meter_paid" } as const;
 const POINT = 1_000_000n;
 const WARN = "这个周期的额度已经用了 80%。";
 /**
- * When the allowance comes back, written as the web writes a date ("M月D日 HH:MM", app/web/src/data/errorTexts.js
- * `resetTimeText`), in the site's time zone: a whisper stays open for days, so never "明天".
+ * When the allowance comes back — the end of the accounting day (METER_ENV's `SITE_TIMEZONE`, Asia/Shanghai) — written as the web writes a
+ * date ("M月D日 HH:MM", app/web/src/data/errorTexts.js `resetTimeText`) in the OWNER's clock (task TZ: here not known, so UTC; `zone`
+ * another): a whisper stays open for days, so never "明天".
  */
-const resetText = (): string => {
+const resetText = (zone = "UTC"): string => {
   const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    new Intl.DateTimeFormat("en-US", { timeZone: zone, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
       .formatToParts(nextSiteMidnight(new Date(), "Asia/Shanghai"))
       .map((x) => [x.type, x.value]),
   );
@@ -410,6 +411,22 @@ describe("reminders of the day's free allowance and of the balance", () => {
     const { deliverReminder } = await import("../src/metering/reminders.ts");
     await deliverReminder(db, app.deps.config, id);
     expect(await whispersIn(owner, ann.conversationId)).toEqual([EMPTY]);
+  });
+
+  it("task TZ: the used-up reminder names the same instant in each owner's own clock (Tokyo, Los Angeles)", async () => {
+    const { deliverReminder } = await import("../src/metering/reminders.ts");
+    const { TIME_ZONE_HEADER } = await import("../src/accounts/zone.ts");
+    for (const [name, zone] of [["empty_tokyo", "Asia/Tokyo"], ["empty_la", "America/Los_Angeles"]] as const) {
+      const owner = await signUp(app, name);
+      expect((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: owner.cookie, [TIME_ZONE_HEADER]: zone } })).statusCode).toBe(200);
+      const ann = await mustCreateAgent(app, owner, { model: FREE, name: "Ann", persona: "简短地回答。" });
+      const id = await recorded(owner.id, "empty", ann.id);
+      await deliverReminder(db, app.deps.config, id);
+      expect([zone, await whispersIn(owner, ann.conversationId)]).toEqual([zone, [`额度用完了，${resetText(zone)} 恢复。`]]);
+    }
+    // Shanghai's midnight is 01:00 in Tokyo and, the day before, 08:00 in Los Angeles in winter (09:00 under daylight saving time).
+    expect(resetText("Asia/Tokyo")).toMatch(/ 01:00$/);
+    expect(resetText("America/Los_Angeles")).toMatch(/ 0[89]:00$/);
   });
 
   it("the sweep delivers what is due oldest first, and reminders recorded together in the order they were recorded: ids as numbers, 10 after 9, not as text", async () => {

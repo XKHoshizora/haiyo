@@ -5,7 +5,7 @@
 // receives says so. Asked to keep out of it, the Agent goes quiet and the group is told; chit-chat gets no reply.
 import { test, expect } from "./support/fixtures.mjs";
 import { befriend, createGroupApi, uniq } from "./support/accounts.mjs";
-import { agentMessagesWith, createAgentUi, messageList, openChat, sendText } from "./support/app.mjs";
+import { agentMessagesWith, createAgentUi, messageList, openChat, openSettingsCard, sendText } from "./support/app.mjs";
 import { canControlService } from "./support/control.mjs";
 import { HUSH, ON_TOPIC, judgeStub, judgedLine } from "./support/judge-stub.mjs";
 import { modelStub } from "./support/model-stub.mjs";
@@ -70,6 +70,7 @@ test("an Agent replies unasked when the judgement picks it: its owner sees ` · 
     field: "川菜馆",
     persona: `你是川小厨，熟悉成都的馆子。暗号 ${personaMark}。`,
     onFilled: async (form) => {
+      await openSettingsCard(form, "群聊");
       const proactive = form.getByRole("switch", { name: "主动参与群聊" });
       await expect(proactive).not.toBeChecked();
       await expect(form).toContainText("打开后，群里有人说到擅长领域里的事，没人 @ 也可能回复。花的是你的点。");

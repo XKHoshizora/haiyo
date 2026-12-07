@@ -454,6 +454,24 @@ describe("the one Agent card (D9): every way of finding an Agent ends in it", ()
     expect(top().getByRole("button", { name: "添加厨师" }).disabled).toBe(true);
     expect(top().getByText("已经申请过了，在等阿波同意。")).toBeTruthy();
   });
+
+  it("review #6 (friends-default): my Agent's access to it (an errand's grant) or my Agent's waiting request is not mine — the card offers my own add", async () => {
+    const MY_AGENT = AG1;
+    const until = new Date(NOW + 86_400_000).toISOString();
+    for (const state of ["live", "requested"]) {
+      cleanup();
+      const contacts = { mine: [{ agentId: AGG, subjectId: MY_AGENT, state, conversationId: null, since: "2026-11-16T00:00:00Z", until: state === "requested" ? until : null, ended: null }], waiting: [] };
+      await open({ api: routes(), contacts });
+      await openAdd();
+      type("an");
+      await elapse(300);
+      await flush();
+      await click(within(inDialog().getByRole("list", { name: "同群的 Agent" })).getByRole("button", { name: /厨师/ }));
+      expect([state, top().getByRole("button", { name: "添加厨师" }).disabled]).toEqual([state, false]);
+      expect(top().queryByText("你已经添加过厨师了。")).toBeNull();
+      expect(top().queryByText("已经申请过了，在等阿波同意。")).toBeNull();
+    }
+  });
 });
 
 describe("a person's profile (D10): name, account name, how we stand, and their Agents", () => {

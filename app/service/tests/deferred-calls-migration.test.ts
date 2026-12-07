@@ -5,6 +5,7 @@ import { api, signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
+import { lastMigration, undoAfter } from "./helpers/migrations.ts";
 
 /**
  * Migration 078 (the limits redesign, Part 2): the deferred-call table, and the cutover by draining, not by inference. Its Up ends
@@ -37,23 +38,9 @@ const rowOf = async (id: string) =>
 describe("078: the deferred calls, and the cutover by draining", () => {
   it("its Down drops the table alone; its Up ends every active reply (queued now, running at recovery: cancelled, never posted, settled) and discards what was noted", async () => {
     expect(DOWN_REMOVES["078_deferred_calls"]).toMatch(/deferred_calls/);
-    expect(await last()).toBe("088_external_disclosures");
-    // The errands' two migrations (079, 080) and the external Agents' asks, 留言, billing, records, hub and disclosures (083 to 088) come after it: taken back first, each in turn.
-    await undoMigration(url, "088_external_disclosures", sure);
-    expect(await last()).toBe("087_external_hub");
-    await undoMigration(url, "087_external_hub", sure);
-    expect(await last()).toBe("086_external_agents");
-    await undoMigration(url, "086_external_agents", sure);
-    expect(await last()).toBe("085_external_billing");
-    await undoMigration(url, "085_external_billing", sure);
-    expect(await last()).toBe("084_external_waiting");
-    await undoMigration(url, "084_external_waiting", sure);
-    expect(await last()).toBe("083_external_run_asks");
-    await undoMigration(url, "083_external_run_asks", sure);
-    expect(await last()).toBe("080_name_changed_at");
-    await undoMigration(url, "080_name_changed_at", sure);
-    expect(await last()).toBe("079_errands");
-    await undoMigration(url, "079_errands", sure);
+    expect(await last()).toBe(lastMigration());
+    // The migrations after it (the errands' 079 and 080, and every one since, from the folder): taken back first, newest first.
+    await undoAfter(url, "078_deferred_calls");
     expect(await last()).toBe("078_deferred_calls");
     expect(await tableThere()).toBe(true);
     await undoMigration(url, "078_deferred_calls", sure);

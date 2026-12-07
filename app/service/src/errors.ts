@@ -26,6 +26,12 @@ export type ErrorCode =
   | "context_too_small"
   | "thinking_exhausted"
   | "stale_proposal"
+  /** A repeated `clientTxn` whose message this sender cannot read, or (from step 1 of albums) whose request differs: 409. */
+  | "client_txn_reused"
+  /** Several attachments in one message (design 2026-12-01 §4.2; written from step 1): 400 `{ids:[{id, state}]}`. */
+  | "attachment_unavailable"
+  /** The album route while `ATTACHMENTS_PER_MESSAGE` is 1: 409. */
+  | "albums_unavailable"
   | (string & {});
 
 /** Extra fields of an error body: strings (`reason`), or a list of small records (`agents` of `provider_in_use`). */
@@ -63,6 +69,22 @@ export class AppError extends Error {
 }
 
 export const notFound = (): AppError => new AppError(404, "not_found");
+
+/**
+ * Why an attachment id of an album could not be claimed (design 2026-12-01 §4.2), decided in this order: `sent` (the sender's
+ * upload in this conversation, already in a message), `expired` (the sweep's `attachment_expiries` tombstone of the sender's upload
+ * here), else `not_yours` (unknown, someone else's, another conversation's — one answer, so nothing about others' rows is told).
+ */
+export const ATTACHMENT_STATES = ["sent", "expired", "not_yours"] as const;
+export type AttachmentState = (typeof ATTACHMENT_STATES)[number];
+
+/** 400 `attachment_unavailable` `{ids:[{id, state}]}`: one entry per id that could not be claimed; nothing was stored. */
+export const attachmentUnavailable = (ids: ReadonlyArray<{ id: string; state: AttachmentState }>): AppError =>
+  new AppError(400, "attachment_unavailable", { ids: ids.map(({ id, state }) => ({ id, state })) });
+/** 409 `albums_unavailable`: the album route while this site allows one attachment a message. */
+export const albumsUnavailable = (): AppError => new AppError(409, "albums_unavailable");
+/** 409 `client_txn_reused`: a repeated send key that cannot return its stored message. */
+export const clientTxnReused = (): AppError => new AppError(409, "client_txn_reused");
 
 /**
  * Fastify's `frameworkErrors`: failures the router meets before any route or hook (a path that is not

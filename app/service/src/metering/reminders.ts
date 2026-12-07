@@ -1,4 +1,5 @@
 import { midnightAfter, siteDay } from "../accounts/store.ts";
+import { dateWords, personZone, UNKNOWN_ZONE } from "../accounts/zone.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { createWhisper, type Whisper, type WhisperBody } from "../whispers/store.ts";
@@ -11,7 +12,7 @@ import type { Settled } from "./settle.ts";
  * - `warn`: the day's free allowance is `ALLOWANCE.warnAt` used (at the default, `这个周期的额度已经用了 80%。`);
  * - `empty`: it is used up and the balance is at or below zero, so no reply on a free-tier model starts before the site's
  *   midnight: `额度用完了，{when} 恢复。` — `{when}` the date and time it comes back, written as the web writes a date
- *   (`M月D日 HH:MM`, app/web/src/data/errorTexts.js `resetTimeText`) in `SITE_TIMEZONE`, never `明天`: a whisper stays open
+ *   (`M月D日 HH:MM`, app/web/src/data/errorTexts.js `resetTimeText`) in the owner's own zone (task TZ), never `明天`: a whisper stays open
  *   for days. Nothing about topping up — points are only granted by the operator;
  * - `balance`: the settlement took the balance from above zero to zero or below: `余额用完了。` — once per crossing, again
  *   after a grant has brought it above zero and a call takes it down again.
@@ -41,25 +42,18 @@ export type Reminder = "warn" | "empty" | "balance";
 /** The metric each reminder is counted under. */
 export const REMINDER_METRIC: Record<Reminder, string> = { warn: "allowance_warn_80", empty: "allowance_empty", balance: "balance_empty" };
 
-/** What a reminder of the site day `day` (`YYYY-MM-DD`) says (`empty`'s time is the midnight after it in `SITE_TIMEZONE`). */
-export function reminderBody(reminder: Reminder, config: Pick<Config, "siteTimezone" | "allowance">, day: string): WhisperBody {
+/**
+ * What a reminder of the accounting day `day` (`YYYY-MM-DD`) says: `empty`'s time is the instant that day ends (the midnight after it in
+ * `SITE_TIMEZONE`), written in the OWNER's clock (`ownerZone`, task TZ: what a person reads is their local time; UTC when not known).
+ */
+export function reminderBody(reminder: Reminder, config: Pick<Config, "siteTimezone" | "allowance">, day: string, ownerZone: string = UNKNOWN_ZONE): WhisperBody {
   const text =
     reminder === "warn"
       ? `这个周期的额度已经用了 ${Math.round(config.allowance.warnAt * 100)}%。`
       : reminder === "empty"
-        ? `额度用完了，${dateWords(midnightAfter(day, config.siteTimezone), config.siteTimezone)} 恢复。`
+        ? `额度用完了，${dateWords(midnightAfter(day, config.siteTimezone), ownerZone)} 恢复。`
         : "余额用完了。";
   return { text, actions: [] };
-}
-
-/** `at` as the web writes a date (`resetTimeText`'s `M月D日 HH:MM`), in `timeZone`: it never goes stale. */
-export function dateWords(at: Date, timeZone: string): string {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", { timeZone, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
-      .formatToParts(at)
-      .map((p) => [p.type, p.value]),
-  );
-  return `${Number(parts.month)}月${Number(parts.day)}日 ${parts.hour}:${parts.minute}`;
 }
 
 /** Records today's `threshold` for the owner unless it is already (`allowance_reminders_once`); the new row's id, or null. */
@@ -207,7 +201,7 @@ export async function deliverReminder(
   if (!row) return null;
   const agents = await byLastUse(db, row.owner_id);
   const targets = [...agents.filter((a) => a.agentId === row.agent_id), ...agents.filter((a) => a.agentId !== row.agent_id)];
-  const body = reminderBody(row.threshold, config, row.day);
+  const body = reminderBody(row.threshold, config, row.day, await personZone(db, row.owner_id));
   for (const target of targets) {
     const made = await sayIn(db, id, { ...target, ownerId: row.owner_id, body });
     if (made === ALREADY) return null;

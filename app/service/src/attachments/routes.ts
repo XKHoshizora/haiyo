@@ -16,8 +16,12 @@ import { discardBlob, holdBlob } from "./pending.ts";
 import type { UploadSlots } from "./slots.ts";
 import { findDownloadable, insertAttachment, quotaExceeded, usedBytes, type Downloadable } from "./store.ts";
 
-/** Uploads per principal per hour, times `RATE_LIMIT_SCALE`. (At most 3 at once: `slots.ts`.) */
-export const UPLOADS_PER_HOUR = 60;
+/**
+ * Uploads per principal per hour, times `RATE_LIMIT_SCALE` (design 2026-12-01 §9: 200, was 60 — an album is up to ten uploads).
+ * Counted once the request holds one of its principal's slots (at most 3 at once: `slots.ts`), so an upload refused `busy` is
+ * not counted.
+ */
+export const UPLOADS_PER_HOUR = 200;
 export const FILE_NAME_MAX_CHARS = 120;
 /** The one multipart part an upload consists of. */
 export const FILE_FIELD = "file";
@@ -267,7 +271,9 @@ function claimSlot(req: FastifyRequest, slots: UploadSlots) {
   return {
     take(principalId: string): void {
       if (gone || socket?.destroyed || req.raw.destroyed) throw invalid(); // nobody is left to answer
-      if (slots.take(principalId) !== "taken") throw new AppError(429, "rate_limited");
+      // Every slot of the person's in use (by any of their tabs): `busy`, apart from the hourly limit's plain 429 — a client
+      // waits for one of its own uploads to end and tries again; nothing was counted.
+      if (slots.take(principalId) !== "taken") throw new AppError(429, "rate_limited", { reason: "busy" });
       holder = principalId;
     },
     done(): void {
@@ -359,8 +365,9 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
         const slot = claimSlot(req, uploads); // before the first await
         try {
           const me = await requirePrincipal(req);
-          await uploadLimit(req, me.id);
+          // The slot first, then the hour (design 2026-12-01 §4.4): a `busy` refusal costs nothing of the hourly budget.
           slot.take(me.id);
+          await uploadLimit(req, me.id);
           return await acceptUpload(req, reply, req.params.id, me.id);
         } finally {
           slot.done();
@@ -396,31 +403,56 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
       return reply.headers(downloadHeaders(found)).send();
     });
 
-    app.withTypeProvider<ZodTypeProvider>().get(url, { schema }, async (req, reply) => {
-      const found = await downloadable(req);
-      // A range is honoured only when the request carries no validator it would have to match (`If-Range`: this server keeps none).
-      const asked = req.headers["if-range"] === undefined ? parseRange(req.headers.range, found.size) : null;
-      if (asked === "unsatisfiable") {
-        return reply
-          .code(416)
-          .headers({ ...DOWNLOAD_HEADERS, "content-range": `bytes */${found.size}`, "content-length": "0" })
-          .send();
-      }
-      let body: Readable;
-      try {
-        body = await blobs.get(found.blobKey, asked ?? undefined);
-      } catch (err) {
-        if (!isMissingBlob(err)) throw err;
-        req.log.error({ attachmentId: req.params.id }, "the blob of a sent attachment is missing");
-        throw notFound();
-      }
-      if (asked) {
-        return reply
-          .code(206)
-          .headers({ ...downloadHeaders(found), "content-length": String(asked.end - asked.start + 1), "content-range": `bytes ${asked.start}-${asked.end}/${found.size}` })
-          .send(body);
-      }
-      return reply.headers(downloadHeaders(found)).send(body);
-    });
+    app.withTypeProvider<ZodTypeProvider>().get(url, { schema }, async (req, reply) => serve(req, reply, await downloadable(req)));
   }
+
+  /** The file `found` (its whole bytes, or the one range asked), with the download headers. */
+  async function serve(req: FastifyRequest<{ Params: { id: string } }>, reply: FastifyReply, found: Downloadable) {
+    // A range is honoured only when the request carries no validator it would have to match (`If-Range`: this server keeps none).
+    const asked = req.headers["if-range"] === undefined ? parseRange(req.headers.range, found.size) : null;
+    if (asked === "unsatisfiable") {
+      return reply
+        .code(416)
+        .headers({ ...DOWNLOAD_HEADERS, "content-range": `bytes */${found.size}`, "content-length": "0" })
+        .send();
+    }
+    let body: Readable;
+    try {
+      body = await blobs.get(found.blobKey, asked ?? undefined);
+    } catch (err) {
+      if (!isMissingBlob(err)) throw err;
+      req.log.error({ attachmentId: req.params.id }, "the blob of a sent attachment is missing");
+      throw notFound();
+    }
+    if (asked) {
+      return reply
+        .code(206)
+        .headers({ ...downloadHeaders(found), "content-length": String(asked.end - asked.start + 1), "content-range": `bytes ${asked.start}-${asked.end}/${found.size}` })
+        .send(body);
+    }
+    return reply.headers(downloadHeaders(found)).send(body);
+  }
+
+  /**
+   * A picture's original (design 2026-12-07 "Original, kept for download"; migration 094): `:id` is the picture's attachment id. Who
+   * may fetch it is decided by the picture's own route's one statement (`findDownloadable`, asked `withOriginal`): the same 404 for
+   * everyone else, and for a picture (or any file) that has no original. Served as a download (`attachment`), named 图片原图 with the
+   * extension of the type the decoder read; the neighbouring routes' headers (nosniff, no-store, sandbox), ranges and HEAD; no rate
+   * limit (they have none).
+   */
+  async function originalOf(req: FastifyRequest<{ Params: { id: string } }>): Promise<Downloadable> {
+    const me = await requirePrincipal(req);
+    const found = await findDownloadable(db, me.id, req.params.id, null, false, true);
+    if (!found?.original) throw notFound();
+    const { key, size, mime } = found.original;
+    return { blobKey: key, name: `${ORIGINAL_NAME}.${ORIGINAL_EXTENSION[mime] ?? "bin"}`, size, mime, inline: false };
+  }
+  const originalUrl = "/api/pictures/:id/original";
+  app.withTypeProvider<ZodTypeProvider>().head(originalUrl, { schema: downloadSchema }, async (req, reply) => reply.headers(downloadHeaders(await originalOf(req))).send());
+  app.withTypeProvider<ZodTypeProvider>().get(originalUrl, { schema: downloadSchema }, async (req, reply) => serve(req, reply, await originalOf(req)));
 }
+
+/** A picture's original's download name, before its extension. */
+export const ORIGINAL_NAME = "图片原图";
+/** The extension of each type an original can have (the four the re-encode decodes). */
+const ORIGINAL_EXTENSION: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };

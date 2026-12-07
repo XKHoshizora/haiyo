@@ -11,7 +11,7 @@ import { seedSocial, SOCIAL_ON } from "../helpers/social.ts";
 
 /**
  * External Agents, task S1, fix round 1 (review `extagents-S1-review-codex.md`): the guards of an external run's plan (`planRun`) and its
- * admission step (`admitExternalRun`, `prepareExternalRun`), each on real rows of migration 086 and read back on a connection of its own.
+ * admission step (`admitExternalRun`, `prepareExternalRun`), each on real rows of migration 103 and read back on a connection of its own.
  *  - C1: the ticket a caller hands in is the run's row (Agent, owner, conversation, external producer), or nothing is planned or admitted.
  *  - C2: a plan its admission finds stale (a call taken out since) is never admitted; it is planned again.
  *  - C3: a connection of another owner is no connection; an Agent not bound (revoked) is planned and admitted on nothing.
@@ -28,7 +28,7 @@ interface External {
   conversationId: string;
   connectionId: string;
 }
-/** Makes Agent `id` of `owner`'s external as migration 086 records one, on a connection of `connectionOwner` (the owner by default). */
+/** Makes Agent `id` of `owner`'s external as migration 103 records one, on a connection of `connectionOwner` (the owner by default). */
 async function makeExternal(id: string, owner: Actor, connectionOwner: Actor = owner): Promise<string> {
   await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [id]);
   const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [connectionOwner.id]);

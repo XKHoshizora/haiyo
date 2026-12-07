@@ -72,7 +72,7 @@ describe("测试连接 with a model: one tiny real call through the gateway", ()
       const p = await provider(owner, { name: protocol, protocol, models: [{ name: STUB_MODEL }] });
       stub.requests.length = 0;
       const res = await testOf(owner, p.id, { model: STUB_MODEL });
-      expect([protocol, res.status, res.json]).toEqual([protocol, 200, { ok: true, mode: "chat", latencyMs: expect.any(Number) }]);
+      expect([protocol, res.status, res.json]).toEqual([protocol, 200, { ok: true, mode: "chat", protocol, latencyMs: expect.any(Number) }]);
       expect(stub.requests.map((r) => `${r.method} ${r.path}`)).toEqual([`POST ${path}`]);
       const [req] = stub.requests;
       const body = req!.body;
@@ -114,7 +114,7 @@ describe("测试连接 with a model: one tiny real call through the gateway", ()
     const owner = await signUp(app, "lister");
     const p = await provider(owner, { models: [{ name: "a" }] });
     for (const payload of [undefined, {}, null, { other: 1 }]) {
-      expect([payload, (await testOf(owner, p.id, payload)).json]).toEqual([payload, { ok: true, mode: "list", latencyMs: expect.any(Number) }]);
+      expect([payload, (await testOf(owner, p.id, payload)).json]).toEqual([payload, { ok: true, mode: "list", protocol: "openai_chat", latencyMs: expect.any(Number) }]);
     }
     expect(new Set(stub.requests.map((r) => `${r.method} ${r.path}`))).toEqual(new Set(["GET /v1/models"]));
   });
@@ -134,17 +134,18 @@ describe("测试连接 with a model: one tiny real call through the gateway", ()
     const p = await provider(owner, { models: [{ name: STUB_MODEL }] });
     const cases: Array<[number, string, string]> = [
       [401, "provider_rejected", "401"],
-      [404, "provider_unavailable", "404"],
+      // Words that say the model does not exist: the provider refused the model (design 2026-12-04 §7, §10).
+      [404, "model_refused", "404"],
       [429, "provider_unavailable", "429"],
     ];
     for (const [status, error, upstreamStatus] of cases) {
       stub.answer(failWith(status, JSON.stringify({ error: { message: `The model does not exist (${KEY})`, type: "x" } })));
       const res = await testOf(owner, p.id, { model: STUB_MODEL });
-      expect([status, res.json]).toEqual([status, { ok: false, error, upstreamStatus, detail: { upstreamStatus } }]);
+      expect([status, res.json]).toEqual([status, { ok: false, error, protocol: "openai_chat", upstreamStatus, detail: { upstreamStatus } }]);
       expect(holdsKeyPiece(res.raw, KEY)).toBe(false);
     }
     const q = await provider(owner, { name: "private", baseUrl: "https://10.0.0.5/v1", models: [{ name: "m" }] });
-    expect((await testOf(owner, q.id, { model: "m" })).json).toEqual({ ok: false, error: "address_not_allowed" });
+    expect((await testOf(owner, q.id, { model: "m" })).json).toEqual({ ok: false, error: "address_not_allowed", protocol: "openai_chat" });
   });
 
   it("costs nothing: no points, no usage, no run", async () => {
@@ -165,7 +166,7 @@ describe("测试连接 with a model: one tiny real call through the gateway", ()
     const p = await provider(owner, { models: [{ name: STUB_MODEL }] });
     stub.answer(() => {}); // never answers
     const started = Date.now();
-    expect((await testOf(owner, p.id, { model: STUB_MODEL })).json).toEqual({ ok: false, error: "provider_unavailable" });
+    expect((await testOf(owner, p.id, { model: STUB_MODEL })).json).toEqual({ ok: false, error: "provider_unavailable", protocol: "openai_chat" });
     expect(Date.now() - started).toBeGreaterThanOrEqual(CHAT_TEST.timeoutMs - 100);
     expect(Date.now() - started).toBeLessThan(CHAT_TEST.timeoutMs + 5000);
   });
@@ -289,7 +290,8 @@ describe("what the upstream said (detail), for the provider's owner", () => {
       const [test, list] = [await testOf(owner, p.id), await listOf(owner, p.id)];
       const error = status === 401 || status === 403 ? "provider_rejected" : "provider_unavailable";
       const expected = { ok: false, error, upstreamStatus: String(status), detail: { upstreamStatus: String(status), ...said } };
-      expect([status, test.json]).toEqual([status, expected]);
+      // The test names the interface it went through (design 2026-12-04 §10); the list does not.
+      expect([status, test.json]).toEqual([status, { ...expected, protocol: "openai_chat" }]);
       expect([status, list.json]).toEqual([status, expected]);
       for (const raw of [test.raw, list.raw]) expect([status, holdsKeyPiece(raw, KEY)]).toEqual([status, false]);
       const refresh = await call(owner, `/api/providers/${p.id}/models/refresh`);
@@ -318,10 +320,10 @@ describe("what the upstream said (detail), for the provider's owner", () => {
   it("no detail without an upstream answer: a refused address, an unreachable host", async () => {
     const owner = await signUp(app, "nowhere");
     const p = await provider(owner, { baseUrl: "https://192.168.0.10/v1" });
-    expect((await testOf(owner, p.id)).json).toEqual({ ok: false, error: "address_not_allowed" });
+    expect((await testOf(owner, p.id)).json).toEqual({ ok: false, error: "address_not_allowed", protocol: "openai_chat" });
     expect((await listOf(owner, p.id)).json).toEqual({ ok: false, error: "address_not_allowed" });
     const closed = await provider(owner, { name: "closed", baseUrl: "http://127.0.0.1:1/v1" });
-    expect((await testOf(owner, closed.id)).json).toEqual({ ok: false, error: "provider_unavailable" });
+    expect((await testOf(owner, closed.id)).json).toEqual({ ok: false, error: "provider_unavailable", protocol: "openai_chat" });
   });
 });
 
@@ -329,16 +331,18 @@ describe("the connection test names its upstream as a reply does", () => {
   const gateway = scriptedGateway();
   const second = useApp({ models: gateway, allowInsecureLocal: true });
 
-  it("the call carries upstreamId provider:<id>@<baseUrl>, the key src/models/resolve.ts gives a reply, so a refusal learnt by one is honoured by the other", async () => {
+  // The id of design 2026-12-04 §8 (`provider:<id>:<via>@<address>`), the one src/models/resolve.ts gives a reply once T4 lands.
+  it("the call carries upstreamId provider:<id>:<protocol>@<address>, so a refusal learnt by one is honoured by the other", async () => {
     const owner = await signUp(second.app, "namer");
     const created = await api(second.app, owner, "POST", "/api/providers", providerBody({ apiKey: KEY, baseUrl: "https://Api.Example.com/", models: [{ name: "m", reasoning: true }] }));
     expect(created.status).toBe(201);
-    const { id, baseUrl } = created.json as { id: string; baseUrl: string };
-    expect(baseUrl).toBe("https://api.example.com/v1");
+    const { id } = created.json as { id: string };
+    const address = (created.json as { endpoints: Array<{ baseUrl: string }> }).endpoints[0]!.baseUrl;
+    expect(address).toBe("https://api.example.com/v1");
     gateway.reply("hi");
     const res = await api(second.app, owner, "POST", `/api/providers/${id}/test`, { model: "m" });
     expect(res.json).toMatchObject({ ok: true, mode: "chat" });
     expect(gateway.calls).toHaveLength(1);
-    expect(gateway.calls[0]!.upstreamId).toBe(`provider:${id}@${baseUrl}`);
+    expect(gateway.calls[0]!.upstreamId).toBe(`provider:${id}:openai_chat@${address}`);
   });
 });

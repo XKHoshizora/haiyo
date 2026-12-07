@@ -179,7 +179,9 @@ describe("search matching", () => {
       return rows.map((r) => r["QUERY PLAN"]).join("\n");
     });
     expect(plan).toMatch(/messages_text_trgm_idx/);
-    expect(plan).toMatch(/messages_attachment_name_trgm_idx/);
+    // The names: every file's, through migration 081's index (multiattach step 0; 007's single-name index is kept for a rollback's
+    // search and dropped by a later release).
+    expect(plan).toMatch(/messages_file_names_trgm_idx/);
   });
 });
 

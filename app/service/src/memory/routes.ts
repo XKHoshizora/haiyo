@@ -1,6 +1,7 @@
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
+import { personZone } from "../accounts/zone.ts";
 import { fitNotes, passageBudget } from "../agents/runtime/prompt.ts";
 import { readOwnedAgent, type AgentRow } from "../agents/store.ts";
 import { lockConversationKeys, VISIBLE_JOIN } from "../conversations/store.ts";
@@ -304,7 +305,8 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
     if (resolved === null) return true;
     const found = await loadNotes(db, agent, { place: "own" });
     const planned = planRatio(await db.tx((t) => readRatio(t, ratioKey(resolved))));
-    return fitNotes(found, "own", config.siteTimezone, ownerName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).fits;
+    // (Task TZ: measured as its own conversation's reply is made — in its owner's zone.)
+    return fitNotes(found, "own", await personZone(db, agent.ownerId), ownerName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).fits;
   }
   const mustLive = (agent: { deleted: boolean }): void => {
     if (agent.deleted) throw new AppError(409, "agent_deleted");

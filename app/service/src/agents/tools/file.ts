@@ -32,6 +32,10 @@ export const BAD_FROM = "from 要写 0 或更大的整数。";
 export const FROM_TOO_FAR = "这个文件太长了，只能读前 100 万个字。";
 export const READ_ON = "只读了一部分，可以用 from 接着读。";
 
+/**
+ * `read_file` as every request is offered it: its text as before albums (40fd7def), character for character. A request whose rendered
+ * context shows an album is sent `albumFileSpec` instead (index.ts `withAlbumWording`, port-impl.ts `begin`).
+ */
 export const fileSpec: ToolSpec = {
   name: READ_FILE,
   description:
@@ -45,6 +49,17 @@ export const fileSpec: ToolSpec = {
     required: ["file"],
     additionalProperties: false,
   },
+};
+
+/**
+ * `read_file` as a request whose context shows an album is sent it: an album's `files[].ref` named beside a single file's `file.ref`.
+ * Exactly `fileSpec`'s utf-8 bytes (288): what the definitions reserve is decided before the context is read, and holds whichever
+ * wording is sent (its weight, ceil(bytes / 3); its hold, its bytes) — coverage-record.test.ts.
+ */
+export const albumFileSpec: ToolSpec = {
+  ...fileSpec,
+  description:
+    "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 或 files 的 ref，原样照抄；只写 f1、f2 也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
 };
 
 interface FileInput {
@@ -117,5 +132,10 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   const shownPage = page(low);
   scope.refs.plant(shownPage.name);
   scope.refs.plant(shownPage.text);
-  return { output: shownPage };
+  // What this run showed of the file (design 2026-12-01 §6.4), in a run whose record has a file not shown: the characters `[from,
+  // from + low)` of its text, credited only once a model call that carried this page — or what a cut of it kept — was answered (the
+  // worker, runtime/loop.ts `creditAfterCut`; port-impl.ts `credit`), and folded into the record when the reply posts (the union of what
+  // was delivered, runtime/context.ts `withReads`). A page that holds no character credits nothing (T4 part 4, item A).
+  const credit = scope.creditsFiles && low > 0 ? { credit: { id: attachmentId, from, to: from + low, total: shownPage.next === null ? from + low : null } } : {};
+  return { output: shownPage, ...credit };
 }

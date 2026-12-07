@@ -37,7 +37,8 @@ describe("agent and metering configuration", () => {
       providerKeySecret: "p".repeat(32),
       siteModels: [],
       freeDailyMicro: 200_000_000n,
-      siteTimezone: "Asia/Shanghai",
+      // The accounting day is UTC (task TZ, the owner's decision of 2026-12-07); an operator may still set another.
+      siteTimezone: "UTC",
       agentTiers: { free: 20 },
       agentMaxConcurrentRuns: 4,
       agentMaxConcurrentOthersRuns: 3,
@@ -347,7 +348,7 @@ describe("the judgement model's configuration", () => {
 
   test("timeout and daily limit default; one channel is enough", () => {
     const one = { model: "m", channels: [judge.channels[0]] };
-    expect(loadConfig(withJudge(one)).judge).toEqual({ model: "m", channels: [judge.channels[0]], timeoutMs: 4000, dailyLimit: 20_000 });
+    expect(loadConfig(withJudge(one)).judge).toEqual({ model: "m", channels: [judge.channels[0]], timeoutMs: 4000, dailyLimit: 40_000 });
   });
 
   test("a key variable that is not set (or empty) refuses start-up, naming it", () => {
@@ -678,9 +679,9 @@ describe("the memory configuration", () => {
     napAt: 0.8,
     faithfulAt: 0.6,
     judgePerOwnerDay: 300,
-    judgeShare: 0.5,
+    judgeShare: 0.25,
     explicitAt: 0.7,
-    personaFactAt: 0.4,
+    personaFactAt: 0.38,
     mergeAuto: "on",
     roomNotes: 150,
     passageShare: 0.25,
@@ -754,7 +755,8 @@ describe("the memory configuration", () => {
     // A room cannot be configured past what the database guards (a note is held to 9000 characters), nor a model's entry past 200.
     for (const bad of ['{"roomOwner":3001}', '{"roomSelf":3001}', '{"roomHearsay":3001}', '{"modelEntryMax":201}']) expect(() => loadConfig({ ...base, MEMORY: bad }), bad).toThrow(/MEMORY/);
     expect(loadConfig({ ...base, MEMORY: '{"roomOwner":3000,"modelEntryMax":100}' }).memory).toMatchObject({ roomOwner: 3000, modelEntryMax: 100 });
-    expect(loadConfig({ ...base, MEMORY: '{"judgeShare":0.25}' }).memory.judgeShare).toBe(0.25);
+    // (An override other than the default, 0.25 since I3's flip.)
+    expect(loadConfig({ ...base, MEMORY: '{"judgeShare":0.4}' }).memory.judgeShare).toBe(0.4);
     expect(loadConfig({ ...base, MEMORY: '{"explicitAt":0.85}' }).memory.explicitAt).toBe(0.85);
     expect(loadConfig({ ...base, MEMORY: '{"explicitAt":1}' }).memory.explicitAt).toBe(1);
     for (const bad of ['{"explicitAt":0}', '{"explicitAt":1.5}', '{"explicitAt":-0.1}', '{"explicitAt":"0.7"}', '{"judgeShare":1.5}', '{"judgeShare":-0.1}', '{"listenShare":1.5}', '{"shareAt":1.5}', '{"sameAt":-0.1}', '{"personaFactAt":1.5}', '{"personaFactAt":-0.1}', '{"personaFactAt":"0.4"}', '{"quietMs":0}', '{"hearsayPerHour":0}', '{"hearsayPerHour":1.5}', '{"hearsayAbuseAt":2}', '{"hearsayMuteMs":0}', '{"hearsayMute":"yes"}', '{"maxReplies":1.5}', '{"roomOwner":"2000"}', '{"judgePerOwnerDay":0}', '{"roomNotes":1.5}', '{"passageShare":0}', '{"passageShare":1.5}', '{"freeDailyPoints":-1}', '{"freeDailyPoints":1.5}', '{"model":""}', '{"nope":1}', "[]", "nope"]) {

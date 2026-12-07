@@ -11,9 +11,12 @@ import { sweep, type SweepDeps, type Swept } from "../src/errands/sweep.ts";
 import type { StoredMessage } from "../src/messages/model.ts";
 import { befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { owedColumn, type SeededErrand, seedErrand, setOwed, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, A12 (docs/design/2026-11-28-errands-plan.md, A12 and its added sentences; T14; fix round 3's list "For A12"; the run
@@ -65,7 +68,7 @@ beforeEach(async () => {
 });
 
 const row = async (id: string) =>
-  (await db.query("select state, end_reason, end_cause, end_side, initiator_owed, target_owed, requeued, listening_until from errands where id = $1", [id])).rows[0];
+  (await db.query(`select state, end_reason, end_cause, end_side, ${owedColumn("initiator")}, ${owedColumn("target")}, requeued, listening_until from errands where id = $1`, [id])).rows[0];
 const linesOf = async (id: string) => (await db.query<{ owner_id: string; code: string }>("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line' order by created_at, id", [id])).rows;
 const runsOf = async (id: string) =>
   (await db.query<{ id: string; status: string; agent_id: string; conversation_id: string; errand_step: string; errand_report: string | null }>(
@@ -86,7 +89,8 @@ describe("unfinished notes passes", () => {
   test("drafting with its pass not finished and the lease free → started again; with the lease held → left; lapsed → started", async () => {
     const s = await seedErrand(app, { a, b, state: "drafting" });
     // As the ask leaves it: the opening owed behind the pass.
-    await db.query("update errands set notes_started_at = now(), initiator_owed = 'opening' where id = $1", [s.errand.id]);
+    await db.query("update errands set notes_started_at = now() where id = $1", [s.errand.id]);
+    await setOwed(db, s.errand.id, "initiator", "opening");
     expect((await sweep(deps())).passes).toBe(0);
     await db.query("update errands set notes_started_at = now() - interval '121 seconds' where id = $1", [s.errand.id]);
     expect((await sweep(deps())).passes).toBe(1);
@@ -102,7 +106,8 @@ describe("unfinished notes passes", () => {
 describe("owed runs", () => {
   test("an opening owed after the pass with X's slot free → queued in A's own conversation once, on two sweeps once", async () => {
     const s = await seedErrand(app, { a, b, state: "drafting" });
-    await db.query("update errands set initiator_owed = 'opening', notes_revision = 0 where id = $1", [s.errand.id]);
+    await db.query("update errands set notes_revision = 0 where id = $1", [s.errand.id]);
+    await setOwed(db, s.errand.id, "initiator", "opening");
     expect((await sweep(deps())).owed).toBe(1);
     expect((await runsOf(s.errand.id)).map((r) => [r.status, r.conversation_id, r.errand_step])).toEqual([["queued", s.own, "opening"]]);
     expect(after.map(([id, o]) => [id, o?.queued?.errand.step])).toEqual([[s.errand.id, "opening"]]);
@@ -113,7 +118,8 @@ describe("owed runs", () => {
 
   test("an owed final report with X idle in S (the errand done) → queued once, on two sweeps once; with X's run active there → left", async () => {
     const s = await seedErrand(app, { a, b, state: "done" });
-    await db.query("update errands set initiator_owed = 'final', listening_until = now() + interval '1 day' where id = $1", [s.errand.id]);
+    await db.query("update errands set listening_until = now() + interval '1 day' where id = $1", [s.errand.id]);
+    await setOwed(db, s.errand.id, "initiator", "final");
     // X busy in S with a reply of its own: the marker waits.
     const busy = await db.query<{ id: string }>(
       `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs)
@@ -149,7 +155,7 @@ describe("due holds", () => {
 describe("lost drafts", () => {
   test("drafting with nothing owed and no active run → unavailable (lost), A's line once; owed, or a run active → left", async () => {
     const owed = await seedErrand(app, { a, b, state: "drafting" });
-    await db.query("update errands set initiator_owed = 'opening' where id = $1", [owed.errand.id]);
+    await setOwed(db, owed.errand.id, "initiator", "opening");
     const running = await seedErrand(app, { a, state: "drafting" });
     await db.query(
       `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, errand_id, errand_step, errand_revision)
@@ -233,16 +239,19 @@ describe("due turns", () => {
   });
 
   test("a turn lost after a later claim is queued again (the claim reset the retry)", async () => {
+    // (Milestone 2, S0b: a turn past 1 is X's step, which the clamp refuses until steps are built — this test of the retry's reset lifts
+    // it through the `built` dependency, as the plan's lane tests do; errands-m2-s0b shows the clamped sweep.)
     const c = config({ errands: { turnsPerSide: 4 } });
+    const lifted = (cc: Config): SweepDeps => ({ ...deps(cc), built: { steps: true, extensions: true } });
     const s = await seedErrand(app, { a, b, state: "open", nextSide: "target" });
     await db.query("update errands set initiator_turns = 1, thread_seq = 1 where id = $1", [s.errand.id]);
-    expect((await sweep(deps(c))).requeued).toBe(1);
+    expect((await sweep(lifted(c))).requeued).toBe(1);
     const [answer] = await runsOf(s.errand.id);
     // The requeued answer succeeded: its claim (Y's turn 1; next X) clears the retry.
     await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [answer!.id]);
     expect(await db.tx((t) => claimTurn(t, { errandId: s.errand.id, side: "target", turn: 1, revision: 0, threadSeq: 1, next: "initiator", idle: false }))).toBe(true);
     // X's step then lost (no run, nothing owed): queued again, not spent.
-    const swept = await sweep(deps(c));
+    const swept = await sweep(lifted(c));
     expect([swept.requeued, swept.lost]).toEqual([1, 0]);
     expect((await runsOf(s.errand.id)).at(-1)).toMatchObject({ status: "queued", agent_id: s.x, errand_step: "step" });
   });
@@ -262,12 +271,14 @@ describe("the switches", () => {
   test("ERRANDS off: every live errand → unavailable (switch), a line each; a done errand's owed final → cleared with A's done line; nothing else runs", async () => {
     const off = config({ errands: { enabled: false } });
     const drafting = await seedErrand(app, { a, b, state: "drafting" });
-    await db.query("update errands set initiator_owed = 'opening', notes_revision = 0 where id = $1", [drafting.errand.id]);
+    await db.query("update errands set notes_revision = 0 where id = $1", [drafting.errand.id]);
+    await setOwed(db, drafting.errand.id, "initiator", "opening");
     const holding = await seedErrand(app, { a, state: "holding" });
     await db.query("update errands set opening_text = '你好', hold_until = $2 where id = $1", [holding.errand.id, new Date(T0 - 1000)]);
     const open = await seedErrand(app, { a, b, state: "open", nextSide: "target", x: drafting.x });
     const done = await seedErrand(app, { a, state: "done" });
-    await db.query("update errands set initiator_owed = 'final', listening_until = now() + interval '1 day' where id = $1", [done.errand.id]);
+    await db.query("update errands set listening_until = now() + interval '1 day' where id = $1", [done.errand.id]);
+    await setOwed(db, done.errand.id, "initiator", "final");
     const swept = await sweep(deps(off));
     expect(swept).toEqual({ ...NOTHING, switched: 3, settled: 1 });
     for (const s of [drafting, holding, open]) {
@@ -361,16 +372,17 @@ describe("listening, the outbox, housekeeping", () => {
 describe("a second sweep", () => {
   test("after a sweep that acted on every condition, a second changes nothing", async () => {
     const owed = await seedErrand(app, { a, b, state: "drafting" });
-    await db.query("update errands set initiator_owed = 'opening', notes_revision = 0 where id = $1", [owed.errand.id]);
+    await db.query("update errands set notes_revision = 0 where id = $1", [owed.errand.id]);
+    await setOwed(db, owed.errand.id, "initiator", "opening");
     const lost = await seedErrand(app, { a, state: "drafting" });
     await db.query("update errands set notes_revision = 0 where id = $1", [lost.errand.id]);
     const expired = await seedErrand(app, { a, b, state: "open", x: lost.x });
     await openedAgo(expired.errand.id, 73 * 3_600_000);
     const first = await sweep(deps());
     expect(first.owed + first.lost + first.expired).toBeGreaterThanOrEqual(3);
-    const before = (await db.query("select id, state, initiator_owed, target_owed, requeued from errands order by id")).rows;
+    const before = (await db.query(`select id, state, ${owedColumn("initiator")}, ${owedColumn("target")}, requeued from errands order by id`)).rows;
     expect(await sweep(deps())).toEqual(NOTHING);
-    expect((await db.query("select id, state, initiator_owed, target_owed, requeued from errands order by id")).rows).toEqual(before);
+    expect((await db.query(`select id, state, ${owedColumn("initiator")}, ${owedColumn("target")}, requeued from errands order by id`)).rows).toEqual(before);
     expect(JSON.stringify(lines)).not.toContain(owed.errand.id);
   });
 });

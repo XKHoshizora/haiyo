@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ABILITY_KEYS, abilitiesOf, inferModelHints, mergedAbilities, modelHints } from "../src/providers/hints.ts";
-import { abilitiesIn, entryOf, hintsOf, pick, SNAPSHOT } from "./helpers/catalog.ts";
+import { ABILITY_KEYS, abilitiesOf, inferModelHints, makerFamily, mergedAbilities, modelHints, type ModelFamily } from "../src/providers/hints.ts";
+import { abilitiesIn, entryOf, hintsOf, pick, SNAPSHOT, type SnapshotEntry } from "./helpers/catalog.ts";
 import { expectLinear, LOADED_TIMEOUT_MS } from "./helpers/linear.ts";
 
 /**
@@ -264,5 +264,63 @@ describe("inferModelHints", () => {
     expect(hints("Text-Embedding-Ada-002")).toEqual(NOT_CHAT);
     // Four times the name, about four times the time (`expectLinear`, helpers/linear.ts), not a number of milliseconds.
     expectLinear({ n: 50, make: (n) => `${"-".repeat(n)}${"o".repeat(n)}`, run: (name) => void hints(name) });
+  });
+});
+
+/** The family of a model's maker (`makerFamily`, `modelHints(name).family`): which interface a model of that maker is served on. */
+describe("family", () => {
+  it("makerFamily: by the maker's name, exactly as it is written; custom, system, organization-owner, user and nothing name none", () => {
+    const table: Array<[string, ModelFamily | undefined]> = [
+      ["anthropic", "anthropic"],
+      ["claude", "anthropic"],
+      ["google", "google"],
+      ["gemini", "google"],
+      ["vertex", "google"],
+      ["vertex-ai", "google"],
+      ["openai", "other"],
+      ["deepseek", "other"],
+      ["meta", "other"],
+      ["zhipuai", "other"],
+      ["custom", undefined],
+      ["system", undefined],
+      ["organization-owner", undefined],
+      ["user", undefined],
+      ["", undefined],
+    ];
+    for (const [maker, family] of table) expect([maker, makerFamily(maker)]).toEqual([maker, family]);
+    for (const other of [undefined, null, 42, {}, ["anthropic"]]) expect([other, makerFamily(other)]).toEqual([other, undefined]);
+  });
+
+  it("makerFamily: only the wire literals count — another case, or spaces around a value, is another name, and other", () => {
+    for (const maker of ["Anthropic", "CLAUDE", " google ", "Google", "GOOGLE", "Vertex-AI", "Custom", "   "]) expect([maker, makerFamily(maker)]).toEqual([maker, "other"]);
+  });
+
+  it("modelHints(name).family: the family of the entry's lab, by the lookup modelHints uses; a name it does not know has none", () => {
+    expect(modelHints("claude-sonnet-5-5").family).toBe("anthropic");
+    expect(modelHints("openai/gpt-6-sol").family).toBe("other");
+    expect(modelHints("  OpenRouter/Google/Gemini-2.5-Pro ").family).toBe("google");
+    // A variant by prefix is its base's: the same entry, the same lab.
+    expect(modelHints("claude-sonnet-5-5-thinking").family).toBe("anthropic");
+    // Not a variant the name rules call no chat model: a speech model is not the chat model it starts with.
+    expect(modelHints("gpt-4o-mini-tts").family).toBeUndefined();
+    for (const name of ["my-private-model", "acme/claude-house-blend"]) expect([name, modelHints(name).family]).toEqual([name, undefined]);
+    // Every model of the snapshot, whatever the catalogue lists today: the family of the lab of the entry its name is found by.
+    const first = new Map<string, SnapshotEntry>();
+    for (const e of SNAPSHOT) {
+      const name = e.id.slice(e.id.lastIndexOf("/") + 1);
+      if (!first.has(name)) first.set(name, e);
+    }
+    for (const [name, e] of first) expect([name, modelHints(name).family]).toEqual([name, makerFamily(e.lab)]);
+  });
+
+  it("the family is not a hint: it is read directly, and what modelHints answers is what it answered", () => {
+    // (the listed rows of /models/list are built by spreading modelHints; nothing of the family is shown or sent)
+    for (const name of ["claude-sonnet-5-5", "gpt-6-sol", "gemini-2.5-pro", "my-private-model"]) {
+      const hints = modelHints(name);
+      expect([name, hints.family]).toEqual([name, name.startsWith("claude") ? "anthropic" : name === "gemini-2.5-pro" ? "google" : name === "gpt-6-sol" ? "other" : undefined]);
+      expect([name, Object.keys(hints)]).toEqual([name, Object.keys({ ...hints })]);
+      expect([name, "family" in { ...hints }]).toEqual([name, false]);
+      expect([name, JSON.parse(JSON.stringify(hints))]).toEqual([name, { ...hints }]);
+    }
   });
 });

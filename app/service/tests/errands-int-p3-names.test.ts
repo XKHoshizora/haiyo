@@ -24,7 +24,6 @@ function agent(id: string, name: string, part: string, owner: Owner, flags: Part
     own: owner.ownerId === "A",
     discX: true,
     only: true,
-    fresh: false,
     friend: true,
     rowLive: false,
     history: true,
@@ -71,7 +70,9 @@ describe("item 1: same-named Agents whose owner has the same name ask back", () 
 
   test("a single Agent called like its owner, typed once, is still the name and not its owner: no first contact by name", () => {
     const only = agent("M2", "Amo", "amo", AMO, { history: false });
-    expect(summary(resolveText("Ask Amo", [X, only], pass).decision)).toBe("whose not_eligible [M2]");
+    // P1 fix round 1, E: a friend's Agent whose name is unique among the candidates is eligible by its name alone (WEAK) — no longer
+    // `whose`; the one occurrence is still the name and not its owner (no `co`: the same outcome as by uniqueness alone).
+    expect(summary(resolveText("Ask Amo", [X, only], pass).decision)).toBe("selected M2 by name WEAK");
     expect(summary(resolveText("Ask Amo's Amo", [X, only], pass).decision)).toBe("selected M2 by name WEAK");
   });
 });

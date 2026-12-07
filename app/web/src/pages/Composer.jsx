@@ -2,14 +2,29 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { drawnTextOf, entity, isAgent, nameOf, ownerOf, senderName } from "../state/selectors.js";
-import { PROPOSAL_ONLY, externalOf } from "../data/viewmodel.js";
+import { PROPOSAL_ONLY, externalOf, withPictureLabel } from "../data/viewmodel.js";
 import { Avatar, Btn, ExternalMark, IconBtn } from "../ui/primitives.jsx";
 import { composing, isEnter, isEscape } from "../ui/keys.js";
-import { useSendFiles } from "./useSendFiles.js";
+import { useStageFiles } from "./useSendFiles.js";
+import { QUESTION_ENDED, REPLY_TEXT_ONLY, replyChip, replyChipRemove } from "../data/errandCopy.js";
+import { replyTarget } from "./messageActions.js";
 import { hasVisibleText, messageText } from "../auth/validation.js";
 import { MENTION_LIMIT, afterEdit, capped, caretOutside, mentionName, mentionSegments, mentionsIn, settleEdits, tagEndingAt, tagStartingAt, withoutAddressed, withoutStale } from "../data/mentions.js";
-import { Smile, Image, Paperclip, AtSign, X } from "../icons.js";
+import { formatSize } from "../data/viewmodel.js";
+import { retryHopeless } from "../data/uploadErrors.js";
+import { Smile, Image, Paperclip, AtSign, X, FileText } from "../icons.js";
 import { useCoarsePointer } from "../ui/pointer.js";
+import { useComposerKeyboard } from "../ui/composerKeyboard.js";
+import { useAbove } from "../ui/abovePlacement.js";
+import { kbdMode, useKbdMode } from "../ui/kbdFlags.js";
+import "../styles/staging.css";
+
+/** The composer's own focus calls: `preventScroll` in design 3 (ui/kbdFlags.js: the keyboard never scrolls the document), plain in the other modes. */
+const focusField = (el) => {
+  if (!el) return;
+  if (kbdMode() === "design3") el.focus({ preventScroll: true });
+  else el.focus();
+};
 
 const EMOJI = {
   "表情": ["😀","😄","😁","😊","🥰","😍","🤩","😎","🤔","🤗","😂","🤣","🥹","😅","😉","😋","😴","😭","😮","😱","😤","🥳","🫡","🤖"],
@@ -54,11 +69,33 @@ const draftOf = (kept) => ({
  * text is the tags (`mentions`); an `@` typed and not picked is plain text, which the service reads once. A message the
  * service refused for a stale mention can be put back here, text and tags (`state.refills`, Messages.jsx 改一下).
  *
- * `sendFiles(files)` sends what is picked or pasted (the chat's, which also hears it; else the composer's own);
- * `note` is a line under the composer (the image hint of an Agent conversation).
+ * Files (design 2026-12-01 §5) wait as chips above the box until 发送 (`StagedChips`), each uploading at once; they and the quote
+ * live in the data layer per conversation (`state.staged[conv.id]`: data/viewmodel.js `stagedView`), so a switch keeps them. 发送
+ * takes the words, the picked mentions, the quote and the chips together (`actions.sendStaged`): no chip, today's text; one, today's
+ * file message; two or more, one album where the site allows it. It waits, with the reason under it, while a chip uploads or has
+ * failed, or while more chips are staged than the site allows (`staged.block`).
+ *
+ * `stageFiles(files)` stages what is picked or pasted (the chat's, which also hears drops; else the composer's own); `said`
+ * (`{n, text}`) a line the chat asks the live region to say (what a pick or a drop staged); `note` is a line under the composer
+ * (the image hint of an Agent conversation).
+ *
+ * `question` (an errand to a person; state/question.js `composerQuestion`): P's composer in S. The question its next message answers is a
+ * card's id, chosen once and kept with the draft (`replyTo`, data/model.js `setReplyTo`): put on by itself when a card opens over an empty
+ * box (never over words already begun, never twice for the same card), or by 「回复这个问题」 on the card; taken off by the chip's ×.
+ * While that card is open (state/questionOpen.js, the card's own rule) the chip 「回复 {A} 的问题」 is above the box and the send carries
+ * `errandReplyOf` (text only: 发送 waits while files are staged with it). Once it is not, the chip is gone and the send is ordinary; with
+ * words in the box 「这个问题已经结束」 is said under it (a reply refused `errand_closed` comes back so, its words and its card), and an
+ * empty box lets the closed card go. `answerOnly`: the conversation is closed to ordinary messages but P's card is open — only text, and
+ * 发送 only with the chip. Null everywhere else: nothing of it is drawn.
  */
-export function Composer({ conv, block, replyTo, setReplyTo, sendFiles: sendThrough = null, note = null }) {
+export function Composer({ conv, block, stageFiles: stageThrough = null, said = null, note = null, question = null, answerOnly = false }) {
   const { state, actions } = useStore();
+  const staged = state.staged?.[conv.id] ?? null;
+  const chips = staged?.items ?? [];
+  const quoteSeq = staged?.quoteSeq ?? null;
+  // The message replied to, as the list shows it (its name for a file, its caption or 「N 个附件」 for an album).
+  const replyTo = quoteSeq === null ? null : staged.quote ? replyTarget(staged.quote) : { seq: quoteSeq, from: null, text: "一条较早的消息", mentions: [] };
+  const setReplyTo = (msg) => actions.setQuote(conv.id, msg?.seq ?? null);
   const touch = useCoarsePointer();
   const [draft, setDraftState] = useState(() => draftOf(state.drafts?.[conv.id]));
   const { text } = draft;
@@ -69,8 +106,16 @@ export function Composer({ conv, block, replyTo, setReplyTo, sendFiles: sendThro
   const [mention, setMention] = useState(null);
   const [active, setActive] = useState(0);
   const [height, setHeight] = useState(64);
-  const [told, setTold] = useState("");
+  // What the live region says now; each line a new node (`n`), so the same words said twice are heard twice (fix round 1, F5).
+  const [told, setToldState] = useState({ n: 0, text: "" });
+  const setTold = (text) => setToldState((was) => ({ n: was.n + 1, text }));
+  /** The conversation shown now (a send's 已发送 is said only where it was sent: fix round 1, F4). */
+  const shown = useRef(conv.id);
+  shown.current = conv.id;
   const [staleNote, setStaleNote] = useState("");
+  /** The card the next message answers is open (the chip is on, the send carries it), or it has ended. */
+  const chipOn = question !== null && question.replyTo !== null && question.status === "open";
+  const replyEnded = question !== null && question.replyTo !== null && question.status === "closed";
   const inputRef = useRef(null);
   const mirrorRef = useRef(null);
   const imagePicker = useRef(null);
@@ -78,6 +123,9 @@ export function Composer({ conv, block, replyTo, setReplyTo, sendFiles: sendThro
   const rootRef = useRef(null);
   const emojiButton = useRef(null);
   const emojiPicker = useRef(null);
+  const emojiAnchor = useRef(null);
+  const mentionPicker = useRef(null);
+  const inputBox = useRef(null);
   /** The emoji picker closes; the focus that was inside it goes back to its 表情 button, never to the page. */
   const closeEmoji = () => {
     const inside = emojiPicker.current?.contains(document.activeElement);
@@ -113,12 +161,16 @@ export function Composer({ conv, block, replyTo, setReplyTo, sendFiles: sendThro
   const memberKey = conv.members.join(",");
   const refill = state.refills?.[conv.id] ?? null;
 
-  // Drafts live in the data layer per conversation: written after a pause, and at once when the chat changes or closes.
+  // Drafts live in the data layer per conversation: written after a pause, and at once when the chat changes or closes — and at
+  // once when the box goes from empty to holding words or back, so the data layer always knows whether the composer is occupied
+  // (an album refused meanwhile is given back only to an empty one: data/model.js `composerEmpty`; fix round 1, F1).
+  const publishedEmpty = useRef(draft.text === "");
   const saveDraft = useCallback(() => {
     const kept = unsaved.current;
     if (!kept) return;
     clearTimeout(kept.timer);
     unsaved.current = null;
+    publishedEmpty.current = kept.text === "";
     actions.setDraft(kept.convId, kept.text, kept.tags);
   }, [actions]);
   const setDraft = next => {
@@ -127,17 +179,20 @@ export function Composer({ conv, block, replyTo, setReplyTo, sendFiles: sendThro
     setDraftState(held);
     if (unsaved.current) clearTimeout(unsaved.current.timer);
     unsaved.current = { convId: conv.id, text: held.text, tags: held.tags.filter(t => !t.broken), timer: setTimeout(saveDraft, DRAFT_SAVE_MS) };
+    if ((held.text === "") !== publishedEmpty.current) saveDraft();
   };
   useEffect(() => saveDraft, [conv.id, saveDraft]);
 
   useEffect(() => {
     const next = draftOf(state.drafts?.[conv.id]);
     current.current = next;
+    publishedEmpty.current = next.text === "";
     setDraftState(next);
     picking.current = null;
     setTold("");
     setStaleNote("");
-    setMention(null); setEmojiOpen(false); selection.current={start:0,end:0}; setReplyTo(null);
+    // (The quote and the chips stay with their conversation, as its words do: design 2026-12-01 §5.)
+    setMention(null); setEmojiOpen(false); selection.current={start:0,end:0};
     // (A composition the browser never ended does not carry over to another chat: tidy round, m-9.)
     composition.current = false;
   }, [conv.id]);
@@ -172,9 +227,47 @@ export function Composer({ conv, block, replyTo, setReplyTo, sendFiles: sendThro
       removals: [],
     });
     caretAfter.current = shift + refill.text.length;
-    inputRef.current?.focus();
+    focusField(inputRef.current);
   }, [refill?.n]);
-  useEffect(() => { if (replyTo) inputRef.current?.focus(); }, [replyTo]);
+  // The question the next message answers (an errand to a person), after what the box holds now (the effects above ran first: a refill's
+  // words are in it). A card that has ended goes once the box is empty (nothing was meant for it any more); a card that opens is put on
+  // by itself over an empty box — never over words begun for another card or for ordinary chat, never twice (its × is kept).
+  const boxEmpty = () => current.current.text === "" && !refill;
+  useEffect(() => {
+    if (question === null) return;
+    if (replyEnded && boxEmpty()) actions.setReplyTo(conv.id, null);
+    else if (question.replyTo === null && question.openId !== null && question.offered !== question.openId && boxEmpty()) actions.setReplyTo(conv.id, question.openId, { offered: true });
+  }, [conv.id, question?.replyTo, question?.status, question?.openId, question?.offered, text === "", refill?.n]);
+  // 「回复这个问题」 pressed on a card: the box takes the focus (never when a chip goes on by itself).
+  const pressedSeen = useRef({ convId: conv.id, n: question?.pressed ?? 0 });
+  useEffect(() => {
+    const was = pressedSeen.current;
+    pressedSeen.current = { convId: conv.id, n: question?.pressed ?? 0 };
+    if (was.convId === conv.id && (question?.pressed ?? 0) > was.n) focusField(inputRef.current);
+  }, [conv.id, question?.pressed]);
+  // A message chosen to reply to here puts the caret in the box (not a quote found again on coming back to the conversation).
+  const quoted = useRef({ convId: conv.id, seq: quoteSeq });
+  useEffect(() => {
+    const was = quoted.current;
+    quoted.current = { convId: conv.id, seq: quoteSeq };
+    if (was.convId === conv.id && quoteSeq !== null && quoteSeq !== was.seq) focusField(inputRef.current);
+  }, [conv.id, quoteSeq]);
+  // What the live region says of the chips: what a pick or a drop staged (`said`, the chat's), the line of the staging (more than
+  // a message may carry, a refused album given back), and each chip whose upload failed — never on coming back to a conversation.
+  const heard = useRef({ convId: null, said: said?.n ?? null, notice: null, failed: new Set() });
+  const noticeKey = staged?.notice ? `${staged.notice.n}:${staged.notice.text}` : null;
+  const failedKeys = chips.filter((c) => c.status === "failed").map((c) => c.key).join(",");
+  useEffect(() => {
+    const was = heard.current;
+    const failedNow = new Set(chips.filter((c) => c.status === "failed").map((c) => c.key));
+    heard.current = { convId: conv.id, said: said?.n ?? null, notice: noticeKey, failed: failedNow };
+    if (was.convId !== conv.id) return;
+    const lines = [];
+    if (said && said.n !== was.said) lines.push(said.text);
+    if (noticeKey !== null && noticeKey !== was.notice) lines.push(staged.notice.text);
+    for (const c of chips) if (c.status === "failed" && !was.failed.has(c.key)) lines.push(`${c.name} 上传失败：${c.text}`);
+    if (lines.length > 0) setTold(lines.join("。"));
+  }, [conv.id, said?.n, noticeKey, failedKeys]);
   useEffect(() => { if(disabled) { setEmojiOpen(false); setMention(null); } }, [disabled]);
   useEffect(() => {
     const close = e => { if (!rootRef.current?.contains(e.target)) { setEmojiOpen(false); setMention(null); } };
@@ -213,6 +306,16 @@ export function Composer({ conv, block, replyTo, setReplyTo, sendFiles: sendThro
     }
     detect(el.value, el.selectionStart, el.selectionEnd);
   };
+  // Design 3 is iOS Safari's keyboard mode (ui/kbdFlags.js); in "old" and "plain" the composer is as before it: another field, its pickers absolute above
+  // the footer, 发送 `disabled`.
+  const design3 = useKbdMode() === "design3";
+  // With design 3, the on-screen keyboard (ui/composerKeyboard.js): the opening tap focuses this one field where the keyboard will not cover it, and the
+  // shell keeps its top while its height follows the visible part. The platform's own click of that tap lands beside the lifted field, so the caret is
+  // settled here, as the click would have (a draft ending in `@…` opens the @ list: fix round 1, #1). Every focus the composer gives itself is `preventScroll`.
+  useComposerKeyboard(inputRef, rootRef, { enabled: design3 && !disabled, resetKey: conv.id, onOpen: (el) => settleCaret(el) });
+  // With design 3 the pickers stand above their anchors, under the header (ui/abovePlacement.js: the footer scrolls what does not fit, so they are not drawn inside it).
+  useAbove(emojiPicker, emojiAnchor, design3 && emojiOpen && !disabled, category);
+  useAbove(mentionPicker, inputBox, design3 && Boolean(mention) && !disabled, `${matches.length}:${full}`);
 
   /**
    * The box's text became `value` (by the browser, or by the composer itself): `afterEdit`; `inputType` the browser's
@@ -243,7 +346,7 @@ export function Composer({ conv, block, replyTo, setReplyTo, sendFiles: sendThro
     const el = inputRef.current;
     selection.current = { start: range.start, end: range.end };
     if (el && typeof document.execCommand === "function") {
-      el.focus();
+      focusField(el);
       el.setSelectionRange(range.start, range.end);
       let done = false;
       try {
@@ -256,7 +359,7 @@ export function Composer({ conv, block, replyTo, setReplyTo, sendFiles: sendThro
     const value = current.current.text.slice(0, range.start) + snippet + current.current.text.slice(range.end);
     changed(value);
     caretAfter.current = range.start + snippet.length;
-    requestAnimationFrame(() => inputRef.current?.focus());
+    requestAnimationFrame(() => focusField(inputRef.current));
   };
   const replace = (snippet, range=selection.current) => {
     if(disabled) return;
@@ -276,20 +379,26 @@ export function Composer({ conv, block, replyTo, setReplyTo, sendFiles: sendThro
     insert(prefix, range);
     const cursor=range.start+prefix.length;
     detect(current.current.text,cursor); setEmojiOpen(false);
-    requestAnimationFrame(()=>{inputRef.current?.focus();inputRef.current?.setSelectionRange(cursor,cursor);});
+    requestAnimationFrame(()=>{focusField(inputRef.current);inputRef.current?.setSelectionRange(cursor,cursor);});
   };
   const send = () => {
-    if(!body || invisible || disabled || tooLong) return;
+    if(!canSend) return;
     // With an IME composition still open (a tap on 发送): what is left of a tag it cut into goes first (fix round 2, M-3).
     const ready = settleEdits(current.current);
-    actions.sendText(conv.id, ready.text, { replyToSeq: replyTo?.seq ?? null, mentions: ready.tags.filter(t => !t.broken) });
+    // The words, their picked mentions, the quote and the chips: one message (the chips and the quote clear at once, in the data layer).
+    // (The card chosen for it, while it is open; else an ordinary message — and a card that has ended lets go of the composer.)
+    const errandReplyOf = chipOn ? question.replyTo : null;
+    const sending = actions.sendStaged(conv.id, ready.text, { mentions: ready.tags.filter(t => !t.broken), ...(errandReplyOf ? { errandReplyOf } : {}) });
+    if (replyEnded) actions.setReplyTo(conv.id, null);
+    const from = conv.id;
+    if (chips.length > 0) Promise.resolve(sending).then((res) => { if (res?.ok && shown.current === from) setTold("已发送"); });
     picking.current = null;
     // (The box is empty now: whatever composition was open is over, whether or not the browser says so. m-9.)
     composition.current = false;
     setDraft({ text: "", tags: [], removals: [] }); saveDraft();
     setStaleNote("");
     selection.current={start:0,end:0};
-    setReplyTo(null);setMention(null);setEmojiOpen(false);
+    setMention(null);setEmojiOpen(false);
   };
   /** Where the caret was when a key that moves it went down (`settleCaret` takes it to the far edge of a tag it entered). */
   const keyFrom = useRef(null);
@@ -316,40 +425,57 @@ export function Composer({ conv, block, replyTo, setReplyTo, sendFiles: sendThro
       selection.current = { start: tag.start, end: tag.start + tag.length };
     }
   };
-  const ownSend = useSendFiles(conv, block);
-  const sendFiles = sendThrough ?? ownSend;
+  const ownStage = useStageFiles(conv, block);
+  const stageFiles = stageThrough ?? ownStage;
   // The same file input can pick the same file again; the pick is handed over and forgotten.
-  const picked = e => { const list = [...e.target.files]; e.target.value = ""; sendFiles(list); };
+  const picked = e => { const list = [...e.target.files]; e.target.value = ""; stageFiles(list); };
   const paste = e => {
-    const media = [...(e.clipboardData?.files ?? [])].filter(f => f.type.startsWith("image/") || f.type.startsWith("video/"));
-    if (media.length === 0) return;
+    // Any file on the clipboard is staged, not only pictures and videos (design 2026-12-01 §5).
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (files.length === 0) return;
     // Text on the clipboard as well (copied from a page or a document): it still pastes into the box.
     if (!e.clipboardData.getData?.("text/plain")) e.preventDefault();
-    sendFiles(media);
+    stageFiles(files);
   };
   const sendNote = tooLong ? `消息最多 ${TEXT_LIMIT} 字，当前 ${length} 字，请删减后再发送` : invisible ? "消息里没有看得见的文字，无法发送" : null;
+  // Why the chips hold 发送 back (still uploading, failed, more than the site allows a message), or null.
+  const chipsHold = staged?.block ?? null;
+  // (A reply to a person's question is text: with its chip on, staged files hold 发送 until the chip or the files go.)
+  const replyHold = chipOn && chips.length > 0 ? REPLY_TEXT_ONLY : null;
+  // (Closed to ordinary messages, a card open: the chip is the only way — 发送 is off without it, nothing more is said.)
+  const canSend = !disabled && !tooLong && !invisible && chipsHold === null && replyHold === null && (!answerOnly || chipOn) && (Boolean(body) || Boolean(staged?.ready));
+  const removeChip = () => {
+    actions.setReplyTo(conv.id, null);
+    // (Its × is gone: the box takes the focus, never the page.)
+    focusField(inputRef.current);
+  };
   // Sending is impossible (a deleted Agent, a group left, a block, ...: `block`): the reason is said once, by the notice above the messages, and nothing
   // here is offered — no tools, no box, no send button (one rule for every reason; the hooks above all ran).
   if (disabled) return null;
   return <footer className="composer" ref={rootRef} onKeyDown={e=>{if(isEscape(e)){closeEmoji();setMention(null);}}}>
-    {replyTo && <div className="reply-chip"><span>回复 {senderName(state,replyTo.from)}：{replyTo.kind==="image"?"[图片]":replyTo.proposal&&!replyTo.text?PROPOSAL_ONLY:drawnTextOf(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
+    {replyTo && <div className="reply-chip"><span>{replyTo.from===null?"回复":`回复 ${senderName(state,replyTo.from)}`}：{replyTo.kind==="image"?"[图片]":replyTo.picture?withPictureLabel(drawnTextOf(state,replyTo)):replyTo.proposal&&!replyTo.text?PROPOSAL_ONLY:drawnTextOf(state,replyTo)}</span><IconBtn label="取消回复" onClick={()=>setReplyTo(null)}><X size={14}/></IconBtn></div>}
+    {chipOn && <div className="reply-chip errand-reply-chip"><span>{replyChip(question.names)}</span><IconBtn label={replyChipRemove(question.names)} onClick={removeChip}><X size={14}/></IconBtn></div>}
+    {chips.length > 0 && <StagedChips conv={conv} items={chips} inputRef={inputRef} />}
     <div className="composer-tools">
-      <div className="menu-anchor">
-        <IconBtn ref={emojiButton} label="表情" disabled={disabled} aria-expanded={emojiOpen} aria-controls="emoji-picker" onClick={()=>{setEmojiOpen(!emojiOpen);setMention(null);}}><Smile size={22}/></IconBtn>
+      <div className="menu-anchor" ref={emojiAnchor}>
+        <IconBtn ref={emojiButton} label="表情" data-takes-focus="" disabled={disabled} aria-expanded={emojiOpen} aria-controls="emoji-picker" onClick={()=>{setEmojiOpen(!emojiOpen);setMention(null);}}><Smile size={22}/></IconBtn>
         {emojiOpen && <div className="emoji-picker" id="emoji-picker" role="dialog" aria-label="选择表情" ref={emojiPicker}>
           <div className="emoji-heading"><strong>表情</strong><IconBtn label="关闭表情" onClick={closeEmoji}><X size={16}/></IconBtn></div>
           <div className="emoji-tabs" role="tablist" aria-label="表情分类">{Object.keys(EMOJI).map(c=><button key={c} type="button" role="tab" aria-selected={category===c} onClick={()=>setCategory(c)}>{c}</button>)}</div>
           <div className="emoji-grid">{EMOJI[category].map(emoji=><button key={emoji} type="button" aria-label={`插入表情 ${emoji}`} onClick={()=>replace(emoji)}>{emoji}</button>)}</div>
         </div>}
       </div>
-      <IconBtn label="发送图片或视频" disabled={disabled} onClick={()=>imagePicker.current?.click()}><Image size={22}/></IconBtn>
-      <IconBtn label="发送文件" disabled={disabled} onClick={()=>filePicker.current?.click()}><Paperclip size={22}/></IconBtn>
+      {/* (Only an answer to an open card may be sent here: it is text, so no file is offered.) */}
+      {!answerOnly && <>
+      <IconBtn label="发送图片或视频" data-takes-focus="" disabled={disabled} onClick={()=>imagePicker.current?.click()}><Image size={22}/></IconBtn>
+      <IconBtn label="发送文件" data-takes-focus="" disabled={disabled} onClick={()=>filePicker.current?.click()}><Paperclip size={22}/></IconBtn>
       <input ref={imagePicker} type="file" accept="image/*,video/*" multiple hidden tabIndex={-1} aria-label="选择图片或视频" onChange={picked}/>
       <input ref={filePicker} type="file" multiple hidden tabIndex={-1} aria-label="选择文件" onChange={picked}/>
+      </>}
       {people.length>0 && <IconBtn label="@ 会话成员" disabled={disabled} aria-expanded={Boolean(mention)} onClick={openMentions}><AtSign size={22}/></IconBtn>}
     </div>
     <div className="composer-row">
-      <div className="composer-input">
+      <div className="composer-input" ref={inputBox}>
         <div className="composer-resize" role="separator" aria-label="拖拽输入框上边框调整高度" aria-orientation="horizontal" aria-valuemin={56} aria-valuemax={maxHeight()} aria-valuenow={height} tabIndex={0} title="拖拽输入框上边框调整高度；双击恢复"
           onPointerDown={e=>{if(e.button!==0)return;e.preventDefault();setMention(null);setEmojiOpen(false);e.currentTarget.setPointerCapture(e.pointerId);drag.current={y:e.clientY,height:inputRef.current?.getBoundingClientRect().height || height};}}
           onPointerMove={e=>{if(drag.current)setHeight(clampHeight(drag.current.height+drag.current.y-e.clientY));}}
@@ -357,7 +483,7 @@ export function Composer({ conv, block, replyTo, setReplyTo, sendFiles: sendThro
           onPointerCancel={()=>{drag.current=null;}}
           onDoubleClick={()=>setHeight(64)}
           onKeyDown={e=>{if(["ArrowUp","ArrowDown","Home","End"].includes(e.key)){e.preventDefault();setHeight(e.key==="Home"?56:e.key==="End"?maxHeight():clampHeight(height+(e.key==="ArrowUp"?20:-20)));}}} />
-        {mention && !disabled && <div className="mention-picker" id="mention-picker" role="listbox" aria-label="选择要提及的成员">
+        {mention && !disabled && <div className="mention-picker" ref={mentionPicker} id="mention-picker" role="listbox" aria-label="选择要提及的成员">
           <div className="mention-heading">提及会话中的成员 {!touch && <small>↑↓ 选择 · Enter 确认</small>}</div>
           {full ? <p className="mention-empty">{MENTIONS_FULL_TEXT}</p> : !matches.length && <p className="mention-empty">没有匹配的成员</p>}
           {matches.map((id,i)=><button key={id} id={`mention-${id}`} role="option" aria-selected={i===selected} type="button" onMouseDown={e=>e.preventDefault()} onClick={()=>chooseMention(id)}>
@@ -384,12 +510,84 @@ export function Composer({ conv, block, replyTo, setReplyTo, sendFiles: sendThro
             onKeyUp={e=>{const from=keyFrom.current;keyFrom.current=null;if(!composing(e) && ["ArrowLeft","ArrowRight","ArrowUp","ArrowDown","Home","End","PageUp","PageDown"].includes(e.key))settleCaret(e.currentTarget,from);}}/>
         </div>
         <ul className="sr-only" id={tagsId}>{tags.map(t=><li key={`${t.start}:${t.id}`}>{`提到 ${mentionName(text.slice(t.start,t.start+t.length))}`}</li>)}</ul>
-        <p className="sr-only" aria-live="polite">{told}</p>
+        <p className="sr-only" aria-live="polite"><span key={told.n}>{told.text}</span></p>
       </div>
-      <Btn variant="primary" className="send" disabled={disabled||!body||invisible||tooLong} reason={block?.text ?? sendNote} onClick={()=>send()}>发送</Btn>
+      {/* With design 3 unavailable as `aria-disabled` (a screen reader hears it so), not `disabled`: a disabled button gets no mousedown, and Safari's press
+          on it blurred the field and closed the keyboard; its press is held by the footer's guard (ui/composerKeyboard.js), its click refused by `send`.
+          In the other modes (ui/kbdFlags.js) `disabled`, as before design 3. */}
+      {design3
+        ? <Btn variant="primary" className="send" aria-disabled={!canSend || undefined} reason={block?.text ?? sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}>发送</Btn>
+        : <Btn variant="primary" className="send" disabled={!canSend} reason={block?.text ?? sendNote ?? chipsHold ?? replyHold} onClick={()=>send()}>发送</Btn>}
     </div>
+    {chipsHold && <p className="composer-hint">{chipsHold}</p>}
+    {replyHold && <p className="composer-hint">{replyHold}</p>}
+    {replyEnded && (text !== "" || refill) && <p className="composer-hint" role="status">{QUESTION_ENDED}</p>}
+    {staged?.notice && <p className="composer-hint">{staged.notice.text}</p>}
     {staleNote && <p className="composer-hint">{staleNote}</p>}
     {(disabled || sendNote || !touch) && <p className="composer-hint">{disabled?block.text:sendNote?<span className="failed">{sendNote}</span>:"Enter 发送 · Shift+Enter 换行"}</p>}
     {note && <p className="composer-hint" role="status">{note}</p>}
   </footer>;
+}
+
+/** What a staged file is, as its chip names it. */
+const chipKind = (mime) => (mime?.startsWith("image/") ? "图片" : mime?.startsWith("video/") ? "视频" : "文件");
+/** Where a chip's upload is, in words: waiting, uploading with its percent, uploaded, or failed and why. */
+function chipState(item) {
+  if (item.status === "failed") return `上传失败：${item.text}`;
+  if (item.status === "done") return "已上传";
+  if (item.status === "uploading") return `上传中 ${Math.round((item.progress ?? 0) * 100)}%`;
+  return "等待上传";
+}
+/** Whether 重试 may help a failed chip: not for a file over the limit (it would fail the same way); a full quota may have room again. */
+const chipRetries = (item) => item.status === "failed" && !(retryHopeless(item.error) && item.error?.reason !== "quota");
+
+/**
+ * The staged files of `conv` (design 2026-12-01 §5): a row of chips above the box, in order, scrolling sideways (styles/staging.css).
+ * Each is a picture's thumbnail or a file's mark, its name and where its upload is; a failed one in the error colour, with its reason,
+ * 重试 (when it can help) and ×. A screen reader hears the row as 「待发送的附件，共 N 个」 and each chip whole (「图片 photo.jpg，2.1 MB，
+ * 上传中 40%」). × removes it (its upload in flight is aborted) and hands the focus to the next ×, else to the box.
+ */
+function StagedChips({ conv, items, inputRef }) {
+  const { actions } = useStore();
+  /** The chip whose × takes the focus once a removed chip has gone (null: nothing to move). */
+  const focusNext = useRef(null);
+  const row = useRef(null);
+  useLayoutEffect(() => {
+    const next = focusNext.current;
+    if (next === null) return;
+    focusNext.current = null;
+    focusField(row.current?.querySelector(`[data-chip="${CSS.escape(next)}"] .staging-remove`) ?? inputRef.current);
+  });
+  const remove = (key) => {
+    const next = items[items.findIndex((i) => i.key === key) + 1]?.key ?? null;
+    // (After the last chip the row goes with it: the box takes the focus now.)
+    if (next === null) focusField(inputRef.current);
+    focusNext.current = next;
+    actions.unstage(conv.id, key);
+  };
+  return (
+    <ul className="staging-chips" ref={row} aria-label={`待发送的附件，共 ${items.length} 个`}>
+      {items.map((item) => (
+        <li key={item.key} className={`staging-chip ${item.status}`} data-chip={item.key}>
+          <span className="sr-only">{`${chipKind(item.mime)} ${item.name}，${formatSize(item.size)}，${chipState(item)}`}</span>
+          <span className="staging-thumb" aria-hidden="true">
+            {item.thumb ? <img src={item.thumb} alt="" /> : <FileText className="staging-icon" size={24} />}
+          </span>
+          <span className="staging-text" aria-hidden="true">
+            <span className="staging-name">{item.name}</span>
+            <span className="staging-state">{item.status === "failed" ? item.text : item.status === "uploading" ? `${Math.round((item.progress ?? 0) * 100)}%` : item.status === "done" ? "已上传" : "等待上传"}</span>
+          </span>
+          {item.status === "uploading" && <progress className="staging-progress" max={100} value={Math.round((item.progress ?? 0) * 100)} aria-hidden="true" />}
+          {chipRetries(item) && (
+            <button type="button" className="staging-retry" aria-label={`重试 ${item.name}`} onClick={() => actions.retryStaged(conv.id, item.key)}>
+              重试
+            </button>
+          )}
+          <button type="button" className="staging-remove" aria-label={`移除 ${item.name}`} title={`移除 ${item.name}`} onClick={() => remove(item.key)}>
+            <X size={14} aria-hidden="true" />
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
 }

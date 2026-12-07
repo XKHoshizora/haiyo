@@ -36,7 +36,8 @@ const rowsOf = (shown) => [...shown.lead, ...shown.groups.flatMap((g) => g.optio
  *   (then `placeholder`).
  * - `lead`: rows before the groups; `groups`: [{id, label, options, empty}] — `empty` is what a group without rows says.
  *   A row: {key, name, brand, marks, terms (lower-case words it is found by), disabled, reason (why it cannot be chosen)}.
- * - `id`, `labelledBy` (the field's label: the button reads "label value"), `label` (its own name instead), `describedBy`.
+ * - `id`, `labelledBy` (the field's label: the button reads "label value"), `label` (its own name instead), `describedBy`,
+ *   `required` (a form that cannot be sent without a choice: `aria-required`).
  * - `status`: a line shown instead of the list (it is being read); `footer`: what stands under the list; `note`: one quiet
  *   line at its top (what choosing here means beyond this place).
  * - `onOpen()` when it opens; `onChange(key, row)` when another row is chosen.
@@ -46,6 +47,7 @@ export function ModelSelect({
   labelledBy,
   label,
   describedBy,
+  required = false,
   value = null,
   current = null,
   placeholder = "请选择模型",
@@ -168,7 +170,7 @@ export function ModelSelect({
         key={option.key}
         id={optionId.get(option.key)}
         role="option"
-        className={`model-option${option.key === activeKey ? " active" : ""}`}
+        className={`model-option${option.key === activeKey ? " active" : ""}${option.disabled && option.reason ? " with-reason" : ""}`}
         aria-selected={selected}
         aria-disabled={option.disabled || undefined}
         aria-label={optionLabel(option)}
@@ -180,7 +182,7 @@ export function ModelSelect({
         <ModelBrand brand={option.brand} />
         <span className="model-name" title={option.name}>{option.name}</span>
         {option.disabled ? (
-          option.reason && <span className="model-reason" aria-hidden="true">{option.reason}</span>
+          option.reason && <span className="model-reason reason-line" aria-hidden="true">{option.reason}</span>
         ) : (
           columns.length > 0 && <ModelMarks marks={marks} columns={columns} decorative />
         )}
@@ -192,7 +194,6 @@ export function ModelSelect({
     open &&
     createPortal(
       <>
-        <div className="model-scrim" aria-hidden="true" />
         <div ref={popRef} className={`model-pop${up ? " up" : ""}`} style={popStyle} tabIndex={-1}>
           {note && <p className="model-scope">{note}</p>}
           <div className="model-search">
@@ -239,6 +240,11 @@ export function ModelSelect({
           )}
           {footer && <div className="model-foot">{footer}</div>}
         </div>
+        {/* The dimmed page of a phone's sheet. AFTER the sheet in the body: the modal layer makes everything before its node inert
+            (ui/layers.js), and an inert scrim let a tap through to the inert page — a tap where the button is neither reached the
+            button nor counted as a press elsewhere, so the sheet stayed open (seen on a phone, 2026-12-07). Here it is a live
+            target: a tap anywhere on it, the button's place included, is a press outside the sheet and closes it. */}
+        <div className="model-scrim" aria-hidden="true" />
       </>,
       document.body,
     );
@@ -257,6 +263,7 @@ export function ModelSelect({
         aria-labelledby={labelledBy ? `${labelledBy} ${valueId}` : undefined}
         aria-label={labelledBy ? undefined : label}
         aria-describedby={describedBy}
+        aria-required={required || undefined}
         aria-disabled={busy || undefined}
         aria-busy={busy || undefined}
         title={current?.name}

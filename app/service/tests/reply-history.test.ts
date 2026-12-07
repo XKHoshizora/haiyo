@@ -282,16 +282,19 @@ describe("a model that cannot use tools is shown exactly what eee4a70 showed it 
     ],
     morePeople: false,
   };
+  // The two own-conversation texts are pinned as the set-up's user test of 2026-12-04 (lane fix-onboard) changed them for every model,
+  // tools or none, by the owner's decision: one question a message, the 称呼, never 他/她 for the owner, the persona about the Agent alone
+  // with 关于你 apart, the card never bare (eee4a70's were 1025 / 27733cd7… and 577 / c3f37d22…). The group texts are eee4a70's.
   const pinned: Record<string, [string, number, string]> = {
     ownNormal: [
       systemText({ name: "小帮手", persona: "你说话简短。", ownerAppellation: "老板", memory: true }, { displayName: "主人甲" }, NOW, "normal", TZ, notes, false).text,
-      1025,
-      "27733cd7b5c66869bb0aae50d4a712661f4e0c0807a2e144fffd65d4696122ed",
+      1267,
+      "907704a66347b497360a5e9afb48c2668e03a08239c40e3afe511afd69db4b80",
     ],
     ownOnboarding: [
       systemText({ name: "小帮手", persona: "", ownerAppellation: null, memory: true }, { displayName: "主人甲" }, NOW, "onboarding", TZ, NO_NOTES, false).text,
-      577,
-      "c3f37d2231048bf774275f2b80a098dcc4694daab7c3f4e6206808b806a2e4a5",
+      937,
+      "0b3812f1410b425aed22f79067abe75cfd5ae679c25793b334fd1ea8e33c331f",
     ],
     groupAsked: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", false, notes, false).text, 1458, "ce7d6da0743914772c5ebc5e63662d48f3b5f5fb02cef349605847190e4a6a91"],
     groupUnasked: [groupSystemText(agent, { displayName: "主人甲" }, scene, NOW, TZ, "k7f2ab", true, notes, false).text, 1476, "f21fa416d2383b5cd7db68cd3055fc78a18a0361dd06204cea744210f87aeba6"],

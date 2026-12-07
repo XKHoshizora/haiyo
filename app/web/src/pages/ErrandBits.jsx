@@ -3,8 +3,9 @@
 // opens, no mention chip), so that nothing Y wrote can act or pass for X's own words. The activity line is AgentChatBits.jsx's `activityLine`.
 import React from "react";
 import { useStore } from "../data/store.jsx";
-import { LINE_CODES, lineText, reportLabel } from "../data/errandCopy.js";
+import { LINE_CODES, endReportLabel, lineText, reportLabel } from "../data/errandCopy.js";
 import { ThreadLink, cardNames, errandCardOf } from "./ErrandCard.jsx";
+import { receivedNames } from "./ErrandReceivedCard.jsx";
 
 /** The label's word alone, for a report whose errand's card is not held here (Y's name is not known: the report carries none). */
 const REPORT_WORD = "转述";
@@ -20,8 +21,11 @@ const namesY = (card) => Boolean(card?.target) || typeof card?.targetName === "s
 function ReportLabel({ conv, errandId, thread }) {
   const { state } = useStore();
   const card = errandCardOf(conv, errandId);
-  const text = namesY(card) ? reportLabel(cardNames(state, conv, card)) : REPORT_WORD;
-  const s = thread ?? (typeof card?.conversationId === "string" && card.conversationId !== "" ? card.conversationId : null);
+  // B's own conversation with Y holds B's card of the errand, not A's: Y's end report there is labelled by who came (milestone 2).
+  const received = card ? null : errandCardOf(conv, errandId, "errand_received");
+  const text = namesY(card) ? reportLabel(cardNames(state, conv, card)) : received ? endReportLabel(receivedNames(state, conv, received)) : REPORT_WORD;
+  const held = card ?? received;
+  const s = thread ?? (typeof held?.conversationId === "string" && held.conversationId !== "" ? held.conversationId : null);
   return <p className="errand-report-label">{s ? <ThreadLink conversationId={s}>{text}</ThreadLink> : text}</p>;
 }
 

@@ -36,6 +36,12 @@ export interface Prepared {
    */
   readonly tools: readonly ToolSpec[];
   readonly toolRun: ToolRun | null;
+  /**
+   * A reply in the Agent's own conversation, where it may carry a persona proposal (agents/persona.ts): one whose card came with no
+   * words of its own is asked once more for them (worker.ts `withOwnWords`; user test of 2026-12-04), that call held first at its
+   * text's bytes within `contextTokens`, plus its images and PDFs (`fixedTokens`). Absent: anywhere else — no proposal is made there.
+   */
+  readonly ownWords?: { readonly contextTokens: number; readonly fixedTokens: number };
 }
 
 /** What bounds a reply's tool rounds besides the site's `TOOLS` (the worker's `ToolLimits`): the run's own numbers. */
@@ -59,6 +65,12 @@ export interface ToolRun {
    * never answered (a retry; agents/conversation.ts `standingAcknowledgement`) — so it posts none (worker.ts). Absent: false.
    */
   readonly acknowledged?: boolean;
+  /**
+   * Tools that answer a repeated call themselves (pictures in chat: `generate_image`, whose every later call is answered from its
+   * message's record — design 2026-12-07 §4): a call the loop would answer as a repeat (`REPEATED`) is passed to the tool instead. Its
+   * count (`perTool`) still holds. Absent: none.
+   */
+  readonly repeatsToTool?: readonly string[];
   /** The model's context, in tokens. */
   readonly contextTokens: number;
   /** The images and PDFs the call shows, at their constants (metering/prices.ts): sent, and held, in every round. */
@@ -81,8 +93,12 @@ export interface ToolRun {
   readonly limit: number;
 }
 
-/** The status a tool's work shows while a reply runs tools (`web`: the web search, only for a run offered it). */
-export type Activity = "search" | "file" | "time" | "web" | "ask";
+/**
+ * The status a tool's work shows while a reply runs tools (`web`: the web search, only for a run offered it; `image`: a picture being
+ * made). `picture` is no tool's kind: a picture is made and stored, the reply not posted yet — said by the worker once the picture's call
+ * ends carrying it, until the reply ends or another tool's kind replaces it (worker.ts).
+ */
+export type Activity = "search" | "file" | "time" | "web" | "ask" | "image" | "picture";
 
 /**
  * What a tool call gave: its output (JSON-serialisable), for the model; and, for what the reply keeps of it
@@ -95,6 +111,33 @@ export interface ToolOutcome {
   activity?: Activity;
   found?: ReadonlyArray<{ conversationId: string; seq: number }>;
   query?: string;
+  /**
+   * What the call showed of a file (tools/file.ts `read_file`, in a run whose record has a file not shown): credited to the run
+   * (`AgentPort.credit`) only once a model call that carried this output was answered, for the characters it was given of it
+   * (loop.ts `creditAfterCut`). Never shown to the model.
+   */
+  credit?: FileCredit;
+  /**
+   * The reply now CARRIES something of its own that its post delivers whatever it goes on to say (pictures in chat, design 2026-12-07
+   * §5: a stored picture is a reply by itself): from here on a reply that ends with no words — stopped, out of time, its last call
+   * failed or cut — is still posted (`AgentPort.post` with what it said, maybe nothing) and ends `done` or `stopped`, never dropped.
+   * `"note"`: what it carries is only the owner's note of a picture that was not made (image fix round, finding 14a) — posted alone
+   * where the post may carry it (the owner's own conversation) when the reply ends with an answer that has no words or is stopped; a
+   * reply that FAILS (its last call failed, was cut off or ran out of time) still fails, and keeps its 重试.
+   */
+  carries?: true | "note";
+}
+
+/**
+ * The characters of a file a tool call's page holds (T4 part 4, item A): the file's attachment id, and the range `[from, to)` of the
+ * file's text (as `fileText` gives it, counted in characters), never empty (`to > from`). `total`: where the text ends, when this page
+ * reached the end (else null). The worker credits only what a model call actually received of it (`creditAfterCut`).
+ */
+export interface FileCredit {
+  id: string;
+  from: number;
+  to: number;
+  total: number | null;
 }
 
 /**
@@ -119,8 +162,10 @@ export interface Estimated {
  * upstream reported). `took_too_long`: the reply's own time ran out (`AGENT_RUN_TIMEOUT_MS`, `TOOLS.runTimeoutMs`) before
  * it had anything to post — the model was reached and was still working (thinking, most often); charged only what an
  * upstream reported. `model_gone`: the Agent's model is not there to call any more — its provider model off the
- * provider's list, its provider gone, a site model no longer configured (models/resolve.ts `resolveModel` null); no
- * call is made, and only choosing another model helps.
+ * provider's list or called through none of its provider's interfaces (unavailable), its provider gone, a site model no
+ * longer configured (models/resolve.ts `resolveModel` null); no
+ * call is made, and only choosing another model helps. `model_refused`: the provider does not serve the model on the
+ * interface it was called through (models/gateway.ts `interfaceRefusal`); permanent, never retried by itself.
  */
 export type RunErrorCode =
   | "provider_rejected"
@@ -132,7 +177,8 @@ export type RunErrorCode =
   | "rate_limited"
   | "thinking_exhausted"
   | "took_too_long"
-  | "model_gone";
+  | "model_gone"
+  | "model_refused";
 
 /**
  * How a run ends, as the worker saw it. `finish` records what is true under the Agent's lock: a reply that was posted
@@ -346,9 +392,10 @@ export interface AgentPort {
    * Runs one tool call of the reply: a call of a tool `begin` offered whose input fits the tool's schema (the worker
    * checks both, and runs each call at most once). Never rejects for a call it cannot answer: its output then says why
    * (`{ error: "…" }`). `signal` aborts when the owner stops the reply, its time is up, or the tool has taken
-   * `AGENT_RUN_TIMEOUT_MS`; a tool still running then is abandoned (its outcome is not used).
+   * `AGENT_RUN_TIMEOUT_MS`; a tool still running then is abandoned (its outcome is not used). `until`: when the reply's tools must be
+   * done (epoch ms: the worker's own deadline), for a tool that plans a slow call within what is left (`generate_image`).
    */
-  tool(run: RunTicket, call: ToolCall, signal: AbortSignal): Promise<ToolOutcome>;
+  tool(run: RunTicket, call: ToolCall, signal: AbortSignal, until?: number): Promise<ToolOutcome>;
   /**
    * Before each call of a reply after its first (a reply that offers tools), in one transaction under the run's lock:
    * whether, and how, the reply may go on. What it has cost so far (`spent`, the rounds' summed usage, or with any round
@@ -378,6 +425,13 @@ export interface AgentPort {
    * one ran — never in a round that found it unable (`toolsUnusable` "garbled"). Nothing of the call is handed over.
    */
   toolsWorked(run: RunTicket): Promise<void>;
+  /**
+   * File pages the model was given (`ToolOutcome.credit`; design 2026-12-01 §6.4): told only once a model call that carried them,
+   * each whole (never cut to fit), was answered — not a round that failed or was refused, not the plain call after one (it carries
+   * no steps), nothing a reply ended before passing on. What a file never shown to the model never counts as looked at.
+   * Optional: a port that keeps no coverage takes none.
+   */
+  credit?(run: RunTicket, credits: readonly FileCredit[]): void;
   /**
    * Ends a run that will not be finished here (the service is closing) exactly as recovery at start-up ends one: its
    * reply posted → `done` (`stopped` when its message says so); interrupted by its Agent's pause, delete or removal from

@@ -46,6 +46,15 @@ export type RecordReason =
   // Fix round 4: a clarification naming a candidate no longer readable (B-iii); an ask-back whose record could not be read (B-ii).
   | "gone"
   | "unreadable"
+  // User test 2026-12-04 (errands/person.ts): no Agent read, the owner's friend (a person) named. Stored as a `not_named` row (079's outcome
+  // check is frozen) whose record has this reason and, as S, the friend's Agents the asking Agent could be sent to: the tool answers
+  // `person`, with their handles rendered now.
+  | "person"
+  // An errand to a person, P1 (once `BUILT.toPerson`): several recipients named, a person among them (resolve.ts `several`); and a person
+  // who cannot be reached now (to-person.ts `unreachable`) — stored as a `not_named` row (079's outcome check is frozen; P2's migration may
+  // add the outcome) whose record has this reason, S the person, `matched_id` the person: the tool answers `unreachable`.
+  | "several"
+  | "unreachable"
   | null;
 
 export interface AskRecord {
@@ -60,6 +69,11 @@ export interface AskRecord {
   /** The other Agents the judged keys denoted when this was decided, with their keys then (R-f's mapping, with S). */
   mapped: AskedAgent[];
   keys: KeyVerdict[];
+  /**
+   * F1: an unnamed turn answering a report of an ended thread (ask.ts `Ask.answering`) — the id of that report's message in the asking
+   * owner's own conversation: what the new errand's opening is given as what its owner answers (loaders.ts `loadOpening`). Absent otherwise.
+   */
+  answers?: string;
 }
 
 export const saidSha256 = (said: string): string => createHash("sha256").update(said, "utf8").digest("hex");

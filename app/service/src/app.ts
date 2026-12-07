@@ -1,3 +1,7 @@
+import { openCount, reconcile as reconcilePictures } from "./images/records.ts";
+import { openaiImages, type ImageEngine } from "./images/engine.ts";
+import { picturesOf, type Pictures } from "./images/pipeline.ts";
+import { ledgerOn, MIN_WEB_BUILD_PICTURES, notReady } from "./images/settings.ts";
 import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyRequest, type FastifySchema } from "fastify";
 import {
@@ -12,7 +16,7 @@ import { ANSWER_FLOOR, type AnswerFloor } from "./auth/answer-floor.ts";
 import { createAuth, createSessionEvents, registerAuthRoutes, type Auth, type SessionEvents } from "./auth/auth.ts";
 import { registerRegistrationRoutes } from "./auth/register.ts";
 import { AppError, frameworkErrors, registerErrorHandling } from "./errors.ts";
-import { registerSessionRoutes } from "./session.ts";
+import { registerSessionRoutes, relaySessionCookies } from "./session.ts";
 import { createBlobStore, type BlobStore } from "./attachments/blob.ts";
 import { registerBodyDeadline } from "./body-deadline.ts";
 import { runSweep, startSweeper } from "./attachments/sweeper.ts";
@@ -56,6 +60,7 @@ import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./provider
 import { registerProviderRoutes } from "./providers/routes.ts";
 import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
+import { BUILT, type Built } from "./errands/basis.ts";
 import { registerErrandRoutes } from "./errands/routes.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "./errands/seams.ts";
 import { createErrands } from "./errands/service.ts";
@@ -74,11 +79,17 @@ import { registerSync } from "./sync/routes.ts";
 import { registerWebClient } from "./web.ts";
 import { registerAppLinks } from "./app-links.ts";
 import { createApnsClient, type ApnsClient } from "./push/apns.ts";
+import { createPushAvatars } from "./push/avatar-link.ts";
 import { createNotifier, type Notifier } from "./push/notify.ts";
 import { registerPushRoutes } from "./push/routes.ts";
 import { pushWhispers, registerWhisperRoutes } from "./whispers/routes.ts";
 import { expireWhispers, removeOldWhispers } from "./whispers/store.ts";
 import { deliverReminders } from "./metering/reminders.ts";
+import { createOperatorAuth, type OperatorAuth } from "./admin/auth.ts";
+import { registerHostSplit } from "./admin/host.ts";
+import { registerAdminRoutes } from "./admin/routes.ts";
+import { adminSweep } from "./admin/audit.ts";
+import { mailPolicy } from "./auth/mailer.ts";
 
 /** Everything the app needs from outside; tests override pieces (e.g. raised rate limits). */
 export interface Deps {
@@ -121,6 +132,14 @@ export interface Deps {
    */
   webEngine: WebEngine | null;
   /**
+   * Pictures in chat (src/images/): the image engine — built when `IMAGES.enabled`, one picture is priced and the variable its
+   * `apiKeyEnv` names holds a key; null otherwise (the default). Tests inject a fake; none ever calls a vendor. And the pipeline made of
+   * it (`pictures`: images/pipeline.ts `picturesOf`), null whenever the site cannot draw — then no reply is offered `generate_image`
+   * and nothing shows it.
+   */
+  imageEngine: ImageEngine | null;
+  pictures: Pictures | null;
+  /**
    * The APNs sender (src/push/apns.ts): built when `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `APNS_KEY_ID` and `APNS_KEY_P8` are
    * all set; null otherwise — then nothing is pushed and one line at start names what is missing. Tests inject one pointed
    * at a local fake; none ever reaches Apple.
@@ -131,6 +150,12 @@ export interface Deps {
    * "errands: not built", but `sweep` and `idle`, which resolve, and `afterCommit`, which does nothing); the errands lanes build it.
    */
   errands: ErrandsDeps;
+  /**
+   * Errands milestone 2 (errands/basis.ts): what is built — the constants (`BUILT`), which I3's flip alone lifts. Tests may lift it for a
+   * whole app (S2 fix round 2, #7): it reaches the errands service (its delivery, the sweep, the End route), the port, the hub's renders,
+   * sync and the message pages, so that every payload an owner receives is of one milestone.
+   */
+  built: Built;
 }
 
 /** One registered route (a GET also yields its HEAD), as declared: method, URL pattern and schema. */
@@ -170,6 +195,8 @@ declare module "fastify" {
     push: Notifier;
     /** The Agent social worker (src/memory/judge.ts): the persona aid, and in ring 1b the notes judge; `runOnce()` does one pass. Does nothing until lane A. */
     noteJudge: NoteJudge;
+    /** The operators' login (src/admin/auth.ts), or null when `ADMIN_ORIGIN` is unset: then nothing of the back office exists. */
+    operatorAuth: OperatorAuth | null;
   }
 }
 
@@ -251,6 +278,11 @@ export interface BuildOptions {
    * `heartbeat`.
    */
   errandsSweepTimer?: false;
+  /**
+   * What errands milestone 2 has built (errands/basis.ts `Built`), for the errands service and the reply worker's port alike. Default the
+   * constants (`BUILT`: clamped until I3's flip). Tests: lifted, to run a milestone-2 path through the application as it is put together.
+   */
+  errandsBuilt?: Built;
 }
 
 /**
@@ -291,6 +323,9 @@ export async function changeSweep(deps: Pick<Deps, "db">, config: Config, log: F
     return 0;
   });
   if (signups > 0) log.info({ metric: "expired_signups_removed", count: signups }, "unverified sign-ups with an expired link were removed");
+  // The back office's (only with ADMIN_ORIGIN): the security log's 30 days, and each closed UTC day's audit checkpoint mailed to the
+  // owners with the day's reconciliation (src/admin/audit.ts `adminSweep`; it logs its own failures).
+  if (config.admin) await adminSweep(deps.db, mailPolicy(config), log);
   if (hub) pushWhispers(hub, [...expired, ...reminded.flatMap((r) => (r.whisper ? [r.whisper] : []))]);
   return { unsent: 0, abandoned: 0 };
 }
@@ -324,7 +359,34 @@ export function webEngineOf(
   }
   const common = { baseUrl: web.baseUrl, apiKey: apiKey.trim(), timeoutMs: web.timeoutMs, maxResults: web.maxResults, log };
   // `TOOLS.web.engine`: Exa's search (the default) or DeepSeek's.
-  return web.engine === "exa_search" ? exaEngine({ ...common, type: web.exaType }) : deepseekEngine({ ...common, model: web.model, timeZone: config.siteTimezone });
+  return web.engine === "exa_search" ? exaEngine({ ...common, type: web.exaType }) : deepseekEngine({ ...common, model: web.model });
+}
+
+/**
+ * The image engine for `config` (src/images/engine.ts; pictures in chat): none while `IMAGES.enabled` is false (the default: nothing
+ * is logged). With it on, none either — and ONE line at start says which setting is missing, by its name, never a value — while the
+ * price of one picture (`IMAGES.model.pointsMicro`), its estimated cost (`costMicroUsd`) or the fuse (`siteUsdPerDay`) is not set, the
+ * fuse is below one picture's estimate, or the variable `apiKeyEnv` names holds no key: the feature refuses to draw (no reply is
+ * offered the tool). The key is read once, here.
+ */
+export function imageEngineOf(
+  config: Config,
+  log: { info(details: Record<string, unknown>, msg: string): void; warn(details: Record<string, unknown>, msg: string): void },
+): ImageEngine | null {
+  const why = notReady(config.images);
+  if (why === "off") return null;
+  if (why !== null) {
+    log.warn({ metric: "images_off", missing: why }, "pictures: IMAGES.enabled is on but drawing is not set up (the price of one picture, its estimated cost and the daily fuse must be set, the fuse at least one picture's estimate); no reply is offered the tool");
+    return null;
+  }
+  const { model } = config.images;
+  if (model.baseUrl === null || model.apiKeyEnv === null) return null; // (`notReady` said so above.)
+  const apiKey = process.env[model.apiKeyEnv];
+  if (apiKey === undefined || apiKey.trim() === "") {
+    log.warn({ metric: "images_off", missing: "key", apiKeyEnv: model.apiKeyEnv }, "pictures: IMAGES.enabled is on but its key variable is not set; no reply is offered the tool");
+    return null;
+  }
+  return openaiImages({ baseUrl: model.baseUrl, apiKey: apiKey.trim(), model: model.model, id: model.id, size: model.size, quality: model.quality, safetyIdentifier: model.safetyIdentifier, log });
 }
 
 export function redactQuery(url: string): string {
@@ -339,15 +401,21 @@ export function redactQuery(url: string): string {
  */
 export function redactUrl(url: string, route?: string): string {
   const redacted = redactQuery(url);
-  if (route === "/api/attachments/:id/:name") {
-    // The route is known: its last segment is the name, however the rest of the path was written.
+  // The route is known: its last segment is the name (the attachments route) or the client's retry key (the sender's lookup,
+  // multiattach step 0), however the rest of the path was written.
+  const last = route === "/api/attachments/:id/:name" ? "[name]" : route === "/api/conversations/:id/sent/:clientTxn" ? "[key]" : null;
+  if (last !== null) {
     const q = redacted.indexOf("?");
     const path = q < 0 ? redacted : redacted.slice(0, q);
     const cut = path.lastIndexOf("/");
-    return `${path.slice(0, cut)}/[name]${q < 0 ? "" : redacted.slice(q)}`;
+    return `${path.slice(0, cut)}/${last}${q < 0 ? "" : redacted.slice(q)}`;
   }
-  // (Any other path under the attachments prefix, a 404: by its pattern.)
-  return redacted.replace(/^(\/api\/attachments\/[^/?]+)\/[^?]*/, "$1/[name]");
+  // (Any other path under the attachments prefix, or under the lookup's — a 404 — by its pattern: never a name, never a retry key.)
+  // A signed avatar link (push/avatar-link.ts), whatever follows its prefix, as its prefix alone: never a signature, nor whose picture.
+  return redacted
+    .replace(/^(\/api\/attachments\/[^/?]+)\/[^?]*/, "$1/[name]")
+    .replace(/^(\/api\/conversations\/[^/?]+\/sent)\/[^?]*/, "$1/[key]")
+    .replace(/^\/api\/push\/avatar\/[^?]*/i, "/api/push/avatar/[link]");
 }
 
 /** Fastify's default request serializer, minus the query string and a file name. */
@@ -390,8 +458,12 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     memory: null,
     // Built once the app's log is there, below (its log line, and the line saying why there is none).
     webEngine: overrides.webEngine ?? null,
+    // Built once the app's log is there, below.
+    imageEngine: overrides.imageEngine ?? null,
+    pictures: null,
     apns: overrides.apns !== undefined ? overrides.apns : config.apple.push ? createApnsClient(config.apple.push) : null,
     errands: overrides.errands ?? errandsNotBuilt,
+    built: overrides.built ?? BUILT,
   };
 
   const underTest = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
@@ -428,6 +500,10 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerErrorHandling(app);
   // The web search's engine, unless a test gave one: only with the site switch on and its key there (else one line says so).
   if (overrides.webEngine === undefined) deps.webEngine = webEngineOf(config, app.log);
+  // Pictures in chat: the image engine, unless a test gave one, and the pipeline — only with the site switch on, one picture priced
+  // and its key there (else one line says what is missing).
+  if (overrides.imageEngine === undefined) deps.imageEngine = imageEngineOf(config, app.log);
+  deps.pictures = deps.imageEngine === null ? null : picturesOf(config, { db: deps.db, blobs: deps.blobs, engine: deps.imageEngine, log: app.log });
 
   // Before any route: an onRoute hook only sees routes registered after it.
   const routeList: RouteEntry[] = [];
@@ -443,6 +519,9 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   });
   app.decorate("routeList", routeList);
 
+  // The host split (src/admin/host.ts), only with `ADMIN_ORIGIN`: the first onRequest hook, so the Host decides before anything else.
+  registerHostSplit(app, config);
+
   // Every response: no content sniffing. API JSON is also never cached (a route that sets its own
   // Cache-Control, like attachments and avatars, keeps it). The web client's files set theirs in src/web.ts.
   app.addHook("onSend", async (req, reply, payload) => {
@@ -452,16 +531,26 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     if ((isApi || isJson) && reply.getHeader("cache-control") === undefined) void reply.header("cache-control", "no-store");
     return payload;
   });
+  // A session extended by a request (requirePrincipal) re-sets its cookie on that request's reply.
+  relaySessionCookies(app);
 
   // Cross-site request forgery: a browser names the page that sent a request in `Origin`. Every
   // state-changing request from any other origin is refused before body parsing or any handler. It
   // deliberately looks at the method only, never at the path: the router decodes the path (`/%61pi/…`
   // reaches `/api/…`), so any decision by the raw URL could be sidestepped. Requests without `Origin`
   // (non-browser clients, same-origin GETs) pass.
+  // On the admin host (only with `ADMIN_ORIGIN`) a write needs `Origin` to be exactly `ADMIN_ORIGIN`: a missing one is refused there too
+  // (docs/design/2026-12-07-admin-foundation.md §2a; the CLI sends it explicitly). The user host keeps the rule above.
   const fromApp = appOriginCheck(config.appOrigin);
+  const fromAdmin = config.admin ? appOriginCheck(config.admin.origin) : null;
+  const adminHost = config.admin ? new URL(config.admin.origin).host : null;
   app.addHook("onRequest", async (req) => {
     if (!STATE_CHANGING.has(req.method)) return;
     const origin = req.headers.origin;
+    if (fromAdmin !== null && req.headers.host?.toLowerCase() === adminHost) {
+      if (!fromAdmin(origin)) throw new AppError(403, "forbidden");
+      return;
+    }
     if (origin !== undefined && !fromApp(origin)) throw new AppError(403, "forbidden");
   });
 
@@ -472,12 +561,28 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.decorate("deps", deps);
   app.decorate("auth", createAuth(config, deps.db, deps.sessions, app.log));
   if (ownsDb) app.addHook("onClose", async () => deps.db.close());
+  // The operators' login (docs/design/2026-12-07-admin-foundation.md §2d): only with `ADMIN_ORIGIN`; its own pool, closed with the app.
+  const operatorAuth = config.admin
+    ? createOperatorAuth({
+        adminOrigin: config.admin.origin,
+        secret: config.admin.authSecret,
+        databaseUrl: config.databaseUrl,
+        statementTimeoutMs: config.dbStatementTimeoutMs,
+        acquireTimeoutMs: config.dbAcquireTimeoutMs,
+        mailDb: deps.db,
+        mailPolicy: mailPolicy(config),
+        log: app.log,
+      })
+    : null;
+  app.decorate("operatorAuth", operatorAuth);
+  if (operatorAuth) app.addHook("onClose", async () => operatorAuth.close());
 
   // The service is one process by design, so it sweeps unsent uploads and abandoned blobs itself.
   // Registered after the db's close hook: hooks run last-in first-out, so the timer stops (and a run in
   // flight finishes) before the pool closes.
   const sweeper = startSweeper({
-    run: () => runSweep(deps, config, app.log),
+    // (Pictures in chat: while the ledger is read, a picture a `stored` record still holds is not swept.)
+    run: () => runSweep(deps, config, app.log, undefined, { keepStoredPictures: agentPort.ledger }),
     intervalMinutes: config.sweepIntervalMinutes,
     ...(options.sweepInitialDelayMs === undefined ? {} : { initialDelayMs: options.sweepInitialDelayMs }),
     log: app.log,
@@ -511,7 +616,10 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // someone's answer (the friend-request and Agent-add routes call `app.push.requestWaiting` after their commit); the hub says
   // whose session has a socket and whether it answers. Closed before the hub and the database (hooks run last-in first-out):
   // the stop closes the sender first (its retry waits end at once), then waits a bounded time for what is under way.
-  const push = createNotifier({ db: deps.db, apns: deps.apns, presence: app.realtime, conversations: deps.conversations, log: app.log, missing: config.apple.missing, malformed: config.apple.malformed, links: config.apple.app !== null, errandQuietMs: config.errands.pushQuietMinutes * 60_000, errandsEnabled: config.errands.enabled,...(options.pushTimer === false ? { everyMs: 0 } : {}), ...(options.pushNow ? { now: options.pushNow } : {}) });
+  // A named push's avatars are signed links on the site's own origin (push/avatar-link.ts) — only an https one: the app's extension
+  // fetches nothing else.
+  const avatars = config.appOrigin.startsWith("https://") ? createPushAvatars({ blobs: deps.blobs, origin: config.appOrigin, secret: config.authSecret }) : undefined;
+  const push = createNotifier({ db: deps.db, apns: deps.apns, presence: app.realtime, conversations: deps.conversations, log: app.log, missing: config.apple.missing, malformed: config.apple.malformed, links: config.apple.app !== null, errandQuietMs: config.errands.pushQuietMinutes * 60_000, errandsEnabled: config.errands.enabled, read: config, ...(avatars ? { avatars } : {}), ...(options.pushTimer === false ? { everyMs: 0 } : {}), ...(options.pushNow ? { now: options.pushNow } : {}) });
   app.decorate("push", push);
   app.addHook("onClose", () => push.close());
 
@@ -529,6 +637,9 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       realtime: app.realtime,
       push,
       social: deps.social,
+      // Milestone 2, S0b (errands/basis.ts): the clamp's constants — lifted by I3's flip alone (`deps.built`: the constants but in a test;
+      // `options.errandsBuilt`: the same for a test that builds the app).
+      built: options.errandsBuilt ?? deps.built,
       announce: (queued) => (queued.errand.own ? agentWorker.wake() : agentPort.announce(queued)),
       ended: (ended) => {
         announceEnded(agentPort, ended).catch((err: unknown) => app.log.error({ metric: "errand_ended_announce_failed", code: (err as { code?: string }).code }, "an errand's ended runs could not be announced"));
@@ -616,6 +727,9 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     proactive,
     memory,
     errands: deps.errands,
+    built: options.errandsBuilt ?? deps.built,
+    // (R2 fix round 2, F3: a lifted step's privacy judgement, guard.ts `reveals` — without it every eligible note reads as a hit.)
+    judge: deps.judge,
     toolbox:
       options.tools === false
         ? null
@@ -629,7 +743,10 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             elsewhere: createElsewhere({ db: deps.db, config, realtime: app.realtime, log: app.log }),
             webEngine: deps.webEngine,
             errands: deps.errands,
+            pictures: deps.pictures,
           }),
+    // (Pictures in chat: only with a toolbox to offer the tool.)
+    pictures: options.tools === false ? null : deps.pictures,
   });
   const agentWorker = createAgentWorker({
     port: agentPort,
@@ -654,7 +771,12 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // worker's runs.
   const draftRuns = new Set<string>();
   const staleRunSweep = {
-    run: (): Promise<number> => sweepStaleRuns(agentPort, deps.db, config, app.log, (id) => agentWorker.isWorking(id) || draftRuns.has(id) || memoryRuns.has(id)),
+    run: async (): Promise<number> => {
+      const released = await sweepStaleRuns(agentPort, deps.db, config, app.log, (id) => agentWorker.isWorking(id) || draftRuns.has(id) || memoryRuns.has(id));
+      // Pictures in chat: with the ledger read, whatever is open of runs that are gone is closed and released (images/records.ts `reconcile`).
+      if (agentPort.ledger) await reconcilePictures(deps, app.log).catch((err: unknown) => app.log.warn({ code: (err as { code?: string }).code }, "pictures: reconciliation failed; the next sweep runs it again"));
+      return released;
+    },
   };
   app.decorate("staleRunSweep", staleRunSweep);
   // The errands' sweep (lane A builds `deps.errands.sweep`, src/errands/sweep.ts): one at a time — a run while one is under way joins it —
@@ -689,8 +811,16 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   });
   let staleTimer: { stop(): Promise<void> } | undefined;
   app.addHook("onReady", async () => {
-    const recovered = await recoverRuns(deps.db, config, app.log);
+    // (Errands milestone 2, S0b: recovery queues under the same `built` as the port and the sweep — the constants.)
+    // Pictures in chat (design 2026-12-07 §5, §10): the picture ledger is read while `IMAGES.enabled` — and by a start that finds
+    // records an earlier run with the switch on left open (a rollback of the switch keeps capture, recovery and reconciliation): one
+    // count, which is 0 on a schema without the table. Then recovery posts a stored picture where it still may, and reconciliation
+    // closes and releases whatever is left open of runs that are gone.
+    const pictures = ledgerOn(config) || (await openCount(deps.db)) > 0;
+    agentPort.ledger = pictures;
+    const recovered = await recoverRuns(deps.db, config, app.log, undefined, deps.built, pictures, deps.blobs);
     if (recovered > 0) app.log.info({ recovered }, "agent runs left running by the previous start were recovered");
+    if (pictures) await reconcilePictures(deps, app.log).catch((err: unknown) => app.log.warn({ code: (err as { code?: string }).code }, "pictures: the reconciliation at start failed; the stale-run sweep runs it again"));
     if (errandsSweepsItself) sweepErrands();
     // Conversations with replies nobody has reviewed yet, and groups with flags nobody has acted on (a restart delays a review, never loses it), wait for their quiet again.
     const armed = (await memory?.resume()) ?? 0;
@@ -796,22 +926,34 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     },
   );
 
-  // What a page shown before sign-in needs of the site's setup (README "Site"): whether mail is really delivered, so the
-  // pages that would say "we sent you a mail" tell the truth. One boolean, the same for every caller; nothing else of the
-  // mail setup.
+  // What a page needs of the site's setup (README "Site"): whether mail is really delivered, so the pages that would say "we
+  // sent you a mail" tell the truth; whether registration asks for the terms; how many attachments one message may carry. The
+  // same for every caller; nothing else of the setup.
   api.get(
     "/api/site",
     {
       schema: {
         params: z.object({}),
         querystring: z.object({}),
-        response: { 200: z.object({ mailDelivered: z.boolean(), termsRequired: z.boolean() }) },
+        response: { 200: z.object({ mailDelivered: z.boolean(), termsRequired: z.boolean(), attachmentsPerMessage: z.number().int(), minWebBuild: z.number().int().optional() }) },
       },
     },
     // `termsRequired`: whether registration asks for the terms, the privacy policy and the 18+ declaration (`LEGAL.required`).
-    async () => ({ mailDelivered: config.mailMode === "resend", termsRequired: config.legal.required }),
+    // `attachmentsPerMessage`: the switch `ATTACHMENTS_PER_MESSAGE` (1 or 10; design 2026-12-01 §3, step 1) — what the album route
+    // (messages/routes.ts) takes. A web tab reads it on every sync connect and on any refusal of the album route.
+    // `minWebBuild`: only while pictures in chat are on (`IMAGES.enabled`; design 2026-12-07 §10) — the oldest web build that draws a
+    // reply's picture (images/settings.ts); a tab older than it reloads itself at load and at each reconnect. Absent otherwise: the
+    // answer is what it was.
+    async () => ({
+      mailDelivered: config.mailMode === "resend",
+      termsRequired: config.legal.required,
+      attachmentsPerMessage: config.attachmentsPerMessage,
+      ...(ledgerOn(config) ? { minWebBuild: MIN_WEB_BUILD_PICTURES } : {}),
+    }),
   );
 
+  // The back office's routes (src/admin/routes.ts): only with `ADMIN_ORIGIN`, and on the admin host only (src/admin/host.ts).
+  if (operatorAuth) registerAdminRoutes(app, operatorAuth);
   // Apple's universal-links file: its own route, so the web client's wildcard never answers it with the page.
   registerAppLinks(app);
   // Last: the wildcard must never get ahead of an API route (a more specific route always wins, but be explicit).

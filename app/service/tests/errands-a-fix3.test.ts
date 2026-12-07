@@ -13,12 +13,15 @@ import { toWireForReaders } from "../src/messages/read.ts";
 import { endGrants, interruptOthersRuns } from "../src/social/agent-contacts.ts";
 import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { owedColumn, type SeededErrand, seedErrand, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { holdThen, someoneWaits, waitersBehind } from "./helpers/locks.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 import { closeAllSockets, connect } from "./helpers/ws.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, fix round 3 (the review of block 3, findings C1–C2 and I3–I10, with the controller's rulings 1–10): what an accepted
@@ -131,7 +134,7 @@ async function drafting(o: { card?: boolean } = {}): Promise<SeededErrand & { ru
   return { ...s, runId: await openingRun(s) };
 }
 const row = async (id: string) =>
-  (await db.query("select state, opening_text, opening_attempt, initiator_owed, hold_until, end_reason, end_cause, conversation_id from errands where id = $1", [id])).rows[0];
+  (await db.query(`select state, opening_text, opening_attempt, ${owedColumn("initiator")}, hold_until, end_reason, end_cause, conversation_id from errands where id = $1`, [id])).rows[0];
 const count = async (sql: string, params: unknown[] = []) => (await db.query<{ n: number }>(`select count(*)::int as n from ${sql}`, params)).rows[0]!.n;
 const nothingLeft = async (s: SeededErrand) => {
   expect(await count("social_pairs")).toBe(0);

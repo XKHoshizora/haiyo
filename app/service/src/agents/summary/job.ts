@@ -238,18 +238,30 @@ export function afterWrite(lease: AttemptState, upto: number, now: number, inter
  * (`mark`: any mark, every mark is as long). Its quote is not read here: what is measured only errs on the light side.
  */
 function shownWeight(m: PlacedMessage, reader: PlacedReader, mark: string | null): number {
-  const entry = { role: m.senderId === reader.agentId ? ("assistant" as const) : ("user" as const), text: entryText(m.text, null), attachment: m.attachment ? toAttachment(m.attachment, m.seq, reader.conversationId, null) : null };
+  const role = m.senderId === reader.agentId ? ("assistant" as const) : ("user" as const);
+  const entry = { role, text: entryText(m.text, null), attachments: m.attachments.map((a) => toAttachment(a, m.seq, reader.conversationId, null)) };
   const speaker = reader.group && m.senderId !== reader.agentId ? { name: m.name, handle: m.handle, role: speakerRole(m.senderId, m.kind, reader.ownerId), quoted: false } : null;
   return minimalTokens(labelledEntry(entry, speaker, mark));
 }
 
-/** A message's text as the call is shown it: its attachment's label and its text, cleaned and cut at `maxWeight`. */
-function lineText(m: PlacedMessage, maxWeight: number): string {
-  const label = m.attachment ? attachmentLabel({ name: m.attachment.name, image: m.attachment.inline === true }) : "";
+/**
+ * A message's text as the call is shown it, cleaned and cut at `maxWeight`: one file's label and its text (as before albums);
+ * an album's caption first, then its files' labels in what weight is left, then 「等 N 个附件」 (design 2026-12-01 §7.2).
+ */
+export function lineText(m: PlacedMessage, maxWeight: number): string {
+  const labels = m.attachments.map((a) => attachmentLabel({ name: a.name, image: a.inline === true }));
   // The text as stored: an Agent's reply never holds a citation (its cites are stored beside it, tools/refs.ts; one of nothing
   // but token-shaped strings keeps them as text, citing nothing: conversation.ts `postAsAgent`), and what a person typed is
   // shown as typed everywhere.
-  return shown([label, m.text].filter((s) => s !== "").join(" "), maxWeight);
+  if (labels.length < 2) return shown([...labels, m.text].filter((s) => s !== "").join(" "), maxWeight);
+  const tail = `等 ${labels.length} 个附件`;
+  const room = maxWeight - weight(` ${tail}`);
+  const parts = m.text === "" ? [] : [shown(m.text, room)];
+  for (const label of labels) {
+    if (weight([...parts, label].join(" ")) > room) break;
+    parts.push(label);
+  }
+  return shown([...parts, tail].join(" "), maxWeight);
 }
 
 /**
@@ -257,7 +269,7 @@ function lineText(m: PlacedMessage, maxWeight: number): string {
  * spent, the owner's calls running at once): nothing changes, the next job looks again; else a `FailureKind` for the rule.
  * A started call that failed for its key or its address (`provider_rejected`, `address_not_allowed`), or that the provider
  * answered 404 or 405 (the model gone upstream, an address that is wrong: no fault of the window, which no retry of it
- * mends), is `no_model`; one the model answered with nothing usable is `unusable`; one that failed is `transient` or
+ * mends), or that refused the model on the interface it was called through (`model_refused`), is `no_model`; one the model answered with nothing usable is `unusable`; one that failed is `transient` or
  * `failed` by `isTransient`.
  */
 function outcomeOf(report: MemoryCallReport, answer: string | null): "unchanged" | FailureKind {
@@ -265,6 +277,7 @@ function outcomeOf(report: MemoryCallReport, answer: string | null): "unchanged"
   if (report.unstartable !== undefined) return report.unstartable;
   if (report.failure === "provider_rejected" || report.failure === "address_not_allowed") return "no_model";
   if (report.failure === "provider_unavailable" && (report.upstreamStatus === 404 || report.upstreamStatus === 405)) return "no_model";
+  if (report.failure === "model_refused") return "no_model";
   if (report.answered || answer !== null) return "unusable";
   return isTransient(report) ? "transient" : "failed";
 }

@@ -4,8 +4,9 @@ import { lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { handleOf } from "../principals/store.ts";
-import { sendableLevels } from "../models/resolve.ts";
+import { providerRoute, sendableLevels } from "../models/resolve.ts";
 import { lockProviderModels } from "../providers/store.ts";
+import { dropLook } from "./look-store.ts";
 import { forgetSummaries } from "./summary/store.ts";
 import { parseStanding, type WithStanding } from "./external/authority.ts";
 
@@ -297,7 +298,8 @@ export async function countLiveAgents(q: Queryable, ownerId: string): Promise<nu
 /**
  * 400 `invalid_request` unless the model exists for this owner and the reasoning level suits it: a site model
  * must be in `config.siteModels` and allows `none` plus its own `reasoning` levels; a provider model must be
- * listed by a provider of this owner (providers/store.ts; a malformed `models` value lists nothing), with a context
+ * listed by a provider of this owner (providers/store.ts; a malformed `models` value lists nothing) and routed to one of its
+ * interfaces (models/resolve.ts `providerRoute`: an unavailable model is no choice; its levels are those of that interface), with a context
  * larger than the output limit its calls get (`providerDefaultMaxOutputTokens`; a site model's is checked when the
  * configuration loads), and allows `none` only, unless its `reasoning` flag is set: then `none` and its
  * `reasoningLevels` (every level when it lists none). With no model chosen yet any level is accepted (it is checked when
@@ -327,12 +329,17 @@ export async function assertModelChoice(
     listed = site.reasoning;
     protocol = site.protocol;
   } else {
-    // Locked `for key share` (in the caller's transaction): a concurrent delete of the provider waits or has happened.
+    // Locked `for key share` (in the caller's transaction): a concurrent delete of the provider waits or has happened. The lock is
+    // taken first, in a statement of its own, and the models and interfaces read after it in a new one (a new snapshot under read
+    // committed): a save that waited behind an edit routes the model by what that edit wrote, never by the interfaces it removed.
+    await q.query("select 1 from providers where id = $1 and owner_id = $2 for key share", [model.providerId, ownerId]);
     const provider = await lockProviderModels(q, ownerId, model.providerId);
     const entry = provider?.models.find((m) => m.name === model.model);
-    if (!provider || !entry || entry.contextTokens <= config.providerDefaultMaxOutputTokens) throw new AppError(400, "invalid_request");
+    // Through the interface it is called through (design §3); one no interface can call (unavailable) is no choice.
+    const route = provider && entry ? providerRoute(entry, provider.interfaces) : null;
+    if (!entry || route === null || entry.contextTokens <= config.providerDefaultMaxOutputTokens) throw new AppError(400, "invalid_request");
     listed = entry.reasoning ? (entry.reasoningLevels ?? REASONING_LEVELS) : [];
-    protocol = provider.protocol;
+    protocol = route.via;
   }
   const offered = sendableLevels(protocol, listed);
   for (const asked of typeof levels === "string" ? [{ level: levels } as LevelAsked] : levels) {
@@ -406,20 +413,23 @@ export async function updateAgent(t: Tx, current: AgentRow, patch: AgentPatch): 
       next.proactiveReasoning,
     ],
   );
-  // A new name is a name given now (`name_changed_at`, migration 080: errands hold a fresh name back from matching a recipient).
+  // A new name is a name given now (`name_changed_at`, migration 080: an errand's notes pass reads a rename since the instruction, errands/notes.ts).
   if (next.name !== current.name) await t.query("update principals set display_name = $2, name_changed_at = now() where id = $1", [current.id, next.name]);
   return { ...next, personaVersion };
 }
 
 /**
  * Sets `paused` or deletes (`deleted_at`, irreversible) on a locked Agent; true when something changed. A delete also deletes
- * its rolling summary of its own conversation (agents/summary/; its groups' go as it leaves them, group-leave.ts).
+ * its rolling summary of its own conversation (agents/summary/; its groups' go as it leaves them, group-leave.ts), and its look
+ * (look-store.ts `dropLook`: the picture and the description; the files held in `pending_blobs` in this transaction, their keys pushed
+ * onto `droppedFiles` for the caller to discard after commit — the sweep deletes them if it does not).
  */
-export async function setAgentState(t: Tx, agent: AgentRow, change: { paused: boolean } | { deleted: true }): Promise<boolean> {
+export async function setAgentState(t: Tx, agent: AgentRow, change: { paused: boolean } | { deleted: true }, droppedFiles: string[] = []): Promise<boolean> {
   if ("deleted" in change) {
     if (agent.deleted) return false;
     await t.query("update agents set deleted_at = now() where principal_id = $1", [agent.id]);
     await forgetSummaries(t, agent.conversationId, [agent.id]);
+    droppedFiles.push(...((await dropLook(t, agent.id)) ?? []));
     return true;
   }
   if (agent.paused === change.paused) return false;

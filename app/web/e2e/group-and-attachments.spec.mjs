@@ -49,7 +49,7 @@ test("spec §7.2: a group of three exchanges messages, an image and a file; host
     await expect(viewer).toBeVisible();
     const response = who.context.waitForEvent("response", (r) => /\/api\/attachments\/[0-9a-f-]+\/[^/]+$/.test(r.url()));
     const popup = who.page.waitForEvent("popup");
-    await viewer.getByRole("link", { name: "在新标签页打开原图" }).click();
+    await viewer.getByRole("link", { name: "在新标签页打开大图" }).click();
     const opened = await response;
     expect(opened.status()).toBe(200);
     // (The address ends in the file's name: the tab is titled with it and saving gives it.)

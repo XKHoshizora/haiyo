@@ -54,7 +54,7 @@ export type ReasoningAllowance = Readonly<Record<ThinkingLevel, number>>;
 export const DEFAULT_REASONING_ALLOWANCE: ReasoningAllowance = { low: 2000, medium: 6000, high: 12000, xhigh: 24000, max: 48000 };
 
 /** The service's own secrets: a site model's `apiKeyEnv` may not name one (its value would be sent upstream as a key). */
-export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8"] as const;
+export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8", "ADMIN_AUTH_SECRET"] as const;
 
 /** A model the site itself offers. `apiKeyEnv` names the environment variable holding the upstream key. */
 export interface SiteModel {
@@ -130,7 +130,7 @@ const judgeSchema = z.strictObject({
     .min(1)
     .max(2),
   timeoutMs: z.number().int().min(500).max(30_000).default(4000),
-  dailyLimit: z.number().int().min(1).max(10_000_000).default(20_000),
+  dailyLimit: z.number().int().min(1).max(10_000_000).default(40_000),
 });
 
 /** What the proactive replies are tuned by (`PROACTIVE`); every number is a site setting with this default. */
@@ -216,6 +216,84 @@ export interface ToolsConfig {
 }
 
 /**
+ * Pictures in chat (`IMAGES`; design 2026-12-07, docs/design/2026-12-07-image-generation-in-chat.md §12; README "Agents and runs",
+ * Pictures): an Agent's chat model may be offered `generate_image` in a reply to a message ITS OWNER wrote; the service sends the
+ * prompt to ONE site image model and posts the picture as an attachment of the Agent's reply. A top-level variable, never a key of
+ * `TOOLS`: an older release parses `TOOLS` strictly and would refuse the start.
+ */
+export interface ImagesConfig {
+  /**
+   * The site switch: false (the default) — no reply is offered the tool, and no statement, prompt or wire differs from before the
+   * feature. True: the ledger is read (open reservations count in every owner's pots, a stored picture is resumed and reconciled),
+   * `/api/site` says the web build that draws pictures, and the tool is offered once the model below is priced (`imagesReady`).
+   */
+  enabled: boolean;
+  /** The one site image model. */
+  model: ImageModelConfig;
+  /**
+   * The most one request to the vendor may take, in ms (default 100 000: the worker abandons a tool at `AGENT_RUN_TIMEOUT_MS`, 120 s,
+   * so the adapter always ends first — design §5). A request is also cut at the reply's remaining time less `finalWordsMs`.
+   */
+  timeoutMs: number;
+  /**
+   * What a reply keeps for its final words after a picture, in ms (default 15 000, design §5): the adapter's limit is the reply's
+   * remaining time less this, and it stays this far under the worker's tool timer.
+   */
+  finalWordsMs: number;
+  /**
+   * The least time a request must be given, in ms: with less left of the reply nothing is reserved or sent (the model is told the
+   * picture was not made). Default 30 000 — a request given less would mostly end with its outcome unknown, which costs the site the
+   * picture and the owner nothing; the vendor documents complex prompts taking up to 2 minutes. To be retuned from measured times.
+   */
+  minTimeMs: number;
+  /**
+   * The site's money fuse (the operator's cost insurance, not a user rule): the most the site spends on pictures a site day, in USD,
+   * every dispatch counted at `model.costMicroUsd`, one of unknown outcome included. Null (the default): not set — the tool is not
+   * offered.
+   */
+  siteUsdPerDay: number | null;
+  /**
+   * The site circuit breaker on the shared key (design §9; in memory, one instance): drawing goes off for everyone for `openMs` when,
+   * of the last `window` dispatches, refusals and vendor errors are more than `share`, or when `refusals` safety refusals came within
+   * `refusalsWithinMs`. The defaults are the design's own example (20 % of 50; 10 refusals in 10 minutes; 30 minutes), to be retuned.
+   */
+  breaker: { window: number; share: number; refusals: number; refusalsWithinMs: number; openMs: number };
+}
+
+/** The site image model (`IMAGES.model`): what is called, and what one picture costs. */
+export interface ImageModelConfig {
+  /** Its id in the records and its label for owners (the settings line, the usage page); never its address or key variable. */
+  id: string;
+  label: string;
+  /** Who the prompt is sent to, named to owners (「画图描述会发给 {vendor}」). */
+  vendor: string;
+  /**
+   * Where it is called and with which key, configured exactly as a site model is (`SITE_MODELS[]`): the address of an OpenAI-compatible
+   * API including its version segment (https; `{baseUrl}/images/generations` is posted to — the gateway the site's chat models already
+   * go through) and the NAME of the environment variable holding the key (the same variable those models name). Both null by default:
+   * not set — the tool is not offered.
+   */
+  baseUrl: string | null;
+  apiKeyEnv: string | null;
+  /** Whether requests carry `safety_identifier` (a hash standing for the owner). Default false: the probed gateway was not sent one. */
+  safetyIdentifier: boolean;
+  /** The upstream model name. */
+  model: string;
+  /** One size and one quality: a price a picture is honest for one of each (other sizes: design §15, Later). */
+  size: "1024x1024" | "1024x1536" | "1536x1024";
+  quality: "low" | "medium" | "high" | "max";
+  /**
+   * What ONE picture costs its owner, fixed, in micro-points (1 point = 1 000 000), and what it is estimated to cost the site, in
+   * micro-USD (the fuse's count). Both null by default: NOT SET — the operator sets them after measuring real generations (README
+   * "Pictures", Measuring the price), and until both are set the tool is not offered.
+   */
+  pointsMicro: number | null;
+  costMicroUsd: number | null;
+  /** Names the price in each record (`image_generations.price_version`): change it whenever `pointsMicro` changes. */
+  priceVersion: string;
+}
+
+/**
  * The web search's site settings (`TOOLS.web`; README "Agents and runs", Web search). Every field has a default, so a
  * `TOOLS` without `web` parses as before and the search stays off. The product owner's rules (2026-11-22): every lane,
  * every model; a search is part of the reply's cost, paid from the owner's points; no cap per owner — the points are the
@@ -284,12 +362,17 @@ export const WEB_ENGINE_DEFAULTS: Readonly<Record<WebEngineName, { baseUrl: stri
   deepseek_messages: { baseUrl: "https://api.deepseek.com", apiKeyEnv: "WEB_SEARCH_DEEPSEEK_API_KEY", costMicroUsdPerSearch: 2_000, pointsMicroPerSearch: 770_350 },
 };
 
-/** A key of `TOOLS.web` that is gone: refused at start, saying so and why (strict, as every setting: an operator who set a limit must not believe it still holds). */
-const removedKey = (key: string, why: string) =>
+/**
+ * A key that is gone (of `TOOLS.web` unless `where` says otherwise): refused at start, saying so and why (strict, as every setting: an
+ * operator who set a limit must not believe it still holds).
+ */
+const removedKey = (key: string, why: string, where: { by: string; from: string } = { by: "lane websearch2", from: "TOOLS" }) =>
   z
     .unknown()
     .optional()
-    .refine((v) => v === undefined, `${key} was removed (lane websearch2): ${why}; remove it from TOOLS`);
+    .refine((v) => v === undefined, `${key} was removed (${where.by}): ${why}; remove it from ${where.from}`);
+/** Where an errands key went (milestone 2). */
+const ERRANDS_REMOVED = { by: "errands milestone 2", from: "ERRANDS" } as const;
 
 const webSearchSchema = z
   .strictObject({
@@ -344,6 +427,46 @@ const webSearchSchema = z
       maxResults: w.maxResults,
     };
   });
+
+const imagesSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  model: z
+    .strictObject({
+      id: z.string().min(1).max(64).default("gpt-image-2.6-sunburst"),
+      label: z.string().min(1).max(100).default("gpt-image-2.6-sunburst"),
+      vendor: z.string().min(1).max(40).default("OpenAI"),
+      baseUrl: z
+        .url()
+        .refine((u) => u.startsWith("https://"), "must be an https address")
+        .nullable()
+        .default(null),
+      // As a site model's (`SITE_MODELS[].apiKeyEnv`): the NAME of the environment variable that holds the key — the operator names
+      // the one the site's gateway already uses.
+      apiKeyEnv: keyVariable.nullable().default(null),
+      model: z.string().min(1).max(200).default("gpt-image-2.6-sunburst"),
+      safetyIdentifier: z.boolean().default(false),
+      size: z.enum(["1024x1024", "1024x1536", "1536x1024"]).default("1024x1024"),
+      quality: z.enum(["low", "medium", "high", "max"]).default("low"),
+      pointsMicro: z.number().int().min(1).max(1_000_000_000_000).nullable().default(null),
+      costMicroUsd: z.number().int().min(1).max(1_000_000_000).nullable().default(null),
+      priceVersion: z.string().min(1).max(40).default("1"),
+    })
+    .prefault({} as never),
+  timeoutMs: z.number().int().min(1000).max(600_000).default(100_000),
+  finalWordsMs: z.number().int().min(0).max(120_000).default(15_000),
+  minTimeMs: z.number().int().min(1000).max(600_000).default(30_000),
+  siteUsdPerDay: z.number().min(0).max(1_000_000).nullable().default(null),
+  breaker: defaulted({
+    window: positive(50, 10_000),
+    share: z.number().gt(0).max(1).default(0.2),
+    refusals: positive(10, 10_000),
+    refusalsWithinMs: z.number().int().min(1000).max(86_400_000).default(600_000),
+    openMs: z.number().int().min(1000).max(86_400_000).default(1_800_000),
+  }),
+});
+
+/** `IMAGES` unset: every default (off, nothing priced). */
+export const DEFAULT_IMAGES: Readonly<ImagesConfig> = Object.freeze(imagesSchema.parse({}));
 
 const toolsSchema = z.strictObject({
   enabled: z.boolean().default(true),
@@ -461,7 +584,7 @@ export interface ErrandsConfig {
   crossOwner: boolean;
   /** Principal ids of the owners who may start one; empty: every owner. */
   onlyOwners: string[];
-  /** Messages a side, at most, in one thread (M1: 1). */
+  /** Messages a side, at most, in one thread: the far fuse (milestone 1 shipped 1; I3's flip 20). */
   turnsPerSide: number;
   /** How long a thread lives, in hours. */
   lifetimeHours: number;
@@ -470,8 +593,6 @@ export interface ErrandsConfig {
   /** Threads one owner may start a site day, and toward one other owner. */
   threadsPerDay: number;
   threadsPerTargetOwnerDay: number;
-  /** Turns of the asking side a site day. */
-  askerTurnsPerDay: number;
   /** The share of the asker's daily number a thread may use, and of it the turns. */
   askerShare: number;
   askerTurnShare: number;
@@ -504,8 +625,6 @@ export interface ErrandsConfig {
   holdSeconds: number;
   /** The quiet window of a phone's errand pushes, in minutes. */
   pushQuietMinutes: number;
-  /** A name given or changed within this many days is held back from matching a recipient. */
-  nameQuarantineDays: number;
   /** The most characters the reveals check reads; the most notes a tie may name. */
   revealsMax: number;
   tieMaxNotes: number;
@@ -527,9 +646,24 @@ export interface ErrandsConfig {
   namedAt: number | null;
   relatedAt: number | null;
   revealsAt: number | null;
-  waitsYesAt: number | null;
-  waitsNoAt: number | null;
-  settledYesAt: number | null;
+  /**
+   * Milestone 2, D2: the routing thresholds of J1 (`next`: reply, its "confidently not" bound, owner, done, circles) and J2 (`consults`);
+   * defaults J1's tuning half (shipped by I3's flip); null closes a rule, so a post only it would decide is unsure (bounded continuation).
+   * `routeReplyNoAt` is below `routeReplyAt` (both set). (`waitsYesAt`, `waitsNoAt`, `settledYesAt` were removed with them: refused at start.)
+   */
+  routeReplyAt: number | null;
+  routeReplyNoAt: number | null;
+  routeOwnerAt: number | null;
+  routeDoneAt: number | null;
+  routeCirclesAt: number | null;
+  consultsAt: number | null;
+  /**
+   * J2: whether an owner's turn bound to a report answers it (judge.ts `continues`, P(answer)). Null — closed, every bound turn answers
+   * `unavailable (judge)` — until the bench (calibration/errand-continues.jsonl) is measured and the controller sets it.
+   */
+  continuesAt: number | null;
+  /** D2: unsure posts answered past the first before a thread settles provisionally (`routeGrace` + 2 consecutive unsure posts end it). */
+  routeGrace: number;
 }
 
 /** A whole number from `min` to `max`, `fallback` when absent. */
@@ -542,16 +676,29 @@ const threshold = (measured: number | null = null) => z.number().min(0).max(1).n
 // it off: `crossOwner`, when absent, follows `enabled` (so `{"enabled": false}` alone turns the whole feature off and starts).
 // The owner's ruling of 2026-11-29 (later the same day) raised the daily numbers: `threadsPerDay` 10 → 50, `threadsPerTargetOwnerDay`
 // 2 → 20, `judgePerOwnerDay` 700 → 3500 (50 errands at 68 judge calls = 3400; README, Errands, Configuration).
-const errandsSchema = z.strictObject({
+// Milestone 2, I3's flip (plan §5, "Numbers proposed"): `turnsPerSide` 1 → 20, `judgePerOwnerDay` 3500 → 6000 (50 threads × 120),
+// `judgeShare` 0.2 → 0.3 (with `judge.dailyLimit` 20 000 → 40 000 and MEMORY's `judgeShare` 0.5 → 0.25), `threadSearchesPerSide`
+// 3 → 10, the six route thresholds from J1's tuning half, `askerTurnsPerDay` removed.
+/**
+ * `nameQuarantineDays` held a name given or changed within that many days back from matching a recipient — a rule nobody could know
+ * of, removed (the owner's rule, 2026-12-05). A setting that still names it starts, and it is read as nothing.
+ */
+const retiredErrandsKeys = (v: unknown): unknown => {
+  if (typeof v !== "object" || v === null || Array.isArray(v) || !Object.hasOwn(v, "nameQuarantineDays")) return v;
+  const { nameQuarantineDays: _retired, ...rest } = v as Record<string, unknown>;
+  return rest;
+};
+
+const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
   enabled: z.boolean().default(true),
   crossOwner: z.boolean().optional(),
   onlyOwners: z.array(z.uuid()).max(100).default([]),
-  turnsPerSide: whole(1, 1, 20),
+  turnsPerSide: whole(20, 1, 20),
   lifetimeHours: whole(72, 1, 720),
   extensions: whole(2, 0, 20),
   threadsPerDay: whole(50, 1, 1000),
   threadsPerTargetOwnerDay: whole(20, 1, 1000),
-  askerTurnsPerDay: whole(8, 1, 1000),
+  askerTurnsPerDay: removedKey("askerTurnsPerDay", "a thread is bounded by turnsPerSide, its fuses and the asker's points, not by a daily count of turns", ERRANDS_REMOVED),
   askerShare: probability(0.5),
   askerTurnShare: probability(0.85),
   notesUse: whole(8, 0, 50),
@@ -567,32 +714,47 @@ const errandsSchema = z.strictObject({
   stepThreadWeight: whole(6000, 1, 200_000),
   stepOutputTokens: whole(600, 1, 100_000),
   stepSearches: whole(1, 0, 10),
-  threadSearchesPerSide: whole(3, 0, 20),
+  threadSearchesPerSide: whole(10, 0, 20),
   reportOutputTokens: whole(600, 1, 100_000),
   endReportOutputTokens: whole(300, 1, 100_000),
   interimReports: whole(3, 0, 20),
   lateReports: whole(2, 0, 20),
   holdSeconds: whole(10, 0, 600),
   pushQuietMinutes: whole(10, 0, 1440),
-  nameQuarantineDays: whole(7, 0, 365),
   revealsMax: whole(300, 1, 5000),
   tieMaxNotes: whole(2, 1, 20),
-  judgePerOwnerDay: whole(3500, 1, 100_000),
-  judgeShare: probability(0.2),
+  judgePerOwnerDay: whole(6000, 1, 100_000),
+  judgeShare: probability(0.3),
   notesLeaseSeconds: whole(120, 10, 3600),
   sweepMs: whole(60_000, 1000, 3_600_000),
   vaultNamed: z.enum(["release", "ask"]).default("release"),
   unjudgedVault: z.enum(["send", "exclude"]).default("send"),
-  intentAt: threshold(0.4),
+  // Measured for the current INTENT (J3b, reading (c), hash 7c45482b1fb74402; calibration.md, intent). J3c, the controller's rule:
+  // the lowest step with zero wrong pass on the intent bench whose false recipients on the recipient bench are at most 5% (tuning
+  // half: 0 / 120 wrong pass, 4 / 50 wrong refusal; 2 / 141 recipients lost, 5 / 111 false ones passed). The held-out half was read at
+  // 0.35: at 0.50 its wrong refusals (I2) are NOT MEASURED — calibration.md's held-out section says so and every --check repeats it.
+  intentAt: threshold(0.5),
   useAt: threshold(),
   typedAt: threshold(0.7),
   namedAt: threshold(0.75),
   relatedAt: threshold(),
   revealsAt: threshold(0.5),
-  waitsYesAt: threshold(),
-  waitsNoAt: threshold(),
-  settledYesAt: threshold(),
-}).transform((e) => ({ ...e, crossOwner: e.crossOwner ?? e.enabled }));
+  // Milestone 2 (plan revision 3, D2): J1's tuning half of 2026-12-04 (docs/acceptance/errands/calibration.md, route), shipped by
+  // I3's flip. An operator's explicit null still closes a rule (it never holds).
+  routeReplyAt: threshold(0.85),
+  routeReplyNoAt: threshold(0.7),
+  routeOwnerAt: threshold(0.05),
+  routeDoneAt: threshold(0.3),
+  routeCirclesAt: threshold(0.25),
+  consultsAt: threshold(0.85),
+  // J2: closed until `--measure continues` and the controller's ruling.
+  continuesAt: threshold(0.95),
+  routeGrace: whole(2, 0, 5),
+  // Milestone 1's waiting / settling thresholds, read by nothing: routing (D1) replaced them.
+  waitsYesAt: removedKey("waitsYesAt", "routing replaced it (routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt)", ERRANDS_REMOVED),
+  waitsNoAt: removedKey("waitsNoAt", "routing replaced it (routeReplyAt, routeReplyNoAt, routeOwnerAt, routeDoneAt, routeCirclesAt, consultsAt)", ERRANDS_REMOVED),
+  settledYesAt: removedKey("settledYesAt", "routing replaced it (routeDoneAt, routeCirclesAt)", ERRANDS_REMOVED),
+}).transform(({ waitsYesAt: _y, waitsNoAt: _n, settledYesAt: _s, askerTurnsPerDay: _a, ...e }) => ({ ...e, crossOwner: e.crossOwner ?? e.enabled })));
 
 /** How a reply that failed for a passing reason is tried again by the system (`AGENTS`; README "Agents and runs", Automatic retry). */
 export interface AgentsConfig {
@@ -802,11 +964,11 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   napAt: probability(0.8),
   faithfulAt: probability(0.6),
   judgePerOwnerDay: positive(300, 1_000_000),
-  judgeShare: probability(0.5),
+  judgeShare: probability(0.25),
   // Above 0: at 0 every answer would be a yes. 0.7 as calibrated on the real judgement model (memory/sort.ts `ownerAsked`).
   explicitAt: probability(0.7).refine((p) => p > 0),
   // 0.4 as calibrated on the real judgement model (memory/persona-aid.ts, docs/acceptance/memory/calibration.md).
-  personaFactAt: probability(0.4),
+  personaFactAt: probability(0.38),
   // A review's merge op joins the notes verbatim (the product owner's decision of 2026-11-21): no model text, no judge question.
   mergeAuto: z.enum(["off", "on"]).default("on"),
   roomNotes: positive(150, 100_000),
@@ -905,6 +1067,14 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   APP_ORIGIN: z.url(),
   AUTH_SECRET: z.string().min(32, "AUTH_SECRET must be at least 32 characters"),
+  /**
+   * The back office's own address (docs/design/2026-12-07-admin-foundation.md §2a), e.g. `https://test-admin.haiyo.org`: an origin only
+   * (scheme, host, port), on another host than APP_ORIGIN. Unset or empty: no back office at all — no admin route, no operators' login,
+   * no host check; the people's site is exactly as before. Checked with ADMIN_AUTH_SECRET below.
+   */
+  ADMIN_ORIGIN: optionalString,
+  /** A secret (one of `SERVICE_SECRET_VARIABLES`): the operators' login's own secret, never AUTH_SECRET. Needed with ADMIN_ORIGIN, refused without it. */
+  ADMIN_AUTH_SECRET: optionalString,
   /** Encrypts providers' API keys at rest. Required: the service does not start without it. */
   PROVIDER_KEY_SECRET: z.string().min(32, "PROVIDER_KEY_SECRET must be at least 32 characters"),
   /** JSON array of the models the site offers (see SiteModel); default none. */
@@ -914,9 +1084,13 @@ const envSchema = z.object({
     .transform((v) => (v === undefined ? "200" : v))
     .pipe(z.string().regex(/^[0-9]{1,12}$/, "FREE_DAILY_POINTS must be a whole number of points (0 or more)"))
     .transform((v) => BigInt(v) * 1_000_000n),
-  /** The time zone whose midnight starts a new free-allowance day. */
+  /**
+   * The accounting day: the time zone whose midnight starts a new day for every daily count — the free allowance's refill, the memory
+   * allowance, the errands' and the judges' day numbers, every daily budget. UTC by default (task TZ, the owner's decision of 2026-12-07).
+   * Only that: what a person reads or hears (an Agent's "now", a date its tools give, a reset time) is in THEIR zone (accounts/zone.ts).
+   */
   SITE_TIMEZONE: optionalString
-    .transform((v) => (v === undefined ? "Asia/Shanghai" : v))
+    .transform((v) => (v === undefined ? "UTC" : v))
     .refine((v) => {
       try {
         new Intl.DateTimeFormat("en", { timeZone: v });
@@ -974,6 +1148,8 @@ const envSchema = z.object({
   MEMORY: jsonVariable(memorySchema, memorySchema.parse({})),
   /** JSON object of what bounds a reply's tools (see ToolsConfig); every field optional, unset or empty: all defaults. */
   TOOLS: jsonVariable(toolsSchema, toolsSchema.parse({})),
+  /** JSON object of pictures in chat (see ImagesConfig); every field optional, unset or empty: all defaults (off, nothing priced). */
+  IMAGES: jsonVariable(imagesSchema, imagesSchema.parse({})),
   /** JSON object of what one owner's open holds may add up to (see HoldsConfig); unset or empty: the default. */
   HOLDS: jsonVariable(holdsSchema, holdsSchema.parse({})),
   /** JSON object of when an owner is reminded of the day's free allowance (see AllowanceConfig); unset or empty: the default. */
@@ -1038,6 +1214,15 @@ const envSchema = z.object({
   RATE_LIMIT_SCALE: z.coerce.number().positive().default(1),
   /** Largest file one upload may carry, in bytes (1 MiB to 5 GiB; never more than the quota: checked below). */
   ATTACHMENT_MAX_BYTES: wholeNumber(1024 ** 3, 1024 ** 2, 5 * 1024 ** 3),
+  /**
+   * The switch of several attachments in one message (design 2026-12-01 §3): `1` (unset or empty: the shipped value) — only today's
+   * one-file send, the album route answers 409 `albums_unavailable` — or `10`: the album route takes 2 to 10. Advertised as
+   * `GET /api/site` `attachmentsPerMessage`. Any other value stops the start. Set 10 only by the switch-on checklist (README).
+   */
+  ATTACHMENTS_PER_MESSAGE: optionalString
+    .transform((v) => (v === undefined ? "1" : v))
+    .pipe(z.enum(["1", "10"], "ATTACHMENTS_PER_MESSAGE must be 1 or 10"))
+    .transform((v): 1 | 10 => (v === "10" ? 10 : 1)),
   /** Total attachment bytes one principal may store (sent or not). */
   ATTACHMENT_QUOTA_BYTES: z.coerce.number().int().positive().default(20 * 1024 ** 3),
   /** An upload whose client sends no body bytes for this long is cut off. */
@@ -1140,17 +1325,64 @@ function appleSettings(e: { APPLE_TEAM_ID?: string | undefined; APPLE_BUNDLE_ID?
   return { app, push, missing: unset.length === Object.keys(given).length ? [] : unset, malformed };
 }
 
+/** The back office (`ADMIN_ORIGIN`, `ADMIN_AUTH_SECRET`): its origin, exactly as an `Origin` header names it, and its login's secret. */
+export interface AdminConfig {
+  origin: string;
+  authSecret: string;
+}
+
+/**
+ * Whether a host name is this machine's own (`localhost`, a name under `.localhost`, `127.0.0.1`, `[::1]`): the only place the back
+ * office may be spoken to over plain http (development, tests). Everywhere else it is https: the operators' cookies are Secure only
+ * there, and a password or a code must never travel in the clear (the design's §2a, §2d). Used here and by the CLI (src/admin/cli-client.ts).
+ */
+export function isThisMachine(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1" || h === "[::1]";
+}
+
+/**
+ * `ADMIN_ORIGIN` and `ADMIN_AUTH_SECRET` together, or neither (null: no back office). The origin must be an origin alone, https (http
+ * only on this machine), on another host name than the site's; the secret at least 32 characters (as AUTH_SECRET) and not AUTH_SECRET itself (§2d: its own secret).
+ */
+function adminSettings(e: { ADMIN_ORIGIN?: string | undefined; ADMIN_AUTH_SECRET?: string | undefined; APP_ORIGIN: string; AUTH_SECRET: string }): AdminConfig | null {
+  if (e.ADMIN_ORIGIN === undefined) {
+    if (e.ADMIN_AUTH_SECRET !== undefined) throw new Error("Invalid configuration: ADMIN_AUTH_SECRET is set but ADMIN_ORIGIN is not (the back office needs both, or neither)");
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(e.ADMIN_ORIGIN);
+  } catch {
+    throw new Error("Invalid configuration: ADMIN_ORIGIN must be an origin such as https://admin.example.org");
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "" || e.ADMIN_ORIGIN.replace(/\/$/, "") !== url.origin) {
+    throw new Error("Invalid configuration: ADMIN_ORIGIN must be an origin alone (scheme, host and port; no path, query or credentials), such as https://admin.example.org");
+  }
+  if (url.protocol !== "https:" && !isThisMachine(url.hostname)) throw new Error("Invalid configuration: ADMIN_ORIGIN must be https (plain http only on this machine: localhost, *.localhost, 127.0.0.1): the operators' cookies are Secure only over https");
+  // The host NAME, not host and port: a browser sends a host's cookies to every port of it.
+  if (url.hostname === new URL(e.APP_ORIGIN).hostname) throw new Error("Invalid configuration: ADMIN_ORIGIN must be on another host name than APP_ORIGIN, not only another port (the back office has an address of its own, and cookies ignore the port)");
+  if (e.ADMIN_AUTH_SECRET === undefined || e.ADMIN_AUTH_SECRET.length < 32) throw new Error("Invalid configuration: ADMIN_AUTH_SECRET must be set, at least 32 characters, when ADMIN_ORIGIN is");
+  if (e.ADMIN_AUTH_SECRET === e.AUTH_SECRET) throw new Error("Invalid configuration: ADMIN_AUTH_SECRET must not be AUTH_SECRET (the operators' login has a secret of its own)");
+  return { origin: url.origin, authSecret: e.ADMIN_AUTH_SECRET };
+}
+
 export interface Config {
   databaseUrl: string;
   appOrigin: string;
   authSecret: string;
+  /** The back office (`AdminConfig`), or null when `ADMIN_ORIGIN` is unset: then nothing of it exists. */
+  admin: AdminConfig | null;
   /** Encrypts providers' API keys at rest (src/providers/crypto.ts only). */
   providerKeySecret: string;
   /** The models the site offers. Their upstream keys are read from the variables named by `apiKeyEnv`. */
   siteModels: SiteModel[];
   /** Free daily allowance of site-model use, in micro-points. */
   freeDailyMicro: bigint;
-  /** IANA name of the time zone whose midnight ends a free-allowance day. */
+  /**
+   * The accounting day's time zone (`SITE_TIMEZONE`, default UTC): IANA name of the zone whose midnight ends every daily count. Never what
+   * a person is told the time is (accounts/zone.ts).
+   */
   siteTimezone: string;
   /** Agents an account may own, by tier; always has `free`. */
   agentTiers: Record<string, number>;
@@ -1201,6 +1433,8 @@ export interface Config {
   memory: MemoryConfig;
   /** What bounds a reply's tools. */
   tools: ToolsConfig;
+  /** Pictures in chat: the site switch, the one image model and its price, the fuse and the breaker. */
+  images: ImagesConfig;
   /** What one owner's open holds against a source may add up to. */
   holds: HoldsConfig;
   /** When an owner is reminded of the day's free allowance. */
@@ -1244,6 +1478,8 @@ export interface Config {
   /** Largest file one upload may carry (inclusive). */
   attachmentMaxBytes: number;
   attachmentQuotaBytes: number;
+  /** `ATTACHMENTS_PER_MESSAGE`: how many files one message may carry — 1 (no album route) or 10 (design 2026-12-01 §3). */
+  attachmentsPerMessage: 1 | 10;
   /** Per-upload deadlines: no body bytes for `uploadIdleTimeoutMs`, or still receiving after `uploadTotalTimeoutMs`. */
   uploadIdleTimeoutMs: number;
   uploadTotalTimeoutMs: number;
@@ -1366,8 +1602,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       `Invalid configuration: ERRANDS: judgeShare (${e.ERRANDS.judgeShare}) and MEMORY's judgeShare (${e.MEMORY.judgeShare}) together are more than 1`,
     );
   }
-  if (e.ERRANDS.waitsNoAt !== null && e.ERRANDS.waitsYesAt !== null && e.ERRANDS.waitsNoAt > e.ERRANDS.waitsYesAt) {
-    throw new Error(`Invalid configuration: ERRANDS: waitsNoAt (${e.ERRANDS.waitsNoAt}) is above waitsYesAt (${e.ERRANDS.waitsYesAt})`);
+  // D2: a confident `circles`, `owner` or `done` needs P(reply) ≤ routeReplyNoAt, a `reply` P(reply) ≥ routeReplyAt: strictly below, so
+  // the two never both hold.
+  if (e.ERRANDS.routeReplyNoAt !== null && e.ERRANDS.routeReplyAt !== null && e.ERRANDS.routeReplyNoAt >= e.ERRANDS.routeReplyAt) {
+    throw new Error(`Invalid configuration: ERRANDS: routeReplyNoAt (${e.ERRANDS.routeReplyNoAt}) is not below routeReplyAt (${e.ERRANDS.routeReplyAt})`);
   }
   // The per-upload deadlines govern uploads: the server-wide timeouts must never cut one off first.
   const httpRequestTimeoutMs = e.HTTP_REQUEST_TIMEOUT_MS ?? e.UPLOAD_TOTAL_TIMEOUT_MS + 60_000;
@@ -1387,6 +1625,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     databaseUrl: e.DATABASE_URL,
     appOrigin: e.APP_ORIGIN,
     authSecret: e.AUTH_SECRET,
+    admin: adminSettings(e),
     providerKeySecret: e.PROVIDER_KEY_SECRET,
     siteModels: e.SITE_MODELS,
     freeDailyMicro: e.FREE_DAILY_POINTS,
@@ -1410,6 +1649,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     proactive: e.PROACTIVE,
     memory: e.MEMORY,
     tools: e.TOOLS,
+    images: e.IMAGES,
     holds: e.HOLDS,
     allowance: e.ALLOWANCE,
     whispers: e.WHISPERS,
@@ -1442,6 +1682,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     trustProxy: e.TRUST_PROXY,
     attachmentMaxBytes: e.ATTACHMENT_MAX_BYTES,
     attachmentQuotaBytes: e.ATTACHMENT_QUOTA_BYTES,
+    attachmentsPerMessage: e.ATTACHMENTS_PER_MESSAGE,
     uploadIdleTimeoutMs: e.UPLOAD_IDLE_TIMEOUT_MS,
     uploadTotalTimeoutMs: e.UPLOAD_TOTAL_TIMEOUT_MS,
     httpConnectionTimeoutMs: e.HTTP_CONNECTION_TIMEOUT_MS,

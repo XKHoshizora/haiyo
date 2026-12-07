@@ -62,7 +62,7 @@ beforeEach(async () => {
   a = await signUp(app, `exet${++n}x${Math.floor(Math.random() * 1e6)}`);
   const made = await mustCreateAgent(app, a, { handle: "xa", name: "小助", model: { source: "site", id: "fast" } });
   x = { id: made.id as string, own: made.conversationId as string };
-  // Y: an Agent of A's named 阿默, EXTERNAL as migration 086 records one (no model of its own; bound on a key).
+  // Y: an Agent of A's named 阿默, EXTERNAL as migration 103 records one (no model of its own; bound on a key).
   y = (await mustCreateAgent(app, a, { handle: "amo", name: "阿默", model: { source: "site", id: "fast" } })).id as string;
   await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [y]);
   const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', 'pk') returning id", [a.id]);

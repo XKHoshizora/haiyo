@@ -1,10 +1,13 @@
 // A local stand-in for a model service, and how a test scripts it. The runner process (system.mjs) runs the server on
 // 127.0.0.1; the service under test reaches it as its site models and as a person's own provider. It speaks OpenAI Chat
 // Completions, streamed (`POST …/chat/completions`), Anthropic Messages, streamed (`POST …/messages`, the protocol whose
-// thinking the service shows), and the model list both have (`GET …/models`); the wire shapes are those of
+// thinking the service shows), the model list both have (`GET …/models`, each model's maker as its `owned_by`), and 检测接口's
+// one-token probe on each of the two, not streamed (so a provider at the stub is detected as serving exactly those two: the
+// probes of Responses and Gemini get a 404); the wire shapes are those of
 // app/service/tests/helpers/models.ts `protocolStub()`. Tests script it through the control endpoint (control.mjs):
 // what the next calls answer, and what each call was sent. A step may end in tool calls (`toolCalls`: an OpenAI `tool_calls`
 // delta, an Anthropic `tool_use` block), which is how a spec makes an Agent look something up (`modelStub.callTools`).
+import { createHash } from "node:crypto";
 import http from "node:http";
 import { expect } from "@playwright/test";
 import { controlCall } from "./control.mjs";
@@ -30,6 +33,31 @@ function chunks(text, size) {
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /**
+ * Each listed model's maker as its `owned_by` names it (what a relay such as New API lists): detection picks the model it asks on
+ * an interface by its maker (app/service src/providers/probe.ts `probeModel`), so the stub's Claude is asked on Messages.
+ */
+const makerOf = (id) => (id.startsWith("claude") ? "anthropic" : id.startsWith("gemini") ? "google" : "openai");
+
+/**
+ * Whether a POST is one of 检测接口's probes (probe.ts `PROBES`), by its shape alone: not streamed, and one of the four bodies. Told
+ * apart before anything else is done with it, so that a probe the stub refuses (Responses, Gemini: it serves neither) is not
+ * counted among the calls either. Every other call (a reply, 测试, the memory feature) is streamed.
+ */
+function isProbe(path, body) {
+  if (!body || typeof body !== "object" || body.stream === true) return false;
+  if (path.endsWith("/chat/completions") || path.endsWith("/messages")) return body.max_tokens === 1;
+  if (path.endsWith("/responses")) return body.input === "hi" && body.max_output_tokens === 16 && body.store === false;
+  if (path.endsWith(":generateContent")) return body.generationConfig?.maxOutputTokens === 1;
+  return false;
+}
+
+/** The answers to 检测接口's probes: Chat Completions and Messages, not streamed, one token. */
+const PROBE_ANSWERS = {
+  openai: (model) => ({ id: "chatcmpl-e2e-probe", object: "chat.completion", model, choices: [{ index: 0, message: { role: "assistant", content: "h" }, finish_reason: "length" }] }),
+  anthropic: (model) => ({ id: "msg_e2e_probe", type: "message", role: "assistant", model, content: [{ type: "text", text: "h" }], stop_reason: "max_tokens" }),
+};
+
+/**
  * A new Agent's greeting before its owner has written (app/service src/agents/runtime/prompt.ts `GREETING_LINE` and
  * `GREETING_TURN`): its model's own reply, which the stub answers with `GREETING_REPLY` without taking a scripted step — a
  * greeting comes as an Agent is made, and must not eat what a spec scripted for the next reply. Not among `calls()`.
@@ -37,17 +65,98 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const GREETING_MARK = "简短地向主人打个招呼";
 const GREETING_ALONE = "（主人刚刚创建了你，还没有说话。）";
 export const GREETING_REPLY = "你好，我是你刚刚创建的 Agent。想让我成为什么样的伙伴？";
+/**
+ * And the hello of an Agent created with a persona (prompt.ts `helloLine`; owner, 2026-12-04), answered so too: it comes whenever a spec
+ * makes an Agent with a persona and a model.
+ */
+const HELLO_MARK = "这是你和主人的第一次见面";
+export const HELLO_REPLY = "你好，我按你写的设定来，有事随时叫我。";
+/**
+ * Two more of the service's own calls (user test of 2026-12-04), answered the same way, never taking a scripted step: the reply queued
+ * when the owner confirms a proposal (prompt.ts `CONFIRMED_LINE`, its turn `CONFIRMED_TURN`), and the one more call a proposal that
+ * came with no words of its own makes for them (`OWN_WORDS_TURN`, worker.ts `withOwnWords`).
+ */
+const CONFIRMED_MARK = "主人刚刚确认了你的设定提议，新的设定已经生效。";
+const CONFIRMED_ALONE = "（主人刚刚点了确认，设定提议已经生效。）";
+export const CONFIRMED_REPLY = "好了，新设定已经生效。以后想改，到我的「资料」里点「编辑」就行。";
+const OWN_WORDS_ASK = "（系统：你上一条回复只有设定卡片，没有你自己说的话。";
+export const OWN_WORDS_REPLY = "这是我整理的设定卡片，你点确认之前什么都不会变。";
 
 /** The words that tell a memory call from a reply: a distinctive phrase of the memory review's and the hearsay call's system text. */
 const MEMORY_MARKS = { review: "记忆整理员", hearsay: "听说整理员" };
 /** What a memory call answers when no rule matches it: nothing worth keeping. */
 const MEMORY_DEFAULTS = { review: '{"ops":[]}', hearsay: '{"entries":[],"drop":[]}' };
 
-/** The system text and the user messages of a call, as strings (either protocol). */
+/** Decodes a base64 `data:` URL into `{mime, bytes, sha256}` (null when not a base64 data URL). */
+function decodeDataUrl(url) {
+  const match = typeof url === "string" ? /^data:([^;,]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(url) : null;
+  if (!match) return null;
+  const buf = Buffer.from(match[2], "base64");
+  return { mime: match[1], bytes: buf.length, sha256: createHash("sha256").update(buf).digest("hex") };
+}
+
+/** Decodes raw base64 payload + media type (Anthropic's `source`) into `{mime, bytes, sha256}` (null if missing). */
+function decodeBase64(mime, data) {
+  if (typeof mime !== "string" || typeof data !== "string") return null;
+  const buf = Buffer.from(data, "base64");
+  return { mime, bytes: buf.length, sha256: createHash("sha256").update(buf).digest("hex") };
+}
+
+/**
+ * Normalises one message's `content` (OpenAI Chat Completions, Anthropic Messages, or Responses) into ordered parts that
+ * preserve binary payloads alongside text (`{type: "text", text}`, `{type: "image", mime, bytes, sha256}`,
+ * `{type: "file", name, mime, bytes, sha256}`). Unlike `textsOf`, nothing binary is dropped.
+ */
+function contentParts(content) {
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  if (!Array.isArray(content)) return [];
+  const out = [];
+  for (const part of content) {
+    if (!part || typeof part !== "object") continue;
+    if (part.type === "text" || part.type === "input_text") {
+      out.push({ type: "text", text: String(part.text ?? "") });
+    } else if (part.type === "image_url") {
+      const decoded = decodeDataUrl(part.image_url?.url);
+      out.push({ type: "image", ...(decoded ?? { mime: null, bytes: 0, sha256: null }) });
+    } else if (part.type === "input_image") {
+      const decoded = decodeDataUrl(part.image_url);
+      out.push({ type: "image", ...(decoded ?? { mime: null, bytes: 0, sha256: null }) });
+    } else if (part.type === "image" && part.source?.type === "base64") {
+      const decoded = decodeBase64(part.source.media_type, part.source.data);
+      out.push({ type: "image", ...(decoded ?? { mime: null, bytes: 0, sha256: null }) });
+    } else if (part.type === "file" && part.file) {
+      const decoded = decodeDataUrl(part.file.file_data);
+      out.push({ type: "file", name: part.file.filename ?? null, ...(decoded ?? { mime: null, bytes: 0, sha256: null }) });
+    } else if (part.type === "input_file") {
+      const decoded = decodeDataUrl(part.file_data);
+      out.push({ type: "file", name: part.filename ?? null, ...(decoded ?? { mime: null, bytes: 0, sha256: null }) });
+    } else if (part.type === "document" && part.source?.type === "base64") {
+      const decoded = decodeBase64(part.source.media_type, part.source.data);
+      out.push({ type: "file", name: part.title ?? null, ...(decoded ?? { mime: null, bytes: 0, sha256: null }) });
+    } else {
+      out.push({ type: String(part.type ?? "unknown") });
+    }
+  }
+  return out;
+}
+
+/** Each `user` turn's normalised parts (text and binary alike, in wire order), for OpenAI and Anthropic request bodies. */
+export function userPartsOf(body) {
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  return messages.filter((m) => m?.role === "user").map((m) => contentParts(m.content));
+}
+
+/** Every binary part (`image` or `file`) carried in `body.messages`, in wire order. */
+export function binaryPartsOf(body) {
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  return messages.flatMap((m) => contentParts(m?.content)).filter((p) => p.type === "image" || p.type === "file");
+}
+
+/** The system text and the user messages of a call, as strings (either protocol; drops binary parts — use `userPartsOf`/`binaryPartsOf` for those). */
 function textsOf(body) {
   const flat = (content) => (typeof content === "string" ? content : Array.isArray(content) ? content.map((c) => c?.text ?? "").join("") : "");
   const messages = Array.isArray(body?.messages) ? body.messages : [];
-  const system = [flat(body?.system), ...messages.filter((m) => m?.role === "system").map((m) => flat(m.content))].join("\n");
+  const system = [flat(body?.system), ...messages.filter((m) => m?.role === "system" || m?.role === "developer").map((m) => flat(m.content))].join("\n");
   const user = messages.filter((m) => m?.role === "user").map((m) => flat(m.content)).join("\n");
   return { system, user };
 }
@@ -224,15 +333,31 @@ export function startModelStub() {
         path,
         authorization: req.headers.authorization ?? req.headers["x-api-key"] ?? null,
         body,
+        userParts: userPartsOf(body),
+        binaryParts: binaryPartsOf(body),
         aborted: false,
       };
       requests.push(record);
       if (req.method === "GET" && path.endsWith("/models")) {
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ object: "list", data: STUB_MODELS.map((id) => ({ id, object: "model", created: 0, owned_by: "e2e" })) }));
+        res.end(JSON.stringify({ object: "list", data: STUB_MODELS.map((id) => ({ id, object: "model", created: 0, owned_by: makerOf(id) })) }));
         return;
       }
       const protocol = req.method === "POST" && path.endsWith("/chat/completions") ? "openai" : req.method === "POST" && path.endsWith("/messages") ? "anthropic" : null;
+      // 检测接口's probes (app/service src/providers/probe.ts `PROBES`): one call, not streamed. Chat and Messages answer what the
+      // service counts as present there; Responses and Gemini, which the stub does not serve, a 404. None takes a scripted step,
+      // and none is among `calls()` (`probes()` lists them).
+      if (req.method === "POST" && isProbe(path, body)) {
+        record.probe = true;
+        if (!protocol) {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end('{"error":{"message":"no such endpoint"}}');
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(protocol === "openai" ? PROBE_ANSWERS.openai(body.model) : PROBE_ANSWERS.anthropic(body.model)));
+        return;
+      }
       if (!protocol) {
         res.writeHead(404, { "content-type": "application/json" });
         res.end('{"error":{"message":"no such endpoint"}}');
@@ -242,6 +367,21 @@ export function startModelStub() {
       if (greeting.system.includes(GREETING_MARK) && greeting.user === GREETING_ALONE) {
         record.greeting = true;
         stream(req, res, record, { text: GREETING_REPLY }, protocol).catch(() => res.destroy());
+        return;
+      }
+      if (greeting.system.includes(HELLO_MARK) && greeting.user === GREETING_ALONE) {
+        record.greeting = true;
+        stream(req, res, record, { text: HELLO_REPLY }, protocol).catch(() => res.destroy());
+        return;
+      }
+      if (greeting.system.includes(CONFIRMED_MARK) && greeting.user.endsWith(CONFIRMED_ALONE)) {
+        record.confirmed = true;
+        stream(req, res, record, { text: CONFIRMED_REPLY }, protocol).catch(() => res.destroy());
+        return;
+      }
+      if (greeting.user.includes(OWN_WORDS_ASK)) {
+        record.ownWords = true;
+        stream(req, res, record, { text: OWN_WORDS_REPLY }, protocol).catch(() => res.destroy());
         return;
       }
       const memoryKind = req.method === "POST" ? memoryKindOf(body) : null;
@@ -343,9 +483,16 @@ export const modelStub = {
   release: (text = "") => call("release", { text }),
   /** `{requests, pending, holding}`. */
   state: () => call("state"),
-  /** The streaming calls received so far (model calls, not model lists, not the memory feature's nor a greeting), oldest first. */
+  /**
+   * The streaming calls received so far (model calls, not model lists, not the memory feature's, a greeting, a proposal's confirmation,
+   * the call asking a bare card for its words, nor a probe), oldest first.
+   */
   async calls() {
-    return (await call("state")).requests.filter((r) => r.method === "POST" && !r.memory && !r.greeting);
+    return (await call("state")).requests.filter((r) => r.method === "POST" && !r.memory && !r.greeting && !r.confirmed && !r.ownWords && !r.probe);
+  },
+  /** 检测接口's probes received so far, oldest first: `[path, model]`. */
+  async probes() {
+    return (await call("state")).requests.filter((r) => r.probe).map((r) => [r.path, r.body.model]);
   },
   /**
    * The calls of the memory feature so far, oldest first: `kind` "review" or "hearsay" (all when omitted). Each is a recorded

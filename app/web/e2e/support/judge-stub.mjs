@@ -69,9 +69,45 @@ function memoryAnswer(state, question) {
  * Errands (托办; app/service/src/errands/judge.ts, errands.spec.mjs): each question recognised by a distinctive phrase of its wording, and
  * answered as a calibrated judge would for a plain request — the owner asks to contact the name (`intent`: `ask_contact`); a vault note
  * holding `ERRAND_POINTED` is pointed at by the instruction (`note`: `pointed`), any other is unrelated; a note outside the vault is used;
- * nothing is related; the opening reveals nothing (`reveals`); the routing checks (M2) say neither waits nor settled. Null for any other.
+ * nothing is related; the opening reveals nothing (`reveals`); the routing checks (M2) say neither waits nor settled; the route question
+ * (M2, `ROUTE`: one post, state JSON `{topic, previous, text}`) picks `done` when the thread's latest line before the post (the last of
+ * `previous`) holds `ERRAND_SETTLED` — the post answers a side that has closed the matter —, and is otherwise left to the rules below it
+ * (as before this rule: no usable answer, an unsure post); its `consults` is no. Null for any other.
  */
 export const ERRAND_POINTED = "过敏";
+export const ERRAND_SETTLED = "就这么说定了";
+/**
+ * The continuation question (judge.ts `CONTINUES`, M2: does the owner's turn after a report answer it?): `answer` when the owner's words
+ * (`said` of its state JSON) hold `ERRAND_ANSWERS` (errand-person.spec.mjs: 「那就改到周日」); anything else is left to the rules below it,
+ * as before this rule (no option is `nobody`'s first pick, so it reads as no answer).
+ */
+export const ERRAND_ANSWERS = "改到";
+const continuesSaid = (state) => {
+  try {
+    return String(JSON.parse(String(state ?? "")).said ?? "");
+  } catch {
+    return "";
+  }
+};
+/** The latest line of a route question's thread before the post: the last of its state's `previous` ("" when there is none). */
+const routeLatest = (state) => {
+  try {
+    const previous = JSON.parse(String(state ?? "")).previous;
+    return Array.isArray(previous) && previous.length > 0 ? String(previous[previous.length - 1]) : "";
+  } catch {
+    return "";
+  }
+};
+/** Whether the intent question's `who` is only the one a message is relayed to: `said` holds 「让<another>告诉<who>」. */
+const relayedTo = (state) => {
+  try {
+    const { said, who } = JSON.parse(String(state ?? ""));
+    const at = String(said ?? "").indexOf(`告诉${who}`);
+    return typeof who === "string" && who !== "" && at > 0 && /让[^让]+$/.test(String(said).slice(0, at));
+  } catch {
+    return false;
+  }
+};
 function errandAnswer(state, question) {
   const text = String(question?.instructions ?? "");
   const choice = (names, pick) => {
@@ -79,11 +115,15 @@ function errandAnswer(state, question) {
     return { type: "choice", choice: pick, confidence: SURE, probabilities: Object.fromEntries(names.map((n) => [n, n === pick ? SURE : rest])) };
   };
   const names = Object.keys(question?.criteria ?? question?.options ?? {});
-  if (question?.type === "choice" && text.includes("就 who 这一位来说")) return choice(names, "ask_contact");
+  // (Errands to a person, P7b: a friend's name is judged too. In 「让阿默告诉小林…」 the assistant is to contact 阿默, and 小林 is only who
+  // the message is for — `other_one`, as a calibrated judge answers it; every other name, `ask_contact`.)
+  if (question?.type === "choice" && text.includes("就 who 这一位来说")) return choice(names, relayedTo(state) ? "other_one" : "ask_contact");
   if (question?.type === "choice" && text.includes("就这条笔记来说")) {
     const note = String(state ?? "").split("助手笔记里的一条：\n").pop() ?? "";
     return choice(names, note.includes(ERRAND_POINTED) ? "pointed" : "unrelated");
   }
+  if (question?.type === "choice" && text.includes("就 text 这一条来说") && routeLatest(state).includes(ERRAND_SETTLED)) return choice(names, "done");
+  if (question?.type === "choice" && text.includes("said 属于下面哪一种") && continuesSaid(state).includes(ERRAND_ANSWERS)) return choice(names, "answer");
   if (question?.type !== "noul") return null;
   if (text.includes("要办好 instruction 交代的这件事")) return { noul: SURE };
   if (text.includes("对方知道了会对这件事有帮助")) return { noul: 0.05 };
@@ -202,7 +242,7 @@ export const judgeStub = {
    * sentence trimmed).
    */
   async personaReads() {
-    return (await judgeStub.requests()).filter((r) => Object.hasOwn(r.body?.questions ?? {}, PERSONA_KEY)).map((r) => String(r.body.state).replace(/^句子：/, ""));
+    return (await judgeStub.requests()).filter((r) => Object.hasOwn(r.body?.questions ?? {}, PERSONA_KEY)).map((r) => String(r.body.state).replace(/^句子：/, "").split(/\n公开的名字：/)[0]);
   },
   /**
    * Waits until the persona aid has asked nothing for `ms`; resolves with how many sentences it asked about while it waited. For

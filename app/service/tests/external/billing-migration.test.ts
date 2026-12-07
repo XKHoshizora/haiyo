@@ -9,7 +9,7 @@ import { useApp } from "../helpers/harness.ts";
 import { SOCIAL_ON } from "../helpers/social.ts";
 
 /**
- * External Agents, task S6 (fix round 1, review finding 7): migration 085's Down on a POPULATED database. An external Agent's admitted
+ * External Agents, task S6 (fix round 1, review finding 7): migration 102's Down on a POPULATED database. An external Agent's admitted
  * and settled answer of another owner's errand is left as never admitted — `source`, `billing` and `admitted_at` cleared — so it counts
  * toward nothing any more (not an asker's turn), and its usage row, which charged nothing, loses its source; the Up puts the schema back.
  * Through the real runner on this database; whatever happens, the last step puts every migration back.
@@ -25,9 +25,9 @@ const last = async () => (await db.query<{ name: string }>("select name from pgm
 let n = 0;
 const person = () => signUp(app, `exbm${++n}x${Math.floor(Math.random() * 1e6)}`);
 
-describe("085 on a populated database", () => {
+describe("102 on a populated database", () => {
   it("Down leaves an external errand answer as never admitted (no asker turn), its usage row without a source; Up puts the schema back", async () => {
-    expect(await last()).toBe("088_external_disclosures");
+    expect(await last()).toBe("105_external_disclosures");
     const a = await person();
     const b = await person();
     const { errand, s } = await seedErrand(app, { a, b, state: "open" });
@@ -43,12 +43,12 @@ describe("085 on a populated database", () => {
       (await db.query<{ n: number }>("select count(*)::int as n from agent_runs where errand_id = $1 and errand_step = 'answer' and admitted_at is not null", [errand.id])).rows[0]!.n;
     expect(await turns()).toBe(1);
     try {
-      // The external Agents' records, hub and disclosures (086, 087, 088) come after 085: taken back first.
-      await undoMigration(url, "088_external_disclosures", sure);
-      await undoMigration(url, "087_external_hub", sure);
-      await undoMigration(url, "086_external_agents", sure);
-      await undoMigration(url, "085_external_billing", sure);
-      expect(await last()).toBe("084_external_waiting");
+      // The external Agents' records, hub and disclosures (103, 104, 105) come after 102: taken back first.
+      await undoMigration(url, "105_external_disclosures", sure);
+      await undoMigration(url, "104_external_hub", sure);
+      await undoMigration(url, "103_external_agents", sure);
+      await undoMigration(url, "102_external_billing", sure);
+      expect(await last()).toBe("101_external_waiting");
       expect((await db.query("select source, model, admitted_at from agent_runs where id = $1", [id])).rows).toEqual([{ source: null, model: null, admitted_at: null }]);
       expect((await db.query("select source, model, cost_micro::text as cost from usage_records where run_id = $1", [id])).rows).toEqual([{ source: null, model: null, cost: "0" }]);
       // Not an asker's turn any more (the per-asker numbers count admitted answers by `admitted_at`).
@@ -57,7 +57,7 @@ describe("085 on a populated database", () => {
       await expect(db.query("update agent_runs set source = 'external' where id = $1", [id])).rejects.toThrow();
       await expect(db.query("update usage_records set source = 'external' where run_id = $1", [id])).rejects.toThrow();
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe("088_external_disclosures");
+      expect(await last()).toBe("105_external_disclosures");
       // And the new ones again.
       await expect(db.query("update usage_records set source = 'site' where run_id = $1", [id])).rejects.toThrow();
       await db.query("update agent_runs set source = 'external', billing = 'key', admitted_at = now() where id = $1", [id]);
@@ -69,12 +69,12 @@ describe("085 on a populated database", () => {
 });
 
 /**
- * S1 carried K5 (S6 re-review #7): 085's Down removes only what 085 created. `agent_runs.billing` is 085's only when 085's Up added it —
+ * S1 carried K5 (S6 re-review #7): 102's Down removes only what 102 created. `agent_runs.billing` is 102's only when 102's Up added it —
  * the fact recorded on the column (`comment on column`, `BILLING_OWNER`) — and then its Down drops it; a `billing` some earlier migration
  * made stays. Proved on a database built FROM ZERO (a fresh database of this test's own, every migration from the first), dropped at the
  * end.
  */
-const BILLING_OWNER = "085_external_billing";
+const BILLING_OWNER = "102_external_billing";
 async function freshDatabase(name: string): Promise<{ url: string; drop: () => Promise<void> }> {
   const { default: pg } = await import("pg");
   const admin = new URL(url);
@@ -127,18 +127,18 @@ const billingColumn = (at: string) =>
     "select col_description(a.attrelid, a.attnum) as owner from pg_attribute a where a.attrelid = 'agent_runs'::regclass and a.attname = 'billing' and not a.attisdropped",
   );
 
-describe("085 from zero (K5)", () => {
-  it("a fresh database runs every migration; 085's Down drops billing only when 085's Up added it, and keeps one that was there before", async () => {
+describe("102 from zero (K5)", () => {
+  it("a fresh database runs every migration; 102's Down drops billing only when 102's Up added it, and keeps one that was there before", async () => {
     const name = `${new URL(url).pathname.slice(1)}_k5fresh`;
     const fresh = await freshDatabase(name);
     try {
       await runMigrations(fresh.url, { quiet: true });
-      // Added by 085, and recorded as 085's.
+      // Added by 102, and recorded as 102's.
       expect(await billingColumn(fresh.url)).toEqual([{ owner: BILLING_OWNER }]);
       await undoTo(fresh.url, BILLING_OWNER);
       await undoMigration(fresh.url, BILLING_OWNER, sure);
       expect(await billingColumn(fresh.url)).toEqual([]);
-      // A `billing` an earlier migration made (as the design's 081 would): 085 keeps it, records nothing on it, and its Down leaves it.
+      // A `billing` an earlier migration made (as the design's 081 would): 102 keeps it, records nothing on it, and its Down leaves it.
       await on(fresh.url, "alter table agent_runs add column billing text");
       await runMigrations(fresh.url, { quiet: true });
       expect(await billingColumn(fresh.url)).toEqual([{ owner: null }]);

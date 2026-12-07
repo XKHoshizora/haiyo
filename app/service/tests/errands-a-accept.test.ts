@@ -8,7 +8,7 @@ import type { AfterCommit } from "../src/errands/seams.ts";
 import { addDelivery } from "../src/errands/store.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
-import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
+import { owedColumn, type SeededErrand, seedErrand } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge, type ScriptedAnswers } from "./helpers/judge.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
@@ -85,7 +85,7 @@ async function openingRun(s: SeededErrand): Promise<string> {
   ).rows[0]!.id;
 }
 const row = async (id: string) =>
-  (await db.query("select state, opening_text, opening_attempt, initiator_owed, requeued, hold_until, end_reason, end_cause from errands where id = $1", [id])).rows[0];
+  (await db.query(`select state, opening_text, opening_attempt, ${owedColumn("initiator")}, requeued, hold_until, end_reason, end_cause from errands where id = $1`, [id])).rows[0];
 const card = async (s: SeededErrand) => (await api(app, a, "GET", `/api/conversations/${s.own}/messages?limit=100`)).json.messages.find((m: { system?: { event: string } }) => m.system?.event === "errand").system.card;
 
 const OPENING = "阿默你好，我主人想约小林周末一起吃饭。";
@@ -146,7 +146,7 @@ describe("acceptOpening", () => {
     expect(after).toHaveLength(1);
     expect(after[0]![0]).toBe(s.errand.id);
     expect(after[0]![1]!.ended).toMatchObject({ running: [second] });
-    const deliveries = (await db.query("select kind, code, n from errand_deliveries where errand_id = $1 and message_id is null order by kind", [s.errand.id])).rows;
+    const deliveries = (await db.query("select kind, code, n::int as n from errand_deliveries where errand_id = $1 and message_id is null order by kind", [s.errand.id])).rows;
     expect(deliveries).toEqual([
       { kind: "line", code: "private", n: 0 },
       { kind: "vault", code: "", n: 0 },

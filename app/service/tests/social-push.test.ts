@@ -65,6 +65,8 @@ describe("pushes in a social conversation", () => {
     const visitor = await signUp(app, "spprvisitor");
     const agent = (await mustCreateAgent(app, owner, { handle: "sppry" })) as { id: string };
     const { conversationId } = await seedSocial(app, { owner, agentId: agent.id, visitor });
+    // The visitor chooses 只提示有新消息: the fixed text (what the other settings say is tests/push-detail.test.ts).
+    expect((await api(app, visitor, "PATCH", "/api/me", { notificationDetail: "none" })).status).toBe(200);
     const tOwner = await phone(owner);
     const tVisitor = await phone(visitor);
     await say(visitor, conversationId, "CANARY-VISITOR 你好");

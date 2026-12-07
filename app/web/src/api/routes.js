@@ -37,6 +37,7 @@ export const updateHandle = (handle) => request("PATCH", "/api/me", { handle });
 /** How a new note is sorted for the vault: "auto" (judged), "vault" (all in) or "open" (none in). The answer does not echo it. */
 /** Whether my Agents tidy the day's notes while I rest (入梦). */
 export const updateDream = (dream) => request("PATCH", "/api/me", { dream });
+export const updateNotificationDetail = (notificationDetail) => request("PATCH", "/api/me", { notificationDetail });
 export const updateNewNotes = (newNotes) => request("PATCH", "/api/me", { newNotes });
 /** The one language my notes are written in: a code of the list, or null for automatic. The answer does not echo it. */
 export const updateMemoryLanguage = (memoryLanguage) => request("PATCH", "/api/me", { memoryLanguage });
@@ -98,6 +99,15 @@ export const removeMember = (conversationId, principalId) =>
  * message carries `refused: [{agentId, reason: "others_limit" | "too_often"}]` when a limit kept a call of it from an Agent)
  */
 export const sendMessage = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/messages`, body);
+/**
+ * Two to ten files in one message (design 2026-12-01 §4.2). body: {clientTxn, text?, attachmentIds (2-10, the picker's order),
+ * replyToSeq?, mentions?}; the same clientTxn and the same body when retrying. → {message, duplicate}. 404 on a server without the
+ * route; 409 albums_unavailable while the site allows one file a message; 400 attachment_unavailable {ids: [{id, state}]}; 409
+ * client_txn_reused for the key with another body.
+ */
+export const sendAlbum = (conversationId, body) => request("POST", `/api/conversations/${seg(conversationId)}/albums`, body);
+/** The sender's lookup (§4.3): what my send with this clientTxn stored, if I can read it now → {message}; 404 not_found otherwise. */
+export const sentByTxn = (conversationId, clientTxn) => request("GET", `/api/conversations/${seg(conversationId)}/sent/${seg(clientTxn)}`);
 export const listMessages = (conversationId, { before, limit } = {}) =>
   request("GET", withQuery(`/api/conversations/${seg(conversationId)}/messages`, { before, limit }));
 export const getMessage = (conversationId, seq) => request("GET", `/api/conversations/${seg(conversationId)}/messages/${seg(seq)}`);
@@ -234,6 +244,8 @@ export const seenOthersNotice = () => request("POST", "/api/me/others-limits/see
 // ───────── Errands (托办; app/service/README.md "Agent social", Errands): 404 until errands are built and while either switch is off
 export const withdrawErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/withdraw`, {});
 export const endErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/end`, {});
+/** 不回答 on a question card (an errand to a person; P only). Refused `errand_closed` when the card is not open (data/personErrand.js). */
+export const declineErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/decline`, {});
 /** 立即发送: version, the card version the held card shows → { outcome: "posted" | "redrafting" | "ended", card } (A's card now, or null) */
 export const sendErrandNow = (errandId, version) => request("POST", `/api/errands/${seg(errandId)}/send`, { version });
 /** say: whether the notes the errand's card lists may be said → (lane A) */
@@ -242,22 +254,43 @@ export const sayErrandNotes = (errandId, say) => request("POST", `/api/errands/$
 export const sayErrandNote = (errandId, kind, noteId, say) =>
   request("POST", `/api/errands/${seg(errandId)}/notes/${seg(kind)}/${seg(noteId)}`, { say });
 
-export const listProviders = () => request("GET", "/api/providers"); // → {providers: [Provider]}
-/** body: {name, protocol, baseUrl, apiKey, models?} → Provider */
+/**
+ * → {providers: [Provider]}. A Provider (docs/design/2026-12-04-provider-endpoints.md §10): {id, name, keyLast4, baseUrl (the main
+ * address), endpoints: [{protocol, baseUrl (effective), override}], models: [… & {interface?, interfaceBy?, via?, basis?,
+ * unavailable?, declared?, learnedTools?}]}.
+ */
+export const listProviders = () => request("GET", "/api/providers");
+/** body: {name, apiKey, baseUrl (the main address), interfaces: [protocol] (1–4), overrides?: [{protocol, baseUrl}], models?} → Provider */
 export const createProvider = (body) => request("POST", "/api/providers", body);
-/** patch: any of {name, baseUrl, apiKey, models} → Provider */
+/**
+ * patch: any of {name, baseUrl, apiKey, interfaces, overrides: [{protocol, baseUrl | null}], models (each may say `interface`:
+ * a protocol, or null for 自动), listingRev (applies the listing read by `listProviderModels`), confirm (the destination changes
+ * a 409 `route_change` listed were seen)} → Provider
+ */
 export const patchProvider = (providerId, patch) => request("PATCH", `/api/providers/${seg(providerId)}`, patch);
 export const deleteProvider = (providerId) => request("DELETE", `/api/providers/${seg(providerId)}`);
 /**
- * With `model`: one tiny real call to that model; without: the model list is asked for. → {ok: true, mode: "chat" |
- * "list", latencyMs} or {ok: false, error: "provider_rejected" | "provider_unavailable" | "address_not_allowed",
- * upstreamStatus?, detail?: {upstreamStatus?, message?, redacted?}} (a 200 either way)
+ * With `model`: one tiny real call to that model; without: the model list is asked for; through `protocol` when given (else
+ * the model's own interface, or the provider's first). → {ok: true, mode: "chat" | "list", protocol, latencyMs} or {ok: false,
+ * error: "provider_rejected" | "provider_unavailable" | "address_not_allowed" | "model_refused", protocol?, upstreamStatus?,
+ * detail?: {upstreamStatus?, message?, redacted?}} (a 200 either way)
  */
-export const testProvider = (providerId, model) =>
-  request("POST", `/api/providers/${seg(providerId)}/test`, model === undefined ? undefined : { model });
+export const testProvider = (providerId, model, protocol) => {
+  const body = { ...(model === undefined ? {} : { model }), ...(protocol === undefined ? {} : { protocol }) };
+  return request("POST", `/api/providers/${seg(providerId)}/test`, Object.keys(body).length > 0 ? body : undefined);
+};
 /**
- * The provider's model list, nothing stored → {ok: true, listed: [{name, vision, pdf, reasoning, chat, added}], source:
- * "upstream" | "catalogue"} or a failure as testProvider's
+ * Detection before saving (design §4), with the typed key, at the typed addresses only; nothing stored. body: {baseUrl,
+ * apiKey, overrides?: [{protocol, baseUrl}]} → {detected: [{protocol, result: "present" | "not_detected" | "key_refused" |
+ * "blocked", upstreamStatus?}]}
+ */
+export const detectInterfaces = (body) => request("POST", "/api/providers/detect", body);
+/** The same for a saved provider, with its saved key; `body` (optional): {baseUrl?, overrides?: [{protocol, baseUrl | null}]} typed over the saved ones. */
+export const detectProviderInterfaces = (providerId, body) => request("POST", `/api/providers/${seg(providerId)}/detect`, body);
+/**
+ * The provider's model list, read at each of its addresses → {ok: true, listed: [{name, vision, pdf, reasoning, chat, added,
+ * via? | unavailable? & declared?}], source: "upstream" | "sibling" | "catalogue", unlisted: [protocol], listingRev} (the
+ * listing is kept by the service until a PATCH with its `listingRev` applies it) or a failure as testProvider's
  */
 export const listProviderModels = (providerId) => request("POST", `/api/providers/${seg(providerId)}/models/list`);
 
@@ -283,6 +316,8 @@ export function uploadAttachment(conversationId, file, options) {
   return upload(attachmentUploadUrl(conversationId), form, options);
 }
 export const attachmentUrl = (attachmentId) => `/api/attachments/${seg(attachmentId)}`;
+/** An Agent's picture as the vendor made it (round 6: `attachment.original`): downloaded as an attachment (Content-Disposition). */
+export const pictureOriginalUrl = (attachmentId) => `/api/pictures/${seg(attachmentId)}/original`;
 /**
  * A principal's avatar. `version` is its `avatarVersion` (or, for my own avatar just after I changed it, a newer
  * cache-buster): a changed avatar is a new URL, fetched again at once. The service ignores it.

@@ -87,7 +87,8 @@ beforeEach(() => {
 });
 
 describe("models/list on an address without a model list", () => {
-  const listed = (name: string, added = false) => ({ name, ...modelHints(name), added });
+  // Each row says how it would be called (design 2026-12-04 §5): on these one-interface providers, OpenAI Chat.
+  const listed = (name: string, added = false) => ({ name, ...modelHints(name), added, via: "openai_chat" });
   const create = async (who: Awaited<ReturnType<typeof signUp>>, baseUrl: string, models: Array<{ name: string }> = []) =>
     (await api(app, who, "POST", "/api/providers", providerBody({ name: baseUrl.slice(8, 40), baseUrl, models }))).json.id as string;
 
@@ -95,11 +96,12 @@ describe("models/list on an address without a model list", () => {
     const owner = await signUp(app, "cataloguer");
     const ids = catalogueModels("https://api.deepseek.com")!;
     const id = await create(owner, "https://api.deepseek.com", [{ name: ids[0]! }]);
-    for (const status of [404, 405]) {
+    // The catalogue's names are no list of the address's own: its interface is `unlisted` (design 2026-12-04 §5).
+    for (const [i, status] of [404, 405].entries()) {
       next.list = status;
       expect([status, await api(app, owner, "POST", `/api/providers/${id}/models/list`)]).toEqual([
         status,
-        { status: 200, json: { ok: true, listed: ids.map((name, i) => listed(name, i === 0)), source: "catalogue" } },
+        { status: 200, json: { ok: true, listed: ids.map((name, i) => listed(name, i === 0)), source: "catalogue", unlisted: ["openai_chat"], listingRev: i + 1 } },
       ]);
     }
     // Any other failure, and a list the provider gives, are as before.
@@ -109,7 +111,7 @@ describe("models/list on an address without a model list", () => {
       expect([status, res.json.ok, res.json.upstreamStatus]).toEqual([status, false, String(status)]);
     }
     next.list = ["own-model"];
-    expect((await api(app, owner, "POST", `/api/providers/${id}/models/list`)).json).toEqual({ ok: true, listed: [listed("own-model")], source: "upstream" });
+    expect((await api(app, owner, "POST", `/api/providers/${id}/models/list`)).json).toEqual({ ok: true, listed: [listed("own-model")], source: "upstream", unlisted: [], listingRev: 3 });
     // The test (without a model) and the refresh never use the catalogue.
     next.list = 404;
     expect((await api(app, owner, "POST", `/api/providers/${id}/test`)).json).toMatchObject({ ok: true }); // (this probe's test always passes)

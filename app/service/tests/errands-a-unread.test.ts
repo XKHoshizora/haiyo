@@ -9,9 +9,12 @@ import { createNotifier, PUSH_BODY } from "../src/push/notify.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { fakeApns, type FakeApns } from "./helpers/apns.ts";
-import { seedErrand } from "./helpers/errands.ts";
+import { seedErrand, pinMilestone1 } from "./helpers/errands.ts";
 import { useApp } from "./helpers/harness.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, A8b (docs/design/2026-11-28-errands-plan.md; T11; X11, X13): in an own conversation B's card, a line and the vault card
@@ -80,13 +83,16 @@ async function receivedFor(): Promise<{ errandId: string; y: string; x: string; 
 }
 
 describe("unread and push", () => {
-  test("B's card: B's unread rises by one and one push, content-free; a second thread's card 9 min later is unread and coalesced; at 10 min it is pushed", async () => {
+  test("B's card: B's unread rises by one and one push, content-free at every setting (a system card names no one); a second thread's card 9 min later is unread and coalesced; at 10 min it is pushed", async () => {
     await phone(b);
     const one = await receivedFor();
     const bOwn = await ownOf(one.y);
     expect(await unreadOf(b, bOwn)).toBe(1);
     expect(await pushes()).toBe(1);
+    // B's card is a system card, not anyone's own message: at every setting, B's default (full) included, the generic text — never Y's
+    // name (Y is the addressee, not who wrote; NOTIF fix round 1, D).
     expect(JSON.parse(fake.apns!.requests[0]!.body)).toEqual({ aps: { alert: { title: "Haiyo", body: PUSH_BODY }, sound: "default", "thread-id": bOwn }, c: bOwn });
+    expect(PUSH_BODY).toBe("你有新消息");
     expect(errandPushCounts()).toEqual(["sent"]);
 
     clock.advance(9 * 60_000);

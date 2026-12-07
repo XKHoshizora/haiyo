@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
+import { nextSiteMidnight } from "../../accounts/store.ts";
 import type { BlobStore } from "../../attachments/blob.ts";
 import type { Config } from "../../config.ts";
 import type { Place } from "../../social/place.ts";
@@ -8,22 +9,25 @@ import { createSlots, type Slots } from "../../slots.ts";
 import type { Toolbox } from "../port-impl.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import type { Activity, RunTicket, ToolOutcome } from "../runtime/port.ts";
-import { clockSpec, CURRENT_TIME, currentTime } from "./clock.ts";
-import { fileSpec, READ_FILE, readFile } from "./file.ts";
+import { clockSpec, CURRENT_TIME, currentTime, zoneOf } from "./clock.ts";
+import { albumFileSpec, fileSpec, READ_FILE, readFile } from "./file.ts";
 import type { RunRefs } from "./refs.ts";
-import { SEARCH_MESSAGES, searchMessages, searchSpec } from "./search.ts";
+import { albumSearchWording, FILE_POINTER, SEARCH_MESSAGES, searchMessages, searchSpec } from "./search.ts";
 import type { WebEngine } from "./web/engine.ts";
 import type { HeldSearch } from "./web/hold.ts";
 import { SEARCH_WEB, searchWebTool, webSpec } from "./web/tool.ts";
 import type { ErrandsDeps } from "../../errands/seams.ts";
 import { ASK_AGENT, askAgentTool, askSpec } from "./ask.ts";
 import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
+import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageSpec, type DrawScope } from "./image.ts";
+import type { Pictures } from "../../images/pipeline.ts";
 
 export { ASK_AGENT } from "./ask.ts";
 export { CURRENT_TIME } from "./clock.ts";
 export { READ_FILE } from "./file.ts";
 export { SEARCH_MESSAGES } from "./search.ts";
 export { SEARCH_WEB } from "./web/tool.ts";
+export { GENERATE_IMAGE } from "./image.ts";
 
 /**
  * The three tools a reply may be offered (README "Agents and runs", Tools in a reply; plan Task 6): `search_messages`
@@ -45,6 +49,11 @@ export interface RunScope extends RunTicket {
   readonly place: Place;
   readonly refs: RunRefs;
   readonly heardTo: number;
+  /**
+   * Task TZ: the zone of the person the reply answers (port-impl.ts `hearerOf`), the one its "now" is told in — the clock, the search's
+   * day filters and `when`, the dates of what the web search found are in it, never a second zone. Absent (a scope a test builds): UTC.
+   */
+  readonly timeZone?: string;
   readonly mark: string | null;
   /**
    * A run offered the web search (web/tool.ts): the texts of the notes and hearsay it was shown (its query guard reads
@@ -71,6 +80,17 @@ export interface RunScope extends RunTicket {
    * `RunFlags.roundsWithResults`). Above 0, an ask is refused `not_now`. Absent: 0.
    */
   readonly roundsWithResults?: number;
+  /**
+   * A run whose record has a file not shown (port-impl.ts `RunFlags.filesRead`): `read_file` returns what its page shows of the file
+   * (`ToolOutcome.credit`, file.ts), which the worker credits only once a model call carrying it was answered, for what it was given of it (`AgentPort.credit`).
+   * The tool itself records nothing. Absent: no credit is returned.
+   */
+  readonly creditsFiles?: true;
+  /**
+   * Pictures in chat (image.ts `generate_image`): a run offered the tool — the owner's message it may draw for and the run's hands
+   * (port-impl.ts `tool`). Absent for every other run: a call of the tool is then unusable.
+   */
+  readonly draw?: DrawScope;
 }
 
 export interface ToolDeps {
@@ -78,7 +98,8 @@ export interface ToolDeps {
   blobs: BlobStore;
   /** The searches in progress (app `Deps.searches`): an Agent's take a slot as a person's do, under its own principal. */
   searches: Slots;
-  config: Pick<Config, "siteTimezone" | "searchStatementTimeoutMs" | "tools" | "errands">;
+  /** (`siteTimezone`: the accounting day — when an errand's day numbers start again, `ask_agent`'s `again`.) */
+  config: Pick<Config, "searchStatementTimeoutMs" | "tools" | "errands" | "siteTimezone">;
   log: Pick<FastifyBaseLogger, "error" | "warn" | "info">;
   /** The clock (`current_time`); default the wall clock. */
   now?: () => Date;
@@ -97,6 +118,12 @@ export interface ToolDeps {
    * whatever `begin` says (`where.ask`).
    */
   errands?: ErrandsDeps;
+  /**
+   * Pictures in chat (app `Deps.pictures`, images/pipeline.ts): the pipeline, when the site can draw (`IMAGES.enabled` and one picture
+   * priced). None (the default): no run is offered `generate_image`, whatever `begin` says (`where.draw`), and nothing a run is offered
+   * or told differs from before.
+   */
+  pictures?: Pictures | null;
 }
 
 /** What a search was asked, as it ran: the words (cleaned) and the filters (null: none). */
@@ -116,8 +143,6 @@ export function toolSpecs(where: { place: Place; web?: boolean; ask?: boolean; f
   return [search, clockSpec, ...(where.file === false ? [] : [fileSpec]), ...(where.web === true ? [webSpec] : []), ...(where.ask === true ? [askSpec] : [])];
 }
 
-/** The search's own pointer to `read_file`, in every place's description (search.ts `searchSpec`). */
-const FILE_POINTER = "，可以用 read_file 读";
 
 /**
  * The search as a reply offered no `read_file` is told of it (errands B6b, Y's answer; fix round 2, review finding 7): its description
@@ -127,6 +152,50 @@ function withoutFileTool(spec: ToolSpec): ToolSpec {
   const description = spec.description.replace(FILE_POINTER, "");
   if (description.includes(READ_FILE)) throw new Error("toolSpecs: the search's description names read_file where it is not offered");
   return { ...spec, description };
+}
+
+/**
+ * The tools a request is sent (port-impl.ts `begin`, at admission): when what the request RENDERS holds an album (agents/context.ts
+ * `BuiltContext.albums`), `read_file` in its album wording (file.ts `albumFileSpec`) and the search's description naming `files` /
+ * `moreFiles` (search.ts `albumSearchWording`); else every tool exactly as offered — de3c6525's bytes for a request that shows no album
+ * (T4 part 3, item 1). The same bytes either way, so the same reservation and hold.
+ */
+export const withAlbumWording = (tools: readonly ToolSpec[], albums: boolean): ToolSpec[] =>
+  tools.map((tool) => (!albums ? tool : tool.name === READ_FILE ? albumFileSpec : tool.name === SEARCH_MESSAGES ? { ...tool, description: albumSearchWording(tool.description) } : tool));
+
+/**
+ * Errands milestone 2, R2 (D4): `consult_owner({about})` — an errand's `step` (X's) or `answer` (Y's) asks its own owner something only
+ * the owner can settle. The service does it at the post (`ErrandsDeps.consultOwner`): Y's owner gets `asks_you` linked to the message, X's an
+ * interim report. Offered only where `begin` says (`where.consult`), at most once a reply. Its result is the service's state and the fixed
+ * note of it (`CONSULT_NOTES`): material, never a sentence to repeat. Nothing here logs what was asked.
+ */
+export const CONSULT_OWNER = "consult_owner";
+/** The longest `about` the model may write (characters); the schema holds it (`maxLength`). */
+export const CONSULT_ABOUT_MAX = 200;
+export const consultSpec: ToolSpec = {
+  name: CONSULT_OWNER,
+  description: "对方问到只有你的主人才能定的事、资料里又没有答案时用：系统会在你这条消息发出后去问主人。about 简短写要问主人什么。结果里的 state 是这次的状态，note 是它的意思。",
+  parameters: {
+    type: "object",
+    properties: { about: { type: "string", minLength: 1, maxLength: CONSULT_ABOUT_MAX, description: "要问主人什么，一句话" } },
+    required: ["about"],
+  },
+};
+/** `consult_owner`: at most one call a reply. */
+const CONSULT_PER_REPLY = 1;
+/** The fixed note of each state of `consult_owner` (said to the model, never posted). */
+export const CONSULT_NOTES: Readonly<Record<"noted" | "not_now" | "unavailable", string>> = {
+  noted: "记下了：这条消息发出后系统会去问主人。这条消息里照常回复对方，不要编主人的回答。",
+  not_now: "这次问不了主人。照常回复对方，不要编主人的回答。",
+  unavailable: "现在问不了主人。照常回复对方，不要编主人的回答。",
+};
+
+/** One call of `consult_owner` for `scope`'s reply: the service's answer (`ErrandsDeps.consultOwner`) with its note. */
+async function consultOwnerTool(errands: ErrandsDeps | undefined, scope: RunScope, input: { about?: unknown }): Promise<ToolOutcome> {
+  if (!errands || typeof input.about !== "string" || input.about.trim() === "") return { output: { error: UNUSABLE } };
+  const about = Array.from(input.about.trim()).slice(0, CONSULT_ABOUT_MAX).join("");
+  const state = await errands.consultOwner({ runId: scope.id, agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId }, about);
+  return { output: { state, note: CONSULT_NOTES[state] } };
 }
 
 /** What each tool's work is (its status while it runs, what it is counted under). */
@@ -145,14 +214,31 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
     case SEARCH_MESSAGES:
       return searchMessages(deps, scope, input as { query: string; from?: string; before?: string; after?: string }, signal);
     case CURRENT_TIME:
-      return { output: currentTime(deps.now?.() ?? new Date(), deps.config.siteTimezone) };
+      return { output: currentTime(deps.now?.() ?? new Date(), zoneOf(scope)) };
     case READ_FILE:
       return readFile(deps, scope, input as { file: string; from?: number }, signal);
     case ASK_AGENT:
       // Nothing of `input` is read: the tool takes no argument (ask.ts).
-      return askAgentTool(deps.errands, scope);
+      // (Task R4, task R2 C: X's and its owner's names, for every answer the Agent words for its owner — ask.ts `WhoOf`. Task TZ: when the
+      // day's numbers start again, for a `limit` — the end of the accounting day.)
+      return askAgentTool(
+        deps.errands,
+        scope,
+        async () => {
+          const { rows } = await deps.db.query<{ you: string; your_owner: string }>(
+            "select x.display_name as you, o.display_name as your_owner from principals x, principals o where x.id = $1 and o.id = $2",
+            [scope.agentId, scope.ownerId],
+          );
+          return rows[0] ?? null;
+        },
+        nextSiteMidnight(deps.now?.() ?? new Date(), deps.config.siteTimezone),
+      );
     case SEARCH_OWN_WORDS:
       return searchOwnWords(deps, scope, input as { query: string }, signal);
+    case CONSULT_OWNER:
+      return consultOwnerTool(deps.errands, scope, input);
+    case GENERATE_IMAGE:
+      return generateImageTool({ pictures: deps.pictures, db: deps.db }, scope, input as { prompt?: unknown }, signal);
     case SEARCH_WEB:
       if (!deps.webEngine || !webSlots) return { output: { error: UNUSABLE } };
       return searchWebTool(
@@ -161,7 +247,7 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
           slots: webSlots,
           config: deps.config.tools.web,
           resultMaxWeight: deps.config.tools.resultMaxWeight,
-          timeZone: deps.config.siteTimezone,
+          timeZone: zoneOf(scope),
           db: deps.db,
           log: deps.log,
         },
@@ -197,6 +283,18 @@ export function createToolbox(deps: ToolDeps): Toolbox {
         const perTool: Record<string, number> = n > 0 ? { [SEARCH_OWN_WORDS]: n } : {};
         return { tools: n > 0 ? [ownWordsSpec] : [], perTool, kinds: {} };
       }
+      // Milestone 2, R2 (D4): `consult_owner` where `begin` found the run may consult (`where.consult`: a lifted step or answer) and the
+      // toolbox has errands to ask. X's step (D5): that tool alone — its one augmentation besides the guarded web search (R6's).
+      const consult = where.consult === true && deps.errands !== undefined;
+      if (where.errand === "step") {
+        const step = consult ? { tools: [consultSpec], perTool: { [CONSULT_OWNER]: CONSULT_PER_REPLY } } : { tools: [] as ToolSpec[], perTool: {} as Record<string, number> };
+        // R6 (D5, D11): the guarded web search, where the site has an engine and X's Agent has the switch on. The act's limit
+        // (`stepSearches`, over every attempt at the turn) is the hold's — it answers in the search's own words and counts its refusal;
+        // the offer is a reply's ordinary number, and none at all when `stepSearches` is 0.
+        const searches = web !== null && where.web === true && deps.config.errands.stepSearches > 0 ? web.perReply : 0;
+        if (searches <= 0) return { ...step, kinds: {} };
+        return { tools: [...step.tools, webSpec], perTool: { ...step.perTool, [SEARCH_WEB]: searches }, kinds: { [SEARCH_WEB]: "web" as const }, web: "offered" };
+      }
       // `ask_agent` (errands): only where `begin` found the run may ask (`where.ask`) and the toolbox has errands to ask. Otherwise
       // every part of the offer is exactly what it was before errands.
       const ask = where.ask === true && deps.errands !== undefined;
@@ -204,22 +302,33 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       const file = where.errand === "answer" ? ({ file: false } as const) : {};
       const all = { [SEARCH_MESSAGES]: searchPerReply, [READ_FILE]: filePerReply, [CURRENT_TIME]: timePerReply };
       const base: Record<string, number> = where.errand === "answer" ? { [SEARCH_MESSAGES]: searchPerReply, [CURRENT_TIME]: timePerReply } : all;
-      const perTool = ask ? { ...base, [ASK_AGENT]: ASK_PER_REPLY } : base;
+      const asked = ask ? { ...base, [ASK_AGENT]: ASK_PER_REPLY } : base;
+      // (Y's lifted answer: `consult_owner` after its tools, at most once a reply. Clamped, the offer is exactly milestone 1's.)
+      const consulting = consult && where.errand === "answer";
+      const perTool = consulting ? { ...asked, [CONSULT_OWNER]: CONSULT_PER_REPLY } : asked;
+      const withConsult = (tools: ToolSpec[]): ToolSpec[] => (consulting ? [...tools, consultSpec] : tools);
       const kinds = (): Record<string, Activity> => {
         const known: Record<string, Activity> = ask ? { ...KINDS, [ASK_AGENT]: "ask" } : { ...KINDS };
         if (where.errand === "answer") delete known[READ_FILE];
         return known;
       };
       const asking = ask ? { ask: true as const } : {};
-      if (web === null) return { tools: toolSpecs({ place: where.place, ask, ...file }), perTool, kinds: kinds(), ...asking };
+      // Pictures in chat: `generate_image`, last, where `begin` found the reply answers a message its owner wrote (`where.draw`) and the
+      // site can draw (`deps.pictures`) — never in an errand's answer. Its repeats are its own to answer (`repeatsToTool`).
+      const drawing = where.draw === true && deps.pictures != null && where.errand === undefined;
+      const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(offer: T) =>
+        drawing
+          ? { ...offer, tools: [...offer.tools, imageSpec], perTool: { ...offer.perTool, [GENERATE_IMAGE]: IMAGE_PER_REPLY }, kinds: { ...offer.kinds, [GENERATE_IMAGE]: "image" as const }, draw: true as const, repeatsToTool: [GENERATE_IMAGE] }
+          : offer;
+      if (web === null) return withDraw({ tools: withConsult(toolSpecs({ place: where.place, ask, ...file })), perTool, kinds: kinds(), ...asking });
       const offered = where.web === true;
-      return {
-        tools: toolSpecs({ place: where.place, web: offered, ask, ...file }),
+      return withDraw({
+        tools: withConsult(toolSpecs({ place: where.place, web: offered, ask, ...file })),
         perTool: offered ? { ...perTool, [SEARCH_WEB]: web.perReply } : perTool,
         kinds: offered ? { ...kinds(), [SEARCH_WEB]: "web" as const } : kinds(),
-        web: offered ? "offered" : "unavailable",
+        web: offered ? ("offered" as const) : ("unavailable" as const),
         ...asking,
-      };
+      });
     },
     run,
   };

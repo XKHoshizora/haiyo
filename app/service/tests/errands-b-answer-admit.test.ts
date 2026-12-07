@@ -117,10 +117,11 @@ describe("Y's turn at admission", () => {
     expect((await db.query<{ code: string }>("select code from errand_deliveries where errand_id = $1 and kind = 'line'", [e.errand.id])).rows).toEqual([{ code: "unavailable_other" }]);
   });
 
-  it("askerAdmissible refusing → no call, unavailable (asker_share | asker_turns), counted errand_per_asker_refused", async () => {
+  // (I3's flip removed `askerTurnsPerDay`: `asker_share` is the one cause the seam still refuses with.)
+  it("askerAdmissible refusing → no call, unavailable (asker_share), counted errand_per_asker_refused", async () => {
     const r = rig();
     let n = 0;
-    for (const cause of ["asker_share", "asker_turns"] as const) {
+    for (const cause of ["asker_share"] as const) {
       answer = cause;
       const e = await answerDue(await signUp(app, `Aa${++n}`), await signUp(app, `Ab${n}`));
       expect(await r.worker.runOnce()).toBe(true);
@@ -129,7 +130,7 @@ describe("Y's turn at admission", () => {
       expect([cause, row.state, row.endCause, row.endSide]).toEqual([cause, "ended", cause, "target"]);
       expect((await runOf(e.run)).source).toBe(null);
     }
-    expect(metrics.filter((m) => m.metric === "errand_per_asker_refused").map((m) => m.cause)).toEqual(["asker_share", "asker_turns"]);
+    expect(metrics.filter((m) => m.metric === "errand_per_asker_refused").map((m) => m.cause)).toEqual(["asker_share"]);
   });
 
   it("Y paused, deleted or without a model at its begin → that cause at once, never requeued", async () => {

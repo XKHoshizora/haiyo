@@ -196,6 +196,41 @@ describe("step 3: what B's policy gives X", () => {
   });
 });
 
+describe("the default policy (「我的好友可以直接添加」, the owner's decision 2026-12-05)", () => {
+  test("A and B friends: B's Agent as created → started, no approval round, no request; B's Agent set to 需要我同意 → needs_approval as before; a non-friend's Agent as created → a request, needs_approval, as for a non-friend before", async () => {
+    const c = await signUp(app, "carol");
+    const x = await agentOf(a, "xa");
+    const y = await agentOf(b, "yb");
+    const asks = await agentOf(b, "yb_ask");
+    const z = await agentOf(c, "zc");
+    await befriend(app, a, b);
+    // Nothing set by hand: each is on the policy its creation gave it.
+    expect((await db.query("select contact_policy, contact_picked from agents where principal_id = any($1::uuid[])", [[y.id, asks.id, z.id]])).rows).toEqual([
+      { contact_policy: "contacts", contact_picked: false },
+      { contact_policy: "contacts", contact_picked: false },
+      { contact_policy: "contacts", contact_picked: false },
+    ]);
+
+    expect((await ask(a, x, y)).state).toBe("started");
+    expect(await count("agent_contacts")).toBe(0);
+    expect(pushed).toEqual([]);
+
+    await policy(asks.id, "ask");
+    expect((await ask(a, x, asks)).state).toBe("needs_approval");
+    expect((await db.query("select agent_id, subject_id, state from agent_contacts")).rows).toEqual([{ agent_id: asks.id, subject_id: x.id, state: "requested" }]);
+    expect(pushed).toEqual([{ agentId: asks.id, subjectId: x.id }]);
+
+    expect((await ask(a, x, z)).state).toBe("needs_approval");
+    expect(await count("agent_contacts where agent_id = $1 and subject_id = $2 and state = 'requested'", [z.id, x.id])).toBe(1);
+    expect(pushed).toEqual([
+      { agentId: asks.id, subjectId: x.id },
+      { agentId: z.id, subjectId: x.id },
+    ]);
+    // Only the friend's Agent on the default started an errand.
+    expect((await db.query("select target_id from errands")).rows).toEqual([{ target_id: y.id }]);
+  });
+});
+
 describe("A's daily numbers (threads that reached open today)", () => {
   test("a withdrawn and a private thread do not count; 9 opened → started, the 11th opened → limit", async () => {
     const x = await agentOf(a, "xa");

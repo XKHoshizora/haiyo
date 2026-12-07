@@ -3,18 +3,21 @@ import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { drawnTextOf, isAgent, isMyAgent, nameOf, ownerOf, publishBlock, senderName } from "../state/selectors.js";
 import { supervisorLabel } from "../state/social.js";
-import { EXTERNAL_COPY, formatSize, namesAgent, replyPoints } from "../data/viewmodel.js";
+import { EXTERNAL_COPY, formatSize, namesAgent, replyPoints, withPictureLabel } from "../data/viewmodel.js";
 import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
 import { failureText, retryHopeless } from "../data/uploadErrors.js";
 import { Avatar, Btn, ExternalMark, Tag, TextLink } from "../ui/primitives.jsx";
 import { MentionText } from "../ui/MentionText.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
+import { FileCard } from "../ui/FileCard.jsx";
 import { useGrowOnSize } from "../ui/useGrowOnSize.js";
 import { thumbMaxWidth, thumbSize } from "../ui/thumbSize.js";
+import { DotField, usePictureArrival } from "../ui/PictureWait.jsx";
 import { useTapToOpen } from "../ui/tapOpen.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
-import { messageActions } from "./messageActions.js";
+import { canReply, messageActions, replyTarget } from "./messageActions.js";
+import "../styles/album.css";
 import { GrowContext, useImageViewer } from "../ui/ImageViewer.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { AgentModelSwitch, everywhereNote, levelLabel } from "./ModelPicker.jsx";
@@ -24,6 +27,8 @@ import { PersonaFactCard } from "./SocialCards.jsx";
 import { ErrandCard } from "./ErrandCard.jsx";
 import { ErrandVaultCard } from "./ErrandVaultCard.jsx";
 import { ErrandReceivedCard } from "./ErrandReceivedCard.jsx";
+import { ErrandQuestion } from "./ErrandQuestion.jsx";
+import { isQuestionCard, threadTagOf } from "../state/question.js";
 import { ErrandLine, ErrandReportBody, drawnLine } from "./ErrandBits.jsx";
 import { ReplyLookups } from "./ReplyLookups.jsx";
 import { ShownNotes } from "./ShownNotes.jsx";
@@ -38,7 +43,10 @@ function Quote({ quote }) {
   if (!quote) return null;
   if (!quote.visible) return <blockquote>引用的消息不在你的可见范围内</blockquote>;
   // The quoted words as the bubble draws them (a mention is @name): the wire sends the quoted message's mentions with its preview.
-  const words = quote.kind === "file" ? quote.attachmentName : drawnTextOf(state, { text: quote.text, mentions: quote.mentions ?? [], from: quote.from });
+  // A file: its name; several files (`attachmentCount`): the caption, or how many files when there is none.
+  const drawn = () => drawnTextOf(state, { text: quote.text, mentions: quote.mentions ?? [], from: quote.from });
+  // (A quoted reply that carries a picture: 「[图片]」 before its words.)
+  const words = quote.kind !== "file" ? (quote.picture ? withPictureLabel(drawn()) : drawn()) : quote.attachmentCount ? (quote.text ? drawn() : `${quote.attachmentCount} 个附件`) : quote.attachmentName;
   return (
     <blockquote>
       <strong>{quote.from ? senderName(state, quote.from) : ""}{quote.report ? ` · ${REPORT_QUOTE}` : ""}</strong>
@@ -75,34 +83,92 @@ function UnavailableCard({ name }) {
  * A picture: only the picture (its file name is its accessible name); pressing it opens the viewer (ui/ImageViewer.jsx). It is
  * drawn in its own shape inside a box (ui/thumbSize.js; only an extreme shape is cut, from the middle). The wire carries no
  * width and height, so the box is reserved from the picture's natural size as soon as it is known (at once for a cached one);
- * until then the placeholder (3:2, styles.css) holds the place. What opens it: ui/tapOpen.js.
+ * until then the placeholder (3:2, styles.css) holds the place. What opens it: ui/tapOpen.js. An Agent's picture whose waiting
+ * box the reader just watched (`arrives`, read when it is first shown; ui/PictureWait.jsx `usePictureArrival`) holds that box's
+ * place and shape, its dots breathing, until it is decoded; then its own box, and it shows through the dots as they leave.
  */
-function ImageBody({ msg }) {
+function ImageBody({ msg, arrives = false }) {
   const [broken, setBroken] = useState(false);
   const [box, setBox] = useState(null);
   const img = useRef(null);
   const viewer = useImageViewer();
   const tap = useTapToOpen((node) => viewer.open(msg.id, node));
   const measure = (node) => setBox(thumbSize({ width: node.naturalWidth, height: node.naturalHeight }, { maxWidth: thumbMaxWidth(window.innerWidth) }));
+  const arrival = usePictureArrival(arrives, img, measure);
+  const frame = arrival.size ?? box;
   useLayoutEffect(() => {
     if (img.current?.complete && img.current.naturalWidth) measure(img.current);
   }, [msg.src]);
   // (The box is its final size now: a list that was at its newest message stays there; scrolled up, nothing moves.)
-  useGrowOnSize(box?.width, box?.height);
+  useGrowOnSize(frame?.width, frame?.height);
   if (broken) return <UnavailableCard name={msg.text} />;
   return (
-    <figure className="attachment-image" data-sized={box ? "" : undefined} style={box ? { width: box.width } : undefined}>
+    <figure className="attachment-image" data-sized={box ? "" : undefined} data-arrival={arrival.phase ?? undefined} style={frame ? { width: frame.width } : undefined}>
       <button
         type="button"
         className="image-open"
         aria-haspopup="dialog"
         data-image={msg.id}
-        style={box ? { aspectRatio: `${box.width} / ${box.height}` } : undefined}
+        style={frame ? { aspectRatio: `${frame.width} / ${frame.height}` } : undefined}
         {...tap}
       >
-        <img ref={img} src={msg.src} alt={msg.text} loading="lazy" onLoad={(e) => measure(e.currentTarget)} onError={() => setBroken(true)} />
+        <img
+          ref={img}
+          src={msg.src}
+          alt={msg.text}
+          loading={arrival.phase ? "eager" : "lazy"}
+          onLoad={(e) => measure(e.currentTarget)}
+          onError={() => setBroken(true)}
+          onAnimationEnd={arrival.settle}
+        />
+        {arrival.dots && <DotField leaving={arrival.leaving} />}
       </button>
     </figure>
+  );
+}
+
+/** One picture of an album: a square cell of the grid (cropped from the middle), a button that opens the viewer at it. */
+function AlbumCell({ msg, item, place, of }) {
+  const [broken, setBroken] = useState(false);
+  const viewer = useImageViewer();
+  const id = `${msg.id}:${item.index}`;
+  const tap = useTapToOpen((node) => viewer.open(id, node));
+  if (broken) return <UnavailableCard name={item.name} />;
+  return (
+    <button type="button" className="album-cell" aria-haspopup="dialog" aria-label={`图片 ${place}/${of}：${item.name}`} data-image={id} {...tap}>
+      <img src={item.url} alt="" loading="lazy" onError={() => setBroken(true)} />
+    </button>
+  );
+}
+
+/**
+ * Several files in one message (design 2026-12-01 §7.3, styles/album.css): its pictures in a grid (2: two columns; 3: one wide over two;
+ * 4: two by two; 5-10: three columns), each opening the viewer, which steps through them; its other files as cards under the grid,
+ * each downloading under its own name — a video or a sound too (§7.3: the player is a one-file message's alone). The caption is drawn
+ * under it (`Caption`).
+ */
+function AlbumBody({ msg }) {
+  const images = msg.attachments.filter((a) => a.inline);
+  const files = msg.attachments.filter((a) => !a.inline);
+  return (
+    <div className="album" data-count={msg.attachments.length}>
+      {images.length > 0 && (
+        <div className="album-grid" data-cells={images.length}>
+          {images.map((item, i) => (
+            <AlbumCell key={item.index} msg={msg} item={item} place={i + 1} of={images.length} />
+          ))}
+        </div>
+      )}
+      {files.length > 0 && (
+        <ul className="album-files">
+          {files.map((item) => (
+            <li key={item.index}>
+              <FileCard name={item.name} size={item.size} mime={item.mime} url={item.url} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -120,7 +186,7 @@ function CitingAgentText({ msg, onJump }) {
   );
 }
 
-function Body({ msg, conv, agent, onJump }) {
+function Body({ msg, conv, agent, onJump, arrives = false }) {
   // An errand's report (托办, W3): the 转述 label, then the Agent's text drawn inert — never as the Agent's own words with live links.
   if (msg.report) return <ErrandReportBody msg={msg} conv={conv} />;
   // What is said in an errand's thread S (viewmodel's `relayed`): plain text, as a report — nothing in it opens, fetches or names anyone.
@@ -138,16 +204,32 @@ function Body({ msg, conv, agent, onJump }) {
         <Caption msg={msg} />
       </>
     );
+  if (msg.kind === "album")
+    return (
+      <>
+        <AlbumBody msg={msg} />
+        <Caption msg={msg} />
+      </>
+    );
+  // An Agent's reply that carries a picture (`msg.picture`; pictures in chat): the picture inside the reply, its words under it — and no
+  // empty bubble for a picture alone. (`arrives`: its waiting box was just watched, ChatView.)
+  const picture = agent && msg.picture ? <ImageBody msg={{ id: msg.id, src: msg.picture.url, text: msg.picture.name }} arrives={arrives} /> : null;
+  if (picture && !msg.text && !msg.quote) return picture;
   return (
-    <div className="bubble">
-      <Quote quote={msg.quote} />
-      {agent ? <CitingAgentText msg={msg} onJump={onJump} /> : <MentionText text={msg.text} mentions={msg.mentions} />}
-    </div>
+    <>
+      {picture}
+      <div className="bubble">
+        <Quote quote={msg.quote} />
+        {agent ? <CitingAgentText msg={msg} onJump={onJump} /> : <MentionText text={msg.text} mentions={msg.mentions} />}
+      </div>
+    </>
   );
 }
 
 /** A text the service refused because one of its picked mentions is no longer here (`bad_mentions`): 改一下 puts it back. */
 export const STALE_MENTION_TEXT = "有一个 @ 的对象已经不在这里了，改一下再发。";
+/** Why 编辑 on a failed album waits: what it gives back goes into an empty composer only. */
+export const REVISE_WAITS_TEXT = "输入框清空后才能编辑";
 
 /** How the line under a reply says the thinking level its run was sent: the Agent form's words. */
 const levelWords = (level) => (level === "none" ? "不思考" : `思考：${levelLabel(level)}`);
@@ -177,7 +259,9 @@ function ReplyVia({ via, agentId = null }) {
   }
   // Its web searches (their price is in its points): only when its run made any.
   const searched = via.webSearches > 0 ? ` · 联网搜索 ${via.webSearches} 次` : "";
-  const rest = ` · ${levelWords(via.reasoning)}${points}${searched}${via.proactive ? " · 主动回复" : ""}`;
+  // Its picture's own cost (pictures in chat): said whatever the reply's points show — the cost of a picture is always visible.
+  const drew = via.picture && replyPoints(via.picture.points) ? ` · 画图 · ${replyPoints(via.picture.points)} 点` : "";
+  const rest = ` · ${levelWords(via.reasoning)}${points}${searched}${via.proactive ? " · 主动回复" : ""}${drew}`;
   if (agentId) {
     return (
       <p className="msg-via">
@@ -190,6 +274,28 @@ function ReplyVia({ via, agentId = null }) {
     <p className="msg-via">
       <LabLogo lab={lab} size={14} />
       {`${name}${rest}`}
+    </p>
+  );
+}
+
+/** The owner's quiet line under a reply whose picture was not made (data/viewmodel.js `pictureNoteLine`); a shortage of points links to 用量. */
+function PictureNote({ note }) {
+  const { dispatch } = useStore();
+  const open = (event) => {
+    event.preventDefault();
+    dispatch({ type: "nav", patch: { section: "settings", settingsPage: "usage", pane: "main" } });
+  };
+  return (
+    <p className="muted msg-coverage msg-picture-note">
+      {note.line}
+      {note.usage && (
+        <>
+          {" · "}
+          <TextLink href="/settings/usage" onClick={open}>
+            用量
+          </TextLink>
+        </>
+      )}
     </p>
   );
 }
@@ -215,9 +321,10 @@ function OthersReachedNotice({ msg }) {
 
 /**
  * One message of `conv`; `onJump(conversationId, seq)`: the chat's jump (to a message an Agent's reply found);
- * `thinkingOpen`: it takes the place of a bubble whose thinking the reader had open (read when it is first shown).
+ * `thinkingOpen`: it takes the place of a bubble whose thinking the reader had open (read when it is first shown);
+ * `pictureArrives`: it takes the place of a bubble whose picture's waiting box the reader watched (read when it is first shown).
  */
-export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkingOpen = false }) {
+export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkingOpen = false, pictureArrives = false }) {
   const { state, dispatch, actions } = useStore();
   // The menu of a bubble (long-press, right-click, the context-menu key): ui/BubbleMenu.jsx.
   const bubbleMenu = useBubbleMenu(() => messageActions({ state, dispatch, msg, onReply }));
@@ -236,6 +343,8 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
   if (msg.kind === "system" && msg.system?.event === "errand_vault") return conv.type === "agent" && msg.system.card ? <ErrandVaultCard key={errandKey} msg={msg} conv={conv} /> : null;
   // An errand's line (W3): its sentence, in my own conversation with the Agent; a code this page does not know draws nothing.
   if (msg.kind === "system" && msg.system?.event === "errand_line") return conv.type === "agent" && drawnLine(msg.system) ? <ErrandLine msg={msg} conv={conv} /> : null;
+  // An errand to a person: X's opening in S is the question card (state/question.js; never in an Agent errand's S, nor anywhere else).
+  if (isQuestionCard(conv, msg)) return <ErrandQuestion key={`${conv.id}:${msg.question}:${msg.seq}`} msg={msg} conv={conv} />;
   // A notice of an event this client does not know shows nothing.
   if (msg.hidden) return null;
   if (msg.kind === "system") {
@@ -260,6 +369,8 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
   const thinking = ownChat || (agent && (conv.type === "group" || conv.type === "social") && isMyAgent(state, msg.from));
   // A supervising owner's words are marked 主人 (Agent social): decided by the membership role of the sender alone, never by a name.
   const supervisor = supervisorLabel(state, conv, msg.from);
+  // A message of a person's question thread (`errandReplyOf`): one quiet tag saying whose question it belongs to; none on any other.
+  const thread = threadTagOf(state, conv, msg);
   // Read state in direct chats and in an Agent's (by its marker); "sending" is shown wherever it happens.
   const showReceipt = mine && (conv.type === "human" || conv.type === "agent");
   // Why my message to my own Agent may get no reply (shown after 已发送, nothing else changes): it is paused, or it
@@ -275,6 +386,13 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
     const block = publishBlock(state, conv);
     if (block) dispatch({ type: "toast", text: block.text });
     else actions.retrySend(msg.clientTxn);
+  };
+  // 编辑 on a failed album or staged file: it goes back into the composer (after the sender's lookup); what kept it says so.
+  const revise = async () => {
+    const res = await actions.reviseFailed(msg.clientTxn);
+    if (res && !res.ok && res.error?.code !== "stale") {
+      dispatch({ type: "toast", text: res.error?.code === "composer_busy" ? REVISE_WAITS_TEXT : failureText(res.error) });
+    }
   };
   const stamp = (
     <time dateTime={msg.createdAt ?? undefined} title={msg.atTitle || undefined}>
@@ -293,11 +411,13 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
           {agent && <Tag>Agent</Tag>}
           {agent && <ExternalMark id={msg.from} />}
           {agent && <span className="owner">主人：{nameOf(state, ownerOf(state, msg.from))}</span>}
+          {thread && <Tag tone="muted">{thread}</Tag>}
           {!mine && stamp}
         </div>
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}
-        {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. */}
-        {!(ownChat && msg.proposal && !msg.text && !msg.quote) && <Body msg={msg} conv={conv} agent={agent} onJump={onJump} />}
+        {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. One that also carries a picture shows the
+            picture (its owner paid for it; Body draws no empty bubble under a picture alone). */}
+        {!(ownChat && msg.proposal && !msg.text && !msg.quote && !msg.picture) && <Body msg={msg} conv={conv} agent={agent} onJump={onJump} arrives={pictureArrives} />}
         {/* What the reply looked up with its tools: one quiet line, for whoever reads the reply (its own per conversation);
             the web pages it was handed open from it (folded until the reader opens them). */}
         {agent && !msg.relayed && <ReplyLookups key={`${conv.id}:${msg.id}`} msg={msg} conv={conv} onJump={onJump} />}
@@ -305,10 +425,42 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         {thinking && conv.type === "social" && <ShownNotes key={`notes:${conv.id}:${msg.id}`} msg={msg} conv={conv} />}
         {ownChat && msg.proposal && <ProposalCard msg={msg} conv={conv} />}
         {thinking && msg.via && <ReplyVia via={msg.via} agentId={!ownChat && state.agents[msg.from]?.loaded ? msg.from : null} />}
+        {/* What the reply's model looked at of the files of my messages (`coverage`, sent to me alone when they were mine): ONE quiet
+            line for the whole reply, however many of my files it covers (styles/album.css), above the foot's row. */}
+        {agent && typeof msg.coverage === "string" && <p className="muted msg-coverage">{msg.coverage}</p>}
+        {/* A picture my own Agent was asked for and did not make (`pictureNote`, sent to me alone): the fact, one quiet line — with the
+            way to 用量 when my points did not cover it. */}
+        {thinking && msg.pictureNote && <PictureNote note={msg.pictureNote} />}
         <div className="msg-foot">
           {agent && msg.stopped && <Tag tone="muted">已停止</Tag>}
           {agent && msg.truncated && <Tag tone="muted">已截断</Tag>}
-          {msg.status === "failed" ? (
+          {msg.status === "failed" && Array.isArray(msg.offers) ? (
+            // A failed album, or a failed staged file (design 2026-12-01 §5): why (an album's refusal counted by state), and only what
+            // its entry offers — 重试 where sending it again can go, 编辑 (back into the composer, once it is empty) where it would be
+            // refused the same way, and 删除.
+            <>
+              <span className="failed">
+                <CircleAlert size={14} aria-hidden="true" /> 发送失败，未发布
+              </span>
+              <span className="muted">{msg.failure ?? (msg.error?.code === "bad_mentions" ? STALE_MENTION_TEXT : failureText(msg.error))}</span>
+              {msg.offers.includes("retry") && (
+                <Btn small onClick={retry}>
+                  <RotateCw size={14} aria-hidden="true" /> 重试
+                </Btn>
+              )}
+              {msg.offers.includes("revise") && (
+                <Btn small disabled={!msg.reviseReady} reason={REVISE_WAITS_TEXT} onClick={revise}>
+                  编辑
+                </Btn>
+              )}
+              {msg.offers.includes("discard") && (
+                <Btn small onClick={() => actions.discardFailed(msg.clientTxn)}>
+                  删除
+                </Btn>
+              )}
+              {!msg.reviseReady && msg.offers.includes("revise") && <span className="muted">{REVISE_WAITS_TEXT}</span>}
+            </>
+          ) : msg.status === "failed" ? (
             <>
               <span className="failed">
                 <CircleAlert size={14} aria-hidden="true" /> 发送失败，未发布
@@ -366,8 +518,8 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
               {r.text}
             </span>
           ))}
-          {(msg.kind === "text" || msg.kind === "image") && msg.seq !== null && msg.status !== "failed" && msg.status !== "sending" && (
-            <button type="button" className="msg-action" aria-keyshortcuts="Shift+F10" onClick={() => onReply(msg)}>
+          {canReply(msg) && (
+            <button type="button" className="msg-action" aria-keyshortcuts="Shift+F10" onClick={() => onReply(replyTarget(msg))}>
               <Reply size={15} aria-hidden="true" /> 回复
             </button>
           )}

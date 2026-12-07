@@ -64,11 +64,14 @@ describe("the four route stubs", () => {
 });
 
 describe("app.deps.errands", () => {
-  test("is lane A's service (A12): what lane A has not built rejects 'errands: not built'; the toolbox and the port receive it", async () => {
+  test("is lane A's service (A12): nothing of it is left unbuilt; the toolbox and the port receive it", async () => {
     expect(app.deps.errands).not.toBe(errandsNotBuilt);
-    // (Integration part 2, seam 1: `runEnded` is lane B's engine, carried by the app's errands; M2's two seams are still not built.)
-    for (const f of ["acceptExtension", "routeChecks"] as const) {
-      await expect((app.deps.errands[f] as (...args: unknown[]) => Promise<unknown>)(), f).rejects.toThrow("errands: not built");
+    // (Integration part 2, seam 1: `runEnded` is lane B's engine, carried by the app's errands. M2's S1 built `routeChecks`:
+    // errands-m2-s1.test.ts. I3's flip wired M2's `acceptExtension` — no longer `errandsNotBuilt`'s: asked for a run that is no
+    // extension's, it refuses, never throws.)
+    for (const f of ["acceptExtension"] as const) {
+      expect(app.deps.errands[f], f).not.toBe(errandsNotBuilt[f]);
+      await expect((app.deps.errands[f] as (...args: unknown[]) => Promise<unknown>)(randomUUID(), "你好"), f).resolves.toBe("refused");
     }
     expect(app.deps.errands.afterCommit(randomUUID())).toBeUndefined();
     await expect(app.deps.errands.sweep()).resolves.toBeUndefined();

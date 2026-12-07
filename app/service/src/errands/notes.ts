@@ -6,7 +6,8 @@ import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
 import { askNotes, askVaultNote, notePasses, reserveCalls, type ErrandJudgeDeps, type NoteAnswers } from "./judge.ts";
 import type { AfterCommit } from "./seams.ts";
-import { addDelivery, leaseNotesPass, lockErrand, readErrand, setNotesRevision, takeOwed } from "./store.ts";
+import { extensionsBuilt, queueClamp, type Built } from "./basis.ts";
+import { addDelivery, leaseNotesPass, lockErrand, passExtension, readErrand, readExtension, setNotesRevision, takeOwed } from "./store.ts";
 import { nameWord, tieWords } from "./tie.ts";
 import type { QueuedTurn } from "./types.ts";
 
@@ -25,6 +26,11 @@ export interface NotesDeps extends ErrandJudgeDeps {
   config: Pick<Config, "judge" | "errands" | "siteTimezone">;
   /** After the pass's last transaction committed: the run it queued (the opening), told to the worker. */
   afterCommit?: AfterCommit;
+  /**
+   * Milestone 2 (basis.ts; absent: the constants): once extensions are built, `startNotesPass` runs a staged extension's pass
+   * (`extensionPass`, S3) and that pass queues the extension run under the clamp. As shipped every pass is milestone 1's.
+   */
+  built?: Built;
 }
 
 /** A note of A's (`owner`) or of X's own (`self`) as the pass reads it. */
@@ -146,6 +152,11 @@ export interface VaultInput {
   recipient: { names: readonly string[]; handles: readonly string[] };
   /** The names no tie rests on: Y's, B's, A's and X's display names and handles (ruling a). */
   parties: { names: readonly string[]; handles: readonly string[] };
+  /**
+   * Milestone 2, an extension's pass (J3, S4 K5): every vault note the ask NAMES (its named answer at `namedAt`) and does not release is
+   * offered (`related`) — none dropped at `notesRelated`, which then bounds only the notes offered as merely related.
+   */
+  offerEveryNamed?: boolean;
 }
 
 /** A name of Latin letters, digits and handle marks only: found as a whole word, not inside one (`lin` is not in `linen`). */
@@ -235,6 +246,8 @@ export function vaultRule(input: VaultInput): Map<string, Listed> {
   const out = new Map<string, Listed>();
   const named: Array<{ key: string; p: number }> = [];
   const related: Array<{ key: string; p: number }> = [];
+  /** `offerEveryNamed`: the named notes not released — every one offered, outside `notesRelated`. */
+  const offered: string[] = [];
   // A recipient-side name that folds to nothing usable: the exclusion cannot see that party, so nothing is named (fail closed).
   const sideReadable = input.recipient.names.every(usableName);
   for (const { note, answers } of input.asked) {
@@ -248,6 +261,7 @@ export function vaultRule(input: VaultInput): Map<string, Listed> {
       const releasable =
         E.vaultNamed === "release" && input.strong && !input.renamed && sideReadable && !about && specificTie(note, input.all, input.full, input.parties, E.tieMaxNotes) !== null;
       if (releasable) named.push({ key, p: answers.named! });
+      else if (input.offerEveryNamed) offered.push(key);
       else related.push({ key, p: answers.named! });
     } else if (about || notePasses(config, "related", answers.related)) {
       related.push({ key, p: answers.related ?? 0 });
@@ -255,14 +269,19 @@ export function vaultRule(input: VaultInput): Map<string, Listed> {
   }
   named.sort((p, q) => q.p - p.p);
   named.slice(0, E.notesNamed).forEach((n) => out.set(n.key, "named"));
-  related.push(...named.slice(E.notesNamed));
+  if (input.offerEveryNamed) offered.push(...named.slice(E.notesNamed).map((n) => n.key));
+  else related.push(...named.slice(E.notesNamed));
   related.sort((p, q) => q.p - p.p);
   related.slice(0, E.notesRelated).forEach((n) => out.set(n.key, "related"));
+  for (const key of offered) out.set(key, "related");
   return out;
 }
 
 /** A note's key in the pass's state: its place in its batch (the service's own; never a note's text or id). */
 const keyOf = (i: number): string => `n${i + 1}`;
+
+/** The most notes an extension lists `use` (docs/design/2026-12-01-errands-m2-plan.md, the row S3: "use ≤ 3"; `extensionUse` lowers it). */
+export const EXTENSION_USE = 3;
 
 /** Vault note questions in flight at once (each its own call and its own count reservation). */
 const VAULT_CALLS_AT_ONCE = 4;
@@ -294,15 +313,23 @@ export async function notesPass(
   deps: NotesDeps,
   errandId: string,
   revision: number,
-  o: { full: string; report?: string },
+  o: { full: string; report?: string; extension?: boolean },
 ): Promise<"done" | "leased" | "lost"> {
   const E = deps.config.errands;
+  const extension = o.extension === true;
   // The lease and its identity (ruling d): the exact time it was taken, read in the transaction that took it. Only the holder of THIS
   // lease may finish; a worker whose lease ran out and was taken over writes nothing and clears nothing.
   const lease = await deps.db.tx(async (t) => {
+    // An extension's (S3 fix round 1, #7): leased only while its thread is open at R (= revision − 1) — a thread ended, settled or moved
+    // on is never judged, however often a recovery comes back after the lease ran out.
+    if (extension) {
+      const open = await t.query("select 1 from errands where id = $1 and state = 'open' and revision = $2::int - 1 for update", [errandId, revision]);
+      if ((open.rowCount ?? 0) === 0) return "lost" as const;
+    }
     if (!(await leaseNotesPass(t, errandId, revision, E.notesLeaseSeconds))) return null;
     return (await t.query<{ token: string }>(`select ${exactTs("notes_started_at")} as token from errands where id = $1`, [errandId])).rows[0]!.token;
   });
+  if (lease === "lost") return "lost";
   if (lease === null) return "leased";
   const e = await readErrand(deps.db, errandId);
   if (!e) return "lost";
@@ -383,7 +410,9 @@ export async function notesPass(
     .map((note) => ({ note, answers: got.get(noteKey(note)) }));
 
   const listed = new Map<PassNote, Listed>();
-  const useCap = revision > 0 ? E.extensionUse : E.notesUse;
+  // An extension's `use` is at most `EXTENSION_USE` (the row S3: "use ≤ 3"; S4 K5) whatever `extensionUse` is configured to (its schema
+  // allows up to 50): the rule clamps, the key can only lower it.
+  const useCap = extension ? Math.min(E.extensionUse, EXTENSION_USE) : revision > 0 ? E.extensionUse : E.notesUse;
   asked
     .filter((a) => !a.note.vault && notePasses(deps.config, "use", a.answers?.use))
     .sort((p, q) => q.answers!.use! - p.answers!.use!)
@@ -401,29 +430,41 @@ export async function notesPass(
   }
   const corpus = [...versions.values()].map((texts) => ({ text: texts.join("\n") }));
   // Every vault note sent goes to the rule, answered or not: a note about the recipient's side is offered whatever came back (ruling c).
+  // J3 (S3): an extension's release of a NAMED vault note rests on `NOTES_REPORT`, which no bench has measured — a privacy check, so O2
+  // does not apply: until it is measured every named vault note of an extension is offered on the vault card (`vaultNamed = ask`).
   const vault = vaultRule({
-    config: deps.config,
+    config: extension ? { errands: { ...E, vaultNamed: "ask" } } : deps.config,
     asked: asked.filter((a) => a.note.vault).map((a) => ({ note: a.note, answers: a.answers ?? {} })),
     all: corpus,
     full: o.full,
     strong: e.strong,
     ...names,
+    // J3 (S4 K5): every named vault note of an extension offered — none dropped at `notesRelated`.
+    ...(extension ? { offerEveryNamed: true } : {}),
   });
-  for (const { note } of asked) {
+  for (const { note, answers } of asked) {
     const how = vault.get(noteKey(note));
     if (note.vault && how !== undefined) listed.set(note, how);
+    // S4 fix round 1, #6 (K5): an extension's vault note the vault question never answered — past its `notesPerCall` notes (§5's call
+    // bound), or its call refused or failed — may be named by the ask; unchecked, it is offered for A's explicit consent, never dropped.
+    else if (extension && note.vault && answers?.named === undefined) listed.set(note, "related");
   }
 
   let queued: QueuedTurn | null = null;
   /** Thrown to roll the last transaction back when the revision was recorded already: the rows written before it go too. */
   const LOST = new Error("errands: the notes pass lost");
   const done = await deps.db.tx(async (t) => {
-    await lockConversation(t, e.ownConversationId);
+    // An extension's run is queued in S (`takeOwed` wants the row of the conversation it queues in): S's row, then the errand.
+    if (extension && e.conversationId === null) return false;
+    await lockConversation(t, extension ? e.conversationId! : e.ownConversationId);
     const now = await lockErrand(t, errandId);
     if (!now || now.notesRevision >= revision) return false;
     // The errand as it stands under its lock (fix round 5, item 3): still live and still at this pass's revision — withdrawn, ended (lost,
     // declined, switched off…) or moved to another revision while the judge was asked → lost: no note listed, no vault card, nothing owed.
-    if (!(now.state === "drafting" || now.state === "holding" || now.state === "open") || now.revision !== revision) return false;
+    // An extension's (S3): still open, in its S, at the revision before the extension's (R; the extension is R + 1).
+    if (extension) {
+      if (now.state !== "open" || now.conversationId !== e.conversationId || now.revision !== revision - 1) return false;
+    } else if (!(now.state === "drafting" || now.state === "holding" || now.state === "open") || now.revision !== revision) return false;
     // Still this pass's lease (the row is held): another worker took over after this one's ran out → lost, nothing written or cleared.
     const holder = await t.query<{ token: string | null }>(`select ${exactTs("notes_started_at")} as token from errands where id = $1`, [errandId]);
     if (holder.rows[0]?.token !== lease) return false;
@@ -435,18 +476,30 @@ export async function notesPass(
       if (s === undefined || s.version !== n.version || s.vault !== n.vault) listed.delete(n);
     }
     const rows = [...listed];
+    /** Whether a `related` row of THIS revision was written (an extension's card is built from what was persisted: fix round 1, #8). */
+    let offered = rows.some(([, h]) => h === "related");
     if (rows.length > 0) {
-      await t.query(
-        `insert into errand_notes (errand_id, revision, note_kind, note_id, note_version, vault, how)
+      const params = [errandId, revision, rows.map(([n]) => n.kind), rows.map(([n]) => n.id), rows.map(([n]) => n.version), rows.map(([n]) => n.vault), rows.map(([, h]) => h)];
+      const insert = `insert into errand_notes (errand_id, revision, note_kind, note_id, note_version, vault, how)
          select $1, $2, k, i, v, f, h from unnest($3::text[], $4::uuid[], $5::text[], $6::boolean[], $7::text[]) as r (k, i, v, f, h)
-         on conflict (errand_id, note_kind, note_id) do nothing`,
-        [errandId, revision, rows.map(([n]) => n.kind), rows.map(([n]) => n.id), rows.map(([n]) => n.version), rows.map(([n]) => n.vault), rows.map(([, h]) => h)],
-      );
+         on conflict (errand_id, note_kind, note_id) do nothing`;
+      // An extension's: a note listed at an earlier revision keeps its row (the conflict), so only a `related` row it wrote makes a card of
+      // R + 1 — never a vault card that lists nothing. (The opening's pass is the errand's first: as at milestone 1.)
+      if (extension) offered = (await t.query<{ how: string }>(`${insert} returning how`, params)).rows.some((r) => r.how === "related");
+      else await t.query(insert, params);
     }
     // The vault card (`vault`, keyed by the revision): A is offered the related notes; nothing waits for an answer.
-    if (rows.some(([, h]) => h === "related")) await addDelivery(t, { errandId, ownerId: now.ownerId, agentId: now.initiatorId, kind: "vault", n: revision });
+    if (offered) await addDelivery(t, { errandId, ownerId: now.ownerId, agentId: now.initiatorId, kind: "vault", n: revision });
     // (The errand's row is held and was checked above, so this records; false — a later pass recorded — rolls everything back.)
     if (!(await setNotesRevision(t, errandId, revision))) throw LOST;
+    if (extension) {
+      // D9 (S3): the row `passed` and the initiator's `extension` owed at R + 1 in THIS commit (one statement, `passExtension`), so a crash
+      // before the run is queued leaves an obligation the sweep's owed-run pass queues. The row no longer `staged`, or another revision's
+      // extension owed → lost, and everything above rolled back with it. Then the run queued in S when X is free there, under the clamp.
+      if (!(await passExtension(t, errandId, revision))) throw LOST;
+      queued = await takeOwed(t, { agentId: now.initiatorId, conversationId: now.conversationId! }, queueClamp(E.turnsPerSide, deps.built));
+      return true;
+    }
     queued = await takeOwed(t, { agentId: now.initiatorId, conversationId: now.ownConversationId });
     return true;
   }).catch((err: unknown) => {
@@ -457,8 +510,36 @@ export async function notesPass(
   const counts = { use: 0, typed: 0, named: 0, related: 0 };
   for (const how of listed.values()) counts[how]++;
   deps.log.info({ metric: "errand_notes", ...counts }, "an errand's notes pass finished");
-  if (queued !== null) deps.afterCommit?.(errandId, { queued });
+  // (An extension's: always — its vault card is delivered now, whether or not X was free to take the run.)
+  if (queued !== null || extension) deps.afterCommit?.(errandId, { queued });
   return "done";
+}
+
+/**
+ * Milestone 2, S3 (D9; J3): the notes pass of errand `errandId`'s extension at `revision` (R + 1), from its `errand_extensions` row while it
+ * is `staged`: `full` is A's typed words of the extension's instruction (its call seqs, text messages only, as `startNotesPass` reads an
+ * instruction); the judge's batched state also holds the one report it answers (`report_id`: marked as the other side's words; the vault
+ * note question and the tie never read it). `notesPass` with `use` ≤ `extensionUse`, every named vault note offered (J3 → `ask`), its rows
+ * at R + 1 (staged: A's card lists them only once the post raises the revision, D7), and in its one commit `passed` and the owed run (D9).
+ * Not staged (passed, posted, none) → `lost`, nothing done. The sweep re-runs a staged row through it (S6).
+ */
+export async function extensionPass(deps: NotesDeps, errandId: string, revision: number): Promise<"done" | "leased" | "lost"> {
+  // Fix round 1, #7: nothing — not a statement, no judge call — until extensions are built, whoever calls it.
+  if (!extensionsBuilt(deps.built)) return "lost";
+  const x = await readExtension(deps.db, errandId, revision);
+  if (x === null || x.state !== "staged") return "lost";
+  // The report as it was DELIVERED to A (its message's text: links and calls stripped; fix round 1, #4), never the raw row.
+  const { rows } = await deps.db.query<{ text: string | null; report: string | null }>(
+    `select (select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq)
+               from messages m where m.conversation_id = e.own_conversation_id and m.seq = any($2::bigint[]) and m.sender_id = e.owner_id and m.kind = 'text') as text,
+            (select m.body ->> 'text' from errand_deliveries d join messages m on m.id = d.message_id
+              where d.errand_id = e.id and d.report_id = $3 and d.kind = 'report' order by m.seq limit 1) as report
+       from errands e where e.id = $1`,
+    [errandId, x.callSeqs, x.reportId],
+  );
+  if (!rows[0]) return "lost";
+  const report = rows[0].report;
+  return notesPass(deps, errandId, revision, { full: rows[0].text ?? "", ...(report !== null ? { report } : {}), extension: true });
 }
 
 /** A note's identity across its two tables. */
@@ -508,6 +589,11 @@ function unionNames(p: Names, q: Names): Names {
 export async function startNotesPass(deps: NotesDeps, errandId: string): Promise<"done" | "leased" | "lost"> {
   const e = await readErrand(deps.db, errandId);
   if (!e) return "lost";
+  // Milestone 2 (S3), once extensions are built: an extension staged at the next revision is what the ask's `started` (and the sweep, S6)
+  // asks to pass. As shipped no statement is added.
+  if (extensionsBuilt(deps.built) && (await readExtension(deps.db, errandId, e.revision + 1))?.state === "staged") {
+    return extensionPass(deps, errandId, e.revision + 1);
+  }
   const { rows } = await deps.db.query<{ text: string | null }>(
     `select string_agg(coalesce(m.body ->> 'text', ''), E'\\n' order by m.seq) as text
        from errand_instructions i

@@ -53,9 +53,12 @@
 // kept as sent, for the view to keep (viewmodel.js `deadlinesOf`): an open `found_elsewhere` one's `openUntil` (it reads
 // expired from then) and a told reply's run's `retryableUntil` (重试 is not offered from then).
 
+import { INTERFACE_NAMES, isInterface } from "./errorTexts.js";
 import { isMemoryLanguage } from "./memoryLanguages.js";
 import { mentionsIn } from "./mentions.js";
+import { openingOf, personErrandFields } from "./personErrand.js";
 import { reportedOf } from "./reported.js";
+import { lostFilesText } from "./uploadErrors.js";
 
 /**
  * Conversations whose Agents' replies are held per Agent (`groupRuns`) and whose others' Agents lose their private fields: a group, and a
@@ -90,6 +93,25 @@ export function initial() {
      * `refillComposer`), until the composer takes it (`takeRefill`).
      */
     refills: {},
+    /**
+     * conversation id → the files staged for its next message and the message it replies to (design 2026-12-01 §5): `{quote: seq | null,
+     * items: [{key, name, size, mime, thumb, status: "queued" | "uploading" | "done" | "failed", progress, id, inline, error}], notice:
+     * {n, text} | null}`. Not a draft: `setDraft` never touches it, and a sign-out drops it all (`resetKeepingDrafts`).
+     */
+    staged: {},
+    /**
+     * conversation id → the question card (an errand to a person, in S) the composer's next message answers: its errand id (`replyTo`,
+     * absent = none). Chosen once — when a card opens over an empty box, or by 「回复这个问题」 — and kept with the draft (a switch, a sign-out:
+     * `resetKeepingDrafts`), until the chip's ×. The send carries it only while that card is open (state/questionOpen.js).
+     */
+    replyTo: {},
+    /**
+     * conversation id → what this page remembers of S's question cards for the session (`questionMemory`): `offered` the last card whose
+     * chip was put on by itself (never twice), `closed` the ids it learned are closed (declined, refused `errand_closed`: a later `open`
+     * snapshot does not reopen them), `awaiting` an opening that came before S's word on it, `declining` a 不回答 still to be sent (its
+     * 撤销 window), `declineError` the refusal of the last one sent.
+     */
+    questions: {},
     /** The last /api/social answer. */
     social: null,
     /** The site's Agent social switch, as the last sync said (`sync.social.enabled`); false until it says true. (Not `social`: that is /api/social's.) */
@@ -104,7 +126,7 @@ export function initial() {
     avatarVersions: {},
     /** agent id → my Agent as the service answers it (deleted ones included). */
     agents: {},
-    /** provider id → my model provider: {id, name, protocol, baseUrl, keyLast4, models}. Never an API key. */
+    /** provider id → my model provider: {id, name, protocol (its first interface), baseUrl, keyLast4, endpoints?, models}. Never an API key. */
     providers: {},
     /** The last `GET /api/usage` answer (points are decimal strings), or null before it. */
     usage: null,
@@ -124,6 +146,11 @@ export function initial() {
     memoryCatchUp: null,
     /** conversation id → its latest run (see the header), or null when there is none to show. */
     runs: {},
+    /**
+     * conversation id → a new Agent's greeting run as the create answer named it, while that conversation is not held yet: placed as
+     * its run the moment a sync brings the conversation (`noteGreeting`), so the chat shows it from its first frame.
+     */
+    greetings: {},
     /** conversation id → the id of the failed run I dismissed (see the header). */
     dismissed: {},
     /** run id → {text, reasoning, cut?, reasoningCut?} streamed so far, each up to STREAM_CHARS (see the header). */
@@ -169,6 +196,8 @@ function startNewStay(state, conversationId) {
     stays: bumpStays(state.stays, [conversationId]),
     windows: without(state.windows, conversationId),
     whispers: without(state.whispers ?? {}, conversationId),
+    // (Files staged in the stay that ended were uploaded into it: they go, as chips of a conversation left do.)
+    staged: without(state.staged ?? {}, conversationId),
   };
   const conv = next.conversations[conversationId];
   if (conv) next = putConversation(next, backToConfirmedRead({ ...conv, readsInFlight: 0 }, next.messages[conversationId] ?? [], next.me?.id, next.socialOn));
@@ -181,12 +210,22 @@ function startNewStay(state, conversationId) {
 
 // ───────── helpers
 
-/** An unsent entry that failed: no longer sending or uploading; its attachment (if the upload finished) stays. */
+/**
+ * An unsent entry that failed: no longer sending or uploading; its attachment (if the upload finished) stays. A refused album keeps
+ * the refusal's `ids` (`attachment_unavailable`: which of its files, and why); no other error has the key. An album's also keeps the
+ * refusal's HTTP `status` (a 404 whose body names no code is still the route missing: what it offers and says depend on it, finishing
+ * T7); a text's or a file's entry keeps its shape as before.
+ */
 const failedEntry = (p, error) => ({
   ...p,
   status: "failed",
   upload: null,
-  error: { code: error?.code ?? "unknown", reason: error?.reason ?? null },
+  error: {
+    code: error?.code ?? "unknown",
+    reason: error?.reason ?? null,
+    ...(Array.isArray(p.attachments) && Number.isSafeInteger(error?.status) && error.status > 0 ? { status: error.status } : {}),
+    ...(Array.isArray(error?.ids) ? { ids: error.ids.map(({ id, state }) => ({ id, state })) } : {}),
+  },
 });
 
 const without = (obj, key) => {
@@ -356,7 +395,69 @@ function errandField(errand) {
     idle: errand.idle === true,
     // A done errand still listens: what is written in S now is passed on (the service's word; never guessed from a time).
     listening: errand.listening === true,
+    // An errand to a person (S is P's conversation with X): its own fields (data/personErrand.js); none for an Agent errand.
+    ...personErrandFields(errand),
   };
+}
+
+// ───────── question cards of S (an errand to a person): the composer's `replyTo` and the page's memory of the cards
+
+const NO_QUESTIONS = { offered: null, pressed: 0, closed: [], awaiting: null, declining: null, declineError: null };
+/** What the page remembers of S's question cards (never null). */
+export const questionMemory = (state, conversationId) => ({ ...NO_QUESTIONS, ...(state.questions?.[conversationId] ?? {}) });
+function putQuestions(state, conversationId, fields) {
+  if (!state.conversations[conversationId]) return state;
+  return { ...state, questions: { ...(state.questions ?? {}), [conversationId]: { ...questionMemory(state, conversationId), ...fields } } };
+}
+
+/**
+ * The card the composer's next message answers (`errandId`), or none (null: the chip's ×). `offered`: put on by itself as the card opened
+ * over an empty box (state/questionOpen.js) — remembered, so the chip P took off is never put back on by itself.
+ */
+export function setReplyTo(state, conversationId, errandId, { offered = false, pressed = false } = {}) {
+  if (!state.conversations[conversationId]) return state;
+  const id = typeof errandId === "string" && errandId !== "" ? errandId : null;
+  const replyTo = id === null ? without(state.replyTo ?? {}, conversationId) : { ...(state.replyTo ?? {}), [conversationId]: id };
+  const next = (state.replyTo?.[conversationId] ?? null) === id ? state : { ...state, replyTo };
+  if (id === null || !(offered || pressed)) return next;
+  // (Pressed: 「回复这个问题」 on the card — counted, so the composer takes the focus for it; it also counts as the card's chip offered.)
+  return putQuestions(next, conversationId, { offered: id, ...(pressed ? { pressed: (questionMemory(state, conversationId).pressed ?? 0) + 1 } : {}) });
+}
+
+/**
+ * A question this page learned is closed (its 不回答 answered, or a reply or 不回答 refused `errand_closed`): closed here for the session,
+ * whatever a later snapshot of S says of it. Its 不回答 window, if any, is over.
+ */
+export function closeQuestion(state, conversationId, errandId) {
+  const held = questionMemory(state, conversationId);
+  if (held.closed.includes(errandId) && held.declining !== errandId) return state;
+  return putQuestions(state, conversationId, {
+    closed: held.closed.includes(errandId) ? held.closed : [...held.closed, errandId],
+    declining: held.declining === errandId ? null : held.declining,
+  });
+}
+
+/** 不回答 pressed: the card reads declined here at once, the request waits for its 撤销 window (actions.js `declineErrand`). */
+export const markDeclining = (state, conversationId, errandId) => putQuestions(state, conversationId, { declining: errandId, declineError: null });
+/** 撤销, or the request refused (`error`, said on the card): the card is open again. */
+export function clearDeclining(state, conversationId, errandId, error = null) {
+  if (questionMemory(state, conversationId).declining !== errandId) return state;
+  return putQuestions(state, conversationId, { declining: null, declineError: error ? { errandId, error } : null });
+}
+
+/**
+ * An opening pushed before S's word on its errand (S's `errand` names another, or none): the card waits for that word (no state yet) and
+ * S is fetched (data/sync.js). Only X's opening (data/personErrand.js `openingOf`), in a social conversation.
+ */
+function awaitOpening(state, conv, wire) {
+  if (conv.type !== "agent_social") return state;
+  const id = openingOf(wire, conv.social);
+  if (id === null || conv.errand?.id === id) return state;
+  return putQuestions(state, conv.id, { awaiting: id });
+}
+/** S's word on its errand came (a fetch of S, a sync): no opening waits for it any more. */
+function noneAwaiting(state, conversationId) {
+  return state.questions?.[conversationId]?.awaiting ? putQuestions(state, conversationId, { awaiting: null }) : state;
 }
 
 // ───────── avatar versions
@@ -577,6 +678,12 @@ export function applySync(state, sync) {
   const dropped = Object.keys(state.conversations).filter((id) => !(id in conversations));
   const pending = sameOwner ? filterValues(state.pending, (p) => p.conversationId in conversations) : {};
   const drafts = sameOwner ? filterValues(state.drafts, (_text, id) => id in conversations) : {};
+  const staged = sameOwner ? filterValues(state.staged ?? {}, (_s, id) => id in conversations) : {};
+  // The composer's question and what is remembered of S's cards stay with their conversation; the snapshot says what S's errand is, so no
+  // opening waits for that word any more.
+  const replyTo = sameOwner ? filterValues(state.replyTo ?? {}, (_r, id) => id in conversations) : {};
+  const questions = sameOwner ? filterValues(state.questions ?? {}, (_q, id) => id in conversations) : {};
+  for (const [id, q] of Object.entries(questions)) if (q.awaiting) questions[id] = { ...q, awaiting: null };
   const detached = filterValues(state.windows, (_w, id) => id in conversations);
   // A conversation that is gone takes its run, stream and dismissed run with it.
   const runs = filterValues(state.runs, (_run, id) => id in conversations);
@@ -594,6 +701,9 @@ export function applySync(state, sync) {
     messages,
     pending,
     drafts,
+    staged,
+    replyTo,
+    questions,
     windows: detached,
     stays: bumpStays(state.stays, dropped),
     runs,
@@ -605,9 +715,12 @@ export function applySync(state, sync) {
     whispers: answeredWhispers(state.whispers ?? {}, conversations),
   };
   next = putWhispers(next, sync.whispers);
+  next = placeGreetings(next, state.greetings);
   for (const id of Object.keys(next.groupRuns)) next = pruneGroupSlots(next, id);
   // The Agent's reply may have come with this snapshot (its push then reads as a duplicate).
   for (const id of new Set([...Object.keys(runs), ...Object.keys(next.groupRuns)])) next = notePosted(next, id, windows.get(id) ?? [], false);
+  // (A failed album of mine the snapshot shows stored is that message: `settleFailedAlbums`.)
+  for (const id of new Set(Object.values(next.pending).map((p) => p.conversationId))) next = settleFailedAlbums(next, id);
   return next;
 }
 
@@ -631,7 +744,33 @@ export function applyMessage(state, wire, { pushed = true } = {}) {
   const unread = conv.unread + (wire.seq > conv.readSeq && countsAsUnread(wire, state.me?.id, state.socialOn) ? 1 : 0);
   const next = notePosted(putConversation(state, { ...conv, position, lastSeq: Math.max(conv.lastSeq, position), unread }, list), id, [wire], pushed);
   // (Only a push is in order with the run pushes: a catch-up page may hold a leave from before the Agent came back.)
-  return { state: pushed ? dropLeaver(next, id, wire) : next };
+  return { state: awaitOpening(settleFailedAlbums(pushed ? dropLeaver(next, id, wire) : next, id), conv, wire) };
+}
+
+/**
+ * A failed album of mine whose message is held after all (its push, a sync or a catch-up brought it after its answer and the lookup were
+ * both lost): the entry goes — it is that message, never a failed card beside it (finishing T7). The same files in the same order, my
+ * message, no clientTxn of this page, after the entry was made: only that album can carry those ids.
+ */
+function settleFailedAlbums(state, conversationId) {
+  const failedHere = Object.values(state.pending).filter((p) => p.conversationId === conversationId && p.status === "failed" && Array.isArray(p.attachments));
+  if (failedHere.length === 0) return state;
+  const meId = state.me?.id;
+  const held = state.messages[conversationId] ?? [];
+  let pending = state.pending;
+  for (const p of failedHere) {
+    const twin = held.some(
+      (m) =>
+        m.senderId === meId &&
+        !m.clientTxn &&
+        m.seq > p.afterSeq &&
+        Array.isArray(m.attachments) &&
+        m.attachments.length === p.attachments.length &&
+        m.attachments.every((f, i) => f?.id === p.attachments[i].id),
+    );
+    if (twin) pending = without(pending, p.clientTxn);
+  }
+  return pending === state.pending ? state : { ...state, pending };
 }
 
 /**
@@ -670,6 +809,9 @@ export function applyGone(state, conversationId) {
     messages: without(state.messages, conversationId),
     pending: filterValues(state.pending, (p) => p.conversationId !== conversationId),
     drafts: without(state.drafts, conversationId),
+    staged: without(state.staged ?? {}, conversationId),
+    replyTo: without(state.replyTo ?? {}, conversationId),
+    questions: without(state.questions ?? {}, conversationId),
     windows: without(state.windows, conversationId),
     stays: bumpStays(state.stays, [conversationId]),
     runs: without(state.runs, conversationId),
@@ -700,8 +842,8 @@ export function applyConversation(state, entry) {
     unread: readSeq > prev.readSeq ? unreadAfterReading(prev, list, state.me?.id, prev.readSeq, readSeq, state.socialOn) : prev.unread,
     peerReadSeq,
   });
-  // An Agent no longer among the members has no reply here any more.
-  return pruneGroupSlots(next, entry.id);
+  // An Agent no longer among the members has no reply here any more. (S's word on its errand: no opening waits for it now.)
+  return noneAwaiting(pruneGroupSlots(next, entry.id), entry.id);
 }
 
 /** Member ids of a held conversation that no principal entry names. */
@@ -862,12 +1004,25 @@ export function positionsOf(state, ids) {
 // ───────── optimistic sends, keyed by clientTxn
 
 /** A new unsent message, or a retry of one (it keeps its clientTxn, time and place). */
-export function markSending(state, { clientTxn, conversationId, text = "", replyToSeq = null, attachment = null, mentions = [], at }) {
+export function markSending(state, { clientTxn, conversationId, text = "", replyToSeq = null, attachment = null, mentions = [], at, errandReplyOf = null }) {
   const conv = state.conversations[conversationId];
   const old = state.pending[clientTxn];
   const entry = old
     ? { ...old, status: "sending", error: null }
-    : { clientTxn, conversationId, text, replyToSeq, attachment, mentions, at, afterSeq: conv ? conv.position : 0, status: "sending", error: null };
+    : {
+        clientTxn,
+        conversationId,
+        text,
+        replyToSeq,
+        attachment,
+        mentions,
+        at,
+        afterSeq: conv ? conv.position : 0,
+        status: "sending",
+        error: null,
+        // (A reply to a person's question card, sent with the composer's chip: the key only then.)
+        ...(typeof errandReplyOf === "string" ? { errandReplyOf } : {}),
+      };
   return { ...state, pending: { ...state.pending, [clientTxn]: entry } };
 }
 
@@ -877,6 +1032,18 @@ export function markSending(state, { clientTxn, conversationId, text = "", reply
  */
 export function markSent(state, clientTxn, wire) {
   return applyPosted({ ...state, pending: without(state.pending, clientTxn) }, { ...wire, clientTxn });
+}
+
+/**
+ * An unsent album the sender's lookup found stored (§4.3): it becomes that message — unless it is older than the messages held while
+ * older ones are not loaded yet (the lookup after a sign-in, 30 newer since). Then the entry only goes: put above them it would make
+ * 加载更早 ask before it and skip those between (fix round 1, F3); paging back reaches it.
+ */
+export function markFound(state, clientTxn, wire) {
+  const conv = state.conversations[wire.conversationId];
+  const held = state.messages[wire.conversationId] ?? [];
+  if (conv?.hasOlder && held.length > 0 && wire.seq < held[0].seq) return discardPending(state, clientTxn);
+  return markSent(state, clientTxn, wire);
 }
 
 /**
@@ -901,13 +1068,29 @@ export function markFailed(state, clientTxn, error) {
  * A file picked for sending, not uploaded yet (or an upload being retried: the entry keeps its clientTxn, time and
  * place). `file` is {name, size}; `upload` is {phase: "queued" | "uploading", progress: 0..1} while the upload lasts.
  */
-export function markUploading(state, { clientTxn, conversationId, text = "", replyToSeq = null, file, at }) {
+export function markUploading(state, { clientTxn, conversationId, text = "", replyToSeq = null, file, at, mentions = [], staged = false }) {
   const conv = state.conversations[conversationId];
   const old = state.pending[clientTxn];
   const upload = { phase: "queued", progress: 0 };
   const entry = old
     ? { ...old, status: "sending", error: null, attachment: null, upload }
-    : { clientTxn, conversationId, text, replyToSeq, attachment: null, file, at, afterSeq: conv ? conv.position : 0, status: "sending", error: null, upload };
+    : {
+        clientTxn,
+        conversationId,
+        text,
+        replyToSeq,
+        attachment: null,
+        file,
+        at,
+        afterSeq: conv ? conv.position : 0,
+        status: "sending",
+        error: null,
+        upload,
+        // (A staged file's caption may carry picked mentions; a file sent as before never has the key.)
+        ...(Array.isArray(mentions) && mentions.length > 0 ? { mentions } : {}),
+        // (A staged file's entry: a refusal its retry would meet again gives it back to the composer, `refillFile`; fix round 1, F5-F6.)
+        ...(staged ? { staged: true } : {}),
+      };
   return { ...state, pending: { ...state.pending, [clientTxn]: entry } };
 }
 
@@ -941,16 +1124,218 @@ export function discardPending(state, clientTxn) {
 export function refillComposer(state, clientTxn) {
   const p = state.pending[clientTxn];
   if (!p || p.status !== "failed" || p.file || p.attachment) return state;
-  const n = (state.refills?.[p.conversationId]?.n ?? 0) + 1;
-  return {
-    ...discardPending(state, clientTxn),
-    refills: { ...(state.refills ?? {}), [p.conversationId]: { n, text: p.text ?? "", mentions: Array.isArray(p.mentions) ? p.mentions : [] } },
-  };
+  let next = putRefill(discardPending(state, clientTxn), p.conversationId, p.text ?? "", p.mentions);
+  // What it replied to comes back with it — its quote, and the question card it answered (`errandReplyOf`) — unless the composer holds
+  // another already (a draft begun since keeps its own).
+  const busy = Boolean(state.drafts[p.conversationId]);
+  if (Number.isSafeInteger(p.replyToSeq) && stagedOf(next, p.conversationId).quote === null) next = setStagedQuote(next, p.conversationId, p.replyToSeq);
+  if (typeof p.errandReplyOf === "string" && (!busy || !state.replyTo?.[p.conversationId])) next = setReplyTo(next, p.conversationId, p.errandReplyOf);
+  return next;
+}
+
+/**
+ * Words to put back in a composer (`text`, its `mentions`' ranges): after those still waiting there to be taken, on a line of their own —
+ * two refusals before the composer took the first both come back (none lost).
+ */
+function putRefill(state, conversationId, text, mentions) {
+  const was = state.refills?.[conversationId] ?? null;
+  const picked = Array.isArray(mentions) ? mentions : [];
+  const shift = was && was.text !== "" ? was.text.length + 1 : 0;
+  const entry = was
+    ? {
+        n: was.n + 1,
+        text: was.text === "" ? text : text === "" ? was.text : `${was.text}\n${text}`,
+        mentions: [...was.mentions, ...picked.map((m) => ({ ...m, start: m.start + shift }))],
+      }
+    : { n: (state.refills?.[conversationId]?.n ?? 0) + 1, text, mentions: picked };
+  return { ...state, refills: { ...(state.refills ?? {}), [conversationId]: entry } };
 }
 
 /** The composer of `conversationId` took what was put back for it (`refillComposer`). */
 export function takeRefill(state, conversationId) {
   return state.refills?.[conversationId] ? { ...state, refills: without(state.refills, conversationId) } : state;
+}
+
+// ───────── files staged for the next message, and albums (design 2026-12-01 §5, §4.2-4.3)
+
+const NO_STAGED = { quote: null, items: [], notice: null };
+/** What is staged in a conversation (never null). */
+export const stagedOf = (state, conversationId) => state.staged?.[conversationId] ?? NO_STAGED;
+/** `state` holding `entry` as the conversation's staging: nothing kept when nothing is staged, quoted or said. */
+function putStaged(state, conversationId, entry) {
+  const staged = state.staged ?? {};
+  if (entry.items.length === 0 && entry.quote === null && entry.notice === null) {
+    return conversationId in staged ? { ...state, staged: without(staged, conversationId) } : state;
+  }
+  return { ...state, staged: { ...staged, [conversationId]: entry } };
+}
+
+/** Chips added after those staged, in order (each `{key, name, size, mime, thumb, status, progress, id, inline, error}`). */
+export function stageItems(state, conversationId, items) {
+  if (!state.conversations[conversationId] || items.length === 0) return state;
+  const held = stagedOf(state, conversationId);
+  return putStaged(state, conversationId, { ...held, items: [...held.items, ...items] });
+}
+
+/** One chip changed (`patch` over it); nothing when it is no longer staged. */
+export function setStagedItem(state, conversationId, key, patch) {
+  const held = stagedOf(state, conversationId);
+  const at = held.items.findIndex((i) => i.key === key);
+  if (at < 0) return state;
+  const items = [...held.items];
+  items[at] = { ...items[at], ...patch };
+  return putStaged(state, conversationId, { ...held, items });
+}
+
+/** One chip taken away (×). */
+export function unstageItem(state, conversationId, key) {
+  const held = stagedOf(state, conversationId);
+  if (!held.items.some((i) => i.key === key)) return state;
+  return putStaged(state, conversationId, { ...held, items: held.items.filter((i) => i.key !== key) });
+}
+
+/** The message the next one replies to (its seq), or null: kept with the conversation, through a switch to another. */
+export function setStagedQuote(state, conversationId, seq) {
+  if (!state.conversations[conversationId]) return state;
+  const held = stagedOf(state, conversationId);
+  const quote = Number.isSafeInteger(seq) && seq > 0 ? seq : null;
+  return held.quote === quote ? state : putStaged(state, conversationId, { ...held, quote });
+}
+
+/** A line for the composer to show and say (`text`), or none (null). */
+export function setStagedNotice(state, conversationId, text) {
+  const held = stagedOf(state, conversationId);
+  if (text === null) return held.notice === null ? state : putStaged(state, conversationId, { ...held, notice: null });
+  if (!state.conversations[conversationId]) return state;
+  return putStaged(state, conversationId, { ...held, notice: { n: (held.notice?.n ?? 0) + 1, text } });
+}
+
+/** 发送 took the chips and the quote (the composer clears at once); a notice stays until it is read. */
+export function clearStaged(state, conversationId) {
+  const held = stagedOf(state, conversationId);
+  return putStaged(state, conversationId, { ...held, items: [], quote: null });
+}
+
+/** Whether nothing waits in the composer: no chip, no quote, no text draft (what a refused album may come back into). */
+export function composerEmpty(state, conversationId) {
+  const held = stagedOf(state, conversationId);
+  const draft = state.drafts[conversationId];
+  const text = typeof draft === "string" ? draft : draft?.text ?? "";
+  return held.items.length === 0 && held.quote === null && text === "";
+}
+
+/**
+ * An album being sent: the payload frozen with its clientTxn (§4.3) — caption, picked mentions, quote and its files in the picker's
+ * order (`attachments`: `{key, id, name, size, inline, mime, thumb}`, `key` the chip it came from). Only expired ids are ever replaced.
+ */
+export function markSendingAlbum(state, { clientTxn, conversationId, text = "", replyToSeq = null, mentions = [], attachments, at }) {
+  const conv = state.conversations[conversationId];
+  const entry = { clientTxn, conversationId, text, replyToSeq, mentions, attachment: null, attachments, at, afterSeq: conv ? conv.position : 0, status: "sending", error: null };
+  return { ...state, pending: { ...state.pending, [clientTxn]: entry } };
+}
+
+/**
+ * Unsent albums kept across a reload (data/unsentAlbums.js) are held again, failed — one being sent when the page went may have been
+ * stored: the lookup that follows says (§4.3). Only into a conversation held now, never over an entry held already. Their files are not
+ * here (no File survives a reload): each gets a key of its own, so it never meets a chip of this page.
+ */
+export function restoreUnsentAlbums(state, albums) {
+  let pending = state.pending;
+  for (const a of albums) {
+    if (!state.conversations[a.conversationId] || a.clientTxn in pending) continue;
+    const entry = {
+      clientTxn: a.clientTxn,
+      conversationId: a.conversationId,
+      text: a.text,
+      replyToSeq: a.replyToSeq ?? null,
+      mentions: a.mentions,
+      attachment: null,
+      attachments: a.attachments.map((f, i) => ({ key: `kept:${a.clientTxn}:${i}`, id: f.id, name: f.name, size: f.size, inline: Boolean(f.inline), mime: f.mime ?? null, thumb: null })),
+      at: a.at,
+      afterSeq: Number.isSafeInteger(a.afterSeq) ? a.afterSeq : 0,
+      status: "sending",
+      error: null,
+    };
+    pending = { ...pending, [a.clientTxn]: a.status === "failed" && a.error ? failedEntry(entry, a.error) : failedEntry(entry, { code: "network_error" }) };
+  }
+  return pending === state.pending ? state : { ...state, pending };
+}
+
+/** The album's expired files uploaded again: `replaced` maps an old id to the new upload `{id, name, size, inline}`. */
+export function replaceAlbumIds(state, clientTxn, replaced) {
+  const p = state.pending[clientTxn];
+  if (!p?.attachments) return state;
+  const attachments = p.attachments.map((a) => (replaced.has(a.id) ? { ...a, id: replaced.get(a.id).id, inline: Boolean(replaced.get(a.id).inline) } : a));
+  return { ...state, pending: { ...state.pending, [clientTxn]: { ...p, attachments } } };
+}
+
+/**
+ * A refused album goes back to its (empty) composer: its files as chips (uploaded, with their ids), its quote, its caption and picked
+ * mentions (`refills`, as a refused text's), and the unsent entry goes. With a refusal's `ids`: a file sent elsewhere or not mine is
+ * left out; an expired one comes back failed, to be uploaded again from the file kept — `kept(key)` says whether it still is. One whose
+ * file is no longer kept (let go at a sign-out, or never held since a reload) cannot go up again: it is left out too, and the composer's
+ * line says how many must be picked again (finishing T7, F1).
+ */
+export function refillAlbum(state, clientTxn, kept = () => true) {
+  const p = state.pending[clientTxn];
+  if (!p?.attachments || p.status !== "failed") return state;
+  const refused = new Map((p.error?.ids ?? []).map((x) => [x.id, x.state]));
+  const lost = p.attachments.filter((a) => refused.get(a.id) === "expired" && !kept(a.key)).length;
+  const items = p.attachments
+    .filter((a) => refused.get(a.id) !== "sent" && refused.get(a.id) !== "not_yours" && !(refused.get(a.id) === "expired" && !kept(a.key)))
+    .map((a) =>
+      refused.get(a.id) === "expired"
+        ? { key: a.key, name: a.name, size: a.size, mime: a.mime ?? null, thumb: a.thumb ?? null, status: "failed", progress: 0, id: null, inline: false, error: { code: "expired", reason: null, status: 0 } }
+        : { key: a.key, name: a.name, size: a.size, mime: a.mime ?? null, thumb: a.thumb ?? null, status: "done", progress: 1, id: a.id, inline: Boolean(a.inline), error: null },
+    );
+  const next = refillWith(state, p, items);
+  return lost > 0 ? setStagedNotice(next, p.conversationId, lostFilesText(lost)) : next;
+}
+
+/** The unsent entry `p` goes back to its composer: `items` as chips after those staged, its quote, its caption and picked mentions. */
+function refillWith(state, p, items) {
+  const held = stagedOf(state, p.conversationId);
+  let next = putStaged(discardPending(state, p.clientTxn), p.conversationId, { ...held, items: [...held.items, ...items], quote: p.replyToSeq ?? held.quote });
+  if (p.text) next = putRefill(next, p.conversationId, p.text, p.mentions);
+  return next;
+}
+
+/**
+ * What a failed staged file offers, besides 删除: 编辑 when sending it again would be refused the same way — a stale mention, or a
+ * 400 (its upload was swept: the service says only `invalid_request`) —, else 重试 (fix round 1, F5-F6).
+ */
+export function stagedFileOffers(error) {
+  return error?.code === "bad_mentions" || error?.code === "invalid_request" ? ["revise", "discard"] : ["retry", "discard"];
+}
+
+/**
+ * A refused staged file goes back to its (empty) composer as the chip `key` (`mime`, `thumb`): uploaded with its id after a stale
+ * mention; failed after a 400, its 重试 uploading the kept file again. Its quote, caption and mentions as an album's (`refillAlbum`).
+ */
+export function refillFile(state, clientTxn, { key, mime = null, thumb = null }) {
+  const p = state.pending[clientTxn];
+  if (!p?.staged || !p.attachment || p.status !== "failed") return state;
+  const { name, size } = p.attachment;
+  const item =
+    p.error?.code === "invalid_request"
+      ? { key, name, size, mime, thumb, status: "failed", progress: 0, id: null, inline: false, error: { code: "expired", reason: null, status: 0 } }
+      : { key, name, size, mime, thumb, status: "done", progress: 1, id: p.attachment.id, inline: Boolean(p.attachment.inline), error: null };
+  return refillWith(state, p, [item]);
+}
+
+/**
+ * What a failed album offers (§5), besides 删除 (`discard`): 编辑 (`revise`, it goes back to the composer) when sending the same payload
+ * would be refused again — the route is off or not there, a mention is stale, a file cannot be claimed —, else 重试 (`retry`).
+ */
+export function albumOffers(error) {
+  const code = error?.code;
+  const revise = code === "albums_unavailable" || code === "not_found" || code === "bad_mentions" || code === "attachment_unavailable" || error?.status === 404;
+  return revise ? ["revise", "discard"] : ["retry", "discard"];
+}
+
+/** How many files one message may carry here now, as a refusal of the album route just showed (sync.js reads the site on connect). */
+export function setSiteLimit(state, attachmentsPerMessage) {
+  return (state.site?.attachmentsPerMessage ?? 1) === attachmentsPerMessage ? state : { ...state, site: { attachmentsPerMessage } };
 }
 
 /** The service's verdict on sending here, e.g. from a `cannot_send` refusal. */
@@ -1027,8 +1412,15 @@ export function setDraft(state, conversationId, text, mentions = []) {
  */
 export function resetKeepingDrafts(state) {
   const pending = {};
-  for (const [k, p] of Object.entries(state.pending)) pending[k] = p.status === "sending" ? failedEntry(p, { code: "network_error" }) : p;
-  return { ...initial(), owner: state.owner, drafts: state.drafts, pending };
+  for (const [k, p] of Object.entries(state.pending)) {
+    const kept = p.status === "sending" ? failedEntry(p, { code: "network_error" }) : p;
+    // An album's previews were object URLs, revoked at sign-out (actions.js `reset`): none is kept (fix round 1, F1).
+    pending[k] = kept.attachments ? { ...kept, attachments: kept.attachments.map((a) => (a.thumb ? { ...a, thumb: null } : a)) } : kept;
+  }
+  // (The composer's question stays with its draft; what was learned of S's cards stays for the session.)
+  const questions = {};
+  for (const [id, q] of Object.entries(state.questions ?? {})) questions[id] = { ...q, awaiting: null, declining: null };
+  return { ...initial(), owner: state.owner, drafts: state.drafts, replyTo: state.replyTo ?? {}, questions, pending };
 }
 
 // ───────── my profile
@@ -1141,6 +1533,9 @@ export const memoryModelOf = (me) => {
 
 /** The one language my notes are written in, as `GET /api/me` says it: one of the codes, else null (automatic). */
 export const memoryLanguageOf = (me) => (isMemoryLanguage(me?.memoryLanguage) ? me.memoryLanguage : null);
+
+/** What a notification on my phones shows, as `GET /api/me` says it: "full" (who wrote and the words; the default), "sender" or "none". */
+export const notificationDetailOf = (me) => (me?.notificationDetail === "sender" || me?.notificationDetail === "none" ? me.notificationDetail : "full");
 
 /** What the memory settings of `GET /api/me` hold: how new notes are sorted, whether they are tidied while I rest (`dream`; absent: off), the language they are written in, and the model that tidies them (and whether it can be used now). */
 export const memorySettingsOf = (me) => ({
@@ -1372,6 +1767,8 @@ const runRank = (status) => RUN_RANK[status] ?? 2;
 
 function wireRun(run) {
   const out = { id: run.id, status: run.status, retryable: Boolean(run.retryable) };
+  // A new Agent's first reply (owner, 2026-12-04): the chat says it is being greeted.
+  if (run.greets === true) out.greets = true;
   if (typeof run.error === "string") out.error = run.error;
   if (typeof run.resetsAt === "string") out.resetsAt = run.resetsAt;
   // A told reply's 重试 is offered until then (its whisper's day): the view stops offering it at that moment (viewmodel.js).
@@ -1381,8 +1778,11 @@ function wireRun(run) {
 
 const isActive = (status) => status === "queued" || status === "running";
 
-/** The kinds of a tool's work a running reply's status may say (a `run` push's `activity`; `ask`: an errand, 托办); anything else is none. */
-const ACTIVITIES = new Set(["search", "file", "time", "web", "ask"]);
+/**
+ * The kinds of a tool's work a running reply's status may say (a `run` push's `activity`; `ask`: an errand, 托办; `image`: a picture being
+ * made; `picture`: no tool's — a picture is made and stored, the reply not posted yet); anything else is none.
+ */
+const ACTIVITIES = new Set(["search", "file", "time", "web", "ask", "image", "picture"]);
 const isActivity = (value) => typeof value === "string" && ACTIVITIES.has(value);
 
 /** Whether a message of the conversation's Agent after `since` is held (or shown in a detached window). */
@@ -1420,6 +1820,7 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
   if (next && prev && prev.id === next.id) {
     if (runRank(next.status) < runRank(prev.status)) return state;
     if (prev.posted) next.posted = true;
+    if (prev.greets) next.greets = true;
     if (ordered && prev.joined) placed = true; // from now on in order with the pushes
     else if (prev.joined) next.joined = true;
     else next.since = prev.since;
@@ -1436,6 +1837,34 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
   if (prev && prev.id !== next?.id) streams = without(streams, prev.id);
   if (next && (next.status !== "running" || next.joined)) streams = without(streams, next.id);
   return { ...state, runs: { ...state.runs, [conversationId]: next }, streams };
+}
+
+/**
+ * A new Agent's greeting run, as the create answer named it (`greeting`; owner, 2026-12-04): its chat shows it being written from its
+ * first frame, never waiting for a `run` push that came before the conversation was held, nor for `GET …/run`. Its conversation held:
+ * its run at once, as an answer is (not ordered: a push of it already applied wins, and a later push puts it in order, so it streams).
+ * Not held yet: kept (`greetings`) until a sync brings it (`placeGreetings`). Anything that is no run changes nothing.
+ */
+export function noteGreeting(state, conversationId, run) {
+  if (typeof conversationId !== "string" || !(run && typeof run.id === "string" && typeof run.status === "string")) return state;
+  if (state.conversations[conversationId]) return applyRun(state, conversationId, run, { ordered: false });
+  return { ...state, greetings: { ...(state.greetings ?? {}), [conversationId]: run } };
+}
+
+/**
+ * The greetings kept for conversations a sync has just brought (`noteGreeting`): each placed as its conversation's run when the
+ * conversation has nothing in it yet (lastSeq 0: its greeting has not posted) and no run is held for it; dropped either way. Those of
+ * conversations still not held stay.
+ */
+function placeGreetings(state, kept = {}) {
+  let next = state;
+  const left = {};
+  for (const [id, run] of Object.entries(kept)) {
+    const conv = next.conversations[id];
+    if (!conv) left[id] = run;
+    else if (conv.lastSeq === 0 && !next.runs[id]) next = applyRun(next, id, run, { ordered: false });
+  }
+  return { ...next, greetings: left };
 }
 
 /**
@@ -1604,12 +2033,20 @@ function ownerSlot(prev, run, ordered, from, heldReply, activity) {
     if (!slot.posted && heldReply(from)) slot.posted = true;
   }
   if (ordered && !slot.joined && next?.status === "running" && activity) slot.activity = activity;
+  // A reply that draws (`drew`, kept for its run): the page keeps its picture's waiting box by the run (viewmodel `groupRunRow`).
+  if (next && ((prev?.drew && prevRun?.id === next.id) || DRAWING.has(slot.activity))) slot.drew = true;
   return slot;
 }
 
+/** The kinds that say a reply draws: a picture being made, or made and not posted yet. */
+const DRAWING = new Set(["image", "picture"]);
+
 /**
  * Someone else's Agent's slot after `value` (there is no run id to tell runs apart: a push is the latest word), and what
- * its tool is doing while it is replying (`activity`, a push's).
+ * its tool is doing while it is replying (`activity`, a push's). For a reply that draws, what stands for its run: `replyFrom`
+ * — the lastSeq when this connection first saw it draw (its reply comes after it) — and `drew`, both kept across its pushes
+ * until its reply is held (a later reply starts afresh): the page keeps its picture's waiting box by them (viewmodel
+ * `groupRunRow`).
  */
 function memberSlot(prev, value, ordered, from, heldReply, activity) {
   if (!ordered && prev && !prev.joined && !prev.unknown) return prev;
@@ -1619,6 +2056,12 @@ function memberSlot(prev, value, ordered, from, heldReply, activity) {
     slot.since = from;
     if (value === "replying" && heldReply(from)) slot.posted = true;
     if (value === "replying" && activity) slot.activity = activity;
+    if (value === "replying") {
+      const same = prev && !prev.joined && !prev.posted && prev.state === "replying" && typeof prev.replyFrom === "number";
+      if (same && prev.drew) slot.drew = true;
+      if (DRAWING.has(slot.activity)) slot.drew = true;
+      if (slot.drew) slot.replyFrom = same ? prev.replyFrom : from;
+    }
   }
   return slot;
 }
@@ -1699,18 +2142,29 @@ const siteReported = (m) => {
   return media;
 };
 
+/** Why a model is called through its interface (`basis` of the service's route): the owner's choice, a declaration, its family, or the default. */
+const ROUTE_BASES = ["owner", "declared", "family", "default"];
+
 /** A provider's public fields, and nothing else: whatever an answer carries, no key is ever kept (or passed on). */
 export function publicProvider(answer) {
   const p = answer ?? {};
+  // The interfaces it has (design 2026-12-04 §10): `{protocol, baseUrl (effective), override}`; an answer of before several
+  // interfaces names its one `protocol` instead, which is then what `protocol` holds here.
+  const endpoints = (Array.isArray(p.endpoints) ? p.endpoints : [])
+    .filter((e) => isInterface(e?.protocol))
+    .map((e) => ({ protocol: e.protocol, baseUrl: e.baseUrl ?? null, override: e.override === true }));
   return {
     id: p.id,
     name: p.name,
-    protocol: p.protocol,
+    protocol: isInterface(p.protocol) ? p.protocol : (endpoints[0]?.protocol ?? p.protocol),
     baseUrl: p.baseUrl,
     keyLast4: p.keyLast4,
+    ...(endpoints.length > 0 ? { endpoints } : {}),
     models: (Array.isArray(p.models) ? p.models : []).map((m) => {
       const levels = modelLevels(m.reasoningLevels);
       const reported = m.reasoning ? modelLevels(m.reportedLevels) : null;
+      // What its sources declare it is served on (in the order interfaces are listed); nothing for a model that declares nothing.
+      const declared = Array.isArray(m.declared) ? Object.keys(INTERFACE_NAMES).filter((id) => m.declared.includes(id)) : [];
       return {
         name: m.name,
         vision: Boolean(m.vision),
@@ -1724,6 +2178,16 @@ export function publicProvider(answer) {
         ...(typeof m.tools === "boolean" ? { tools: m.tools } : {}),
         // What the catalogue reports of it (read only, each only as true; never sent back): for the marks (ui/ModelMarks.jsx).
         ...reportedOf(m),
+        // Which interface it is called through (`via`, and `basis` for why), or why it cannot be (`unavailable`, with every
+        // interface it `declared`); the interface stored for it and whose choice that is (`interface`, `interfaceBy`: the page's 高级).
+        ...(isInterface(m.via) ? { via: m.via } : {}),
+        ...(ROUTE_BASES.includes(m.basis) ? { basis: m.basis } : {}),
+        ...(m.unavailable === "interface_off" || m.unavailable === "address_changed" ? { unavailable: m.unavailable } : {}),
+        ...(declared.length > 0 ? { declared } : {}),
+        ...(isInterface(m.interface) ? { interface: m.interface } : {}),
+        ...(m.interfaceBy === "owner" || m.interfaceBy === "migration" ? { interfaceBy: m.interfaceBy } : {}),
+        // What was learned of its tools on the interface it is called through (read only, for the page's mark).
+        ...(typeof m.learnedTools === "boolean" ? { learnedTools: m.learnedTools } : {}),
       };
     }),
   };
@@ -1796,5 +2260,23 @@ export function applyModels(state, answer) {
   const webSearchPoints = typeof answer.webSearchPoints === "string" && /^\d{1,9}(\.\d)?$/.test(answer.webSearchPoints) ? answer.webSearchPoints : null;
   // What one reply to someone else on an owner's own key counts toward the owner's one number (decimal points).
   const othersOwnKeyPoints = typeof answer.othersOwnKeyPoints === "string" && POINTS_TEXT.test(answer.othersOwnKeyPoints) ? answer.othersOwnKeyPoints : null;
-  return { ...state, siteModels, providerDefaults, proactiveAvailable: answer.proactiveAvailable === true, memoryCatchUp, webSearchAvailable: answer.webSearchAvailable === true, webSearchPoints, othersOwnKeyPoints };
+  // Pictures in chat (`picturesAvailable`, only when the site draws): about what one picture costs (a number of points, one decimal at
+  // most), the image model's label and the vendor its description is sent to.
+  const picturesAvailable = answer.picturesAvailable === true;
+  const picturePoints = picturesAvailable && typeof answer.picturePoints === "string" && /^\d{1,9}(\.\d)?$/.test(answer.picturePoints) ? answer.picturePoints : null;
+  const named = (v) => (picturesAvailable && typeof v === "string" && v.trim() !== "" ? v : null);
+  return {
+    ...state,
+    siteModels,
+    providerDefaults,
+    proactiveAvailable: answer.proactiveAvailable === true,
+    memoryCatchUp,
+    webSearchAvailable: answer.webSearchAvailable === true,
+    webSearchPoints,
+    othersOwnKeyPoints,
+    picturesAvailable,
+    picturePoints,
+    pictureModel: named(answer.pictureModel),
+    pictureVendor: named(answer.pictureVendor),
+  };
 }

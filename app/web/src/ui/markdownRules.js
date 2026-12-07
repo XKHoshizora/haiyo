@@ -100,8 +100,8 @@ export const KATEX_CLASS = /^[A-Za-z][\w-]{0,40}$/;
 export const isKatexRootClass = (name) => name === "katex" || name === "katex-display" || name === "katex-error";
 
 /**
- * The classes the app's own stylesheet (styles.css) styles: one in KaTeX's output would take the app's look (KaTeX's
- * `\tag` made a `tag`). Dropped there. tests/markdown.test.jsx checks this list against styles.css.
+ * The classes the app's own stylesheets (styles.css, styles/album.css, styles/staging.css) style: one in KaTeX's output would take the app's look (KaTeX's
+ * `\tag` made a `tag`). Dropped there. tests/markdown.test.jsx checks this list against those stylesheets.
  */
 export const APP_CLASSES = new Set(
   `active app appellation-rows apply-box approvals attachment-image auth-card auth-foot auth-form auth-head auth-page auth-submit avatar
@@ -111,14 +111,15 @@ export const APP_CLASSES = new Set(
   current device-rows device-static disc-actions disc-bar disc-text document-address document-label document-preview
   document-tools done dots dropping emoji-grid emoji-heading emoji-picker emoji-tabs empty-main exp-block exp-candidate
   exp-footer exp-meta exp-new eyebrow failed field field-error field-hint field-label field-msg file-card flash footnotes
-  form-actions form-section group-avatar group-picture grow head-actions head-model human-input icon-btn identity-line info-lines inline kv kv-row lab-logo lead
+  form-actions form-first form-later form-status agent-form form-columns form-col form-card form-card-title form-card-icon form-card-sub form-card-head
+  form-card-toggle form-card-chevron form-card-body form-card-label form-card-summary form-note switch-row form-bar group-avatar group-picture grow head-actions head-model human-input icon-btn identity-line info-lines inline interfaces-summary interfaces-toggle kv kv-row lab-logo lead
   list-col list-head list-note list-title lookup-rows lookup-words main-col md md-code md-copy md-host md-link md-note md-plain md-table md-text
   member-actions member-body member-rows mention-empty mention-heading mention-picker menu menu-anchor messages mine
   mini-kv modal modal-backdrop modal-body modal-foot modal-head modal-wide model-panel msg msg-action msg-divider msg-foot msg-lookups msg-main msg-meta msg-via
   msg-system muted n2 n3 n4 notice notice-actions notice-body notice-ok notice-pause notice-sub notice-warn only-mobile
-  order-list owner pad page page-body persona-card pills plain-list profile-head proposal-persona quick-bar radio-cards rail
+  order-list owner pad page page-body persona-card pills plain-list profile-head proposal-persona proposal-about proposal-about-edit proposal-about-row proposal-not-kept quick-bar radio-cards rail
   rail-bottom rail-icon rail-item rail-me rail-nav readonly reason receipt rel-rows reply-chip reply-points row row-actions row-body
-  row-name row-preview row-sub row-top rows rows-empty rows-label rows-note screen screen-bar screen-body screen-human search send
+  row-name row-preview row-sub row-top rows rows-empty rows-label rows-note rows-setting screen screen-bar screen-body screen-human search send
   settings-me share-items side side-body side-col side-head side-hero side-list slim social-checklist spacer sr-only stack-actions steps
   sync-added sync-failed sync-name sync-others sync-rows sync-tags sync-tools
   tag tag-muted tag-ok tag-pending tag-row tag-solid tag-warn task-controls task-list-item text-link theirs thinking
@@ -128,7 +129,7 @@ export const APP_CLASSES = new Set(
   whisper-folded whisper-summary whisper-top whisper-fold whisper-failed whisper-open
   memory-room memory-head memory-add memory-add-line memory-add-vault memory-rows memory-row memory-body memory-text memory-source memory-actions memory-open memory-stale memory-switches memory-catch-up memory-vault
   model-brand model-trigger model-name model-chevron model-pop model-scrim model-search model-list model-group-label model-option
-  model-note model-check model-reason model-marks model-marks-row model-mark model-mark-ability model-mark-icon model-mark-text model-mark-free model-mark-paid model-price-word model-gap model-legend tools-unknown level-checks level-boxes model-empty model-foot model-scope side-model
+  model-note model-check model-reason with-reason reason-line model-marks model-marks-row model-mark model-mark-ability model-mark-icon model-mark-text model-mark-free model-mark-paid model-price-word model-gap model-legend tools-unknown level-checks level-boxes model-empty model-foot model-scope side-model
   select-trigger select-label select-pop select-list select-option
   handle-input handle-prefix
   image-open file-icon file-icon-document file-icon-code file-icon-image file-icon-pdf file-icon-spreadsheet file-icon-slides file-icon-archive file-icon-audio file-icon-video file-icon-other
@@ -137,5 +138,8 @@ export const APP_CLASSES = new Set(
   viewer-nav viewer-prev viewer-next viewer-who btn-save bubble-menu
   composer-field composer-field-off composer-mirror mention mention-agent mention-self mention-gone mention-card mention-card-body mention-card-name mention-card-handle mention-chip
   cite-web cite-link web-sources web-source-n web-source-title web-source-host web-sources-more sources-toggle sources-block proposal-card md-link-plain quiet row-chevron row-more danger-row auth-stack chat-sub head-counts head-count head-counts-sep attachment-media attachment-audio attachment-video media-frame media-meta media-name media-save file-card-meta
-  auth-legal check-field legal-page legal-top legal-brand legal-lang legal-doc legal-version legal-todo legal-nav`.split(/\s+/),
+  auth-legal check-field legal-page legal-top legal-brand legal-lang legal-doc legal-version legal-todo legal-nav
+  album album-grid album-cell album-files msg-coverage
+  picture-wait picture-frame picture-dots picture-stage picture-sheen
+  staging-chips staging-chip staging-thumb staging-icon staging-text staging-name staging-state staging-progress staging-retry staging-remove`.split(/\s+/),
 );

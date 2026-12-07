@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
+import { labelName } from "../agents/runtime/prompt.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import type { Db } from "../db.ts";
@@ -52,7 +53,17 @@ export function startNoteJudge(deps: NoteJudgeDeps, opts: { timer?: false } = {}
    * another worker is claiming is passed over. Null: nothing is due.
    */
   async function claim(served: readonly string[]): Promise<Claimed | null> {
-    const { rows } = await deps.db.query<{ id: string; owner_id: string; persona: string; persona_version: number }>(
+    // With it the two names everyone the Agent talks to already sees (its own and its owner's): the persona aid names them as public.
+    const { rows } = await deps.db.query<{
+      id: string;
+      owner_id: string;
+      persona: string;
+      persona_version: number;
+      agent_name: string;
+      agent_handle: string;
+      owner_name: string;
+      owner_handle: string;
+    }>(
       `with picked as (
          select a.principal_id
            from agents a join principals p on p.id = a.principal_id
@@ -62,14 +73,23 @@ export function startNoteJudge(deps: NoteJudgeDeps, opts: { timer?: false } = {}
           for update of a skip locked
        )
        update agents a set persona_checked_version = a.persona_version
-         from picked, principals p
+         from picked, principals p, principals o
         where a.principal_id = picked.principal_id and a.persona_version > a.persona_checked_version
-          and p.id = a.principal_id
-       returning a.principal_id as id, p.owner_id, a.persona, a.persona_version`,
+          and p.id = a.principal_id and o.id = p.owner_id
+       returning a.principal_id as id, p.owner_id, a.persona, a.persona_version,
+                 p.display_name as agent_name, p.handle::text as agent_handle, o.display_name as owner_name, o.handle::text as owner_handle`,
       [served],
     );
     const r = rows[0];
-    return r === undefined ? null : { id: r.id, ownerId: r.owner_id, persona: r.persona, personaVersion: r.persona_version };
+    return r === undefined
+      ? null
+      : {
+          id: r.id,
+          ownerId: r.owner_id,
+          persona: r.persona,
+          personaVersion: r.persona_version,
+          names: { agent: labelName(r.agent_name, r.agent_handle), owner: labelName(r.owner_name, r.owner_handle) },
+        };
   }
 
   async function pass(): Promise<number> {

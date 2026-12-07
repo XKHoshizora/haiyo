@@ -6,11 +6,11 @@ import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import { externalWire } from "../messages/principals.ts";
-import { modelUsable } from "../models/resolve.ts";
+import { modelRouteOf } from "../models/resolve.ts";
 import { canReply, parseStanding } from "./external/authority.ts";
 import { externalViewSql } from "./routes.ts";
 import { readOwnedAgent } from "./store.ts";
-import { dismissRun, groupRuns, haltAgents, latestRun, ownedAgentOf, retryRun, stopRun, toWireRun, wireRunSchema } from "./runs.ts";
+import { dismissRun, externalRoute, groupRuns, haltAgents, latestRun, ownedAgentOf, retryRun, stopRun, toWireRun, wireRunSchema, withRefusedRoutes } from "./runs.ts";
 
 const empty = z.object({});
 const idParams = z.object({ id: uuidParam });
@@ -53,16 +53,17 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
       // A failure the owner dismissed is no longer shown. One shown is retryable by the Agent's model as it is now.
       if (!run || (run.status === "failed" && run.dismissed_at !== null)) return { run: null };
       if (run.status !== "failed") return { run: toWireRun(run, undefined) };
+      await withRefusedRoutes(db, [run]);
       // External Agents (S8, its switch on): the same owner query carries the Agent's standing (S1's expression, through the owner's view
-      // column); an external Agent's failure is retryable while it can reply — bound (`canReply`, §2.2), never by a model.
+      // column); an external Agent's failure is retryable while it can reply — bound (`canReply`, §2.2), never by a model's route.
       if (externalWire() !== null) {
         const seen = await readOwnedAgent(db, me.id, agentId, externalViewSql);
         const standing = seen === null ? null : parseStanding(seen.external);
-        if (seen !== null && standing !== null) return { run: toWireRun(run, canReply({ model: seen.model, external: standing })) };
-        return { run: toWireRun(run, seen ? await modelUsable(db, config, seen) : undefined) };
+        if (seen !== null && standing !== null) return { run: toWireRun(run, externalRoute(canReply({ model: seen.model, external: standing }))) };
+        return { run: toWireRun(run, seen ? await modelRouteOf(db, config, seen) : undefined) };
       }
       const agent = await readOwnedAgent(db, me.id, agentId);
-      return { run: toWireRun(run, agent ? await modelUsable(db, config, agent) : undefined) };
+      return { run: toWireRun(run, agent ? await modelRouteOf(db, config, agent) : undefined) };
     },
   );
 

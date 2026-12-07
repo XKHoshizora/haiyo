@@ -15,7 +15,7 @@ import { PUSH_BODY, pushPayload } from "../../src/push/notify.ts";
 import { api, group, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { fakeApns, type FakeApns } from "../helpers/apns.ts";
-import { seedErrand } from "../helpers/errands.ts";
+import { seedErrand, setOwed } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
 
 /**
@@ -246,8 +246,8 @@ describe("deadlines and races across two connections", () => {
       await new Promise((r) => setTimeout(r, ms));
     });
   /**
-   * The test's clock: waiting call `id` re-kept, under the same id, as if it had arrived (7 days − 1 second) ago — 084 derives its expiry
-   * from that arrival. No path of S4 moves a call's arrival or expiry and 084 refuses any update of either (R8): the row is deleted and
+   * The test's clock: waiting call `id` re-kept, under the same id, as if it had arrived (7 days − 1 second) ago — 101 derives its expiry
+   * from that arrival. No path of S4 moves a call's arrival or expiry and 101 refuses any update of either (R8): the row is deleted and
    * born again instead, the only way the table allows.
    */
   const lapseSoon = (id: string) => {
@@ -282,7 +282,8 @@ describe("deadlines and races across two connections", () => {
     const w = await world();
     const y = (await mustCreateAgent(app, w.mia, { handle: `wry${n}${Math.floor(Math.random() * 1e6)}` })).id as string;
     const e = await seedErrand(app, { a: w.owner, b: w.mia, state: "done", x: w.x.id, y });
-    await db.query("update errands set listening_until = now() + interval '1 hour', initiator_owed = 'late' where id = $1", [e.errand.id]);
+    await db.query("update errands set listening_until = now() + interval '1 hour' where id = $1", [e.errand.id]);
+    await setOwed(db, e.errand.id, "initiator", "late");
     const id = await db.tx(async (t) => {
       const seq = (await insertMessage(t, e.s!, y, "text", { text: "补充一句" }, null)).seq;
       const errand = { id: e.errand.id, step: "report" as const, report: "late" as const, turn: null, revision: e.errand.revision };
@@ -329,7 +330,8 @@ describe("deadlines and races across two connections", () => {
     const w = await world();
     const y = (await mustCreateAgent(app, w.mia, { handle: `wrp${n}${Math.floor(Math.random() * 1e6)}` })).id as string;
     const e = await seedErrand(app, { a: w.owner, b: w.mia, state: "done", x: w.x.id, y });
-    await db.query("update errands set listening_until = now() + interval '1 hour', initiator_owed = 'late' where id = $1", [e.errand.id]);
+    await db.query("update errands set listening_until = now() + interval '1 hour' where id = $1", [e.errand.id]);
+    await setOwed(db, e.errand.id, "initiator", "late");
     const id = await db.tx(async (t) => {
       const seq = (await insertMessage(t, e.s!, y, "text", { text: "补充一句" }, null)).seq;
       const errand = { id: e.errand.id, step: "report" as const, report: "late" as const, turn: null, revision: e.errand.revision };

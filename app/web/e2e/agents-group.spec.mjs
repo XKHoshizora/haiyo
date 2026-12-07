@@ -14,6 +14,7 @@ import {
   createGroupUi,
   expectStored,
   goTo,
+  greetingSettled,
   messageList,
   messagesWith,
   openAgentDetail,
@@ -51,7 +52,10 @@ async function agentApi(owner, { name, intro, field, persona, model = FREE, reas
   if (othersReasoning) data.othersReasoning = othersReasoning;
   const res = await owner.request.post("/api/agents", { data });
   expect(res.status(), await res.text()).toBe(201);
-  return res.json();
+  // (Once its greeting has ended: support/app.mjs `greetingSettled`.)
+  const created = await res.json();
+  await greetingSettled(owner.request, created);
+  return created;
 }
 
 /** A group of `creator` and `members` (the creator's friends), made through the API: `{id, title}`. */
@@ -216,14 +220,15 @@ test("a member calls the Agent with @ (its account name goes in); both see 正�
   const [call] = await modelStub.calls();
   expect(JSON.stringify(call.body.messages)).toContain(question);
 
-  // Ann pays: the free model's allowance (20 tokens in, 10 out: 0.1002 points), one reply of her Agent's.
+  // Ann pays: the free model's allowance (20 tokens in, 10 out: 0.1002 points) for this reply of her Agent's — beside its hello in
+  // their own conversation when it was made (owner, 2026-12-04; the same usage, the same price): two replies.
   await goTo(ann.page, "设置");
   await ann.page.getByRole("button", { name: /用量与余额/ }).click();
   const usage = ann.page.getByRole("region", { name: "用量与余额" });
-  await expect(usage.locator(".kv-row").filter({ hasText: "已用 / 每日额度" })).toContainText("0.1002 / 1 点");
+  await expect(usage.locator(".kv-row").filter({ hasText: "已用 / 每日额度" })).toContainText("0.2004 / 1 点");
   const row = usage.getByRole("list", { name: "最近用量" }).getByRole("listitem").filter({ hasText: agent.name });
   await expect(row).toContainText("演示快速模型（本站）");
-  await expect(row).toContainText("0.1002 点 · 1 次回复");
+  await expect(row).toContainText("0.2004 点 · 2 次回复");
   await shot(ann.page, "group-usage-owner");
   // Bo, who called it, pays nothing.
   await goTo(bo.page, "设置");
@@ -657,12 +662,15 @@ async function openProviders(page) {
 test("adding a provider is two steps: the form has no models yet and saves with 保存并选择模型, then 同步模型 opens", async ({ people }) => {
   const ann = await people.member("Ann");
   const name = `两步供应商${uniq(4)}`;
-  // The form asks for https; the request that adds it goes on with the stub's address (as in providers.spec.mjs).
-  await ann.page.route("**/api/providers", async (route) => {
+  // The form asks for https; the requests that detect its interfaces and add it go on with the stub's address (as in
+  // providers.spec.mjs): the first save finds the stub's two interfaces and saves them.
+  const atStub = async (route) => {
     if (route.request().method() !== "POST") return route.continue();
     const body = JSON.parse(route.request().postData() ?? "{}");
     await route.continue({ postData: JSON.stringify({ ...body, baseUrl: modelStub.baseUrl }) });
-  });
+  };
+  await ann.page.route("**/api/providers", atStub);
+  await ann.page.route("**/api/providers/detect", atStub);
   const section = await openProviders(ann.page);
   await section.getByRole("button", { name: "添加供应商" }).click();
   const add = ann.page.getByRole("region", { name: "添加模型供应商" });
@@ -671,7 +679,7 @@ test("adding a provider is two steps: the form has no models yet and saves with 
   await expect(add.getByLabel("模型名称", { exact: true })).toHaveCount(0);
   await expect(add.getByRole("button", { name: "添加模型" })).toHaveCount(0);
   await add.getByLabel("名称", { exact: true }).fill(name);
-  await add.getByLabel("接口地址", { exact: true }).fill("https://api.example.test/v1");
+  await add.getByLabel("地址", { exact: true }).fill("https://api.example.test/v1");
   await add.getByLabel("密钥", { exact: true }).fill(`sk-e2e-${uniq(12)}`);
   await add.getByRole("button", { name: "保存并选择模型", exact: true }).click();
 

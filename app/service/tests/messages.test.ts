@@ -360,9 +360,13 @@ describe("idempotency", () => {
       const first = await post(a, dm, { text: "once", clientTxn: "retry-1" });
       expect(first.status).toBe(201);
       expect(first.json.duplicate).toBe(false);
-      const again = await post(a, dm, { text: "changed", clientTxn: "retry-1" });
+      const again = await post(a, dm, { text: "once", clientTxn: "retry-1" });
       expect(again.status).toBe(200);
       expect(again.json).toEqual({ duplicate: true, message: first.json.message });
+      // The same clientTxn for ANOTHER request is refused (design 2026-12-01 §4.3), and stores nothing.
+      const other = await post(a, dm, { text: "changed", clientTxn: "retry-1" });
+      expect(other.status).toBe(409);
+      expect(other.json.error).toBe("client_txn_reused");
       await new Promise((r) => setTimeout(r, 50));
       expect(announced).toEqual([first.json.message.seq]); // the repeat announces nothing
     } finally {

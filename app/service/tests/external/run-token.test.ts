@@ -5,7 +5,7 @@ import { issueRunToken, type RunLedger } from "../../src/agents/external/tokens.
 import { OVER_CAP, UNUSABLE } from "../../src/agents/runtime/loop.ts";
 import { CALL_ATTACHMENT_MAX_BYTES, CALL_FILE_MAX_CHARS, FILE_MAX_CHARS, IMAGES_PER_CALL } from "../../src/agents/runtime/context.ts";
 import type { BlobStore } from "../../src/attachments/blob.ts";
-import { ASK_NOTES } from "../../src/agents/tools/ask.ts";
+import { ASK_NOTES, ASK_NOTES_TO_PERSON } from "../../src/agents/tools/ask.ts";
 import { CANNOT_READ, FILE_NOT_SEEN, NO_SUCH_FILE } from "../../src/agents/tools/file.ts";
 import {
   ALLOWANCE_SPENT,
@@ -397,7 +397,7 @@ describe("ask_agent (§4.4): only when mayAsk allowed it at preparation; once a 
     const s = await server({ ask });
     const f = await fixture({ mayAsk: true });
     await tool(s, f.token, READ_ATTACHMENT, { ref: "f1" });
-    expect((await tool(s, f.token, "ask_agent")).out).toMatchObject({ state: "not_now", note: ASK_NOTES.not_now });
+    expect((await tool(s, f.token, "ask_agent")).out).toMatchObject({ state: "not_now", note: ASK_NOTES_TO_PERSON.not_now ?? ASK_NOTES.not_now });
   });
 
   it("no errands' ask wired: UNUSABLE", async () => {

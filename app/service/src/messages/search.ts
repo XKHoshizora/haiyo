@@ -1,6 +1,6 @@
 import { VISIBLE_JOIN } from "../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
-import { MESSAGE_COLUMNS, notReport, toStored, type MessageRow, type WireMessage } from "./model.ts";
+import { attachmentsSql, MESSAGE_COLUMNS, notReport, toStored, type MessageRow, type WireMessage } from "./model.ts";
 import { principalsOf, type SyncPrincipal } from "./principals.ts";
 import { postingRun, toWireFor, type ReadConfig } from "./read.ts";
 import { handleOf } from "../principals/store.ts";
@@ -27,11 +27,12 @@ export function inSearchBudget<T>(db: Db, timeoutMs: number, search: (t: Tx) => 
 }
 
 /**
- * What is searched: the message text (captions included) and a file message's attachment name; system
- * notices never. These expressions are the ones indexed by migrations/007_search.sql.
+ * What is searched: the message text (captions included) and the names of a message's files — an album's every file, a one-file
+ * message's one (`message_file_names`, migration 081: the names joined by U+001F, which no sanitised name holds); system notices
+ * never. These expressions are the ones indexed (the text by migrations/007_search.sql, the names by 081).
  */
 export const matchOn = (param: number): string =>
-  `(m.kind in ('text', 'file') and ((m.body ->> 'text') ilike $${param} escape '\\' or ((m.body -> 'attachment') ->> 'name') ilike $${param} escape '\\'))`;
+  `(m.kind in ('text', 'file') and ((m.body ->> 'text') ilike $${param} escape '\\' or message_file_names(m.body) ilike $${param} escape '\\'))`;
 
 /** `%q%` for ILIKE with `%`, `_` and the escape character itself taken literally. */
 export function containsPattern(q: string): string {
@@ -85,7 +86,7 @@ export async function searchConversation(
   return {
     messages,
     nextBefore: found.length > limit ? page[page.length - 1]!.seq : null,
-    principals: await principalsOf(q, messages),
+    principals: await principalsOf(q, messages, { id: readerId, config }),
   };
 }
 
@@ -131,20 +132,42 @@ export interface SearchRowsOptions {
   answering?: { runId: string; conversationId: string; shownFrom: number | null } | null;
   /** Errands: never a message that is a report (`body.report`, messages/model.ts `notReport`). Absent or false: reports are found as any message. */
   withoutReports?: boolean;
+  /**
+   * An errand to a person (the integrated fix round, G; P3 fix round 1, A's rule): never a message of a person thread (`errand_reply_of` set:
+   * an open or closed card's opening, P's tagged replies, X's posts and supplements there, A's words there). Absent or false: the statement's
+   * text is exactly what it was.
+   */
+  withoutThreads?: boolean;
   /** Errands: only messages this principal sent (`messages.sender_id`). Absent: any sender (as `from` says). */
   sentBy?: string;
+  /**
+   * Only text messages (`and m.kind = 'text'`, in the statement, so `limit` counts what is left): never a file message's caption or a
+   * file's name (`search_own_words`, design 2026-12-01 §3). Absent or false: text and file messages, as `matchOn` says.
+   */
+  textOnly?: boolean;
+  /**
+   * Also say what of each row the statement matched (`SearchRow.text_matched`, `SearchRow.matched_files`), by the same `ilike` as
+   * `matchOn` — so a caller never decides it again in JavaScript, whose case folding differs (agents/tools/elsewhere.ts `refOf`).
+   * Absent or false: the statement's text is exactly what it is without it.
+   */
+  matched?: boolean;
   limit: number;
 }
 
-/** A message `searchRows` found: what a result is made of. Its text and its file's name only — never anything else of its body. */
+/** A message `searchRows` found: what a result is made of. Its text and its files' names only — never anything else of its body. */
 export interface SearchRow {
   conversation_id: string;
   seq: string;
   created_at: Date;
   sender_id: string;
+  /** `text` or `file` (`matchOn` finds no other). */
+  kind: "text" | "file";
   text: string | null;
-  /** A file message's attachment. */
-  attachment: { id: string; name: string } | null;
+  /**
+   * A file message's files, in the sender's order (`attachmentsSql`: an album's every file, a one-file message's one, only well-formed
+   * ones); `[]` for a text message.
+   */
+  attachments: Array<{ id: string; name: string }>;
   sender_name: string;
   /** As everyone is shown it (`handleOf`: an Agent's is `owner.name`). */
   sender_handle: string;
@@ -152,6 +175,14 @@ export interface SearchRow {
   /** The conversation's title (a group's; null when it has none). */
   title: string | null;
   conversation_type: string;
+}
+
+/** A row of `searchRows` asked with `matched`: also what of it the statement matched. */
+export interface MatchedSearchRow extends SearchRow {
+  /** Whether the text matched the words, as the statement matched it. */
+  text_matched: boolean;
+  /** The ids of the files whose own name matched the words, in the sender's order. */
+  matched_files: string[];
 }
 
 /** SQL, inside `senderNamed`: whether principal `p` (an alias) is a current member of conversation `c` that is no deleted Agent. */
@@ -181,6 +212,8 @@ export const senderNamed = (sp: string, m: string, from: string): string =>
  * but the fixed greeting, by the filters and the window, the newest first (by when they were sent), at most `limit`.
  * Rows, not wire messages: what an Agent's search tool turns into its results. Run it inside `inSearchBudget`.
  */
+export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOptions & { matched: true }): Promise<MatchedSearchRow[]>;
+export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOptions): Promise<SearchRow[]>;
 export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOptions): Promise<SearchRow[]> {
   const { rows } = await q.query<SearchRow>(
     // What reply run $13 answers in its conversation $14, read once (none without $13): what it covers and the calls it
@@ -202,10 +235,20 @@ export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOp
          from agent_runs ar
         where ar.id = $13::uuid and ar.conversation_id = $14::uuid
      )
-     select m.conversation_id, m.seq::text as seq, m.created_at, m.sender_id, m.body ->> 'text' as text,
-            case when m.kind = 'file' then m.body -> 'attachment' end as attachment,
+     select m.conversation_id, m.seq::text as seq, m.created_at, m.sender_id, m.kind, m.body ->> 'text' as text,
+            case when m.kind = 'file' then (select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
+                                               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o))
+                 else '[]'::jsonb end as attachments,
             sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
-            c.title, c.type as conversation_type
+            c.title, c.type as conversation_type${
+      o.matched
+        ? `,
+            coalesce((m.body ->> 'text') ilike $3 escape '\\', false) as text_matched,
+            (select coalesce(jsonb_agg(f ->> 'id' order by o), '[]'::jsonb)
+               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)
+              where (f ->> 'name') ilike $3 escape '\\') as matched_files`
+        : ""
+    }
        from messages m ${VISIBLE_JOIN}
        join principals sp on sp.id = m.sender_id
        join conversations c on c.id = m.conversation_id
@@ -228,7 +271,7 @@ export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOp
                                 or (a.above is not null and m.sender_id <> a.agent_id and m.seq > a.above and m.seq <= a.covers_seq)))${
       // Errands' two options: absent, the statement's text is exactly what it was without them.
       o.withoutReports ? `\n        and ${notReport("m")}` : ""
-    }${o.sentBy !== undefined ? "\n        and m.sender_id = $16::uuid" : ""}
+    }${o.withoutThreads ? "\n        and m.errand_reply_of is null" : ""}${o.sentBy !== undefined ? "\n        and m.sender_id = $16::uuid" : ""}${o.textOnly ? "\n        and m.kind = 'text'" : ""}
       order by m.created_at desc, m.conversation_id desc, m.seq desc
       limit $11`,
     [
@@ -324,6 +367,6 @@ export async function searchAll(
       rows.length > limit && last
         ? encodeSearchCursor({ createdAt: last.created_at_text, conversationId: last.conversation_id, seq: Number(last.seq) })
         : null,
-    principals: await principalsOf(q, messages),
+    principals: await principalsOf(q, messages, { id: readerId, config }),
   };
 }

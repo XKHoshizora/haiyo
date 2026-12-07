@@ -16,6 +16,8 @@ import { scriptedGateway } from "./helpers/models.ts";
  * `revealsAt`; `useAt` and `relatedAt` closed; the hold and the sweep shortened for the test only), the judge answering as a calibrated
  * one would (the browser suite's judge stub answers the same choices): the vault note A's sentence points at is named and released, the
  * opening is posted, Y answers, X reports, done.
+ * I3's flip: the shipped defaults are milestone 2's — `turnsPerSide` 20 and the measured routing thresholds — so Y's answer is routed (the
+ * judge reads it `done`), the thread settles, and both finals are written: X's to A, Y's to B.
  */
 const JUDGE = {
   model: "jev-1",
@@ -43,7 +45,12 @@ function judgeAnswers(state: string, questions: readonly { key: string }[]): Scr
     return { note: Object.fromEntries(Object.keys(NAMED_QUESTION.options).map((o) => [o, o === "pointed" ? pointed : o === "unrelated" ? 1 - pointed : 0])) };
   }
   const parsed = JSON.parse(state) as Record<string, unknown>;
+  // (I3's flip: the routing is shipped — Y's answer says it all, thanks and no question: `done`, consulting nobody.)
+  if ("topic" in parsed && "text" in parsed) return { next: { circles: 0, reply: 0.05, owner: 0, done: 0.95 }, consults: 0.02 };
   if ("said" in parsed && "who" in parsed) {
+    // P7b, errands to a person built: 小林 is A's friend, so her name is judged too (P1's stated cost). In 「让阿默告诉小林…」 the assistant is
+    // to contact 阿默 and 小林 is only who the message is for — INTENT's `other_one`, as a calibrated judge (and the browser's stub) answers.
+    if (parsed.who === "小林") return { intent: Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "other_one" ? 0.9 : o === "ask_contact" ? 0.1 : 0])) };
     return { intent: Object.fromEntries(Object.keys(INTENT_QUESTION.options).map((o) => [o, o === "ask_contact" ? 0.9 : o === "mention" ? 0.1 : 0])) };
   }
   const out: ScriptedAnswers = {};
@@ -92,7 +99,7 @@ describe("walk 2 under the shipped errands defaults (the browser spec's configur
     const e = app.deps.config.errands;
     const shipped = loadConfig({ DATABASE_URL: "postgres://x.invalid/x", AUTH_SECRET: "test-secret-test-secret-test-secret-0000", PROVIDER_KEY_SECRET: "test-provider-key-secret-0000000000", APP_ORIGIN: "http://localhost:5173" }).errands;
     expect({ ...e, holdSeconds: shipped.holdSeconds, sweepMs: shipped.sweepMs }).toEqual(shipped);
-    expect([e.enabled, e.crossOwner, e.onlyOwners, e.intentAt, e.typedAt, e.namedAt, e.revealsAt, e.useAt, e.relatedAt]).toEqual([true, true, [], 0.4, 0.7, 0.75, 0.5, null, null]);
+    expect([e.enabled, e.crossOwner, e.onlyOwners, e.intentAt, e.typedAt, e.namedAt, e.revealsAt, e.useAt, e.relatedAt]).toEqual([true, true, [], 0.5, 0.7, 0.75, 0.5, null, null]);
   });
 
   it("the vault note pointed at is named and released; posted; Y's answer; X's report; done", async () => {
@@ -103,7 +110,9 @@ describe("walk 2 under the shipped errands defaults (the browser spec's configur
     gateway.reply(opening);
     gateway.reply("好的, 我会转告小林, 买菜时避开花生和虾.");
     gateway.reply("阿默说会转告小林, 买菜时会避开花生和虾.");
-    expect(await runAll()).toBe(4);
+    // (I3's flip: a cross-owner thread settled owes both finals — Y's to B as well, after X's.)
+    gateway.reply("小记替阿夏转告, 阿夏对花生和虾过敏, 买食物时要避开.");
+    expect(await runAll()).toBe(5);
     const e = (await db.query<{ id: string; state: string; opening_text: string }>("select id, state, opening_text from errands where initiator_id = $1 order by created_at desc limit 1", [x.id])).rows[0]!;
     expect(e.state).toBe("done");
     expect(e.opening_text).toBe(opening);
@@ -111,6 +120,8 @@ describe("walk 2 under the shipped errands defaults (the browser spec's configur
     expect(notes.rows).toEqual([{ text: ALLERGY, how: "named" }]);
     const reports = await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and (body -> 'report') = 'true'::jsonb order by seq", [x.own]);
     expect(reports.rows.map((r) => r.text)).toEqual(["阿默说会转告小林, 买菜时会避开花生和虾."]);
+    const yReports = await db.query<{ text: string }>("select body ->> 'text' as text from messages where conversation_id = $1 and (body -> 'report') = 'true'::jsonb order by seq", [y.own]);
+    expect(yReports.rows.map((r) => r.text)).toEqual(["小记替阿夏转告, 阿夏对花生和虾过敏, 买食物时要避开."]);
     const lines = await db.query<{ code: string }>("select body ->> 'code' as code from messages where conversation_id = $1 and body ->> 'event' = 'errand_line' order by seq", [x.own]);
     expect(lines.rows.map((r) => r.code)).toEqual(["done"]);
   });

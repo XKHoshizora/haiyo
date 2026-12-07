@@ -19,6 +19,7 @@
 // replies (`GET …/runs`) are loaded when asked (`request({groupRuns})`: the group was opened, or the connection came
 // back while it is open), and on a reconnect for every group holding any — on the same few lanes as the runs above, once
 // at a time per group; one that fails is tried once more, then its replies being written are shown as unknown.
+import { buildTooOld, reloadForBuild } from "../staleBuild.js";
 import * as routes from "../api/routes.js";
 import { openSocket } from "../api/socket.js";
 import {
@@ -107,8 +108,30 @@ export function httpTransport({ timers, WebSocketImpl } = {}) {
     getRun: routes.getRun,
     getGroupRuns: routes.getGroupRuns,
     getModels: routes.getModels,
+    getSite: routes.getSite,
   };
 }
+
+// ───────── the site's limits (several attachments in one message, design 2026-12-01 §3)
+//
+// `GET /api/site` says how many files one message may carry (`attachmentsPerMessage`: 1, or 10 once the operator turned albums on). It
+// is asked on every connection, the first and each reconnect, beside the connection's own work and never holding it up: turning the
+// switch on (or off, or a rollback) restarts the service, which closes every socket, so every tab reads it again. Held in
+// `model.site`. It is 1 from the moment a connection STARTS (a 10 of the connection before never outlives it: after a rollback that
+// connection's service may say 1, or nothing), and becomes 10 only on THAT connection's answer of exactly 10; any other answer
+// (2-9, 0, 11, none, garbage), a failed ask or one still pending leave it 1.
+
+/** The one value besides 1 the service advertises (its ATTACHMENTS_MAX, with the switch on). */
+const ATTACHMENTS_ON = 10;
+
+/** The most files one message may carry here now (`model.site`), 1 until the site has said otherwise. */
+export const attachmentsPerMessage = (model) => model?.site?.attachmentsPerMessage ?? 1;
+
+/** `model` holding `value` files a message (the same model when nothing changes). */
+const withSite = (model, value) => ((model.site?.attachmentsPerMessage ?? 1) === value ? model : { ...model, site: { attachmentsPerMessage: value } });
+
+/** `model` with the site's answer `res` held: 10 for an answer of exactly 10, else 1. */
+const applySite = (model, res) => withSite(model, res?.attachmentsPerMessage === ATTACHMENTS_ON ? ATTACHMENTS_ON : 1);
 
 const isSignedOut = (err) => err?.status === 401 || err?.code === CLOSE_SESSION_ENDED;
 
@@ -144,6 +167,11 @@ export function start(
     paused: startPaused = false,
     accountId = null,
     onAccountChanged = () => {},
+    // What each connection's site answer is handed to besides the limits below: the build floor (src/staleBuild.js) — a tab older than
+    // the service's `minWebBuild` reloads itself, at load and at every reconnect.
+    onSite = (res) => {
+      if (buildTooOld(res)) reloadForBuild();
+    },
   },
 ) {
   let alive = true;
@@ -230,7 +258,8 @@ export function start(
     agentNeed.cardsAll = !fresh;
     agentNeed.models = !modelsLoaded;
     lanes = { conn: my, live: false, agents: false, runs: 0, models: false };
-    setModel(clearStreams(getModel()));
+    // (A new connection: how many files a message may carry is 1 until this connection's own answer — "the site's limits" above.)
+    setModel(withSite(clearStreams(getModel()), 1));
     setStatus(fresh || back === true ? "connecting" : "reconnecting");
     let s;
     try {
@@ -253,7 +282,22 @@ export function start(
       return;
     }
     socket = s;
+    readSite(my);
     await work();
+  }
+
+  /** `GET /api/site` for connection `my` (see "the site's limits" above): its answer is held unless a newer connection began meanwhile. */
+  async function readSite(my) {
+    if (typeof transport.getSite !== "function") return;
+    try {
+      const res = await transport.getSite();
+      if (my !== conn || !alive) return;
+      const next = applySite(getModel(), res);
+      if (next !== getModel()) setModel(next);
+      onSite(res);
+    } catch {
+      // (The route needs no session: a failure here is the network's or the service's. It stays 1, as this connection began; the next connection asks.)
+    }
   }
 
   /** Runs the repairs that are needed, then applies the buffered pushes; repeats until nothing is left. */
@@ -623,6 +667,8 @@ export function start(
         if (r.unknown) need.sync = true; // I was just added
         else if (r.gap) need.catchup.add(r.gap.conversationId);
         else if (message.senderId && !(message.senderId in r.state.principals)) need.convs.add(message.conversationId);
+        // A question's opening came before S's word on its errand (an errand to a person): S is fetched now, the card waits for it.
+        else if (r.state.questions?.[message.conversationId]?.awaiting && r.state.questions[message.conversationId] !== model.questions?.[message.conversationId]) need.convs.add(message.conversationId);
         return;
       }
       case "conversation":

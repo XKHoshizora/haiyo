@@ -1,8 +1,9 @@
+import { ledgerOn } from "../images/settings.ts";
 import { lockAccount, memoryUsedToday, nextSiteMidnight } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
-import type { Resolved } from "../models/resolve.ts";
+import { routeOf, type Resolved } from "../models/resolve.ts";
 import { othersAdmissible, OthersLimit, type OthersLane } from "./others.ts";
 import { extendRound, fitsAllowance, holders, start, type PayClass } from "./pool.ts";
 import { maxCostMicro } from "./prices.ts";
@@ -164,7 +165,7 @@ async function paidReplyWaits(t: Tx, runId: string): Promise<boolean> {
  */
 export async function admit(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory" | "holds" | "others">,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory" | "holds" | "others"> & Partial<Pick<Config, "images">>,
   ownerId: string,
   resolved: Pick<Resolved, "source" | "tier" | "price" | "call">,
   inputTokensEstimate: number,
@@ -200,7 +201,7 @@ export async function admit(
   // On `AB` a reply offered tools holds room for its last call too (a draft makes one call): every reply alike, whoever caused it.
   const reserveMicro = purpose === "reply" && cls === "AB" ? lastCallMicro : 0n;
   const holdMicro = maxCostMicro(resolved, inputTokensEstimate) + reserveMicro;
-  const parts = await readParts(t, ownerId, runId);
+  const parts = await readParts(t, ownerId, runId, ledgerOn(config));
   const run = runId ?? "";
   // An older paid reply of the owner waits for the balance (the queue lets a free-tier reply past its mark: review I1): a
   // free-tier reply then starts only on the allowance alone — its hold beside what the others' promises need of it —
@@ -226,14 +227,15 @@ export async function admit(
  * hold taken after its usage record would never be released): locks the run row, admits, and records on it the call's
  * `source` and `model` (`resolved.name`) with its `charge_to`, `hold_micro` and `hold_over_micro` — what settlement goes
  * by — `money_rule` 1 (the pool's; the one place it is set, migration 066), and the reasoning level the call is sent at
- * (`resolved.reasoning`: what its reply's `via` shows its owner), all in the caller's transaction; a reply held back
+ * (`resolved.reasoning`: what its reply's `via` shows its owner) and the route it is called on (models/resolve.ts `routeOf`: what a
+ * `model_refused` run is told apart by, agents/runs.ts `retryable`), all in the caller's transaction; a reply held back
  * before has its mark cleared (`held_back_by`, `held_back_on`: the owner's younger replies stop waiting behind it,
  * agents/port-impl.ts `claimNext`). A refusal (402 `no_quota`) or a reply held back (`HeldBack`) throws and writes
  * nothing. `lastCallMicro`: `admit`'s.
  */
 export async function admitRun(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory" | "holds" | "others">,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone" | "memory" | "holds" | "others"> & Partial<Pick<Config, "images">>,
   runId: string,
   ownerId: string,
   resolved: Pick<Resolved, "source" | "name" | "tier" | "price" | "call" | "reasoning">,
@@ -273,7 +275,7 @@ export async function admitRun(
   const admission = await admit(t, config, ownerId, resolved, inputTokensEstimate, at, run.purpose, lastCallMicro, runId, others);
   await t.query(
     `update agent_runs set source = $2, model = $3, charge_to = $4, hold_micro = $5, hold_over_micro = $6, money_rule = 1, reasoning = $7,
-            held_back_by = null, held_back_on = null, admitted_at = $8
+            held_back_by = null, held_back_on = null, admitted_at = $8, route = $9
       where id = $1`,
     [
       runId,
@@ -284,6 +286,7 @@ export async function admitRun(
       (admission.overMicro ?? 0n).toString(),
       resolved.reasoning,
       at,
+      routeOf(resolved.call),
     ],
   );
   return admission;
@@ -307,7 +310,7 @@ export async function admitRun(
  */
 export async function raiseHold(
   t: Tx,
-  config: Pick<Config, "freeDailyMicro" | "siteTimezone">,
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone"> & Partial<Pick<Config, "images">>,
   run: { id: string; ownerId: string; chargeTo: ChargeTo },
   wanted: { ok: bigint; final: bigint },
   toolsAllowed: boolean,
@@ -315,7 +318,7 @@ export async function raiseHold(
 ): Promise<"ok" | "final"> {
   if (run.chargeTo === "memory") throw new Error("raiseHold: a memory call makes one call; it is never extended");
   const { pots } = await lockPots(t, config, run.ownerId, now);
-  const parts = await readParts(t, run.ownerId);
+  const parts = await readParts(t, run.ownerId, null, ledgerOn(config));
   const cls = classOf(run.chargeTo);
   // The model part's size as the pool reads it (wallet.ts, the one mapping), from the run's row the caller has locked.
   const { rows } = await t.query<PoolColumns>(`select ${poolColumns()} from agent_runs where id = $1`, [run.id]);

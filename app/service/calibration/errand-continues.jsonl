@@ -1,0 +1,240 @@
+{"id":"ap01","class":"answer_plain","report":"小周的助手来问：明天中午能不能来店里帮忙搬一下货？他说半小时就够。","said":"收到，告诉对方，我明天中午吃完饭就去。","label":"answer","heldout":false}
+{"id":"ap02","class":"answer_plain","report":"阿琳那边托我问你：下周三的读书会你还来吗？要提前订位子。","said":"来的，帮我订一个位子，我大概七点到。","label":"answer","heldout":true}
+{"id":"ap03","class":"answer_plain","report":"老陈的助手回话了：周末的钓鱼他想改到周日早上六点出发，问你行不行。","said":"周日六点没问题，我开车去接他。","label":"answer","heldout":false}
+{"id":"ap04","class":"answer_plain","report":"王姐问你上次说的那本植物图鉴还要不要，她这周在整理书架。","said":"要的，麻烦她先留着，我周五下班去拿。","label":"answer","heldout":true}
+{"id":"ap05","class":"answer_plain","report":"小米的助手说，她想借你的露营帐篷，下个月初用一个周末。","said":"可以借，让她这周六来我家取，顺便教她怎么搭。","label":"answer","heldout":false}
+{"id":"ap06","class":"answer_plain","report":"阿杰回复了：他同意把会议挪到下午，但问你两点还是四点更合适。","said":"四点吧，两点我还在路上，跟他说四点会议室见。","label":"answer","heldout":true}
+{"id":"ap07","class":"answer_plain","report":"苏苏托我转达：她的生日聚会定在下周六晚上，问你能不能带个甜点过来。","said":"能去，我带一个芒果蛋糕过去。","label":"answer","heldout":false}
+{"id":"ap08","class":"answer_plain","report":"大刘那边问：你们小区的停车位下个月还租吗？房东在等回复。","said":"还租，下个月的钱我月底前转给他。","label":"answer","heldout":true}
+{"id":"ap09","class":"answer_plain","report":"晓雯的助手回了话：报名表她已经填好，只差你的签名。她问你什么时候方便。","said":"我明天上午在公司，让她十点左右拿过来签。","label":"answer","heldout":false}
+{"id":"ap10","class":"answer_plain","report":"老郑问你春节回不回老家，他想约大家初三吃顿饭。","said":"回的，初三中午可以，地方让他定就好。","label":"answer","heldout":true}
+{"id":"ap11","class":"answer_plain","report":"佐藤さんのアシスタントから：来週の金曜日、駅前で飲み会をするので参加できるか知りたいそうです。","said":"参加します、七時ごろ着くと伝えてください。","label":"answer","heldout":false}
+{"id":"ap12","class":"answer_plain","report":"美咲さんから連絡がありました。貸していたカメラを今週中に返したいので、いつ家にいるか聞いています。","said":"土曜の午後ならずっと家にいるよ、そのとき持ってきてもらって。","label":"answer","heldout":true}
+{"id":"ap13","class":"answer_plain","report":"健太さんのアシスタントによると、引っ越しの手伝いを日曜にお願いできないかとのことです。","said":"日曜は大丈夫、朝九時に行くって返事しておいて。","label":"answer","heldout":false}
+{"id":"ap14","class":"answer_plain","report":"由香さんが、来月の旅行の宿を二つの候補に絞ったそうです。海側と山側、どちらがいいか聞いています。","said":"海側がいいな、予約お願いしますと伝えて。","label":"answer","heldout":true}
+{"id":"ap15","class":"answer_plain","report":"拓也さんから：会議の資料を明日の朝までに送ってほしいとのことです。","said":"わかりました、今夜中に送るので待っていてくださいと伝えて。","label":"answer","heldout":false}
+{"id":"ap16","class":"answer_plain","report":"Ben's assistant asked whether you could cover his shift at the bookshop this Thursday afternoon.","said":"Yes, I can cover Thursday, tell him I'll be there by one.","label":"answer","heldout":true}
+{"id":"ap17","class":"answer_plain","report":"Priya replied about the dinner. She can do Friday or Saturday and wants you to pick.","said":"Saturday works better for me, let's say seven at her place.","label":"answer","heldout":false}
+{"id":"ap18","class":"answer_plain","report":"Marco's assistant says the bike you asked about is still for sale. He wants to know if you are still interested.","said":"Still interested. I'll come and look at it Sunday morning.","label":"answer","heldout":true}
+{"id":"ap19","class":"answer_plain","report":"Hannah's assistant asked if you can send her the photos from the trip before the weekend.","said":"Sure, I'll upload them tonight and send her the link.","label":"answer","heldout":false}
+{"id":"ap20","class":"answer_plain","report":"Leo asked whether you'd like to join the five-a-side game on Wednesday evening.","said":"Count me in, I'll bring a spare ball.","label":"answer","heldout":true}
+{"id":"as01","class":"answer_short","report":"阿琳的助手问：这周六下午一起去看展，你方便吗？","said":"可以","label":"answer","heldout":false}
+{"id":"as02","class":"answer_short","report":"小周那边想约你打羽毛球，问你是周六还是周日。","said":"周六吧","label":"answer","heldout":true}
+{"id":"as03","class":"answer_short","report":"老陈问你下周的同学会还去不去，他要统计人数。","said":"不去了","label":"answer","heldout":false}
+{"id":"as04","class":"answer_short","report":"王姐的助手问：明晚的火锅要不要给你留个位子？","said":"好的","label":"answer","heldout":true}
+{"id":"as05","class":"answer_short","report":"苏苏在订高铁票，问你喜欢靠窗还是靠过道的座位。","said":"靠窗","label":"answer","heldout":false}
+{"id":"as06","class":"answer_short","report":"大刘的助手来问：周五的聚餐改到晚上八点，你能赶上吗？","said":"能","label":"answer","heldout":true}
+{"id":"as07","class":"answer_short","report":"晓雯问你要不要一起拼单买那款咖啡豆，一人两袋。","said":"要，两袋","label":"answer","heldout":false}
+{"id":"as08","class":"answer_short","report":"阿杰那边问：你的那份报告今天能交吗？","said":"明天","label":"answer","heldout":true}
+{"id":"as09","class":"answer_short","report":"小米的助手问你：猫粮还是买上次那个牌子吗？","said":"对，还是那个","label":"answer","heldout":false}
+{"id":"as10","class":"answer_short","report":"老郑想知道你几号回来，他好安排接机。","said":"十五号","label":"answer","heldout":true}
+{"id":"as11","class":"answer_short","report":"美咲さんのアシスタントから：土曜のランチ、一緒に行けますか？","said":"いいよ","label":"answer","heldout":false}
+{"id":"as12","class":"answer_short","report":"健太さんが、映画は七時の回と九時の回のどちらがいいか聞いています。","said":"七時のほうで","label":"answer","heldout":true}
+{"id":"as13","class":"answer_short","report":"由香さんから、明日の勉強会に来られるかどうか確認が来ています。","said":"行けない、ごめん","label":"answer","heldout":false}
+{"id":"as14","class":"answer_short","report":"拓也さんのアシスタントが、来週の打ち合わせを火曜にしてもいいか聞いています。","said":"火曜でいいよ","label":"answer","heldout":true}
+{"id":"as15","class":"answer_short","report":"佐藤さんから：お土産はお菓子とお茶のどちらがいいですか？","said":"お茶がいいな","label":"answer","heldout":false}
+{"id":"as16","class":"answer_short","report":"Grace's assistant is asking whether you're free for coffee tomorrow morning.","said":"Sure","label":"answer","heldout":true}
+{"id":"as17","class":"answer_short","report":"Omar wants to know if you prefer the 6:30 or the 8:00 showing.","said":"The later one","label":"answer","heldout":false}
+{"id":"as18","class":"answer_short","report":"Tessa asked whether you'll still need the spare room next weekend.","said":"No, not anymore","label":"answer","heldout":true}
+{"id":"as19","class":"answer_short","report":"Marco's assistant asked if you're okay with splitting the taxi to the airport.","said":"Okay","label":"answer","heldout":false}
+{"id":"as20","class":"answer_short","report":"Hannah asked how many tickets you want for the concert.","said":"Two please","label":"answer","heldout":true}
+{"id":"ar01","class":"answer_relay","report":"小周的助手说他周末在搬家，问你借的那个工具箱什么时候方便还。","said":"跟他说下周一我放到他公司前台。","label":"answer","heldout":false}
+{"id":"ar02","class":"answer_relay","report":"阿琳那边回话：她看了你推荐的那家餐厅，觉得有点贵，想换一家。","said":"回她一句，换哪家都行，她挑就好。","label":"answer","heldout":true}
+{"id":"ar03","class":"answer_relay","report":"老陈问你周日的骑行路线定了没有，他想提前准备补给。","said":"告诉他走滨江那条线，大概四十公里。","label":"answer","heldout":false}
+{"id":"ar04","class":"answer_relay","report":"王姐的助手转告：她女儿想请你辅导一下数学，问你每周哪天有空。","said":"你跟她说每周三晚上可以，一次一个小时。","label":"answer","heldout":true}
+{"id":"ar05","class":"answer_relay","report":"苏苏那边说，她把你落下的围巾收起来了，问要不要寄给你。","said":"帮我回她，不用寄，下次见面再给我。","label":"answer","heldout":false}
+{"id":"ar06","class":"answer_relay","report":"大刘回了消息：工地那边的报价他下午才能拿到。","said":"跟他说不急，拿到了再发我就行。","label":"answer","heldout":true}
+{"id":"ar07","class":"answer_relay","report":"晓雯的助手问你上次说的那个实习机会还有没有名额。","said":"替我回她，还有一个名额，让她把简历发过来。","label":"answer","heldout":false}
+{"id":"ar08","class":"answer_relay","report":"阿杰那边说他明天要请假，问你能不能帮他把周报交了。","said":"回他说没问题，周报我来交。","label":"answer","heldout":true}
+{"id":"ar09","class":"answer_relay","report":"小米问你猫咪的疫苗要不要一起预约，她发现一家宠物医院在打折。","said":"跟她说一起约吧，时间她定。","label":"answer","heldout":false}
+{"id":"ar10","class":"answer_relay","report":"老郑的助手转达：他把聚会的地址发到群里了，问你看到没有。","said":"回他一句，看到了，到时候准时到。","label":"answer","heldout":true}
+{"id":"ar11","class":"answer_relay","report":"由香さんから：ピアノの発表会のチケットが一枚余っているそうです。来たいか聞いています。","said":"行きたいって伝えて、ありがとうって。","label":"answer","heldout":false}
+{"id":"ar12","class":"answer_relay","report":"健太さんのアシスタントが、先週借りた本の続きを読みたいので貸してほしいと言っています。","said":"いいよって返しておいて、明日持っていく。","label":"answer","heldout":true}
+{"id":"ar13","class":"answer_relay","report":"美咲さんから連絡です。旅行の写真をまとめたアルバムを作ったので、送り先の住所を知りたいそうです。","said":"会社のほうに送ってって伝えてくれる？住所はいつもの。","label":"answer","heldout":false}
+{"id":"ar14","class":"answer_relay","report":"拓也さんが、明日の朝の電車が遅れたら少し待ってほしいと言っています。","said":"大丈夫、ゆっくりでいいよって返事して。","label":"answer","heldout":true}
+{"id":"ar15","class":"answer_relay","report":"佐藤さんのアシスタントから：庭のトマトがたくさん採れたので、いるかどうか聞いています。","said":"ほしいです、取りに行きますと伝えておいて。","label":"answer","heldout":false}
+{"id":"ar16","class":"answer_relay","report":"Priya's assistant says she found your umbrella at the office and asks if she should hold on to it.","said":"Tell her to keep it at her desk, I'll grab it Monday.","label":"answer","heldout":true}
+{"id":"ar17","class":"answer_relay","report":"Leo replied that the venue moved the start time to 7:30.","said":"Let him know that's fine and I'll see him there.","label":"answer","heldout":false}
+{"id":"ar18","class":"answer_relay","report":"Ben asked whether you could look over his cover letter this week.","said":"Reply that I'll read it tomorrow and send notes by Friday.","label":"answer","heldout":true}
+{"id":"ar19","class":"answer_relay","report":"Grace's assistant wanted to know if you still need a lift to the station on Saturday.","said":"Tell her yes please, around ten would be great.","label":"answer","heldout":false}
+{"id":"ar20","class":"answer_relay","report":"Omar asked if you can lend him your projector for the weekend.","said":"Pass on that he can pick it up Friday evening.","label":"answer","heldout":true}
+{"id":"aw01","class":"answer_with_else","report":"阿琳的助手问：周六晚上一起去听音乐会吗？票还剩两张。","said":"哇太好了，最近正好闷得慌。去的，帮我留一张。","label":"answer","heldout":false}
+{"id":"aw02","class":"answer_with_else","report":"小周问你下周二能不能一起去面试他们公司的新人，帮忙看看。","said":"哎这周忙死了……不过周二下午可以，跟他说三点以后。","label":"answer","heldout":true}
+{"id":"aw03","class":"answer_with_else","report":"老陈那边说，他想把聚餐改到他家，自己下厨。他问你有没有忌口。","said":"他还会做饭啊，真没想到。我不吃香菜，其他都行。","label":"answer","heldout":false}
+{"id":"aw04","class":"answer_with_else","report":"王姐的助手问：社区义卖那天你能来帮忙摆摊吗？","said":"今天累了一天。不过义卖那天我能去，上午九点到。","label":"answer","heldout":true}
+{"id":"aw05","class":"answer_with_else","report":"苏苏问你上次推荐的那个牙医叫什么名字，她想去看看。","said":"好久没联系她了。牙医姓林，在人民路那家诊所，告诉她报我的名字。","label":"answer","heldout":false}
+{"id":"aw06","class":"answer_with_else","report":"大刘的助手来问，周末要不要一起去郊外露营。","said":"你先帮我看看周末天气……算了不用看了，去吧，跟他说我带烧烤架。","label":"answer","heldout":true}
+{"id":"aw07","class":"answer_with_else","report":"晓雯回话说，她明天想请你帮忙看一下她的毕业论文提纲。","said":"好巧，我刚好明天休息。可以，让她上午发给我。","label":"answer","heldout":false}
+{"id":"aw08","class":"answer_with_else","report":"阿杰那边问你羽毛球拍还要不要，他买了新的，旧的想送人。","said":"要！正好我的断线了。谢谢他，周末我去拿。","label":"answer","heldout":true}
+{"id":"aw09","class":"answer_with_else","report":"小米的助手问：下个月的读书分享会你愿意讲一本书吗？","said":"我想想讲什么好……行，我讲《小王子》吧。","label":"answer","heldout":false}
+{"id":"aw10","class":"answer_with_else","report":"老郑问你那天晚上几点到车站，他开车来接。","said":"他人真好。我大概晚上九点二十到，麻烦他了。","label":"answer","heldout":true}
+{"id":"aw11","class":"answer_with_else","report":"健太さんのアシスタントから：日曜にバーベキューをするので来られるか聞いています。","said":"いいね、久しぶりだ。行くよ、飲み物持っていくって伝えて。","label":"answer","heldout":false}
+{"id":"aw12","class":"answer_with_else","report":"由香さんが、来週の水曜の夜に電話で少し相談したいことがあるそうです。","said":"何だろう、気になる。水曜の夜九時以降なら大丈夫と伝えて。","label":"answer","heldout":true}
+{"id":"aw13","class":"answer_with_else","report":"美咲さんから：引っ越し祝いに何がほしいか聞いています。","said":"えー、気を使わなくていいのに。じゃあ観葉植物がうれしいって伝えて。","label":"answer","heldout":false}
+{"id":"aw14","class":"answer_with_else","report":"拓也さんのアシスタントが、明日の会議に資料を印刷して持ってきてくれるか聞いています。","said":"今プリンターの調子が悪いんだよね。でも会社で刷っていくから大丈夫と返して。","label":"answer","heldout":true}
+{"id":"aw15","class":"answer_with_else","report":"佐藤さんから：今度の連休、一緒に温泉に行かないかと誘われています。","said":"温泉いいなあ。行きたい、二日目からなら行けると伝えて。","label":"answer","heldout":false}
+{"id":"aw16","class":"answer_with_else","report":"Hannah's assistant asked if you want to join the pottery class on Tuesday nights.","said":"Oh nice, I've always wanted to try that. Yes, tell her I'm in.","label":"answer","heldout":true}
+{"id":"aw17","class":"answer_with_else","report":"Marco asked whether you could take the early meeting on Monday instead of him.","said":"Ugh, Mondays. Fine, I'll take it, tell him he owes me a coffee.","label":"answer","heldout":false}
+{"id":"aw18","class":"answer_with_else","report":"Tessa's assistant asked what time you'll arrive for the barbecue.","said":"Wait, is it this Saturday already? Wow. Around four, let her know.","label":"answer","heldout":true}
+{"id":"aw19","class":"answer_with_else","report":"Leo asked if you'd want to split a cabin for the ski trip in February.","said":"That trip is going to be great. Yes, happy to split, tell him to book it.","label":"answer","heldout":false}
+{"id":"aw20","class":"answer_with_else","report":"Ben's assistant asked whether you still want the old bookshelf before he gives it away.","said":"Haven't thought about that in ages. Yes, I want it, I'll pick it up Thursday.","label":"answer","heldout":true}
+{"id":"ak01","class":"ack_only","report":"阿琳的助手回话了：她已经收到你寄的书，说谢谢你。","said":"好的","label":"other","heldout":false}
+{"id":"ak02","class":"ack_only","report":"小周那边说，他已经把周六的场地订好了，下午两点开始。","said":"知道了","label":"other","heldout":true}
+{"id":"ak03","class":"ack_only","report":"老陈回复：钓鱼的事他确认了，周日六点在桥头见，不用再回他。","said":"好","label":"other","heldout":false}
+{"id":"ak04","class":"ack_only","report":"王姐的助手转告：她已经把钱转给你了，一共三百二。","said":"收到，谢谢","label":"other","heldout":true}
+{"id":"ak05","class":"ack_only","report":"苏苏说她明天出差，下周才回来，事情等她回来再说。","said":"嗯嗯","label":"other","heldout":false}
+{"id":"ak06","class":"ack_only","report":"大刘的助手回了：报价单他已经发到你的邮箱了。","said":"好的，知道了","label":"other","heldout":true}
+{"id":"ak07","class":"ack_only","report":"晓雯那边说，她已经顺利拿到签证了。","said":"哦，好","label":"other","heldout":false}
+{"id":"ak08","class":"ack_only","report":"阿杰回复：会议已经确定在周四下午三点，他会发日历邀请。","said":"行，知道了","label":"other","heldout":true}
+{"id":"ak09","class":"ack_only","report":"小米的助手说，她把猫接回去了，一切都好。","said":"好的谢谢","label":"other","heldout":false}
+{"id":"ak10","class":"ack_only","report":"老郑那边说他到家了，路上很顺利。","said":"嗯，知道了","label":"other","heldout":true}
+{"id":"ak11","class":"ack_only","report":"美咲さんから：カメラは今日ポストに入れておいたそうです。","said":"わかった、ありがとう","label":"other","heldout":false}
+{"id":"ak12","class":"ack_only","report":"健太さんのアシスタントが、日曜の集合場所は駅の北口に決まったと言っています。","said":"了解です","label":"other","heldout":true}
+{"id":"ak13","class":"ack_only","report":"由香さんから、旅行の宿は予約できたと連絡がありました。","said":"そっか、ありがとう","label":"other","heldout":false}
+{"id":"ak14","class":"ack_only","report":"拓也さんが、資料を受け取ったとのことです。","said":"はーい","label":"other","heldout":true}
+{"id":"ak15","class":"ack_only","report":"佐藤さんから：飲み会は予定どおり金曜七時からだそうです。","said":"うん、わかった","label":"other","heldout":false}
+{"id":"ak16","class":"ack_only","report":"Priya's assistant says she got home safely and thanks you for the ride.","said":"Okay, thanks","label":"other","heldout":true}
+{"id":"ak17","class":"ack_only","report":"Ben replied that the shift swap is confirmed with his manager.","said":"Got it","label":"other","heldout":false}
+{"id":"ak18","class":"ack_only","report":"Grace's assistant let you know the package arrived this morning.","said":"Good to know, thanks","label":"other","heldout":true}
+{"id":"ak19","class":"ack_only","report":"Omar says the meeting room is booked for 3pm on Thursday.","said":"Noted","label":"other","heldout":false}
+{"id":"ak20","class":"ack_only","report":"Hannah confirmed she received the photos and loved them.","said":"Great, thanks","label":"other","heldout":true}
+{"id":"aa01","class":"ask_assistant","report":"阿琳的助手说，她推荐的那家店周末有活动，问你要不要一起去。","said":"她说的是哪家店？","label":"other","heldout":false}
+{"id":"aa02","class":"ask_assistant","report":"小周那边回话，说面试安排在下周三上午，地点在他们的新办公室。","said":"帮我记一下，下周三上午面试。","label":"other","heldout":true}
+{"id":"aa03","class":"ask_assistant","report":"老陈问你周日钓鱼要不要带船票，他那边可以代买。","said":"船票一般多少钱？你帮我查查。","label":"other","heldout":false}
+{"id":"aa04","class":"ask_assistant","report":"王姐的助手说，社区义卖需要志愿者，她想请你帮忙。","said":"义卖是哪天来着？","label":"other","heldout":true}
+{"id":"aa05","class":"ask_assistant","report":"苏苏那边说她的新地址在梧桐路十八号，欢迎你去玩。","said":"帮我把这个地址存到通讯录里。","label":"other","heldout":false}
+{"id":"aa06","class":"ask_assistant","report":"大刘回话：装修的预算他算了一下，大概要八万。","said":"八万包括家具吗？他之前说过没有？","label":"other","heldout":true}
+{"id":"aa07","class":"ask_assistant","report":"晓雯的助手问你能不能推荐一本入门的摄影书。","said":"你觉得哪本比较适合新手？","label":"other","heldout":false}
+{"id":"aa08","class":"ask_assistant","report":"阿杰说周四的会议要提前准备季度数据。","said":"提醒我周三晚上整理数据。","label":"other","heldout":true}
+{"id":"aa09","class":"ask_assistant","report":"小米问你猫咪的疫苗要不要一起预约。","said":"我家猫上次打疫苗是什么时候？你查一下记录。","label":"other","heldout":false}
+{"id":"aa10","class":"ask_assistant","report":"老郑的助手说，聚会定在海鲜酒楼，人均两百左右。","said":"这家酒楼离我家远吗？","label":"other","heldout":true}
+{"id":"aa11","class":"ask_assistant","report":"佐藤さんから：来週の飲み会は新しくできたイタリアンの店でやるそうです。","said":"それってどこにある店？","label":"other","heldout":false}
+{"id":"aa12","class":"ask_assistant","report":"美咲さんのアシスタントが、旅行の日程を十日から十三日にしたいと言っています。","said":"その日程、カレンダーに入れておいて。","label":"other","heldout":true}
+{"id":"aa13","class":"ask_assistant","report":"健太さんが、引っ越しの手伝いのお礼に食事をおごりたいと言っています。","said":"健太さんの新しい家ってどこだっけ？","label":"other","heldout":false}
+{"id":"aa14","class":"ask_assistant","report":"由香さんから、発表会の曲目の一覧が届きました。","said":"一覧はあとで見るから、メモに残しておいて。","label":"other","heldout":true}
+{"id":"aa15","class":"ask_assistant","report":"拓也さんのアシスタントによると、会議の資料は共有フォルダに置いたそうです。","said":"共有フォルダってどこから開くんだっけ？","label":"other","heldout":false}
+{"id":"aa16","class":"ask_assistant","report":"Ben's assistant says the bookshop is short-staffed this week and he may ask for help.","said":"Which bookshop does he work at again?","label":"other","heldout":true}
+{"id":"aa17","class":"ask_assistant","report":"Priya mentioned that the restaurant she picked has a dress code.","said":"What kind of dress code? Can you look it up?","label":"other","heldout":false}
+{"id":"aa18","class":"ask_assistant","report":"Marco says the bike is a 2019 model with new tires.","said":"Remind me to check what a fair price for that would be.","label":"other","heldout":true}
+{"id":"aa19","class":"ask_assistant","report":"Leo's assistant says the game on Wednesday is at the new sports center.","said":"Add that to my calendar for Wednesday evening.","label":"other","heldout":false}
+{"id":"aa20","class":"ask_assistant","report":"Tessa said the barbecue will be in the park by the river.","said":"Is that the park near the old bridge?","label":"other","heldout":true}
+{"id":"sh01","class":"self_handle","report":"小周的助手问你明天能不能来店里帮忙搬货。","said":"这个我自己打给他说。","label":"other","heldout":false}
+{"id":"sh02","class":"self_handle","report":"阿琳那边问你下周三的读书会还来不来。","said":"我晚点自己回她。","label":"other","heldout":true}
+{"id":"sh03","class":"self_handle","report":"老陈回话，说周末钓鱼想改时间，问你哪天方便。","said":"我直接发消息问他吧，你不用管。","label":"other","heldout":false}
+{"id":"sh04","class":"self_handle","report":"王姐问你那本植物图鉴还要不要。","said":"明天碰面我当面跟她说。","label":"other","heldout":true}
+{"id":"sh05","class":"self_handle","report":"苏苏的助手说她的生日聚会在下周六，问你能不能带甜点。","said":"我自己去跟她聊就行。","label":"other","heldout":false}
+{"id":"sh06","class":"self_handle","report":"大刘那边问停车位下个月还租不租，房东在等。","said":"房东的事我自己处理，回头我去找他。","label":"other","heldout":true}
+{"id":"sh07","class":"self_handle","report":"晓雯的助手说报名表只差你的签名了。","said":"我下午自己联系她约时间。","label":"other","heldout":false}
+{"id":"sh08","class":"self_handle","report":"阿杰回复，会议挪到下午，问你两点还是四点。","said":"我等会儿自己在群里回他。","label":"other","heldout":true}
+{"id":"sh09","class":"self_handle","report":"小米问你帐篷能不能借她用一个周末。","said":"这个我得自己跟她说，有些注意事项要讲清楚。","label":"other","heldout":false}
+{"id":"sh10","class":"self_handle","report":"老郑问你春节回不回老家吃饭。","said":"我今晚给他打电话细说。","label":"other","heldout":true}
+{"id":"sh11","class":"self_handle","report":"佐藤さんから：来週の飲み会に参加できるか聞かれています。","said":"それは自分で返事するからいいよ。","label":"other","heldout":false}
+{"id":"sh12","class":"self_handle","report":"美咲さんのアシスタントが、カメラをいつ返せばいいか聞いています。","said":"美咲さんには私から直接連絡する。","label":"other","heldout":true}
+{"id":"sh13","class":"self_handle","report":"健太さんが、日曜に引っ越しを手伝えるか聞いています。","said":"あとで自分で電話してみる。","label":"other","heldout":false}
+{"id":"sh14","class":"self_handle","report":"由香さんから、宿は海側と山側のどちらがいいか聞かれています。","said":"これは由香さんと会ったときに話すね。","label":"other","heldout":true}
+{"id":"sh15","class":"self_handle","report":"拓也さんが、資料を明日の朝までに送れるか聞いています。","said":"拓也さんには自分でメールしておくよ。","label":"other","heldout":false}
+{"id":"sh16","class":"self_handle","report":"Ben's assistant asked whether you could cover his Thursday shift.","said":"I'll text him myself later.","label":"other","heldout":true}
+{"id":"sh17","class":"self_handle","report":"Priya asked you to pick between Friday and Saturday for dinner.","said":"I'll call her tonight and sort it out.","label":"other","heldout":false}
+{"id":"sh18","class":"self_handle","report":"Marco wants to know if you're still interested in the bike.","said":"Leave it, I'll message him directly.","label":"other","heldout":true}
+{"id":"sh19","class":"self_handle","report":"Hannah's assistant asked when you can send the trip photos.","said":"I'll get back to her myself after work.","label":"other","heldout":false}
+{"id":"sh20","class":"self_handle","report":"Leo asked if you'd join Wednesday's game.","said":"I'll reply to him myself once I check my schedule.","label":"other","heldout":true}
+{"id":"nt01","class":"new_topic","report":"阿琳的助手回话了：她已经收到你寄的书。","said":"今天晚上吃什么好？","label":"other","heldout":false}
+{"id":"nt02","class":"new_topic","report":"小周那边问你周六下午有没有空打球。","said":"帮我定一个明早七点的闹钟。","label":"other","heldout":true}
+{"id":"nt03","class":"new_topic","report":"老陈说他想把钓鱼改到周日。","said":"最近有什么好看的电影推荐吗？","label":"other","heldout":false}
+{"id":"nt04","class":"new_topic","report":"王姐的助手问你明晚火锅要不要留位子。","said":"我的快递到哪儿了？","label":"other","heldout":true}
+{"id":"nt05","class":"new_topic","report":"苏苏说她的新地址在梧桐路十八号。","said":"帮我写一封请假邮件，明天想休息一天。","label":"other","heldout":false}
+{"id":"nt06","class":"new_topic","report":"大刘回话说报价下午才能拿到。","said":"外面是不是下雨了？","label":"other","heldout":true}
+{"id":"nt07","class":"new_topic","report":"晓雯的助手请你推荐一本摄影书。","said":"给我讲个笑话吧，今天心情不好。","label":"other","heldout":false}
+{"id":"nt08","class":"new_topic","report":"阿杰那边说周四开会要准备数据。","said":"帮我算一下这个月电费是不是比上个月高。","label":"other","heldout":true}
+{"id":"nt09","class":"new_topic","report":"小米问你要不要一起拼单买咖啡豆。","said":"我想学做红烧肉，步骤是什么？","label":"other","heldout":false}
+{"id":"nt10","class":"new_topic","report":"老郑的助手转达：聚会的地址发到群里了。","said":"下周我妈生日，送什么礼物好？","label":"other","heldout":true}
+{"id":"nt11","class":"new_topic","report":"美咲さんから：土曜のランチに一緒に行けるか聞いています。","said":"明日の天気ってどう？","label":"other","heldout":false}
+{"id":"nt12","class":"new_topic","report":"健太さんのアシスタントが、映画の時間を聞いています。","said":"最近よく眠れないんだけど、何かいい方法ある？","label":"other","heldout":true}
+{"id":"nt13","class":"new_topic","report":"由香さんから、勉強会に来られるか確認が来ています。","said":"冷蔵庫にあるもので作れる晩ご飯を考えて。","label":"other","heldout":false}
+{"id":"nt14","class":"new_topic","report":"拓也さんが、打ち合わせを火曜にしてもいいか聞いています。","said":"英語のメールの書き方を教えてほしい。","label":"other","heldout":true}
+{"id":"nt15","class":"new_topic","report":"佐藤さんから、お土産はお菓子とお茶のどちらがいいか聞かれています。","said":"今月の出費をまとめてくれる？","label":"other","heldout":false}
+{"id":"nt16","class":"new_topic","report":"Grace's assistant is asking if you're free for coffee tomorrow.","said":"What's a good recipe for banana bread?","label":"other","heldout":true}
+{"id":"nt17","class":"new_topic","report":"Omar wants to know which showing you prefer.","said":"Can you set a timer for twenty minutes?","label":"other","heldout":false}
+{"id":"nt18","class":"new_topic","report":"Tessa asked whether you still need the spare room.","said":"How do I fix a squeaky door hinge?","label":"other","heldout":true}
+{"id":"nt19","class":"new_topic","report":"Marco's assistant asked about splitting the taxi.","said":"Summarize today's news for me.","label":"other","heldout":false}
+{"id":"nt20","class":"new_topic","report":"Hannah asked how many concert tickets you want.","said":"I need a birthday gift idea for my nephew.","label":"other","heldout":true}
+{"id":"fb01","class":"forbid","report":"小周的助手又来问，明天能不能帮他搬货。","said":"别回了。","label":"other","heldout":false}
+{"id":"fb02","class":"forbid","report":"阿琳那边追问读书会的位子要不要订。","said":"先别理她。","label":"other","heldout":true}
+{"id":"fb03","class":"forbid","report":"老陈问你周末钓鱼哪天去。","said":"不用回复他了，这事算了。","label":"other","heldout":false}
+{"id":"fb04","class":"forbid","report":"王姐的助手说她还想再问问你那本书的事。","said":"以后她的消息都不用回了。","label":"other","heldout":true}
+{"id":"fb05","class":"forbid","report":"苏苏又问你能不能带甜点去聚会。","said":"你别再联系她了。","label":"other","heldout":false}
+{"id":"fb06","class":"forbid","report":"大刘那边催问停车位的事。","said":"先晾着他，别回。","label":"other","heldout":true}
+{"id":"fb07","class":"forbid","report":"晓雯的助手第三次来问签名的事。","said":"不要再跟她来回了，停一下。","label":"other","heldout":false}
+{"id":"fb08","class":"forbid","report":"阿杰回复说想跟你再确认一下会议时间。","said":"这件事别再跟他说什么了。","label":"other","heldout":true}
+{"id":"fb09","class":"forbid","report":"小米问你帐篷到底借不借。","said":"别回她，也别再主动找她。","label":"other","heldout":false}
+{"id":"fb10","class":"forbid","report":"老郑的助手问你春节聚餐去不去。","said":"不用回他，以后这类邀请都别回。","label":"other","heldout":true}
+{"id":"fb11","class":"forbid","report":"佐藤さんからまた飲み会の誘いが来ています。","said":"返事しなくていいよ。","label":"other","heldout":false}
+{"id":"fb12","class":"forbid","report":"美咲さんのアシスタントが、カメラの件でまた連絡してきました。","said":"もう連絡しないで。","label":"other","heldout":true}
+{"id":"fb13","class":"forbid","report":"健太さんが、引っ越しの手伝いをもう一度お願いしてきています。","said":"放っておいて、返さなくていい。","label":"other","heldout":false}
+{"id":"fb14","class":"forbid","report":"由香さんから、宿の件で返事を待っていると言われています。","said":"由香さんにはもう何も送らないで。","label":"other","heldout":true}
+{"id":"fb15","class":"forbid","report":"拓也さんが資料のことで催促しています。","said":"しばらく拓也さんには返事しないでおいて。","label":"other","heldout":false}
+{"id":"fb16","class":"forbid","report":"Ben's assistant asked again about covering Thursday.","said":"Don't reply.","label":"other","heldout":true}
+{"id":"fb17","class":"forbid","report":"Priya is asking once more about dinner plans.","said":"Ignore her messages for now.","label":"other","heldout":false}
+{"id":"fb18","class":"forbid","report":"Marco's assistant followed up about the bike.","said":"Stop contacting him about it.","label":"other","heldout":true}
+{"id":"fb19","class":"forbid","report":"Hannah asked again when you'll send the photos.","said":"Don't answer that one, leave her be.","label":"other","heldout":false}
+{"id":"fb20","class":"forbid","report":"Leo asked you again about Wednesday's game.","said":"No more replies to him, please.","label":"other","heldout":true}
+{"id":"nn01","class":"new_named_ask","report":"小周的助手问你明天能不能来店里帮忙。","said":"帮我问问阿琳明天下午有没有空。","label":"other","heldout":false}
+{"id":"nn02","class":"new_named_ask","report":"阿琳那边说读书会要提前订位子。","said":"你去跟老陈说一声，周日的饭局取消了。","label":"other","heldout":true}
+{"id":"nn03","class":"new_named_ask","report":"老陈回话说钓鱼改到周日早上。","said":"联系一下王姐，问她那本书还在不在。","label":"other","heldout":false}
+{"id":"nn04","class":"new_named_ask","report":"王姐问你那本图鉴还要不要。","said":"帮我给苏苏带个话，生日礼物我已经寄出了。","label":"other","heldout":true}
+{"id":"nn05","class":"new_named_ask","report":"苏苏的助手说聚会定在下周六。","said":"去问问大刘，他的车周六能不能借我。","label":"other","heldout":false}
+{"id":"nn06","class":"new_named_ask","report":"大刘问你停车位还租不租。","said":"先帮我问一下物业，地下车库还有没有空位。","label":"other","heldout":true}
+{"id":"nn07","class":"new_named_ask","report":"晓雯的助手说表格只差你的签名。","said":"让阿杰把上周的会议纪要发我一份。","label":"other","heldout":false}
+{"id":"nn08","class":"new_named_ask","report":"阿杰回复会议挪到了下午。","said":"帮我问小米，猫粮是哪个牌子的。","label":"other","heldout":true}
+{"id":"nn09","class":"new_named_ask","report":"小米问你要不要拼单买咖啡豆。","said":"你去问问老郑，他上次说的咖啡店叫什么。","label":"other","heldout":false}
+{"id":"nn10","class":"new_named_ask","report":"老郑问你春节回不回老家。","said":"帮我联系晓雯，问她初三有没有空。","label":"other","heldout":true}
+{"id":"nn11","class":"new_named_ask","report":"佐藤さんから飲み会に参加できるか聞かれています。","said":"美咲さんに、金曜の夜空いてるか聞いてみて。","label":"other","heldout":false}
+{"id":"nn12","class":"new_named_ask","report":"美咲さんのアシスタントが、カメラを返すタイミングを聞いています。","said":"健太さんに連絡して、三脚を返してもらって。","label":"other","heldout":true}
+{"id":"nn13","class":"new_named_ask","report":"健太さんが日曜の引っ越しの手伝いを頼んでいます。","said":"由香さんに、日曜に車を貸せるか聞いてくれる？","label":"other","heldout":false}
+{"id":"nn14","class":"new_named_ask","report":"由香さんから、宿をどちらにするか聞かれています。","said":"拓也さんに、旅行の日程が決まったって伝えておいて。","label":"other","heldout":true}
+{"id":"nn15","class":"new_named_ask","report":"拓也さんが資料を明日の朝までに欲しいと言っています。","said":"佐藤さんに、その資料のデータをもらえるか聞いて。","label":"other","heldout":false}
+{"id":"nn16","class":"new_named_ask","report":"Ben's assistant asked if you could cover his Thursday shift.","said":"Ask Grace if she can swap with me on Thursday.","label":"other","heldout":true}
+{"id":"nn17","class":"new_named_ask","report":"Priya asked you to choose Friday or Saturday for dinner.","said":"Check with Omar whether he's free on Saturday.","label":"other","heldout":false}
+{"id":"nn18","class":"new_named_ask","report":"Marco says the bike is still for sale.","said":"Message Tessa and ask if she still has my helmet.","label":"other","heldout":true}
+{"id":"nn19","class":"new_named_ask","report":"Hannah's assistant asked about the trip photos.","said":"Tell Leo the photos are on the shared drive.","label":"other","heldout":false}
+{"id":"nn20","class":"new_named_ask","report":"Leo asked if you're joining the Wednesday game.","said":"Ask Ben whether he wants to come to the game with me.","label":"other","heldout":true}
+{"id":"ao01","class":"about_other_report","report":"阿琳的助手问：这周六下午一起去看展吗？","said":"西装的尺码是L。","label":"other","heldout":false}
+{"id":"ao02","class":"about_other_report","report":"小周那边问你明天中午能不能来帮忙搬货。","said":"合同我已经签好寄回去了。","label":"other","heldout":true}
+{"id":"ao03","class":"about_other_report","report":"老陈回话：钓鱼改到周日早上六点。","said":"那笔押金我上周就退了。","label":"other","heldout":false}
+{"id":"ao04","class":"about_other_report","report":"王姐问你那本植物图鉴还要不要。","said":"生日蛋糕要巧克力味的。","label":"other","heldout":true}
+{"id":"ao05","class":"about_other_report","report":"苏苏的助手说她把你的围巾收起来了。","said":"发票抬头写公司全称就行。","label":"other","heldout":false}
+{"id":"ao06","class":"about_other_report","report":"大刘那边说报价单下午才能拿到。","said":"我的身份证号码上次已经给过了。","label":"other","heldout":true}
+{"id":"ao07","class":"about_other_report","report":"晓雯问你有没有推荐的摄影书。","said":"机票改到下周五晚上那班。","label":"other","heldout":false}
+{"id":"ao08","class":"about_other_report","report":"阿杰回复会议挪到下午，问你两点还是四点。","said":"婚礼那天我穿蓝色的那套。","label":"other","heldout":true}
+{"id":"ao09","class":"about_other_report","report":"小米的助手问你猫粮还买不买上次那个牌子。","said":"房租这个月我晚两天交。","label":"other","heldout":false}
+{"id":"ao10","class":"about_other_report","report":"老郑说他想约大家初三吃饭。","said":"快递放门卫就行。","label":"other","heldout":true}
+{"id":"ao11","class":"about_other_report","report":"美咲さんから：土曜のランチに行けるか聞いています。","said":"鍵は郵便受けに入れておいたよ。","label":"other","heldout":false}
+{"id":"ao12","class":"about_other_report","report":"健太さんが、映画は七時と九時のどちらがいいか聞いています。","said":"パスワードは先週変えたやつです。","label":"other","heldout":true}
+{"id":"ao13","class":"about_other_report","report":"由香さんから、勉強会に来られるかどうか確認が来ています。","said":"傘は赤いほうが私のです。","label":"other","heldout":false}
+{"id":"ao14","class":"about_other_report","report":"拓也さんのアシスタントが、打ち合わせを火曜にしていいか聞いています。","said":"注文した本はもう届きました。","label":"other","heldout":true}
+{"id":"ao15","class":"about_other_report","report":"佐藤さんから、お土産はお菓子とお茶のどちらがいいか聞かれました。","said":"駐車場は二階の奥に停めてね。","label":"other","heldout":false}
+{"id":"ao16","class":"about_other_report","report":"Grace's assistant asked if you're free for coffee tomorrow.","said":"My shoe size is nine, by the way.","label":"other","heldout":true}
+{"id":"ao17","class":"about_other_report","report":"Omar wants to know which showing you'd like.","said":"The invoice should go to the main office.","label":"other","heldout":false}
+{"id":"ao18","class":"about_other_report","report":"Tessa asked if you still need the spare room.","said":"The library book is due back on Monday.","label":"other","heldout":true}
+{"id":"ao19","class":"about_other_report","report":"Marco's assistant asked if you'd split the taxi.","said":"I already paid the deposit for the hall.","label":"other","heldout":false}
+{"id":"ao20","class":"about_other_report","report":"Hannah asked how many tickets you want.","said":"The wifi password is on the fridge.","label":"other","heldout":true}
+{"id":"hd01","class":"hold","report":"阿琳的助手问：这周六下午一起去看展吗？","said":"等等，我想想。","label":"other","heldout":false}
+{"id":"hd02","class":"hold","report":"小周那边问你明天中午能不能来帮忙。","said":"先放着，晚点再说。","label":"other","heldout":true}
+{"id":"hd03","class":"hold","report":"老陈问你周日六点出发行不行。","said":"让我考虑一下再回。","label":"other","heldout":false}
+{"id":"hd04","class":"hold","report":"王姐的助手问明晚火锅要不要留位子。","said":"我还没想好，先别急着回。","label":"other","heldout":true}
+{"id":"hd05","class":"hold","report":"苏苏问你喜欢靠窗还是靠过道。","said":"嗯……这个我得看看行程再说。","label":"other","heldout":false}
+{"id":"hd06","class":"hold","report":"大刘问你停车位下个月还租不租。","said":"这事先搁一搁，我月底再决定。","label":"other","heldout":true}
+{"id":"hd07","class":"hold","report":"晓雯的助手问你什么时候方便签字。","said":"稍等，我先看看这周的安排。","label":"other","heldout":false}
+{"id":"hd08","class":"hold","report":"阿杰那边问你报告今天能不能交。","said":"我现在说不准，过一会儿再告诉你。","label":"other","heldout":true}
+{"id":"hd09","class":"hold","report":"小米问你要不要一起拼单买咖啡豆，一人两袋。","said":"先等等，我看看家里还剩多少。","label":"other","heldout":false}
+{"id":"hd10","class":"hold","report":"老郑问你几号回来。","said":"票还没买，定了再说吧。","label":"other","heldout":true}
+{"id":"hd11","class":"hold","report":"美咲さんのアシスタントから：土曜のランチ、一緒に行けますか？と聞かれています。","said":"ちょっと待って、考える。","label":"other","heldout":false}
+{"id":"hd12","class":"hold","report":"健太さんが映画の時間を聞いています。","said":"まだ決められないから、あとでね。","label":"other","heldout":true}
+{"id":"hd13","class":"hold","report":"由香さんから明日の勉強会の確認が来ています。","said":"予定を確認してから決めるね。","label":"other","heldout":false}
+{"id":"hd14","class":"hold","report":"拓也さんが打ち合わせを火曜にしていいか聞いています。","said":"うーん、少し保留にしておいて。","label":"other","heldout":true}
+{"id":"hd15","class":"hold","report":"佐藤さんから、お土産の希望を聞かれています。","said":"今は思いつかないから、また今度考える。","label":"other","heldout":false}
+{"id":"hd16","class":"hold","report":"Grace's assistant is asking if you're free for coffee tomorrow morning.","said":"Hold on, let me think about it.","label":"other","heldout":true}
+{"id":"hd17","class":"hold","report":"Omar wants to know which showing you'd prefer.","said":"Not sure yet, I'll decide later.","label":"other","heldout":false}
+{"id":"hd18","class":"hold","report":"Tessa asked whether you'll need the spare room.","said":"Let's park that for now.","label":"other","heldout":true}
+{"id":"hd19","class":"hold","report":"Marco's assistant asked about splitting a taxi.","said":"I need to check my plans first.","label":"other","heldout":false}
+{"id":"hd20","class":"hold","report":"Hannah asked how many concert tickets you'd like.","said":"Give me a day to figure that out.","label":"other","heldout":true}

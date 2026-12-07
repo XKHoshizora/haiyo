@@ -25,6 +25,10 @@ import { signUp } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
+import { pinMilestone1 } from "./helpers/errands.ts";
+
+// I3's flip: milestone 1's suite, written against the constants as shipped then — pinned to the clamp for this file (helpers/errands.ts).
+pinMilestone1();
 
 /**
  * Errands, lane A, A2 (docs/design/2026-11-28-errands-plan.md; X5): errands' judge calls, counted in their own table and in the site's
@@ -91,10 +95,15 @@ describe("intent", () => {
     expect(await siteCalls()).toBe(3);
   });
 
-  test("the state is { said, who }: A's words unmarked and verbatim, and the typed text of the key asked about; ONE choice question, INTENT's eight options", async () => {
+  test("the state is { said, who, others } (J3b, reading c): A's words unmarked and verbatim, the typed text of the key asked about, the other keys as given; ONE choice question, INTENT's eight options", async () => {
     judge.answer(() => ({ intent: intentIs(0.9) }));
     await intent(deps(), owner, TEXT, WHO);
-    expect(judge.calls[0]!.state).toBe(JSON.stringify({ said: TEXT, who: "阿默" }));
+    // No other key given: others is [].
+    expect(judge.calls[0]!.state).toBe(JSON.stringify({ said: TEXT, who: "阿默", others: [] }));
+    await intent(deps(), owner, TEXT, WHO, { others: ["小林"] });
+    expect(judge.calls[1]!.state).toBe(JSON.stringify({ said: TEXT, who: "阿默", others: ["小林"] }));
+    judge.calls.splice(0);
+    await intent(deps(), owner, TEXT, WHO);
     expect(judge.calls[0]!.questions).toEqual([{ key: "intent", type: "choice", instructions: INTENT, options: INTENT_QUESTION.options }]);
     expect(Object.keys(judge.calls[0]!.questions[0]!.type === "choice" ? judge.calls[0]!.questions[0]!.options : {})).toEqual([
       "ask_contact",
@@ -108,7 +117,7 @@ describe("intent", () => {
     ]);
     // The owner's own 【】 stays as typed: nothing is marked any more.
     await intent(deps(), owner, "【小林】让阿默去", "阿默");
-    expect(JSON.parse(judge.calls[1]!.state)).toEqual({ said: "【小林】让阿默去", who: "阿默" });
+    expect(JSON.parse(judge.calls[1]!.state)).toEqual({ said: "【小林】让阿默去", who: "阿默", others: [] });
   });
 
   test("a failed, cut-off or malformed choice answer is no answer: unavailable, never a pass nor a no", async () => {
@@ -162,7 +171,8 @@ describe("intent", () => {
   test("errands' share of the site's day reached (by any owners): unavailable, nothing sent", async () => {
     judge.answer(() => ({ intent: intentIs(0.9) }));
     const other = (await signUp(app, `judgeother${++names}`)).id;
-    await seedErrands(other, 0.2 * JUDGE.dailyLimit - 1);
+    // (The share as configured — `ERRANDS.judgeShare`, 0.3 since I3's flip, 0.2 before.)
+    await seedErrands(other, app.deps.config.errands.judgeShare * JUDGE.dailyLimit - 1);
     expect(await intent(deps(), owner, TEXT, WHO)).toBe("yes");
     expect(await intent(deps(), owner, TEXT, WHO)).toBe("unavailable");
     expect(judge.calls).toHaveLength(1);

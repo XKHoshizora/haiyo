@@ -290,7 +290,7 @@ describe("the vault rule", () => {
     judge.answer(answers(by));
     await pass("让阿默去商量一下");
     expect(await listed()).toEqual({ 第2件事: "related", 第3件事: "related", 第4件事: "related", 第5件事: "related", 第6件事: "related" });
-    expect((await db.query("select kind, code, n from errand_deliveries where errand_id = $1 and kind = 'vault'", [errand.id])).rows).toEqual([
+    expect((await db.query("select kind, code, n::int as n from errand_deliveries where errand_id = $1 and kind = 'vault'", [errand.id])).rows).toEqual([
       { kind: "vault", code: "", n: 0 },
     ]);
   });

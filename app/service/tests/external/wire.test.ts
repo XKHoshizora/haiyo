@@ -62,7 +62,7 @@ interface Ext {
   conversationId: string;
   connectionId: string;
 }
-/** An external Agent of `owner`'s as migration 086 records one (producer `external`, no model, its connection and its `external_agents` row). */
+/** An external Agent of `owner`'s as migration 103 records one (producer `external`, no model, its connection and its `external_agents` row). */
 async function external(owner: Actor, name: string, o: { product?: Product; processor?: string | null; billing?: "key" | "subscription" } = {}): Promise<Ext> {
   const made = (await mustCreateAgent(app, owner, { handle: `wx${tag()}`, name })) as { id: string; conversationId: string };
   await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [made.id]);

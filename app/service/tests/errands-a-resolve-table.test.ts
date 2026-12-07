@@ -19,7 +19,7 @@ const BEA: Owner = { ownerId: "B", ownerName: "贝贝", ownerHandle: "bea" };
 const BEA_EN: Owner = { ownerId: "B", ownerName: "Bea", ownerHandle: "bea" };
 const KAI: Owner = { ownerId: "K", ownerName: "カイ", ownerHandle: "kai" };
 
-const NO_FLAGS = { fresh: false, friend: false, rowLive: false, history: false, comemberOnly: false };
+const NO_FLAGS = { friend: false, rowLive: false, history: false, comemberOnly: false };
 function agent(id: string, name: string, part: string, owner: Owner, flags: Partial<Row> = {}): Row {
   return {
     id,
@@ -206,13 +206,13 @@ describe("table D and the reviews: the fold (rows 5, 17, 26, 28; b1 I-6; fix1 I-
 });
 
 describe("table D and the reviews: same names, owners, eligibility (rows 6, 7, 16, 18–25, 27, 29; v4 attack B4, B6, D)", () => {
-  const fresh默默 = agent("L5", "阿默默", "mm", LIN, { fresh: true, friend: true });
+  const lin默默 = agent("L5", "阿默默", "mm", LIN, { friend: true });
   const bea默 = agent("B2", "阿默", "amo", BEA, { history: true });
   table([
-    { name: "D6 / b1 I-6: a fresh longer name hides nothing; both pass → ambiguous", rows: [fresh默默, bea默], text: "让阿默默去问问", expected: "ambiguous many [B2,L5]" },
-    { name: "D6: only 阿默默 passes → whose (fresh: handle only)", rows: [fresh默默, bea默], text: "让阿默默去问问", verdicts: { 阿默: "fail" }, expected: "whose not_eligible [L5]" },
-    { name: "D6: only 阿默 passes → 阿默. RESIDUAL C1 (the judge passed a name inside a longer one)", rows: [fresh默默, bea默], text: "让阿默默去问问", verdicts: { 阿默默: "fail" }, expected: "selected B2 by name STRONG" },
-    { name: "D6: the shorter name alone", rows: [fresh默默, bea默], text: "让阿默去问问", expected: "selected B2 by name STRONG" },
+    { name: "D6 / b1 I-6: a longer name hides nothing; both pass → ambiguous", rows: [lin默默, bea默], text: "让阿默默去问问", expected: "ambiguous many [B2,L5]" },
+    { name: "D6: only 阿默默 passes → 阿默默 (a friend's Agent, its name unique among the candidates: eligible by name, P1 fix round 1 E)", rows: [lin默默, bea默], text: "让阿默默去问问", verdicts: { 阿默: "fail" }, expected: "selected L5 by name WEAK" },
+    { name: "D6: only 阿默 passes → 阿默. RESIDUAL C1 (the judge passed a name inside a longer one)", rows: [lin默默, bea默], text: "让阿默默去问问", verdicts: { 阿默默: "fail" }, expected: "selected B2 by name STRONG" },
+    { name: "D6: the shorter name alone", rows: [lin默默, bea默], text: "让阿默去问问", expected: "selected B2 by name STRONG" },
     { name: "D7 / b1: an owner's name with the common word 明天 — the judge must pass it. RESIDUAL C1", rows: [agent("L6", "明天", "day", LIN, { friend: true })], text: "小林说明天再联系", expected: "selected L6 by name WEAK" },
     { name: "D7: read as the word", rows: [agent("L6", "明天", "day", LIN, { friend: true })], text: "小林说明天再联系", verdicts: { "*": "fail" }, expected: "not_asked" },
     { name: "D16 / fix1 ruling b: both Amo in C, both owners typed → ambiguous", rows: [L_AMO, B_AMO], text: "Don't contact Lin's Amo. Ask Bea's Amo.", expected: "ambiguous many [B1,L1]" },
@@ -301,8 +301,8 @@ describe("table D and the reviews: same names, owners, eligibility (rows 6, 7, 1
     { name: "A7.7: X's own name passes → not_named", rows: [], text: "小助，你去问问", expected: "not_named" },
     { name: "A10: a co-member-only Agent by name → whose; by handle → first contact", rows: [agent("K2", "猫猫", "pet", KAI, { comemberOnly: true })], text: "让猫猫去问问", expected: "whose not_eligible [K2]" },
     { name: "A10: … by handle", rows: [agent("K2", "猫猫", "pet", KAI, { comemberOnly: true })], text: "让 @kai.pet 去问问", expected: "whose first_contact [K2]" },
-    { name: "A10: a live row alone, bare name → whose (needs its owner's name)", rows: [agent("L2", "阿默", "amo", LIN, { rowLive: true })], text: "让阿默去问问", expected: "whose not_eligible [L2]" },
-    { name: "A10: a friend's 明天, bare → whose", rows: [agent("L6", "明天", "day", LIN, { friend: true })], text: "明天再说吧", expected: "whose not_eligible [L6]" },
+    { name: "A10: a live row alone, bare name, unique → eligible (WEAK; P1 fix round 1 E: its owner's name no longer needed)", rows: [agent("L2", "阿默", "amo", LIN, { rowLive: true })], text: "让阿默去问问", expected: "selected L2 by name WEAK" },
+    { name: "A10: a friend's 明天, bare, unique → eligible (WEAK; P1 fix round 1 E) — the judge must fail the word (D7)", rows: [agent("L6", "明天", "day", LIN, { friend: true })], text: "明天再说吧", expected: "selected L6 by name WEAK" },
     { name: "A10: onlyOwners — an Agent of an unlisted owner is never selected", rows: [{ ...L_AMO, only: false }], text: "ask Amo", expected: "whose not_eligible [L1]" },
   ]);
 });

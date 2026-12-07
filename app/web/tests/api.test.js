@@ -94,6 +94,14 @@ const table = [
   ["patchProvider", () => routes.patchProvider(ID, { name: "q" }), "PATCH", `/api/providers/${ID}`, { name: "q" }],
   ["deleteProvider", () => routes.deleteProvider(ID), "DELETE", `/api/providers/${ID}`, undefined],
   ["testProvider", () => routes.testProvider(ID), "POST", `/api/providers/${ID}/test`, undefined],
+  ["testProvider (model)", () => routes.testProvider(ID, "gpt-x"), "POST", `/api/providers/${ID}/test`, { model: "gpt-x" }],
+  // One provider, several interfaces (design 2026-12-04 §10): the test through one interface, the two detections.
+  ["testProvider (interface)", () => routes.testProvider(ID, undefined, "anthropic"), "POST", `/api/providers/${ID}/test`, { protocol: "anthropic" }],
+  ["testProvider (model, interface)", () => routes.testProvider(ID, "gpt-x", "openai_chat"), "POST", `/api/providers/${ID}/test`, { model: "gpt-x", protocol: "openai_chat" }],
+  ["createProvider (interfaces)", () => routes.createProvider({ name: "p", baseUrl: "https://r.example", apiKey: "k-12345678", interfaces: ["openai_chat", "anthropic"] }), "POST", "/api/providers", { name: "p", baseUrl: "https://r.example", apiKey: "k-12345678", interfaces: ["openai_chat", "anthropic"] }],
+  ["detectInterfaces", () => routes.detectInterfaces({ baseUrl: "https://r.example", apiKey: "k-12345678" }), "POST", "/api/providers/detect", { baseUrl: "https://r.example", apiKey: "k-12345678" }],
+  ["detectProviderInterfaces", () => routes.detectProviderInterfaces(ID, { baseUrl: "https://r.example/v2" }), "POST", `/api/providers/${ID}/detect`, { baseUrl: "https://r.example/v2" }],
+  ["detectProviderInterfaces (as saved)", () => routes.detectProviderInterfaces(ID), "POST", `/api/providers/${ID}/detect`, undefined],
   ["listProviderModels", () => routes.listProviderModels(ID), "POST", `/api/providers/${ID}/models/list`, undefined],
   ["getUsage", () => routes.getUsage(), "GET", "/api/usage", undefined],
   ["getModels", () => routes.getModels(), "GET", "/api/models", undefined],
@@ -201,6 +209,30 @@ describe("ApiError mapping", () => {
     expect(plain.agents).toBeNull();
   });
 
+  it("keeps route_change's changes (design 2026-12-04 §6): only well-formed entries, each Agent as {id, name}, a destination or null", async () => {
+    const from = { protocol: "anthropic", origin: "https://relay.example" };
+    const to = { protocol: "openai_chat", origin: "https://relay.example" };
+    fetchMock.mockResolvedValueOnce(
+      reply(409, {
+        error: "route_change",
+        changes: [
+          { model: "gpt-6-sol", agents: [{ id: ID, name: "Sol", extra: 1 }, { id: 7 }], from, to: { ...to, extra: true } },
+          { model: "gone", agents: [{ id: ID2, name: "Two" }], from, to: null },
+          { model: 5, agents: [] },
+          "x",
+        ],
+      }),
+    );
+    const err = await request("PATCH", `/api/providers/${ID}`, {}).catch((e) => e);
+    expect(err).toMatchObject({ status: 409, code: "route_change" });
+    expect(err.changes).toEqual([
+      { model: "gpt-6-sol", agents: [{ id: ID, name: "Sol" }], from, to },
+      { model: "gone", agents: [{ id: ID2, name: "Two" }], from, to: null },
+    ]);
+    fetchMock.mockResolvedValueOnce(reply(409, { error: "busy_run" }));
+    expect((await request("POST", "/api/x").catch((e) => e)).changes).toBeNull();
+  });
+
   it("maps a body without a reason, including busy", async () => {
     fetchMock.mockResolvedValue(reply(503, { error: "busy" }));
     await expect(request("GET", "/api/search")).rejects.toMatchObject({ status: 503, code: "busy", reason: null });
@@ -268,6 +300,56 @@ describe("the account a request is made for (T2 fix 3, S1)", () => {
     expect(fetchMock.mock.calls[5][1].headers["X-Account"]).toBeUndefined();
   });
 
+  it("task TZ: every request says this browser's IANA zone (X-Time-Zone), the gate's own reading too; none when the browser says none", async () => {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    await routes.getMe({ anyAccount: true });
+    setAccount("p-ann");
+    await routes.getSync();
+    await routes.uploadAgentAvatar(ID, new File(["png"], "a.png", { type: "image/png" }));
+    expect(fetchMock.mock.calls.map(([, init]) => init.headers["X-Time-Zone"])).toEqual([zone, zone, zone]);
+    // A browser in Tokyo, then one that moved to Los Angeles: the next request says the new zone.
+    for (const tz of ["Asia/Tokyo", "America/Los_Angeles"]) {
+      const spy = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ timeZone: tz });
+      await routes.getSync();
+      spy.mockRestore();
+      expect(fetchMock.mock.calls.at(-1)[1].headers["X-Time-Zone"]).toBe(tz);
+    }
+    const none = vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({});
+    await routes.getSync();
+    none.mockRestore();
+    expect(fetchMock.mock.calls.at(-1)[1].headers).not.toHaveProperty("X-Time-Zone");
+  });
+
+  it("task TZ: a page left open while its browser's zone changed tells the service the new zone (GET /api/me) before its next write — so the reply that write may start is in it; once, and never before a read", async () => {
+    const at = (tz) => vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ timeZone: tz });
+    setAccount("p-ann");
+    let spy = at("Asia/Tokyo");
+    await routes.getSync();
+    spy.mockRestore();
+    // Landed in Los Angeles, the page still open: a read goes as it is; the next message is preceded by the start call that keeps the zone.
+    spy = at("America/Los_Angeles");
+    await routes.listMessages(ID);
+    await routes.sendMessage(ID, { text: "到了", clientTxn: "tx_tz1" });
+    await routes.sendMessage(ID, { text: "还在", clientTxn: "tx_tz2" });
+    spy.mockRestore();
+    const sent = fetchMock.mock.calls.map(([path, init]) => `${init.method} ${path} ${init.headers["X-Time-Zone"]}`);
+    expect(sent).toEqual([
+      "GET /api/sync Asia/Tokyo",
+      `GET /api/conversations/${ID}/messages America/Los_Angeles`,
+      "GET /api/me America/Los_Angeles",
+      `POST /api/conversations/${ID}/messages America/Los_Angeles`,
+      `POST /api/conversations/${ID}/messages America/Los_Angeles`,
+    ]);
+    // A page that never made a start call (nothing told yet), or another account's page: nothing before its writes.
+    setAccount("p-bob");
+    fetchMock.mockClear();
+    spy = at("Europe/Paris");
+    await routes.sendMessage(ID, { text: "hi", clientTxn: "tx_tz3" });
+    spy.mockRestore();
+    setAccount(null);
+    expect(fetchMock.mock.calls.map(([path, init]) => `${init.method} ${path}`)).toEqual([`POST /api/conversations/${ID}/messages`]);
+  });
+
   it("an answer for another account (409 account_changed) reaches the handler and never settles: nothing of it is returned, no error either", async () => {
     const handler = vi.fn();
     setAccount("p-ann");
@@ -328,7 +410,8 @@ describe("uploadAttachment (XMLHttpRequest)", () => {
     const sent = routes.uploadAttachment(ID, pick(), { onProgress });
     const [xhr] = xhrs;
     expect(xhr).toMatchObject({ method: "POST", url: `/api/conversations/${ID}/attachments` });
-    expect(xhr.headers).toEqual({ Accept: "application/json" });
+    // And this browser's zone (task TZ), as on every request.
+    expect(xhr.headers).toEqual({ Accept: "application/json", "X-Time-Zone": Intl.DateTimeFormat().resolvedOptions().timeZone });
     expect(xhr.body).toBeInstanceOf(FormData);
     expect([...xhr.body.keys()]).toEqual(["file"]);
     expect(xhr.body.get("file").name).toBe("报告.pdf");

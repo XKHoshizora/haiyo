@@ -3,7 +3,7 @@ import { canReply, parseStanding, type ExternalStanding } from "./authority.ts";
 
 /**
  * External Agents (design 2026-12-01 revision 4, §0 sentence 1, §2.1, §2.2; task S1): what KIND of Agent a row is, and what the rest of
- * the site reads of it. An external Agent is an ordinary Agent whose `agents.producer` is `external` (migration 086): its owner's own
+ * the site reads of it. An external Agent is an ordinary Agent whose `agents.producer` is `external` (migration 103): its owner's own
  * product produces its replies, so the site's worker never claims its runs (agents/port-impl.ts `claimNext`), recovery and the stale-run
  * sweep pass them by (their outcomes are the External hub's, S2), and it has no model of its own (`agents_external_no_model`).
  *
@@ -17,7 +17,7 @@ import { canReply, parseStanding, type ExternalStanding } from "./authority.ts";
 export const PRODUCERS = ["site", "external"] as const;
 export type Producer = (typeof PRODUCERS)[number];
 
-/** The products of §9, as `external_agents.product` names them (migration 086's check). */
+/** The products of §9, as `external_agents.product` names them (migration 103's check). */
 export const PRODUCTS = ["claude_code", "codex", "opencode", "antigravity", "deepseek_harness", "hermes", "dots", "grok", "muse"] as const;
 export type Product = (typeof PRODUCTS)[number];
 

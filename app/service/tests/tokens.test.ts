@@ -214,7 +214,7 @@ describe("one ruler", () => {
 });
 
 describe("the learned ratio", () => {
-  it("is keyed by the model: a site model by its id, a provider's model by the provider's row and the model's name — never an owner, a key or an address", () => {
+  it("is keyed by the model: a site model by its id, a provider's model by the provider's row, the interface it is called through and the model's name — never an owner, a key or an address", () => {
     const site = { source: "site", name: "fast", call: { protocol: "openai_chat" } } as const;
     expect(ratioKey(site)).toBe("site:fast");
     const provider = {
@@ -225,7 +225,7 @@ describe("the learned ratio", () => {
       ownerId: "owner-0001",
     } as const;
     const key = ratioKey(provider);
-    expect(key).toBe("provider:5b1c-provider-row:gpt-4o-mini");
+    expect(key).toBe("provider:5b1c-provider-row:openai_chat:gpt-4o-mini");
     for (const secret of ["owner-relay", "sk-owner-secret", "owner-0001", "https"]) expect(key).not.toContain(secret);
   });
 
@@ -569,7 +569,8 @@ describe("replies learn their model's ratio; what they are held at does not depe
       gateway.reply("好的。", { usage: { inputTokens: reported, outputTokens: 3 } });
       await app.agentWorker.runOnce();
       const run = await runOf(agent.conversationId);
-      const key = `provider:${provider.id}:same-model`;
+      // Keyed by the interface too (design 2026-12-04 §8): the provider's one, OpenAI Chat.
+      const key = `provider:${provider.id}:openai_chat:same-model`;
       expect(run.ratio_key).toBe(key);
       expect(run.input_estimate).toBeGreaterThanOrEqual(200);
       return { owner, agent, provider, key, sample: Math.min(2, Math.max(0.8, reported / run.input_estimate!)) };
@@ -623,12 +624,12 @@ describe("replies learn their model's ratio; what they are held at does not depe
     gateway.reply("<af-persona>You read with me.</af-persona>");
     expect((await draft()).status).toBe(200);
     expect(textsOf(lastCall())).toEqual([data]);
-    await db.query("insert into token_ratios (key, ratio, samples, updated_at) values ($1, 2, 5, now())", [`provider:${provider.id}:snug`]);
+    await db.query("insert into token_ratios (key, ratio, samples, updated_at) values ($1, 2, 5, now())", [`provider:${provider.id}:openai_chat:snug`]);
     const calls = gateway.calls.length;
     expect(await draft()).toEqual({ status: 400, json: { error: "context_too_small" } });
     expect(gateway.calls.length).toBe(calls);
     // A ratio below 1 is planned at 1.
-    await db.query("update token_ratios set ratio = 0.8 where key = $1", [`provider:${provider.id}:snug`]);
+    await db.query("update token_ratios set ratio = 0.8 where key = $1", [`provider:${provider.id}:openai_chat:snug`]);
     gateway.reply("<af-persona>You read with me.</af-persona>");
     expect((await draft()).status).toBe(200);
   });

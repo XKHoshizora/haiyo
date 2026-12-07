@@ -234,9 +234,12 @@ describe("reading and editing", () => {
 
 describe("model and reasoning", () => {
   const providerWith = async (ownerId: string, models: unknown[], name = "mine") => {
+    // One interface, OpenAI Chat, at https://api.example.test/v1 (migration 085's shape: a main address and its interface).
     const { rows } = await db.query<{ id: string }>(
-      `insert into providers (owner_id, name, protocol, base_url, key_cipher, key_last4, models)
-       values ($1, $2, 'openai_chat', 'https://api.example.test/v1', '\\x00', 'abcd', $3::jsonb) returning id`,
+      `with p as (insert into providers (owner_id, name, base_url, key_cipher, key_last4, models)
+                  values ($1, $2, 'https://api.example.test', '\\x00', 'abcd', $3::jsonb) returning id),
+            e as (insert into provider_endpoints (provider_id, protocol) select id, 'openai_chat' from p)
+       select id from p`,
       [ownerId, name, JSON.stringify(models)],
     );
     return rows[0]!.id;

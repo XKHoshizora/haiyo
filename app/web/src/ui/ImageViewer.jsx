@@ -1,13 +1,13 @@
 // The image viewer: a picture of the conversation opened in the same window, built by hand. A dialog over a dark
 // backdrop; the picture fitted to the window; a bar with who sent it, when and its file name, and the buttons (close,
-// download, open the original in a new tab); the conversation's other pictures one step away (keys, buttons, a swipe);
-// zoom by wheel, pinch, double click or tap, and `+` `-` `0`. Its pieces: the arithmetic is ui/imageZoom.js, the
+// download — and for an Agent's picture whose original the vendor made is kept, 下载原图 —, open the original in a new tab);
+// the conversation's other pictures one step away (keys, buttons, a swipe); zoom by wheel, pinch, double click or tap, and `+` `-` `0`. Its pieces: the arithmetic is ui/imageZoom.js, the
 // dialog itself (inert page, focus, Esc) is the one modal layer of ui/layers.js; its history entry is the viewer key of state/appHistory.js.
 import React, { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "../data/store.jsx";
 import { senderName } from "../state/selectors.js";
-import { ChevronLeft, ChevronRight, Download, ExternalLink, ImageOff, RotateCw, X } from "../icons.js";
+import { ChevronLeft, ChevronRight, Download, ExternalLink, ImageDown, ImageOff, RotateCw, X } from "../icons.js";
 import { IconBtn, Btn } from "./primitives.jsx";
 import { useLayer } from "./layers.js";
 import { useVisualViewportBox } from "./visualViewport.js";
@@ -15,7 +15,10 @@ import { closeViewerEntry, dropViewerKey, openViewerEntry, stepViewerEntry, useV
 import { FIT, clampPan, keyZoom, swipeOf, toggleZoom, wheelFactor, zoomAt } from "./imageZoom.js";
 
 const ViewerContext = createContext(null);
-/** `() => void` that the list of a conversation gives: a picture that grew (it is measured when it has loaded) asks it to keep the newest message in view. */
+/**
+ * `(keep?) => boolean` that the list of a conversation gives (pages/ChatView.jsx `keepNewestInView`): a picture that grew (it is measured when it has
+ * loaded), or what the reader opened, asks it to keep the newest message in view — never so far that `keep` leaves; true when it follows the newest.
+ */
 export const GrowContext = createContext(null);
 const NOTHING = { open() {} };
 
@@ -32,11 +35,34 @@ const sizeOf = (stage, img) => ({ stage: { w: stage?.clientWidth ?? 0, h: stage?
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /**
+ * The pictures among `messages`, in message order, as the viewer steps through them: a picture message itself, the picture of an
+ * Agent's reply that carries one, and each picture of
+ * an album (kind `album`) as an entry of its own, `m{seq}:{i}` (`i` its place in the album), named by its file and its message's sender
+ * and time.
+ */
+export function viewerImages(messages) {
+  return messages.flatMap((m) => {
+    if (m.hidden) return [];
+    if (m.kind === "image") return m.src ? [m] : [];
+    // An Agent's reply that carries a picture (`picture`, data/viewmodel.js): one entry under the message's own id, named by its file
+    // (with the vendor's original, when one is kept: 下载原图).
+    if (m.kind === "text" && m.picture?.url) {
+      const original = m.picture.original ? { original: m.picture.original } : {};
+      return [{ id: m.id, kind: "image", from: m.from, at: m.at, atTitle: m.atTitle, createdAt: m.createdAt, src: m.picture.url, text: m.picture.name, ...original }];
+    }
+    if (m.kind !== "album") return [];
+    return m.attachments
+      .filter((a) => a.inline && a.url)
+      .map((a) => ({ id: `${m.id}:${a.index}`, kind: "image", from: m.from, at: m.at, atTitle: m.atTitle, createdAt: m.createdAt, src: a.url, text: a.name }));
+  });
+}
+
+/**
  * Wraps the part of the page that shows a conversation's messages: the pictures among `messages` (those loaded, in
- * message order) are what the viewer steps through. The viewer is drawn in `document.body`, outside any scroll box.
+ * message order; an album's each) are what the viewer steps through. The viewer is drawn in `document.body`, outside any scroll box.
  */
 export function ImageViewerProvider({ messages, children }) {
-  const images = useMemo(() => messages.filter((m) => m.kind === "image" && m.src && !m.hidden), [messages]);
+  const images = useMemo(() => viewerImages(messages), [messages]);
   // The open viewer is a key of the conversation's history entry (and one entry pushed with it): drawn from the entry, so Back
   // closes it and nothing else (state/appHistory.js). The opener node is only for the focus's return.
   const viewerId = useViewerId();
@@ -243,7 +269,13 @@ function Viewer({ images, index, opener, openedId, onShow, onClose }) {
           <a className="icon-btn viewer-btn" href={msg.src} download={msg.text} aria-label={`下载 ${msg.text}`} title="下载">
             <Download size={20} aria-hidden="true" />
           </a>
-          <a className="icon-btn viewer-btn" href={`${msg.src}/${encodeURIComponent(msg.text)}`} target="_blank" rel="noopener noreferrer" aria-label="在新标签页打开原图" title="在新标签页打开原图">
+          {/* The picture as the vendor made it (round 6): the browser's own download, as 下载's — only for a picture that has one. */}
+          {msg.original && (
+            <a className="icon-btn viewer-btn" href={msg.original.url} download={msg.original.name} aria-label="下载原图" title="下载原图">
+              <ImageDown size={20} aria-hidden="true" />
+            </a>
+          )}
+          <a className="icon-btn viewer-btn" href={`${msg.src}/${encodeURIComponent(msg.text)}`} target="_blank" rel="noopener noreferrer" aria-label="在新标签页打开大图" title="在新标签页打开大图">
             <ExternalLink size={20} aria-hidden="true" />
           </a>
           <IconBtn label="关闭" className="viewer-btn" data-autofocus="" onClick={onClose}>

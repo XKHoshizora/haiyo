@@ -86,7 +86,7 @@ export async function admitExternal(
   if (!run || run.agent_id !== agent.id || run.owner_id !== agent.ownerId || (run.status !== "queued" && run.status !== "running")) {
     throw new Error(`admitExternal: ${runId} is not an open run of ${agent.id}`);
   }
-  // S1 carried K2: what the site's records say the Agent is (`agents.producer`, migration 086), never only the standing the caller
+  // S1 carried K2: what the site's records say the Agent is (`agents.producer`, migration 103), never only the standing the caller
   // passes — an in-site Agent handed an external standing is refused.
   if (run.producer !== "external") throw new Error(`admitExternal: ${agent.id} is not an external Agent`);
   if (run.source !== null) throw new Error(`admitExternal: ${runId} is already admitted`);

@@ -150,10 +150,31 @@ async function ensureDatabase(pg) {
   }
 }
 
+/**
+ * A database an earlier run left with errands in it cannot be emptied row by row: what an errand has (runs, usage, reports, outbox rows)
+ * does not go with it, and migration 084 guards its report obligations against every other way out. Such a database's schema is dropped
+ * whole (no row trigger runs) and the migrations build it again. A new database, or one with no errands, is left as it is.
+ */
+async function dropLeftErrands(pg) {
+  const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
+  await client.connect();
+  try {
+    const { rows: db } = await client.query("select current_database() as name");
+    if (db[0].name !== E2E_DATABASE) throw new Error();
+    const { rows } = await client.query("select to_regclass('public.errands') is not null as there");
+    if (!rows[0].there || (await client.query("select 1 from errands limit 1")).rowCount === 0) return;
+    await client.query("drop schema public cascade");
+    await client.query("create schema public");
+  } finally {
+    await client.end();
+  }
+}
+
 /** Runs the migrations on the suite's database (E2E_DATABASE), then empties every table but the migrations' own (the extensions stay). */
 async function freshDatabase() {
   const pg = createRequire(path.join(SERVICE_DIR, "package.json"))("pg");
   await ensureDatabase(pg);
+  await dropLeftErrands(pg);
   runCli(["migrate"]);
   const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
   await client.connect();
@@ -163,7 +184,25 @@ async function freshDatabase() {
     const { rows } = await client.query(
       "select format('%I.%I', schemaname, tablename) as t from pg_tables where schemaname = 'public' and tablename <> 'pgmigrations'",
     );
-    if (rows.length > 0) await client.query(`truncate ${rows.map((r) => r.t).join(", ")} restart identity cascade`);
+    // Migration 084 refuses a TRUNCATE that reaches report obligations (errands' milestone 2): the errands go first, by DELETE — their
+    // obligations with them, by the errand's own cascade — and the emptied table then truncates with the rest.
+    if (rows.some((r) => r.t === "public.errands")) await client.query("delete from errands");
+    // Migration 092's insert-only tables (the back office's audit and its checkpoints) refuse a TRUNCATE by trigger: that one trigger is
+    // set aside around the truncate, inside its transaction (an `alter table … disable trigger` is transactional — nothing else sees it
+    // off), as the service tests' own clean-up does (tests/helpers/harness.ts, INSERT_ONLY).
+    const insertOnly = [["admin_audit", "admin_audit_insert_only_truncate"], ["admin_checkpoints", "admin_checkpoints_insert_only_truncate"]].filter(([t]) => rows.some((r) => r.t === `public.${t}`));
+    if (rows.length > 0) {
+      await client.query("begin");
+      try {
+        for (const [t, g] of insertOnly) await client.query(`alter table ${t} disable trigger ${g}`);
+        await client.query(`truncate ${rows.map((r) => r.t).join(", ")} restart identity cascade`);
+        for (const [t, g] of insertOnly) await client.query(`alter table ${t} enable trigger ${g}`);
+        await client.query("commit");
+      } catch (error) {
+        await client.query("rollback");
+        throw error;
+      }
+    }
   } finally {
     await client.end();
   }
@@ -171,11 +210,13 @@ async function freshDatabase() {
 
 /**
  * What a spec may set for the next start of the service (`restart(extra)`): small brakes (`TOOLS`: a reply's tool bounds, JSON),
- * `LEGAL` (the terms required: legal.spec.mjs runs with them on, every other spec with the default, off), and `SOCIAL` (the Agent
- * social switch: social.spec.mjs runs with it on, every other spec with the default, off), and `ERRANDS` (errands, on by default with
- * the measured thresholds: a spec sets it only to try a value other than the shipped one), nothing else.
+ * `LEGAL` (the terms required: legal.spec.mjs runs with them on, every other spec with the default, off), `SOCIAL` (the Agent
+ * social switch: social.spec.mjs runs with it on, every other spec with the default, off), `ERRANDS` (errands, on by default with
+ * the measured thresholds: a spec sets it only to try a value other than the shipped one), and `ATTACHMENTS_PER_MESSAGE` (albums'
+ * step-1 switch: albums.spec.mjs runs with `"10"` and restores `{}` in afterAll, every other spec runs with the shipped default,
+ * `1`), nothing else.
  */
-const ADJUSTABLE = new Set(["AGENT_CHAIN_LIMIT", "MEMORY", "TOOLS", "LEGAL", "SOCIAL", "ERRANDS"]);
+const ADJUSTABLE = new Set(["AGENT_CHAIN_LIMIT", "MEMORY", "TOOLS", "LEGAL", "SOCIAL", "ERRANDS", "ATTACHMENTS_PER_MESSAGE"]);
 
 /**
  * The service process. `start()` spawns it (same environment every time, plus what the last `restart(extra)` set) and

@@ -8,18 +8,44 @@ import type { Announced } from "../agents/runs.ts";
 export type Side = "initiator" | "target";
 export type ErrandState = "drafting" | "holding" | "open" | "done" | "ended";
 export type EndReason = "cancelled" | "withdrawn" | "private" | "expired" | "declined" | "unavailable" | "needs_approval";
-/** `too_long` (integration part 2): an opening's instruction the model's context could not hold whole. */
-export type EndCause = "asker_share" | "asker_turns" | "others_limit" | "paused" | "deleted" | "model" | "money" | "lost" | "switch" | "judge" | "too_long";
+/**
+ * `too_long` (integration part 2): an opening's instruction the model's context could not hold whole. `asker_turns` is no longer produced
+ * (`askerTurnsPerDay` removed by I3's flip); it stays for errands stored before it, read back (`errands.end_cause`) and shown on B's card.
+ */
+export type EndCause = "asker_share" | "asker_turns" | "others_limit" | "paused" | "deleted" | "model" | "money" | "lost" | "switch" | "judge" | "too_long"
+  // An errand to a person (migration 086, build notes N9, N10): P no longer reachable (reason `unavailable`), P's 不回答, no reply in time.
+  | "unreachable" | "declined" | "no_reply";
+/** What an errand's target is (migration 086): another Agent, or one of the owner's friends — a person, whose target owner is itself. */
+export type TargetKind = "agent" | "person";
 export type StoredOutcome = "started" | "extended" | "not_named" | "ambiguous" | "whose" | "not_asked" | "in_thread" | "needs_approval" | "declined" | "limit";
 export type ToolState = StoredOutcome | "unavailable" | "too_often" | "busy" | "not_now";
 export type Owed = "opening" | "rewrite" | "extension" | "step" | "answer" | "interim" | "final" | "late";
 export type ErrandStep = "opening" | "extension" | "step" | "answer" | "report";
 export type ReportKind = "interim" | "final" | "late";
 export type DeliveryKind = "card" | "received" | "vault" | "line" | "report";
+/**
+ * A line's code. Milestone 1's 13, then milestone 2's 14 (plan revision 3, §4; S0a): 27. conversations/system.ts `ERRAND_LINES` and the
+ * web's `errandCopy.js` say each one's sentence (app/web/tests/errand-copy.test.js compares the three lists).
+ */
 export type LineCode = "done" | "withdrawn" | "ended_self" | "ended_other" | "private" | "expired" | "declined" | "needs_approval"
-  | "unavailable_other" | "unavailable_self" | "too_long" | "said" | "asks_you";
+  | "unavailable_other" | "unavailable_self" | "too_long" | "said" | "asks_you"
+  | "provisional" | "provisional_b" | "fuse_turns" | "fuse_hours" | "done_b" | "ended_b" | "points_self" | "share_self" | "privacy_spent"
+  | "peer_stopped" | "stopped_b" | "no_summary" | "no_summary_b" | "late_spent"
+  // An errand to a person (P2, N9): the person could not be reached (no reason given) — A reads 「联系不上 {P}」.
+  | "unreachable"
+  // An errand to a person (P3, N10): the person pressed 不回答 — A reads 「{P} 没有回答。」.
+  | "declined_by_person"
+  // An errand to a person (P5, N10): no reply of the person's within the card's lifetime — A reads 「{P} 还没回复，这次已结束。」.
+  | "no_reply";
 
-/** The row, camel-cased column for column (ids as strings, timestamps as Date, bigints as number). */
+/** Why the far fuse stopped a thread (D3): its turns on either side, or its hours since it opened. */
+export type Fuse = "turns" | "hours";
+
+/**
+ * The row, camel-cased column for column (ids as strings, timestamps as Date, bigints as number). `initiatorOwed` / `targetOwed` are no
+ * columns since migration 084: each is the side's highest-ranked `errand_owed` row (store.ts `OWED_RANK`), null when it owes nothing — at
+ * milestone 1 a side never owes two things at once, so it is that side's one obligation, as the marker was.
+ */
 export interface ErrandRow { id: string; ownerId: string; initiatorId: string; targetId: string; targetOwnerId: string;
   ownConversationId: string; conversationId: string | null; strong: boolean; state: ErrandState; endReason: EndReason | null;
   endCause: EndCause | null; endSide: Side | null; endedBy: string | null; openingText: string | null; openingAttempt: 1 | 2;
@@ -27,7 +53,63 @@ export interface ErrandRow { id: string; ownerId: string; initiatorId: string; t
   initiatorTurns: number; targetTurns: number; initiatorSearches: number; targetSearches: number; initiatorReports: number;
   targetReports: number; initiatorLate: number; targetLate: number; extensions: number; waits: number; initiatorOwed: Owed | null;
   targetOwed: Owed | null; requeued: boolean; idleSince: Date | null; createdAt: Date; openedAt: Date | null; endedAt: Date | null;
-  listeningUntil: Date | null }
+  listeningUntil: Date | null;
+  /** The card version (084; was the `errand-version:` mark): rises with every change a card shows. */
+  version: number;
+  /** The four names the errand was asked with (084; was the `errand-names:` mark); all null for an errand written with none. */
+  names: { a: string; b: string; x: string; y: string } | null;
+  /** D2: consecutive unsure routing outcomes; D2's unanswered consultations a side. */
+  unsureRun: number; initiatorConsults: number; targetConsults: number;
+  /** D3: every counted act of a side (its Agent's posts, interims, extensions, its owner's messages in S). */
+  initiatorFuse: number; targetFuse: number;
+  /** D4: the side whose owner is being consulted now, if any. */
+  consulting: Side | null;
+  /** D3: the fuse that stopped the thread; D2: whether it settled provisionally. */
+  fuse: Fuse | null; provisional: boolean;
+  /** D12: S's last seq when the thread ended or settled; null before. */
+  endSeq: number | null;
+  /** Migration 086: an Agent's errand, or a person's (then `targetId` = `targetOwnerId` = P; store.ts `isPerson`). */
+  targetKind: TargetKind }
+
+/** One obligation of a side (`errand_owed`, 084): what it owes, at which revision, how far it is to cover, tried how often, refused when. */
+export interface OwedRow { errandId: string; side: Side; kind: Owed; revision: number; uptoSeq: number | null; tries: number;
+  refusedAt: Date | null; createdAt: Date }
+
+export type ExtensionState = "staged" | "passed" | "posted";
+/** An extension of an open thread (`errand_extensions`, 084; D9). */
+export interface ExtensionRow { errandId: string; revision: number; callSeqs: number[]; reportId: string | null; state: ExtensionState;
+  createdAt: Date }
+
+/** A change of the routing counters (D2, D3, D4), made in one statement (store.ts `countRoute`, and `claimTurn`'s `counters`). */
+export interface CounterChange {
+  /** `reset`: a confident outcome, an owner's message in S, an extension's post; `add`: one more unsure post. */
+  unsure?: "reset" | "add";
+  /** Per side: one more unanswered consultation (`add`), or answered by that side's owner (`reset`). */
+  consults?: Partial<Record<Side, "reset" | "add">>;
+  /** The side being consulted now (null: nobody); absent: unchanged. */
+  consulting?: Side | null;
+  /** One more counted act on that side's fuse. */
+  fuse?: Side;
+}
+
+/** The vault card (`errand_vault`) as milestone 2 sends it (D8): each note carries the version it was displayed at. S2 fills it. */
+export interface VaultCardWire {
+  notes: Array<{ kind: "owner" | "self"; id: string; version: string; text: string | null; answer: null | "unsaid" | "said" | "told" }>;
+  open: boolean;
+  version: number;
+}
+
+/** What A's card (`errand`) adds at milestone 2 (S2; W1 reads it). */
+export interface ErrandCardM2 { turns: { initiator: number; target: number }; nextSide: Side | null; consulting: Side | null;
+  provisional: boolean; fuse: Fuse | null; summary: "refused" | "running" | null }
+
+/** What B's card (`errand_received`) adds at milestone 2 (S2; W2 reads it). */
+export interface ReceivedCardM2 { asking: boolean; endReport: boolean; summary: "refused" | "running" | null }
+
+/** D2: a routing judgement's outcome (`errand_route`'s `outcome`). */
+export type RouteOutcome = "reply" | "owner" | "done" | "circles" | "unsure_low" | "unsure_failed" | "unsure_spent";
+/** J1 + J2's scores for one post, each from 0 to 1. */
+export interface RouteScores { reply: number; owner: number; done: number; circles: number; consults: number }
 
 /** What a run is of its errand, read from the run's own row. */
 export interface RunErrand { errandId: string; step: ErrandStep; report: ReportKind | null; side: Side; turn: number | null;

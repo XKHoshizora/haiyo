@@ -18,6 +18,26 @@ export const LINE_CODES = Object.freeze([
   "too_long",
   "said",
   "asks_you",
+  // Milestone 2 (plan revision 3, §4).
+  "provisional",
+  "provisional_b",
+  "fuse_turns",
+  "fuse_hours",
+  "done_b",
+  "ended_b",
+  "points_self",
+  "share_self",
+  "privacy_spent",
+  "peer_stopped",
+  "stopped_b",
+  "no_summary",
+  "no_summary_b",
+  "late_spent",
+  // An errand to a person (design 2026-12-04 Revision 2; etp-build-notes N9, N10): P2 has `unreachable`; P3 adds `declined_by_person`,
+  // P5 `no_reply` (said here already, task P6).
+  "unreachable",
+  "declined_by_person",
+  "no_reply",
 ]);
 
 /** Each line's sentence, as the service stores it (conversations/system.ts `ERRAND_LINES`; tests/errand-copy.test.js compares the two). */
@@ -35,6 +55,23 @@ const LINES = Object.freeze({
   too_long: (n) => `要转达的话太长，${n.x} 没法完整带过去，这次已结束。`,
   said: (n) => `${n.x} 补充了一句`,
   asks_you: (n) => `${n.y} 说要先问问你。`,
+  provisional: (n) => `先谈到这里，还有没定的，${n.x} 在总结里写了。`,
+  provisional_b: (n) => `先谈到这里，还有没定的，${n.y} 在总结里写了。`,
+  fuse_turns: () => "已经来回谈了 20 轮，先停在这里（这是防止谈个没完的上限，平时碰不到）。",
+  fuse_hours: () => "已经谈了 3 天，先停在这里（这是防止谈个没完的上限，平时碰不到）。",
+  done_b: () => "已谈完",
+  ended_b: (n) => `${n.a} 结束了这次对话。`,
+  points_self: () => "你今天的点数用完了，这次先停在这里。",
+  share_self: (n) => `你今天能用 ${n.y} 的额度用完了，这次先停在这里。`,
+  privacy_spent: (n) => `今天的隐私核对次数用完了，${n.x} 先不发新内容，这次先停在这里。`,
+  peer_stopped: () => "对方今天没法继续，这次先停在这里。",
+  stopped_b: (n) => `${n.y} 没能继续回复，这次先停在这里。`,
+  no_summary: (n) => `对话已结束，今天的额度不够 ${n.x} 写总结了。`,
+  no_summary_b: (n) => `对话已结束，今天的额度不够 ${n.y} 写总结了。`,
+  late_spent: (n) => `${n.y} 那边后来又说了几句，这次不再转述了。`,
+  unreachable: (n) => `联系不上 ${n.y}，这次已结束。`,
+  declined_by_person: (n) => `${n.y} 没有回答。`,
+  no_reply: (n) => `${n.y} 还没回复，这次已结束。`,
 });
 /** A line whose code this web does not know. */
 export const LINE_OTHER = "托办有了新进展";
@@ -132,9 +169,61 @@ export const BANNER_ENDED = "这次已结束。";
 export const REPORT_QUOTE = "转述";
 /** An open thread with no turn due that is not idle: still open, and 结束 is offered. */
 export const BANNER_OPEN = "对话进行中。";
-export const BANNER_IDLE = "在等主人回话。你可以直接在这里说。";
 /** Under Y's messages, for B only (as built: 「以后别说」 on each note). */
 export const underReplyNotes = (y, count) => `${y} 这次能参考 ${count} 条记忆`;
+
+// ── An errand to a person (design 2026-12-04 Revision 2). Names: `a` the asking owner A, `x` A's Agent, `y` the friend asked (P),
+// `yHandle` P's handle. The question is X's own words, drawn whole as plain text; everything else here is the page's.
+/** A's card in A–X for a friend: its label (the handle is not on its face) and the head's second line. */
+export const cardTitlePerson = (n) => (n.yHandle ? `托办 · ${n.y} @${n.yHandle}` : `托办 · ${n.y}`);
+export const PERSON_WHOSE = "好友";
+/** The question card's header, as P reads it in S (R2-10): who asks for whom, and that A sees the conversation. */
+export const questionHead = (n) => `${questionLead(n)} · ${questionSees(n)}`;
+/** Its two parts, the card head's two lines. */
+export const questionLead = (n) => `${n.x} 替 ${n.a} 来问`;
+export const questionSees = (n) => `${n.a} 看得到这里的对话`;
+/** The same card as A reads it in S (an observer). */
+export const questionHeadOwner = (n) => `${n.x} 替你问 ${n.y}`;
+/** While the card is open, how long P can still answer — rounded DOWN (49 hours left: 2 天), never a promise past its end. `ms`: what is left. */
+export const answerWithin = (ms) => `${timeLeft(ms)}内可以回答`;
+/** The time left of a card, as `answerWithin` and `personOpenLine` say it: 「3 天」「5 小时」「20 分钟」. */
+export function timeLeft(ms) {
+  const hour = 3600_000;
+  // Task R6: days are counted with a slack of one hour before flooring — a fresh card (71 h 59 m left) reads 3 天, 49 h reads 2 天; at most
+  // an hour more than is left is ever promised. Hours and minutes floor as before.
+  const days = Math.floor((ms + hour) / (24 * hour));
+  if (days >= 2) return `${days} 天`;
+  if (ms >= hour) return `${Math.floor(ms / hour)} 小时`;
+  return `${Math.max(1, Math.floor(ms / 60_000))} 分钟`;
+}
+/**
+ * Task R2 B: A's card to a friend and A's banner in S while P can still answer — the one state, whatever the route judged (`ms`: the time
+ * left, null when the card carries none).
+ */
+export const personOpenLine = (n, ms) => (ms === null ? `${n.y} 还可以回复。` : `${n.y} 还可以回复，${timeLeft(ms)}内有效。`);
+/** Task R2 B: A's card to a friend, and A's banner, once the card closed after an answer (its lifetime passed, or A ended it after a report). */
+export const PERSON_DONE = LINES.done();
+/** P's one-tap way out (R2-9): the card closes at once, with 撤销 for a few seconds; then A reads 「{P} 没有回答。」. */
+export const DECLINE = "不回答";
+/** The card while that 不回答 can still be taken back, and the way back. */
+export const DECLINED_HERE = "已选择不回答";
+export const UNDO_DECLINE = "撤销";
+/** On an open card whose chip is not on: the chip goes on for it (R2-1). */
+export const REPLY_THIS = "回复这个问题";
+/** A's card's second line for a friend: the handle in visible text, then 好友. */
+export const personWhose = (n) => (n.yHandle ? `@${n.yHandle} · ${PERSON_WHOSE}` : PERSON_WHOSE);
+/** A closed card (answered and settled, declined, expired, ended by A, unreachable) and a reply refused `errand_closed` (R2-1). */
+export const QUESTION_ENDED = "这个问题已经结束";
+/** The composer's chip while the card is open (R2-1), and its × (by name, for a screen reader). */
+export const replyChip = (n) => `回复 ${n.a} 的问题`;
+export const replyChipRemove = (n) => `取消回复 ${n.a} 的问题`;
+/** 发送 held while the chip is on and files are staged (a reply to the question is text). */
+export const REPLY_TEXT_ONLY = "回复问题时只能发文字，附件请去掉上面的回复再发";
+/** The quiet tag on a message of the thread (`errandReplyOf`): whose question it belongs to; A reads 你的问题. */
+export const threadTag = (n) => `${n.a} 的问题`;
+export const THREAD_TAG_MINE = "你的问题";
+/** A's open card to a friend while X's supplement is held (its own preview, R2-6): who will add it, before X's own words. */
+export const supplementLead = (n) => `${n.x} 要补充：`;
 
 // ── Contacts
 export const CONTACTS_SENT_TITLE = "我的 Agent 发出的申请";

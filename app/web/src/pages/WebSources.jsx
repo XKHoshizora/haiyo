@@ -7,7 +7,8 @@
 // its Markdown links show as plain text (Markdown.jsx). A long list opens at its first SOURCES_FIRST rows, with a row
 // that shows them all. What the reader chose for a reply (opened, all of them) is kept for the visit of its conversation
 // (`sourcesChoice`): a row taken away and shown again within it (a jump to an older message and back) is as it was left.
-import React, { useLayoutEffect, useRef } from "react";
+import React, { useContext, useLayoutEffect, useRef } from "react";
+import { GrowContext } from "../ui/ImageViewer.jsx";
 import { TextLink } from "../ui/primitives.jsx";
 import { withoutBidiControls } from "../ui/markdownRules.js";
 
@@ -44,9 +45,10 @@ export function forgetSourcesChoices(conversationId) {
 }
 
 /**
- * How far the chat scrolls down when a reply's pages are opened (0: not at all), from where things are on the screen
- * (`top` and `bottom` of the chat's scroller `view`, of the `toggle`, of the block's `first` row and of the `block`):
- * only when the first row is not in sight; then by what shows the whole block, but never so far that the button leaves.
+ * How far a chat scrolled up scrolls down when a reply's pages are opened (0: not at all), from where things are on the
+ * screen (`top` and `bottom` of the chat's scroller `view`, of the `toggle`, of the block's `first` row and of the
+ * `block`): only when the first row is not in sight; then by what shows the whole block, but never so far that the
+ * button leaves. (A chat at its newest message stays there instead: ReplyLookups.jsx.)
  */
 export function openingScroll({ view, toggle, first, block }) {
   if (first.bottom <= view.bottom) return 0;
@@ -72,16 +74,21 @@ export function citingOf(msg, onJump) {
  * `sources` (a view message's `webSources`: `[{n, shown, url, host, title}]`) as the list, or nothing when there are
  * none. More than SOURCES_FIRST + 1 rows and not `all`: the first SOURCES_FIRST and 显示全部 N 个, which asks for the rest
  * (`onAll`) and, once they are there, hands the keyboard the first of them (only then: a list shown again whole takes no
- * focus).
+ * focus) — in a chat at its newest message, which stays there as the list grows, never so far that that row leaves
+ * (GrowContext).
  */
 export function WebSources({ sources, all = false, onAll }) {
   const list = useRef(null);
   const asked = useRef(false);
+  const grew = useContext(GrowContext);
   const count = Array.isArray(sources) ? sources.length : 0;
   useLayoutEffect(() => {
     if (!all || !asked.current) return;
     asked.current = false;
-    list.current?.querySelectorAll("a")[SOURCES_FIRST]?.focus();
+    const first = list.current?.querySelectorAll("a")[SOURCES_FIRST];
+    if (!first) return;
+    grew?.(first);
+    first.focus();
   }, [all]);
   if (count === 0) return null;
   const bounded = !all && count > SOURCES_FIRST + 1;

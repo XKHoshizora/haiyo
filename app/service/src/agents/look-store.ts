@@ -1,0 +1,212 @@
+import { newBlobKey, isMissingBlob, type BlobStore } from "../attachments/blob.ts";
+import { discardBlob, holdBlob, releaseBlob, type BlobLog } from "../attachments/pending.ts";
+import { ReencodeRefused, reencodeImage } from "../attachments/reencode.ts";
+import { sniff } from "../attachments/sniff.ts";
+import type { Db, Queryable, Tx } from "../db.ts";
+import { AppError } from "../errors.ts";
+import { lookSeenSql } from "../social/reach.ts";
+
+/**
+ * The Agent's look (design docs/design/2026-12-07-agent-look.md; migration 089): one picture and one current description per Agent, in
+ * `agent_looks`. This module is its storage: the upload made into two clean files, the swap and the drop under the Agent's lock with the
+ * old files held for the sweep in the same transaction, the owner's view of the row, and which file a viewer may load. Logs carry ids
+ * and outcome codes only: never the description, never anything decoded from a picture.
+ */
+
+/** The most bytes an upload may have. */
+export const LOOK_MAX_BYTES = 8 * 1024 * 1024;
+/** The long side of each stored size, at most (never enlarged). */
+export const LOOK_SIZES = { full: 1536, card: 768 } as const;
+export type LookSize = keyof typeof LOOK_SIZES;
+// The far limit of a description is the persona's (agents/persona.ts PERSONA_MAX; owner's ruling 2026-12-07: no fixed short cap, text
+// over it refused at save with the persona's message, nothing cut). Migration 089's check says the same number
+// (tests/migration-089-agent-looks.test.ts holds the two together); the save (task L2) validates with the persona's own schema.
+/** The upload's types, from its bytes (never the declared type). */
+const LOOK_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const SNIFF_BYTES = 4100;
+/** The type every stored file has: the re-encode writes WebP. */
+export const LOOK_MIME = "image/webp";
+
+export type LookState = "none" | "private" | "shown";
+export type LookJob = "idle" | "queued" | "running" | "failed" | "no_model" | "no_budget";
+
+export interface LookRow {
+  agent_id: string;
+  revision: number;
+  state: LookState;
+  full_key: string | null;
+  card_key: string | null;
+  description: string;
+  description_source: "owner" | "writer" | null;
+  job: LookJob;
+  held: boolean;
+}
+
+/** What the owner's `agentView.look` says: null while there is no picture and no takedown hold. */
+export interface LookView {
+  revision: number;
+  state: LookState;
+  description: string;
+  source: "owner" | "writer" | null;
+  job: LookJob;
+  held: boolean;
+}
+
+export const lookViewOf = (r: LookRow | null | undefined): LookView | null =>
+  !r || (r.state === "none" && !r.held)
+    ? null
+    : { revision: r.revision, state: r.state, description: r.description, source: r.description_source, job: r.job, held: r.held };
+
+const COLUMNS = "agent_id, revision, state, full_key, card_key, description, description_source, job, held";
+
+/** The owner's view of each Agent's look, by Agent id (an Agent without one is missing from the map). */
+export async function lookViewsOf(q: Queryable, agentIds: string[]): Promise<Map<string, LookView>> {
+  if (agentIds.length === 0) return new Map();
+  const { rows } = await q.query<LookRow>(`select ${COLUMNS} from agent_looks where agent_id = any($1::uuid[])`, [agentIds]);
+  const out = new Map<string, LookView>();
+  for (const r of rows) {
+    const v = lookViewOf(r);
+    if (v) out.set(r.agent_id, v);
+  }
+  return out;
+}
+
+/** The two files an upload becomes. */
+export interface LookFiles {
+  full: Buffer;
+  card: Buffer;
+}
+
+/**
+ * Makes the upload into the two files (attachments/reencode.ts: the shared step): `full` from the upload, `card` from `full` (already
+ * clean). 400 `invalid_request` unless the bytes are PNG, JPEG, WebP or GIF that decode; 400 `image_too_large` over the pixel limit.
+ */
+export async function lookFilesOf(body: Buffer): Promise<LookFiles> {
+  const { mime } = await sniff(body.subarray(0, SNIFF_BYTES));
+  if (!LOOK_MIMES.has(mime)) throw new AppError(400, "invalid_request");
+  try {
+    const full = await reencodeImage(body, { longSide: LOOK_SIZES.full, format: "webp" });
+    const card = await reencodeImage(full.data, { longSide: LOOK_SIZES.card, format: "webp" });
+    return { full: full.data, card: card.data };
+  } catch (err) {
+    if (err instanceof ReencodeRefused) throw new AppError(400, err.code === "too_many_pixels" ? "image_too_large" : "invalid_request");
+    throw err;
+  }
+}
+
+/** The row of `agentId`, locked (none: null). */
+async function lockLook(t: Tx, agentId: string): Promise<LookRow | null> {
+  const { rows } = await t.query<LookRow>(`select ${COLUMNS} from agent_looks where agent_id = $1 for update`, [agentId]);
+  return rows[0] ?? null;
+}
+
+/** Holds the keys of `row`'s files in `pending_blobs`, in the caller's transaction; returns them. */
+async function holdFilesOf(t: Tx, row: LookRow | null): Promise<string[]> {
+  const keys = [row?.full_key, row?.card_key].filter((k): k is string => typeof k === "string");
+  for (const key of keys) await holdBlob(t, key);
+  return keys;
+}
+
+/**
+ * In the transaction that commits a new picture (the Agent locked by the caller): the next revision, the new files, `shown` (`private`
+ * while `held`), the description cleared (nothing superseded is kept) and the writer's job set to `job`. The previous files are held
+ * in `pending_blobs` in this transaction; their keys are returned, to be discarded after commit.
+ */
+export async function swapLook(t: Tx, agentId: string, keys: { full: string; card: string }, job: LookJob = "idle"): Promise<{ row: LookRow; previous: string[] }> {
+  const current = await lockLook(t, agentId);
+  const previous = await holdFilesOf(t, current);
+  const { rows } = await t.query<LookRow>(
+    `insert into agent_looks (agent_id, revision, state, full_key, card_key, description, description_source, job, job_lease_until, held, updated_at)
+     values ($1, 1, 'shown', $2, $3, '', null, $4, null, false, now())
+     on conflict (agent_id) do update set
+       revision = agent_looks.revision + 1,
+       state = case when agent_looks.held then 'private' else 'shown' end,
+       full_key = excluded.full_key, card_key = excluded.card_key,
+       description = '', description_source = null, job = excluded.job, job_lease_until = null, updated_at = now()
+     returning ${COLUMNS}`,
+    [agentId, keys.full, keys.card, job],
+  );
+  return { row: rows[0]!, previous };
+}
+
+/**
+ * Drops the look of `agentId` in the caller's transaction (the Agent locked by the caller): `none`, the next revision, no files, no
+ * text, the writer idle (a late result finds a stale revision). The files are held in `pending_blobs` in this transaction; their keys
+ * are returned, to be discarded after commit. Nothing to drop (no row, or `none` already): null, and nothing changes. The one way a
+ * look goes: removal by its owner, the Agent's deletion (`setAgentState`), and any future account erasure.
+ */
+export async function dropLook(t: Tx, agentId: string): Promise<string[] | null> {
+  const current = await lockLook(t, agentId);
+  if (!current || current.state === "none") return null;
+  const previous = await holdFilesOf(t, current);
+  await t.query(
+    `update agent_looks set revision = revision + 1, state = 'none', full_key = null, card_key = null, description = '', description_source = null,
+            job = 'idle', job_lease_until = null, updated_at = now()
+      where agent_id = $1`,
+    [agentId],
+  );
+  return previous;
+}
+
+/** Deletes held files nothing references any more (after the transaction that dropped them committed). Never throws. */
+export async function discardLookFiles(deps: { db: Queryable; blobs: BlobStore }, keys: readonly string[], log: BlobLog): Promise<void> {
+  for (const key of keys) await discardBlob(deps, key, log);
+}
+
+/**
+ * Stores `files` as the new look of an Agent: both written under holds committed first, then `swap` (in one transaction: it locks the
+ * Agent and refuses as it must, then `swapLook`) commits them and releases their holds, and the previous files are discarded after
+ * commit. On any failure the new files are discarded. Returns the row as committed.
+ */
+export async function storeLookFiles(
+  deps: { db: Db; blobs: BlobStore },
+  log: BlobLog,
+  files: LookFiles,
+  swap: (t: Tx, keys: { full: string; card: string }) => Promise<{ row: LookRow; previous: string[] }>,
+): Promise<LookRow> {
+  const keys = { full: newBlobKey("look"), card: newBlobKey("look") };
+  await holdBlob(deps.db, keys.full);
+  await holdBlob(deps.db, keys.card);
+  let done: { row: LookRow; previous: string[] };
+  try {
+    await deps.blobs.put(keys.full, files.full);
+    await deps.blobs.put(keys.card, files.card);
+    done = await deps.db.tx(async (t) => {
+      const swapped = await swap(t, keys);
+      await releaseBlob(t, keys.full);
+      await releaseBlob(t, keys.card);
+      return swapped;
+    });
+  } catch (err) {
+    await discardLookFiles(deps, [keys.full, keys.card], log);
+    throw err;
+  }
+  await discardLookFiles(deps, done.previous, log);
+  return done.row;
+}
+
+/**
+ * The key of the `size` file of Agent `agentId`'s look at revision `revision`, when `viewerId` may see it (`lookSeenSql`); null for
+ * every other case alike (no such Agent or look, another revision, not theirs to see).
+ */
+export async function lookFileFor(q: Queryable, o: { agentId: string; viewerId: string; size: LookSize; revision: number; socialOn: string }): Promise<string | null> {
+  const { rows } = await q.query<{ key: string }>(
+    `select case when $3::text = 'full' then lk.full_key else lk.card_key end as key
+       from agent_looks lk
+      where lk.agent_id = $1::uuid and lk.revision = $4::int and ${lookSeenSql({ look: "lk", viewer: "$2::uuid", socialOn: o.socialOn })}`,
+    [o.agentId, o.viewerId, o.size, o.revision],
+  );
+  return rows[0]?.key ?? null;
+}
+
+/** The bytes of a stored look file, or null when it is gone (dropped meanwhile). */
+export async function readLookFile(blobs: BlobStore, key: string): Promise<Buffer | null> {
+  try {
+    const chunks: Buffer[] = [];
+    for await (const c of (await blobs.get(key)) as AsyncIterable<Buffer>) chunks.push(c);
+    return Buffer.concat(chunks);
+  } catch (err) {
+    if (!isMissingBlob(err)) throw err;
+    return null;
+  }
+}

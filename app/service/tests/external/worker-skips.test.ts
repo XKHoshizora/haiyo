@@ -6,7 +6,7 @@ import { useApp } from "../helpers/harness.ts";
 
 /**
  * External Agents, task S1 (design 2026-12-01 revision 4, §1 The seam, §2.4): the site's worker never works on an external Agent's run —
- * its product produces the reply (S2's hub delivers it). `claimNext` never claims one (migration 086's frozen `agent_runs.producer`),
+ * its product produces the reply (S2's hub delivers it). `claimNext` never claims one (migration 103's frozen `agent_runs.producer`),
  * and start-up recovery and the stale-run sweep pass a running one by: its outcome is the hub's (lease, deadline), never "lost mid-call".
  * An in-site run beside it is claimed, recovered and swept exactly as before.
  */
@@ -15,7 +15,7 @@ let n = 0;
 const person = (): Promise<Actor> => signUp(app, `exws${++n}x${Math.floor(Math.random() * 1e6)}`);
 const silent = { error: () => {}, warn: () => {}, info: () => {} };
 
-/** An Agent of a new owner: in-site on a site model, or external as migration 086 records one (producer `external`, no model). */
+/** An Agent of a new owner: in-site on a site model, or external as migration 103 records one (producer `external`, no model). */
 async function agentOf(kind: "site" | "external"): Promise<{ owner: Actor; id: string; conversationId: string }> {
   const owner = await person();
   const a = (await mustCreateAgent(app, owner)) as { id: string; conversationId: string };

@@ -6,7 +6,7 @@ import { readRecord } from "../src/errands/askback.ts";
 import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { readErrand } from "../src/errands/store.ts";
 import { JudgeError } from "../src/judge/client.ts";
-import { befriend, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedJudge } from "./helpers/judge.ts";
@@ -127,10 +127,45 @@ describe("the ask tool over resolver v4", () => {
     expect(await lastRecord()).toMatchObject({ reason: "veto", asked: [], keys: [] });
     await reply(first.runId);
     // 「小林的阿默」 alone is an ordinary turn (read alone): a friend's Agent with its owner's name → started. Never over both turns.
+    // (P7b, errands to a person built: 小林 is A's friend, so the friend's name is judged too — P1's stated cost; judged no here, the
+    // Agent by `co` as before.)
+    judge.answer((state) => ({ intent: intentIs((JSON.parse(state) as { who: string }).who === "小林" ? 0.1 : 0.9) }));
     const second = await turn("小林的阿默");
-    expect(second.got.state).not.toBe("not_named");
-    expect(JSON.parse(judge.calls[0]!.state)).toEqual({ said: "小林的阿默", who: "阿默" });
+    expect(second.got.state).toBe("started");
+    // J3b: each judgement sees the other key as typed.
+    expect(judge.calls.map((c) => JSON.parse(c.state)).sort((p, q) => (p.who < q.who ? -1 : 1))).toEqual(
+      [
+        { said: "小林的阿默", who: "小林", others: ["阿默"] },
+        { said: "小林的阿默", who: "阿默", others: ["小林"] },
+      ].sort((p, q) => (p.who < q.who ? -1 : 1)),
+    );
     expect(y.id).toBeTruthy();
+  });
+
+  test("a rename holds nothing back (the 7-day rule removed, 2026-12-05): B renamed B's Agent a minute ago, A says 「小林的团团」 → by B's policy, needs_approval or started", async () => {
+    const y = await agentOf(b, "amo", "阿默");
+    await befriend(app, a, b);
+    await settle();
+    // B renames it through the real route (its writer sets name_changed_at), a minute before A asks.
+    expect((await api(app, b, "PATCH", `/api/agents/${y.id}`, { name: "团团" })).status).toBe(200);
+    await db.query("update principals set name_changed_at = now() - interval '1 minute' where id = $1", [y.id]);
+    // B's Agent set to 需要我同意 (an Agent's default since 083 is "my friends may use it"): needs_approval by policy — selected, never
+    // whose / not_named.
+    await db.query("update agents set contact_policy = 'ask' where principal_id = $1", [y.id]);
+    // (P7b, errands to a person built: 小林 is A's friend, and her name is judged too — P1's stated cost. Judged a request as well, both
+    // are named: ambiguous `several`, nothing asked of anyone.)
+    const both = (await turn("帮我让小林的团团问问周末去不去")).got;
+    expect([both.state, (both as { reason?: string }).reason]).toEqual(["ambiguous", "several"]);
+    expect(await count("agent_contacts")).toBe(0);
+    // Judged no for the friend's name: the Agent by `co`, as before.
+    judge.answer((state) => ({ intent: intentIs((JSON.parse(state) as { who: string }).who === "小林" ? 0.1 : 0.9) }));
+    expect((await turn("帮我让小林的团团问问周末去吗")).got).toEqual({ state: "needs_approval" });
+    expect(await count("agent_contacts where agent_id = $1 and subject_id = $2 and state = 'requested'", [y.id, x.id])).toBe(1);
+    // 我的联系人, A a friend: started.
+    await db.query("delete from agent_contacts");
+    await db.query("update agents set contact_policy = 'contacts' where principal_id = $1", [y.id]);
+    expect((await turn("再让小林的团团问问下周呢")).got.state).toBe("started");
+    expect(await count("errands where target_id = $1", [y.id])).toBe(1);
   });
 
   test("A9: an ask-back's retry renders the same stored ids, whatever was renamed since (handles from ids; a deleted Agent left out)", async () => {
@@ -144,9 +179,15 @@ describe("the ask tool over resolver v4", () => {
     expect((await lastRecord())!.asked.map((s) => s.id).sort()).toEqual([y.id, z.id].sort());
     await db.query("update principals set display_name = '别的名字' where id = $1", [z.id]);
     await db.query("update principals set display_name = '阿默' where id = $1", [x.id]);
-    expect(await retry(amb.runId)).toEqual(amb.got);
+    // (P7b, errands to a person built: the answer also carries `named`, rendered from the same stored ids NOW — the renamed Agent under its
+    // new name, P1 item 3; nobody added, nobody left out.)
+    type Named = { handle: string; name: string };
+    const named = (amb.got as { named?: Named[] }).named ?? [];
+    expect(named.map((n) => n.handle).sort()).toEqual([`@${y.handle}`, `@${z.handle}`].sort());
+    const renamed = (n: Named) => (n.handle === `@${z.handle}` ? { ...n, name: "别的名字" } : n);
+    expect(await retry(amb.runId)).toEqual({ ...amb.got, named: named.map(renamed) });
     await db.query("update agents set deleted_at = now() where principal_id = $1", [z.id]);
-    expect(await retry(amb.runId)).toEqual({ state: "ambiguous", handles: [y.handle] });
+    expect(await retry(amb.runId)).toEqual({ state: "ambiguous", handles: [y.handle], named: named.filter((n) => n.handle === `@${y.handle}`) });
     expect(judge.calls).toHaveLength(1);
   });
 
@@ -182,7 +223,8 @@ describe("the ask tool over resolver v4", () => {
     await settle();
     const first = await turn(`请联系 @${bot.handle}，把过敏情况告诉它`);
     // R-a: the asking Agent is told it is a first contact (so that it asks in its own words).
-    expect(first.got).toEqual({ state: "whose", handles: [bot.handle], reason: "first_contact" });
+    // (P7b, errands to a person built: with `named`, the Agent by name, handle and owner — P1 item 3.)
+    expect(first.got).toEqual({ state: "whose", handles: [bot.handle], named: [{ name: "Bot", handle: `@${bot.handle}`, type: "Agent", owner: "kai" }], reason: "first_contact" });
     expect(await lastRecord()).toMatchObject({ reason: "first_contact", asked: [{ id: bot.id }] });
     expect(lines).toContainEqual(expect.objectContaining({ metric: "errand_gate", state: "whose", reason: "first_contact" }));
     await reply(first.runId, `${bot.handle} 你之前没联系过，确定要联系吗？`);
@@ -204,18 +246,20 @@ describe("the ask tool over resolver v4", () => {
     const yes = await turn(`对，就联系 @${bot.handle}`);
     // Its owner's policy is `ask`: the request is made, the instruction stored with both turns.
     expect(yes.got.state).toBe("needs_approval");
-    expect(JSON.parse(judge.calls.at(-1)!.state)).toEqual({ said: `请联系 @${bot.handle}，把过敏情况告诉它\n对，就联系 @${bot.handle}`, who: `@${bot.handle}` });
+    expect(JSON.parse(judge.calls.at(-1)!.state)).toEqual({ said: `请联系 @${bot.handle}，把过敏情况告诉它\n对，就联系 @${bot.handle}`, who: `@${bot.handle}`, others: [] });
     const rec = await lastRecord();
     expect(rec).toMatchObject({ turns: 2, strong: false, asked: [{ id: bot.id }] });
   });
 
+  // (P1 fix round 1, E: a live row's Agent by a unique name is eligible now, so the ask-back here is the owner's own same-named Agent beside
+  // it — `ambiguous` — where it was `whose`; what these two pin, the 30 minutes, is unchanged.)
   test("R-f: an ask-back expires 30 minutes after its reply was delivered: the answer after that is a fresh evaluation (read alone)", async () => {
     const y = await agentOf(b, "amo", "阿默");
+    await agentOf(a, "amo2", "阿默");
     await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', 'approved')", [y.id, x.id, a.id]);
     await settle();
     const first = await turn("让阿默去问问明天的安排");
-    expect(first.got.state).toBe("whose");
-    expect(first.got.state).toBe("whose");
+    expect(first.got.state).toBe("ambiguous");
     await reply(first.runId, "是小林的阿默吗？", 31);
     expect((await turn("对，小林的")).got.state).toBe("not_named");
     expect(await count("errands")).toBe(0);
@@ -223,10 +267,11 @@ describe("the ask tool over resolver v4", () => {
 
   test("R-f: … within 29 minutes it is answered", async () => {
     const y = await agentOf(b, "amo", "阿默");
+    await agentOf(a, "amo2", "阿默");
     await db.query("insert into agent_contacts (agent_id, subject_id, person_id, state, basis) values ($1, $2, $3, 'live', 'approved')", [y.id, x.id, a.id]);
     await settle();
     const first = await turn("让阿默去问问明天的安排");
-    expect(first.got.state).toBe("whose");
+    expect(first.got.state).toBe("ambiguous");
     await reply(first.runId, "是小林的阿默吗？", 29);
     expect((await turn("对，小林的")).got.state).toBe("started");
   });
@@ -256,7 +301,7 @@ describe("the ask tool over resolver v4", () => {
     // The reply names an Agent of S (阿默), so it is a clarification; the judge passes only 团子.
     judge.answer((state) => ({ intent: intentIs((JSON.parse(state) as { who: string }).who === "团子" ? 0.9 : 0.1) }));
     const second = await turn("不找阿默了，问问团子吧");
-    expect(second.got).toEqual({ state: "ambiguous", handles: [w.handle] });
+    expect(second.got).toEqual({ state: "ambiguous", handles: [w.handle], named: [{ name: "团子", handle: `@${w.handle}`, type: "Agent" }] });
     expect(await lastRecord()).toMatchObject({ reason: "outside", turns: 2, asked: [{ id: w.id }] });
     await reply(second.runId, "是团子吗？");
     judge.answer(() => ({ intent: intentIs(0.9) }));
@@ -297,7 +342,7 @@ describe("askAgent re-reads eligibility and strength in its transaction (R-k)", 
     const one = await ask(y.id, { by: "handle", unique: true, co: false, untainted: true, confirmed: false });
     expect(one.state).toBe("started");
     expect((await readErrand(db, one.errandId!))!.strong).toBe(true);
-    await db.query("update errands set state = 'ended', end_reason = 'withdrawn', initiator_owed = null");
+    await db.query("with gone as (delete from errand_owed where side = 'initiator') update errands set state = 'ended', end_reason = 'withdrawn'");
     await db.query("delete from friendships");
     const two = await ask(y.id, { by: "handle", unique: true, co: false, untainted: true, confirmed: false });
     expect(two.state).toBe("started");

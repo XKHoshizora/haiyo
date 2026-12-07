@@ -7,7 +7,7 @@ import { testDatabaseUrl } from "../helpers/env.ts";
 import { useApp } from "../helpers/harness.ts";
 
 /**
- * External Agents, task S1: migration 086 (design 2026-12-01 revision 4, §2.1 Records) — `agents.producer`, the run's frozen producer,
+ * External Agents, task S1: migration 103 (design 2026-12-01 revision 4, §2.1 Records) — `agents.producer`, the run's frozen producer,
  * the delivery and claim columns, the four tables — and THE standing expression (agents/external/kind.ts `standingSql`) on its rows.
  * The Down and the Up again run on a populated database, through the real runner; whatever happens, the last step puts every migration
  * back.
@@ -46,8 +46,8 @@ const run = async (a: { id: string; conversationId: string }, owner: Actor, prod
       producer ? [a.conversationId, a.id, owner.id, producer] : [a.conversationId, a.id, owner.id],
     )
   ).rows[0]!;
-/** 086's mark on `agent_runs.offered_at` when its Up added the column (fix round 1, I7). */
-const OFFERED_OWNER = "086_external_agents";
+/** 103's mark on `agent_runs.offered_at` when its Up added the column (fix round 1, I7). */
+const OFFERED_OWNER = "103_external_agents";
 /** One statement on database `at`, on a connection of its own. */
 async function on<T extends Record<string, unknown>>(at: string, sql: string): Promise<T[]> {
   const { default: pg } = await import("pg");
@@ -66,7 +66,7 @@ const offeredOwner = (at: string) =>
   );
 const standing = async (agentId: string) => (await db.query<{ s: unknown }>(`select ${standingSql("$1::uuid")} as s`, [agentId])).rows[0]!.s;
 
-describe("086: the external Agents' records", () => {
+describe("103: the external Agents' records", () => {
   it("every Agent is `site` unless made external; a run's producer is its Agent's, frozen as it is made — whatever the writer names — and never changed", async () => {
     const owner = await person();
     const site = await agent(owner);
@@ -153,9 +153,9 @@ describe("086: the external Agents' records", () => {
     await db.query("update agent_runs set status = 'cancelled', finished_at = now() where id = $1", [r.id]);
   });
 
-  it("Down on a populated database drops what 086 made and nothing else (an external Agent becomes an ordinary Agent with no model; its runs remain); Up puts the schema back", async () => {
-    expect(DOWN_REMOVES["086_external_agents"]).toMatch(/external_agents/);
-    expect(await last()).toBe("088_external_disclosures");
+  it("Down on a populated database drops what 103 made and nothing else (an external Agent becomes an ordinary Agent with no model; its runs remain); Up puts the schema back", async () => {
+    expect(DOWN_REMOVES["103_external_agents"]).toMatch(/external_agents/);
+    expect(await last()).toBe("105_external_disclosures");
     const owner = await person();
     const x = await agent(owner);
     await external(x.id);
@@ -163,14 +163,14 @@ describe("086: the external Agents' records", () => {
     const r = await run(x, owner, undefined, true);
     const exists = async (t: string) => (await db.query<{ t: string | null }>("select to_regclass($1)::text as t", [`public.${t}`])).rows[0]!.t !== null;
     const column = async (t: string, c: string) => ((await db.query("select 1 from information_schema.columns where table_name = $1 and column_name = $2", [t, c])).rowCount ?? 0) > 0;
-    // `offered_at` is 086's only where 086's Up added it (the fact on the column, as 085's `billing`): then its Down drops it.
+    // `offered_at` is 103's only where 103's Up added it (the fact on the column, as 102's `billing`): then its Down drops it.
     const offeredOwned = (await offeredOwner(url)).length === 1 && (await offeredOwner(url))[0]!.owner === OFFERED_OWNER;
     try {
-      // The hub's (087) and disclosures' (088) come after 086: taken back first.
-      await undoMigration(url, "088_external_disclosures", sure);
-      await undoMigration(url, "087_external_hub", sure);
-      await undoMigration(url, "086_external_agents", sure);
-      expect(await last()).toBe("085_external_billing");
+      // The hub's (104) and disclosures' (105) come after 103: taken back first.
+      await undoMigration(url, "105_external_disclosures", sure);
+      await undoMigration(url, "104_external_hub", sure);
+      await undoMigration(url, "103_external_agents", sure);
+      expect(await last()).toBe("102_external_billing");
       expect([
         await exists("external_connections"),
         await exists("external_pairings"),
@@ -180,12 +180,12 @@ describe("086: the external Agents' records", () => {
         await exists("external_wakes"),
       ]).toEqual([false, false, false, false, false, false]);
       expect([await column("agents", "producer"), await column("agent_runs", "producer"), await column("agent_runs", "offered_at"), await column("agent_runs", "fetched")]).toEqual([false, false, !offeredOwned, false]);
-      // 085's column stays.
+      // 102's column stays.
       expect(await column("agent_runs", "billing")).toBe(true);
       expect((await db.query("select model_source from agents where principal_id = $1", [x.id])).rows).toEqual([{ model_source: null }]);
       expect((await db.query("select status from agent_runs where id = $1", [r.id])).rows).toEqual([{ status: "queued" }]);
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe("088_external_disclosures");
+      expect(await last()).toBe("105_external_disclosures");
       // Every Agent and run there was is `site` again: no route makes one external.
       expect((await db.query("select producer from agents where principal_id = $1", [x.id])).rows).toEqual([{ producer: "site" }]);
       expect((await db.query("select producer from agent_runs where id = $1", [r.id])).rows).toEqual([{ producer: "site" }]);
@@ -195,8 +195,8 @@ describe("086: the external Agents' records", () => {
   }, 120_000);
 });
 
-describe("086 from zero: offered_at is 086's only when 086 added it (fix round 1, I7)", () => {
-  it("a fresh database runs every migration; 086's Down drops offered_at when its Up added it, and keeps one that was there before (a test of S3's or S4's added it)", async () => {
+describe("103 from zero: offered_at is 103's only when 103 added it (fix round 1, I7)", () => {
+  it("a fresh database runs every migration; 103's Down drops offered_at when its Up added it, and keeps one that was there before (a test of S3's or S4's added it)", async () => {
     const { default: pg } = await import("pg");
     const name = `${new URL(url).pathname.slice(1)}_s1fresh`;
     const admin = new URL(url);
@@ -218,17 +218,17 @@ describe("086 from zero: offered_at is 086's only when 086 added it (fix round 1
     try {
       await runMigrations(at, { quiet: true });
       expect(await offeredOwner(at)).toEqual([{ owner: OFFERED_OWNER }]);
-      await undoMigration(at, "088_external_disclosures", sure);
-      await undoMigration(at, "087_external_hub", sure);
-      await undoMigration(at, "086_external_agents", sure);
+      await undoMigration(at, "105_external_disclosures", sure);
+      await undoMigration(at, "104_external_hub", sure);
+      await undoMigration(at, "103_external_agents", sure);
       expect(await offeredOwner(at)).toEqual([]);
-      // An `offered_at` made before 086 (S3's and S4's tests add it `if not exists`): 086 keeps it, records nothing, and its Down leaves it.
+      // An `offered_at` made before 103 (S3's and S4's tests add it `if not exists`): 103 keeps it, records nothing, and its Down leaves it.
       await on(at, "alter table agent_runs add column offered_at timestamptz");
       await runMigrations(at, { quiet: true });
       expect(await offeredOwner(at)).toEqual([{ owner: null }]);
-      await undoMigration(at, "088_external_disclosures", sure);
-      await undoMigration(at, "087_external_hub", sure);
-      await undoMigration(at, "086_external_agents", sure);
+      await undoMigration(at, "105_external_disclosures", sure);
+      await undoMigration(at, "104_external_hub", sure);
+      await undoMigration(at, "103_external_agents", sure);
       expect(await offeredOwner(at)).toEqual([{ owner: null }]);
       await on(at, "alter table agent_runs drop column offered_at");
       await runMigrations(at, { quiet: true });

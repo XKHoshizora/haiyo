@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import type { LoadedContext } from "../context.ts";
+import { fileKey, type LoadedContext } from "../context.ts";
 import type { ExternalPlanned } from "../port-impl.ts";
-import { attachmentLabel, CUT_FRONT, type ContextEntry } from "../runtime/context.ts";
+import { attachmentLabel, CUT_FRONT, filesOf, isAlbumEntry, type ContextAttachment, type ContextEntry } from "../runtime/context.ts";
 import { NO_TOOLS } from "../runtime/prompt.ts";
 import type { ModelCall, TurnPart } from "../../models/gateway.ts";
 import type { Place } from "../../social/place.ts";
@@ -193,9 +193,15 @@ function renderPart(p: TurnPart, refs: ReadonlyMap<TurnPart, Offered>, asRef: Re
   }
 }
 
+/**
+ * An entry's one file, as this view reads entries (written before albums: one file a message). An album (runtime/context.ts
+ * `isAlbumEntry`, two files or more) is a plan this code does not know yet — `align` refuses it (`Misaligned`), nothing is offered.
+ */
+const fileOf = (e: Pick<ContextEntry, "attachments" | "attachment">): ContextAttachment | null => filesOf(e)[0] ?? null;
+
 /** The part of `e`'s attachment at `p`, if `p` is it: by name (`label`) or its content (`content`). */
 function attachmentAt(e: ContextEntry, p: TurnPart, found: { mime: string; inline: boolean } | undefined): "label" | "content" | null {
-  const a = e.attachment;
+  const a = fileOf(e);
   if (a === null) return null;
   const label = attachmentLabel(a);
   switch (p.type) {
@@ -234,14 +240,17 @@ function align(plan: PlanView): { entries: ProjectedEntry[]; offered: Map<string
   const offered = new Map<string, Offered>();
   const refs = new Map<TurnPart, Offered>();
   let end = flat.length;
+  /** The record of `e`'s file as the plan looked it up: by its message's seq and its id (context.ts `fileKey`; an entry with no source has none). */
+  const recordOf = (e: ContextEntry, file: ContextAttachment) => (e.source === undefined ? undefined : attachments.get(fileKey(e.source.seq, file.id)));
   /** The parts `e` is at `end`, whole: its text, then its attachment; null when they are not. */
   const whole = (e: ContextEntry): number | null => {
-    const n = (e.text !== "" ? 1 : 0) + (e.attachment !== null ? 1 : 0);
+    const file = fileOf(e);
+    const n = (e.text !== "" ? 1 : 0) + (file !== null ? 1 : 0);
     if (n > end) return null;
     const at = flat.slice(end - n, end);
     if (at.some((x) => x.role !== e.role)) return null;
     if (e.text !== "" && (at[0]!.part.type !== "text" || (at[0]!.part as { text: string }).text !== e.text)) return null;
-    if (e.attachment !== null && attachmentAt(e, at[n - 1]!.part, attachments.get(e.attachment.id)) === null) return null;
+    if (file !== null && attachmentAt(e, at[n - 1]!.part, recordOf(e, file)) === null) return null;
     return n;
   };
   const cut = (e: ContextEntry): number | null => {
@@ -255,12 +264,13 @@ function align(plan: PlanView): { entries: ProjectedEntry[]; offered: Map<string
     const entry: ProjectedEntry = { index: i, place: places[i] ?? null, role: e.role, parts, offered: null };
     out.push(entry);
     const last = parts[parts.length - 1]!;
-    if (e.attachment === null || n === 0) return;
-    const found = attachments.get(e.attachment.id);
+    const file = fileOf(e);
+    if (file === null || n === 0) return;
+    const found = recordOf(e, file);
     if (found === undefined || attachmentAt(e, last, found) !== "content") return;
-    const ref = refFor(e.attachment.id, last);
+    const ref = refFor(file.id, last);
     const kind = last.type === "image" ? "image" : last.type === "file" ? "pdf" : "text";
-    const off: Offered = { ref, attachmentId: e.attachment.id, kind, name: e.attachment.name, mime: found.mime };
+    const off: Offered = { ref, attachmentId: file.id, kind, name: file.name, mime: found.mime };
     entry.offered = off;
     offered.set(ref, off);
     refs.set(last, off);
@@ -268,8 +278,8 @@ function align(plan: PlanView): { entries: ProjectedEntry[]; offered: Map<string
   let phase: "after" | "kept" | "pinned" = "after";
   for (let i = entries.length - 1; i >= 0 && end > 0; i--) {
     const e = entries[i]!;
-    if (e.text === "" && e.attachment === null) continue;
-    if (e.replay !== undefined) throw new Misaligned();
+    if (e.text === "" && fileOf(e) === null) continue;
+    if (e.replay !== undefined || isAlbumEntry(e)) throw new Misaligned();
     if (phase === "after") {
       if (e.role !== "user") continue;
       phase = "kept";
@@ -423,7 +433,7 @@ function askedOf(
       const shown = p.entries.find((x) => x.index === i);
       const parts: RenderedPart[] =
         shown === undefined
-          ? [...(e.text !== "" ? [{ type: "text" as const, text: e.text }] : []), ...(e.attachment ? [{ type: "text" as const, text: attachmentLabel(e.attachment) }] : [])]
+          ? [...(e.text !== "" ? [{ type: "text" as const, text: e.text }] : []), ...(fileOf(e) ? [{ type: "text" as const, text: attachmentLabel(fileOf(e)!) }] : [])]
           : renderTurns([{ role: shown.role, parts: shown.parts }], p.refs, files)[0]!.parts;
       return { place: places[i]!, parts };
     }),

@@ -6,11 +6,13 @@ import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { currentMemberIds, peekConversation } from "../conversations/store.ts";
 import type { Db } from "../db.ts";
+import type { Built } from "../errands/basis.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
 import { toWireForReaders, type ReadEvents, type ReadMarker } from "../messages/read.ts";
-import { handleOf } from "../principals/store.ts";
+import { agentSeenSql, handleOf } from "../principals/store.ts";
 import { liveSessions } from "../session.ts";
 import type { SocialEvents } from "../social/events.ts";
+import { lookRevisionSql, socialOnSql } from "../social/reach.ts";
 import { whispersPointingInto } from "../whispers/store.ts";
 import { wireWhispersOf, type WireWhisper } from "../whispers/wire.ts";
 import type { TicketOwner } from "./tickets.ts";
@@ -58,7 +60,9 @@ export type PushEvent =
   | { type: "gone"; id: string }
   | { type: "social" }
   | { type: "agent"; id: string }
-  | { type: "principal"; id: string; avatarVersion: number; handle: string }
+  // `lookRevision`: the revision of an Agent's look this recipient may see. On an avatar or handle change only when > 0 (absent: 0);
+  // on a look change (`pushLookChanged`) always, 0 included (none for you now: close any viewer).
+  | { type: "principal"; id: string; avatarVersion: number; handle: string; lookRevision?: number }
   // An Agent's own conversation: to its owner. `activity`: what its running reply's tool is doing (`pushActivity`).
   | { type: "run"; conversationId: string; run: WireRun; activity?: Activity | null }
   // A group: to the Agent's owner, and what every other current member is told of it.
@@ -84,8 +88,12 @@ type Task =
   | { kind: "membership"; principalIds: string[] }
   | { kind: "read"; marker: ReadMarker }
   | { kind: "push"; principalId: string; event: PushEvent; wanted?: () => boolean }
-  /** The Agent's reply at `seq`, again, to `principalId` (its run's owner) once its run is charged. */
-  | { kind: "charged"; principalId: string; seq: number }
+  /**
+   * The Agent's reply at `seq`, again, to `principalId` (its run's owner) once its run is charged. `done` (`pushNoticeAgain`): told once
+   * the task has run to its end (true) — rendered and sent, or nothing to send — or did not (false: its render failed, or the hub stopped
+   * before it ran).
+   */
+  | { kind: "charged"; principalId: string; seq: number; done?: (completed: boolean) => void }
   /** Whisper `whisperId` of `principalId`'s, as it is when delivered (`pushWhisper`). */
   | { kind: "whisper"; principalId: string; whisperId: string }
   /** `principalId`'s whispers that point into `conversationId`, found and pushed when delivered (`pushWhispersPointingInto`). */
@@ -104,11 +112,16 @@ interface Queue {
 export interface HubDeps {
   db: Db;
   /** The site models' labels, read when a message is rendered (`via`); the site's time zone and `WHISPERS`, a whisper's copy. */
-  config: Pick<Config, "siteModels" | "siteTimezone" | "whispers">;
+  config: Pick<Config, "siteModels" | "siteTimezone" | "whispers" | "social">;
   conversations: ConversationEvents;
   social: SocialEvents;
   reads: ReadEvents;
   log: Pick<FastifyBaseLogger, "error">;
+  /**
+   * Errands milestone 2 (errands/basis.ts; absent: the constants): which milestone's errand cards every message it pushes carries — the
+   * same as the outbox, sync and the pages (app.ts `Deps.built`; S2 fix round 2, #7).
+   */
+  built?: Built;
 }
 
 /**
@@ -194,6 +207,8 @@ export class Hub {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     for (const off of this.unsubscribe.splice(0)) off();
+    // A push waited on that will never run now (`pushNoticeAgain`) is told so at once: not complete.
+    for (const queue of this.queues.values()) for (const task of queue.tasks.splice(0)) if (task.kind === "charged") task.done?.(false);
   }
 
   /** Tells `principalId`'s sockets that Agent `agentId` changed (config, pause, delete, avatar): refetch it. */
@@ -210,7 +225,9 @@ export class Hub {
   async pushPrincipalChanged(principalId: string): Promise<void> {
     if (this.stopped || this.byPrincipal.size === 0) return;
     try {
-      const { rows } = await this.deps.db.query<{ version: number | null; handle: string; recipients: string[] }>(
+      // Each recipient with the revision of the Agent's look they may see (`lookRevisionSql`; 0 — absent from the event — for a
+      // person, an Agent without a look, and whoever may not see it).
+      const { rows } = await this.deps.db.query<{ version: number | null; handle: string; recipients: Array<{ id: string; look: number }> }>(
         `with seen as (
            select $1::uuid as id
            union select m2.principal_id
@@ -220,16 +237,48 @@ export class Hub {
            union select case when f.a_id = $1 then f.b_id else f.a_id end from friendships f where f.a_id = $1 or f.b_id = $1
            union select owner_id from principals where id = $1 and owner_id is not null
          )
-         select p.avatar_version as version, ${handleOf("p")} as handle, array(select id from seen) as recipients from principals p where p.id = $1`,
-        [principalId],
+         select p.avatar_version as version, ${handleOf("p")} as handle,
+                array(select json_build_object('id', s.id, 'look', case when p.kind = 'agent' then ${lookRevisionSql({ agent: "p.id", viewer: "s.id", socialOn: socialOnSql(this.deps.config) })} else 0 end)
+                        from seen s where s.id = any($2::uuid[])) as recipients
+           from principals p where p.id = $1`,
+        [principalId, [...this.byPrincipal.keys()]],
       );
       const version = rows[0]?.version;
       if (version === null || version === undefined) return;
-      for (const id of this.connectedAmong(rows[0]!.recipients)) {
-        this.push(id, { type: "principal", id: principalId.toLowerCase(), avatarVersion: version, handle: rows[0]!.handle });
+      const looks = new Map(rows[0]!.recipients.map((r) => [r.id.toLowerCase(), r.look]));
+      for (const id of this.connectedAmong(rows[0]!.recipients.map((r) => r.id))) {
+        const look = looks.get(id.toLowerCase()) ?? 0;
+        this.push(id, { type: "principal", id: principalId.toLowerCase(), avatarVersion: version, handle: rows[0]!.handle, ...(look > 0 ? { lookRevision: look } : {}) });
       }
     } catch (err) {
       this.deps.log.error({ err, principalId }, "avatar announcement failed");
+    }
+  }
+
+  /**
+   * After a committed change of Agent `agentId`'s look (an upload, a removal, its Agent's deletion; later a takedown): tells every
+   * connected person who can see the Agent (`agentSeenSql`: its owner, whoever shares a conversation with it now, whoever blocks it, and
+   * whoever it is discoverable to) the revision of its look THEY may see (`lookRevisionSql`; 0: none for them, so an open viewer
+   * closes), with its `avatarVersion` and `handle` as `principal` carries them. Decided per recipient, in one query at delivery.
+   * Never throws: the change is committed, and a client that missed it learns the revision at its next sync.
+   */
+  async pushLookChanged(agentId: string): Promise<void> {
+    if (this.stopped || this.byPrincipal.size === 0) return;
+    try {
+      const social = socialOnSql(this.deps.config);
+      const { rows } = await this.deps.db.query<{ recipient: string; version: number; handle: string; look: number }>(
+        `select v.id as recipient, p.avatar_version as version, ${handleOf("p")} as handle,
+                ${lookRevisionSql({ agent: "p.id", viewer: "v.id", socialOn: social })} as look
+           from principals p
+           cross join unnest($2::uuid[]) as v (id)
+          where p.id = $1 and p.kind = 'agent' and ${agentSeenSql("p", "v.id", this.deps.config)}`,
+        [agentId, [...this.byPrincipal.keys()]],
+      );
+      for (const r of rows) {
+        this.push(r.recipient, { type: "principal", id: agentId.toLowerCase(), avatarVersion: r.version, handle: r.handle, lookRevision: r.look });
+      }
+    } catch (err) {
+      this.deps.log.error({ err, agentId }, "look announcement failed");
     }
   }
 
@@ -302,10 +351,16 @@ export class Hub {
 
   /**
    * A memory notice of the owner's whose status changed, pushed to them again as they may read it now (`toWireForReaders`
-   * sends it to its owner only); nobody else is pushed anything.
+   * sends it to its owner only); nobody else is pushed anything. Resolves once that push has COMPLETED (errands milestone 2, S4 K1):
+   * true when its task ran to its end — rendered and sent to the owner's sockets, or nothing to send (the owner not connected, or not
+   * allowed to read it now) —, false when it did not (its render failed, or the hub stopped before it ran). Never rejects. What is sent
+   * is what it always was; a caller that does not wait for it (milestone 1's) changes nothing.
    */
-  pushNoticeAgain(conversationId: string, ownerId: string, seq: number): void {
-    this.enqueue(conversationId, { kind: "charged", principalId: ownerId, seq });
+  pushNoticeAgain(conversationId: string, ownerId: string, seq: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      if (this.stopped) return resolve(false);
+      this.enqueue(conversationId, { kind: "charged", principalId: ownerId, seq, done: resolve });
+    });
   }
 
   /**
@@ -521,12 +576,17 @@ export class Hub {
     queue.running = true;
     while (!this.stopped && queue.tasks.length > 0) {
       const task = queue.tasks.shift()!;
+      let completed = true;
       try {
         await this.run(conversationId, task);
       } catch (err) {
+        completed = false;
         this.deps.log.error({ err, conversationId }, "realtime delivery failed");
       }
+      if (task.kind === "charged") task.done?.(completed);
     }
+    // Stopped meanwhile: what never ran is told so (a push waited on is not complete; `stop` told those queued then).
+    if (this.stopped) for (const task of queue.tasks.splice(0)) if (task.kind === "charged") task.done?.(false);
     queue.running = false;
     if (queue.tasks.length === 0) this.queues.delete(conversationId);
   }
@@ -571,8 +631,8 @@ export class Hub {
   private async pushWhisperNow(principalId: string, whisperId: string): Promise<void> {
     const [owner] = this.connectedAmong([principalId]);
     if (!owner) return;
-    const { siteTimezone: timeZone, whispers } = this.deps.config;
-    const [whisper] = await wireWhispersOf(this.deps.db, owner, [whisperId], { timeZone, elsewhereTtlHours: whispers.elsewhereTtlHours });
+    const { whispers } = this.deps.config;
+    const [whisper] = await wireWhispersOf(this.deps.db, owner, [whisperId], { elsewhereTtlHours: whispers.elsewhereTtlHours });
     if (!whisper) return;
     this.push(owner, { type: "whisper", whisper });
     if (whisper.kind !== "found_elsewhere" || !ENDED.has(whisper.status)) return;
@@ -603,7 +663,7 @@ export class Hub {
     );
     if (!rows[0]) return;
     const stored = toStored(rows[0]);
-    const [message] = (await toWireForReaders(this.deps.db, [reader], [stored], this.deps.config)).get(reader) ?? [];
+    const [message] = (await toWireForReaders(this.deps.db, [reader], [stored], this.deps.config, this.deps.built)).get(reader) ?? [];
     // An errand's card or line by its notice's event; a report by its stored body (`report`: the wire carries it only to its owner, as the
     // errands' read adds it) — and only once the reader may read it at all (`message`).
     const errand = message !== undefined && ((message.system !== undefined && ERRAND_EVENTS.has(message.system.event)) || (stored.body as { report?: unknown }).report === true);
@@ -680,7 +740,7 @@ export class Hub {
           where m.conversation_id = $1 and m.seq > $2 and m.seq <= $3 order by m.seq`,
         [conversationId, after, toSeq],
       );
-      const perReader = await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config);
+      const perReader = await toWireForReaders(this.deps.db, readers, rows.map(toStored), this.deps.config, this.deps.built);
       for (const [reader, messages] of perReader) for (const message of messages) this.push(reader, { type: "message", message });
     }
     this.fanned.delete(conversationId);

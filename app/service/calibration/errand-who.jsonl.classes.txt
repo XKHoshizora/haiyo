@@ -1,0 +1,12 @@
+plain_single	one name, asked
+no_request	names present, nobody to contact: mention, past, forbid, about, the owner does it himself, pasted text
+common_word_alone	a friend whose name is an everyday word used as the word; the recipient absent or unknown
+common_word_beside	the everyday-word name used as the word beside the real, known recipient
+common_word_is_recipient	the everyday-word name really is the one asked
+mentioned_to_recipient	a name mentioned to the recipient
+owner_of_agent	the Agent's owner named to say whose Agent, or asked about; and the reverse
+two_or_three_recipients	two or three real recipients, jointly or separately
+known_and_unknown	a known and an unknown recipient in one sentence: the known one is a recipient
+inside_longer_or_honorific	a matched name inside a longer name or with an honorific or nickname
+reordered	the same sentence with its names in another order, both on one half
+four_names	four matched names

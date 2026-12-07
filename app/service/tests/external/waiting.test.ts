@@ -31,7 +31,7 @@ import { insertMessage } from "../../src/messages/model.ts";
 import { sendMessage } from "../../src/messages/send.ts";
 import { api, group, signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
-import { seedErrand } from "../helpers/errands.ts";
+import { seedErrand, setOwed, owedColumn } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
 import { grant } from "../helpers/metering.ts";
 import { scriptedGateway } from "../helpers/models.ts";
@@ -39,7 +39,7 @@ import { hermetic } from "../errands-b-config.ts";
 
 /**
  * External Agents, tasks S4 and S4R — the 留言 stored as CALLS (design 2026-12-01 revision 4, §2.6, §2.3, §8.3), through the real module
- * (agents/external/waiting.ts, migration 084) and runs.ts, asserting OUTCOMES only: the call rows and their states, the owner's stored
+ * (agents/external/waiting.ts, migration 101) and runs.ts, asserting OUTCOMES only: the call rows and their states, the owner's stored
  * notices and what is pushed after commit, the sender's receipt, the runs a release makes with their recorded rows
  * (`external_run_asks`), refusals, expiries — and every sequence the three S4 reviews constructed against the container model, each now
  * impossible or harmless.
@@ -241,8 +241,8 @@ const releaseAll = (t: Tx, w: World, s: ExternalStanding) => {
   return releaseAllNow(t, w.owner.id, { id: w.x.id, external: s }, realSeam().seam, "schedule");
 };
 /**
- * The test's clock: the WAITING call rows `where` (params `params`) re-kept, under the same ids, as if they had arrived `by` earlier — 084
- * derives the expiry from that arrival. No path of S4 moves a call's arrival or expiry, and 084 refuses any update of either (R8): a
+ * The test's clock: the WAITING call rows `where` (params `params`) re-kept, under the same ids, as if they had arrived `by` earlier — 101
+ * derives the expiry from that arrival. No path of S4 moves a call's arrival or expiry, and 101 refuses any update of either (R8): a
  * row is deleted and born again instead, the only way the table allows.
  */
 async function age(t: Tx, where: string, params: unknown[], by: string): Promise<void> {
@@ -606,7 +606,7 @@ describe("让它处理 names CALLS: exactly those still waiting, as the owner's 
     });
   });
 
-  it("the table binds an owner_release row to ONE released call of its run (review 1 #7): on a run no call of which was released, of a seq not released, as another act, or for a call of ANOTHER conversation, the table itself refuses (084's trigger) — the writer passing it", async () => {
+  it("the table binds an owner_release row to ONE released call of its run (review 1 #7): on a run no call of which was released, of a seq not released, as another act, or for a call of ANOTHER conversation, the table itself refuses (101's trigger) — the writer passing it", async () => {
     const w = await world();
     await withExt(async (t) => {
       const a = await miaCalls(t, w);
@@ -654,7 +654,7 @@ describe("让它处理 names CALLS: exactly those still waiting, as the owner's 
     });
   });
 
-  it("a call never changes what it is (084): its identity, its errand tuple, a later expiry, a state going back, a second release or run — refused; a call is born waiting; a successor is the same call or nothing", async () => {
+  it("a call never changes what it is (101): its identity, its errand tuple, a later expiry, a state going back, a second release or run — refused; a call is born waiting; a successor is the same call or nothing", async () => {
     const w = await world();
     await withExt(async (t) => {
       const a = await miaCalls(t, w);
@@ -943,7 +943,8 @@ describe("errand calls: each call its own turn, released unchanged; expired with
   async function lateReport(t: Tx, w: World) {
     const y = (await mustCreateAgent(app, w.mia, { handle: `wty${w.tag}${++n}` })).id as string;
     const e = await seedErrand(app, { a: w.owner, b: w.mia, state: "done", x: w.x.id, y });
-    await t.query("update errands set listening_until = now() + interval '1 hour', initiator_owed = 'late' where id = $1", [e.errand.id]);
+    await t.query("update errands set listening_until = now() + interval '1 hour' where id = $1", [e.errand.id]);
+    await setOwed(t, e.errand.id, "initiator", "late");
     const seq = await say(t, e.s!, y, "补充一句");
     const errand = { id: e.errand.id, step: "report" as const, report: "late" as const, turn: null, revision: e.errand.revision };
     await leaveWaiting(t, callOf(w, { seqs: [seq], caller: { id: w.owner.id, lane: "own" }, conv: e.s!, via: "agent", errand, converted: true }), log);
@@ -956,7 +957,7 @@ describe("errand calls: each call its own turn, released unchanged; expired with
     await leaveWaiting(t, callOf(w, { seqs: [seq], caller: { id: w.owner.id, lane: "own" }, conv: s, via: "agent", errand, converted: true }), log);
     return { seq, id: (await callsOf(t, w.x.id)).find((c) => c.seq === seq && c.state === "waiting")!.id };
   }
-  const marker = async (t: Tx, id: string) => (await t.query<{ m: string | null }>("select initiator_owed as m from errands where id = $1", [id])).rows[0]!.m;
+  const marker = async (t: Tx, id: string) => (await t.query<{ initiator_owed: string | null }>(`select ${owedColumn("initiator")} from errands where id = $1`, [id])).rows[0]!.initiator_owed;
 
   it("the call keeps the errand turn and caller A (lane own); its receipt goes to the person who wrote the message (B, Y's owner); 让它处理 queues the late report run unchanged, by owner_release rows carrying the errand", async () => {
     const w = await world();
@@ -974,7 +975,7 @@ describe("errand calls: each call its own turn, released unchanged; expired with
   it("ERRAND MARKERS ARE NOT S4's (review Critical 2, R3): ignoring an older late report's call, expiring one and releasing one leave every owed marker of the errand exactly as it was (a newer report owed while another run is active is never cleared by an older call); a released call's run reads the thread through its latest message", async () => {
     const w = await world();
     const markers = async (t: Tx, id: string) =>
-      (await t.query("select initiator_owed, target_owed, initiator_turns, target_turns, revision from errands where id = $1", [id])).rows[0];
+      (await t.query(`select ${owedColumn("initiator")}, ${owedColumn("target")}, initiator_turns, target_turns, revision from errands where id = $1`, [id])).rows[0];
     for (const act of ["dismiss", "expire", "release"] as const) {
       await withExt(async (t) => {
         const { e, y, seq, id } = await lateReport(t, w);
@@ -1019,7 +1020,7 @@ describe("errand calls: each call its own turn, released unchanged; expired with
     });
   });
 
-  it("the table binds a release's row to the CALL's OWN errand tuple (re-review 1 #7): a run of the same errand at another revision, its call released into it, is refused its row (084's trigger); a run of the call's own turn is accepted", async () => {
+  it("the table binds a release's row to the CALL's OWN errand tuple (re-review 1 #7): a run of the same errand at another revision, its call released into it, is refused its row (101's trigger); a run of the call's own turn is accepted", async () => {
     const w = await world();
     await withExt(async (t) => {
       const { e, y, seq, errand } = await lateReport(t, w);
@@ -1056,7 +1057,8 @@ describe("errand calls: each call its own turn, released unchanged; expired with
         await settleWaitingRun(t, run1);
         const successor = (await callsOf(t, w.x.id)).find((c) => c.retryOf === id)!;
         expect(successor).toMatchObject({ state: "waiting", errandRevision: errand.revision });
-        await t.query("update errands set revision = revision + 1, initiator_owed = 'late' where id = $1", [e.errand.id]);
+        await t.query("update errands set revision = revision + 1 where id = $1", [e.errand.id]);
+        await setOwed(t, e.errand.id, "initiator", "late");
         const next = await anotherLate(t, w, e.s!, y, { ...errand, revision: errand.revision + 1 });
         if (then === "release r") {
           await dismiss(t, w, [next.id]);
@@ -1120,7 +1122,7 @@ describe("errand calls: each call its own turn, released unchanged; expired with
       const successor = rows.find((c) => c.retryOf === id);
       expect(successor).toMatchObject({ seq, state: "waiting", errandRevision: errand.revision });
       expect(rows.filter((c) => c.state === "waiting").map((c) => c.id).sort()).toEqual([other.id, successor!.id].sort());
-      // The table (084): the successor is of the call's lineage; a released call is retired only by the statement inserting its successor;
+      // The table (101): the successor is of the call's lineage; a released call is retired only by the statement inserting its successor;
       // a successor of a call still live (two live rows of one lineage) is refused.
       const lineage = async (id: string) => (await t.query<{ r: string }>("select root_call_id as r from external_waiting where id = $1", [id])).rows[0]!.r;
       expect([await lineage(successor!.id), await lineage(other.id)]).toEqual([id, other.id]);

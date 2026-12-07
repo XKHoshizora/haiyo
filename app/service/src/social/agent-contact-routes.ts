@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { announceEnded } from "../agents/group-leave.ts";
+import { personEndingsOn } from "../errands/person-reach.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { answerPersonaFact } from "../memory/persona-aid.ts";
@@ -162,7 +163,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       const me = await requirePrincipal(req);
       requireSocial();
       const { dryRun, ...next } = req.body;
-      const done = await db.tx((t) => applyPolicy(t, me.id, req.params.id, next, { dryRun: dryRun === true }));
+      const done = await db.tx((t) => applyPolicy(t, me.id, req.params.id, next, { dryRun: dryRun === true, built: app.deps.built }));
       if (dryRun !== true) {
         await announceEnded(app.agentPort, done.ended);
         errandsEnded(done.errands);
@@ -184,7 +185,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       // A person only: an Agent's id, like an unknown one, is not found.
       const kind = (await db.query<{ kind: string }>("select kind from principals where id = $1", [other])).rows[0]?.kind;
       if (kind !== "human") throw notFound();
-      const ended = await db.tx((t) => setBar(t, me.id, other, "stop"));
+      const ended = await db.tx((t) => setBar(t, me.id, other, "stop", app.deps.built, personEndingsOn(app.deps.config)));
       await announceEnded(app.agentPort, ended);
       errandsEnded(ended.errands);
       await announceBar(req, me.id, other, ended.ended > 0);
@@ -306,7 +307,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       const me = await requirePrincipal(req);
       requireSocial();
       const { agentId, subjectId } = req.params;
-      const ended = await db.tx((t) => removeContact(t, me.id, agentId, subjectId, { agentSubjects: config.errands.enabled }));
+      const ended = await db.tx((t) => removeContact(t, me.id, agentId, subjectId, { agentSubjects: config.errands.enabled, built: app.deps.built }));
       if (!ended) throw notFound();
       await announceEnded(app.agentPort, ended);
       errandsEnded(ended.errands);

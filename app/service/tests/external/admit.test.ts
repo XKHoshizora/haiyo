@@ -39,7 +39,7 @@ interface Placed {
   agentId: string;
   conversationId: string;
 }
-/** Agent `agentId` made external as migration 086 records one (S1 carried K2: admission reads the PERSISTED producer): producer `external`, no model. */
+/** Agent `agentId` made external as migration 103 records one (S1 carried K2: admission reads the PERSISTED producer): producer `external`, no model. */
 const makeExternal = (agentId: string) =>
   db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [agentId]);
 /** An external Agent of a new owner, and its own conversation (the run's place: admission reads nothing of it). */
@@ -206,7 +206,7 @@ describe("admission (admitExternal)", () => {
     expect((await othersByPerson(db, config(), p.owner.id, new Date())).map((x) => x.pointsMicro)).toEqual([OWN_KEY_NOMINAL_MICRO]);
   });
 
-  it("Y's answer for another owner's errand meets its asker's numbers by the one counting rule, whatever the caller passes: at A's turns of the day it is refused AskerRefused and nothing is written", async () => {
+  it("Y's answer for another owner's errand meets its asker's numbers by the one counting rule, whatever the caller passes: at A's share of B's number it is refused AskerRefused and nothing is written", async () => {
     const a = await person();
     const b = await person();
     const { errand, s } = await seedErrand(app, { a, b, state: "open" });
@@ -227,11 +227,20 @@ describe("admission (admitExternal)", () => {
     expect(await rowOf(first)).toEqual(NOT_ADMITTED);
     await admit(y, first, KEY, errand);
     expect((await rowOf(first)).admitted).toBe(true);
-    for (let i = 1; i < config().errands.askerTurnsPerDay; i++) await admit(y, await answer(), SUBSCRIPTION, errand);
-    const over = await answer();
-    const refused = await thrown(() => admit(y, over, KEY, errand));
+    // (Catch-up merge, 2026-12-07: the count of answers no longer refuses anything — I3's flip removed `askerTurnsPerDay`. What refuses is
+    // A's share of B's number, by THE counting rule: answers on a subscription count nothing, each chain on a key the nominal points.)
+    for (let i = 0; i < 5; i++) await admit(y, await answer(), SUBSCRIPTION, errand);
+    let over = "";
+    let refused: unknown = null;
+    let onKey = 1;
+    for (; onKey < 500 && refused === null; onKey++) {
+      over = await answer();
+      refused = await thrown(() => admit(y, over, KEY, errand));
+    }
     expect(refused).toBeInstanceOf(AskerRefused);
-    expect((refused as AskerRefused).refused).toBe("asker_turns");
+    expect((refused as AskerRefused).refused).toBe("asker_share");
+    // More than one answer on a key was admitted before the share refused one.
+    expect(onKey).toBeGreaterThan(2);
     expect(await rowOf(over)).toEqual(NOT_ADMITTED);
   });
 
@@ -314,7 +323,7 @@ describe("admission (admitExternal)", () => {
     await expect(db.query("update usage_records set source = 'site' where run_id = $1", [id])).rejects.toThrow();
   });
 
-  it("the table holds it: billing is set on exactly the external runs (migration 085), and an external run has no model", async () => {
+  it("the table holds it: billing is set on exactly the external runs (migration 102), and an external run has no model", async () => {
     const p = await placed();
     const id = await run(p);
     const refused = (sql: string) => thrown(() => db.query(sql, [id]));

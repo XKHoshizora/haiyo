@@ -34,18 +34,18 @@ import {
  *   that still wait —, or ignores it (`dismissWaiting`); a release is refused in a reduced form (仅主人, unconfined: 409 `owner_only`);
  * - unreleased, it expires seven days after it arrived, or when its errand stops listening (`expireWaiting`), and its sender reads so.
  *
- * THE UNIT IS THE CALL (S4R): migration 084's `external_waiting` keeps one row per call — its identity, its errand tuple and its expiry
+ * THE UNIT IS THE CALL (S4R): migration 101's `external_waiting` keeps one row per call — its identity, its errand tuple and its expiry
  * fixed when it is kept (the table refuses any change of them, and any renewal), its state moving forward only: waiting → released |
  * dismissed | expired; released → converted (its run did not post: a SUCCESSOR row waits in its place under a new id, so no press ever
  * names it twice) or expired (its run not made yet and its errand ended). What the owner sees as a group — a sender in a place — is
  * computed when the list is read (`listWaiting`); it has no identity. A press names call ids; nothing is merged, split or reopened.
  *
  * Authority is never re-derived here: a release writes its rows through THE writer (authority.ts `writeAsks`, kind `owner_release` /
- * `owner_schedule`), and 084's trigger binds each such row to one released call of its run.
+ * `owner_schedule`), and 101's trigger binds each such row to one released call of its run.
  */
 
 /**
- * A call expires this many days after it arrived (§2.4's table; the sender's line says "7 天"). 084's insert trigger derives the expiry
+ * A call expires this many days after it arrived (§2.4's table; the sender's line says "7 天"). 101's insert trigger derives the expiry
  * from the arrival with this number, and neither ever changes (R8).
  */
 export const WAITING_DAYS = 7;
@@ -139,11 +139,11 @@ async function receiptTargets(t: Tx, call: WaitingCall, seqs: readonly number[])
 
 /**
  * Released calls `ids` whose run did not post (failed, stopped, cancelled, or their rows left it at its offer): each gets a SUCCESSOR —
- * the same call (identity, errand tuple, arrival, expiry: 084 checks it) under a new id, waiting — and becomes `converted`. A press that
+ * the same call (identity, errand tuple, arrival, expiry: 101 checks it) under a new id, waiting — and becomes `converted`. A press that
  * named the old id finds it spent: one press makes one run; another needs the owner to press what they are shown now (重试). Never twice
  * for one call.
  * ONE LINEAGE, ONE LIVE ROW (fix round 1, R1): the predecessor is retired in the ONE statement that inserts its successor (the retired
- * rows ARE the insert's source: a row not retired gets no successor, a row retired always gets one — 084 checks both); nothing is
+ * rows ARE the insert's source: a row not retired gets no successor, a row retired always gets one — 101 checks both); nothing is
  * deduplicated by message, so another call of the same message never suppresses it. The successors' ids, in their predecessors' order.
  */
 async function succeed(t: Tx, ids: readonly string[]): Promise<string[]> {
@@ -473,7 +473,7 @@ export async function claimCalls(
 ): Promise<{ outcomes: ClaimOutcome[]; claimed: ClaimedCall[] }> {
   const named = keys.flatMap((k) => ("id" in k ? [k.id] : []));
   const roots = keys.flatMap((k) => ("root" in k ? [k.root] : []));
-  // A lineage's live row, found by its root (one row at most: 084's `external_waiting_one_live`).
+  // A lineage's live row, found by its root (one row at most: 101's `external_waiting_one_live`).
   const live =
     roots.length === 0
       ? []

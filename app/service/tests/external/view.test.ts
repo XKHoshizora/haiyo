@@ -2,7 +2,7 @@ import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { ASKED_ONLY, cutAt, ENVELOPE_MAX_BYTES, project, renderEnvelope, renderTurns, type PlanView } from "../../src/agents/external/view.ts";
 import { heldDigest, prefixDigest } from "../../src/agents/external/sessions.ts";
-import { buildContext, type LoadedContext } from "../../src/agents/context.ts";
+import { buildContext, fileKey, type LoadedContext } from "../../src/agents/context.ts";
 import { minimalTokens, type ContextEntry } from "../../src/agents/runtime/context.ts";
 import { NO_TOOLS } from "../../src/agents/runtime/prompt.ts";
 import type { BlobStore } from "../../src/attachments/blob.ts";
@@ -60,8 +60,15 @@ async function plan(
   atts: Att[],
   o: { budget?: number; place?: Place; mark?: string | null; mayAsk?: boolean; vision?: boolean } = {},
 ): Promise<PlanView> {
+  // (Catch-up merge, 2026-12-07: the plan looks a file up by its message's seq and its id — context.ts `fileKey` — and reads the seq from
+  // the entry's `source`; each entry with a file is given its place as its source, and its record is keyed so.)
+  entries = entries.map((e, i) => (e.attachment ? { ...e, source: { seq: places[i]!, senderId: "sender" } } : e));
+  const byId = new Map(atts.map((a) => [a.id, a]));
   const attachments = new Map<string, Downloadable>(
-    atts.map((a) => [a.id, { blobKey: `blob-${a.id}`, name: a.name, size: a.data.length, mime: a.mime, inline: a.mime.startsWith("image/") }]),
+    entries.flatMap((e, i) => {
+      const a = e.attachment ? byId.get(e.attachment.id) : undefined;
+      return a ? [[fileKey(places[i]!, a.id), { blobKey: `blob-${a.id}`, name: a.name, size: a.data.length, mime: a.mime, inline: a.mime.startsWith("image/") }] as [string, Downloadable]] : [];
+    }),
   );
   const loaded: LoadedContext = {
     system: { text: SYSTEM, rest: SYSTEM, passage: "" },

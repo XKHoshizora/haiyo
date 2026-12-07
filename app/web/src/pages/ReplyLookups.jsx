@@ -13,17 +13,20 @@
 // with them (their owner's still, in its own conversation only): the first line of the opened block, and not with the
 // messages found too. What the reader chose (opened, 显示全部) is kept for the visit of the conversation
 // (WebSources.jsx `sourcesChoice`): the row taken away and shown again within it is as it was left; the conversation
-// opened again shows it folded. A reply being written has no pages yet (they come with the stored reply). Opening
-// moves the chat only when the block's first row would be out of sight, and never so far that the button leaves
-// (`openingScroll`); folding while the focus is inside the block hands it to the button.
-import React, { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+// opened again shows it folded. A reply being written has no pages yet (they come with the stored reply). Opened in a
+// chat at its newest message, the block grows the chat's end as anything does, and the chat stays at that message —
+// never so far that the button leaves (ChatView `keepNewestInView`, through GrowContext); in a chat scrolled up, opening
+// moves it only when the block's first row would be out of sight, and as little (`openingScroll`). Folding while the
+// focus is inside the block hands it to the button.
+import React, { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { lookupLine, searchHitView, sourcesLine } from "../data/viewmodel.js";
+import { GrowContext } from "../ui/ImageViewer.jsx";
 import { ChatHitRow } from "./SearchHits.jsx";
 import { noteSourcesChoice, openingScroll, sourcesChoice, WebSources } from "./WebSources.jsx";
 import { ChevronDown } from "../icons.js";
 
-/** The line under `msg` (a view message) in `conv`, or nothing; `onJump(conversationId, seq)` opens a message found. */
+/** The line under `msg` (a view message) in `conv`, or nothing; `onJump(conversationId, seq, attachmentId?)` opens a message found. */
 export function ReplyLookups({ msg, conv, onJump }) {
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState(() => sourcesChoice(conv.id, msg.id));
@@ -35,9 +38,13 @@ export function ReplyLookups({ msg, conv, onJump }) {
   /** What each row found loaded as, by `conversationId:seq`: kept across closing and opening the line. */
   const loaded = useRef(new Map());
   const pagesOpen = choice.open;
+  const grew = useContext(GrowContext);
   useLayoutEffect(() => {
     if (!opening.current) return;
     opening.current = false;
+    // A chat at its newest message stays there, as for anything that grows its end: the block in sight, as far as the
+    // button stays in sight. Scrolled up, only what `openingScroll` says.
+    if (grew?.(toggle.current)) return;
     const scroller = toggle.current?.closest(".messages");
     // Its first row: the words when they head it, else the first page (not the list, which runs on below).
     const row = block.current?.querySelector(".lookup-words, .web-sources > li");
@@ -136,5 +143,6 @@ function FoundRow({ found, onJump, kept }) {
   if (loaded.gone) return <li className="muted">这条消息已经看不到了</li>;
   if (loaded.failed) return <li className="muted">没能打开这条消息，请稍后再试</li>;
   const hit = searchHitView(loaded.message, { meId, now: Date.now() });
-  return <ChatHitRow hit={hit} q="" onPick={() => onJump(found.conversationId, found.seq)} />;
+  // (A found file, when the view names it, opens there as a cited one does: design 2026-12-01 §7.1.)
+  return <ChatHitRow hit={hit} q="" onPick={() => (found.attachmentId ? onJump(found.conversationId, found.seq, found.attachmentId) : onJump(found.conversationId, found.seq))} />;
 }

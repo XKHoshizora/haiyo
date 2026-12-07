@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readOwnedAgent } from "../src/agents/store.ts";
-import { REASONING_LEVELS, type ReasoningLevel } from "../src/config.ts";
+import { REASONING_LEVELS, type Protocol, type ReasoningLevel } from "../src/config.ts";
 import { REASONING_PARAMS, type ModelEvent } from "../src/models/gateway.ts";
-import { callLevel, outputLimit, resolveModel, sendableLevels, sentLevel } from "../src/models/resolve.ts";
+import { callLevel, KeyOriginError, modelsUsable, outputLimit, resolveModel, sendableLevels, sentLevel } from "../src/models/resolve.ts";
+import { KeyUnreadableError } from "../src/providers/crypto.ts";
+import { createProvider, type ProviderModel } from "../src/providers/store.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
-import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { createAgent, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { CANNED_TEXT, protocolStub, STUB_MODEL, type ProtocolStub } from "./helpers/models.ts";
 import { providerBody } from "./helpers/providers.ts";
@@ -101,12 +103,18 @@ describe("resolveModel", () => {
         protocol: "gemini",
         baseUrl: "https://api.example.com/v1",
         apiKey: "gm-key-0123456789",
+        // The origins its key was entered for: the gateway holds every request to them (T4 fix round 2, A1).
+        keyOrigins: ["https://api.example.com"],
         model: "deep",
         maxOutputTokens: config().providerDefaultMaxOutputTokens + 23_976,
         thinkingSwitch: true,
         thinks: true,
-        upstreamId: `provider:${provider.id}@https://api.example.com/v1`,
+        // Design §8: the interface it is called through is part of who the upstream is.
+        upstreamId: `provider:${provider.id}:gemini@https://api.example.com/v1`,
       },
+      // Its one interface, by the default rule (a provider made with one protocol pins nothing).
+      via: "gemini",
+      basis: "default",
       contextTokens: 50000,
       vision: true,
       pdf: false,
@@ -174,11 +182,11 @@ describe("resolveModel", () => {
     expect((await api(app, owner, "PATCH", `/api/providers/${provider.id}`, { baseUrl: "https://api.example.com/v2beta" })).status).toBe(200);
     expect((await resolveModel(db, config(), deep))?.call).toMatchObject({
       baseUrl: "https://api.example.com/v2beta",
-      upstreamId: `provider:${provider.id}@https://api.example.com/v2beta`,
+      upstreamId: `provider:${provider.id}:gemini@https://api.example.com/v2beta`,
     });
 
-    // The model taken off the provider's list: nothing to call.
-    await api(app, owner, "PATCH", `/api/providers/${provider.id}`, { models: [models[1]] });
+    // The model taken off the provider's list: nothing to call. (It moves a live Agent's next turn: confirmed, design 2026-12-04 §6.)
+    expect((await api(app, owner, "PATCH", `/api/providers/${provider.id}`, { models: [models[1]], confirm: true })).status).toBe(200);
     expect(await resolveModel(db, config(), deep)).toBeNull();
     expect(await resolveModel(db, config(), plain)).not.toBeNull();
   });
@@ -297,5 +305,131 @@ describe("resolveModel", () => {
     const other = await signUp(app, "wim");
     expect(await resolveModel(db, config(), { ...agent, ownerId: other.id })).toBeNull();
     expect(await resolveModel(db, config(), { ...agent, model: { ...agent.model!, providerId: "6a0d4c2e-1b3f-4a5e-9c7d-8e9f0a1b2c3d" } as typeof agent.model })).toBeNull();
+  });
+});
+
+/**
+ * Design 2026-12-04-provider-endpoints §3, §8, §12: a provider model is called through the interface `modelRoute` gives it (`via`),
+ * at that interface's effective address, under an upstream id that names the interface; its levels and what was learned are
+ * those of `via`; a model that cannot be called through any interface (`unavailable`) resolves to nothing and is not usable; and
+ * the saved key goes only to an origin it was entered for.
+ */
+describe("resolveModel through a provider's interfaces", () => {
+  const MAIN = "https://relay.example.com";
+  const entry = (name: string, over: Partial<ProviderModel> = {}): ProviderModel => ({ name, vision: false, pdf: false, reasoning: false, contextTokens: 16000, ...over });
+  /** A provider of `owner`'s on `MAIN` with `interfaces` (and `overrides`), made through the store as T5's route will. */
+  const make = (owner: Actor, interfaces: Protocol[], models: ProviderModel[], overrides: Array<{ protocol: Protocol; baseUrl: string }> = []) =>
+    db.tx((t) => createProvider(t, owner.id, { name: "relay", apiKey: "sk-relay-key-0000WXYZ", main: { url: MAIN, asTyped: false }, interfaces, overrides, models }, config().providerKeySecret));
+  /** Stores fields the server keeps (`sources`, a migration pin) on the named entries, as a sync or migration 085 would have. */
+  const stamp = async (id: string, fields: Record<string, Record<string, unknown>>) => {
+    const { rows } = await db.query<{ models: Array<Record<string, unknown>> }>("select models from providers where id = $1", [id]);
+    const models = rows[0]!.models.map((m) => ({ ...m, ...fields[m.name as string] }));
+    await db.query("update providers set models = $2::jsonb where id = $1", [id, JSON.stringify(models)]);
+  };
+  const of = (owner: Actor, providerId: string, model: string, reasoning?: ReasoningLevel) =>
+    resolveModel(db, config(), { model: { source: "provider", providerId, model }, ownerId: owner.id, ...(reasoning ? { reasoning } : {}) });
+  const listed = (kind: "list" | "sibling", address: string, declared: Protocol[]) => ({ sources: [{ address, kind, declared }] });
+
+  it("via and basis: the owner's pin, a declaration on the address that listed it, else the family or the default; the call goes through via at its effective address", async () => {
+    const owner = await signUp(app, "ifa");
+    const made = await make(owner, ["openai_chat", "anthropic"], [entry("pinned", { interface: "anthropic" }), entry("declared"), entry("plain-model-x"), entry("migrated")], [
+      { protocol: "anthropic", baseUrl: "https://claude.example.net/v1" },
+    ]);
+    await stamp(made.id, {
+      declared: listed("sibling", `${MAIN}/api/models`, ["openai_chat"]),
+      // A migration pin counts only while it is the provider's one interface: here it has two, so the model is 自动.
+      migrated: { interface: "anthropic", interfaceBy: "migration" },
+    });
+    expect(await of(owner, made.id, "pinned")).toMatchObject({
+      via: "anthropic",
+      basis: "owner",
+      call: { protocol: "anthropic", baseUrl: "https://claude.example.net/v1", upstreamId: `provider:${made.id}:anthropic@https://claude.example.net/v1` },
+    });
+    expect(await of(owner, made.id, "declared")).toMatchObject({
+      via: "openai_chat",
+      basis: "declared",
+      call: { protocol: "openai_chat", baseUrl: `${MAIN}/v1`, upstreamId: `provider:${made.id}:openai_chat@${MAIN}/v1` },
+    });
+    expect(await of(owner, made.id, "plain-model-x")).toMatchObject({ via: "openai_chat", call: { protocol: "openai_chat", baseUrl: `${MAIN}/v1` } });
+    expect(await of(owner, made.id, "migrated")).toMatchObject({ via: "openai_chat", call: { protocol: "openai_chat" } });
+    // A family read from the listing's `owned_by`, for a model that declares nothing.
+    await stamp(made.id, { "plain-model-x": { sources: [{ address: `${MAIN}/v1`, kind: "list", ownedBy: "anthropic" }] } });
+    expect(await of(owner, made.id, "plain-model-x")).toMatchObject({ via: "anthropic", basis: "family", call: { protocol: "anthropic", baseUrl: "https://claude.example.net/v1" } });
+  });
+
+  it("unavailable: declared but not enabled (interface_off), or not on an address that listed it (address_changed): null, and not usable", async () => {
+    const owner = await signUp(app, "ifb");
+    const made = await make(owner, ["openai_chat", "anthropic"], [entry("ok", { interface: "anthropic" }), entry("responses-only"), entry("moved")]);
+    await stamp(made.id, {
+      "responses-only": listed("list", `${MAIN}/v1`, ["openai_responses"]),
+      moved: listed("list", "https://old-relay.example.org/v1", ["anthropic"]),
+    });
+    expect(await of(owner, made.id, "responses-only")).toBeNull();
+    expect(await of(owner, made.id, "moved")).toBeNull();
+    expect(await of(owner, made.id, "ok")).not.toBeNull();
+    const choose = (model: string) => ({ source: "provider" as const, providerId: made.id, model });
+    expect(await modelsUsable(db, config(), owner.id, [choose("ok"), choose("responses-only"), choose("moved"), choose("not-listed")])).toEqual([true, false, false, false]);
+    // Not offered for a new choice either: an Agent cannot be pointed at it.
+    expect((await createAgent(app, owner, { model: choose("responses-only") })).status).toBe(400);
+    expect((await createAgent(app, owner, { model: choose("ok") })).status).toBe(201);
+  });
+
+  it("the levels are those its interface sends: a model listing max runs at max through Anthropic, at xhigh through OpenAI Chat; a save is held to the same", async () => {
+    const owner = await signUp(app, "ifc");
+    const levels = { reasoning: true, reasoningLevels: ["low", "max"] as Array<"low" | "max">, contextTokens: 100_000 };
+    const made = await make(owner, ["openai_chat", "anthropic"], [entry("deep-a", { ...levels, interface: "anthropic" }), entry("deep-c", { ...levels, interface: "openai_chat" })]);
+    expect(await of(owner, made.id, "deep-a", "max")).toMatchObject({ via: "anthropic", reasoningAllowed: ["none", "low", "max"], reasoning: "max" });
+    expect(await of(owner, made.id, "deep-c", "max")).toMatchObject({ via: "openai_chat", reasoningAllowed: ["none", "low", "xhigh"], reasoning: "xhigh" });
+    expect((await createAgent(app, owner, { model: { source: "provider", providerId: made.id, model: "deep-a" }, reasoning: "max" })).status).toBe(201);
+    expect((await createAgent(app, owner, { model: { source: "provider", providerId: made.id, model: "deep-c" }, reasoning: "max" })).status).toBe(400);
+    expect((await createAgent(app, owner, { model: { source: "provider", providerId: made.id, model: "deep-c" }, reasoning: "xhigh" })).status).toBe(201);
+  });
+
+  it("what was learned of tools is read on via only; the owner's own word wins", async () => {
+    const owner = await signUp(app, "ifd");
+    const made = await make(owner, ["openai_chat", "anthropic"], [entry("a", { interface: "anthropic" }), entry("c", { interface: "openai_chat" }), entry("o", { interface: "anthropic", tools: true })]);
+    const off = { learned: { openai_chat: { tools: false } } };
+    await stamp(made.id, { a: off, c: off, o: off });
+    expect(await of(owner, made.id, "a")).toMatchObject({ tools: true, toolsUnknown: true });
+    expect(await of(owner, made.id, "c")).toMatchObject({ tools: false, toolsUnknown: false });
+    await stamp(made.id, { o: { learned: { anthropic: { tools: false } } } });
+    expect(await of(owner, made.id, "o")).toMatchObject({ tools: true, toolsUnknown: false });
+  });
+
+  it("the saved key goes only to an origin it was entered for: otherwise nothing resolves to call, and the refusal says so (no address in it)", async () => {
+    const owner = await signUp(app, "ife");
+    const made = await make(owner, ["openai_chat", "anthropic"], [entry("pinned", { interface: "anthropic" }), entry("chat", { interface: "openai_chat" })], [
+      { protocol: "anthropic", baseUrl: "https://claude.example.net/v1" },
+    ]);
+    // As if the override's origin had never been entered with the key (the store refuses such an edit: `key_required`).
+    await db.query("update providers set key_origins = $2::text[] where id = $1", [made.id, [MAIN]]);
+    const refused = await of(owner, made.id, "pinned").then(
+      () => null,
+      (err: unknown) => err,
+    );
+    expect(refused).toBeInstanceOf(KeyOriginError);
+    expect(refused).toBeInstanceOf(KeyUnreadableError);
+    expect(String((refused as Error).message)).not.toContain("claude.example.net");
+    expect(await of(owner, made.id, "chat")).toMatchObject({ via: "openai_chat", call: { baseUrl: `${MAIN}/v1` } });
+  });
+
+  it("the call carries the origins its key was entered for, so the gateway checks every request's final url against them (A1); a site model's call carries none", async () => {
+    const owner = await signUp(app, "ifk");
+    const made = await make(owner, ["openai_chat", "anthropic"], [entry("pinned", { interface: "anthropic" })], [{ protocol: "anthropic", baseUrl: "https://claude.example.net/v1" }]);
+    const resolved = await of(owner, made.id, "pinned");
+    expect(resolved!.call.keyOrigins).toEqual([MAIN, "https://claude.example.net"]);
+    const site = await resolveModel(db, config(), { model: { source: "site", id: "fast" }, ownerId: owner.id });
+    expect(site!.call).not.toHaveProperty("keyOrigins");
+  });
+
+  it("a provider with one interface (as every migrated one) is called exactly as before: its protocol, its URL", async () => {
+    const owner = await signUp(app, "iff");
+    const provider = (await api(app, owner, "POST", "/api/providers", providerBody({ protocol: "anthropic", baseUrl: "https://api.example.com/api/paas/v4", models: [{ name: "only" }] }))).json;
+    await stamp(provider.id, { only: { interface: "anthropic", interfaceBy: "migration" } });
+    expect(await of(owner, provider.id, "only")).toMatchObject({
+      via: "anthropic",
+      basis: "owner",
+      call: { protocol: "anthropic", baseUrl: "https://api.example.com/api/paas/v4", upstreamId: `provider:${provider.id}:anthropic@https://api.example.com/api/paas/v4` },
+    });
   });
 });

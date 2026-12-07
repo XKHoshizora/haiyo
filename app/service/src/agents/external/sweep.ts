@@ -51,7 +51,7 @@ export const SWEEP_EVERY_MS = 30_000;
 export type AgentErrorCode = "agent_offline" | "agent_no_answer" | "agent_lost" | "agent_error";
 const agentFailed = (error: AgentErrorCode): RunEnd => ({ status: "failed", error }) as unknown as RunEnd;
 
-/** The stored outcomes (`outcome_at_deadline`, migration 087's check) and the end each is. */
+/** The stored outcomes (`outcome_at_deadline`, migration 104's check) and the end each is. */
 export type DeadlineOutcome = "agent_offline" | "agent_no_answer" | "waiting";
 export const OUTCOME_END: Readonly<Record<DeadlineOutcome, RunEnd>> = {
   agent_offline: agentFailed("agent_offline"),

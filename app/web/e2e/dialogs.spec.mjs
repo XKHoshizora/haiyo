@@ -251,9 +251,15 @@ test("a provider's dialogs at 402 px: 同步模型 and 删除", async ({ people 
   await page.getByRole("button", { name: "添加供应商" }).click();
   const form = page.getByRole("region", { name: "添加模型供应商" });
   await form.getByLabel("名称", { exact: true }).fill(name);
-  // (An https address that is stored and never answers: 同步模型 says it could not reach it, inside the dialog.)
-  await form.getByLabel("接口地址", { exact: true }).fill("https://api.example.test/v1");
+  // (An https address that is stored and never answers: 同步模型 says it could not reach it, inside the dialog. Its interface is
+  // ticked by hand; the first save's detection there is answered here with nothing present, as providers.spec.mjs does.)
+  await form.getByLabel("地址", { exact: true }).fill("https://api.example.test/v1");
   await form.getByLabel("密钥", { exact: true }).fill(`sk-e2e-${uniq(12)}`);
+  const detected = ["openai_chat", "openai_responses", "anthropic", "gemini"].map((protocol) => ({ protocol, result: "not_detected", upstreamStatus: "404" }));
+  await page.route("**/api/providers/detect", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ detected }) }));
+  const toggle = form.getByRole("button", { name: /^各接口地址/ });
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await form.getByRole("list", { name: "各接口地址" }).getByRole("checkbox", { name: "OpenAI Chat Completions", exact: true }).check();
   await form.getByRole("button", { name: "保存并选择模型", exact: true }).click();
   const sync = page.getByRole("dialog", { name: new RegExp(`^${name} 的模型`) });
   await expect(sync).toBeVisible();

@@ -4,7 +4,8 @@ import { navAtStart } from "../state/location.js";
 import { reducer } from "../state/reducer.js";
 import { createActions } from "./actions.js";
 import { forgetOthersUse } from "./othersUseCache.js";
-import { initial, resetKeepingDrafts } from "./model.js";
+import { initial, resetKeepingDrafts, restoreUnsentAlbums } from "./model.js";
+import { defaultStorage, loadUnsentAlbums, saveUnsentAlbums } from "./unsentAlbums.js";
 import { httpTransport, start as startSync } from "./sync.js";
 import { deadlinesOf, toView } from "./viewmodel.js";
 
@@ -76,9 +77,16 @@ export function createDataLayer({
   now = () => Date.now(),
   random = Math.random,
   uuid = () => globalThis.crypto.randomUUID(),
+  storage = defaultStorage(),
 } = {}) {
   const tx = transport ?? httpTransport({ timers });
   let model = initial();
+  /**
+   * The first sync after a start() is still to come: then my unsent albums kept across a reload are held again (once in this layer's
+   * life) and every failed album is looked up (design 2026-12-01 §4.3; finishing T7, F2) — whichever page is open.
+   */
+  let recheckDue = false;
+  let restored = false;
   let connection = "idle";
   /** The connection failed and has not been live since: shown as one failure line until it is, whichever attempt it is at (it flickers between connecting and reconnecting). */
   let failed = false;
@@ -100,7 +108,20 @@ export function createDataLayer({
   const getModel = () => model;
   const setModel = (next) => {
     if (dead || next === model) return;
+    const before = model;
     model = next;
+    if (recheckDue && model.synced) {
+      recheckDue = false;
+      if (!restored) {
+        restored = true;
+        model = restoreUnsentAlbums(model, loadUnsentAlbums(storage, model.owner));
+      }
+      queueMicrotask(() => {
+        if (!dead) actions.recheckFailed();
+      });
+    }
+    // (My unsent albums are written for a reload whenever they change: ids and words only, data/unsentAlbums.js.)
+    if (model.owner && (model.pending !== before.pending || model.owner !== before.owner)) saveUnsentAlbums(storage, model.owner, model.pending);
     emit();
   };
   const setConnection = (next) => {
@@ -181,6 +202,7 @@ export function createDataLayer({
       if (engine || dead) return;
       notified = false;
       if (model.synced) model = resetKeepingDrafts(model); // signed out without stop(): start from a first load
+      recheckDue = true;
       const onAccountChanged = (me) => {
         if (dead) return;
         retire();

@@ -55,7 +55,7 @@ From `docs/dev/lane-rules.md`:
 | `openingWeight`, `ownWordSearches`, `openingOutputTokens` | 4000, 3, 800 | `stepThreadWeight`, `stepOutputTokens` | 6000, 600 |
 | `stepSearches`, `threadSearchesPerSide` | 1, 3 | `reportOutputTokens`, `endReportOutputTokens` | 600, 300 |
 | `interimReports`, `lateReports` | 3, 2 | `holdSeconds` | 10 |
-| `pushQuietMinutes` | 10 | `nameQuarantineDays` | 7 |
+| `pushQuietMinutes` | 10 | ~~`nameQuarantineDays`~~ (removed 2026-12-05) | ~~7~~ |
 | `revealsMax`, `tieMaxNotes` | 300, 2 | `judgePerOwnerDay`, `judgeShare` | 300, 0.2 |
 | `notesLeaseSeconds` | 120 | `sweepMs` | 60 000 |
 | `vaultNamed` | `release` \| `ask` | `unjudgedVault` (owner ruling 2026-11-29) | **`send`** \| `exclude` |
@@ -366,7 +366,7 @@ alter table principals drop column name_changed_at;
 | `threadSearchesPerSide` | 3 | 0–20 | `reportOutputTokens` | 600 | 1–100 000 |
 | `endReportOutputTokens` | 300 | 1–100 000 | `interimReports` | 3 | 0–20 |
 | `lateReports` | 2 | 0–20 | `holdSeconds` | 10 | 0–600 |
-| `pushQuietMinutes` | 10 | 0–1440 | `nameQuarantineDays` | 7 | 0–365 |
+| `pushQuietMinutes` | 10 | 0–1440 | ~~`nameQuarantineDays`~~ (removed 2026-12-05) | ~~7~~ | ~~0–365~~ |
 | `revealsMax` | 300 | 1–5000 | `tieMaxNotes` | 2 | 1–20 |
 | `judgePerOwnerDay` | 300 | 1–100 000 | `judgeShare` | 0.2 | 0–1 |
 | `notesLeaseSeconds` | 120 | 10–3600 | `sweepMs` | 60 000 | 1000–3 600 000 |
@@ -594,7 +594,7 @@ No path is in both columns. Frozen after Step 0, edited by neither lane: `config
 
 ### A1: the recipient resolver — M1
 - **Files:** `S:src/errands/recipient.ts`, `S:tests/errands-a-recipient.test.ts`.
-- **Produces:** `reducedText(texts)` (`typedReading`'s code and addresses removed, then `withoutQuoted`); `resolveRecipient(q, config, {ownerId, agentId, reduced}) → {one: {id, strong, span}} | {many: handles[]} | {whose: id} | {none}`. Candidates: `@owner.part` discoverable to A and X; a whole display name (≥ 2 characters, compared form, Latin at word boundaries, a match inside a longer matched name dropped) — bare for A's own Agents and for an Agent with history (X holds an S with it in which an errand reached `open`, or A has written in A's own social conversation with it); with its owner's name or handle also typed for an Agent of A's friend or one A or X has a live row with; a group co-member by handle only; a name (the Agent's or its owner's) changed within `nameQuarantineDays` by handle only, A's own never. With `onlyOwners` set, a candidate whose owner is not listed is dropped before anything is counted.
+- **Produces:** `reducedText(texts)` (`typedReading`'s code and addresses removed, then `withoutQuoted`); `resolveRecipient(q, config, {ownerId, agentId, reduced}) → {one: {id, strong, span}} | {many: handles[]} | {whose: id} | {none}`. Candidates: `@owner.part` discoverable to A and X; a whole display name (≥ 2 characters, compared form, Latin at word boundaries, a match inside a longer matched name dropped) — bare for A's own Agents and for an Agent with history (X holds an S with it in which an errand reached `open`, or A has written in A's own social conversation with it); with its owner's name or handle also typed for an Agent of A's friend or one A or X has a live row with; a group co-member by handle only; ~~a name (the Agent's or its owner's) changed within `nameQuarantineDays` by handle only, A's own never~~ (removed 2026-12-05: a name changed lately matches as any other). With `onlyOwners` set, a candidate whose owner is not listed is dropped before anything is counted.
 - **Tests first** (design test 9 in its v2 form; T1, T15): a handle or name present only in a web result, a file, hearsay, a note, X's earlier reply, a `replyToSeq` quote, `fixed` text, inside 「…」, in a `>` line, in code, in a URL → `none`; `@lin.amo` → one, strong; 「阿默」 with history → one, weak; without → `whose`; 「小林的阿默」 → one, strong; a one-character name never matches; 「阿默默」 present and an Agent 「阿默」 → the longer match only; `Amo` inside `Amos` → none; a group co-member's name → none, its handle → one; a friend's Agent named 「明天」 without owner's name or history → none; two 「阿默」 → `many` with both handles; renamed 6 days ago → by name none, by handle one; 8 days → by name; A's own renamed today → one; `onlyOwners` listing one of two matching owners → one, not `many`; 12 and 105 friends' Agents → one statement, the second match always found.
 - **Reviewer:** reads only A's typed text; any second match is `many`; a hidden and an unknown Agent cost the same.
 

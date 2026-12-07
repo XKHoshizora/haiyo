@@ -113,19 +113,26 @@ describe("the live region (fix round 1, finding 9)", () => {
   });
 });
 
+/**
+ * The lines delivered to B alone (milestone 2, plan revision 3 §4: `_b`, and `peer_stopped`): never in A's own conversation, drawn in B's
+ * with Y (W2's page and tests). Every other code reaches A.
+ */
+const TO_B_ONLY = new Set(["provisional_b", "done_b", "ended_b", "peer_stopped", "stopped_b", "no_summary_b"]);
+const TO_A = LINE_CODES.filter((code) => !TO_B_ONLY.has(code));
+
 describe("the errand's lines", () => {
-  it("every LineCode draws its sentence, with the names now; 已办完 with 查看对话", async () => {
-    const messages = [...BASE, ...LINE_CODES.map((code, i) => line(4 + i, code, E1, `（旧名字）${code}`))];
+  it("every LineCode A receives draws its sentence, with the names now; 已办完 with 查看对话", async () => {
+    const messages = [...BASE, ...TO_A.map((code, i) => line(4 + i, code, E1, `（旧名字）${code}`))];
     await openChat(messages);
-    LINE_CODES.forEach((code, i) => {
+    TO_A.forEach((code, i) => {
       const text = li(4 + i).textContent;
       expect([code, text.startsWith(lineText(code, NAMES))]).toEqual([code, true]);
     });
-    const done = li(4 + LINE_CODES.indexOf("done"));
+    const done = li(4 + TO_A.indexOf("done"));
     expect(within(done).getByRole("link", { name: "查看对话" }).getAttribute("href")).toBe(`/chat/${S1}`);
     expect(done.textContent).toBe("已办完 · 查看对话");
-    expect(li(4 + LINE_CODES.indexOf("private")).textContent).toBe("没有发出：内容里有保险箱里的事。想让 小米 知道的话，再跟 小助手 说一次，写明哪些可以说。");
-    expect(li(4 + LINE_CODES.indexOf("needs_approval")).textContent).toBe("没有发出：已向 阿波 申请，同意后再让 小助手 说一次。");
+    expect(li(4 + TO_A.indexOf("private")).textContent).toBe("没有发出：内容里有保险箱里的事。想让 小米 知道的话，再跟 小助手 说一次，写明哪些可以说。");
+    expect(li(4 + TO_A.indexOf("needs_approval")).textContent).toBe("没有发出：已向 阿波 申请，同意后再让 小助手 说一次。");
   });
 
   it("an unknown code draws nothing", async () => {

@@ -5,7 +5,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { useStore } from "../data/store.jsx";
 import { commonErrorText, friendErrorText, socialErrorText } from "../data/errorTexts.js";
 import { isMyAgent, nameOf } from "../state/selectors.js";
-import { agentContactsOf, blockBetween, disclosureText, socialOn } from "../state/social.js";
+import { blockBetween, disclosureText, myOwnAgentRows, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Reason, Tag } from "../ui/primitives.jsx";
 import { EXTERNAL_COPY, externalOf } from "../data/viewmodel.js";
 import { useAction } from "./useAction.js";
@@ -21,7 +21,8 @@ const externalOfCard = (state, agent) => externalOf(state, agent.id, agent.exter
 /** What stops me from adding this Agent, or "" when I can (the service decides the rest and says so). */
 export function whyNotAgent(state, agent) {
   if (agent.ownerId === state.account?.id) return "你自己的 Agent 不用添加。";
-  const row = agentContactsOf(state).mine.find((r) => r.agentId === agent.id);
+  // My own row only: one of my Agents' (an errand's grant, its waiting request) is not my add (review #6 of lane friends-default).
+  const row = myOwnAgentRows(state).find((r) => r.agentId === agent.id);
   if (row?.state === "live") return `你已经添加过${agent.displayName}了。`;
   if (row?.state === "requested") return `已经申请过了，在等${agent.ownerName || state.people[agent.ownerId]?.name || "主人"}同意。`;
   return "";
