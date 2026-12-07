@@ -5,16 +5,22 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import { main, type MainIo } from "../src/main.ts";
-import type { KeyStore, StoredKey } from "../src/protocol/key.ts";
+import { KeyNotPrivate, type KeyStore, type StoredKey } from "../src/protocol/key.ts";
 import { pairingCheck } from "../src/protocol/pairing.ts";
 
 class MemoryStore implements KeyStore {
   kept = new Map<string, StoredKey>();
-  save(k: StoredKey): void {
-    this.kept.set(k.site, k);
+  private = true;
+  failSave = false;
+  canKeepPrivately(): boolean {
+    return this.private;
   }
-  load(site: string): StoredKey | null {
-    return this.kept.get(site) ?? null;
+  save(k: StoredKey): void {
+    if (this.failSave) throw new KeyNotPrivate("test");
+    this.kept.set(`${k.site} ${k.connectionId}`, k);
+  }
+  load(site: string): StoredKey[] {
+    return [...this.kept.values()].filter((k) => k.site === site);
   }
 }
 
@@ -42,7 +48,7 @@ function io(o: { answers?: string[]; connect?: MainIo["connect"] } = {}) {
   const asked: string[] = [];
   const store = new MemoryStore();
   const answers = [...(o.answers ?? [])];
-  const connects: Array<{ site: string; key: StoredKey }> = [];
+  const connects: Array<{ site: string; keys: StoredKey[] }> = [];
   const value: MainIo = {
     print: (l) => printed.push(l),
     ask: async (q) => {
@@ -55,7 +61,7 @@ function io(o: { answers?: string[]; connect?: MainIo["connect"] } = {}) {
     connect:
       o.connect ??
       (async (c) => {
-        connects.push({ site: c.site, key: c.key });
+        connects.push({ site: c.site, keys: c.keys });
         return 0;
       }),
     pollEveryMs: 1,
@@ -79,9 +85,23 @@ describe("haiyo-connect", () => {
     assert.ok(!all.includes("ABCD2345"), "the code is never printed");
     assert.ok(!all.includes(s.claims[0]!.publicKey!));
     assert.ok(!all.includes("书房电脑"), "the machine's name is not echoed");
-    assert.equal(t.store.load(s.origin)!.connectionId, "20000000-0000-4000-8000-000000000001");
+    assert.deepEqual(t.store.load(s.origin).map((k) => k.connectionId), ["20000000-0000-4000-8000-000000000001"]);
     assert.deepEqual(t.connects.map((c) => c.site), [s.origin]);
     s.close();
+  });
+
+  it("pairing a second Agent on this computer keeps the first: the new window connects only the new key; a code-free start connects both (review #5)", async () => {
+    const state = { state: "confirmed", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1 };
+    const s = await site(state);
+    const t = io({ answers: ["pc", "pc"] });
+    assert.equal(await main(["--site", s.origin, "--code", "ABCD2345"], t.value), 0);
+    // The second Agent: another code, another connection, a new key — the same site.
+    state.connectionId = "20000000-0000-4000-8000-000000000002";
+    assert.equal(await main(["--site", s.origin, "--code", "WXYZ6789"], t.value), 0);
+    s.close();
+    assert.deepEqual(t.connects.at(-1)!.keys.map((k) => k.connectionId), ["20000000-0000-4000-8000-000000000002"], "only the new key in the pairing window");
+    assert.equal(await main(["--site", s.origin], t.value), 0);
+    assert.deepEqual(t.connects.at(-1)!.keys.map((k) => k.connectionId), ["20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002"]);
   });
 
   it("asks again for an empty or over-long name (60 characters, the site's own limit)", async () => {
@@ -121,6 +141,42 @@ describe("haiyo-connect", () => {
     t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
     assert.equal(await main(["--site", "https://haiyo.org/"], t.value), 0);
     assert.deepEqual(t.connects.map((c) => c.site), ["https://haiyo.org"]);
+    assert.equal(t.connects[0]!.keys.length, 1);
+  });
+
+  it("an invalid explicit --model is refused before pairing or connecting (never silently another paid model); omitted, the default (review #33)", async () => {
+    const t = io({ answers: ["pc"] });
+    t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
+    for (const bad of ["opus 4", "x".repeat(65), "", "sonnet;rm"]) {
+      assert.equal(await main(["--site", "https://haiyo.org", "--code", "ABCD2345", "--model", bad], t.value), 2);
+      assert.equal(await main(["--site", "https://haiyo.org", "--model", bad], t.value), 2);
+    }
+    assert.equal(t.asked.length, 0, "nothing asked: no pairing begun");
+    assert.equal(t.connects.length, 0);
+    assert.match(t.printed.at(-1)!, /--model/);
+    assert.ok(!t.printed.join("").includes("sonnet;rm"), "the value is not echoed");
+    const models: string[] = [];
+    t.value.connect = async (c) => (models.push(c.model), 0);
+    assert.equal(await main(["--site", "https://haiyo.org", "--model", "opus"], t.value), 0);
+    assert.equal(await main(["--site", "https://haiyo.org"], t.value), 0);
+    assert.deepEqual(models, ["opus", "sonnet"]);
+  });
+
+  it("a key that cannot be kept privately: refused before the code is claimed (nothing bound on the site), or — failing at the save — not kept; plain lines with the next step (review #4)", async () => {
+    const s = await site({ state: "confirmed", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1 });
+    const t = io({ answers: ["pc"] });
+    t.store.private = false;
+    assert.equal(await main(["--site", s.origin, "--code", "ABCD2345"], t.value), 1);
+    assert.equal(s.claims.length, 0, "never claimed");
+    assert.equal(t.asked.length, 0);
+    assert.match(t.printed.at(-1)!, /只有你/);
+    t.store.private = true;
+    t.store.failSave = true;
+    assert.equal(await main(["--site", s.origin, "--code", "ABCD2345"], t.value), 1);
+    assert.equal(t.store.kept.size, 0);
+    assert.equal(t.connects.length, 0);
+    assert.match(t.printed.at(-1)!, /连接 Agent/);
+    s.close();
   });
 
   it("without Claude Code installed: says so plainly, pairs nothing", async () => {

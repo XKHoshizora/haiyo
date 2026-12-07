@@ -79,6 +79,8 @@ class Link implements WsSocket {
 class Fake implements Product {
   starts: RunInput[] = [];
   kills: Array<{ runId: string; why: string }> = [];
+  /** The next kill's tree is not seen gone. */
+  failKill = false;
   private ends = new Map<string, (e: RunEnd) => void>();
   start(run: RunInput): RunHandle {
     this.starts.push(run);
@@ -89,7 +91,7 @@ class Fake implements Product {
       done,
       kill: (why) => {
         this.kills.push({ runId: run.runId, why });
-        settle({ ok: false, code: "cancelled" });
+        settle({ ok: false, code: this.failKill ? "kill_failed" : "cancelled" });
       },
     };
   }
@@ -247,6 +249,53 @@ describe("the client", () => {
     client.stop();
   });
 
+  it("a result SENT but not acknowledged is kept: lost with its socket, it is resent once the next socket's ack moved the run — once; run.done or run.stale forgets it (review #23)", async () => {
+    const { client, links, clock, product } = setup();
+    await client.start();
+    const a = links[0]!;
+    await handshake(a, clock, 1);
+    const accepted = async (l: Link, n: number) => {
+      const o = offer(clock, n);
+      l.deliver(o);
+      await tick();
+      l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: "x" });
+      await tick();
+      return o;
+    };
+    const o1 = await accepted(a, 1);
+    const o2 = await accepted(a, 2);
+    product.finish(o1.runId, { ok: true, text: "PAID-1", truncated: false });
+    product.finish(o2.runId, { ok: true, text: "PAID-2", truncated: false });
+    await tick();
+    const result = (o: typeof o1, text: string) => ({ type: "run.result", offerId: o.offerId, runId: o.runId, attempt: 1, text, truncated: false });
+    assert.deepEqual(a.sent.filter((f) => f.type === "run.result"), [result(o1, "PAID-1"), result(o2, "PAID-2")]);
+    // The same socket's next acks resend nothing (the site has it, or will answer it).
+    a.deliver({ type: "heartbeat.ack", runs: [{ offerId: o1.offerId, leaseUntil: "x" }, { offerId: o2.offerId, leaseUntil: "x" }], stale: [] });
+    await tick();
+    assert.equal(a.sent.filter((f) => f.type === "run.result").length, 2);
+    // The socket drops before either is acknowledged.
+    a.drop();
+    await tick();
+    clock.advance(1_300);
+    await tick();
+    const b = links[1]!;
+    await handshake(b, clock, 2);
+    assert.deepEqual(b.sent.at(-1), { type: "heartbeat", runs: [o1, o2].map((o) => ({ offerId: o.offerId, runId: o.runId, attempt: 1 })) });
+    assert.ok(!b.types().includes("run.result"), "not before the ack moved it");
+    b.deliver({ type: "heartbeat.ack", runs: [{ offerId: o1.offerId, leaseUntil: "x" }], stale: [o2.offerId] });
+    await tick();
+    assert.deepEqual(b.sent.filter((f) => f.type === "run.result"), [result(o1, "PAID-1")], "resent once; the stale one forgotten");
+    b.deliver({ type: "heartbeat.ack", runs: [{ offerId: o1.offerId, leaseUntil: "x" }], stale: [] });
+    await tick();
+    assert.equal(b.sent.filter((f) => f.type === "run.result").length, 1, "not again on the same socket");
+    b.deliver({ type: "run.done", offerId: o1.offerId, outcome: "done" });
+    await tick();
+    assert.equal(client.runs, 0);
+    client.heartbeat();
+    assert.deepEqual(b.sent.at(-1), { type: "heartbeat", runs: [] });
+    client.stop();
+  });
+
   it("run.cancel and run.stale kill the product; an ack naming it stale kills it; no ack for 30 s kills it and replaces the socket", async () => {
     const { client, links, clock, product } = setup();
     await client.start();
@@ -320,6 +369,40 @@ describe("the client", () => {
     assert.equal(links.length, 1);
     assert.ok(client.stopped);
     assert.ok(events.some((e) => e.type === "stopped" && e.code === 4409));
+  });
+
+  it("keeps only the last close and a count — a long-lived window does not grow a history per reconnect (review #29)", async () => {
+    const { client, links, clock } = setup();
+    await client.start();
+    for (let i = 0; i < 5; i++) {
+      await handshake(links[i]!, clock, i + 1);
+      links[i]!.end(i === 4 ? 1011 : 1006, i === 4);
+      await tick();
+      clock.advance(120_000);
+      await tick();
+    }
+    assert.equal(client.closeCount, 5);
+    assert.deepEqual(client.lastClose, { code: 1011, clean: true });
+    assert.ok(!("closes" in client), "no per-close array");
+    client.stop();
+  });
+
+  it("a run whose processes could not be seen gone is said (kill_failed event) even when the site had cancelled it (review #13)", async () => {
+    const { client, links, clock, product, events } = setup();
+    await client.start();
+    const l = links[0]!;
+    await handshake(l, clock, 1);
+    const o = offer(clock, 1);
+    l.deliver(o);
+    await tick();
+    l.deliver({ type: "run.accepted", offerId: o.offerId, leaseUntil: "x" });
+    await tick();
+    product.failKill = true;
+    l.deliver({ type: "run.cancel", offerId: o.offerId, reason: "timeout" });
+    await tick();
+    assert.ok(events.some((e) => e.type === "kill_failed" && e.offerId === o.offerId));
+    assert.ok(!l.types().includes("run.failed"), "the site's own cancel: nothing reported to it");
+    client.stop();
   });
 
   it("stop() kills every running product", async () => {

@@ -6,7 +6,7 @@ import { delimiter, join } from "node:path";
  *
  *   claude -p --model <explicit> --tools "" --permission-mode dontAsk --permission-prompts none --restricted --strict-mcp-config
  *     --mcp-config <file naming only the local stdio shim> --allowedTools <each site tool by name> --setting-sources ""
- *     --disable-slash-commands --no-session-persistence --system-prompt-file <file> --output-format stream-json
+ *     --disable-slash-commands --no-session-persistence --system-prompt-file <file> --output-format stream-json --verbose
  *
  * with the environment scrubbed to the OS basics plus `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` (and `DISABLE_AUTOUPDATER=1`: the connector never
  * lets the vendor update itself), the message on stdin. NEVER `--safe-mode` (it drops the MCP server and hangs — E1 q5a). One code path:
@@ -45,6 +45,8 @@ export function launchArgs(o: { model: string; mcpConfig: string; systemPromptFi
     o.systemPromptFile,
     "--output-format",
     "stream-json",
+    // Print mode's stream-json needs it (review #10: builds refuse `-p --output-format stream-json` without it); every E1 run had it.
+    "--verbose",
   ];
 }
 

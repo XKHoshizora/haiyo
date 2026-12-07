@@ -13,6 +13,7 @@ export interface FakeScenario {
   child?: boolean;
   hang?: boolean;
   toolUse?: string;
+  initAfterStdin?: boolean;
 }
 export interface FakeRecord {
   argv: string[];

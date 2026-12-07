@@ -4,13 +4,14 @@
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
+import { killTree } from "../src/proc.ts";
 import { ClaudeProduct } from "../src/products/claude.ts";
-import { alive, envelope, fakeClaude, mcp, removeDir, SITE, tempDir, until, type FakeScenario } from "./helpers.ts";
+import { alive, ENVELOPE_STDIN, envelope, fakeClaude, mcp, removeDir, SITE, tempDir, until, type FakeScenario } from "./helpers.ts";
 
 const dirs: string[] = [];
 after(() => dirs.forEach(removeDir));
 const env = { ...process.env } as Record<string, string>;
-function setup(scenario: FakeScenario, o: { replyMs?: number } = {}) {
+function setup(scenario: FakeScenario, o: { replyMs?: number; killTree?: typeof killTree } = {}) {
   const fake = fakeClaude(scenario);
   const root = join(tempDir("hy-root-"), "hy");
   dirs.push(fake.dir, dirname(root));
@@ -42,10 +43,25 @@ describe("the init assertion, every launch", () => {
   it("kills on no MCP server", () => refused({ tools: TOOLS, mcp_servers: [] }));
   it("kills on a memory path", () => refused({ tools: TOOLS, mcp_servers: SHIM, memory_paths: { auto: "C:\\Users\\someone\\.claude\\projects\\x\\memory\\" } }));
   it("kills on an init without its fields", () => refused({} as never));
-  it("kills when the stream has no init at all", async () => {
-    const { fake, product } = setup({ init: null, text: "x" }, { replyMs: 5_000 });
+  it("kills when the stream has no init at all — its answer, after the message was written, is never used", async () => {
+    // A build that shows no init before its stdin closes cannot be told from one that reads its prompt first (review #10): after the
+    // wait the message is written; what holds is that nothing it produces without a passing init is used.
+    const { fake, product } = setup({ init: null, text: "must never be used" }, { replyMs: 10_000 });
     assert.deepEqual(await product.start(run).done, { ok: false, code: "self_check_failed" });
-    assert.equal(fake.records()[0]!.stdin, null);
+    assert.equal(fake.records()[0]!.stdin, ENVELOPE_STDIN);
+  });
+  it("a build whose init comes only after its stdin closed: the message is written after the wait, the init then checked, the answer used (review #10)", async () => {
+    const { fake, product } = setup({ init: { tools: TOOLS, mcp_servers: SHIM }, initAfterStdin: true, text: "ok after stdin" });
+    assert.deepEqual(await product.start(run).done, { ok: true, text: "ok after stdin", truncated: false });
+    assert.equal(fake.records()[0]!.stdin, ENVELOPE_STDIN);
+  });
+  it("a build whose init comes only after its stdin closed and FAILS the assertion: killed, its answer never used (review #10)", async () => {
+    for (const init of [{ tools: [...TOOLS, "Bash"], mcp_servers: SHIM }, { tools: TOOLS, mcp_servers: [...SHIM, { name: "claude.ai Gmail" }] }]) {
+      const { fake, product } = setup({ init, initAfterStdin: true, text: "must never be used" });
+      assert.deepEqual(await product.start(run).done, { ok: false, code: "self_check_failed" });
+      const rec = fake.records()[0]!;
+      await until(() => !alive(rec.pid), "the product killed");
+    }
   });
   it("kills when the model calls a tool that is not the site's (defence in depth after init)", async () => {
     const { product } = setup({ init: { tools: TOOLS, mcp_servers: SHIM }, text: "x", toolUse: "Bash" });
@@ -71,6 +87,19 @@ describe("the tree kill", () => {
     assert.deepEqual(await h.done, { ok: false, code: "timeout" });
     const rec = fake.records()[0]!;
     assert.ok(rec.childPid !== null);
+    await until(() => !alive(rec.pid) && !alive(rec.childPid!), "the whole tree gone");
+  });
+
+  it("a tree that could not be seen gone ends the run kill_failed — never a quiet cancelled (review #13)", async () => {
+    const { fake, product } = setup({ init: { tools: TOOLS, mcp_servers: SHIM }, hang: true, child: true }, {
+      // The real kill (nothing is left behind), reported as not confirmed.
+      killTree: async (c) => (await killTree(c), false),
+    });
+    const h = product.start(run);
+    await until(() => fake.records()[0]?.childPid != null && fake.records()[0]?.stdin !== null, "running, its child started");
+    const rec = fake.records()[0]!;
+    h.kill("cancel");
+    assert.deepEqual(await h.done, { ok: false, code: "kill_failed" });
     await until(() => !alive(rec.pid) && !alive(rec.childPid!), "the whole tree gone");
   });
 
