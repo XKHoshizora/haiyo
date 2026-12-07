@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
+import { lookFilesOf, storeLookFiles, swapLook } from "../src/agents/look-store.ts";
 import { sweepPendingBlobs } from "../src/attachments/pending.ts";
+import type { Db, Tx } from "../src/db.ts";
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
 import { useProbeBlobs } from "./helpers/blobs.ts";
@@ -347,6 +349,79 @@ describe("replacement, removal and the Agent's deletion purge the old files and 
     expect(await stored(look.full_key!)).toBeNull();
     expect(await pending([look.full_key!, look.card_key!])).toEqual([look.card_key!]);
     expect((await fetchLook(owner, agent.id, "card", 1)).status).toBe(404);
+  });
+});
+
+// Review finding 1 (2026-12-07): the swap's COMMIT may succeed with its answer lost (the connection dropped at COMMIT). Asked once, as
+// the pictures in chat do (images/pipeline.ts): the row naming the new files IS the commit; not naming them, they are discarded; not
+// known, they are left to the reference-aware sweep.
+describe("an upload whose COMMIT answer was lost", () => {
+  /**
+   * `db` whose transaction runs its work, then commits it (`committed`) or rolls it back, and answers with a lost connection either
+   * way; `readFails`: every query after that fails too (the connection is not back yet).
+   */
+  const droppedAtCommit = ({ committed, readFails }: { committed: boolean; readFails: boolean }): Db => {
+    let broken = false;
+    const lost = () => Object.assign(new Error("Connection terminated unexpectedly"), { code: undefined });
+    return {
+      ...db,
+      query: ((text: string, values?: unknown[]) => (broken ? Promise.reject(lost()) : db.query(text, values))) as Db["query"],
+      tx: (async (fn: (t: Tx) => Promise<unknown>) => {
+        const undo = new Error("rolled back");
+        await db.tx(async (t) => {
+          await fn(t);
+          if (!committed) throw undo;
+        }).catch((err: unknown) => {
+          if (err !== undo) throw err;
+        });
+        broken = readFails;
+        throw lost();
+      }) as Db["tx"],
+    } as Db;
+  };
+  const upload = async (agentId: string, d: Db) =>
+    storeLookFiles({ db: d, blobs }, { error: () => {} }, await lookFilesOf(await plainPng(40, 60)), (t, keys) => swapLook(t, agentId, keys, "no_model")).then(
+      (row) => ({ row }),
+      (err: unknown) => ({ err }),
+    );
+  /** The two keys the last upload wrote (`full`, then `card`). */
+  const written = () => probe.puts.slice(-2).map((p) => p.key);
+
+  it("committed: the row names the new files, so they are kept and the upload is the answer (nothing deleted, nothing left held)", async () => {
+    const { agent, look } = await withLook("lk_ack_kept");
+    const out = await upload(agent.id, droppedAtCommit({ committed: true, readFails: false }));
+    const [full, card] = written();
+    const now = (await row(agent.id))!;
+    expect([now.revision, now.full_key, now.card_key]).toEqual([2, full, card]);
+    expect(out).toEqual({ row: expect.objectContaining({ agent_id: agent.id, revision: 2, full_key: full, card_key: card }) });
+    expect([await stored(full!), await stored(card!)].map((b) => b !== null)).toEqual([true, true]);
+    expect(await pending([full!, card!])).toEqual([]);
+    // The previous files were held in that transaction: the sweep's now.
+    expect(await pending([look.full_key!, look.card_key!])).toEqual([look.full_key!, look.card_key!].sort());
+  });
+
+  it("rolled back: the row does not name them, so they are discarded and the error stands; the look is as it was", async () => {
+    const { agent, look } = await withLook("lk_ack_gone");
+    const out = await upload(agent.id, droppedAtCommit({ committed: false, readFails: false }));
+    const [full, card] = written();
+    expect(out).toEqual({ err: expect.objectContaining({ message: "Connection terminated unexpectedly" }) });
+    expect(await row(agent.id)).toMatchObject({ revision: 1, full_key: look.full_key, card_key: look.card_key });
+    expect([await stored(full!), await stored(card!)]).toEqual([null, null]);
+    expect(await pending([full!, card!])).toEqual([]);
+  });
+
+  it("not known (the read fails too): nothing is deleted; held, the sweep takes them unless a row names them", async () => {
+    for (const committed of [false, true]) {
+      const { agent } = await withLook(`lk_ack_unknown_${committed}`);
+      const out = await upload(agent.id, droppedAtCommit({ committed, readFails: true }));
+      const [full, card] = written();
+      expect(out).toEqual({ err: expect.objectContaining({ message: "Connection terminated unexpectedly" }) });
+      expect([await stored(full!), await stored(card!)].map((b) => b !== null)).toEqual([true, true]);
+      expect(await pending([full!, card!])).toEqual(committed ? [] : [full!, card!].sort());
+      await db.query("update pending_blobs set created_at = now() - interval '1 day' where key = any($1::text[])", [[full, card]]);
+      await sweepPendingBlobs({ db, blobs }, 60_000, { error: () => {} });
+      expect([await stored(full!), await stored(card!)].map((b) => b !== null)).toEqual([committed, committed]);
+    }
   });
 });
 

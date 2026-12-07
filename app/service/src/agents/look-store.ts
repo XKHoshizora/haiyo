@@ -209,7 +209,8 @@ export async function discardLookFiles(deps: { db: Queryable; blobs: BlobStore }
 /**
  * Stores `files` as the new look of an Agent: both written under holds committed first, then `swap` (in one transaction: it locks the
  * Agent and refuses as it must, then `swapLook`) commits them and releases their holds, and the previous files are discarded after
- * commit. On any failure the new files are discarded. Returns the row as committed.
+ * commit. A failure before the transaction's work was done (a write, a refusal of `swap`) discards the new files. Returns the row as
+ * committed.
  */
 export async function storeLookFiles(
   deps: { db: Db; blobs: BlobStore },
@@ -220,17 +221,33 @@ export async function storeLookFiles(
   const keys = { full: newBlobKey("look"), card: newBlobKey("look") };
   await holdBlob(deps.db, keys.full);
   await holdBlob(deps.db, keys.card);
+  /** The transaction's own statements all ran: an error now came at (or after) its COMMIT. */
+  let swapped = false;
   let done: { row: LookRow; previous: string[] };
   try {
     await deps.blobs.put(keys.full, files.full);
     await deps.blobs.put(keys.card, files.card);
     done = await deps.db.tx(async (t) => {
-      const swapped = await swap(t, keys);
+      const out = await swap(t, keys);
       await releaseBlob(t, keys.full);
       await releaseBlob(t, keys.card);
-      return swapped;
+      swapped = true;
+      return out;
     });
   } catch (err) {
+    if (swapped) {
+      // The COMMIT's answer may be what was lost (the connection dropped): the row then names these very files, which must not be
+      // deleted. Only this transaction ever names these fresh keys, so a row naming them IS the commit. Asked once, as the pictures in
+      // chat are (images/pipeline.ts): naming them, the upload stands (the previous files, held in that transaction, are the sweep's);
+      // not naming them, they are discarded; not known, they are left — committed, a row names them and the sweep never deletes a named
+      // key; not, their holds stand and the sweep deletes them.
+      const named = await deps.db.query<LookRow>(`select ${COLUMNS} from agent_looks where full_key = $1 and card_key = $2`, [keys.full, keys.card]).then(
+        (r) => r.rows[0] ?? null,
+        () => undefined,
+      );
+      if (named) return named;
+      if (named === undefined) throw err;
+    }
     await discardLookFiles(deps, [keys.full, keys.card], log);
     throw err;
   }
