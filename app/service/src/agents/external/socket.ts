@@ -16,7 +16,8 @@ import type { ExternalHub, Session } from "./hub.ts";
  * the site answers `ready {socketSeq, agents}`. Anything else closes the socket: 4401 (not authenticated: no such live connection, an older
  * generation, a bad signature, no `auth` in time), 4426 (the client's version is below `minVersion`, or not this subprotocol).
  * After `ready`, the run frames go to the hub (`run.accept`, `heartbeat`, `run.result`, `run.failed`), each fenced there by one statement.
- * A socket that sends nothing for 45 s is closed (the Agent offline, §2.2). Nothing is logged but codes and ids.
+ * A socket that sends nothing for 45 s is terminated and detached at once (the Agent offline, §2.2; wiring F1). Nothing is logged but
+ * codes and ids.
  *
  * Not wired (nothing switched on): `registerConnectorSocket` needs `@fastify/websocket` registered (sync/ws.ts does) and sync/ws.ts's
  * upgrade hook to admit `CONNECTOR_WS_PATH` (written need).
@@ -87,7 +88,7 @@ export interface ConnectorSocketDeps {
 }
 
 /** The part of a socket this handler uses (`ws`'s `WebSocket`). */
-type Socket = Pick<WebSocket, "send" | "close" | "on" | "protocol" | "readyState" | "OPEN">;
+type Socket = Pick<WebSocket, "send" | "close" | "terminate" | "on" | "protocol" | "readyState" | "OPEN">;
 
 /**
  * One connector socket, from `hello` to its close: authentication, then its frames handed to the hub. Never throws out of a socket event
@@ -105,9 +106,19 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps)
   let idle: NodeJS.Timeout | undefined;
   const alive = (): void => {
     clearTimeout(idle);
-    idle = setTimeout(() => socket.close(1000, "idle"), session === null ? AUTH_WITHIN_MS : IDLE_CLOSE_MS);
+    idle = setTimeout(silent, session === null ? AUTH_WITHIN_MS : IDLE_CLOSE_MS);
     idle.unref?.();
   };
+  /**
+   * Silent too long. Before `auth`: closed. After it (F1, §2.2 "no frame for 45 s → offline"): `terminate()`d — a half-open socket would
+   * never answer a close frame, and `ws` would wait 30 s more for one — and detached from the hub in the same tick, so the Agent is offline
+   * at 45 s and nothing more is offered on it.
+   */
+  function silent(): void {
+    if (session === null) return void socket.close(1000, "idle");
+    hub.detach(session);
+    socket.terminate();
+  }
   alive();
   send({ type: "hello", nonce, serverTime: new Date().toISOString(), minVersion: deps.minVersion });
 
@@ -142,6 +153,8 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps)
       close: (code, reason) => socket.close(code, reason),
     };
     hub.attach(session);
+    // From here the socket is silent too long at 45 s (F1), not at the 10 s `auth` was given.
+    alive();
     await hub.ready(session);
   }
 

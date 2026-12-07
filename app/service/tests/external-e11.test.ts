@@ -35,7 +35,8 @@ import { useApp } from "./helpers/harness.ts";
  *    in the scenarios that need them (`serverTimers`), advanced in step with the stub's clock;
  *  - POSTGRES's clock cannot be faked: the 60 s offer, the 45 s lease and the 12 h deadline are crossed by moving the stored times back
  *    (`offered_at`, `lease_until`, `created_at` / `deadline_at`), exactly as long as the scenario's elapsed time says.
- * Scenarios marked FINDING assert the design where the built hub does not (yet): `it.fails`, so they turn red when the hub is fixed.
+ * The two scenarios once marked FINDING (`it.fails`) pass since wiring task H1: F1 (the 45 s silence terminates and detaches at once) and
+ * F2 (an offer's fence refuses a run past its stored deadline).
  */
 const { app, db } = useApp({ ...hermetic(SITE_ENV, { social: { enabled: true } }), agentWorker: false });
 const errands: ErrandsDeps = { ...errandsNotBuilt, runEnded, acceptOpening: async () => "held", afterCommit: () => {} };
@@ -233,6 +234,25 @@ function stub(p: Paired, url: string, o: { vendorMs?: number } = {}): { c: StubC
   stubs.add(c);
   return { c, clock, events };
 }
+/**
+ * A closed lid for `ms`: the stub frozen AND its reconnect held (a sleeping machine runs no timer at all; the stub's own freeze stops its
+ * reading, writing, heartbeat and watchdog, not its reconnect — and since F1 the site terminates the silent socket at 45 s, which the
+ * frozen stub would otherwise answer with a new socket while "asleep"). `woken()`, called once the freeze is over: the reconnect is
+ * released, and a socket lost while asleep is replaced at once, as the client's first back-off step would.
+ */
+function lid(c: StubClient, ms: number): { woken(): Promise<void> } {
+  c.faults.reconnect = false;
+  c.freeze(ms);
+  return {
+    async woken() {
+      c.faults.reconnect = true;
+      if (c.ready) return;
+      // The lost socket's last ack belongs to it: the watchdog (which ran at wake) must not give up the new socket before its `ready`.
+      c.lastAck = null;
+      await c.connect();
+    },
+  };
+}
 const offersOf = (c: StubClient, runId: string) => c.frames.filter((f) => f.type === "run.offer" && f.runId === runId);
 const startsOf = (c: StubClient, runId: string) => c.vendor.starts.get(runId) ?? 0;
 const killsOf = (c: StubClient, runId: string) => c.vendor.kills.get(runId) ?? 0;
@@ -259,7 +279,7 @@ describe("E11 — a closed lid mid-offer", () => {
     expect(startsOf(c, run)).toBe(1);
   });
 
-  it("lid shut for 90 s: the site closes the silent socket (45 s idle, then ws's close wait), the offer expires (60 s); on wake the client reconnects, the run is offered again (new offerId, attempt 2) and executed once; the old offer's accept is stale", async () => {
+  it("lid shut for 90 s: the site terminates the silent socket (45 s, F1), the offer expires (60 s); on wake the client reconnects, the run is offered again (new offerId, attempt 2) and executed once; the old offer's accept is stale", async () => {
     serverTimers();
     const s = await site();
     const p = await paired();
@@ -269,7 +289,7 @@ describe("E11 — a closed lid mid-offer", () => {
     await c.start();
     await waitUntil(() => offersOf(c, run).length === 1, "the offer");
     const first = offersOf(c, run)[0]!;
-    c.freeze(90_000);
+    const shut = lid(c, 90_000);
     await elapse(clock, 80_000);
     await waitUntil(() => !s.hub.online(p.connectionId), "the site took it offline");
     await offerAged(run, 90);
@@ -277,6 +297,7 @@ describe("E11 — a closed lid mid-offer", () => {
     expect(await rowOf(run)).toMatchObject({ status: "queued", attempt: 1, holds_lease: false });
     c.faults.neverAccept = false;
     await elapse(clock, 10_000);
+    await shut.woken();
     await elapse(clock, 2_000);
     await waitUntil(() => offersOf(c, run).length === 2, "the second offer");
     const second = offersOf(c, run)[1]!;
@@ -320,7 +341,7 @@ describe("E11 — a closed lid mid-run", () => {
     const { c, clock, events } = stub(p, s.url, { vendorMs: 300_000 });
     await c.start();
     await waitUntil(() => startsOf(c, run) === 1, "accepted");
-    c.freeze(100_000);
+    const shut = lid(c, 100_000);
     await elapse(clock, 80_000);
     await waitUntil(() => !s.hub.online(p.connectionId), "the site took it offline");
     await leaseLapsed(run);
@@ -331,6 +352,7 @@ describe("E11 — a closed lid mid-run", () => {
     await elapse(clock, 25_000);
     expect(events.some((e) => e.type === "local_cancel" && e.why === "no_ack")).toBe(true);
     expect(killsOf(c, run)).toBe(1);
+    await shut.woken();
     await waitUntil(() => c.ready && c.count("ready") === 2, "reconnected");
     await s.hub.sweep();
     await io(100);
@@ -355,7 +377,7 @@ describe("E11 — a half-open socket", () => {
     await waitUntil(() => !s.hub.online(p.connectionId), "offline after the close wait");
   }, 60_000);
 
-  it.fails("FINDING (§2.2 'none for 45 s → offline'): a half-open socket is still online 1 s after its 45 s of silence — ws waits 30 s more for a close frame before the hub detaches it", async () => {
+  it("F1 (§2.2 'none for 45 s → offline'): a half-open socket is offline 1 s after its 45 s of silence — terminated and detached in the same tick, no wait for a close frame", async () => {
     serverTimers();
     const s = await site();
     const p = await paired();
@@ -367,6 +389,7 @@ describe("E11 — a half-open socket", () => {
     await io(200);
     expect(s.hub.online(p.connectionId)).toBe(false);
   }, 60_000);
+
 
   it("a running run on a half-open socket: its lease lapses (45 s) → agent_lost; run.cancel goes to a socket nobody reads; a reconnect of the same key does not revive it", async () => {
     serverTimers();
@@ -678,7 +701,7 @@ describe("E11 — deadlines across a site restart", () => {
     expect(startsOf(c, run)).toBe(1);
   });
 
-  it.fails("FINDING (§2.4 'first at boot, before any offer, so a restart changes no outcome'): a run queued in the last 30 s before a 13 h outage (never stamped) is OFFERED to a socket whose ready comes before the boot sweep — the offer stamps its past deadline and offers it anyway", async () => {
+  it("F2 (§2.4 'first at boot, before any offer, so a restart changes no outcome'): a run queued in the last 30 s before a 13 h outage (never stamped) is NOT offered to a socket whose ready comes before the boot sweep — the offer stamps its past deadline and its fence refuses it", async () => {
     const p = await paired();
     const run = await ownRun(p, { agoHours: 13 });
     const s2 = await site();
