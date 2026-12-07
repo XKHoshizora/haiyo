@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { apiKeyStore, DpapiApiKeys, helperEnv, KeychainApiKeys, NO_API_KEYS, POWERSHELL } from "../src/apikey.ts";
+import { apiKeyStore, lazyApiKeys, DpapiApiKeys, helperEnv, KeychainApiKeys, NO_API_KEYS, POWERSHELL } from "../src/apikey.ts";
 import type { CommandRunner } from "../src/protocol/key.ts";
 import { removeDir, tempDir } from "./helpers.ts";
 
@@ -153,5 +153,23 @@ describe("which store this system has", () => {
   it("a helper's environment is scrubbed to what finds the account's store: no key, no token, nothing of the parent's", () => {
     const env = helperEnv({ PATH: "p", SystemRoot: "C:\\Windows", ANTHROPIC_API_KEY: KEY, CLAUDE_CODE_OAUTH_TOKEN: "t", NODE_OPTIONS: "--x", DBUS_SESSION_BUS_ADDRESS: "unix:x" });
     assert.deepEqual(env, { PATH: "p", SystemRoot: "C:\\Windows", DBUS_SESSION_BUS_ADDRESS: "unix:x" });
+  });
+});
+
+describe("the store is built at its first use (review K-5)", () => {
+  it("a window that never touches an API key runs no helper; the first use builds it once", () => {
+    let built = 0;
+    const kept = new Map<string, string>();
+    const lazy = lazyApiKeys(() => {
+      built += 1;
+      return { where: "somewhere", load: (s) => kept.get(s) ?? null, save: (s, k) => (kept.set(s, k), true), forget: (s) => void kept.delete(s) };
+    });
+    assert.equal(built, 0);
+    assert.equal(lazy.load("https://haiyo.org"), null);
+    assert.equal(lazy.save("https://haiyo.org", "k"), true);
+    assert.equal(lazy.where, "somewhere");
+    lazy.forget("https://haiyo.org");
+    assert.equal(lazy.load("https://haiyo.org"), null);
+    assert.equal(built, 1);
   });
 });

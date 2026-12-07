@@ -174,3 +174,20 @@ export function apiKeyStore(platform: NodeJS.Platform = process.platform, run: C
   }
   return NO_API_KEYS;
 }
+
+/**
+ * The store, built at its first use (review K-5): finding out whether a protected store exists costs a helper run (about two seconds of
+ * PowerShell on Windows), which a window that never touches an API key — every subscription window — must not pay at its start.
+ */
+export function lazyApiKeys(make: () => ApiKeyStore = apiKeyStore): ApiKeyStore {
+  let made: ApiKeyStore | null = null;
+  const get = (): ApiKeyStore => (made ??= make());
+  return {
+    get where() {
+      return get().where;
+    },
+    load: (site) => get().load(site),
+    save: (site, key) => get().save(site, key),
+    forget: (site) => get().forget(site),
+  };
+}

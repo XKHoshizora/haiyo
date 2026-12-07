@@ -6,7 +6,7 @@ import { CLOSE } from "./protocol/frames.ts";
 import { KeyNotPrivate, keyStore, newKey, publicKeyOf, type KeyStore, type StoredKey } from "./protocol/key.ts";
 import { claimPairing, osOf, PAIRING_CODE, waitForConfirmation } from "./protocol/pairing.ts";
 import { defaultRoot, prepareRoot, removeLeftovers, removeRootIfEmpty } from "./runroot.ts";
-import { apiKeyStore, type ApiKeyStore } from "./apikey.ts";
+import { lazyApiKeys, type ApiKeyStore } from "./apikey.ts";
 import { readHidden, takeApiKey, windowKey, type Hidden } from "./secret.ts";
 
 /**
@@ -256,7 +256,7 @@ export function connectForReal(
   print: (l: string) => void,
   store?: Pick<KeyStore, "forget" | "load">,
   root: string = defaultRoot(),
-  apiKeys: ApiKeyStore = apiKeyStore(),
+  apiKeys: ApiKeyStore = lazyApiKeys(),
 ): MainIo["connect"] {
   return ({ site, keys, binary, model, apiKey, remember }) =>
     new Promise<number>((resolve) => {
@@ -345,7 +345,7 @@ export async function run(argv: string[]): Promise<number> {
   const print = (l: string): void => void process.stdout.write(`${l}\n`);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const store = keyStore();
-  const apiKeys = apiKeyStore();
+  const apiKeys = lazyApiKeys();
   try {
     return await main(argv, {
       print,
