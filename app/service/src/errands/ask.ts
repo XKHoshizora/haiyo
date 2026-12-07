@@ -17,7 +17,7 @@ import { intentScored, reserveContinues, reserveIntent } from "./judge.ts";
 import { askerAdmissible, threadsReached } from "./limits.ts";
 import { ownerMayErrand } from "./owners.ts";
 import { type FriendNamed, friendRows, friendsAgents, friendsNamed, PERSON_HANDLES_MAX, vetoIsFriends } from "./person.ts";
-import { type AskPerson, askPersonNotBuilt, type PersonOutcome } from "./to-person.ts";
+import { type AskPerson, askPersonNotBuilt, type PersonOutcome, supplementOf } from "./to-person.ts";
 import { circleOf, flagsNow } from "./recipient.ts";
 import {
   answersAskBack,
@@ -565,9 +565,14 @@ export function createAskTool(deps: AskToolDeps): AskTool {
     // P1 fix round 1, F: once an errand to a person is built, `not_named` with cross-owner errands off reaches it as `own_only` — it can
     // reach its owner's own Agents only, and its note promises no friend (the note is chosen by it; never shown).
     if (answer.state === "not_named" && toPersonBuilt(deps.built) && !deps.config.errands.crossOwner) return { ...answer, reason: "own_only" } as Awaited<ReturnType<AskTool>>;
-    return (reason === "first_contact" || reason === "several" ? { ...answer, reason } : answer) as Awaited<ReturnType<AskTool>>;
+    // One life (§4): a person's `extended` / `held` reaches it with what is true of the supplement now — the note is chosen by the pair.
+    const person = (answer.state === "extended" || answer.state === "held") && reason !== undefined && PERSON_REASONS.has(reason);
+    return (reason === "first_contact" || reason === "several" || person ? { ...answer, reason } : answer) as Awaited<ReturnType<AskTool>>;
   };
 }
+
+/** One life (§4): the reasons a person's `extended` / `held` carries to the tool (to-person.ts `SupplementReason`). */
+const PERSON_REASONS: ReadonlySet<string> = new Set(["staged", "posted", "unsent", "preview", "preparing"]);
 
 /** A stored instruction as `storedAnswer` reads it. */
 interface StoredRow {
@@ -632,6 +637,8 @@ async function storedAnswer(deps: AskToolDeps, run: Run, row: StoredRow): Promis
     // P1: a person's started or extended instruction (`matched_id` a human) answers with who it went to; an Agent's as before. Fix round 1,
     // A: a person who is no candidate now is not named nor confirmed — `not_named`.
     const p = await principalNow(deps, run.ownerId, row.matched_id);
+    // One life (§4): a person's `extended` is not answered as stored — what became of its supplement is read NOW (`supplementOf`).
+    if (p.human && p.named !== null && row.outcome === "extended") return { state: "extended", named: [p.named], reason: await supplementOf(deps.db, row.id) };
     if (p.human) return p.named === null ? { state: "not_named" } : { state: row.outcome, named: [p.named] };
   }
   return { state: row.outcome };
@@ -1037,9 +1044,10 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     if (out.state === "unavailable" || out.state === "too_often") return { state: out.state };
     // Task R2 D: X's card to P held for the owner's look (its opening, or its supplement) — not stored (重试 asks again); P named while a
     // current friend (else what a turn naming nobody reachable gets).
+    // (One life, §4: with the reason askPerson read under its locks — `preview` / `preparing` — which chooses the note.)
     if (out.state === "held") {
       const p1 = await personNow(deps, run.ownerId, p);
-      return p1 === null ? { state: "not_named" } : { state: "held", named: [p1] };
+      return p1 === null ? { state: "not_named" } : { state: "held", named: [p1], ...(out.reason ? { reason: out.reason } : {}) };
     }
     // P2: A's daily numbers — stored, as an Agent's `limit` (nothing about P is said).
     if (out.state === "limit") return keep({ state: "limit" }, { reason: null, strong: true, ...base }, p);
@@ -1053,7 +1061,9 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     // off) is not named nor confirmed: `not_named`, what a turn naming nobody reachable gets, whatever the cause. P2 fix round 1, C: a
     // current friend whose way is lost (a block either way A–P or P–X, a bar) is `unreachable`, named — one answer for every lost way.
     const named = await personNow(deps, run.ownerId, p);
-    if (out.state === "started" || out.state === "extended") return named === null ? { state: "not_named" } : { state: out.state, named: [named] };
+    // (One life, §4: `extended` with what became of this turn's supplement — `staged` / `posted` / `unsent`.)
+    if (out.state === "started" || out.state === "extended")
+      return named === null ? { state: "not_named" } : { state: out.state, named: [named], ...(out.state === "extended" && out.reason ? { reason: out.reason } : {}) };
     return keep(named === null ? { state: "not_named" } : { state: "unreachable", named: [named] }, { reason: "unreachable", strong: null, ...base }, p, "not_named");
   };
 

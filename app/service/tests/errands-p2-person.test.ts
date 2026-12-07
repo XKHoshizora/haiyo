@@ -213,7 +213,8 @@ describe("askPerson (the real one behind P1's seam)", () => {
   test("extended: X's open person errand to P — the extension staged at R + 1, the instruction extended at R + 1; no new errand", async () => {
     const open = await personErrand({ state: "open" });
     const { got } = await turn("再问问小周几点出发");
-    expect(got).toEqual({ state: "extended", named: [zhouNamed()] });
+    // (One life, §4: with what is true of the supplement now — this turn staged it.)
+    expect(got).toEqual({ state: "extended", named: [zhouNamed()], reason: "staged" });
     expect(await count("errands")).toBe(1);
     expect((await db.query("select errand_id, revision from errand_extensions")).rows).toEqual([{ errand_id: open.id, revision: 1 }]);
     expect(await instructions()).toEqual([{ outcome: "extended", matched_id: zhou.id, errand_id: open.id, revision: 1 }]);
@@ -223,7 +224,8 @@ describe("askPerson (the real one behind P1's seam)", () => {
   test("X's own person errand before its post (drafting, holding): held (P named), nothing stored (重试 extends it once open)", async () => {
     await personErrand({ state: "holding" });
     // (Task R2 D: `held`, not `unavailable` — the message is on the card and goes out by itself; the note says so.)
-    expect((await turn(ASKED)).got).toEqual({ state: "held", named: [zhouNamed()] });
+    // (One life, §4: the opening's text on the card — `holding` — is a preview.)
+    expect((await turn(ASKED)).got).toEqual({ state: "held", named: [zhouNamed()], reason: "preview" });
     expect(await instructions()).toEqual([]);
     expect(await count("errands")).toBe(1);
   });

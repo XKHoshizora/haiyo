@@ -38,6 +38,8 @@ const consentOf = (b: { say: boolean; notes?: VaultConsent["notes"]; revision?: 
   b.notes !== undefined && b.revision !== undefined ? { notes: b.notes, revision: b.revision } : undefined;
 /** 立即发送's body: the card version the card shows (a moment in microseconds: a safe integer). */
 const sendNow = z.object({ version: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) });
+/** 撤回's body: the card version the card shows — read for a held supplement (one life, §4); an opening's 撤回 needs none. */
+const withdrawBody = z.object({ version: sendNow.shape.version.optional() });
 
 /** Presses on errands a principal may make in a minute, the five routes together (A11). */
 const PRESSES_PER_MINUTE = 20;
@@ -68,10 +70,13 @@ export function registerErrandRoutes(app: FastifyInstance): void {
     built: app.deps.built,
   });
 
-  /** 撤回: A, while the errand is `drafting` or `holding` (opening.ts `withdraw`) — or an open person card's held supplement (the integrated fix round, C). */
-  api.post("/api/errands/:id/withdraw", { schema: { params: errandParams, querystring: empty, body: empty } }, async (req) => {
+  /**
+   * 撤回: A, while the errand is `drafting` or `holding` (opening.ts `withdraw`) — or an open person card's held supplement (the integrated
+   * fix round, C), at the card `version` its preview was shown at (one life, §4; another, or none → 404, nothing changed).
+   */
+  api.post("/api/errands/:id/withdraw", { schema: { params: errandParams, querystring: empty, body: withdrawBody } }, async (req) => {
     const me = await admit(req);
-    if ((await withdraw(deps(), req.params.id, me)) !== "withdrawn") throw notFound();
+    if ((await withdraw(deps(), req.params.id, me, req.body.version)) !== "withdrawn") throw notFound();
     return { ok: true as const };
   });
 

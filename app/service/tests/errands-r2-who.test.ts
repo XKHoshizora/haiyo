@@ -178,7 +178,9 @@ describe("R2 D: the flow", () => {
       const out = await turn("再问问小周带不带相机");
       expect(out.state).toBe("held");
       expect(out.named).toEqual([{ name: "小周", handle: `@${zhou.handle}`, type: "好友" }]);
-      expect(String(out.note).startsWith((askTool as Record<string, unknown>).ASK_HELD as string)).toBe(true);
+      // (One life, §4: a held opening on the card is `preview` — ASK_HELD; one still being written is `preparing` — ASK_HELD_PREPARING.)
+      const note = (askTool as Record<string, unknown>)[state === "holding" ? "ASK_HELD" : "ASK_HELD_PREPARING"] as string;
+      expect(String(out.note).startsWith(note)).toBe(true);
       expect(out.who).toEqual({ you: AGENT, your_owner: OWNER, reading: OWNER });
     });
   }

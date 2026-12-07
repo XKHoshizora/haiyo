@@ -248,7 +248,8 @@ describe("C: a supplement to a person is held like an opening (its own preview: 
     const before = await xPosts(s);
     expect((await ask("跟小周说油钱我出一半")).state).toBe("extended");
     expect(await runWith(SUPPLEMENT)).toBe(true);
-    const res = await api(app, a, "POST", `/api/errands/${id}/withdraw`, {});
+    // (One life, §4: 撤回 is bound to the preview shown — the card version, as 立即发送's.)
+    const res = await api(app, a, "POST", `/api/errands/${id}/withdraw`, { version: (await cardOf(id)).version });
     await idle();
     expect(res.status).toBe(200);
     expect(await xPosts(s)).toEqual(before);
