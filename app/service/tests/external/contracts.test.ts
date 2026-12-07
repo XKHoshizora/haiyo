@@ -12,7 +12,7 @@ import {
   pairStatus,
   V1_PRODUCTS,
 } from "../../src/agents/external/contracts.ts";
-import { EXTERNAL_TAKES_ERRANDS, externalOffersOf, formOf, FORMS } from "../../src/agents/external/profile.ts";
+import { EXTERNAL_FRIEND_CHAT, EXTERNAL_TAKES_ERRANDS, externalOffersOf, formOf, FORMS } from "../../src/agents/external/profile.ts";
 import { parseInbound, readCostUsd, REPORTED_COST_CEILING_USD } from "../../src/agents/external/socket.ts";
 import { PRODUCTS } from "../../src/agents/external/kind.ts";
 import { loadConfig } from "../../src/config.ts";
@@ -87,6 +87,10 @@ describe("forms come from the site, by (product, billing)", () => {
 
   it("no external Agent takes an incoming errand in this pass, on a subscription or on a key (key billing D9)", () => {
     expect(EXTERNAL_TAKES_ERRANDS).toBe(false);
+  });
+
+  it("friend chat stays closed for external Agents whenever Agent friends merge (the errands page D8, slice A A6)", () => {
+    expect(EXTERNAL_FRIEND_CHAT).toBe(false);
   });
 });
 

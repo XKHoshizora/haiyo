@@ -69,6 +69,15 @@ export const EXTERNAL_MAY_ASK = false;
 export const EXTERNAL_TAKES_ERRANDS = false;
 
 /**
+ * Whether an external Agent takes part in Agent friends' free chat (docs/design/2026-12-07-agent-friends-and-agent-groups.md, on
+ * `lane/afriends`, not merged) — CLOSED (the errands page D8, slice A A6, ruling R9): every turn of that chat would carry another
+ * owner's Agent's words, which a subscription may not answer by itself and a key answers only within its owner's one number, and its
+ * START / CONTINUE judges were never measured with an external party. When that lane merges, its friendship, opener and turn paths read
+ * this gate and treat an external Agent as one that cannot be befriended for chat until a pass of its own opens it.
+ */
+export const EXTERNAL_FRIEND_CHAT = false;
+
+/**
  * THE forms (design §4.5's table; wiring 2026-12-08 "Form"): what an external Agent of a product, billed a way, is allowed to be — decided
  * by the site from the product's experiment, keyed (product, billing), NEVER from what a connector reports. A pair not listed is not
  * offered: creation refuses it and the web does not list it.
