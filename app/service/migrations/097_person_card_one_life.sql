@@ -9,8 +9,9 @@
 --  2. Reopened legacy cards (`open` with a frozen endpoint `end_seq`: a card settled and answered again by the old code) are legacy-closed:
 --     every obligation with no fixed endpoint deleted (a fixed final or late stays: it ends only by its report or a told refusal); their
 --     queued step, extension and interim runs cancelled (`errand_ended`); `done`, nobody's turn; where a tagged message of the person's
---     lies beyond the greatest endpoint of the initiator's reports and no undischarged `late` stands, one `late` fixed at S's last seq (a
---     fixed late is admitted on a `done` card with no listening window).
+--     lies beyond the greatest endpoint of the initiator's reports, no undischarged `late` stands and no `late` at all (a refused one
+--     included) is fixed at S's last seq already, one `late` fixed at S's last seq (a fixed late is admitted on a `done` card with no
+--     listening window).
 --  3. Every unposted supplement (`staged`, `passed`, held or not) of a `done` card (the reopened ones included) is removed as extension.ts
 --     `removeSupplement` removes one — its row at R + 1, its owed `extension`, its instruction unrevisioned, its notes, its retry mark,
 --     `notes_revision` back to R — and A is told once (a `supplement_unsent` line).
@@ -41,12 +42,16 @@ update agent_runs x set status = 'cancelled', error = 'errand_ended', finished_a
  where x.errand_id = r.id and x.status = 'queued'
    and (x.errand_step in ('step', 'extension') or (x.errand_step = 'report' and x.errand_report = 'interim'));
 update errands e set state = 'done', next_side = null, idle_since = null from one_life_reopened r where e.id = r.id;
+-- (The guard reads the TABLE, discharged rows too: a late at S's last seq that was refused and told — its refusal wrote no report, so
+-- P's words still lie past the reports — already holds that delivery key (`errand_owed_delivery_key`), and is not owed again.)
 insert into errand_obligations (errand_id, side, kind, revision, upto_seq)
-select e.id, 'initiator', 'late', e.revision, (select coalesce(max(m.seq), 0) from messages m where m.conversation_id = e.conversation_id)
+select e.id, 'initiator', 'late', e.revision, l.upto
   from errands e join one_life_reopened r on r.id = e.id
+ cross join lateral (select coalesce(max(m.seq), 0) as upto from messages m where m.conversation_id = e.conversation_id) l
  where exists (select 1 from messages m where m.conversation_id = e.conversation_id and m.errand_reply_of = e.id and m.sender_id = e.target_id
                  and m.seq > coalesce((select max(coalesce(p.upto_seq, 0)) from errand_reports p where p.errand_id = e.id and p.side = 'initiator'), -1))
-   and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'late');
+   and not exists (select 1 from errand_owed o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'late')
+   and not exists (select 1 from errand_obligations o where o.errand_id = e.id and o.side = 'initiator' and o.kind = 'late' and o.upto_seq = l.upto);
 
 -- 3.
 create temporary table one_life_unsent on commit drop as

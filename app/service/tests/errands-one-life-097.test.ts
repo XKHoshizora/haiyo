@@ -220,6 +220,52 @@ describe("097: a person card has one life", () => {
     }
   }, 120_000);
 
+  it("review #2: a reopened card whose late at S's last seq was REFUSED (discharged by its told line), nothing written since — Up does not owe it again and does not fail on the delivery key", async () => {
+    try {
+      await undoAfter(url, NAME);
+      await undoMigration(url, NAME, sure);
+      expect(await last()).toBe(BEFORE);
+
+      // Settled at seq 2 (its final, endpoint 2), P answered again (3); the old code owed a late at S's last seq (3) and refused it
+      // (X paused, say): the refusal's line written for that key and stored in A–X, the late discharged by it. Nothing in S since.
+      const w = await world("refused-late");
+      const id = await card(w, { state: "open", endSeq: 2 });
+      await msg(w, 1, w.x, id, "100 minutes", true);
+      await msg(w, 2, w.p.id, id, "90 minutes");
+      await msg(w, 3, w.p.id, id, "80 minutes");
+      await db.query("insert into errand_reports (errand_id, side, n, kind, text, upto_seq) values ($1, 'initiator', 1, 'final', 'r', $2)", [id, w.base + 2]);
+      await db.tx(async (t) => {
+        const upto = w.base + 3;
+        const ob = (await t.query<{ id: string; key: string }>(
+          "insert into errand_obligations (errand_id, side, kind, revision, upto_seq) values ($1, 'initiator', 'late', 0, $2) returning id, delivery_key as key",
+          [id, upto],
+        )).rows[0]!;
+        const line = (await t.query<{ id: string }>(
+          "insert into errand_deliveries (errand_id, owner_id, agent_id, kind, code, n, owed_key) values ($1, $2, $3, 'line', 'paused', 1, $4) returning id",
+          [id, w.a.id, w.x, ob.key],
+        )).rows[0]!.id;
+        await t.query("update errand_obligations set refused_at = now(), line_id = $2 where id = $1", [ob.id, line]);
+        const seq = (await t.query<{ n: number }>("select coalesce(max(seq), 0)::int + 1 as n from messages where conversation_id = $1", [w.own])).rows[0]!.n;
+        const m = (await t.query<{ id: string }>(
+          "insert into messages (conversation_id, seq, sender_id, kind, body, client_txn) values ($1, $2, $3, 'text', '{\"text\":\"t\"}'::jsonb, $4) returning id",
+          [w.own, seq, w.x, `errand:${id}:line:paused:1`],
+        )).rows[0]!.id;
+        await t.query("update errand_deliveries set message_id = $2 where id = $1", [line, m]);
+        await t.query("update errand_obligations set refusal_line_id = $2 where id = $1", [ob.id, line]);
+      });
+      expect(await owed(id)).toEqual([]);
+
+      await runMigrations(url, { quiet: true });
+      expect(await last()).toBe(lastMigration());
+      expect(await row(id)).toMatchObject({ state: "done", next_side: null });
+      // (The refused late stands, discharged; no second late at the same endpoint.)
+      expect(await owed(id)).toEqual([]);
+      expect((await db.query("select 1 from errand_obligations where errand_id = $1 and kind = 'late'", [id])).rowCount).toBe(1);
+    } finally {
+      await runMigrations(url, { quiet: true });
+    }
+  }, 120_000);
+
   it("Down REFUSES while a person card is open, and while one is done inside 720 hours — nothing changed; otherwise it drops the column; Up again adds it", async () => {
     const wa = await world("down-open");
     const open = await card(wa, { state: "open" });

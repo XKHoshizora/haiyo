@@ -137,7 +137,8 @@ Up, in order, person errands only (`target_id = target_owner_id`):
 1. `errands.person_last_at timestamptz`; backfilled with the latest `created_at` of the card's tagged messages.
 2. **Reopened legacy cards** (`open`, `end_seq` not null) become legacy-closed: unfixed obligations deleted; their queued step /
    extension / interim runs cancelled (`errand_ended`); `state = 'done'`, `next_side = null`; where a tagged message of P's lies beyond
-   the greatest report endpoint and no undischarged `late` stands, one fixed `late` inserted at S's last seq — a fixed late is admitted
+   the greatest report endpoint, no undischarged `late` stands and no `late` (a refused, discharged one included — the table, not the view:
+   fix round, review #2) is fixed at S's last seq already, one fixed `late` inserted at S's last seq — a fixed late is admitted
    on `done` with no listening window (`port-impl.ts:959`; the review's runs wrote such reports).
 3. **Every unposted supplement** of a `done` or reopened card: row removed as `removeSupplement` does, one `supplement_unsent` line delivery.
 4. **Live counters of ordinary open cards rebased** to this page's counting, so none closes at once: n = X's tagged messages in S
