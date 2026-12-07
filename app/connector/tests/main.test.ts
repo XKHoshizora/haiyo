@@ -46,17 +46,27 @@ async function site(state: Record<string, unknown>) {
   return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, claims, close: () => server.close() };
 }
 
-function io(o: { answers?: string[]; connect?: MainIo["connect"] } = {}) {
+function io(o: { answers?: string[]; connect?: MainIo["connect"]; envKey?: string | null; pasted?: string } = {}) {
   const printed: string[] = [];
   const asked: string[] = [];
+  const keyAsked: string[] = [];
   const store = new MemoryStore();
   const answers = [...(o.answers ?? [])];
-  const connects: Array<{ site: string; keys: StoredKey[] }> = [];
+  const connects: Array<{ site: string; keys: StoredKey[]; apiKey: string | null }> = [];
+  const taken = { n: 0 };
   const value: MainIo = {
     print: (l) => printed.push(l),
     ask: async (q) => {
       asked.push(q);
       return answers.shift() ?? "";
+    },
+    takeKey: () => {
+      taken.n += 1;
+      return o.envKey ?? null;
+    },
+    askKey: async (q) => {
+      keyAsked.push(q);
+      return o.pasted ?? "";
     },
     store,
     platform: "win32",
@@ -64,12 +74,12 @@ function io(o: { answers?: string[]; connect?: MainIo["connect"] } = {}) {
     connect:
       o.connect ??
       (async (c) => {
-        connects.push({ site: c.site, keys: c.keys });
+        connects.push({ site: c.site, keys: c.keys, apiKey: c.apiKey });
         return 0;
       }),
     pollEveryMs: 1,
   };
-  return { value, printed, asked, store, connects };
+  return { value, printed, asked, keyAsked, store, connects, taken };
 }
 
 describe("haiyo-connect", () => {
@@ -180,6 +190,48 @@ describe("haiyo-connect", () => {
     assert.equal(t.connects.length, 0);
     assert.match(t.printed.at(-1)!, /连接 Agent/);
     s.close();
+  });
+
+  it("--key (key billing D1): asks for the key once, nothing of it shown or printed, after pairing; the window connects holding it", async () => {
+    const KEY = "sk-ant-api03-PASTED-0123456789abcdefghij";
+    const s = await site({ state: "confirmed", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1 });
+    const t = io({ answers: ["pc"], pasted: `  ${KEY}  ` });
+    assert.equal(await main(["--site", s.origin, "--code", "ABCD2345", "--key"], t.value), 0);
+    assert.equal(t.keyAsked.length, 1);
+    assert.match(t.keyAsked[0]!, /Anthropic API key/);
+    assert.deepEqual(t.connects.map((c) => c.apiKey), [KEY]);
+    // `--key` anywhere on the line; the key never on it, never printed, never asked as a name.
+    assert.equal(await main(["--key", "--site", s.origin], t.value), 0);
+    assert.equal(t.connects.at(-1)!.apiKey, KEY);
+    const all = [...t.printed, ...t.asked, ...t.keyAsked].join("\n");
+    assert.ok(!all.includes(KEY) && !all.includes(KEY.slice(-20)), "the key is never printed");
+    s.close();
+  });
+
+  it("the window's own ANTHROPIC_API_KEY is taken out of the environment first and used without asking; without --key and without one, no key", async () => {
+    const t = io({ envKey: "sk-ant-from-env" });
+    t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
+    assert.equal(await main(["--site", "https://haiyo.org"], t.value), 0);
+    assert.equal(t.taken.n, 1, "taken before anything else");
+    assert.equal(t.keyAsked.length, 0);
+    assert.equal(t.connects.at(-1)!.apiKey, "sk-ant-from-env");
+    assert.match(t.printed.at(-1)!, /ANTHROPIC_API_KEY/);
+    assert.ok(!t.printed.join("").includes("sk-ant-from-env"));
+    const none = io();
+    none.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
+    assert.equal(await main(["--site", "https://haiyo.org"], none.value), 0);
+    assert.equal(none.connects.at(-1)!.apiKey, null);
+    assert.equal(none.keyAsked.length, 0);
+  });
+
+  it("--key with nothing pasted: says the window holds no key and what that means, and connects without one", async () => {
+    const t = io({ pasted: "   " });
+    t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
+    assert.equal(await main(["--site", "https://haiyo.org", "--key"], t.value), 0);
+    assert.equal(t.connects.at(-1)!.apiKey, null);
+    assert.match(t.printed.at(-1)!, /留言/);
+    // `--key` twice, or with a value, is no line of ours.
+    assert.equal(await main(["--site", "https://haiyo.org", "--key", "--key"], t.value), 2);
   });
 
   it("without Claude Code installed: says so plainly, pairs nothing", async () => {

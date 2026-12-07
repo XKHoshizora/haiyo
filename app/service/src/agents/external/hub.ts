@@ -13,7 +13,7 @@ import { asksOf, launchBillingOf, type WaitingNotice, type WithExternal } from "
 import { CHECK_FAILURES, CLOSE_REVOKED, type CancelReason, type HubControl, type IssueToken, type LaunchReport, type RenderRun, type RunOfferFrame } from "./contracts.ts";
 import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, type Product } from "./kind.ts";
-import { AGENT_ERROR, DEADLINES, KEY_REFUSED, leaveAsWaiting, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
+import { AGENT_ERROR, CAPPED, DEADLINES, KEY_REFUSED, leaveAsWaiting, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
 import { issueRunToken } from "./tokens.ts";
 import { project, renderEnvelope, waitingPassage, type Rendered } from "./view.ts";
 import { waitingForEnvelope } from "./waiting.ts";
@@ -579,7 +579,9 @@ export class ExternalHub implements HubControl {
     // Why, as the connector named it (a fixed word of its own: `self_check_failed`, `timeout`, `product_missing`…): counted for the
     // operator. The owner reads 不能回复 and 重试 (`agent_error`), as before.
     if (code !== undefined) this.deps.log.info({ metric: "external_run_failed", code, runId: run.id }, "external run: its product could not answer");
-    const ended = await this.deps.port.endExternalRun(run, AGENT_ERROR, "running", async (t) => (await fence(t)) !== null);
+    // A cap the key launch was given (key billing D5): the run fails with the cap's own code; anything else is `agent_error`.
+    const end = code === "max_turns" || code === "budget_spent" ? CAPPED[code] : AGENT_ERROR;
+    const ended = await this.deps.port.endExternalRun(run, end, "running", async (t) => (await fence(t)) !== null);
     const kept = CHECK_FAILURES.find((c) => c === code);
     if (ended && kept !== undefined) {
       await this.deps.db.query("update external_connections set check_failed = $2, updated_at = now() where id = $1", [s.connectionId, kept]);

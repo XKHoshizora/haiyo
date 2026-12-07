@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, rmdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, parse, resolve, sep } from "node:path";
 import { systemTool } from "./proc.ts";
@@ -71,6 +71,35 @@ export function removeRootIfEmpty(root: string, platform: NodeJS.Platform = proc
       return;
     }
   }
+}
+
+/**
+ * At a window's start (key billing R8): the run folders an earlier window left under `root` — killed before it could remove them, or held by
+ * Windows a moment too long — are removed, each with what it may hold: a run's system text and, after a key launch, the product's own config
+ * files in `c/cfg` (E1k-0 found no key in them). Only folders named as runs are (16 hex), never a link, and only those older than
+ * `olderThanMs`: another window of this computer may be running one now. How many went.
+ */
+export function removeLeftovers(root: string, olderThanMs: number, now: number = Date.now()): number {
+  let removed = 0;
+  let names: string[];
+  try {
+    names = readdirSync(root);
+  } catch {
+    return 0;
+  }
+  for (const name of names) {
+    if (!/^[0-9a-f]{16}$/.test(name)) continue;
+    const dir = join(root, name);
+    try {
+      const st = lstatSync(dir);
+      if (!st.isDirectory() || st.isSymbolicLink() || now - st.mtimeMs < olderThanMs) continue;
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+      removed += 1;
+    } catch {
+      // held still: the next start tries again
+    }
+  }
+  return removed;
 }
 
 export interface RunDirs {

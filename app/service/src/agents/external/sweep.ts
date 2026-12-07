@@ -49,7 +49,7 @@ export const SWEEP_EVERY_MS = 30_000;
  * codes are not yet in runtime/port.ts `RunErrorCode` (not this row's file: a written need of S2's report). `agent_runs.error` has no check;
  * none is ever transient (`RunEnd.transient` absent), so no automatic retry follows (§4.2: `agent_lost` only by the owner's 重试).
  */
-export type AgentErrorCode = "agent_offline" | "agent_no_answer" | "agent_lost" | "agent_error" | "key_refused";
+export type AgentErrorCode = "agent_offline" | "agent_no_answer" | "agent_lost" | "agent_error" | "key_refused" | "max_turns" | "budget_spent";
 const agentFailed = (error: AgentErrorCode): RunEnd => ({ status: "failed", error }) as unknown as RunEnd;
 
 /** The stored outcomes (`outcome_at_deadline`, migration 104's check) and the end each is. */
@@ -65,6 +65,11 @@ export const LOST: RunEnd = agentFailed("agent_lost");
 export const AGENT_ERROR: RunEnd = agentFailed("agent_error");
 /** Anthropic did not accept the window's API key (key billing D6): what the owner's own run ends as (its 重试 runs on the login first). */
 export const KEY_REFUSED: RunEnd = agentFailed("key_refused");
+/**
+ * A key launch that stopped at a cap it was given (key billing D5: `--max-turns`, `--max-budget-usd`): the run fails with the cap's own
+ * code — members see the usual 未能回复, the owner which cap — and what the product reported it cost still counts.
+ */
+export const CAPPED: Readonly<Record<"max_turns" | "budget_spent", RunEnd>> = { max_turns: agentFailed("max_turns"), budget_spent: agentFailed("budget_spent") };
 
 /**
  * Stamps the deadline of every queued external run that has none (or only run `runId`'s): its class read from its Agent's family and its

@@ -34,7 +34,7 @@ async function refused(init: FakeScenario["init"]): Promise<void> {
 describe("the init assertion, every launch", () => {
   it("passes exactly the site's tools (any order) with exactly the shim and no memory paths", async () => {
     const { product } = setup({ init: { tools: [...TOOLS].reverse(), mcp_servers: SHIM, memory_paths: null }, text: "ok" });
-    assert.deepEqual(await product.start(run).done, { ok: true, text: "ok", truncated: false });
+    assert.deepEqual(await product.start(run).done, { ok: true, text: "ok", truncated: false, seen: "subscription" });
   });
   it("kills on an extra tool", () => refused({ tools: [...TOOLS, "Bash"], mcp_servers: SHIM }));
   it("kills on an extra tool of another server", () => refused({ tools: [...TOOLS, "mcp__gmail__send"], mcp_servers: SHIM }));
@@ -52,7 +52,7 @@ describe("the init assertion, every launch", () => {
   });
   it("a build whose init comes only after its stdin closed: the message is written after the wait, the init then checked, the answer used (review #10)", async () => {
     const { fake, product } = setup({ init: { tools: TOOLS, mcp_servers: SHIM }, initAfterStdin: true, text: "ok after stdin" });
-    assert.deepEqual(await product.start(run).done, { ok: true, text: "ok after stdin", truncated: false });
+    assert.deepEqual(await product.start(run).done, { ok: true, text: "ok after stdin", truncated: false, seen: "subscription" });
     assert.equal(fake.records()[0]!.stdin, ENVELOPE_STDIN);
   });
   it("a build whose init comes only after its stdin closed and FAILS the assertion: killed, its answer never used (review #10)", async () => {
@@ -106,7 +106,7 @@ describe("the tree kill", () => {
   it("killing twice, or after the end, is harmless", async () => {
     const { product } = setup({ init: { tools: TOOLS, mcp_servers: SHIM }, text: "done" });
     const h = product.start(run);
-    assert.deepEqual(await h.done, { ok: true, text: "done", truncated: false });
+    assert.deepEqual(await h.done, { ok: true, text: "done", truncated: false, seen: "subscription" });
     h.kill("cancel");
     h.kill("cancel");
   });

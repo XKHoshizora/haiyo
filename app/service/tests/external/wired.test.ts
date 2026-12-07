@@ -84,6 +84,9 @@ function computer(scenario: Parameters<typeof fakeClaude>[0]) {
     main(["--site", SITE, "--code", code], {
       print: (l) => void printed.push(l),
       ask: async () => "书房的电脑",
+      // (Key billing) This computer's window holds no Anthropic key: nothing taken, nothing asked.
+      takeKey: () => null,
+      askKey: async () => "",
       store,
       platform: process.platform,
       findClaude: () => fake.command,

@@ -1,19 +1,22 @@
 import { createInterface } from "node:readline/promises";
 import { findClaude, type Binary } from "./cli/claude.ts";
-import { ClaudeProduct } from "./products/claude.ts";
-import { ConnectorClient, type ClientEvent } from "./protocol/client.ts";
+import { ClaudeProduct, REPLY_MS } from "./products/claude.ts";
+import { CAPABILITIES, ConnectorClient, type ClientEvent } from "./protocol/client.ts";
 import { CLOSE } from "./protocol/frames.ts";
 import { KeyNotPrivate, keyStore, newKey, publicKeyOf, type KeyStore, type StoredKey } from "./protocol/key.ts";
 import { claimPairing, osOf, PAIRING_CODE, waitForConfirmation } from "./protocol/pairing.ts";
-import { defaultRoot, removeRootIfEmpty } from "./runroot.ts";
+import { defaultRoot, removeLeftovers, removeRootIfEmpty } from "./runroot.ts";
+import { readHidden, takeApiKey, windowKey } from "./secret.ts";
 
 /**
- * `haiyo-connect --site <origin> --code <code>` (wiring 2026-12-08 §3 "For the owner"): pair this computer (the machine named once, the six
- * digits shown to compare with the site's, the owner's 确认 awaited), keep the key, then stay connected while the window is open. Without
- * `--code`: connect with the key kept for that site. Everything it prints is a plain sentence with the next step — never the code, a key,
+ * `haiyo-connect --site <origin> --code <code> [--key]` (wiring 2026-12-08 §3 "For the owner"): pair this computer (the machine named once,
+ * the six digits shown to compare with the site's, the owner's 确认 awaited), keep the key, then stay connected while the window is open.
+ * Without `--code`: connect with the key kept for that site. `--key` (docs/design/2026-12-08-external-key-billing.md D1): this window also
+ * holds the owner's Anthropic API key — taken from `ANTHROPIC_API_KEY` when the window has it, else asked for, nothing of it shown — so
+ * others' messages to a key Agent are answered on it. Everything it prints is a plain sentence with the next step — never the code, a key,
  * a token, the machine's name, or anything of a run.
  */
-export const VERSION = "1.2.0";
+export const VERSION = "1.3.0";
 /** `--model` unless given: an explicit alias, never the product's default (E1 residual risk 4: omitted, the largest model spends the owner's plan). */
 export const DEFAULT_MODEL = "sonnet";
 /** A `--model` value: an alias or a model's full name (`claude-…`, `…[1m]`), as the connector has always accepted it. */
@@ -24,16 +27,26 @@ const MACHINE_MAX = 60;
 export interface MainIo {
   print(line: string): void;
   ask(question: string): Promise<string>;
+  /** `ANTHROPIC_API_KEY` of the window, TAKEN OUT of this process's environment (secret.ts `takeApiKey`): no child inherits it. */
+  takeKey(): string | null;
+  /** The owner's paste at `prompt`, nothing of it shown (secret.ts `readHidden`). */
+  askKey(prompt: string): Promise<string>;
   store: KeyStore;
   platform: NodeJS.Platform;
   findClaude(): Binary | null;
-  /** Stays connected (each key its own connection) until the window closes or every connection ends; the program's exit code. */
-  connect(o: { site: string; keys: StoredKey[]; binary: Binary; model: string }): Promise<number>;
+  /**
+   * Stays connected (each key its own connection) until the window closes or every connection ends; the program's exit code. `apiKey`: the
+   * owner's Anthropic API key this window holds (null: none) — handed to the key launch alone.
+   */
+  connect(o: { site: string; keys: StoredKey[]; binary: Binary; model: string; apiKey: string | null }): Promise<number>;
   pollEveryMs?: number;
 }
 
 const SAY = {
-  usage: "用法：haiyo-connect --site <Haiyo 网址> --code <连接码>。请复制 Haiyo 网页上给出的那一行，原样运行。",
+  usage: "用法：haiyo-connect --site <Haiyo 网址> --code <连接码> [--key]。请复制 Haiyo 网页上给出的那一行，原样运行。",
+  askKey: "请粘贴你的 Anthropic API key，然后按回车（输入时不显示，不会保存）：",
+  keyFromEnv: "这个窗口里已经设置了 ANTHROPIC_API_KEY，就用它回复别人（不会保存）。",
+  noKey: "没有输入 key：这个窗口不用 key，别人找你的 Agent 会先变成给你的留言。要用 key，关掉这个窗口，再运行那一行。",
   badSite: "网址不对。请复制 Haiyo 网页上给出的那一行，原样运行。",
   badCode: "连接码不对。请复制 Haiyo 网页上给出的那一行，原样运行。",
   badModel: `--model 后面的模型名不对（只能是字母、数字和 . _ - [ ]，最多 64 个字，例如 sonnet）。请改正后再运行；不写 --model 就用 ${DEFAULT_MODEL}。`,
@@ -67,9 +80,16 @@ function siteOf(raw: string | undefined): string | null {
   }
 }
 
-function parse(argv: string[]): { site?: string; code?: string; model?: string } | null {
-  const o: { site?: string; code?: string; model?: string } = {};
+function parse(argv: string[]): { site?: string; code?: string; model?: string; key?: boolean } | null {
+  const o: { site?: string; code?: string; model?: string; key?: boolean } = {};
   for (let i = 0; i < argv.length; i += 2) {
+    // `--key` alone: this window answers others on the owner's own key (no value: the key is never typed on a command line).
+    if (argv[i] === "--key") {
+      if (o.key === true) return null;
+      o.key = true;
+      i -= 1;
+      continue;
+    }
     const v = argv[i + 1];
     if (v === undefined) return null;
     if (argv[i] === "--site") o.site = v;
@@ -80,7 +100,20 @@ function parse(argv: string[]): { site?: string; code?: string; model?: string }
   return o;
 }
 
+/**
+ * The key this window will hold (key billing D1): the window's own `ANTHROPIC_API_KEY` (said so, not asked), else — `--key` — the owner's
+ * paste, nothing of it shown; an empty paste is none (said so). Never printed, never kept.
+ */
+async function apiKeyOf(io: MainIo, fromEnv: string | null, wanted: boolean): Promise<string | null> {
+  const key = await windowKey({ fromEnv, wanted, ask: () => io.askKey(SAY.askKey) });
+  if (fromEnv !== null) io.print(SAY.keyFromEnv);
+  else if (wanted && key === null) io.print(SAY.noKey);
+  return key;
+}
+
 export async function main(argv: string[], io: MainIo): Promise<number> {
+  // First, before any child process is started (the keychain, icacls, the product): the window's key out of this process's environment.
+  const fromEnv = io.takeKey();
   const args = parse(argv);
   if (args === null || args.site === undefined) return io.print(SAY.usage), 2;
   const site = siteOf(args.site);
@@ -96,7 +129,7 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
     // Every Agent paired on this computer with this site (one key per connection — review #5): all of them come back online.
     const keys = io.store.load(site);
     if (keys.length === 0) return io.print(SAY.notPaired), 1;
-    return io.connect({ site, keys, binary, model });
+    return io.connect({ site, keys, binary, model, apiKey: await apiKeyOf(io, fromEnv, args.key === true) });
   }
 
   const code = args.code;
@@ -120,7 +153,7 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   }
   io.print(SAY.confirmed);
   // Only the key just paired: an Agent paired earlier may be online in another window (connecting it here would take it over).
-  return io.connect({ site, keys: [key], binary, model });
+  return io.connect({ site, keys: [key], binary, model, apiKey: await apiKeyOf(io, fromEnv, args.key === true) });
 }
 
 const ON_LINE = {
@@ -131,6 +164,8 @@ const ON_LINE = {
   revoked: "这台电脑和 Haiyo 的连接已经失效（可能在网页上断开了，或连接到了别处）。要再连接，请在 Haiyo 上重新点「连接 Agent」。",
   tooOld: "这个 haiyo-connect 版本太旧了，请换成新版本再运行。",
   selfCheck: "Claude Code 的启动检查没有通过，这次没有回复，消息也没有交给 Claude Code。请确认 Claude Code 是正常安装的版本。",
+  keyRefused:
+    "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。换好 key 后，关掉这个窗口，再运行那一行。",
   stopped: "已停止，你的 Agent 现在不在线。",
   killFailed:
     "有一次回复用到的 Claude Code 进程没能确认全部结束。请打开任务管理器（Mac 上是活动监视器），结束名为 claude 的进程；之后 Agent 照常工作。",
@@ -142,12 +177,19 @@ const ON_LINE = {
  * Stays connected (the real program): one client per kept key — each Agent paired on this computer has its own connection — all with
  * Claude Code, plain sentences on what happens; Ctrl+C stops them all. The window ends when every connection has ended.
  */
+/**
+ * How old a run folder must be to be an earlier window's leftover (runroot.ts `removeLeftovers`): longer than any run lives here — the
+ * site's reply time, twice for a run that falls to the key once (key billing D3), and as much again to spare.
+ */
+export const LEFTOVER_AFTER_MS = 3 * REPLY_MS;
+
 export function connectForReal(print: (l: string) => void, store?: Pick<KeyStore, "forget">, root: string = defaultRoot()): MainIo["connect"] {
-  return ({ site, keys, binary, model }) =>
+  return ({ site, keys, binary, model, apiKey }) =>
     new Promise<number>((resolve) => {
       const u = new URL(site);
       const url = `${u.protocol === "https:" ? "wss:" : "ws:"}//${u.host}/api/connector/ws`;
-      const product = new ClaudeProduct({ binary, root, site, model });
+      removeLeftovers(root, LEFTOVER_AFTER_MS);
+      const product = new ClaudeProduct({ binary, root, site, model, apiKey });
       const end = (code: number): void => {
         removeRootIfEmpty(root);
         resolve(code);
@@ -162,6 +204,8 @@ export function connectForReal(print: (l: string) => void, store?: Pick<KeyStore
           key,
           product,
           version: VERSION,
+          // (Key billing D4) Whether this window holds the owner's key — presence only.
+          capabilities: { ...CAPABILITIES, key: apiKey !== null },
           onEvent: (e: ClientEvent) => {
             if (e.type === "ready") {
               if (!everReady) print(ON_LINE.ready);
@@ -173,6 +217,8 @@ export function connectForReal(print: (l: string) => void, store?: Pick<KeyStore
               if (e.code !== CLOSE.replaced && e.code !== CLOSE.unauthenticated && e.code !== CLOSE.upgradeRequired) print(ON_LINE.lost);
             } else if (e.type === "run_failed" && e.code === "self_check_failed") {
               print(ON_LINE.selfCheck);
+            } else if (e.type === "run_failed" && e.code === "key_refused") {
+              print(ON_LINE.keyRefused);
             } else if (e.type === "kill_failed") {
               print(ON_LINE.killFailed);
             } else if (e.type === "stopped") {
@@ -200,7 +246,10 @@ export function connectForReal(print: (l: string) => void, store?: Pick<KeyStore
       };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
-      for (const c of clients) void c.start();
+      // Whether this computer's product has a login, asked once without a model call (key billing D3) — then the connections start.
+      void product.probeLogin().then(() => {
+        for (const c of clients) void c.start();
+      });
     });
 }
 
@@ -213,6 +262,12 @@ export async function run(argv: string[]): Promise<number> {
     return await main(argv, {
       print,
       ask: (q) => rl.question(q),
+      takeKey: () => takeApiKey(),
+      askKey: (prompt) => {
+        // The line reader would echo what is typed: closed first, the key read raw.
+        rl.close();
+        return readHidden(prompt, process.stdin, (s) => void process.stdout.write(s));
+      },
       store,
       platform: process.platform,
       findClaude: () => findClaude(),

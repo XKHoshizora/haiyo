@@ -6,7 +6,7 @@ import { standingSql } from "../../src/agents/external/kind.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort } from "../../src/agents/port-impl.ts";
 import type { Config } from "../../src/config.ts";
-import { microToUsd, othersBudgetMicro } from "../../src/metering/others.ts";
+import { microToUsd, othersBudgetMicro, othersUseToday } from "../../src/metering/others.ts";
 import { signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
@@ -253,6 +253,22 @@ describe("a result's reading and reported cost (D4, D5)", () => {
     await hub.failed(s, { offerId: offer.offerId }, "product_error", { costUsd: 0.5 });
     expect(await runOf(v.id)).toMatchObject({ status: "failed", cost: "500000000" });
     expect(await seen(p.agentId)).toBe("unknown");
+  });
+});
+
+describe("a key launch stopped at a cap it was given (D5)", () => {
+  it("fails with the cap's own code, and what the product reported it cost still counts", async () => {
+    for (const code of ["max_turns", "budget_spent"] as const) {
+      const p = await placed("key", { key: true });
+      const v = await visitorRun(p);
+      const hub = hubOf();
+      const s = await socketOf(p.connection);
+      const offer = await running(hub, s, v.id);
+      await hub.failed(s, { offerId: offer.offerId }, code, { costUsd: 0.04 });
+      expect(await runOf(v.id)).toMatchObject({ status: "failed", error: code, cost: "40000000" });
+      // Others' use counts the larger of the nominal and the 40 points reported.
+      expect(await othersUseToday(db, app.deps.config, p.owner.id, new Date())).toBe(40_000_000n);
+    }
   });
 });
 

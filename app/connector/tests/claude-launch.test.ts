@@ -102,10 +102,10 @@ describe("the launch block, every launch", () => {
   it("argv is exactly the block, env is scrubbed to the OS basics plus the fixed variables, the message goes on stdin after the init check, cwd is a fresh directory under the root — and the same on a second run", async () => {
     const { fake, root, product } = setup({ init: GOOD_INIT, text: "ANSWER-1" });
     const first = await product.start(run(1)).done;
-    assert.deepEqual(first, { ok: true, text: "ANSWER-1", truncated: false });
+    assert.deepEqual(first, { ok: true, text: "ANSWER-1", truncated: false, seen: "subscription" });
     fake.scenario({ init: GOOD_INIT, text: "ANSWER-2" });
     const second = await product.start(run(2)).done;
-    assert.deepEqual(second, { ok: true, text: "ANSWER-2", truncated: false });
+    assert.deepEqual(second, { ok: true, text: "ANSWER-2", truncated: false, seen: "subscription" });
 
     const records = fake.records();
     assert.equal(records.length, 2);
@@ -164,7 +164,7 @@ describe("the launch block, every launch", () => {
     const long = "字".repeat(9_000);
     const { product } = setup({ init: GOOD_INIT, text: long });
     const end = await product.start(run(1)).done;
-    assert.deepEqual(end, { ok: true, text: "字".repeat(8_000), truncated: true });
+    assert.deepEqual(end, { ok: true, text: "字".repeat(8_000), truncated: true, seen: "subscription" });
   });
 
   it("a product error is a failure (no answer is made up)", async () => {
@@ -178,5 +178,127 @@ describe("the launch block, every launch", () => {
     const product = new ClaudeProduct({ binary: { command: join(root, "no-such-claude.exe"), args: [] }, root, site: SITE, model: "sonnet", env: PARENT });
     assert.deepEqual(await product.start(run(1)).done, { ok: false, code: "product_missing" });
     assert.equal(existsSync(root) ? readdirSync(root).length : 0, 0);
+  });
+});
+
+// ───────── KEY BILLING (docs/design/2026-12-08-external-key-billing.md D2, D3, D5, D6, D7): the key launch, who pays, a refused key.
+
+/** The owner's key as the window holds it — a value no file, argv or output of the connector may ever carry. */
+const KEY = "sk-ant-api03-WINDOW-KEY-0123456789abcdefghijklmnopqrstuvwxyz";
+const KEY_INIT = { ...GOOD_INIT, apiKeySource: "ANTHROPIC_API_KEY" };
+/** The key launch, written out by hand: the block plus `--bare` after `-p`, the turns and the budget after `--no-session-persistence`. */
+const keyBlock = (mcpConfig: string, systemPrompt: string, budget: string | null): string[] => {
+  const b = block(mcpConfig, systemPrompt);
+  const at = b.indexOf("--no-session-persistence") + 1;
+  return ["-p", "--bare", ...b.slice(1, at), "--max-turns", "9", ...(budget === null ? [] : ["--max-budget-usd", budget]), ...b.slice(at)];
+};
+function keySetup(scenario: Parameters<typeof fakeClaude>[0], o: { apiKey?: string | null; loggedIn?: boolean } = {}) {
+  const fake = fakeClaude(scenario);
+  const root = join(tempDir("hy-root-"), "hy");
+  dirs.push(fake.dir, dirname(root));
+  const product = new ClaudeProduct({ binary: fake.command, root, site: SITE, model: "sonnet", env: PARENT, apiKey: o.apiKey === undefined ? KEY : o.apiKey, ...(o.loggedIn === undefined ? {} : { loggedIn: o.loggedIn }) });
+  return { fake, root, product };
+}
+const keyRun = (n: number, billing: "key" | "subscription" | "owner", budgetUsd: number | null = null) => ({ ...run(n), billing, budgetUsd });
+const nowhere = (recs: ReturnType<ReturnType<typeof fakeClaude>["records"]>) => {
+  for (const rec of recs) {
+    for (const v of [KEY, KEY.slice(-20)]) {
+      assert.ok(!rec.argv.some((a) => a.includes(v)), "not in argv");
+      assert.ok(!(rec.mcpConfig ?? "").includes(v) && !(rec.systemPrompt ?? "").includes(v) && !(rec.stdin ?? "").includes(v), "not in any file the launch was given, nor its stdin");
+    }
+  }
+};
+
+describe("the key launch and who pays (key billing)", () => {
+  it("a `key` run: the block plus --bare, --max-turns 9 and the budget; the window's key (never the parent's) and a config directory of the run's own; the payer seen", async () => {
+    const { fake, root, product } = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, cost: 0.0123 }, text: "KEY-ANSWER" });
+    assert.deepEqual(await product.start(keyRun(1, "key", 0.2)).done, { ok: true, text: "KEY-ANSWER", truncated: false, seen: "key", costUsd: 0.0123 });
+    const [rec] = fake.records();
+    const mcpConfig = rec!.argv[rec!.argv.indexOf("--mcp-config") + 1]!;
+    const systemPrompt = rec!.argv[rec!.argv.indexOf("--system-prompt-file") + 1]!;
+    assert.deepEqual(rec!.argv, keyBlock(mcpConfig, systemPrompt, "0.2"));
+    const { CLAUDE_CONFIG_DIR: cfg, ...rest } = rec!.env;
+    assert.deepEqual(rest, { ...EXPECTED_ENV, ANTHROPIC_API_KEY: KEY });
+    assert.equal(cfg, join(dirname(systemPrompt), "cfg"), "the run's own config directory, beside its files");
+    assert.ok(cfg!.startsWith(root + sep));
+    nowhere(fake.records());
+    assert.deepEqual(readdirSync(root), [], "the run's folder, config directory included, is gone");
+  });
+
+  it("a subscription run in a window holding a key: today's block — no --bare, no key, no config directory of its own", async () => {
+    const { fake, product } = keySetup({ init: GOOD_INIT, text: "SUB" });
+    assert.deepEqual(await product.start(keyRun(1, "subscription", 0.2)).done, { ok: true, text: "SUB", truncated: false, seen: "subscription" });
+    const [rec] = fake.records();
+    assert.deepEqual(rec!.env, EXPECTED_ENV);
+    assert.ok(!rec!.argv.includes("--bare") && !rec!.argv.includes("--max-turns") && !rec!.argv.includes("--max-budget-usd"));
+  });
+
+  it("the init must name the payer: a key launch not on the env key, or a login launch on it, is killed before anything is used; a Console login passes", async () => {
+    const wrongKey = keySetup({ init: GOOD_INIT, bare: { init: { ...GOOD_INIT, apiKeySource: "none" } }, text: "x" });
+    assert.deepEqual(await wrongKey.product.start(keyRun(1, "key")).done, { ok: false, code: "self_check_failed" });
+    const keyOnLogin = keySetup({ init: KEY_INIT, text: "x" });
+    assert.deepEqual(await keyOnLogin.product.start(keyRun(1, "subscription")).done, { ok: false, code: "self_check_failed" });
+    const console = keySetup({ init: { ...GOOD_INIT, apiKeySource: "/login managed key" }, text: "OK" });
+    assert.deepEqual(await console.product.start(keyRun(1, "subscription")).done, { ok: true, text: "OK", truncated: false, seen: "subscription" });
+  });
+
+  it("a `key` run in a window without a key: never launched (key_missing), and not launchable", async () => {
+    const { fake, product } = keySetup({ init: GOOD_INIT, text: "x" }, { apiKey: null });
+    assert.equal(product.canLaunch("key"), false);
+    assert.equal(product.canLaunch("owner"), true);
+    assert.deepEqual(await product.start(keyRun(1, "key")).done, { ok: false, code: "key_missing" });
+    assert.equal(fake.records().length, 0);
+  });
+
+  it("a refused key — an error, nothing spent, no model turn, no retry — is key_refused; a failure after a retry is not", async () => {
+    const refused = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, refused: true } });
+    assert.deepEqual(await refused.product.start(keyRun(1, "key")).done, { ok: false, code: "key_refused", costUsd: 0 });
+    nowhere(refused.fake.records());
+    const network = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, refused: true, retry: true } });
+    assert.deepEqual(await network.product.start(keyRun(1, "key")).done, { ok: false, code: "product_error", costUsd: 0 });
+  });
+
+  it("a cap the key launch was given ends it with its own code, its reported cost kept", async () => {
+    for (const [capped, code] of [
+      ["error_max_turns", "max_turns"],
+      ["error_max_budget_usd", "budget_spent"],
+    ] as const) {
+      const { product } = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT, capped, cost: 0.004 } });
+      assert.deepEqual(await product.start(keyRun(1, "key", 0.003)).done, { ok: false, code, costUsd: 0.004 });
+    }
+  });
+
+  it("an `owner` run: on the login when there is one; on the key when there is none; a login that turns out missing falls to the key ONCE, never back", async () => {
+    const login = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT }, text: "OWN" });
+    assert.deepEqual(await login.product.start(keyRun(1, "owner")).done, { ok: true, text: "OWN", truncated: false, seen: "subscription" });
+    assert.ok(!login.fake.records()[0]!.argv.includes("--bare"));
+    const noLogin = keySetup({ init: GOOD_INIT, bare: { init: KEY_INIT }, text: "OWN" }, { loggedIn: false });
+    assert.deepEqual(await noLogin.product.start(keyRun(1, "owner")).done, { ok: true, text: "OWN", truncated: false, seen: "key" });
+    assert.ok(noLogin.fake.records()[0]!.argv.includes("--bare"));
+    // The login refused (logged out since the window started): the key once — and the window knows from then.
+    const gone = keySetup({ init: GOOD_INIT, refused: true, bare: { init: KEY_INIT, refused: false, text: "ON-KEY" } });
+    assert.deepEqual(await gone.product.start(keyRun(1, "owner")).done, { ok: true, text: "ON-KEY", truncated: false, seen: "key" });
+    assert.deepEqual(gone.fake.records().map((r) => r.argv.includes("--bare")), [false, true]);
+    assert.deepEqual(await gone.product.start(keyRun(2, "owner")).done, { ok: true, text: "ON-KEY", truncated: false, seen: "key" });
+    assert.equal(gone.fake.records().length, 3, "the second owner's run went to the key at once");
+    // The key refused too: said so, and never tried on the login again.
+    const both = keySetup({ init: GOOD_INIT, refused: true, bare: { init: KEY_INIT, refused: true } });
+    assert.deepEqual(await both.product.start(keyRun(1, "owner")).done, { ok: false, code: "key_refused", costUsd: 0 });
+    assert.equal(both.fake.records().length, 2);
+    // No key in the window: the login's refusal is a product error, nothing launched on a key.
+    const none = keySetup({ init: GOOD_INIT, refused: true }, { apiKey: null });
+    assert.deepEqual(await none.product.start(keyRun(1, "owner")).done, { ok: false, code: "product_error", costUsd: 0 });
+    assert.equal(none.fake.records().length, 1);
+  });
+
+  it("whether there is a login is asked without a model call — `claude auth status --json`, no key in its environment, only `loggedIn` read", async () => {
+    const { fake, product } = keySetup({ init: GOOD_INIT, loggedIn: false, bare: { init: KEY_INIT }, text: "OWN" });
+    assert.equal(await product.probeLogin(), false);
+    const [probe] = fake.records();
+    assert.deepEqual(probe!.argv, ["auth", "status", "--json"]);
+    assert.equal(probe!.env.ANTHROPIC_API_KEY, undefined);
+    assert.deepEqual(await product.start(keyRun(1, "owner")).done, { ok: true, text: "OWN", truncated: false, seen: "key" });
+    const yes = keySetup({ init: GOOD_INIT, loggedIn: true });
+    assert.equal(await yes.product.probeLogin(), true);
   });
 });
