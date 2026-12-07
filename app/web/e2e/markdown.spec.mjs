@@ -222,7 +222,8 @@ test("a reply the worker is too slow for: the worker is ended and made again, th
   await modelStub.reply(SETEXT, { chunkSize: 1500, delayMs: 250 });
   await sendText(ann.page, name, `慢一点 ${uniq(4)}`);
   // While it streams, two answers in a row come too late: the rest of this reply is plain, with the note.
-  await expect(streamingBubble(chat).locator(".md-note")).toHaveText(NOTE, { timeout: 30_000 });
+  // (SETEXT is longer than STREAM_CHARS, so StreamCutNote — a distinct .md-note — may also be in the bubble by then.)
+  await expect(streamingBubble(chat).locator(".md-note", { hasText: NOTE })).toHaveText(NOTE, { timeout: 30_000 });
   // (The first worker rendered the Agent's greeting; each late answer ended one, and the next text got a new one.)
   expect(workers.length, "workers made").toBeGreaterThanOrEqual(2);
   await expect(streamingBubble(chat)).toHaveCount(0, { timeout: 30_000 });
