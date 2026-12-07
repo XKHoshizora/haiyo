@@ -376,6 +376,9 @@ describe("read_more (§4.4): the plan's earlier part, never at or before the run
     expect((await tool(s, f.token, READ_MORE, { before: f.line + 1 })).out).toMatchObject({ note: NOTHING_EARLIER, text: "" });
     const bare = await server();
     expect((await tool(bare, f.token, READ_MORE, {})).out).toEqual({ error: UNUSABLE });
+    // (X1b) A window the renderer finds empty is said the same way, and counted as any answered call.
+    const empty = await server({ readMore: async () => ({ text: "", next: null }) });
+    expect((await tool(empty, f.token, READ_MORE, {})).out).toMatchObject({ note: NOTHING_EARLIER, text: "", next: null });
   });
 });
 

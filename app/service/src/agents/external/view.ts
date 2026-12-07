@@ -393,7 +393,7 @@ function askedOf(
  * An entry the plan loaded but did not show, by name, in the order the plan writes one (runtime/context.ts `ContextPlan.build`): an
  * album's lead, each file's label, then its quote and caption; a message with one file or none, its text and then its file's label.
  */
-function byName(e: ContextEntry): RenderedPart[] {
+export function byName(e: ContextEntry): RenderedPart[] {
   const text = (t: string | undefined): RenderedPart[] => (t === undefined || t === "" ? [] : [{ type: "text", text: t }]);
   const labels = filesOf(e).map((a): RenderedPart => ({ type: "text", text: attachmentLabel(a) }));
   return isAlbumEntry(e) ? [...text(e.lead), ...labels, ...text(e.text)] : [...text(e.text), ...labels];

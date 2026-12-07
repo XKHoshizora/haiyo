@@ -53,7 +53,10 @@ import {
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
 import { asksOf, leaveAsks, type Ask, type ExternalStanding, type WithExternal, type WithStanding } from "./external/authority.ts";
-import type { ExternalProfile } from "./external/profile.ts";
+import { profileOf, type ExternalProfile } from "./external/profile.ts";
+import { earlierPage } from "./external/earlier.ts";
+import type { Product } from "./external/kind.ts";
+import type { ReadMore } from "../mcp/server.ts";
 import { admitExternal, type Billing } from "./external/admit.ts";
 import { canReply, lockStanding, standingSql } from "./external/kind.ts";
 import { settleWaitingRun } from "./external/waiting.ts";
@@ -2660,6 +2663,22 @@ export class DbAgentPort implements AgentPort {
         mayAsk: first.mayAsk,
       };
     }
+  }
+
+  /**
+   * (Wiring 2026-12-08, X1b) `read_more`'s renderer for the run MCP endpoint (mcp/server.ts `RunMcpDeps.readMore`): the earlier part of a
+   * fenced run's conversation, read by the planner's own loader and written as its envelope's history is (agents/external/earlier.ts).
+   * From here only what the plan itself takes from this port: the profile of the run's product, the group's room, and where a person
+   * thread's messages are left out (`planIn`'s `notThreads`).
+   */
+  readMore(profile: (product: Product) => ExternalProfile = profileOf): ReadMore {
+    const { config, built } = this.deps;
+    return (q, run, window) =>
+      earlierPage(q, run, window, {
+        profile: profile(run.product),
+        groupTokens: config.agentGroupContextTokens,
+        notThreads: run.place === "social" && config.errands.enabled && toPersonBuilt(built),
+      });
   }
 
   async admitExternalRun(run: RunTicket, plan: ExternalAdmitPlan, preparer: string = this.preparer): Promise<ExternalAdmitted> {

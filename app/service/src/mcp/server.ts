@@ -34,7 +34,8 @@ import { fileNumber } from "../agents/tools/refs.ts";
  * Every request is fenced first (`fenceRun`: one statement, §4.2) and refused 401 `stale` otherwise, before anything is read. The tools:
  * - `read_more {before?}`: the plan's earlier part — after the run's asker's line (`askerLine`, a group; 0 elsewhere) and before both
  *   where the envelope's history began (`RunLedger.shownFrom`) and the run's last call (`covers_seq`). Rendered by the renderer
- *   (`ReadMore`, S5's view.ts over S1's plan loader: a seam); its `next` is kept only inside that window.
+ *   (`ReadMore`: `DbAgentPort.readMore`, agents/external/earlier.ts — the planner's own loader over that window, every file by its name);
+ *   its `next` is kept only inside that window, and an empty page is `NOTHING_EARLIER`.
  * - `read_attachment {ref, from?}`: only a ref the plan offered (`RunLedger.offered`), re-checked as the Agent may see it NOW in this
  *   conversation after its line and at most its last call (`findDownloadable`, the file tool's one statement), served by the in-site
  *   rules (`MODEL_IMAGE_MIMES`, the profile's `vision` / `pdf`, 5 MiB / 10 MiB / 100 000 characters a file, `fileText`, the run's mark
@@ -70,8 +71,9 @@ export interface EarlierPage {
   next: number | null;
 }
 /**
- * The renderer of the plan's earlier part (S5's view.ts, over S1's plan loader): the messages of `run` placed after `window.after` and
- * before `window.before`, as the envelope's history renders them (labels with the run's mark, quotes, refs), newest kept. Null: it cannot.
+ * The renderer of the plan's earlier part (`DbAgentPort.readMore`, agents/external/earlier.ts): the messages of `run` placed after
+ * `window.after` and before `window.before`, as the envelope's history renders them (labels with the run's mark, quotes; a file by its
+ * name — a page offers no ref), newest kept; `text` empty when the window holds nothing. Null: it cannot.
  */
 export type ReadMore = (q: Queryable, run: FencedRun, window: { after: number; before: number }) => Promise<EarlierPage | null>;
 
@@ -81,7 +83,7 @@ export interface RunMcpDeps {
   log: { info(o: object, m?: string): void; error(o: object, m?: string): void };
   /** The clock (read after every lock). */
   now?: () => Date;
-  /** S5's renderer; absent: `read_more` is `UNUSABLE`. */
+  /** The renderer (`DbAgentPort.readMore()`); absent: `read_more` is `UNUSABLE`. */
   readMore?: ReadMore;
   /** The errands' ask for an external run (S7's `askFromRun`, `AskTool`'s shape); absent: `ask_agent` is `UNUSABLE`. */
   ask?: AskTool;
@@ -257,6 +259,8 @@ class RunTools {
     if (narrowed || before <= after + 1) return this.answered(raw, { output: { about: TOOL_MATERIAL, text: "", next: null, note: NOTHING_EARLIER } });
     const page = this.deps.readMore ? await this.deps.readMore(this.deps.db, run, { after, before }) : null;
     if (page === null) return this.answered(raw, refused(UNUSABLE));
+    // A window that holds nothing the Agent may be shown (the renderer's empty page) is said as the end is: nothing earlier.
+    if (page.text === "") return this.answered(raw, { output: { about: TOOL_MATERIAL, text: "", next: null, note: NOTHING_EARLIER } });
     const next = page.next !== null && page.next > after + 1 && page.next < before ? page.next : null;
     return this.answered(raw, { output: { about: TOOL_MATERIAL, text: page.text, next } });
   }
