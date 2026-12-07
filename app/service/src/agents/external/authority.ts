@@ -81,17 +81,21 @@ export function standingKind(s: ExternalStanding): StandingKind | null {
 }
 
 /**
- * WHO MAY PAY for an offered run's launch (key billing D2; contracts.ts `LaunchBilling`), from the Agent's standing and the rows the run is
- * asked — decided here, beside the evaluator, never by the connector:
- * - a row of the key standing (another person's words) → `key`: only the key launch, which cannot read a login;
+ * WHO MAY PAY for an offered run's launch (key billing D2, F6; contracts.ts `LaunchBilling`), from the Agent's standing, its owner and the
+ * rows the run is asked — decided here, beside the evaluator, never by the connector:
+ * - a row of the key standing (a stranger's call) → `key`: only the key launch, which cannot read a login;
  * - an Agent declared on a subscription → `subscription`: only its login;
  * - its connection check (`owner_test` alone) while the key is seen → `key`: it tests what strangers' calls will run on;
- * - otherwise (the owner's own acts on a key Agent) → `owner`: the login when the computer has one, else the key.
+ * - another person's words under the owner's act (a released 留言, a schedule's tick, a 重试 of a stranger's run) while the standing is
+ *   `key` (the window holds the key) → `key`: they are answered on the key, as the stranger's own call would have been;
+ * - only the owner's own words (`ownersOwnWords`), or another person's while the window holds no key → `owner`: the login when the
+ *   computer has one, else the key.
  */
-export function launchBillingOf(s: ExternalStanding, asks: readonly Ask[]): LaunchBilling {
+export function launchBillingOf(s: ExternalStanding, asks: readonly Ask[], ownerId: string): LaunchBilling {
   if (asks.some((a) => a.kind === "key")) return "key";
   if (s.billing !== "key") return "subscription";
-  if (asks.length > 0 && asks.every((a) => a.kind === "owner_test") && s.billingSeen === "key") return "key";
+  if (asks.length > 0 && asks.every((a) => a.kind === "owner_test")) return s.billingSeen === "key" ? "key" : "owner";
+  if (asks.some((a) => a.kind !== "owner_test" && !ownersOwnWords(a, ownerId)) && standingKind(s) === "key") return "key";
   return "owner";
 }
 

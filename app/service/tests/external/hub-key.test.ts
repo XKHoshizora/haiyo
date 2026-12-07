@@ -1,12 +1,13 @@
 import pg from "pg";
 import { describe, expect, it } from "vitest";
-import { writeAsks, type Ask } from "../../src/agents/external/authority.ts";
+import { parseStanding, writeAsks, type Ask } from "../../src/agents/external/authority.ts";
 import { ExternalHub, type Session } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
-import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
+import { createWaitingSeam, releaseWaiting } from "../../src/agents/external/waiting.ts";
 import { createAgentPort } from "../../src/agents/port-impl.ts";
 import type { Config } from "../../src/config.ts";
-import { microToUsd, othersBudgetMicro, othersUseToday } from "../../src/metering/others.ts";
+import { raiseSocket } from "../../src/agents/external/socket.ts";
+import { microToUsd, othersBudgetMicro, othersUseToday, usdToMicro } from "../../src/metering/others.ts";
 import { signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
@@ -21,8 +22,9 @@ import { seedSocial, SOCIAL_ON } from "../helpers/social.ts";
 const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
 const quiet = { info: () => {}, warn: () => {}, error: () => {} };
 
+const seamOf = () => createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: app.deps.db });
 function hubOf(): ExternalHub {
-  const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: app.deps.db });
+  const seam = seamOf();
   const config = { ...app.deps.config, external: seam } as Config & { external: typeof seam };
   const { conversations, reads } = app.deps;
   const port = createAgentPort({ db: app.deps.db, config, blobs: app.deps.blobs, realtime: app.realtime, conversations, reads, log: quiet });
@@ -100,17 +102,19 @@ async function visitorRun(p: Placed): Promise<{ id: string; conversation: string
 }
 
 type Fake = Session & { frames: Array<Record<string, any>> };
-/** A newly authenticated socket of the connection (its `socket_seq` raised, as socket.ts's auth does). */
-async function socketOf(c: string): Promise<Fake> {
-  const { rows } = await db.query<{ seq: string; owner_id: string; generation: string }>(
-    "update external_connections set socket_seq = socket_seq + 1 where id = $1 returning socket_seq::text as seq, owner_id, generation::text as generation",
-    [c],
-  );
+/**
+ * A newly authenticated socket of the connection, as socket.ts's auth makes it (`raiseSocket`: its fence raised and, in that transaction,
+ * what pays the connection's key Agents) — its window saying `capabilities` (default: what the connection was made with).
+ */
+async function socketOf(c: string, capabilities?: Record<string, unknown>): Promise<Fake> {
+  const { rows } = await db.query<{ generation: string; capabilities: Record<string, unknown> }>("select generation::text as generation, capabilities from external_connections where id = $1", [c]);
+  const generation = Number(rows[0]!.generation);
+  const raised = (await raiseSocket(db, { connectionId: c, generation, version: "1.3.0", capabilities: capabilities ?? rows[0]!.capabilities }))!;
   const s: Fake = {
     connectionId: c,
-    ownerId: rows[0]!.owner_id,
-    generation: Number(rows[0]!.generation),
-    socketSeq: Number(rows[0]!.seq),
+    ownerId: raised.ownerId,
+    generation,
+    socketSeq: raised.socketSeq,
     frames: [],
     send: (f) => void s.frames.push(f),
     close: () => {},
@@ -120,12 +124,13 @@ async function socketOf(c: string): Promise<Fake> {
 const seen = async (agentId: string) => (await fresh<{ s: string }>("select billing_seen as s from external_agents where agent_id = $1", [agentId]))[0]!.s;
 const runOf = async (id: string) =>
   (
-    await fresh<{ status: string; error: string | null; billing: string | null; cost: string | null }>(
-      "select status, error, billing, external_cost_micro::text as cost from agent_runs where id = $1",
+    await fresh<{ status: string; error: string | null; billing: string | null; cost: string | null; launch: string | null; budget: string | null }>(
+      "select status, error, billing, external_cost_micro::text as cost, external_launch as launch, external_budget_micro::text as budget from agent_runs where id = $1",
       [id],
     )
   )[0]!;
 const offers = (s: Fake) => s.frames.filter((f) => f.type === "run.offer");
+const kept = async (c: string) => (await fresh<{ check_failed: string | null }>("select check_failed from external_connections where id = $1", [c]))[0]!.check_failed;
 
 /** Ready on a fresh socket; the offer of run `id` accepted. Its offer frame. */
 async function running(hub: ExternalHub, s: Fake, id: string): Promise<Record<string, any>> {
@@ -137,47 +142,49 @@ async function running(hub: ExternalHub, s: Fake, id: string): Promise<Record<st
   expect((await runOf(id)).status).toBe("running");
   return offer;
 }
+/** A further queued run offered and accepted on the same socket. */
+async function runningAgain(hub: ExternalHub, s: Fake, p: Placed, id: string): Promise<Record<string, any>> {
+  await hub.offerQueued(p.connection);
+  const offer = offers(s).find((f) => f.runId === id)!;
+  expect(offer).toBeDefined();
+  await hub.accept(s, { offerId: offer.offerId });
+  return offer;
+}
 
-describe("ready: what a key Agent's window says decides what its launches read (D4)", () => {
+describe("the window's word at auth decides what a key Agent's launches read (D4, F5)", () => {
   it("a key held → key; none, or a window from before key billing that says nothing → subscription; a subscription Agent untouched", async () => {
     const held = await placed("key", { slots: 2, key: true });
     const none = await placed("key", { slots: 2, key: false });
     const old = await placed("key", { slots: 2 });
     const sub = await placed("subscription", { slots: 2, key: true });
-    const hub = hubOf();
-    for (const p of [held, none, old, sub]) {
-      const s = await socketOf(p.connection);
-      hub.attach(s);
-      await hub.ready(s);
-    }
+    for (const p of [held, none, old, sub]) await socketOf(p.connection);
     expect([await seen(held.agentId), await seen(none.agentId), await seen(old.agentId), await seen(sub.agentId)]).toEqual(["key", "subscription", "subscription", "unknown"]);
   });
 
-  it("a socket replaced since (a newer window authenticated) writes nothing", async () => {
+  it("written with the socket's fence, before it is attached: a stale `key`, a window saying nothing (an old connector) — the stranger's queued call is a 留言, never an offer", async () => {
     const p = await placed("key", { key: true });
-    const hub = hubOf();
-    const stale = await socketOf(p.connection);
-    await socketOf(p.connection);
-    await hub.ready(stale);
-    expect(await seen(p.agentId)).toBe("unknown");
-  });
-
-  it("a window without a key: a visitor's call queued under the key standing leaves as ONE 留言 at its offer; nothing is offered for it", async () => {
-    const p = await placed("key", { key: false });
     await db.query("update external_agents set billing_seen = 'key' where agent_id = $1", [p.agentId]);
     const v = await visitorRun(p);
     const hub = hubOf();
-    const s = await socketOf(p.connection);
+    const s = await socketOf(p.connection, { slots: 2, sessions: false });
+    expect(await seen(p.agentId)).toBe("subscription");
     hub.attach(s);
     await hub.ready(s);
     expect(offers(s)).toEqual([]);
     expect((await runOf(v.id)).status).toBe("cancelled");
     expect(await fresh("select 1 as one from external_waiting where agent_id = $1 and seq = $2", [p.agentId, v.seq])).toEqual([{ one: 1 }]);
   });
+
+  it("a connection no longer live (revoked, another generation) writes nothing and raises nothing", async () => {
+    const p = await placed("key", { key: true });
+    await db.query("update external_connections set revoked_at = now() where id = $1", [p.connection]);
+    expect(await raiseSocket(db, { connectionId: p.connection, generation: 1, version: "1.3.0", capabilities: { key: true } })).toBeNull();
+    expect(await seen(p.agentId)).toBe("unknown");
+  });
 });
 
-describe("the offer says who may pay, and the budget of another person's words (D2, D5)", () => {
-  it("a visitor's call → billing key, budget = what is left of the owner's number plus the run's nominal, in USD", async () => {
+describe("the offer says who may pay, and the budget of a stranger's call (D2, D5, F6)", () => {
+  it("a visitor's call → billing key, budget = what is left of the owner's number plus the run's nominal, in USD — kept on the run", async () => {
     const p = await placed("key", { key: true });
     const v = await visitorRun(p);
     const hub = hubOf();
@@ -188,6 +195,7 @@ describe("the offer says who may pay, and the budget of another person's words (
     expect(offer.billing).toBe("key");
     expect(offer.budgetUsd).toBe(microToUsd(await othersBudgetMicro(db, app.deps.config, p.owner.id, new Date())));
     expect(offer.budgetUsd).toBeGreaterThan(0);
+    expect(await runOf(v.id)).toMatchObject({ launch: "key", budget: usdToMicro(offer.budgetUsd).toString() });
   });
 
   it("the owner's own message to a key Agent → owner (the login first), no budget; to a subscription Agent → subscription", async () => {
@@ -202,11 +210,38 @@ describe("the offer says who may pay, and the budget of another person's words (
       hub.attach(s);
       await hub.ready(s);
       expect(offers(s).find((f) => f.runId === id)).toMatchObject({ billing: want, budgetUsd: null });
+      expect(await runOf(id)).toMatchObject({ launch: want, budget: null });
+    }
+  });
+
+  it("a stranger's 留言 the owner releases while the window holds the key: the stranger's words go on the key (F6); without the key, the login first", async () => {
+    for (const [capabilities, want] of [
+      [{ key: true }, "key"],
+      [{ key: false }, "owner"],
+    ] as const) {
+      // The call became a 留言: offered while the window held no key, it left its run.
+      const p = await placed("key", { key: false });
+      const v = await visitorRun(p);
+      const hub = hubOf();
+      const first = await socketOf(p.connection);
+      hub.attach(first);
+      await hub.ready(first);
+      expect((await runOf(v.id)).status).toBe("cancelled");
+      const waiting = (await fresh<{ id: string }>("select id from external_waiting where agent_id = $1 and seq = $2", [p.agentId, v.seq]))[0]!;
+      // The window as it is now; the owner releases the 留言 (its row the owner's release, the stranger's identity kept).
+      const s = await socketOf(p.connection, { slots: 2, ...capabilities });
+      hub.attach(s);
+      const standing = parseStanding((await fresh<{ s: unknown }>(`select ${standingSql("$1::uuid")} as s`, [p.agentId]))[0]!.s);
+      const released = await db.tx((t) => releaseWaiting(t, p.owner.id, { id: p.agentId, external: standing }, seamOf(), [waiting.id], "release"));
+      const runId = released.calls[0]!.runId!;
+      expect(runId).toBeTruthy();
+      await hub.ready(s);
+      expect(offers(s).find((f) => f.runId === runId)).toMatchObject({ billing: want, budgetUsd: null });
     }
   });
 });
 
-describe("a result's reading and reported cost (D4, D5)", () => {
+describe("a result's reading and reported cost (D4, D5, F1, F3, F4)", () => {
   it("a key launch's result: billing_seen key, the run's reported cost kept (micro-points at $0.001 a point)", async () => {
     const p = await placed("key", { key: true });
     const v = await visitorRun(p);
@@ -220,7 +255,7 @@ describe("a result's reading and reported cost (D4, D5)", () => {
     expect(await seen(p.agentId)).toBe("key");
   });
 
-  it("an owner's run that went to the login: billing_seen subscription, and the run counts as a subscription run", async () => {
+  it("the owner chats on the login: the run counts as a subscription run, the key standing UNCHANGED — a stranger's next call still runs on the key by itself (F1)", async () => {
     const p = await placed("key", { key: true });
     const id = await ownRun(p);
     const hub = hubOf();
@@ -229,7 +264,31 @@ describe("a result's reading and reported cost (D4, D5)", () => {
     expect((await runOf(id)).billing).toBe("key");
     await hub.result(s, { offerId: offer.offerId }, "好的", false, { seen: "subscription", costUsd: 0.002 });
     expect(await runOf(id)).toMatchObject({ status: "done", billing: "subscription", cost: "2000000" });
-    expect(await seen(p.agentId)).toBe("subscription");
+    expect(await seen(p.agentId)).toBe("key");
+    const v = await visitorRun(p);
+    await hub.offerQueued(p.connection);
+    expect(offers(s).find((f) => f.runId === v.id)).toMatchObject({ billing: "key" });
+  });
+
+  it("a run offered on the key stays counted as key whatever its launch reports (F4)", async () => {
+    const p = await placed("key", { key: true });
+    const v = await visitorRun(p);
+    const hub = hubOf();
+    const s = await socketOf(p.connection);
+    const offer = await running(hub, s, v.id);
+    await hub.result(s, { offerId: offer.offerId }, "你好", false, { seen: "subscription" });
+    expect(await runOf(v.id)).toMatchObject({ status: "done", billing: "key", launch: "key" });
+    expect(await seen(p.agentId)).toBe("key");
+  });
+
+  it("a reported cost is never counted above the run's own budget (F3)", async () => {
+    const p = await placed("key", { key: true });
+    const v = await visitorRun(p);
+    const hub = hubOf();
+    const s = await socketOf(p.connection);
+    const offer = await running(hub, s, v.id);
+    await hub.result(s, { offerId: offer.offerId }, "你好", false, { seen: "key", costUsd: 11 });
+    expect((await runOf(v.id)).cost).toBe(usdToMicro(offer.budgetUsd).toString());
   });
 
   it("a key reading for an Agent declared on a subscription is not kept", async () => {
@@ -250,8 +309,8 @@ describe("a result's reading and reported cost (D4, D5)", () => {
     const s = await socketOf(p.connection);
     const offer = await running(hub, s, v.id);
     await db.query("update external_agents set billing_seen = 'unknown' where agent_id = $1", [p.agentId]);
-    await hub.failed(s, { offerId: offer.offerId }, "product_error", { costUsd: 0.5 });
-    expect(await runOf(v.id)).toMatchObject({ status: "failed", cost: "500000000" });
+    await hub.failed(s, { offerId: offer.offerId }, "product_error", { costUsd: 0.005 });
+    expect(await runOf(v.id)).toMatchObject({ status: "failed", cost: "5000000" });
     expect(await seen(p.agentId)).toBe("unknown");
   });
 });
@@ -272,7 +331,7 @@ describe("a key launch stopped at a cap it was given (D5)", () => {
   });
 });
 
-describe("a refused key (D6)", () => {
+describe("a refused key (D6, F1)", () => {
   it("a visitor's run: its call becomes ONE 留言, the run cancelled; the standing closed (unknown), the refusal kept for the owner's card", async () => {
     const p = await placed("key", { key: true });
     const v = await visitorRun(p);
@@ -284,14 +343,14 @@ describe("a refused key (D6)", () => {
     expect(await runOf(v.id)).toMatchObject({ status: "cancelled", error: null });
     expect(await fresh("select 1 as one from external_waiting where agent_id = $1 and seq = $2", [p.agentId, v.seq])).toEqual([{ one: 1 }]);
     expect(await seen(p.agentId)).toBe("unknown");
-    expect(await fresh("select check_failed from external_connections where id = $1", [p.connection])).toEqual([{ check_failed: "key_refused" }]);
+    expect(await kept(p.connection)).toBe("key_refused");
     // The next visitor's call is a 留言 at once: no standing now.
     const next = await visitorRun(p);
     await hub.offerQueued(p.connection);
     expect((await runOf(next.id)).status).toBe("cancelled");
   });
 
-  it("the owner's own run: failed key_refused (what the card and 重试 read), no 留言; a later result clears the kept refusal", async () => {
+  it("the owner's own run: failed key_refused, no 留言; the owner's chat answered on the login keeps the refusal — only a result on the key clears it", async () => {
     const p = await placed("key", { key: true });
     const id = await ownRun(p);
     const hub = hubOf();
@@ -300,11 +359,23 @@ describe("a refused key (D6)", () => {
     await hub.failed(s, { offerId: offer.offerId }, "key_refused");
     expect(await runOf(id)).toMatchObject({ status: "failed", error: "key_refused" });
     expect(await fresh("select 1 from external_waiting where agent_id = $1", [p.agentId])).toEqual([]);
-    const again = await ownRun(p);
-    await hub.offerQueued(p.connection);
-    const second = offers(s).find((f) => f.runId === again)!;
-    await hub.accept(s, { offerId: second.offerId });
-    await hub.result(s, { offerId: second.offerId }, "好的", false, { seen: "subscription" });
-    expect(await fresh("select check_failed from external_connections where id = $1", [p.connection])).toEqual([{ check_failed: null }]);
+    const onLogin = await ownRun(p);
+    await hub.result(s, { offerId: (await runningAgain(hub, s, p, onLogin)).offerId }, "好的", false, { seen: "subscription" });
+    expect(await kept(p.connection)).toBe("key_refused");
+    const onKey = await ownRun(p);
+    await hub.result(s, { offerId: (await runningAgain(hub, s, p, onKey)).offerId }, "好的", false, { seen: "key" });
+    expect(await kept(p.connection)).toBeNull();
+    expect(await seen(p.agentId)).toBe("key");
+  });
+
+  it("another kept failure (a failed self-check) is cleared by any result, as before", async () => {
+    const p = await placed("key", { key: true });
+    const id = await ownRun(p);
+    const hub = hubOf();
+    const s = await socketOf(p.connection);
+    const offer = await running(hub, s, id);
+    await db.query("update external_connections set check_failed = 'self_check_failed' where id = $1", [p.connection]);
+    await hub.result(s, { offerId: offer.offerId }, "好的", false, { seen: "subscription" });
+    expect(await kept(p.connection)).toBeNull();
   });
 });

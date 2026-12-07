@@ -2,7 +2,7 @@ import { createPublicKey, randomBytes, verify } from "node:crypto";
 import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
 import { z } from "zod";
-import type { Db } from "../../db.ts";
+import type { Db, Queryable } from "../../db.ts";
 import { SEEN_BILLINGS } from "./contracts.ts";
 import type { ExternalHub, Session } from "./hub.ts";
 
@@ -82,18 +82,74 @@ const inbound = z.discriminatedUnion("type", [
     text: z.string().max(MAX_CONNECTOR_FRAME),
     truncated: z.boolean().optional(),
     seen: z.enum(SEEN_BILLINGS).optional(),
-    costUsd: z.number().nonnegative().optional(),
+    costUsd: z.unknown().optional(),
   }),
   // `code`: the connector's own word for why (haiyo-connect: `self_check_failed`, `key_refused`, `timeout`, `product_missing`…); a word,
   // never text. No `seen`: a key is never read from a failure (D4).
-  runRef.extend({ type: z.literal("run.failed"), code: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/).optional(), costUsd: z.number().nonnegative().optional() }),
+  runRef.extend({ type: z.literal("run.failed"), code: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/).optional(), costUsd: z.unknown().optional() }),
 ]);
 
-/** The run frames after `ready`, as this route reads them (exported for its tests). */
-export const parseInbound = (raw: unknown): z.infer<typeof inbound> | null => {
+/**
+ * The most one run's reported cost is believed (key billing F3), in US dollars, where the run had no budget of its own (a key run's
+ * budget is its ceiling, hub.ts): what one launch of the profile can cost at list price — 64 000 tokens in and 4 000 out (profile.ts), on
+ * each of the key launch's 9 turns (the connector's `MAX_TURNS`), at the dearest Claude model's $15 / $75 a million — 9 × (0.96 + 0.30)
+ * ≈ $11.34, rounded up. A connector is the owner's program: what it says is never more than this.
+ */
+export const REPORTED_COST_CEILING_USD = 12;
+
+/**
+ * A reported cost as the site counts it (F3): a finite number of 0 or more, at most `REPORTED_COST_CEILING_USD`; anything else — absent,
+ * negative, not a number, a value JSON read as infinite — is a cost not known (the chain counts its nominal). Never a reason to drop the
+ * frame or close the socket: the answer it carries is what matters.
+ */
+export function readCostUsd(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.min(v, REPORTED_COST_CEILING_USD) : undefined;
+}
+
+type Inbound = z.infer<typeof inbound>;
+type Costed<T> = Omit<T, "costUsd"> & { costUsd?: number };
+/** A run frame as the hub is handed it: a result's or a failure's cost read (`readCostUsd`). */
+export type InboundFrame = Exclude<Inbound, { type: "run.result" | "run.failed" }> | Costed<Extract<Inbound, { type: "run.result" }>> | Costed<Extract<Inbound, { type: "run.failed" }>>;
+
+/** The run frames after `ready`, as this route reads them (exported for its tests), a reported cost read by `readCostUsd`. */
+export function parseInbound(raw: unknown): InboundFrame | null {
   const f = inbound.safeParse(raw);
-  return f.success ? f.data : null;
-};
+  if (!f.success) return null;
+  const d = f.data;
+  if (d.type !== "run.result" && d.type !== "run.failed") return d;
+  const { costUsd, ...rest } = d;
+  const cost = readCostUsd(costUsd);
+  return cost === undefined ? rest : { ...rest, costUsd: cost };
+}
+
+/**
+ * THE socket fence (§4.2) raised for an authenticated socket — and, in the SAME transaction, what pays its key-declared Agents' launches
+ * (key billing D4, F5): `key` when the window says it holds a key (`capabilities.key === true`), else `subscription` — absent included, an
+ * old connector. Nothing is offered on the socket before this commits (the hub attaches it after), so no offer is ever decided on a stale
+ * reading. The Agents' rows first, then the connection's (raised only while still live at this generation). Its owner and the new
+ * `socket_seq`, or null: no such live connection.
+ */
+export async function raiseSocket(
+  db: Pick<Db, "tx">,
+  a: { connectionId: string; generation: number; version: string; capabilities: Record<string, unknown> },
+): Promise<{ socketSeq: number; ownerId: string } | null> {
+  return db.tx(async (t: Queryable) => {
+    await t.query(
+      `update external_agents xa set billing_seen = $3, updated_at = now()
+         from external_connections xc
+        where xa.connection_id = $1 and xc.id = xa.connection_id and xc.generation = $2 and xc.revoked_at is null
+          and xa.billing = 'key' and xa.billing_seen is distinct from $3`,
+      [a.connectionId, a.generation, a.capabilities.key === true ? "key" : "subscription"],
+    );
+    const raised = await t.query<{ socket_seq: string; owner_id: string }>(
+      `update external_connections set socket_seq = socket_seq + 1, client_version = $3, capabilities = $4::jsonb, updated_at = now()
+        where id = $1 and generation = $2 and revoked_at is null returning socket_seq::text as socket_seq, owner_id`,
+      [a.connectionId, a.generation, a.version, JSON.stringify(a.capabilities)],
+    );
+    const r = raised.rows[0];
+    return r ? { socketSeq: Number(r.socket_seq), ownerId: r.owner_id } : null;
+  });
+}
 
 export interface ConnectorSocketDeps {
   db: Db;
@@ -162,19 +218,14 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps)
       log.info({ metric: "connector_auth_refused" }, "connector socket: not authenticated");
       return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
     }
-    // THE socket fence (§4.2): raised for this socket, in one statement that also proves the connection still live at this generation.
-    const raised = await db.query<{ socket_seq: string; owner_id: string }>(
-      `update external_connections set socket_seq = socket_seq + 1, client_version = $3, capabilities = $4::jsonb, updated_at = now()
-        where id = $1 and generation = $2 and revoked_at is null returning socket_seq::text as socket_seq, owner_id`,
-      [a.connectionId, a.generation, a.version, JSON.stringify(a.capabilities)],
-    );
-    const r = raised.rows[0];
+    // THE socket fence (§4.2): raised for this socket, proving the connection still live at this generation — with what pays its key Agents.
+    const r = await raiseSocket(db, a);
     if (!r) return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
     session = {
       connectionId: a.connectionId,
-      ownerId: r.owner_id,
+      ownerId: r.ownerId,
       generation: a.generation,
-      socketSeq: Number(r.socket_seq),
+      socketSeq: r.socketSeq,
       send,
       close: (code, reason) => socket.close(code, reason),
     };

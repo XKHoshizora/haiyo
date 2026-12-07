@@ -68,12 +68,15 @@ async function open(protocol = SUBPROTOCOL): Promise<TestSocket> {
   });
   return s;
 }
-async function authed(p: { connectionId: string; key: KeyObject }, o: { version?: string; generation?: number; sigBy?: KeyObject } = {}): Promise<TestSocket> {
+async function authed(
+  p: { connectionId: string; key: KeyObject },
+  o: { version?: string; generation?: number; sigBy?: KeyObject; capabilities?: Record<string, unknown> } = {},
+): Promise<TestSocket> {
   const s = await open();
   const hello = await s.next((e) => e.type === "hello");
   const generation = o.generation ?? 1;
   const sig = sign(null, authMessage(hello.nonce, p.connectionId, generation), o.sigBy ?? p.key).toString("base64");
-  s.send(JSON.stringify({ type: "auth", connectionId: p.connectionId, generation, sig, version: o.version ?? "1.2.0", capabilities: { slots: 2 } }));
+  s.send(JSON.stringify({ type: "auth", connectionId: p.connectionId, generation, sig, version: o.version ?? "1.2.0", capabilities: o.capabilities ?? { slots: 2 } }));
   return s;
 }
 
@@ -90,6 +93,19 @@ describe("the connector socket", () => {
     expect(rows[0]).toMatchObject({ seq: "1", version: "1.2.0", caps: { slots: 2 } });
     expect(s.events[0]).toMatchObject({ type: "hello", minVersion: "1.2.0" });
     s.close();
+  });
+
+  it("key billing F5: what pays a key Agent's launches is written with the fence, before `ready` — a window holding a key: key; an old connector saying nothing: subscription", async () => {
+    const seenOf = async (agentId: string) => (await db.query<{ s: string }>("select billing_seen as s from external_agents where agent_id = $1", [agentId])).rows[0]!.s;
+    const p = await paired();
+    const old = await authed(p);
+    await old.next((e) => e.type === "ready");
+    expect(await seenOf(p.agentId)).toBe("subscription");
+    old.close();
+    const held = await authed(p, { version: "1.3.0", capabilities: { slots: 2, sessions: false, key: true } });
+    await held.next((e) => e.type === "ready");
+    expect(await seenOf(p.agentId)).toBe("key");
+    held.close();
   });
 
   it("a signature by another key: closed 4401, nothing raised", async () => {

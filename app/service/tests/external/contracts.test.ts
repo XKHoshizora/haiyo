@@ -13,7 +13,7 @@ import {
   V1_PRODUCTS,
 } from "../../src/agents/external/contracts.ts";
 import { EXTERNAL_TAKES_ERRANDS, externalOffersOf, formOf, FORMS } from "../../src/agents/external/profile.ts";
-import { parseInbound } from "../../src/agents/external/socket.ts";
+import { parseInbound, readCostUsd, REPORTED_COST_CEILING_USD } from "../../src/agents/external/socket.ts";
 import { PRODUCTS } from "../../src/agents/external/kind.ts";
 import { loadConfig } from "../../src/config.ts";
 
@@ -103,10 +103,25 @@ describe("key billing's frames (D2, D4, D5, D6)", () => {
     // A connector from before key billing says neither: read as before.
     expect(parseInbound({ type: "run.result", ...ref, text: "hi" })).toMatchObject({ text: "hi" });
     expect(parseInbound({ type: "run.result", ...ref, text: "hi", seen: "vendor" })).toBeNull();
-    expect(parseInbound({ type: "run.result", ...ref, text: "hi", costUsd: -1 })).toBeNull();
     expect(parseInbound({ type: "run.failed", ...ref, code: "key_refused", costUsd: 0 })).toMatchObject({ code: "key_refused", costUsd: 0 });
     // `seen` on a failure is not read (a strict object would refuse it; this one drops what it does not know).
     expect(parseInbound({ type: "run.failed", ...ref, code: "key_refused", seen: "key" })).not.toHaveProperty("seen");
+  });
+
+  it("a reported cost is the owner's program's word (F3): kept only finite and 0 or more, never above the ceiling — the answer itself always read", () => {
+    expect(REPORTED_COST_CEILING_USD).toBe(12);
+    const read = (costUsd: unknown) => parseInbound({ type: "run.result", ...ref, text: "hi", costUsd });
+    // Negative, not a number, a value JSON reads as infinite: the frame and its answer read, the cost not known (the nominal counts).
+    for (const bad of [-1, "0.5", null, true, JSON.parse("1e400")]) {
+      const f = read(bad);
+      expect(f).toMatchObject({ type: "run.result", text: "hi" });
+      expect(f).not.toHaveProperty("costUsd");
+    }
+    expect(read(1e300)).toMatchObject({ costUsd: REPORTED_COST_CEILING_USD });
+    expect(read(Number.MAX_VALUE)).toMatchObject({ costUsd: REPORTED_COST_CEILING_USD });
+    expect(read(0.5)).toMatchObject({ costUsd: 0.5 });
+    expect(readCostUsd(Number.NaN)).toBeUndefined();
+    expect(parseInbound({ type: "run.failed", ...ref, code: "max_turns", costUsd: 1e9 })).toMatchObject({ costUsd: REPORTED_COST_CEILING_USD });
   });
 
   it("a refused key is kept for the owner's card as a failed self-check is (migration 111)", () => {

@@ -229,17 +229,8 @@ export class ExternalHub implements HubControl {
    * and are.
    */
   async ready(s: Session): Promise<void> {
-    // (Key billing D4) What pays a key-declared Agent's launches on this window, by the window's own word at `auth`: `capabilities.key`, a
-    // key held — `key`; none, or a connector from before key billing that says nothing — `subscription`. Before anything is offered, so a
-    // stranger's call queued under the key standing on a window without one leaves as a 留言 at its offer. Guarded by this socket.
-    await this.deps.db.query(
-      `update external_agents xa
-          set billing_seen = case when xc.capabilities -> 'key' = 'true'::jsonb then 'key' else 'subscription' end, updated_at = now()
-         from external_connections xc
-        where xc.id = $1 and xa.connection_id = xc.id and xc.socket_seq = $2 and xc.generation = $3 and xc.revoked_at is null and xa.billing = 'key'
-          and xa.billing_seen is distinct from (case when xc.capabilities -> 'key' = 'true'::jsonb then 'key' else 'subscription' end)`,
-      [s.connectionId, s.socketSeq, s.generation],
-    );
+    // (Key billing D4, F5: what pays a key-declared Agent's launches on this window was written with the socket's fence — socket.ts
+    // `raiseSocket`, before this socket was attached — so every offer below is decided on this window's own word.)
     const { rows } = await this.deps.db.query<{ agent_id: string; product: string }>(
       `select xa.agent_id, xa.product from external_agents xa join agents a on a.principal_id = xa.agent_id
         where xa.connection_id = $1 and a.producer = 'external' and a.deleted_at is null and not a.paused
@@ -320,6 +311,12 @@ export class ExternalHub implements HubControl {
           // second offer's count below wait for this one's and see it (ready, a wake and the sweep may each be offering on it at once, in
           // this process or another). Taken last, after every row lock of the admission; nothing waits on it holding another.
           await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`external-slots:${s.connectionId}`]);
+          // (Key billing D2, D5, F6) Who may pay for this launch, from the rows it is asked and the standing now; a stranger's call on the
+          // key (a `key` row) is offered with what is left of the owner's one number for others (plus the run's own nominal) as its budget.
+          // Kept on the run with the fence: its end reads them (F3, F4).
+          const billing = launchBillingOf(standing, asks, run.ownerId);
+          const budgetUsd =
+            billing === "key" && asks.some((a) => a.kind === "key") ? microToUsd(await othersBudgetMicro(t, this.deps.config, run.ownerId, new Date())) : null;
           const fenced = await t.query<{ offer_id: string; attempt: number; accept_by: Date }>(
             `update agent_runs r
                 set offered_at = clock_timestamp(),
@@ -328,7 +325,9 @@ export class ExternalHub implements HubControl {
                     attempt = r.attempt + 1,
                     offers = r.offers + 1,
                     generation = xc.generation,
-                    socket_seq = xc.socket_seq
+                    socket_seq = xc.socket_seq,
+                    external_launch = $10,
+                    external_budget_micro = $11
                from external_agents xa join external_connections xc on xc.id = xa.connection_id
               where r.id = $1
                 and (r.offered_at is null or r.offered_at <= clock_timestamp() - make_interval(secs => $5))
@@ -340,17 +339,25 @@ export class ExternalHub implements HubControl {
                         and (b.status = 'running' or (b.status = 'queued' and b.offered_at > clock_timestamp() - make_interval(secs => $5))))
                     < least(greatest(coalesce((xc.capabilities ->> 'slots')::int, $7), $8), $9)
               returning r.offer_id, r.attempt, r.offered_at + make_interval(secs => $5) as accept_by`,
-            [run.id, s.connectionId, s.generation, s.socketSeq, DEADLINES.offerSeconds, asked, SLOTS.fallback, SLOTS.min, SLOTS.max],
+            [
+              run.id,
+              s.connectionId,
+              s.generation,
+              s.socketSeq,
+              DEADLINES.offerSeconds,
+              asked,
+              SLOTS.fallback,
+              SLOTS.min,
+              SLOTS.max,
+              billing,
+              budgetUsd === null ? null : usdToMicro(budgetUsd).toString(),
+            ],
           );
           const f = fenced.rows[0];
           if (!f) throw new NotOffered();
           const rendered = await this.render(t, plan, { standing, asks, offerId: f.offer_id, attempt: f.attempt });
           if (!rendered.ok) throw new NotRendered(rendered.reason);
           const mcp = await this.runToken(t, { runId: run.id, offerId: f.offer_id, attempt: f.attempt }, rendered, plan);
-          // (Key billing D2, D5) Who may pay for this launch, from the rows it is asked and the standing now; another person's words on the
-          // key are offered with what is left of the owner's one number for others (plus the run's own nominal) as their budget.
-          const billing = launchBillingOf(standing, asks);
-          const budgetUsd = billing === "key" ? microToUsd(await othersBudgetMicro(t, this.deps.config, run.ownerId, new Date())) : null;
           return {
             frame: {
               type: "run.offer",
@@ -526,32 +533,41 @@ export class ExternalHub implements HubControl {
       (posted) => (posted === "posted" ? { status: "done" } : posted === "refused" ? { status: "cancelled" } : AGENT_ERROR),
     );
     if (outcome === "stale") return void s.send({ type: "run.stale", offerId: ref.offerId });
-    // A result is sent only after the connector's check of the product passed: a failed check kept for the owner is over (review #31).
-    await this.deps.db.query("update external_connections set check_failed = null, updated_at = now() where id = $1 and check_failed is not null", [s.connectionId]);
+    // A result is sent only after the connector's check of the product passed: a failed check kept for the owner is over (review #31). A
+    // refused key only by a result on a key (F1): the owner's chat answered on the login says nothing of the key.
+    await this.deps.db.query(
+      "update external_connections set check_failed = null, updated_at = now() where id = $1 and check_failed is not null and (check_failed <> 'key_refused' or $2)",
+      [s.connectionId, report.seen === "key"],
+    );
     await this.recordLaunch(s, run, report);
     s.send({ type: "run.done", offerId: ref.offerId, outcome });
   }
 
   /**
-   * What the connector read of an ended run's launch (key billing D4, D5), each in one statement after the end committed: the product's
-   * reported cost on the run (`external_cost_micro`, what the one counting rule counts when more than the nominal); the payer the launch
-   * actually used — the run's own `billing` corrected to it (an `owner` run that went to the login is a subscription run), and the Agent's
-   * `billing_seen` — `key`, for either, only for an Agent declared on a key —, guarded by this socket so a newer window's `ready` is never
-   * overwritten.
+   * What the connector read of an ended run's launch (key billing D4, D5), each in one statement after the end committed:
+   * - the product's reported cost on the run (`external_cost_micro`, what the one counting rule counts when more than the nominal) — never
+   *   above the run's own budget when it had one (F3; socket.ts `readCostUsd` already held it to its ceiling);
+   * - the payer the launch actually used: the run's own `billing` follows it only for a run offered `owner` (F4: one that went to the login
+   *   is a subscription run) — a run offered `key`, or carrying another person's words, stays counted as key whatever is reported;
+   * - the Agent's `billing_seen`, ONLY to `key` (F1: whether the window holds a key is the socket's word at `auth`; the owner's chat on the
+   *   login says nothing of it), only for an Agent declared on a key, guarded by this socket so a newer window's reading is never overwritten.
    */
   private async recordLaunch(s: Session, run: RunTicket, report: LaunchReport): Promise<void> {
     const { db } = this.deps;
     if (report.costUsd !== undefined) {
-      await db.query("update agent_runs set external_cost_micro = $2 where id = $1 and source = 'external'", [run.id, usdToMicro(report.costUsd).toString()]);
+      await db.query(
+        "update agent_runs set external_cost_micro = least($2::bigint, coalesce(external_budget_micro, $2::bigint)) where id = $1 and source = 'external'",
+        [run.id, usdToMicro(report.costUsd).toString()],
+      );
     }
     if (report.seen === undefined) return;
     await db.query(
       `update agent_runs r set billing = $2 from external_agents xa
-        where r.id = $1 and xa.agent_id = r.agent_id and r.source = 'external' and r.billing in ('key', 'subscription') and r.billing <> $2
-          and ($2 <> 'key' or xa.billing = 'key')`,
+        where r.id = $1 and xa.agent_id = r.agent_id and r.source = 'external' and r.external_launch = 'owner'
+          and r.billing in ('key', 'subscription') and r.billing <> $2 and ($2 <> 'key' or xa.billing = 'key')`,
       [run.id, report.seen],
     );
-    await this.writeSeen(s, run.agentId, report.seen);
+    if (report.seen === "key") await this.writeSeen(s, run.agentId, "key");
   }
 
   /** `billing_seen` of `agentId` on this socket's connection — `key` only for an Agent declared on a key — while no newer socket authenticated. */
