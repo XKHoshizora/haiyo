@@ -6,7 +6,7 @@
 import "./markdown-ready.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { A1, AG1, BO, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf, usageOf, wire } from "./fixtures.js";
+import { A1, AG1, BO, G1, MODELS, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, group, syncOf, usageOf, wire } from "./fixtures.js";
 import { click, dialog, flush, installBrowser, openApp, push, toastText } from "./harness.jsx";
 
 beforeEach(installBrowser);
@@ -288,5 +288,79 @@ describe("keys typed into the report's note", () => {
     await click(within(report).getByRole("button", { name: "取消" }));
     expect(fireEvent.keyDown(document.querySelector(".viewer"), { key: "+" })).toBe(false);
     expect(Number(viewerImg().dataset.scale)).toBeGreaterThan(1);
+  });
+});
+
+// Review finding 5 (2026-12-07): someone who shares only a group with the Agent may see its look; from the group's member row they open
+// it and can report it — with the site's social switch off (the row opens the picture) and on, the Agent not findable by them (its sheet).
+describe("an Agent's look from a group's member row", () => {
+  const withAgent = () => group(G1, { members: [...group(G1).members, { id: AGB, role: "speaker", isCreator: false }] });
+  async function openGroup({ on, api = {} }) {
+    const app = await openApp({
+      sync: () => ({ ...syncOf([withAgent()], [], [...PRINCIPALS, bob(3)]), ...(on ? { social: { enabled: true } } : {}) }),
+      api: {
+        getModels: vi.fn(async () => MODELS),
+        listProviders: vi.fn(async () => ({ providers: [] })),
+        getUsage: vi.fn(async () => usageOf()),
+        listAgents: vi.fn(() => new Promise(() => {})),
+        getAgentContacts: vi.fn(async () => ({ policy: "ask", picked: false, picks: [], rows: [], conversations: [] })),
+        lookStillShown: vi.fn(async () => true),
+        ...api,
+      },
+      handlers: { agents: () => ({ agents: [] }), models: () => MODELS },
+    });
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    await click(within(header()).getByRole("button", { name: "会话资料" }));
+    return app;
+  }
+  const side = () => within(document.querySelector(".side-col"));
+  const lastDialog = () => [...document.querySelectorAll('[role="dialog"]')].at(-1);
+
+  it("the switch off: the Agent's row is the button 「查看小帮手的形象」; it opens the large picture, with 举报这张形象 bound to that revision", async () => {
+    const reportAgentLook = vi.fn(async () => ({ id: "r1" }));
+    await openGroup({ on: false, api: { reportAgentLook } });
+    // A person's row is drawn as before.
+    expect(side().queryByRole("button", { name: /阿波/ })).toBeNull();
+    await click(side().getByRole("button", { name: "查看小帮手的形象" }));
+    expect(viewerImg().getAttribute("src")).toBe(`/api/agents/${AGB}/look/full?rev=3`);
+    await click(within(dialog()).getByRole("button", { name: "举报这张形象" }));
+    await click(within(lastDialog()).getByRole("button", { name: "提交举报" }));
+    expect(reportAgentLook).toHaveBeenCalledWith(AGB, { revision: 3 });
+    expect(toastText()).toBe("已举报，管理员会看");
+  });
+
+  it("the switch on, its card not to be found by me (404): the member sheet shows the look and 举报这张形象", async () => {
+    const reportAgentLook = vi.fn(async () => ({ id: "r1" }));
+    const agentCard = vi.fn(async () => {
+      throw apiError(404, "not_found");
+    });
+    await openGroup({ on: true, api: { reportAgentLook, agentCard } });
+    await click(side().getByRole("button", { name: /小帮手/ }));
+    expect(agentCard).toHaveBeenCalledWith(AGB);
+    const sheet = lastDialog();
+    const picture = within(sheet).getByRole("button", { name: "查看小帮手的形象" });
+    expect(picture.querySelector("img").getAttribute("src")).toBe(`/api/agents/${AGB}/look/card?rev=3`);
+    // Nothing more of the card than before: no owner, no add.
+    expect(sheet.textContent).not.toMatch(/主人|添加/);
+    await click(within(sheet).getByRole("button", { name: "举报这张形象" }));
+    await click(within(lastDialog()).getByRole("button", { name: "提交举报" }));
+    expect(reportAgentLook).toHaveBeenCalledWith(AGB, { revision: 3 });
+    await click(picture);
+    expect(viewerImg().getAttribute("src")).toBe(`/api/agents/${AGB}/look/full?rev=3`);
+  });
+
+  it("without a look the rows and the sheet are as before", async () => {
+    const agentCard = vi.fn(async () => {
+      throw apiError(404, "not_found");
+    });
+    const app = await openApp({
+      sync: () => syncOf([withAgent()], [], [...PRINCIPALS, bob(0)]),
+      api: { getModels: vi.fn(async () => MODELS), listProviders: vi.fn(async () => ({ providers: [] })), getUsage: vi.fn(async () => usageOf()), listAgents: vi.fn(() => new Promise(() => {})), agentCard },
+      handlers: { agents: () => ({ agents: [] }), models: () => MODELS },
+    });
+    expect(app).toBeTruthy();
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    await click(within(header()).getByRole("button", { name: "会话资料" }));
+    expect(side().queryByRole("button", { name: /小帮手/ })).toBeNull();
   });
 });

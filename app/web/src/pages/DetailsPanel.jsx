@@ -10,7 +10,7 @@ import { ReportModal } from "./ReportModal.jsx";
 import { NewTopicModal } from "./AgentChatBits.jsx";
 import { AgentModelSwitch, everywhereNote } from "./ModelPicker.jsx";
 import { MemberSheet } from "./PersonProfile.jsx";
-import { AgentLook, lookAgentOf } from "./LookPicture.jsx";
+import { AgentLook, LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { ME } from "../data/identities.js";
 import { X } from "../icons.js";
 
@@ -70,11 +70,16 @@ export function DetailsPanel({ conv }) {
             );
             return (
               <li key={id}>
-                {/* Agent social, in a group: every member but me is a button of its own (a profile, an Agent's card), apart from the model switch. */}
+                {/* Agent social, in a group: every member but me is a button of its own (a profile, an Agent's card), apart from the model switch.
+                    Without it, an Agent whose look I may see is the button that opens it (with 举报这张形象: review finding 5); the rest as before. */}
                 {group && socialOn(state) && id !== ME ? (
                   <button type="button" className="member-open" onClick={() => setMemberOpen(id)}>
                     {face}
                   </button>
+                ) : group && isAgent(state, id) ? (
+                  <LookAvatarButton agentId={id} className="member-open">
+                    {face}
+                  </LookAvatarButton>
                 ) : (
                   face
                 )}

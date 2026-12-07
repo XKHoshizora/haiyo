@@ -2,10 +2,9 @@
 // gives an Agent a picture (a large one is made smaller in the browser before it goes: a WebP of at most 2048 on its long side), writes its
 // description by hand (this site has no model that sees pictures, so the box says so and offers no 看图重写), saves it with the form, sees it
 // on the 资料 tab, replaces it and takes it away; another person who talks with the Agent opens it from the chat header in the one-picture
-// viewer and from its card, reports it, and has the viewer close when the owner takes it away.
-//
-// The service has no `POST /api/agents/:id/look/report` yet (the design's report route; this lane is web only): the report's request is
-// answered here by the page's own route handler, and what the page sends is checked — the revision shown and the note.
+// viewer and from its card, reports it, and has the viewer close when the owner takes it away; a person who shares only a group with the
+// Agent opens it from the group's member row and reports it, with the site's social switch on (the Agent not findable by them) and off.
+// The reports are the service's own (`POST /api/agents/:id/look/report`): what the page sends is checked, and what the service stored.
 //
 // The screens for the product owner (docs/acceptance/look/, 390×844 and 1280×860) are taken with E2E_SHOTS=1. "Being written" needs the
 // writer at work, which this site cannot have (no vision model): that one screen is drawn from the service's own answer with the look's
@@ -14,11 +13,12 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { deflateSync } from "node:zlib";
 import { test, expect } from "./support/fixtures.mjs";
-import { uniq } from "./support/accounts.mjs";
+import { befriend, createGroupApi, uniq } from "./support/accounts.mjs";
 import { chatPane, goTo, listRow, openAgentDetail } from "./support/app.mjs";
 import { canControlService, restartService } from "./support/control.mjs";
+import { lookReportsOf } from "./support/db.mjs";
 import { WEB_DIR } from "./support/env.mjs";
-import { agentApi } from "./support/tools.mjs";
+import { addApi, agentApi } from "./support/tools.mjs";
 
 const SHOTS = process.env.E2E_SHOTS === "1";
 const SHOT_DIR = path.resolve(WEB_DIR, "..", "..", "docs", "acceptance", "look");
@@ -255,12 +255,8 @@ test("another person opens the look from the chat header and from its card, repo
   await expect(viewer.getByRole("link", { name: /下载/ })).toHaveCount(0);
   await shot(page, "6-viewer-other-person");
 
-  // 举报这张形象: the page sends the revision shown and the note (answered here: the service has no such route yet).
-  const reports = [];
-  await page.route(`**/api/agents/${agent.id}/look/report`, async (route) => {
-    reports.push(JSON.parse(route.request().postData() ?? "null"));
-    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true }) });
-  });
+  // 举报这张形象: the page sends the revision shown and the note; the service keeps it.
+  const reported = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === `/api/agents/${agent.id}/look/report`);
   await viewer.getByRole("button", { name: "举报这张形象" }).click();
   const report = page.getByRole("dialog", { name: "举报这张形象" });
   await expect(report).toBeVisible();
@@ -275,7 +271,9 @@ test("another person opens the look from the chat header and from its card, repo
   await shot(page, "7-report-dialog");
   await report.getByRole("button", { name: "提交举报" }).click();
   await expect(toast(page)).toHaveText("已举报，管理员会看");
-  expect(reports).toEqual([{ revision: 1, note: "图上有不合适的内容" }]);
+  const answer = await reported;
+  expect([JSON.parse(answer.request().postData() ?? "null"), answer.status()]).toEqual([{ revision: 1, note: "图上有不合适的内容" }, 201]);
+  expect(await lookReportsOf(agent.id)).toEqual([{ reporterId: bo.id, revision: 1, note: "图上有不合适的内容", open: true }]);
   await page.keyboard.press("Escape");
   await expect(viewer).toHaveCount(0);
 
@@ -302,4 +300,76 @@ test("another person opens the look from the chat header and from its card, repo
   await expect(viewer).toHaveCount(0);
   await expect(chat.locator(".chat-head").getByRole("button", { name: `查看${agent.name}的形象` })).toHaveCount(0);
   expect((await bo.request.get(`/api/agents/${agent.id}/look/full?rev=1`)).status()).toBe(404);
+});
+
+// Review findings 5 and 20 (2026-12-07). Cy shares only a group with Ann's Agent (it takes no contacts: not findable by Cy), so its look is
+// hers to see; from the group's 会话资料 she opens it and reports it — with the switch on (the member's sheet: the look and 举报这张形象) and,
+// last in this file, with it off (the member row is the button that opens the picture). Keys typed into the report's note stay in the note.
+test("a group's member opens the Agent's look from its member row and reports it, with the social switch on and off; keys typed in the note stay there", async ({ people }) => {
+  test.skip(!canControlService, "needs the Agent social switch on and off, which only the local suite sets");
+  test.setTimeout(300_000);
+  const ann = await people.member("Ann", { open: false });
+  const cy = await people.member("Cy");
+  const agent = await agentApi(ann, { name: `阿群${uniq(3)}`, intro: "群里的助手" });
+  const up = await ann.request.put(`/api/agents/${agent.id}/look`, { headers: { "content-type": "image/png" }, data: figure(600, 800) });
+  expect(up.status(), await up.text()).toBe(200);
+  expect((await ann.request.put(`/api/agents/${agent.id}/contact-policy`, { data: { policy: "none", picked: false, picks: [] } })).status()).toBe(200);
+  const dan = await people.member("Dan", { open: false });
+  await befriend(ann, cy);
+  await befriend(ann, dan);
+  const title = `形象群${uniq(3)}`;
+  const groupId = await createGroupApi(ann, [cy, dan], title);
+  await addApi(ann, groupId, agent.id);
+
+  const page = cy.page;
+  const openMembers = async () => {
+    await page.reload();
+    await goTo(page, "消息");
+    await listRow(page, title).first().click();
+    await chatPane(page, title).getByRole("button", { name: "会话资料" }).click();
+    return page.locator(".side-col");
+  };
+  const reportFrom = async (scope, note) => {
+    const sent = page.waitForResponse((r) => r.request().method() === "POST" && new URL(r.url()).pathname === `/api/agents/${agent.id}/look/report`);
+    await scope.getByRole("button", { name: "举报这张形象" }).click();
+    const dialog = page.getByRole("dialog", { name: "举报这张形象" });
+    await dialog.getByRole("textbox").fill(note);
+    await dialog.getByRole("button", { name: "提交举报" }).click();
+    await expect(toast(page)).toHaveText("已举报，管理员会看");
+    const answer = await sent;
+    expect([JSON.parse(answer.request().postData() ?? "null"), answer.status()]).toEqual([{ revision: 1, note }, 201]);
+  };
+
+  // The switch on: the member row opens the Agent's sheet; its card is not hers to find, so the sheet is its face — and its look.
+  let side = await openMembers();
+  await side.getByRole("button", { name: new RegExp(agent.name) }).click();
+  const sheet = page.getByRole("dialog", { name: agent.name });
+  const picture = sheet.getByRole("button", { name: `查看${agent.name}的形象` });
+  await expect(picture.locator("img")).toHaveAttribute("src", `/api/agents/${agent.id}/look/card?rev=1`);
+  await expect(sheet.getByRole("button", { name: `添加${agent.name}` })).toHaveCount(0);
+  await reportFrom(sheet, "群成员资料里看到的");
+
+  // From the viewer: keys typed into the note stay in the note (none is taken as the viewer's zoom or step), and the picture stays at fit.
+  await picture.click();
+  const viewer = page.locator(".viewer");
+  await expect(viewer.locator(".viewer-img")).toHaveAttribute("src", `/api/agents/${agent.id}/look/full?rev=1`);
+  await viewer.getByRole("button", { name: "举报这张形象" }).click();
+  const note = page.getByRole("dialog", { name: "举报这张形象" }).getByRole("textbox");
+  await note.click();
+  await page.keyboard.type("a+0-b");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type("c");
+  await expect(note).toHaveValue("a+0-cb");
+  await expect(viewer.locator(".viewer-img")).toHaveAttribute("data-scale", "1");
+  await page.getByRole("dialog", { name: "举报这张形象" }).getByRole("button", { name: "取消" }).click();
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+
+  // The switch off: the member row is the button 「查看{name}的形象」; the viewer carries 举报这张形象 (a repeat of an open report is the first).
+  await restartService({});
+  side = await openMembers();
+  await side.getByRole("button", { name: `查看${agent.name}的形象` }).click();
+  await expect(viewer.locator(".viewer-img")).toHaveAttribute("src", `/api/agents/${agent.id}/look/full?rev=1`);
+  await reportFrom(viewer, "社交开关关着也能举报");
+  expect(await lookReportsOf(agent.id)).toEqual([{ reporterId: cy.id, revision: 1, note: "群成员资料里看到的", open: true }]);
 });

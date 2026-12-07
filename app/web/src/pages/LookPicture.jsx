@@ -94,9 +94,10 @@ export function AgentLook({ agentId, name, revision, mine = false, report = fals
 
 /**
  * The chat header's avatar of an Agent (design §3: unchanged, except that with a look it becomes the button 「查看{name}的形象」, which
- * opens the large picture). `children`: the avatar as drawn; without a look it is drawn as it is.
+ * opens the large picture). `children`: the avatar as drawn; without a look it is drawn as it is. Also a group's member row of an Agent
+ * while the site's social switch is off (`className` "member-open": the row is the button; review finding 5).
  */
-export function LookAvatarButton({ agentId, children }) {
+export function LookAvatarButton({ agentId, className = "look-avatar", children }) {
   const { state } = useStore();
   const [opener, setOpener] = useState(null);
   const revision = agentId ? lookRevisionFor(state, agentId) : 0;
@@ -105,7 +106,7 @@ export function LookAvatarButton({ agentId, children }) {
   return (
     <>
       {revision > 0 ? (
-        <button type="button" className="look-avatar" aria-label={lookButtonLabel(name)} onClick={(event) => setOpener(event.currentTarget)}>
+        <button type="button" className={className} aria-label={lookButtonLabel(name)} onClick={(event) => setOpener(event.currentTarget)}>
           {children}
         </button>
       ) : (

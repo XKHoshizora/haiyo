@@ -81,6 +81,23 @@ export function usePendingAdds() {
   return [pending > 0, onBusy];
 }
 
+/**
+ * The Agent's look beside `children` while a revision of it is mine to see (`said`: the card's own answer, the data layer's word first),
+ * with 举报这张形象 under it for anyone but its owner; else `children` alone. Also where only the Agent's face is shown — its card not to be
+ * found by me (a group's member: review finding 5), a block, the site's switch off — since whoever may see a look may open and report it.
+ */
+function WithLook({ agentId, name, said = 0, mine, children }) {
+  const { state } = useStore();
+  const look = lookRevisionFor(state, agentId, said);
+  if (look === 0) return children;
+  return (
+    <div className="look-beside">
+      <AgentLook agentId={agentId} name={name} revision={look} mine={mine} report />
+      <div className="look-beside-text">{children}</div>
+    </div>
+  );
+}
+
 /** An Agent as a member list shows it: its picture, its name and the Agent tag (what is under them is the caller's). */
 export function AgentFace({ id, name, children }) {
   return (
@@ -135,15 +152,19 @@ export function AgentCard({ agent, onLive, onBusy, label }) {
 
   const reason = outcome ? "" : whyNotAgent(state, agent);
   const owner = agent.ownerName || state.people[agent.ownerId]?.name || "Agent 的主人";
+  // Its look (形象, design 2026-12-07 §3): beside the rest, with 举报这张形象 (anyone but its owner sees a card); none: the card as before.
+  const lookOf = (children) => (
+    <WithLook agentId={agent.id} name={agent.displayName} said={agent.lookRevision} mine={agent.ownerId === state.account?.id}>
+      {children}
+    </WithLook>
+  );
   if (cannot(agent) || !socialOn(state)) {
     return (
       <section className="agent-found" aria-label={label ?? agent.displayName}>
-        <AgentFace id={agent.id} name={agent.displayName} />
+        {lookOf(<AgentFace id={agent.id} name={agent.displayName} />)}
       </section>
     );
   }
-  // Its look (形象, design 2026-12-07 §3): beside the rest, with 举报这张形象 (anyone but its owner sees a card); none: the card as before.
-  const look = lookRevisionFor(state, agent.id, agent.lookRevision);
   const card = (
     <>
       <AgentFace id={agent.id} name={agent.displayName}>
@@ -166,14 +187,7 @@ export function AgentCard({ agent, onLive, onBusy, label }) {
   );
   return (
     <section className="agent-found" aria-label={label ?? agent.displayName}>
-      {look > 0 ? (
-        <div className="look-beside">
-          <AgentLook agentId={agent.id} name={agent.displayName} revision={look} mine={agent.ownerId === state.account?.id} report />
-          <div className="look-beside-text">{card}</div>
-        </div>
-      ) : (
-        card
-      )}
+      {lookOf(card)}
     </section>
   );
 }
@@ -242,7 +256,13 @@ export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive
   return (
     <OfferedScope marks={marks}>
       <Modal title={shown?.displayName ?? name} onClose={onClose} returnTo={returnTo} locked={adding}>
-        {shown ? <AgentCard agent={shown} onLive={live} onBusy={onBusy} /> : <AgentFace id={agentId} name={name} />}
+        {shown ? (
+          <AgentCard agent={shown} onLive={live} onBusy={onBusy} />
+        ) : (
+          <WithLook agentId={agentId} name={name} mine={mine}>
+            <AgentFace id={agentId} name={name} />
+          </WithLook>
+        )}
         {card === null && (
           <p className="muted" role="status">
             正在读取…
