@@ -63,12 +63,6 @@ export interface Pictures {
   config: Pick<Config, "images" | "freeDailyMicro" | "siteTimezone" | "agentRunTimeoutMs" | "attachmentQuotaBytes" | "authSecret">;
   log: PictureLog;
   now: () => Date;
-  /**
-   * The size of the last picture really drawn, read from its bytes; null until one is (since this start). An engine may answer with
-   * another size than it was asked for (the acceptance site, 2026-12-08: asked 1024x1024, sent 1536x1024), and the waiting box takes the
-   * shape the site says (`GET /api/models` `pictureSize`): what was drawn is said, the configured size only until then.
-   */
-  lastSize: { width: number; height: number } | null;
 }
 
 /**
@@ -92,7 +86,6 @@ export function picturesOf(
     config,
     log: deps.log,
     now: deps.now ?? (() => new Date()),
-    lastSize: null,
   };
 }
 
@@ -332,7 +325,6 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   // The picture is stored. Its original is waited for no longer than the tool has left (`timeLeft`, the remaining time the request
   // was cut at, read again now), nor past the reply's abort; then named on the row in a transaction of its own.
   const originalBytes = await keepOriginal(attachment.id);
-  p.lastSize = { width: still.width, height: still.height };
   p.log.info({ metric: "image_generation", model: p.quote.model, outcome: "stored", ms: Date.now() - started, bytes: still.data.length, width: still.width, height: still.height, originalBytes }, "pictures: a picture was made and stored");
   return { kind: "made", recordId: record.id, attachment };
 
