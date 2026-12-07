@@ -206,7 +206,14 @@ export const hasReceiptUpdate = (m: WireMessage | undefined): boolean => m?.rece
  * for in-site messages, and byte-for-byte unchanged SQL when S8 is off.
  */
 export const EXTERNAL_VIA_OUTER = ", posting.billing as via_billing, posting.ext as via_ext";
-export const EXTERNAL_VIA_INNER = `, run.billing as billing, case when run.source = 'external' then ${externalOfSql("sender")} end as ext`;
+/**
+ * (EI-10) The external run's own processor (`agent_runs.processor`, written at its acceptance, migration 106): a run says who processed
+ * IT, never a processor read later; '' (unread at acceptance) is the company line's fallback. A run with none recorded (accepted before
+ * 106) reads its Agent's, as before.
+ */
+export const EXTERNAL_VIA_INNER = `, run.billing as billing, case when run.source = 'external' then (select jsonb_build_object('product', xr.product, 'processor', coalesce(run.processor, xr.processor))
+      from agents xg join external_agents xr on xr.agent_id = xg.principal_id
+     where xg.principal_id = sender.id and xg.producer = 'external') end as ext`;
 export const EXTERNAL_RECEIPT_COLUMN =
   ", exists (select 1 from external_waiting ew where ew.conversation_id = m.conversation_id and ew.receipt_to = r.reader_id and ew.seq = m.seq) as has_receipts";
 

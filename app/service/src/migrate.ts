@@ -32,7 +32,7 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * person errand or a tagged message exists; 087, a person errand's held supplement, whose Down refuses while one is held on an open
  * errand; 088, what a notification shows; 089, the Agent's look, whose Down holds every look file for the sweep; 090, a person's
  * time zone; 091, the back office's operators; and 092, its audit and operations, whose Down refuses while an audit row exists; and 093, pictures in chat, whose Down
- * refuses while a picture's record is open; and 094, a picture's original, whose Down holds every original's file for the sweep; and 100 to 105, the external Agents' asks, 留言, billing, records, hub and disclosures);
+ * refuses while a picture's record is open; and 094, a picture's original, whose Down holds every original's file for the sweep; and 100 to 106, the external Agents' asks, 留言, billing, records, hub, disclosures and each run's processor);
  * for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
@@ -92,6 +92,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "104's Down drops agent_runs.external_mark and agent_runs.may_ask with their checks (and the check on the deadline outcomes): every external run's stored mark and whether it may ask another Agent are lost for good, so a group reply of an external Agent admitted but not yet posted is refused at its post and its deadline ends it. No other row changes. It must be undone before 103 can be.",
   "105_external_disclosures":
     "105's Down drops the table external_member_disclosures: which later-joining group memberships have already received their one-time first-open external-Agent processor disclosure is lost, so the next open of such a membership with S8 on would deliver it again. No other row changes. It must be undone before 104 can be.",
+  "106_external_run_processor":
+    "106's Down drops agent_runs.processor: who processed each external run (the company its Agent's self-check named when the run was accepted) is lost for good, so the owner's 「via」 of an external reply then names the Agent's CURRENT processor, also for replies made before it changed. No other row changes. It must be undone before 105 can be.",
 };
 
 /**

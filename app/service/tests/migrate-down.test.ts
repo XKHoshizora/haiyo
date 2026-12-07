@@ -42,13 +42,14 @@ const NOTIF = "088_notification_detail";
 const LOOK = "089_agent_looks";
 const ZONE = "090_account_timezone";
 const NAMES = "080_name_changed_at";
-/** The external Agents' six (100 to 105): asks, 留言, billing, records, hub, disclosures. */
+/** The external Agents' seven (100 to 106): asks, 留言, billing, records, hub, disclosures, each run's processor. */
 const ASKS = "100_external_run_asks";
 const WAITING = "101_external_waiting";
 const BILLING = "102_external_billing";
 const RECORDS = "103_external_agents";
 const HUB = "104_external_hub";
 const DISCLOSURES = "105_external_disclosures";
+const PROCESSOR = "106_external_run_processor";
 const ERRANDS = "079_errands";
 const DEFERRED = "078_deferred_calls";
 const CALLS = "077_call_refusals";
@@ -63,7 +64,7 @@ const hasLevels = async () => ((await db.query("select 1 from information_schema
 
 describe("what a Down removes is declared", () => {
   it("for 073 to 084, in words an operator can weigh: 075's names the stops, the reports and the policies, 076's the two thinking levels, 077's the senders' lines, 078's the waiting calls, 079's the errands' tables, 080's the names' dates, 081's the coverage lines, the retry fingerprints and the expiry tombstones, 082's the proposals' 称呼 and 关于你 and the confirmation replies, 083's the default it puts back and the Agents it leaves where they are", () => {
-    for (const name of ["073_others_columns_and_social_skeleton", "074_others_step_l", ACCESS, LEVELS, CALLS, DEFERRED, ERRANDS, NAMES, FILES, PROPOSAL, FRIENDS, M2, INTERFACES, PERSON, NOTIF, LOOK, ZONE, ASKS, WAITING, BILLING, RECORDS, HUB, DISCLOSURES]) expect(DOWN_REMOVES[name]?.length ?? 0, name).toBeGreaterThan(40);
+    for (const name of ["073_others_columns_and_social_skeleton", "074_others_step_l", ACCESS, LEVELS, CALLS, DEFERRED, ERRANDS, NAMES, FILES, PROPOSAL, FRIENDS, M2, INTERFACES, PERSON, NOTIF, LOOK, ZONE, ASKS, WAITING, BILLING, RECORDS, HUB, DISCLOSURES, PROCESSOR]) expect(DOWN_REMOVES[name]?.length ?? 0, name).toBeGreaterThan(40);
     expect(DOWN_REMOVES[ACCESS]).toMatch(/停止往来|stop/);
     expect(DOWN_REMOVES[ACCESS]).toMatch(/report/);
     expect(DOWN_REMOVES[ACCESS]).toMatch(/polic/);
@@ -93,6 +94,7 @@ describe("what a Down removes is declared", () => {
     expect(DOWN_REMOVES[RECORDS]).toMatch(/agents.producer/);
     expect(DOWN_REMOVES[HUB]).toMatch(/external_mark/);
     expect(DOWN_REMOVES[DISCLOSURES]).toMatch(/external_member_disclosures/);
+    expect(DOWN_REMOVES[PROCESSOR]).toMatch(/agent_runs.processor/);
     expect(DOWN_REMOVES["074_others_step_l"]).toMatch(/20/);
     expect(DOWN_REMOVES[NOTIF]).toMatch(/notification_detail/);
     expect(DOWN_REMOVES[LOOK]).toMatch(/pending_blobs/);
