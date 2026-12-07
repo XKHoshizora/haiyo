@@ -26,7 +26,7 @@ import type { Askers, Caller, TriggeredBy } from "../runs.ts";
  */
 
 /** `external_run_asks.kind`: the owner's acts, and the two standings (`key`, `hosted`). Exactly one per row. */
-export const ASK_KINDS = ["owner_message", "owner_errand", "owner_release", "owner_retry", "owner_schedule", "owner_interjection", "key", "hosted"] as const;
+export const ASK_KINDS = ["owner_message", "owner_errand", "owner_release", "owner_retry", "owner_schedule", "owner_interjection", "owner_test", "key", "hosted"] as const;
 export type AskKind = (typeof ASK_KINDS)[number];
 /** The standings: others' calls run automatically under them (a key the self-check saw; a hosted assistant the vendor pays for). */
 export type StandingKind = "key" | "hosted";
