@@ -4,7 +4,8 @@ import { lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import type { Built } from "./basis.ts";
 import { closingOf, takeFinals } from "./engine.ts";
-import { endErrand, haltedEnding, haltedPrefix, lockErrand } from "./store.ts";
+import { closePerson } from "./person-close.ts";
+import { endErrand, haltedEnding, haltedPrefix, isPerson, lockErrand } from "./store.ts";
 import type { ErrandRow } from "./types.ts";
 
 /**
@@ -42,6 +43,9 @@ export async function endDeferred(deps: { db: Db; built?: Built }, errandId: str
     const key = gone.rows.map((r) => r.key).sort()[0];
     if (!e || e.state !== "open" || key === undefined) return null;
     const { reason, ...o } = haltedEnding(key);
+    // (One life, §1: a person card halted by `haltPerson` closes through THE close, under these locks — its supplement told, its one
+    // final iff P said something unreported.)
+    if (isPerson(e)) return (await closePerson(t, e, { reason, ...o }, deps.built ? { built: deps.built } : {}))?.ended ?? null;
     // (I3 step 4: the ending closes the thread — both finals owed, B's line by the ending — and, S's row held here, each side's final is
     // queued when its Agent is free; the worker's next claim finds it.)
     const ended = await endErrand(t, e.id, reason, { ...o, ...closingOf(deps.built) });

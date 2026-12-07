@@ -168,7 +168,8 @@ describe("a friend is a candidate (BUILT.toPerson pinned)", () => {
     next = storing("extended");
     const second = await turn("再问问小周几点出发");
     expect(second.got).toEqual({ state: "extended", named: [zhouNamed()] });
-    expect(await retry(second.runId)).toEqual({ state: "extended", named: [zhouNamed()] });
+    // (One life, §4: a person's `extended` is replayed with what became of its supplement, read now — this stub staged no row: unsent.)
+    expect(await retry(second.runId)).toEqual({ state: "extended", named: [zhouNamed()], reason: "unsent" });
     expect(calls).toHaveLength(2);
   });
 

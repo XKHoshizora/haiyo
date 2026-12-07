@@ -1,18 +1,18 @@
 import { calledLastMinute, lockAccounts } from "../agents/runs.ts";
 import { lockAgents } from "../agents/store.ts";
 import { lockConversation, lockConversationKeys } from "../conversations/store.ts";
-import type { Tx } from "../db.ts";
+import type { Queryable, Tx } from "../db.ts";
 import { lockPairs, orderedPair } from "../social/pair.ts";
 import { type AskDeps, lockInstruction } from "./ask.ts";
 import { type AskRecord, storeRecord } from "./askback.ts";
 import { BUILT, extensionsBuilt } from "./basis.ts";
-import { bumpCard, storeAskNames } from "./deliver.ts";
+import { storeAskNames } from "./deliver.ts";
 import { latestReportOf, stageExtension } from "./extension.ts";
 import { threadsReached } from "./limits.ts";
+import { type Closed, closePerson, personOpen } from "./person-close.ts";
 import { personReach } from "./person-reach.ts";
-import { openToPerson } from "./person-thread.ts";
 import type { Decision } from "./resolve.ts";
-import { addDelivery, lockErrand, reopenSettled } from "./store.ts";
+import { addDelivery, lockErrand } from "./store.ts";
 import type { StoredOutcome } from "./types.ts";
 
 /**
@@ -64,6 +64,8 @@ export interface PersonOutcome {
    * A's calls a minute on others reached: nothing written, not stored.
    */
   state: "started" | "extended" | "unreachable" | "unavailable" | "busy" | "limit" | "too_often" | "held";
+  /** One life (§4): with `extended` and `held`, what is true of the supplement NOW (`SupplementReason`). */
+  reason?: SupplementReason;
   redecided?: Decision;
   /** `started` / `extended`: the errand. */
   errandId?: string;
@@ -72,6 +74,39 @@ export interface PersonOutcome {
 }
 
 export type AskPerson = (deps: AskDeps, ask: PersonAsk) => Promise<PersonOutcome>;
+
+/**
+ * One life (docs/design/2026-12-08-person-card-one-life.md §4): what the ask answers beside `extended` / `held` for a person, read from the
+ * state as it is when answered (a replay too). `extended`: this turn's supplement `staged` (not yet posted: being prepared, or held on the
+ * card), `posted`, or `unsent` (withdrawn, or removed by a close). `held` (this turn's words NOT added): the words before them `preview`
+ * (their text on A's card, the hold running — an opening's or a supplement's) or `preparing` (still being written).
+ */
+export type SupplementReason = "staged" | "posted" | "unsent" | "preview" | "preparing";
+
+/**
+ * One life (§4): what became of the supplement instruction `instructionId` (stored `extended`) — read now, one statement: its row (the
+ * instruction's errand at its revision, staged with the instruction's own call seqs) posted → `posted`, there unposted → `staged`, gone →
+ * `unsent`. (撤回 and a close delete the row and unrevision the instruction; a later supplement at the same revision has other call seqs.)
+ */
+export async function supplementOf(q: Queryable, instructionId: string): Promise<"staged" | "posted" | "unsent"> {
+  const { rows } = await q.query<{ state: string | null }>(
+    `select x.state from errand_instructions i
+       left join errand_extensions x on x.errand_id = i.errand_id and x.revision = i.revision and x.call_seqs = i.call_seqs
+      where i.id = $1`,
+    [instructionId],
+  );
+  const state = rows[0]?.state ?? null;
+  return state === null ? "unsent" : state === "posted" ? "posted" : "staged";
+}
+
+/** One life (§4): the unposted supplement of open errand `e` (locked by the caller) at R + 1 — `preview` when held on the card, else `preparing`. */
+async function heldReason(t: Tx, e: { id: string; revision: number }): Promise<"preview" | "preparing"> {
+  const { rows } = await t.query<{ held: boolean }>(
+    "select held_text is not null as held from errand_extensions where errand_id = $1 and revision = $2 and state <> 'posted'",
+    [e.id, e.revision + 1],
+  );
+  return rows[0]?.held === true ? "preview" : "preparing";
+}
 
 /** What P1 shipped behind the seam: it throws. `createErrands` passes the real one (`askPerson`); a caller that passes none gets this. */
 export const askPersonNotBuilt: AskPerson = () => Promise.reject(new Error("errands: an errand to a person is not built (P2)"));
@@ -90,13 +125,15 @@ export const askPersonNotBuilt: AskPerson = () => Promise.reject(new Error("erra
  *   7. A's account (`lockAccounts`).
  * Then:
  *  - an instruction stored already → its outcome, nothing written;
- *  - X deleted, paused or not A's → throws (as `askAgent`);
+ *  - X deleted, paused, disabled by the operator or not A's → throws (as `askAgent`);
  *  - R-k: the decision made again HERE (`ask.redecide`) no longer P → `unreachable`, nothing written (fix round 1, A: P is never
  *    re-selected, and nobody else is selected in P's place);
  *  - `personReach(A, X, P)` not `ok` → `unreachable`, whatever failed (no reason leaves it; the tool stores it);
  *  - A's live person errand to P (at most one, 086): X's `open` one, extensions built → the extension (`extended`: staged at R + 1, bound to
  *    the latest report it delivered to A; one not yet posted → `unavailable`); X's before its post (`drafting`, `holding`) → `unavailable`
- *    (not stored, 重试 extends it once open); another Agent's → `busy` with that Agent;
+ *    (not stored, 重试 extends it once open); another Agent's → `busy` with that Agent; X's `open` one is first asked R-open
+ *    (person-close.ts `personOpen`, under the errand's lock; one life §1, review #3): due to close → closed here (`closePerson`, told
+ *    after commit through `afterCommit`) and the ask goes on as a new errand below; halted or closed → `unavailable`;
  *  - a new errand: A's daily numbers (`threadsReached`, P as the target owner) → `limit`, read again under A's account row; A's calls a
  *    minute on others (`calledLastMinute`) → `too_often`;
  *  - the errand `drafting`, `target_kind` person, `target_id = target_owner_id = P`, `strong` (A named the friend), no S, the opening owed,
@@ -107,8 +144,13 @@ export const askPersonNotBuilt: AskPerson = () => Promise.reject(new Error("erra
 export const askPerson: AskPerson = async (deps, ask) => {
   const { config } = deps;
   let wrote = false as boolean;
+  // (Review #3: a card due to close, closed here — what its close ended and queued, told after commit.)
+  let closed: Closed | null = null;
+  let closedId: string | null = null;
   const out = await deps.db.tx(async (t): Promise<PersonOutcome> => {
     wrote = false;
+    closed = null;
+    closedId = null;
     await lockInstruction(t, ask.ownConversationId, ask.maxSeq);
     await lockPairs(t, [
       [ask.ownerId, ask.personId],
@@ -120,22 +162,26 @@ export const askPerson: AskPerson = async (deps, ask) => {
     if (social.rows[0]) await lockConversation(t, social.rows[0].conversation_id);
     await lockAgents(t, [ask.agentId]);
 
-    const stored = await t.query<{ outcome: StoredOutcome; errand_id: string | null }>(
-      "select outcome, errand_id from errand_instructions where own_conversation_id = $1 and max_seq = $2",
+    const stored = await t.query<{ id: string; outcome: StoredOutcome; errand_id: string | null }>(
+      "select id, outcome, errand_id from errand_instructions where own_conversation_id = $1 and max_seq = $2",
       [ask.ownConversationId, ask.maxSeq],
     );
     const was = stored.rows[0];
     if (was) {
-      if (was.outcome === "started" || was.outcome === "extended") return { state: was.outcome, ...(was.errand_id ? { errandId: was.errand_id } : {}) };
+      // (One life, §4: an `extended` answered again says what became of its supplement — read now, under these locks.)
+      if (was.outcome === "extended") return { state: "extended", reason: await supplementOf(t, was.id), ...(was.errand_id ? { errandId: was.errand_id } : {}) };
+      if (was.outcome === "started") return { state: was.outcome, ...(was.errand_id ? { errandId: was.errand_id } : {}) };
       return { state: was.outcome === "limit" ? "limit" : "unreachable" };
     }
+    // (Review #3: X disabled by the operator cannot ask either, as paused or deleted.)
     const x = (
-      await t.query<{ owner_id: string; paused: boolean; deleted: boolean }>(
-        "select p.owner_id, a.paused, a.deleted_at is not null as deleted from agents a join principals p on p.id = a.principal_id where a.principal_id = $1",
+      await t.query<{ owner_id: string; paused: boolean; deleted: boolean; disabled: boolean }>(
+        `select p.owner_id, a.paused, a.deleted_at is not null as deleted, a.disabled_at is not null as disabled
+           from agents a join principals p on p.id = a.principal_id where a.principal_id = $1`,
         [ask.agentId],
       )
     ).rows[0];
-    if (!x || x.deleted || x.paused || x.owner_id !== ask.ownerId) throw new Error("errands: the asking Agent cannot ask now");
+    if (!x || x.deleted || x.paused || x.disabled || x.owner_id !== ask.ownerId) throw new Error("errands: the asking Agent cannot ask now");
 
     // P2 fix round 1, A (review 2): a person once selected is never re-selected — the decision made again no longer P (P unfriended
     // meanwhile, a namesake come) ends the ask as a lost way does (`unreachable`), never back through recipient selection.
@@ -155,39 +201,37 @@ export const askPerson: AskPerson = async (deps, ask) => {
     if (live !== undefined && ask.bound !== undefined && live.id !== ask.bound.errandId) return { state: "busy", busyAgentId: live.initiator_id };
     // Task R2 D: X's card to P not posted yet (`drafting`, `holding`: its words on A's card, going out by themselves) is `held` — never
     // "could not be done" (not stored, as `unavailable` is not).
-    if (live !== undefined && (live.state === "drafting" || live.state === "holding")) return { state: "held" };
+    // (One life, §4: the opening's text on the card — `holding` — is a preview; one still being written — `drafting` — is preparing.)
+    if (live !== undefined && (live.state === "drafting" || live.state === "holding")) return { state: "held", reason: live.state === "holding" ? "preview" : "preparing" };
     if (live !== undefined && (live.state !== "open" || !extensionsBuilt(deps.built))) return { state: "unavailable" };
     const now = new Date();
-    // Task R3 A1 (tester's s07): a turn bound to the report of X's card to P that X SETTLED and P can still answer (`openToPerson`: inside
-    // its lifetime, A's one reply target to P — the predicate P's reply route uses) is a SUPPLEMENT on that card, never a new card: the card
-    // is reopened (`reopenSettled`, as P's reply reopens it) and the supplement staged on it, held for its preview as every supplement to a
-    // person. Only a card really closed (ended, past its lifetime, no longer the reply target) leads to a new card, below.
-    const settled =
-      live === undefined && ask.bound !== undefined && extensionsBuilt(deps.built) ? await lockErrand(t, ask.bound.errandId) : null;
-    const reopen =
-      settled !== null && settled.state === "done" && settled.ownerId === ask.ownerId && settled.initiatorId === ask.agentId && settled.targetId === ask.personId &&
-      (await openToPerson(t, settled, config.errands.lifetimeHours, now.getTime()));
-    if (live === undefined && !reopen && (await threadsReached(t, config, ask.ownerId, ask.personId, now))) return { state: "limit" };
+    // (One life, §5: a card is open or it is closed — a closed card is never reopened by a turn bound to its report: that turn makes a new
+    // card, below. R3 A1's reopen is gone.)
+    if (live === undefined && (await threadsReached(t, config, ask.ownerId, ask.personId, now))) return { state: "limit" };
 
-    const thread = live === undefined ? (reopen ? settled : null) : await lockErrand(t, live.id);
-    await lockAccounts(t, [ask.ownerId]);
-    if (thread !== null && reopen) {
-      if ((await stageExtension(t, thread, { callSeqs: ask.callSeqs, reportId: await latestReportOf(t, thread.id) })) === "pending") return { state: "held" };
-      await reopenSettled(t, thread.id);
-      await bumpCard(t, thread.id, deps.built ?? BUILT);
-      // (The record says what it answers only for a NEW card's opening: a supplement is of the card itself.)
-      const { answers: _answers, ...record } = ask.record;
-      await storePersonInstruction(t, { ...ask, record }, { outcome: "extended", errandId: thread.id, revision: thread.revision + 1 });
-      wrote = true;
-      return { state: "extended", errandId: thread.id };
+    let thread = live === undefined ? null : await lockErrand(t, live.id);
+    // One life (§1, review #3): staging a supplement is an act on the card — R-open asked under these locks ([pairs →] S → X → errand).
+    // Due to close (its deadline, P's way, X's side, a switch) → closed HERE through the one close, and this turn goes down the new-card
+    // path below (086's index admits it once the card is ended); halted or otherwise closed → `unavailable` (its close is the halt's).
+    if (thread !== null && thread.state === "open") {
+      const open = await personOpen(t, thread, now.getTime(), deps);
+      if (open !== "ok") {
+        if (!("close" in open)) return { state: "unavailable" };
+        closed = await closePerson(t, thread, open.close, { built: deps.built ?? BUILT });
+        if (closed === null) return { state: "unavailable" };
+        closedId = thread.id;
+        thread = null;
+      }
     }
+    await lockAccounts(t, [ask.ownerId]);
     if (thread !== null) {
       if (thread.state !== "open") return { state: "unavailable" };
-      // (Task R2 D: a supplement not yet posted — held for the owner's look — is `held` too.)
-      if ((await stageExtension(t, thread, { callSeqs: ask.callSeqs, reportId: await latestReportOf(t, thread.id) })) === "pending") return { state: "held" };
+      // (Task R2 D: a supplement not yet posted — held for the owner's look — is `held` too. One life, §4: this turn's words are not added;
+      // whether the one before is on the card or still being prepared is read here, under the errand's lock.)
+      if ((await stageExtension(t, thread, { callSeqs: ask.callSeqs, reportId: await latestReportOf(t, thread.id) })) === "pending") return { state: "held", reason: await heldReason(t, thread) };
       await storePersonInstruction(t, ask, { outcome: "extended", errandId: thread.id, revision: thread.revision + 1 });
       wrote = true;
-      return { state: "extended", errandId: thread.id };
+      return { state: "extended", reason: "staged", errandId: thread.id };
     }
     if (await threadsReached(t, config, ask.ownerId, ask.personId, now)) return { state: "limit" };
     if ((await calledLastMinute(t, ask.ownerId)) >= config.agentCallerRunsPerMinute) return { state: "too_often" };
@@ -208,6 +252,8 @@ export const askPerson: AskPerson = async (deps, ask) => {
     wrote = true;
     return { state: "started", errandId };
   });
+  const c = closed as Closed | null;
+  if (c !== null && closedId !== null) deps.afterCommit?.(closedId, { ended: c.ended, queued: c.queued });
   if (wrote && out.errandId !== undefined) deps.started?.(out.errandId);
   return out;
 };

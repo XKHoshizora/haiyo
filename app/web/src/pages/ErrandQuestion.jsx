@@ -42,8 +42,8 @@ export function ErrandQuestion({ msg, conv }) {
   const left = open ? questionLeft(conv) : null;
   // P's alone (the person asked), never A's; no button whose route answers 404 while the Agent social switch is off.
   const mine = !owner && errand?.targetId === state.account?.id && socialOn(state);
-  // (Task R1b: a settled card — `done`, still answerable — offers no 不回答: P has answered it already.)
-  const declineOffered = open && mine && errand?.state !== "done";
+  // (One life §6: 不回答 is offered whenever the card is open — after P replied too; the service closes it `ended_other` then.)
+  const declineOffered = open && mine;
   // 「回复这个问题」: whenever the composer's chip is not on for this open card.
   const replyOffered = open && mine && state.replyTo?.[conv.id] !== msg.question;
   const undoOffered = status === "declining" && mine;

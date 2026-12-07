@@ -784,6 +784,21 @@ checkpoint, receipt and security-log row is then gone for good:
 `node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
 before 091.
 
+**Migration 097 (a person card has one life: `097_person_card_one_life.sql`; docs/design/2026-12-08-person-card-one-life.md
+§8).** It comes after 093–096 of the lanes that merge before it. **Deploy it with the instance and its workers stopped**: it
+rewrites rows the old code counts, settles and reopens. Errands to a person only (no Agent errand is read or changed): it
+adds `errands.person_last_at` (when the card's thread last moved — the card's deadline is that, else its opening, + the
+lifetime) backfilled from the card's tagged messages; it closes the cards the old code reopened (`done`, their unfixed
+obligations and queued step, extension and interim runs gone; one `late` report fixed at S's last seq where the person said
+more than the reports reached); it removes every unposted supplement of a done card and tells its owner once
+(`supplement_unsent`); and it rebases the counters of the open cards to the new counting (X's posts after the opening; the
+person's replies that caused a step), so that none closes at once (`tests/errands-one-life-097.test.ts`). Its Down
+**refuses**, saying how many and changing nothing, while a person card is open or is done with its last update inside 720
+hours (the configuration's own maximum of `ERRANDS.lifetimeHours`: the old code would miscount the first and reopen the
+second); otherwise it drops the column. What Up rewrote is not put back:
+`node dist/cli.js migrate:down --name 097_person_card_one_life --i-understand-this-deletes-data --in-production`. It must
+be undone before the migration right under it in `migrations/`.
+
 **Rehearse before the deploy**, against the site's database, from where the take-back would be run:
 `node dist/cli.js migrate:down --name 076_others_reasoning` with NO confirmation flag must print what 076's Down removes and
 then answer "the last migration applied is 073_others_columns_and_social_skeleton, not 076_others_reasoning: nothing was
@@ -4582,6 +4597,19 @@ sends, history, sync, catch-up and the socket. In `GET /api/sync`'s
 a done errand still listens); an own conversation, to its owner, `"errands": [{"id", "targetId", "state"}]` (its Agent's live errands,
 `state` `drafting` | `holding` | `open`).
 
+An errand to a person (a person card has one life: docs/design/2026-12-08-person-card-one-life.md §6). A's card and S's `errand`
+add `"targetKind": "person"`, `"expiresAt"` (the card's last update — the opening's post, then each tagged message — plus
+`ERRANDS.lifetimeHours`; null before the post) and `"close"`: null while the card is not closed, else how it closed — `answered`
+(the deadline after the person replied, or a legacy `done` card: 已办完), `ended_self` (A's 结束), `ended_other` (the person's 不回答
+after replying), or the code of A's closing line (`declined_by_person`, `no_reply`, `unreachable`, `unavailable_self`,
+`fuse_turns`, …), read from the row by one SQL function (src/errands/store.ts `personCloseSql`). The person, reading S's `errand`,
+is sent only `null` or `"closed"`. S's `errand` also carries `ownerId`, `ownerName` and `agentName`; A's card carries `supplement`
+(the Agent's held supplement `{"text", "holdUntil"}` while its preview runs, else null). A person card carries no `consulting`.
+It is open while `state` is `open`, `close` is null and `expiresAt` is ahead; nothing else — not what the Agent's last post was
+routed — opens or closes it. A card is never settled: every ending goes through the one close (src/errands/person-close.ts
+`closePerson`), which removes an unposted supplement (A's line `supplement_unsent`, 「{X} 还没发出的补充没有发给 {P}。」), ends the
+card, and owes the Agent's final only when the person said something no written report covers.
+
 Each route below: 404 `not_found` for anyone but who may press it, for an errand not in a state it answers, an unknown one, and while
 either switch is off (`ERRANDS.enabled`, `SOCIAL.enabled`); 20 a minute a principal (429). After each press that changed something the
 errand's cards are drawn again and pushed to their owners (a newer `version`), and its lines go out.
@@ -4590,6 +4618,11 @@ errand's cards are drawn again and pushed to their owners (a newer `version`), a
 
 *Session: required.* Body `{}`. 撤回: A, while the errand is `drafting` or `holding` → 200 `{"ok": true}`; it ends `withdrawn` and nothing
 was ever sent (no conversation, membership or row for X on Y was made).
+
+An open person card with a held supplement: body `{"holdUntil": string}`, the supplement's `holdUntil` as A's card shows it → 200
+`{"ok": true}`; the supplement is withdrawn and the card stays open, nothing sent. The press is bound to that preview, not to the card's
+`version` (P's reply or A's word in S raises the version while the same preview stands). Without `holdUntil`, or with one that is not the
+held supplement's now → 404 `not_found`, nothing changed. (A `version` in the body is accepted and not read.)
 
 #### `POST /api/errands/:id/send`
 
@@ -4604,6 +4637,9 @@ then) or `ended` (nothing sent; the card's `reason` says why, the same values as
 posted already — by the timer, the sweep or an earlier press —, ended, 撤回 first), a `version` that is not the errand's now, B, anyone
 else → 404 `not_found`, nothing changed — what a late 撤回 is answered. The timer, the sweep, 撤回 and a press take the errand's row in
 the same order, so one of them acts and the others find it no longer `holding`: the opening is posted at most once.
+
+An open person card with a held supplement: body `{"version": number, "holdUntil": string}` — the press is bound to the supplement A's
+card shows by its `holdUntil` alone (not the card's `version`); without it, or with one that is not the held supplement's now → 404.
 
 #### `POST /api/errands/:id/summary`
 
@@ -4621,17 +4657,25 @@ so until they are built nothing can be pressed.
 the thread keeps its messages, and each owner gets the ending's line (`ended_self` / `ended_other`).
 
 An errand to a person: the person's own 结束 on the card is 不回答 (`POST /api/errands/:id/decline`, below) — the same ending
-and line; refused, this route's 404. The asking owner's 结束 on a person card (P5) stops the Agent's step for it (queued: cancelled;
-running: interrupted), drops what it owed, and closes the card for the person (sync's `errand.state`; a tagged reply after it is
-`errand_closed`); the Agent's final report is owed only when the person had replied on the card. The person is told nothing else.
+and line; refused, this route's 404. The asking owner's 结束 on a person card (P5) closes it through the one close: the Agent's step
+for it stops (queued: cancelled; running: interrupted), what it owed is dropped, an unposted supplement is removed (`supplement_unsent`),
+and the card is closed for the person (`close` set; a tagged reply after it is `errand_closed`); the Agent's final report is owed only
+when the person said something no written report covers. The person is told nothing else.
 
-The sweep and an errand to a person (P5): while the card waits for the person's reply the sweep never treats it as a lost turn — no
-retry, no ending, for the card's whole lifetime (`ERRANDS.lifetimeHours` from its post, the one test the send route's refusal reads
-too). Past it with no reply of the person's the errand ends `expired`, cause `no_reply`, and its owner reads the line `no_reply`
-(「{P} 还没回复，这次已结束。」) — nothing is sent to the person and no final is written; with replies it settles by the far fuse
-(`fuse_hours`) with the Agent's final. A person errand never listens after settling, never gets a second owner's card, line, final
-or report, and every line its owner reads is neutral about the person's side (anything there that could not go on reads
-`unreachable`, 「联系不上 {P}」).
+The sweep and an errand to a person (one life): an open card is never settled — what the Agent's post was routed (done, a question
+to its owner, …) owes at most an interim report and leaves the card open. While the card waits for the person the sweep never treats
+it as a lost turn; a lost step of the Agent's is queued again once, then the card is closed (`unavailable_self`). Past its deadline
+(`expiresAt`: the last update + `ERRANDS.lifetimeHours`; every act on the card reads the same test, so after it and before the sweep
+a reply, a supplement, 结束, 不回答 and the hold's timer all find the card closed and close it by its deadline — the asking owner's 结束
+then answers 200, the card closed with the deadline's ending, not `cancelled`; a supplement asked then becomes a new card) it closes
+`expired`: with no reply of the person's
+the line `no_reply` (「{P} 还没回复，这次已结束。」), nothing sent to the person and no final; after a reply no line — `close` reads
+`answered` and the Agent's final, when the person said something not yet reported, is what reaches its owner. The far fuse
+(`ERRANDS.turnsPerSide`, counting the Agent's posts and the person's replies, a burst counted once) closes it `fuse_turns`. A person
+errand never listens, never gets a second owner's card, line, final or report, and every line its owner reads is neutral about the
+person's side (anything there that could not go on reads `unreachable`, 「联系不上 {P}」). An Agent paused or deleted, or its owner's
+unfriending, block or bar, halts its open person cards at once (nothing more is posted) and closes them right after commit; the
+operator's disable of an Agent halts them the same way, and the sweep closes them (within `ERRANDS.sweepMs`).
 
 #### `POST /api/errands/:id/decline`
 

@@ -18,33 +18,32 @@ describe("S's `errand`: the fields a person errand adds", () => {
     expect(W.personErrandFields(null)).toEqual({});
   });
 
-  test("a person errand: targetKind, ownerId, ownerName, agentName, expiresAt, consulting", () => {
+  // (One life §6: `close` replaces `consulting` and `answered` — a stray one of those is not read.)
+  test("a person errand: targetKind, ownerId, ownerName, agentName, expiresAt, close", () => {
     const at = "2026-12-08T10:00:00.000Z";
-    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", ownerId: A, ownerName: "阿波", agentName: "小帮手", expiresAt: at, consulting: "initiator", answered: true })).toEqual({
+    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", ownerId: A, ownerName: "阿波", agentName: "小帮手", expiresAt: at, close: null, consulting: "initiator", answered: true })).toEqual({
       targetKind: "person",
       ownerId: A,
       ownerName: "阿波",
       agentName: "小帮手",
       expiresAt: at,
-      consulting: true,
-      // (Task R2 B.)
-      answered: true,
+      close: null,
     });
+    for (const close of ["answered", "ended_self", "ended_other", "no_reply", "closed"]) {
+      expect(W.personErrandFields({ ...agentErrand, targetKind: "person", close }).close).toBe(close);
+    }
   });
 
-  test("a field out of its shape reads as its safe value: no name, no time, not consulting", () => {
-    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", ownerId: 3, ownerName: null, agentName: 7, expiresAt: 5, consulting: 7, answered: "yes" })).toEqual({
+  test("a field out of its shape reads as its safe value: no name, no time, no close", () => {
+    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", ownerId: 3, ownerName: null, agentName: 7, expiresAt: 5, close: 7 })).toEqual({
       targetKind: "person",
       ownerId: null,
       ownerName: null,
       agentName: null,
       expiresAt: null,
-      consulting: false,
-      answered: false,
+      close: null,
     });
-    // (The service sends the consulting side, "initiator", or null: a non-empty value means consulting — nothing else does.)
-    for (const c of [null, "", true, 1]) expect(W.personErrandFields({ ...agentErrand, targetKind: "person", consulting: c }).consulting).toBe(false);
-    expect(W.personErrandFields({ ...agentErrand, targetKind: "person", consulting: "initiator" }).consulting).toBe(true);
+    for (const c of [undefined, null, "", true, 1]) expect(W.personErrandFields({ ...agentErrand, targetKind: "person", close: c }).close).toBeNull();
   });
 });
 
@@ -69,6 +68,12 @@ describe("A's card", () => {
   test("`target` of a person: { kind: person, id, name, handle }", () => {
     expect(W.personTargetOf({ target: { kind: "person", id: P, name: "小安", handle: "ann" } })).toEqual({ id: P, name: "小安", handle: "ann" });
     expect(W.personTargetOf({ target: { kind: "person", id: P, name: "小安" } })).toEqual({ id: P, name: "小安", handle: "" });
+  });
+  test("a card to a friend is read from the wire's `targetKind` alone (one life §6)", () => {
+    expect(W.isPersonCard({ targetKind: "person" })).toBe(true);
+    expect(W.isPersonCard({ target: { kind: "person", id: P, name: "小安" } })).toBe(false);
+    expect(W.isPersonCard({ targetKind: "agent" })).toBe(false);
+    expect(W.isPersonCard(null)).toBe(false);
   });
   test("an Agent's card, no target, or a broken one: not a person", () => {
     expect(W.personTargetOf({ target: { kind: "agent", id: P, displayName: "小米", handle: "mi" } })).toBeNull();

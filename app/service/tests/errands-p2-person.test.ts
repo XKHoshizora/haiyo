@@ -13,7 +13,8 @@ import { INTENT_QUESTION } from "../src/errands/judge.ts";
 import { acceptOpening, postOpening, recordAccepted, withdraw, type OpeningDeps, type PostDeps } from "../src/errands/opening.ts";
 import { personReach } from "../src/errands/person-reach.ts";
 import type { AfterCommit } from "../src/errands/seams.ts";
-import { addDelivery, cardVersion, oweFinal, readErrand } from "../src/errands/store.ts";
+import { endDeferred } from "../src/errands/deferred.ts";
+import { addDelivery, cardVersion, isHalted, oweFinal, readErrand } from "../src/errands/store.ts";
 import { askPerson, type PersonAsk } from "../src/errands/to-person.ts";
 import { errandsNotBuilt } from "../src/errands/seams.ts";
 import { setBar } from "../src/social/agent-contacts.ts";
@@ -212,7 +213,8 @@ describe("askPerson (the real one behind P1's seam)", () => {
   test("extended: X's open person errand to P — the extension staged at R + 1, the instruction extended at R + 1; no new errand", async () => {
     const open = await personErrand({ state: "open" });
     const { got } = await turn("再问问小周几点出发");
-    expect(got).toEqual({ state: "extended", named: [zhouNamed()] });
+    // (One life, §4: with what is true of the supplement now — this turn staged it.)
+    expect(got).toEqual({ state: "extended", named: [zhouNamed()], reason: "staged" });
     expect(await count("errands")).toBe(1);
     expect((await db.query("select errand_id, revision from errand_extensions")).rows).toEqual([{ errand_id: open.id, revision: 1 }]);
     expect(await instructions()).toEqual([{ outcome: "extended", matched_id: zhou.id, errand_id: open.id, revision: 1 }]);
@@ -222,7 +224,8 @@ describe("askPerson (the real one behind P1's seam)", () => {
   test("X's own person errand before its post (drafting, holding): held (P named), nothing stored (重试 extends it once open)", async () => {
     await personErrand({ state: "holding" });
     // (Task R2 D: `held`, not `unavailable` — the message is on the card and goes out by itself; the note says so.)
-    expect((await turn(ASKED)).got).toEqual({ state: "held", named: [zhouNamed()] });
+    // (One life, §4: the opening's text on the card — `holding` — is a preview.)
+    expect((await turn(ASKED)).got).toEqual({ state: "held", named: [zhouNamed()], reason: "preview" });
     expect(await instructions()).toEqual([]);
     expect(await count("errands")).toBe(1);
   });
@@ -324,7 +327,8 @@ describe("the opening's post to a person", () => {
     clockMs = T0 + 10_000;
     expect(await postOpening(postDeps(), id)).toBe("posted");
     const row = await errandRow(id);
-    expect(row).toMatchObject({ state: "open", initiator_turns: 1, next_side: "target" });
+    // (One life, §3: the opening counts nothing — `touchPerson`.)
+    expect(row).toMatchObject({ state: "open", initiator_turns: 0, next_side: "target" });
     const s = row.conversation_id as string;
     expect((await db.query("select principal_id, role from memberships where conversation_id = $1 order by role, principal_id", [s])).rows).toEqual(
       [
@@ -426,6 +430,10 @@ describe("endings from outside: A's live person errand to P ends at once, in the
     expect(drafting).toBeNull();
     const ended = await db.tx((t) => change(t));
     expect(ended.errands).toContain(open.id);
+    // (One life, §1: the change holds no S row — the open card is halted in its transaction and closed by the caller's AfterCommit,
+    // deferred.ts `endDeferred`, made here as the app's AfterCommit makes it.)
+    expect(await isHalted(db, open.id)).toBe(true);
+    await endDeferred({ db, built: BUILT }, open.id);
     expect(await errandRow(open.id)).toMatchObject({ state: "ended", end_reason: "unavailable", end_cause: "unreachable", end_side: "target" });
     expect((await db.query("select owner_id, code from errand_deliveries where errand_id = $1 and kind = 'line'", [open.id])).rows).toEqual([{ owner_id: a.id, code: "unreachable" }]);
     expect(await count("errand_owed where errand_id = $1", [open.id])).toBe(0);
@@ -445,6 +453,8 @@ describe("endings from outside: A's live person errand to P ends at once, in the
     const agentErrand = await seedErrand(app, { a, b, state: "open" });
     const open = await personErrand({ state: "open" });
     await db.tx((t) => blockPrincipal(t, zhou.id, x.id));
+    // (One life: halted here, closed by the AfterCommit's `endDeferred`.)
+    await endDeferred({ db, built: BUILT }, open.id);
     expect((await errandRow(agentErrand.errand.id))?.state).toBe("open");
     expect((await errandRow(open.id))?.end_cause).toBe("unreachable");
   });
@@ -514,7 +524,8 @@ describe("the wire", () => {
     expect(s.x).not.toBe(s.y);
   });
 
-  test("sync's errand on S of a person errand: targetKind, ownerId, ownerName, agentName, expiresAt (the post + the lifetime), consulting — to A and to P", async () => {
+  // (One life §6: `consulting` and `answered` left the person wire; `close` — null while open — took their place.)
+  test("sync's errand on S of a person errand: targetKind, ownerId, ownerName, agentName, expiresAt (the post + the lifetime), close — to A and to P", async () => {
     const id = await holding();
     clockMs = T0 + 10_000;
     expect(await postOpening(postDeps(), id)).toBe("posted");
@@ -533,14 +544,12 @@ describe("the wire", () => {
           nextSide: "target",
           idle: false,
           listening: false,
-          consulting: null,
           targetKind: "person",
           ownerId: a.id,
           ownerName: "阿丽",
           agentName: "小助",
           expiresAt,
-          // (Task R2 B: whether X has reported to A — the web's 已办完 for a card that closed after an answer.)
-          answered: false,
+          close: null,
         },
       ]);
     }

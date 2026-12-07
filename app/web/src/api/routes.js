@@ -271,12 +271,21 @@ export const putOthersLimits = (body) => request("PUT", "/api/me/others-limits",
 export const seenOthersNotice = () => request("POST", "/api/me/others-limits/seen");
 
 // ───────── Errands (托办; app/service/README.md "Agent social", Errands): 404 until errands are built and while either switch is off
-export const withdrawErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/withdraw`, {});
+/**
+ * 撤回: an opening's (nothing more needed), or a held supplement's — `holdUntil`, the supplement's window as the card showed it: the preview
+ * the press is bound to (one life §4, review #1; not the card's version, which anything else on the card may raise).
+ */
+export const withdrawErrand = (errandId, holdUntil) =>
+  request("POST", `/api/errands/${seg(errandId)}/withdraw`, typeof holdUntil === "string" ? { holdUntil } : {});
 export const endErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/end`, {});
 /** 不回答 on a question card (an errand to a person; P only). Refused `errand_closed` when the card is not open (data/personErrand.js). */
 export const declineErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/decline`, {});
-/** 立即发送: version, the card version the held card shows → { outcome: "posted" | "redrafting" | "ended", card } (A's card now, or null) */
-export const sendErrandNow = (errandId, version) => request("POST", `/api/errands/${seg(errandId)}/send`, { version });
+/**
+ * 立即发送: version, the card version the held card shows; on a held supplement also its `holdUntil` as shown, which alone binds the press
+ * (review #1) → { outcome: "posted" | "redrafting" | "ended", card } (A's card now, or null)
+ */
+export const sendErrandNow = (errandId, version, holdUntil) =>
+  request("POST", `/api/errands/${seg(errandId)}/send`, typeof holdUntil === "string" ? { version, holdUntil } : { version });
 /** say: whether the notes the errand's card lists may be said → (lane A) */
 export const sayErrandNotes = (errandId, say) => request("POST", `/api/errands/${seg(errandId)}/notes`, { say });
 /** kind: "owner" | "self"; say: whether this one note may be said → (lane A) */

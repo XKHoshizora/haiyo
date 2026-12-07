@@ -220,7 +220,14 @@ describe("an errand to a person", () => {
     await reply(s, id, "好，周六见！");
     route = "done";
     await take("太好了，周六见，我告诉阿夏。");
+    // One life (docs/design/2026-12-08-person-card-one-life.md): X's done-routed step settles nothing — its report is an interim, and
+    // the final comes at the card's one close, for what the person said after the last report.
     await take("小周答应了周六一起去爬山。");
-    expect(kinds).toEqual(["X:opening", "X:step", "X:report:interim", "X:step", "X:extension", "X:step", "X:report:final"]);
+    route = "reply";
+    await reply(s, id, "对了，我会带水。");
+    await take("好的，谢谢你。");
+    expect((await api(app, a, "POST", `/api/errands/${id}/end`, {})).status).toBe(200);
+    await take("小周说她会带水。");
+    expect(kinds).toEqual(["X:opening", "X:step", "X:report:interim", "X:step", "X:extension", "X:step", "X:report:interim", "X:step", "X:report:final"]);
   });
 });

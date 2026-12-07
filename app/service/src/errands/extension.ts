@@ -5,7 +5,9 @@ import type { Queryable, Tx } from "../db.ts";
 import { insertMessage, type StoredMessage } from "../messages/model.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { discoverableSql, reachSql } from "../social/reach.ts";
+import { pastLifetime } from "./engine.ts";
 import { endWayClosed, errandReach } from "./ground.ts";
+import { closePerson, personOpen } from "./person-close.ts";
 import { personReplyNewer, tagMessage } from "./person-thread.ts";
 import { basisHash, BUILT, extensionsBuilt, lockContacts, lockForPost, lockMemoryOf, queueClamp, toPersonBuilt, type Built } from "./basis.ts";
 import { bumpCard, markCardPush, republishCards, versionRaised, type DeliverDeps } from "./deliver.ts";
@@ -14,7 +16,6 @@ import type { AcceptExtension, AfterCommit, ExtensionCited } from "./seams.ts";
 import {
   addDelivery,
   addExtension,
-  cardVersion,
   endErrand,
   errandOfRun,
   isPerson,
@@ -244,11 +245,15 @@ export interface ExtensionDeps extends GuardDeps {
 
 type PostOutcome = "posted" | "held" | "refused" | "private" | "moved" | "regenerate" | "ended";
 
+/** An Agent errand's supplement makes it the target's turn, X's owed step dropped (unchanged, statement for statement). */
+const AGENT_TURN = `with step as (delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'step')
+     update errands set next_side = 'target', idle_since = null where id = $1`;
+
 /**
  * The extension's post itself, in the caller's transaction under the post's locks, every check passed (`acceptExtension`; a held
  * supplement's `postHeldSupplement`): the row `posted` with the revision raised to R + 1 (store.ts `postExtension`; false → null, nothing
  * written), the push marked, X's text in S (its `client_txn` the run that wrote it), tagged on a person thread, A's line `said`, the turn the
- * target's (X's owed step dropped; a person thread's consultation cleared), and — when this post took a side to its fuse — the thread
+ * target's (an Agent errand: X's owed step dropped; a person card: P's step kept, moved to R + 1 — one life, §4), and — when this post took a side to its fuse — the thread
  * settled by the fuse (`fused`). What `acceptExtension` did before the integrated fix round, moved here unchanged.
  */
 async function publishExtension(
@@ -272,16 +277,30 @@ async function publishExtension(
   // (P4, N3: a person thread's supplement carries the errand's tag, as every post of X's there.)
   if (person) await tagMessage(t, message.id, e.id);
   await addDelivery(t, { errandId: e.id, ownerId: e.ownerId, agentId: e.initiatorId, kind: "line", code: "said", n: message.seq });
-  // (P4, N8: on a person thread the consultation ends with the supplement whoever was consulting — P's replies owe X's steps again.)
-  await t.query(
-    `with step as (delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'step')
-     update errands set next_side = 'target', idle_since = null${person ? ", consulting = null" : ""} where id = $1`,
-    [e.id],
-  );
+  if (person) {
+    // One life (§4): posting a supplement never drops P's step. A step owed and a QUEUED step run move to R + 1 (the revision their
+    // admission reads); a RUNNING one is marked `notes_changed` — it posts nothing and its end regenerates it free, reading the supplement
+    // (port-impl.ts `errandAfterEnd`, which wants X's turn). X's turn while any of them stands, else P's. One statement.
+    await t.query(
+      `with owed as (update errand_owed set revision = $2 where errand_id = $1 and side = 'initiator' and kind = 'step' returning 1),
+            queued as (update agent_runs set errand_revision = $2 where errand_id = $1 and errand_step = 'step' and status = 'queued' returning 1),
+            running as (update agent_runs set interrupted = coalesce(interrupted, 'notes_changed')
+                         where errand_id = $1 and errand_step = 'step' and status = 'running' returning 1)
+       update errands set idle_since = null,
+              next_side = case when exists (select 1 from owed) or exists (select 1 from queued) or exists (select 1 from running) then 'initiator' else 'target' end
+        where id = $1`,
+      [e.id, revision + 1],
+    );
+  } else await t.query(AGENT_TURN, [e.id]);
   // S4 K4 (S3 #5): this post took a side to its fuse (X's fuse counts the extension, store.ts `postExtension`) → the thread settles by the
   // fuse in THIS commit — A and B read `fuse_turns`, both finals owed — and Y is not queued: nothing is admitted past the fuse (D3).
   const fused = await t.query<{ at: boolean }>("select initiator_fuse >= $2 or target_fuse >= $2 as at from errands where id = $1", [e.id, E.turnsPerSide]);
   if (fused.rows[0]?.at === true) {
+    // (One life, §3: a posted supplement is one of X's posts to P — at the cap the card closes `fuse_turns`; the post stands.)
+    if (person) {
+      await closePerson(t, (await lockErrand(t, e.id))!, { reason: "expired", fuse: "turns", line: "fuse_turns" }, { built });
+      return { message, fused: true };
+    }
     // S6 K6 (S5 re-review #11, S4 #7): one version raise a commit, and only one MOVE — the post raised it (`postExtension`); the settling
     // is store.ts `settleErrand` told the version is raised (`raised`), never a second raise set back.
     await settleErrand(t, e.id, E.lifetimeHours, { fuse: "turns", built, raised: true });
@@ -346,6 +365,11 @@ async function endForPrivacy(deps: ExtensionDeps, head: ErrandRow, runId: string
     // (R7x, finding 8: `reveals` that could not run is no hit — `unavailable (judge)`, A reading §4's `privacy_spent`, as a step's
     // `no_count` (agents/conversation.ts `errandRefusal`). The closing is the base action's (`built`: both finals owed, B told
     // `peer_stopped` — store.ts `targetLineOf` for both endings), so no second `closeOpenedErrand` here.)
+    // (One life: a person card's privacy stop is a real close — §1's table, through `closePerson`.)
+    if (isPerson(e)) {
+      const how = cause === "hit" ? { reason: "private" as const } : { reason: "unavailable" as const, cause: "judge" as const, line: "privacy_spent" as const };
+      return { ended: (await closePerson(t, e, how, { built }))?.ended ?? null };
+    }
     const out =
       cause === "hit"
         ? await endErrand(t, e.id, "private", { built })
@@ -421,6 +445,16 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       const { s, e } = await lockPost(t, head);
       if (!e || e.state !== "open" || s === null || e.conversationId !== s || e.revision !== revision) return "refused";
       if (!(await stillRunning(t, runId, e, s, revision))) return "refused";
+      // One life (§1, ⚠ task 3): a supplement to a PERSON is held only while R-open says so — halted: nothing; due to close: closed here.
+      if (isPerson(e)) {
+        const open = await personOpen(t, e, Date.now(), deps);
+        if (open !== "ok") {
+          await markRun(t, runId, "errand_ended");
+          if (!("close" in open)) return "refused";
+          ended = (await closePerson(t, e, open.close, { built }))?.ended ?? null;
+          return "ended";
+        }
+      }
       // Fix round 1, #2: the switches and X's way to Y, under the locks (as every post of the thread: conversation.ts `errandRefusal`).
       if (!E.enabled || !deps.config.social.enabled || (e.targetOwnerId !== e.ownerId && !E.crossOwner)) {
         await markRun(t, runId, "access_ended");
@@ -444,13 +478,18 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       }
       // Fix round 1, #5: the far fuse (D3), the clock read after every lock — no extension is posted past it; the thread settles by it.
       const fuse: Fuse | null =
-        e.openedAt !== null && e.openedAt.getTime() + E.lifetimeHours * 3_600_000 <= Date.now()
+        pastLifetime(e, E.lifetimeHours, Date.now())
           ? "hours"
           : e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide
             ? "turns"
             : null;
       if (fuse !== null) {
         await markRun(t, runId, "errand_ended");
+        // (One life: a person card at its fuse closes — its deadline was R-open's, above.)
+        if (isPerson(e)) {
+          ended = (await closePerson(t, e, { reason: "expired", fuse: "turns", line: "fuse_turns" }, { built }))?.ended ?? null;
+          return "ended";
+        }
         // (I3 step 7: the closing is the base action's — A's line by the fuse, both finals owed, B's line.)
         await settleErrand(t, e.id, E.lifetimeHours, { fuse, built });
         return "ended";
@@ -539,6 +578,15 @@ async function heldOf(t: Tx, e: ErrandRow): Promise<{ text: string; cited: Exten
   return r ? { text: r.text, cited: r.cited ?? {}, run: r.run, until: r.until } : null;
 }
 
+/**
+ * Whether `shown` (A's card's `supplement.holdUntil`, ISO, milliseconds — deliver.ts) names the held supplement whose window is `until`
+ * (its locked `hold_until`, written from a millisecond clock): the preview a 撤回 or 立即发送 was pressed on (one life, §4, review #1).
+ */
+const sameHold = (until: Date, shown: string): boolean => {
+  const at = Date.parse(shown);
+  return Number.isFinite(at) && at === until.getTime();
+};
+
 const clearHold = (t: Tx, errandId: string, revision: number) =>
   t.query("update errand_extensions set held_text = null, held_cited = null, held_run = null, hold_until = null where errand_id = $1 and revision = $2", [
     errandId,
@@ -547,7 +595,7 @@ const clearHold = (t: Tx, errandId: string, revision: number) =>
 
 /**
  * The integrated fix round, C: the post of a supplement to a person held by `acceptExtension` — the hold timer's, the sweep's, or A's
- * 立即发送 (`press`: A's own errand at the card version A's card showed) — through opening.ts `postOpening`, which hands an open person
+ * 立即发送 (`press`: A's own errand, and the supplement A's card showed — its `holdUntil`, review #1) — through opening.ts `postOpening`, which hands an open person
  * errand here. One transaction under the post's locks (`lockPost`), the clock read after them: the errand still `open` with its supplement
  * held at R + 1 (else `not_holding`); not due and no press → `early`; then as every post of the thread: a switch off → ended `unavailable
  * (switch)`, P's way lost → `endWayClosed`; the far fuse → settled; what the text was checked against (`errand_basis` of the run that wrote
@@ -558,7 +606,7 @@ const clearHold = (t: Tx, errandId: string, revision: number) =>
 export async function postHeldSupplement(
   deps: HeldDeps,
   head: ErrandRow,
-  press?: { by: string; version: number },
+  press?: { by: string; version: number; holdUntil?: string },
 ): Promise<"posted" | "early" | "not_holding" | "unavailable" | "redrafted"> {
   const built = deps.built ?? BUILT;
   if (!toPersonBuilt(built) || !isPerson(head) || head.conversationId === null) return "not_holding";
@@ -577,9 +625,18 @@ export async function postHeldSupplement(
     const held = await heldOf(t, e);
     if (held === null) return "not_holding";
     if (press !== undefined) {
-      if ((await cardVersion(t, e.id)) !== press.version) return "not_holding";
+      // (Review #1: bound to the supplement A's card showed — its window — not to the card's version, which anything else may raise.)
+      if (press.holdUntil === undefined || !sameHold(held.until, press.holdUntil)) return "not_holding";
     } else if (held.until.getTime() > now) return "early";
     const revision = e.revision;
+    // One life (§1, ⚠ task 3): the held supplement posts only while R-open says so — halted: nothing (its close removes it); due to close
+    // (its deadline, P's way, X's side, a switch): closed here through `closePerson`, the supplement removed and told.
+    const open = await personOpen(t, e, now, deps);
+    if (open !== "ok") {
+      if (!("close" in open)) return "not_holding";
+      ended = (await closePerson(t, e, open.close, { built }))?.ended ?? null;
+      return "unavailable";
+    }
     if (!E.enabled || !deps.config.social.enabled) {
       ended = await endErrand(t, e.id, "unavailable", { cause: "switch", built });
       return "unavailable";
@@ -588,9 +645,9 @@ export async function postHeldSupplement(
       ended = await endWayClosed(t, e, built);
       return "unavailable";
     }
-    if ((e.openedAt !== null && e.openedAt.getTime() + E.lifetimeHours * 3_600_000 <= now) || e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide) {
-      const fuse: Fuse = e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide ? "turns" : "hours";
-      await settleErrand(t, e.id, E.lifetimeHours, { fuse, built });
+    // (One life: the deadline was R-open's, above; the turns' fuse closes the card through the one close.)
+    if (e.initiatorFuse >= E.turnsPerSide || e.targetFuse >= E.turnsPerSide) {
+      ended = (await closePerson(t, e, { reason: "expired", fuse: "turns", line: "fuse_turns" }, { built }))?.ended ?? null;
       return "unavailable";
     }
     const wrote = (await t.query<{ basis: string | null }>("select errand_basis as basis from agent_runs where id = $1", [held.run])).rows[0]?.basis ?? null;
@@ -622,28 +679,46 @@ export async function postHeldSupplement(
  * The integrated fix round, C: A's 撤回 of a supplement held on open person errand `head` (A only; opening.ts `withdraw` hands an open person
  * errand here) — under the post's locks: the supplement's row at R + 1 deleted with what it staged (its instruction unrevisioned, as an
  * instruction not applied; the notes its pass listed at R + 1; its retry mark), the notes revision back to R, the card's version raised.
- * Nothing is posted and nothing else changes (still consulting, if it was); a later ask stages its own supplement at R + 1. No held
- * supplement → `not_found`. After commit: A's card drawn again.
+ * Nothing is posted and nothing else changes; a later ask stages its own supplement at R + 1. No held supplement → `not_found`. One life
+ * (§4, review #1): 撤回 is bound to the preview shown — `holdUntil`, the supplement's window A's card showed, must be the locked row's
+ * `hold_until`; another, or none, → `not_found`, nothing changed. (Not the card's version: a reply of P's or A's word raises that while
+ * the same preview stands.) The close, the timer, 立即发送 and 撤回 lock the same extension row (`heldOf`): one wins. After
+ * commit: A's card drawn again.
  */
-export async function withdrawSupplement(deps: HeldDeps, head: ErrandRow, byId: string): Promise<"withdrawn" | "not_found"> {
+export async function withdrawSupplement(deps: HeldDeps, head: ErrandRow, byId: string, holdUntil?: string): Promise<"withdrawn" | "not_found"> {
   const built = deps.built ?? BUILT;
-  if (!toPersonBuilt(built) || !isPerson(head) || head.ownerId !== byId) return "not_found";
+  if (!toPersonBuilt(built) || !isPerson(head) || head.ownerId !== byId || holdUntil === undefined) return "not_found";
   const out = await deps.db.tx(async (t): Promise<"withdrawn" | "not_found"> => {
     const { s, e } = await lockPost(t, head);
-    if (!e || e.state !== "open" || s === null || !isPerson(e) || (await heldOf(t, e)) === null) return "not_found";
-    const next = e.revision + 1;
-    await t.query("delete from errand_extensions where errand_id = $1 and revision = $2", [e.id, next]);
-    await t.query("delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'extension'", [e.id]);
-    await t.query("update errand_instructions set revision = null where errand_id = $1 and revision = $2", [e.id, next]);
-    await t.query("delete from errand_notes where errand_id = $1 and revision = $2", [e.id, next]);
-    await t.query("delete from errand_marks where key = $1", [extensionRetryKey(e.id, next)]);
-    await t.query("update errands set notes_revision = least(notes_revision, $2) where id = $1", [e.id, e.revision]);
+    if (!e || e.state !== "open" || s === null || !isPerson(e)) return "not_found";
+    const held = await heldOf(t, e);
+    if (held === null || !sameHold(held.until, holdUntil)) return "not_found";
+    await removeSupplement(t, e);
     await bumpCard(t, e.id, built);
     return "withdrawn";
   });
   deps.log.info({ metric: "errand_supplement_held", outcome: out }, "a held supplement to a person was withdrawn or not");
   if (out === "withdrawn") await republishCards(deps, head.id);
   return out;
+}
+
+/**
+ * One life (docs/design/2026-12-08-person-card-one-life.md §4): THE removal of an unposted supplement of person errand `e` (its row held by
+ * the caller, under the post's locks) — used by 撤回 (`withdrawSupplement`) and by every real close (person-close.ts `closePerson`): the
+ * supplement's row at R + 1 (staged, passed, or held — never a posted one) deleted with what it staged: its owed `extension`, its
+ * instruction unrevisioned (an instruction not applied), the notes its pass listed at R + 1, its retry mark, the notes revision back to R.
+ * True iff a supplement was removed (the close then tells A once, `supplement_unsent`). The card's version is the caller's.
+ */
+export async function removeSupplement(t: Tx, e: Pick<ErrandRow, "id" | "revision">): Promise<boolean> {
+  const next = e.revision + 1;
+  const gone = await t.query("delete from errand_extensions where errand_id = $1 and revision = $2 and state <> 'posted' returning errand_id", [e.id, next]);
+  if ((gone.rowCount ?? 0) === 0) return false;
+  await t.query("delete from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'extension'", [e.id]);
+  await t.query("update errand_instructions set revision = null where errand_id = $1 and revision = $2", [e.id, next]);
+  await t.query("delete from errand_notes where errand_id = $1 and revision = $2", [e.id, next]);
+  await t.query("delete from errand_marks where key = $1", [extensionRetryKey(e.id, next)]);
+  await t.query("update errands set notes_revision = least(notes_revision, $2) where id = $1", [e.id, e.revision]);
+  return true;
 }
 
 // ---------- S6 K1 / K2 (S3 re-review #3, S4 re-review #2): an extension `passed` whose run died.
