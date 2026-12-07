@@ -86,6 +86,11 @@ export interface PostDeps {
 export interface SendNow {
   by: string;
   version: number;
+  /**
+   * On an open person card's held supplement: the supplement's window A's card showed (`supplement.holdUntil`, ISO) — the press is bound
+   * to that preview, not to `version`, which anything else on the card may raise (one life, §4, review #1).
+   */
+  holdUntil?: string;
 }
 
 export type PostOutcome = "posted" | "early" | "not_holding" | "needs_approval" | "declined" | "unavailable" | "redrafted" | "private";
@@ -351,12 +356,12 @@ export async function postOpening(deps: PostDeps, errandId: string, press?: Send
  * state (posted already, ended), another person, an unknown errand → `not_found`, nothing changed (the route's 404, A11). After commit
  * the ending's runs and line to `AfterCommit`, A's card drawn again.
  */
-export async function withdraw(deps: PostDeps, errandId: string, byId: string, version?: number): Promise<"withdrawn" | "not_found"> {
+export async function withdraw(deps: PostDeps, errandId: string, byId: string, holdUntil?: string): Promise<"withdrawn" | "not_found"> {
   const head = await readErrand(deps.db, errandId);
   if (!head || head.ownerId !== byId) return "not_found";
   // The integrated fix round, C: 撤回 on an OPEN person card withdraws its held supplement (the card stays as it was) — one life, §4: only
-  // at the card `version` its preview was shown at. (An opening's 撤回 reads no version: nothing of it has gone out.)
-  if (head.state === "open" && isPerson(head) && toPersonBuilt(deps.built)) return withdrawSupplement(deps, head, byId, version);
+  // the preview shown, named by its `holdUntil` (review #1). (An opening's 撤回 reads nothing more: nothing of it has gone out.)
+  if (head.state === "open" && isPerson(head) && toPersonBuilt(deps.built)) return withdrawSupplement(deps, head, byId, holdUntil);
   let ended: EndedRuns | null = null;
   const outcome = await deps.db.tx(async (t): Promise<"withdrawn" | "not_found"> => {
     await lockForPost(t, head);

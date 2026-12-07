@@ -232,19 +232,62 @@ describe("§4: posting a supplement never drops P's step — the step owed, queu
   });
 });
 
-describe("§4: 撤回 is bound to the preview shown", () => {
-  test("a stale card version, or none, is refused and changes nothing; the version shown withdraws it", async () => {
+/** The held supplement's window as A's card shows it (`supplement.holdUntil`), and the card's version. */
+const shown = async (id: string) => {
+  const card = await h.cardOf(id);
+  return { holdUntil: (card.supplement as { holdUntil: string }).holdUntil, version: card.version as number };
+};
+/** A's 立即发送 on the card: its status and outcome. */
+const sendNow = async (id: string, body: Record<string, unknown>) => {
+  const res = await api(w.app, w.a, "POST", `/api/errands/${id}/send`, body);
+  await h.idle();
+  return { status: res.status, outcome: res.json?.outcome as string | undefined };
+};
+
+describe("§4: 撤回 is bound to the preview shown — the supplement's own window, not the card's version", () => {
+  test("another window, or none, is refused and changes nothing; the window shown withdraws it", async () => {
     const { id, s } = await h.openCard();
     const turn = await held(id);
-    const version = (await h.cardOf(id)).version as number;
-    expect(await withdraw(id, { version: version - 1 })).toBe(404);
+    const { holdUntil, version } = await shown(id);
+    expect(await withdraw(id, { holdUntil: new Date(Date.parse(holdUntil) - 1000).toISOString() })).toBe(404);
     expect(await withdraw(id, {})).toBe(404);
-    expect((await h.cardOf(id)).supplement).toEqual({ text: SUPPLEMENT, holdUntil: expect.any(String) });
-    expect(await withdraw(id, { version })).toBe(200);
+    expect(await withdraw(id, { version })).toBe(404);
+    expect((await h.cardOf(id)).supplement).toEqual({ text: SUPPLEMENT, holdUntil });
+    expect(await withdraw(id, { holdUntil })).toBe(200);
     expect((await h.cardOf(id)).supplement).toBeNull();
     expect((await h.xPosts(s)).length).toBe(1);
     expect(await h.errandRow(id)).toMatchObject({ state: "open", revision: 0 });
     expect(pair(await turn.again())).toEqual({ state: "extended", reason: "unsent" });
+  });
+
+  test("review #1: P's tagged reply during the hold raises the card's version — 撤回 of the same preview still withdraws it; nothing reaches P", async () => {
+    const { id, s } = await h.openCard();
+    await held(id);
+    const before = await shown(id);
+    await h.reply(id, s, "周六可以");
+    const after = await shown(id);
+    expect(after.version).toBeGreaterThan(before.version);
+    expect(after.holdUntil).toBe(before.holdUntil);
+    expect(await withdraw(id, { holdUntil: before.holdUntil })).toBe(200);
+    expect((await h.cardOf(id)).supplement).toBeNull();
+    expect(await timer(id)).toBe("not_holding");
+    expect((await h.xPosts(s)).map((p) => p.text)).not.toContain(SUPPLEMENT);
+    expect(await h.errandRow(id)).toMatchObject({ state: "open", revision: 0 });
+    // (P's step still answers.)
+    await drain(id, { step: ANSWER });
+  });
+
+  test("立即发送 of a supplement: bound to the window shown — an unrelated raise of the card does not refuse it; another window does", async () => {
+    const { id, s } = await h.openCard();
+    await held(id);
+    const before = await shown(id);
+    // (A's word in S raises the card's version; it is no reply of P's, so nothing redrafts the supplement.)
+    expect(await h.aSend(s, "我也想一起去")).toBe(201);
+    expect((await shown(id)).version).toBeGreaterThan(before.version);
+    const other = new Date(Date.parse(before.holdUntil) + 1000).toISOString();
+    expect((await sendNow(id, { version: before.version, holdUntil: other })).status).toBe(404);
+    expect((await sendNow(id, { version: before.version, holdUntil: before.holdUntil })).outcome).toBe("posted");
+    expect((await h.xPosts(s)).map((p) => p.text)).toContain(SUPPLEMENT);
   });
 });
 
@@ -276,7 +319,7 @@ describe("§4: the ask's answer is read from the state now — each pair, also o
   test("extended, unsent after 撤回, while ANOTHER supplement of the card is staged at the same revision", async () => {
     const { id } = await h.openCard();
     const first = await held(id);
-    expect(await withdraw(id, { version: (await h.cardOf(id)).version })).toBe(200);
+    expect(await withdraw(id, { holdUntil: (await shown(id)).holdUntil })).toBe(200);
     const second = await askTurn("跟小周说周日也行");
     expect(pair(second.got)).toEqual({ state: "extended", reason: "staged" });
     expect(pair(await first.again())).toEqual({ state: "extended", reason: "unsent" });

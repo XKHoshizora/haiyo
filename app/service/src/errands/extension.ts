@@ -16,7 +16,6 @@ import type { AcceptExtension, AfterCommit, ExtensionCited } from "./seams.ts";
 import {
   addDelivery,
   addExtension,
-  cardVersion,
   endErrand,
   errandOfRun,
   isPerson,
@@ -579,6 +578,15 @@ async function heldOf(t: Tx, e: ErrandRow): Promise<{ text: string; cited: Exten
   return r ? { text: r.text, cited: r.cited ?? {}, run: r.run, until: r.until } : null;
 }
 
+/**
+ * Whether `shown` (A's card's `supplement.holdUntil`, ISO, milliseconds — deliver.ts) names the held supplement whose window is `until`
+ * (its locked `hold_until`, written from a millisecond clock): the preview a 撤回 or 立即发送 was pressed on (one life, §4, review #1).
+ */
+const sameHold = (until: Date, shown: string): boolean => {
+  const at = Date.parse(shown);
+  return Number.isFinite(at) && at === until.getTime();
+};
+
 const clearHold = (t: Tx, errandId: string, revision: number) =>
   t.query("update errand_extensions set held_text = null, held_cited = null, held_run = null, hold_until = null where errand_id = $1 and revision = $2", [
     errandId,
@@ -587,7 +595,7 @@ const clearHold = (t: Tx, errandId: string, revision: number) =>
 
 /**
  * The integrated fix round, C: the post of a supplement to a person held by `acceptExtension` — the hold timer's, the sweep's, or A's
- * 立即发送 (`press`: A's own errand at the card version A's card showed) — through opening.ts `postOpening`, which hands an open person
+ * 立即发送 (`press`: A's own errand, and the supplement A's card showed — its `holdUntil`, review #1) — through opening.ts `postOpening`, which hands an open person
  * errand here. One transaction under the post's locks (`lockPost`), the clock read after them: the errand still `open` with its supplement
  * held at R + 1 (else `not_holding`); not due and no press → `early`; then as every post of the thread: a switch off → ended `unavailable
  * (switch)`, P's way lost → `endWayClosed`; the far fuse → settled; what the text was checked against (`errand_basis` of the run that wrote
@@ -598,7 +606,7 @@ const clearHold = (t: Tx, errandId: string, revision: number) =>
 export async function postHeldSupplement(
   deps: HeldDeps,
   head: ErrandRow,
-  press?: { by: string; version: number },
+  press?: { by: string; version: number; holdUntil?: string },
 ): Promise<"posted" | "early" | "not_holding" | "unavailable" | "redrafted"> {
   const built = deps.built ?? BUILT;
   if (!toPersonBuilt(built) || !isPerson(head) || head.conversationId === null) return "not_holding";
@@ -617,7 +625,8 @@ export async function postHeldSupplement(
     const held = await heldOf(t, e);
     if (held === null) return "not_holding";
     if (press !== undefined) {
-      if ((await cardVersion(t, e.id)) !== press.version) return "not_holding";
+      // (Review #1: bound to the supplement A's card showed — its window — not to the card's version, which anything else may raise.)
+      if (press.holdUntil === undefined || !sameHold(held.until, press.holdUntil)) return "not_holding";
     } else if (held.until.getTime() > now) return "early";
     const revision = e.revision;
     // One life (§1, ⚠ task 3): the held supplement posts only while R-open says so — halted: nothing (its close removes it); due to close
@@ -671,17 +680,19 @@ export async function postHeldSupplement(
  * errand here) — under the post's locks: the supplement's row at R + 1 deleted with what it staged (its instruction unrevisioned, as an
  * instruction not applied; the notes its pass listed at R + 1; its retry mark), the notes revision back to R, the card's version raised.
  * Nothing is posted and nothing else changes; a later ask stages its own supplement at R + 1. No held supplement → `not_found`. One life
- * (§4): 撤回 is bound to the preview shown — `version`, the card version A's card showed (as 立即发送's), must be the card's now; another,
- * or none, → `not_found`, nothing changed. The close, the timer, 立即发送 and 撤回 lock the same extension row (`heldOf`): one wins. After
+ * (§4, review #1): 撤回 is bound to the preview shown — `holdUntil`, the supplement's window A's card showed, must be the locked row's
+ * `hold_until`; another, or none, → `not_found`, nothing changed. (Not the card's version: a reply of P's or A's word raises that while
+ * the same preview stands.) The close, the timer, 立即发送 and 撤回 lock the same extension row (`heldOf`): one wins. After
  * commit: A's card drawn again.
  */
-export async function withdrawSupplement(deps: HeldDeps, head: ErrandRow, byId: string, version?: number): Promise<"withdrawn" | "not_found"> {
+export async function withdrawSupplement(deps: HeldDeps, head: ErrandRow, byId: string, holdUntil?: string): Promise<"withdrawn" | "not_found"> {
   const built = deps.built ?? BUILT;
-  if (!toPersonBuilt(built) || !isPerson(head) || head.ownerId !== byId || version === undefined) return "not_found";
+  if (!toPersonBuilt(built) || !isPerson(head) || head.ownerId !== byId || holdUntil === undefined) return "not_found";
   const out = await deps.db.tx(async (t): Promise<"withdrawn" | "not_found"> => {
     const { s, e } = await lockPost(t, head);
-    if (!e || e.state !== "open" || s === null || !isPerson(e) || (await heldOf(t, e)) === null) return "not_found";
-    if ((await cardVersion(t, e.id)) !== version) return "not_found";
+    if (!e || e.state !== "open" || s === null || !isPerson(e)) return "not_found";
+    const held = await heldOf(t, e);
+    if (held === null || !sameHold(held.until, holdUntil)) return "not_found";
     await removeSupplement(t, e);
     await bumpCard(t, e.id, built);
     return "withdrawn";

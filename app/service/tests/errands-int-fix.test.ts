@@ -205,7 +205,9 @@ async function cardOf(errandId: string): Promise<Record<string, unknown>> {
 /** 立即发送 on A's card, at the version the card shows. */
 async function sendNow(errandId: string): Promise<{ status: number; json: Record<string, unknown> }> {
   const card = await cardOf(errandId);
-  const res = await api(app, a, "POST", `/api/errands/${errandId}/send`, { version: card.version });
+  // (One life, review #1: a supplement's 立即发送 names the supplement shown — its `holdUntil`.)
+  const held = card.supplement as { holdUntil: string } | null | undefined;
+  const res = await api(app, a, "POST", `/api/errands/${errandId}/send`, { version: card.version, ...(held ? { holdUntil: held.holdUntil } : {}) });
   await idle();
   return res;
 }
@@ -248,8 +250,8 @@ describe("C: a supplement to a person is held like an opening (its own preview: 
     const before = await xPosts(s);
     expect((await ask("跟小周说油钱我出一半")).state).toBe("extended");
     expect(await runWith(SUPPLEMENT)).toBe(true);
-    // (One life, §4: 撤回 is bound to the preview shown — the card version, as 立即发送's.)
-    const res = await api(app, a, "POST", `/api/errands/${id}/withdraw`, { version: (await cardOf(id)).version });
+    // (One life, §4 / review #1: 撤回 is bound to the preview shown — the supplement's own window, `holdUntil`.)
+    const res = await api(app, a, "POST", `/api/errands/${id}/withdraw`, { holdUntil: ((await cardOf(id)).supplement as { holdUntil: string }).holdUntil });
     await idle();
     expect(res.status).toBe(200);
     expect(await xPosts(s)).toEqual(before);

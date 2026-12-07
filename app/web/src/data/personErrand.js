@@ -8,8 +8,8 @@
 //   opening); every message of the thread carries `errandReplyOf: <errand id>`;
 // - A's card (`system.card` of an `errand` event): for a person `targetKind: "person"`, `expiresAt`, `close` (as S's, A's values), and
 //   `target` `{ kind: "person", id, name, handle }` (or null: only the head's names read it); an open person card carries `supplement`:
-//   X's held supplement `{ text, holdUntil }` while its preview runs, else null (撤回 / 立即发送 are the opening's routes, both with the
-//   card's `version`);
+//   X's held supplement `{ text, holdUntil }` while its preview runs, else null (撤回 / 立即发送 are the opening's routes, both bound to
+//   the supplement shown by its `holdUntil` — review #1);
 // - the send request takes an optional `errandReplyOf`; a reply or a decline to a card that is not open is refused `errand_closed`;
 // - `POST /api/errands/:id/decline` (P only; its path is built in api/routes.js `declineErrand`, where every path is).
 

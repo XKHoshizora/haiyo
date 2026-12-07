@@ -456,7 +456,8 @@ export function ErrandCard({ msg, conv }) {
     setTried(key);
     return decide(
       key,
-      actions.sendErrandNow(conv.id, msg.seq, errandId, card.version).then(
+      // (On a supplement: bound to the one shown, its window — review #1.)
+      (key === "send" ? actions.sendErrandNow(conv.id, msg.seq, errandId, card.version) : actions.sendErrandNow(conv.id, msg.seq, errandId, card.version, supplement?.holdUntil)).then(
         (res) => {
           if (key !== "send") setPressed(supplementKey);
           if (!res?.card) refresh();
@@ -475,8 +476,9 @@ export function ErrandCard({ msg, conv }) {
     setTried("withdraw-supplement");
     return decide(
       "withdraw-supplement",
-      // (One life §4: bound to the preview shown — the card version, as 立即发送's.)
-      actions.withdrawErrand(errandId, card.version).then(
+      // (One life §4, review #1: bound to the preview shown — the supplement's own window, not the card's version, which P's reply or
+      // A's word in S raises while the same preview stands.)
+      actions.withdrawErrand(errandId, supplement.holdUntil).then(
         () => {
           setPressed(supplementKey);
           cardRef.current?.focus();

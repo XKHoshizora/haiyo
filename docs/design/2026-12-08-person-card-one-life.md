@@ -93,8 +93,10 @@ drafting and withdrawing supplements, 让 X 总结一下 — is bounded by A's o
   move to R + 1; a RUNNING step run is marked `notes_changed` (its end regenerates it free); `next_side` = `initiator` when a step is
   owed, queued or running, else `target`.
 - `removeSupplement(t, e)` (one function, `extension.ts`; used by 撤回 and R-close): the row at R + 1, its owed `extension`, its
-  instruction unrevisioned, its notes, its retry mark, `notes_revision` back. 撤回 is bound to the preview shown: `/withdraw` takes the
-  card `version` as 立即发送 does and refuses another. Close, timer, 立即发送 and 撤回 lock the same extension row: exactly one wins.
+  instruction unrevisioned, its notes, its retry mark, `notes_revision` back. 撤回 is bound to the preview shown: `/withdraw` (and a
+  supplement's 立即发送) takes the supplement's `holdUntil` as A's card shows it and compares it with the locked
+  `errand_extensions.hold_until` at R + 1 — not the card `version`, which a reply of P's or A's word raises while the same preview stands
+  (fix round, review #1). Close, timer, 立即发送 and 撤回 lock the same extension row: exactly one wins.
 - The ask tool's answer is read from the locked state NOW, also on a replay (`ask.ts:631-637` no longer returns the stored outcome for a
   person): `extended`+`staged` (staged by this turn) · `extended`+`posted` · `extended`+`unsent` (withdrawn, or removed by a close) ·
   `held`+`preview` (another supplement's text is on the card, its hold running) · `held`+`preparing` (another is being prepared). Both

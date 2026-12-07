@@ -4497,9 +4497,10 @@ errand's cards are drawn again and pushed to their owners (a newer `version`), a
 *Session: required.* Body `{}`. 撤回: A, while the errand is `drafting` or `holding` → 200 `{"ok": true}`; it ends `withdrawn` and nothing
 was ever sent (no conversation, membership or row for X on Y was made).
 
-An open person card with a held supplement: body `{"version": number}`, the card version A's card shows → 200 `{"ok": true}`; the
-supplement is withdrawn and the card stays open, nothing sent. Without `version`, or with one that is not the card's now → 404
-`not_found`, nothing changed.
+An open person card with a held supplement: body `{"holdUntil": string}`, the supplement's `holdUntil` as A's card shows it → 200
+`{"ok": true}`; the supplement is withdrawn and the card stays open, nothing sent. The press is bound to that preview, not to the card's
+`version` (P's reply or A's word in S raises the version while the same preview stands). Without `holdUntil`, or with one that is not the
+held supplement's now → 404 `not_found`, nothing changed. (A `version` in the body is accepted and not read.)
 
 #### `POST /api/errands/:id/send`
 
@@ -4514,6 +4515,9 @@ then) or `ended` (nothing sent; the card's `reason` says why, the same values as
 posted already — by the timer, the sweep or an earlier press —, ended, 撤回 first), a `version` that is not the errand's now, B, anyone
 else → 404 `not_found`, nothing changed — what a late 撤回 is answered. The timer, the sweep, 撤回 and a press take the errand's row in
 the same order, so one of them acts and the others find it no longer `holding`: the opening is posted at most once.
+
+An open person card with a held supplement: body `{"version": number, "holdUntil": string}` — the press is bound to the supplement A's
+card shows by its `holdUntil` alone (not the card's `version`); without it, or with one that is not the held supplement's now → 404.
 
 #### `POST /api/errands/:id/summary`
 

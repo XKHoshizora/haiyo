@@ -1784,7 +1784,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     putOthersLimits: (body) => call(() => api.putOthersLimits(body)),
     seenOthersNotice: () => call(() => api.seenOthersNotice()),
     // Errands (托办, Step 0): thin, as the social ones are. Each route answers 404 until errands are built; nothing calls these yet.
-    withdrawErrand: (errandId, version) => call(() => (version === undefined ? api.withdrawErrand(errandId) : api.withdrawErrand(errandId, version))),
+    // (`holdUntil`: a held supplement's window as shown — the preview its 撤回 is bound to; an opening's 撤回 passes none.)
+    withdrawErrand: (errandId, holdUntil) => call(() => (holdUntil === undefined ? api.withdrawErrand(errandId) : api.withdrawErrand(errandId, holdUntil))),
     endErrand: (errandId) => call(() => api.endErrand(errandId)),
     declineErrand,
     undoDecline,
@@ -1797,11 +1798,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /**
      * 立即发送 on A's held card (`seq` in `conversationId`; `version` the card version it shows): the answer's card (A's card now) is put in
      * place of the copy held at once (`applyMessageUpdate`: never over a newer copy), before the service's re-publish arrives. Resolves
-     * the answer ({ outcome, card }).
+     * the answer ({ outcome, card }). On a held supplement `holdUntil` is its window as shown (the press is bound to it, review #1).
      */
-    sendErrandNow: (conversationId, seq, errandId, version) =>
+    sendErrandNow: (conversationId, seq, errandId, version, holdUntil) =>
       call(
-        () => api.sendErrandNow(errandId, version),
+        () => (holdUntil === undefined ? api.sendErrandNow(errandId, version) : api.sendErrandNow(errandId, version, holdUntil)),
         (res) => {
           if (!res?.card || typeof res.card !== "object") return;
           const model = getModel();
