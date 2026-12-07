@@ -1794,7 +1794,9 @@ their own reply as it ends (Agents and runs, One identity per reply). A running 
 instance is working on — another instance's during a deploy, or one left by a process that is gone — is released at
 once, exactly as recovery releases one (Agents and runs, Recovery): `failed`, `provider_unavailable`, retryable, its
 hold released at no charge (or, when its reply had been posted, `done` / `stopped` as its message says; `cancelled`
-when a pause had interrupted it); `run` is pushed. A run that has ended is left as it is. Idempotent. → 200
+when a pause had interrupted it); `run` is pushed. An external Agent's running reply (no worker of the site ever holds one) is not
+released as lost: it ends `stopped` under the end's locks, its product is told `run.cancel` with reason `stopped` on its socket, and an
+answer of it that arrives after the stop was asked is not posted (`run.stale`). A run that has ended is left as it is. Idempotent. → 200
 `{"ok": true}`. In a group: a run of one of your Agents in that group, while you are a current member of it (the other
 members are pushed its state: `null` once it is stopped, `"unavailable"` when it was released as `failed`); a run of another member's Agent, of another conversation, or
 an unknown id is the 404 of a run that does not exist, and a group you are not in that of a conversation that does not
