@@ -205,6 +205,8 @@ latest 80 messages, files included, by the service's estimate, plus the system t
 another variable that holds its key; unset or empty, the default: there are no proactive replies at all — Proactive
 replies, Configuration), `PROACTIVE` (their tunings, JSON, every field optional; same section),
 `MEMORY` (an Agent's memory tunings, JSON, every field optional; Memory calls, Configuration),
+`EXTERNAL` (external Agents' switch, JSON `{"enabled"}`, default off: while off no new pairing, external Agent or connector
+socket is accepted — where an external Agent already exists its runs still end by their stored outcomes; docs/design/2026-12-08-external-agents-wiring.md),
 `IMAGES` (pictures in chat, JSON, every field optional; Agents and runs, Pictures in chat: `enabled` (default false: no reply is
 offered `generate_image`, and no statement, prompt or wire differs from before the feature), `model` (the one site image model:
 `id`, `label`, `vendor`, `baseUrl` (https, with its version segment) and `apiKeyEnv` — configured exactly as a site model's are

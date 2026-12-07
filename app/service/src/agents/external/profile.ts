@@ -1,4 +1,5 @@
 import type { Resolved } from "../../models/resolve.ts";
+import type { ExternalStanding, Form } from "./authority.ts";
 import type { Product } from "./kind.ts";
 
 /**
@@ -47,3 +48,17 @@ export function profileOf(product: Product): ExternalProfile {
   const media = MEDIA[product];
   return { contextTokens: PROFILE_CONTEXT_TOKENS, vision: media.vision, pdf: media.pdf, call: { maxOutputTokens: PROFILE_OUTPUT_TOKENS } };
 }
+
+/**
+ * THE forms (design §4.5's table; wiring 2026-12-08 "Form"): what an external Agent of a product, billed a way, is allowed to be — decided
+ * by the site from the product's experiment, keyed (product, billing), NEVER from what a connector reports. A pair not listed is not
+ * offered: creation refuses it and the web does not list it. Claude Code on a subscription is `owner_only` (experiment E1 showed tools
+ * unreachable and instruction files unloaded on launch; a restart beside a privileged personal session and a widened personal
+ * configuration were not run — an E1 addendum earns `full`). Key mode is not offered in this pass.
+ */
+export const FORMS: Readonly<Partial<Record<Product, Readonly<Partial<Record<ExternalStanding["billing"], Form>>>>>> = {
+  claude_code: { subscription: "owner_only" },
+};
+
+/** The form of a new external Agent of `product` billed `billing`; null: not offered. */
+export const formOf = (product: Product, billing: ExternalStanding["billing"]): Form | null => FORMS[product]?.[billing] ?? null;
