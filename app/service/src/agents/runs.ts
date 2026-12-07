@@ -1,3 +1,4 @@
+import { externalWire } from "../messages/principals.ts";
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 import { formatPoints, lockAccount, siteDayStart } from "../accounts/store.ts";
@@ -17,10 +18,40 @@ import { modelRouteOf, modelRoutes, modelUsable } from "../models/resolve.ts";
 import type { RunEnd } from "./runtime/port.ts";
 import { agentModelOf, lockAgent, type AgentRow } from "./store.ts";
 import { mayTell, tellableRuns } from "../whispers/store.ts";
-import { endCancelled, keepOwed, lateMessage, owedOf, ownerInThread, refuseReport, refuseReports, reportsBuilt, requeueReport, type CancelledRun } from "../errands/engine.ts";
+import { endCancelled, errandAsks, keepOwed, retryLostTurn, lateMessage, owedOf, ownerInThread, refuseReport, refuseReports, reportsBuilt, requeueReport, type CancelledRun } from "../errands/engine.ts";
 import { addDelivery, endErrand, endOrHalt, lockErrand, owedSql, requeueOnce } from "../errands/store.ts";
 import { queueClamp, type Built } from "../errands/basis.ts";
+import { hubControl } from "./external/contracts.ts";
 import type { ErrandStep, ReportKind } from "../errands/types.ts";
+import {
+  asksOf,
+  canReply,
+  decideCall,
+  decideWaitedCall,
+  deferredAskOf,
+  deferredAsksOf,
+  externalChainNominal,
+  interjectionAsk,
+  leaveAsks,
+  parseStanding,
+  partition,
+  replacementAsks,
+  replyingFor,
+  retryAsks,
+  standingOf,
+  writeAsks,
+  writeDeferredAsk,
+  type Ask,
+  type DeferredAsk,
+  type ErrandTuple,
+  type ExternalSeam,
+  type RetryClaim,
+  type ExternalStanding,
+  type WaitingCall,
+  type WaitingNotice,
+  type WithExternal,
+  type WithStanding,
+} from "./external/authority.ts";
 
 /**
  * Reply runs (`agent_runs` rows of purpose `reply`) as the routes and the send path see them: the trigger, retry, stop,
@@ -69,6 +100,13 @@ export const retryable = (r: Pick<RunRow, "status" | "error" | "route">, route?:
   if (r.error === "model_refused") return !refusedRoute(r, route);
   return !NOT_RETRYABLE.has(r.error ?? "");
 };
+
+/**
+ * What `retryable` reads as the route of an external Agent's run (it has no model): a route while its product can reply (`ok`: bound,
+ * and THE evaluator would retry it), null — "not there to call" — otherwise. Never compared with a refused route: an external run is
+ * never refused `model_refused`.
+ */
+export const externalRoute = (ok: boolean): string | null => (ok ? "external" : null);
 
 /**
  * Each failed one of `rows` that is a told reply gets `tellable` and `tellable_until` (whispers/store.ts `tellableRuns`,
@@ -195,11 +233,15 @@ export type GroupRunState = "replying" | "unavailable" | null;
 /**
  * The state of an Agent's reply in a group `to` its owner or to any other member (`GroupRunState`). A reply nobody had
  * asked for (lane `proactive`) that failed shows the others nothing — nobody asked them anything of it — while its owner
- * is told it failed. While it is queued or running the others see `replying`, the same as for any reply.
+ * is told it failed. While it is queued or running the others see `replying`, the same as for any reply — an external Agent's
+ * (`external`, known only where the external seam is given: its standing) only while it is running (`replyingFor`): queued, nothing.
  */
-export function groupRunState(r: (Pick<RunRow, "status" | "dismissed_at"> & { lane: Lane }) | null | undefined, to: "owner" | "member"): GroupRunState {
+export function groupRunState(
+  r: (Pick<RunRow, "status" | "dismissed_at"> & { lane: Lane; external?: boolean }) | null | undefined,
+  to: "owner" | "member",
+): GroupRunState {
   if (!r) return null;
-  if (r.status === "queued" || r.status === "running") return "replying";
+  if (r.status === "queued" || r.status === "running") return replyingFor(r.status, r.external === true) ? "replying" : null;
   if (r.status !== "failed" || r.dismissed_at !== null) return null;
   return to === "owner" || r.lane !== "proactive" ? "unavailable" : null;
 }
@@ -241,12 +283,16 @@ export interface GroupRunEntry {
  * `GET /api/conversations/:id/runs` for `readerId` (wire contract "Run state"): 404, as for a conversation that does not
  * exist, unless it is a group or a social conversation (`placeOf`) the reader is a current member of (a visitor, a supervising owner). One entry per current Agent member whose latest run
  * there in its current stay (`latestInStay`) has a state for the reader (`groupRunState`), in `agentId` order; the run
- * itself on the reader's own Agents' entries only, `retryable` by the Agent's model as it is now (`retryable`).
+ * itself on the reader's own Agents' entries only, `retryable` by the Agent's model as it is now (`retryable`). With the external seam
+ * (`config.external`), each Agent's standing is spliced into the same statement (`standingSql`): an external Agent's queued run is shown
+ * to nobody as replying (`groupRunState`), and an external Agent of the reader's is offered 重试 exactly when `retryRun` would take it —
+ * bound (`canReply`) and THE evaluator's verdict on the copy (`externalRetry`, the same function `retryRun` calls).
  */
-export async function groupRuns(q: Queryable, readerId: string, conversationId: string, config: Pick<Config, "siteModels" | "whispers">): Promise<GroupRunEntry[]> {
+export async function groupRuns(q: Queryable, readerId: string, conversationId: string, config: Pick<Config, "siteModels" | "whispers"> & WithExternal): Promise<GroupRunEntry[]> {
   if ((await runSitePlace(q, conversationId)) === "own" || !(await currentMembership(q, conversationId, readerId))) throw notFound();
-  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { agent_id: string; owner_id: string; lane: Lane }>(
-    `select m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane, a.model_source, a.site_model_id, a.provider_id, a.provider_model
+  const seam = config.external;
+  const { rows } = await q.query<RunRow & Parameters<typeof agentModelOf>[0] & { agent_id: string; owner_id: string; lane: Lane; external?: unknown }>(
+    `select m.principal_id as agent_id, p.owner_id, ${RUN_COLUMNS}, r.lane${seam ? `, (${seam.standingSql("m.principal_id")}) as external` : ""}, a.model_source, a.site_model_id, a.provider_id, a.provider_model
        from memberships m
        join principals p on p.id = m.principal_id and p.kind = 'agent'
        join agents a on a.principal_id = p.id
@@ -255,20 +301,71 @@ export async function groupRuns(q: Queryable, readerId: string, conversationId: 
       order by m.principal_id`,
     [conversationId],
   );
+  const standings = new Map(rows.map((row) => [row.agent_id, seam ? parseStanding(row.external) : null]));
   const mine = rows.filter((row) => row.owner_id === readerId);
   const usable = new Map(mine.map((row, i) => [row.agent_id, i]));
-  const now = await modelRoutes(q, config, readerId, mine.map(agentModelOf));
+  const now = [...(await modelRoutes(q, config, readerId, mine.map(agentModelOf)))];
   await withRefusedRoutes(q, mine);
+  for (const [i, row] of mine.entries()) {
+    const s = standings.get(row.agent_id) ?? null;
+    if (s === null) continue;
+    // An external Agent has no model's route: what `retryable` reads in its place is whether its product can reply (`externalRoute`).
+    const again = row.status === "failed" && canReply({ model: null, external: s }) && !("refused" in (await externalRetry(q, readerId, row.id, s, readLineage(q, seam!, row.id))));
+    now[i] = externalRoute(again);
+    // An external Agent of the reader's whose latest run is no active one and offers no 重试: the 重试 its owner may still make is shown —
+    // the latest failed run of its stay THE evaluator would retry (`externalRetry`, what `retryRun` asks), while any of its sequences is
+    // left to retry (each decided alone: a later run that asked it closes that one, `taken`; a call that waited, by S4's claim).
+    if (again || row.status === "queued" || row.status === "running" || !canReply({ model: null, external: s })) continue;
+    const eligible = await eligibleExternalRetry(q, seam!, readerId, row.agent_id, conversationId, row.id, s);
+    if (eligible !== null) {
+      Object.assign(row, eligible);
+      now[i] = externalRoute(true);
+    }
+  }
   // The reader's own failed told replies: offered 重试 only while their whispers may be told again (THE rule).
   await withTellable(q, mine.filter((row) => row.status === "failed"), config.whispers.elsewhereTtlHours);
   const entries: GroupRunEntry[] = [];
   for (const row of rows) {
     const owns = row.owner_id === readerId;
-    const state = groupRunState(row, owns ? "owner" : "member");
+    const state = groupRunState({ ...row, external: standings.get(row.agent_id) != null }, owns ? "owner" : "member");
     if (state !== null) entries.push({ agentId: row.agent_id, state, ...(owns ? { run: toWireRun(row, now[usable.get(row.agent_id)!]) } : {}) });
   }
   return entries;
 }
+
+/**
+ * The latest failed, undismissed reply run of external Agent `agentId` in `conversationId` during its current stay (as `latestInStay`
+ * bounds it), older than run `latestId`, that THE evaluator would let its owner `ownerId` retry now (`externalRetry`); null when none.
+ * Only for an external Agent of the reader's (`groupRuns`), never for an in-site one.
+ */
+async function eligibleExternalRetry(
+  q: Queryable,
+  seam: ExternalSeam,
+  ownerId: string,
+  agentId: string,
+  conversationId: string,
+  latestId: string,
+  s: ExternalStanding,
+): Promise<(RunRow & { lane: Lane }) | null> {
+  const { rows } = await q.query<RunRow & { lane: Lane }>(
+    `select ${RUN_COLUMNS}, r.lane
+       from agent_runs r
+       join memberships m on m.conversation_id = r.conversation_id and m.principal_id = r.agent_id and m.left_seq is null
+      where r.agent_id = $1 and r.conversation_id = $2 and r.purpose = 'reply' and r.errand_report is null and r.covers_seq > m.joined_seq
+        and r.status = 'failed' and r.dismissed_at is null and r.id <> $3
+        and exists (select 1 from external_run_asks k where k.run_id = r.id)
+      order by r.created_at desc, r.id desc`,
+    [agentId, conversationId, latestId],
+  );
+  for (const r of rows) if (!("refused" in (await externalRetry(q, ownerId, r.id, s, readLineage(q, seam, r.id))))) return r;
+  return null;
+}
+
+/** What S4's claim would decide now for failed run `failedId`'s calls that once waited, read only (`ExternalSeam.retryLineage`). */
+const readLineage =
+  (q: Queryable, seam: ExternalSeam, failedId: string) =>
+  (seqs: readonly number[]): Promise<ReadonlyMap<number, boolean>> =>
+    seam.retryLineage(q, failedId, seqs);
 
 /** Who is told what of a run, read when its push is delivered (`Hub.pushRun`). */
 export interface RunAudience {
@@ -293,9 +390,10 @@ export interface RunAudience {
  * One statement for one delivery of run `runId` of `conversationId`, however many members the conversation has: its
  * type, the run's Agent and owner, and in a group its current members and the Agent's state there now as they are told
  * it (`groupRunState`) — that of its latest run in its current stay (`latestInStay`), null once it is not a member.
- * Null when there is no such run.
+ * Null when there is no such run. With the external seam (`external`): whether the Agent is an external one (its standing spliced,
+ * `standingSql`), so its queued run is told as nothing (`groupRunState`).
  */
-export async function runAudience(q: Queryable, conversationId: string, runId: string): Promise<RunAudience | null> {
+export async function runAudience(q: Queryable, conversationId: string, runId: string, external?: ExternalSeam): Promise<RunAudience | null> {
   const { rows } = await q.query<{
     type: ConversationType;
     own_conversation: string | null;
@@ -308,11 +406,12 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
     whisper_id: string | null;
     errand: boolean;
     report: boolean;
+    external?: boolean;
   }>(
     `select c.type, a.agent_id, a.owner_id, a.whisper_id, a.errand_id is not null as errand, a.errand_report is not null as report,
             case when ${groupPlaceSql("c")} or ${socialPlaceSql("c")}
                  then array(select ms.principal_id from memberships ms where ms.conversation_id = c.id and ms.left_seq is null) end as members,
-            r.status, r.dismissed_at, r.lane,
+            r.status, r.dismissed_at, r.lane${external ? `, (${external.standingSql("a.agent_id")}) is not null as external` : ""},
             (select ac.conversation_id from agent_conversations ac where ac.agent_id = a.agent_id) as own_conversation
        from agent_runs a
        join conversations c on c.id = a.conversation_id
@@ -323,7 +422,7 @@ export async function runAudience(q: Queryable, conversationId: string, runId: s
   );
   const row = rows[0];
   if (!row) return null;
-  const latest = row.status === null || row.lane === null ? null : { status: row.status, dismissed_at: row.dismissed_at, lane: row.lane };
+  const latest = row.status === null || row.lane === null ? null : { status: row.status, dismissed_at: row.dismissed_at, lane: row.lane, external: row.external === true };
   return { place: placeOfType(row.type, conversationId, { conversationId: row.own_conversation ?? "" }), agentId: row.agent_id, ownerId: row.owner_id, memberIds: row.members ?? [], state: groupRunState(latest, "member"), whisperId: row.whisper_id, errand: row.errand, report: row.report };
 }
 
@@ -368,12 +467,15 @@ export async function latestRun(q: Queryable, conversationId: string): Promise<R
 /**
  * The limits on replies started a minute — an owner's own lane, the others' (every other lane together), one caller's —
  * the owner's one number for others' use and the site's time zone, whose day it is counted in (`refusedByOthersLimit`); and the
- * site's models, by which someone else's call on an Agent whose model is gone is refused as it is made (`reachAgents`).
+ * site's models, by which someone else's call on an Agent whose model is gone is refused as it is made (`reachAgents`). And, optionally,
+ * the external seam (`external`, agents/external/authority.ts: external Agents' standings and 留言): absent, every path here is the in-site
+ * one, statement for statement; present, an external Agent's calls get their recorded authority (§2.3 of the external Agents design).
  */
 export type RunLimits = Pick<
   Config,
   "agentRunsPerMinute" | "agentOthersRunsPerMinute" | "agentCallerRunsPerMinute" | "siteTimezone" | "siteModels" | "others" | "social" | "errands"
->;
+> &
+  WithExternal;
 
 /**
  * Of `agent_runs`: a reply started in the last minute — not one a limit refused (`rate_limited`), which started nothing
@@ -435,16 +537,17 @@ export async function lockAccounts(t: Tx, ids: Iterable<string>): Promise<void> 
  * (`deferred_calls`, each by its `accepted_at`: a call that waits is counted as it is accepted). A run an owner's limit refused
  * (`rate_limited`) started nothing and is not counted; nor is a mention folded into a reply not claimed yet, which starts
  * none. Counted under the caller's `accounts` row lock (`reachAgents` takes it with the owners', in id order), so two
- * calls the same person makes at once are counted one after the other.
+ * calls the same person makes at once are counted one after the other. With the external seam (`external`), their calls kept as a
+ * 留言 for an external Agent in the last minute count too (its `appendsLastMinute`, external Agents design §2.6): a 留言 is a call.
  */
-export async function calledLastMinute(t: Tx, callerId: string): Promise<number> {
+export async function calledLastMinute(t: Tx, callerId: string, external: ExternalSeam | undefined = undefined): Promise<number> {
   await lockAccount(t, callerId);
   const { rows } = await t.query<{ n: number }>(
     `select (select count(*) from agent_runs where caller_id = $1 and lane <> 'own' and ${STARTED_LAST_MINUTE})::int
           + (select count(*) from deferred_calls where caller_id = $1 and lane = 'others' and accepted_at > now() - interval '1 minute')::int as n`,
     [callerId],
   );
-  return rows[0]!.n;
+  return rows[0]!.n + (external === undefined ? 0 : await external.appendsLastMinute(t, callerId));
 }
 
 /**
@@ -999,7 +1102,9 @@ export async function queueRun(
  * questions it answers (`askers`), so the owner sees it and can retry. It never reached a model: no hold, no usage
  * record, and it is not active (it takes no concurrency slot, and the Agent's one active run there stays free). With
  * `error` `model_gone`: someone else's call on an Agent whose model is not there to call, refused as it is made
- * (`reachAgents`), recorded the same way so the group shows its one line and the caller's own limit counts it.
+ * (`reachAgents`), recorded the same way so the group shows its one line and the caller's own limit counts it. An external Agent's
+ * (`ask`, external Agents design §2.3: never `model_gone`, it has no model) is recorded with the call's row (`writeAsks`), so that its
+ * 重试 copies exactly that (`retryRun`).
  */
 async function recordRateLimited(
   t: Tx,
@@ -1010,12 +1115,14 @@ async function recordRateLimited(
   caller: Caller,
   askers: Askers,
   error: "rate_limited" | "model_gone" = "rate_limited",
+  ask: Ask | null = null,
 ): Promise<Announced> {
   const { rows } = await t.query<RunRow>(
     `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, error, covers_seq, finished_at, triggered_by, caller_id, lane, asker_ids, call_seqs)
      values ('reply', $1, $2, $3, 'failed', $9, $4, now(), $5, $6, $7, $8, array[$4::bigint]) returning ${RUN_COLUMNS}`,
     [conversationId, agent.id, agent.ownerId, coversSeq, triggeredBy, caller.id, caller.lane, askersParam(askers), error],
   );
+  if (ask !== null) await writeAsks(t, rows[0]!.id, [ask], "new");
   return { ownerId: agent.ownerId, conversationId, run: toWireRun(rows[0]!) };
 }
 
@@ -1025,16 +1132,27 @@ async function recordRateLimited(
  * identity, the only one such a record is ever made for since limits T1) its owner has not dismissed, that run now covers `coversSeq`
  * too (and is announced again), answers `askers` and the call too (`withAskers`, `call_seqs`), and everyone who wrote in the stretch
  * it now covers besides (`heardIn`): its lane and caller stay. Otherwise a new one is recorded. So repeated mentions over the limit
- * show one line.
+ * show one line. An external Agent's (`ask`: the call's row): a new record carries it (`recordRateLimited`); the reusable one takes it
+ * as a fold does (`writeAsks`) — the in-site rule decides, as for any fold.
  */
-async function rateLimitedInGroup(t: Tx, agent: RunAgent, conversationId: string, coversSeq: number, triggeredBy: TriggeredBy, caller: Caller, askers: Askers): Promise<Announced> {
+async function rateLimitedInGroup(
+  t: Tx,
+  agent: RunAgent,
+  conversationId: string,
+  coversSeq: number,
+  triggeredBy: TriggeredBy,
+  caller: Caller,
+  askers: Askers,
+  ask: Ask | null = null,
+): Promise<Announced> {
   const latest = await t.query<{ id: string; reusable: boolean }>(
     `select id, (status = 'failed' and error is not distinct from 'rate_limited' and dismissed_at is null and lane = $3 and caller_id is not distinct from $4::uuid) as reusable
        from agent_runs where agent_id = $1 and conversation_id = $2 order by created_at desc, id desc limit 1`,
     [agent.id, conversationId, caller.lane, caller.id],
   );
   const row = latest.rows[0];
-  if (caller.lane !== "own" || !row?.reusable) return recordRateLimited(t, agent, conversationId, coversSeq, triggeredBy, caller, askers, "rate_limited");
+  if (caller.lane !== "own" || !row?.reusable) return recordRateLimited(t, agent, conversationId, coversSeq, triggeredBy, caller, askers, "rate_limited", ask);
+  if (ask !== null) await writeAsks(t, row.id, [ask], "fold");
   const { rows } = await t.query<RunRow>(
     `update agent_runs as r
         set covers_seq = greatest(r.covers_seq, $2), finished_at = now(),
@@ -1093,6 +1211,12 @@ export async function dropWaiting(t: Tx, where: string, params: readonly unknown
 }
 
 /**
+ * With the external wire on: "…and is no connection check" (an external Agent's test turn, pairing.ts — its one `owner_test` row answers
+ * no message, so no call joins it and its answer is posted nowhere). Empty without the wire: no statement names an external table then.
+ */
+const notTestTurn = (): string => (externalWire() === null ? "" : " and not exists (select 1 from external_run_asks k where k.run_id = r.id and k.kind = 'owner_test')");
+
+/**
  * The Agents' active runs in the conversation (queued or running; at most one each), locked (`for update`, after the conversation's
  * row, which the caller holds, and in ascending run id: `lockActiveRuns`' order), each with whether a call of its own identity may be
  * folded into it: a reply queued and never claimed (`held_back_by` none), that is no retry (an automatic one keeps its assignment;
@@ -1104,7 +1228,7 @@ async function pairsOf(t: Tx, agentIds: readonly string[], conversationId: strin
   const { rows } = await t.query<{ id: string; agent_id: string; foldable: boolean; lane: Lane; caller_id: string | null }>(
     `select r.id, r.agent_id, r.lane, r.caller_id,
             (r.status = 'queued' and r.held_back_by is null and r.retry_of is null and not r.owner_retry and r.whisper_id is null and not r.greets
-             and not r.confirms and r.lane <> 'proactive' and r.errand_id is null) as foldable
+             and not r.confirms and r.lane <> 'proactive' and r.errand_id is null${notTestTurn()}) as foldable
        from agent_runs r where r.agent_id = any($1::uuid[]) and r.conversation_id = $2 and r.status in ('queued', 'running')
       order by r.id for update of r`,
     [[...agentIds], conversationId],
@@ -1149,18 +1273,31 @@ async function foldInto(t: Tx, runId: string, seq: number, triggeredBy: Triggere
  * The call at `seq` of `conversationId` on `agent` waits for the reply under way there (`deferred_calls`, accepted now): with its
  * identity (`by`, never `proactive`), whose message made it and whose questions it carries. Over `DEFERRED_PER_PAIR` calls waiting
  * it is refused instead (`too_often`, its sender told — for an Agent's relay, the person behind it: `recordRefusal`, into `told`):
- * false.
+ * false. An external Agent's call (`ask`, its row as THE evaluator decided it): the KIND it is accepted under is kept with it
+ * (`external_deferred_asks`), and decides it when it is taken (`decideWaitedCall`) — never one reconstructed then.
  */
-async function deferCall(t: Tx, agent: RunAgent, conversationId: string, seq: number, triggeredBy: TriggeredBy, by: Caller, askers: Askers, waiting: number, told: Told): Promise<boolean> {
+async function deferCall(
+  t: Tx,
+  agent: RunAgent,
+  conversationId: string,
+  seq: number,
+  triggeredBy: TriggeredBy,
+  by: Caller,
+  askers: Askers,
+  waiting: number,
+  told: Told,
+  ask: Ask | null = null,
+): Promise<boolean> {
   if (waiting >= DEFERRED_PER_PAIR) {
     told.refused.push(...(await recordRefusal(t, conversationId, [seq], agent.id, "too_often", by.id)));
     return false;
   }
-  await t.query(
+  const kept = await t.query(
     `insert into deferred_calls (agent_id, conversation_id, message_seq, owner_id, lane, caller_id, triggered_by, asker_ids)
      values ($1, $2, $3, $4, $5, $6, $7, $8::uuid[]) on conflict do nothing`,
     [agent.id, conversationId, seq, agent.ownerId, by.lane, by.id, triggeredBy, askersParam(askers)],
   );
+  if (ask !== null && kept.rowCount === 1) await writeDeferredAsk(t, agent.id, conversationId, seq, deferredAskOf(ask));
   return true;
 }
 
@@ -1227,10 +1364,16 @@ export interface Triggered {
   reached: ReachedOwner[];
   /** Running runs the message ended (an owner's interjection in a social conversation, lane B's B6): their calls are abandoned after commit (`DbAgentPort.interruptRuns`). */
   stopped: readonly string[];
+  /**
+   * The owners' notices the 留言 its calls on external Agents were kept as may be due (external Agents design §2.6), decided, stored and
+   * pushed after commit in their own transaction (`ExternalSeam.pushAfterCommit`, through `actOnTriggered`; S4R fix round 2, T4: this
+   * transaction never asks for the Agent's row for them). Present only when one was kept.
+   */
+  waiting?: WaitingNotice[];
 }
 
 /** What a brake told when it refused a call: the notices it appended, to publish, the senders to push their message again, the owners to tell. */
-export type Told = Pick<Triggered, "notices" | "refused" | "reached">;
+export type Told = Pick<Triggered, "notices" | "refused" | "reached" | "waiting">;
 
 /** Nothing told. */
 export function noneTold(): Told {
@@ -1304,25 +1447,125 @@ function logCallerLimited(log: Pick<FastifyBaseLogger, "info">, limited: readonl
 }
 
 /**
+ * `actOnTriggered`'s `pushAfterCommit` for a configuration: the external seam's (wire.ts installs the seam as `config.external`), or
+ * nothing without one — nothing is ever kept then. Spread by every caller that acts on a trigger, so none forgets it.
+ */
+export const afterWaiting = (config: object): { pushAfterCommit?: ExternalSeam["pushAfterCommit"] } => {
+  const seam = (config as WithExternal).external;
+  return seam === undefined ? {} : { pushAfterCommit: (notices) => seam.pushAfterCommit(notices) };
+};
+
+/**
  * After commit, what a message called for (`Triggered`) besides its notices, which are published with it: each run
  * announced (`DbAgentPort.announce`), each call its caller's limit refused logged, and the senders and owners a limit's refusal
- * tells (`tell`: `DbAgentPort.actOnTold`).
+ * tells (`tell`: `DbAgentPort.actOnTold`). The owners' notices of the 留言 kept (`waiting`) go to `pushAfterCommit` — the external seam's
+ * (`ExternalSeam.pushAfterCommit`, S4's), which whoever wires the seam passes here (none without it: nothing is ever kept then).
  */
 export function actOnTriggered(
   triggered: Triggered,
-  to: { announce(run: Announced): void; log: Pick<FastifyBaseLogger, "info">; interrupt(runIds: readonly string[]): void; tell(told: Told): void },
+  to: {
+    announce(run: Announced): void;
+    log: Pick<FastifyBaseLogger, "info">;
+    interrupt(runIds: readonly string[]): void;
+    tell(told: Told): void;
+    pushAfterCommit?: ExternalSeam["pushAfterCommit"];
+  },
 ): void {
   for (const run of triggered.runs) to.announce(run);
   if (triggered.stopped.length > 0) to.interrupt(triggered.stopped);
+  // External Agents, E1 (wiring EI-11): every run stopped here was stopped by its owner's words (`interjection`); an external one's product
+  // is told so on its socket (`run.cancel {interjection}`) — the hub tells nothing of an in-site run, and nothing at all while none is wired.
+  const hub = triggered.stopped.length > 0 ? hubControl() : null;
+  for (const id of hub === null ? [] : triggered.stopped) hub!.cancel(id, "interjection");
   logCallerLimited(to.log, triggered.callerLimited);
   if (triggered.refused.length > 0 || triggered.reached.length > 0) to.tell({ notices: [], refused: triggered.refused, reached: triggered.reached });
+  if (triggered.waiting !== undefined && triggered.waiting.length > 0) {
+    if (to.pushAfterCommit === undefined) throw new Error("runs: a 留言 kept with nothing to push its notice");
+    void to.pushAfterCommit(triggered.waiting);
+  }
 }
 
-/** A call on an Agent, who made it (`callerOf`) and whose questions it carries (`Askers`): what `reachAgents` acts on. */
+/**
+ * A call on an Agent, who made it (`callerOf`) and whose questions it carries (`Askers`): what `reachAgents` acts on. `standing`: the
+ * Agent's, when it is an external one (external/authority.ts); absent or null, an in-site Agent.
+ */
 interface Call {
   agent: RunAgent;
   by: Caller;
   askers: Askers;
+  standing?: ExternalStanding | null;
+  /** An external Agent's call as THE evaluator decided it where it was found (`decideCall`, once: a relay's in `triggerFromAgent`). */
+  decided?: Ask | "waiting" | "none";
+}
+
+/** Whether an Agent row carries an external standing (`WithStanding`, S1's `lockAgent`): pure; false for every row without the seam. */
+const isExternal = (agent: { id: string } & WithStanding): boolean => agent.external !== undefined && agent.external !== null;
+
+/** The external seam a path with an external Agent needs (`RunLimits.external`): there is none only where no Agent is external. */
+function seamOf(config: WithExternal): ExternalSeam {
+  if (config.external === undefined) throw new Error("runs: an external Agent without the external seam");
+  return config.external;
+}
+
+/**
+ * A call no act covers on an external Agent (external Agents design §2.3: a subscription, or a form that answers only its owner) kept as a
+ * 留言 (`ExternalSeam.leaveWaiting`, S4) — its owner's notice, stored by S4, into `told.waiting` to push after commit; over S4's bound (200
+ * open items, §2.6) refused `too_often`, the person the call is for told on their message as for a call over `DEFERRED_PER_PAIR`
+ * (`recordRefusal`, into `told`).
+ */
+async function leaveWaiting(t: Tx, config: WithExternal, call: WaitingCall, told: Pick<Told, "refused" | "waiting">): Promise<void> {
+  const kept = await seamOf(config).leaveWaiting(t, call);
+  if (kept.outcome === "kept") {
+    if (kept.notices.length > 0) (told.waiting ??= []).push(...kept.notices);
+    return;
+  }
+  told.refused.push(...(await recordRefusal(t, call.conversationId, call.seqs, call.agent.id, "too_often", call.caller.id)));
+}
+
+/**
+ * Whether a call `by` (a 留言 to be) is over its caller's minute (external Agents design §2.6: "after access and the caller's minute"):
+ * the identified caller's — the person behind a relay, the owner for the owner's own Agent's relay — whatever its lane; a call with no
+ * caller has none to meet.
+ */
+async function waitingOverMinute(t: Tx, config: RunLimits, by: Caller): Promise<boolean> {
+  return by.id !== null && (await calledLastMinute(t, by.id, config.external)) >= config.agentCallerRunsPerMinute;
+}
+
+/**
+ * The fold of a call at `seq` into the pair's active run — the in-site rule alone decides (queued and never claimed, nothing waiting, the
+ * same identity: parity), and for an external Agent one rule more: a run once offered (`offered_at`) takes nothing. The call's row
+ * (`ask`) then joins the run's (`writeAsks`): whether it may run is THE evaluator's at the offer, never decided here. False when it may
+ * not fold: the call then waits. For an in-site Agent (`ask` null) the statements of before (`foldInto` alone).
+ */
+async function foldCall(t: Tx, pair: Pair, ask: Ask | null, by: Caller, seq: number, triggeredBy: TriggeredBy, askers: Askers): Promise<boolean> {
+  if (!pair.active?.foldable || pair.waiting !== 0 || !sameIdentity(pair.active.caller, by)) return false;
+  if (ask !== null) {
+    const open = await t.query("select 1 from agent_runs where id = $1 and offered_at is null", [pair.active.id]);
+    if (open.rowCount === 0) return false;
+  }
+  if (!(await foldInto(t, pair.active.id, seq, triggeredBy, askers))) return false;
+  if (ask !== null) await writeAsks(t, pair.active.id, [ask], "fold");
+  return true;
+}
+
+/**
+ * `queueRun`, and for an external Agent its rows (`asks`, one per call at `calls`) written on the row it made (`writeAsks`). Null `asks`:
+ * an in-site Agent, `queueRun` alone.
+ */
+async function queueRunWith(
+  t: Tx,
+  asks: readonly Ask[] | null,
+  agent: RunAgent,
+  conversationId: string,
+  coversSeq: number,
+  triggeredBy: TriggeredBy,
+  caller: Caller,
+  askers: Askers,
+  calls: readonly number[] = [coversSeq],
+): Promise<Announced> {
+  const queued = await queueRun(t, agent, conversationId, coversSeq, triggeredBy, caller, askers, calls);
+  if (asks !== null) await writeAsks(t, queued.run.id, asks, "new");
+  return queued;
 }
 
 /**
@@ -1345,6 +1588,11 @@ interface Call {
  * - Otherwise (a reply under way, or one of another identity, a retry, a tell, a greeting, a reply nobody asked for, or calls waiting
  *   already: nothing passes the head): the call waits (`deferCall`, over `DEFERRED_PER_PAIR` refused `too_often`), to be answered
  *   when the active run ends (`takeDeferred`).
+ * - An external Agent's call (`standing`, external Agents design §2.3): first THE evaluator on the row it would write (`decideCall`). A
+ *   call no act covers — on a subscription anyone's but the owner's own message, any relay; in a form that answers only the owner,
+ *   anyone's — is a 留言 (`leaveWaiting`), held to the identified caller's minute alone, whatever its lane (it spends nothing; access was
+ *   decided as the call was found). Any other runs, folds or waits as above, its row written with the run (`queueRunWith`), the fold
+ *   (`foldCall`) or the owner's `rate_limited` record.
  * Whose questions a call carries is recorded only where it is accepted (a run, a fold, a waiting call: C-c). The run rows first (the
  * pairs, in id order), then the `accounts` rows of every call's owner and caller, all in ascending id (`lockAccounts`: the lock
  * order's last step), before any is counted. Returns what to announce and what to log after commit (it appends no notice).
@@ -1369,17 +1617,36 @@ async function reachAgents(
   for (const { call, doubtful: looked } of all) {
     const { agent, by, askers } = call;
     const pair = pairs.get(agent.id)!;
+    // An external Agent (external Agents design §2.3): what the call comes to by its authority — a run's (the owner's message, a key's or
+    // a hosted assistant's standing), or a 留言, which spends nothing and so meets only the caller's minute, then is kept (S4).
+    const standing = call.standing ?? null;
+    const decided = standing === null ? null : (call.decided ?? decideCall(standing, agent.ownerId, { by, triggeredBy }, seq));
+    if (decided === "none") continue;
+    if (decided === "waiting") {
+      // Access was decided as the call was found (the trigger's query, `groupMentions`); then the identified caller's minute, whatever
+      // its lane — the owner's own for their own Agent's relay (§2.6).
+      if (await waitingOverMinute(t, config, by)) {
+        out.callerLimited.push({ callerId: by.id!, agentId: agent.id, conversationId });
+        told.refused.push(...(await recordRefusal(t, conversationId, [seq], agent.id, "too_often", by.id)));
+        continue;
+      }
+      await leaveWaiting(t, config, { agent, conversationId, seqs: [seq], caller: by, triggeredBy, askers, errand: null, converted: false }, told);
+      continue;
+    }
+    const ask = decided;
     if (looked && (await refusedByOthersLimit(t, conversationId, [seq], agent, by.lane, told, config, by.id))) continue;
     const idle = pair.active === null && pair.waiting === 0;
     if (by.lane !== "own") {
-      if (by.id !== null && (await calledLastMinute(t, by.id)) >= config.agentCallerRunsPerMinute) {
+      // The 留言 a caller made count in their minute only on an external Agent's call: an in-site Agent's call reads what it always read.
+      if (by.id !== null && (await calledLastMinute(t, by.id, standing === null ? undefined : config.external)) >= config.agentCallerRunsPerMinute) {
         out.callerLimited.push({ callerId: by.id, agentId: agent.id, conversationId });
         told.refused.push(...(await recordRefusal(t, conversationId, [seq], agent.id, "too_often", by.id)));
         continue;
       }
       // Someone else's call on an Agent whose model is not there to call (models/resolve.ts `modelUsable`) queues no reply and is
-      // not held to its owner's minute (it would spend nothing of theirs): recorded failed `model_gone` at once.
-      if (idle && !(await modelUsable(t, config, { ownerId: agent.ownerId, model: await modelOfAgent(t, agent.id) }))) {
+      // not held to its owner's minute (it would spend nothing of theirs): recorded failed `model_gone` at once. (An external Agent has
+      // no model: it was found able to reply — bound, `canReply` — as it was called.)
+      if (idle && standing === null && !(await modelUsable(t, config, { ownerId: agent.ownerId, model: await modelOfAgent(t, agent.id) }))) {
         out.runs.push(await recordRateLimited(t, agent, conversationId, seq, triggeredBy, by, askers, "model_gone"));
         continue;
       }
@@ -1391,11 +1658,13 @@ async function reachAgents(
     if (idle) {
       // The owner's own call over their own minute: their `rate_limited` run, as ever.
       const over = by.lane === "own" && (await overLaneLimit(t, agent.ownerId, "own", config));
-      out.runs.push(over ? await rateLimitedInGroup(t, agent, conversationId, seq, triggeredBy, by, askers) : await queueRun(t, agent, conversationId, seq, triggeredBy, by, askers));
+      out.runs.push(
+        over ? await rateLimitedInGroup(t, agent, conversationId, seq, triggeredBy, by, askers, ask) : await queueRunWith(t, ask && [ask], agent, conversationId, seq, triggeredBy, by, askers),
+      );
       continue;
     }
-    if (pair.active?.foldable && pair.waiting === 0 && sameIdentity(pair.active.caller, by) && (await foldInto(t, pair.active.id, seq, triggeredBy, askers))) continue;
-    await deferCall(t, agent, conversationId, seq, triggeredBy, by, askers, pair.waiting, told);
+    if (await foldCall(t, pair, ask, by, seq, triggeredBy, askers)) continue;
+    await deferCall(t, agent, conversationId, seq, triggeredBy, by, askers, pair.waiting, told, ask);
   }
   return out;
 }
@@ -1501,12 +1770,15 @@ async function triggerInGroup(t: Tx, conversationId: string, message: StoredMess
   // The calls whose owner's number looks reached: decided in `reachAgents`, under the accounts' locks.
   const doubtful: Call[] = [];
   for (const { id } of rows) {
-    const agent = await lockAgent(t, id, conversationId);
-    if (agent.deleted || agent.paused || agent.model === null) continue;
+    const agent = await lockAgent(t, id, conversationId, config.external?.standingSql);
+    // An external Agent (only with the external seam): its standing comes with the row just locked (`standingOf`: no statement), and it
+    // is able to reply while bound (`canReply`), not by a model.
+    const standing = standingOf(agent, config.external);
+    if (agent.deleted || agent.paused || !canReply(agent)) continue;
     if (agent.groupMentions === "owner" && message.senderId !== agent.ownerId) continue;
     const by = callerOf(agent.ownerId, message.senderId);
     // The sender asks (Task 10b): what the reply is shown starts no earlier than their joining.
-    ((await looksReached(t, agent.ownerId, by.lane, config)) ? doubtful : calls).push({ agent, by, askers: [message.senderId] });
+    ((await looksReached(t, agent.ownerId, by.lane, config)) ? doubtful : calls).push({ agent, by, askers: [message.senderId], standing });
   }
   const reached = await reachAgents(t, conversationId, calls, message.seq, "human", config, told, doubtful);
   return { ...reached, stopped: [], ...told };
@@ -1549,22 +1821,26 @@ export async function toldSince(q: Queryable, conversationId: string, after: num
   return rowCount !== 0;
 }
 
-/** What Agent `agentId`'s owner was charged for its replies in the group covering messages after seq `since`. */
-async function chargedSince(t: Tx, agentId: string, conversationId: string, since: number): Promise<bigint> {
+/**
+ * What Agent `agentId`'s owner was charged for its replies in the group covering messages after seq `since` — for an external Agent
+ * (`external`), plus the nominal of its chains others' calls made on a key or a vendor (`externalChainNominal`, external Agents design
+ * §2.7: they have no usage rows).
+ */
+async function chargedSince(t: Tx, agentId: string, conversationId: string, since: number, external = false): Promise<bigint> {
   const { rows } = await t.query<{ charged: string }>(
     `select coalesce(sum(u.free_micro + u.balance_micro), 0)::text as charged
        from agent_runs r join usage_records u on u.run_id = r.id
       where r.agent_id = $1 and r.conversation_id = $2 and r.purpose = 'reply' and r.covers_seq > $3`,
     [agentId, conversationId, since],
   );
-  return BigInt(rows[0]!.charged);
+  return BigInt(rows[0]!.charged) + (external ? await externalChainNominal(t, agentId, conversationId, since) : 0n);
 }
 
 /**
  * The chain budget (ruling 12) of Agent `agentId` in the group whose latest message from a person is at seq `human`:
  * null while what its owner was charged for its replies there covering messages after it is under `budgetMicro`; once
  * it has reached it, the `agent_budget_reached` notice about the Agent — appended now, unless one was since that
- * message: then null in its place.
+ * message: then null in its place. `external`: the Agent is an external one (`chargedSince` adds its chains' nominal).
  */
 async function chainBudgetSpent(
   t: Tx,
@@ -1572,8 +1848,9 @@ async function chainBudgetSpent(
   agentId: string,
   budgetMicro: bigint,
   human: number,
+  external = false,
 ): Promise<{ notice: StoredMessage | null } | null> {
-  if ((await chargedSince(t, agentId, conversationId, human)) < budgetMicro) return null;
+  if ((await chargedSince(t, agentId, conversationId, human, external)) < budgetMicro) return null;
   if (await toldSince(t, conversationId, human, "agent_budget_reached", agentId)) return { notice: null };
   return { notice: await appendSystem(t, conversationId, { event: "agent_budget_reached", actorId: agentId, agentId }) };
 }
@@ -1637,19 +1914,30 @@ export async function triggerFromAgent(
   const behind = behindAgentMessage(poster.ownerId, postedBy);
   // The access decision (`refusedInGroup`) refuses the target for the poster Agent (a block, a bar, an ended row between its owner
   // and the target's owner, or against the target) or for the person behind the message (none to match when nobody is: `$4` null).
-  const { rows } = await t.query<{ id: string; owner_id: string; budget: string; blocked: boolean }>(
-    `select p.id, p.owner_id, a.chain_budget_micro::text as budget,
-            (${refusedInGroup("$3::uuid", "p.id")} or ($4::uuid is not null and ${refusedInGroup("$4::uuid", "p.id")})) as blocked
+  // The in-site targets: the statement as it always was (fix round 4, item C: its TEXT unchanged, seam or not — an in-site Agent pays
+  // nothing for the external status). An external Agent has no model of its own (S1), so this never finds one.
+  const seam = config.external;
+  const targetsSql = (external: boolean) => `select p.id, p.owner_id, a.chain_budget_micro::text as budget,
+            (${refusedInGroup("$3::uuid", "p.id")} or ($4::uuid is not null and ${refusedInGroup("$4::uuid", "p.id")})) as blocked${external ? `, (${seam!.standingSql("p.id")}) as external` : ""}
        from memberships m
        join principals p on p.id = m.principal_id
        join agents a on a.principal_id = p.id
       where m.conversation_id = $1 and m.left_seq is null and p.kind = 'agent' and p.id = any($2::uuid[]) and p.id <> $3
-        and a.deleted_at is null and not a.paused and a.model_source is not null and a.group_mentions = 'members'
-      order by p.id`,
-    [conversationId, called, poster.id, behind],
-  );
-  // A target refused for a block is not called (nor below for the halt, the chain limit, a chain budget or the owner's one number).
-  const targets = rows.filter((r) => !r.blocked);
+        and a.deleted_at is null and not a.paused and a.model_source is ${external ? `null and (${seam!.standingSql("p.id")}) is not null` : "not null"} and a.group_mentions = 'members'
+      order by p.id`;
+  type Target = { id: string; owner_id: string; budget: string; blocked: boolean; external?: unknown };
+  let rows = (await t.query<Target>(targetsSql(false), [conversationId, called, poster.id, behind])).rows;
+  // With the external seam, and only for a called Agent that read did not find (no in-site Agent that is called): the external ones
+  // among them, each with its standing (S1's expression) — called while bound (`canReply`).
+  const unfound = seam ? called.filter((id) => !rows.some((r) => r.id === id)) : [];
+  if (unfound.length > 0) {
+    const ext = (await t.query<Target>(targetsSql(true), [conversationId, unfound, poster.id, behind])).rows;
+    rows = [...rows, ...ext].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  }
+  const standings = new Map(rows.map((r) => [r.id, r.external === undefined ? null : parseStanding(r.external)]));
+  // A target refused for a block is not called (nor below for the halt, the chain limit, a chain budget or the owner's one number); nor
+  // an external one that cannot reply (`canReply`: bound). An in-site one was read with its model.
+  const targets = rows.filter((r) => !r.blocked && canReply({ model: true, external: standings.get(r.id) }));
   if (targets.length === 0) return noneTriggered();
 
   const human = await latestHumanSeq(t, conversationId);
@@ -1670,12 +1958,16 @@ export async function triggerFromAgent(
   // Those whose owner's number looks reached: decided in `reachAgents`, under the accounts' locks.
   const doubtful: Array<Omit<Call, "askers">> = [];
   for (const target of targets) {
-    const spent = await chainBudgetSpent(t, conversationId, target.id, BigInt(target.budget), human);
-    if (spent?.notice) told.notices.push(spent.notice);
+    const standing = standings.get(target.id) ?? null;
     const agent = { id: target.id, ownerId: target.owner_id };
     const by = callerOf(agent.ownerId, behind);
+    // An external Agent's relay is classified ONCE, here (THE evaluator, `decideCall`), and handed to `reachAgents` with the call. A relay
+    // that will be a 留言 (§2.3) spends nothing: it is not held to the chain budget, only to its caller's minute; a relay that runs is.
+    const decided = standing === null ? undefined : decideCall(standing, agent.ownerId, { by, triggeredBy: "agent" }, message.seq);
+    const spent = decided === "waiting" ? null : await chainBudgetSpent(t, conversationId, target.id, BigInt(target.budget), human, standing !== null);
+    if (spent?.notice) told.notices.push(spent.notice);
     if (spent) continue;
-    ((await looksReached(t, agent.ownerId, by.lane, config)) ? doubtful : reached).push({ agent, by });
+    ((await looksReached(t, agent.ownerId, by.lane, config)) ? doubtful : reached).push({ agent, by, standing, ...(decided === undefined ? {} : { decided }) });
   }
   // Whose questions the calls carry, read only now that the message may reach a run (fix round 3, M-10).
   const carried = reached.length + doubtful.length === 0 ? null : typeof askers === "function" ? await askers() : askers;
@@ -1752,12 +2044,17 @@ async function takeHead(t: Tx, agentId: string, conversationId: string): Promise
  * it is not refused later for a minute that was free when it was asked). Whose questions it answers: each call's (a person's message,
  * its sender; a relay, the askers it carried) and everyone who wrote after `after` (what the run that just ended covered) up to its
  * last call (`heardIn`), or not known (null) when one of those is not. An Agent that cannot answer (paused, deleted, no model) answers
- * none of them: they are dropped. Returns the reply queued, to announce after the run that ended, and what deciding it told.
+ * none of them: they are dropped. Returns the reply queued, to announce after the run that ended, and what deciding it told. An external
+ * Agent (with the external seam) answers while it is bound (`canReply`), and each assignment meets its authority as it is now
+ * (`answerAssignment`): what no act covers any more is kept as one 留言, the rest is answered by a run recording its authority.
  */
 export async function takeDeferred(t: Tx, agent: AgentRow, conversationId: string, after: number, config: RunLimits): Promise<Next> {
   const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, conversationId]);
   if (active.rowCount !== 0) return nextOf(null);
-  if (agent.paused || agent.deleted || agent.model === null) {
+  // An external Agent (with the external seam; its standing on its row, `standingOf`): able to answer while bound (`canReply`); each
+  // assignment's authority decided as it is taken.
+  const standing = standingOf(agent, config.external);
+  if (agent.paused || agent.deleted || !canReply(agent)) {
     await dropDeferred(t, { conversationId, agentIds: [agent.id] });
     return nextOf(null);
   }
@@ -1768,12 +2065,20 @@ export async function takeDeferred(t: Tx, agent: AgentRow, conversationId: strin
     return nextOf(null);
   }
   const told = noneTold();
+  // An external Agent's: the kinds its waiting calls were accepted under, read before `takeHead` deletes them with their calls.
+  const kinds = standing === null ? null : await deferredAsksOf(t, agent.id, conversationId);
   for (;;) {
     const taken = await takeHead(t, agent.id, conversationId);
     if (taken.length === 0) return nextOf(null, told);
-    const run = await answerAssignment(t, agent, conversationId, place, taken, after, config, told);
+    const run = await answerAssignment(t, agent, conversationId, place, taken, after, config, told, standing === null ? null : { standing, kinds: kinds! });
     if (run !== null) return nextOf(run, told);
   }
+}
+
+/** An external Agent's standing now, and the kinds its waiting calls were accepted under (`external_deferred_asks`). */
+interface WaitedStanding {
+  standing: ExternalStanding;
+  kinds: ReadonlyMap<number, DeferredAsk>;
 }
 
 /** One assignment of `takeDeferred`: the reply queued for it, or null when no call of it is left to answer. */
@@ -1786,20 +2091,29 @@ async function answerAssignment(
   after: number,
   config: RunLimits,
   told: Told,
+  standing: WaitedStanding | null = null,
 ): Promise<Announced | null> {
   const identity: Caller = { id: taken[0]!.caller_id, lane: taken[0]!.lane };
-  // In its own conversation every call is its owner's, and nobody else can be refused there.
+  // In its own conversation every call is its owner's, and nobody else can be refused there: an external Agent's reply is the owner's act
+  // (each call by the kind it was accepted under; one with none is a 留言).
+  // An external Agent's history (`covers_seq`) is never derived from its pins (fix round 4, item B): a call that became a 留言 here is
+  // no longer asked, but the Agent still reads through it — the last call of the assignment still visible. (In-site: the same number.)
   if (place === "own") {
-    const seqs = taken.map((c) => c.seq);
-    return queueRun(t, agent, conversationId, seqs.at(-1)!, "human", identity, [agent.ownerId], seqs);
+    const asks = standing === null ? null : (await decideWaited(t, config, agent, conversationId, standing, identity, taken, told)).asks;
+    const seqs = asks === null ? taken.map((c) => c.seq) : asks.map((a) => a.seq);
+    if (seqs.length === 0) return null;
+    return queueRunWith(t, asks, agent, conversationId, taken.at(-1)!.seq, "human", identity, [agent.ownerId], seqs);
   }
   if (place === "social") {
     // A social conversation's one visitor (`triggerInSocial`): still one who may reach the Agent.
     if (identity.lane !== "others" || identity.id === null || identity.id === agent.ownerId) return null;
     if ((await reach(t, identity.id, agent.id, "social", config)) !== "ok") return null;
-    const seqs = taken.map((c) => c.seq);
+    // An external Agent's calls by THE evaluator now (§2.3): what no longer runs is a 留言 (`decideWaited`).
+    const decided = standing === null ? null : await decideWaited(t, config, agent, conversationId, standing, identity, taken, told);
+    const seqs = decided === null ? taken.map((c) => c.seq) : decided.asks.map((a) => a.seq);
+    if (seqs.length === 0) return null;
     if (await refusedByOthersLimit(t, conversationId, seqs, agent, identity.lane, told, config, identity.id)) return null;
-    return queueRun(t, agent, conversationId, seqs.at(-1)!, "human", identity, [identity.id], seqs);
+    return queueRunWith(t, decided?.asks ?? null, agent, conversationId, taken.at(-1)!.seq, "human", identity, [identity.id], seqs);
   }
   // In a group: each call held to THE rule of whether a call stands (`callRefusedSql`: the access decision for its sender and the person
   // behind it, the call's caller; a limit's refusal; a halt since an Agent's call) — the one a run's start and its post ask too.
@@ -1817,10 +2131,24 @@ async function answerAssignment(
   // is spent (the reply that just ended is settled by now: it may have spent it) — a person's call in the same assignment is answered
   // all the same. (Each was held to the budget as it arrived too: `triggerFromAgent`.)
   let calls = taken.filter((c) => kept.has(c.seq));
+  // An external Agent (§2.3), after access and before the chain budget (a 留言 spends nothing): each call by THE evaluator now — its row,
+  // or, what no longer runs (another person's, any relay, on a subscription or a form that answers only the owner), one 留言 of their
+  // identity (`decideWaited`).
+  let asks: Ask[] | null = null;
+  // The last call that became a 留言 here (external only): still visible, so the history reaches it though no pin does (item B).
+  let waited = 0;
+  if (standing !== null) {
+    asks = (await decideWaited(t, config, agent, conversationId, standing, identity, calls, told)).asks;
+    waited = Math.max(0, ...calls.filter((c) => !asks!.some((a) => a.seq === c.seq)).map((c) => c.seq));
+    calls = calls.filter((c) => asks!.some((a) => a.seq === c.seq));
+  }
   if (calls.some((c) => c.triggered_by === "agent")) {
-    const spent = await chainBudgetSpent(t, conversationId, agent.id, agent.chainBudgetMicro, await latestHumanSeq(t, conversationId));
+    const spent = await chainBudgetSpent(t, conversationId, agent.id, agent.chainBudgetMicro, await latestHumanSeq(t, conversationId), standing !== null);
     if (spent?.notice) told.notices.push(spent.notice);
-    if (spent) calls = calls.filter((c) => c.triggered_by !== "agent");
+    if (spent) {
+      calls = calls.filter((c) => c.triggered_by !== "agent");
+      asks = asks?.filter((a) => calls.some((c) => c.seq === a.seq)) ?? null;
+    }
   }
 
   if (calls.length === 0) return null;
@@ -1831,7 +2159,39 @@ async function answerAssignment(
   if (await refusedByOthersLimit(t, conversationId, seqs, agent, identity.lane, told, config, identity.id)) return null;
   const heard = (await t.query<{ ids: string[] | null }>(`select ${heardIn("$1::uuid", "$2::bigint", "$3::bigint")} as ids`, [conversationId, after, last])).rows[0]!.ids;
   const askers: Askers = calls.some((c) => c.asker_ids === null) || heard === null ? null : [...new Set([...calls.flatMap((c) => c.asker_ids!), ...heard])];
-  return queueRun(t, agent, conversationId, last, asked ? "human" : "agent", identity, askers, seqs);
+  return queueRunWith(t, asks, agent, conversationId, Math.max(last, waited), asked ? "human" : "agent", identity, askers, seqs);
+}
+
+/**
+ * Calls of `identity` that waited (`deferred_calls`) on an external Agent, taken now: each decided by THE evaluator with the standing
+ * now on the row of the KIND it was accepted under (`decideWaitedCall`, `external_deferred_asks`: never reconstructed now) — its row
+ * (`asks`), or, for the calls no act or standing covers any more, ONE 留言 of their identity, `converted`: each was counted in its
+ * caller's minute when it was accepted, and the conversion counts nothing (§2.6).
+ */
+async function decideWaited(
+  t: Tx,
+  config: WithExternal,
+  agent: RunAgent,
+  conversationId: string,
+  { standing, kinds }: WaitedStanding,
+  identity: Caller,
+  calls: readonly Waited[],
+  told: Told,
+): Promise<{ asks: Ask[] }> {
+  const asks: Ask[] = [];
+  const waits: Waited[] = [];
+  for (const c of calls) {
+    const d = decideWaitedCall(standing, agent.ownerId, kinds.get(c.seq), { by: identity, triggeredBy: c.triggered_by }, c.seq);
+    if (d === "none") continue;
+    if (d === "waiting") waits.push(c);
+    else asks.push(d);
+  }
+  if (waits.length > 0) {
+    const askers: Askers = waits.some((c) => c.asker_ids === null) ? null : [...new Set(waits.flatMap((c) => c.asker_ids!))];
+    const triggeredBy: TriggeredBy = waits.some((c) => c.triggered_by === "human") ? "human" : "agent";
+    await leaveWaiting(t, config, { agent, conversationId, seqs: waits.map((c) => c.seq), caller: identity, triggeredBy, askers, errand: null, converted: true }, told);
+  }
+  return { asks };
 }
 
 /**
@@ -1844,7 +2204,7 @@ async function answerAssignment(
 export async function consumeIdle(t: Tx, agentId: string, conversationId: string, config: RunLimits): Promise<Next | null> {
   let agent: AgentRow;
   try {
-    agent = await lockAgent(t, agentId, conversationId);
+    agent = await lockAgent(t, agentId, conversationId, config.external?.standingSql);
   } catch (err) {
     if (err instanceof AppError && err.status === 404) return null;
     throw err;
@@ -1907,7 +2267,7 @@ export async function haltAgents(t: Tx, conversationId: string, actorId: string,
     [conversationId],
   );
   const agents = new Map<string, AgentRow>();
-  for (const { agent_id } of waiting.rows) agents.set(agent_id, await lockAgent(t, agent_id, conversationId));
+  for (const { agent_id } of waiting.rows) agents.set(agent_id, await lockAgent(t, agent_id, conversationId, config.external?.standingSql));
   const ids = await lockActiveRuns(t, "r.conversation_id = $1 and (r.triggered_by = 'agent' or r.lane = 'proactive')", [conversationId]);
   const queued = await t.query<RunRow & { owner_id: string; agent_id: string; covers: string | null }>(
     `update agent_runs as r set status = 'cancelled', error = 'halted', finished_at = now()
@@ -1934,6 +2294,7 @@ export async function haltAgents(t: Tx, conversationId: string, actorId: string,
     next.notices.push(...told.notices);
     next.refused.push(...told.refused);
     next.reached.push(...told.reached);
+    if (told.waiting !== undefined) (next.waiting ??= []).push(...told.waiting);
   }
   return { notice, cancelled, next, running: running.rows.map((r) => r.id) };
 }
@@ -1961,8 +2322,12 @@ export async function maybeTrigger(t: Tx, lock: WriteLock, message: StoredMessag
   const conversationId = lock.conversation.id;
   const found = await t.query<{ agent_id: string }>("select agent_id from agent_conversations where conversation_id = $1", [conversationId]);
   if (!found.rows[0]) return noneTriggered();
-  const agent = await lockAgent(t, found.rows[0].agent_id, conversationId);
-  if (message.senderId !== agent.ownerId || agent.paused || agent.deleted || agent.model === null) return noneTriggered();
+  const agent = await lockAgent(t, found.rows[0].agent_id, conversationId, config.external?.standingSql);
+  if (message.senderId !== agent.ownerId || agent.paused || agent.deleted) return noneTriggered();
+  // An external Agent (with the external seam; its standing on its row) replies while it is bound (`canReply`), each reply here by its
+  // owner's message.
+  const standing = standingOf(agent, config.external);
+  if (!canReply(agent)) return noneTriggered();
   if (agent.replyMode === "mention" && !mentionedIds(message).includes(agent.id)) return noneTriggered();
   // Its owner's message: every reply here is the owner's own.
   const caller = callerOf(agent.ownerId, message.senderId);
@@ -1976,20 +2341,26 @@ export async function maybeTrigger(t: Tx, lock: WriteLock, message: StoredMessag
     [agent.id, conversationId],
   );
   const gaveWay: Announced[] = greeting.rows.map((r) => ({ ownerId: agent.ownerId, conversationId, run: toWireRun(r) }));
+  // An external Agent's: the owner's message is the owner's act (THE evaluator's row, `decideCall`).
+  const ask = standing === null ? null : runnable(decideCall(standing, agent.ownerId, { by: caller, triggeredBy: "human" }, message.seq));
   const pair = await pairOf(t, agent.id, conversationId);
   if (pair.active !== null || pair.waiting > 0) {
-    if (pair.active?.foldable && pair.waiting === 0 && sameIdentity(pair.active.caller, caller) && (await foldInto(t, pair.active.id, message.seq, "human", askers))) {
-      return { ...noneTriggered(), runs: gaveWay };
-    }
+    if (await foldCall(t, pair, ask, caller, message.seq, "human", askers)) return { ...noneTriggered(), runs: gaveWay };
     const told = noneTold();
-    await deferCall(t, agent, conversationId, message.seq, "human", caller, askers, pair.waiting, told);
+    await deferCall(t, agent, conversationId, message.seq, "human", caller, askers, pair.waiting, told, ask);
     return { ...noneTriggered(), runs: gaveWay, ...told };
   }
   const over = await overLaneLimit(t, agent.ownerId, caller.lane, config);
   const run = over
-    ? await recordRateLimited(t, agent, conversationId, message.seq, "human", caller, askers)
-    : await queueRun(t, agent, conversationId, message.seq, "human", caller, askers);
+    ? await recordRateLimited(t, agent, conversationId, message.seq, "human", caller, askers, "rate_limited", ask)
+    : await queueRunWith(t, ask && [ask], agent, conversationId, message.seq, "human", caller, askers);
   return { ...noneTriggered(), runs: [...gaveWay, run] };
+}
+
+/** `decideCall`'s row where only a row can come of it (the owner's own message): anything else is a bug, thrown. */
+function runnable(d: Ask | "waiting" | "none"): Ask {
+  if (typeof d === "string") throw new Error(`runs: the owner's own message came to ${d}`);
+  return d;
 }
 
 /**
@@ -2027,7 +2398,7 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
       const late = await lateMessage(t, conversationId, sender, config, ...(built === undefined ? [] : [queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours)]));
       if (late !== null) return { ...noneTriggered(), runs: late.queued ? [{ ownerId: late.queued.ownerId, conversationId: late.queued.conversationId, run: late.queued.run }] : [] };
     }
-    const interjected = await interjection(t, conversationId, owned.map((a) => a.id), config, built);
+    const interjected = await interjection(t, conversationId, owned.map((a) => a.id), config, Number(message.seq), built);
     // Errands milestone 2, R4 (D10): once steps are built, an owner's message in an OPEN thread counts once on its side, resets what D2
     // says, refreshes or stops the other side's turn and queues the side that acts next (errands/engine.ts `ownerInThread`) — after the
     // interjection stopped the owner's own Agents. Clamped: nothing read (milestone 1's interjection alone).
@@ -2047,35 +2418,46 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
   // The visitor's: a person participant of a person-to-Agent conversation.
   const visitor = parts.find((p) => p.kind === "human" && p.id === sender);
   if (!visitor || agents.length !== 1) return noneTriggered();
-  const agent = await lockAgent(t, agents[0]!.id, conversationId);
+  const agent = await lockAgent(t, agents[0]!.id, conversationId, config.external?.standingSql);
   if ((await reach(t, sender, agent.id, "social", config)) !== "ok") return noneTriggered();
-  if (agent.deleted || agent.paused || agent.model === null) return noneTriggered();
+  if (agent.deleted || agent.paused) return noneTriggered();
+  // An external Agent (with the external seam; its standing on its row): able to reply while bound (`canReply`); the visitor's call by
+  // its authority (§2.3), after access (`reach`, above).
+  const standing = standingOf(agent, config.external);
+  if (!canReply(agent)) return noneTriggered();
   const pair = await pairOf(t, agent.id, conversationId);
   const caller = callerOf(agent.ownerId, sender);
+  const decided = standing === null ? null : decideCall(standing, agent.ownerId, { by: caller, triggeredBy: "human" }, message.seq);
   const told = noneTold();
   // The accounts in id order, last (the lock order), before the owner's number is decided under its lock.
   await lockAccounts(t, [agent.ownerId, sender]);
-  if (await refusedByOthersLimit(t, conversationId, [message.seq], agent, caller.lane, told, config)) return { ...noneTriggered(), ...told };
   const askers = [sender];
   // Over a minute: the visitor's line is the one outward result (no run of it for the owner).
   const limited = async () => {
     told.refused.push(...(await recordRefusal(t, conversationId, [message.seq], agent.id, "too_often")));
     return { ...noneTriggered(), ...told };
   };
+  // A call no act covers (a subscription, a form that answers only the owner): a 留言, held to the visitor's minute alone (it spends nothing).
+  if (decided === "waiting" || decided === "none") {
+    if (await waitingOverMinute(t, config, caller)) return limited();
+    await leaveWaiting(t, config, { agent, conversationId, seqs: [message.seq], caller, triggeredBy: "human", askers, errand: null, converted: false }, told);
+    return { ...noneTriggered(), ...told };
+  }
+  const ask = decided;
+  if (await refusedByOthersLimit(t, conversationId, [message.seq], agent, caller.lane, told, config)) return { ...noneTriggered(), ...told };
   // The order of `reachAgents`: the visitor's own minute first (a `model_gone` row counts in it, so a visitor cannot write one
   // row a message without end), then an Agent whose model is gone (recorded failed `model_gone` at once, never held to the owner's
-  // minute), then the owner's others' minute.
-  if ((await calledLastMinute(t, sender)) >= config.agentCallerRunsPerMinute) return limited();
+  // minute; an external Agent has none, and is bound), then the owner's others' minute.
+  // (The 留言 the visitor made count only on an external Agent's call: an in-site Agent's reads what it always read.)
+  if ((await calledLastMinute(t, sender, standing === null ? undefined : config.external)) >= config.agentCallerRunsPerMinute) return limited();
   const idle = pair.active === null && pair.waiting === 0;
-  if (idle && !(await modelUsable(t, config, { ownerId: agent.ownerId, model: agent.model }))) {
+  if (idle && standing === null && !(await modelUsable(t, config, { ownerId: agent.ownerId, model: agent.model }))) {
     return { ...noneTriggered(), runs: [await recordRateLimited(t, agent, conversationId, message.seq, "human", caller, askers, "model_gone")], ...told };
   }
   if (await overLaneLimit(t, agent.ownerId, caller.lane, config)) return limited();
-  if (idle) return { ...noneTriggered(), runs: [await queueRun(t, agent, conversationId, message.seq, "human", caller, askers)], ...told };
-  if (pair.active?.foldable && pair.waiting === 0 && sameIdentity(pair.active.caller, caller) && (await foldInto(t, pair.active.id, message.seq, "human", askers))) {
-    return { ...noneTriggered(), ...told };
-  }
-  await deferCall(t, agent, conversationId, message.seq, "human", caller, askers, pair.waiting, told);
+  if (idle) return { ...noneTriggered(), runs: [await queueRunWith(t, ask && [ask], agent, conversationId, message.seq, "human", caller, askers)], ...told };
+  if (await foldCall(t, pair, ask, caller, message.seq, "human", askers)) return { ...noneTriggered(), ...told };
+  await deferCall(t, agent, conversationId, message.seq, "human", caller, askers, pair.waiting, told, ask);
   return { ...noneTriggered(), ...told };
 }
 
@@ -2083,9 +2465,14 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
  * The owner's interjection (`triggerInSocial`, case 1) for the Agents `agentIds` (the owner's, participating there): their queued
  * replies in the conversation are cancelled (`owner_spoke`), their running ones interrupted (`coalesce`: a mark already there
  * stays), and returned for the caller to abandon; the calls waiting for them there are dropped (`dropDeferred`). The queued ones
- * before the running ones: a run claimed in between is seen as one or the other (as `endGrants` orders them).
+ * before the running ones: a run claimed in between is seen as one or the other (as `endGrants` orders them). An external Agent's errand
+ * ANSWER cancelled so (with the external seam; its standing, caller and errand turn spliced into the cancelling statement) gets the
+ * owner's act as a row (`owner_interjection`, external Agents design §2.3): the owner's message at `seq`, written ON THE CANCELLED ANSWER
+ * against its errand turn (`interjectionAsk`), so that exactly that answer's replacement consumes it (`consumeInterjection`: same errand,
+ * step, report, turn, revision, caller and lane) whenever it queues — now, or later when the errands' own queue takes it (S7) — and never
+ * another errand's turn that `requeueOnce` queued in its place, nor any other step.
  */
-async function interjection(t: Tx, conversationId: string, agentIds: readonly string[], config: Pick<Config, "errands">, built?: Built): Promise<Triggered> {
+async function interjection(t: Tx, conversationId: string, agentIds: readonly string[], config: Pick<Config, "errands"> & WithExternal, seq: number, built?: Built): Promise<Triggered> {
   // Errands (B2b): the errands this conversation is the thread of, locked before any run row (the lock order, L2): a queued run of
   // one that this cancels is owed again below, in this transaction. With errands off nothing of them is read (fix round 1, ruling a):
   // a queued errand run cancelled then is left to the sweep, which ends every open thread while the switch is off.
@@ -2114,14 +2501,28 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
         ).rows.map((e) => e.id)
       : null;
   const ids = await lockActiveRuns(t, "r.conversation_id = $1 and r.agent_id = any($2::uuid[]) and r.purpose = 'reply'", [conversationId, [...agentIds]]);
-  const queued = await t.query<RunRow & { owner_id: string; agent_id: string; errand_id: string | null; errand_step: ErrandStep | null; errand_report: ReportKind | null }>(
+  const seam = config.external;
+  const queued = await t.query<
+    RunRow & {
+      owner_id: string;
+      agent_id: string;
+      errand_id: string | null;
+      errand_step: ErrandStep | null;
+      errand_report: ReportKind | null;
+      external?: unknown;
+      caller_id?: string | null;
+      lane?: Lane;
+      errand_turn?: number | null;
+      errand_revision?: number | null;
+    }
+  >(
     prelocked === null
       ? `update agent_runs r set status = 'cancelled', error = 'owner_spoke', finished_at = now()
           where r.id = any($1::uuid[]) and r.status = 'queued'${byObligation ? " and not (r.errand_step = 'report' and r.errand_report = 'interim' and exists (select 1 from errands e where e.id = r.errand_id and e.state = 'open'))" : ""}
-          returning ${RUN_COLUMNS}, r.owner_id, r.agent_id, r.errand_id, r.errand_step, r.errand_report`
+          returning ${RUN_COLUMNS}, r.owner_id, r.agent_id, r.errand_id, r.errand_step, r.errand_report${seam ? `, (${seam.standingSql("r.agent_id")}) as external, r.caller_id, r.lane, r.errand_turn, r.errand_revision` : ""}`
       : `update agent_runs r set status = 'cancelled', error = 'owner_spoke', finished_at = now()
           where r.id = any($1::uuid[]) and r.status = 'queued' and (r.errand_id is null or r.errand_id = any($2::uuid[]))
-          returning ${RUN_COLUMNS}, r.owner_id, r.agent_id, r.errand_id, r.errand_step, r.errand_report`,
+          returning ${RUN_COLUMNS}, r.owner_id, r.agent_id, r.errand_id, r.errand_step, r.errand_report${seam ? `, (${seam.standingSql("r.agent_id")}) as external, r.caller_id, r.lane, r.errand_turn, r.errand_revision` : ""}`,
     prelocked === null ? [ids] : [ids, prelocked],
   );
   const running = await t.query<{ id: string }>(
@@ -2166,6 +2567,13 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
         continue;
       }
       if (!e || !(e.state === "open" || (e.state === "done" && r.errand_step === "report" && r.errand_report !== "interim"))) continue;
+      // An external Agent's ANSWER: the owner's act as a row on the cancelled answer, against its errand turn, until its exact
+      // replacement consumes it (`consumeInterjection`). No other step takes an interjection's act.
+      const external = seam ? parseStanding(r.external) !== null : false;
+      if (external && r.errand_step === "answer") {
+        const tuple: ErrandTuple = { id: r.errand_id, step: "answer", report: r.errand_report, turn: r.errand_turn ?? null, revision: r.errand_revision ?? null };
+        await writeAsks(t, r.id, [interjectionAsk(r.owner_id, { caller: { id: r.caller_id ?? null, lane: r.lane! }, errand: tuple }, seq)], "interjection");
+      }
       const side = r.agent_id === e.initiatorId ? "initiator" : "target";
       // Errands milestone 2, R4 (D10; R4 review 5): once steps are built, the owner's message in an open thread is its side's act and
       // passes the turn to the other side (the same owner's wakes Y): any owed turn of the superseded side is removed before requeueing
@@ -2182,7 +2590,10 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
       // dependency, so it is the constants — what app.ts passes everywhere.)
       // (R1S: once reports go by obligation, the lane's `built` — `takeOwed` then never takes a report obligation's row of an older errand.)
       const again = await requeueOnce(t, e.id, side, owedOf({ step: r.errand_step, report: r.errand_report }, e), { free: true, ...queueClamp(config.errands.turnsPerSide, byObligation ? built : undefined, config.errands.lifetimeHours) });
-      if (again !== "deferred" && again !== "spent") requeued.push({ ownerId: again.ownerId, conversationId: again.conversationId, run: again.run });
+      if (again === "deferred" || again === "spent") continue;
+      // What `requeueOnce` queued may be an older errand's turn of the same Agent: that one consumes nothing of this act.
+      if (external) await consumeInterjection(t, again.run.id);
+      requeued.push({ ownerId: again.ownerId, conversationId: again.conversationId, run: again.run });
     }
   }
   return {
@@ -2190,6 +2601,150 @@ async function interjection(t: Tx, conversationId: string, agentIds: readonly st
     runs: [...queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId, run: toWireRun(r) })), ...requeued],
     stopped: [...running.rows.map((r) => r.id), ...stoppedToo.filter((id) => !running.rows.some((r) => r.id === id))],
   };
+}
+
+/**
+ * The owner's interjection consumed by the errand ANSWER run `runId` just queued for an external Agent — by `interjection` itself, and by
+ * whatever queues an errand's turn later (S7: `takeOwed`'s run, when the replacement could not queue at once — `requeueOnce` was
+ * `deferred`, or queued an older errand's turn first). Its exact replacement only: an answer cancelled by its owner's words carrying an
+ * `owner_interjection` row, of the SAME errand, step, report, turn, revision, caller and lane, with no run of that turn made since, and
+ * this run with no rows yet. Then EVERY row of the cancelled answer is COPIED to it as the owner's interjection (`replacementAsks`: what
+ * the answer was asked — under a standing too, so a downgrade at the offer never drops the question the interjection covers — at its
+ * revisions, and the owner's message; `writeAsks` mode `replacement`), and it is asked EXACTLY them (`call_seqs` := those seqs: never
+ * the conversation's latest sequence `queueTurn` started it with, which no act covers); its history (`covers_seq`) only grows. True when
+ * it consumed one; false (nothing written) otherwise — a run of another errand, step or turn never takes another's act. S7: call it
+ * before writing an errand run's own rows; when true, they are written.
+ */
+export async function consumeInterjection(t: Tx, runId: string): Promise<boolean> {
+  const { rows } = await t.query<{ id: string }>(
+    `select c.id
+       from agent_runs n
+       join agent_runs c on c.agent_id = n.agent_id and c.conversation_id = n.conversation_id and c.errand_id = n.errand_id
+        and c.errand_step = n.errand_step and c.errand_report is not distinct from n.errand_report
+        and c.errand_turn is not distinct from n.errand_turn and c.errand_revision is not distinct from n.errand_revision
+        and c.lane = n.lane and c.caller_id is not distinct from n.caller_id
+        and c.id <> n.id and c.created_at <= n.created_at and c.status = 'cancelled' and c.error = 'owner_spoke'
+      where n.id = $1 and n.status = 'queued' and n.errand_step = 'answer'
+        and exists (select 1 from external_run_asks k where k.run_id = c.id and k.kind = 'owner_interjection')
+        and not exists (select 1 from external_run_asks k where k.run_id = n.id)
+        and not exists (select 1 from agent_runs x
+                         where x.agent_id = c.agent_id and x.errand_id = c.errand_id and x.errand_step = c.errand_step
+                           and x.errand_report is not distinct from c.errand_report and x.errand_turn is not distinct from c.errand_turn
+                           and x.errand_revision is not distinct from c.errand_revision and x.id not in (c.id, n.id) and x.created_at > c.created_at)
+      order by c.created_at desc, c.id desc
+      limit 1`,
+    [runId],
+  );
+  const cancelled = rows[0]?.id;
+  if (cancelled === undefined) return false;
+  const asks = replacementAsks((await asksOf(t, [cancelled])).get(cancelled) ?? []);
+  await writeAsks(t, runId, asks, "replacement");
+  await t.query("update agent_runs set call_seqs = $2::bigint[], covers_seq = greatest(covers_seq, $3::bigint) where id = $1", [
+    runId,
+    asks.map((a) => a.seq),
+    Math.max(...asks.map((a) => a.seq)),
+  ]);
+  return true;
+}
+
+/** What `offerRun` did: the run to offer now (null: none), the run it ended `cancelled` (null: none), what it told (the 留言 its rows became). */
+export interface Offer {
+  offer: Announced | null;
+  cancelled: Announced | null;
+  told: Told;
+}
+
+/**
+ * How long an offer not accepted holds (external Agents design §2.4: "Local, offered, not accepted — 60 s — re-offered"): a queued run
+ * whose offer is older may be offered again (`offerRun`), and is decided again then.
+ */
+export const OFFER_EXPIRES_SECONDS = 60;
+
+/**
+ * THE EVALUATOR (`partition`) on the rows external run `runId` is asked, with its Agent's standing NOW (`standing`, read by the caller under
+ * its locks; the run's row locked by the caller): the rows that may run, and those that may not — which LEAVE the run (`leaveAsks`) and
+ * become ONE 留言 of the run's caller with its errand turn (`converted`; its owner's notice into `told.waiting`, pushed after commit). Null
+ * for a run with no rows (nothing authorises it). The one place both the offer (`offerRun`) and an external run's admission step
+ * (port-impl.ts `admitExternalRun`, S1 fix round 2: every call re-authorised before anything is counted) decide it.
+ */
+export async function authoriseRows(
+  t: Tx,
+  runId: string,
+  row: { agent_id: string; owner_id: string; conversation_id: string; caller_id: string | null; lane: Lane; asker_ids: string[] | null },
+  standing: ExternalStanding,
+  config: WithExternal,
+  told: Pick<Told, "refused" | "waiting">,
+): Promise<{ run: Ask[]; wait: Ask[] } | null> {
+  let asks = (await asksOf(t, [runId])).get(runId);
+  // E1: an errand's run is asked its errand's own authority (errands/engine.ts `errandAsks`), written here, the first time it is decided.
+  if (asks === undefined && (await errandAsks(t, runId, standing))) asks = (await asksOf(t, [runId])).get(runId);
+  if (asks === undefined) return null;
+  const split = partition({ ownerId: row.owner_id, asks }, standing);
+  const { wait } = split;
+  if (wait.length > 0) {
+    await leaveAsks(t, runId, wait.map((a) => a.seq));
+    await leaveWaiting(
+      t,
+      config,
+      {
+        agent: { id: row.agent_id, ownerId: row.owner_id },
+        conversationId: row.conversation_id,
+        seqs: wait.map((a) => a.seq),
+        caller: { id: row.caller_id, lane: row.lane },
+        triggeredBy: wait.some((a) => a.via === "human") ? "human" : "agent",
+        askers: row.asker_ids,
+        errand: wait[0]!.errand,
+        converted: true,
+      },
+      told,
+    );
+  }
+  return split;
+}
+
+/**
+ * THE OFFER of external run `runId` (S2's hub calls it in the offer's transaction; external Agents design §2.3 Billing verified, §2.4),
+ * with the Agent's standing NOW: THE evaluator (`partition`) on the rows the run is asked, nowhere else re-derived. What the run is asked
+ * to answer (`call_seqs`: the pins, the envelope's `asked`) is set to EXACTLY the rows `partition` returns runnable — never anything else
+ * the run's row held (the conversation's latest sequence an errand turn starts with, a sequence no row covers). What it is SHOWN
+ * (`covers_seq`, the history) is the separate, wider bound and is never touched.
+ * - The rows that may not run LEAVE the run (`leaveAsks`: kept as its history, never asked again — a re-offer, a 重试, a copy) and
+ *   become ONE 留言 of the run's caller WITH its errand turn (a late report keeps its errand identity), `converted` (counted in the
+ *   minute when each call was made: the conversion counts nothing).
+ * - Rows left to run: the SAME run is offered (`offered_at` now: from then on it takes no fold), answering exactly them. It stays one
+ *   run: the owner's and the caller's minutes count it once, as when it was made (a split never makes two runs of one).
+ * - None left: the run ends `cancelled` (announced), nothing offered.
+ * A run offered before whose offer EXPIRED (`OFFER_EXPIRES_SECONDS`, still queued: not accepted) is offered again, decided again by the
+ * standing then; it takes no fold across attempts (`offered_at` is never cleared). Nothing (no offer, nothing written) for a run that is
+ * not queued, whose offer holds, that has no rows (an in-site run), or whose Agent cannot reply (`canReply`: unbound).
+ */
+export async function offerRun(t: Tx, runId: string, standing: ExternalStanding, config: WithExternal): Promise<Offer> {
+  const told = noneTold();
+  const none: Offer = { offer: null, cancelled: null, told };
+  const { rows } = await t.query<{ agent_id: string; owner_id: string; conversation_id: string; status: RunStatus; holds: boolean; asker_ids: string[] | null; caller_id: string | null; lane: Lane }>(
+    `select r.agent_id, p.owner_id, r.conversation_id, r.status, r.asker_ids, r.caller_id, r.lane,
+            (r.offered_at is not null and r.offered_at > now() - make_interval(secs => $2)) as holds
+       from agent_runs r join principals p on p.id = r.agent_id where r.id = $1 for update of r`,
+    [runId, OFFER_EXPIRES_SECONDS],
+  );
+  const row = rows[0];
+  if (!row || row.status !== "queued" || row.holds || !canReply({ model: null, external: standing })) return none;
+  const agent = { id: row.agent_id, ownerId: row.owner_id };
+  const split = await authoriseRows(t, runId, row, standing, config, told);
+  if (split === null) return none;
+  const { run, wait } = split;
+  if (run.length === 0) {
+    const ended = await t.query<RunRow>(`update agent_runs r set status = 'cancelled', call_seqs = '{}', finished_at = now() where r.id = $1 returning ${RUN_COLUMNS}`, [runId]);
+    return { ...none, cancelled: { ownerId: agent.ownerId, conversationId: row.conversation_id, run: toWireRun(ended.rows[0]!) } };
+  }
+  // Asked exactly the runnable rows; when some left, whose message called follows the rows left to run (a person's while one is).
+  const offered = await t.query<RunRow>(
+    `update agent_runs r set offered_at = now(), call_seqs = $2::bigint[],
+            triggered_by = case when not $4 then r.triggered_by when $3 then 'human' else 'agent' end
+      where r.id = $1 returning ${RUN_COLUMNS}`,
+    [runId, run.map((a) => a.seq), run.some((a) => a.via === "human"), wait.length > 0],
+  );
+  return { ...none, offer: { ownerId: agent.ownerId, conversationId: row.conversation_id, run: toWireRun(offered.rows[0]!) } };
 }
 
 /**
@@ -2262,7 +2817,9 @@ export async function scheduleAutoRetry(
   config: RunLimits & Pick<Config, "agents" | "whispers">,
 ): Promise<AutoRetry> {
   const delays = config.agents.autoRetryDelaysMs;
-  if (delays.length === 0 || agent.deleted || agent.paused || agent.model === null) return null;
+  // An external Agent's run is never tried again by the system (external Agents design §4.2: an attempt of unknown outcome is
+  // `agent_lost`, repeated only by its owner's 重试), stated by its standing — not left to its having no model.
+  if (delays.length === 0 || agent.deleted || agent.paused || agent.model === null || isExternal(agent)) return null;
   const { rows } = await t.query<{
     purpose: string;
     lane: Lane;
@@ -2333,9 +2890,11 @@ export async function tellFromWhisper(
 ): Promise<Announced | null> {
   const hits = (whisper.body.detail as { hits?: unknown } | null | undefined)?.hits;
   if (!Array.isArray(hits) || hits.length === 0) return null;
-  const agent = await lockAgent(t, whisper.agentId, whisper.conversationId);
+  const agent = await lockAgent(t, whisper.agentId, whisper.conversationId, config.external?.standingSql);
   if (agent.paused) throw new AppError(409, "agent_paused");
-  if (agent.model === null) throw new AppError(400, "invalid_request");
+  // An external Agent tells no whisper (external Agents design §2.1: `whisper_elsewhere` is not offered to it), stated by its standing —
+  // not left to its having no model: 400 as for an Agent without one.
+  if (agent.model === null || isExternal(agent)) throw new AppError(400, "invalid_request");
   const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [
     agent.id,
     whisper.conversationId,
@@ -2387,6 +2946,10 @@ interface FailedRun {
  * the Agent's model's route is still the one refused (`retryable`: a switch of model or interface lets it be tried there) — each after
  * `nothing_to_retry`, which wins when nothing is left to answer;
  * 429 over the owner's own `agentRunsPerMinute`.
+ * An external Agent's (with the external seam; external Agents design §2.3, `owner_retry`): able while bound (`canReply`, else 400 as
+ * without a model; no `model_gone`, no `model_refused`); also in a social conversation, where its owner observes (the Agent's standing,
+ * spliced into the first read: an in-site Agent's run there is the 404 it always was, before any lock); the retry copies the failed
+ * run's rows and nothing else (`retryExternal`).
  */
 export async function retryRun(
   t: Tx,
@@ -2394,18 +2957,41 @@ export async function retryRun(
   conversationId: string,
   runId: string,
   config: RunLimits & Pick<Config, "siteModels" | "whispers">,
+  social: { externalAgentId?: string } = {},
 ): Promise<Announced> {
   const place = await runSitePlace(t, conversationId);
-  if (place === "social") throw notFound();
+  const seam = config.external;
+  // A social conversation's run is retried by no one: the 404 it always was, at once — no statement more, seam or not (fix round 4,
+  // item C: the external status never costs an in-site Agent a statement). An external Agent's failed reply there is its owner's to
+  // retry (external Agents design §2.4: 重试 for the owner), the owner being there as its observer: S8's route names that Agent
+  // (`social.externalAgentId`, from the owner's view of it), and only then is anything read.
+  if (place === "social" && (seam === undefined || social.externalAgentId === undefined)) throw notFound();
+  // External Agents, E1 (design §4.2): the named Agent's errand TURN lost after its product accepted it (`agent_lost`, never made again by
+  // itself) is made again by its errand's own operation (errands/engine.ts `retryLostTurn`), under S's row first (the lock order).
+  if (place === "social") {
+    await lockForWrite(t, conversationId, ownerId);
+    const turn = await retryLostTurn(t, ownerId, social.externalAgentId!, conversationId, runId, queueClamp(config.errands.turnsPerSide, undefined, config.errands.lifetimeHours));
+    if (turn !== undefined) return { ownerId: turn.ownerId, conversationId: turn.conversationId, run: turn.run };
+  }
   // Whose reply it is, read before any lock (the Agent's row is locked after the conversation's), then read again under them.
-  // (A run that serves an errand is retried by no one: its errand queues it again by its own rule — the 404 of a run that does not exist.)
+  // (A run that serves an errand is retried by no one here: its errand queues it again by its own rule — the 404 of a run that does not
+  // exist; an external Agent's errand run is re-made by the errands' own operation, S7's.)
   const of = await t.query<{ agent_id: string }>("select agent_id from agent_runs where id = $1 and conversation_id = $2 and purpose = 'reply' and errand_id is null", [
     runId,
     conversationId,
   ]);
   const agentId = of.rows[0]?.agent_id;
   let joinedSeq: number | null = null;
-  if (place === "group") {
+  if (place === "social") {
+    // The run is the named Agent's: only now its standing is asked (S1's expression; S1's `lockAgent` carries it again below), before
+    // any lock — an in-site Agent's run named so is the same 404.
+    if (agentId === undefined || agentId !== social.externalAgentId) throw notFound();
+    const ext = await t.query<{ external: boolean }>(`select (${seam!.standingSql("$1::uuid")}) is not null as external`, [agentId]);
+    if (ext.rows[0]?.external !== true) throw notFound();
+    await lockForWrite(t, conversationId, ownerId);
+    const owns = await t.query("select 1 from principals where id = $1 and owner_id = $2 and kind = 'agent'", [agentId, ownerId]);
+    if (owns.rowCount === 0) throw notFound();
+  } else if (place === "group") {
     if (agentId === undefined) {
       await lockForWrite(t, conversationId, ownerId);
       throw notFound();
@@ -2414,7 +3000,7 @@ export async function retryRun(
   } else if (agentId === undefined || (await ownedAgentOf(t, ownerId, conversationId)) !== agentId) {
     throw notFound();
   }
-  const agent = await lockAgent(t, agentId, conversationId);
+  const agent = await lockAgent(t, agentId, conversationId, seam?.standingSql);
   if (agent.deleted) throw new AppError(409, "agent_deleted");
   if (agent.paused) throw new AppError(409, "agent_paused");
   const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [
@@ -2422,10 +3008,16 @@ export async function retryRun(
     conversationId,
   ]);
   if (active.rowCount !== 0) throw new AppError(409, "busy_run");
+  // An external Agent (with the external seam; its standing on its row): able to reply while bound (`canReply`), not by a model.
+  const standing = standingOf(agent, seam);
+  // In a social conversation only an external Agent's run is retried (above); its row says so, and the run's producer did.
+  if (place === "social" && standing === null) throw notFound();
   const failed = await failedRunOf(t, runId);
   const covers = failed?.covers == null ? null : Number(failed.covers);
-  if (!failed || failed.status !== "failed" || agent.model === null || covers === null) throw new AppError(400, "invalid_request");
+  if (!failed || failed.status !== "failed" || !canReply(agent) || covers === null) throw new AppError(400, "invalid_request");
   if (place === "group" && (joinedSeq === null || covers <= joinedSeq)) throw new AppError(400, "invalid_request");
+  // An external Agent's: its rows copied, THE evaluator's verdict (`externalRetry`, what `groupRuns` offers by too).
+  if (standing !== null) return retryExternal(t, ownerId, conversationId, agent, standing, failed, covers, config);
   // A later reply took it on (retried, its calls answered): nothing of it is left to answer — the quiet answer (T2 fix 2, R6).
   if (failed.taken) throw new AppError(409, "nothing_to_retry");
   // What it answered that still stands (`standingSeqs`); with nothing left there is nothing to answer again. A told reply and a
@@ -2459,6 +3051,97 @@ export async function retryRun(
   // That it is its owner's own 重试 (`owner_retry`): the owner is there, so the system never tries it again by itself
   // (`scheduleAutoRetry`) — what bounds the attempts of one call across a manual 重试; and a told reply's whisper, told again.
   await t.query("update agent_runs set owner_retry = true, whisper_id = $2 where id = $1", [queued.run.id, failed.whisper_id]);
+  return queued;
+}
+
+/**
+ * THE verdict on the owner's 重试 of external run `failedId` — what `retryRun` queues and what `groupRuns` offers, from the same
+ * statements: its rows (`asksOf`), the sequences of them that still stand (`standingSeqs`: THE rule), and — EACH SEQ ALONE (S4R fix round
+ * 2, T2) — whether a later run of the Agent there asked it (`taken`, by its row: that seq is not retried here, its neighbours still are);
+ * then THE evaluator
+ * (`retryAsks`: the copy as the owner's act, `partition`). No rows (nothing recorded, an in-site run): `nothing_to_retry`.
+ * A sequence that is a call that once WAITED (a 留言's lineage, S4R fix round 2, T1) is decided by S4's claim alone (`lineageOf`: the
+ * seam's `claimForRetry` under the 重试's locks, its read-only `retryLineage` for `groupRuns`) — never by `taken`, which reasons about runs.
+ */
+async function externalRetry(
+  q: Queryable,
+  ownerId: string,
+  failedId: string,
+  standing: ExternalStanding,
+  lineageOf: (seqs: readonly number[]) => Promise<ReadonlyMap<number, boolean>>,
+): Promise<ReturnType<typeof retryAsks>> {
+  const asks = (await asksOf(q, [failedId])).get(failedId) ?? [];
+  if (asks.length === 0) return { refused: "nothing_to_retry" };
+  // Which of its ROWS still stand: THE rule (`callRefusedSql`) asked of each row's own message — never of the run's `call_seqs`.
+  const { rows: standingRows } = await q.query<{ seq: string; refused: boolean }>(
+    `select k.seq::text as seq, ${callRefusedSql("m", "p", "r.agent_id", "bh.caller_id")} as refused
+       from external_run_asks k
+       join agent_runs r on r.id = k.run_id
+       join messages m on m.conversation_id = k.conversation_id and m.seq = k.seq
+       join principals p on p.id = m.sender_id
+       left join agent_runs pr on p.kind = 'agent' and ${postingRun("m", "pr")}
+       cross join lateral (select ${behindMessageSql("p", "pr")} as caller_id) bh
+      where k.run_id = $1 and k.seq = any($2::bigint[])`,
+    [failedId, asks.map((a) => a.seq)],
+  );
+  const standingNow = new Set(standingRows.filter((r) => !r.refused).map((r) => Number(r.seq)));
+  // The calls that once waited: S4's claim decides each (T1).
+  const lineage = await lineageOf(asks.map((a) => a.seq).filter((s) => standingNow.has(s)));
+  const others = asks.map((a) => a.seq).filter((s) => !lineage.has(s));
+  // S3's rule, PER SEQ (S4R fix round 2, T2): a later run of the Agent there ASKED this one (a row of it that did not leave it as a 留言)
+  // — then it is that run's to answer, nothing of it to retry here. Its neighbours are decided alone: a call taken does not take the others.
+  const taken =
+    others.length === 0
+      ? new Set<number>()
+      : new Set(
+          (
+            await q.query<{ seq: string }>(
+              `select distinct k.seq::text as seq from agent_runs f
+                 join agent_runs x on x.agent_id = f.agent_id and x.conversation_id = f.conversation_id and x.purpose = 'reply' and x.id <> f.id
+                  and (x.created_at, x.id) > (f.created_at, f.id)
+                 join external_run_asks k on k.run_id = x.id and k.seq = any($2::bigint[])
+                where f.id = $1 and not exists (select 1 from external_run_asks_left l where l.run_id = k.run_id and l.seq = k.seq)`,
+              [failedId, others],
+            )
+          ).rows.map((r) => Number(r.seq)),
+        );
+  const eligible = new Set([...standingNow].filter((s) => lineage.get(s) ?? !taken.has(s)));
+  return retryAsks(ownerId, asks, eligible, false, standing);
+}
+
+/**
+ * `retryRun` for an external Agent's failed run (external Agents design §2.3, `owner_retry`), under the same locks, with `standing` its
+ * Agent's now: the failed run's rows COPIED as the owner's act (`externalRetry`: refused `nothing_to_retry` or `owner_only` as it says;
+ * a told reply or one nobody asked for is never an external Agent's). The new run asks exactly the copied sequences (`call_seqs`, the
+ * pins), keeps the failed run's identity (caller and lane — never made the owner's own as an in-site 重试), its history (`covers_seq`: a
+ * 重试 never reduces what the Agent is shown, a 重试 of a 重试 neither), and is linked to the chain's first run (`retry_of`: one chain,
+ * counted once, `externalChainNominal`). Held to the owner's minute in its lane (`overLaneLimit`): 429 `rate_limited`.
+ */
+async function retryExternal(
+  t: Tx,
+  ownerId: string,
+  conversationId: string,
+  agent: AgentRow,
+  standing: ExternalStanding,
+  failed: FailedRun,
+  covers: number,
+  config: RunLimits,
+): Promise<Announced> {
+  if (failed.whisper_id !== null || failed.origin_seq !== null) throw new AppError(409, "nothing_to_retry");
+  // S4R fix round 2, T1: each call of the run that once waited is CLAIMED by S4 (its lineage's current live row), per seq, before
+  // anything is queued; the run asks only what was claimed, and the calls with no lineage S3's rule lets through. Nothing claimed and
+  // nothing else: no run (the refusal rolls the claim back).
+  const seam = seamOf(config);
+  let claim: RetryClaim | null = null;
+  const verdict = await externalRetry(t, ownerId, failed.id, standing, async (seqs) => (claim = await seam.claimForRetry(t, failed.id, agent, standing, seqs)).eligible);
+  if ("refused" in verdict) throw new AppError(409, verdict.refused);
+  const caller = verdict.asks[0]!.caller;
+  if (await overLaneLimit(t, ownerId, caller.lane, config)) throw new AppError(429, "rate_limited");
+  const calls = verdict.asks.map((a) => a.seq);
+  const queued = await queueRun(t, agent, conversationId, covers, failed.triggered_by, caller, failed.asker_ids, calls, null);
+  await t.query("update agent_runs set owner_retry = true, retry_of = (select coalesce(f.retry_of, f.id) from agent_runs f where f.id = $2) where id = $1", [queued.run.id, failed.id]);
+  await writeAsks(t, queued.run.id, verdict.asks, "new");
+  await (claim as RetryClaim | null)?.bind(queued.run.id);
   return queued;
 }
 
@@ -2501,7 +3184,7 @@ export async function stopRun(
   // (A run that serves an errand is stopped by no one here: the 404 of a run that does not exist; its errand ends it, errands B4a.)
   const peek = (await t.query<{ agent_id: string }>("select agent_id from agent_runs where id = $1 and conversation_id = $2 and owner_id = $3 and purpose = 'reply' and errand_id is null", [runId, conversationId, ownerId])).rows[0];
   if (!peek) throw notFound();
-  const agent = await lockAgent(t, peek.agent_id, conversationId);
+  const agent = await lockAgent(t, peek.agent_id, conversationId, config.external?.standingSql);
   const { rows } = await t.query<{ status: RunStatus; covers: string | null }>(
     "select status, covers_seq::text as covers from agent_runs where id = $1 and conversation_id = $2 and owner_id = $3 and purpose = 'reply' for update",
     [runId, conversationId, ownerId],

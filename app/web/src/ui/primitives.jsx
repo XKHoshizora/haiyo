@@ -6,6 +6,7 @@ import { useStore } from "../data/store.jsx";
 import { avatarUrl } from "../api/routes.js";
 import { entity, isAgent, nameOf, ownerOf, otherMember } from "../state/selectors.js";
 import { ME } from "../data/identities.js";
+import { companyLine, externalOf } from "../data/viewmodel.js";
 import { useLayer } from "./layers.js";
 
 export const asset = (path) => `${import.meta.env.BASE_URL}${String(path).replace(/^\//, "")}`;
@@ -99,6 +100,25 @@ export function HeadCounts({ people, agents }) {
   );
 }
 
+/**
+ * An external Agent's mark 「外接 · {产品}」 as a tag (§3.5: everywhere it appears), by the one helper (data/viewmodel.js `externalOf`):
+ * `external` (a card's own) first, else what this page knows of Agent `id`. Nothing for an in-site Agent or a person. Where its processor is
+ * supplied (`processor`, null when unreadable), the company line beside the mark, the Agent named as this page names it (§8.3; fix round 1,
+ * finding 6) — bylines, the mention picker, rosters and member lists all say it through here.
+ */
+export function ExternalMark({ id = null, external = null }) {
+  const { state } = useStore();
+  const x = externalOf(state, id, external);
+  if (!x) return null;
+  const line = Object.hasOwn(x, "processor") ? companyLine(x, nameOf(state, id)) : null;
+  return (
+    <>
+      <Tag>{x.mark}</Tag>
+      {line && <span className="external-company muted">{line}</span>}
+    </>
+  );
+}
+
 export function IdentityLine({ id, showOwner = true, extra }) {
   const { state } = useStore();
   const agent = isAgent(state, id);
@@ -106,6 +126,7 @@ export function IdentityLine({ id, showOwner = true, extra }) {
     <span className="identity-line">
       <strong>{nameOf(state, id)}</strong>
       {agent && <Tag>Agent</Tag>}
+      {agent && <ExternalMark id={id} />}
       {agent && showOwner && <span className="owner">主人：{nameOf(state, ownerOf(state, id))}</span>}
       {extra}
     </span>

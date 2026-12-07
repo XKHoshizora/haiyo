@@ -1,0 +1,74 @@
+import type { Resolved } from "../../models/resolve.ts";
+import type { ExternalStanding, Form } from "./authority.ts";
+import type { Product } from "./kind.ts";
+
+/**
+ * External Agents (design 2026-12-01 revision 4, §3.2 The profile, §1 The seam, P2/P4/P6; task S1): the PROFILE an external Agent's
+ * run is planned with — what stands in for the model the site cannot see. The in-site plan reads its model only through these four
+ * fields (agents/context.ts `loadContext`, `buildContext`; prompt.ts `passageBudget`): its room (`contextTokens`), its output limit
+ * (`call.maxOutputTokens`), and whether it takes images and PDFs (`vision`, `pdf`). The external path calls the same plan
+ * (agents/port-impl.ts `planRun`) with this profile in the resolved model's place, at ratio 1; nothing after the plan that only a model
+ * needs (the ratio's key, admission's hold, the call) is made for it.
+ *
+ * ONE fixed profile, not per-run arithmetic: the product's real model and its room are unknown to the site. 64 000 tokens of room and
+ * 4 000 of output are revision 3's figures; a product whose experiment shows a smaller room gets a lower one. Group and social runs are
+ * then capped by `min(room, AGENT_GROUP_CONTEXT_TOKENS)` exactly as in-site, and the notes take `passageBudget` of it.
+ */
+export interface ExternalProfile {
+  contextTokens: number;
+  vision: boolean;
+  pdf: boolean;
+  /** Only the output limit: the plan reads nothing else of a model's call. */
+  call: Pick<Resolved["call"], "maxOutputTokens">;
+}
+
+/** The profile's room (§3.2). */
+export const PROFILE_CONTEXT_TOKENS = 64_000;
+/** The profile's output limit (§3.2). */
+export const PROFILE_OUTPUT_TOKENS = 4_000;
+
+/**
+ * Whether each product is shown images and PDFs (§3.2: "as its experiment showed, else false: shown by name, as for an in-site model
+ * without them"). No experiment has run yet (§10.1): every product is shown them by name until its experiment records otherwise here.
+ */
+const MEDIA: Readonly<Record<Product, { vision: boolean; pdf: boolean }>> = {
+  claude_code: { vision: false, pdf: false },
+  codex: { vision: false, pdf: false },
+  opencode: { vision: false, pdf: false },
+  antigravity: { vision: false, pdf: false },
+  deepseek_harness: { vision: false, pdf: false },
+  hermes: { vision: false, pdf: false },
+  dots: { vision: false, pdf: false },
+  grok: { vision: false, pdf: false },
+  muse: { vision: false, pdf: false },
+};
+
+/** The profile of `product`'s runs. */
+export function profileOf(product: Product): ExternalProfile {
+  const media = MEDIA[product];
+  return { contextTokens: PROFILE_CONTEXT_TOKENS, vision: media.vision, pdf: media.pdf, call: { maxOutputTokens: PROFILE_OUTPUT_TOKENS } };
+}
+
+/**
+ * Whether an external Agent's own reply may be offered `ask_agent` (errands: its owner's initiator). NOT IN THIS PASS (2026-12-07, review
+ * #17): an errand it started would next need ITS step — a turn answering the other side — and a lifted step is planned, snapshotted,
+ * guarded and routed on a site model's terms (port-impl.ts `stepPlan`, `stepSnapshot`, `stepChecks`); its external counterpart is not
+ * built. Offering the tool would start errands whose next turn nobody can write. So the tool is not offered: `agent_runs.may_ask` is
+ * stored false at an external run's admission, the endpoint lists no `ask_agent` and the envelope's passage names none. The errands' own
+ * code for an external party (E1: asks, `agent_lost`, 重试, the interjection's cancel) stands, tested, for when the step is built.
+ */
+export const EXTERNAL_MAY_ASK = false;
+
+/**
+ * THE forms (design §4.5's table; wiring 2026-12-08 "Form"): what an external Agent of a product, billed a way, is allowed to be — decided
+ * by the site from the product's experiment, keyed (product, billing), NEVER from what a connector reports. A pair not listed is not
+ * offered: creation refuses it and the web does not list it. Claude Code on a subscription is `owner_only` (experiment E1 showed tools
+ * unreachable and instruction files unloaded on launch; a restart beside a privileged personal session and a widened personal
+ * configuration were not run — an E1 addendum earns `full`). Key mode is not offered in this pass.
+ */
+export const FORMS: Readonly<Partial<Record<Product, Readonly<Partial<Record<ExternalStanding["billing"], Form>>>>>> = {
+  claude_code: { subscription: "owner_only" },
+};
+
+/** The form of a new external Agent of `product` billed `billing`; null: not offered. */
+export const formOf = (product: Product, billing: ExternalStanding["billing"]): Form | null => FORMS[product]?.[billing] ?? null;

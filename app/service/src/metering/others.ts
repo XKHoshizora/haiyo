@@ -11,9 +11,9 @@ import { costMicro } from "./prices.ts";
  *
  * One measure, "others' use today" (`othersUseToday`), read by admission, by every refusal at a call and by the owner's page: the
  * wallet charges settled today for replies of those lanes (their model points and their web searches alike), plus a nominal
- * `OWN_KEY_NOMINAL_MICRO` — counted, never charged — for each reply chain on the owner's own provider key admitted today (a chain:
- * an original call and its automatic retries; failed attempts too), so that an Agent on its owner's own key cannot be used by others
- * without bound.
+ * `OWN_KEY_NOMINAL_MICRO` — counted, never charged — for each reply chain of those lanes on the owner's own provider key (or an external
+ * Agent's on a key or a hosted vendor) admitted today (a chain: an original call and its automatic retries; failed attempts too), so that
+ * an Agent on its owner's own key cannot be used by others without bound (`countsNominalSql`, the one counting rule).
  *
  * Admission is the whole rule (`othersAdmissible`): under the owner's account lock a reply of those lanes is admitted while the
  * measure is below N, N as it is at that moment. Nothing is reserved against N: an admitted reply always finishes and settles, so a
@@ -28,6 +28,25 @@ const OTHERS_LANES: readonly OthersLane[] = ["others", "proactive"];
 /** What one reply chain on the owner's own provider key counts toward N: 6 points (the old 300 points over the old 50 answers). */
 export const OWN_KEY_NOMINAL_MICRO = 6n * MICRO_PER_POINT;
 
+/**
+ * THE counting rule (external Agents design 2026-12-01, §2.7 Counting, ruling F; S6, and S1's carried K3/K4) as SQL over the
+ * `agent_runs` row `r` (an alias, or a relation's name — "" for an unqualified one): whether that run's chain counts
+ * `OWN_KEY_NOMINAL_MICRO`: its `source` is `provider` (the owner's own provider key), or `external` with its billing persisted at
+ * admission `key` or `vendor` (agents/external/admit.ts `admitExternal`); one on the owner's subscription counts nothing. The run's
+ * authority never enters (the owner's 重试 of a visitor's key run counts; a released subscription item does not); the lanes are each
+ * reader's own filter (an external run is never `proactive`: admission refuses it).
+ * ONE predicate, never restated, for EVERY reader — the in-site ones (`othersUseToday`, so `othersReached` and `othersAdmissible`;
+ * `othersByPerson`; the per-asker share, errands/limits.ts) and external admission alike, and an external Agent's group chain budget
+ * (agents/external/authority.ts `externalChainNominal`) — so no two readers can disagree about a cap (S1, carried K3). For an owner with
+ * no external Agent the external half matches no row: an in-site Agent's numbers are as shipped.
+ * (Carried K4 — the provider's nominal counted in lane `others` only, §2.7 — would add `lane = 'others'` here; it changes shipped
+ * in-site numbers (a proactive reply on the owner's own key) and waits for the controller's ruling: S1 report.)
+ */
+export const countsNominalSql = (r: string): string => {
+  const c = r === "" ? "" : `${r}.`;
+  return `(${c}source = 'provider' or (${c}source = 'external' and ${c}billing in ('key', 'vendor')))`;
+};
+
 /** The owner's N in micro-points: the account's own, else the configuration's. */
 export async function othersLimitOf(q: Queryable, config: Pick<Config, "others">, ownerId: string): Promise<bigint> {
   const { rows } = await q.query<{ points: string | null }>("select others_points_micro::text as points from accounts where principal_id = $1", [ownerId]);
@@ -37,7 +56,8 @@ export async function othersLimitOf(q: Queryable, config: Pick<Config, "others">
 
 /**
  * Others' use of `ownerId`'s Agents in the site day `now` is in, in micro-points (the module's one measure): settled charges of their
- * replies of both lanes (or of `lane` alone) plus `OWN_KEY_NOMINAL_MICRO` for each chain of theirs on a provider's model admitted that day.
+ * replies of both lanes (or of `lane` alone) plus `OWN_KEY_NOMINAL_MICRO` for each chain of theirs admitted that day that the one counting
+ * rule counts (`countsNominalSql`).
  * No lock: under the caller's, or advisory.
  */
 export async function othersUseToday(q: Queryable, config: Pick<Config, "siteTimezone">, ownerId: string, now: Date, lane?: OthersLane): Promise<bigint> {
@@ -47,7 +67,7 @@ export async function othersUseToday(q: Queryable, config: Pick<Config, "siteTim
                where u.owner_id = $1 and u.created_at >= $2 and u.created_at < $3 and r.purpose = 'reply' and r.lane = any($4::text[]))
            + $5::bigint * (select count(distinct coalesce(r.retry_of, r.id))
                              from agent_runs r
-                            where r.owner_id = $1 and r.purpose = 'reply' and r.lane = any($4::text[]) and r.source = 'provider'
+                            where r.owner_id = $1 and r.purpose = 'reply' and r.lane = any($4::text[]) and ${countsNominalSql("r")}
                               and r.admitted_at >= $2 and r.admitted_at < $3))::text as n`,
     [ownerId, siteDayStart(now, config.siteTimezone, 0), nextSiteMidnight(now, config.siteTimezone), lane ? [lane] : OTHERS_LANES, OWN_KEY_NOMINAL_MICRO.toString()],
   );
@@ -95,7 +115,7 @@ export async function othersByPerson(q: Queryable, config: Pick<Config, "siteTim
        -- Each reply chain admitted today once, for the person whose call its latest attempt of today answers (listed even before
        -- anything of it is settled); its nominal count when an attempt of it was on the owner's own key.
        select distinct on (coalesce(r.retry_of, r.id)) r.caller_id,
-              bool_or(r.source = 'provider') over (partition by coalesce(r.retry_of, r.id)) as own_key
+              bool_or(${countsNominalSql("r")}) over (partition by coalesce(r.retry_of, r.id)) as own_key
          from agent_runs r
         where r.owner_id = $1 and r.purpose = 'reply' and r.lane = 'others' and r.admitted_at >= $2 and r.admitted_at < $3
         order by coalesce(r.retry_of, r.id), r.admitted_at desc, r.id desc),

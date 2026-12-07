@@ -1,0 +1,189 @@
+// THE PROGRAM (`bin/haiyo-connect.mjs --site <origin> --code <code>`): pair, name the machine (asked once), then stay connected — in plain
+// Chinese sentences that never carry a token or the code.
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { describe, it } from "node:test";
+import { main, type MainIo } from "../src/main.ts";
+import { KeyNotPrivate, type KeyStore, type StoredKey } from "../src/protocol/key.ts";
+import { pairingCheck } from "../src/protocol/pairing.ts";
+
+class MemoryStore implements KeyStore {
+  kept = new Map<string, StoredKey>();
+  private = true;
+  failSave = false;
+  canKeepPrivately(): boolean {
+    return this.private;
+  }
+  save(k: StoredKey): void {
+    if (this.failSave) throw new KeyNotPrivate("test");
+    this.kept.set(`${k.site} ${k.connectionId}`, k);
+  }
+  load(site: string): StoredKey[] {
+    return [...this.kept.values()].filter((k) => k.site === site);
+  }
+}
+
+async function site(state: Record<string, unknown>) {
+  const claims: Array<Record<string, string>> = [];
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      res.setHeader("content-type", "application/json");
+      if (req.url === "/api/connector/pair") {
+        const b = JSON.parse(body) as Record<string, string>;
+        claims.push(b);
+        return void res.end(JSON.stringify({ check: pairingCheck(b.code!, b.publicKey!) }));
+      }
+      res.end(JSON.stringify(state));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  return { origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, claims, close: () => server.close() };
+}
+
+function io(o: { answers?: string[]; connect?: MainIo["connect"] } = {}) {
+  const printed: string[] = [];
+  const asked: string[] = [];
+  const store = new MemoryStore();
+  const answers = [...(o.answers ?? [])];
+  const connects: Array<{ site: string; keys: StoredKey[] }> = [];
+  const value: MainIo = {
+    print: (l) => printed.push(l),
+    ask: async (q) => {
+      asked.push(q);
+      return answers.shift() ?? "";
+    },
+    store,
+    platform: "win32",
+    findClaude: () => ({ command: "C:\\fake\\claude.exe", args: [] }),
+    connect:
+      o.connect ??
+      (async (c) => {
+        connects.push({ site: c.site, keys: c.keys });
+        return 0;
+      }),
+    pollEveryMs: 1,
+  };
+  return { value, printed, asked, store, connects };
+}
+
+describe("haiyo-connect", () => {
+  it("pairs: asks the machine's name once, shows the six digits, waits for 确认, keeps the key, connects — never printing the code", async () => {
+    const s = await site({ state: "confirmed", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1 });
+    const t = io({ answers: ["  书房电脑  "] });
+    const code = await main(["--site", s.origin, "--code", "ABCD2345"], t.value);
+    assert.equal(code, 0);
+    assert.equal(t.asked.length, 1);
+    assert.equal(s.claims[0]!.machine, "书房电脑");
+    assert.equal(s.claims[0]!.os, "windows");
+    assert.deepEqual(s.claims[0]!.products, ["claude_code"]);
+    const digits = pairingCheck("ABCD2345", s.claims[0]!.publicKey!);
+    assert.ok(t.printed.some((l) => l.includes(digits)), "the digits shown");
+    const all = [...t.printed, ...t.asked].join("\n");
+    assert.ok(!all.includes("ABCD2345"), "the code is never printed");
+    assert.ok(!all.includes(s.claims[0]!.publicKey!));
+    assert.ok(!all.includes("书房电脑"), "the machine's name is not echoed");
+    assert.deepEqual(t.store.load(s.origin).map((k) => k.connectionId), ["20000000-0000-4000-8000-000000000001"]);
+    assert.deepEqual(t.connects.map((c) => c.site), [s.origin]);
+    s.close();
+  });
+
+  it("pairing a second Agent on this computer keeps the first: the new window connects only the new key; a code-free start connects both (review #5)", async () => {
+    const state = { state: "confirmed", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1 };
+    const s = await site(state);
+    const t = io({ answers: ["pc", "pc"] });
+    assert.equal(await main(["--site", s.origin, "--code", "ABCD2345"], t.value), 0);
+    // The second Agent: another code, another connection, a new key — the same site.
+    state.connectionId = "20000000-0000-4000-8000-000000000002";
+    assert.equal(await main(["--site", s.origin, "--code", "WXYZ6789"], t.value), 0);
+    s.close();
+    assert.deepEqual(t.connects.at(-1)!.keys.map((k) => k.connectionId), ["20000000-0000-4000-8000-000000000002"], "only the new key in the pairing window");
+    assert.equal(await main(["--site", s.origin], t.value), 0);
+    assert.deepEqual(t.connects.at(-1)!.keys.map((k) => k.connectionId), ["20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000002"]);
+  });
+
+  it("asks again for an empty or over-long name (60 characters, the site's own limit)", async () => {
+    const s = await site({ state: "confirmed", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1 });
+    const t = io({ answers: ["   ", "x".repeat(61), "ok"] });
+    assert.equal(await main(["--site", s.origin, "--code", "ABCD2345"], t.value), 0);
+    assert.equal(t.asked.length, 3);
+    assert.equal(s.claims[0]!.machine, "ok");
+    s.close();
+  });
+
+  it("a code the owner cancelled or that expired: a plain sentence with the next step, nothing kept", async () => {
+    for (const state of ["void", "expired"]) {
+      const s = await site({ state });
+      const t = io({ answers: ["pc"] });
+      assert.equal(await main(["--site", s.origin, "--code", "ABCD2345"], t.value), 1);
+      assert.match(t.printed.at(-1)!, /Haiyo/);
+      assert.ok(!t.printed.join("").includes("ABCD2345"));
+      assert.equal(t.store.kept.size, 0);
+      assert.equal(t.connects.length, 0);
+      s.close();
+    }
+  });
+
+  it("a malformed code or site is refused before anything is sent, without echoing it", async () => {
+    const t = io();
+    assert.equal(await main(["--site", "https://haiyo.org", "--code", "abc"], t.value), 2);
+    assert.equal(await main(["--site", "not a url", "--code", "ABCD2345"], t.value), 2);
+    assert.ok(!t.printed.join("").includes("ABCD2345") && !t.printed.join("").includes("abc"));
+    assert.equal(t.asked.length, 0);
+  });
+
+  it("without a code: connects with the key kept for that site; with none kept, says how to pair", async () => {
+    const t = io();
+    assert.equal(await main(["--site", "https://haiyo.org"], t.value), 1);
+    assert.match(t.printed.at(-1)!, /--code/);
+    t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
+    assert.equal(await main(["--site", "https://haiyo.org/"], t.value), 0);
+    assert.deepEqual(t.connects.map((c) => c.site), ["https://haiyo.org"]);
+    assert.equal(t.connects[0]!.keys.length, 1);
+  });
+
+  it("an invalid explicit --model is refused before pairing or connecting (never silently another paid model); omitted, the default (review #33)", async () => {
+    const t = io({ answers: ["pc"] });
+    t.store.save({ site: "https://haiyo.org", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1, privateKey: (await import("../src/protocol/key.ts")).newKey() });
+    for (const bad of ["opus 4", "x".repeat(65), "", "sonnet;rm"]) {
+      assert.equal(await main(["--site", "https://haiyo.org", "--code", "ABCD2345", "--model", bad], t.value), 2);
+      assert.equal(await main(["--site", "https://haiyo.org", "--model", bad], t.value), 2);
+    }
+    assert.equal(t.asked.length, 0, "nothing asked: no pairing begun");
+    assert.equal(t.connects.length, 0);
+    assert.match(t.printed.at(-1)!, /--model/);
+    assert.ok(!t.printed.join("").includes("sonnet;rm"), "the value is not echoed");
+    const models: string[] = [];
+    t.value.connect = async (c) => (models.push(c.model), 0);
+    assert.equal(await main(["--site", "https://haiyo.org", "--model", "opus"], t.value), 0);
+    assert.equal(await main(["--site", "https://haiyo.org"], t.value), 0);
+    assert.deepEqual(models, ["opus", "sonnet"]);
+  });
+
+  it("a key that cannot be kept privately: refused before the code is claimed (nothing bound on the site), or — failing at the save — not kept; plain lines with the next step (review #4)", async () => {
+    const s = await site({ state: "confirmed", connectionId: "20000000-0000-4000-8000-000000000001", generation: 1 });
+    const t = io({ answers: ["pc"] });
+    t.store.private = false;
+    assert.equal(await main(["--site", s.origin, "--code", "ABCD2345"], t.value), 1);
+    assert.equal(s.claims.length, 0, "never claimed");
+    assert.equal(t.asked.length, 0);
+    assert.match(t.printed.at(-1)!, /只有你/);
+    t.store.private = true;
+    t.store.failSave = true;
+    assert.equal(await main(["--site", s.origin, "--code", "ABCD2345"], t.value), 1);
+    assert.equal(t.store.kept.size, 0);
+    assert.equal(t.connects.length, 0);
+    assert.match(t.printed.at(-1)!, /连接 Agent/);
+    s.close();
+  });
+
+  it("without Claude Code installed: says so plainly, pairs nothing", async () => {
+    const t = io({ answers: ["pc"] });
+    t.value.findClaude = () => null;
+    assert.equal(await main(["--site", "https://haiyo.org", "--code", "ABCD2345"], t.value), 1);
+    assert.match(t.printed.at(-1)!, /Claude Code/);
+    assert.equal(t.asked.length, 0);
+  });
+});

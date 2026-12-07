@@ -8,10 +8,17 @@ import { searchedEntries } from "../data/model.js";
 import { isMyAgent, lookRevisionFor, nameOf } from "../state/selectors.js";
 import { blockBetween, disclosureText, myOwnAgentRows, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Reason, Tag } from "../ui/primitives.jsx";
+import { EXTERNAL_COPY, externalOf } from "../data/viewmodel.js";
 import { useAction } from "./useAction.js";
 import { openAgentChat } from "./AgentForm.jsx";
 import { daysLeft } from "./untilText.js";
 import { AgentLook } from "./LookPicture.jsx";
+
+/**
+ * An Agent's `external` as a card shows it (data/viewmodel.js `externalView`): the card answer's own (`external {product}`, its public
+ * profile), else what this page knows of the Agent; null for an in-site Agent.
+ */
+const externalOfCard = (state, agent) => externalOf(state, agent.id, agent.external);
 
 /** What stops me from adding this Agent, or "" when I can (the service decides the rest and says so). */
 export function whyNotAgent(state, agent) {
@@ -98,13 +105,22 @@ function WithLook({ agentId, name, said = 0, mine, children }) {
   );
 }
 
-/** An Agent as a member list shows it: its picture, its name and the Agent tag (what is under them is the caller's). */
-export function AgentFace({ id, name, children }) {
+/**
+ * An Agent as a member list shows it: its picture, its name and the Agent tag — and an external Agent's mark (`mark`, 「外接 · {产品}」: §3.5,
+ * everywhere it appears); what is under them is the caller's.
+ */
+export function AgentFace({ id, name, mark = null, children }) {
   return (
     <div className="agent-found-head">
       <Avatar id={id} size={48} name={name} />
       <div className="member-body">
         <strong>{name}</strong> <Tag>Agent</Tag>
+        {mark && (
+          <>
+            {" "}
+            <Tag>{mark}</Tag>
+          </>
+        )}
         {children}
       </div>
     </div>
@@ -152,6 +168,7 @@ export function AgentCard({ agent, onLive, onBusy, label }) {
 
   const reason = outcome ? "" : whyNotAgent(state, agent);
   const owner = agent.ownerName || state.people[agent.ownerId]?.name || "Agent 的主人";
+  const external = externalOfCard(state, agent);
   // Its look (形象, design 2026-12-07 §3): beside the rest, with 举报这张形象 (anyone but its owner sees a card); none: the card as before.
   const lookOf = (children) => (
     <WithLook agentId={agent.id} name={agent.displayName} said={agent.lookRevision} mine={agent.ownerId === state.account?.id}>
@@ -161,15 +178,17 @@ export function AgentCard({ agent, onLive, onBusy, label }) {
   if (cannot(agent) || !socialOn(state)) {
     return (
       <section className="agent-found" aria-label={label ?? agent.displayName}>
-        {lookOf(<AgentFace id={agent.id} name={agent.displayName} />)}
+        {lookOf(<AgentFace id={agent.id} name={agent.displayName} mark={external?.mark} />)}
       </section>
     );
   }
   const card = (
     <>
-      <AgentFace id={agent.id} name={agent.displayName}>
+      <AgentFace id={agent.id} name={agent.displayName} mark={external?.mark}>
         <p className="muted">@{agent.handle}</p>
         <p className="muted">主人：{owner}</p>
+        {/* An external Agent: who replies for it (§3.5, the card). */}
+        {external && <p className="muted">{EXTERNAL_COPY.repliedBy(owner, external.productLabel)}</p>}
         {agent.intro ? <p className="agent-found-intro">{agent.intro}</p> : null}
       </AgentFace>
       {/* The disclosure comes before any button (design §2: the request dialog says it). */}
@@ -194,6 +213,8 @@ export function AgentCard({ agent, onLive, onBusy, label }) {
 
 /** An Agent of a list (a search's, a person's): its face and its owner, one button that opens its card. `agent`: a profile as for the card. */
 export function AgentRow({ agent, onOpen }) {
+  const { state } = useStore();
+  const mark = externalOfCard(state, agent)?.mark ?? null;
   return (
     <li>
       <button type="button" className="member-open" onClick={() => onOpen(agent)}>
@@ -202,6 +223,7 @@ export function AgentRow({ agent, onOpen }) {
           <span className="identity-line">
             <strong>{agent.displayName}</strong>
             <Tag>Agent</Tag>
+            {mark && <Tag>{mark}</Tag>}
           </span>
           {agent.ownerName ? <span className="muted">主人：{agent.ownerName}</span> : null}
         </span>
@@ -260,7 +282,7 @@ export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive
           <AgentCard agent={shown} onLive={live} onBusy={onBusy} />
         ) : (
           <WithLook agentId={agentId} name={name} mine={mine}>
-            <AgentFace id={agentId} name={name} />
+            <AgentFace id={agentId} name={name} mark={state.agents?.[agentId]?.external?.mark} />
           </WithLook>
         )}
         {card === null && (

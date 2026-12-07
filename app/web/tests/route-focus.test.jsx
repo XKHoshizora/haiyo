@@ -147,12 +147,13 @@ describe("the tab's title follows the page", () => {
     render(<AuthRoot api={api} createLayer={() => ({ start() {}, stop() {}, onSignedOut: () => () => {} })}>{() => null}</AuthRoot>);
     // (The account screens load lazily: on a busy machine that takes longer than the default wait, as tests/auth-app.test.jsx says.)
     await screen.findByRole("heading", { name: "注册账号" }, { timeout: 5000 });
-    // (The title is set by an effect after the heading is there: waited for, not read in the same tick — seen late in the cloud, 2026-12-07.)
-    await waitFor(() => expect(document.title).toBe("注册账号 · Haiyo"));
+    // (The title and the focus are set by the screen's effects, which may run after its heading is found: waited for, not raced —
+    // W1 fix round 1, finding 10.)
+    await waitFor(() => expect(document.title).toBe("注册账号 · Haiyo"), { timeout: 5000 });
     fireEvent.click(screen.getByRole("link", { name: /去登录/ }));
     await screen.findByRole("heading", { name: "登录 Haiyo" }, { timeout: 5000 });
-    await waitFor(() => expect(document.title).toBe("登录 Haiyo"));
+    await waitFor(() => expect(document.title).toBe("登录 Haiyo"), { timeout: 5000 });
     // A change of screen puts the focus on its heading (the link that was pressed is gone with the old screen).
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "登录 Haiyo" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "登录 Haiyo" })), { timeout: 5000 });
   });
 });

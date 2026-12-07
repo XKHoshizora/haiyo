@@ -462,6 +462,17 @@ const webSearchSchema = z
     };
   });
 
+/** External Agents: the site switch (variable `EXTERNAL`; wiring 2026-12-08 "Switch"). */
+export interface ExternalSwitch {
+  /**
+   * Whether new pairings, new external Agents and connector sockets are accepted. Off (the default) refuses only those: where any
+   * external Agent already exists, its seam, hub and sweep still run (agents/external/wire.ts), so its runs end by their stored
+   * outcomes and its mark and company line stay.
+   */
+  enabled: boolean;
+}
+const externalSchema = z.strictObject({ enabled: z.boolean().default(false) });
+
 const imagesSchema = z.strictObject({
   enabled: z.boolean().default(false),
   model: z
@@ -1186,6 +1197,8 @@ const envSchema = z.object({
   TOOLS: jsonVariable(toolsSchema, toolsSchema.parse({})),
   /** JSON object of pictures in chat (see ImagesConfig); every field optional, unset or empty: all defaults (off, nothing priced). */
   IMAGES: jsonVariable(imagesSchema, imagesSchema.parse({})),
+  /** JSON object of the external Agents' switch (see ExternalSwitch); unset or empty: off. */
+  EXTERNAL: jsonVariable(externalSchema, externalSchema.parse({})),
   /** JSON object of what one owner's open holds may add up to (see HoldsConfig); unset or empty: the default. */
   HOLDS: jsonVariable(holdsSchema, holdsSchema.parse({})),
   /** JSON object of when an owner is reminded of the day's free allowance (see AllowanceConfig); unset or empty: the default. */
@@ -1473,6 +1486,8 @@ export interface Config {
   tools: ToolsConfig;
   /** Pictures in chat: the site switch, the one image model and its price, the fuse and the breaker. */
   images: ImagesConfig;
+  /** External Agents: whether new pairings, Agents and sockets are accepted (`EXTERNAL`). Not the seam (`WithExternal.external`). */
+  externalSwitch: ExternalSwitch;
   /** What one owner's open holds against a source may add up to. */
   holds: HoldsConfig;
   /** When an owner is reminded of the day's free allowance. */
@@ -1694,6 +1709,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     memory: e.MEMORY,
     tools: e.TOOLS,
     images: e.IMAGES,
+    externalSwitch: e.EXTERNAL,
     holds: e.HOLDS,
     allowance: e.ALLOWANCE,
     whispers: e.WHISPERS,

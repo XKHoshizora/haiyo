@@ -1,4 +1,5 @@
 import type { FastifyBaseLogger } from "fastify";
+import { canReply, parseStanding, standingKind, type WithExternal } from "../agents/external/authority.ts";
 import { calledLastMinute, lockAccounts, overLaneLimit } from "../agents/runs.ts";
 import { agentModelOf, lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
@@ -340,8 +341,18 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     }
 
     if (y.paused) return { state: "unavailable" };
-    const model = agentModelOf(y);
-    if (model === null || !(await modelUsable(t, config, { ownerId: y.owner_id, model }))) return { state: "unavailable" };
+    // External Agents, E1 (design P9, §4.5): an external target (its standing, read where the external seam is given) is asked while it can
+    // reply (`canReply`: bound), never by a model — and only in a form that takes incoming errands: `owner_only` (v1's Claude Code) answers
+    // its owner alone, and another owner's errand runs only under a standing its own (`standingKind`: `key`, `hosted`). Anything else is an
+    // Agent that cannot be asked: `unavailable` (step 3's, not stored), the line every such Agent gets.
+    const seam = (config as WithExternal).external;
+    const ext = seam === undefined ? null : parseStanding((await t.query<{ s: unknown }>(`select (${seam.standingSql("$1::uuid")}) as s`, [y.id])).rows[0]?.s);
+    if (ext !== null) {
+      if (!canReply({ model: null, external: ext }) || ext.form === "owner_only" || (cross && standingKind(ext) === null)) return { state: "unavailable" };
+    } else {
+      const model = agentModelOf(y);
+      if (model === null || !(await modelUsable(t, config, { ownerId: y.owner_id, model }))) return { state: "unavailable" };
+    }
 
     // The thread extended, locked here (S3): after both Agents' rows, before the accounts — the errand-then-account order a run's admission
     // holds (agents/port-impl.ts `begin`).
@@ -578,6 +589,30 @@ export function createAskTool(deps: AskToolDeps): AskTool {
 
 /** One life (§4): the reasons a person's `extended` / `held` carries to the tool (to-person.ts `SupplementReason`). */
 const PERSON_REASONS: ReadonlySet<string> = new Set(["staged", "posted", "unsent", "preview", "preparing"]);
+
+/**
+ * External Agents, E1 (design §4.4, S7; wiring EI-11): the errands' ask for an EXTERNAL run — what the run token's MCP `ask_agent` calls
+ * (mcp/server.ts `RunMcpDeps.ask`, `AskTool`'s shape), once it has claimed the run's one ask and found no earlier tool result (`not_now`
+ * is the handler's, before this). The run must be an external Agent's (`producer` `external`) and running (its token fenced by the
+ * handler); then it is the in-site tool exactly (`createAskTool`): a reply in the Agent's own conversation, lane `own`, called by its
+ * owner, with calls — so an Agent that answers its owner alone (`owner_only`) is still its owner's initiator. Anything else throws (the
+ * handler answers it as unusable).
+ */
+export function askFromRun(deps: AskToolDeps): AskTool {
+  return askOfExternalRun(deps.db, createAskTool(deps));
+}
+
+/**
+ * `ask` — THE errands' ask as the service built it (service.ts: its hooks, its continuation judge, its person arm) — for an external run's
+ * MCP `ask_agent` (app.ts hands it `deps.errands.ask`, so the external tool is the in-site tool itself, never a second one built apart).
+ */
+export function askOfExternalRun(db: Pick<AskToolDeps["db"], "query">, ask: AskTool): AskTool {
+  return async (run) => {
+    const { rows } = await db.query<{ producer: string; status: string }>("select producer, status from agent_runs where id = $1", [run.runId]);
+    if (rows[0]?.producer !== "external" || rows[0].status !== "running") throw new Error("errands: not an external asking run");
+    return ask(run);
+  };
+}
 
 /** A stored instruction as `storedAnswer` reads it. */
 interface StoredRow {

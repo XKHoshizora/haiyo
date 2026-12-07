@@ -30,9 +30,23 @@ function isPing(data: unknown): boolean {
  * and only for upgrades whose Origin is exactly the app's. Framing, masking, UTF-8 and the frame size cap
  * are enforced by `ws`: a violating frame gets a close frame (1002, 1007, 1009) and ends that socket only.
  */
-export async function registerWebSocketRoute(app: FastifyInstance, hub: Hub, tickets: TicketStore): Promise<void> {
+export interface OtherSocket {
+  /** Another route of this app that accepts an upgrade (the external Agents' connector socket: agents/external/socket.ts). */
+  path: string;
+  /** Its frame limit, larger than this route's: the plugin's one `maxPayload` becomes it, and `/api/ws` then enforces its own in its handler. */
+  maxPayload: number;
+}
+
+/** The byte length of a received message as `ws` hands it over. */
+function byteLength(data: unknown): number {
+  if (Buffer.isBuffer(data)) return data.length;
+  if (Array.isArray(data)) return (data as Buffer[]).reduce((n, b) => n + b.length, 0);
+  return data instanceof ArrayBuffer ? data.byteLength : 0;
+}
+
+export async function registerWebSocketRoute(app: FastifyInstance, hub: Hub, tickets: TicketStore, other?: OtherSocket): Promise<void> {
   await app.register(fastifyWebsocket, {
-    options: { maxPayload: MAX_FRAME_BYTES, perMessageDeflate: false },
+    options: { maxPayload: Math.max(MAX_FRAME_BYTES, other?.maxPayload ?? 0), perMessageDeflate: false },
     // Protocol errors reach this after `ws` has sent its close frame (the socket is CLOSING and ends by
     // itself); anything still open here failed in our own code and is cut off.
     errorHandler(err, socket, req) {
@@ -45,7 +59,7 @@ export async function registerWebSocketRoute(app: FastifyInstance, hub: Hub, tic
   // Otherwise the plugin would accept the handshake and close the socket at once, and a route registered
   // before the plugin would even answer the upgrade request with its JSON over the raw socket.
   app.addHook("onRequest", async (req) => {
-    if (req.ws && req.routeOptions.url !== WS_PATH) throw notFound();
+    if (req.ws && req.routeOptions.url !== WS_PATH && (other === undefined || req.routeOptions.url !== other.path)) throw notFound();
   });
 
   const fromApp = appOriginCheck(app.deps.config.appOrigin);
@@ -76,6 +90,8 @@ export async function registerWebSocketRoute(app: FastifyInstance, hub: Hub, tic
       // exception and take the process down, so nothing may.
       socket.on("message", (data, isBinary) => {
         try {
+          // (With another socket route on this app the plugin's limit is that route's: this one's own is enforced here, as `ws` did.)
+          if (other !== undefined && byteLength(data) > MAX_FRAME_BYTES) return hub.drop(conn, CLOSE_CODES.messageTooBig, "message_too_big");
           if (isBinary) return hub.drop(conn, CLOSE_CODES.unsupportedData, "binary_not_accepted");
           if (isPing(data)) hub.send(conn, { type: "pong" });
           // Every other inbound message is ignored.

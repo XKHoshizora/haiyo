@@ -17,7 +17,8 @@ import { appendSystem } from "../conversations/system.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { foundOf, lookupsOf, queriesOf, type Cite, type LookupFields, type MessageRef } from "../messages/lookups.ts";
-import { acknowledgementTxn, postingRun } from "../messages/read.ts";
+import { externalWire } from "../messages/principals.ts";
+import { acknowledgementTxn, postingRun, receiptTargetsOfRun, type ReceiptTarget } from "../messages/read.ts";
 import { capture, lockStored, pictureRef } from "../images/records.ts";
 import type { PictureNote } from "./tools/image.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
@@ -70,9 +71,10 @@ import type { ProactiveLevel, ReasoningLevel } from "../config.ts";
 
 /**
  * What `postAsAgent` returns for a reply it posted (or found already posted): the message, whether it was a repeat, and what the message
- * called for; an errand's turn also what its post did to the thread (`errand`, errands/engine.ts `postTurn`).
+ * called for; an errand's turn also what its post did to the thread (`errand`, errands/engine.ts `postTurn`); an external reply that
+ * answered released 留言 calls also `receiptsChanged` (S8, switch on), for callers to refresh each sender's copy after commit.
  */
-export type PostedReply = { message: StoredMessage; duplicate: boolean; triggered: Triggered; errand?: TurnPosted };
+export type PostedReply = { message: StoredMessage; duplicate: boolean; triggered: Triggered; errand?: TurnPosted; receiptsChanged?: ReceiptTarget[] };
 
 export type { RoutedPost } from "../errands/engine.ts";
 
@@ -482,6 +484,7 @@ export async function postAsAgent(
   // A run that has ended — another instance's recovery ended it while this one was still answering — is never posted;
   // nor is one its Agent's pause or delete interrupted, even once the Agent is resumed (runs.ts); nor a run of another
   // conversation's, here.
+  const extOn = externalWire() !== null;
   const run = await t.query<{
     status: string;
     interrupted: string | null;
@@ -497,9 +500,10 @@ export async function postAsAgent(
     errand_turn: number | null;
     errand_revision: number | null;
     errand_thread_seq: string | null;
+    producer?: "site" | "external";
   }>(
     `select status, interrupted, lane, caller_id, covers_seq::text as covers, whisper_id is not null as told, origin_seq is not null as origin, greets, confirms,
-            errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq
+            errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq${extOn ? ", producer" : ""}
        from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3`,
     [runId, agentId, conversationId],
   );
@@ -715,6 +719,8 @@ export async function postAsAgent(
   const triggered = own || social
     ? noneTriggered()
     : await triggerFromAgent(t, conversationId, message, agent, postedBy, config, () => askersHandedDown(t, runId, covered, message.seq));
+  const receiptsChanged = extOn && run.rows[0].producer === "external" ? await receiptTargetsOfRun(t, runId) : [];
+  const receiptField = receiptsChanged.length > 0 ? { receiptsChanged } : {};
   // An errand's turn (B7a): what its post does to the thread, in this transaction, after its message — at the cap the thread settles and
   // X's final report is queued (or owed); the caller hands what it queued to the errands' door after commit. The cap is the clamp's
   // (S0b, errands/basis.ts `effectiveTurns`: 1 a side until steps are built, whatever `turnsPerSide` says).
@@ -731,9 +737,9 @@ export async function postAsAgent(
       await t.query("update agent_runs set interrupted = null where id = $1 and interrupted = 'errand_ended'", [runId]);
       turn.ended = { ...turn.ended, running: turn.ended.running.filter((id) => id !== runId) };
     }
-    return { message, duplicate: false, triggered, errand: turn };
+    return { message, duplicate: false, triggered, errand: turn, ...receiptField };
   }
-  return { message, duplicate: false, triggered };
+  return { message, duplicate: false, triggered, ...receiptField };
 }
 
 /**

@@ -210,6 +210,8 @@ that sees images, and with none the owner writes by hand), `perOwnerDay` and `si
 and the whole site, may make an accounting day, 1–100 000 and 1–10 000 000, default 10 and 300), `timeoutMs` (one call,
 1 000–120 000, default 30 000), `maxOutputTokens` (100–8 000, default 1 000; an answer cut at it is a failure)),
 `MEMORY` (an Agent's memory tunings, JSON, every field optional; Memory calls, Configuration),
+`EXTERNAL` (external Agents' switch, JSON `{"enabled"}`, default off: while off no new pairing, external Agent or connector
+socket is accepted — where an external Agent already exists its runs still end by their stored outcomes; docs/design/2026-12-08-external-agents-wiring.md),
 `IMAGES` (pictures in chat, JSON, every field optional; Agents and runs, Pictures in chat: `enabled` (default false: no reply is
 offered `generate_image`, and no statement, prompt or wire differs from before the feature), `model` (the one site image model:
 `id`, `label`, `vendor`, `baseUrl` (https, with its version segment) and `apiKeyEnv` — configured exactly as a site model's are
@@ -1903,7 +1905,9 @@ their own reply as it ends (Agents and runs, One identity per reply). A running 
 instance is working on — another instance's during a deploy, or one left by a process that is gone — is released at
 once, exactly as recovery releases one (Agents and runs, Recovery): `failed`, `provider_unavailable`, retryable, its
 hold released at no charge (or, when its reply had been posted, `done` / `stopped` as its message says; `cancelled`
-when a pause had interrupted it); `run` is pushed. A run that has ended is left as it is. Idempotent. → 200
+when a pause had interrupted it); `run` is pushed. An external Agent's running reply (no worker of the site ever holds one) is not
+released as lost: it ends `stopped` under the end's locks, its product is told `run.cancel` with reason `stopped` on its socket, and an
+answer of it that arrives after the stop was asked is not posted (`run.stale`). A run that has ended is left as it is. Idempotent. → 200
 `{"ok": true}`. In a group: a run of one of your Agents in that group, while you are a current member of it (the other
 members are pushed its state: `null` once it is stopped, `"unavailable"` when it was released as `failed`); a run of another member's Agent, of another conversation, or
 an unknown id is the 404 of a run that does not exist, and a group you are not in that of a conversation that does not
@@ -1953,6 +1957,150 @@ notice (Agents and runs). History, search and unread counts are unchanged; two i
 was given (the old topic); a reply still queued is given the new topic, so one with nothing after the notice to answer
 ends `cancelled` with no error. The Agent's rolling summary of the conversation (Agents and runs, The rolling summary) is
 deleted in the same transaction: it was of the old topic. Limit: 30 per minute with the Agent writes.
+
+### External Agents' 留言
+
+An external Agent (external Agents design, 2026-12-01) whose run no act of its owner covers — someone else's call on a
+subscription, any call but the owner's own words in a reduced form — does not answer it automatically: the call is kept as a
+**留言** (`src/agents/external/waiting.ts`, migration 101). Nothing is refused for that and nothing costs anything: the owner is
+told at once by the site (a stored notice 「{发送者} 给 你的 {Agent} 留了言」, in a group 「{发送者} 在「{群名}」里找 你的 {Agent}」, and a
+content-free push — one notice per sender and Agent per 10 minutes, a later call after them is news again; past six pushed in an
+hour, 「{n} 人给 你的 {Agent} 留了言」, not pushed); the sender reads one neutral receipt, 「{Agent} 暂时不能自动回复，已告诉 {主人}。」,
+whatever the owner's device or billing; a call not released seven days after it arrived expires and its sender reads 「{主人} 7 天内
+没有处理这条留言，{Agent} 不会回复它了。」. Each call is kept on its own, with its own seven days, which nothing renews; what the list
+shows as one 留言 (a sender in a place) is the waiting calls grouped when the list is read, and a press names the calls by id. A
+release asks a sender's newest 20 calls of those named (the others are in the history the reply is shown). The far fuse: at 200
+waiting calls of one Agent a new call is refused `too_often` (the sender's ordinary refusal line) and the log says so
+(`external_waiting_fuse`); it holds back fresh calls only — a call accepted already (a reply's calls that may not run at its offer,
+calls that waited) is always kept, even past 200, since a 留言 is never lost. Every route here is owner only: anyone else, and an id
+that is no Agent, gets the 404 of an id that does not exist. An in-site Agent has no 留言. Limit: 60 a minute for the list, 60 for
+release and dismiss.
+
+#### `GET /api/agents/:id/waiting`
+
+*Session: required.* → 200 `{"form": "full" | "owner_only" | "unconfined" | null, "releasable": boolean, "formLine": string | null,
+"notice": string | null, "groups": [{"conversation": {"id", "type", "title"}, "sender": {"id", "displayName"} | null, "lane", "errand",
+"calls": [{"id", "seq", "text", "at", "expiresAt", "retry", "lane", "errand"}], "firstLine", "at", "retry"}]}`: the newest 20 groups
+of waiting calls, newest first, each group's calls by number. A group is a sender (who reads the receipt) in a conversation, whatever
+the calls' lanes or errand turns (each call says its own; the group's `lane` is its newest call's, `errand` whether any call is an
+errand's). `releasable` false (a reduced form, not connected, paused or deleted): 忽略 only; in a
+reduced form `formLine` is the 仅主人 line. `notice`: the Agent's newest notice while a call waits. `retry`: the reply a release made
+of this call did not answer it — it waits again under a new id (重试 is releasing it again). Whether a reply answered a call is what
+it durably left for that call, whatever way the reply ended: its reply message (a reply that ended without one, even `done`, did not
+answer: the call waits again and its sender keeps the neutral receipt); for an errand's report, its report written (or the report
+ending done). A call that once waited is answered by at most one reply: the owner's 重试 of a failed reply takes such a call only if
+it still waits (or is released and not yet replied to) and has not expired, whichever release or 重试 it passed through before.
+
+#### `POST /api/agents/:id/waiting/release`
+
+*Session: required.* Body: `{"calls": [id]}` (any number: the far fuse bounds what is kept, never a press) — 让它处理 sends one group's
+calls, 全部让它处理 every call shown: exactly
+those that still wait are answered (a call that arrived since is not named and stays waiting). The calls of one sender, place and
+errand turn make one reply of the Agent, with their own caller, lane and errand, recorded as the owner's act (`owner_release`). → 200
+`{"calls": [{"id", "outcome": "queued" | "pending" | "gone" | "expired", "runId"}]}` — `pending`: made once the Agent's reply in that
+conversation ends; `gone`: not waiting (released already — a second press of the same calls makes nothing —, ignored, expired, or
+waiting again under a new id after its reply did not post) or not this Agent's; `expired`: its seven days or its errand ended.
+409 `owner_only` in a reduced form (仅主人, unconfined: no 留言 is released, whatever is sent); 409 `agent_offline` while the Agent
+is not connected; 409 `agent_paused` / `agent_deleted`. For an in-site Agent: 200, every call `gone`, nothing else read.
+
+#### `POST /api/agents/:id/waiting/dismiss`
+
+*Session: required.* 忽略. Body as for release. → 200 `{"calls": [{"id", "outcome": "dismissed" | "gone" | "expired", "runId": null}]}`.
+Allowed in every form. The sender keeps the neutral receipt until the call's seven days are over, then reads the expiry line; an
+errand's call reads the errand's line 「这次托办已经结束，{Agent} 不会回复这条留言了。」 once its errand no longer listens, as every
+other unanswered call of that errand does — no receipt shows that the owner ignored a call. A 留言 never changes an errand's owed
+turns: what an errand does when its call to an external Agent waits, is released, ignored or expires is the errands' own.
+
+### Connecting an external Agent: pairing, the test turn, 断开
+
+Served only while external Agents are wired (`src/agents/external/wire.ts`: `EXTERNAL {"enabled": true}`, or any external Agent (a deleted
+one too) or live connection exists — then the seam, the hub and its sweep run too, see "External Agents: the wiring" below); on a site without
+them none of the routes of this section exists (the app's own 404; the owner's 留言 routes above are served always — an in-site Agent
+has none). `src/agents/external/pairing.ts` (`registerPairingRoutes`); shapes are
+`src/agents/external/contracts.ts`'s; migration 107 (`107_external_pairing_claims`) keeps what a code is bound to and what its claim
+said (`external_pairings.session_id`, `claimed_os`, `claimed_products`, `agent_id`, `connection_id`, `voided_at`) and adds the ask kind
+`owner_test`. While `EXTERNAL` is off, a new code, a claim, a 确认 and a new external Agent are refused (409 `external_off` with a
+`message` to show; the connector's claim: 404). A pairing code is never logged: the request log writes these paths with `[code]` in
+its place (`redactUrl`).
+
+#### `POST /api/external/pairings`
+`{agentId?}` (session; 30 a minute) → 201 `{code, expiresAt}`: 8 characters, 10 minutes, single use,
+bound to the owner AND this session; `agentId` pairs that external Agent of the owner's again.
+
+#### `GET /api/external/pairings/:code`
+(session; 60 a minute) → `{state: "open" | "claimed" | "confirmed" | "void" | "expired", claim:
+{machine, os, products, check} | null, connectionId}` — `check` the six digits the connector shows too.
+
+#### `POST /api/external/pairings/:code/confirm`
+`{check, contextChoice?}` (session; 30 a minute) → the view, `confirmed`, with the new
+`connectionId`. Binds, in one statement that also makes the connection, only for the code's owner and session, the claim whose check
+it is, neither void nor confirmed nor expired; a wrong check voids the code. Pairing an Agent again moves it onto the new connection and
+revokes the old one (unless another Agent is on it), its running runs cancelled. Every refusal of a code (another session or owner,
+unknown, expired, used, void, a wrong check) is the same 404 `not_found` with one `message`.
+
+#### `POST /api/connector/pair`
+`{code, publicKey, machine, os, products}` (no session; 60 a minute per client address, as sign-in's) → 200
+`{check}`. The first claim is final: the very same claim again is answered the same, any other voids the code for both sides.
+
+#### `POST /api/connector/pair/:code/status`
+`{nonce, sig}` (no session; 60 a minute per address) → `{state: "waiting"}`, `{state:
+"confirmed", connectionId, generation}`, `{state: "void"}` or `{state: "expired"}` — `sig` the claimed key's Ed25519 signature of
+`haiyo-pair-status\n{code}\n{nonce}`; anyone else is answered 404. Every refusal on the connector's side is the same 404 `not_found`.
+
+#### `POST /api/external/agents`
+`{connectionId, product, billing, namePart, name, intro?, field?, persona?}` (session; 30 a minute) → 201
+`{id, handle, name, intro, field, conversationId, createdAt, external: {product, billing, form, connectionId}}`: made by the same code as
+`POST /api/agents` (403 `agent_limit`, 409 `handle_taken`) on a live connection of the caller's (else 404), with no model and web
+search, proactive replies and whispers elsewhere off; its form is the site's for (product, billing) — a pair not offered is 409
+`not_offered` with a `message` (in this pass: Claude Code on a subscription, 仅主人).
+
+#### `POST /api/external/agents/:id/test`
+(session; 30 a minute) → 201 `{runId}`: the test turn, a run of the Agent's own conversation
+asked by the owner's act `owner_test` (at seq 0: it answers the connection, no message). 409 `not_connected` / `busy_run` (with a
+`message`), `agent_paused`, `agent_deleted`. Its answer is never posted nor returned.
+
+#### `GET /api/external/agents/:id/test/:runId`
+(session; 60 a minute) → `{state: "waiting" | "answered" | "failed", code}` (`code`: the
+run's failure, for the card's line).
+
+#### `POST /api/agents/:id/external/disconnect`
+(session; 30 a minute) → 204. 断开: the connection revoked (its generation raised) when it
+serves no other Agent, else this Agent alone detached; its tokens void; the hub told; then its queued and running runs cancelled. Again:
+204, nothing changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first.
+
+
+Nothing of a code, a key, a machine's name or an answer is logged by these routes.
+
+### External Agents: the wiring
+
+`src/agents/external/wire.ts` (design docs/design/2026-12-08-external-agents-wiring.md §2). At build the app reads one statement —
+is there any external Agent (deleted ones too: what they said is still read, with its company line and receipts), or any connection not revoked? — and is **wired** when `EXTERNAL.enabled` is true or one is: the seam is on the
+configuration (`config.external`: every Agent's standing is read with its row), the hub is built and, once the runs of the last start
+are recovered, started (its sweep first: offers past 60 s, leases past 45 s → `agent_lost`, runs past their stored deadline → their
+stored outcome; then every 30 s), a queued run is offered at once on its connection's live socket (`ExternalHub.wake`, where the
+in-site worker is woken), and the routes of this part exist: pairing and 断开 above, and the two below (the owner's 留言 routes are served either way). Not wired —
+the switch off and no external row — none of it: no statement names an external table, none of these routes exists, and
+`GET /api/models` has no `external`. Switched off while external Agents exist, the app stays wired and refuses only what is new: a
+pairing code, a claim, a 确认, an external Agent (409 `external_off`), and a connector's socket (closed 1013 before `hello`: the client
+keeps its key and tries again later) — so those Agents read 不在线 and their queued runs end by their stored outcomes, never silently.
+At close the hub stops first (sockets closed 1001, what was under way waited for), before the database.
+
+#### `GET /api/connector/ws`
+The connector's WebSocket (subprotocol `haiyo-connector.1`; `src/agents/external/socket.ts`): `hello {nonce, serverTime, minVersion}`,
+the client's `auth` signed by its connection's key, `ready`, then `run.offer` / `run.accept` / `heartbeat` / `run.result` /
+`run.failed` / `run.cancel`, each fenced by one statement. Frames up to 1 MiB (the envelope); `/api/ws` keeps its own 4096 bytes on the
+same app (1009). Closed 4401 (not this connection any more: 断开, paired again), 4409 (another window of the key took over), 4426
+(client below `minVersion`, 1.2.0), 1013 (the site's switch is off). A plain `GET` is 404.
+
+#### `POST /api/mcp/run`
+The run tools of ONE external run (`src/mcp/server.ts`): JSON-RPC 2.0 over HTTP, `Authorization: Bearer hyr_…` — the run's token,
+issued with its offer, good while that offer's run is running and no later than its deadline (else 401 `stale`). `tools/list` and
+`tools/call`: `read_more` (an earlier page of the conversation as the run may read it), `read_attachment` (a file the envelope named,
+by its ref) and, where the run may ask another Agent, `ask_agent`. 60 calls a minute per token (429 `rate_limited`); a run's own
+allowance of files and characters is its ledger's. Nothing of a call's content is logged.
+
+#### `GET /api/mcp/run`
+405 with `Allow: POST` (the endpoint is POST only; no server-sent stream).
 
 ### An Agent's memory
 

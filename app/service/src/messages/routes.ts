@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
-import { actOnTriggered, maybeTrigger, noneTriggered, type Triggered } from "../agents/runs.ts";
+import { actOnTriggered, afterWaiting, maybeTrigger, noneTriggered, type Triggered } from "../agents/runs.ts";
 import { toPersonBuilt } from "../errands/built.ts";
 import type { PostDeps } from "../errands/opening.ts";
 import { closePersonNow } from "../errands/person-close.ts";
@@ -158,7 +158,7 @@ export function registerMessageRoutes(app: FastifyInstance): void {
     if (!duplicate) conversations.publish({ messages: [message, ...triggered.notices], conversations: [] }, req.log);
     // (The message itself, published now, is rendered for its sender with what was refused: it is not pushed to them again.)
     const own = { ...triggered, refused: triggered.refused.filter((r) => !(r.conversationId === message.conversationId && r.seq === message.seq)) };
-    actOnTriggered(own, { announce: (run) => app.agentPort.announce(run), log: req.log, interrupt: (ids) => app.agentPort.interruptRuns(ids), tell: (told) => app.agentPort.actOnTold(told) });
+    actOnTriggered(own, { announce: (run) => app.agentPort.announce(run), log: req.log, interrupt: (ids) => app.agentPort.interruptRuns(ids), tell: (told) => app.agentPort.actOnTold(told), ...afterWaiting(app.deps.config) });
     // A person's message in a group may be answered unasked: the scheduler waits for people to stop, then has the latest
     // judged (agents/proactive/scheduler.ts); one that called an Agent cancels the wait instead. Without a judgement
     // model there is no scheduler.

@@ -3,7 +3,7 @@ import { lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { lockConversation } from "../conversations/store.ts";
-import { ERRAND_LINE_OTHER, ERRAND_LINES, renderNotice } from "../conversations/system.ts";
+import { discloseErrandReceived, ERRAND_LINE_OTHER, ERRAND_LINES, renderNotice, type ExternalNoticeMeta } from "../conversations/system.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { exactTs } from "../memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageBody, type MessageRow, type StoredMessage, type SystemEvent } from "../messages/model.ts";
@@ -198,8 +198,11 @@ async function messageOf(t: Tx, conversationId: string, d: DeliveryRow): Promise
         : d.kind === "vault"
           ? { event: "errand_vault", actorId: d.agent_id, errandId: d.errand_id, revision: d.n }
           : { event: "errand_line", actorId: d.agent_id, errandId: d.errand_id, code: await shownLine(t, d), n: d.n };
-  const text = (await noticeWithAskNames(t, event)) ?? (await renderNotice(t, conversationId, event));
-  return { message: await insertMessage(t, conversationId, d.agent_id, "system", { ...event, text }, txn, null) };
+  // With the names it was asked with: the sentence and, for B's card, the company lines and `system.external` (EI-6) — as appendSystem
+  // stores them; with none stored, system.ts renders it (its card lined by the same formatter's twin, with the names now).
+  const saved = await noticeDetailWithAskNames(t, event);
+  const { text, external } = saved ?? { text: await renderNotice(t, conversationId, event) };
+  return { message: await insertMessage(t, conversationId, d.agent_id, "system", { ...event, ...(external === undefined ? {} : { external }), text }, txn, null) };
 }
 
 // ---------- what the asking owner reads of an ending of access (fix round 5, item 1)
@@ -252,9 +255,29 @@ export async function storeAskNames(t: Queryable, errandId: string): Promise<voi
 /**
  * The text of an errand notice with the names its errand was asked with (`storeAskNames`) — conversations/system.ts's sentences
  * (`ERRAND_LINES`, the one table), an Agent deleted since named `某人` as system.ts does; null when the errand has no names stored (system.ts
- * renders it then, with the names now).
+ * renders it then, with the names now). B's card (`errand_received`) is lined as `noticeDetailWithAskNames` lines it, so this sentence is
+ * the card's whole text, switch on or off.
  */
-export async function noticeWithAskNames(t: Queryable, e: Extract<SystemEvent, { event: "errand" | "errand_received" | "errand_vault" | "errand_line" }>): Promise<string | null> {
+export async function noticeWithAskNames(t: Queryable, e: ErrandNoticeEvent): Promise<string | null> {
+  return (await noticeDetailWithAskNames(t, e))?.text ?? null;
+}
+
+type ErrandNoticeEvent = Extract<SystemEvent, { event: "errand" | "errand_received" | "errand_vault" | "errand_line" }>;
+
+/**
+ * `noticeWithAskNames` and what B's card says of an external initiator or recipient (EI-6, design §3.5 ruling I): its sentence through
+ * conversations/system.ts's ONE formatter `discloseErrandReceived`, with the names saved at the ask (a deleted Agent: no line), which also
+ * gives the card's `system.external`. With S8's switch off the formatter adds no statement and the text is the sentence alone.
+ */
+async function noticeDetailWithAskNames(t: Queryable, e: ErrandNoticeEvent): Promise<{ text: string; external?: ExternalNoticeMeta | ExternalNoticeMeta[] } | null> {
+  const asked = await askedSentence(t, e);
+  if (asked === null) return null;
+  if (e.event !== "errand_received") return { text: asked.sentence };
+  return discloseErrandReceived(t, e.errandId, asked.sentence, { x: asked.x, y: asked.y });
+}
+
+/** The sentence with the saved names, and X's and Y's as the card names them (null once deleted). Null when the errand has none stored. */
+async function askedSentence(t: Queryable, e: ErrandNoticeEvent): Promise<{ sentence: string; x: string | null; y: string | null } | null> {
   const { rows } = await t.query<{ a: string | null; b: string | null; x: string | null; y: string | null; x_gone: boolean; y_gone: boolean }>(
     `select e.owner_name as a, e.target_owner_name as b, e.initiator_name as x, e.target_name as y,
             exists (select 1 from agents d where d.principal_id = e.initiator_id and d.deleted_at is not null) as x_gone,
@@ -276,7 +299,11 @@ export async function noticeWithAskNames(t: Queryable, e: Extract<SystemEvent, {
             ? ERRAND_LINES[e.code]!
             : ERRAND_LINE_OTHER;
   const shown: Record<string, string> = { A: names.a, B: names.b!, X: names.x_gone ? "某人" : names.x!, Y: names.y_gone ? "某人" : names.y! };
-  return template.replace(/\{([ABXY])\}/g, (_, k: string) => shown[k]!);
+  return {
+    sentence: template.replace(/\{([ABXY])\}/g, (_, k: string) => shown[k]!),
+    x: names.x_gone ? null : names.x,
+    y: names.y_gone ? null : names.y,
+  };
 }
 
 /**

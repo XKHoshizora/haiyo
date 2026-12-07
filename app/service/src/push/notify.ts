@@ -202,6 +202,14 @@ export interface Notifier {
    */
   errandReceived(r: { conversationId: string; ownerId: string; seq: number }): void;
   /**
+   * External Agents (design 2026-12-01 §2.6, §8.3; task S4): a 留言 for the owner's external Agent was kept and its notice stored
+   * (agents/external/waiting.ts, which decided in the send's transaction that this one is pushed: one per sender and Agent per 10
+   * minutes, six per Agent an hour), after commit: the owner's phones are pushed `PUSH_BODY`, content-free like every push (never who,
+   * where or what: the stored notice says that), opening the Agent's own conversation (`c`) — present, re-checked after a probe (still
+   * wanted while a call of the Agent still waits), one at a time per phone and Agent. Never throws, never waits.
+   */
+  waitingLeft(n: { ownerId: string; agentId: string; noticeId: string }): void;
+  /**
    * The stop: stops listening, closes the sender (its retry waits end at once), waits at most `STOP_WAIT_MS` for what is
    * under way, and writes the last counters. Again: nothing more.
    */
@@ -453,6 +461,50 @@ const REQUEST_PUSH: PushKind<RequestTarget> = {
   },
 };
 
+/** A 留言's push: a phone of the Agent's owner, and the Agent's own conversation it opens. */
+type WaitingTarget = Phone & { agentId: string; conversationId: string };
+
+/**
+ * The phones a 留言's notice is pushed to: the Agent's owner's (a current member of the Agent's own conversation, which the push opens),
+ * whose session still lasts — while any call of the Agent still waits. A notice is of the Agent's inbox (migration 101, S4R), never of a
+ * group, which has no identity: it can never lose its target.
+ */
+async function waitingTargets(db: Db, n: { ownerId: string; agentId: string; noticeId: string }): Promise<WaitingTarget[]> {
+  const { rows } = await db.query<PhoneRow & { conversation_id: string }>(
+    `select distinct ${PHONE_COLUMNS}, ac.conversation_id
+       from agent_conversations ac
+       join memberships ms on ms.conversation_id = ac.conversation_id and ms.principal_id = $1 and ms.left_seq is null
+       join push_devices d on d.principal_id = $1
+       ${LASTING_SESSION}
+      where ac.agent_id = $2 and exists (select 1 from external_waiting c where c.agent_id = $2 and c.owner_id = $1 and c.state = 'waiting')
+      order by d.id`,
+    [n.ownerId, n.agentId],
+  );
+  return rows.map((r) => ({ ...phoneOf(r), agentId: n.agentId, conversationId: r.conversation_id }));
+}
+
+/**
+ * A 留言's push, one per phone and Agent at a time: its collapse id the Agent's own conversation (a later push of it replaces the earlier
+ * on the phone), its payload a message's (content-free, `c` that conversation). Still wanted after a probe while the phone is unchanged and
+ * a call of the Agent still waits.
+ */
+const WAITING_PUSH: PushKind<WaitingTarget> = {
+  key: (t) => `waiting:${t.agentId}`,
+  collapseId: (t) => t.conversationId,
+  payload: (t) => pushPayload(t.conversationId),
+  // A 留言's notice says nothing of anyone's words at any setting (migration 088's choice is about messages and requests): today's alert.
+  alert: async () => null,
+  withAlert: (t, alert) => pushPayload(t.conversationId, alert),
+  absorb() {},
+  async stillWanted(db, t) {
+    const { rowCount } = await db.query(
+      `select 1 from push_devices d where ${unchangedPhone(1)} and exists (select 1 from external_waiting c where c.agent_id = $5 and c.state = 'waiting')`,
+      [...phoneParams(t), t.agentId],
+    );
+    return (rowCount ?? 0) > 0;
+  },
+};
+
 /**
  * Pushes to phones (README "Push notifications"). Listens to every stored message (after its commit, as the hub does) and,
  * for those that count (`countsForPush`), pushes each target phone (`messageTargets`) unless its own session is present: it has an
@@ -635,6 +687,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
 
   const pushMessages = pushesOf(MESSAGE_PUSH);
   const pushRequests = pushesOf(REQUEST_PUSH);
+  const pushWaiting = pushesOf(WAITING_PUSH);
   /**
    * Runs a job on its own (`idle` and the stop wait for it), and gives it back. A job never rejects: `pushesOf` and the sweep
    * catch every failure.
@@ -802,6 +855,10 @@ export function createNotifier(deps: NotifierDeps): Notifier {
     errandReceived(r) {
       if (apns === null || closed || deps.errandsEnabled === false) return;
       start(pushErrand(apns, r));
+    },
+    waitingLeft(n) {
+      if (apns === null || closed) return;
+      start(pushWaiting(apns, () => waitingTargets(db, n)));
     },
     close() {
       closing ??= stop();

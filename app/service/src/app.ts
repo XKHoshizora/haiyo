@@ -47,8 +47,15 @@ import { deepseekEngine, exaEngine, type WebEngine } from "./agents/tools/web/en
 import { fuseMicroUsd, sweepSearchDays } from "./agents/tools/web/hold.ts";
 import { decideProactive } from "./agents/proactive/decide.ts";
 import { createProactiveScheduler, type ProactiveScheduler } from "./agents/proactive/scheduler.ts";
-import { actOnTriggered } from "./agents/runs.ts";
+import { actOnTriggered, afterWaiting } from "./agents/runs.ts";
 import { registerRunRoutes } from "./agents/run-routes.ts";
+import type { WithExternal } from "./agents/external/authority.ts";
+import { registerPairingRoutes } from "./agents/external/pairing.ts";
+import { profileOf } from "./agents/external/profile.ts";
+import { registerExternalRoutes } from "./agents/external/routes.ts";
+import { CONNECTOR_MIN_VERSION, CONNECTOR_WS_PATH, MAX_CONNECTOR_FRAME, registerConnectorSocket } from "./agents/external/socket.ts";
+import { buildExternal, externalWanted } from "./agents/external/wire.ts";
+import { registerRunMcp, RUN_MCP_CALLS_PER_MINUTE } from "./mcp/server.ts";
 import { registerAgentRoutes } from "./agents/routes.ts";
 import { registerMemoryRoutes } from "./memory/routes.ts";
 import { createAgentWorker, SHUTDOWN_GRACE_MS, within, type AgentWorker } from "./agents/runtime/worker.ts";
@@ -62,6 +69,7 @@ import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./provider
 import { registerProviderRoutes } from "./providers/routes.ts";
 import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
+import { askOfExternalRun } from "./errands/ask.ts";
 import { BUILT, type Built } from "./errands/basis.ts";
 import { registerErrandRoutes } from "./errands/routes.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "./errands/seams.ts";
@@ -408,11 +416,17 @@ export function redactQuery(url: string): string {
  * attachment's name (user content) in its path, so it is logged as its pattern. (Every other route with a path parameter has an
  * id or a number there: tests/logging.test.ts.)
  */
+/** The routes whose path carries a pairing code (agents/external/pairing.ts), and the code's segment in a path of theirs. */
+const PAIRING_CODE_ROUTES = /^\/api\/(external\/pairings|connector\/pair)\/:code(\/|$)/;
+const PAIRING_CODE_PATH = /^(\/api\/(?:external\/pairings|connector\/pair))\/[^/?]+/;
+
 export function redactUrl(url: string, route?: string): string {
   const redacted = redactQuery(url);
   // The route is known: its last segment is the name (the attachments route) or the client's retry key (the sender's lookup,
   // multiattach step 0), however the rest of the path was written.
   const last = route === "/api/attachments/:id/:name" ? "[name]" : route === "/api/conversations/:id/sent/:clientTxn" ? "[key]" : null;
+  // A pairing code (external Agents: the owner's and the connector's routes) is a secret for its ten minutes: never in the log.
+  if (route !== undefined && PAIRING_CODE_ROUTES.test(route)) return redacted.replace(PAIRING_CODE_PATH, "$1/[code]");
   if (last !== null) {
     const q = redacted.indexOf("?");
     const path = q < 0 ? redacted : redacted.slice(0, q);
@@ -422,6 +436,7 @@ export function redactUrl(url: string, route?: string): string {
   // (Any other path under the attachments prefix, or under the lookup's — a 404 — by its pattern: never a name, never a retry key.)
   // A signed avatar link (push/avatar-link.ts), whatever follows its prefix, as its prefix alone: never a signature, nor whose picture.
   return redacted
+    .replace(PAIRING_CODE_PATH, "$1/[code]")
     .replace(/^(\/api\/attachments\/[^/?]+)\/[^?]*/, "$1/[name]")
     .replace(/^(\/api\/conversations\/[^/?]+\/sent)\/[^?]*/, "$1/[key]")
     .replace(/^\/api\/push\/avatar\/[^?]*/i, "/api/push/avatar/[link]");
@@ -440,18 +455,27 @@ const logSerializers = {
 
 export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOptions = {}): Promise<FastifyInstance> {
   applyConnectTuning(); // before any outbound call (net-tuning.ts)
-  const config = overrides.config ?? loadConfig();
+  const loaded = overrides.config ?? loadConfig();
+  const ownsDb = overrides.db === undefined;
+  const db = overrides.db ?? createDb(loaded.databaseUrl, { statementTimeoutMs: loaded.dbStatementTimeoutMs, acquireTimeoutMs: loaded.dbAcquireTimeoutMs });
+  // External Agents (agents/external/wire.ts): wanted while `EXTERNAL.enabled`, or while any external row exists (off then refuses only
+  // new pairings, Agents and sockets). Wanted: the seam is on the configuration from here on (`config.external`), and the hub, the
+  // connector's socket, the pairing routes and the run tools' endpoint are built below. Not wanted: none of it — one statement was read.
+  const external = (await externalWanted(db, loaded).catch(async (err: unknown) => {
+    if (ownsDb) await db.close().catch(() => {});
+    throw err;
+  }))
+    ? buildExternal({ db })
+    : null;
+  const config: Config & WithExternal = external ? { ...loaded, external: external.seam } : loaded;
   // The longest note a model may write is a number of the configuration that a pure function (`modelNote`) reads.
   setModelEntryMax(config.memory.modelEntryMax);
-  const ownsDb = overrides.db === undefined;
   const insecureLocal = options.allowInsecureLocal === true ? { allowInsecureLocal: true } : {};
   // One count of the calls to providers and site models in flight, for every guard the app builds.
   const providerCalls = createSlots(config.providerMaxConcurrentCalls);
   const deps: Deps = {
     config,
-    db:
-      overrides.db ??
-      createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs }),
+    db,
     blobs: overrides.blobs ?? createBlobStore(config),
     social: overrides.social ?? createSocialEvents(),
     conversations: overrides.conversations ?? createConversationEvents(),
@@ -619,7 +643,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
 
   // First among the routes: it registers the WebSocket plugin, whose route wrapper must see every route
   // (an upgrade request to any other route is then refused instead of answered over the raw socket).
-  await registerSync(app, { heartbeat: options.heartbeat !== false });
+  await registerSync(app, { heartbeat: options.heartbeat !== false, ...(external ? { otherSocket: { path: CONNECTOR_WS_PATH, maxPayload: MAX_CONNECTOR_FRAME } } : {}) });
 
   // Pushes to phones (src/push/): every stored message, after commit, as the hub hears of it, and a request newly waiting for
   // someone's answer (the friend-request and Agent-add routes call `app.push.requestWaiting` after their commit); the hub says
@@ -682,7 +706,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             // the port. Both exist before any message is noted, so before any debounce can end and call this.
             act: (_conversationId, triggered) => {
               if (triggered.notices.length > 0) deps.conversations.publish({ messages: triggered.notices, conversations: [] }, app.log);
-              actOnTriggered(triggered, { announce: (run) => agentPort.announce(run), log: app.log, interrupt: (ids) => agentPort.interruptRuns(ids), tell: (told) => agentPort.actOnTold(told) });
+              actOnTriggered(triggered, { announce: (run) => agentPort.announce(run), log: app.log, interrupt: (ids) => agentPort.interruptRuns(ids), tell: (told) => agentPort.actOnTold(told), ...afterWaiting(config) });
             },
             delayMs: proactiveAsked.delayMs ?? config.proactive.debounceMs,
             perGroupHour: config.proactive.perGroupHour,
@@ -767,7 +791,20 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     log: app.log,
     tools: config.tools,
   });
-  agentPort.onQueued(() => agentWorker.wake());
+  // External Agents, step two (wire.ts): the hub around this port, the seam's pushes (the owner's notice of a 留言; a receipt that
+  // changed, to its reader alone), the wire. A queued run wakes the hub as it wakes the worker: offered now, not at the next sweep.
+  const externalHub =
+    external?.bind({
+      config,
+      port: agentPort,
+      log: app.log,
+      push: { waitingLeft: (notice) => push.waitingLeft(notice), receipt: (r) => app.realtime.pushRefused(r.conversationId, r.readerId, r.seq) },
+    }) ?? null;
+  agentPort.onQueued(() => {
+    agentWorker.wake();
+    externalHub?.wake();
+  });
+  if (external) app.addHook("onClose", async () => external.stop());
   app.decorate("agentPort", agentPort);
   app.decorate("agentWorker", agentWorker);
   // Agent social's background worker: a handle that does nothing in Step 0 (lane A fills it in, A8b in ring 1a).
@@ -856,6 +893,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     agentPort.ledger = pictures;
     const recovered = await recoverRuns(deps.db, config, app.log, undefined, deps.built, pictures, deps.blobs);
     if (recovered > 0) app.log.info({ recovered }, "agent runs left running by the previous start were recovered");
+    // External Agents: the sweep first (stored outcomes before any offer: a restart changes none), then every 30 s (hub.ts `start`).
+    await externalHub?.start();
     if (pictures) await reconcilePictures(deps, app.log).catch((err: unknown) => app.log.warn({ code: (err as { code?: string }).code }, "pictures: the reconciliation at start failed; the stale-run sweep runs it again"));
     if (errandsSweepsItself) sweepErrands();
     // Conversations with replies nobody has reviewed yet, and groups with flags nobody has acted on (a restart delays a review, never loses it), wait for their quiet again.
@@ -943,6 +982,26 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     ]);
   });
   registerRunRoutes(app, { readLimit: ownReads });
+  // External Agents (wiring 2026-12-08 §2). The owner's 留言 (S4) are served always, as before the wiring: without the seam every
+  // Agent is in-site and has none (an empty list to its owner, the 404 of a thing that does not exist to anyone else). The rest only
+  // with this app's hub: the connector's socket (refused 1013 while the switch is off: a client tries again later), pairing, creation,
+  // the test turn and 断开, and the run tools' endpoint (60 calls a minute per token, design §5.1).
+  registerExternalRoutes(app);
+  if (externalHub) {
+    registerConnectorSocket(app, { db: deps.db, hub: externalHub, log: app.log, minVersion: CONNECTOR_MIN_VERSION, accepts: () => config.externalSwitch.enabled });
+    registerPairingRoutes(app, { hub: externalHub });
+    registerRunMcp(app, {
+      db: deps.db,
+      blobs: deps.blobs,
+      log: app.log,
+      readMore: agentPort.readMore(),
+      // The errands' own ask, for an external run (errands/ask.ts `askOfExternalRun`). Reached only by a run stored `may_ask` — none in
+      // this pass (profile.ts `EXTERNAL_MAY_ASK`): the endpoint lists `ask_agent` to no run, and answers a call of it as not offered.
+      ask: askOfExternalRun(deps.db, (run) => deps.errands.ask(run)),
+      profile: profileOf,
+      perMinute: Math.max(1, Math.round(RUN_MCP_CALLS_PER_MINUTE * config.rateLimitScale)),
+    });
+  }
   registerPushRoutes(app);
   registerProviderRoutes(app, { allowInsecureLocal: options.allowInsecureLocal === true, readLimit: ownReads });
   registerModelRoutes(app);

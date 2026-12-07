@@ -1,0 +1,5 @@
+{
+  "extends": "../service/tsconfig.json",
+  "compilerOptions": { "noEmit": true },
+  "include": ["../service/src", "tests/contracts.check.ts"]
+}

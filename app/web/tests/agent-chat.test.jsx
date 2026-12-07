@@ -2297,7 +2297,8 @@ describe("Agents in a group (batch 2C)", () => {
     expect(muted[0].classList.contains("run-status")).toBe(false);
     expect(within(muted[0]).queryByRole("button")).toBeNull();
     await click(within(line).getByRole("button", { name: "重试" }));
-    expect(api.retryRun).toHaveBeenCalledWith(G1, R1);
+    // (The line names its Agent: the retry does too — external Agents wiring EI-8.)
+    expect(api.retryRun).toHaveBeenCalledWith(G1, R1, AG1);
     expect(statusLines()).toHaveLength(0);
     expect(replyingRows()).toHaveLength(1);
     await push(transport, groupRun(AG1, { run: runOf(R2, "failed", { error: "rate_limited", retryable: true }) }));

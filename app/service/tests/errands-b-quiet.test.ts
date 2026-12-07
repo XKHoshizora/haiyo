@@ -276,6 +276,26 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   ],
   [" and r.status = ? and ($2::boolean or r.errand_id is null) returning", " and r.status = ? returning", "fix round 4, item 7: an errand run the cleanup did not look for is left queued"],
   [
+    "(r.source = ? or (r.source = ? and r.billing in (?, ?)))",
+    "r.source = ?",
+    "external Agents S1 (carried K3): others' use today reads THE one counting predicate (metering/others.ts countsNominalSql) — a provider's chain, or an external one on a key or a vendor",
+  ],
+  [
+    " q.purpose = ? and q.producer = ? and",
+    " q.purpose = ? and",
+    "external Agents S1: the claim never takes an external Agent's run (agent_runs.producer, migration 103) — its product produces the reply",
+  ],
+  [
+    "x.status = ? and x.producer = ?) < $1",
+    "x.status = ?) < $1",
+    "external Agents S1 fix round 1 (I8): the claim's count of the owner's running runs is of site runs — an external run running takes its product's slot, none of the site's",
+  ],
+  [
+    "x.lane <> ? and x.producer = ?) < $2",
+    "x.lane <> ?) < $2",
+    "external Agents S1 fix round 1 (I8): the same for the count of the owner's running runs for others",
+  ],
+  [
     "admitted_at = $8, route = $9 where id = $1",
     "admitted_at = $8 where id = $1",
     "provider protocols T4 fix round 2: the admission's update also records the route the run is called on (metering/admit.ts `admitRun`, agent_runs.route) — no statement more, no lock more",

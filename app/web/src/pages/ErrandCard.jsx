@@ -43,7 +43,8 @@ import { personIsOpen } from "../state/questionOpen.js";
 import { Check, ChevronRight, Info, Lock, X } from "../icons.js";
 import { isMyAgent, nameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
-import { Avatar, Btn, IconBtn, TextLink } from "../ui/primitives.jsx";
+import { Avatar, Btn, ExternalMark, IconBtn, TextLink } from "../ui/primitives.jsx";
+import { cardExternalFor, companyLine, externalOf } from "../data/viewmodel.js";
 import { VAULTED } from "./ShownNotes.jsx";
 import { Dots, useDecision } from "./AgentChatBits.jsx";
 
@@ -139,9 +140,10 @@ export function ThreadLink({ conversationId, children = VIEW_THREAD, more = fals
 /**
  * The head of an errand's card (design A): a picture — an Agent's avatar, or `icon` — then two lines; `title`: the hover text of the lines
  * (A's card: the recipient's @handle, which is not on the card's face). `wrap`: the lines wrap (a sentence) rather than end in an ellipsis
- * (a name). `hidden`: the head is said elsewhere to a screen reader (B's card: the whole sentence).
+ * (a name). `hidden`: the head is said elsewhere to a screen reader (B's card: the whole sentence). `external`: the Agent named, when it is
+ * external — its mark beside the lines (§3.5, by the one helper `ExternalMark`; W1 carried K1).
  */
-export function ErrandHead({ agentId = null, name = "", icon = null, line1, line2 = null, title, wrap = false, hidden = false }) {
+export function ErrandHead({ agentId = null, name = "", icon = null, line1, line2 = null, title, wrap = false, hidden = false, external = null }) {
   return (
     <div className={`errand-head${wrap ? " errand-head-wrap" : ""}`} aria-hidden={hidden ? "true" : undefined}>
       {icon ? (
@@ -157,6 +159,11 @@ export function ErrandHead({ agentId = null, name = "", icon = null, line1, line
         <strong className="errand-who-1">{line1}</strong>
         {line2 && <span className="errand-who-2">{line2}</span>}
       </div>
+      {external && (
+        <span className="errand-mark">
+          <ExternalMark external={external} />
+        </span>
+      )}
     </div>
   );
 }
@@ -396,10 +403,18 @@ export function ErrandCard({ msg, conv }) {
   // Y as A may find Y now, or else by the name stored with the errand (`targetName`); with neither, nothing to name: not drawn.
   if (!drawn) return null;
   const names = cardNames(state, conv, card);
+  const targetId = typeof card.target?.id === "string" ? card.target.id : null;
+  const ownId = typeof conv.agentId === "string" ? conv.agentId : null;
+  // External disclosure (§3.5; W1 carried K1; W1/W2 finishing, D / #2): Y's mark stands beside Y only when Y is external; the card's
+  // supplied `external` ({agentId, product, processor}) is attributed to Y when it names Y, or to X (this conversation's own Agent) when
+  // it names X — never attributed to an in-site recipient and never dropped when X is external.
+  const yExternal = cardExternalFor(card.external, targetId, ownId);
+  const ownExternal = !yExternal && ownId !== null ? cardExternalFor(card.external, ownId) : null;
+  const targetExternal = externalOf(state, targetId, card.target?.external ?? yExternal);
+  const company = yExternal ? companyLine(yExternal, names.y) : ownExternal ? companyLine(ownExternal, names.x || "Agent") : null;
   const notes = notesOf(card);
   const vaultCount = notes.filter((n) => n.vault).length;
   const memoryCount = notes.length - vaultCount;
-  const targetId = typeof card.target?.id === "string" ? card.target.id : null;
   const mineY = (targetId !== null && isMyAgent(state, targetId)) || (typeof card.target?.ownerId === "string" && card.target.ownerId === state.account?.id);
   // A friend asked (an errand to a person, R2-4): named 托办 · {P} @handle, its head 发给 {P} / @handle · 好友 (the handle in visible text:
   // two friends of one name told apart on a phone too); everything else as an Agent's card. With no `target` at all (the recipient no
@@ -558,7 +573,9 @@ export function ErrandCard({ msg, conv }) {
           line1={cardTo(names)}
           line2={person ? personWhose(names) : card.target ? cardWhose(names, mineY) : null}
           title={names.yHandle ? `@${names.yHandle}` : undefined}
+          external={targetExternal?.product ? { product: targetExternal.product } : null}
         />
+        {company && <p className="muted errand-company">{company}</p>}
         {card.state === "drafting" && (
           <p className="errand-drafting">
             <Dots />

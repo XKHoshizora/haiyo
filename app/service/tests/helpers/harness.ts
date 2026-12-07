@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach } from "vitest";
 import { buildApp, type BuildOptions, type Deps } from "../../src/app.ts";
 import { loadConfig, type Config } from "../../src/config.ts";
 import { createDb, type Db } from "../../src/db.ts";
+import { externalRowsExist } from "../../src/agents/external/wire.ts";
 import { settled as memoryCountsSettled } from "../../src/memory/stats.ts";
 import { testDatabaseUrl } from "./env.ts";
 
@@ -94,8 +95,12 @@ async function tablesChildrenFirst(c: Pick<Db, "query">): Promise<string[]> {
   return out;
 }
 
-/** Tables the clean-up never deletes from itself: their rows go by the stated cascade of a parent it deletes (R2S D5). */
-const BY_CASCADE: ReadonlySet<string> = new Set(["errand_obligations"]);
+/**
+ * Tables the clean-up never deletes from itself: their rows go by the stated cascade of a parent it deletes (R2S D5). The external
+ * Agents' three (migration 100) are refused their own DELETE as well — a row of `external_run_asks` goes only with its run, one of
+ * `external_run_asks_left` only with that row, one of `external_deferred_asks` only with its call — and go by those cascades.
+ */
+const BY_CASCADE: ReadonlySet<string> = new Set(["errand_obligations", "external_run_asks", "external_run_asks_left", "external_deferred_asks"]);
 
 /**
  * Insert-only tables (migration 092: the back office's audit and its checkpoints) and the trigger that refuses every update, delete and
@@ -329,6 +334,9 @@ export function useApp(
     database = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
     // (I3's flip: a file's `errandsBuilt` is the whole app's world — the app's `built` too, which the social routes' endings and recovery
     // read — unless the file gives `built` itself; one built for the errands and another for the routes would end nothing either way.)
+    // External Agents' rows a run that was cut short left behind (afterAll, below, clears a finished file's): the app must not be built
+    // wired by them (wire.ts reads at build whether any exists). One cheap look; nothing to do on a schema below 103.
+    if (await externalRowsExist(database).catch(() => false)) await truncateAll(database, true);
     instance = await buildApp({ config, db: database, ...(errandsBuilt && overrides.built === undefined ? { built: errandsBuilt } : {}), ...overrides }, options);
     await instance.ready();
   });
@@ -352,7 +360,10 @@ export function useApp(
       const audited = await database.query("select exists (select 1 from admin_audit) as found").then((r) => r.rows[0]?.found === true, () => false);
       // By the harness's own clean-up (children first): `truncate errands cascade` is refused by the obligations' guard, and a first
       // version of this swallowed that refusal and cleaned nothing (2026-12-07).
-      if (left || audited) await truncateAll(database, true);
+      // So do external Agents' rows: the next file's app would be built WIRED by them (src/agents/external/wire.ts reads, at build,
+      // whether any exists) — a file that made none of them must not get the seam, the hub and their routes from a neighbour's last test.
+      const external = await externalRowsExist(database).catch(() => false);
+      if (left || audited || external) await truncateAll(database, true);
     }
     await database?.close();
     for (const [name, value] of previous) {

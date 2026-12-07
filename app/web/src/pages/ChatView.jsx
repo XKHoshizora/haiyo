@@ -3,7 +3,7 @@ import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
-import { disclosureOf, errandBanner, isObserved, isSocialConv, pictureConv, socialOn, supervisionText } from "../state/social.js";
+import { disclosureOf, errandBanner, isObserved, isSocialConv, pictureConv, socialEnds, socialOn, supervisionText } from "../state/social.js";
 import { END } from "../data/errandCopy.js";
 import { composerQuestion } from "../state/question.js";
 import { useExpiryTick } from "./ErrandQuestion.jsx";
@@ -36,7 +36,7 @@ import { forgetSourcesChoices } from "./WebSources.jsx";
 import { ChatHitRow, SearchFooter } from "./SearchHits.jsx";
 import { useJumpTo } from "./useJumpTo.js";
 import { useMessageSearch } from "./useMessageSearch.js";
-import { placeWhispers, searchHitView } from "../data/viewmodel.js";
+import { externalRunLine, placeWhispers, runActive, searchHitView } from "../data/viewmodel.js";
 import { Whisper } from "./Whisper.jsx";
 import { LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { Search, Menu, ChevronLeft, X, Users } from "../icons.js";
@@ -87,7 +87,8 @@ const topWithin = (node, list) => node.getBoundingClientRect().top - list.getBou
 function AgentModel({ agentId, deleted = false }) {
   const { state } = useStore();
   const agent = state.agents[agentId];
-  if (deleted || !agent?.loaded || !agent.mine || agent.deleted) return null;
+  // (An external Agent has no model here: its owner's own product replies, and the header carries its mark instead.)
+  if (deleted || !agent?.loaded || !agent.mine || agent.deleted || agent.external) return null;
   return (
     <>
       {" · "}
@@ -221,7 +222,19 @@ export function ChatView({ conv }) {
   const counts = groupCounts(state, conv);
   const agent = agentChat ? state.agents[conv.agentId] ?? null : null;
   const run = agentChat && !detached ? conv.run : null;
-  const replying = isReplying(run);
+  // An external Agent's reply shows as being written only once its run is running (§2.5, `runActive`); its owner reads where it is meanwhile.
+  const replying = isReplying(run) && runActive(run.status, Boolean(agent?.external));
+  const externalLine = externalRunLine(agent, run);
+  // The header's Agent (mine, or the one I talk to in a social conversation) carries its mark when it is external (§3.5).
+  const headAgentId = agentChat ? conv.agentId : isSocialConv(conv) && !isObserved(conv) ? socialEnds(state, conv).agentId : null;
+  const headMark = headAgentId ? state.agents[headAgentId]?.external?.mark ?? null : null;
+  // A social conversation I watch (my Agent and the other end): each external end's mark, by name (fix round 1, finding 1).
+  const watchedMarks = isObserved(conv)
+    ? Object.values(socialEnds(state, conv)).flatMap((id) => {
+        const mark = id ? state.agents[id]?.external?.mark : null;
+        return mark ? [{ id, text: `${nameOf(state, id)} · ${mark}` }] : [];
+      })
+    : [];
   const failedRun = run?.status === "failed" ? run : null;
   // Its greeting being written while nothing is in the conversation yet (`greetingLine`).
   const greeting = agentChat && !detached && replying && run.greets === true && messages.length === 0 && !hasOlder;
@@ -304,8 +317,8 @@ export function ChatView({ conv }) {
   const live = state.connection === "live";
   /** What changes at the end of the list besides messages: the bubble growing, the status lines coming or going. */
   const tail = `${replying ? `${run.id}:${conv.stream?.text.length ?? 0}:${conv.stream?.reasoning.length ?? 0}:${run.activity ?? ""}` : ""}|${finishing ? `finishing:${finishing.runId}` : ""}|${failedRun?.id ?? ""}|${groupRows
-    .map((r) => `${r.agentId}:${r.kind}:${r.run?.id ?? ""}:${r.activity ?? ""}`)
-    .join(",")}|${whispers.map((w) => `${w.id}:${w.status}`).join(",")}`;
+    .map((r) => `${r.agentId}:${r.kind}:${r.run?.id ?? ""}:${r.activity ?? ""}${r.line ? `:${r.line}` : ""}`)
+    .join(",")}|${whispers.map((w) => `${w.id}:${w.status}`).join(",")}${externalLine ? `|${externalLine}` : ""}`;
   // A group with Agents: what their replies are now is fetched when it opens, and again when the connection comes back
   // (the pushes of a break are not sent again).
   useEffect(() => {
@@ -652,8 +665,20 @@ export function ChatView({ conv }) {
               <>
                 {" "}
                 <Tag>Agent</Tag>
+                {headMark && (
+                  <>
+                    {" "}
+                    <Tag>{headMark}</Tag>
+                  </>
+                )}
               </>
             )}
+            {watchedMarks.map((m) => (
+              <React.Fragment key={m.id}>
+                {" "}
+                <Tag>{m.text}</Tag>
+              </React.Fragment>
+            ))}
           </h2>
           {(subtitle || counts || agentChat) && (
             <p>
@@ -748,16 +773,35 @@ export function ChatView({ conv }) {
               ),
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}
+            {/* My external Agent's reply under way (§2.5): handed to its product, or waiting for my computer — the system's line, to me alone. */}
+            {externalLine && (
+              <li className="msg-system" data-testid="external-run-line">
+                <span>{externalLine}</span>
+              </li>
+            )}
             {/* An Agent conversation with nothing in it yet (its greeting could not be made, or none was): the system's hint,
                 never a line as the Agent. */}
-            {agentChat && !detached && !hasOlder && messages.length === 0 && !replying && !failedRun && (
+            {agentChat && !detached && !hasOlder && messages.length === 0 && !replying && !failedRun && !externalLine && (
               <li className="msg-system">
                 <span>{`和 ${convTitle(state, conv)} 说点什么吧。`}</span>
               </li>
             )}
             {groupRows.map((row) =>
               row.kind === "replying" ? (
-                <GroupReplying key={`${row.agentId}:replying`} conv={conv} row={row} />
+                <React.Fragment key={`${row.agentId}:replying`}>
+                  <GroupReplying conv={conv} row={row} />
+                  {/* My external Agent's reply under way (§2.5): the owner's line, under its row; an in-site row has none. */}
+                  {row.line && (
+                    <li className="msg-system" data-testid="external-run-line">
+                      <span>{row.line}</span>
+                    </li>
+                  )}
+                </React.Fragment>
+              ) : row.kind === "external" ? (
+                // Queued while my computer is offline (§8.3): no reply being written, the owner's line alone.
+                <li key={`${row.agentId}:external`} className="msg-system" data-testid="external-run-line">
+                  <span>{row.line}</span>
+                </li>
               ) : row.kind === "status" ? (
                 <RunStatusLine key={`${row.agentId}:${row.run.id}`} conv={conv} run={row.run} agentId={row.agentId} />
               ) : (

@@ -7,7 +7,7 @@ import { lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { classOfCall } from "../metering/admit.ts";
-import { othersLimitOf, OWN_KEY_NOMINAL_MICRO } from "../metering/others.ts";
+import { countsNominalSql, othersLimitOf, OWN_KEY_NOMINAL_MICRO } from "../metering/others.ts";
 import { room, type PayClass } from "../metering/pool.ts";
 import { maxCostMicro } from "../metering/prices.ts";
 import { lockPots, readParts } from "../metering/wallet.ts";
@@ -63,6 +63,17 @@ export async function threadsReached(
   return r.total >= config.errands.threadsPerDay || r.target >= config.errands.threadsPerTargetOwnerDay;
 }
 
+/**
+ * An errand's answer refused at admission by its asker's numbers (`askerAdmissible` not `ok`): what agents/external/admit.ts
+ * `admitExternal` throws (port-impl's private class of the same name is the in-site one; S6 report, written needs).
+ */
+export class AskerRefused extends Error {
+  constructor(readonly refused: "asker_share") {
+    super(`errand turn refused at admission: ${refused}`);
+    this.name = "AskerRefused";
+  }
+}
+
 /** What the runs of the target's side of A's errands toward B settled in the site day, in micro-points. */
 async function askerUseToday(
   q: Queryable,
@@ -79,12 +90,12 @@ async function askerUseToday(
   const forA = lifted ? " and r.lane = 'others' and r.caller_id = e.owner_id" : "";
   const { rows } = await q.query<{ micro: string }>(
     `with mine as (
-       select r.id, r.admitted_at, r.source, coalesce(r.retry_of, r.id) as chain
+       select r.id, r.admitted_at, r.source, r.billing, coalesce(r.retry_of, r.id) as chain
          from agent_runs r join errands e on e.id = r.errand_id
         where e.owner_id = $1 and e.target_owner_id = $2 and r.agent_id = e.target_id and r.purpose = 'reply'${forA})
      select ((select coalesce(sum(u.free_micro + u.balance_micro), 0) from usage_records u join mine m on m.id = u.run_id
                where u.created_at >= $3 and u.created_at < $4)
-             + $5::bigint * (select count(distinct chain) from mine where source = 'provider' and admitted_at >= $3 and admitted_at < $4))::text as micro`,
+             + $5::bigint * (select count(distinct chain) from mine where ${countsNominalSql("")} and admitted_at >= $3 and admitted_at < $4))::text as micro`,
     [ownerId, targetOwnerId, from, to, OWN_KEY_NOMINAL_MICRO.toString()],
   );
   return { micro: BigInt(rows[0]!.micro) };
@@ -97,9 +108,10 @@ async function askerUseToday(
  *    `asker_share` (the count of answers, `askerTurnsPerDay` → `asker_turns`, was removed by I3's flip);
  *  - `o.kind` `report` (Y's end report, B9y): admitted up to the whole share — at the share or more → `asker_share`.
  * The share is ⌊N × askerShare⌋ points, N being B's own number (`accounts.others_points_micro`, else `OTHERS.pointsPerDay`). What B's side
- * settled is the one measure of `metering/others.ts` restricted to those runs: settled charges today, plus the nominal count of a chain on a
- * provider's model admitted today. A's ordinary chats with B's Agents are no errand's and count toward neither number. The seam's type
- * (Step 0) has no `o`: the report's call needs it added (lane report).
+ * settled is the one measure of `metering/others.ts` restricted to those runs: settled charges today, plus the nominal count of a chain
+ * admitted today that the one counting rule counts (`countsNominalSql`, the predicate every reader of others' use shares: a provider's
+ * model, or an external Agent on a key or a hosted vendor). A's ordinary chats with B's Agents are no errand's and count
+ * toward neither number. The seam's type (Step 0) has no `o`: the report's call needs it added (lane report).
  *
  * Milestone 2 (S5, §5): Y's answer is admitted while A's use of B's others' points today is below 0.85 × ⌊N × 0.5⌋ (127.5 of N 300) and
  * Y's final (any report of Y's) below the whole share (150) — admission thresholds, nothing reserved (an answer admitted below runs to its

@@ -1,5 +1,6 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
-import { lockActiveRuns, RUN_COLUMNS, toWireRun, type Announced, type RunRow } from "../agents/runs.ts";
+import { isStandingKind, standingKind, writeAsks, type Ask, type AskKind, type ErrandTuple, type ExternalStanding } from "../agents/external/authority.ts";
+import { lockActiveRuns, RUN_COLUMNS, toWireRun, type Announced, type Lane, type RunRow, type TriggeredBy } from "../agents/runs.ts";
 import { nextSiteMidnight } from "../accounts/store.ts";
 import { lockAgent, lockAgentsOf } from "../agents/store.ts";
 import type { Config } from "../config.ts";
@@ -944,6 +945,15 @@ export const runEnded = (async (
           if (settled) thread = settled.thread;
           break;
         }
+        // External Agents (design §4.2, wiring EI-11): an external run whose lease was lost after its product accepted it (`agent_lost`)
+        // has an UNKNOWN outcome — its product may have answered elsewhere — so it is never made again by itself. The turn stays owed (open,
+        // its side next, the thread's one retry untouched) and the thread idle (`idle_since`: no condition of the sweep takes up an idle
+        // thread; the far fuse still settles it); its owner's 重试 makes it again (`retryLostTurn`).
+        // (agents/external/sweep.ts `AgentErrorCode`: not in runtime/port.ts `RunErrorCode` yet — read as the string it is stored as.)
+        if (end.status === "failed" && (end.error as string) === "agent_lost") {
+          await t.query("update errands set idle_since = now() where id = $1", [e.id]);
+          break;
+        }
         const ownerSpoke = end.status === "cancelled" && end.error === "owner_spoke";
         const r = await again(ownerSpoke ? { free: true } : {});
         if (r === "spent") await lost();
@@ -1498,4 +1508,83 @@ async function nextPage(t: Tx, runId: string): Promise<QueuedTurn | null> {
   );
   const r = rows[0];
   return r ? { ownerId: r.owner_id, conversationId: r.conversation_id, run: toWireRun(r), errand: { step: r.errand_report, own: false, errandId: r.errand_id } } : null;
+}
+
+/**
+ * External Agents, E1 (wiring EI-11; design §2.3, S7): what an EXTERNAL Agent's errand run `runId` is asked — written through THE writer
+ * (`writeAsks`, mode `new`) the first time anything decides it (runs.ts `authoriseRows`: the offer and the admission step), so that no
+ * queue of the errands (their many tickets: `takeOwed`, `queueSummary`, a report's next page, a 重试) has to know of external Agents:
+ * - its owner's errand (an errand of its owner's with this Agent its initiator, or its target too when both are the owner's): the owner's
+ *   act `owner_errand` (§2.3: the opening and redraft, the steps, the reports — "the owner starts an errand"), signed by the owner, in the
+ *   run's own identity (caller, lane, whose message, errand turn: "Identity kept" — a late report keeps its errand's);
+ * - someone else's errand (an incoming errand's answer or report): the Agent's standing now (`standingKind`: `key` or `hosted`), signed by
+ *   nobody — none in a reduced form or on a subscription, and then nothing is written (the ask refuses such a target, `askAgent`).
+ * One row per sequence the run answers (`call_seqs`), else one for the last message it covers (`covers_seq`; an opening, a step and a
+ * report answer no call). True when rows were written; false (nothing written) for a run that serves no errand, has rows already, is no
+ * longer queued, or that nothing authorises.
+ */
+export async function errandAsks(t: Tx, runId: string, standing: ExternalStanding): Promise<boolean> {
+  const { rows } = await t.query<{
+    status: string;
+    owner_id: string;
+    caller_id: string | null;
+    lane: Lane;
+    triggered_by: TriggeredBy;
+    calls: string[] | null;
+    covers: string | null;
+    errand_id: string;
+    errand_step: ErrandStep;
+    errand_report: ReportKind | null;
+    errand_turn: number | null;
+    errand_revision: number | null;
+    owners: boolean;
+  }>(
+    `select r.status, p.owner_id, r.caller_id, r.lane, r.triggered_by, r.call_seqs::text[] as calls, r.covers_seq::text as covers,
+            r.errand_id, r.errand_step, r.errand_report, r.errand_turn, r.errand_revision,
+            (e.owner_id = p.owner_id and r.agent_id in (e.initiator_id, e.target_id)) as owners
+       from agent_runs r join principals p on p.id = r.agent_id join errands e on e.id = r.errand_id
+      where r.id = $1 and r.errand_step is not null and not exists (select 1 from external_run_asks k where k.run_id = r.id)`,
+    [runId],
+  );
+  const r = rows[0];
+  if (!r || r.status !== "queued") return false;
+  const kind: AskKind | null = r.owners ? "owner_errand" : standingKind(standing);
+  if (kind === null) return false;
+  const seqs = r.calls !== null && r.calls.length > 0 ? r.calls.map(Number) : r.covers === null ? [] : [Number(r.covers)];
+  if (seqs.length === 0 || seqs.some((s) => !(s > 0))) return false;
+  const errand: ErrandTuple = { id: r.errand_id, step: r.errand_step, report: r.errand_report, turn: r.errand_turn, revision: r.errand_revision };
+  const caller = { id: r.caller_id, lane: r.lane };
+  const by = isStandingKind(kind) ? null : r.owner_id;
+  await writeAsks(t, runId, seqs.map((seq): Ask => ({ seq, rev: null, kind, authorisedBy: by, caller, via: r.triggered_by, errand })), "new");
+  return true;
+}
+
+/**
+ * External Agents, E1 (wiring EI-11; design §4.2): the owner's 重试 of their external Agent's errand TURN (`step`, `answer`) that was lost
+ * after its product accepted it (`failed agent_lost`: never made again by itself — `runEnded` leaves the turn owed and the thread idle). In
+ * the caller's transaction, which holds S's row (runs.ts `retryRun`: the lock order, S before the errand): the errand locked, then the turn
+ * queued again for that side, FREE (the owner's act never costs the thread its one second try) and the thread no longer idle. Undefined
+ * when run `runId` is no such run of `ownerId`'s Agent `agentId` in `conversationId` (the caller goes on as for any run); 409
+ * `nothing_to_retry` when the turn is no longer due (the thread moved on, or ended); 409 `busy_run` while that Agent has a run queued or
+ * running there.
+ */
+export async function retryLostTurn(t: Tx, ownerId: string, agentId: string, conversationId: string, runId: string, clamp: QueueClamp): Promise<QueuedTurn | undefined> {
+  const found = await t.query<{ errand_id: string; agent_id: string; step: "step" | "answer"; status: string; error: string | null }>(
+    `select r.errand_id, r.agent_id, r.errand_step as step, r.status, r.error
+       from agent_runs r join principals p on p.id = r.agent_id
+      where r.id = $1 and r.conversation_id = $2 and r.agent_id = $3 and p.owner_id = $4 and r.errand_id is not null and r.errand_step in ('step', 'answer')`,
+    [runId, conversationId, agentId, ownerId],
+  );
+  const r = found.rows[0];
+  if (!r || r.status !== "failed" || r.error !== "agent_lost") return undefined;
+  const e = await lockErrand(t, r.errand_id);
+  if (!e) return undefined;
+  const side: Side = r.agent_id === e.initiatorId ? "initiator" : "target";
+  const live = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [r.agent_id, conversationId]);
+  if ((live.rowCount ?? 0) > 0) throw new AppError(409, "busy_run");
+  if (e.state !== "open" || e.nextSide !== side || e.idleSince === null) throw new AppError(409, "nothing_to_retry");
+  const queued = await requeueOnce(t, e.id, side, r.step, { ...clamp, free: true });
+  if (queued === "deferred" || queued === "spent") throw new AppError(409, "nothing_to_retry");
+  await t.query("update errands set idle_since = null where id = $1", [e.id]);
+  return queued;
 }

@@ -1,0 +1,144 @@
+import fastifyWebsocket from "@fastify/websocket";
+import Fastify, { type FastifyInstance } from "fastify";
+import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import WebSocket from "ws";
+import { ExternalHub } from "../../src/agents/external/hub.ts";
+import { standingSql } from "../../src/agents/external/kind.ts";
+import { authMessage, CONNECTOR_WS_PATH, MAX_CONNECTOR_FRAME, registerConnectorSocket, SUBPROTOCOL } from "../../src/agents/external/socket.ts";
+import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
+import { createAgentPort } from "../../src/agents/port-impl.ts";
+import type { Config } from "../../src/config.ts";
+import { signUp } from "../helpers/actors.ts";
+import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
+import { useApp } from "../helpers/harness.ts";
+import { SOCIAL_ON } from "../helpers/social.ts";
+import { TestSocket } from "../helpers/ws.ts";
+
+/**
+ * External Agents, task S2: THE SOCKET ROUTE (agents/external/socket.ts, §4.2) on a real WebSocket server — its own Fastify with
+ * `@fastify/websocket` (frames ≤ 1 MiB): `hello`, an Ed25519-signed `auth`, `ready {socketSeq, agents}`; 4401 for anything not
+ * authenticated, 4426 for a version below the site's or another subprotocol, 4409 for the first socket of a key a second one replaced.
+ */
+const { app, db } = useApp({ env: SITE_ENV, config: SOCIAL_ON, agentWorker: false });
+const quiet = { info: () => {}, warn: () => {}, error: () => {} };
+let server: FastifyInstance;
+let hub: ExternalHub;
+let url = "";
+
+beforeAll(async () => {
+  const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: app.deps.db });
+  const config = { ...app.deps.config, external: seam } as Config & { external: typeof seam };
+  const { conversations, reads } = app.deps;
+  const port = createAgentPort({ db: app.deps.db, config, blobs: app.deps.blobs, realtime: app.realtime, conversations, reads, log: quiet });
+  hub = new ExternalHub({ db: app.deps.db, config, port, log: quiet });
+  server = Fastify();
+  await server.register(fastifyWebsocket, { options: { maxPayload: MAX_CONNECTOR_FRAME } });
+  registerConnectorSocket(server, { db: app.deps.db, hub, log: quiet, minVersion: "1.2.0" });
+  await server.listen({ port: 0, host: "127.0.0.1" });
+  url = `ws://127.0.0.1:${(server.server.address() as AddressInfo).port}${CONNECTOR_WS_PATH}`;
+});
+afterAll(async () => {
+  await server?.close();
+});
+
+let n = 0;
+/** An owner's paired computer (its Ed25519 key) and an external Agent on it. */
+async function paired(): Promise<{ connectionId: string; agentId: string; key: KeyObject }> {
+  const owner = await signUp(app, `exsk${++n}x${Math.floor(Math.random() * 1e6)}`);
+  const made = (await mustCreateAgent(app, owner)) as { id: string };
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const raw = publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+  await db.query("update agents set producer = 'external', model_source = null, site_model_id = null, provider_id = null, provider_model = null where principal_id = $1", [made.id]);
+  const c = await db.query<{ id: string }>("insert into external_connections (owner_id, kind, machine, public_key) values ($1, 'connector', 'laptop', $2) returning id", [owner.id, raw]);
+  await db.query("insert into external_agents (agent_id, connection_id, product, family, route, billing, billing_seen, form) values ($1, $2, 'claude_code', 'local', 'cli', 'key', 'key', 'full')", [
+    made.id,
+    c.rows[0]!.id,
+  ]);
+  return { connectionId: c.rows[0]!.id, agentId: made.id, key: privateKey };
+}
+
+async function open(protocol = SUBPROTOCOL): Promise<TestSocket> {
+  const ws = new WebSocket(url, protocol);
+  const s = new TestSocket(ws);
+  await new Promise<void>((resolve, reject) => {
+    ws.once("open", () => resolve());
+    ws.once("unexpected-response", () => reject(new Error("refused")));
+  });
+  return s;
+}
+async function authed(p: { connectionId: string; key: KeyObject }, o: { version?: string; generation?: number; sigBy?: KeyObject } = {}): Promise<TestSocket> {
+  const s = await open();
+  const hello = await s.next((e) => e.type === "hello");
+  const generation = o.generation ?? 1;
+  const sig = sign(null, authMessage(hello.nonce, p.connectionId, generation), o.sigBy ?? p.key).toString("base64");
+  s.send(JSON.stringify({ type: "auth", connectionId: p.connectionId, generation, sig, version: o.version ?? "1.2.0", capabilities: { slots: 2 } }));
+  return s;
+}
+
+describe("the connector socket", () => {
+  it("hello, a signed auth, then ready: the socket's fence (socket_seq raised) and its Agents; version and capabilities recorded", async () => {
+    const p = await paired();
+    const s = await authed(p);
+    const ready = await s.next((e) => e.type === "ready");
+    const { rows } = await db.query<{ seq: string; version: string; caps: unknown }>(
+      "select socket_seq::text as seq, client_version as version, capabilities as caps from external_connections where id = $1",
+      [p.connectionId],
+    );
+    expect(ready).toEqual({ type: "ready", socketSeq: Number(rows[0]!.seq), agents: [{ agentId: p.agentId, product: "claude_code" }] });
+    expect(rows[0]).toMatchObject({ seq: "1", version: "1.2.0", caps: { slots: 2 } });
+    expect(s.events[0]).toMatchObject({ type: "hello", minVersion: "1.2.0" });
+    s.close();
+  });
+
+  it("a signature by another key: closed 4401, nothing raised", async () => {
+    const p = await paired();
+    const s = await authed(p, { sigBy: generateKeyPairSync("ed25519").privateKey });
+    expect((await s.closed).code).toBe(4401);
+    expect((await db.query<{ seq: string }>("select socket_seq::text as seq from external_connections where id = $1", [p.connectionId])).rows[0]!.seq).toBe("0");
+  });
+
+  it("an older generation (断开 and paired again since): 4401; a revoked connection: 4401", async () => {
+    const p = await paired();
+    await db.query("update external_connections set generation = 2 where id = $1", [p.connectionId]);
+    expect((await (await authed(p, { generation: 1 })).closed).code).toBe(4401);
+    await db.query("update external_connections set revoked_at = now() where id = $1", [p.connectionId]);
+    expect((await (await authed(p, { generation: 2 })).closed).code).toBe(4401);
+  });
+
+  it("a client below the site's version: 4426; another subprotocol: 4426", async () => {
+    const p = await paired();
+    expect((await (await authed(p, { version: "1.1.9" })).closed).code).toBe(4426);
+    expect((await (await open("haiyo-connector.0")).closed).code).toBe(4426);
+  });
+
+  it("a second socket of the same key: the first is closed 4409, the second is the connection's (its fence the higher)", async () => {
+    const p = await paired();
+    const first = await authed(p);
+    const a = await first.next((e) => e.type === "ready");
+    const second = await authed(p);
+    const b = await second.next((e) => e.type === "ready");
+    expect((await first.closed).code).toBe(4409);
+    expect(b.socketSeq).toBe(a.socketSeq + 1);
+    second.close();
+  });
+
+  it("F1: once authenticated a socket may be silent 45 s, not the 10 s auth was given; at 45 s it is terminated (no close frame) and the hub forgets it in the same tick", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const p = await paired();
+      const s = await authed(p);
+      await s.next((e) => e.type === "ready");
+      await vi.advanceTimersByTimeAsync(44_000);
+      expect(s.isClosed).toBe(false);
+      expect(hub.online(p.connectionId)).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(hub.online(p.connectionId)).toBe(false);
+      expect((await s.closed).code).toBe(1006);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
