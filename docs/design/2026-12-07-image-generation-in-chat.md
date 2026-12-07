@@ -225,10 +225,13 @@ kept, so that a person who wants the picture elsewhere (software that does not r
   answer's word). Nothing is added and nothing is stripped: it came from the vendor and holds nothing of the user's. Its only size
   bound is the engine's (`DECODED_MAX_BYTES`, 20 MB). It does not count against the Agent's attachment quota (a full quota must not
   cost the picture: below).
-- **When, and where.** In the picture's own storing step: its key is held in `pending_blobs` before its bytes are written (as the
-  picture's is), and the one transaction that inserts the picture's attachment row names it on that row (`attachments.original_key`,
-  `original_size`, `original_mime`: migration 094, all three or none) and releases its journal record. A crash at any point leaves
-  either a row that names it or a held key that the pending-blob sweep deletes.
+- **When, and where.** After the picture, never inside it (revised 2026-12-07 after review). The picture's own storing step is the
+  picture alone. The original's key is held in `pending_blobs` right before its own write, in a task of its own that never rejects;
+  once the picture's transaction has committed, a second transaction of its own (`nameOriginal`) names it on the attachment row
+  (`attachments.original_key`, `original_size`, `original_mime`: migration 094, all three or none) and releases its journal record.
+  The picture never waits on it: after `stored`, the original is waited for no longer than the time the tool has left (the same
+  remaining time the vendor request is cut at; no new number), and a late one is discarded. A crash at any point leaves either a row
+  that names it or a held key that the pending-blob sweep deletes.
 - **Failure.** Writing the original failing — or its journal record gone by the time the row is written — never fails the picture:
   the original's file is discarded through the journal, and the picture is stored and posted as before, with no original. Nobody is
   told (one WARN line: a failure class, no name, no byte).

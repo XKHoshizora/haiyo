@@ -275,7 +275,7 @@ function Viewer({ images, index, opener, openedId, onShow, onClose }) {
               <ImageDown size={20} aria-hidden="true" />
             </a>
           )}
-          <a className="icon-btn viewer-btn" href={`${msg.src}/${encodeURIComponent(msg.text)}`} target="_blank" rel="noopener noreferrer" aria-label="在新标签页打开原图" title="在新标签页打开原图">
+          <a className="icon-btn viewer-btn" href={`${msg.src}/${encodeURIComponent(msg.text)}`} target="_blank" rel="noopener noreferrer" aria-label="在新标签页打开大图" title="在新标签页打开大图">
             <ExternalLink size={20} aria-hidden="true" />
           </a>
           <IconBtn label="关闭" className="viewer-btn" data-autofocus="" onClick={onClose}>
