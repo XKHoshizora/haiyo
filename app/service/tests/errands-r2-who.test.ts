@@ -110,6 +110,15 @@ describe("R2 D: a held card is not “not sent” — the notes", () => {
     expect(ASK_NOTES_PERSON.started).toMatch(/撤回/);
   });
 
+  test("ETP-W1: words not yet on the card go out by themselves a few seconds after they are, unless withdrawn — never “the owner looks first”, never “above”", () => {
+    const preparing = (askTool as Record<string, unknown>).ASK_HELD_PREPARING as string;
+    for (const note of [ASK_NOTES_PERSON.started, preparing]) {
+      expect(note).not.toMatch(/先看|看一眼|过目|上面|上方/);
+      expect(note).toMatch(/几秒后自己发出去/);
+      expect(note).toMatch(/在这之前可以撤回/);
+    }
+  });
+
   test("the held answer's note is ASK_HELD (with who)", async () => {
     const out = (await call({ state: "held", named: [zhe] })).output as Record<string, unknown>;
     expect(out.note).toBe(`${held}${ASK_WHO}`);
