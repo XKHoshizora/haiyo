@@ -833,12 +833,10 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* Pictures in chat (ui/PictureWait.jsx, ui/AiImageLoader.jsx): the box a picture being drawn waits in — a picture's frame, the drawing's
    loader filling it (the owner's AiImageLoader: its own black frame, with the box's corners) — and its stage line under it (the reply's
    status line, below). The picture that lands in the box's place develops in the same loader, laid over it: the picture itself is
-   hidden until the loader is done, then shows as any other (the loader's last frame is the picture, in the same box). The loader keeps
-   to reduced motion by itself (a still cloud, the picture at once). */
+   hidden until the loader is done, then shows as any other (the loader's last frame is the picture, in the same box). A drawing that
+   ends without a picture leaves the box as the failed card (the loader's failed state), for good. The loader keeps to reduced motion by
+   itself (a still cloud, the picture at once, the failed state at once). */
 .picture-frame { position: relative; display: block; width: 100%; }
-/* The drawing ended: the box fades out in PICTURE_BOX_LEAVE_MS (ui/pictureTiming.js) — opacity only, so also under reduced motion. */
-.picture-wait[data-leaving] { animation: picture-wait-leave 200ms linear forwards; }
-@keyframes picture-wait-leave { to { opacity: 0; } }
 .attachment-image[data-arrival] { position: relative; }
 .attachment-image[data-arrival] img { opacity: 0; }
 .picture-loader { position: absolute; inset: 0; pointer-events: none; }

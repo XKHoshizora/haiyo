@@ -576,6 +576,11 @@ const wireShape = {
    * `unavailable`, `not_made`.
    */
   pictureNote: pictureNoteSchema.optional(),
+  /**
+   * An Agent's reply, to every reader: the picture it set out to draw did not come (its note was `refused`, `unavailable` or `not_made`)
+   * — the fact alone, for the reply's failed card (why stays in `pictureNote`, the owner's).
+   */
+  pictureFailed: z.literal(true).optional(),
   /** An Agent's reply that proposed a persona (agents/persona.ts): shown to the Agent's owner only. */
   proposal: z
     .object({

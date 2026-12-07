@@ -457,13 +457,13 @@ const POINTS_SHOWN = /^-?\d{1,12}(\.\d{1,6})?$/;
 /**
  * The owner's ONE quiet line under a reply whose picture was not made (`pictureNote`, sent to the Agent's owner alone; pictures in
  * chat, design 2026-12-07 §3): the fact only — 没发出：含锁起来的笔记 · 约 6 点：今日免费剩 x、余额 y，{when}重置 · 服务商拒绝（{类别}） ·
- * 画图暂时不可用 · 没画成. Null for anything that is not one of them. `timeZone` is for tests (the page uses the browser's).
+ * 画图暂时不可用. Null for anything that is not one of them — and for `not_made`, which the reply's failed card says itself (没画成:
+ * `pictureFailed`, ui/PictureWait.jsx), never twice. `timeZone` is for tests (the page uses the browser's).
  */
 export function pictureNoteLine(note, now = Date.now(), timeZone) {
   if (!note || typeof note !== "object") return null;
   if (note.status === "vault") return "没发出：含锁起来的笔记";
   if (note.status === "unavailable") return "画图暂时不可用";
-  if (note.status === "not_made") return "没画成";
   if (note.status === "refused") return typeof note.category === "string" && note.category !== "" ? `服务商拒绝（${note.category}）` : "服务商拒绝";
   if (note.status === "no_points") {
     if (![note.quote, note.freeLeft, note.balance].every((v) => typeof v === "string" && POINTS_SHOWN.test(v))) return null;
@@ -846,6 +846,9 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   // any other message, so an old view is unchanged.
   const picture = view.relayed || view.report ? null : pictureOf(m);
   if (picture) view.picture = picture;
+  // An Agent's reply whose picture was set out to be drawn and did not come (`pictureFailed`, sent to every reader): its failed card,
+  // where the picture would have been. Never beside a picture, never in an errand's thread.
+  else if (m.kind === "text" && m.pictureFailed === true && !view.relayed && !view.report) view.pictureFailed = true;
   return view;
 }
 

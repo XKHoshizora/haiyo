@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   DRAWING_LINE,
   PICTURE_BOX_AFTER_MS,
-  PICTURE_BOX_LEAVE_MS,
+  PICTURE_FAILED_LINE,
   PICTURE_USUAL_MS,
   PICTURE_WATCHED_MS,
   SITE_PICTURE,
@@ -16,8 +16,9 @@ import {
 import { parseCss, read, rulesFor } from "./css-rules.js";
 
 describe("the box and its line", () => {
-  it("a drawing says 正在画图…, which is also what its loader is called", () => {
+  it("a drawing says 正在画图…, which is also what its loader is called; a failed card is read as 图片没画成", () => {
     expect(DRAWING_LINE).toBe("正在画图…");
+    expect(PICTURE_FAILED_LINE).toBe("图片没画成");
   });
 
   it("the box takes the site picture's shape (a square by default) at a picture's size: 280 × 280 with columns, smaller on a phone", () => {
@@ -57,6 +58,14 @@ describe("animate or not", () => {
     expect(pictureArrives({ ...base, boxAt: null })).toBe(false);
   });
 
+  it("a reply whose picture did not come takes over the box's failed loader whenever its box was shown — however briefly", () => {
+    const failed = { ...base, picture: false, failed: true };
+    expect(pictureArrives(failed)).toBe(true);
+    expect(pictureArrives({ ...failed, boxAt: NOW - 1 })).toBe(true);
+    expect(pictureArrives({ ...failed, boxAt: null })).toBe(false);
+    expect(pictureArrives({ ...failed, seq: 4 })).toBe(false);
+  });
+
   it("a reply without a picture, or a message of history (not after the run's start), never animates", () => {
     expect(pictureArrives({ ...base, picture: false })).toBe(false);
     expect(pictureArrives({ ...base, seq: 4 })).toBe(false);
@@ -69,9 +78,8 @@ describe("animate or not", () => {
 describe("what the stylesheet says", () => {
   const rules = parseCss(read("src/styles.css"));
 
-  it("the box fades out in PICTURE_BOX_LEAVE_MS when the drawing ends; the loader fills its box, the box's corners its own", () => {
-    const [leave] = rulesFor(rules, ".picture-wait[data-leaving]", null);
-    expect(leave.decl.animation).toBe(`picture-wait-leave ${PICTURE_BOX_LEAVE_MS}ms linear forwards`);
+  it("the box never fades out (a drawing that ends without a picture leaves the failed card); the loader fills its box, the box's corners its own", () => {
+    expect(rulesFor(rules, ".picture-wait[data-leaving]", null)).toEqual([]);
     const [loader] = rulesFor(rules, ".picture-loader", null);
     expect(loader.decl).toMatchObject({ position: "absolute", inset: "0", "pointer-events": "none" });
     expect(rulesFor(rules, ".picture-loader .ail-frame", null)[0].decl["border-radius"]).toBe("0");

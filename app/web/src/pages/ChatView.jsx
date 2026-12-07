@@ -42,6 +42,7 @@ import { LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { Search, Menu, ChevronLeft, X, Users } from "../icons.js";
 import { usePhone } from "../ui/pointer.js";
 import { afterListResize, listGeometry } from "../ui/listFollow.js";
+import { PICTURE_FAILED_LINE } from "../ui/pictureTiming.js";
 
 import { Composer } from "./Composer.jsx";
 import { droppedFiles, useStageFiles } from "./useSendFiles.js";
@@ -378,7 +379,9 @@ export function ChatView({ conv }) {
       announced.current.seq = seq;
       // An errand's report is read as what it is, a 转述 (relayed), never as the Agent's own words (fix round 1, finding 9).
       const name = nameOf(state, conv.agentId);
-      setAnnouncement(newestReply.report ? `${name} 转述：${newestReply.text}` : `${name}：${drawnTextOf(state, newestReply)}`);
+      // (A reply whose picture did not come says so first: its failed card is announced with it, once.)
+      const failed = newestReply.pictureFailed ? `${PICTURE_FAILED_LINE}。` : "";
+      setAnnouncement(newestReply.report ? `${name} 转述：${newestReply.text}` : `${name}：${failed}${drawnTextOf(state, newestReply)}`);
     }
   }, [conv.id, newestReply?.seq]);
 

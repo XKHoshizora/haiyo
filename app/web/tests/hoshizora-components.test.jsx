@@ -220,12 +220,13 @@ describe("a picture being drawn (AiImageLoader)", () => {
   it("handed from the box to the stored reply in one commit: the same card goes on; given the picture it develops, says it is done once, and draws nothing more", async () => {
     const done = vi.fn();
     function Chat({ landed, result = null }) {
+      // (Each a component of its own, as the bubble and the stored reply are.)
       return landed ? (
-        <section className="stored">
+        <section key="stored" className="stored">
           <Box drawKey="handed" result={result} onDone={done} aspect="280 / 187" />
         </section>
       ) : (
-        <section className="bubble">
+        <section key="bubble" className="bubble">
           <Box drawKey="handed" />
         </section>
       );
@@ -252,6 +253,48 @@ describe("a picture being drawn (AiImageLoader)", () => {
     expect(done).toHaveBeenCalledTimes(1);
     unmount();
     expect(document.querySelector(".ail")).toBeNull();
+  });
+
+  it("a failed card goes on as the stored reply's in one commit, as it was (nothing played again); a picture that lands after a failure develops in a card of its own", async () => {
+    function Chat({ stage }) {
+      // (Each a component of its own, as the bubble and the stored reply are.)
+      if (stage === "bubble") return <section key="bubble" className="bubble"><Box drawKey="lost" failed /></section>;
+      if (stage === "stored") return <section key="stored" className="stored"><Box drawKey="lost" failed /></section>;
+      return <section key="landed" className="landed"><Box drawKey="lost" /></section>;
+    }
+    const { container, rerender, unmount } = render(<Chat stage="bubble" />);
+    const card = container.querySelector(".ail");
+    await frames(1000);
+    expect(card.dataset.state).toBe("failed");
+    rerender(<Chat stage="stored" />);
+    await Promise.resolve();
+    expect(container.querySelector(".stored .ail")).toBe(card);
+    expect(card.dataset.state).toBe("failed");
+    expect(pending()).toBe(0);
+    rerender(<Chat stage="landed" />);
+    await Promise.resolve();
+    const fresh = container.querySelector(".landed .ail");
+    expect(fresh).not.toBe(card);
+    expect(fresh.dataset.state).toBe("generating");
+    expect(document.querySelectorAll(".ail")).toHaveLength(1);
+    unmount();
+  });
+
+  it("a stored failed card nothing hands on starts and fails at once — its last moment plays once (0.8 s), then nothing runs", async () => {
+    const { container, unmount } = render(<Box drawKey="message:m9" failed />);
+    const card = container.querySelector(".ail");
+    expect(card.dataset.state).toBe("failing");
+    await frames(900);
+    expect(card.dataset.state).toBe("failed");
+    expect(card.querySelector(".ail-fail-text").textContent).toBe("没画成");
+    expect(pending()).toBe(0);
+    // Scrolled away and back: it stays as it was.
+    await act(() => observers.forEach((o) => o.see(false)));
+    await act(() => observers.forEach((o) => o.see(true)));
+    expect(card.dataset.state).toBe("failed");
+    await frames(2000);
+    expect(pending()).toBe(0);
+    unmount();
   });
 
   it("a card nothing takes over is destroyed once the commit is done: no frame or timer left", async () => {
