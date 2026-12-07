@@ -108,7 +108,8 @@ async function offeredRun(t: Tx, offerId: string): Promise<{ id: string; mayAsk:
  */
 export const renderRun: RenderRun = async (t, plan, o) => {
   const run = await offeredRun(t, o.offerId);
-  const asked = o.asks.some((a) => a.errand !== null) ? ("instruction" as const) : o.asks.map((a) => a.seq).sort((a, b) => a - b);
+  // (An errand's run and the owner's connection check — `owner_test`, seq 0: no message — are asked the last turn their plan was given.)
+  const asked = o.asks.some((a) => a.errand !== null || a.kind === "owner_test") ? ("instruction" as const) : o.asks.map((a) => a.seq).sort((a, b) => a - b);
   return renderEnvelope(project(plan, { tools: runToolsPassage(run.mayAsk) }), { asked, session: { resume: false, epoch: 1 }, choice: run.choice });
 };
 
@@ -468,14 +469,14 @@ export class ExternalHub implements HubControl {
    * posted, `cancelled` for one refused, `failed agent_error` for nothing to post, its 留言 settled). Answered `run.done` only once both
    * committed, else `run.stale`.
    */
-  async result(s: Session, ref: RunRef, text: string): Promise<void> {
+  async result(s: Session, ref: RunRef, text: string, truncated = false): Promise<void> {
     const fence = this.fence(s, ref);
     const run = await fence(this.deps.db);
     if (run === null) return void s.send({ type: "run.stale", offerId: ref.offerId });
     const holds = async (t: Tx) => (await fence(t)) !== null;
     const outcome = await this.deps.port.postExternal(
       run,
-      { text, reasoning: "", stopped: false, truncated: false },
+      { text, reasoning: "", stopped: false, truncated },
       holds,
       (posted) => (posted === "posted" ? { status: "done" } : posted === "refused" ? { status: "cancelled" } : AGENT_ERROR),
     );
@@ -484,10 +485,13 @@ export class ExternalHub implements HubControl {
   }
 
   /** `run.failed`: the product reported it could not answer — fenced under the run's lock, then ended `failed agent_error` (重试 for the owner). */
-  async failed(s: Session, ref: RunRef): Promise<void> {
+  async failed(s: Session, ref: RunRef, code?: string): Promise<void> {
     const fence = this.fence(s, ref);
     const run = await fence(this.deps.db);
     if (run === null) return void s.send({ type: "run.stale", offerId: ref.offerId });
+    // Why, as the connector named it (a fixed word of its own: `self_check_failed`, `timeout`, `product_missing`…): counted for the
+    // operator. The owner reads 不能回复 and 重试 (`agent_error`), as before.
+    if (code !== undefined) this.deps.log.info({ metric: "external_run_failed", code, runId: run.id }, "external run: its product could not answer");
     const ended = await this.deps.port.endExternalRun(run, AGENT_ERROR, "running", async (t) => (await fence(t)) !== null);
     s.send(ended ? { type: "run.done", offerId: ref.offerId, outcome: "failed" } : { type: "run.stale", offerId: ref.offerId });
   }
@@ -555,16 +559,64 @@ export class ExternalHub implements HubControl {
 
   /** One sweep (sweep.ts) — then what may be offered on each socket here. */
   async sweep(): Promise<number> {
-    const ended = await sweepExternal(this.deps.db, this.deps.port, this.deps.config.external, { log: this.deps.log, cancel: this.cancel });
-    for (const id of [...this.sessions.keys()]) await this.offerQueued(id);
-    return ended;
+    const pass = (async () => {
+      const ended = await sweepExternal(this.deps.db, this.deps.port, this.deps.config.external, { log: this.deps.log, cancel: this.cancel });
+      for (const id of [...this.sessions.keys()]) await this.offerQueued(id);
+      return ended;
+    })();
+    this.track(pass);
+    return pass;
   }
+
+  /** What `idle` waits for: the sweeps and wake passes under way. */
+  private readonly passes = new Set<Promise<unknown>>();
+  private track(p: Promise<unknown>): void {
+    this.passes.add(p);
+    void p.then(
+      () => this.passes.delete(p),
+      () => this.passes.delete(p),
+    );
+  }
+  private waking = false;
+  private wakeAgain = false;
+
+  /**
+   * A RUN WAS QUEUED (wiring X2; contracts.ts `HubControl.wake`): what may be offered on each live socket is offered now, not at the
+   * next sweep (30 s) — the port calls this where it wakes the in-site worker. One pass at a time; a wake during a pass makes one more
+   * pass after it (the run queued meanwhile). No socket: nothing is read. Never throws: a failed pass is logged as a code, and the sweep
+   * offers what it missed.
+   */
+  wake(): void {
+    if (this.stopped || this.sessions.size === 0) return;
+    if (this.waking) return void (this.wakeAgain = true);
+    this.waking = true;
+    const pass = (async () => {
+      try {
+        do {
+          this.wakeAgain = false;
+          for (const id of [...this.sessions.keys()]) await this.offerQueued(id);
+        } while (this.wakeAgain && !this.stopped);
+      } catch (err) {
+        this.deps.log.error({ code: "external_wake", pg: (err as { code?: string }).code }, "external hub: an offer after a queued run failed; the sweep offers it");
+      } finally {
+        this.waking = false;
+      }
+    })();
+    this.track(pass);
+  }
+
+  /** Everything under way here has ended (the sweeps and wake passes): what a close waits for before the database goes. */
+  async idle(): Promise<void> {
+    while (this.passes.size > 0) await Promise.allSettled([...this.passes]);
+  }
+  private stopped = false;
 
   /**
    * Boot (§2.4): the sweep FIRST, before any offer — overdue rows get their stored outcome, so a restart changes none — and the owners'
    * notices a crash left due (S1's `deliverDueNotices`); then every 30 s.
    */
   async start(): Promise<void> {
+    this.stopped = false;
     await this.deps.port.deliverDueNotices();
     await this.sweep();
     this.timer = setInterval(() => {
@@ -574,6 +626,7 @@ export class ExternalHub implements HubControl {
   }
 
   stop(): void {
+    this.stopped = true;
     clearInterval(this.timer);
     for (const s of this.sessions.values()) s.close(1001, "closing");
     this.sessions.clear();

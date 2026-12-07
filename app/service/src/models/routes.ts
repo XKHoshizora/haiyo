@@ -46,6 +46,8 @@ const modelsResponse = z.object({
   pictureModel: z.string().optional(),
   pictureVendor: z.string().optional(),
   memoryCatchUp: z.object({ days: z.number(), lines: z.number() }),
+  /** External Agents (wiring 2026-12-08): present (`true`) only while the site accepts new ones (`EXTERNAL.enabled`) — the entry 接入 shows by it. */
+  external: z.literal(true).optional(),
 });
 
 /**
@@ -102,6 +104,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
         othersOwnKeyPoints: formatPoints(OWN_KEY_NOMINAL_MICRO),
         providerDefaults: { contextTokens: config.providerDefaultContextTokens, maxOutputTokens: config.providerDefaultMaxOutputTokens },
         proactiveAvailable: config.judge !== null,
+        ...(config.externalSwitch.enabled ? { external: true as const } : {}),
         ...(web ? { webSearchAvailable: true as const, webSearchPoints: aboutPoints(searchMicro!) } : {}),
         // Pictures in chat: only while the site draws — the pipeline is built (`deps.pictures`: the switch on, one picture priced, the
         // key there). Then about what one costs, which model draws and who its description is sent to; absent otherwise.

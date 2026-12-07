@@ -173,6 +173,8 @@ export interface HubControl {
    * only that Agent is detached and its runs cancelled; the socket stays while the connection serves another Agent.
    */
   revoke(connectionId: string, o?: { agentId?: string }): Promise<void>;
+  /** A run was queued: offered now on the live sockets (X2), not at the next sweep. Never throws; without a socket, nothing. */
+  wake(): void;
 }
 
 // ───────── migrations this pass adds (097–099 are the review branch's; 100–105 are the lane's)

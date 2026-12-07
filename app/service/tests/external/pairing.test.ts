@@ -41,6 +41,7 @@ function fakeHub(): FakeHub {
     revokes,
     online: () => false,
     cancel: () => {},
+    wake: () => {},
     revoke: async (connectionId, o) => {
       const { rows } = await db.query<{ status: string }>(
         "select r.status from agent_runs r where r.producer = 'external' and ($1::uuid is null or r.agent_id = $1) order by r.created_at",
@@ -433,9 +434,8 @@ describe("the test turn", () => {
     if (other) expect((await s.call(owner, "GET", `/api/external/agents/${agentId}/test/${other.id}`)).status).toBe(404);
   });
 
-  // Pinned for the planner's owner (port-impl.ts `#planRun`, not P1's file — the report's request): a run with no owner's turn ends `busy`
-  // ("hasOwnerTurn"), as a greeting would without its `GREETING_TURN`; the test turn needs its own informing turn there.
-  it.fails("offered like an owner's run by the hub and accepted: still `waiting`; a failure is `failed` with its code", async () => {
+  // (X2: the planner gives the test turn its own informing turn, port-impl.ts `TEST_TURN`, asked as an errand's instruction is.)
+  it("offered like an owner's run by the hub and accepted: still `waiting`; a failure is `failed` with its code", async () => {
     const s = await serve();
     const owner = await person();
     const { agentId, connectionId } = await externalAgent(s, owner);
@@ -454,9 +454,8 @@ describe("the test turn", () => {
     hub.stop();
   });
 
-  // Pinned for the post's owner (port-impl.ts `postExternal`, not P1's file — the report's request): a test turn's answer is never posted.
-  // (It fails today first at the plan, as the test above.)
-  it.fails("answered: NOTHING is posted in the Agent's conversation, and the card reads `answered` (status only, never the answer)", async () => {
+  // (X2: port-impl.ts `postExternal` ends a test turn `done` and posts nothing.)
+  it("answered: NOTHING is posted in the Agent's conversation, and the card reads `answered` (status only, never the answer)", async () => {
     const s = await serve();
     const owner = await person();
     const { agentId, connectionId, conversationId } = await externalAgent(s, owner);
@@ -559,7 +558,7 @@ describe("what is logged", () => {
   });
 
   // Pinned for X2 (app.ts `redactUrl`, not P1's file — the report's request): the request log carries the path, and these paths carry a code.
-  it.fails("the request log redacts the code in the pairing paths", () => {
+  it("the request log redacts the code in the pairing paths", () => {
     expect(redactUrl("/api/external/pairings/ABCDEFGH", "/api/external/pairings/:code")).not.toContain("ABCDEFGH");
     expect(redactUrl("/api/external/pairings/ABCDEFGH/confirm", "/api/external/pairings/:code/confirm")).not.toContain("ABCDEFGH");
     expect(redactUrl(CONNECTOR_STATUS_PATH("ABCDEFGH"), "/api/connector/pair/:code/status")).not.toContain("ABCDEFGH");

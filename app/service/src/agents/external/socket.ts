@@ -75,8 +75,9 @@ const runRef = z.object({ offerId: z.uuid(), runId: z.uuid().optional(), attempt
 const inbound = z.discriminatedUnion("type", [
   runRef.extend({ type: z.literal("run.accept") }),
   z.object({ type: z.literal("heartbeat"), runs: z.array(runRef).max(16).default([]) }),
-  runRef.extend({ type: z.literal("run.result"), text: z.string().max(MAX_CONNECTOR_FRAME) }),
-  runRef.extend({ type: z.literal("run.failed") }),
+  runRef.extend({ type: z.literal("run.result"), text: z.string().max(MAX_CONNECTOR_FRAME), truncated: z.boolean().optional() }),
+  // `code`: the connector's own word for why (haiyo-connect: `self_check_failed`, `timeout`, `product_missing`…); a word, never text.
+  runRef.extend({ type: z.literal("run.failed"), code: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/).optional() }),
 ]);
 
 export interface ConnectorSocketDeps {
@@ -85,7 +86,17 @@ export interface ConnectorSocketDeps {
   log: Pick<FastifyBaseLogger, "info" | "warn" | "error">;
   /** The lowest client version served (§4.7: the plugins stop below it). */
   minVersion: string;
+  /**
+   * Whether connector sockets are accepted now (the site's switch, `EXTERNAL.enabled`); absent: yes. Off: the socket is closed 1013
+   * ("try again later") before `hello` — nothing of the key is read, and a client keeps its key and tries again by its back-off.
+   */
+  accepts?: () => boolean;
 }
+
+/** The lowest connector version this site serves (`hello.minVersion`): the first one, haiyo-connect 1.2.0 (app/connector). */
+export const CONNECTOR_MIN_VERSION = "1.2.0";
+/** `ws`'s code for "try again later": what a connector socket gets while the site's switch is off. */
+export const CLOSE_TRY_LATER = 1013;
 
 /** The part of a socket this handler uses (`ws`'s `WebSocket`). */
 type Socket = Pick<WebSocket, "send" | "close" | "terminate" | "on" | "protocol" | "readyState" | "OPEN">;
@@ -180,8 +191,8 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps)
         const f = frame.data;
         if (f.type === "run.accept") await hub.accept(session, f);
         else if (f.type === "heartbeat") await hub.heartbeat(session, f.runs);
-        else if (f.type === "run.result") await hub.result(session, f, f.text);
-        else await hub.failed(session, f);
+        else if (f.type === "run.result") await hub.result(session, f, f.text, f.truncated === true);
+        else await hub.failed(session, f, f.code);
       } catch {
         log.error({ code: "connector_frame" }, "connector socket: a frame could not be handled; the socket is closed");
         socket.close(1011, "internal");
@@ -194,7 +205,10 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps)
   });
 }
 
-/** Registers `CONNECTOR_WS_PATH` (not wired by app.ts: nothing is switched on). `@fastify/websocket` must be registered first. */
+/** Registers `CONNECTOR_WS_PATH` (app.ts, with the hub: wire.ts). `@fastify/websocket` must be registered first. */
 export function registerConnectorSocket(app: FastifyInstance, deps: ConnectorSocketDeps): void {
-  app.get(CONNECTOR_WS_PATH, { websocket: true }, (socket) => handleConnectorSocket(socket, deps));
+  app.get(CONNECTOR_WS_PATH, { websocket: true }, (socket) => {
+    if (deps.accepts !== undefined && !deps.accepts()) return void socket.close(CLOSE_TRY_LATER, "off");
+    handleConnectorSocket(socket, deps);
+  });
 }

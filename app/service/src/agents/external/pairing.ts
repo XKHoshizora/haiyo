@@ -15,7 +15,7 @@ import { agentField, agentIntro, agentPersona } from "../persona.ts";
 import type { RunTicket } from "../runtime/port.ts";
 import { queueRun } from "../runs.ts";
 import { lockAgent, readOwnedAgent } from "../store.ts";
-import { parseStanding } from "./authority.ts";
+import { parseStanding, writeAsks } from "./authority.ts";
 import {
   CONNECTOR_OS,
   CONNECTOR_PAIR_PATH,
@@ -454,13 +454,11 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
       // Shown the conversation as it is (its latest message), asked nothing of it: no call, one row of the owner's act at seq 0.
       const latest = await t.query<{ seq: string }>("select seq::text as seq from conversations where id = $1", [agent.conversationId]);
       const queued = await queueRun(t, { id: agent.id, ownerId: me.id }, agent.conversationId, Number(latest.rows[0]!.seq), "human", { id: me.id, lane: "own" }, [me.id], []);
-      await t.query(
-        `insert into external_run_asks (run_id, conversation_id, seq, rev, kind, authorised_by, caller_id, lane, via)
-         values ($1, $2, 0, null, 'owner_test', $3, $3, 'own', 'human')`,
-        [queued.run.id, agent.conversationId, me.id],
-      );
+      await writeAsks(t, queued.run.id, [{ seq: 0, rev: null, kind: "owner_test", authorisedBy: me.id, caller: { id: me.id, lane: "own" }, via: "human", errand: null }], "new");
       return queued.run.id;
     });
+    // Offered now on the connection's socket (hub.ts `wake`), not at the next sweep: the card is waiting.
+    o.hub?.wake();
     return reply.code(201).send({ runId });
   });
 

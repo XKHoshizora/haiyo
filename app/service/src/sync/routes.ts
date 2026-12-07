@@ -13,7 +13,7 @@ import { notFound } from "../errors.ts";
 import { uuidParam } from "../schemas.ts";
 import { CATCHUP_MAX_POSITIONS, catchUp, syncConversation, syncView } from "./read.ts";
 import { createTicketStore, type TicketStore } from "./tickets.ts";
-import { registerWebSocketRoute } from "./ws.ts";
+import { registerWebSocketRoute, type OtherSocket } from "./ws.ts";
 
 const empty = z.object({});
 const role = z.enum(["speaker", "observer"]);
@@ -154,7 +154,7 @@ function registerSyncRoutes(app: FastifyInstance, tickets: TicketStore): void {
  * `GET /api/ws`. The ticket store and the hub live in this process (single instance; see README). `heartbeat`: whether
  * the hub's heartbeat runs on its timer (app.ts `BuildOptions.heartbeat`).
  */
-export async function registerSync(app: FastifyInstance, opts: { heartbeat: boolean } = { heartbeat: true }): Promise<void> {
+export async function registerSync(app: FastifyInstance, opts: { heartbeat: boolean; otherSocket?: OtherSocket } = { heartbeat: true }): Promise<void> {
   const { db, config, conversations, social, reads, built } = app.deps;
   const tickets = createTicketStore();
   const hub = new Hub({ db, config, conversations, social, reads, log: app.log, built });
@@ -171,6 +171,6 @@ export async function registerSync(app: FastifyInstance, opts: { heartbeat: bool
 
   // The WebSocket plugin first: it wraps (through an onRoute hook) only routes registered after it, and
   // refusing an upgrade to any other route relies on that.
-  await registerWebSocketRoute(app, hub, tickets);
+  await registerWebSocketRoute(app, hub, tickets, opts.otherSocket);
   registerSyncRoutes(app, tickets);
 }

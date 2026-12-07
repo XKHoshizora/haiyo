@@ -1,3 +1,4 @@
+import { externalWire } from "../messages/principals.ts";
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 import { formatPoints, lockAccount, siteDayStart } from "../accounts/store.ts";
@@ -1206,6 +1207,12 @@ export async function dropWaiting(t: Tx, where: string, params: readonly unknown
 }
 
 /**
+ * With the external wire on: "…and is no connection check" (an external Agent's test turn, pairing.ts — its one `owner_test` row answers
+ * no message, so no call joins it and its answer is posted nowhere). Empty without the wire: no statement names an external table then.
+ */
+const notTestTurn = (): string => (externalWire() === null ? "" : " and not exists (select 1 from external_run_asks k where k.run_id = r.id and k.kind = 'owner_test')");
+
+/**
  * The Agents' active runs in the conversation (queued or running; at most one each), locked (`for update`, after the conversation's
  * row, which the caller holds, and in ascending run id: `lockActiveRuns`' order), each with whether a call of its own identity may be
  * folded into it: a reply queued and never claimed (`held_back_by` none), that is no retry (an automatic one keeps its assignment;
@@ -1217,7 +1224,7 @@ async function pairsOf(t: Tx, agentIds: readonly string[], conversationId: strin
   const { rows } = await t.query<{ id: string; agent_id: string; foldable: boolean; lane: Lane; caller_id: string | null }>(
     `select r.id, r.agent_id, r.lane, r.caller_id,
             (r.status = 'queued' and r.held_back_by is null and r.retry_of is null and not r.owner_retry and r.whisper_id is null and not r.greets
-             and not r.confirms and r.lane <> 'proactive' and r.errand_id is null) as foldable
+             and not r.confirms and r.lane <> 'proactive' and r.errand_id is null${notTestTurn()}) as foldable
        from agent_runs r where r.agent_id = any($1::uuid[]) and r.conversation_id = $2 and r.status in ('queued', 'running')
       order by r.id for update of r`,
     [[...agentIds], conversationId],
@@ -1434,6 +1441,15 @@ function logCallerLimited(log: Pick<FastifyBaseLogger, "info">, limited: readonl
     log.info({ metric: "caller_rate_limited", callerId, agentId, conversationId }, "a call on someone else's Agent over its caller's replies a minute started nothing");
   }
 }
+
+/**
+ * `actOnTriggered`'s `pushAfterCommit` for a configuration: the external seam's (wire.ts installs the seam as `config.external`), or
+ * nothing without one — nothing is ever kept then. Spread by every caller that acts on a trigger, so none forgets it.
+ */
+export const afterWaiting = (config: object): { pushAfterCommit?: ExternalSeam["pushAfterCommit"] } => {
+  const seam = (config as WithExternal).external;
+  return seam === undefined ? {} : { pushAfterCommit: (notices) => seam.pushAfterCommit(notices) };
+};
 
 /**
  * After commit, what a message called for (`Triggered`) besides its notices, which are published with it: each run

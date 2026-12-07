@@ -94,7 +94,7 @@ yes before the npm name is published (C5, before the public trial — not this p
 | **X1** *(controller)* — **done** `e38b00d3`, `abd915c2` | EI-1, EI-3 (the tools) | `agents/runtime/context.ts` (`PlanStamp`, `build().stamps`), `agents/context.ts` (`BuiltContext.stamps`), `view.ts` (reads the stamps; `ProjectedEntry.files`, `Projection.texts`), `tokens.ts` (`RunLedger.projection`), `mcp/server.ts` | parity fixtures incl. an album (unit + real database), a not-shown file, `asked` on an album shown and not shown; under `owner_words` `read_attachment` serves only a file of the owner's own message and `read_more` pages in nothing outside the own conversation |
 | **X1b** *(controller)* — **done** | `ReadMore` (the earlier page) | `agents/external/earlier.ts` (`earlierPage`: the planner's own loader — `loadContext` with `upTo` = `before − 1`, the run's place and mark, no summary, no system text — written as the envelope's history is), `port-impl.ts` (`DbAgentPort.readMore(profile?)`: one method, what X2 hands `registerRunMcp`), `view.ts` (`byName` exported), `mcp/server.ts` (an empty page is `NOTHING_EARLIER`) | `tests/external/read-more.test.ts`: a page begins exactly as the envelope of that window does and keeps the Agent's own replies at its end; a group's labels are the envelope's, nothing at or before the line or from `before` on; a long history pages whole places, `next` where the page began, everything once. **Every file by its name, never content or a ref** (the token serves only what the envelope offered); the page's room is the group's (`AGENT_GROUP_CONTEXT_TOKENS`) in every place. Under `owner_words` outside the owner's own conversation: still nothing (`server.ts`'s guard, unchanged) |
 | **H1** *(after X0)* | hub adapters, `revoke`, `cancel {interjection}`, F1, F2, EI-4, EI-5 test, EI-10 + migration 106, `ready` filter | `hub.ts`, `socket.ts`, `sweep.ts`, `messages/read.ts`, migration 106 | both `it.fails` of `external-e11.test.ts` pass; a `Rendered` failure ends the run; a revoked connection's socket closes and its run is cancelled |
-| **X2** *(controller, after X1 + H1)* | `wire.ts`, `app.ts`, `EXTERNAL`, the boot rule, `/api/models.external`, `maxPayload`, MCP rate limit, shutdown | `wire.ts`, `app.ts`, `config.ts`, `sync/ws.ts`, models route | no external rows + unset: the suite unchanged on a database with 100–107; a 5 KB frame passes on the connector socket and is refused on `/api/ws`; stub: offer with envelope and token, answer posted once; restart mid-run → stored outcome; rows + `enabled:false`: marks stay, queued runs end |
+| **X2** *(controller, after X1 + H1)* — **done** | `wire.ts`, `app.ts`, `EXTERNAL`, the boot rule, `/api/models.external`, `maxPayload`, MCP rate limit, shutdown | `wire.ts`, `app.ts`, `config.ts`, `sync/ws.ts`, models route | no external rows + unset: the suite unchanged on a database with 100–107; a 5 KB frame passes on the connector socket and is refused on `/api/ws`; stub: offer with envelope and token, answer posted once; restart mid-run → stored outcome; rows + `enabled:false`: marks stay, queued runs end |
 | **P1** ∥ *(after X0)* | pairing, creation, test turn, disconnect; migration 107; pairing in the stub | `pairing.ts`, migration 107, `app/connector-stub` | wrong session, expired, reused, second claim, changed claim, wrong `check`: all refused alike; `status` only to the claimed key; test turn answered and not posted |
 | **D1** ∥ *(port-impl part after X1)* | EI-6, EI-7, EI-9 | `errands/deliver.ts`, `principals/search.ts`, `principals/store.ts`, `port-impl.ts` (external post's caller), `waiting.ts` | the two `it.fails` of `wire.test.ts` pass; receipt pushes |
 | **E1** ∥ *(after H1)* | EI-11, `askFromRun` | `errands/engine.ts`, `errands/ask.ts`, `runs.ts` (interjection → hub), `tests/external/authority-runs.test.ts` | external X answers a step; `agent_lost` leaves it owed + 重试; interjection cancels and re-plans; `owner_only` refuses incoming with the card's line |
@@ -140,3 +140,21 @@ renderer still refuses an un-narrowed plan under it, and the tools obey the ledg
 **Still unverified (for L):** whether two processes ever
 overlap on acceptance during a deploy (`online` is per process); Claude Code beyond E1's report (the shim over HTTP, restart beside
 a personal session) — the E1 addendum.
+
+
+## 7. As built at X2 (2026-12-07)
+
+- **The decision is taken once, at build** (`wire.ts externalWanted`): wired while `EXTERNAL.enabled`, or while something external is
+  LIVE — an external Agent not deleted, or a connection not revoked. Deleted Agents and revoked connections do not count (nothing of
+  theirs can run): a site whose last external Agent was deleted, with the switch off, is the site without the feature. Not wired: no
+  seam, no wire, no hub, and NONE of the routes (留言, pairing, the socket, the run tools) — the app's own 404.
+- **A queued run is offered at once** (`ExternalHub.wake`, called where the in-site worker is woken and after a test turn is queued).
+  §2 named only `ready` and the 30 s sweep: an owner's message to a connected Agent would have waited up to 30 s.
+- **Off with something live:** wired; a connector socket is closed 1013 before `hello` (the client keeps its key and retries), new codes,
+  claims, 确认 and Agents are refused by pairing.ts — so the Agents read 不在线 and their queued runs end by their stored outcomes.
+- **The test turn** is planned with one informing turn (`TEST_TURN`, asked as an errand's instruction is), ends `done` without a post
+  (`postExternal`), takes no fold (`pairsOf`), and its 重试 answers 409 `nothing_to_retry` (its row stands for no message).
+- **The frame limit:** the plugin's `maxPayload` is the connector's 1 MiB only on a wired app; `/api/ws` then enforces its own 4 KiB in
+  its handler (1009). An app that is not wired is byte for byte as before.
+- **Shutdown:** `external.stop()` — the hub's timer, sockets closed 1001, the passes under way awaited — registered after the port is
+  made, so it runs before the database's close.

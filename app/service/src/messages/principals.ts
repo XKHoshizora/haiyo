@@ -103,8 +103,10 @@ export let AGENT_PROFILE_JOIN = PROFILE_JOIN;
 
 let wire: ExternalWire | null = null;
 
-/** S8's switch: on with the hub's `online` (S2), off with null. See `ExternalWire`. */
-export function setExternalWire(w: ExternalWire | null): void {
+/** S8's switch: on with the hub's `online` (S2), off with null (agents/external/wire.ts). See `ExternalWire`. */
+export function setExternalWire(w: ExternalWire | null, only?: ExternalWire): void {
+  // (`only`: unset it only while it is still that one — an app closing does not take away the wire of an app built after it.)
+  if (only !== undefined && wire !== only) return;
   wire = w;
   AGENT_PROFILE_COLUMNS = w === null ? PROFILE_COLUMNS : `${PROFILE_COLUMNS}, ${EXTERNAL_COLUMN}`;
   AGENT_PROFILE_JOIN = w === null ? PROFILE_JOIN : `${PROFILE_JOIN} ${EXTERNAL_JOIN}`;

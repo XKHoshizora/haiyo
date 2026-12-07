@@ -27,7 +27,7 @@ const person = () => signUp(app, `exbm${++n}x${Math.floor(Math.random() * 1e6)}`
 
 describe("102 on a populated database", () => {
   it("Down leaves an external errand answer as never admitted (no asker turn), its usage row without a source; Up puts the schema back", async () => {
-    expect(await last()).toBe("106_external_run_processor");
+    expect(await last()).toBe("107_external_pairing_claims");
     const a = await person();
     const b = await person();
     const { errand, s } = await seedErrand(app, { a, b, state: "open" });
@@ -44,6 +44,7 @@ describe("102 on a populated database", () => {
     expect(await turns()).toBe(1);
     try {
       // The external Agents' records, hub, disclosures and runs' processor (103, 104, 105, 106) come after 102: taken back first.
+      await undoMigration(url, "107_external_pairing_claims", sure);
       await undoMigration(url, "106_external_run_processor", sure);
       await undoMigration(url, "105_external_disclosures", sure);
       await undoMigration(url, "104_external_hub", sure);
@@ -58,7 +59,7 @@ describe("102 on a populated database", () => {
       await expect(db.query("update agent_runs set source = 'external' where id = $1", [id])).rejects.toThrow();
       await expect(db.query("update usage_records set source = 'external' where run_id = $1", [id])).rejects.toThrow();
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe("106_external_run_processor");
+      expect(await last()).toBe("107_external_pairing_claims");
       // And the new ones again.
       await expect(db.query("update usage_records set source = 'site' where run_id = $1", [id])).rejects.toThrow();
       await db.query("update agent_runs set source = 'external', billing = 'key', admitted_at = now() where id = $1", [id]);

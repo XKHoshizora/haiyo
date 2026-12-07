@@ -58,11 +58,15 @@ const split = (asks: Ask[], s: ExternalStanding) => {
   return { run: seqsOf(p.run), wait: seqsOf(p.wait) };
 };
 
-describe("the kinds: one per row, the same list as migration 100's check", () => {
+describe("the kinds: one per row, the same list as the table's check (migration 100's, as 107 rewrote it for the test turn)", () => {
   it("ASK_KINDS is exactly the kinds external_run_asks admits", () => {
-    const sql = readFileSync(new URL("../../migrations/100_external_run_asks.sql", import.meta.url), "utf8");
-    const listed = /kind text not null check \(kind in \(([^)]*)\)\)/.exec(sql)![1]!.split(",").map((k) => k.trim().replace(/'/g, ""));
-    expect([...ASK_KINDS].sort()).toEqual(listed.sort());
+    const kindsIn = (file: string, pattern: RegExp) =>
+      pattern.exec(readFileSync(new URL(`../../migrations/${file}`, import.meta.url), "utf8"))![1]!.split(",").map((k) => k.trim().replace(/'/g, ""));
+    const first = kindsIn("100_external_run_asks.sql", /kind text not null check \(kind in \(([^)]*)\)\)/);
+    // 107's Up (the file's first statement of the check; its Down puts 100's list back).
+    const now = kindsIn("107_external_pairing_claims.sql", /add constraint external_run_asks_kind_check\s+check \(kind in \(([^)]*)\)\)/);
+    expect(now.filter((k) => !first.includes(k))).toEqual(["owner_test"]);
+    expect([...ASK_KINDS].sort()).toEqual(now.sort());
   });
 });
 

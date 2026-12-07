@@ -357,6 +357,13 @@ export const GREETING_LINE = "这是你和主人的第一次对话：用你自�
 export const GREETING_TURN = "（主人刚刚创建了你，还没有说话。）";
 
 /**
+ * The one turn an external Agent's CONNECTION CHECK is shown last (pairing.ts: the owner's 「试一句」 after connecting; wiring 2026-12-08
+ * §2): what is so, in the system's voice — the owner asked nothing, and what it answers is shown to nobody (only that it answered).
+ * It informs; it puts no sentence in the Agent's mouth.
+ */
+export const TEST_TURN = "（主人刚把你连接到这里，正在确认连接是通的。这一次的回答不会出现在对话里，随意回应一句就行。）";
+
+/**
  * The first meeting always has a hello (owner, 2026-12-04: 「即使都填写了，第一句话也应该让 Agent 对主人说点什么，毕竟第一次见面」): a new
  * Agent whose owner gave it a persona at creation is told this, last, in place of `GREETING_LINE` — a short hello in its persona's
  * voice: who it is, what it can help with as the persona says, how it addresses its owner (the 称呼 set, `called`) or how its owner may

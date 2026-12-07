@@ -23,7 +23,17 @@ const publicPrincipal = z.object({ id: z.string(), handle: z.string(), displayNa
  * The one card: the lookup, the search and the card by id all answer it (find-agent fix round 1, F4). First in a union: a person has
  * no `kind`.
  */
-const agentCard = publicPrincipal.extend({ kind: z.literal("agent"), ownerId: z.string(), ownerName: z.string(), intro: z.string(), field: z.string(), lookRevision: z.number().optional() });
+const agentCard = publicPrincipal.extend({
+  kind: z.literal("agent"),
+  ownerId: z.string(),
+  ownerName: z.string(),
+  intro: z.string(),
+  field: z.string(),
+  lookRevision: z.number().optional(),
+  // (EI-7) An external Agent's mark and product, as every profile of it carries them (messages/principals.ts `agentProfileShape`):
+  // present only with the external wire on, for such an Agent.
+  external: z.object({ product: z.string(), mark: z.string() }).optional(),
+});
 /** What a search answers (find-agent design, D4, D6): the circle, and with `exact=1` the exact match. */
 const searchAnswer = z.object({
   circle: z.array(z.union([agentCard.extend({ via: z.enum(["friend", "group", "contact"]) }), publicPrincipal])),

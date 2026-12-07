@@ -1182,11 +1182,15 @@ export const EXTERNAL_COPY = Object.freeze({
     agent_lost: (_agent, product) => `和 ${product} 的连接断了，不知道它回完没有，这次没有回复。`,
     agent_error: (_agent, product) => `${product} 出错了，这次没有回复。`,
     agent_config: (_agent, product) => `${product} 的设置有问题，这次没有回复。请检查电脑上的 ${product}。`,
+    // What the site could not hand over at all (the hub's refusals of an envelope, wiring §2 "Hub adapters"): said with what to do next.
+    too_large: (agent, product) => `这次要交给 ${product} 的内容太大了，${agent} 没有回复。少发几个文件，或者分几次发。`,
+    asked_unseen: (agent) => `${agent} 没能读到你刚才那条消息，这次没有回复。`,
+    owner_words: (agent) => `${agent} 只读你自己写的内容，这里的对话读不到，所以没有回复。`,
   }),
   /** After a failure of `retrySaid`, where 重试 is offered. */
   retry: "可以重试。",
   /** The failures after which `retry` is said (a setting to fix is said instead for `agent_config`). */
-  retrySaid: Object.freeze(new Set(["agent_offline", "agent_no_answer", "agent_lost", "agent_error"])),
+  retrySaid: Object.freeze(new Set(["agent_offline", "agent_no_answer", "agent_lost", "agent_error", "asked_unseen"])),
 });
 
 const EXTERNAL_FAMILIES = new Set(["local", "hosted"]);

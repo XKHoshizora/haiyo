@@ -8,7 +8,7 @@ import { currentMemberIds, peekConversation } from "../conversations/store.ts";
 import type { Db } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage, type WireMessage } from "../messages/model.ts";
-import { toWireForReaders, type ReadEvents, type ReadMarker } from "../messages/read.ts";
+import { hasReceiptUpdate, toWireForReaders, type ReadEvents, type ReadMarker } from "../messages/read.ts";
 import { agentSeenSql, handleOf } from "../principals/store.ts";
 import { liveSessions } from "../session.ts";
 import type { SocialEvents } from "../social/events.ts";
@@ -49,6 +49,8 @@ export const CLOSE_CODES = {
   tooSlow: 4003,
   /** A binary frame (the protocol is JSON text). */
   unsupportedData: 1003,
+  /** A frame over this route's limit, where the plugin's own limit is another route's (sync/ws.ts `OtherSocket`): `ws`'s own code for it. */
+  messageTooBig: 1009,
   /** The server could not confirm the session. */
   internalError: 1011,
 } as const;
@@ -667,7 +669,8 @@ export class Hub {
     // An errand's card or line by its notice's event; a report by its stored body (`report`: the wire carries it only to its owner, as the
     // errands' read adds it) — and only once the reader may read it at all (`message`).
     const errand = message !== undefined && ((message.system !== undefined && ERRAND_EVENTS.has(message.system.event)) || (stored.body as { report?: unknown }).report === true);
-    if (message?.via || message?.system?.event === "memory_changed" || message?.refused || errand) this.push(reader, { type: "message", message });
+    // (EI-9) …or a 留言's receipt that changed (`receipts`: only its reader's rendering carries it; `[]` clears a stale one).
+    if (message?.via || message?.system?.event === "memory_changed" || message?.refused || errand || (message !== undefined && hasReceiptUpdate(message))) this.push(reader, { type: "message", message });
   }
 
   /**

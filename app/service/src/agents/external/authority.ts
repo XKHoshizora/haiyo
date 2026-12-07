@@ -329,7 +329,13 @@ export async function writeAsks(t: Tx, runId: string, asks: readonly Ask[], mode
   const seqs = new Set<number>();
   for (const a of asks) {
     if (!(ASK_KINDS as readonly string[]).includes(a.kind)) throw new Error("external: not an authority");
-    if (!Number.isSafeInteger(a.seq) || a.seq <= 0 || seqs.has(a.seq)) throw new Error("external: a seq that is not one, or twice");
+    // The test turn (pairing.ts; wiring §2 "the test turn at connect") answers no message: its one row is at seq 0, alone, on a new run
+    // of the owner's own lane — and seq 0 is nobody else's (migration 107's check and trigger say the same).
+    const test = a.kind === "owner_test";
+    if (test && !(a.seq === 0 && asks.length === 1 && mode === "new" && a.rev === null && a.caller.lane === "own" && a.caller.id === r.owner_id && a.via === "human" && a.errand === null)) {
+      throw new Error("external: a test turn is the owner's one row at seq 0 on a new run");
+    }
+    if (!Number.isSafeInteger(a.seq) || (test ? a.seq !== 0 : a.seq <= 0) || seqs.has(a.seq)) throw new Error("external: a seq that is not one, or twice");
     seqs.add(a.seq);
     if (a.caller.id !== r.caller_id || a.caller.lane !== r.lane) throw new Error("external: a row of another caller than its run's");
     if (!sameErrand(a.errand, r)) throw new Error("external: a row of another errand turn than its run's");
@@ -540,3 +546,8 @@ export async function externalChainNominal(q: Queryable, agentId: string, conver
  * wait for a computer that is asleep. An in-site run's state is unchanged.
  */
 export const replyingFor = (status: string, external: boolean): boolean => (external ? status === "running" : status === "queued" || status === "running");
+
+/** Whether run `runId` is its owner's connection check (pairing.ts: one `owner_test` row, at seq 0). One indexed read. */
+export async function isTestTurn(q: Queryable, runId: string): Promise<boolean> {
+  return ((await q.query("select 1 from external_run_asks where run_id = $1 and kind = 'owner_test' limit 1", [runId])).rowCount ?? 0) > 0;
+}

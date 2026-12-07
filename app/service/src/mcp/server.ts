@@ -1,4 +1,5 @@
-import type { FastifyInstance, FastifyReply } from "fastify";
+import { createHash } from "node:crypto";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { BlobStore } from "../attachments/blob.ts";
 import { findDownloadable } from "../attachments/store.ts";
 import type { Db, Queryable } from "../db.ts";
@@ -89,7 +90,18 @@ export interface RunMcpDeps {
   ask?: AskTool;
   /** The profile a product's runs are planned with (`profileOf`). */
   profile?: (product: Product) => ExternalProfile;
+  /**
+   * Calls a minute one token may make (`RUN_MCP_CALLS_PER_MINUTE`, scaled by the site's rate-limit scale); absent: not limited (the
+   * endpoint's own tests). Needs `@fastify/rate-limit` registered on `app` (app.ts). Over it: 429, nothing read, nothing spent.
+   */
+  perMinute?: number;
 }
+
+/**
+ * Design §5.1: 60 calls a minute per run token. A reply reads a handful of pages and files; a product looping on a tool is stopped
+ * here, before the run's own allowance (its ledger) is read under a lock for every call.
+ */
+export const RUN_MCP_CALLS_PER_MINUTE = 60;
 
 interface McpTool {
   name: string;
@@ -108,10 +120,10 @@ const READ_MORE_TOOL: McpTool = {
 };
 const READ_ATTACHMENT_TOOL: McpTool = {
   name: READ_ATTACHMENT,
-  description: "读对话里一个附件，用文件编号（文件名前面的那个，比如 f1，原样照抄）。文本一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
+  description: "读对话里一个附件，用文件编号（文件名前面的那个，原样照抄）。文本一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
   inputSchema: {
     type: "object",
-    properties: { ref: { type: "string", description: "文件编号，比如 f1。" }, from: { type: "integer", description: "文本从第几个字开始读，默认 0。" } },
+    properties: { ref: { type: "string", description: "文件编号，原样照抄。" }, from: { type: "integer", description: "文本从第几个字开始读，默认 0。" } },
     required: ["ref"],
     additionalProperties: false,
   },
@@ -129,6 +141,9 @@ interface Answer {
 const refused = (sentence: string): Answer => ({ output: { error: sentence } });
 const STALE = Symbol("stale");
 type Stale = typeof STALE;
+/** (EI-4) A tool that failed and whose failure could not be answered either: a fixed JSON-RPC error, nothing of the error itself. */
+const FAILED = Symbol("failed");
+type Failed = typeof FAILED;
 
 /** The tools run `run` is offered: `ask_agent` only when `mayAsk` allowed it at preparation. */
 export const runTools = (run: Pick<FencedRun, "mayAsk">): McpTool[] => [READ_MORE_TOOL, READ_ATTACHMENT_TOOL, ...(run.mayAsk ? [ASK_TOOL] : [])];
@@ -161,7 +176,23 @@ export function registerRunMcp(app: FastifyInstance, deps: RunMcpDeps): void {
   };
 
   app.get(RUN_MCP_PATH, async (_req, reply) => reply.code(405).header("allow", "POST").send());
-  app.post(RUN_MCP_PATH, async (req, reply) => {
+  // (The limit's key is a digest of the presented token — never the token — or the caller's address without one.)
+  const limited =
+    deps.perMinute === undefined
+      ? {}
+      : {
+          config: {
+            rateLimit: {
+              max: deps.perMinute,
+              timeWindow: "1 minute",
+              keyGenerator: (req: FastifyRequest) => {
+                const raw = bearer(req.headers.authorization);
+                return raw === null ? `mcp:ip:${req.ip}` : `mcp:${createHash("sha256").update(raw).digest("base64url")}`;
+              },
+            },
+          },
+        };
+  app.post(RUN_MCP_PATH, limited, async (req, reply) => {
     const raw = bearer(req.headers.authorization);
     const body: unknown = req.body;
     const id = isRequest(body) ? body.id : null;
@@ -188,6 +219,7 @@ export function registerRunMcp(app: FastifyInstance, deps: RunMcpDeps): void {
         const args = typeof given === "object" && given !== null && !Array.isArray(given) ? (given as Record<string, unknown>) : null;
         const answer = await tools.call(raw, run, name, args);
         if (answer === STALE) return stale(reply, body.id);
+        if (answer === FAILED) return reply.code(200).send(rpcError(body.id, -32603, "tool failed"));
         const isError = "error" in answer.output;
         return ok({ content: [{ type: "text", text: JSON.stringify(answer.output) }, ...(answer.blocks ?? [])], ...(isError ? { isError: true } : {}) });
       }
@@ -205,7 +237,7 @@ class RunTools {
   ) {}
 
   /** Run `name` for fenced run `run` (fenced again, locked, wherever its ledger is written). Any failure is `UNUSABLE`, counted. */
-  async call(raw: string, run: FencedRun, name: string, args: Record<string, unknown> | null): Promise<Answer | Stale> {
+  async call(raw: string, run: FencedRun, name: string, args: Record<string, unknown> | null): Promise<Answer | Stale | Failed> {
     try {
       if (name === READ_MORE && args !== null) return await this.readMore(raw, run, args);
       if (name === READ_ATTACHMENT && args !== null) return await this.readAttachment(raw, run, args);
@@ -213,7 +245,14 @@ class RunTools {
       return await this.answered(raw, refused(UNUSABLE));
     } catch {
       this.failed(run, name);
-      return this.answered(raw, refused(UNUSABLE));
+      // (EI-4) Telling the product so can fail as the tool did (the database gone): the failure is this call's alone — a fixed
+      // JSON-RPC error by the caller, its own line here, and nothing of it thrown into the framework's error log.
+      try {
+        return await this.answered(raw, refused(UNUSABLE));
+      } catch {
+        this.deps.log.error({ code: "tool_failed", runId: run.runId }, "external run tool: its failure could not be answered");
+        return FAILED;
+      }
     }
   }
 

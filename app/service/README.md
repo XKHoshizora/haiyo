@@ -1900,42 +1900,93 @@ turns: what an errand does when its call to an external Agent waits, is released
 
 ### Connecting an external Agent: pairing, the test turn, 断开
 
-Not served yet: `src/agents/external/pairing.ts` (`registerPairingRoutes`, task P1 of docs/design/2026-12-08-external-agents-wiring.md)
-is registered by app.ts once the wiring is switched on (task X2, which turns the list below into route headings). Shapes are
+Served only while external Agents are wired (`src/agents/external/wire.ts`: `EXTERNAL {"enabled": true}`, or any external Agent or
+connection is live — then the seam, the hub and its sweep run too, see "External Agents: the wiring" below); on a site without
+them none of these routes exists (the app's own 404). `src/agents/external/pairing.ts` (`registerPairingRoutes`); shapes are
 `src/agents/external/contracts.ts`'s; migration 107 (`107_external_pairing_claims`) keeps what a code is bound to and what its claim
 said (`external_pairings.session_id`, `claimed_os`, `claimed_products`, `agent_id`, `connection_id`, `voided_at`) and adds the ask kind
 `owner_test`. While `EXTERNAL` is off, a new code, a claim, a 确认 and a new external Agent are refused (409 `external_off` with a
-`message` to show; the connector's claim: 404).
+`message` to show; the connector's claim: 404). A pairing code is never logged: the request log writes these paths with `[code]` in
+its place (`redactUrl`).
 
-- `POST /api/external/pairings` `{agentId?}` (session; 30 a minute) → 201 `{code, expiresAt}`: 8 characters, 10 minutes, single use,
-  bound to the owner AND this session; `agentId` pairs that external Agent of the owner's again.
-- `GET /api/external/pairings/:code` (session; 60 a minute) → `{state: "open" | "claimed" | "confirmed" | "void" | "expired", claim:
-  {machine, os, products, check} | null, connectionId}` — `check` the six digits the connector shows too.
-- `POST /api/external/pairings/:code/confirm` `{check, contextChoice?}` (session; 30 a minute) → the view, `confirmed`, with the new
-  `connectionId`. Binds, in one statement that also makes the connection, only for the code's owner and session, the claim whose check
-  it is, neither void nor confirmed nor expired; a wrong check voids the code. Pairing an Agent again moves it onto the new connection and
-  revokes the old one (unless another Agent is on it), its running runs cancelled. Every refusal of a code (another session or owner,
-  unknown, expired, used, void, a wrong check) is the same 404 `not_found` with one `message`.
-- `POST /api/connector/pair` `{code, publicKey, machine, os, products}` (no session; 60 a minute per client address, as sign-in's) → 200
-  `{check}`. The first claim is final: the very same claim again is answered the same, any other voids the code for both sides.
-- `POST /api/connector/pair/:code/status` `{nonce, sig}` (no session; 60 a minute per address) → `{state: "waiting"}`, `{state:
-  "confirmed", connectionId, generation}`, `{state: "void"}` or `{state: "expired"}` — `sig` the claimed key's Ed25519 signature of
-  `haiyo-pair-status\n{code}\n{nonce}`; anyone else is answered 404. Every refusal on the connector's side is the same 404 `not_found`.
-- `POST /api/external/agents` `{connectionId, product, billing, namePart, name, intro?, field?, persona?}` (session; 30 a minute) → 201
-  `{id, handle, name, intro, field, conversationId, createdAt, external: {product, billing, form, connectionId}}`: made by the same code as
-  `POST /api/agents` (403 `agent_limit`, 409 `handle_taken`) on a live connection of the caller's (else 404), with no model and web
-  search, proactive replies and whispers elsewhere off; its form is the site's for (product, billing) — a pair not offered is 409
-  `not_offered` with a `message` (in this pass: Claude Code on a subscription, 仅主人).
-- `POST /api/external/agents/:id/test` (session; 30 a minute) → 201 `{runId}`: the test turn, a run of the Agent's own conversation
-  asked by the owner's act `owner_test` (at seq 0: it answers the connection, no message). 409 `not_connected` / `busy_run` (with a
-  `message`), `agent_paused`, `agent_deleted`. Its answer is never posted nor returned.
-- `GET /api/external/agents/:id/test/:runId` (session; 60 a minute) → `{state: "waiting" | "answered" | "failed", code}` (`code`: the
-  run's failure, for the card's line).
-- `POST /api/agents/:id/external/disconnect` (session; 30 a minute) → 204. 断开: the connection revoked (its generation raised) when it
-  serves no other Agent, else this Agent alone detached; its tokens void; the hub told; then its queued and running runs cancelled. Again:
-  204, nothing changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first.
+#### `POST /api/external/pairings`
+`{agentId?}` (session; 30 a minute) → 201 `{code, expiresAt}`: 8 characters, 10 minutes, single use,
+bound to the owner AND this session; `agentId` pairs that external Agent of the owner's again.
+
+#### `GET /api/external/pairings/:code`
+(session; 60 a minute) → `{state: "open" | "claimed" | "confirmed" | "void" | "expired", claim:
+{machine, os, products, check} | null, connectionId}` — `check` the six digits the connector shows too.
+
+#### `POST /api/external/pairings/:code/confirm`
+`{check, contextChoice?}` (session; 30 a minute) → the view, `confirmed`, with the new
+`connectionId`. Binds, in one statement that also makes the connection, only for the code's owner and session, the claim whose check
+it is, neither void nor confirmed nor expired; a wrong check voids the code. Pairing an Agent again moves it onto the new connection and
+revokes the old one (unless another Agent is on it), its running runs cancelled. Every refusal of a code (another session or owner,
+unknown, expired, used, void, a wrong check) is the same 404 `not_found` with one `message`.
+
+#### `POST /api/connector/pair`
+`{code, publicKey, machine, os, products}` (no session; 60 a minute per client address, as sign-in's) → 200
+`{check}`. The first claim is final: the very same claim again is answered the same, any other voids the code for both sides.
+
+#### `POST /api/connector/pair/:code/status`
+`{nonce, sig}` (no session; 60 a minute per address) → `{state: "waiting"}`, `{state:
+"confirmed", connectionId, generation}`, `{state: "void"}` or `{state: "expired"}` — `sig` the claimed key's Ed25519 signature of
+`haiyo-pair-status\n{code}\n{nonce}`; anyone else is answered 404. Every refusal on the connector's side is the same 404 `not_found`.
+
+#### `POST /api/external/agents`
+`{connectionId, product, billing, namePart, name, intro?, field?, persona?}` (session; 30 a minute) → 201
+`{id, handle, name, intro, field, conversationId, createdAt, external: {product, billing, form, connectionId}}`: made by the same code as
+`POST /api/agents` (403 `agent_limit`, 409 `handle_taken`) on a live connection of the caller's (else 404), with no model and web
+search, proactive replies and whispers elsewhere off; its form is the site's for (product, billing) — a pair not offered is 409
+`not_offered` with a `message` (in this pass: Claude Code on a subscription, 仅主人).
+
+#### `POST /api/external/agents/:id/test`
+(session; 30 a minute) → 201 `{runId}`: the test turn, a run of the Agent's own conversation
+asked by the owner's act `owner_test` (at seq 0: it answers the connection, no message). 409 `not_connected` / `busy_run` (with a
+`message`), `agent_paused`, `agent_deleted`. Its answer is never posted nor returned.
+
+#### `GET /api/external/agents/:id/test/:runId`
+(session; 60 a minute) → `{state: "waiting" | "answered" | "failed", code}` (`code`: the
+run's failure, for the card's line).
+
+#### `POST /api/agents/:id/external/disconnect`
+(session; 30 a minute) → 204. 断开: the connection revoked (its generation raised) when it
+serves no other Agent, else this Agent alone detached; its tokens void; the hub told; then its queued and running runs cancelled. Again:
+204, nothing changes. Deleting an Agent (`DELETE /api/agents/:id`) does this first.
+
 
 Nothing of a code, a key, a machine's name or an answer is logged by these routes.
+
+### External Agents: the wiring
+
+`src/agents/external/wire.ts` (design docs/design/2026-12-08-external-agents-wiring.md §2). At build the app reads one statement —
+is any external Agent not deleted, or any connection not revoked? — and is **wired** when `EXTERNAL.enabled` is true or one is: the seam is on the
+configuration (`config.external`: every Agent's standing is read with its row), the hub is built and, once the runs of the last start
+are recovered, started (its sweep first: offers past 60 s, leases past 45 s → `agent_lost`, runs past their stored deadline → their
+stored outcome; then every 30 s), a queued run is offered at once on its connection's live socket (`ExternalHub.wake`, where the
+in-site worker is woken), and the routes of this part exist: the owner's 留言, pairing and 断开 above, and the two below. Not wired —
+the switch off and no external row — none of it: no statement names an external table, none of these routes exists, and
+`GET /api/models` has no `external`. Switched off while external Agents exist, the app stays wired and refuses only what is new: a
+pairing code, a claim, a 确认, an external Agent (409 `external_off`), and a connector's socket (closed 1013 before `hello`: the client
+keeps its key and tries again later) — so those Agents read 不在线 and their queued runs end by their stored outcomes, never silently.
+At close the hub stops first (sockets closed 1001, what was under way waited for), before the database.
+
+#### `GET /api/connector/ws`
+The connector's WebSocket (subprotocol `haiyo-connector.1`; `src/agents/external/socket.ts`): `hello {nonce, serverTime, minVersion}`,
+the client's `auth` signed by its connection's key, `ready`, then `run.offer` / `run.accept` / `heartbeat` / `run.result` /
+`run.failed` / `run.cancel`, each fenced by one statement. Frames up to 1 MiB (the envelope); `/api/ws` keeps its own 4096 bytes on the
+same app (1009). Closed 4401 (not this connection any more: 断开, paired again), 4409 (another window of the key took over), 4426
+(client below `minVersion`, 1.2.0), 1013 (the site's switch is off). A plain `GET` is 404.
+
+#### `POST /api/mcp/run`
+The run tools of ONE external run (`src/mcp/server.ts`): JSON-RPC 2.0 over HTTP, `Authorization: Bearer hyr_…` — the run's token,
+issued with its offer, good while that offer's run is running and no later than its deadline (else 401 `stale`). `tools/list` and
+`tools/call`: `read_more` (an earlier page of the conversation as the run may read it), `read_attachment` (a file the envelope named,
+by its ref) and, where the run may ask another Agent, `ask_agent`. 60 calls a minute per token (429 `rate_limited`); a run's own
+allowance of files and characters is its ledger's. Nothing of a call's content is logged.
+
+#### `GET /api/mcp/run`
+405 with `Allow: POST` (the endpoint is POST only; no server-sent stream).
 
 ### An Agent's memory
 

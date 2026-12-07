@@ -187,7 +187,7 @@ describe("EI-9 — the receipt is pushed on the answer (postExternal)", () => {
   // Written need (EI-9, for the owner of sync/hub.ts): `pushCharged` (sync/hub.ts:669-670) pushes a message again only when its rendering
   // carries `via`, `refused`, a memory notice or an errand's card — a caller's message whose only change is its `receipts` is dropped there.
   // The one-line change: `|| hasReceiptUpdate(message)` (messages/read.ts:202, written for it). Then remove `.fails`.
-  it.fails("end to end: the caller's socket gets their message with `receipts: []`; the owner's and ned's sockets get no such push; the push holds no word of the answer", async () => {
+  it("end to end: the caller's socket gets their message with `receipts: []`; the owner's and ned's sockets get no such push; the push holds no word of the answer", async () => {
     const w = await world();
     const seam = seamWith([]);
     const seq = await leaveCall(w, w.mia, seam, "@阿外 帮我看看");
@@ -253,7 +253,7 @@ describe("EI-9 — the receipt is pushed on the expiry (sweepWaiting)", () => {
 
   // Written need (EI-9, for the owner of sync/hub.ts): as above — `pushCharged` drops a message whose only change is `receipts`. The wiring
   // (X2's wire.ts) passes `receipt: (r) => realtime.pushRefused(r.conversationId, r.readerId, r.seq)`, as this test does. Then remove `.fails`.
-  it.fails("end to end: the caller's socket gets their message with the expiry receipt; ned's does not", async () => {
+  it("end to end: the caller's socket gets their message with the expiry receipt; ned's does not", async () => {
     const w = await world();
     const seam = seamWith([], (r) => (app.realtime as Hub).pushRefused(r.conversationId, r.readerId, r.seq));
     const seq = await leaveCall(w, w.mia, seam, "@阿外 再问一句");

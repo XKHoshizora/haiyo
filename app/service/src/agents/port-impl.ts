@@ -52,7 +52,7 @@ import {
   type Speaker,
 } from "./context.ts";
 import { maxCallsOf } from "./replay.ts";
-import { asksOf, leaveAsks, type Ask, type ExternalStanding, type WithExternal, type WithStanding } from "./external/authority.ts";
+import { asksOf, isTestTurn, leaveAsks, type Ask, type ExternalStanding, type WithExternal, type WithStanding } from "./external/authority.ts";
 import { profileOf, type ExternalProfile } from "./external/profile.ts";
 import { earlierPage } from "./external/earlier.ts";
 import type { Product } from "./external/kind.ts";
@@ -95,11 +95,13 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
+import { TEST_TURN } from "./runtime/prompt.ts";
 import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
 import {
   actOnTriggered,
+  afterWaiting,
   authoriseRows,
   budgetReachedWith,
   consumeIdle,
@@ -2148,6 +2150,13 @@ export class DbAgentPort implements AgentPort {
         reserved = 0;
         ({ loaded, refs } = await planOf(false, 0));
       }
+      // An external Agent's connection check (pairing.ts: one `owner_test` row at seq 0): it answers no message, so the turn it is
+      // asked is what is so (`TEST_TURN`), last, at the run's own place — the envelope asks it as an errand's instruction is asked
+      // (hub.ts `renderRun`). Read for an external run in its own conversation only: no statement more for an in-site Agent.
+      if (!inSite && place === "own" && (await isTestTurn(t, run.id))) {
+        loaded.entries.push({ role: "user", text: TEST_TURN, attachments: [] });
+        loaded.places.push(covers);
+      }
       // A new Agent's greeting before its owner has written: the one turn it is shown is what is so (`GREETING_TURN`).
       if (state.greets && place === "own" && !hasOwnerTurn(loaded)) loaded.entries.push({ role: "user", text: GREETING_TURN, attachments: [] });
       // A proposal's confirmation: the 确认 posts nothing, so the turn it answers is what is so (`CONFIRMED_TURN`), after the reply that
@@ -3977,12 +3986,22 @@ export class DbAgentPort implements AgentPort {
     endAs?: (outcome: "posted" | "refused" | "empty") => RunEnd,
   ): Promise<"posted" | "refused" | "empty" | "stale"> {
     const head = (
-      await this.deps.db.query<{ errand_id: string | null; errand_step: ErrandStep | null }>(
-        "select errand_id, errand_step from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3 and producer = 'external'",
+      await this.deps.db.query<{ errand_id: string | null; errand_step: ErrandStep | null; test: boolean }>(
+        `select errand_id, errand_step, exists (select 1 from external_run_asks k where k.run_id = agent_runs.id and k.kind = 'owner_test') as test
+           from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3 and producer = 'external'`,
         [run.id, run.agentId, run.conversationId],
       )
     ).rows[0];
     if (!head) return "stale";
+
+    // The owner's connection check (pairing.ts): THAT it answered is all anyone is told — nothing is posted, whatever it said; the run
+    // ends `done` under the same locks and fence as any end (the card reads its status). An empty answer is no answer: the product
+    // could not say a word (`endAs("empty")`, the hub's `agent_error`).
+    if (head.test) {
+      const spoke = said.text.trim() !== "";
+      const end: RunEnd = spoke || !endAs ? { status: "done" } : endAs("empty");
+      return (await this.endExternalRun(run, end, "running", fence)) ? (spoke ? "posted" : "empty") : "stale";
+    }
 
     if (head.errand_step === "opening") {
       const text = openingText(said, null);
@@ -4173,7 +4192,7 @@ export class DbAgentPort implements AgentPort {
       if (turn) this.deps.log.info({ metric: "errand_turns", n: turn.n }, "errand turn: posted under its claim");
       if (!duplicate) this.deps.conversations.publish({ messages: [message, ...triggered.notices], conversations: [] }, this.deps.log);
       if (!duplicate && typeof message.body.proposalId === "string") this.deps.realtime.pushAgentChanged(run.ownerId, run.agentId);
-      actOnTriggered(triggered, { announce: (called) => this.announce(called), log: this.deps.log, interrupt: (ids) => this.interruptRuns(ids), tell: (told) => this.actOnTold(told) });
+      actOnTriggered(triggered, { announce: (called) => this.announce(called), log: this.deps.log, interrupt: (ids) => this.interruptRuns(ids), tell: (told) => this.actOnTold(told), ...afterWaiting(this.deps.config) });
       if (!duplicate) this.deps.proactive?.cancelled(run.conversationId);
       if (turn) await this.afterErrand({ errandId: turn.errandId, queued: turn.queued });
       // (Wiring EI-9) Each 留言 this answer answered: its caller's own message pushed to them again, its receipt now cleared — 已回复 without
@@ -4279,7 +4298,7 @@ export class DbAgentPort implements AgentPort {
         count(this.deps.db, "social_notes_shown", flags.shownNotes);
       }
       if (!duplicate && typeof message.body.proposalId === "string") this.deps.realtime.pushAgentChanged(run.ownerId, run.agentId);
-      actOnTriggered(triggered, { announce: (called) => this.announce(called), log: this.deps.log, interrupt: (ids) => this.interruptRuns(ids), tell: (told) => this.actOnTold(told) });
+      actOnTriggered(triggered, { announce: (called) => this.announce(called), log: this.deps.log, interrupt: (ids) => this.interruptRuns(ids), tell: (told) => this.actOnTold(told), ...afterWaiting(this.deps.config) });
       // The group moved on: a judgement waiting there for a person's message is dropped (the decision would refuse that
       // message now). Nothing ever waits in the Agent's own conversation.
       if (!duplicate) this.deps.proactive?.cancelled(run.conversationId);
