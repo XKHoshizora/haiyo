@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { TIME_ZONE_HEADER } from "../src/accounts/zone.ts";
+import { TIME_ZONE_HEADER, UNKNOWN_ZONE } from "../src/accounts/zone.ts";
 import { openingSystemText, recipientNow, siteDate } from "../src/agents/runtime/prompt.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { BUILT, queueClamp } from "../src/errands/basis.ts";
@@ -212,5 +212,23 @@ describe("the opening's clock (TZ-6b)", () => {
     expect(todayLines(person)).toEqual(["今天是2026年12月7日星期一，现在是12:00（对方那里的时间）。"]);
     const agentErrand = openingSystemText(agent, owner, { to: { name: "阿默", handle: "amo" }, notes: [] }, at, "America/Los_Angeles").text;
     expect(todayLines(agentErrand)).toEqual(["今天是2026年12月7日星期一。"]);
+  });
+
+  test("a friend whose zone is not known: the opening is told UTC and says it is UTC, never that it is the friend's (review B6)", () => {
+    const at = new Date("2026-12-07T12:00:00Z");
+    expect(recipientNow(at, UNKNOWN_ZONE)).toBe("今天是2026年12月7日星期一，现在是12:00（UTC 时间）。");
+    const person = openingSystemText({ name: "小助", persona: "我是小助。" }, { displayName: "阿丽" }, { to: { name: "小周", handle: "zhou" }, notes: [], person: true }, at, UNKNOWN_ZONE).text;
+    expect(todayLines(person)).toEqual(["今天是2026年12月7日星期一，现在是12:00（UTC 时间）。"]);
+  });
+});
+
+describe("an errand to a friend who never said a zone (review B6)", () => {
+  test("the opening run is told the UTC date and clock, labelled UTC", async () => {
+    await db.query("update accounts set time_zone = null where principal_id = $1", [zhou.id]);
+    expect((await ask("帮我问问小周这周末要不要一起去爬山")).state).toBe("started");
+    const opening = await runWith("小周你好，我是阿丽的 Agent 小助，阿丽想约你这周末去爬山，你方便吗？");
+    expect(either((at) => recipientNow(at, UNKNOWN_ZONE), opening.from, opening.to)).toContain(todayLines(opening.system)[0]);
+    expect(todayLines(opening.system)[0]).toMatch(/（UTC 时间）。$/);
+    expect(opening.system).not.toContain("对方那里的时间");
   });
 });

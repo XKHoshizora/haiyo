@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { UNKNOWN_ZONE } from "../../accounts/zone.ts";
 import { PRODUCT_NAME } from "../../brand.ts";
 import { BUILT, toPersonBuilt } from "../../errands/built.ts";
 import { estimateTokens } from "../../metering/tokens.ts";
@@ -68,10 +69,13 @@ export function siteDate(now: Date, timeZone: string): string {
  * Task TZ (6b): the date line of a person errand's opening, which X writes to the friend in the friend's zone (`timeZone`) and with no tool
  * to look the time up (`NO_TOOLS`): the date AND the time there, said to be the friend's — "今天是2026年12月7日星期一，现在是12:00（对方那里的
  * 时间）。" — so an owner's "tell her what time it is here / there" can be met. A step, a supplement and a report keep the date alone.
+ * A friend whose zone is not known (`UNKNOWN_ZONE`: no client of theirs said one) is told UTC, and it says so — "（UTC 时间）" — never that it
+ * is the friend's (review B6); a friend who is in UTC reads the same, which is as true.
  */
 export function recipientNow(now: Date, timeZone: string): string {
   const time = new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
-  return `今天是${siteDate(now, timeZone)}，现在是${time}（对方那里的时间）。`;
+  const whose = timeZone === UNKNOWN_ZONE ? "UTC 时间" : "对方那里的时间";
+  return `今天是${siteDate(now, timeZone)}，现在是${time}（${whose}）。`;
 }
 
 /**
