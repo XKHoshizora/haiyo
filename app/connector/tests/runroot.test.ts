@@ -90,7 +90,7 @@ describe("the run root on Windows is this account's alone, read back (S4-3)", ()
     mkdirSync(join(repo, ".git"));
     const printed: string[] = [];
     const connect = connectForReal((l) => printed.push(l), undefined, join(repo, "hy"));
-    const code = await connect({ site: "https://haiyo.test", keys: [], binary: { command: "x", args: [] }, model: "sonnet", apiKey: null, remember: false });
+    const code = await connect({ site: "https://haiyo.test", keys: [], binary: { command: "x", args: [] }, model: "sonnet", apiKey: null, keyFrom: null });
     assert.equal(code, 1);
     assert.equal(printed.length, 1);
     assert.match(printed[0]!, /文件夹/);

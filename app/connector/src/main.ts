@@ -41,12 +41,15 @@ export interface MainIo {
   findClaude(): Binary | null;
   /**
    * Stays connected (each key its own connection) until the window closes or every connection ends; the program's exit code. `apiKey`: the
-   * owner's Anthropic API key this window holds (null: none) — handed to the key launch alone; `remember`: a key the owner typed, to be
-   * remembered once a launch on it is accepted (`keyKeeper`).
+   * owner's Anthropic API key this window holds (null: none) — handed to the key launch alone; `keyFrom`: where it came from (`KeyFrom`) —
+   * a typed one is remembered once a launch on it is accepted, and a refused one forgets only what it was (`keyKeeper`).
    */
-  connect(o: { site: string; keys: StoredKey[]; binary: Binary; model: string; apiKey: string | null; remember: boolean }): Promise<number>;
+  connect(o: { site: string; keys: StoredKey[]; binary: Binary; model: string; apiKey: string | null; keyFrom: KeyFrom }): Promise<number>;
   pollEveryMs?: number;
 }
+
+/** Where the window's key came from (secret.ts `windowKey`): the window's environment, this computer's protected store, the owner's paste. */
+export type KeyFrom = "env" | "remembered" | "typed" | null;
 
 const SAY = {
   usage: "用法：haiyo-connect --site <Haiyo 网址> --pair [--key]。请复制 Haiyo 网页上给出的那一行，原样运行。",
@@ -60,6 +63,10 @@ const SAY = {
   keySaved: (where: string) => `这个 API key 回复成功了，已经${where}。下次运行这一行不用再粘贴；要删除它，把这一行里的 --key 换成 --forget-key 运行一次。`,
   keyNotKept: "这台电脑上没有能加密保存 key 的地方，所以没有保存它；下次运行这一行还要再粘贴一次。",
   keyForgotten: "已删除这台电脑上为这个 Haiyo 保存的 API key。以后要用 key，运行带 --key 的那一行，再粘贴一次。",
+  /** (EXTK-K3) The store did not delete it (a locked keychain, no permission): never 「已删除」. */
+  keyNotForgotten: "没能删除这台电脑上为这个 Haiyo 保存的 API key（系统钥匙串可能锁着，或没有权限）。请解锁或处理好权限后，再运行一次这一行。",
+  /** (EXTK-K3) A typed key that answered, after its site's key was deleted in another window since this one started: not saved. */
+  keyForgottenElsewhere: "这个 API key 回复成功了，但你在别的窗口里删除过这台电脑上保存的 key，所以没有保存它；下次运行带 --key 的那一行还要再粘贴一次。",
   keyFromEnv: "这个窗口里已经设置了 ANTHROPIC_API_KEY，就用它回复别人（不会保存）。",
   noKey: "没有输入 key：这个窗口不用 key，别人找你的 Agent 会先变成给你的留言。要用 key，关掉这个窗口，再运行那一行。",
   cannotHide:
@@ -134,7 +141,7 @@ async function askCode(io: MainIo, prompt: string): Promise<string> {
  * Ctrl+C at the prompt: the program stops (exit 130), never connected without the key it asked for. Never printed; with `--key` the key this
  * computer remembers is used without asking (K7), and a typed one goes to the window to be remembered once a launch on it is accepted.
  */
-async function apiKeyOf(io: MainIo, site: string, fromEnv: string | null, wanted: boolean): Promise<{ key: string | null; remember: boolean } | { exit: number }> {
+async function apiKeyOf(io: MainIo, site: string, fromEnv: string | null, wanted: boolean): Promise<{ key: string | null; from: KeyFrom } | { exit: number }> {
   const got = await windowKey({ fromEnv, wanted, ask: () => io.askKey(SAY.askKey), source: { remembered: () => io.apiKeys.load(site) } });
   if ("stop" in got) {
     if (got.stop === "cannot_hide") return io.print(SAY.cannotHide), { exit: 1 };
@@ -143,7 +150,7 @@ async function apiKeyOf(io: MainIo, site: string, fromEnv: string | null, wanted
   if (got.from === "env" && wanted) io.print(SAY.keyFromEnv);
   else if (got.from === "remembered") io.print(SAY.keyRemembered(io.apiKeys.where ?? ""));
   else if (wanted && got.key === null) io.print(SAY.noKey);
-  return { key: got.key, remember: got.from === "typed" };
+  return { key: got.key, from: got.from };
 }
 
 export async function main(argv: string[], io: MainIo): Promise<number> {
@@ -156,8 +163,8 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   // (K7) Forgetting the remembered key is all this line does.
   if (args.forgetKey === true) {
     if (args.key === true || args.pair === true) return io.print(SAY.usage), 2;
-    io.apiKeys.forget(site);
-    return io.print(SAY.keyForgotten), 0;
+    // (EXTK-K3) Said as it went: a store that did not delete it is never 「已删除」.
+    return io.apiKeys.forget(site) ? (io.print(SAY.keyForgotten), 0) : (io.print(SAY.keyNotForgotten), 1);
   }
   // An explicit model that is not a model name is refused, never replaced: another model is another price (review #33).
   if (args.model !== undefined && !MODEL.test(args.model)) return io.print(SAY.badModel), 2;
@@ -171,7 +178,7 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
     if (keys.length === 0) return io.print(SAY.notPaired), 1;
     const held = await apiKeyOf(io, site, fromEnv, args.key === true);
     if ("exit" in held) return held.exit;
-    return io.connect({ site, keys, binary, model, apiKey: held.key, remember: held.remember });
+    return io.connect({ site, keys, binary, model, apiKey: held.key, keyFrom: held.from });
   }
 
   // Before anything is asked or claimed: a key this computer cannot keep private is never made (review #4).
@@ -203,7 +210,7 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   // Only the key just paired: an Agent paired earlier may be online in another window (connecting it here would take it over).
   const held = await apiKeyOf(io, site, fromEnv, args.key === true);
   if ("exit" in held) return held.exit;
-  return io.connect({ site, keys: [key], binary, model, apiKey: held.key, remember: held.remember });
+  return io.connect({ site, keys: [key], binary, model, apiKey: held.key, keyFrom: held.from });
 }
 
 const ON_LINE = {
@@ -214,8 +221,18 @@ const ON_LINE = {
   revoked: "这台电脑和 Haiyo 的连接已经失效（可能在网页上断开了，或连接到了别处）。要再连接，请在 Haiyo 上重新点「连接 Agent」。",
   tooOld: "这个 haiyo-connect 版本太旧了，请换成新版本再运行。",
   selfCheck: "Claude Code 的启动检查没有通过，这次没有回复，消息也没有交给 Claude Code。请确认 Claude Code 是正常安装的版本。",
+  /** A refused key (D6) this computer remembered — deleted now (EXTK-K2: only one that WAS the refused key). */
   keyRefused:
     "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的 key 已删除。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。",
+  /** (EXTK-K2) The refused key was the window's own ANTHROPIC_API_KEY: nothing this computer remembers is touched. */
+  keyRefusedEnv:
+    "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这个 key 是这个窗口里设置的 ANTHROPIC_API_KEY。要换 key：在这个窗口里按 Ctrl+C 停下，改好 ANTHROPIC_API_KEY，再运行那一行。",
+  /** (EXTK-K2) A typed key not saved yet: nothing of it is on this computer. */
+  keyRefusedUnsaved:
+    "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这个 key 没有保存在这台电脑上。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。",
+  /** (EXTK-K3) The refused, remembered key could not be deleted (a locked keychain): never 「已删除」. */
+  keyRefusedKept:
+    "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的这个 key 没能删除（系统钥匙串可能锁着）。要换 key：在这个窗口里按 Ctrl+C 停下，把那一行里的 --key 换成 --forget-key 运行一次，再运行带 --key 的那一行，粘贴新的 key。",
   stopped: "已停止，你的 Agent 现在不在线。",
   killFailed:
     "有一次回复用到的 Claude Code 进程没能确认全部结束。请打开任务管理器（Mac 上是活动监视器），结束名为 claude 的进程；之后 Agent 照常工作。",
@@ -246,21 +263,31 @@ export const LEFTOVER_AFTER_MS = 3 * REPLY_MS;
 
 /**
  * What the window does with its key as its runs end (K7): a key the owner typed is remembered after the FIRST launch on it the product
- * accepted (an answer whose launch was on the key) — never one that was not — said with where it is kept, or that nothing here can keep it
- * protected; a refused key is forgotten at once (the next start asks again); and when this computer's last connection to the site is
- * revoked, the remembered key goes too — a computer no longer connected keeps nothing.
+ * accepted (an answer whose launch was on the key) — never one that was not, and never once its site's key was deleted (`--forget-key`)
+ * since this window started (EXTK-K3) — said with where it is kept, or why not; a REFUSED key forgets only what it was (EXTK-K2): the one
+ * this computer remembered (used from it, or saved by this window), never another — the window's own `ANTHROPIC_API_KEY`, or a typed one
+ * not saved yet, leaves what is remembered alone — each said as it went; and when this computer's last connection to the site is revoked,
+ * the remembered key goes too — a computer no longer connected keeps nothing.
  */
-export function keyKeeper(o: { site: string; apiKeys: ApiKeyStore; key: string | null; remember: boolean; print: (l: string) => void }) {
-  let pending = o.remember ? o.key : null;
+export function keyKeeper(o: { site: string; apiKeys: ApiKeyStore; key: string | null; from: KeyFrom; print: (l: string) => void; now?: () => number }) {
+  const startedAt = (o.now ?? Date.now)();
+  let pending = o.from === "typed" ? o.key : null;
+  /** Whether what this computer remembers for the site is this window's key: used from there, or saved here. */
+  let rememberedIsMine = o.from === "remembered";
   return {
     onEvent(e: ClientEvent): void {
       if (e.type === "answered" && e.seen === "key" && pending !== null) {
-        const saved = o.apiKeys.where !== null && o.apiKeys.save(o.site, pending);
+        const key = pending;
         pending = null;
+        if (o.apiKeys.forgotSince(o.site, startedAt)) return o.print(SAY.keyForgottenElsewhere);
+        const saved = o.apiKeys.where !== null && o.apiKeys.save(o.site, key);
+        rememberedIsMine ||= saved;
         o.print(saved ? SAY.keySaved(o.apiKeys.where!) : SAY.keyNotKept);
       } else if (e.type === "run_failed" && e.code === "key_refused") {
         pending = null;
-        o.apiKeys.forget(o.site);
+        if (!rememberedIsMine) return o.print(o.from === "env" ? ON_LINE.keyRefusedEnv : ON_LINE.keyRefusedUnsaved);
+        rememberedIsMine = !o.apiKeys.forget(o.site);
+        o.print(rememberedIsMine ? ON_LINE.keyRefusedKept : ON_LINE.keyRefused);
       }
     },
     lastConnectionGone(): void {
@@ -288,7 +315,7 @@ export function connectForReal(
   root: string = defaultRoot(),
   apiKeys: ApiKeyStore = lazyApiKeys(),
 ): MainIo["connect"] {
-  return ({ site, keys, binary, model, apiKey, remember }) =>
+  return ({ site, keys, binary, model, apiKey, keyFrom }) =>
     new Promise<number>((resolve) => {
       const u = new URL(site);
       const url = `${u.protocol === "https:" ? "wss:" : "ws:"}//${u.host}/api/connector/ws`;
@@ -301,7 +328,7 @@ export function connectForReal(
       }
       removeLeftovers(root, LEFTOVER_AFTER_MS);
       const product = new ClaudeProduct({ binary, root, site, model, apiKey });
-      const keeper = keyKeeper({ site, apiKeys, key: apiKey, remember, print });
+      const keeper = keyKeeper({ site, apiKeys, key: apiKey, from: keyFrom, print });
       const end = (code: number): void => {
         removeRootIfEmpty(root);
         resolve(code);
@@ -331,8 +358,6 @@ export function connectForReal(
               if (e.code !== CLOSE.replaced && e.code !== CLOSE.unauthenticated && e.code !== CLOSE.upgradeRequired) print(ON_LINE.lost);
             } else if (e.type === "run_failed" && e.code === "self_check_failed") {
               print(ON_LINE.selfCheck);
-            } else if (e.type === "run_failed" && e.code === "key_refused") {
-              print(ON_LINE.keyRefused);
             } else if (e.type === "run_failed" && e.code === "run_root" && !rootSaid) {
               rootSaid = true;
               print(ON_LINE.rootLost(root));

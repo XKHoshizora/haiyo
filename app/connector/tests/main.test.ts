@@ -56,6 +56,9 @@ class MemoryApiKeys implements ApiKeyStore {
   where: string | null = "保存在测试的钥匙串里";
   kept = new Map<string, string>();
   saves = 0;
+  /** (K3) A locked keychain: nothing is deleted, and it says so. */
+  forgetFails = false;
+  forgotAt = new Map<string, number>();
   load(site: string): string | null {
     return this.kept.get(site) ?? null;
   }
@@ -65,8 +68,14 @@ class MemoryApiKeys implements ApiKeyStore {
     this.kept.set(site, key);
     return true;
   }
-  forget(site: string): void {
+  forget(site: string): boolean {
+    this.forgotAt.set(site, Date.now());
+    if (this.forgetFails) return false;
     this.kept.delete(site);
+    return true;
+  }
+  forgotSince(site: string, at: number): boolean {
+    return (this.forgotAt.get(site) ?? -Infinity) >= at;
   }
 }
 
@@ -76,7 +85,7 @@ function io(o: { answers?: string[]; connect?: MainIo["connect"]; envKey?: strin
   const keyAsked: string[] = [];
   const store = new MemoryStore();
   const answers = [...(o.answers ?? [])];
-  const connects: Array<{ site: string; keys: StoredKey[]; apiKey: string | null; remember: boolean }> = [];
+  const connects: Array<{ site: string; keys: StoredKey[]; apiKey: string | null; keyFrom: string | null }> = [];
   const taken = { n: 0 };
   const apiKeys = new MemoryApiKeys();
   const value: MainIo = {
@@ -101,7 +110,7 @@ function io(o: { answers?: string[]; connect?: MainIo["connect"]; envKey?: strin
     connect:
       o.connect ??
       (async (c) => {
-        connects.push({ site: c.site, keys: c.keys, apiKey: c.apiKey, remember: c.remember });
+        connects.push({ site: c.site, keys: c.keys, apiKey: c.apiKey, keyFrom: c.keyFrom });
         return 0;
       }),
     pollEveryMs: 1,
@@ -337,7 +346,7 @@ describe("haiyo-connect", () => {
     t.apiKeys.kept.set("https://haiyo.org", KEY);
     assert.equal(await main(["--site", "https://haiyo.org", "--key"], t.value), 0);
     assert.equal(t.keyAsked.length, 0);
-    assert.deepEqual([t.connects.at(-1)!.apiKey, t.connects.at(-1)!.remember], [KEY, false]);
+    assert.deepEqual([t.connects.at(-1)!.apiKey, t.connects.at(-1)!.keyFrom], [KEY, "remembered"]);
     assert.match(t.printed.at(-1)!, /保存在测试的钥匙串里/);
     assert.match(t.printed.at(-1)!, /--forget-key/);
     assert.ok(!t.printed.join("").includes(KEY) && !t.printed.join("").includes(KEY.slice(-20)));
@@ -350,7 +359,7 @@ describe("haiyo-connect", () => {
     const KEY = "sk-ant-api03-TYPED-0123456789abcdef";
     const printed: string[] = [];
     const store = new MemoryApiKeys();
-    const keeper = keyKeeper({ site: "https://haiyo.org", apiKeys: store, key: KEY, remember: true, print: (l) => printed.push(l) });
+    const keeper = keyKeeper({ site: "https://haiyo.org", apiKeys: store, key: KEY, from: "typed", print: (l) => printed.push(l) });
     keeper.onEvent({ type: "answered", offerId: "o1", seen: "subscription" });
     keeper.onEvent({ type: "run_failed", offerId: "o2", code: "product_error" });
     assert.equal(store.kept.size, 0, "not before a launch on the key was accepted");
@@ -360,32 +369,82 @@ describe("haiyo-connect", () => {
     keeper.onEvent({ type: "answered", offerId: "o4", seen: "key" });
     assert.equal(store.saves, 1, "once");
     keeper.onEvent({ type: "run_failed", offerId: "o5", code: "key_refused" });
-    assert.equal(store.kept.size, 0, "a refused key is forgotten");
+    assert.equal(store.kept.size, 0, "a refused key this window saved is forgotten");
+    assert.match(printed.at(-1)!, /已删除/);
     store.kept.set("https://haiyo.org", KEY);
     keeper.lastConnectionGone();
     assert.equal(store.kept.size, 0, "a computer no longer connected keeps nothing");
     // The environment's (or a remembered one) is never saved again.
     const env = new MemoryApiKeys();
-    keyKeeper({ site: "https://haiyo.org", apiKeys: env, key: KEY, remember: false, print: () => {} }).onEvent({ type: "answered", offerId: "o6", seen: "key" });
+    keyKeeper({ site: "https://haiyo.org", apiKeys: env, key: KEY, from: "env", print: () => {} }).onEvent({ type: "answered", offerId: "o6", seen: "key" });
     assert.equal(env.saves, 0);
     // Nothing here can keep it protected: said, nothing written anywhere.
     const none = new MemoryApiKeys();
     none.where = null;
     const said: string[] = [];
-    keyKeeper({ site: "https://haiyo.org", apiKeys: none, key: KEY, remember: true, print: (l) => said.push(l) }).onEvent({ type: "answered", offerId: "o7", seen: "key" });
+    keyKeeper({ site: "https://haiyo.org", apiKeys: none, key: KEY, from: "typed", print: (l) => said.push(l) }).onEvent({ type: "answered", offerId: "o7", seen: "key" });
     assert.match(said.at(-1)!, /没有保存/);
     for (const l of [...printed, ...said]) assert.ok(!l.includes(KEY) && !l.includes(KEY.slice(-20)));
+  });
+
+  it("EXTK-K2 — a refused key forgets only what it was: the environment's key leaves the remembered one alone; a typed one not saved yet deletes nothing; the remembered one is deleted — each said as it is", () => {
+    const site = "https://haiyo.org";
+    const REMEMBERED = "sk-ant-api03-REMEMBERED-other";
+    const refused = (from: "env" | "typed" | "remembered") => {
+      const store = new MemoryApiKeys();
+      store.kept.set(site, REMEMBERED);
+      const printed: string[] = [];
+      keyKeeper({ site, apiKeys: store, key: from === "remembered" ? REMEMBERED : "sk-ant-api03-WINDOW", from, print: (l) => printed.push(l) }).onEvent({ type: "run_failed", offerId: "o1", code: "key_refused" });
+      return { store, line: printed.at(-1)! };
+    };
+    const env = refused("env");
+    assert.equal(env.store.kept.get(site), REMEMBERED, "the environment's key was refused: the remembered one stays");
+    assert.match(env.line, /ANTHROPIC_API_KEY/);
+    assert.doesNotMatch(env.line, /已删除/);
+    const typed = refused("typed");
+    assert.equal(typed.store.kept.get(site), REMEMBERED, "a typed key not saved: nothing of this window's is there to delete");
+    assert.doesNotMatch(typed.line, /已删除/);
+    const remembered = refused("remembered");
+    assert.equal(remembered.store.kept.size, 0);
+    assert.match(remembered.line, /已删除/);
+  });
+
+  it("EXTK-K3 — a delete the store could not do is said so (never 「已删除」); a typed key is not saved after its site's key was forgotten elsewhere since this window started", async () => {
+    const t = io();
+    t.apiKeys.kept.set("https://haiyo.org", "sk-kept");
+    t.apiKeys.forgetFails = true;
+    assert.equal(await main(["--site", "https://haiyo.org", "--forget-key"], t.value), 1);
+    assert.equal(t.apiKeys.kept.size, 1);
+    assert.doesNotMatch(t.printed.at(-1)!, /已删除/);
+    assert.match(t.printed.at(-1)!, /没能删除/);
+    // A refusal whose delete failed: said, the next step given.
+    const store = new MemoryApiKeys();
+    store.kept.set("https://haiyo.org", "sk-kept");
+    store.forgetFails = true;
+    const said: string[] = [];
+    keyKeeper({ site: "https://haiyo.org", apiKeys: store, key: "sk-kept", from: "remembered", print: (l) => said.push(l) }).onEvent({ type: "run_failed", offerId: "o1", code: "key_refused" });
+    assert.doesNotMatch(said.at(-1)!, /已删除/);
+    assert.match(said.at(-1)!, /--forget-key/);
+    // `--forget-key` in another window while this one holds a typed key not saved yet: it is not saved afterwards, and says why.
+    const other = new MemoryApiKeys();
+    const printed: string[] = [];
+    const keeper = keyKeeper({ site: "https://haiyo.org", apiKeys: other, key: "sk-typed", from: "typed", print: (l) => printed.push(l) });
+    other.forget("https://haiyo.org");
+    keeper.onEvent({ type: "answered", offerId: "o2", seen: "key" });
+    assert.equal(other.saves, 0);
+    assert.equal(other.kept.size, 0);
+    assert.match(printed.at(-1)!, /删除/);
   });
 
   it("K7 — a typed key goes to the window to be remembered later; --forget-key deletes it and does nothing else", async () => {
     const t = io({ pasted: "sk-typed" });
     await saveKey(t);
     assert.equal(await main(["--site", "https://haiyo.org", "--key"], t.value), 0);
-    assert.deepEqual([t.connects.at(-1)!.apiKey, t.connects.at(-1)!.remember], ["sk-typed", true]);
+    assert.deepEqual([t.connects.at(-1)!.apiKey, t.connects.at(-1)!.keyFrom], ["sk-typed", "typed"]);
     const env = io({ envKey: "sk-env" });
     await saveKey(env);
     assert.equal(await main(["--site", "https://haiyo.org", "--key"], env.value), 0);
-    assert.equal(env.connects.at(-1)!.remember, false, "the environment's is never remembered");
+    assert.equal(env.connects.at(-1)!.keyFrom, "env", "the environment's is never remembered");
     t.apiKeys.kept.set("https://haiyo.org", "sk-typed");
     const before = t.connects.length;
     assert.equal(await main(["--site", "https://haiyo.org", "--forget-key"], t.value), 0);
