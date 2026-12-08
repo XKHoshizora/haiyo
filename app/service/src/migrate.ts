@@ -122,8 +122,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "116's Down drops the tables operator_link_requests (every personal-account link not yet confirmed; confirmed links stay in operators) and admin_ledger_cutover (where the reconciliation starts looking for manual entries without their audit row), the person page's index of audit rows by target, and the columns balance_ledger.audit_id and reverses_id: every reversal entry (reason reverse, 撤销这笔) becomes an adjust entry of the same amount — the sums, so every balance, stay as they are; which entry it reversed stays in its audit row's reversesId — and the manual entries lose the id of their audit row. No balance changes. It must be undone before 115.",
   "117_accounting_fresh_days":
     "117's Down drops the table accounting_fresh_days: which accounting dates the operator's accounting:fresh-day started afresh (with the zone it ran under and how many counter rows went) is lost, so the command may run again on a date it already ran on and forgive again what was spent since. No other row changes. It must be undone before 116.",
-  "118_picture_whisper":
-    "118's Down deletes every whisper of kind picture: an owner no longer reads why their Agent drew nothing in a group (a vault note the description touched, or their points short). No other row changes; the code before 118 tells nobody. It must be undone before 117.",
+  "120_picture_whisper":
+    "120's Down deletes every whisper of kind picture: an owner no longer reads why their Agent drew nothing in a group (a vault note the description touched, or their points short). No other row changes; the code before 120 tells nobody. It must be undone before 117.",
 };
 
 /**

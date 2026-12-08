@@ -42,7 +42,7 @@ import { socialPlaceSql } from "../social/place.ts";
  */
 
 /**
- * (`picture`: why an Agent drew nothing in a group, for its owner alone — agents/tools/image.ts `pictureWithheldText`, migration 118; its
+ * (`picture`: why an Agent drew nothing in a group, for its owner alone — agents/tools/image.ts `pictureWithheldText`, migration 120; its
  * `detail` `{askedSeq, status}` says about which owner message and why, once each: `pictureToldAbout`.)
  */
 export const WHISPER_KINDS = ["found_elsewhere", "tools_off", "memory", "allowance", "picture"] as const;

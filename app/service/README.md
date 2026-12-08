@@ -823,10 +823,10 @@ it needs no stop. Its Down drops it — which dates were started afresh is lost,
 on: `node dist/cli.js migrate:down --name 117_accounting_fresh_days --i-understand-this-deletes-data --in-production`. It must be
 undone before 116.
 
-**Migration 118 (the whisper kind `picture`: `118_picture_whisper.sql`).** It lets `whispers.kind` be `picture` — why an Agent
-asked in a group drew nothing, told to its owner alone (Whispers; IMG-14g) (`tests/migration-118-picture-whisper.test.ts`). Only a
+**Migration 120 (the whisper kind `picture`: `120_picture_whisper.sql`).** It lets `whispers.kind` be `picture` — why an Agent
+asked in a group drew nothing, told to its owner alone (Whispers; IMG-14g) (`tests/migration-120-picture-whisper.test.ts`). Only a
 check changes: it needs no stop. Its Down deletes every `picture` whisper and puts the check back without the kind:
-`node dist/cli.js migrate:down --name 118_picture_whisper --i-understand-this-deletes-data --in-production`. It must be undone
+`node dist/cli.js migrate:down --name 120_picture_whisper --i-understand-this-deletes-data --in-production`. It must be undone
 before 117.
 
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
@@ -2887,7 +2887,7 @@ model and interface each time it is turned off there; not made when its owner or
 all the same). `allowance` — a reminder about your money (Metering, Reminders): in the replying Agent's own conversation
 (after a persona draft, or a reply whose Agent was deleted, the conversation of the Agent you used last), no button, once
 per threshold and site day (`余额用完了。` once each time the balance falls to zero or below); the used-up one's `detail` is
-`{"resetsAt"}`, the instant the allowance comes back, for the client to say in its own clock. `picture` (migration 118) — your
+`{"resetsAt"}`, the instant the allowance comes back, for the client to say in its own clock. `picture` (migration 120) — your
 Agent, asked in a group, drew no picture for a reason only you should know and its reply then posted nothing there (no words):
 `{名字} 没画这张图：要画的内容用到了保险箱里的笔记。可以在「记忆」里把那条笔记从保险箱取出来，或者换个不提它的说法再让 {名字} 画。`
 (its description touched a vault note — never a word of the note) or

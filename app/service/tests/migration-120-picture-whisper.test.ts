@@ -8,14 +8,14 @@ import { useApp } from "./helpers/harness.ts";
 import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.ts";
 
 /**
- * Migration 118 (IMG-14g: why an Agent drew nothing in a group, told to its owner alone): the whisper kind `picture`. Its Down deletes
+ * Migration 120 (IMG-14g: why an Agent drew nothing in a group, told to its owner alone): the whisper kind `picture`. Its Down deletes
  * those whispers and puts the kind's check back without it. Through the real runner on this database; whatever happens the last step
  * puts every migration back.
  */
 const { app, db } = useApp({ agentWorker: false });
 const url = testDatabaseUrl();
 const sure = { quiet: true, confirmed: true } as const;
-const NAME = "118_picture_whisper";
+const NAME = "120_picture_whisper";
 const BEFORE = migrationBefore(NAME);
 
 afterAll(async () => {
@@ -27,15 +27,15 @@ const kinds = async () => (await db.query<{ kind: string }>("select kind from wh
 
 let n = 0;
 async function place() {
-  const owner = await signUp(app, `m118_${++n}`);
+  const owner = await signUp(app, `m120_${++n}`);
   const agent = await mustCreateAgent(app, owner, { persona: "简短。" });
-  const g = await group(app, owner, "画", [await signUp(app, `m118_${n}b`), await signUp(app, `m118_${n}c`)]);
+  const g = await group(app, owner, "画", [await signUp(app, `m120_${n}b`), await signUp(app, `m120_${n}c`)]);
   await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id });
   const make = (kind: "picture" | "tools_off") => db.tx((t) => createWhisper(t, { conversationId: g, ownerId: owner.id, agentId: agent.id, kind, body: { text: "没画这张图。", actions: [] } }));
   return { make };
 }
 
-describe("118: the whisper kind picture", () => {
+describe("120: the whisper kind picture", () => {
   it("is applied (the last migration or under later ones): a picture whisper is kept, an unknown kind still refused; its Down is declared", async () => {
     expect(await last()).toBe(lastMigration());
     const { make } = await place();
