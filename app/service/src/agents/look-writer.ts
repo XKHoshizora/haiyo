@@ -7,6 +7,7 @@ import { languageName, type MemoryLanguage } from "../memory/language.ts";
 import { getMemoryLanguage } from "../memory/store.ts";
 import { ModelError, type ModelCall, type ModelGateway } from "../models/gateway.ts";
 import { resolveModel } from "../models/resolve.ts";
+import { disabledSql } from "../principals/active.ts";
 import { hasVisibleText } from "../schemas.ts";
 import { LOOK_MIME, readLookFile } from "./look-store.ts";
 import { draftText } from "./persona.ts";
@@ -218,6 +219,8 @@ export function createLookWriter(deps: LookWriterDeps & { changed(ownerId: strin
       `with next as (
          select lk.agent_id from agent_looks lk
           where lk.state <> 'none' and (lk.job = 'queued' or (lk.job = 'running' and lk.job_lease_until < now()))
+            -- (停用账号, B34 review B4: no call for a disabled owner's Agent; its job waits, queued, for a restore.)
+            and not ${disabledSql("(select ap.owner_id from principals ap where ap.id = lk.agent_id)")}
           order by lk.updated_at, lk.agent_id
           limit 1
           for update skip locked)
@@ -246,12 +249,17 @@ export function createLookWriter(deps: LookWriterDeps & { changed(ownerId: strin
     // Its card missing while the claim is still this revision's (review finding 7): that job has failed — not a claim left running,
     // which every later claim would find the same and the owner's box would wait on for ever.
     const start = await db.tx(async (t) => {
-      const { rows: current } = await t.query<{ revision: number; job: string; ours: boolean | null }>(
-        "select revision, job, job_lease_until > now() as ours from agent_looks where agent_id = $1 for update",
-        [claimed.agent_id],
+      const { rows: current } = await t.query<{ revision: number; job: string; ours: boolean | null; disabled: boolean }>(
+        `select revision, job, job_lease_until > now() as ours, ${disabledSql("$2::uuid")} as disabled from agent_looks where agent_id = $1 for update`,
+        [claimed.agent_id, claimed.owner_id],
       );
       const r = current[0];
       if (!r || r.revision !== claimed.revision || r.job !== "running" || r.ours !== true) return "gone" as const;
+      // Its owner disabled since the claim (B34 review B4): no call; the job queued again, for a restore.
+      if (r.disabled) {
+        await t.query("update agent_looks set job = 'queued', job_lease_until = null where agent_id = $1", [claimed.agent_id]);
+        return "gone" as const;
+      }
       if (card === null) {
         await t.query("update agent_looks set job = 'failed', job_lease_until = null, updated_at = now() where agent_id = $1", [claimed.agent_id]);
         return "no_card" as const;
