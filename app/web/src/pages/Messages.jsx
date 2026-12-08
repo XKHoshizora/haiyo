@@ -33,6 +33,7 @@ import { isQuestionCard, threadTagOf } from "../state/question.js";
 import { ErrandLine, ErrandReportBody, drawnLine } from "./ErrandBits.jsx";
 import { ReplyLookups } from "./ReplyLookups.jsx";
 import { ShownNotes } from "./ShownNotes.jsx";
+import { UsedNotes } from "./UsedNotes.jsx";
 import { citingOf } from "./WebSources.jsx";
 import { CitesContext } from "../ui/cites.jsx";
 import { Reply, RotateCw, FileText, Check, CircleAlert } from "../icons.js";
@@ -475,6 +476,8 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         {agent && !msg.relayed && <ReplyLookups key={`${conv.id}:${msg.id}`} msg={msg} conv={conv} onJump={onJump} />}
         {/* What my own Agent's reply to someone else could refer to of my notes (ring 1b): mine alone, folded. */}
         {thinking && conv.type === "social" && <ShownNotes key={`notes:${conv.id}:${msg.id}`} msg={msg} conv={conv} />}
+        {/* 用上了: the newly learned note this reply of my own Agent was the first to use (mine alone, in my own conversation with it). */}
+        {ownChat && agent && <UsedNotes key={`used:${conv.id}:${msg.id}`} msg={msg} />}
         {ownChat && msg.proposal && <ProposalCard msg={msg} conv={conv} />}
         {thinking && msg.via && <ReplyVia via={msg.via} agentId={!ownChat && state.agents[msg.from]?.loaded ? msg.from : null} />}
         {/* What the reply's model looked at of the files of my messages (`coverage`, sent to me alone when they were mine): ONE quiet

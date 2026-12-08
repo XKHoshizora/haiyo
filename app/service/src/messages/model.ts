@@ -710,6 +710,13 @@ const wireShape = {
    */
   shownNotes: z.array(z.object({ kind: z.enum(["owner", "self"]), id: z.string(), text: z.string().nullable() })).optional(),
   /**
+   * 用上了 (越用越懂你 T0.3): an Agent's reply in its OWN conversation with its owner, to that owner only, and only with
+   * `MEMORY.learn.used` "on" — the newly learned notes this reply was the first to use (`note_uses`: a review said so and the program
+   * proved the reply's run carried the note), each with its text as it reads now. Absent for everyone else, everywhere else, and when
+   * there is none. The mark appears after a review, some minutes after the reply.
+   */
+  usedNotes: z.array(z.object({ kind: z.enum(["owner", "self"]), id: z.string(), text: z.string() })).optional(),
+  /**
    * An Agent's reply: its citations, kept beside its text (messages/lookups.ts `Cite`; the text holds none) — where each
    * stands in `text` (UTF-16 code units, ascending), whether it cites a message or a file, and the message it points to
    * (for a file, the message it was sent in, and the file's `attachmentId` when the citation stored it): of those, the ones whose

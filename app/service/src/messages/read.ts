@@ -10,6 +10,7 @@ import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
 import { picturesByAttachment } from "../images/records.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
+import { usedNotesOf, type UsedNote } from "../memory/used.ts";
 import { exactTs } from "../memory/write.ts";
 import { citesOf, foundOf, handedWebPages, lookupsOf, queriesOf, webCitesOf, webSourcesOf, type Cite, type MessageRef } from "./lookups.ts";
 import {
@@ -42,7 +43,7 @@ import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from ".
  * `errands`, `social` (optional; every caller passes the app's whole config): whether an errand's card offers anything to do (with
  * `ERRANDS.enabled` false a card is history only) and whether the Agent an errand's card names may still be found (`SOCIAL.enabled`).
  */
-export type ReadConfig = Pick<Config, "siteModels"> & Partial<Pick<Config, "errands" | "social">>;
+export type ReadConfig = Pick<Config, "siteModels"> & Partial<Pick<Config, "errands" | "social" | "memory">>;
 
 export const QUOTE_MAX_CHARS = 200;
 
@@ -647,6 +648,12 @@ export async function toWireForReaders(
   }
   /** reader|message → what the run that posted a social reply could refer to, for the owner of the Agent that sent it. */
   const notesFor = await shownNotesOf(q, shown.rows, new Map(msgs.map((m) => [m.id, m.senderId])));
+  /**
+   * reader|message → the newly learned notes a reply of the reader's own Agent, in its own conversation with them, was the first to use
+   * (用上了, memory/used.ts `usedNotesOf`: the one reader of `note_uses`). Read only with `MEMORY.learn.used` "on" — under "observe" the
+   * marks are written and counted and nobody is sent anything — and only for messages shown to someone: one statement more, none otherwise.
+   */
+  const usedFor = config.memory?.learn.used === "on" ? await usedNotesOf(q, readers, msgs.filter((m) => m.kind === "text" && shownToAnyone.has(m.id)).map((m) => m.id)) : new Map<string, UsedNote[]>();
 
   const quoting = msgs.filter((m) => typeof m.body.replyToSeq === "number" && shownToAnyone.has(m.id));
   const quotes = new Map<string, StoredMessage>();
@@ -809,6 +816,9 @@ export async function toWireForReaders(
       // The sending Agent's owner's alone: what a social reply could refer to of their notes.
       const noted = notesFor.get(key);
       if (noted) wire.shownNotes = noted;
+      // The sending Agent's owner's alone, in their own conversation with it: the newly learned notes this reply was the first to use.
+      const usedHere = usedFor.get(`${reader}|${m.id}`);
+      if (usedHere) wire.usedNotes = usedHere;
       // An errand's report (转述), to its Agent's owner alone: marked, with the errand and its thread S (README "Errand fields elsewhere").
       if (report && report.ownerId === reader) {
         wire.report = true;

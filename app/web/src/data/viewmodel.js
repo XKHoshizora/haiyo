@@ -816,6 +816,8 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     refused: Array.isArray(m.refused) ? refusedLines(m.refused, nameOf) : [],
     // What a social reply of my own Agent could refer to of my notes (ring 1b): only there, only mine, whatever a message carries.
     shownNotes: m.kind === "text" && socialChat && keepsOwners(m.senderId) ? shownNotesView(m.shownNotes) : [],
+    // 用上了: the newly learned notes a reply of my own Agent, in my own conversation with it, was the first to use — only there.
+    usedNotes: m.kind === "text" && typeof agentId === "string" && m.senderId === agentId ? shownNotesView(m.usedNotes).filter((n) => n.text !== null) : [],
   };
   // What a reply's model looked at of the files of my messages (`coverage`: the service sends it to the asker alone, §6.4): the ONE
   // quiet line under it (pages/Messages.jsx draws it under an Agent's reply). No key on any other message, so an old view is unchanged.
@@ -925,6 +927,7 @@ function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, prop
     queries: [],
     refused: Array.isArray(m.refused) ? refusedLines(m.refused, nameOf) : [],
     shownNotes: [],
+    usedNotes: [],
     webCites: [],
   };
   if (m.ack === true) view.ack = true;

@@ -816,6 +816,14 @@ sum is errands' share of the site's judgement budget, and what memory's share is
 chats' part of it — and the range counters, which read
 settled runs.
 
+**Migration 119 (越用越懂你, slice 0: `119_learned.sql`).** It adds `note_uses` (用上了: one row a note, the first reply of an Agent
+that used a newly learned note — pointers to the note, the reply and the Agent, no text), `lesson_digests` and `lesson_digest_items`
+(the week's note of what an Agent learned, in its own words, and pointers to the notes it listed) and `agents.learned_digest` (true;
+the card's 以后不用说 sets it false) (`tests/migration-119-learned.test.ts`). Every reference cascades: a row goes with its note, its
+message, its Agent or its owner, so nothing here outlives what it is about. New tables and a defaulted column that the code before it
+never reads: it needs no stop. Its Down drops them — every mark and every week's note is lost; no note, message or change is touched:
+`node dist/cli.js migrate:down --name 119_learned --i-understand-this-deletes-data --in-production`.
+
 **Migration 117 (the fresh accounting day's mark: `117_accounting_fresh_days.sql`).** It adds `accounting_fresh_days` (one row a
 run of `accounting:fresh-day`, keyed by the accounting date it started afresh, with the `SITE_TIMEZONE` it ran under, how many
 counter rows went and when; above) (`tests/migration-117-accounting-fresh-days.test.ts`). A new table that only the command reads:
@@ -7834,6 +7842,8 @@ container `node dist/cli.js memory:stats --days 7` (`npm run memory:stats`, `mem
 | `owner_unlocked`, `owner_locked` | the owner took a note out of, or put one into, the vault (`PATCH`, or confirming an unlock card) |
 | `social_replies_with_notes`, `social_notes_shown` | a reply of an Agent in a social conversation was posted that had been shown notes (Agent social, What a reply could refer to), and how many it was shown; counted once it is posted |
 | `social_note_vaulted_from_reply` | the owner pressed 以后别说 under such a reply and the note went into the vault (`PATCH` with `from`; one committed move, never `owner_locked`) |
+| `used_marked` | 用上了 (越用越懂你 T0.3, `MEMORY.learn.used` not `off`): a review of the owner's own conversation said a reply used a newly learned note, and the program proved that reply's run carried this note at this version — one `note_uses` row written (the first use of that note) |
+| `used_refused_not_shown` | such a claim that could not be proved (no such reply of the Agent's, its run recorded no such note, or the note changed or went since): nothing written |
 | `hearsay_confirmed`, `hearsay_deleted` | the owner took an entry as true, or deleted it |
 
 **Forgiveness.** What is not charged of the true cost is forgiven, charged to no one — neither the balance nor any day's

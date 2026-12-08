@@ -19,7 +19,12 @@ export type Op =
    * These notes (two or more, distinct) say parts of one thing: they are joined in their own words (pipeline.ts `joinedMerges`). Ids
    * only — the op carries no text, so nothing of the model's is written by it.
    */
-  | { op: "merge"; refs: string[] };
+  | { op: "merge"; refs: string[] }
+  /**
+   * 用上了 (越用越懂你 T0.3): the Agent's reply `reply` (an id the review was shown: `a2`) used the newly learned note `ref`. A claim only —
+   * ids, no text; nothing is written unless the program proves the reply's run carried this note at this version (memory/used.ts).
+   */
+  | { op: "used"; ref: string; reply: string };
 
 /** The most operations of one answer that are looked at (a `seen` is no operation on a note: it is capped apart); the rest are dropped. */
 export const MAX_OPS = 8;
@@ -33,7 +38,8 @@ export function lookedAt(list: ReadonlyArray<unknown>): unknown[] {
   let seen = 0;
   const kept: unknown[] = [];
   for (const raw of list) {
-    const isSeen = typeof raw === "object" && raw !== null && (raw as { op?: unknown }).op === "seen";
+    // (A `used` is no operation on a note either: it is capped with the `seen` ones.)
+    const isSeen = typeof raw === "object" && raw !== null && ((raw as { op?: unknown }).op === "seen" || (raw as { op?: unknown }).op === "used");
     if (isSeen ? seen >= MAX_SEEN : ops >= MAX_OPS) continue;
     if (isSeen) seen++;
     else ops++;
@@ -67,7 +73,7 @@ const hasExactly = (o: Record<string, unknown>, keys: string[]): boolean => {
   return own.length === keys.length && keys.every((k) => Object.hasOwn(o, k));
 };
 
-function one(raw: unknown, refs: ReadonlySet<string>): Op | null {
+function one(raw: unknown, refs: ReadonlySet<string>, replies: ReadonlySet<string> = new Set()): Op | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
   const o = raw as Record<string, unknown>;
   const ref = typeof o.ref === "string" && refs.has(o.ref) ? o.ref : null;
@@ -87,6 +93,9 @@ function one(raw: unknown, refs: ReadonlySet<string>): Op | null {
     case "unlock":
     case "seen":
       return hasExactly(o, ["op", "ref"]) && ref !== null ? { op: o.op, ref } : null;
+    case "used":
+      // Exactly `op`, `ref` and `reply`, each an id the review was shown.
+      return hasExactly(o, ["op", "ref", "reply"]) && ref !== null && typeof o.reply === "string" && replies.has(o.reply) ? { op: "used", ref, reply: o.reply } : null;
     case "merge": {
       // Exactly `op` and `refs`: a merge that brings a text (or anything else) is no merge, and is dropped whole.
       if (!hasExactly(o, ["op", "refs"]) || !Array.isArray(o.refs) || !o.refs.every((r) => typeof r === "string" && refs.has(r))) return null;
@@ -131,7 +140,7 @@ export function refusedInPlace(answer: string, refs: ReadonlySet<string>): boole
  * remove, lock, unlock, seen or another merge of it — also one dropped for its shape or text, or past the cap: what the note becomes
  * would depend on which goes first) is dropped, and the rest of the answer stands. Whether its notes are of one room, and whether a merge may be applied at all, is the caller's (pipeline.ts `allowed`).
  */
-export function parseOps(answer: string, refs: ReadonlySet<string>, existing: ReadonlyArray<string> = []): Op[] {
+export function parseOps(answer: string, refs: ReadonlySet<string>, existing: ReadonlyArray<string> = [], replies: ReadonlySet<string> = new Set()): Op[] {
   try {
     const parsed = parseAnswer(answer);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return [];
@@ -139,10 +148,16 @@ export function parseOps(answer: string, refs: ReadonlySet<string>, existing: Re
     if (!Array.isArray(list)) return [];
     const seen = new Set(existing.map(sameKey));
     const mentioned = new Set<string>();
+    const usedRefs = new Set<string>();
     const ops: Op[] = [];
     for (const raw of lookedAt(list)) {
-      const op = one(raw, refs);
+      const op = one(raw, refs, replies);
       if (op === null) continue;
+      // A note is used once: the first claim of an answer stands.
+      if (op.op === "used") {
+        if (usedRefs.has(op.ref)) continue;
+        usedRefs.add(op.ref);
+      }
       // Once per note per review.
       if (op.op === "seen") {
         if (mentioned.has(op.ref)) continue;
@@ -170,6 +185,8 @@ function namedIn(list: readonly unknown[], refs: ReadonlySet<string>): Map<strin
   for (const raw of list) {
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) continue;
     const o = raw as Record<string, unknown>;
+    // (A `used` claims nothing about what a note says: it never stands in a merge's way.)
+    if (o.op === "used") continue;
     const mine = new Set<string>();
     if (typeof o.ref === "string" && refs.has(o.ref)) mine.add(o.ref);
     if (Array.isArray(o.refs)) for (const r of o.refs) if (typeof r === "string" && refs.has(r)) mine.add(r);

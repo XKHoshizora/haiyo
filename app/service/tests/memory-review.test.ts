@@ -131,6 +131,9 @@ const counted = async (name: string): Promise<number> => {
 const memoryRecords = async (ownerId: string) =>
   (await db.query<{ purpose: string; n: number }>("select purpose, count(*)::int as n from usage_records where owner_id = $1 group by purpose order by purpose", [ownerId])).rows;
 
+/** The configuration with 用上了 switched off: the review's request exactly as it was before it (越用越懂你 T0.3). */
+const PLAIN = () => ({ ...app.deps.config, memory: { ...app.deps.config.memory, learn: { ...app.deps.config.memory.learn, used: "off" as const } } });
+
 describe("reviewInput", () => {
   it("shows the owner's lines and the Agent's own (marked as no evidence), then the existing notes apart, numbered, with the room left", async () => {
     const w = await owned("rina");
@@ -138,7 +141,8 @@ describe("reviewInput", () => {
     await seeded(w.owner, w.agent.id, "回答要简短", true, "self");
     await exchange(w, "我不吃香菜", "知道了你不吃香菜。");
     const agent = (await readOwnedAgent(db, w.owner.id, w.agent.id))!;
-    const input = (await reviewInput(db, agent, w.conv, 0, { kinds: new Set(["owner", "self"]), config: app.deps.config, now: new Date("2026-11-19T04:00:00Z") }))!;
+    // (The request as it is without 用上了 — `MEMORY.learn.used` "off"; what that adds when a note is new is tests/memory-used.test.ts's.)
+    const input = (await reviewInput(db, agent, w.conv, 0, { kinds: new Set(["owner", "self"]), config: PLAIN(), now: new Date("2026-11-19T04:00:00Z") }))!;
     expect(JSON.parse(input.user)).toEqual({
       // The Agent's closing line is not shown: no owner line follows it.
       conversation: [{ who: "owner", text: "我不吃香菜" }],
@@ -305,7 +309,7 @@ describe("reviewInput", () => {
     await seeded(w.owner, w.agent.id, text, true);
     await exchange(w, "嗨");
     const agent = (await readOwnedAgent(db, w.owner.id, w.agent.id))!;
-    const input = (await reviewInput(db, agent, w.conv, 0, { kinds: new Set(["owner"]), config: app.deps.config, now: new Date() }))!;
+    const input = (await reviewInput(db, agent, w.conv, 0, { kinds: new Set(["owner"]), config: PLAIN(), now: new Date() }))!;
     expect(JSON.parse(input.user).notes).toEqual([{ ref: "n1", room: "owner", text }]);
   });
 
