@@ -12,10 +12,11 @@ import type { Config, ImagesConfig } from "../config.ts";
 export const MIN_WEB_BUILD_PICTURES = 2;
 
 /**
- * Whether the picture ledger is read (`image_generations`, migration 093): the site switch. Off, nothing reads or writes it — a
- * start's reconciliation aside (records.ts `reconcile`), which closes whatever an earlier run with the switch on left open — so every
- * statement is what it was before the feature, and the code runs on a schema without the table. A config a test built by hand has no
- * `images`: off.
+ * Whether the picture ledger is read (`image_generations`, migration 093): the site switch. Off, nothing reads or writes it — but
+ * for what an earlier run with the switch on left open (records.ts `ledgerRead`: recovery, reconciliation and the sweep's care of a
+ * stored picture, until nothing is open), and the usage page's history of the days' pictures (`recentPictures`, which asks for the
+ * table first) — so every other statement is what it was before the feature, and the code runs on a schema without the table. A config
+ * a test built by hand has no `images`: off.
  */
 export const ledgerOn = (config: { images?: Pick<ImagesConfig, "enabled"> }): boolean => config.images?.enabled === true;
 

@@ -7,7 +7,7 @@ import type { AttachmentRef } from "../messages/model.ts";
 import { settle as settlePool, tool, type Part } from "../metering/pool.ts";
 import { useFree } from "../metering/settle.ts";
 import { lockPots, readParts } from "../metering/wallet.ts";
-import type { Quote } from "./settings.ts";
+import { ledgerOn, type Quote } from "./settings.ts";
 
 export { storeGenerated } from "../attachments/store.ts";
 
@@ -395,8 +395,24 @@ export async function openCount(db: Pick<Db, "query">): Promise<number> {
   }
 }
 
-/** The pictures charged to `ownerId` since `since`, per Agent: how many, and what they cost (the allowance and the balance). */
+/**
+ * Whether the picture ledger is read — the service's start, every reconciliation after it, and the attachment sweep run by hand
+ * (`attachments:sweep`): the switch (`IMAGES.enabled`), or a record an earlier run with the switch on left open (a rollback of the
+ * switch keeps capture, recovery, reconciliation and the sweep's care of a stored picture) — and no longer once nothing is open (IMG-16,
+ * IMG-8). No statement with the switch on; one count with it off (0 on a schema without the table).
+ */
+export async function ledgerRead(db: Pick<Db, "query">, config: { images?: Pick<Config["images"], "enabled"> }): Promise<boolean> {
+  return ledgerOn(config) || (await openCount(db)) > 0;
+}
+
+/**
+ * The pictures charged to `ownerId` since `since`, per Agent: how many, and what they cost (the allowance and the balance). Whatever the
+ * switch says now (a picture charged before it went off is still the owner's spending: IMG-16); none on a schema without the table
+ * (before 093, or after its Down) — asked first, in the caller's snapshot, as one cheap statement (a missing table would abort it).
+ */
 export async function recentPictures(q: Queryable, ownerId: string, since: Date): Promise<Array<{ agentId: string; pictures: number; pointsMicro: bigint }>> {
+  const there = await q.query<{ there: boolean }>("select to_regclass('image_generations') is not null as there");
+  if (there.rows[0]?.there !== true) return [];
   const { rows } = await q.query<{ agent_id: string; pictures: number; points: string }>(
     `select agent_id, count(*)::int as pictures, sum(free_micro + balance_micro)::text as points
        from image_generations
