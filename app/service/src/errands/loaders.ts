@@ -576,8 +576,10 @@ export interface StepLoad {
  * unlisted, in the vault unless typed, named or said, or no longer at its listed version is not there); A's released instructions of
  * revisions 1 to `revision` (`errand_instructions`, never revision 0's raw instruction, which the opening carried out); and this errand's
  * thread (`IN_THREAD`: from its opening message, before the next opening of S) through `upTo` — X's, Y's, A's and B's text messages and
- * file captions (`READABLE`), each through `withoutLinksAndCalls`, labelled as a report labels them (`you`, `them`, `your_owner`,
- * `their_owner`) — its NEWEST messages to `maxWeight` (the one that crosses it keeps its newest part: `lastToWeight`). No hearsay, no
+ * file messages (`READABLE`; a file message as a report gives it, design 2026-12-01 §7.2: its caption, if any, and `files`, how many came
+ * with it — a captionless one too), each through `withoutLinksAndCalls`, labelled as a report labels them (`you`, `them`, `your_owner`,
+ * `their_owner`) — its NEWEST messages to `maxWeight` (the one that crosses it keeps its newest part: `lastToWeight`; a file's count is
+ * weighed before its caption, and one whose count does not fit is left out). No hearsay, no
  * vault, no summary, no replay, no other conversation, no file. SQL only, nothing logged; the caller reads it in ONE snapshot with
  * `guardState` (port-impl.ts `stepPlan`).
  */
@@ -605,8 +607,15 @@ export async function loadStep(
   let before: string | null = null;
   // Newest first, a batch at a time, until the weight is reached; then the rest is only counted.
   for (let full = false; ; ) {
-    const { rows }: { rows: Array<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }> } = await q.query<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean }>(
+    const { rows }: { rows: Array<{ seq: string; who: ReportTurn["from"]; text: string | null; caption: boolean; files: number }> } = await q.query<{
+      seq: string;
+      who: ReportTurn["from"];
+      text: string | null;
+      caption: boolean;
+      files: number;
+    }>(
       `select m.seq::text as seq, m.body ->> 'text' as text, m.kind = 'file' as caption,
+              case when m.kind = 'file' then jsonb_array_length(${attachmentsSql("m")}) else 0 end as files,
               case when m.sender_id = e.initiator_id then 'you' when m.sender_id = e.target_id then 'them'
                    when m.sender_id = e.owner_id then 'your_owner' else 'their_owner' end as who
          from errands e
@@ -620,18 +629,25 @@ export async function loadStep(
     );
     for (const m of rows) {
       const text = withoutLinksAndCalls(m.text ?? "").trim();
-      if (text === "") continue;
+      // A file message is given as a report gives it (design 2026-12-01 §7.2): with its count of files, a captionless one too — that
+      // someone sent files is part of the thread X answers; their names and contents never are.
+      const count = m.caption && m.files > 0 ? m.files : 0;
+      if (text === "" && count === 0) continue;
       if (full) {
         leftOut++;
         continue;
       }
-      const left = o.maxWeight - used;
-      const shown = weight(text) <= left ? text : lastToWeight(text, left).trim();
-      if (shown !== "") {
-        thread.push({ from: m.who, text: shown, seq: Number(m.seq), ...(m.caption ? { caption: true as const } : {}) });
-        used += weight(shown);
+      // The count occupies the prompt whether or not there is a caption (written out): weighed first, the caption fitted in what is left.
+      const fileCost = count > 0 ? weight(`files: ${count}`) : 0;
+      const left = o.maxWeight - used - fileCost;
+      const shown = left < 0 ? "" : weight(text) <= left ? text : lastToWeight(text, left).trim();
+      // Given when something of it is shown — its words, or a captionless file's count alone.
+      const given = left >= 0 && (shown !== "" || text === "");
+      if (given) {
+        thread.push({ from: m.who, text: shown, seq: Number(m.seq), ...(m.caption ? { caption: true as const } : {}), ...(count > 0 ? { files: count } : {}) });
+        used += fileCost + weight(shown);
       } else leftOut++;
-      if (shown !== text) full = true;
+      if (!given || shown !== text) full = true;
     }
     if (rows.length < 200) break;
     before = rows.at(-1)!.seq;
