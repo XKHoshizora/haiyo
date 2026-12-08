@@ -34,19 +34,69 @@ export interface NamedAlert extends Alert {
 
 type SenderRow = { display_name: string; handle: string; kind: string; owner_name: string | null };
 
-/** A name as compared with the product's: what a person sees of it (`plainLine`: trimmed, no controls), width and case folded. */
-const nameKey = (name: string): string => plainLine(name).normalize("NFKC").toLowerCase();
-const PRODUCT_KEY = nameKey(PRODUCT_NAME);
+/**
+ * Letters of other scripts that look like Latin ones, by the Latin letter they are read as (and the digits 0 and 1, read as o and i): a
+ * name made of them reads as the product's to a person.
+ */
+const LOOK_ALIKES: Readonly<Record<string, string>> = {
+  a: "АаΑα", // Cyrillic А а, Greek Α α
+  b: "ВΒ", // Cyrillic В, Greek Β
+  c: "Сс", // Cyrillic С с
+  d: "Ԁԁ", // Cyrillic Ԁ ԁ
+  e: "ЕеΕ", // Cyrillic Е е, Greek Ε
+  h: "НһΗ", // Cyrillic Н һ, Greek Η
+  i: "ІіΙιı1", // Cyrillic І і, Greek Ι ι, dotless ı, 1
+  j: "Јј", // Cyrillic Ј ј
+  k: "КΚ", // Cyrillic К, Greek Κ
+  l: "ӏ", // Cyrillic ӏ
+  m: "МΜ", // Cyrillic М, Greek Μ
+  n: "Ν", // Greek Ν
+  o: "ОоΟο0", // Cyrillic О о, Greek Ο ο, 0
+  p: "РрΡρ", // Cyrillic Р р, Greek Ρ ρ
+  s: "Ѕѕ", // Cyrillic Ѕ ѕ
+  t: "ТΤ", // Cyrillic Т, Greek Τ
+  x: "ХхΧχ", // Cyrillic Х х, Greek Χ χ
+  y: "УуҮүΥ", // Cyrillic У у Ү ү, Greek Υ
+  z: "Ζ", // Greek Ζ
+};
+const LATIN_OF = new Map(Object.entries(LOOK_ALIKES).flatMap(([latin, others]) => [...others].map((c) => [c, latin] as const)));
 
 /**
- * A sender's name as a push shows it (cut at 40 characters a person sees). One that reads as the product's own name (whatever its case
- * or width: 「Haiyo」, 「ＨＡＩＹＯ」, 「haiyo 」) or as nothing at all says whose it is: 「{name}（@{handle}）」 — no one can make a push that
- * looks like the product's own (「Haiyo / 你有新的申请」).
+ * A text as compared with the product's name: what a person sees of it (`plainLine`), width folded and accents dropped (NFKD, no
+ * combining marks), look-alike letters read as the Latin ones (`LOOK_ALIKES`), lower case, and only its letters and digits — spaces,
+ * dots, dashes, brackets and the like go.
+ */
+const productKey = (text: string): string =>
+  [...plainLine(text).normalize("NFKD").replace(/\p{M}/gu, "")]
+    .map((c) => LATIN_OF.get(c) ?? c)
+    .join("")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, "");
+const PRODUCT_KEY = productKey(PRODUCT_NAME);
+
+/**
+ * Whether a name or a title a push shows could be read as the product's own (security review S3-3): its `productKey` holds the product's
+ * anywhere — 「Haiyo」, 「Haiyo 官方」, 「【ＨＡＩＹＯ】通知」, 「H.a.i.y.o」, 「Наіуо」 in Cyrillic, 「Ha1y0」 — and so does a name of one's own that
+ * holds those letters (「Shaiyo」): it is never refused or hidden, only shown with whose it is (`shownName`, `shownTitle`).
+ */
+export function looksLikeProduct(text: string): boolean {
+  return productKey(text).includes(PRODUCT_KEY);
+}
+
+/**
+ * A sender's name as a push shows it (cut at 40 characters a person sees). One that could be read as the product's (`looksLikeProduct`)
+ * or as nothing at all says whose it is: 「{name}（@{handle}）」 — no one can make a push that looks like the product's own
+ * (「Haiyo / 你有新的申请」).
  */
 export function shownName(name: string, handle: string): string {
   const shown = cutText(name, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES);
-  const key = nameKey(name);
-  return key === "" || key === PRODUCT_KEY ? `${shown}（@${handle}）` : shown;
+  return plainLine(name) === "" || looksLikeProduct(name) ? `${shown}（@${handle}）` : shown;
+}
+
+/** A group's title as a push shows it (cut at 60): one that could be read as the product's says it is a group's — 「{title}（群）」. */
+export function shownTitle(title: string): string {
+  const shown = cutText(title, PUSH_TITLE_CHARS, false, PUSH_TITLE_BYTES);
+  return looksLikeProduct(title) ? `${shown}（群）` : shown;
 }
 
 /**
@@ -77,7 +127,8 @@ export async function messageAlert(q: Queryable, read: ReadConfig, readerId: str
  *  - `from`: the sender (a question card's: the asking Agent), its id, and its name as the alert says it, cut at 64 (`PUSH_FROM_CHARS`) —
  *    the very string of the title in a direct chat and of the body's 「{name}：」 in a group; its picture's key when it has a custom one (and
  *    is no deleted Agent);
- *  - `group` (a group with a name only — the alert's title, already cut at 60, within the contract's 100): its id, the current member
+ *  - `group` (a group with a name only — the alert's title, already cut at 60 and 「（群）」 after it when it reads as the product's
+ *    (`shownTitle`): 63 at most, within the contract's 100): its id, the current member
  *    count (the real number, fewer than 3 included), its picture's key when it has one and the reader is a current member (as
  *    conversations/groups.ts `groupAvatarKey` reads it);
  *  - `mention`: the message's stored mentions (decided by the service at the send: what the web's `namesAgent` reads) name the reader — not
@@ -114,7 +165,7 @@ export async function namedMessage(q: Queryable, read: ReadConfig, readerId: str
   // contract's bound for `from.name`; a name is cut at 40 already, so only a name with its handle added can reach it).
   const fromName = (name: string): string => cutText(name, PUSH_FROM_CHARS, false, PUSH_FROM_BYTES);
   const who = fromName(shownName(f.display_name, f.handle));
-  const groupName = f.type === "group" && f.title ? cutText(f.title, PUSH_TITLE_CHARS, false, PUSH_TITLE_BYTES) : "";
+  const groupName = f.type === "group" && f.title ? shownTitle(f.title) : "";
   const title = groupName || who;
   const prefix = groupName ? `${who}：` : "";
 
@@ -209,21 +260,23 @@ export type AlertRequest = { friendRequestId: string } | { agentId: string; subj
  *  - a friend request (通讯录's 「申请添加你为好友」, the asker named): 「{name} 想加你为好友」;
  *  - an add of one of the reader's Agents that waits for them (通讯录's 「别人想添加我的 Agent」: the subject — a person, or an Agent — named,
  *    and 「想加你的{Agent}」): 「{name} 想加你的 {Agent}」.
- * Both name only what the reader's own list shows of that request. Null (today's sentence) when none still waits for them.
+ * Both name only what the reader's own list shows of that request. Null (today's sentence) when none still waits for them. Under the
+ * product's own title, the asker's name that could be read as the product's says whose it is (`shownName`: 「Haiyo 官方（@lin） 想加你为好友」);
+ * the reader's own Agent is named as they named it.
  */
 export async function requestAlert(q: Queryable, readerId: string, requests: readonly AlertRequest[]): Promise<Alert | null> {
   for (const r of [...requests].reverse()) {
     if ("friendRequestId" in r) {
-      const { rows } = await q.query<{ name: string }>(
-        `select f.display_name as name from friend_requests r join principals f on f.id = r.from_id
+      const { rows } = await q.query<{ name: string; handle: string }>(
+        `select f.display_name as name, f.handle::text as handle from friend_requests r join principals f on f.id = r.from_id
           where r.id = $1 and r.to_id = $2 and r.status = 'pending' and r.expires_at >= now() and not ${blockedEitherWay("r.to_id", "r.from_id")}`,
         [r.friendRequestId, readerId],
       );
       const name = rows[0] ? cutText(rows[0].name, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "";
-      if (name) return { title: PRODUCT_NAME, body: `${name} 想加你为好友` };
+      if (name) return { title: PRODUCT_NAME, body: `${shownName(rows[0]!.name, rows[0]!.handle)} 想加你为好友` };
     } else {
-      const { rows } = await q.query<{ name: string; agent: string }>(
-        `select s.display_name as name, a.display_name as agent
+      const { rows } = await q.query<{ name: string; handle: string; agent: string }>(
+        `select s.display_name as name, s.handle::text as handle, a.display_name as agent
            from agent_contacts c
            join principals a on a.id = c.agent_id and a.owner_id = $3
            join agents ag on ag.principal_id = c.agent_id and ag.deleted_at is null
@@ -235,7 +288,7 @@ export async function requestAlert(q: Queryable, readerId: string, requests: rea
       );
       const name = rows[0] ? cutText(rows[0].name, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "";
       const agent = rows[0] ? cutText(rows[0].agent, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "";
-      if (name && agent) return { title: PRODUCT_NAME, body: `${name} 想加你的 ${agent}` };
+      if (name && agent) return { title: PRODUCT_NAME, body: `${shownName(rows[0]!.name, rows[0]!.handle)} 想加你的 ${agent}` };
     }
   }
   return null;

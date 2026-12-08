@@ -420,7 +420,8 @@ describe("H — a sender cannot dress up as the product", () => {
       const shown = name.trim();
       expect([name, alertOf(to(token)[0]!.body)]).toEqual([name, { title: `${shown}（@${a.handle}）`, body: "你好" }]);
     }
-    // A request: the product's name is the title, the asker in the body, as built.
+    // A request: the product's name is the title, the asker in the body — with the handle when the asker's name reads as the product's
+    // (security review S3-3: one check for every name a push shows).
     const c = await signUp(app, "ns_dress_c");
     const asker = await signUp(app, "ns_dress_asker");
     await db.query("update principals set display_name = 'Haiyo' where id = $1", [asker.id]);
@@ -428,6 +429,50 @@ describe("H — a sender cannot dress up as the product", () => {
     fake.apns!.reset();
     expect((await api(app, asker, "POST", "/api/friend-requests", { handle: c.handle })).status).toBe(201);
     await app.push.idle();
-    expect(to(tc).map((r) => alertOf(r.body))).toEqual([{ title: "Haiyo", body: "Haiyo 想加你为好友" }]);
+    expect(to(tc).map((r) => alertOf(r.body))).toEqual([{ title: "Haiyo", body: `Haiyo（@${asker.handle}） 想加你为好友` }]);
+  });
+
+  // Security review S3-3: equality was not enough — 「Haiyo 官方」 or a group titled 「Haiyo」 made a push that reads as the product's own.
+  test("a name or a group title that holds the product's name anywhere — a word of it, any width or case, look-alike letters, spaced or dotted apart — says whose it is; any other name is as it was", async () => {
+    const b = await signUp(app, "ns_word_b");
+    const token = await phone(b);
+    const cases: Array<[string, boolean]> = [
+      ["Haiyo 官方", true],
+      ["Haiyo通知", true],
+      ["【ＨＡＩＹＯ】安全中心", true],
+      ["H.a.i.y.o", true],
+      ["H a i y o Team", true],
+      // Cyrillic Н, а, і, у, о: letters that look like the Latin ones.
+      ["Наіуо", true],
+      ["Ha1y0", true],
+      // A name of its own that holds the letters is shown in full, with its handle: nothing is refused or hidden.
+      ["Shaiyo", true],
+      ["小林", false],
+      ["Hai yuan", false],
+    ];
+    let i = 0;
+    for (const [name, marked] of cases) {
+      const a = await signUp(app, `ns_word_${++i}`);
+      const { conversationId } = await befriend(app, a, b);
+      await db.query("update principals set display_name = $2 where id = $1", [a.id, name]);
+      await app.push.idle();
+      fake.apns!.reset();
+      await posted(conversationId, a.id, { text: "你好" });
+      expect([name, alertOf(to(token)[0]!.body)]).toEqual([name, { title: marked ? `${name}（@${a.handle}）` : name, body: "你好" }]);
+    }
+    // A group whose title reads as the product's says it is a group; its sender is shown by the same rule.
+    const owner = await signUp(app, "ns_word_owner");
+    await db.query("update principals set display_name = 'Haiyo 团队' where id = $1", [owner.id]);
+    for (const [title, shown] of [
+      ["Haiyo", "Haiyo（群）"],
+      ["ＨＡＩＹＯ 官方通知", "ＨＡＩＹＯ 官方通知（群）"],
+      ["周末读书会", "周末读书会"],
+    ]) {
+      const g = await group(app, owner, "g", [b, await signUp(app, `ns_word_${++i}`)]);
+      await db.query("update conversations set title = $2 where id = $1", [g, title]);
+      fake.apns!.reset();
+      await posted(g, owner.id, { text: "想加你为好友" });
+      expect([title, alertOf(to(token)[0]!.body)]).toEqual([title, { title: shown, body: `Haiyo 团队（@${owner.handle}）：想加你为好友` }]);
+    }
   });
 });
