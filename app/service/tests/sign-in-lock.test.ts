@@ -46,6 +46,13 @@ describe("failureLock", () => {
     expect(lock.lockedUntil("b", 1300)).toBe(2200);
   });
 
+  it("a key whose every attempt was given back is forgotten at once (an answer that was no failure keeps nothing for the window)", () => {
+    const lock = failureLock(1, 1000);
+    lock.count("a", 0)();
+    lock.count("a", 500);
+    expect(lock.lockedUntil("a", 600)).toBe(1500);
+  });
+
   it("forgets windows that are over, oldest first, whatever order the keys were touched in", () => {
     const lock = failureLock(1, 1000);
     lock.count("a", 0);

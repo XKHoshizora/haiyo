@@ -129,7 +129,8 @@ export function failureLock(max: number, windowMs: number): FailureLock {
       return () => {
         if (forgiven || windows.get(key) !== counted) return;
         forgiven = true;
-        counted.failures--;
+        // A key left with no failure is dropped at once: only failures (each a password hash) are kept for the window.
+        if (--counted.failures === 0) windows.delete(key);
       };
     },
     clear(key) {
