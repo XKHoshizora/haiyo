@@ -106,22 +106,47 @@ class Reader {
 
   /**
    * Past a JPEG scan's entropy-coded data, up to the next marker, which is left unread: a 0xFF followed by a byte that is not 0x00 (a
-   * stuffed 0xFF), a restart marker or another 0xFF (fill).
+   * stuffed 0xFF), a restart marker or another 0xFF (fill). Walked through the buffer as it is, a pause only for the next chunk: a scan
+   * made of stuffed bytes costs no more than any other (security review H4).
    */
   async toMarker(): Promise<void> {
     for (;;) {
       if (this.buf.length === 0 && !(await this.fill(1))) throw new Unreadable();
-      const at = this.buf.indexOf(0xff);
-      if (at === -1) {
-        this.consume(this.buf.length);
-        continue;
+      const b = this.buf;
+      let i = 0;
+      for (;;) {
+        const at = b.indexOf(0xff, i);
+        if (at === -1 || at + 1 === b.length) {
+          // No 0xFF left, or one whose next byte is in the next chunk: read on from it.
+          i = at === -1 ? b.length : at;
+          break;
+        }
+        const next = b[at + 1]!;
+        if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) i = at + 2;
+        else if (next === 0xff) i = at + 1;
+        else {
+          this.consume(at);
+          return;
+        }
       }
-      if (at > 0) this.consume(at);
-      if (!(await this.fill(2))) throw new Unreadable();
-      const next = this.buf[1]!;
-      if (next === 0x00 || (next >= 0xd0 && next <= 0xd7)) this.consume(2);
-      else if (next === 0xff) this.consume(1);
-      else return;
+      this.consume(i);
+      if (this.buf.length > 0 && !(await this.fill(2))) throw new Unreadable();
+    }
+  }
+
+  /** A JPEG marker's code: the first byte that is not 0xFF (a fill byte), read. Fill is walked through the buffer as `toMarker` does. */
+  async markerCode(): Promise<number> {
+    for (;;) {
+      if (this.buf.length === 0 && !(await this.fill(1))) throw new Unreadable();
+      const b = this.buf;
+      let i = 0;
+      while (i < b.length && b[i] === 0xff) i++;
+      if (i < b.length) {
+        const code = b[i]!;
+        this.consume(i + 1);
+        return code;
+      }
+      this.consume(i);
     }
   }
 }
@@ -226,6 +251,15 @@ function keptApp(marker: number, id: Buffer): boolean {
   return false;
 }
 
+/**
+ * At most this many markers (segments, and markers standing alone) outside a JPEG's scans are walked; past them the file is `Unreadable`,
+ * kept as sent. Each costs a few reads however small it is, so a file made of empty segments would otherwise cost minutes (security
+ * review H4). Why this many: a picture has tens to hundreds — its tables, a header per scan (a progressive one has about ten scans), an
+ * ICC profile in at most 255 pieces (its sequence number is one byte), an extended XMP in one piece per 64 KB of it (4 GB of XMP to
+ * reach this) — and 65 536 of them are still walked in a few tens of milliseconds.
+ */
+const JPEG_MARKERS_MAX = 65_536;
+
 async function jpeg(r: Reader, total: number): Promise<StripPlan | null> {
   const out = new Output();
   await r.skip(2); // SOI
@@ -235,11 +269,11 @@ async function jpeg(r: Reader, total: number): Promise<StripPlan | null> {
   // Where a written orientation goes: right after SOI, or after a JFIF segment that comes first (as a camera writes them).
   let at = 2;
   let first = true;
-  for (;;) {
+  for (let markers = 1; ; markers++) {
+    if (markers > JPEG_MARKERS_MAX) throw new Unreadable();
     const start = r.pos;
     if ((await r.byte()) !== 0xff) throw new Unreadable();
-    let marker = await r.byte();
-    while (marker === 0xff) marker = await r.byte();
+    const marker = await r.markerCode();
     if (marker === EOI) {
       out.copy(start, r.pos);
       break;

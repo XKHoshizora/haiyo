@@ -184,6 +184,40 @@ describe("a picture loses its metadata, and nothing else", () => {
     }
   });
 
+  // Content-sec review H4: the walk's cost is bounded — the bytes of a scan and a run of fill bytes are walked without a pause per byte,
+  // and a JPEG with more segments than any picture has (`JPEG_MARKERS_MAX`) is not walked to its end: it is Unreadable, kept as sent.
+  it("a crafted JPEG costs little: 32 MB of fill bytes and stuffed 0xFF in a scan is read in a moment; more segments than any picture has is Unreadable", async () => {
+    const seg = (marker: number, body: Buffer = Buffer.alloc(0)) => {
+      const head = Buffer.alloc(4);
+      head.writeUInt16BE(0xff00 | marker, 0);
+      head.writeUInt16BE(body.length + 2, 2);
+      return Buffer.concat([head, body]);
+    };
+    const soi = Buffer.from([0xff, 0xd8]);
+    const eoi = Buffer.from([0xff, 0xd9]);
+    const sos = seg(0xda, Buffer.from([1, 1, 0, 0, 63, 0]));
+    const scan = Buffer.alloc(16 << 20);
+    for (let i = 0; i < scan.length; i += 2) scan[i] = 0xff; // FF 00 FF 00 …, then FF D0 (a restart) every so often
+    for (let i = 0; i < scan.length; i += 4096) scan[i + 1] = 0xd0;
+    const fill = Buffer.alloc(16 << 20, 0xff);
+    // The fill run before a marker (between segments), the stuffed bytes in the scan.
+    const crafted = Buffer.concat([soi, seg(0xfe, Buffer.from("SyntheticMaker")), fill, sos, scan, eoi]);
+    const started = Date.now();
+    const plan = await planStrip(chunked(crafted, 64 << 10), crafted.length);
+    const took = Date.now() - started;
+    expect(plan!.pieces).toEqual([{ from: 0, to: 2 }, { from: 2 + 18, to: crafted.length }]);
+    // (Walked an await per byte it took tens of seconds; walked by the buffer, well under a second. The bound leaves room for a busy machine.)
+    expect(took).toBeLessThan(4000);
+    // The same across chunk boundaries that fall inside a stuffed pair and a fill run.
+    const small = Buffer.concat([soi, Buffer.alloc(5, 0xff), sos,Buffer.from([0x12, 0xff, 0x00, 0xff, 0xd3, 0x34, 0xff, 0xff, 0xff, 0x00, 0x56]), Buffer.alloc(9, 0xff), eoi, Buffer.from("SyntheticPhone")]);
+    for (const n of [1, 2, 3, 5]) expect((await strip(small, n)).equals(small.subarray(0, small.length - 14))).toBe(true);
+
+    const clean = await (await picture()).jpeg().toBuffer();
+    const many = (n: number) => Buffer.concat([soi, ...Array.from({ length: n }, () => seg(0xfe)), clean.subarray(2)]);
+    expect((await strip(many(1000), 4096)).equals(clean)).toBe(true);
+    await expect(planStrip(chunked(many(70_000), 64 << 10), many(70_000).length)).rejects.toBeInstanceOf(Unreadable);
+  });
+
   it("orientationOf reads both byte orders, with or without the Exif header, and nothing else", () => {
     const tiff = (le: boolean, o: number) => {
       const b = Buffer.alloc(26);

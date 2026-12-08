@@ -7599,8 +7599,9 @@ tells a picture from a document) is stored without what its file says of where, 
 content-credentials manifest and anything after the picture's end (a second image, a motion photo's video) are left out, by
 reading the file's structure, never by decoding it: its pixels, format, frames and colour profile are byte for byte what was
 sent, and an orientation other than upright is written back as a minimal EXIF of that one tag, so it is turned as before.
-`size` is what is stored. A picture whose structure is not read (cut off, malformed) is kept as sent, and logged without
-detail. Every other file — HEIC, TIFF, PDF, anything — is the person's document, kept byte for byte. The name is for display only (NFC; path, control,
+`size` is what is stored. A picture whose structure is not read (cut off, malformed — or a JPEG of more than 65 536 markers
+outside its scans, which no picture has: `JPEG_MARKERS_MAX`, so a crafted file costs no more than a moment) is kept as sent, and
+logged without detail. Every other file — HEIC, TIFF, PDF, anything — is the person's document, kept byte for byte. The name is for display only (NFC; path, control,
 bidi and zero-width characters removed; at most 120 characters; `file` when empty). Limits per
 principal: 3 at a time, shared by all of their tabs (a 4th: 429 `rate_limited` with `reason: "busy"`, not counted), and 200
 uploads per hour counted once an upload holds one of the three (429 `rate_limited`). The largest file one upload may carry is
