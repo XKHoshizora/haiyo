@@ -7039,13 +7039,23 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
 - **A picture is a reply by itself.** Once it is stored, the reply is posted with it however it ends: its last call failed, was
   cut off, ran out of time, said nothing, or its owner stopped it (`ToolOutcome.carries`; the run ends `done`, or `stopped`). A
   picture call the reply ABANDONED (its owner's stop, its time, the call's own timer, the service closing) is waited for before
-  the reply ends — its signal is aborted, so its request ends at once, and a picture whose storing step was under way is then
-  carried as any. A reply that carries a picture and whose post FAILS (a transient database error) is not finished `busy`: it is
-  ended as recovery ends a run (`AgentPort.release`) — the picture alone, captured once, the reply's own tokens forgiven. A
+  the reply ends, for at most `SHUTDOWN_GRACE_MS` (5 s) in all — its signal is aborted, so its request and its writes end at once
+  (below), and a picture whose storing transaction was under way is then carried as any; one still running after the grace is left
+  to the run's end, which closes its record (a storing step that comes later is refused, nothing charged; WARN `tool_left_unsettled`).
+  **The writes are bounded** (`attachments/blob.ts`: a store call may be handed a signal; the file store stops its write, the S3
+  store destroys its request): the picture's write is cut at the tool's own deadline — the worker's tool timer and the reply's
+  deadline, which the request was cut `finalWordsMs` before so that the storing fits — and at the reply's abort. Not in the store by
+  then, it is not made: the record is `unknown` (nothing charged; 重新生成 works), the write's hold is left to the pending-blob sweep
+  (the write may still land), WARN `image_store_late`. Once its bytes are in the store, its storing transaction is the picture's,
+  whatever the reply does meanwhile. A reply that carries a picture and whose post FAILS (a transient database error) is not finished `busy`: it is
+  ended as recovery ends a run (`AgentPort.release`) — the picture alone, captured once, the reply's own tokens forgiven; a release
+  that fails as well leaves the run to the next recovery. A
   post refused for access (the Agent paused, deleted or removed, the owner's call no longer standing) discards the picture and
   releases it. **Recovery resumes the record**: a run lost with its picture stored — a crash, a stop of the service, the
   stale-run sweep — posts the picture alone as its reply, captures it (`postPictureAlone`: the site day read under the owner's
-  account lock, as a post's) and publishes it — a start's recovery too, so the phones' push hears of it; every other open record of a run
+  account lock, as a post's) and publishes it — a start's recovery too, so the phones' push hears of it. That post is made in a
+  savepoint: when it fails for a reason of its own (not a busy or lost database), it is rolled back, the run ends `busy` and the
+  picture is discarded — nothing charged (WARN `picture_alone_failed`), never a run left running for good; every other open record of a run
   that ends is closed under the run's locks (`closeOfRun`), and a **reconciliation** pass (at start, and with the stale-run
   sweep) closes what is open of runs that are gone. The attachment sweep leaves a picture a `stored` record still names.
 - **Time.** One request may take the shortest of `IMAGES.timeoutMs` (100 s), the worker's tool timer less `finalWordsMs`
@@ -7068,7 +7078,9 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   outcome included (WARN `image_fuse_80` at 80 %).
 - **What the model is told** is material, never a sentence to post (`tools/image.ts`): the picture's number in the run and that it
   cannot see it; that the description held a locked note; that the owner's points do not cover it (in a group, nothing of the
-  owner's money); the vendor's refusal with its category; that drawing is unavailable; that it was not made. **What the owner
+  owner's money); the vendor's refusal with its category; that drawing is unavailable; that it was not made. A later call of the
+  same reply hears what its first was told of the reply's own record — the same reason, the owner's note unchanged — and, while that
+  record is still open (its first call abandoned and still storing), that the picture is still being drawn. **What the owner
   alone is shown** of a picture not made is the reply's `pictureNote` — in their own conversation also when the reply then says
   nothing or is stopped (a message with no text and the note, no words put in the Agent's mouth; the run ends `done` or `stopped`);
   a reply that then fails still fails, with its 重试. In a group a reply with no words posts only a picture that did not come
@@ -7081,7 +7093,8 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   `subject`) — only for a reader who may see that message: in a group, a run whose asker joined after it reads
   `[图片 〔f3〕：你画的一张图]`, the number alone. No model prompt is stored and nothing is captioned.
 - **Logs** (`image_request`, `image_generation`, `image_refused`, `image_reconciled`, `images_off`, `image_breaker_open`,
-  `image_fuse_80`): counts, outcome classes, status codes, times, the vendor's token counts and the model's id. Never the prompt,
+  `image_fuse_80`, `image_store_late`, `picture_alone_failed`, `tool_left_unsettled`): counts, outcome classes, status codes, times,
+  the vendor's token counts and the model's id. Never the prompt,
   the vendor's revised prompt or error text, the subject, a name or a byte.
 
 **Pictures in chat: rollout, the switch-on checklist, rollback.** The readers and the ledger ship with the switch off. Turning
