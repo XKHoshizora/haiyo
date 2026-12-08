@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { COMMANDS, REASON_CATEGORIES } from "../src/admin/commands.ts";
 import { setHubControl } from "../src/agents/external/contracts.ts";
 import { PERMISSIONS } from "../src/admin/permissions.ts";
+import { lockConversation } from "../src/conversations/store.ts";
+import { insertMessage } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { discoverable, reach } from "../src/social/reach.ts";
 import { api, cookieHeaderFrom, group, signIn, signUp } from "./helpers/actors.ts";
@@ -332,6 +334,50 @@ describe("person.restore", () => {
     // Again: nothing to lift, said so.
     const again = await send(owner.b, "person.restore", { operationId: randomUUID(), input: { personId: w.p.id }, reasonCategory: "other" });
     expect(again.json.receipt.result).toEqual({ personId: w.p.id, wasDisabled: false });
+  }, 120_000);
+});
+
+describe("person.disable and the finals of an errand it ends (B34 re-review R1)", () => {
+  it("the asker disabled on an opened cross-owner thread: the other owner's Agent still writes its final for its own owner, then 「这次托办已被管理员结束。」; the disabled side gets nothing", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const q = await signUp(people, `dq${w.tag}`);
+    const y = (await mustCreateAgent(people, q, { handle: `dr${w.tag}`, model: FAST, persona: "简短地回答。" })) as { id: string };
+    // P's X asked Q's Y; the thread opened and each side spoke once.
+    const s = await seedErrand(people, { a: w.p, b: q, x: w.x.id, y: y.id, state: "open" });
+    await db.tx(async (t) => {
+      await lockConversation(t, s.s!);
+      await insertMessage(t, s.s!, w.x.id, "text", { text: "想商量一下周六的事。" }, `errand:${s.errand.id}:opening`);
+      await insertMessage(t, s.s!, y.id, "text", { text: "周六下午可以。" }, `r1-${w.tag}`);
+    });
+    await db.query("update errands set initiator_turns = 1, target_turns = 1, thread_seq = 2, next_side = null where id = $1", [s.errand.id]);
+
+    expect((await proven(owner, "person.disable", { personId: w.p.id })).status).toBe(200);
+    const reportRuns = async () =>
+      (await db.query<{ agent_id: string; status: string; caller_id: string }>("select agent_id, status, caller_id from agent_runs where errand_id = $1 and errand_step = 'report' order by agent_id", [s.errand.id])).rows;
+    // The ending (after commit) owes both finals and queues them: Y's for Q is a run asked by P's side (lane `others`, caller P).
+    await until(async () => (await reportRuns()).some((r) => r.agent_id === y.id));
+    expect((await reportRuns()).find((r) => r.agent_id === y.id)).toMatchObject({ caller_id: w.p.id });
+
+    // (One answer scripted: X's final, were it called, would take it and leave Y's to fail.)
+    gateway.reply("Y 的总结：约在周六下午。");
+    const calls = gateway.calls.length;
+    for (let i = 0; i < 6 && (await app.agentWorker.runOnce()); i++);
+    expect(gateway.calls.length - calls).toBe(1);
+    expect((await db.query("select side, kind, text from errand_reports where errand_id = $1", [s.errand.id])).rows).toEqual([{ side: "target", kind: "final", text: "Y 的总结：约在周六下午。" }]);
+    const after = await reportRuns();
+    expect(after.find((r) => r.agent_id === y.id)).toMatchObject({ status: "done" });
+    for (const r of after.filter((x) => x.agent_id === w.x.id)) expect(r.status).toBe("cancelled");
+    // Q reads no "no summary" line: the one line of Q's is the ending's.
+    const lines = (
+      await db.query<{ owner_id: string; code: string }>(
+        `select owner_id::text, code from errand_deliveries where errand_id = $1 and kind = 'line'
+         union select c.owner_id::text, m.body ->> 'code' from messages m join (select conversation_id, p.owner_id from agent_conversations ac join principals p on p.id = ac.agent_id) c on c.conversation_id = m.conversation_id
+          where m.body ->> 'event' = 'errand_line' and m.body ->> 'errandId' = $1::text`,
+        [s.errand.id],
+      )
+    ).rows;
+    expect(lines.filter((l) => l.owner_id === q.id)).toEqual([{ owner_id: q.id, code: "ended_operator" }]);
   }, 120_000);
 });
 
