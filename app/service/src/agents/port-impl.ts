@@ -144,6 +144,7 @@ import { exactTs } from "../memory/write.ts";
 import { guardHit, guardState, reveals, type GuardItem } from "../errands/guard.ts";
 import { stepCovered } from "../errands/limits.ts";
 import { closePerson, personOpen } from "../errands/person-close.ts";
+import { personReplyNewer } from "../errands/person-thread.ts";
 import { addDelivery, addReport, endErrand, endOrHalt, isPerson, lockErrand, owe, owedSql, personSql, readErrand, reportWritten, requeueOnce, takeOwed } from "../errands/store.ts";
 import type { Judge } from "../judge/client.ts";
 import { friendChatOf, friendSpeaks } from "../social/friend-chat.ts";
@@ -1028,7 +1029,7 @@ async function asksYouLine(t: Tx, errandId: string, seq: number): Promise<void> 
  */
 async function errandAfterEnd(
   t: Tx,
-  config: Pick<Config, "errands">,
+  config: Pick<Config, "errands" | "social">,
   run: Pick<RunTicket, "id" | "agentId" | "conversationId">,
   state: Pick<RunState, "errand_id" | "errand_step" | "errand_report" | "errand_turn" | "errand_revision" | "errand_thread_seq">,
   errand: ErrandRow | null,
@@ -1082,11 +1083,12 @@ async function errandAfterEnd(
       }
       // P4 (N7; the brief's item 4): on a PERSON thread the second miss posts nothing and leaves the step OWED — never a lost turn, never
       // queued here. It cannot loop: a regeneration is made only on an odd chain (above), and nothing here queues a run; the owed step is
-      // taken again only by what takes any owed row — P's next tagged reply (counted on P's fuse, person-thread.ts `personSend`) or the
-      // sweep's pass — and that run's own misses are counted from its turn's chain again (one more free regeneration, then owed again).
+      // taken again by what takes any owed row — P's next tagged reply, the sweep's pass, any run of X's in S ending — and that run's own
+      // misses are counted from its turn's chain again (one more free regeneration, then owed again). ONELIFE-4: that next attempt is
+      // paid for here — what P wrote during this regeneration is P's next step, counted (`personStepLeft`).
       if (isPerson(errand)) {
         await owe(t, errand.id, "initiator", "step", { keep: true, ...clamp });
-        return null;
+        return personStepLeft(t, config, run.id, errand, built);
       }
     }
     // R7x, finding 2 (D6): X's extension whose post found its basis moved (errands/extension.ts `acceptExtension`: the record of the snapshot
@@ -1120,6 +1122,12 @@ async function errandAfterEnd(
         return null;
       }
     }
+    // ONELIFE-4: X's step on a PERSON card that posted — P's reply that came after its post (the run still `running`, so its step was owed
+    // uncounted) is P's next step: counted here, before the end below takes it (`personStepLeft`; at the cap the card closes instead).
+    if (reportsBuilt(built) && state.errand_step === "step" && side === "initiator" && end.status === "done" && isPerson(errand) && errand.state === "open") {
+      const closed = await personStepLeft(t, config, run.id, errand, built);
+      if (closed !== null) return closed;
+    }
     // Milestone 2 (R1, R5; D12): X's final and late reports — and across owners, Y's — go by obligation once built (engine.ts
     // `reportEnded`: the next page, a refusal recorded, a retry per obligation); everything else, and everything clamped, by milestone 1's `runEnded`.
     const byObligation =
@@ -1144,6 +1152,32 @@ async function errandAfterEnd(
   // (The clamp, S0b: a turn or an extension not built yet stays owed — `takeOwed` with this port's `built`.)
   const owed = await takeOwed(t, { agentId: run.agentId, conversationId: run.conversationId }, clamp);
   return owed === null ? null : { errandId: null, queued: owed };
+}
+
+/**
+ * ONELIFE-4 (hardening before the trial, money; design 2026-12-08-person-card-one-life.md §3: "one step per counted reply, plus one free
+ * regeneration when P writes again while X writes"): the step a reply of P's left owed WHILE X's step run `runId` was running — counted
+ * nothing then (person-thread.ts `personSend`: that run was to answer it, or be regenerated free) — settled at that run's end, under its
+ * locks (S → X → the errand), once no free regeneration will take it: the run's post stood, or the run WAS the regeneration (an even
+ * chain). A tagged reply of P's newer than what the run was written on (`personReplyNewer`) is P's next step: `target_turns` and
+ * `target_fuse` + 1, as P's reply would have counted with no run of X's active — at the cap the card closes `fuse_turns` here
+ * (`closePerson`), X answering nothing (as P's cap-making reply closes it). No newer reply (a regeneration refused for A's supplement
+ * alone: A's own act) → nothing counted. Only on a card R-open finds open (`personOpen`): a card halted or due to close is closed by its
+ * own ending, which runs nothing more. What the close did (for after commit), or null.
+ */
+async function personStepLeft(t: Tx, config: Pick<Config, "errands" | "social">, runId: string, errand: ErrandRow, built: Built | undefined): Promise<ErrandNext | null> {
+  const owed = await t.query("select 1 from errand_owed where errand_id = $1 and side = 'initiator' and kind = 'step'", [errand.id]);
+  if ((owed.rowCount ?? 0) === 0 || !(await personReplyNewer(t, runId, errand))) return null;
+  const e = await lockErrand(t, errand.id);
+  if (e === null || (await personOpen(t, e, Date.now(), { config })) !== "ok") return null;
+  const counted = await t.query<{ fuse: number }>(
+    "update errands set target_turns = target_turns + 1, target_fuse = target_fuse + 1 where id = $1 and state = 'open' returning target_fuse as fuse",
+    [e.id],
+  );
+  const fuse = counted.rows[0]?.fuse;
+  if (fuse === undefined || fuse < config.errands.turnsPerSide) return null;
+  const closed = await closePerson(t, (await lockErrand(t, e.id))!, { reason: "expired", fuse: "turns", line: "fuse_turns" }, built ? { built } : {});
+  return closed === null ? null : { errandId: e.id, ended: closed.ended, queued: closed.queued };
 }
 
 /**
@@ -1275,7 +1309,8 @@ const ADMITTED_BY_OBLIGATION = admittedSql(`((r.agent_id = e.initiator_id
  * The run's own tuple is never changed to fit: a run keeps the revision it was queued for (`takeOwed`), and what the errand must be for
  * it is ONE statement on the two locked rows (`ADMITTED`, fix round 1 ruling d), which at begin's first step (`read`) also records the
  * thread position it read, and at its admission (`read` false) holds a turn to that position too.
- * "no_access" for any of that; then "switch" when either switch is off (`ERRANDS.enabled`, `SOCIAL.enabled`), and, once S exists,
+ * "no_access" for any of that; then "switch" when either switch is off (`ERRANDS.enabled`, `SOCIAL.enabled`) — or `ERRANDS.crossOwner`
+ * for a cross-owner errand's run other than X's own reports (`crossSwitchOff`) —, and, once S exists,
  * "reach" when `reach(initiator, target, 'social')` is not `ok`. "ok" otherwise.
  */
 async function errandAccess(
@@ -1309,12 +1344,22 @@ async function errandAccess(
   if (step === null || !(step in sideOf) || (!targetReport && sideOf[step] !== null && sideOf[step] !== side)) return "no_access";
   const admitted = await t.query(lifted ? ADMITTED_BY_OBLIGATION : ADMITTED, [run.id, e.id, read, effectiveTurns(config.errands.turnsPerSide, built), extensionsBuilt(built)]);
   if ((admitted.rowCount ?? 0) === 0) return "no_access";
-  if (!config.errands.enabled || !config.social.enabled) return "switch";
+  if (!config.errands.enabled || !config.social.enabled || crossSwitchOff(config, e, side, step)) return "switch";
   // (F1 fix round 1, item 7: an answer errand's way, errands/ground.ts `errandReach`.)
   // (The integrated fix round, F: X's final of an errand to a PERSON goes to A alone — it needs no way to P, whatever `personReach` says now.)
   if (e.conversationId !== null && !personFinal(e, side, step, state.errand_report) && (await errandReach(t, e, config)) !== "ok") return "reach";
   return "ok";
 }
+
+/**
+ * I3 step 4 review, first bullet (hardening): `ERRANDS.crossOwner` off is a switch off for a run of a cross-owner errand (its target's
+ * owner is not its owner: another owner's Agent, or a person) — at its admission (`errandAccess`) and at its report's post
+ * (`postReportIn`), as the post of a turn (agents/conversation.ts `errandRefusal`), an opening and an extension already read it — so
+ * nothing of it is paid from the other owner's points or reaches that side while the operator has it off. X's own reports aside: A's
+ * points, written to A alone, and every closing owes X's final (as a person final asks no way to P).
+ */
+const crossSwitchOff = (config: Pick<Config, "errands">, e: ErrandRow, side: "initiator" | "target" | null, step: ErrandStep | null): boolean =>
+  e.targetOwnerId !== e.ownerId && !config.errands.crossOwner && !(side === "initiator" && step === "report");
 
 /**
  * The sequences a plan effectively pins/answers (matching context.ts `callsSeen`: `origin_seq` for an origin-only run, `call_seqs` when
@@ -3831,7 +3876,7 @@ export class DbAgentPort implements AgentPort {
     // (errands/engine.ts `runEnded`). A report written and delivered before is history and stays.
     // (The integrated fix round, F: a person errand's final for A asks no way to P — `personFinal`.)
     const access =
-      !config.errands.enabled || !config.social.enabled
+      !config.errands.enabled || !config.social.enabled || crossSwitchOff(config, e, side, "report")
         ? "switch"
         : !personFinal(e, side, "report", r.errand_report) && (await errandReach(t, e, config)) !== "ok"
           ? "reach"
@@ -5037,10 +5082,13 @@ export class DbAgentPort implements AgentPort {
       const removed = refused && run.conversationId !== agent.conversationId && (external ? !state.rows[0].social : this.flags.get(run.id)?.place !== "social") && !(await currentMembership(t, run.conversationId, agent.id));
       const final = recorded(end, { posted, interrupted: state.rows[0].interrupted, social: state.rows[0].social, agent, removed });
       const ours = final.status === "failed" && final.error === "busy";
-      // An automatic run — a greeting (either kind) or a confirmation's reply: nobody asked for it — that delivered no message charges its
-      // owner nothing (fix round, review #1): a reasoning model that spent its output thinking, a failure after the upstream reported
-      // usage. Its usage is recorded, the whole cost forgiven, its hold released. An ordinary reply settles as it always did.
-      const undelivered = (state.rows[0].greets || state.rows[0].confirms) && reply === undefined;
+      // An automatic run — a greeting (either kind) or a confirmation's reply: nobody asked for it — of which NOTHING reached its owner
+      // charges its owner nothing (fix round, review #1): no message, nothing streamed (`progressed`: its first text or thinking), and an
+      // end its owner did not cause — a failure after the upstream reported usage, a model that returned nothing. Its usage is recorded,
+      // the whole cost forgiven, its hold released. What streamed was seen live in the Agent's own conversation, and a pause, a delete or a
+      // stop is its owner's choice: settled as any reply (security review S2, finding 1: else stream, pause before the post, repeat).
+      const s = state.rows[0];
+      const undelivered = (s.greets || s.confirms) && reply === undefined && !s.progressed && s.interrupted === null && (final.status === "failed" || final.status === "cancelled");
       // Pictures in chat (design 2026-12-07 §5): a run that is over holds no reservation — whatever record of it is still open is closed
       // here, under its locks and BEFORE it is settled (a picture its post captured is not open; one stored that no post took is
       // discarded, its file retired once this has committed). One statement, only while the ledger is read.

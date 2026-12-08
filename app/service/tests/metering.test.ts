@@ -150,11 +150,13 @@ describe("a call's hold covers its thinking allowance", () => {
 
     const noneRun = await runningRun(db, owner.id);
     expect(await db.tx((t) => admitRun(t, cfg, noneRun, owner.id, none, ESTIMATE, NOON))).toEqual({ chargeTo: "free", holdMicro: MAX_COST });
-    const highRun = await runningRun(db, owner.id);
+    // (Another owner's: a draft goes past what is left only alone on its pots — security review S2, finding 2.)
+    const alone = await signUp(app, "thinkhold2");
+    const highRun = await runningRun(db, alone.id);
     const held = costOf({ inputTokens: ESTIMATE, outputTokens: 1000 + 12_000 });
     expect(held).toBe(14_000_000n);
-    // A draft never waits: beside the first's 2 of the 3 points, 1 of its 14 is promised, the rest held over.
-    expect(await db.tx((t) => admitRun(t, cfg, highRun, owner.id, high, ESTIMATE, NOON))).toEqual({ chargeTo: "free", holdMicro: held, overMicro: held - 1_000_000n });
+    // A draft alone on its pots: 3 of its 14 promised (the day's allowance), the rest held over.
+    expect(await db.tx((t) => admitRun(t, cfg, highRun, alone.id, high, ESTIMATE, NOON))).toEqual({ chargeTo: "free", holdMicro: held, overMicro: held - 3_000_000n });
     expect(maxCostMicro(high, ESTIMATE)).toBe(held);
     const { rows } = await db.query<{ id: string; hold_micro: string }>("select id, hold_micro::text from agent_runs where id = any($1)", [[noneRun, highRun]]);
     expect(Object.fromEntries(rows.map((r) => [r.id, BigInt(r.hold_micro)]))).toEqual({ [noneRun]: MAX_COST, [highRun]: held });
@@ -486,7 +488,9 @@ describe("settlement", () => {
   });
 
   it("a persona draft is recorded without an Agent", async () => {
-    const { owner, fast } = await admitted("draft");
+    // (Alone on its pots: a draft beside a call that holds the room is answered busy — security review S2, finding 2.)
+    const owner = await signUp(app, "draft");
+    const fast = await meteredAgent(app, db, owner, FREE);
     const run = await runningRun(db, owner.id);
     await admitAt(run, owner, fast.resolved);
     await settleAt(run, { inputTokens: 1_000, outputTokens: 100 });
@@ -571,7 +575,7 @@ describe("admitRun", () => {
 });
 
 describe("holds", () => {
-  it("count against the source a call is picked by until settled: a reply waits behind them, a persona draft does not; GET /api/usage's canStartFreeReply says whether anything is left, holds aside", async () => {
+  it("count against the source a call is picked by until settled: a reply waits behind them, a persona draft is answered busy (it never waits); GET /api/usage's canStartFreeReply says whether anything is left, holds aside", async () => {
     const owner = await signUp(app, "holds");
     const [a, b] = [await meteredAgent(app, db, owner, FREE), await meteredAgent(app, db, owner, FREE)];
     const now = new Date();
@@ -588,39 +592,27 @@ describe("holds", () => {
     expect((waited as HeldBack).behind).toEqual([r1]);
     expect(await runRow(r2)).toEqual({ source: null, model: null, charge_to: null, hold: "0" });
     expect(await canStart()).toBe(true);
-    // A persona draft never waits: on the 1 point left after the hold, then — nothing left after the holds, 3 before them
-    // — on the allowance all the same.
-    const [d1, d2] = [await runningRun(db, owner.id), await runningRun(db, owner.id)];
-    expect(await admitAt(d1, owner, a.resolved, now)).toMatchObject({ chargeTo: "free" });
-    expect(await admitAt(d2, owner, a.resolved, now)).toMatchObject({ chargeTo: "free" });
+    // A persona draft never waits — and goes past what is left only alone on its pots, as a reply (security review S2, finding 2: it
+    // was promised the 1 point left and over the rest, or nothing and over all of it, forgiven whole): beside r1, with 1 point left and
+    // its hold 2, it neither fits nor is alone — answered busy at once, nothing written.
+    const d1 = await runningRun(db, owner.id);
+    expect(await admitAt(d1, owner, a.resolved, now).catch((e: unknown) => e)).toMatchObject({ status: 503, code: "busy" });
+    expect(await runRow(d1)).toEqual({ source: null, model: null, charge_to: null, hold: "0" });
     expect(await canStart()).toBe(true);
 
-    // A balance of 1 point does not change it: of the pots together (3 + 1), 3 are promised (r1's 2, d1's 1; d2's hold is
-    // all over), 1 is left, less than its 2 — so the waiting reply keeps waiting, behind the calls holding them.
+    // A balance of 1 point: of the pots together (3 + 1), r1's 2 are promised and 2 are left — the waiting reply fits them and starts,
+    // its class still the free tier's; with every pot promised now, a draft is busy again.
     await grant(db, owner.id, 1_000_000n);
-    const stillWaiting = await admitAt(r2, owner, b.resolved, now).catch((e: unknown) => e);
-    expect(stillWaiting).toBeInstanceOf(HeldBack);
-    expect((stillWaiting as HeldBack).behind).toEqual(expect.arrayContaining([r1]));
-    expect(await runRow(r2)).toEqual({ source: null, model: null, charge_to: null, hold: "0" });
-
-    // A persona draft cannot wait: with the allowance all held and a balance there, it still takes the allowance.
-    const d3 = await runningRun(db, owner.id);
-    expect(await admitAt(d3, owner, a.resolved, now)).toMatchObject({ chargeTo: "free" });
-    await settleAt(d3, { inputTokens: 0, outputTokens: 0 }, { now });
-
-    // Settled: r1 0.5 of the allowance; each draft what was promised it at the time — d1 its 1, d2 nothing — the rest of
-    // their 2 forgiven, reserved for nobody (Q2), though the allowance has room by now. 1.5 of the allowance is left, and
-    // the balance's 1: the waiting reply fits them together and starts, its class still the free tier's, and settles 2 —
-    // the allowance first, then the balance (Q1).
-    await settleAt(r1, { inputTokens: 0, outputTokens: 500 }, { now });
-    await settleAt(d1, FULL_USAGE, { now });
-    expect(await canStart()).toBe(true);
-    await settleAt(d2, FULL_USAGE, { now });
     expect(await admitAt(r2, owner, b.resolved, now)).toEqual({ chargeTo: "free", holdMicro: MAX_COST });
+    const d2 = await runningRun(db, owner.id);
+    expect(await admitAt(d2, owner, a.resolved, now).catch((e: unknown) => e)).toMatchObject({ status: 503, code: "busy" });
+
+    // Settled: r1 0.5 of the allowance; r2 its 2, the allowance first (Q1) — 2.5 of the allowance used, the balance untouched.
+    await settleAt(r1, { inputTokens: 0, outputTokens: 500 }, { now });
     await settleAt(r2, FULL_USAGE, { now });
-    expect(await record(r2)).toMatchObject({ free_micro: "1500000", balance_micro: "500000", forgiven_micro: "0" });
-    expect((await api(app, owner, "GET", "/api/usage")).json.free.used).toBe("3");
-    expect(await balanceOf(owner.id)).toBe(500_000n);
+    expect(await record(r2)).toMatchObject({ free_micro: "2000000", balance_micro: "0", forgiven_micro: "0" });
+    expect((await api(app, owner, "GET", "/api/usage")).json.free.used).toBe("2.5");
+    expect(await balanceOf(owner.id)).toBe(1_000_000n);
     expect(await canStart()).toBe(true);
     await expectLedgerMatchesBalance(owner.id);
   });

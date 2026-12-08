@@ -1505,7 +1505,8 @@ save the Agent to keep it.
   left out), with `"对主人的称呼"` after them only when you gave `ownerAppellation` (not `null`). The `model` only chooses who writes
   the draft: it is never in the data. Reasoning `none`; the model's output limit.
 - Refused before any call, with nothing recorded: 400 for the model; 402 `no_quota` when nothing is left (as a reply;
-  a draft never waits for your replies' holds: Metering, Money that does not block; its settlement may write a reminder
+  a draft never waits for your replies' holds — where a reply would wait it is 503 `busy` at once: Metering, Money that does
+  not block; its settlement may write a reminder
   about your money: Metering, Reminders); 400
   `context_too_small` when the model's context, less its output limit and the instruction, cannot hold the data; 429
   `rate_limited` when you already have `AGENT_MAX_CONCURRENT_RUNS` (4) model calls running (replies, drafts and memory
@@ -1761,9 +1762,10 @@ charged as a further call of the same reply), its words put before the card — 
 Only an ordinary reply of yours in the Agent's own conversation may carry a card (`src/agents/persona.ts` `mayPropose`, one
 check for the prompt, the re-ask and the post): never a greeting (the set-up greeting asks its first question), a
 confirmation's reply or a run of an errand; their text gets no proposal rules and any block in it is dropped. A greeting or
-a confirmation's reply that delivers no message (say, a reasoning model that spent its output thinking) charges nothing:
-its usage is recorded, the whole cost forgiven. What a greeting said is shown to later calls of the first topic, after the
-turn it answered.
+a confirmation's reply of which nothing reached you — no message, nothing streamed (no text, no thinking), and not ended by
+you — charges nothing (say, a call that failed after its upstream reported usage, or a model that returned nothing): its
+usage is recorded, the whole cost forgiven. What streamed you saw live, and a pause, a delete or a stop is yours: those
+settle as any reply. What a greeting said is shown to later calls of the first topic, after the turn it answered.
 
 **The block.** An Agent's reply proposes when its text (as stored: message-text rules, trimmed) holds exactly
 
@@ -2547,8 +2549,10 @@ owner's own provider key admitted today (a reply and its automatic retries are o
 never charged, so that an Agent on the owner's own key is not unlimited. What running replies hold does not count. The owner has one
 number N: 300 points a site day (midnight in `SITE_TIMEZONE`; `OTHERS.pointsPerDay`) unless they set another (`PUT
 /api/me/others-limits`). A reply for others is admitted while others' use today is below N (`othersAdmissible`, under the owner's
-account lock); nothing is reserved against N, so the replies admitted last may carry the day past it by what they cost (each is held on
-the wallet for what it may cost, as the owner's own is). Triggers ask the same measure before queueing a run (`othersReached`, the early
+account lock) and, with the owner's other replies for others in flight, while others' use plus what those hold on the wallet is below N
+too; otherwise it waits behind them (held back, as a reply waits for the wallet: queued again, decided once one of them has settled —
+`othersAdmission`), so only the reply admitted last may carry the day past N, by what it costs (each is held on the wallet for what it may
+cost, as the owner's own is; an external Agent's run holds nothing there). Triggers ask the same measure before queueing a run (`othersReached`, the early
 check, without the lock); admission decides for good; and a web search of a reply others caused is refused (`lane_budget`) once the
 measure has reached N — the reply goes on without it. Raising N above today's use answers calls again at once; lowering it to today's
 use or below refuses at once. The owner's own calls, in groups and in the Agent's own conversation, never count and are never refused.
@@ -7575,8 +7579,9 @@ asked while it was still running: it is kept in the run's row, `agent_runs.stop_
 `stopped`), a pause, a delete, the Agent's leaving end it as any; its assignment stays as it was (a call meanwhile waits behind it,
 never folded into it), and its next `begin` reads everything again (what it was asked, its asker's line, the model). A persona
 
-draft never waits (you are waiting for it on the page): it starts while something is left of what it may use, whatever
-your replies hold, promised what fits and over the rest, and its hold counts against them like any. *On class `AB`* (the
+draft never waits (you are waiting for it on the page): it starts by the rule a reply starts by — its hold fits beside your
+other calls', or it is alone on its pots and is promised what fits and over the rest — and where a reply would wait it is
+answered 503 `busy` at once; its hold counts against your replies like any. *On class `AB`* (the
 site forgives a free-tier over) a reply
 offered tools holds, from its admission, room for a last call beside its first — **the free allowance's room** — and that
 is the hold the rule above counts, renewed a round at a time (Extension): the room is what a last call made after one
@@ -7815,20 +7820,20 @@ rule of its own per pot (the pool keeps every promise covered, so what passes a 
 balance's floor is `min(B₀ + grants, 0)` less the paid replies' debts and the operator's adjustments down):
 
 - *The balance* (concurrency first; the debt is yours, repaid by the next grant before anything else — the ledger sums
-  to the balance): at most what one reply costs, plus one call for each other reply or draft of yours open beside it —
-  that reply's last call, or the draft. Why: every call is held at its most before it is made and charged no more than it
-  held, all under the account lock; a reply starts past what is left only when it is the only call holding against the
-  balance, and only while something is left (so what it costs beyond what was left is less than its whole cost); every
-  other reply starts only with every hold fitting what is left (`HOLDS.maxOpenShare` is at most 1), and each of its later
-  rounds only while its hold still fits beside the others' (Extension), so the one thing it can add past what was left is
-  the last call it makes when it no longer fits; a persona draft starts while something is left whatever is held, one
-  call. And none starts once nothing is left, so the debt never grows past that.
+  to the balance): at most what one call that started alone costs (a reply, or a draft), plus one call for each other reply
+  of yours open beside it — that reply's last call. Why: every call is held at its most before it is made and charged no
+  more than it held, all under the account lock; a reply or a persona draft starts past what is left only when it is the
+  only call holding against the balance, and only while something is left (so what it costs beyond what was left is less
+  than its whole cost); every other reply or draft starts only with every hold fitting what is left (`HOLDS.maxOpenShare`
+  is at most 1; a draft that does not is answered `busy`), and each of a reply's later rounds only while its hold still
+  fits beside the others' (Extension), so the one thing it can add past what was left is the last call it makes when it no
+  longer fits. And none starts once nothing is left, so the debt never grows past that.
 - *The free allowance* (the site's money: what passes the day's allowance is forgiven, never yours, and the next day's
   allowance is whole): per reply, a reply that starts beside others never passes what is left — its hold, its last call's
-  room included when it is offered tools, fits beside theirs, and it never costs more than it holds —, so only a reply that
-  starts alone can, by less than its own cost. Per owner and site day: once the allowance is used up nothing more starts
-  on it that day, so what the site forgives you a day is at most one reply's cost, plus one call for each persona draft
-  open at that moment (at most `AGENT_MAX_CONCURRENT_RUNS` calls of yours run at once, drafts included).
+  room included when it is offered tools, fits beside theirs, and it never costs more than it holds —, so only a reply (or
+  a persona draft) that starts alone can, by less than its own cost; a draft that neither fits nor is alone is answered
+  `busy`, never promised nothing. Per owner and site day: once the allowance is used up nothing more starts on it that
+  day, so what the site forgives you a day is at most one such call's cost.
 
 `tests/metering-concurrency.test.ts` (twenty replies at once, also with every call costing far more than it held),
 `tests/money-blocking.test.ts` (six tool replies on 3 points of balance, and on the day's 3 free points one at a time with

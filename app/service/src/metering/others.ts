@@ -16,8 +16,9 @@ import { costMicro } from "./prices.ts";
  * an Agent on its owner's own key cannot be used by others without bound (`countsNominalSql`, the one counting rule).
  *
  * Admission is the whole rule (`othersAdmissible`): under the owner's account lock a reply of those lanes is admitted while the
- * measure is below N, N as it is at that moment. Nothing is reserved against N: an admitted reply always finishes and settles, so a
- * day may pass N by what the replies in flight cost.
+ * measure is below N, N as it is at that moment — and, in-site, while the measure plus what the owner's other replies of those lanes
+ * hold in flight is below it; else it waits behind them (`othersAdmission`). An admitted reply always finishes and settles, so a day
+ * may pass N by what the last reply admitted below it costs (hardening 2026-12-07: no longer by one reply per reply in flight).
  */
 
 export type OthersLane = "others" | "proactive";
@@ -74,11 +75,13 @@ export const chainCountSql = (nominal: string, cost: string): string => `greates
 export const chainsCountSql = (rows: string, nominal: string): string =>
   `(select coalesce(sum(${chainCountSql(nominal, "k.cost")}), 0) from (select j.chain, coalesce(sum(j.cost), 0) as cost from (${rows}) j group by j.chain) k)`;
 
+/** N from the account's own number (`accounts.others_points_micro`, as text; null: none set), else the configuration's. */
+const limitFrom = (config: Pick<Config, "others">, own: string | null): bigint => (own === null ? BigInt(config.others.pointsPerDay) * MICRO_PER_POINT : BigInt(own));
+
 /** The owner's N in micro-points: the account's own, else the configuration's. */
 export async function othersLimitOf(q: Queryable, config: Pick<Config, "others">, ownerId: string): Promise<bigint> {
   const { rows } = await q.query<{ points: string | null }>("select others_points_micro::text as points from accounts where principal_id = $1", [ownerId]);
-  const own = rows[0]?.points ?? null;
-  return own === null ? BigInt(config.others.pointsPerDay) * MICRO_PER_POINT : BigInt(own);
+  return limitFrom(config, rows[0]?.points ?? null);
 }
 
 /**
@@ -118,7 +121,8 @@ export const LAUNCH_BUDGET_SHARE_DIVISOR = 4n;
  * use today — the run's own chain counted in it, at its nominal while nothing is reported — plus that nominal (a run that stays within its
  * nominal adds nothing to the day), capped at ⌊N / 4⌋ but never below the nominal (`LAUNCH_BUDGET_SHARE_DIVISOR`, fix wave W2): the
  * least of `left + nominal` and `max(nominal, N / 4)`. Past N, the nominal alone. No lock: a bound for one launch, read in its offer's
- * transaction; nothing is reserved against N (two runs in flight may together pass it by what they spend, as in-site replies in flight may).
+ * transaction; nothing is reserved against N (two runs in flight may together pass it by what they spend: an external run holds nothing on
+ * the wallet, so `othersAdmission` does not see it).
  */
 export async function othersBudgetMicro(q: Queryable, config: Pick<Config, "others" | "siteTimezone">, ownerId: string, now: Date): Promise<bigint> {
   const limit = await othersLimitOf(q, config, ownerId);
@@ -142,6 +146,34 @@ export async function othersReached(q: Queryable, config: Pick<Config, "others" 
 export async function othersAdmissible(t: Tx, config: Pick<Config, "others" | "siteTimezone">, ownerId: string, now: Date): Promise<boolean> {
   await lockAccount(t, ownerId);
   return !(await othersReached(t, config, ownerId, now));
+}
+
+/**
+ * THE in-site admission of a reply for others (metering/admit.ts `admit`; hardening 2026-12-07, "admission reserves nothing against N"):
+ * takes the owner's account lock, then reads others' use today (the one measure) and — in one statement, the one that reads N — what the
+ * owner's other replies of the lanes others cause hold in flight: admitted and running with a hold (`hold_micro` > 0, the wallet's own
+ * hold, the most each can still cost; a provider's model holds nothing and is counted by its nominal at admission already). `"limit"` at
+ * N or past it (`OthersLimit`, as `othersAdmissible` decides); below it, when use plus what is in flight reaches N, those runs' ids in id
+ * order — the reply waits behind them (`HeldBack`) and is decided again on what they cost; else `"ok"`. The reply's own hold is not
+ * added: a reply below N with nothing in flight is admitted whatever it may cost, as before — so a day passes N by at most one reply
+ * (and its rounds), never by one per reply admitted at once. Released by nothing new: every ending settles its run's hold to 0 in the
+ * transaction that ends it. The statements `othersAdmissible` makes, the limit's widened (errands-b-quiet: no statement, no lock more).
+ */
+export async function othersAdmission(t: Tx, config: Pick<Config, "others" | "siteTimezone">, ownerId: string, runId: string | null, now: Date): Promise<"ok" | "limit" | string[]> {
+  await lockAccount(t, ownerId);
+  const used = await othersUseToday(t, config, ownerId, now);
+  const { rows } = await t.query<{ points: string | null; ids: string[] | null; held: string }>(
+    `select (select a.others_points_micro::text from accounts a where a.principal_id = $1) as points,
+            array_agg(r.id order by r.id) as ids, coalesce(sum(r.hold_micro), 0)::text as held
+       from agent_runs r
+      where r.owner_id = $1 and r.status = 'running' and r.purpose = 'reply' and r.lane = any($2::text[]) and r.hold_micro > 0
+        and r.id is distinct from $3::uuid`,
+    [ownerId, OTHERS_LANES, runId],
+  );
+  const row = rows[0]!;
+  const limit = limitFrom(config, row.points);
+  if (used >= limit) return "limit";
+  return row.ids !== null && used + BigInt(row.held) >= limit ? row.ids : "ok";
 }
 
 /** A reply refused at admission because others' use today has reached its owner's N. */
