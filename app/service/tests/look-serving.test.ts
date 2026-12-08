@@ -279,6 +279,25 @@ describe("one look-visibility rule (lookSeenSql) for every size, the profile dat
     expect(await status(co, agent.id)).toBe(404);
   });
 
+  // Review LOOK-3 of L1 (2026-12-07): the rule is asked again once the file is read, before anything is sent — a block, a replacement or a
+  // removal that lands while the file is being read leaves the viewer with nothing.
+  it("a block, a replacement or a removal that lands while the file is being read: 404, nothing of the picture sent", async () => {
+    const { owner, agent, co } = await world("lk_mid");
+    const during = async (change: () => Promise<unknown>, rev: number) => {
+      probe.beforeGet = async () => {
+        probe.beforeGet = undefined;
+        await change();
+      };
+      const res = await fetchLook(co, agent.id, "full", rev);
+      return [res.status, res.body.length > 0 && res.status === 200];
+    };
+    expect(await during(() => block(owner.id, co.id), 1)).toEqual([404, false]);
+    await unblock(owner.id, co.id);
+    expect(await status(co, agent.id)).toBe(200);
+    expect(await during(async () => expect((await put(owner, agent.id, await plainPng(30, 40), "image/png")).status).toBe(200), 1)).toEqual([404, false]);
+    expect(await during(() => api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=2`), 2)).toEqual([404, false]);
+  });
+
   it("a member who has left no longer sees it", async () => {
     const { agent, co, g } = await world("lk_left");
     await db.query("update memberships set left_seq = 1 where conversation_id = $1 and principal_id = $2", [g, co.id]);

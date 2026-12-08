@@ -1571,7 +1571,8 @@ one-to-one chat with it, and in a group when it answers at least one person's ca
 queued on a person's message alone). Never a greeting, a hello, a confirmation's reply or a told reply (`告诉他们`), no errand
 run (opening, step, Y's answer, extension, interim, final or late report, Y's end report — to an Agent or to a person), no
 Agent↔Agent chat, no group reply only Agents called, and nothing anyone is shown of another Agent: a roster carries names and
-intros only. Elsewhere than its owner's own conversation a `private` look is never told. The passage is a paragraph right
+intros only. Elsewhere than its owner's own conversation a `private` look is never told, nor is any look while a person reading the
+conversation (a current member) may not see it — a group member blocked either way reads the reply too. The passage is a paragraph right
 after the persona: `LOOK_BEFORE`, the description, `LOOK_AFTER` (or `LOOK_NO_TEXT` alone while there is a picture and no
 text). The chat model never receives the picture. With no look, and in every run it is not told to, the system text is
 byte-identical to what it was. Cost, honestly (the service's estimate, one token per CJK character and per 3 Latin
@@ -1657,7 +1658,8 @@ is learnt at the next sync.
 `?rev=N` the revision you were told (`lookRevision`). → 200 the file, `image/webp`, `Cache-Control: private, no-store`,
 `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`. 404 `not_found` for
 everything else alike: another revision (a replaced or removed picture is never served again), no `rev`, a size that is
-neither, an Agent without a look, a look you may not see.
+neither, an Agent without a look, a look you may not see. The rule is asked again once the file is read, before it is sent: a
+block, a replacement or a removal that lands meanwhile leaves nothing sent (404).
 
 ### Persona proposals
 

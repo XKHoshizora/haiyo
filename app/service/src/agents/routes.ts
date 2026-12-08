@@ -994,28 +994,35 @@ export function registerAgentRoutes(
     querystring: z.object({ rev: z.string().optional() }),
   };
   const REVISION = /^[1-9][0-9]{0,9}$/;
-  const lookFileKey = async (req: { validationError?: Error; params: { id: string; size: LookSize }; query: { rev?: string | undefined } }, viewerId: string): Promise<string> => {
-    if (req.validationError) throw notFound();
+  type LookFileRequest = { validationError?: Error; params: { id: string; size: LookSize }; query: { rev?: string | undefined } };
+  /** The Agent's id and the key of the file asked for, when `viewerId` may have it now; else null. */
+  const lookFileKey = async (req: LookFileRequest, viewerId: string): Promise<{ agentId: string; key: string } | null> => {
+    if (req.validationError) return null;
     const id = uuidParam.safeParse(req.params.id);
     const { size } = req.params;
     const rev = req.query.rev;
-    if (!id.success || rev === undefined || !REVISION.test(rev) || Number(rev) > 2_147_483_647) throw notFound();
+    if (!id.success || rev === undefined || !REVISION.test(rev) || Number(rev) > 2_147_483_647) return null;
     const key = await lookFileFor(db, { agentId: id.data, viewerId, size, revision: Number(rev), socialOn: socialOnSql(config) });
-    if (!key) throw notFound();
-    // Served: the viewer knows the Agent now, so its look's changes reach them, its deletion's 0 included (`Hub.pushLookChanged`).
-    app.realtime.noteLookOpened(id.data, viewerId);
-    return key;
+    return key ? { agentId: id.data, key } : null;
   };
+  // Served: the viewer knows the Agent now, so its look's changes reach them, its deletion's 0 included (`Hub.pushLookChanged`).
+  const served = (agentId: string, viewerId: string) => app.realtime.noteLookOpened(agentId, viewerId);
   // Declared before the GET, so Fastify does not derive a HEAD from it (that one would read the whole file).
   api.head("/api/agents/:id/look/:size", { schema: lookFileSchema, attachValidation: true }, async (req, reply) => {
     const me = await requirePrincipal(req);
-    await lookFileKey(req, me.id);
+    const file = await lookFileKey(req, me.id);
+    if (!file) throw notFound();
+    served(file.agentId, me.id);
     return reply.headers(LOOK_HEADERS).type(LOOK_MIME).send();
   });
   api.get("/api/agents/:id/look/:size", { schema: lookFileSchema, attachValidation: true }, async (req, reply) => {
     const me = await requirePrincipal(req);
-    const body = await readLookFile(app.deps.blobs, await lookFileKey(req, me.id));
-    if (!body) throw notFound();
+    const file = await lookFileKey(req, me.id);
+    const body = file && (await readLookFile(app.deps.blobs, file.key));
+    // The rule is asked again once the file is read, before a byte is sent (review LOOK-3): a block, a replacement or a removal that
+    // landed while it was read leaves the viewer nothing. (A file's key is never reused, so the same key is the same picture.)
+    if (!file || !body || (await lookFileKey(req, me.id))?.key !== file.key) throw notFound();
+    served(file.agentId, me.id);
     return reply.headers(LOOK_HEADERS).type(LOOK_MIME).send(body);
   });
 

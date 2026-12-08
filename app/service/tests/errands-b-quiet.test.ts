@@ -8,6 +8,7 @@ import { lockAgent } from "../src/agents/store.ts";
 import { VISIBLE_JOIN, visibleJoin } from "../src/conversations/store.ts";
 import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
+import { lookSeenSql } from "../src/social/reach.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -247,9 +248,14 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   [" and r.admitted_at < $3) j group by j.chain) k))::text as n", " and r.admitted_at < $3))::text as n", "key billing K2 (D5): the end of the same subquery"],
   // (First: it follows TZ's column, which the next entry turns back.)
   [
-    " as hearer_zone, (select jsonb_build_object(?, lk.state, ?, lk.description) from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> ?) as look",
-    " as hearer_zone",
-    "the Agent's look, task L3: the run's state read also returns its Agent's look (port-impl.ts `RUN_STATE`, `lookHere`) — a column more, no statement more, no lock more (a subquery in the select list takes no row lock)",
+    // (Written as in the source, port-impl.ts `lookStateSql`, with L1's `lookSeenSql` spelled by call; this file's switch is on.)
+    shapeOf(` as hearer_zone, (select jsonb_build_object('state', lk.state, 'description', lk.description, 'readers', not exists (
+       select 1 from memberships lkh join principals lkp on lkp.id = lkh.principal_id and lkp.kind = 'human'
+        where lkh.conversation_id = agent_runs.conversation_id and lkh.left_seq is null
+          and not ${lookSeenSql({ look: "lk", viewer: "lkh.principal_id", socialOn: "true" })}))
+      from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> 'none') as look`),
+    "as hearer_zone",
+    "the Agent's look, task L3: the run's state read also returns its Agent's look (port-impl.ts `RUN_STATE`, `lookHere`), and (review LOOK-3) whether every person reading the conversation may see it — a column more, no statement more, no lock more (subqueries in the select list take no row lock)",
   ],
   [
     " as social, (select to_jsonb(za) ->> ? from accounts za where za.principal_id = coalesce(agent_runs.caller_id, agent_runs.owner_id)) as hearer_zone",
