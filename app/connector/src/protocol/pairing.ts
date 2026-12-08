@@ -4,11 +4,17 @@ import { createHmac, randomBytes, sign, type KeyObject } from "node:crypto";
  * PAIRING, the connector's side (wiring 2026-12-08 §2 "Pairing"; contracts.ts): claim the owner's code with this computer's new public
  * key, the name its owner gave it, its OS and the products found → the site's six digits, which must equal the ones computed HERE from
  * the code and this key (`pairingCheck`) — the owner compares the ones this window shows with the site's; then ask, signed by the key,
- * how the claim stands until the owner's 确认 (or void / expired). The code is never printed, logged or kept.
+ * how the claim stands until the owner's 确认 (or void / expired). The code is never printed, logged or kept, and it travels only in a
+ * request's BODY — both routes are constant paths (EXT-3: a path is what proxies and access logs keep).
  */
 export const PAIRING_CODE = /^[A-HJ-KM-NP-Z2-9]{8}$/;
 export const CONNECTOR_PAIR_PATH = "/api/connector/pair";
-export const CONNECTOR_STATUS_PATH = (code: string): string => `/api/connector/pair/${code}/status`;
+export const CONNECTOR_STATUS_PATH = "/api/connector/pair/status";
+/** A code as the owner typed it from the page: upper case, without spaces or a hyphen; null when it is not one. */
+export function codeOf(typed: string): string | null {
+  const code = typed.toUpperCase().replace(/[\s-]/g, "");
+  return PAIRING_CODE.test(code) ? code : null;
+}
 export const pairingStatusMessage = (code: string, nonce: string): Buffer => Buffer.from(`haiyo-pair-status\n${code}\n${nonce}`, "utf8");
 
 /** contracts.ts `pairingCheck`: the first four bytes of HMAC-SHA256(key = the code, the raw public key), big-endian, its last six digits. */
@@ -59,7 +65,7 @@ export async function claimPairing(site: string, c: Claim): Promise<Claimed> {
 export async function pairingStatus(site: string, code: string, key: KeyObject): Promise<PairState | null> {
   const nonce = randomBytes(24).toString("base64url");
   const sig = sign(null, pairingStatusMessage(code, nonce), key).toString("base64");
-  const r = await post(site, CONNECTOR_STATUS_PATH(code), { nonce, sig });
+  const r = await post(site, CONNECTOR_STATUS_PATH, { code, nonce, sig });
   if (r === null || r.status !== 200) return null;
   const s = r.json as Partial<{ state: string; connectionId: string; generation: number }> | null;
   if (s?.state === "confirmed" && typeof s.connectionId === "string" && Number.isSafeInteger(s.generation)) return { state: "confirmed", connectionId: s.connectionId, generation: s.generation! };

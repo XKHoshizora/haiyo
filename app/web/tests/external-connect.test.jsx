@@ -127,21 +127,24 @@ describe("(1) the product", () => {
 });
 
 describe("(2) the code and the one line to run", () => {
-  it("open: one code asked for; the one line with the code and this site, a copy button that copies exactly it; nothing bound", async () => {
+  it("open: one code asked for; the one line with this site — the code NOT in it (EXT-3: typed at the computer's prompt, never in a shell's history) but shown beside it; a copy button that copies exactly the line; nothing bound", async () => {
     const d = openCard(double({ views: [open] }));
     press("Claude Code");
-    await until(() => expect(text()).toContain(CONNECT_COMMAND(CODE)));
+    await until(() => expect(text()).toContain(CONNECT_COMMAND()));
     expect(d.sent.filter(([k]) => k === "pair")).toEqual([["pair", null]]);
     // (Runnable as shown, from the folder the line before it names — the checkout's top folder: no placeholder in it.)
-    expect(CONNECT_COMMAND(CODE)).toBe(`node app/connector/bin/haiyo-connect.mjs --site ${window.location.origin} --code ${CODE}`);
-    expect(CONNECT_COMMAND(CODE)).not.toMatch(/[<>]/);
+    expect(CONNECT_COMMAND()).toBe(`node app/connector/bin/haiyo-connect.mjs --site ${window.location.origin} --pair`);
+    expect(CONNECT_COMMAND()).not.toMatch(/[<>]/);
+    expect(document.querySelector(".connect-command").textContent).not.toContain(CODE);
+    expect(document.querySelector(".connect-code").textContent).toBe(`配对码：${CODE}`);
     expect(text()).toContain(CONNECT_COPY.run);
     expect(CONNECT_COPY.run).toContain(`${PRODUCT_NAME} 代码所在的文件夹`);
+    expect(CONNECT_COPY.run).toContain("配对码");
     expect(text()).toContain("配对码 10 分钟内有效，只能用一次。");
     expect(within(page()).getByRole("status").textContent).toContain(CONNECT_COPY.waiting);
     press("复制");
     await flush();
-    expect(clipboard).toHaveBeenCalledWith(CONNECT_COMMAND(CODE));
+    expect(clipboard).toHaveBeenCalledWith(CONNECT_COMMAND());
     expect(text()).toContain(CONNECT_COPY.copied);
     expect(d.sent.some(([k]) => k === "confirm")).toBe(false);
   });
@@ -151,7 +154,7 @@ describe("(2) the code and the one line to run", () => {
     document.execCommand = () => false;
     openCard(double({ views: [open] }));
     press("Claude Code");
-    await until(() => expect(text()).toContain(CONNECT_COMMAND(CODE)));
+    await until(() => expect(text()).toContain(CONNECT_COMMAND()));
     press("复制");
     await until(() => expect(text()).toContain(CONNECT_COPY.copyFailed));
   });
@@ -175,8 +178,9 @@ describe("(3) the machine's name and the same six digits; 确认 sends them", ()
     press("Claude Code");
     await until(() => expect(text()).toContain("电脑上显示的是 048213 吗？把「Mei 的笔记本 · Windows」连接到你的账号？"));
     expect(page().querySelector(".connect-digits").textContent).toBe("048213");
-    // (The one line is not shown once the code is claimed.)
-    expect(text()).not.toContain(CONNECT_COMMAND(CODE));
+    // (The one line and the code are not shown once the code is claimed.)
+    expect(text()).not.toContain(CONNECT_COMMAND());
+    expect(text()).not.toContain(CODE);
     expect(d.sent.some(([k]) => k === "confirm")).toBe(false);
     press("确认");
     await until(() => expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213" }]));

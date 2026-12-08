@@ -4,15 +4,17 @@ import { ClaudeProduct, REPLY_MS } from "./products/claude.ts";
 import { CAPABILITIES, ConnectorClient, type ClientEvent } from "./protocol/client.ts";
 import { CLOSE } from "./protocol/frames.ts";
 import { KeyNotPrivate, keyStore, newKey, publicKeyOf, type KeyStore, type StoredKey } from "./protocol/key.ts";
-import { claimPairing, osOf, PAIRING_CODE, waitForConfirmation } from "./protocol/pairing.ts";
+import { claimPairing, codeOf, osOf, waitForConfirmation } from "./protocol/pairing.ts";
 import { defaultRoot, prepareRoot, removeLeftovers, removeRootIfEmpty } from "./runroot.ts";
 import { lazyApiKeys, type ApiKeyStore } from "./apikey.ts";
 import { readHidden, takeApiKey, windowKey, type Hidden } from "./secret.ts";
 
 /**
- * `haiyo-connect --site <origin> --code <code> [--key]` (wiring 2026-12-08 §3 "For the owner"): pair this computer (the machine named once,
- * the six digits shown to compare with the site's, the owner's 确认 awaited), keep the key, then stay connected while the window is open.
- * Without `--code`: connect with the key kept for that site. `--key` (docs/design/2026-12-08-external-key-billing.md D1): this window also
+ * `haiyo-connect --site <origin> --pair [--key]` (wiring 2026-12-08 §3 "For the owner"): pair this computer (the page's code asked at a
+ * prompt, the machine named once, the six digits shown to compare with the site's, the owner's 确认 awaited), keep the key, then stay
+ * connected while the window is open. THE CODE IS NEVER AN ARGUMENT (EXT-3): a command line is kept in the shell's history and shown in the
+ * process list; typed at the prompt it is in neither. Without `--pair`: connect with the key kept for that site. `--key`
+ * (docs/design/2026-12-08-external-key-billing.md D1): this window also
  * holds the owner's Anthropic API key — taken from `ANTHROPIC_API_KEY` when the window has it, else asked for, nothing of it shown — so
  * others' messages to a key Agent are answered on it. Everything it prints is a plain sentence with the next step — never the code, a key,
  * a token, the machine's name, or anything of a run.
@@ -47,7 +49,11 @@ export interface MainIo {
 }
 
 const SAY = {
-  usage: "用法：haiyo-connect --site <Haiyo 网址> --code <连接码> [--key]。请复制 Haiyo 网页上给出的那一行，原样运行。",
+  usage: "用法：haiyo-connect --site <Haiyo 网址> --pair [--key]。请复制 Haiyo 网页上给出的那一行，原样运行。",
+  /** (EXT-3) The code, typed from the page at this prompt — never on the command line. */
+  askCode: "请输入 Haiyo 网页上显示的配对码（8 位字母和数字）：",
+  codeAgain: "配对码是 8 位字母和数字，请对照网页再输入一次：",
+  codeRefused: "这个配对码不能用（可能输错了，或已经过期、被用过）。请对照网页上的配对码再输入一次（网页上的配对码过期了，就在网页上重新获取）：",
   askKey: "请粘贴你的 Anthropic API key，然后按回车（输入时不显示）：",
   /** K7: what this computer remembered is used, where it is and how to remove it. */
   keyRemembered: (where: string) => `使用这台电脑上保存的 Anthropic API key（${where}）。要删除它，把这一行里的 --key 换成 --forget-key 运行一次。`,
@@ -59,13 +65,11 @@ const SAY = {
   cannotHide:
     "这个终端没法在输入时隐藏 key，所以没有问 key，也没有连接。请在 PowerShell（Windows）或“终端”（Mac）里运行那一行；或者先在这个窗口里设置好 ANTHROPIC_API_KEY，再运行。",
   badSite: "网址不对。请复制 Haiyo 网页上给出的那一行，原样运行。",
-  badCode: "连接码不对。请复制 Haiyo 网页上给出的那一行，原样运行。",
   badModel: `--model 后面的模型名不对（只能是字母、数字和 . _ - [ ]，最多 64 个字，例如 sonnet）。请改正后再运行；不写 --model 就用 ${DEFAULT_MODEL}。`,
   noClaude: "这台电脑上没有找到 Claude Code。请先安装 Claude Code 并登录，再运行这一行。",
-  notPaired: "这台电脑还没有连接到这个 Haiyo。请在 Haiyo 上点「连接 Agent」，运行网页给出的那一行（带 --code）。",
+  notPaired: "这台电脑还没有连接到这个 Haiyo。请在 Haiyo 上点「连接 Agent」，运行网页给出的那一行（带 --pair）。",
   askName: `给这台电脑起个名字（会显示在你的 Haiyo 上，最多 ${MACHINE_MAX} 个字）：`,
   nameAgain: `名字不能空着，也不能超过 ${MACHINE_MAX} 个字，请再输入一次。`,
-  notFound: "这个连接码不能用了（可能已过期或已被用过）。请在 Haiyo 上重新点「连接 Agent」，用新的那一行。",
   mismatch: "两边的核对数字对不上，为了安全这次没有连接。请在 Haiyo 上重新点「连接 Agent」。",
   unreachable: "连不上 Haiyo。请检查网络，再运行一次这一行。",
   compare: (check: string) => `请在 Haiyo 网页上核对：网页上显示的数字应该是 ${check}。一样的话，在网页上点「确认」。`,
@@ -91,13 +95,17 @@ function siteOf(raw: string | undefined): string | null {
   }
 }
 
-function parse(argv: string[]): { site?: string; code?: string; model?: string; key?: boolean; forgetKey?: boolean } | null {
-  const o: { site?: string; code?: string; model?: string; key?: boolean; forgetKey?: boolean } = {};
+type Args = { site?: string; model?: string; pair?: boolean; key?: boolean; forgetKey?: boolean };
+const FLAGS: Record<string, "pair" | "key" | "forgetKey"> = { "--pair": "pair", "--key": "key", "--forget-key": "forgetKey" };
+
+function parse(argv: string[]): Args | null {
+  const o: Args = {};
   for (let i = 0; i < argv.length; i += 2) {
-    // `--key` alone: this window answers others on the owner's own key (no value: the key is never typed on a command line).
-    // `--forget-key` alone (K7): what this computer remembers for the site is deleted, and nothing else is done.
-    if (argv[i] === "--key" || argv[i] === "--forget-key") {
-      const flag = argv[i] === "--key" ? "key" : "forgetKey";
+    // Flags alone, each at most once: `--pair` (this computer is paired: the code is asked at a prompt, never given here — EXT-3); `--key`
+    // (this window answers others on the owner's own key; the key is never typed on a command line either); `--forget-key` (K7: what this
+    // computer remembers for the site is deleted, and nothing else is done).
+    const flag = FLAGS[argv[i]!];
+    if (flag !== undefined) {
       if (o[flag] === true) return null;
       o[flag] = true;
       i -= 1;
@@ -106,11 +114,17 @@ function parse(argv: string[]): { site?: string; code?: string; model?: string; 
     const v = argv[i + 1];
     if (v === undefined) return null;
     if (argv[i] === "--site") o.site = v;
-    else if (argv[i] === "--code") o.code = v;
     else if (argv[i] === "--model") o.model = v;
     else return null;
   }
   return o;
+}
+
+/** (EXT-3) The code from the prompt: asked until it is one (`prompt` the first time, then `SAY.codeAgain`). */
+async function askCode(io: MainIo, prompt: string): Promise<string> {
+  let code = codeOf(await io.ask(prompt));
+  while (code === null) code = codeOf(await io.ask(SAY.codeAgain));
+  return code;
 }
 
 /**
@@ -141,18 +155,17 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   if (site === null) return io.print(SAY.badSite), 2;
   // (K7) Forgetting the remembered key is all this line does.
   if (args.forgetKey === true) {
-    if (args.key === true || args.code !== undefined) return io.print(SAY.usage), 2;
+    if (args.key === true || args.pair === true) return io.print(SAY.usage), 2;
     io.apiKeys.forget(site);
     return io.print(SAY.keyForgotten), 0;
   }
-  if (args.code !== undefined && !PAIRING_CODE.test(args.code)) return io.print(SAY.badCode), 2;
   // An explicit model that is not a model name is refused, never replaced: another model is another price (review #33).
   if (args.model !== undefined && !MODEL.test(args.model)) return io.print(SAY.badModel), 2;
   const model = args.model ?? DEFAULT_MODEL;
   const binary = io.findClaude();
   if (binary === null) return io.print(SAY.noClaude), 1;
 
-  if (args.code === undefined) {
+  if (args.pair !== true) {
     // Every Agent paired on this computer with this site (one key per connection — review #5): all of them come back online.
     const keys = io.store.load(site);
     if (keys.length === 0) return io.print(SAY.notPaired), 1;
@@ -161,14 +174,20 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
     return io.connect({ site, keys, binary, model, apiKey: held.key, remember: held.remember });
   }
 
-  const code = args.code;
-  // Before anything is claimed: a key this computer cannot keep private is never made (review #4).
+  // Before anything is asked or claimed: a key this computer cannot keep private is never made (review #4).
   if (!io.store.canKeepPrivately()) return io.print(SAY.notPrivate), 1;
+  let code = await askCode(io, SAY.askCode);
   let machine = (await io.ask(SAY.askName)).trim();
   while (machine.length === 0 || machine.length > MACHINE_MAX) machine = (await io.ask(SAY.nameAgain)).trim();
   const privateKey = newKey();
-  const claimed = await claimPairing(site, { code, publicKey: publicKeyOf(privateKey), machine, os: osOf(io.platform), products: ["claude_code"] });
-  if (!claimed.ok) return io.print(claimed.why === "check_mismatch" ? SAY.mismatch : claimed.why === "unreachable" ? SAY.unreachable : SAY.notFound), 1;
+  const claim = () => claimPairing(site, { code, publicKey: publicKeyOf(privateKey), machine, os: osOf(io.platform), products: ["claude_code"] });
+  let claimed = await claim();
+  // A code the site refuses — typed wrong, or expired, or used — is asked again (the site answers them alike; a mistype is the likely one).
+  while (!claimed.ok && claimed.why === "not_found") {
+    code = await askCode(io, SAY.codeRefused);
+    claimed = await claim();
+  }
+  if (!claimed.ok) return io.print(claimed.why === "check_mismatch" ? SAY.mismatch : SAY.unreachable), 1;
   io.print(SAY.compare(claimed.check));
   io.print(SAY.waiting);
   const state = await waitForConfirmation(site, code, privateKey, io.pollEveryMs === undefined ? {} : { everyMs: io.pollEveryMs });

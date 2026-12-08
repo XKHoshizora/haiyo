@@ -776,7 +776,9 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     await openPage({ ...LOCAL, bound: false });
     await click(inCard().getByRole("button", { name: "重新连接" }));
     expect(sent.find((s) => s.key === "POST /api/external/pairings").body).toEqual({ agentId: AG1 });
-    expect(card().textContent).toContain(`--code WXYZ6789`);
+    // (EXT-3) The code beside the line, never in it.
+    expect(card().textContent).toContain("配对码：WXYZ6789");
+    expect(card().querySelector(".connect-command").textContent).not.toContain("WXYZ6789");
     await elapse(2000);
     await elapse(2000);
     expect(card().textContent).toContain("电脑上显示的是 105822 吗？把「Mei 的新电脑 · macOS」连接到你的账号？");

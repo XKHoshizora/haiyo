@@ -19,6 +19,7 @@ import { parseStanding, writeAsks } from "./authority.ts";
 import {
   CONNECTOR_OS,
   CONNECTOR_PAIR_PATH,
+  CONNECTOR_STATUS_PATH,
   DISCONNECT_PATH,
   externalAgentCreate,
   OWNER_PAIRINGS_PATH,
@@ -391,8 +392,9 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
     return { check };
   });
 
-  api.post(`${CONNECTOR_PAIR_PATH}/:code/status`, { config: perAddress, schema: { params: codeParams, querystring: empty, body: pairStatus } }, async (req): Promise<PairState> => {
-    const { code } = req.params;
+  // (EXT-3) The code in the body of a constant path, as the claim's: never in a URL a proxy or an access log keeps.
+  api.post(CONNECTOR_STATUS_PATH, { config: perAddress, schema: { querystring: empty, body: pairStatus } }, async (req): Promise<PairState> => {
+    const { code } = req.body;
     if (!PAIRING_CODE.test(code)) throw notFound();
     const { rows } = await db.query<PairingRow & { generation: string | null; revoked: boolean | null }>(
       `select ${PAIRING_COLUMNS},

@@ -2059,10 +2059,12 @@ unknown, expired, used, void, a wrong check) is the same 404 `not_found` with on
 `{code, publicKey, machine, os, products}` (no session; 60 a minute per client address, as sign-in's) → 200
 `{check}`. The first claim is final: the very same claim again is answered the same, any other voids the code for both sides.
 
-#### `POST /api/connector/pair/:code/status`
-`{nonce, sig}` (no session; 60 a minute per address) → `{state: "waiting"}`, `{state:
+#### `POST /api/connector/pair/status`
+`{code, nonce, sig}` (no session; 60 a minute per address) → `{state: "waiting"}`, `{state:
 "confirmed", connectionId, generation}`, `{state: "void"}` or `{state: "expired"}` — `sig` the claimed key's Ed25519 signature of
 `haiyo-pair-status\n{code}\n{nonce}`; anyone else is answered 404. Every refusal on the connector's side is the same 404 `not_found`.
+Both connector routes are constant paths with the code in the body: the code is never in a URL a proxy or an access log keeps (the
+connector asks for it at a prompt, never on its command line).
 
 #### `POST /api/external/agents`
 `{connectionId, product, billing, namePart, name, intro?, field?, persona?}` (session; 30 a minute) → 201
