@@ -1,6 +1,21 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DRAW_OWNER_ONLY, DRAW_RULES } from "../src/agents/runtime/prompt.ts";
-import { GENERATE_IMAGE, generateImageTool, IMAGE_ALREADY, IMAGE_MADE, IMAGE_NOT_MADE, IMAGE_NO_POINTS_GROUP, IMAGE_PROMPT_LONG, IMAGE_UNAVAILABLE, IMAGE_VAULT, imageNoPoints, imageRefused, vaultHit } from "../src/agents/tools/image.ts";
+import {
+  GENERATE_IMAGE,
+  generateImageTool,
+  IMAGE_ALREADY,
+  IMAGE_MADE,
+  IMAGE_NOT_MADE,
+  IMAGE_NOT_MADE_ASK,
+  IMAGE_NO_POINTS_GROUP,
+  IMAGE_PROMPT_LONG,
+  IMAGE_STILL_DRAWING,
+  IMAGE_UNAVAILABLE,
+  IMAGE_VAULT,
+  imageNoPoints,
+  imageRefused,
+  vaultHit,
+} from "../src/agents/tools/image.ts";
 import { SEARCH_MESSAGES } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
@@ -597,6 +612,40 @@ describe("a later call of the same reply, after its own record closed without a 
     expect(await call(runId, undefined)).toEqual({ output: { error: IMAGE_NOT_MADE }, notes: [{ status: "not_made" }] });
     // Another reply's record (an automatic retry, the owner's 重试): what the record says, as before.
     expect(await call("00000000-0000-4000-8000-00000000bbbb", { status: "unavailable" })).toEqual({ output: { error: IMAGE_NOT_MADE }, notes: [{ status: "not_made" }] });
+    expect(vendor.prompts).toEqual([]);
+  });
+});
+
+describe("a later call of the same reply while its own record is still open (H6)", () => {
+  it("a call its tool timer abandoned may still store its picture: asked again, the reply is told it is still being drawn — never that it was not made — and the owner's note is left to how it ends", async () => {
+    const { owner, agent, conv } = await owned("it_still_drawing");
+    const seq = await say(owner, conv, "画一只猫");
+    const runId = await latestRunId(db, conv);
+    const call = async (id: string) => {
+      const notes: unknown[] = [];
+      const scope = {
+        id,
+        agentId: agent.id as string,
+        ownerId: owner.id,
+        conversationId: conv,
+        place: "own" as const,
+        refs: new RunRefs({}, false),
+        draw: { triggerSeq: seq, ownerText: "画一只猫", until: null, locked: () => Promise.reject(new Error("never reached")), stored: () => notes.push("stored"), note: (n: unknown) => notes.push(n), noted: () => undefined },
+      };
+      const out = await generateImageTool({ pictures: app.deps.pictures, db }, scope, { prompt: "另一只猫" }, new AbortController().signal);
+      return { output: out.output, notes };
+    };
+    for (const state of ["dispatched", "reserved"] as const) {
+      await db.query("delete from image_generations where conversation_id = $1", [conv]);
+      await db.query(
+        `insert into image_generations (owner_id, agent_id, conversation_id, trigger_seq, requester_id, run_id, state, model, price_version, reserved_micro, dispatched_at)
+         values ($1, $2, $3, $4, $1, $5, $6, 'm', '1', 6000000, ${state === "dispatched" ? "now()" : "null"})`,
+        [owner.id, agent.id, conv, seq, runId, state],
+      );
+      expect(await call(runId), state).toEqual({ output: { note: IMAGE_STILL_DRAWING }, notes: [] });
+      // Another reply's open record: as before (not made; asking again is what works).
+      expect(await call("00000000-0000-4000-8000-00000000cccc"), state).toEqual({ output: { error: IMAGE_NOT_MADE_ASK }, notes: [{ status: "not_made" }] });
+    }
     expect(vendor.prompts).toEqual([]);
   });
 });

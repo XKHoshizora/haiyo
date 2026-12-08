@@ -70,6 +70,11 @@ export const IMAGE_NOT_MADE = "这张没画成。主人可以在这张图的卡�
  * closes it). The fact, and the one way that works: asking again.
  */
 export const IMAGE_NOT_MADE_ASK = "这张没画成。要再试，请主人再说一次。";
+/**
+ * A later call of the same reply while the reply's own record is still open (H6): its first call was abandoned (its tool timer) and may
+ * still store the picture — which then shows above the reply — or end without one, which its owner is then shown. Nothing more is drawn.
+ */
+export const IMAGE_STILL_DRAWING = "这张图还在画，还不知道能不能画好：画好了会显示在你这条回复文字的上方，没画成的话主人会看到。这次不再画一张，也别说成已经画好了。";
 /** A later reply to the same message, whose picture an earlier reply carried. */
 export const IMAGE_ALREADY = "这条消息已经画过一张图了，在你前面那条回复里。这次不再画；主人想再要一张，请主人再说一次。";
 export const IMAGE_PROMPT_LONG = `描述太长了（最多 ${PROMPT_MAX} 个字），写短一些再试。`;
@@ -157,16 +162,20 @@ function fromRecord(scope: Scope, draw: DrawScope, record: PictureRecord): ToolO
       draw.note({ status: "unavailable" });
       return error(IMAGE_UNAVAILABLE);
     default: {
+      const open = (OPEN_STATES as readonly string[]).includes(record.state);
+      // This reply's own record, still open: the call that made it was abandoned (its tool timer) and is still running — its picture may
+      // yet be stored and shown, or not; how it ends sets the owner's note (H6). Not "not made": that is not known yet.
+      if (open && record.runId === scope.id) return { output: { note: IMAGE_STILL_DRAWING } };
       // This reply's own record, closed without a picture (`unknown`, `void`): the reason its first call was told stands — its owner's
       // note is not overwritten, and the call hears the same (H3: a fuse or breaker that closed between the reservation and the request
       // leaves a `void` its first call was told was 暂时用不了, never 没画成).
-      const told = record.runId === scope.id && !(OPEN_STATES as readonly string[]).includes(record.state) ? draw.noted?.() : undefined;
+      const told = record.runId === scope.id ? draw.noted?.() : undefined;
       if (told?.status === "unavailable") return error(IMAGE_UNAVAILABLE);
       if (told?.status === "not_made") return error(IMAGE_NOT_MADE);
       // `unknown`, `void`, `discarded` — and a record still open under another run: never asked for again by itself. (An open one may
       // not be redrawn until it is closed: the 重新生成 button is not named for it.)
       draw.note({ status: "not_made" });
-      return error((OPEN_STATES as readonly string[]).includes(record.state) ? IMAGE_NOT_MADE_ASK : IMAGE_NOT_MADE);
+      return error(open ? IMAGE_NOT_MADE_ASK : IMAGE_NOT_MADE);
     }
   }
 }
