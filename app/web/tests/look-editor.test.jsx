@@ -295,6 +295,28 @@ describe("the description box (「小助手长什么样」)", () => {
     expect(box().readOnly).toBe(true);
   });
 
+  it("a picture taken away elsewhere while I typed: the box goes with it, and the 形象 field says what I typed was not saved (LOOK-23)", async () => {
+    const putAgentLook = vi.fn(async () => ({ look: LOOK(3, { job: "queued" }) }));
+    const app = await openEdit(agent(LOOK(2, { description: "旧", source: "writer" })), { putAgentLook });
+    typeBox("我写的描述");
+    await app.change(agent(null));
+    expect(queryBox()).toBeNull();
+    expect(field().textContent).toContain(LOOK_TEXT.removedElsewhere);
+    expect(within(field()).getByRole("status").textContent).toBe(LOOK_TEXT.removedElsewhere);
+    // A new picture here: the line goes, and the box is the new one's.
+    await pickLook();
+    expect(field().textContent).not.toContain(LOOK_TEXT.removedElsewhere);
+    expect(box().value).toBe("");
+  });
+
+  it("a picture taken away elsewhere when I had typed nothing: nothing to say", async () => {
+    expect(LOOK_TEXT.removedElsewhere).toBeTruthy();
+    const app = await openEdit(agent(LOOK(2, { description: "旧", source: "writer" })));
+    await app.change(agent(null));
+    expect(queryBox()).toBeNull();
+    expect(field().textContent).not.toContain(LOOK_TEXT.removedElsewhere);
+  });
+
   it("a picture I changed here myself says nothing of what I typed (the box is the new one's)", async () => {
     const putAgentLook = vi.fn(async () => ({ look: LOOK(3, { job: "queued" }) }));
     await openEdit(agent(LOOK(2, { description: "旧", source: "writer" })), { putAgentLook });

@@ -5,6 +5,9 @@ import "./styles.css";
 import "./styles/social.css";
 import "./styles/others.css";
 import "./styles/look.css";
+// (The chips staged for a message and an album's grid: last, as they came when their pages' chunk loaded them — T8.)
+import "./styles/staging.css";
+import "./styles/album.css";
 import { installStaleChunkReload } from "./staleChunk.js";
 import { startShell } from "./shell/bridge.js";
 import { startKbdFlags } from "./ui/kbdFlags.js";

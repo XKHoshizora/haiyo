@@ -13,6 +13,7 @@ import { elapse, flush, installBrowser } from "./harness.jsx";
 import { StoreProvider } from "../src/data/store.jsx";
 import { CONNECT_COMMAND, CONNECT_COPY, CONNECT_KEY_COMMAND, CONNECT_RESTART_COMMAND, ConnectAgent, PairingStep, offeredFrom } from "../src/pages/ConnectAgent.jsx";
 import { AgentForm } from "../src/pages/AgentForm.jsx";
+import { FIELD_MAX, INTRO_MAX, profileProblems } from "../src/pages/agentProfile.js";
 import { PRODUCT_NAME } from "../src/brand.js";
 
 let clipboard;
@@ -182,6 +183,27 @@ describe("(3) the machine's name and the same six digits; 确认 sends them", ()
     await until(() => expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213" }]));
   });
 
+  it("a 确认 answered after 返回 moves nothing on: the card stays where 返回 took it, and the next pairing is its own (W12fin, last line)", async () => {
+    let answer;
+    const OLD = "00000000-0000-4000-8000-00000000cc08";
+    const d = openCard(double({ confirm: () => new Promise((resolve) => (answer = () => resolve({ connectionId: OLD }))) }));
+    press("Claude Code");
+    await until(() => expect(text()).toContain("电脑上显示的是"));
+    press("确认");
+    await flush();
+    press("返回");
+    await until(() => expect(within(page()).getByRole("button", { name: "Claude Code" })).toBeTruthy());
+    answer();
+    await until(() => expect(within(page()).getByRole("button", { name: "Claude Code" })).toBeTruthy());
+    expect(page().querySelector("form")).toBeNull();
+    // A new pairing: its own code, asked about until its own 确认 — the old one's answer moved nothing on.
+    press("Claude Code");
+    await until(() => expect(text()).toContain("电脑上显示的是"));
+    expect(d.sent.filter(([k]) => k === "pair")).toHaveLength(2);
+    expect(d.sent.at(-1)).toEqual(["pairing", CODE2]);
+    expect(page().querySelector("form")).toBeNull();
+  });
+
   it("confirmed: the connection made is read from the pairing when 确认's answer does not carry it, and the Agent is made on it", async () => {
     const d = openCard();
     await toPaired(d);
@@ -313,6 +335,19 @@ describe("pairing an Agent that exists again (重新连接)", () => {
 });
 
 describe("the profile, what it may answer, the notice, the test turn", () => {
+  it("the profile's limits are any Agent's, from the one place that has them (W1): too long an intro or field is said in the same words", async () => {
+    const d = openCard();
+    await toPaired(d);
+    fireEvent.change(within(page()).getByLabelText("名称"), { target: { value: "代码助手" } });
+    fireEvent.change(within(page()).getByLabelText("简介"), { target: { value: "字".repeat(INTRO_MAX + 1) } });
+    fireEvent.change(within(page()).getByLabelText("擅长领域"), { target: { value: "字".repeat(FIELD_MAX + 1) } });
+    press("下一步");
+    await flush();
+    expect(text()).toContain(profileProblems({ intro: "字".repeat(INTRO_MAX + 1) }).intro);
+    expect(text()).toContain(profileProblems({ field: "字".repeat(FIELD_MAX + 1) }).field);
+    expect(profileProblems({ intro: "字".repeat(INTRO_MAX), field: "字".repeat(FIELD_MAX) })).toEqual({ intro: "", field: "", persona: "" });
+  });
+
   it("a subscription, 全部功能: what that means said plainly; the Agent made with exactly what creation takes; the test turn waiting, then 可回复", async () => {
     const d = openCard(double({ tests: [{ state: "waiting", code: null }, { state: "waiting", code: null }, { state: "answered", code: null }] }));
     await toPaired(d);

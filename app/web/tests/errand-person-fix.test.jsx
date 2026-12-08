@@ -362,6 +362,33 @@ describe("(review 10) 不回答: seamless and undoable", () => {
     expect(within(questionCard()).queryByRole("button")).toBeNull();
   });
 
+  it("(13) by keyboard: 撤销 takes the focus; when the window is over and 撤销 goes, the card itself has it; a live region already there says each step", async () => {
+    await openAsP();
+    const card = questionCard();
+    const live = card.querySelector('[aria-live="polite"]');
+    expect(live).not.toBeNull();
+    expect(live.textContent).toBe("");
+    const decline = within(card).getByRole("button", { name: "不回答" });
+    decline.focus();
+    await click(decline);
+    expect(document.activeElement).toBe(within(card).getByRole("button", { name: "撤销" }));
+    expect(live.textContent).toBe("已选择不回答");
+    await elapse(5000);
+    expect(within(questionCard()).queryByRole("button")).toBeNull();
+    expect(questionCard()).toBe(card);
+    expect(document.activeElement).toBe(card);
+    expect(card.querySelector('[aria-live="polite"]')).toBe(live);
+    expect(live.textContent).toBe("这个问题已经结束");
+  });
+
+  it("(13) a card that ends while the focus is elsewhere does not take it", async () => {
+    await openAsP();
+    await click(within(questionCard()).getByRole("button", { name: "不回答" }));
+    box().focus();
+    await elapse(5000);
+    expect(document.activeElement).toBe(box());
+  });
+
   it("撤销 restores the open card (and its chip) and sends nothing", async () => {
     const { api } = await openAsP();
     await click(within(questionCard()).getByRole("button", { name: "不回答" }));

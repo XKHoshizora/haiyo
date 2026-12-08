@@ -45,8 +45,9 @@ export const lookJobLine = (look) =>
  * edited (null: the create form, which has no look); `run`: the form's own action runner (看图重写 is one of its actions, as 帮我起草 is);
  * `asSent(text)`: the text as it would be stored (the persona's rule); `onChangedElsewhere()`: the text I typed changed elsewhere meanwhile.
  *
- * Returns `{picture, revision, box, patch(), refused(code), ownChange(on)}`: whether there is a picture (only then is the box shown), the
- * `LookDescription` props that are the description's (`value`, `onChange`, `line`, `onRewrite`, `noModel`), what 保存 sends of it (`{}` when
+ * Returns `{picture, revision, box, gone, patch(), refused(code), ownChange(on)}`: whether there is a picture (only then is the box shown), the
+ * `LookDescription` props that are the description's (`value`, `onChange`, `line`, `onRewrite`, `noModel`), the box's line when there is no
+ * box to say it (`gone`: the 形象 field says it — LOOK-23), what 保存 sends of it (`{}` when
  * nothing), whether a refusal of the save was the description's (`look_changed`: said under the box; the rest is sent again by 保存), and
  * what the 形象 field calls around its own change of the picture.
  */
@@ -55,13 +56,14 @@ export function useLookDescription({ agent, run, asSent, onChangedElsewhere }) {
   const look = agent?.look ?? null;
   const revision = look?.revision ?? 0;
   const description = look?.description ?? "";
+  const picture = Boolean(look?.picture);
   const [text, setText] = useState(description);
   const now = useRef(text);
   now.current = text;
   /** The owner typed (or 看图重写 filled) the box for the revision shown: only then is it sent. */
   const typed = useRef(false);
-  /** The revision and text of the look as this form last saw them. */
-  const seen = useRef({ revision, description });
+  /** The revision, text and picture of the look as this form last saw them. */
+  const seen = useRef({ revision, description, picture });
   /** This form's own 形象 field is changing the picture (its own change says nothing about the text typed). */
   const own = useRef(false);
   /** The line under the box: `{tone, text, undo?}`, or null (the job's own line then, when the box is empty). */
@@ -75,10 +77,11 @@ export function useLookDescription({ agent, run, asSent, onChangedElsewhere }) {
   useEffect(() => {
     if (!editing) return;
     const before = seen.current;
-    seen.current = { revision, description };
-    if (revision !== before.revision) {
-      // A new picture, or none: what was typed was about the old one. Said only when the change came from elsewhere.
-      if (typed.current && !own.current) setLine({ tone: "warn", text: LOOK_TEXT.changed });
+    seen.current = { revision, description, picture };
+    if (revision !== before.revision || picture !== before.picture) {
+      // A new picture, or none: what was typed was about the old one. Said only when the change came from elsewhere — a picture taken
+      // away in its own words, under the 形象 field (`gone`), since the box goes with it (LOOK-23).
+      if (typed.current && !own.current) setLine({ tone: "warn", text: picture ? LOOK_TEXT.changed : LOOK_TEXT.removedElsewhere });
       else if (own.current) setLine(null);
       own.current = false;
       typed.current = false;
@@ -90,7 +93,7 @@ export function useLookDescription({ agent, run, asSent, onChangedElsewhere }) {
     // The writer's text came (it fills the box by itself), or a save elsewhere: a box I did not touch shows it; one I did keeps mine.
     if (!typed.current) setText(description);
     else if (asSent(now.current) !== description) elsewhere.current?.();
-  }, [revision, description, editing, asSent]);
+  }, [revision, description, picture, editing, asSent]);
 
   const onChange = (event) => {
     typed.current = true;
@@ -125,11 +128,12 @@ export function useLookDescription({ agent, run, asSent, onChangedElsewhere }) {
     setLine({ tone: "hint", text: LOOK_COPY.filled, undo });
   };
 
-  const picture = Boolean(look?.picture);
   return {
     picture,
     revision,
     box: { value: text, onChange, line, onRewrite, noModel },
+    /** With no picture (the box is not shown): the line it would say, for the 形象 field to say instead (a picture taken away elsewhere). */
+    gone: picture ? null : line,
     /** The text as it would be stored, for the form's checks. */
     sent: asSent(text),
     patch: () => (picture && typed.current && asSent(text) !== description ? { lookDescription: asSent(text), lookRevision: revision } : {}),

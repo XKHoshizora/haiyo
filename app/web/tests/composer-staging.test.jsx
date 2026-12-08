@@ -4,7 +4,7 @@
 // goes by today's route with today's body, two or more by the album route once the site allows it. Over the real data layer (T7's
 // staging) with the fake transport and fake routes, as a person drives the page.
 import React from "react";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
@@ -12,6 +12,7 @@ import { App } from "../src/App.jsx";
 import { createDataLayer } from "../src/data/store.jsx";
 import { ANN, ATT, D1, G1, ME, ME_ID, apiError, direct, emptySocial, fakeFile, fakeTimers, fakeTransport, fakeUploads, group, range, syncOf, wire } from "./fixtures.js";
 import { album } from "./albums.js";
+import { parseCss, read, rulesFor } from "./css-rules.js";
 
 const NOW = new Date(2026, 11, 3, 12, 0).getTime();
 const GIB = 1024 * 1024 * 1024;
@@ -212,6 +213,41 @@ describe("a chip's buttons", () => {
       delete URL.createObjectURL;
       delete URL.revokeObjectURL;
     }
+  });
+});
+
+describe("the chips' stylesheet (T8)", () => {
+  /** Whether a media condition of the kinds these sheets use (`(max-width: Npx)`, `(min-width: Npx)`) holds at a viewport `width` px wide. */
+  const holds = (condition, width) =>
+    [...condition.matchAll(/\((max|min)-width:\s*(\d+)px\)/g)].every(([, kind, n]) => (kind === "max" ? width <= Number(n) : width >= Number(n)));
+  /** `property` of `selector` at a viewport `width` px wide: the last rule in source order whose conditions all hold. */
+  const at = (rules, selector, property, width) =>
+    rulesFor(rules, selector)
+      .filter((r) => property in r.decl && r.conditions.every((c) => holds(c, width)))
+      .at(-1)?.decl[property] ?? null;
+
+  it("a chip's thumbnail is 64 px wide and high at 400 px and over, 56 px at 399 px and under", () => {
+    const rules = parseCss(read("src/styles/staging.css"));
+    for (const [width, size] of [
+      [320, "56px"],
+      [399, "56px"],
+      [400, "64px"],
+      [1280, "64px"],
+    ]) {
+      expect([width, at(rules, ".staging-thumb", "width", width), at(rules, ".staging-thumb", "height", width)]).toEqual([width, size, size]);
+    }
+  });
+
+  it("the app's own stylesheets are imported where their order is decided (main.jsx, after styles.css), never by a page", () => {
+    const imports = (file) => [...read(file).matchAll(/^import\s+"([^"]+\.css)";/gm)].map((m) => m[1]);
+    const sources = readdirSync(path.join(import.meta.dirname, "..", "src"), { recursive: true }).filter((f) => /\.(jsx?|mjs)$/.test(f) && !f.startsWith("vendor"));
+    const elsewhere = sources
+      .filter((f) => f.replaceAll("\\", "/") !== "main.jsx")
+      .flatMap((f) => imports(`src/${f}`).filter((css) => !css.startsWith("katex/")).map((css) => `${f.replaceAll("\\", "/")}: ${css}`));
+    expect(elsewhere).toEqual([]);
+    const main = imports("src/main.jsx");
+    expect(main[0]).toBe("./styles.css");
+    expect(main).toEqual(expect.arrayContaining(["./styles/staging.css", "./styles/album.css"]));
   });
 });
 

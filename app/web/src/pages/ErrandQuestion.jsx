@@ -4,7 +4,7 @@
 // 「回复这个问题」 (when the composer's chip is not on for it) and 不回答 (R2-9: seamless, 撤销 for a few seconds); a closed card says only
 // that the question has ended; an opening that came before S's word on it says nothing yet. A, who watches S, reads 「{X} 替你问 {P}」 and
 // nothing to press. Whether it is open is the one rule of state/questionOpen.js.
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { socialErrorText } from "../data/errorTexts.js";
 import { DECLINE, DECLINED_HERE, QUESTION_ENDED, REPLY_THIS, UNDO_DECLINE, answerWithin, questionHead, questionHeadOwner, questionLead, questionSees } from "../data/errandCopy.js";
@@ -59,6 +59,23 @@ export function ErrandQuestion({ msg, conv }) {
     if (to === "undo") undoRef.current?.focus();
     if (to === "decline") declineRef.current?.focus();
   }, [status]);
+  // (13, etp-P6 review) When the button that had the focus goes with nothing in its place (the window over, the card ended), the card
+  // itself takes it — never the page; and what P's question came to is said in a live region that is there from the start (one made with
+  // its words is not read). A card that ends while the focus is elsewhere takes nothing.
+  const cardRef = useRef(null);
+  const focusInside = useRef(false);
+  const [said, setSaid] = useState("");
+  const was = useRef(status);
+  useLayoutEffect(() => {
+    const before = was.current;
+    was.current = status;
+    if (before === status || !mine) return;
+    if (status === "declining") setSaid(DECLINED_HERE);
+    else if (status === "open") setSaid("");
+    else if (before === "open" || before === "declining") setSaid(QUESTION_ENDED);
+    const card = cardRef.current;
+    if (status !== "open" && status !== "declining" && focusInside.current && card && !card.contains(document.activeElement)) card.focus();
+  }, [status, mine]);
   const decline = () => {
     moved.current = "undo";
     actions.declineErrand(msg.question, conv.id);
@@ -72,15 +89,25 @@ export function ErrandQuestion({ msg, conv }) {
   const foot = open ? (left !== null ? answerWithin(left) : "") : status === "declining" ? DECLINED_HERE : status === "pending" ? "" : QUESTION_ENDED;
   return (
     <li className="msg-memory errand-row" data-msg={msg.id}>
-      <div className="errand-face errand-card errand-question" role="group" aria-label={head}>
+      <div
+        ref={cardRef}
+        className="errand-face errand-card errand-question"
+        role="group"
+        aria-label={head}
+        tabIndex={-1}
+        onFocus={() => {
+          focusInside.current = true;
+        }}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) focusInside.current = false;
+        }}
+      >
         <ErrandHead agentId={msg.from} name={names.x} line1={lead} line2={sees} wrap hidden />
         <div className="errand-body">
           <p className="errand-opening">{msg.text}</p>
         </div>
         <div className="errand-foot">
-          <span className={`errand-foot-state${open || status === "pending" ? "" : " errand-ending"}`} role={status === "declining" ? "status" : undefined}>
-            {foot}
-          </span>
+          <span className={`errand-foot-state${open || status === "pending" ? "" : " errand-ending"}`}>{foot}</span>
           {(replyOffered || declineOffered || undoOffered) && (
             <div className="errand-foot-actions">
               {replyOffered && <Btn onClick={() => actions.setReplyTo(conv.id, msg.question, { pressed: true })}>{REPLY_THIS}</Btn>}
@@ -97,6 +124,11 @@ export function ErrandQuestion({ msg, conv }) {
             </div>
           )}
         </div>
+        {mine && (
+          <span className="sr-only" aria-live="polite">
+            {said}
+          </span>
+        )}
         {refusal && (
           <p className="field-msg" role="alert">
             {refusal}
