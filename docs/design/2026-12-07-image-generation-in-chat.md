@@ -49,7 +49,7 @@ the transaction that posts it. There is no native image output from chat models,
 
 | Situation | Answer to the model | Owner-only status on the triggering message | Charged |
 |---|---|---|---|
-| Made | `{"picture":"〔f7〕","note":"图已画好，附在你这条回复里。你看不到它：简单说说画了什么，别说成看到了。"}` | — | the quote |
+| Made | `{"picture":"〔f7〕","note":"图已画好，显示在你这条回复文字的上方（读的人先看到图，再看到你的话）。你看不到它：简单说说画了什么，别说成看到了。"}` | — | the quote |
 | Second call in the same reply | the first call's answer, unchanged | — | — |
 | Vault hit | `{"error":"描述里有主人锁起来的笔记内容，没有发出去。要画进去，请主人在自己的消息里亲口写出这部分；不然换个不含它的描述。"}` | 没发出：含锁起来的笔记 | 0 |
 | Not enough points | own conversation: `主人今天的免费额度和余额不够画这张（约 6 点）。`; group: `这次画不了图，主人在自己的会话里能看到原因。` | 约 6 点：今日免费剩 x、余额 y，{重置时间}重置 · 用量 | 0 |

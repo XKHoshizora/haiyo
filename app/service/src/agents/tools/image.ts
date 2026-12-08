@@ -43,7 +43,7 @@ export const IMAGE_PER_REPLY = 3;
 
 export const imageSpec: ToolSpec = {
   name: GENERATE_IMAGE,
-  description: "画一张图：主人让你画图、生成图片时用。prompt 用文字写清楚要画什么（画面内容、风格），会发给外部的画图服务。一条消息只画一张；图会附在你这条回复里，你自己看不到它。",
+  description: "画一张图：主人让你画图、生成图片时用。prompt 用文字写清楚要画什么（画面内容、风格），会发给外部的画图服务。一条消息只画一张；图会显示在你这条回复文字的上方，你自己看不到它。",
   parameters: {
     type: "object",
     properties: { prompt: { type: "string", minLength: 1, maxLength: PROMPT_MAX, description: `要画什么，最多 ${PROMPT_MAX} 字` } },
@@ -54,7 +54,7 @@ export const imageSpec: ToolSpec = {
 
 // What the tool tells the model (design §3's table): situations, never sentences to repeat.
 /** Made: with the picture's number in the run (`picture`). */
-export const IMAGE_MADE = "图已画好，附在你这条回复里。你看不到它：简单说说画了什么，别说成看到了。";
+export const IMAGE_MADE = "图已画好，显示在你这条回复文字的上方（读的人先看到图，再看到你的话）。你看不到它：简单说说画了什么，别说成看到了。";
 export const IMAGE_VAULT = "描述里有主人锁起来的笔记内容，没有发出去。要画进去，请主人在自己的消息里亲口写出这部分；不然换个不含它的描述。";
 /** Not enough points, in the owner's own conversation: the quote is said. */
 export const imageNoPoints = (points: string): string => `主人今天的免费额度和余额不够画这张（约 ${points} 点）。`;
