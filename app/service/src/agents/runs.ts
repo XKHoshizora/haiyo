@@ -1,7 +1,7 @@
 import { externalWire } from "../messages/principals.ts";
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
-import { formatPoints, lockAccount, siteDayStart } from "../accounts/store.ts";
+import { formatPoints, lockAccount, nextSiteMidnight, siteDayStart } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
 import { currentMembership, lockForWrite, peekConversation, type ConversationType, type WriteLock } from "../conversations/store.ts";
 import { appendSystem } from "../conversations/system.ts";
@@ -1428,7 +1428,8 @@ export async function refuseRunCalls(t: Tx, runId: string, reason: RefusalReason
  * The owner's notice that others' use of their Agents has reached their one number today (`others_limit_reached`), in the own
  * conversation of `agentId`, the Agent a call on was refused for it: appended unless one of the owner's Agents' conversations has one
  * of the site day already (once per owner and site day, whichever Agent it was), with the number that refused the call
- * (`pointsMicro`, read as it refused); null when it is not appended. Its own transaction, after the one that refused (`DbAgentPort.actOnTold`): an advisory lock of the owner's, which nothing
+ * (`pointsMicro`, read as it refused) and when replies for others work again (`resetsAt`: the end of that site day, an instant the web
+ * says in its viewer's clock — task TZ); null when it is not appended. Its own transaction, after the one that refused (`DbAgentPort.actOnTold`): an advisory lock of the owner's, which nothing
  * else takes, keeps two at once from both appending; then the Agent's own conversation and its row (`lockAgent`, the lock order).
  */
 export async function othersReachedNotice(t: Tx, config: Pick<Config, "others" | "siteTimezone">, owner: ReachedOwner, now = new Date()): Promise<StoredMessage | null> {
@@ -1441,7 +1442,13 @@ export async function othersReachedNotice(t: Tx, config: Pick<Config, "others" |
   if (told.rowCount) return null;
   const agent = await lockAgent(t, owner.agentId);
   if (agent.deleted || agent.ownerId !== owner.ownerId) return null;
-  return appendSystem(t, agent.conversationId, { event: "others_limit_reached", actorId: agent.id, agentId: agent.id, points: formatPoints(owner.pointsMicro) });
+  return appendSystem(t, agent.conversationId, {
+    event: "others_limit_reached",
+    actorId: agent.id,
+    agentId: agent.id,
+    points: formatPoints(owner.pointsMicro),
+    resetsAt: nextSiteMidnight(now, config.siteTimezone).toISOString(),
+  });
 }
 
 /** A message that called for nothing. */

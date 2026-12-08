@@ -1772,6 +1772,8 @@ function whisperOf(w) {
     // An open found_elsewhere one reads expired from then (its day): the view says so at that moment (viewmodel.js).
     ...(isMoment(w.openUntil) ? { openUntil: w.openUntil } : {}),
     ...(hits.length > 0 ? { hits } : {}),
+    // A used-up allowance reminder's instant (`detail.resetsAt`, task TZ): the view words it in this browser's clock (`whisperText`).
+    ...(w.kind === "allowance" && isMoment(w.detail?.resetsAt) ? { resetsAt: w.detail.resetsAt } : {}),
   };
 }
 

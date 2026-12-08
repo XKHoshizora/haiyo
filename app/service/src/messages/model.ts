@@ -30,9 +30,10 @@ export type SystemEvent =
   /**
    * In Agent `agentId`'s own conversation (also `actorId`), for its owner: others' use of the owner's Agents has reached the owner's
    * one daily number (`points`, as it was then) — a call on this Agent was refused for it; replies under way finish. Once a site
-   * day per owner, whichever Agent it was (agents/runs.ts `othersReachedNotice`).
+   * day per owner, whichever Agent it was (agents/runs.ts `othersReachedNotice`). `resetsAt` (ISO instant; task TZ): when replies for
+   * others work again, the end of that accounting day — the web says it in its viewer's clock; absent on a notice stored before it.
    */
-  | { event: "others_limit_reached"; actorId: string; agentId: string; points: string }
+  | { event: "others_limit_reached"; actorId: string; agentId: string; points: string; resetsAt?: string }
   /**
    * In a group: someone's message asked Agent `agentId` (also `actorId`) to be quiet, and the judgement model was sure of
    * it, so it will hardly reply there unasked for a while; a mention still calls it. At most once an hour per group and
