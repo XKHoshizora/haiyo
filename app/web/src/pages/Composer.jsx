@@ -112,6 +112,11 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const shown = useRef(conv.id);
   shown.current = conv.id;
   const [staleNote, setStaleNote] = useState("");
+  /**
+   * Words of a reply refused because its question had ended came back into the box (the refill's `ended`): 「这个问题已经结束」 is said
+   * with them — until they are sent, or the box is emptied (etp-P6 review 12: tracked with the refused reply, not with the chip).
+   */
+  const [endedWords, setEndedWords] = useState(false);
   /** The card the next message answers is open (the chip is on, the send carries it), or it has ended. */
   const chipOn = question !== null && question.replyTo !== null && question.status === "open";
   const replyEnded = question !== null && question.replyTo !== null && question.status === "closed";
@@ -190,6 +195,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     picking.current = null;
     setTold("");
     setStaleNote("");
+    setEndedWords(false);
     // (The quote and the chips stay with their conversation, as its words do: design 2026-12-01 §5.)
     setMention(null); setEmojiOpen(false); selection.current={start:0,end:0};
     // (A composition the browser never ended does not carry over to another chat: tidy round, m-9.)
@@ -226,8 +232,12 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
       removals: [],
     });
     caretAfter.current = shift + refill.text.length;
+    if (refill.ended) setEndedWords(true);
     focusField(inputRef.current);
   }, [refill?.n]);
+  useEffect(() => {
+    if (text === "") setEndedWords(false);
+  }, [text === ""]);
   // The question the next message answers (an errand to a person), after what the box holds now (the effects above ran first: a refill's
   // words are in it). A card that has ended goes once the box is empty (nothing was meant for it any more); a card that opens is put on
   // by itself over an empty box — never over words begun for another card or for ordinary chat, never twice (its × is kept).
@@ -396,6 +406,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     composition.current = false;
     setDraft({ text: "", tags: [], removals: [] }); saveDraft();
     setStaleNote("");
+    setEndedWords(false);
     selection.current={start:0,end:0};
     setMention(null);setEmojiOpen(false);
   };
@@ -520,7 +531,7 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
     </div>
     {chipsHold && <p className="composer-hint">{chipsHold}</p>}
     {replyHold && <p className="composer-hint">{replyHold}</p>}
-    {replyEnded && (text !== "" || refill) && <p className="composer-hint" role="status">{QUESTION_ENDED}</p>}
+    {((replyEnded && (text !== "" || refill)) || (endedWords && text !== "") || refill?.ended) && <p className="composer-hint" role="status">{QUESTION_ENDED}</p>}
     {staged?.notice && <p className="composer-hint">{staged.notice.text}</p>}
     {staleNote && <p className="composer-hint">{staleNote}</p>}
     {(disabled || sendNote || !touch) && <p className="composer-hint">{disabled?block.text:sendNote?<span className="failed">{sendNote}</span>:"Enter 发送 · Shift+Enter 换行"}</p>}

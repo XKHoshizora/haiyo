@@ -196,8 +196,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // A reply to a person's question that closed meanwhile (`errand_closed`): no failed message — its words go back to the composer, the
     // question reads ended here, and S is fetched for what it is now (the composer says 「这个问题已经结束」).
     if (errandReplyOf !== null && isErrandClosed(error)) {
-      // (Its words come back with the card they answered: the composer reads that card closed and says so, its chip gone.)
-      setModel(refillComposer(closeQuestion(getModel(), conversationId, errandReplyOf), clientTxn));
+      // (Its words come back saying their question has ended — the composer says so while they are there (etp-P6 review 12) — and the
+      // composer's chip is left to whatever card is open now.)
+      setModel(refillComposer(closeQuestion(getModel(), conversationId, errandReplyOf), clientTxn, { ended: true }));
       request({ conversation: conversationId });
       return { ok: false, clientTxn, error, refilled: true };
     }

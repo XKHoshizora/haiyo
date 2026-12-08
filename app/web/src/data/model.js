@@ -1180,25 +1180,28 @@ export function discardPending(state, clientTxn) {
 /**
  * A failed text message goes back to its composer: its text and mentions are put there (`refills`, which the composer
  * takes, Composer.jsx) and the unsent entry goes. Fix round 1, I-2: a message the service refused for a stale mention
- * is never sent again as it is, nor without its mentions.
+ * is never sent again as it is, nor without its mentions. `ended`: a reply refused because its question has ended (`errand_closed`) —
+ * the words come back saying so (the refill's `ended`, which the composer says with them: etp-P6 review 12), and the composer's chip is
+ * left as it is (the ended card is nobody's to answer).
  */
-export function refillComposer(state, clientTxn) {
+export function refillComposer(state, clientTxn, { ended = false } = {}) {
   const p = state.pending[clientTxn];
   if (!p || p.status !== "failed" || p.file || p.attachment) return state;
-  let next = putRefill(discardPending(state, clientTxn), p.conversationId, p.text ?? "", p.mentions);
-  // What it replied to comes back with it — its quote, and the question card it answered (`errandReplyOf`) — unless the composer holds
-  // another already (a draft begun since keeps its own).
+  let next = putRefill(discardPending(state, clientTxn), p.conversationId, p.text ?? "", p.mentions, ended);
+  // What it replied to comes back with it — its quote, and the question card it answered (`errandReplyOf`) while it is open — unless the
+  // composer holds another already (a draft begun since keeps its own).
   const busy = Boolean(state.drafts[p.conversationId]);
   if (Number.isSafeInteger(p.replyToSeq) && stagedOf(next, p.conversationId).quote === null) next = setStagedQuote(next, p.conversationId, p.replyToSeq);
-  if (typeof p.errandReplyOf === "string" && (!busy || !state.replyTo?.[p.conversationId])) next = setReplyTo(next, p.conversationId, p.errandReplyOf);
+  if (!ended && typeof p.errandReplyOf === "string" && (!busy || !state.replyTo?.[p.conversationId])) next = setReplyTo(next, p.conversationId, p.errandReplyOf);
   return next;
 }
 
 /**
  * Words to put back in a composer (`text`, its `mentions`' ranges): after those still waiting there to be taken, on a line of their own —
- * two refusals before the composer took the first both come back (none lost).
+ * two refusals before the composer took the first both come back (none lost). `ended`: they were a reply to a question that has ended
+ * (kept while any of the words waiting are).
  */
-function putRefill(state, conversationId, text, mentions) {
+function putRefill(state, conversationId, text, mentions, ended = false) {
   const was = state.refills?.[conversationId] ?? null;
   const picked = Array.isArray(mentions) ? mentions : [];
   const shift = was && was.text !== "" ? was.text.length + 1 : 0;
@@ -1207,8 +1210,9 @@ function putRefill(state, conversationId, text, mentions) {
         n: was.n + 1,
         text: was.text === "" ? text : text === "" ? was.text : `${was.text}\n${text}`,
         mentions: [...was.mentions, ...picked.map((m) => ({ ...m, start: m.start + shift }))],
+        ...(was.ended || ended ? { ended: true } : {}),
       }
-    : { n: (state.refills?.[conversationId]?.n ?? 0) + 1, text, mentions: picked };
+    : { n: (state.refills?.[conversationId]?.n ?? 0) + 1, text, mentions: picked, ...(ended ? { ended: true } : {}) };
   return { ...state, refills: { ...(state.refills ?? {}), [conversationId]: entry } };
 }
 
