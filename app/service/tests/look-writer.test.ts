@@ -152,6 +152,19 @@ describe("the job: one call per revision, with the card pixels and the fixed tex
     expect(gateway.calls.length).toBe(before + 1);
   });
 
+  it("停用账号 (B34 review B4): the look of a disabled owner's Agent is not taken — no call, it stays queued; restored, it is described", async () => {
+    const { owner, agent } = await withLook("lw_off");
+    await db.query("update principals set disabled_at = now() where id = $1", [owner.id]);
+    const before = gateway.calls.length;
+    expect(await app.lookWriter.runOnce()).toBe(false);
+    expect(gateway.calls.length).toBe(before);
+    expect((await row(agent.id)).job).toBe("queued");
+    await db.query("update principals set disabled_at = null where id = $1", [owner.id]);
+    gateway.reply("银色短发。");
+    expect(await app.lookWriter.runOnce()).toBe(true);
+    expect(gateway.calls.length).toBe(before + 1);
+  });
+
   it("the owner's memory language names the output language", async () => {
     const { owner } = await withLook("lw_lang");
     expect((await api(app, owner, "PATCH", "/api/me", { memoryLanguage: "en" })).status).toBe(200);

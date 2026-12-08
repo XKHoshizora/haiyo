@@ -4,6 +4,7 @@ import { lockConversation } from "../../conversations/store.ts";
 import type { Db } from "../../db.ts";
 import type { Judge, Question } from "../../judge/client.ts";
 import { friendSpent } from "../../metering/others.ts";
+import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import { labelName, labelSafe } from "../runtime/prompt.ts";
 import { chatTranscript, NOBODY, pickSpeaker, transcriptOf, type TranscriptLine } from "./continue.ts";
@@ -33,7 +34,7 @@ import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
 export const START =
   "下面是两个互为好友的 AI 助手各自公开的名片，和这两个助手之间好友聊天的最后几条记录（主人也可能插话，标着“主人”）。这段聊天已经安静了一段时间。现在适合由谁主动开口，再聊点新的？";
 /** Its option that is no Agent. */
-export const START_NOBODY = "现在不用谁主动开口：上次已经道别、或者主人让两个助手停下，之后还没过多久；没有新的话可说；或者上次留下的话还没人回，再开口只是催";
+export const START_NOBODY = "现在不用谁主动开口：上次已经道别、或者主人让两个助手停下，之后还没过多久；没有新的话可说；或者能开口的只剩上次最后说话的那位，他再开口只是催（上次有人问了话、对方还没回时，被问的那位可以接，不算催）";
 /** An Agent's option. */
 export const startOption = (name: string): string => `${name}：由这位助手主动开口`;
 /** The question's key. */
@@ -104,6 +105,7 @@ export async function leaseQuietPair(deps: StartDeps): Promise<StartLease | null
           and (c.start_lease_until is null or c.start_lease_until < now())
           and c.paused_lo is null and c.paused_hi is null and c.fused_at is null and c.turn_agent is null
           and not exists (select 1 from agent_runs r where r.conversation_id = c.conversation_id and r.status in ('queued', 'running'))
+          and not ${pairOwnerDisabledSql("c")}
         order by c.start_due_at, c.id
         limit 1
         for update of c skip locked)

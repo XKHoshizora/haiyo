@@ -241,6 +241,8 @@ describe("sign-in", () => {
     ["invalid_email_or_password", 401, "邮箱或密码不对，请再试一次。"],
     ["email_not_verified", 403, "这个邮箱还没有验证。我们刚刚又发了一封验证邮件，请查收后再登录。"],
     ["rate_limited", 429, "操作太频繁了，请稍等一分钟再试。"],
+    // An account an operator disabled: the sign-in itself is refused (B34 review B9), with the sentence the form shows.
+    ["account_disabled", 401, "这个账号已被停用。如有疑问，请写信到 support@haiyo.org。"],
     ["network_error", 0, "连不上服务，请检查网络后重试。"],
   ])("%s is shown on the form", async (code, status, text) => {
     const api = signInApi({ signIn: vi.fn(async () => Promise.reject(new ApiError(status, code))) });
@@ -251,6 +253,19 @@ describe("sign-in", () => {
     await screen.findByText(text);
     expect(screen.queryByTestId("app")).toBeNull();
     expect(place()).toBe("/signin");
+  });
+
+  it("an account an operator disabled: the right password signs in, the service refuses the session at once (401 account_disabled) and the form says so — whom to write to, never why", async () => {
+    const api = signInApi({ getMe: vi.fn().mockRejectedValueOnce(SIGNED_OUT()).mockRejectedValue(new ApiError(401, "account_disabled")) });
+    await signedOutAt(api);
+    typeInto("邮箱", "ann@x.com");
+    typeInto("密码", "correct horse");
+    submit("登录");
+    await screen.findByText("这个账号已被停用。如有疑问，请写信到 support@haiyo.org。");
+    expect(api.signIn).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("app")).toBeNull();
+    expect(place()).toBe("/signin");
+    expect(layers.some((l) => l.start.mock.calls.length > 0)).toBe(false);
   });
 
   it("sign_in_locked says when to try again (on this clock) and that 忘记密码 gets in at once; the link is on the page", async () => {

@@ -96,7 +96,8 @@ export async function exactMatch(q: Queryable, viewerId: string, term: string, c
  * owner's display name. Its sources, exactly: their current friends — people only: a friendship row is the schema's to hold
  * between any two principals, and one that names an Agent makes no friend of it (F2) —; the Agents of those friends; the Agents
  * that are current members of a GROUP the caller is a current member of (no social conversation, no past member); the Agents with
- * a row whose subject is the caller. One statement: the relationship rows first (each through its index), their ids deduplicated
+ * a row whose subject is the caller. A friend an operator disabled (停用账号) is not there, nor through them their Agents (B34 review
+ * B5; their Agents are undiscoverable anyway, social/reach.ts). One statement: the relationship rows first (each through its index), their ids deduplicated
  * (each keeps its first source), then each one's name matched and each Agent's discoverability asked (in whichever order the
  * planner picks), and only then the order — people, friends' Agents, group Agents, contacts, each by name — and the cut at
  * `CIRCLE_MAX`. Its work is bounded by the caller's own relationships, not by the site (D8: 500 friends with 5 Agents each and 50
@@ -115,7 +116,7 @@ export async function circleOf(q: Queryable, viewerId: string, term: string, con
          select f.b_id as id from friendships f where f.a_id = $1
          union all
          select f.a_id from friendships f where f.b_id = $1
-       ) fs join principals fp on fp.id = fs.id and fp.kind = 'human'
+       ) fs join principals fp on fp.id = fs.id and fp.kind = 'human' and fp.disabled_at is null
      ),
      candidates as (
        select src.id, min(src.rank) as rank from (

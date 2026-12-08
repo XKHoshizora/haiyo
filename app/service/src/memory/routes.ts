@@ -16,7 +16,9 @@ import { requirePrincipal } from "../session.ts";
 import { groupPlaceSql } from "../social/place.ts";
 import { confirmChange, discardChange, undoChange, type FullRoom } from "./apply.ts";
 import { noCallCanStart } from "./call.ts";
+import { recentLearned } from "./learned.ts";
 import { loadNotes } from "./passage.ts";
+import { CHANGE_KEEP_DAYS } from "./sweep.ts";
 import { ownerNote } from "./clean.ts";
 import { keptOrigin } from "./origin.ts";
 import { sortNote } from "./sort.ts";
@@ -422,6 +424,42 @@ export function registerMemoryRoutes(app: FastifyInstance, { readLimit }: { read
         hearsayLimit: limits.hearsay,
         fits: await palaceFits(agent, me.displayName),
       };
+    },
+  );
+
+  // 最近学到的 (memory/learned.ts): what this Agent really learned in the days the record of changes is kept — a review's adds and
+  // corrections whose note is still there, and what the owner typed. Its owner's alone (anyone else: the same 404); empty with memory off.
+  api.get(
+    "/api/agents/:id/learned",
+    {
+      schema: {
+        params: agentParams,
+        querystring: empty,
+        response: {
+          200: z.object({
+            items: z.array(
+              z.object({
+                kind: z.enum(["owner", "self"]),
+                noteId: z.string(),
+                text: z.string(),
+                vault: z.boolean(),
+                how: z.enum(["add", "replace", "manual"]),
+                at: z.string(),
+                changeId: z.string().nullable(),
+              }),
+            ),
+            week: z.number(),
+            keepDays: z.number(),
+          }),
+        },
+      },
+    },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await readLimit(req, me.id);
+      const agent = await ownAgent(me.id, req.params.id);
+      const learned = await recentLearned(db, agent, new Date());
+      return { items: learned.items.map((i) => ({ ...i, at: i.at.toISOString() })), week: learned.week, keepDays: CHANGE_KEEP_DAYS };
     },
   );
 

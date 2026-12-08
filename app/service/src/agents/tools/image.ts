@@ -1,4 +1,5 @@
 import { formatPoints, nextSiteMidnight } from "../../accounts/store.ts";
+import { dateWords } from "../../accounts/zone.ts";
 import type { Db } from "../../db.ts";
 import { refusalWords } from "../../images/engine.ts";
 import { drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
@@ -85,6 +86,22 @@ export const IMAGE_PROMPT_LONG = `描述太长了（最多 ${PROMPT_MAX} 个字�
  * what was left of the day's allowance and the balance (points, as the usage page writes them) and when the allowance resets.
  */
 export { pictureNoteSchema, type PictureNote } from "../../messages/model.ts";
+
+/**
+ * IMG-14g (the owner's decision of 2026-12-08): what the OWNER alone is told when their Agent, asked in a GROUP, drew nothing for a reason
+ * only they should know — the description touched a vault note (`vault`), or their points were short (`no_points`) — and its reply then
+ * posted nothing there (no words: its members would read an empty message, so the note had no message to ride on). Said by a whisper of
+ * kind `picture` in that group (port-impl.ts `pictureWithheld`): the product's fixed words, the reason and the next step, naming the Agent
+ * (`name`); never a word of the note. The time the allowance comes back is written on the owner's clock (`zone`, accounts/zone.ts), as a
+ * reminder writes it. Null for every other note: a refusal or a failure has its failed card (`FAILED_PICTURE`), as before.
+ */
+export function pictureWithheldText(note: PictureNote, name: string, zone: string): string | null {
+  if (note.status === "vault") return `${name} 没画这张图：要画的内容用到了保险箱里的笔记。可以在「记忆」里把那条笔记从保险箱取出来，或者换个不提它的说法再让 ${name} 画。`;
+  if (note.status !== "no_points") return null;
+  const at = new Date(note.resetsAt);
+  const when = Number.isNaN(at.getTime()) ? "" : `${dateWords(at, zone)} `;
+  return `${name} 没画这张图：你的点数不够（这张约 ${note.quote} 点）。${when}免费额度恢复后，再让 ${name} 画。`;
+}
 
 /** What a run that may draw gives its tool call (port-impl.ts `tool`): the owner's message it answers and the run's own hands. */
 export interface DrawScope {

@@ -63,29 +63,36 @@ export async function liveAgentByHandle(q: Queryable, handle: string): Promise<s
 }
 
 /**
- * The operator disables an Agent: `disabled_at` is set (to non-owners it is `gone` everywhere: `reach` step 1, the lookup, the
- * discoverability of its avatar), and in the same transaction the replies others asked of it stop (`interruptOthersRuns`). Rows are
- * untouched. Again, it only stops what has started since. Null: no live Agent has that handle.
+ * The operator disables an Agent, in the caller's transaction (`agent:disable`; the back office's `agent.disable`, src/admin/commands/
+ * reports.ts): `disabled_at` is set (to non-owners it is `gone` everywhere: `reach` step 1, the lookup, the discoverability of its
+ * avatar), and in the same transaction the replies others asked of it stop (`interruptOthersRuns`). Rows are untouched. Again, it only
+ * stops what has started since. Null: no live Agent has that handle. The caller announces `ended` after commit (`announceEnded`).
  */
-export async function disableAgent(db: Db, handle: string): Promise<{ agentId: string; ended: EndedRuns } | null> {
-  return db.tx(async (t) => {
-    const id = await liveAgentByHandle(t, handle);
-    if (id === null) return null;
-    return { agentId: id, ended: await disableAgentIn(t, id) };
-  });
-}
-
-/** The one path of a disable (`agent:disable` and `reports:close --outcome disabled`): `disabled_at`, and the replies others asked of it stop. */
-async function disableAgentIn(t: Tx, agentId: string): Promise<EndedRuns> {
-  await t.query("update agents set disabled_at = coalesce(disabled_at, now()) where principal_id = $1", [agentId]);
-  return interruptOthersRuns(t, agentId);
-}
-
-/** The operator lifts the disable: `disabled_at` is null again, nothing else changes. Null: no live Agent has that handle. */
-export async function enableAgent(db: Db, handle: string): Promise<{ agentId: string } | null> {
-  const id = await liveAgentByHandle(db, handle);
+export async function disableAgent(t: Tx, handle: string): Promise<{ agentId: string; ended: EndedRuns } | null> {
+  const id = await liveAgentByHandle(t, handle);
   if (id === null) return null;
-  await db.query("update agents set disabled_at = null where principal_id = $1", [id]);
+  return { agentId: id, ended: await disableAgentIn(t, id) };
+}
+
+/**
+ * The one path of a disable (`agent:disable`, `reports:close --outcome disabled`, the back office's `agent.disable`): `disabled_at`, and
+ * the replies others asked of it stop. `wasDisabled`: it was disabled already (nothing more is set).
+ */
+export async function disableAgentIn(t: Tx, agentId: string): Promise<EndedRuns & { wasDisabled: boolean }> {
+  // (The Agent's row first, `for update`: the lock `interruptOthersRuns` then takes again.)
+  const before = await t.query<{ was: boolean }>("select disabled_at is not null as was from agents where principal_id = $1 for update", [agentId]);
+  await t.query("update agents set disabled_at = coalesce(disabled_at, now()) where principal_id = $1", [agentId]);
+  return { ...(await interruptOthersRuns(t, agentId)), wasDisabled: before.rows[0]?.was === true };
+}
+
+/**
+ * The operator lifts the disable, in the caller's transaction: `disabled_at` is null again, nothing else changes. Null: no live Agent has
+ * that handle.
+ */
+export async function enableAgent(t: Tx, handle: string): Promise<{ agentId: string } | null> {
+  const id = await liveAgentByHandle(t, handle);
+  if (id === null) return null;
+  await t.query("update agents set disabled_at = null where principal_id = $1", [id]);
   return { agentId: id };
 }
 
@@ -138,27 +145,28 @@ export async function listReports(q: Queryable, o: { open: boolean }): Promise<R
 export const REPORT_PREFIX_MIN = 8;
 
 /**
- * Closes the report whose id starts with `prefix`, once. `closed` carries the full id; the others say why not. The outcome `disabled`
- * also disables the report's Agent, in the same transaction and by the same path as `agent:disable` (A-4 review m1: an outcome that
- * only records would be a trap); `disabled` then carries what stopped (none when the Agent is deleted already: it is gone).
+ * Closes the report whose id starts with `prefix`, once, in the caller's transaction (`reports:close`; the back office's `agent.disable
+ * {reportId}` and `report.dismiss` give the whole id, which is its own prefix). `closed` carries the full id and the report's Agent; the
+ * others say why not. The outcome `disabled` also disables the report's Agent, in the same transaction and by the same path as
+ * `agent:disable` (A-4 review m1: an outcome that only records would be a trap); `disabled` then carries what stopped (none when the
+ * Agent is deleted already: it is gone). The caller announces what stopped after commit (`announceEnded`).
  */
 export async function closeReport(
-  db: Db,
+  t: Tx,
   prefix: string,
   outcome: ReportOutcome,
-): Promise<{ closed: string; disabled?: { agentId: string; ended: EndedRuns } } | { refused: "short" | "not_found" | "ambiguous" | "already" }> {
+): Promise<{ closed: string; agentId: string; disabled?: { agentId: string; ended: EndedRuns; wasDisabled: boolean } } | { refused: "short" | "not_found" | "ambiguous" | "already" }> {
   const p = prefix.toLowerCase();
   if (!/^[0-9a-f-]+$/.test(p) || p.replace(/-/g, "").length < REPORT_PREFIX_MIN) return { refused: "short" };
-  return db.tx(async (t) => {
-    const { rows } = await t.query<{ id: string; handled_at: Date | null; agent_id: string }>("select id, handled_at, agent_id from agent_reports where id::text like $1 || '%' order by id for update", [p]);
-    if (rows.length === 0) return { refused: "not_found" as const };
-    if (rows.length > 1) return { refused: "ambiguous" as const };
-    if (rows[0]!.handled_at !== null) return { refused: "already" as const };
-    await t.query("update agent_reports set handled_at = now(), outcome = $2 where id = $1", [rows[0]!.id, outcome]);
-    if (outcome !== "disabled") return { closed: rows[0]!.id };
-    const live = await t.query("select 1 from agents where principal_id = $1 and deleted_at is null", [rows[0]!.agent_id]);
-    return (live.rowCount ?? 0) === 0
-      ? { closed: rows[0]!.id }
-      : { closed: rows[0]!.id, disabled: { agentId: rows[0]!.agent_id, ended: await disableAgentIn(t, rows[0]!.agent_id) } };
-  });
+  const { rows } = await t.query<{ id: string; handled_at: Date | null; agent_id: string }>("select id, handled_at, agent_id from agent_reports where id::text like $1 || '%' order by id for update", [p]);
+  if (rows.length === 0) return { refused: "not_found" };
+  if (rows.length > 1) return { refused: "ambiguous" };
+  const report = rows[0]!;
+  if (report.handled_at !== null) return { refused: "already" };
+  await t.query("update agent_reports set handled_at = now(), outcome = $2 where id = $1", [report.id, outcome]);
+  if (outcome !== "disabled") return { closed: report.id, agentId: report.agent_id };
+  const live = await t.query("select 1 from agents where principal_id = $1 and deleted_at is null", [report.agent_id]);
+  if ((live.rowCount ?? 0) === 0) return { closed: report.id, agentId: report.agent_id };
+  const { wasDisabled, ...ended } = await disableAgentIn(t, report.agent_id);
+  return { closed: report.id, agentId: report.agent_id, disabled: { agentId: report.agent_id, ended, wasDisabled } };
 }

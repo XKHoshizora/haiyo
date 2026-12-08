@@ -248,6 +248,7 @@ export function personCloseSql(e: string): string {
   return `(case
     when ${e}.state = 'done' then 'answered'
     when ${e}.state <> 'ended' then null
+    when ${e}.end_cause = 'operator' then 'ended_operator'
     when ${e}.end_reason = 'cancelled' then case when ${e}.ended_by = ${e}.owner_id then 'ended_self' else 'ended_other' end
     when ${e}.end_reason = 'declined' and ${e}.end_cause = 'declined' then case when ${replied} then 'ended_other' else 'declined_by_person' end
     when ${e}.end_reason = 'declined' then case when ${e}.end_side = 'initiator' then 'unavailable_self' else 'unreachable' end
@@ -659,6 +660,8 @@ export async function cardVersion(q: Queryable, errandId: string): Promise<numbe
 
 /** A's line for an ending (the plan's table, Task 0.2 `endErrand`). */
 function endLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?: EndCause; side?: Side }): LineCode {
+  // An operator ended it (migration 118): whatever the reason, one sentence, for an Agent's errand and a person's alike.
+  if (o.cause === "operator") return "ended_operator";
   if (isPerson(e)) return personEndLine(e, reason, o);
   switch (reason) {
     case "cancelled":
@@ -777,6 +780,8 @@ export async function endErrand(
  * switch, an access taken away, an expiry → none (B's card says it).
  */
 export function targetLineOf(e: Pick<ErrandRow, "ownerId">, reason: EndReason, o: { by?: string; cause?: EndCause; side?: Side }): TargetLineCode | null {
+  // An operator ended it (migration 118): B reads A's sentence.
+  if (o.cause === "operator") return "ended_operator";
   if (reason === "cancelled") return o.by === e.ownerId ? "ended_b" : "ended_self";
   if (reason === "private") return "peer_stopped";
   if (reason !== "unavailable") return null;

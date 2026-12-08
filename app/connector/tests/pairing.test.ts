@@ -35,9 +35,13 @@ describe("the pairing check", () => {
   });
 });
 
-/** A site's two connector routes, as contracts.ts defines them (a check the site computed; `status` answered only to the claimed key). */
+/**
+ * A site's two connector routes, as contracts.ts defines them (a check the site computed; `status` answered only to the claimed key) —
+ * both at a CONSTANT path, the code in the body (EXT-3: never in a URL a proxy logs). Every path asked is kept.
+ */
 function fakeSite(o: { states: Array<Record<string, unknown>>; check?: (code: string, key: string) => string }) {
   const claims: Array<Record<string, unknown>> = [];
+  const paths: string[] = [];
   let polls = 0;
   let claimedKey: string | null = null;
   const server = createServer((req, res) => {
@@ -45,21 +49,24 @@ function fakeSite(o: { states: Array<Record<string, unknown>>; check?: (code: st
     req.on("data", (c) => (body += c));
     req.on("end", () => {
       const b = JSON.parse(body) as Record<string, string>;
+      paths.push(req.url ?? "");
       res.setHeader("content-type", "application/json");
       if (req.url === "/api/connector/pair") {
         claims.push(b);
         claimedKey = b.publicKey!;
         return void res.end(JSON.stringify({ check: (o.check ?? pairingCheck)(b.code!, b.publicKey!) }));
       }
-      const m = /^\/api\/connector\/pair\/([A-Z2-9]{8})\/status$/.exec(req.url ?? "");
       const key = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(claimedKey ?? "", "base64")]), format: "der", type: "spki" });
-      if (!m || !verify(null, pairingStatusMessage(m[1]!, b.nonce!), key, Buffer.from(b.sig!, "base64"))) return void res.writeHead(404).end(JSON.stringify({ error: "not_found" }));
+      if (req.url !== "/api/connector/pair/status" || typeof b.code !== "string" || !verify(null, pairingStatusMessage(b.code, b.nonce!), key, Buffer.from(b.sig!, "base64"))) {
+        return void res.writeHead(404).end(JSON.stringify({ error: "not_found" }));
+      }
       const s = o.states[Math.min(polls++, o.states.length - 1)]!;
       res.end(JSON.stringify(s));
     });
   });
   return {
     claims,
+    paths,
     polls: () => polls,
     url: async () => {
       await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -80,6 +87,8 @@ describe("claiming a code, then waiting for the owner's 确认", () => {
     const state = await waitForConfirmation(origin, "ABCD2345", key, { everyMs: 1 });
     assert.deepEqual(state, { state: "confirmed", connectionId: "20000000-0000-4000-8000-000000000001", generation: 3 });
     assert.equal(site.polls(), 3);
+    // (EXT-3) The code travels in bodies only: every path asked is a constant one.
+    assert.deepEqual([...new Set(site.paths)], ["/api/connector/pair", "/api/connector/pair/status"]);
     site.close();
   });
 

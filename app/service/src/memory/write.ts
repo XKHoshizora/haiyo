@@ -47,6 +47,18 @@ export async function listRoomExact(q: Queryable, room: Room): Promise<ExactNote
   return rows.map((r) => ({ note: toNote(room.kind, r), createdAt: r.created_x, updatedAt: r.updated_x, seenAt: r.seen_x }));
 }
 
+/**
+ * The notes of `room`, oldest first, each with its version — its exact `updated_at` (`exactTs`) — from the same read: `listRoomExact`
+ * without the two stamps a reply has no use for (what a reply in the owner's own conversation reads: memory/passage.ts `ownRoomNotes`).
+ */
+export async function listRoomVersioned(q: Queryable, room: Room): Promise<Array<{ note: Note; version: string }>> {
+  const { rows } = await q.query<NoteRow & { version: string }>(
+    `select ${NOTE_COLUMNS}, ${exactTs("updated_at")} as version from ${TABLE[room.kind]} where ${COLUMN[room.kind]} = $1 order by created_at, id`,
+    [keyOf(room)],
+  );
+  return rows.map((r) => ({ note: toNote(room.kind, r), version: r.version }));
+}
+
 /** What a write left of the notes `ids` of `room`, by id: the exact `updated_at` and `seen_at`, and the strength. */
 export async function stampsOf(q: Queryable, room: Room, ids: ReadonlyArray<string>): Promise<Map<string, { updatedAt: string; seenAt: string; strength: number }>> {
   if (ids.length === 0) return new Map();

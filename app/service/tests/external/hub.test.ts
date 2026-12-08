@@ -186,6 +186,35 @@ describe("the offer", () => {
   });
 });
 
+describe("one connection's failure stops nobody else's offers (security S4-2)", () => {
+  /** Two owners' connections, each with a queued run, both attached — the first one's capabilities unreadable (a row written before the socket validated them). */
+  async function twoOwners(hub: ExternalHub) {
+    const bad = await ownRun();
+    const good = await ownRun();
+    await db.query(`update external_connections set capabilities = '{"slots": "x"}'::jsonb where id = $1`, [bad.connection]);
+    const a = await socketOf(bad.connection);
+    const b = await socketOf(good.connection);
+    hub.attach(a);
+    hub.attach(b);
+    return { a, b, good };
+  }
+
+  it("a wake pass: the connection whose offer throws is passed over, the others are offered", async () => {
+    const { hub } = world();
+    const { b, good } = await twoOwners(hub);
+    hub.wake();
+    await hub.idle();
+    expect(offerIn(b)).toMatchObject({ type: "run.offer", runId: good.run.id });
+  });
+
+  it("a sweep: the same, and the sweep itself still ends", async () => {
+    const { hub } = world();
+    const { b, good } = await twoOwners(hub);
+    await expect(hub.sweep()).resolves.toBeTypeOf("number");
+    expect(offerIn(b)).toMatchObject({ type: "run.offer", runId: good.run.id });
+  });
+});
+
 describe("acceptance, heartbeats and the fences", () => {
   it("run.accept on the offer's socket: running, its lease (45 s) and reply time (300 s, agent_no_answer) stored, run.accepted sent; accepted again: stale", async () => {
     const { hub } = world();
@@ -239,6 +268,84 @@ describe("acceptance, heartbeats and the fences", () => {
     expect((await rowOf(run.id)).socket_seq).toBe(String(again.socketSeq));
     await hub.heartbeat(s, [{ offerId }]);
     expect(s.frames.at(-1)).toEqual({ type: "heartbeat.ack", runs: [], stale: [offerId] });
+  });
+});
+
+describe("停用账号 (B34 review B1): an external Agent does no more work for a disabled owner", () => {
+  const disable = (id: string) => db.query("update principals set disabled_at = now() where id = $1", [id]);
+
+  it("a queued run is offered nothing: refused at its admission and ended as an ended access", async () => {
+    const { hub } = world();
+    const { owner, run, connection } = await ownRun();
+    await disable(owner.id);
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    expect(s.frames.filter((f) => f.type === "run.offer")).toEqual([]);
+    expect(await rowOf(run.id)).toMatchObject({ status: "cancelled", source: null });
+  });
+
+  it("an offer admitted before the disable, offered again once its offer ran out, is refused at its admission too", async () => {
+    const { hub } = world();
+    const { owner, run, connection } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    expect(offerIn(s)).toBeDefined();
+    await disable(owner.id);
+    await db.query("update agent_runs set offered_at = now() - interval '2 minutes' where id = $1", [run.id]);
+    await hub.offerQueued(connection);
+    expect(s.frames.filter((f) => f.type === "run.offer")).toHaveLength(1);
+    expect((await rowOf(run.id)).status).toBe("cancelled");
+  });
+
+  it("an offer made before the disable cannot be accepted after it; a run accepted before it renews no lease", async () => {
+    const { hub } = world();
+    const offered = await ownRun();
+    const s = await socketOf(offered.connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const { offerId } = offerIn(s);
+    await disable(offered.owner.id);
+    await hub.accept(s, { offerId });
+    expect(s.frames.at(-1)).toEqual({ type: "run.stale", offerId });
+    expect((await rowOf(offered.run.id)).status).toBe("queued");
+
+    const accepted = await ownRun();
+    const t = await socketOf(accepted.connection);
+    hub.attach(t);
+    await hub.ready(t);
+    const second = offerIn(t).offerId;
+    await hub.accept(t, { offerId: second });
+    expect(t.frames.at(-1)).toMatchObject({ type: "run.accepted" });
+    await disable(accepted.owner.id);
+    await hub.heartbeat(t, [{ offerId: second }]);
+    expect(t.frames.at(-1)).toEqual({ type: "heartbeat.ack", runs: [], stale: [second] });
+  });
+
+  it("disableOwner (after the disable commits): each running run's product told run.cancel {revoked} and the run ended; every socket of the owner's here closed 1013 — the client keeps its key", async () => {
+    const { hub } = world();
+    const { owner, run, connection } = await ownRun();
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const { offerId } = offerIn(s);
+    await hub.accept(s, { offerId });
+    // Another owner's socket here is left alone.
+    const other = await ownRun();
+    const o = await socketOf(other.connection);
+    hub.attach(o);
+    await disable(owner.id);
+    await db.query("update agent_runs set interrupted = 'access_ended' where id = $1", [run.id]);
+    await hub.disableOwner(owner.id);
+    await eventually(() => s.frames.some((f) => f.type === "run.cancel"));
+    expect(s.frames.find((f) => f.type === "run.cancel")).toEqual({ type: "run.cancel", offerId, reason: "revoked" });
+    // (An ended access in its owner's own conversation ends quietly, as in-site: port-impl.ts `interruptionEnd`.)
+    expect(await rowOf(run.id)).toMatchObject({ status: "cancelled", error: null });
+    expect(s.closed).toEqual({ code: 1013, reason: "account_disabled" });
+    expect(hub.online(connection)).toBe(false);
+    expect(o.closed).toBeNull();
+    expect(hub.online(other.connection)).toBe(true);
   });
 });
 

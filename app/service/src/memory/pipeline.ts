@@ -19,6 +19,7 @@ import { linesOf, readReview, type RefNote, type ReviewInput } from "./review.ts
 import { duplicateOf, ownerAsked, sortNote, type KnownNote, type SortDeps } from "./sort.ts";
 import { count, countNoteOps } from "./stats.ts";
 import { getMemoryLanguage, getNewNotes, listAgentNotes, listOwnerNotes, roomOf, type NoteKind } from "./store.ts";
+import { markUsed, type UseClaim } from "./used.ts";
 import { bumpNotes, stampsOf } from "./write.ts";
 
 /**
@@ -159,6 +160,8 @@ export async function memorySwitched(
   await t.query("delete from memory_catchups where agent_id = $1", [agent.id]);
   await t.query("delete from memory_flags where agent_id = $1", [agent.id]);
   if (!on) await discardPendingOf(t, agent.ownerId, agent.id);
+  // Its week's notes of what it learned go with the switch, their items with them (digest.ts): nothing of them is said or shown again.
+  if (!on) await t.query("delete from lesson_digests where agent_id = $1", [agent.id]);
   await t.query(
     `insert into memory_review_state (agent_id, conversation_id, reviewed_seq)
        select $1, c.id, c.seq from conversations c
@@ -372,7 +375,15 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   if (answer === null && !ctx.closing.aborted && report.refused === true) return "refused";
   if (answer === null || ctx.closing.aborted) return;
 
-  const answered = parseOps(answer, new Set(input.refs.keys()), [...input.existing, ...pending.texts.map((p) => p.text)]).filter((op) => allowed(op, kinds, group, input.refs));
+  const parsed = parseOps(answer, new Set(input.refs.keys()), [...input.existing, ...pending.texts.map((p) => p.text)], new Set(input.replies.keys())).filter((op) => allowed(op, kinds, group, input.refs));
+  // 用上了 (T0.3): what the answer claims of which reply used which new note — set apart at once: a claim changes no note, and is written
+  // only as far as the program can prove it (`markUsed`, below, in the review's transaction).
+  const uses: UseClaim[] = parsed.flatMap((op) => {
+    const note = op.op === "used" ? input.refs.get(op.ref) : undefined;
+    const seq = op.op === "used" ? input.replies.get(op.reply) : undefined;
+    return note !== undefined && seq !== undefined ? [{ kind: note.kind, noteId: note.id, seq }] : [];
+  });
+  const answered = parsed.filter((op) => op.op !== "used");
   // The ops that change a note in place depend on one another (the room check of one counts on the space another frees), so they are decided as one group,
   // before anything else: when any of them names a note a pending change of this owner already touches (the waiting card already asks
   // about it), or the cleaning refused the text or the shape of one of them (it is gone from `answered`: the others would be half of it), ALL of them
@@ -425,6 +436,7 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
   let strengthened = 0;
   let mergedNow = 0;
   let joinSkipped = skipped;
+  let use = { marked: 0, refused: 0 };
   const shown: CardReason[] = [];
   const notices = await inLockedAgent(db, agentId, async (t, locked): Promise<StoredMessage[] | null> => {
     // Memory was switched off and on again while the call was under way (`memorySwitched` moved the position past what it read): what it
@@ -502,6 +514,9 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
       if (result?.changeId) written.push({ changeId: result.changeId, unlock: false, reason: heldFor(held) });
     }
     await markReviewed(t, agentId, conversationId, input.upToSeq);
+    // After every change of this review (the locks they take are held by now; this takes none of its own): the marks that can be proved.
+    // Only ever in the Agent's own conversation with its owner (`allowed` drops a group's claim; the conversation named is the Agent's own).
+    if (!group && uses.length > 0) use = await markUsed(t, { id: agentId, ownerId: locked.ownerId }, locked.conversationId, uses);
     const stored: StoredMessage[] = [];
     for (const w of written) {
       const notice = await memoryNotice(t, locked, w.changeId, { unlock: w.unlock, phase: "rest", linesOf });
@@ -521,6 +536,9 @@ export async function runReview(deps: PipelineDeps, job: ReviewJob, ctx: ReviewC
     // A merge whose joined note could not be written (too long, or its room full): its notes stay as they were.
     count(db, "merge_join_skipped", joinSkipped);
     for (const reason of shown) count(db, `card_shown_${reason}`);
+    // 用上了: what was marked, and what a review claimed that the reply's run was not shown (no id, no text).
+    count(db, "used_marked", use.marked);
+    count(db, "used_refused_not_shown", use.refused);
   }
   // A change that was applied may have left a room nearly full: that room is tidied now rather than at night.
   if (notices?.some((n) => n.body.status === "applied" && n.body.unlock !== true && Array.isArray(n.body.lines) && n.body.lines.length > 0)) ctx.changed?.(agentId);
@@ -627,6 +645,8 @@ async function asReviewed(q: Queryable, ids: { ownerId: string; agentId: string 
  */
 function allowed(op: Op, kinds: ReadonlySet<NoteKind>, group: boolean, refs: Map<string, RefNote>): boolean {
   if (op.op === "add") return kinds.has(op.kind);
+  // 用上了: never in a group, and only of a note that is new (the review was told which; a claim about any other is dropped).
+  if (op.op === "used") return !group && refs.get(op.ref)?.fresh === true;
   if (op.op === "merge") {
     if (group) return false;
     const notes = op.refs.map((ref) => refs.get(ref));

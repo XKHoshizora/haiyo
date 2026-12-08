@@ -3,6 +3,7 @@ import { appendDirectNotice, ensureDirect } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
 import type { StoredMessage } from "../messages/model.ts";
+import { ownerActive } from "../principals/active.ts";
 import { handleOf, type PublicPrincipal } from "../principals/store.ts";
 import { endUnreachable } from "../errands/person-reach.ts";
 import { endGrants, withPersonEndings } from "./agent-contacts.ts";
@@ -63,6 +64,8 @@ export type Outcome<T> = ({ ok: true } & T) | { ok: false; code: Refusal };
 
 export async function sendRequest(t: Tx, fromId: string, toId: string): Promise<Outcome<{ id: string }>> {
   await lockPair(t, fromId, toId);
+  // A person an operator disabled (停用账号) is not there for new contact (B34 review B5): as one nobody has.
+  if (!(await ownerActive(t, toId))) return { ok: false, code: "not_found" };
   if (await blockBetween(t, fromId, toId)) return { ok: false, code: "blocked" };
   if (await areFriends(t, fromId, toId)) return { ok: false, code: "already_friends" };
   // Lapsed pending requests are persisted as expired so they free the one-pending-per-pair slot.
@@ -117,6 +120,9 @@ export async function decideRequest(
     return { ok: false, code: "request_expired" };
   }
 
+  // A sender an operator disabled since (停用账号) is not there for new contact (B34 review B5): their request cannot be accepted (as one
+  // that is not there); declining it is no contact and goes as before.
+  if (decision === "accept" && !(await ownerActive(t, req.from_id))) return { ok: false, code: "not_found" };
   // A block created after the request was sent (block cancels pending ones, but be strict under the lock).
   if (decision === "accept" && (await blockBetween(t, req.from_id, req.to_id))) return { ok: false, code: "blocked" };
 

@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { FastifyBaseLogger, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { verifyJWT } from "better-auth/crypto";
 import { fromNodeHeaders } from "better-auth/node";
 import type pg from "pg";
@@ -302,6 +303,18 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
     },
     databaseHooks: {
       session: {
+        // A disabled person (the back office's 停用账号, src/admin/commands/people.ts) gets no session: a sign-in with the right password —
+        // Better Auth checks it before it makes one — answers 401 `account_disabled`, the line the sign-in shows (B34 review B9). A session
+        // a sign-in makes as the disable commits is ended by the restore (`person.restore`).
+        create: {
+          before: async (session) => {
+            const { rows } = await currentDb(db).query<{ disabled: boolean }>(
+              "select disabled_at is not null as disabled from principals where auth_user_id = $1",
+              [session.userId],
+            );
+            if (rows[0]?.disabled) throw new APIError("UNAUTHORIZED", { code: "ACCOUNT_DISABLED", message: "account disabled" });
+          },
+        },
         // On the transaction a reset runs in (registerAuthRoutes), so it needs no second pool connection.
         delete: { after: async (session) => announceSessionEnded(currentDb(db), sessions, log, session) },
       },

@@ -8,7 +8,7 @@ import { lockAgent } from "../src/agents/store.ts";
 import { VISIBLE_JOIN, visibleJoin } from "../src/conversations/store.ts";
 import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
-import { lookSeenSql } from "../src/social/reach.ts";
+import { lookSeenSql, ownerDisabledSql } from "../src/social/reach.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -238,6 +238,35 @@ const ONBOARD_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
     "fix-onboard fix round (review #6): the greeting (covers 0) is read in the first topic",
   ],
 ];
+/**
+ * The back office's 停用账号 (task B3, migration 118): each boundary reads `principals.disabled_at` inside a statement that was already made
+ * — a column more or a predicate more; no statement more, no lock more (a subquery in a select list or a predicate takes no row lock).
+ */
+const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  [" p.avatar_version, p.disabled_at is not null as disabled, exists", " p.avatar_version, exists", "B3 (Session): requirePrincipal's one statement also reads the account's disable"],
+  [
+    // (Written out, not imported: principals/active.ts `runPartyDisabledSql`, pinned here on its own — review H5.)
+    shapeOf(
+      ", exists (select 1 from principals o where o.disabled_at is not null and (o.id = agent_runs.owner_id or (o.id = agent_runs.caller_id and agent_runs.errand_step is distinct from 'report'))) as owner_disabled",
+    ),
+    "",
+    "B3 (Admission, Worker), B34 review B2, re-review R1: admitRun's run read and extend's money read also read the disable of the run's owner, or of its caller unless it is a report run (metering/admit.ts `AccountDisabled`, port-impl.ts `extend`)",
+  ],
+  [
+    shapeOf(", exists (select 1 from principals o where o.id = x.caller_id and o.disabled_at is not null) as caller_disabled"),
+    "",
+    "B34 review B2: the deferred take's one statement also returns whether the calls' caller is disabled (runs.ts `takeHead`)",
+  ],
+  [
+    "a.deleted_at is not null) and p.disabled_at is null",
+    "a.deleted_at is not null)",
+    "B34 review B5: the mention reading's one statement names no disabled person (agents/mentions.ts `namedIn`)",
+  ],
+  [` or ${shapeOf(ownerDisabledSql("rcha"))}`, "", "B3 (Visibility): reachSql's step 1 also reads the Agent's owner's disable"],
+  [` and not ${shapeOf(ownerDisabledSql("rchd"))}`, "", "B3 (Visibility): discoverableSql also reads the Agent's owner's disable"],
+  [` and not ${shapeOf(ownerDisabledSql("lka"))}`, "", "B3 (Visibility): lookSeenSql also reads the Agent's owner's disable"],
+  ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
+];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
   // (First: written with today's text of the one counting rule's amount; the entries below turn the rest of that statement back.)
   [
@@ -272,6 +301,19 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "r.greets",
     "picture retry (docs/design/2026-12-08-picture-retry.md): the run columns (runs.ts `RUN_COLUMNS`) also return `redraw_seq`, a run that redraws its owner's picture — a column more, no statement more, no lock more",
   ],
+  [
+    "attachment_coverage = $4::jsonb, shown_notes = case when $5::boolean then $6::jsonb else shown_notes end where id = $1",
+    "attachment_coverage = $4::jsonb where id = $1",
+    "越用越懂你 T0.2: a reply in the owner's own conversation records the new notes it carried in the admission's one update of its run (port-impl.ts step 3) — a column more in a statement that was already made, no statement more, no lock more (the scenarios' counts are unchanged: 90/24 for `own`)",
+  ],
+  ...["owner_notes where owner_id", "agent_notes where agent_id"].map(
+    (room) =>
+      [
+        `, to_char(updated_at at time zone ?, ?) as version from ${room} = $1 order by created_at, id`,
+        ` from ${room} = $1 order by created_at, id`,
+        "越用越懂你 T0.2: an own-conversation reply reads its two rooms with each note's exact version (memory/passage.ts `ownRoomNotes`, write.ts `listRoomVersioned`) — the same two reads of the same rows, one column more each; no statement more, no lock more (a social reply's `listRoomExact` is another statement, untouched)",
+      ] as const,
+  ),
   ...ONBOARD_KNOWN,
   ...MULTIATTACH_KNOWN,
   ["case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id, ", "", "B11: the context's page read also returns the posting run's id"],
@@ -342,6 +384,9 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "select others_points_micro::text as points from accounts where principal_id = $1",
     "hardening (admission reserves nothing against N): the admission of a reply for others reads N together with what the owner's other replies for others hold in flight (metering/others.ts `othersAdmission`) — the same one statement, widened; no statement more, no lock more",
   ],
+  // (Last: the entries above spell some statements by calling today's helpers — L3's `lookSeenSql` — whose text holds the disable's
+  // predicate; these then take it out of the statements no entry above rewrote.)
+  ...DISABLE_KNOWN,
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's
 // statements, locks and shapes with no entry more — lane A's rewordings (A10's `notReport`, A13a's endings select, A13b's `mine`, fix round

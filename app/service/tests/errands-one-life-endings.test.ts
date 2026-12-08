@@ -89,7 +89,7 @@ describe("H1: every ending from outside closes an open card at once — halted i
   test("X disabled by the operator (no hub, no AfterCommit): halted at once — P's reply refused — and closed by the sweep on X's side", async () => {
     const { id, s } = await h.openCard();
     const handle = (await db.query<{ h: string }>("select o.handle::text || '.' || p.handle::text as h from principals p join principals o on o.id = p.owner_id where p.id = $1", [w.x.id])).rows[0]!.h;
-    expect(await disableAgent(db, handle)).not.toBeNull();
+    expect(await db.tx((t) => disableAgent(t, handle))).not.toBeNull();
     expect(await isHalted(db, id)).toBe(true);
     expect((await h.send(id, s, "周六可以")).status).toBe(409);
     await h.sweepNow();

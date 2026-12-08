@@ -403,6 +403,9 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
 | `GET /api/admin/people/:id/usage` | `people.read`: 用量, the last 30 accounting days → `{since, days}` |
 | `GET /api/admin/people/:id/audit` `?before&limit` | `audit.read`: 操作记录, the audit rows naming the person, newest first, by pages → `{rows, next}` |
+| `GET /api/admin/people/:id/disable-preview` | `people.disable`: what 停用账号 would end now, read before it is confirmed — `{personId, disabled, running, queued, errands}` (404 for no person); numbers only, no audit row |
+| `GET /api/admin/reports/:id/material` | `?operation=<id>`, `reports.material`: a report's note `{kind: agent \| look, note, hasPicture}`, only within 5 minutes of this operator's `report.material` of that report, the operation named (else 403 `material_not_granted`); `no-store` |
+| `GET /api/admin/reports/:id/picture` | `?operation=<id>`, likewise: a look report's reported picture, the site's own WebP, while it is still the Agent's picture (else 404) |
 
 `tests/admin-host.test.ts` keeps this table equal to what the app serves with `ADMIN_ORIGIN` set.
 
@@ -438,7 +441,10 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 of the registry `COMMANDS`, declared once: its one permission, a strict zod schema of its input (unknown fields refused), its
 danger (`normal`, `money`, `stops-someone`), the reason categories it takes, its target, its audit field list and
 `run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
-`{prefix}` (permission `invites.manage`, `normal`; ordinary invites only); the money commands and the personal-account link
+`{prefix}` (permission `invites.manage`, `normal`; ordinary invites only); `person.disable` and `person.restore`
+`{personId}` (`people.disable`; the disable `stops-someone`; **停用账号**, below); `agent.disable` `{reportId}`
+(`agents.moderate`, `stops-someone`), `report.dismiss` `{reportId}` (`agents.moderate`) and `report.material`
+`{reportId}` (`reports.material`; **the report queue**, below); the money commands and the personal-account link
 (below). The admin app and the CLI both send
 `POST /api/admin/commands/<name>` with `{operationId (a UUID made when the dialog first submits, kept until a receipt is
 shown), input, reasonCategory (trial | compensation | test | other), caseRef? ([A-Za-z0-9-]{1,32})}`; the actor and role
@@ -455,7 +461,8 @@ come from the session, never from the request.
   envelope, or a reason the command does not take), 403 `forbidden` (the role lacks the permission), 400 `invalid_input`
   (the command's schema), 409 `operation_mismatch` (the id is bound to something else), 403 `proof_required`, 429
   `rate_limited` (10 commands a minute per operator account), and the command's own (`invite.revoke`: 404 `not_found`, 409
-  `ambiguous`).
+  `ambiguous`; `person.*`: 404 `not_found`, 400 `not_a_person` for an Agent's id; `agent.disable`, `report.dismiss`: 404
+  `not_found`, 409 `already_handled`; `report.material`: 404 `not_found`).
 - **The audit** (`admin_audit`): one row per attempt — id, time, operation id, actor (operator id or `maintenance`),
   role, command, outcome (`ok`, `replayed` or the refusal's code), target ids (`invite:3fa9c2e1`), reason category, case
   reference, the command's declared fields (numbers, flags, id tokens: `invite.create` `{uses, ttlHours}`,
@@ -479,12 +486,45 @@ come from the session, never from the request.
   code typed and never echoed (read from stdin when it is not a terminal) — sends the command, and signs out; it needs no
   database credential. It speaks https only (plain http to this machine alone) and follows no redirect. The rest of the CLI moves in C1.
 
+**停用账号 / 恢复账号** (task B3, `src/admin/commands/people.ts`; migration 118). `person.disable {personId}` sets
+`principals.disabled_at` and, in the same transaction, stops the person at four boundaries; each re-reads the column.
+- **Session**: their sessions are deleted (after commit each is announced: socket tickets revoked, sockets closed), and
+  `requirePrincipal` deletes any made since at its first use and answers **401 `account_disabled`** — the web's sign-in says
+  「这个账号已被停用。如有疑问，请写信到 support@haiyo.org。」; every other tab falls back to signed out.
+- **Visibility**: to everyone but them their Agents are `gone` (`reachSql` step 1, discovery, the look); messages already in
+  shared conversations stay.
+- **Admission**: no call of theirs is admitted (`admitRun`: `AccountDisabled`) — a reply of any lane ends as an ended access
+  before any call; a persona draft or a memory call is not started.
+- **Worker**: every lane stops (`stopPersonWork`) — each Agent's queued replies cancelled and running ones marked, as its
+  pause does (`interruptRuns`, reason `account_disabled`: no error, `access_ended`), the calls waiting for them dropped, their
+  own calls with no Agent marked; every live errand of theirs (asker or asked) ends `unavailable` with cause **`operator`**,
+  `ended_by` null, and both owners read 「这次托办已被管理员结束。」 (`ended_operator`); before each further round a reply
+  reads the disable again (`extend`). Nothing is paused and no Agent's own `agents.disabled_at` is touched.
+- One neutral mail (`mail_outbox`, kind `account_disabled`): 「你的 Haiyo 账号已被停用。如果你觉得是误会，请回复这封邮件。」
+  — the reply goes to `MAIL_REPLY_TO`. Disabling again changes nothing and mails nothing.
+- Before confirming, `GET /api/admin/people/:id/disable-preview` gives the sentence's numbers:
+  「会立刻结束：{running} 个正在进行的回复、{queued} 个排队的回复、{errands} 个进行中的托办；恢复账号后它们不会自动继续。」 The
+  receipt says what was ended under the disable's own locks: `{personId, alreadyDisabled, ended: {running, queued,
+  errands}, sessions}`; the audit row `{alreadyDisabled, running, queued, errands, sessions}`.
+- `person.restore {personId}` (`normal`) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
+  own operator ban stays. Receipt `{personId, wasDisabled}`.
+
+**The report queue** (task B4, `src/admin/commands/reports.ts`). `agent.disable {reportId}` closes that Agent report
+`disabled` and disables its Agent in the same transaction (`closeReport`, the one path of `agent:disable` and
+`reports:close`: the replies others asked of it stop, its owner's own go on) — receipt `{reportId, agentId, outcome,
+agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` closes it `dismissed` and does nothing else.
+**查看举报材料**: `report.material {reportId}` (an Agent report or a look report) writes its audit row `{kind, hasNote,
+hasPicture}` and hands out nothing; for 5 minutes after it committed, that operator alone reads the note
+(`…/material?operation=<id>`) and a look report's reported picture (`…/picture?operation=<id>`). No word of a note is in
+a receipt, an audit row or a log line.
+
 **Money** (task B1, `src/admin/commands/accounts.ts`, `ceilings.ts`, `copy.ts`; `src/accounts/store.ts` `applyManualLedger`).
 Points move only through the ledger; a manual entry names the audit row of the command that made it (`audit_id`, its id
 taken before the row is written) and carries no note. Every money command is `money` (a proof for exactly it), needs the
 operator's confirmed personal-account link, and takes `{principalId, …}` of a person (an Agent: 409 `not_a_person`).
 - `account.grant` `{principalId, points}` (`points.grant`): `points` a decimal above 0 with at most 6 decimals (else 400
-  `invalid_points`); never to the operator's own linked account (403 `own_account`); charged to the role's ceiling of the
+  `invalid_points`); never to the operator's own linked account (403 `own_account`) nor to a person an operator disabled
+  (409 `account_disabled`, 停用账号); charged to the role's ceiling of the
   UTC day (409 `over_ceiling` `{left}`). The receipt's `result`: `{principalId, handle, points, balance, ledgerId, day,
   message}` — `message` is §3's 「已发放 500 点 · @mika 现在有 1012 点 · 操作号 7f3a…」. Audit fields `{ledgerId,
   amountMicro, balanceBeforeMicro, balanceAfterMicro, day}`.
@@ -816,12 +856,26 @@ sum is errands' share of the site's judgement budget, and what memory's share is
 chats' part of it — and the range counters, which read
 settled runs.
 
+**Migration 119 (越用越懂你, slice 0: `119_learned.sql`).** It adds `note_uses` (用上了: one row a note, the first reply of an Agent
+that used a newly learned note — pointers to the note, the reply and the Agent, no text), `lesson_digests` and `lesson_digest_items`
+(the week's note of what an Agent learned, in its own words, and pointers to the notes it listed) and `agents.learned_digest` (true;
+the card's 以后不用说 sets it false) (`tests/migration-119-learned.test.ts`). Every reference cascades: a row goes with its note, its
+message, its Agent or its owner, so nothing here outlives what it is about. New tables and a defaulted column that the code before it
+never reads: it needs no stop. Its Down drops them — every mark and every week's note is lost; no note, message or change is touched:
+`node dist/cli.js migrate:down --name 119_learned --i-understand-this-deletes-data --in-production`.
+
 **Migration 117 (the fresh accounting day's mark: `117_accounting_fresh_days.sql`).** It adds `accounting_fresh_days` (one row a
 run of `accounting:fresh-day`, keyed by the accounting date it started afresh, with the `SITE_TIMEZONE` it ran under, how many
 counter rows went and when; above) (`tests/migration-117-accounting-fresh-days.test.ts`). A new table that only the command reads:
 it needs no stop. Its Down drops it — which dates were started afresh is lost, so the command may run again on a date it already ran
 on: `node dist/cli.js migrate:down --name 117_accounting_fresh_days --i-understand-this-deletes-data --in-production`. It must be
 undone before 116.
+
+**Migration 120 (the whisper kind `picture`: `120_picture_whisper.sql`).** It lets `whispers.kind` be `picture` — why an Agent
+asked in a group drew nothing, told to its owner alone (Whispers; IMG-14g) (`tests/migration-120-picture-whisper.test.ts`). Only a
+check changes: it needs no stop. Its Down deletes every `picture` whisper and puts the check back without the kind:
+`node dist/cli.js migrate:down --name 120_picture_whisper --i-understand-this-deletes-data --in-production`. It must be undone
+before 117.
 
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
 operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and
@@ -861,6 +915,18 @@ reason `reverse`; `admin_ledger_cutover` (the last entry before it: where the re
 操作记录). Its Down turns every reversal entry into an `adjust` of the same amount — no balance changes; which entry it
 reversed stays in its audit row — and drops the rest (`tests/migration-116-admin-ledger.test.ts`). It must be undone
 before 115.
+
+**Migration 118 (the back office's disable, incident switches and erasure list: `118_admin_disable.sql`).** It adds
+`principals.disabled_at` (a person an operator disabled, 停用账号: a person's row only — an Agent keeps its own
+`agents.disabled_at`, and restoring a person never lifts it), the one-row `site_switches` (registration paused, the site's paid
+work paused, a banner of at most 280 characters; a missing row reads as everything off), `erasures` (the ids of people erased,
+re-applied after a restore: ids only, no foreign key), the end cause `operator` on `errands` (an errand an operator ended,
+`ended_by` null), and the index `usage_records_created_at` for the spend view (`tests/migration-118-admin-disable.test.ts`). It
+reads nothing the old code writes, so it needs no stop of its own. Its Down **refuses**, saying which and how many and
+changing nothing, while a person is disabled, an errand was ended by an operator, the erasure list holds an id or a switch is
+on; otherwise it drops all five:
+`node dist/cli.js migrate:down --name 118_admin_disable --i-understand-this-deletes-data --in-production`. It must be undone
+before 117.
 
 **Migration 097 (a person card has one life: `097_person_card_one_life.sql`; docs/design/2026-12-08-person-card-one-life.md
 §8).** It comes after 093–096 of the lanes that merge before it. **Deploy it with the instance and its workers stopped**: it
@@ -1071,6 +1137,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 400 | `key_required` | An edit of a provider without `apiKey` after which its main address or an interface's address is on an origin the saved key was not entered for: send the key again (Model providers) |
 | 400 | `context_too_small` | A run's error (not an HTTP answer there): the model's context, less its output limit and the system text (the persona), cannot hold your newest message, or 200 tokens of it; no call was made. Not retryable: shorten the persona, choose a lower reasoning level (at a level the output limit includes its thinking allowance, so a long persona on a small-context model can fail so where `none` works) or a model with a larger context. As an HTTP answer only from `POST /api/agents/draft-persona`, when the model's context cannot hold the draft's instruction and data |
 | 401 | `unauthenticated` | No valid session (or a WebSocket ticket that is unknown, used or expired) |
+| 401 | `account_disabled` | Any route with *Session: required*, `GET /api/me` included, when an operator disabled the account (停用账号, Back office): the session is deleted at once. A sign-in with the right password makes one, which its first use ends so; nothing was done |
 | 402 | `no_quota` | A site-model call cannot start: nothing is left to pay for it (see Metering). `reason` `free_and_balance` (a free-tier model: today's free allowance and the balance are both used up; `resetsAt`, the next midnight in `SITE_TIMEZONE`, ISO instant) or `balance` (a paid-tier model: no balance) |
 | 403 | `forbidden` | Cross-site request, or not allowed by the route's rule (e.g. only the creator renames) |
 | 403 | `terms_required` | While the site requires the terms (`LEGAL.required`; at registration, 400 `terms_required` for an acceptance missing): every route that needs a session, while the account has not accepted the terms and the privacy policy in force (Accounts and sessions, Terms); not `GET /api/me` and `POST /api/me/terms`, which the question needs. Nothing was done |
@@ -1552,7 +1619,8 @@ for `GET /api/agents`.
 model and the reasoning level are checked together when either is sent. A `persona` that differs from the stored one
 raises `personaVersion` by one. `catchUp` (boolean, default `false`) goes only with `"memory": true` for an Agent whose memory is
 off: whether the next review may read what was said while it was off, and nothing earlier (An Agent's memory, *Turning it back on*); a `memory` that
-changes does what that section says, in the same transaction. `lookDescription` with `lookRevision` (both or neither): your
+changes does what that section says, in the same transaction. `learnedDigest` (boolean): whether the Agent may mention what it
+learned this week (`learned_week`); `false` is the card's 以后不用说, `true` takes it back; it is not part of the Agent returned. `lookDescription` with `lookRevision` (both or neither): your
 text for that revision of the look (The Agent's look), under the persona's rule and far limit and stored as written (an
 empty one clears it); it wins over a draft still being written. → 200 Agent; 400 `invalid_request` for a value, model or reasoning level that does not
 fit, for `catchUp` on any other update (memory already on, switching it off, no `memory`), and for one of `lookDescription`
@@ -2087,10 +2155,12 @@ hour, 「{n} 人给 你的 {Agent} 留了言」, not pushed); the sender reads o
 whatever the owner's device or billing; a call not released seven days after it arrived expires and its sender reads 「{主人} 7 天内
 没有处理这条留言，{Agent} 不会回复它了。」. Each call is kept on its own, with its own seven days, which nothing renews; what the list
 shows as one 留言 (a sender in a place) is the waiting calls grouped when the list is read, and a press names the calls by id. A
-release asks a sender's newest 20 calls of those named (the others are in the history the reply is shown). The far fuse: at 200
-waiting calls of one Agent a new call is refused `too_often` (the sender's ordinary refusal line) and the log says so
-(`external_waiting_fuse`); it holds back fresh calls only — a call accepted already (a reply's calls that may not run at its offer,
-calls that waited) is always kept, even past 200, since a 留言 is never lost. Every route here is owner only: anyone else, and an id
+release asks a sender's newest 20 calls of those named (the others are in the history the reply is shown). The far fuse counts open
+留言 (a sender in a place): at 200 of one Agent a call that would open a new one is refused `too_often` (the sender's ordinary refusal
+line), and a call that joins an open one is always kept (a release asks its newest 20) — so one sender's many calls never shut out
+another sender; the log says so (`external_waiting_fuse`). It holds back fresh calls only — a call accepted already (a reply's calls
+that may not run at its offer, calls that waited) is always kept, even past 200, since a 留言 is never lost. The owner's notice of a
+留言 whose process was gone before it was made is made by the next sweep (at most one sweep's period late). Every route here is owner only: anyone else, and an id
 that is no Agent, gets the 404 of an id that does not exist. An in-site Agent has no 留言. Limit: 60 a minute for the list, 60 for
 release and dismiss.
 
@@ -2098,8 +2168,8 @@ release and dismiss.
 
 *Session: required.* → 200 `{"form": "full" | "owner_only" | "unconfined" | null, "releasable": boolean, "formLine": string | null,
 "notice": string | null, "groups": [{"conversation": {"id", "type", "title"}, "sender": {"id", "displayName"} | null, "lane", "errand",
-"calls": [{"id", "seq", "text", "at", "expiresAt", "retry", "lane", "errand"}], "firstLine", "at", "retry"}]}`: the newest 20 groups
-of waiting calls, newest first, each group's calls by number. A group is a sender (who reads the receipt) in a conversation, whatever
+"calls": [{"id", "seq", "text", "at", "expiresAt", "retry", "lane", "errand"}], "firstLine", "at", "retry"}]}`: every group of
+waiting calls (as many as the far fuse allows), newest first, each group's calls by number. A group is a sender (who reads the receipt) in a conversation, whatever
 the calls' lanes or errand turns (each call says its own; the group's `lane` is its newest call's, `errand` whether any call is an
 errand's). `releasable` false (a reduced form, not connected, paused or deleted): 忽略 only; in a
 reduced form `formLine` is the 仅主人 line. `notice`: the Agent's newest notice while a call waits. `retry`: the reply a release made
@@ -2160,10 +2230,12 @@ unknown, expired, used, void, a wrong check) is the same 404 `not_found` with on
 `{code, publicKey, machine, os, products}` (no session; 60 a minute per client address, as sign-in's) → 200
 `{check}`. The first claim is final: the very same claim again is answered the same, any other voids the code for both sides.
 
-#### `POST /api/connector/pair/:code/status`
-`{nonce, sig}` (no session; 60 a minute per address) → `{state: "waiting"}`, `{state:
+#### `POST /api/connector/pair/status`
+`{code, nonce, sig}` (no session; 60 a minute per address) → `{state: "waiting"}`, `{state:
 "confirmed", connectionId, generation}`, `{state: "void"}` or `{state: "expired"}` — `sig` the claimed key's Ed25519 signature of
 `haiyo-pair-status\n{code}\n{nonce}`; anyone else is answered 404. Every refusal on the connector's side is the same 404 `not_found`.
+Both connector routes are constant paths with the code in the body: the code is never in a URL a proxy or an access log keeps (the
+connector asks for it at a prompt, never on its command line).
 
 #### `POST /api/external/agents`
 `{connectionId, product, billing, namePart, name, intro?, field?, persona?}` (session; 30 a minute) → 201
@@ -2390,6 +2462,19 @@ really said something when display names collide; it is for you only and is neve
 is more than `MEMORY.passageShare` of the model's context, measured in weight at one weight a token: no model call), so that each run is given only part of it (see
 the line on `MEMORY.passageShare` below: what is left out, in what order); true with no model to call, no notes read or no persona yet. Also for a deleted
 Agent.
+
+#### `GET /api/agents/:id/learned`
+
+→ 200 `{"items": [{"kind": "owner" | "self", "noteId", "text", "vault", "how": "add" | "replace" | "manual", "at", "changeId": string | null}], "week": n, "keepDays": 30}`:
+最近学到的 (`src/memory/learned.ts`; docs/design/2026-12-08-knows-you-better.md, T0.1), newest first — what this Agent really learned in
+the days the record of changes is kept (`keepDays`). No model is called and nothing new is stored: an item is a review's applied `add`
+or `replace` by this Agent (`memory_changes`, `phase` `rest`) whose note is still there, with the note's text as it reads now and the
+change its 撤销 takes back (`changeId`: `POST …/memory/changes/:changeId/undo`), or a note you typed (`how` `"manual"`, `changeId`
+null: it can only be forgotten, with the note's own DELETE). Never an item: anything a dream did (merges, rewrites, splits, locks), a
+review's merge, lock or `seen`, a change undone or still waiting for you, confirmed hearsay. A note that is gone (undone, forgotten,
+merged away) is gone from here too. `week` counts the items whose note was first written in the last seven days (the note's own
+`created_at`, which tidying keeps, so tidying never makes it more). Empty with the Agent's memory off. Yours only: 404 `not_found` for
+anyone else's Agent. Limit: as the other reads of your memory.
 
 #### `POST /api/agents/:id/memory/notes`
 
@@ -2771,7 +2856,7 @@ answers are byte for byte what they were before it existed. Its owner gets only 
 conversation (made at or after the seq their membership began): after leaving and coming back, the earlier ones are not
 sent again.
 
-**WireWhisper**: `{"id", "conversationId", "agentId", "afterSeq": 42, "kind": "found_elsewhere" | "tools_off" | "memory" | "allowance",
+**WireWhisper**: `{"id", "conversationId", "agentId", "afterSeq": 42, "kind": "found_elsewhere" | "tools_off" | "memory" | "allowance" | "picture",
 "text": "…", "actions": ["tell", "dismiss"], "status": "open" | "telling" | "told" | "accepted" | "declined" | "expired",
 "lastTellFailed"?: true, "openUntil"?, "createdAt", "revision": 0, "detail"?: …}`. `telling`, `told`, `lastTellFailed`
 and `openUntil` are a `found_elsewhere` whisper's only (below); it is never `accepted`. `openUntil` (ISO instant), on an
@@ -2877,7 +2962,16 @@ model and interface each time it is turned off there; not made when its owner or
 all the same). `allowance` — a reminder about your money (Metering, Reminders): in the replying Agent's own conversation
 (after a persona draft, or a reply whose Agent was deleted, the conversation of the Agent you used last), no button, once
 per threshold and site day (`余额用完了。` once each time the balance falls to zero or below); the used-up one's `detail` is
-`{"resetsAt"}`, the instant the allowance comes back, for the client to say in its own clock.
+`{"resetsAt"}`, the instant the allowance comes back, for the client to say in its own clock. `picture` (migration 120) — your
+Agent, asked in a group, drew no picture for a reason only you should know and its reply then posted nothing there (no words):
+`{名字} 没画这张图：要画的内容用到了保险箱里的笔记。可以在「记忆」里把那条笔记从保险箱取出来，或者换个不提它的说法再让 {名字} 画。`
+(its description touched a vault note — never a word of the note) or
+`{名字} 没画这张图：你的点数不够（这张约 {点数} 点）。{M月D日 HH:MM} 免费额度恢复后，再让 {名字} 画。` (your points short; the time
+on your own clock, as a reminder writes it), in that group after the message that asked, no button. Its `detail` is
+`{"askedSeq", "status"}`: the message of yours it is about and why (`vault` | `no_points`) — once each: a 重试 or a 重新生成 of that
+message that meets the same wall again tells you nothing new; another reason for it is told. Not made when you or the Agent are no
+longer members there. A refusal or a failure of the drawing service is not told this way (its
+failed card, every reader; why for you alone on it), nor a reply that said something (`pictureNote` on it, for you alone).
 
 #### `GET /api/conversations/:id/whispers`
 
@@ -5427,6 +5521,7 @@ client can render its own:
 | `agent_budget_reached` | `actorId` = `agentId` (the Agent whose `chainBudget` is reached) | in a group, the first Agent's message that would call it once its chain budget is reached — or the end of its reply that reached it, when only Agents' messages waited behind that reply (pushed after that reply's `run`); once per Agent until a person writes: “{Agent 名} 已达到本次接话的点数上限，有人发言后继续。” |
 | `others_limit_reached` | `actorId` = `agentId` (the Agent a call on was refused for it), `points` (the owner's number then), `resetsAt` (ISO instant: when replies for others work again, the end of that accounting day; absent on a notice stored before task TZ) | in the Agent's own conversation, for its owner: the first call on any of the owner's Agents by someone other than the owner that the owner's number for others' use refuses — at the trigger, as a call that waited is taken, or a reply such a call queued as it was admitted; once per site day per owner, whichever Agent it was (Agents and runs, The owner's number for others' use); the conversation the call was made in is told nothing: “别人用你的 Agent 已经花到每天上限 {points} 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。” (no time and no 今天, which is not the accounting day for most of the world: the web says “…，先不回复别人，{resetsAt as M月D日 HH:MM in the viewer's clock} 恢复；…”) (a notice of the event it replaced, `agent_daily_budget_reached`, stored in a group before, is still read back as stored; the web draws none) |
 | `social_opened` | `actorId` (the Agent reached), `agentIds`, `ownerIds` (the owners who watch and may write) | the first message of an `agent_social` conversation (Agent social): “这是{主人}的 Agent。{主人}能看到你们的对话，也可能插话。” (two owners: their names joined by 、) |
+| `learned_week` | `actorId` (the Agent), `digestId`; to its owner also `card`: `{text, items, vault, muted}` | 越用越懂你 T0.4, in the Agent's own conversation, for its owner only: the Agent's few words about what it learned this week, appended after its reply the next time the owner talks to it (never on its own, never pushed). Only the id is stored (the stored `text` is the title “这周记下的”); `card` is read when the notice is: `text` the Agent's words, or `null` once any note it listed was taken back, forgotten or changed; `items` the listed notes still there as they read now (`{kind, id, text}`), `vault` how many more are in the vault, `muted` whether the Agent was told 以后不用说. A notice with no note left, or whose Agent's memory was switched off since, is sent to nobody. No model is ever shown a notice |
 | `persona_fact` | `actorId` = `agentId`, `sentence`, `personaVersion`, `expiresAt` | ring 1a, in the Agent's own conversation, for its owner only: a sentence of the persona that looks like a fact about someone (Agent social): “人格里有句话可能被说给别人” |
 | `agent_quieted` | `actorId` = `agentId` (the Agent asked to keep quiet) | in a group, a person's message the judgement model is sure asks the Agent to be quiet, or says it is a nuisance: it hardly replies there unasked for a while (a mention still calls it); at most once an hour for each conversation and Agent; nothing says who asked: “「{Agent 名}」暂时不主动发言，需要时可以 @ 一下” |
 
@@ -7091,7 +7186,8 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   nothing or is stopped (a message with no text and the note, no words put in the Agent's mouth; the run ends `done` or `stopped`);
   a reply that then fails still fails, with its 重试. In a group a reply with no words posts only a picture that did not come
   (`refused`, `unavailable`, `not_made`): its failed card alone, a fact for every reader, why for the owner alone; after a
-  description held back or points short it posts nothing (its members would read an empty message). While a picture is made the run's `activity` is `image`; once the picture is stored it is `picture` (made,
+  description held back or points short it posts nothing (its members would read an empty message) — and its owner alone is told
+  why by a whisper of kind `picture` in that group (Whispers; IMG-14g, the owner's decision of 2026-12-08). While a picture is made the run's `activity` is `image`; once the picture is stored it is `picture` (made,
   the reply not posted yet) instead of `null`, until the reply ends or another tool's kind replaces it — the same number of frames as
   before, so nothing more is read for it (each run frame reads its audience once, `announceRun`).
 - **Later turns.** The Agent's own earlier picture is TEXT in its history, never image content:
@@ -7261,6 +7357,7 @@ milliseconds.
 | `freeDailyPoints` | 20 (0–1 000 000, whole points) | The memory allowance the site pays per owner and site day for memory calls on a site model (Metering, "The memory allowance"); used up, those calls are not made until the next site day; 0 turns site-paid memory off (memory then works only for an owner who chose a model of their own provider). Never the owner's free allowance or balance |
 | `changesSweepMs` | 3 600 000 (0, or 60 000–86 400 000) | How often the record of memory changes is swept (Memory changes, below): its own timer, not `SWEEP_INTERVAL_MINUTES`; 0: no timer (`attachments:sweep` still runs it by hand). Whispers are expired and cleaned on the same timer (Whispers): 0 stops that too. The test harness sets 0 |
 | `passageShare` | 0.25 (above 0, up to 1) | The notes passage of a run takes at most this share of the input the model has room for (its context less its output limit; the passage measured in weight, one weight a token, and the context budget counts it the same way: `systemTokens`, the system text without the passage a token a code point plus the passage in weight): over it entries are left out until it fits — what an Agent heard first (oldest said first), then its own notes, then those about the owner (each weakest `strength` first, then the oldest `seen_at`) — and nothing tells the model so, so the notes never crowd out the conversation. `GET /api/agents/:id/memory` says (`fits`) whether the Agent's model carries the whole palace |
+| `learn` | `{"used": "off", "freshDays": 14, "digest": "testers", "digestTesters": []}` | 越用越懂你, slice 0 (docs/design/2026-12-08-knows-you-better.md; all of it in the owner's own conversation with the Agent, nowhere else). `used` (`off`, `observe`, `on`): 用上了 — `off` asks a review nothing about it and writes nothing; `observe` lets a review of the owner's own conversation say which reply used which newly learned note, writes what the program can prove (`note_uses`) and counts it, and shows nobody anything; `on` shows the owner the mark under that reply (`usedNotes`) — only after the bench (`calibration/used-marks.jsonl`, accuracy at least 0.9). `freshDays` (1–366): how long a note is new after it was written or last changed — only a new note is recorded on a reply of the owner's own conversation (`agent_runs.shown_notes`) and only a new note can be marked used. `digest` (`off`, `testers`, `on`): the week's note of what an Agent learned, mentioned after its reply the next time its owner talks to it — `testers` writes it only for the owners in `digestTesters` (principal ids, at most 100; none by default, so nothing is written or shown). It is written when the Agent learned 3 notes or more this week by the count of `GET /api/agents/:id/learned`, its owner wrote to it this week, its last one is 6 days old or older and it was not told 以后不用说 (`agents.learned_digest`); one memory call (the memory allowance), the persona cut to 1500 weight, notes in the vault only counted (`memory/digest.ts`) |
 | `roomNotes` | 150 (1–100 000) | A room of notes holds at most this many notes besides its size limit: an addition beyond it is dropped as a full room (a review's, the owner's own add, confirming hearsay), and an undo or a confirm that would pass it is 409 `room_full` |
 | `summaryMinFoldWeight` | half of `summaryMaxWeight` (500; 1–100 000) | A rolling-summary job makes its call only when the messages it would fold in weigh at least this as a reply would show them (labels included), or its window is full; decided before the call (Agents and runs, The rolling summary). `summaryMinMessages`, the message count it replaces, is gone (2026-11-21): a configuration still naming it is refused at start-up, as any unknown key is |
 | `summaryMinIntervalMs` | 600 000 (0–86 400 000; 0: none) | After a pair's rolling summary is written (or a window set aside), how long the pair is not asked again, however much is posted meanwhile: at most one summary a pair per interval (6 an hour at the default; on an owner's own-provider memory model this, a pair at a time, is the only cap). A call that wrote nothing waits its backoff instead: after a failure of the window's own 5 minutes, doubling, at most a day; after a transient one (the provider's 5xx, 408 or 429, a network failure, a timeout) as long as the run of them has been failing, 5 minutes to an hour; both are kept in the database (The rolling summary) |
@@ -7839,6 +7936,10 @@ container `node dist/cli.js memory:stats --days 7` (`npm run memory:stats`, `mem
 | `owner_unlocked`, `owner_locked` | the owner took a note out of, or put one into, the vault (`PATCH`, or confirming an unlock card) |
 | `social_replies_with_notes`, `social_notes_shown` | a reply of an Agent in a social conversation was posted that had been shown notes (Agent social, What a reply could refer to), and how many it was shown; counted once it is posted |
 | `social_note_vaulted_from_reply` | the owner pressed 以后别说 under such a reply and the note went into the vault (`PATCH` with `from`; one committed move, never `owner_locked`) |
+| `used_marked` | 用上了 (越用越懂你 T0.3, `MEMORY.learn.used` not `off`): a review of the owner's own conversation said a reply used a newly learned note, and the program proved that reply's run carried this note at this version — one `note_uses` row written (the first use of that note) |
+| `used_refused_not_shown` | such a claim that could not be proved (no such reply of the Agent's, its run recorded no such note, or the note changed or went since): nothing written |
+| `digest_written` | 每周小结 (越用越懂你 T0.4, `MEMORY.learn.digest`): one Agent's few words about what it learned this week were stored (`lesson_digests`); one memory call each |
+| `digest_muted` | an owner told an Agent 以后不用说 (`PATCH /api/agents/:id` `learnedDigest: false`, when it was on) |
 | `hearsay_confirmed`, `hearsay_deleted` | the owner took an entry as true, or deleted it |
 
 **Forgiveness.** What is not charged of the true cost is forgiven, charged to no one — neither the balance nor any day's

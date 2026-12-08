@@ -1,9 +1,32 @@
+import type { FastifyBaseLogger } from "fastify";
 import type { z } from "zod";
+import type { DbAgentPort } from "../agents/port-impl.ts";
 import type { MailPolicy } from "../auth/mailer.ts";
+import type { SessionEvents } from "../auth/auth.ts";
 import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
+import type { Built } from "../errands/basis.ts";
+import type { ErrandsDeps } from "../errands/seams.ts";
 import type { FieldValue, ReasonCategory } from "./audit.ts";
 import type { Permission, Role } from "./permissions.ts";
+
+/**
+ * What a command may reach of the running app besides its transaction (the people's configuration, what is built, and the in-process
+ * listeners its after-commit work tells): the route passes the app's own (src/admin/commands.ts `registerCommandRoutes`). Absent — a
+ * test that drives `dispatch` alone —, a command decides as with the defaults and tells nobody in this process: the sockets' heartbeat
+ * and the stale-run sweep find what it ended.
+ */
+export interface CommandServices {
+  config: Config;
+  built?: Built;
+  /** The reply worker's port: running replies stopped, cancelled ones announced, what waited behind them taken (group-leave.ts `announceEnded`). */
+  runs: Pick<DbAgentPort, "interruptRuns" | "announce" | "consumeIdle"> | null;
+  /** Errands' one door after commit (`AfterCommit`): an ending's lines delivered, a halted errand ended now. */
+  errands: Pick<ErrandsDeps, "afterCommit">;
+  /** "A session ended": its socket tickets revoked and its sockets closed (sync/routes.ts). */
+  sessions: SessionEvents;
+  log: Pick<FastifyBaseLogger, "error">;
+}
 
 /**
  * What a command of the back office is (docs/design/2026-12-07-admin-foundation.md §2c): declared once, in the registry
@@ -33,6 +56,8 @@ export interface CommandContext {
   auditId(): Promise<string>;
   /** In-process work to do after the transaction commits (a notice, a socket): never mail, which goes to `mail_outbox` on `t`. */
   afterCommit(fn: () => void | Promise<void>): void;
+  /** The running app's (see `CommandServices`); absent when `dispatch` is driven alone. */
+  services?: CommandServices;
 }
 
 export interface CommandResult {

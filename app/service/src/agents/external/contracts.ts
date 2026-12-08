@@ -70,8 +70,11 @@ export interface PairClaimed {
 
 /** What the connector signs to ask how its claim stands: only the key that claimed the code is answered. */
 export const pairingStatusMessage = (code: string, nonce: string): Buffer => Buffer.from(`haiyo-pair-status\n${code}\n${nonce}`, "utf8");
-/** Connector → `POST CONNECTOR_STATUS_PATH(code)`: a nonce of its own and its key's signature (base64) of `pairingStatusMessage`. */
-export const pairStatus = z.strictObject({ nonce: z.string().min(16).max(64), sig: z.string().min(1).max(256) });
+/**
+ * Connector → `POST CONNECTOR_STATUS_PATH`: the code, a nonce of its own and its key's signature (base64) of `pairingStatusMessage`. The
+ * code is in the BODY (EXT-3: a path is what proxies and access logs keep); one that is not a code is the same 404 as an unknown one.
+ */
+export const pairStatus = z.strictObject({ code: z.string().max(64), nonce: z.string().min(16).max(64), sig: z.string().min(1).max(256) });
 export type PairStatus = z.infer<typeof pairStatus>;
 /**
  * Its answer: `waiting` (claimed, the owner has not confirmed), `confirmed` with the connection to authenticate sockets as, `void` (a
@@ -79,8 +82,9 @@ export type PairStatus = z.infer<typeof pairStatus>;
  */
 export type PairState = { state: "waiting" } | { state: "confirmed"; connectionId: string; generation: number } | { state: "void" } | { state: "expired" };
 
+/** The connector's two routes: constant paths, the code in each body (EXT-3). */
 export const CONNECTOR_PAIR_PATH = "/api/connector/pair";
-export const CONNECTOR_STATUS_PATH = (code: string): string => `/api/connector/pair/${code}/status`;
+export const CONNECTOR_STATUS_PATH = "/api/connector/pair/status";
 
 // The owner's side (signed in; the card of ConnectAgent.jsx).
 export const OWNER_PAIRINGS_PATH = "/api/external/pairings";
@@ -195,6 +199,12 @@ export interface RunCancelFrame {
 }
 /** Close codes this pass adds to socket.ts `CONNECTOR_CLOSE`: `revoked` shares 4401 (the connection is no longer one), `shutdown` is 1001. */
 export const CLOSE_REVOKED = 4401;
+/**
+ * `ws`'s code for "try again later": what a connector socket gets while the site's switch is off, or while its owner is disabled by an
+ * operator. Here, not in socket.ts: the hub closes with it too (`disableOwner`), and socket.ts reads the hub's `SLOTS` as it loads — a
+ * value the hub took from socket.ts would close an import cycle.
+ */
+export const CLOSE_TRY_LATER = 1013;
 
 // ───────── the hub's adapters and control (H1 implements them in hub.ts; X2's wire.ts passes and exposes them)
 
@@ -222,6 +232,12 @@ export interface HubControl {
   revoke(connectionId: string, o?: { agentId?: string; offers?: readonly string[] }): Promise<void>;
   /** A run was queued: offered now on the live sockets (X2), not at the next sweep. Never throws; without a socket, nothing. */
   wake(): void;
+  /**
+   * 停用账号 (B34 review B1), after the disable committed: the person's running external replies told to stop and ended, and every socket
+   * of theirs here closed 1013 (the client keeps its key; its auth is refused while they are disabled). (Optional: the hub has it; a
+   * test's double of the other members need not.)
+   */
+  disableOwner?(ownerId: string): Promise<void>;
 }
 
 /**

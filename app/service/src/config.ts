@@ -1031,6 +1031,33 @@ export interface MemoryConfig {
   summaryMaxWeight: number;
   summaryMinFoldWeight: number;
   summaryMinIntervalMs: number;
+  /**
+   * 越用越懂你 (docs/design/2026-12-08-knows-you-better.md, slice 0): what the owner is shown of an Agent learning, each automatic part
+   * behind its own word here. All of it happens in the owner's own conversation with the Agent and nowhere else.
+   */
+  learn: {
+    /**
+     * 用上了: "off" — the review is asked nothing about it and nothing is written; "observe" (default) — a review of the owner's own
+     * conversation may say which reply used which newly learned note, what the program can prove is written (`note_uses`) and counted,
+     * and nobody is shown anything; "on" — the owner is shown the mark under that reply (`usedNotes`). "on" only after the bench
+     * (`calibration/used-marks.jsonl`: accuracy at least 0.9).
+     */
+    used: "off" | "observe" | "on";
+    /**
+     * A note is new for this many days after it was written or last changed: only a new note is recorded as shown to a reply of the
+     * owner's own conversation, and only a new note can be marked used. 14: two weeks, the design's number — long enough that a note
+     * learned one week can come up the next, short enough that the mark stays about what was just learned.
+     */
+    freshDays: number;
+    /**
+     * The week's note of what an Agent learned, mentioned after its reply the next time its owner talks to it: "off" — never written;
+     * "testers" (default) — only for the owners listed in `digestTesters` (none by default: nothing is written or shown); "on" — for
+     * every owner.
+     */
+    digest: "off" | "testers" | "on";
+    /** The owners (principal ids) `digest: "testers"` writes the week's note for. */
+    digestTesters: string[];
+  };
 }
 
 /** `reviewMessageChars` was this setting's name before sizes were measured in weight: still read, when the new name is absent. */
@@ -1092,6 +1119,14 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   summaryMinFoldWeight: z.number().int().min(1).max(100_000).optional(),
   // Ten minutes: a pair is summarised at most six times an hour, however much is posted. 0: no wait; at most a day.
   summaryMinIntervalMs: z.number().int().min(0).max(86_400_000).default(600_000),
+  learn: defaulted({
+    used: z.enum(["off", "observe", "on"]).default("off"),
+    // At most a year: a note is not "just learned" for longer than that.
+    freshDays: positive(14, 366),
+    digest: z.enum(["off", "testers", "on"]).default("testers"),
+    // At most 100, as `ERRANDS.onlyOwners`: a list for a trial, not a way to run the site.
+    digestTesters: z.array(z.uuid()).max(100).default([]),
+  }),
 }).transform((m) => ({ ...m, summaryMinFoldWeight: m.summaryMinFoldWeight ?? Math.floor(m.summaryMaxWeight / 2) })));
 
 const allowanceTokens = z.number().int().min(0).max(200_000);

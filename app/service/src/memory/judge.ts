@@ -4,6 +4,7 @@ import type { Config } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import type { Db } from "../db.ts";
 import type { Judge } from "../judge/client.ts";
+import { disabledSql } from "../principals/active.ts";
 import { releasePersona, runPersonaAid, type Claimed } from "./persona-aid.ts";
 import type { Hub } from "../sync/hub.ts";
 
@@ -68,6 +69,8 @@ export function startNoteJudge(deps: NoteJudgeDeps, opts: { timer?: false } = {}
          select a.principal_id
            from agents a join principals p on p.id = a.principal_id
           where a.persona_version > a.persona_checked_version and a.deleted_at is null and p.owner_id <> all($1::uuid[])
+            -- (停用账号, B34 review B4: nothing is asked for a disabled owner; the persona stays due for a restore.)
+            and not ${disabledSql("p.owner_id")}
           order by p.owner_id, a.principal_id
           limit 1
           for update of a skip locked

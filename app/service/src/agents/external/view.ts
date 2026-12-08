@@ -6,7 +6,7 @@ import { NO_TOOLS } from "../runtime/prompt.ts";
 import type { ModelCall, TurnPart } from "../../models/gateway.ts";
 import { estimateTokens } from "../../metering/tokens.ts";
 import type { Place } from "../../social/place.ts";
-import type { WaitingGroupView } from "./waiting.ts";
+import type { EnvelopeWaitingGroup, WaitingGroupView } from "./waiting.ts";
 
 /**
  * External Agents (design 2026-12-01 revision 4, §3.1, §3.2, §4.3; task S5): THE RENDERER. It renders, never computes: what an external
@@ -297,17 +297,18 @@ const waitingPlace = (c: WaitingGroupView["conversation"]): string => (c.type ==
 /**
  * The owner's open 留言 as a passage of the system part (design §2.6 「今天谁找过我？」: "inside the system part, fitted with the notes and
  * dropped before history when tight"): `groups` newest first (waiting.ts `waitingForEnvelope`), each sender in a place with the whole
- * text of its calls, oldest first, and when the newest arrived. FITTED into `room` — the tokens the plan left unused after its history —
- * whole groups, newest first: the first group that does not fit ends it (it and everything older are left out: the owner's list still
- * shows them), and with no room even for the newest there is no passage (null). No number of its own: the room is the plan's.
+ * text of its calls, oldest first, and when the newest arrived — on the owner's own clock (`lastHeard`, EXT-19b). FITTED into `room` — the
+ * tokens the plan left unused after its history — whole groups, newest first: the first group that does not fit ends it (it and everything
+ * older are left out: the owner's list still shows them), and with no room even for the newest there is no passage (null). No number of its
+ * own: the room is the plan's.
  */
-export function waitingPassage(groups: readonly WaitingGroupView[], room: number, ratio = 1): string | null {
+export function waitingPassage(groups: readonly EnvelopeWaitingGroup[], room: number, ratio = 1): string | null {
   const lines: string[] = [];
   let used = estimateTokens(WAITING_HEAD, ratio);
   for (const g of groups) {
     const said = g.calls.map((c) => c.text.trim()).filter((t) => t !== "");
     if (said.length === 0) continue;
-    const block = [`- ${g.sender?.displayName ?? "有人"}，在${waitingPlace(g.conversation)}（最近一次 ${g.at.slice(0, 16).replace("T", " ")} UTC）：`, ...said.map((t) => `  「${t}」`)].join("\n");
+    const block = [`- ${g.sender?.displayName ?? "有人"}，在${waitingPlace(g.conversation)}（最近一次 ${g.lastHeard}）：`, ...said.map((t) => `  「${t}」`)].join("\n");
     const cost = estimateTokens(block, ratio);
     if (used + cost > room) break;
     used += cost;

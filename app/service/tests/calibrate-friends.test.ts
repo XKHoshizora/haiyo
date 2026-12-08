@@ -97,8 +97,9 @@ describe("calibrate-friends --check", () => {
   it("passes on this checkout: both benches whole, the wordings the service's, both thresholds closed", () => {
     const r = run(["--check", "--require-all"]);
     expect([r.code, r.err]).toEqual([0, ""]);
-    expect(r.out).toContain("friend-continue.jsonl: 150 条，留出 75");
-    expect(r.out).toContain("friend-start.jsonl: 96 条，留出 48");
+    // 150 short conversations and 45 long ones (fcl-*); 96 short tails and 30 cut from the long chats (fsl-*).
+    expect(r.out).toContain("friend-continue.jsonl: 195 条，留出 98");
+    expect(r.out).toContain("friend-start.jsonl: 126 条，留出 63");
     expect(r.out).toMatch(/continueAt: null/);
     expect(r.out).toMatch(/startAt: null/);
     // The file of wordings is what --wordings prints.
@@ -343,7 +344,7 @@ describe("calibrate-friends --measure", () => {
     const eager = await fakeJudge(fixed(0.97));
     const r = await runAsync(["--measure", "start", "--root", root], { JUDGE_URL: eager.url, JUDGE_KEY: KEY });
     expect(r.code).toBe(0);
-    expect(eager.calls.length).toBe(48);
+    expect(eager.calls.length).toBe(63);
     expect(Object.keys(eager.calls[0]!.body.questions.start!.criteria)).toEqual(["a1", "a2", "nobody"]);
     expect(eager.calls[0]!.body.state).toMatch(/^两位 AI 助手的名片：\n.+\n.+\n好友聊天记录：\n[\s\S]+\n（最后一条消息之后已经安静了约 \d+ (小时|天)）$/);
     expect(r.out).toContain("没有选出门槛");
@@ -357,7 +358,7 @@ describe("calibrate-friends --measure", () => {
     const partial = await fakeJudge((body, n) => (n % 2 === 0 ? { answers: { start: { probabilities: { a1: 0.5, a2: 0.5 } } } } : fixed(0.1)(body)));
     const r2 = await runAsync(["--measure", "start", "--root", root, "--concurrency", "1"], { JUDGE_URL: partial.url, JUDGE_KEY: KEY });
     expect(r2.code).toBe(0);
-    expect(r2.out).toContain("24 次有回答，24 次没有");
+    expect(r2.out).toContain("32 次有回答，31 次没有");
     // A model that never opens: no false restart at any step, so the lowest step.
     expect(r2.out).toContain("选出 0.05");
 
@@ -367,5 +368,25 @@ describe("calibrate-friends --measure", () => {
     const afterStops = await fakeJudge((body) => fixed(stops.some((s) => (body as unknown as { state: string }).state.includes(s)) ? 0.7 : 0.1)(body));
     const r3 = await runAsync(["--measure", "start", "--root", root], { JUDGE_URL: afterStops.url, JUDGE_KEY: KEY });
     expect([r3.code, r3.out.includes("选出 0.75")]).toEqual([0, true]);
+  });
+
+  it("an answer that is not JSON is never printed: only the error's class is (hardening afriends #20)", async () => {
+    const root = checkout();
+    const words = "synthetic judge words that must not leak";
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(`not json: ${words}`);
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/judge`;
+    const r = await runAsync(["--measure", "start", "--root", root, "--concurrency", "8"], { JUDGE_URL: url, JUDGE_KEY: KEY });
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("SyntaxError");
+    for (const leak of ["not json", words, KEY]) expect(r.err).not.toContain(leak);
+    expect(existsSync(docOf(root))).toBe(false);
   });
 });

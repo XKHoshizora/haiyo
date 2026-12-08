@@ -86,19 +86,23 @@ export class KeyNotPrivate extends Error {}
  * it: `icacls /inheritance:r /grant:r *<own SID>:F` (the system's own tools by absolute path, never a shell), its exit status read, then
  * the result read back as SDDL (`icacls /save`: locale-independent) — protected (nothing inherited) and allowing nobody but this account.
  */
-function ownSid(run: CommandRunner): string | null {
+export function ownSid(run: CommandRunner): string | null {
   const r = run(systemTool("whoami.exe"), ["/user", "/fo", "csv", "/nh"]);
   return r.ok ? (/"(S-1-[0-9-]+)"\s*$/.exec(r.stdout.trim())?.[1] ?? null) : null;
 }
-/** Whether `file`'s DACL is protected and allows only `sid` (deny entries are harmless). */
-function ownerOnly(file: string, sid: string, run: CommandRunner): boolean {
-  const out = `${file}.acl`;
+/** The entries of a DACL that allow nothing (deny, object deny, callback deny): harmless, whoever they name. */
+const DENIES: ReadonlySet<string> = new Set(["D", "OD", "XD"]);
+/**
+ * Whether `file`'s (or a folder's) DACL is protected and allows only `sid` — every entry that is no deny names `sid`. Also the run root's
+ * (runroot.ts, security S4-3), its reading written to `out` (default beside the file).
+ */
+export function ownerOnly(file: string, sid: string, run: CommandRunner, out = `${file}.acl`): boolean {
   try {
     if (!run(systemTool("icacls.exe"), [file, "/save", out]).ok || !existsSync(out)) return false;
     const dacl = /D:([^\r\n]*)/.exec(readFileSync(out, "utf16le"))?.[1];
     if (dacl === undefined || !dacl.startsWith("P")) return false;
     const aces = [...dacl.matchAll(/\(([^)]*)\)/g)].map((m) => m[1]!.split(";"));
-    return aces.length > 0 && aces.every((a) => a[0] !== "A" || a[5] === sid);
+    return aces.length > 0 && aces.every((a) => DENIES.has(a[0]!) || a[5] === sid);
   } finally {
     rmSync(out, { force: true });
   }
@@ -182,11 +186,11 @@ export class FileKeyStore implements KeyStore {
   }
 }
 
-/** Runs a command (argv, never a shell), `input` on its stdin. */
-export type CommandRunner = (cmd: string, args: string[], input?: string) => { ok: boolean; stdout: string };
+/** Runs a command (argv, never a shell), `input` on its stdin. `status`: its exit status when it ran (null: it did not start, or was killed). */
+export type CommandRunner = (cmd: string, args: string[], input?: string) => { ok: boolean; stdout: string; status?: number | null };
 export const runCommand: CommandRunner = (cmd, args, input) => {
   const r = spawnSync(cmd, args, { input, encoding: "utf8", windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
-  return { ok: r.status === 0 && r.error === undefined, stdout: r.stdout ?? "" };
+  return { ok: r.status === 0 && r.error === undefined, stdout: r.stdout ?? "", status: r.error === undefined ? r.status : null };
 };
 
 const SERVICE = "haiyo-connect";

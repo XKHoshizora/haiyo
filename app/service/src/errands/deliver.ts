@@ -73,6 +73,8 @@ const ENDING: ReadonlySet<string> = new Set<LineCode>([
   "declined_by_person",
   // An errand to a person (P5, N10): no reply within the card's lifetime.
   "no_reply",
+  // An operator ended it (停用账号, migration 118): a closing line like the others, after its side's final or its refusal (B34 review B10).
+  "ended_operator",
 ]);
 
 /**
@@ -741,9 +743,10 @@ export async function republishCards(deps: Pick<DeliverDeps, "db" | "realtime" |
 
 /**
  * The lines B reads in B's own conversation with Y (§4): the line table's codes to B (`asks_you` has its own writer, `addAsksYou`). And
- * (S4 K3) `ended_self` — 「已结束。」, which names nobody — when B pressed End: `ended_b` names A as the one who ended it.
+ * (S4 K3) `ended_self` — 「已结束。」, which names nobody — when B pressed End: `ended_b` names A as the one who ended it. `ended_operator`
+ * (migration 118): an operator ended it — the same sentence as A's.
  */
-export type TargetLineCode = "provisional_b" | "fuse_turns" | "fuse_hours" | "done_b" | "ended_b" | "ended_self" | "peer_stopped" | "stopped_b" | "no_summary_b";
+export type TargetLineCode = "provisional_b" | "fuse_turns" | "fuse_hours" | "done_b" | "ended_b" | "ended_self" | "peer_stopped" | "stopped_b" | "no_summary_b" | "ended_operator";
 
 /**
  * B's line `code` of errand `errandId` (D8: B's lines exist only for an errand that opened — `opened_at` set — B having been told of it by

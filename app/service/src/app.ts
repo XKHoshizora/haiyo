@@ -34,6 +34,7 @@ import { runSummary } from "./agents/summary/job.ts";
 import { createLookWriter, type LookWriter } from "./agents/look-writer.ts";
 import { listenLookChanges } from "./agents/look-signal.ts";
 import pg from "pg";
+import { runDigestJob } from "./memory/digest.ts";
 import { runDreamJob } from "./memory/dream.ts";
 import { runCatchUp } from "./memory/catchup.ts";
 import { runFlags } from "./memory/hearsay.ts";
@@ -464,9 +465,13 @@ export function redactQuery(url: string): string {
  * attachment's name (user content) in its path, so it is logged as its pattern. (Every other route with a path parameter has an
  * id or a number there: tests/logging.test.ts.)
  */
-/** The routes whose path carries a pairing code (agents/external/pairing.ts), and the code's segment in a path of theirs. */
+/**
+ * The routes whose path carries a pairing code (agents/external/pairing.ts: the owner's), and the code's segment in a path of theirs — or
+ * of an old connector's, which asked with the code in its path (a 404 now). The connector's status question is a constant path with the
+ * code in its body (EXT-3): logged as it is.
+ */
 const PAIRING_CODE_ROUTES = /^\/api\/(external\/pairings|connector\/pair)\/:code(\/|$)/;
-const PAIRING_CODE_PATH = /^(\/api\/(?:external\/pairings|connector\/pair))\/[^/?]+/;
+const PAIRING_CODE_PATH = /^(\/api\/(?:external\/pairings|connector\/pair))\/(?!status(?:[/?]|$))[^/?]+/;
 
 export function redactUrl(url: string, route?: string): string {
   const redacted = redactQuery(url);
@@ -818,6 +823,10 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
                   return runCatchUp(pipeline, job, ctx);
                 case "summary":
                   return runSummary(pipeline, job, ctx);
+                case "digest_sweep":
+                case "digest":
+                case "digest_deliver":
+                  return runDigestJob(pipeline, job, ctx);
                 default:
                   return runDreamJob(pipeline, job, ctx);
               }

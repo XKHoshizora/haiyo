@@ -28,6 +28,11 @@ export type OfferReads = Assert<RunOfferFrame extends RunOffer ? true : false>;
 /** A claim this connector sends is one the site accepts: the same fields; its OS one of the site's. */
 export type ClaimFields = Assert<Same<keyof Claim, keyof PairClaim>>;
 export type ClaimOs = Assert<Claim["os"] extends PairClaim["os"] ? true : false>;
+/** (EXT-3) The connector's two routes are the site's constant paths (the code travels in their bodies). */
+type Site = typeof import("../../service/src/agents/external/contracts.ts");
+type Here = typeof import("../src/protocol/pairing.ts");
+export type PairPathIsTheContract = Assert<Same<Here["CONNECTOR_PAIR_PATH"], Site["CONNECTOR_PAIR_PATH"]>>;
+export type StatusPathIsTheContract = Assert<Same<Here["CONNECTOR_STATUS_PATH"], Site["CONNECTOR_STATUS_PATH"]>>;
 /** Key billing: who may pay is the site's three values; what a launch reports is what the site reads; every kept failure is one this sends. */
 export type LaunchBillingIsTheContract = Assert<Same<LaunchBilling, SiteLaunchBilling>>;
 export type LaunchReportReads = Assert<LaunchReport extends SiteLaunchReport ? true : false>;

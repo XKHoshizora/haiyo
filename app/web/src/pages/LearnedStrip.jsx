@@ -1,0 +1,84 @@
+// 最近学到的, at the top of an Agent's 记忆宫殿 tab (docs/design/2026-12-08-knows-you-better.md, T0.1): what this Agent really learned
+// lately — a review's new notes and corrections whose note is still there, and what I typed —, newest first, each with the note as it
+// reads now and the one way back: 撤销 of the change that wrote it while its record is kept, else only 删除 (forgetting the note).
+// What a dream tidied is not here (the service leaves it out); a note that is gone is gone from here too. Nothing is drawn while there is
+// nothing to show. In the Agent's name, never 「它」.
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useStore } from "../data/store.jsx";
+import { formatAt } from "../data/viewmodel.js";
+import { Btn, Tag } from "../ui/primitives.jsx";
+import { DeleteButton } from "./MemoryRoom.jsx";
+import { useRowWrite } from "./useAction.js";
+
+export const learnedTitle = (name) => `${name}最近学到的`;
+export const learnedWeek = (n) => `这周新记下 ${n} 条`;
+/** What can be taken back, as it really is: the record of a change is kept `days` days; older notes are only edited or deleted below. */
+export const learnedScope = (days) => `这里只列最近 ${days} 天的。更早记下的在下面，可以改或删除，不能撤销了。`;
+export const HOW = { add: "新记下", replace: "改过", manual: "你加的" };
+/** 撤销 takes back the whole change: said when it wrote more than this one note. */
+export const undoLabel = (n) => (n > 1 ? `撤销这次记下的 ${n} 条` : "撤销");
+
+function LearnedRow({ agentId, item, together, after }) {
+  const { actions } = useStore();
+  const { pending, error, write } = useRowWrite({ after, refused: after });
+  const textId = `learned-text-${item.kind}-${item.noteId}`;
+  return (
+    <li className="memory-row" data-learned-id={item.noteId}>
+      <div className="memory-body">
+        <p className="memory-text" id={textId}>{item.text}</p>
+        <p className="memory-source muted">
+          {formatAt(Date.parse(item.at), Date.now())}
+          <Tag tone="muted">{HOW[item.how] ?? HOW.add}</Tag>
+          {item.vault && <Tag tone="muted">在保险箱里</Tag>}
+        </p>
+        {error && <p className="field-msg" role="alert">{error}</p>}
+      </div>
+      <div className="memory-actions">
+        {item.changeId && (
+          <Btn small disabled={pending} aria-describedby={textId} onClick={() => write(() => actions.undoMemoryChange(agentId, item.changeId))}>
+            {undoLabel(together)}
+          </Btn>
+        )}
+        <DeleteButton icon disabled={pending} describedBy={textId} onDelete={() => write(() => actions.deleteMemoryNote(item.kind === "self" ? agentId : null, item.noteId))} />
+      </div>
+    </li>
+  );
+}
+
+/** `memory`: the tab's room (`useMemoryRoom`) — read again after a write here, and a write there reads this again. */
+export function LearnedStrip({ agent, memory }) {
+  const { actions } = useStore();
+  const [learned, setLearned] = useState(null);
+  const alive = useRef(true);
+  const latest = useRef(0);
+  const read = useCallback(async () => {
+    const mine = ++latest.current;
+    const res = await actions.loadLearned(agent.id);
+    if (alive.current && mine === latest.current && res.ok && res.value) setLearned(res.value);
+  }, [actions, agent.id]);
+  // Read with the room, and again whenever the room was (a note edited or deleted below changes what is shown here).
+  useEffect(() => {
+    alive.current = true;
+    read();
+    return () => {
+      alive.current = false;
+    };
+  }, [read, memory.room]);
+  if (!learned || learned.items.length === 0) return null;
+  const together = (item) => (item.changeId ? learned.items.filter((i) => i.changeId === item.changeId).length : 0);
+  const title = learnedTitle(agent.name);
+  return (
+    <section className="memory-room learned-strip" aria-label={title}>
+      <header className="memory-head">
+        <h3>{title}</h3>
+        {learned.week > 0 && <span className="muted">{learnedWeek(learned.week)}</span>}
+      </header>
+      <ul className="memory-rows">
+        {learned.items.map((item) => (
+          <LearnedRow key={`${item.kind}:${item.noteId}`} agentId={agent.id} item={item} together={together(item)} after={memory.reload} />
+        ))}
+      </ul>
+      <p className="muted">{learnedScope(learned.keepDays)}</p>
+    </section>
+  );
+}

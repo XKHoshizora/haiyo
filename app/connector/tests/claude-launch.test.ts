@@ -99,7 +99,7 @@ function setup(scenario: Parameters<typeof fakeClaude>[0], o: { replyMs?: number
 const run = (n: number) => ({ offerId: `00000000-0000-4000-8000-00000000000${n}`, runId: `10000000-0000-4000-8000-00000000000${n}`, attempt: 1, envelope: envelope(), mcp: mcp() });
 
 describe("the launch block, every launch", () => {
-  it("argv is exactly the block, env is scrubbed to the OS basics plus the fixed variables, the message goes on stdin after the init check, cwd is a fresh directory under the root — and the same on a second run", async () => {
+  it("argv is exactly the block, env is scrubbed to the OS basics plus the fixed variables, the message goes on stdin, cwd is a fresh directory under the root — and the same on a second run", async () => {
     const { fake, root, product } = setup({ init: GOOD_INIT, text: "ANSWER-1" });
     const first = await product.start(run(1)).done;
     assert.deepEqual(first, { ok: true, text: "ANSWER-1", truncated: false, seen: "subscription" });
@@ -114,8 +114,7 @@ describe("the launch block, every launch", () => {
       const systemPrompt = rec.argv[rec.argv.indexOf("--system-prompt-file") + 1]!;
       assert.deepEqual(rec.argv, block(mcpConfig, systemPrompt));
       assert.deepEqual(rec.env, EXPECTED_ENV);
-      // The message: on stdin, written only once the init event was checked; never in argv.
-      assert.equal(rec.stdinBeforeInit, false);
+      // The message: on stdin, written at once (EXT-INITWAIT; its init still checked before anything it produced is used); never in argv.
       assert.equal(rec.stdin, ENVELOPE_STDIN);
       assert.ok(!rec.argv.some((a) => a.includes("OWNER-")));
       // The system prompt file holds the envelope's system text; the MCP config names only the local shim, and no token.
@@ -235,9 +234,10 @@ describe("the key launch and who pays (key billing)", () => {
 
   it("the init must name the payer: a key launch not on the env key, or a login launch on it, is killed before anything is used; a Console login passes", async () => {
     const wrongKey = keySetup({ init: GOOD_INIT, bare: { init: { ...GOOD_INIT, apiKeySource: "none" } }, text: "x" });
-    assert.deepEqual(await wrongKey.product.start(keyRun(1, "key")).done, { ok: false, code: "self_check_failed", costUsd: 0 });
+    // (No cost said: the message was handed over at once — EXT-INITWAIT — so what the launch spent before its init was read is not known.)
+    assert.deepEqual(await wrongKey.product.start(keyRun(1, "key")).done, { ok: false, code: "self_check_failed" });
     const keyOnLogin = keySetup({ init: KEY_INIT, text: "x" });
-    assert.deepEqual(await keyOnLogin.product.start(keyRun(1, "subscription")).done, { ok: false, code: "self_check_failed", costUsd: 0 });
+    assert.deepEqual(await keyOnLogin.product.start(keyRun(1, "subscription")).done, { ok: false, code: "self_check_failed" });
     const console = keySetup({ init: { ...GOOD_INIT, apiKeySource: "/login managed key" }, text: "OK" });
     assert.deepEqual(await console.product.start(keyRun(1, "subscription")).done, { ok: true, text: "OK", truncated: false, seen: "subscription" });
   });

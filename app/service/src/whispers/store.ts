@@ -41,7 +41,11 @@ import { socialPlaceSql } from "../social/place.ts";
  * same Agent; other conversations' leavings take other whisper rows.
  */
 
-export const WHISPER_KINDS = ["found_elsewhere", "tools_off", "memory", "allowance"] as const;
+/**
+ * (`picture`: why an Agent drew nothing in a group, for its owner alone — agents/tools/image.ts `pictureWithheldText`, migration 120; its
+ * `detail` `{askedSeq, status}` says about which owner message and why, once each: `pictureToldAbout`.)
+ */
+export const WHISPER_KINDS = ["found_elsewhere", "tools_off", "memory", "allowance", "picture"] as const;
 export type WhisperKind = (typeof WHISPER_KINDS)[number];
 /** What a whisper's row stores (a `found_elsewhere` one never `accepted`: migration 058). */
 export const WHISPER_STATUSES = ["open", "accepted", "declined", "expired"] as const;
@@ -532,6 +536,27 @@ export async function foundElsewhereAbout(t: Queryable, w: { ownerId: string; co
         and w.body -> 'detail' ->> 'askedSeq' = $4::text
       limit 1`,
     [w.ownerId, w.conversationId, w.agentId, askedSeq],
+  );
+  return rowCount !== 0;
+}
+
+/**
+ * Whether Agent `w.agentId`'s owner `w.ownerId` was told in `w.conversationId`, by a `picture` whisper, that it drew nothing for the
+ * owner message at `about.askedSeq` for the reason `about.status` (its `detail`, agents/port-impl.ts `pictureWithheld`): a 重试 or a
+ * 重新生成 of the same request that meets the same wall says nothing new. (An Agent has one reply under way there at most: no two of these
+ * meet.)
+ */
+export async function pictureToldAbout(
+  t: Queryable,
+  w: { ownerId: string; conversationId: string; agentId: string },
+  about: { askedSeq: number; status: "vault" | "no_points" },
+): Promise<boolean> {
+  const { rowCount } = await t.query(
+    `select 1 from whispers w
+      where w.owner_id = $1 and w.conversation_id = $2 and w.agent_id = $3 and w.kind = 'picture'
+        and w.body -> 'detail' ->> 'askedSeq' = $4::text and w.body -> 'detail' ->> 'status' = $5
+      limit 1`,
+    [w.ownerId, w.conversationId, w.agentId, about.askedSeq, about.status],
   );
   return rowCount !== 0;
 }

@@ -120,6 +120,18 @@ describe("account.grant (发放点数)", () => {
     for (const r of await audit()) expect(r).toMatchObject({ target_ids: [], reason_category: null, case_ref: null, fields: {} });
   });
 
+  it("refuses a person an operator disabled (停用账号) with §3's sentence, the ceiling untouched; after a restore the same grant goes through", async () => {
+    const { o } = await ready(1000);
+    const mika = await makePerson(db, "mika_off");
+    await db.query("update principals set disabled_at = now() where id = $1", [mika.id]);
+    expect(await send(o, "account.grant", body({ principalId: mika.id, points: "5" }))).toMatchObject({ status: 409, json: { error: "account_disabled", message: "这个账号已停用，不能发放" } });
+    expect(await ledger(mika.id)).toEqual([]);
+    expect(await issued()).toBe("0");
+    expect((await audit()).at(-1)).toMatchObject({ outcome: "account_disabled", target_ids: [], fields: {} });
+    await db.query("update principals set disabled_at = null where id = $1", [mika.id]);
+    expect((await send(o, "account.grant", body({ principalId: mika.id, points: "5" }))).status).toBe(200);
+  });
+
   it("grants: one ledger entry naming its audit row; §3's receipt; the audit's declared fields; the ceiling charged, and past it refused with what is left", async () => {
     const { o } = await ready(1000);
     const mika = await makePerson(db, "mika_paid");

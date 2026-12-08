@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { ERRAND_LINES } from "../src/conversations/system.ts";
 import type { Built } from "../src/errands/basis.ts";
 import type { Db } from "../src/db.ts";
-import { addAsksYou, addTargetLine, bumpCard, cardPushKey, closeOpenedErrand, deliver, deliverPending, errandWireOf, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
+import { addAsksYou, addTargetLine, bumpCard, cardPushKey, closeOpenedErrand, deliver, deliverPending, errandWireOf, isEndingLine, markCardPush, ownerCardOf, type DeliverDeps } from "../src/errands/deliver.ts";
 import { addDelivery, addReport, claimTurn, endErrand, oweFinal, queueSummary, readErrand } from "../src/errands/store.ts";
 import { exactTs } from "../src/memory/write.ts";
 import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageRow, type StoredMessage } from "../src/messages/model.ts";
@@ -273,6 +273,23 @@ describe("fix round 1, finding 1: a closing line waits for its side's final or i
     await db.tx((t) => addReport(t, { errandId: e, side: "target", kind: "final", text: "Y 的总结", byObligation: true }));
     await deliver(deps(LIFTED), e);
     expect(await shown(s.bOwn)).toEqual(["report", "ended_b"]);
+  });
+
+  test("an operator's ending (停用账号, B34 review B10): 「这次托办已被管理员结束。」 waits for each side's final too, and follows it", async () => {
+    const s = await delivered();
+    const e = s.errand.id;
+    // (Its closing is part of the ending once built, as End's: both finals owed, both owners' `ended_operator`.)
+    await db.tx((t) => endErrand(t, e, "unavailable", { cause: "operator", side: "initiator", built: LIFTED }));
+    expect((await db.query("select side from errand_owed where errand_id = $1 and kind = 'final' order by side", [e])).rows).toEqual([{ side: "initiator" }, { side: "target" }]);
+    await deliver(deps(LIFTED), e);
+    expect(await shown(s.own)).toEqual([]);
+    expect(await shown(s.bOwn)).toEqual([]);
+    await db.tx((t) => addReport(t, { errandId: e, side: "target", kind: "final", text: "Y 的总结", byObligation: true }));
+    await deliver(deps(LIFTED), e);
+    expect(await shown(s.bOwn)).toEqual(["report", "ended_operator"]);
+    expect(await shown(s.own)).toEqual([]);
+    // And it is an ending, counted as the others are.
+    expect(isEndingLine("ended_operator")).toBe(true);
   });
 
   test("a refused final releases its side's line; a final that is neither owed nor running holds nothing", async () => {

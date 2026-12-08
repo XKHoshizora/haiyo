@@ -159,6 +159,21 @@ const offer = (clock: Clock, n: number, o: { attempt?: number; generation?: numb
 });
 
 describe("the client", () => {
+  it("EXT-27: a FIRST socket that never says hello or ready is given up after the local cancel's 30 s and replaced — never waited on for good", async () => {
+    const { client, links, clock, events } = setup();
+    await client.start();
+    assert.equal(links.length, 1);
+    clock.advance(29_000);
+    assert.equal(links[0]!.closed, false);
+    clock.advance(2_000);
+    assert.equal(links[0]!.closed, true, "given up");
+    assert.ok(events.some((e) => e.type === "socket_given_up"));
+    clock.advance(2_000);
+    await tick();
+    assert.equal(links.length, 2, "replaced");
+    client.stop();
+  });
+
   it("authenticates by signing the hello's nonce, then heartbeats at once (no runs)", async () => {
     const { client, links, clock } = setup();
     await client.start();

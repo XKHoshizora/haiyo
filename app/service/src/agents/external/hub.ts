@@ -10,11 +10,12 @@ import type { DbAgentPort } from "../port-impl.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { microToUsd, othersBudgetMicro, usdToMicro } from "../../metering/others.ts";
 import { asksOf, incomingErrands, launchBillingOf, othersErrands, type WaitingNotice, type WithExternal } from "./authority.ts";
-import { CHECK_FAILURES, CLOSE_REVOKED, type CancelReason, type HubControl, type IssueToken, type LaunchReport, type RenderRun, type RunOfferFrame } from "./contracts.ts";
+import { CHECK_FAILURES, CLOSE_REVOKED, CLOSE_TRY_LATER, type CancelReason, type HubControl, type IssueToken, type LaunchReport, type RenderRun, type RunOfferFrame } from "./contracts.ts";
 import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, type Product } from "./kind.ts";
 import { AGENT_ERROR, CAPPED, DEADLINES, KEY_REFUSED, leaveAsWaiting, postSecondsOf, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
 import { issueRunToken } from "./tokens.ts";
+import { runPartyDisabledSql } from "../../principals/active.ts";
 import { project, renderEnvelope, waitingPassage, type Rendered } from "./view.ts";
 import { waitingForEnvelope } from "./waiting.ts";
 
@@ -455,6 +456,7 @@ export class ExternalHub implements HubControl {
           where r.offer_id = $1 and r.status = 'queued' and r.producer = 'external' and r.generation = $3
             and xa.connection_id = $2
             and ($4::uuid is null or r.id = $4) and ($5::int is null or r.attempt = $5)
+            and not ${runPartyDisabledSql("r")}
           for update of r`,
         [ref.offerId, s.connectionId, s.generation, ref.runId ?? null, ref.attempt ?? null],
       );
@@ -499,6 +501,7 @@ export class ExternalHub implements HubControl {
             where r.offer_id = $1 and r.status = 'running' and r.producer = 'external' and r.generation = $3
               and xa.connection_id = $2
               and ($4::uuid is null or r.id = $4) and ($5::int is null or r.attempt = $5)
+              and not ${runPartyDisabledSql("r")}
             for update of r`,
           [ref.offerId, s.connectionId, s.generation, ref.runId ?? null, ref.attempt ?? null],
         );
@@ -802,15 +805,58 @@ export class ExternalHub implements HubControl {
     s.close(CLOSE_REVOKED, "revoked");
   }
 
+  /**
+   * 停用账号 (the back office's person disable, B34 review B1; contracts.ts `HubControl.disableOwner`), after its commit: the in-site worker
+   * never holds an external run, so nobody reads the mark the disable wrote on one — each running reply of the person's external Agents (or
+   * asked by them) is told `run.cancel {revoked}` and ended here as an ended access (port-impl.ts `endExternalRun`, under the end's own
+   * locks); then every socket of the person's in this process is detached and closed 1013 (try again later: the client keeps its key —
+   * socket.ts refuses its auth while the person is disabled, and lets it in again after a restore; nothing that was ended resumes). A socket
+   * in another process: its renewals and acceptances are stale from the disable's commit (`heartbeat`, `accept`), its next auth refused.
+   */
+  async disableOwner(ownerId: string): Promise<void> {
+    const { rows } = await this.deps.db.query<{ id: string; agent_id: string; owner_id: string; conversation_id: string; offer_id: string | null; connection_id: string }>(
+      `select r.id, r.agent_id, r.owner_id, r.conversation_id, r.offer_id::text as offer_id, xa.connection_id
+         from agent_runs r join external_agents xa on xa.agent_id = r.agent_id
+        where r.producer = 'external' and r.purpose = 'reply' and r.status = 'running' and (r.owner_id = $1 or r.caller_id = $1)
+        order by r.id`,
+      [ownerId],
+    );
+    for (const r of rows) {
+      // Told first, on its socket here (as `cancel`, read with the run: the socket may be closed below before a later read would find it).
+      if (r.offer_id !== null) this.sessions.get(r.connection_id)?.send({ type: "run.cancel", offerId: r.offer_id, reason: "revoked" satisfies CancelReason });
+      await this.deps.port.endExternalRun({ id: r.id, agentId: r.agent_id, ownerId: r.owner_id, conversationId: r.conversation_id }, { status: "cancelled", error: "access_ended" }, "running");
+    }
+    for (const s of [...this.sessions.values()]) {
+      if (s.ownerId !== ownerId) continue;
+      this.detach(s);
+      s.close(CLOSE_TRY_LATER, "account_disabled");
+    }
+  }
+
   /** One sweep (sweep.ts) — then what may be offered on each socket here. */
   async sweep(): Promise<number> {
     const pass = (async () => {
       const ended = await sweepExternal(this.deps.db, this.deps.port, this.deps.config.external, { log: this.deps.log, cancel: this.cancel });
-      for (const id of [...this.sessions.keys()]) await this.offerQueued(id);
+      await this.offerEach();
       return ended;
     })();
     this.track(pass);
     return pass;
+  }
+
+  /**
+   * What may be offered on each socket here, one connection at a time — EACH ON ITS OWN (security S4-2): a connection whose offer pass
+   * fails is logged as a code and passed over; the connections after it are still offered (one owner's row could otherwise stop every
+   * other owner's runs, pass after pass). Its runs are tried again at the next pass.
+   */
+  private async offerEach(): Promise<void> {
+    for (const id of [...this.sessions.keys()]) {
+      try {
+        await this.offerQueued(id);
+      } catch (err) {
+        this.deps.log.error({ code: "external_offer_pass", pg: (err as { code?: string }).code }, "external hub: one connection's offers failed; the others were offered");
+      }
+    }
   }
 
   /** What `idle` waits for: the sweeps and wake passes under way. */
@@ -839,7 +885,7 @@ export class ExternalHub implements HubControl {
       try {
         do {
           this.wakeAgain = false;
-          for (const id of [...this.sessions.keys()]) await this.offerQueued(id);
+          await this.offerEach();
         } while (this.wakeAgain && !this.stopped);
       } catch (err) {
         this.deps.log.error({ code: "external_wake", pg: (err as { code?: string }).code }, "external hub: an offer after a queued run failed; the sweep offers it");

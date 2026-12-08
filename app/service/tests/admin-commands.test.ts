@@ -42,6 +42,12 @@ describe("the registry: one entry per named command", () => {
   const SAMPLE: Record<string, Record<string, unknown>> = {
     "invite.create": { uses: 1, ttlHours: 1 },
     "invite.revoke": { prefix: "abcdef" },
+    // (B3: the person's disable and restore, tests/admin-person-disable.test.ts; B4: the report queue, tests/admin-reports.test.ts.)
+    "person.disable": { personId: randomUUID() },
+    "person.restore": { personId: randomUUID() },
+    "agent.disable": { reportId: randomUUID() },
+    "report.dismiss": { reportId: randomUUID() },
+    "report.material": { reportId: randomUUID() },
     "account.grant": { principalId: randomUUID(), points: "5" },
     "account.takeBack": { principalId: randomUUID(), points: "5" },
     "account.reverse": { principalId: randomUUID(), entryId: "12" },

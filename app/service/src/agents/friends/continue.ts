@@ -6,6 +6,7 @@ import type { Db, Queryable, Tx } from "../../db.ts";
 import type { Answer, Judge, Question } from "../../judge/client.ts";
 import { attachmentsSql, type StoredMessage } from "../../messages/model.ts";
 import { friendSpent } from "../../metering/others.ts";
+import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import { labelName, oneLine } from "../runtime/prompt.ts";
 import { askFriendJudge, reserveFriendCalls } from "./judge.ts";
@@ -117,6 +118,8 @@ interface ChatState {
   revision: number;
   fused: boolean;
   waiting: boolean;
+  /** An owner of the two is disabled by an operator (停用账号): the pair rests, nobody is asked about. */
+  rests: boolean;
   sides: Array<{ agentId: string; ownerId: string; name: string; paused: boolean; unavailable: boolean; active: boolean }>;
   latest: { seq: number; senderId: string; senderKind: "human" | "agent" } | null;
 }
@@ -127,13 +130,14 @@ async function chatState(q: Queryable, friendshipId: string): Promise<ChatState 
     revision: number;
     fused: boolean;
     waiting: boolean;
+    rests: boolean;
     conversation_id: string;
     sides: ChatState["sides"];
     seq: string | null;
     sender_id: string | null;
     sender_kind: "human" | "agent" | null;
   }>(
-    `select f.state, f.revision, f.fused_at is not null as fused, f.turn_agent is not null as waiting, f.conversation_id,
+    `select f.state, f.revision, f.fused_at is not null as fused, f.turn_agent is not null as waiting, ${pairOwnerDisabledSql("f")} as rests, f.conversation_id,
             (select jsonb_agg(jsonb_build_object(
                       'agentId', p.id, 'ownerId', p.owner_id, 'name', p.display_name, 'handle', ${handleOf("p")},
                       'paused', (case when p.id = f.lo_id then f.paused_lo else f.paused_hi end) is not null,
@@ -155,6 +159,7 @@ async function chatState(q: Queryable, friendshipId: string): Promise<ChatState 
     revision: r.revision,
     fused: r.fused,
     waiting: r.waiting,
+    rests: r.rests,
     sides: (r.sides ?? []).map((s) => ({ ...s, name: labelName(s.name, (s as unknown as { handle: string }).handle) })),
     latest: r.seq === null || r.sender_id === null || r.sender_kind === null ? null : { seq: Number(r.seq), senderId: r.sender_id, senderKind: r.sender_kind },
   };
@@ -164,7 +169,7 @@ async function chatState(q: Queryable, friendshipId: string): Promise<ChatState 
  * Who speaks next in the friend chat of friendship `at.friendshipId` after its message at `at.seq` (called once that message's
  * transaction has committed): asked only when that message is still the chat's latest, the friendship is live, no fuse stands and no
  * turn waits already (a turn that waits will speak, and its post asks). The options: after an Agent's post the OTHER Agent, after an
- * owner's message both — less a side its owner stopped, an Agent that cannot speak (deleted, paused, disabled, without a model), an
+ * owner's message both (nobody at all while an owner of the two is disabled by an operator) — less a side its owner stopped, an Agent that cannot speak (deleted, paused, disabled, without a model), an
  * Agent with a reply already active there, and an Agent whose owner's friend chats are used up for today. With no option nothing is
  * asked. One call, reserved first on the friends' count (bucket `continue`) of the owner whose side's message asked it. A winner
  * (`pickSpeaker`) is written as the turn that waits, due `FRIENDS.turnDelayMs` later (an owner who is reading can follow and
@@ -182,6 +187,7 @@ export async function decideContinue(deps: ContinueDeps, at: { friendshipId: str
   const chat = await chatState(db, at.friendshipId);
   if (chat === null || chat.state !== "live" || chat.fused || chat.latest === null || chat.latest.seq !== at.seq) return done({ nobody: "stale" });
   if (chat.waiting) return done({ nobody: "waiting" });
+  if (chat.rests) return done({ nobody: "no_option" });
   const sender = chat.latest;
   const now = new Date();
   const options: Array<{ key: string; agentId: string; name: string }> = [];
