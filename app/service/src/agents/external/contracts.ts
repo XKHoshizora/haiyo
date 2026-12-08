@@ -199,6 +199,12 @@ export interface RunCancelFrame {
 }
 /** Close codes this pass adds to socket.ts `CONNECTOR_CLOSE`: `revoked` shares 4401 (the connection is no longer one), `shutdown` is 1001. */
 export const CLOSE_REVOKED = 4401;
+/**
+ * `ws`'s code for "try again later": what a connector socket gets while the site's switch is off, or while its owner is disabled by an
+ * operator. Here, not in socket.ts: the hub closes with it too (`disableOwner`), and socket.ts reads the hub's `SLOTS` as it loads — a
+ * value the hub took from socket.ts would close an import cycle.
+ */
+export const CLOSE_TRY_LATER = 1013;
 
 // ───────── the hub's adapters and control (H1 implements them in hub.ts; X2's wire.ts passes and exposes them)
 

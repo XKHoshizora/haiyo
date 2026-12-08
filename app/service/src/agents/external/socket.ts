@@ -4,7 +4,7 @@ import type { WebSocket } from "ws";
 import { z } from "zod";
 import type { Db, Queryable } from "../../db.ts";
 import { disabledSql } from "../../principals/active.ts";
-import { SEEN_BILLINGS } from "./contracts.ts";
+import { CLOSE_TRY_LATER, SEEN_BILLINGS } from "./contracts.ts";
 import { SLOTS, type ExternalHub, type Session } from "./hub.ts";
 
 /**
@@ -222,8 +222,7 @@ export const CLOSE_POLICY = 1008;
 
 /** The lowest connector version this site serves (`hello.minVersion`): the first one, haiyo-connect 1.2.0 (app/connector). */
 export const CONNECTOR_MIN_VERSION = "1.2.0";
-/** `ws`'s code for "try again later": what a connector socket gets while the site's switch is off. */
-export const CLOSE_TRY_LATER = 1013;
+export { CLOSE_TRY_LATER };
 
 /** The part of a socket this handler uses (`ws`'s `WebSocket`). */
 type Socket = Pick<WebSocket, "send" | "close" | "terminate" | "on" | "protocol" | "readyState" | "OPEN">;
@@ -271,8 +270,8 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps,
     const a = auth.data;
     if (!versionAtLeast(a.version, deps.minVersion)) return void socket.close(CONNECTOR_CLOSE.upgradeRequired, "version");
     const found = await db.query<{ public_key: string | null; generation: string; owner_disabled: boolean }>(
-      `select xc.public_key, xc.generation::text as generation, ${disabledSql("xc.owner_id")} as owner_disabled
-         from external_connections xc where xc.id = $1 and xc.kind in ('connector', 'plugin') and xc.revoked_at is null`,
+      `select public_key, generation::text as generation, ${disabledSql("external_connections.owner_id")} as owner_disabled
+         from external_connections where id = $1 and kind in ('connector', 'plugin') and revoked_at is null`,
       [a.connectionId],
     );
     const c = found.rows[0];
