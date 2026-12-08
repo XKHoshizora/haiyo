@@ -257,6 +257,32 @@ describe("person.disable (release gate 5: disabling stops active work in every l
   }, 120_000);
 });
 
+describe("person.disable and a reply settling meanwhile (B34 review B8)", () => {
+  it("a reply holding its Agent's lock that then takes its usage row's key-share lock on the owner finishes, and the disable then goes through: no deadlock", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const hasLock = new Promise<void>((r) => (locked = r));
+    // The settling reply: its Agent's row (as runs.ts / port-impl.ts hold it), then the owner's row as usage_records' foreign key takes it.
+    const settling = db.tx(async (t) => {
+      await t.query("select 1 from agents where principal_id = $1 for update", [w.x.id]);
+      locked();
+      await gate;
+      await t.query("select 1 from principals where id = $1 for key share", [w.p.id]);
+      return "settled";
+    });
+    await hasLock;
+    const disabling = proven(owner, "person.disable", { personId: w.p.id });
+    // The disable has the person's row and waits for the Agent's.
+    await until(async () => (await db.query("select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query like '%for update of a%'")).rows[0].n > 0);
+    release();
+    expect(await settling).toBe("settled");
+    expect((await disabling).status).toBe(200);
+  }, 120_000);
+});
+
 describe("person.restore", () => {
   it("lifts the person's disable alone: they sign in again and their Agent is reachable; an Agent's own ban stays, and nothing that was ended resumes", async () => {
     const owner = await enrolledOwner(app, db);

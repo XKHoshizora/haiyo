@@ -27,12 +27,16 @@ type PersonInput = z.infer<typeof PERSON>;
 /** A disable is a decision about a person, never a top-up's reasons (§2g): a test, or anything else, with a case reference. */
 const REASONS = ["test", "other"] as const;
 
-/** The person's row, locked (`for update` of `principals`): 404 `not_found` for no principal, 400 `not_a_person` for an Agent. */
+/**
+ * The person's row, locked `for no key update` of `principals` (the disable changes no key; B34 review B8): a reply settling under one of
+ * their Agents' locks still takes its usage row's key-share lock on this row, so it finishes and the disable then takes that Agent — `for
+ * update` would wait on each other for good. 404 `not_found` for no principal, 400 `not_a_person` for an Agent.
+ */
 async function lockPerson(t: Tx, personId: string): Promise<{ id: string; disabled: boolean; email: string | null }> {
   const { rows } = await t.query<{ id: string; kind: string; disabled: boolean; email: string | null }>(
     `select p.id, p.kind, p.disabled_at is not null as disabled, u.email
        from principals p left join public."user" u on u.id = p.auth_user_id
-      where p.id = $1 for update of p`,
+      where p.id = $1 for no key update of p`,
     [personId],
   );
   const row = rows[0];

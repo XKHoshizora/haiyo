@@ -482,13 +482,20 @@ export async function stopPersonWork(
     out.idle!.push(...(e.idle ?? []));
   };
   if (config === undefined || config.errands.enabled) {
-    const live = await t.query<{ id: string; owner_id: string; person: boolean }>(
-      `select id, owner_id, target_kind = 'person' as person from errands
-        where state in ('drafting', 'holding', 'open') and (owner_id = $1 or target_owner_id = $1)
-        order by id for update`,
-      [personId],
+    // ONE pass, one id order (B34 review B8): the live errands AND every older one an Agent of theirs still owes a report on or runs for —
+    // a superset of what each Agent's `interruptRuns` locks below, so nothing there takes an errand lock after a higher one taken here (a
+    // peer worker locks a thread's errands in id order too).
+    const live = await t.query<{ id: string; owner_id: string; person: boolean; live: boolean }>(
+      `select e.id, e.owner_id, e.target_kind = 'person' as person, e.state in ('drafting', 'holding', 'open') as live from errands e
+        where (e.state in ('drafting', 'holding', 'open') and (e.owner_id = $1 or e.target_owner_id = $1))
+           or (e.state in ('done', 'ended') and (e.initiator_id = any($2::uuid[]) or e.target_id = any($2::uuid[]))
+               and (exists (select 1 from errand_owed o where o.errand_id = e.id and o.refused_at is null)
+                    or exists (select 1 from agent_runs x where x.errand_id = e.id and x.status in ('queued', 'running'))))
+        order by e.id for update of e`,
+      [personId, agents],
     );
     for (const e of live.rows) {
+      if (!e.live) continue;
       const how = { reason: "unavailable" as const, cause: "operator" as const, side: e.owner_id === personId ? ("initiator" as const) : ("target" as const) };
       const ended = e.person ? await haltPerson(t, e.id, how) : await endOrHalt(t, e.id, how.reason, { cause: how.cause, side: how.side }, reportsBuilt(built));
       take(ended);
