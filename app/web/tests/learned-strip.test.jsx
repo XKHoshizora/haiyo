@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+// 最近学到的 at the top of an Agent's 记忆宫殿 tab (docs/design/2026-12-08-knows-you-better.md, T0.1): what the Agent really learned
+// lately, each with 撤销 (the whole change that wrote it) or only 删除, in the Agent's name; nothing drawn while there is nothing.
+import "./markdown-ready.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { AG1, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, apiError, syncOf } from "./fixtures.js";
+import { click, flush, inMain, installBrowser, openApp } from "./harness.jsx";
+
+beforeEach(() => installBrowser());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const rail = (name) => within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name });
+const AGENT = agentOf(AG1, { model: { source: "site", id: "free-1" } });
+const at = (day) => new Date(2026, 10, day, 12, 0).toISOString();
+const item = (noteId, text, fields = {}) => ({ kind: "owner", noteId, text, vault: false, how: "add", at: at(12), changeId: "c1", ...fields });
+
+/** A fake service: the Agent's room (empty) and its learned list, which 撤销 and 删除 change as the real one would. */
+function service(items, over = {}) {
+  const s = { items: [...items] };
+  s.api = {
+    getModels: vi.fn(async () => MODELS),
+    listProviders: vi.fn(async () => ({ providers: [] })),
+    listAgents: vi.fn(() => new Promise(() => {})),
+    getAgentMemory: vi.fn(async () => ({ notes: [], used: 0, limit: 100, hearsay: [], hearsayUsed: 0, hearsayLimit: 60, fits: true })),
+    getAgentLearned: vi.fn(async () => ({ items: structuredClone(s.items), week: s.items.filter((i) => i.how !== "replace").length, keepDays: 30 })),
+    undoMemoryChange: vi.fn(async (_agent, changeId) => {
+      s.items = s.items.filter((i) => i.changeId !== changeId);
+      return { status: "undone" };
+    }),
+    deleteMemoryNote: vi.fn(async (id) => {
+      s.items = s.items.filter((i) => i.noteId !== id);
+      return null;
+    }),
+    deleteAgentMemoryNote: vi.fn(async (_agent, id) => {
+      s.items = s.items.filter((i) => i.noteId !== id);
+      return null;
+    }),
+    ...over,
+  };
+  return s;
+}
+
+async function openPalace(svc) {
+  const principals = [...PRINCIPALS, agentPrincipal(AGENT.id, AGENT.handle, AGENT.name)];
+  const sync = () => syncOf([agentConv(AGENT.conversationId, AGENT.id, { agent: { paused: false, deleted: false } })], [], principals);
+  await openApp({ sync, api: svc.api, handlers: { agents: () => ({ agents: [AGENT] }), agent: () => AGENT, models: () => MODELS } });
+  fireEvent.click(rail(/^Agent/));
+  await flush();
+  await click(screen.getByText("小助手", { selector: ".list-col .row-name" }));
+  await click(inMain().getByRole("tab", { name: "记忆宫殿" }));
+}
+const strip = () => document.querySelector('section[aria-label="小助手最近学到的"]');
+const rows = () => [...strip().querySelectorAll("li.memory-row")];
+const rowWith = (text) => rows().find((li) => li.textContent.includes(text));
+
+describe("最近学到的", () => {
+  it("is not drawn while the Agent learned nothing lately", async () => {
+    const svc = service([]);
+    await openPalace(svc);
+    expect(svc.api.getAgentLearned).toHaveBeenCalledWith(AG1);
+    expect(strip()).toBeNull();
+    expect(document.querySelector('section[aria-label="小助手自己的笔记"]')).toBeTruthy();
+  });
+
+  it("lists what was learned in the Agent's name, above its notes: the note as it reads now, how it came, the week's count, and what can be taken back", async () => {
+    await openPalace(service([item("n1", "不吃香菜"), item("n2", "住在杭州", { how: "replace", changeId: "c2" }), item("n3", "回答要短", { kind: "self", how: "manual", changeId: null, vault: true })]));
+    expect(strip().querySelector("h3").textContent).toBe("小助手最近学到的");
+    expect(strip().querySelector(".memory-head .muted").textContent).toBe("这周新记下 2 条");
+    expect(rows().map((r) => r.querySelector(".memory-text").textContent)).toEqual(["不吃香菜", "住在杭州", "回答要短"]);
+    expect(rowWith("不吃香菜").querySelector(".memory-source").textContent).toBe("11月12日新记下");
+    expect(rowWith("住在杭州").querySelector(".memory-source").textContent).toBe("11月12日改过");
+    expect(rowWith("回答要短").querySelector(".memory-source").textContent).toBe("11月12日你加的在保险箱里");
+    // What I typed has no change to undo: it can only be deleted.
+    expect(within(rowWith("回答要短")).queryByRole("button", { name: /撤销/ })).toBeNull();
+    expect(within(rowWith("回答要短")).getByRole("button", { name: "删除" })).toBeTruthy();
+    expect(strip().textContent).toContain("这里只列最近 30 天的。更早记下的在下面，可以改或删除，不能撤销了。");
+    expect(strip().textContent).not.toContain("它");
+    // Above the Agent's own notes.
+    const sections = [...document.querySelectorAll(".main-col section.memory-room")].map((s) => s.getAttribute("aria-label"));
+    expect(sections.indexOf("小助手最近学到的")).toBeLessThan(sections.indexOf("小助手自己的笔记"));
+  });
+
+  it("撤销 takes back the change (saying so when it wrote more than one note), and the list is read again", async () => {
+    const svc = service([item("n1", "不吃香菜"), item("n2", "养了一只猫"), item("n3", "住在杭州", { changeId: "c2" })]);
+    await openPalace(svc);
+    expect(within(rowWith("住在杭州")).getByRole("button", { name: "撤销" })).toBeTruthy();
+    await click(within(rowWith("不吃香菜")).getByRole("button", { name: "撤销这次记下的 2 条" }));
+    expect(svc.api.undoMemoryChange).toHaveBeenCalledWith(AG1, "c1");
+    expect(rows().map((r) => r.querySelector(".memory-text").textContent)).toEqual(["住在杭州"]);
+  });
+
+  it("删除 forgets the note in its own room (关于我 for a note about me, the Agent's for its own), in two steps", async () => {
+    const svc = service([item("n1", "不吃香菜"), item("n2", "回答要短", { kind: "self", changeId: "c2" })]);
+    await openPalace(svc);
+    await click(within(rowWith("不吃香菜")).getByRole("button", { name: "删除" }));
+    expect(svc.api.deleteMemoryNote).not.toHaveBeenCalled();
+    await click(within(rowWith("不吃香菜")).getByRole("button", { name: "确定删除" }));
+    expect(svc.api.deleteMemoryNote).toHaveBeenCalledWith("n1");
+    await click(within(rowWith("回答要短")).getByRole("button", { name: "删除" }));
+    await click(within(rowWith("回答要短")).getByRole("button", { name: "确定删除" }));
+    expect(svc.api.deleteAgentMemoryNote).toHaveBeenCalledWith(AG1, "n2");
+    expect(strip()).toBeNull();
+  });
+
+  it("a 撤销 the service refuses says why on the row, and the list is read again", async () => {
+    const svc = service([item("n1", "不吃香菜")], { undoMemoryChange: vi.fn(async () => { throw apiError(409, "stale_change"); }) });
+    await openPalace(svc);
+    const reads = svc.api.getAgentLearned.mock.calls.length;
+    await click(within(rowWith("不吃香菜")).getByRole("button", { name: "撤销" }));
+    expect(within(rowWith("不吃香菜")).getByRole("alert").textContent).not.toBe("");
+    expect(svc.api.getAgentLearned.mock.calls.length).toBeGreaterThan(reads);
+  });
+});
