@@ -37,8 +37,9 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * external Agents' asks, 留言, billing, records, hub, disclosures, each run's processor, their pairing claims and test turn, and a
  * connection's failed self-check; 109, the look's descriptions written again; 110, Claude Code on a subscription in the full form; 111,
  * Claude Code on a key: a refused key kept and each run's reported cost; 112, a picture asked for again; 113 to 116, Agent friends,
- * their guard and the back office's money and ledger; 117, the fresh accounting day's once-a-date mark; and 118, the back office's
- * disabled people, incident switches and erasure list, whose Down refuses while any of them holds an operator's decision);
+ * their guard and the back office's money and ledger; 117, the fresh accounting day's once-a-date mark; 118, the back office's
+ * disabled people, incident switches and erasure list, whose Down refuses while any of them holds an operator's decision; and 119,
+ * what an owner is shown of their Agent learning);
  * for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
@@ -123,8 +124,13 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "116's Down drops the tables operator_link_requests (every personal-account link not yet confirmed; confirmed links stay in operators) and admin_ledger_cutover (where the reconciliation starts looking for manual entries without their audit row), the person page's index of audit rows by target, and the columns balance_ledger.audit_id and reverses_id: every reversal entry (reason reverse, 撤销这笔) becomes an adjust entry of the same amount — the sums, so every balance, stay as they are; which entry it reversed stays in its audit row's reversesId — and the manual entries lose the id of their audit row. No balance changes. It must be undone before 115.",
   "117_accounting_fresh_days":
     "117's Down drops the table accounting_fresh_days: which accounting dates the operator's accounting:fresh-day started afresh (with the zone it ran under and how many counter rows went) is lost, so the command may run again on a date it already ran on and forgive again what was spent since. No other row changes. It must be undone before 116.",
+<<<<<<< HEAD
   "118_admin_disable":
     "118's Down REFUSES, saying how many and changing nothing, while a person is disabled (principals.disabled_at: dropping it would let them sign in and their Agents answer again — restore them first), an errand was ended by an operator (errands.end_cause operator: the check before 118 cannot hold it), the erasure list holds an id (erasures: a restore could no longer be cleaned — keep the list elsewhere first) or an incident switch is on (site_switches: a pause or the banner — clear them first). Otherwise it drops principals.disabled_at, the tables site_switches and erasures, the index usage_records_created_at, and puts the end-cause check without operator back. No other row changes. It must be undone before 117.",
+=======
+  "119_learned":
+    "119's Down drops the tables note_uses (every 用上了 mark: which reply first used which newly learned note), lesson_digests and lesson_digest_items (every week's note of what an Agent learned, and the notes each listed) and the column agents.learned_digest (which Agents were told 以后不用说). No note, message or memory change is touched.",
+>>>>>>> lane/kyb0
 };
 
 /**

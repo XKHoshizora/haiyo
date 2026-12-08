@@ -74,6 +74,11 @@ export type SystemEvent =
    * In the Agent's own conversation, for its owner only (ring 1a): a sentence of the persona `personaVersion` looks like a fact
    * about the owner or someone else; the owner may move it to what the Agent knows about them. Answerable until `expiresAt`.
    */
+  /**
+   * In an Agent's own conversation, for its owner only: the Agent's few words about what it learned this week (memory/digest.ts), said
+   * after its reply the next time its owner talks to it. Only the id is stored: the words and the notes are read when the notice is.
+   */
+  | { event: "learned_week"; actorId: string; digestId: string }
   | { event: "persona_fact"; actorId: string; agentId: string; sentence: string; personaVersion: number; expiresAt: string }
   /** Errands (托办; nothing posts these until the errands lanes land): in A's own conversation, A's card of errand `errandId` (actor X). */
   | { event: "errand"; actorId: string; errandId: string }
@@ -709,6 +714,13 @@ const wireShape = {
    * merged, vaulted or deleted since: an old message never shows a later text).
    */
   shownNotes: z.array(z.object({ kind: z.enum(["owner", "self"]), id: z.string(), text: z.string().nullable() })).optional(),
+  /**
+   * 用上了 (越用越懂你 T0.3): an Agent's reply in its OWN conversation with its owner, to that owner only, and only with
+   * `MEMORY.learn.used` "on" — the newly learned notes this reply was the first to use (`note_uses`: a review said so and the program
+   * proved the reply's run carried the note), each with its text as it reads now. Absent for everyone else, everywhere else, and when
+   * there is none. The mark appears after a review, some minutes after the reply.
+   */
+  usedNotes: z.array(z.object({ kind: z.enum(["owner", "self"]), id: z.string(), text: z.string() })).optional(),
   /**
    * An Agent's reply: its citations, kept beside its text (messages/lookups.ts `Cite`; the text holds none) — where each
    * stands in `text` (UTF-16 code units, ascending), whether it cites a message or a file, and the message it points to

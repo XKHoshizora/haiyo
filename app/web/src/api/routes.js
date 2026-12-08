@@ -218,7 +218,9 @@ export const patchMemoryNote = (noteId, patch) => request("PATCH", `/api/memory/
 export const deleteMemoryNote = (noteId) => request("DELETE", `/api/memory/notes/${seg(noteId)}`);
 /** → {notes, used, limit, hearsay: [{id, text, speakerName, speakerHandle: string | null, group: {id, title} | null, saidAt}], hearsayUsed, hearsayLimit} */
 export const getAgentMemory = (agentId) => request("GET", `/api/agents/${seg(agentId)}/memory`);
-export const addAgentMemoryNote = (agentId, body) => request("POST", `/api/agents/${seg(agentId)}/memory/notes`, body);
+/** 最近学到的 → {items: [{kind, noteId, text, vault, how: "add" | "replace" | "manual", at, changeId: string | null}], week, keepDays} */
+export const getAgentLearned = (agentId) => request("GET", `/api/agents/${seg(agentId)}/learned`);
+export const addAgentMemoryNote =(agentId, body) => request("POST", `/api/agents/${seg(agentId)}/memory/notes`, body);
 export const patchAgentMemoryNote = (agentId, noteId, patch) => request("PATCH", `/api/agents/${seg(agentId)}/memory/notes/${seg(noteId)}`, patch);
 export const deleteAgentMemoryNote = (agentId, noteId) => request("DELETE", `/api/agents/${seg(agentId)}/memory/notes/${seg(noteId)}`);
 export const deleteHearsay = (agentId, hearsayId) => request("DELETE", `/api/agents/${seg(agentId)}/memory/hearsay/${seg(hearsayId)}`);

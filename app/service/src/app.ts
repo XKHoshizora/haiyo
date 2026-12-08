@@ -34,6 +34,7 @@ import { runSummary } from "./agents/summary/job.ts";
 import { createLookWriter, type LookWriter } from "./agents/look-writer.ts";
 import { listenLookChanges } from "./agents/look-signal.ts";
 import pg from "pg";
+import { runDigestJob } from "./memory/digest.ts";
 import { runDreamJob } from "./memory/dream.ts";
 import { runCatchUp } from "./memory/catchup.ts";
 import { runFlags } from "./memory/hearsay.ts";
@@ -822,6 +823,10 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
                   return runCatchUp(pipeline, job, ctx);
                 case "summary":
                   return runSummary(pipeline, job, ctx);
+                case "digest_sweep":
+                case "digest":
+                case "digest_deliver":
+                  return runDigestJob(pipeline, job, ctx);
                 default:
                   return runDreamJob(pipeline, job, ctx);
               }

@@ -17,6 +17,7 @@ import { socialOn } from "../state/social.js";
 import { refusalText, settled, useAction } from "./useAction.js";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
 import { MemoryHearsay } from "./MemoryHearsay.jsx";
+import { LearnedStrip } from "./LearnedStrip.jsx";
 import { AgentOthersTab } from "./AgentOthers.jsx";
 import { CONNECT_COPY, CONNECT_FORGET_COMMAND, CONNECT_ROUTES, PairingStep, RestartLine } from "./ConnectAgent.jsx";
 import { AgentLook } from "./LookPicture.jsx";
@@ -703,6 +704,7 @@ function AgentMemory({ agent }) {
   if (!room) return failure ? <p className="field-msg" role="alert">{failure}</p> : <p className="muted">正在读取…</p>;
   return (
     <>
+      <LearnedStrip agent={agent} memory={memory} />
       <MemoryRoom agentId={agent.id} agentName={agent.name} title={`${agent.name}自己的笔记`} memory={memory} />
       {room.hearsay && <MemoryHearsay agentId={agent.id} agentName={agent.name} memory={memory} />}
     </>

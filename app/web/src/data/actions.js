@@ -1524,6 +1524,22 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
 
     // ───────── the memory palace. `agentId` null is 关于我 (mine, shared by my Agents); an Agent's id is its own room. The rooms
     // are not held in the model: the page that shows one reads it when it opens and again after every write.
+    /**
+     * 最近学到的 of my Agent (`GET /api/agents/:id/learned`) → value `{items, week, keepDays}`: what it really learned lately (a review's
+     * adds and corrections whose note is still there, and what I typed), or null when the answer was not that.
+     */
+    loadLearned: (agentId) =>
+      attempt(() => api.getAgentLearned(agentId), {
+        map: (answer) =>
+          Array.isArray(answer?.items)
+            ? {
+                items: answer.items.filter((i) => typeof i?.noteId === "string" && typeof i.text === "string" && (i.kind === "owner" || i.kind === "self")),
+                week: Number(answer.week) || 0,
+                keepDays: Number(answer.keepDays) || 30,
+              }
+            : null,
+        text: commonErrorText,
+      }),
     /** → value: the room (`memoryRoomOf`), or null when the answer was not one. */
     loadMemoryRoom: (agentId) =>
       attempt(() => (agentId ? api.getAgentMemory(agentId) : api.listMemoryNotes()), { map: memoryRoomOf, text: commonErrorText }),

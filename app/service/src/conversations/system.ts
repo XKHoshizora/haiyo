@@ -280,6 +280,9 @@ async function renderNoticeDetail(
     // Only a title: what changed travels in the event, to the owner's client alone (messages/read.ts).
     case "memory_changed":
       return { text: "记忆已更新" };
+    // Only a title too: the week's words and notes are fetched when it is read, for the owner alone (memory/digest.ts).
+    case "learned_week":
+      return { text: "这周记下的" };
     case "agents_halted":
       return { text: `${n(e.actorId)} 让 Agent 停止了接话` };
     case "agent_chain_paused":
