@@ -786,6 +786,18 @@ checkpoint, receipt and security-log row is then gone for good:
 `node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
 before 091.
 
+**Migration 113 (the back office's disable, incident switches and erasure list: `113_admin_disable.sql`).** It adds
+`principals.disabled_at` (a person an operator disabled, 停用账号: a person's row only — an Agent keeps its own
+`agents.disabled_at`, and restoring a person never lifts it), the one-row `site_switches` (registration paused, the site's paid
+work paused, a banner of at most 280 characters; a missing row reads as everything off), `erasures` (the ids of people erased,
+re-applied after a restore: ids only, no foreign key), the end cause `operator` on `errands` (an errand an operator ended,
+`ended_by` null), and the index `usage_records_created_at` for the spend view (`tests/migration-113-admin-disable.test.ts`). It
+reads nothing the old code writes, so it needs no stop of its own. Its Down **refuses**, saying which and how many and
+changing nothing, while a person is disabled, an errand was ended by an operator, the erasure list holds an id or a switch is
+on; otherwise it drops all five:
+`node dist/cli.js migrate:down --name 113_admin_disable --i-understand-this-deletes-data --in-production`. It must be undone
+before 112.
+
 **Migration 097 (a person card has one life: `097_person_card_one_life.sql`; docs/design/2026-12-08-person-card-one-life.md
 §8).** It comes after 093–096 of the lanes that merge before it. **Deploy it with the instance and its workers stopped**: it
 rewrites rows the old code counts, settles and reopens. Errands to a person only (no Agent errand is read or changed): it

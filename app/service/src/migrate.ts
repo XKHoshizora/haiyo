@@ -35,8 +35,9 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * in chat, whose Down refuses while a picture's record is open; 094, a picture's original, whose Down holds every original's file for the
  * sweep; 097, a person card's one life, whose Down refuses while a person card is open or done inside 720 hours; 100 to 108, the
  * external Agents' asks, 留言, billing, records, hub, disclosures, each run's processor, their pairing claims and test turn, and a
- * connection's failed self-check; 109, the look's descriptions written again; 110, Claude Code on a subscription in the full form; and 111,
- * Claude Code on a key: a refused key kept and each run's reported cost);
+ * connection's failed self-check; 109, the look's descriptions written again; 110, Claude Code on a subscription in the full form; 111,
+ * Claude Code on a key: a refused key kept and each run's reported cost; 112, a picture asked for again; and 113, the back office's
+ * disabled people, incident switches and erasure list, whose Down refuses while any of them holds an operator's decision);
  * for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
@@ -111,6 +112,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "111's Down drops agent_runs.external_cost_micro, external_launch and external_budget_micro: what every external run on a key reported it cost, who each run was offered to be paid by and its budget are lost for good, so each such chain counts the nominal 6 points toward its owner's daily number for others' use again, however much it reported, and a run offered before the Down keeps the billing it was admitted on whatever its launch reports. It clears external_connections.check_failed where it is key_refused (a computer whose key Anthropic refused reads 可回复 on its owner's card until its next run) and puts back the check that knew only self_check_failed. No other row changes. It must be undone before 110.",
   "112_picture_redraw":
     "112's Down REFUSES while any picture record is a later attempt (image_generations.n above 1: what was reserved and charged for a picture its owner asked for again with 重新生成). Otherwise it drops agent_runs.redraw_seq — a redraw still queued or running then answers its owner's message as an ordinary reply, from the message's first record — and holds the attempt at 1 again. No row is deleted. It must be undone before 111.",
+  "113_admin_disable":
+    "113's Down REFUSES, saying how many and changing nothing, while a person is disabled (principals.disabled_at: dropping it would let them sign in and their Agents answer again — restore them first), an errand was ended by an operator (errands.end_cause operator: the check before 113 cannot hold it), the erasure list holds an id (erasures: a restore could no longer be cleaned — keep the list elsewhere first) or an incident switch is on (site_switches: a pause or the banner — clear them first). Otherwise it drops principals.disabled_at, the tables site_switches and erasures, the index usage_records_created_at, and puts the end-cause check without operator back. No other row changes. It must be undone before 112.",
 };
 
 /**
