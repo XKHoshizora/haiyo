@@ -641,6 +641,62 @@ describe("storage failures", () => {
   });
 });
 
+// Review LOOK-T (L1): what the storage tests above would not have caught.
+describe("the storage's guarantees, each pinned", () => {
+  /** Runs `before(key)` ahead of each blob the server writes while `fn` runs (the store's own `put` is put back after). */
+  async function aheadOfWrites<T>(before: (key: string) => Promise<void>, fn: () => Promise<T>): Promise<T> {
+    const write = blobs.put;
+    blobs.put = async (key, body) => {
+      await before(key);
+      return write(key, body);
+    };
+    try {
+      return await fn();
+    } finally {
+      blobs.put = write;
+    }
+  }
+
+  it("the Agent deleted while its upload is being written: the swap, under the Agent's lock, refuses it (409) and the new files are discarded", async () => {
+    const { owner, agent, look } = await withLook("lk_t_recheck");
+    let deleted = false;
+    const res = await aheadOfWrites(
+      async () => {
+        if (deleted) return;
+        deleted = true;
+        await db.query("update agents set deleted_at = now() where principal_id = $1", [agent.id]);
+      },
+      async () => put(owner, agent.id, await plainPng(30, 30), "image/png"),
+    );
+    expect(res).toEqual({ status: 409, json: { error: "agent_deleted" } });
+    const fresh = probe.puts.slice(-2).map((p) => p.key);
+    expect(fresh).toHaveLength(2);
+    expect([await stored(fresh[0]!), await stored(fresh[1]!)]).toEqual([null, null]);
+    expect(await pending(fresh)).toEqual([]);
+    expect(await row(agent.id)).toMatchObject({ revision: 1, full_key: look.full_key, card_key: look.card_key });
+  });
+
+  it("the new files are held (committed, seen from another connection) before a byte of them is written", async () => {
+    const { owner, agent } = await withLook("lk_t_holds");
+    const heldAtWrite: boolean[] = [];
+    const res = await aheadOfWrites(
+      async (key) => void heldAtWrite.push((await db.query("select 1 from pending_blobs where key = $1", [key])).rowCount === 1),
+      async () => put(owner, agent.id, await plainPng(30, 30), "image/png"),
+    );
+    expect(res.status).toBe(200);
+    expect(heldAtWrite).toEqual([true, true]);
+  });
+
+  it("the sweep keeps a held key the look still names: its full file as well as its card", async () => {
+    const { agent } = await withLook("lk_t_sweep");
+    const now = (await row(agent.id))!;
+    await db.query("insert into pending_blobs (key, created_at) values ($1, now() - interval '1 day'), ($2, now() - interval '1 day')", [now.full_key, now.card_key]);
+    await sweepPendingBlobs({ db, blobs }, 60_000, { error: () => {} });
+    expect([await stored(now.full_key!), await stored(now.card_key!)].map((b) => b !== null)).toEqual([true, true]);
+    expect(await pending([now.full_key!, now.card_key!])).toEqual([]);
+  });
+});
+
 describe("friends see no more than before", () => {
   it("the owner's friend who shares no conversation with the Agent and to whom it is not discoverable does not see it", async () => {
     const { owner, agent } = await withLook("lk_friend");
