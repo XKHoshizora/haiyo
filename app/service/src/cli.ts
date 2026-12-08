@@ -476,11 +476,13 @@ if (command === "migrate") {
   }
 } else if (command === "accounting:fresh-day") {
   // The day SITE_TIMEZONE changes (the default's change to UTC, task TZ; README "Metering", The accounting day): every person's daily
-  // counters of today's accounting date start at nothing, so the moved boundary costs nobody an allowance. Counts only.
+  // counters of today's accounting date start at nothing, so the moved boundary costs nobody an allowance. Counts only. Once an accounting
+  // date (migration 117): a second run that date changes nothing and fails, saying when the first ran.
   const config = loadConfig();
   const db = createDb(config.databaseUrl);
   try {
-    const { rows } = await freshAccountingDay(db, new Date(), config.siteTimezone);
+    const { rows, already } = await freshAccountingDay(db, new Date(), config.siteTimezone);
+    if (already !== null) throw new Error(`today's accounting date in ${config.siteTimezone} was already started afresh at ${already.toISOString()}: nothing changed`);
     console.log(`started the accounting day afresh in ${config.siteTimezone}: ${rows} daily counter row(s) of today's date or later removed`);
   } finally {
     await db.close();

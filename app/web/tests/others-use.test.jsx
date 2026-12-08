@@ -95,12 +95,21 @@ describe("the two states, in one place", () => {
     const use = { reached: true, resetsAt: "2026-12-08T00:00:00.000Z" };
     expect(othersStateText(use, now, "Asia/Tokyo")).toBe("今天给别人的额度用完了，今天 09:00 恢复");
     expect(othersStateText(use, now, "America/Los_Angeles")).toBe("今天给别人的额度用完了，今天 16:00 恢复");
-    expect(othersResetHint(use.resetsAt, "Asia/Tokyo")).toBe("每天 09:00（你这里的时间）重新算。");
-    expect(othersResetHint(use.resetsAt, "America/Los_Angeles")).toBe("每天 16:00（你这里的时间）重新算。");
+    // (7c: the NEXT start only — an hour said 每天 would move across a daylight-saving change.)
+    expect(othersResetHint(use.resetsAt, now, "Asia/Tokyo")).toBe("下次在今天 09:00（你这里的时间）重新算。");
+    expect(othersResetHint(use.resetsAt, now, "America/Los_Angeles")).toBe("下次在今天 16:00（你这里的时间）重新算。");
+    expect(othersResetHint(use.resetsAt, Date.parse("2026-12-06T20:00:00Z"), "Asia/Tokyo")).toBe("下次在明天 09:00（你这里的时间）重新算。");
+    expect(othersResetHint(use.resetsAt, Date.parse("2026-12-05T20:00:00Z"), "Asia/Tokyo")).toBe("下次在 12月8日 09:00（你这里的时间）重新算。");
     // Not reached: the plain word; no resetsAt (an older answer): the plain words, and no clock time.
     expect(othersStateText({ ...use, reached: false }, now, "Asia/Tokyo")).toBe("正常");
     expect(othersStateText({ reached: true }, now, "Asia/Tokyo")).toBe(OTHERS_STATES.reached);
     expect(othersResetHint(undefined)).toBe("每天重新算。");
+  });
+
+  it("task TZ (7c): across a daylight-saving change the hint names the next start's own hour, never yesterday's", () => {
+    // Los Angeles goes from PDT (UTC-7) to PST (UTC-8) on 2026-11-01: the UTC midnight is 17:00 before, 16:00 after.
+    expect(othersResetHint("2026-10-31T00:00:00.000Z", Date.parse("2026-10-30T20:00:00Z"), "America/Los_Angeles")).toBe("下次在今天 17:00（你这里的时间）重新算。");
+    expect(othersResetHint("2026-11-02T00:00:00.000Z", Date.parse("2026-11-01T20:00:00Z"), "America/Los_Angeles")).toBe("下次在今天 16:00（你这里的时间）重新算。");
   });
 });
 

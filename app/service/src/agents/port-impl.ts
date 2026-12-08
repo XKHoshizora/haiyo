@@ -1819,7 +1819,9 @@ export class DbAgentPort implements AgentPort {
     // halted card admits nothing; one due to close (its deadline, P's way, X's side, a switch) is closed here, under the run's locks (S,
     // X, the errand), through `closePerson`. (A final runs on a closed card: never asked.)
     if (errand !== null && isPerson(errand) && errand.state === "open" && errand.conversationId === run.conversationId) {
-      const open = await personOpen(t, errand, Date.now(), this.deps);
+      // (Its deadline on the database's clock, as the queue's `fuseBlockedSql` and `fuseAtAdmission` below read it: `person_last_at` and
+      // `opened_at` are written by it. Hardening, clocks.)
+      const open = await personOpen(t, errand, await this.dbClock(t), this.deps);
       if (open !== "ok") {
         await t.query("update agent_runs set interrupted = coalesce(interrupted, 'errand_ended') where id = $1", [run.id]);
         const closed = "close" in open ? await closePerson(t, errand, open.close, this.deps.built ? { built: this.deps.built } : {}) : null;
@@ -1840,9 +1842,18 @@ export class DbAgentPort implements AgentPort {
   }
 
   /**
+   * The database's clock now (`clock_timestamp()`, milliseconds), read where it is called — after every lock its caller takes: what an
+   * instant the database wrote (`opened_at`, `person_last_at`) is held against at a run's admission, as the queue holds it (hardening:
+   * clocks; on Railway the app and Postgres are separate hosts).
+   */
+  private async dbClock(t: Tx): Promise<number> {
+    return (await t.query<{ at: Date }>("select clock_timestamp() as at")).rows[0]!.at.getTime();
+  }
+
+  /**
    * Milestone 2 (R4, carried K4; R4 review 4; D3: "no turn is admitted, queued or posted" past the far fuse): under `lockRun`, any lifted
    * COUNTED work (`step`, `answer`, `extension`, or `interim` report — never `final` or `late`) its errand admitted, on a thread past 72
-   * hours from `opened_at` (the clock read here, after every lock) or with either side's counted acts at `turnsPerSide`, starts no paid
+   * hours from `opened_at` (the database's clock, read here after every lock, as the queue reads it) or with either side's counted acts at `turnsPerSide`, starts no paid
    * work: the run is marked `errand_ended` and ends before any call, and the thread settles with that fuse (engine.ts `settleAtPost`: both
    * finals owed, X's queued when X has no run in S); its counts logged after commit. Null: it may go on (clamped, always: milestone 1's
    * admission exactly). An answer already admitted (past this point) runs to its end.
@@ -1856,7 +1867,9 @@ export class DbAgentPort implements AgentPort {
       (state.errand_step === "report" && state.errand_report === "interim");
     if (!counted) return null;
     const { config } = this.deps;
-    const fuse = fuseMet(errand, effectiveTurns(config.errands.turnsPerSide, this.deps.built), config.errands.lifetimeHours);
+    // (The 72 hours on the DATABASE's clock, read here after every lock: `opened_at` is written by it, and the queue decides the same fuse
+    // on it — errands/store.ts `fuseBlockedSql`, `clock_timestamp()` — so the two never disagree by the hosts' skew. Hardening, errm2 R4.)
+    const fuse = fuseMet(errand, effectiveTurns(config.errands.turnsPerSide, this.deps.built), config.errands.lifetimeHours, await this.dbClock(t));
     if (fuse === null) return null;
     await t.query("update agent_runs set interrupted = coalesce(interrupted, 'errand_ended') where id = $1", [run.id]);
     const settled = await settleAtPost(t, errand, fuse, config, queueClamp(config.errands.turnsPerSide, this.deps.built, config.errands.lifetimeHours));

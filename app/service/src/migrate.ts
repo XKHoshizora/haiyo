@@ -35,8 +35,9 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * in chat, whose Down refuses while a picture's record is open; 094, a picture's original, whose Down holds every original's file for the
  * sweep; 097, a person card's one life, whose Down refuses while a person card is open or done inside 720 hours; 100 to 108, the
  * external Agents' asks, 留言, billing, records, hub, disclosures, each run's processor, their pairing claims and test turn, and a
- * connection's failed self-check; 109, the look's descriptions written again; 110, Claude Code on a subscription in the full form; and 111,
- * Claude Code on a key: a refused key kept and each run's reported cost);
+ * connection's failed self-check; 109, the look's descriptions written again; 110, Claude Code on a subscription in the full form; 111,
+ * Claude Code on a key: a refused key kept and each run's reported cost; 112, a picture asked for again; 113 to 116, Agent friends,
+ * their guard and the back office's money and ledger; and 117, the fresh accounting day's once-a-date mark);
  * for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
@@ -119,6 +120,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "115's Down drops operator_sessions.proof_hash: every factor proof an operator has made and not yet used is forgotten (the dialog asks for the password and code again). No person's row changes. It must be undone before 114.",
   "116_admin_ledger":
     "116's Down drops the tables operator_link_requests (every personal-account link not yet confirmed; confirmed links stay in operators) and admin_ledger_cutover (where the reconciliation starts looking for manual entries without their audit row), the person page's index of audit rows by target, and the columns balance_ledger.audit_id and reverses_id: every reversal entry (reason reverse, 撤销这笔) becomes an adjust entry of the same amount — the sums, so every balance, stay as they are; which entry it reversed stays in its audit row's reversesId — and the manual entries lose the id of their audit row. No balance changes. It must be undone before 115.",
+  "117_accounting_fresh_days":
+    "117's Down drops the table accounting_fresh_days: which accounting dates the operator's accounting:fresh-day started afresh (with the zone it ran under and how many counter rows went) is lost, so the command may run again on a date it already ran on and forgive again what was spent since. No other row changes. It must be undone before 116.",
 };
 
 /**

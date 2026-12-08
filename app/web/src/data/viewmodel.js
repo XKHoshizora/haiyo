@@ -3,7 +3,7 @@
 // Every avatar URL carries its principal's version (`avatarUrl(id, version)`), so a changed avatar shows at once.
 import { attachmentUrl, avatarUrl, groupAvatarUrl, pictureOriginalUrl } from "../api/routes.js";
 import { isPast } from "./deadline.js";
-import { resetTimeText } from "./errorTexts.js";
+import { dateTimeText, resetTimeText } from "./errorTexts.js";
 import { ME } from "./identities.js";
 import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
@@ -216,7 +216,8 @@ const CANNOT_SEND_ANY_MORE = "双方不能再发送新消息，已有历史不�
  * a malformed event, or when someone it names is not known here; an event this client does not know is null (the
  * notice shows nothing).
  * @param {(id: string) => string | null} nameOf
- * @param {{agentId?: string | null}} [where] the conversation's Agent, for a notice that names it (`topic_reset`)
+ * @param {{agentId?: string | null, timeZone?: string}} [where] the conversation's Agent, for a notice that names it (`topic_reset`);
+ *   `timeZone` (tests) the clock a time is said in, else the browser's
  */
 export function noticeText(system, fallback, nameOf, where = {}) {
   if (!system || typeof system.event !== "string") return fallback;
@@ -303,11 +304,15 @@ export function noticeText(system, fallback, nameOf, where = {}) {
     case "agent_budget_reached":
       text = `${n(system.agentId)}已达到本次接话的点数上限，有人发言后继续。`;
       break;
-    case "others_limit_reached":
-      // The owner's notice, in their Agent's own conversation: others' use of their Agents reached their one number today (`points`).
+    case "others_limit_reached": {
+      // The owner's notice, in their Agent's own conversation: others' use of their Agents reached their one number (`points`), and when
+      // replies for others work again — the end of the accounting day (`resetsAt`, task TZ), a date and time in the viewer's clock (the
+      // notice stays in the history: never 今天, which is the viewer's day, not the accounting day's). An event without it says no time.
       if (typeof system.points !== "string" || !/^\d{1,12}(\.\d{1,6})?$/.test(system.points)) return fallback;
-      text = `别人今天用你的 Agent 已经花到每天上限 ${formatPoints(system.points)} 点，今天不再回复别人；已经在回复的会照常回完。`;
+      const when = dateTimeText(system.resetsAt, where.timeZone);
+      text = `别人用你的 Agent 已经花到每天上限 ${formatPoints(system.points)} 点，先不回复别人，${when === null ? "下次重新算时" : `${when} `}恢复；已经在回复的会照常回完。`;
       break;
+    }
     case "persona_fact":
       // The persona aid's card (pages/SocialCards.jsx draws it): for its Agent's owner alone (`card`), in that Agent's own conversation, while the
       // site's Agent social switch is on. It is activity there and previews as the service's own sentence; anywhere else it shows nothing.
@@ -984,6 +989,16 @@ function groupRunRow(conversationId, agentId, slot, offersAt, agent = null) {
 const offerAsOf = (run, now) => (run && run.retryable && isPast(run.retryableUntil, now) ? { ...run, retryable: false } : run);
 /** A whisper as of `now`: an open one past its `openUntil` reads expired (its buttons and its dot go). */
 const whisperAsOf = (w, now) => (w.status === "open" && isPast(w.openUntil, now) ? { ...w, status: "expired" } : w);
+
+/**
+ * What a whisper says. A used-up allowance reminder that carries its instant (`resetsAt`, task TZ) says when the allowance comes back in
+ * the viewer's own clock — a date and time, as the service writes it (metering/reminders.ts `reminderBody`): its stored words name the
+ * clock of the zone its owner was in when it was made, and she may read it elsewhere. Any other: its stored words. `timeZone` is for tests.
+ */
+export function whisperText(w, timeZone) {
+  const when = w.kind === "allowance" ? dateTimeText(w.resetsAt, timeZone) : null;
+  return when === null ? w.text : `额度用完了，${when} 恢复。`;
+}
 
 /** Every such moment the held model knows of, as ms (offers still made), for the store's one timer. */
 export function deadlinesOf(model) {
@@ -1668,7 +1683,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     // `openUntil` reads expired (`whisperAsOf`).
     const whispers = Object.values(model.whispers?.[conv.id] ?? {})
       .sort(byPlace)
-      .map((w) => ({ ...whisperAsOf(w, offersAt), agentId: alias(w.agentId) }));
+      .map((w) => ({ ...whisperAsOf(w, offersAt), text: whisperText(w), agentId: alias(w.agentId) }));
     convs[conv.id] = {
       id: conv.id,
       type: direct ? "human" : agentChat ? "agent" : socialChat ? "social" : "group",

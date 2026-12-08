@@ -37,14 +37,15 @@ export function othersStateText(use, now = Date.now(), timeZone) {
 }
 
 /**
- * When the owner's day of others' use starts again, as the hint under the number says it: the clock time of `resetsAt` in the viewer's
- * zone ("每天 08:00（你这里的时间）重新算"), or no time at all without one — never "零点", which is the accounting zone's, not the viewer's.
+ * When the owner's day of others' use starts again, as the hint under the number says it: the NEXT start only, `resetsAt` in the viewer's
+ * clock as the state line says a time ("下次在明天 08:00（你这里的时间）重新算。") — never one hour said for 每天, which a daylight-saving
+ * change moves (task TZ, 7c), and never "零点", which is the accounting zone's, not the viewer's; no time at all without one. `timeZone`
+ * is for tests.
  */
-export function othersResetHint(resetsAt, timeZone) {
-  const ms = typeof resetsAt === "string" ? Date.parse(resetsAt) : NaN;
-  if (!Number.isFinite(ms)) return "每天重新算。";
-  const time = new Intl.DateTimeFormat("en-US", { ...(timeZone ? { timeZone } : {}), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
-  return `每天 ${time}（你这里的时间）重新算。`;
+export function othersResetHint(resetsAt, now = Date.now(), timeZone) {
+  const when = resetTimeText(resetsAt, now, timeZone);
+  if (!when) return "每天重新算。";
+  return `下次在${/^\d/.test(when) ? " " : ""}${when}（你这里的时间）重新算。`;
 }
 
 /**
