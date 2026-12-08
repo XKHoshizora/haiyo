@@ -28,10 +28,11 @@ import { classOf, lockPots, modelPartOf, poolColumns, readParts, rowOf, shareOf,
  * Money that does not block (Task H; README "Metering", The debt bound). A call starts while something is left of its
  * class (A + B⁺ for a free-tier model, B for a paid one), however large its hold:
  * - it fits beside every other promise, the capacities scaled by `HOLDS.maxOpenShare`: promised whole;
- * - it is alone on its pots (no other running run holds on a pot it shares) or a persona draft (its owner waits at the
- *   page, it never waits): it starts whatever its hold, promised what fits and over the rest;
+ * - it is alone on its pots (no other running run holds on a pot it shares): it starts whatever its hold, promised what fits
+ *   and over the rest;
  * - else it is held back (`HeldBack`): its run goes back to `queued` until one of the calls it waited for has ended
- *   (agents/port-impl.ts `begin`, `claimNext`).
+ *   (agents/port-impl.ts `begin`, `claimNext`); a persona draft, whose owner waits at the page, never waits: 503 `busy` at once
+ *   (security review S2, finding 2: past what is left only alone, as a reply).
  * A reply that offers tools makes several calls on one admission; before each after its first, extension (`raiseHold`)
  * holds what the reply has cost so far — at most what it held for its calls: an upstream that reports more is wrong and
  * the rest is forgiven — and the most of that call; where that does not fit beside the other promises, or the reply
@@ -158,7 +159,7 @@ async function paidReplyWaits(t: Tx, runId: string): Promise<boolean> {
  *   or it is alone on its pots) or throws `HeldBack` with the runs it waits behind (pool.ts `holders`) and its class. On
  *   `AB` a reply also holds `lastCallMicro` (a reply offered tools: room for its last call; `reserveMicro`), counted as its
  *   hold is;
- * - a persona draft (`draft`) starts while something is left, whatever the holds;
+ * - a persona draft (`draft`) starts by the same start rule; where a reply would wait it is 503 `busy` (it never waits);
  * - a memory call (`memory`) on a site model takes the memory allowance and nothing else, and is 402 `no_quota` with
  *   `reason` `memory` when it is used up (unchanged).
  * The caller stores `chargeTo`, `holdMicro` and `overMicro` on the run in the same transaction (`admitRun` does).
@@ -210,10 +211,11 @@ export async function admit(
     const behind = holders(parts, run, cls);
     if (behind.length > 0) throw new HeldBack(behind, waitsOn(cls));
   }
-  const started = start(pots, parts, { run, cls, x: holdMicro, share: shareOf(config.holds.maxOpenShare), draft: purpose === "draft" });
+  const started = start(pots, parts, { run, cls, x: holdMicro, share: shareOf(config.holds.maxOpenShare) });
   // The class rule above and the pool's agree on whether anything is left; a refusal here is a bug.
   if (started.kind === "no_quota") throw new Error("admission: the pool found nothing left where the class rule found something");
-  if (started.kind === "waits") throw new HeldBack(holders(parts, run, cls), waitsOn(cls));
+  // (A persona draft never waits — its owner waits at the page: one that neither fits nor is alone is answered busy at once.)
+  if (started.kind === "waits") throw purpose === "draft" ? new AppError(503, "busy") : new HeldBack(holders(parts, run, cls), waitsOn(cls));
   return {
     chargeTo,
     holdMicro,
