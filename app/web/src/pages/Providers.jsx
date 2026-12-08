@@ -155,12 +155,21 @@ function detectionStop(found) {
 const LAST_TICK = "至少保留一个接口。";
 /** In the 同步模型 dialog, a list read while the addresses changed (409 `listing_stale`): it was read again. */
 const LISTING_REREAD = "接口地址刚刚改过，模型列表已经重新读取。";
-/** In the 同步模型 dialog, after 完成 met a listing read before the addresses changed (409 `listing_stale`): it was read again. */
-const LISTING_RELISTED = `${LISTING_REREAD}请再点一次“完成”。`;
-/** In the form, after 保存 met the same: the list was read again, and the form's edits wait for 保存 with it. */
-const LISTING_RELISTED_SAVE = `${LISTING_REREAD}请再点一次“保存”。`;
+/**
+ * After a list read again: the names taken from the earlier list that this one no longer has — they left the form (they are not
+ * served at the addresses read now, and would be saved without where they were listed).
+ */
+const listingGone = (names) => `新的列表里没有 ${names.join("、")}，已从模型列表移除。`;
+/** The next step after the list was read again: 完成 in the dialog, 保存 in the form (the form's edits wait for it). */
+const AGAIN_DONE = "请再点一次“完成”。";
+const AGAIN_SAVE = "请再点一次“保存”。";
 /** A save that carried what an earlier 同步模型 read, refused as stale: it is dropped, and the save can be made again. */
 const LISTING_DROPPED = "接口地址改过以后，之前读取的模型列表已经过期，没有保存。请再点一次“保存”，然后重新点“同步模型”。";
+/**
+ * The same, when the list could not be read again: the names taken from it stay in the form (with what their owner set) and wait for a
+ * list that has them; 保存 reads it again, and the owner may take them off instead.
+ */
+const listingUnread = (names) => `接口地址刚刚改过，需要重新读取模型列表，但这次没能读取，所以没有保存。请再点一次“保存”；如果一直不行，可以先移除 ${names.join("、")}，再保存。`;
 /** Why a model goes through its interface (the service's `basis`, design §3). */
 const BASIS_WORDS = { owner: "你选的", declared: "供应商声明", family: "模型家族", default: "默认" };
 /** A migration's pin (the interface it had before several interfaces) while it is the only one. */
@@ -710,10 +719,10 @@ function SyncRow({ model, added, stored, full, onAdd, onRemove }) {
  * 同步模型: the provider's own model list (`listProviderModels`, its saved addresses and key), to search and add from.
  * Adding and removing edit the form's list (`models`, through `onAdd` / `onRemove`); `onDone(listingRev)` is 完成 (the form
  * decides whether that saves; `listingRev`, the revision of the listing shown, null when none was read), `onClose` closes it as
- * it is. `saving` and `saveError` are 完成's; a change of `relist` reads the list again (after a 409 `listing_stale`), and
- * `notice` says so.
+ * it is. `onListed(listingRev, names)` is told of every list read. `saving` and `saveError` are 完成's; a change of `relist` reads
+ * the list again (after 完成 met a 409 `listing_stale`, `afterDone`), and `gone` names what that left out of the form.
  */
-function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, onListed = null, saving, saveError, relist = 0, notice = null }) {
+function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, onListed = null, saving, saveError, relist = 0, afterDone = false, gone = [] }) {
   const { actions } = useStore();
   /** {status: "loading"} | {status: "ok", listed, unlisted, listingRev} | {status: "failed", text, noList} */
   const [load, setLoad] = useState({ status: "loading" });
@@ -747,7 +756,7 @@ function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, onList
         unlisted: res.value.unlisted ?? [],
         listingRev,
       });
-      listedNow.current?.(listingRev);
+      listedNow.current?.(listingRev, res.value.listed.map((m) => m.name));
     } else setLoad({ status: "failed", text: res.text, noList: noModelList(res.error), detail: res.error?.detail ?? null });
   }, [actions, provider.id]);
   useEffect(() => {
@@ -781,6 +790,9 @@ function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, onList
   const rows = (list) =>
     list.map((m) => <SyncRow key={m.name} model={m} added={have.has(m.name)} stored={models.find((s) => s.name === m.name)} full={full} onAdd={add} onRemove={onRemove} />);
   const more = (n) => n > 0 && <p className="muted">还有 {n} 个，请用搜索缩小范围</p>;
+  // Read again (after 完成, or because the read itself met an address edit), and what that took out of the form.
+  const status =
+    afterDone || reread || gone.length > 0 ? `${afterDone || reread ? LISTING_REREAD : ""}${gone.length > 0 ? listingGone(gone) : ""}${afterDone ? AGAIN_DONE : ""}` : null;
 
   return (
     <Modal
@@ -794,7 +806,7 @@ function SyncDialog({ provider, models, onAdd, onRemove, onDone, onClose, onList
         </Btn>
       }
     >
-      {notice ? <p className="field-hint" role="status">{notice}</p> : reread && <p className="field-hint" role="status">{LISTING_REREAD}</p>}
+      {status && <p className="field-hint" role="status">{status}</p>}
       {load.status === "loading" && <p className="muted">正在读取供应商的模型列表…</p>}
       {load.status === "failed" &&
         (load.noList ? (
@@ -980,7 +992,11 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   const [open, setOpen] = useState(() => new Set());
   /** 各接口地址 open (folded to its summary otherwise). */
   const [interfacesOpen, setInterfacesOpen] = useState(false);
-  /** What 检测接口 found (`found`: `[{protocol, result}]`) and what it was asked about (`inputs`, `detectionInputs()`), or null. */
+  /**
+   * The last 检测接口 for what it was asked about (`inputs`, `detectionInputs()`): what it found (`found`: `[{protocol, result}]`; null
+   * when it failed — it was asked, and the save does not ask the same again) and the own address each interface was asked at
+   * (`asked`, by interface: null for the address derived from the main one). Null: none.
+   */
   const [detection, setDetection] = useState(null);
   /** Why a save stopped at detection, or why detection could not be asked: the next step, in a sentence. */
   const [detectStop, setDetectStop] = useState("");
@@ -990,16 +1006,28 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
    */
   const [sync, setSync] = useState(() => (created && provider !== null && provider.models.length === 0 ? { dirtyBefore: false } : null));
   const [syncError, setSyncError] = useState(null);
-  /** The dialog's word after it read the list again (`listing_stale`), and the count that makes it read again. */
+  /**
+   * What the dialog says of a list read again: `afterDone`, 完成 met `listing_stale` and the list was read again (it is to be pressed
+   * again); `gone`, the names a list read again took out of the form. And the count that makes it read again.
+   */
   const [syncNotice, setSyncNotice] = useState(null);
   const [relist, setRelist] = useState(0);
   /**
    * The revision of a listing 同步模型 read whose models wait for 保存 (design §5): 保存 applies it. Set as soon as a model is
-   * added from it, kept with the draft for Back and Forward.
+   * added from it, kept with the draft for Back and Forward. It goes with a save only while something waits for it (`listingWaits`):
+   * names taken from it, or its 完成 (`revDone`: pressed while other changes waited, so the listing is applied with them).
    */
   const [pendingRev, setPendingRev] = useState(() => (Number.isInteger(draft?.pendingRev) ? draft.pendingRev : null));
   const latestRev = useRef(pendingRev);
   latestRev.current = pendingRev;
+  const [revDone, setRevDone] = useState(() => draft?.revDone === true && Number.isInteger(draft?.pendingRev));
+  const latestDone = useRef(revDone);
+  latestDone.current = revDone;
+  /** No listing waits any more. */
+  const dropRev = () => {
+    setPendingRev(null);
+    setRevDone(false);
+  };
   /**
    * A save the service answered 409 `route_change` (design §6), held while its question is open: `{patch, kind}`. In a ref, never
    * in React state and never drawn: a new key it carries is sent again on 保存 and dropped on 取消.
@@ -1071,8 +1099,10 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
         : "请填写密钥";
   const offerKeep = editing && keyCleared && !key.given && !keyRequired;
   const contextErrors = Object.fromEntries(models.map((m) => [m.name, contextProblem(m.context)]));
-  const ownErrors = Object.fromEntries(f.ticks.filter((p) => ownOf(p) !== null).map((p) => [p, addressProblem(f.own[p])]));
-  const errors = { name: nameProblem(f.name), baseUrl: addressProblem(f.baseUrl), key: keyError };
+  // An address is checked as typed when it is typed: a saved one left as it is goes nowhere and is not checked (it is the service's,
+  // which may hold one the form would refuse — longer than the field once migrated, or a test service's http).
+  const ownErrors = Object.fromEntries(f.ticks.filter((p) => ownOf(p) !== null && f.own[p] !== savedOwn[p]).map((p) => [p, addressProblem(f.own[p])]));
+  const errors = { name: nameProblem(f.name), baseUrl: editing && !addressChanged ? "" : addressProblem(f.baseUrl), key: keyError };
   const invalid = [...Object.values(errors), ...Object.values(contextErrors), ...Object.values(ownErrors)].some(Boolean);
   const shown = (field) => (touched ? errors[field] : "");
   const nameError = shown("name") || (refusal?.code === "name_taken" ? refusal.text : "");
@@ -1111,7 +1141,8 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     forgetDraft(draftKey);
     onBack(at);
   };
-  const remember = (keyText) => saveDraft(draftKey, { f: latestForm.current, models: latestModels.current, pendingRev: latestRev.current, keyText });
+  const remember = (keyText) =>
+    saveDraft(draftKey, { f: latestForm.current, models: latestModels.current, pendingRev: latestRev.current, revDone: latestDone.current, keyText });
   // A key Back or Forward brought back goes into the field's value only (never its markup: `defaultValue` would write it into the
   // `value` attribute), and the draft read at the start keeps no copy of it.
   useLayoutEffect(() => {
@@ -1120,7 +1151,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   }, []);
   useEffect(() => {
     remember(keyRef.current?.value ?? "");
-  }, [f, models, pendingRev]);
+  }, [f, models, pendingRev, revDone]);
   const onKey = (event) => {
     const value = event.target.value;
     edited();
@@ -1208,6 +1239,16 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
 
   /** What a detection when adding is asked about, the key as the count of its edits (never the key itself). */
   const detectionInputs = () => JSON.stringify([address, typedOwnAddresses(), keyEdits.current]);
+  /**
+   * The own address each interface is asked at by a detection made now (null: the address the main one derives): a ticked row's own
+   * address; an unticked row is asked at the main address whatever its own (`typedOwnAddresses`, `ownOverSaved`).
+   */
+  const askedNow = () => Object.fromEntries(ENDPOINT_ORDER.map((p) => [p, f.ticks.includes(p) ? ownOf(p) : null]));
+  /**
+   * What the last detection said of interface `p`, when it was asked at the address its row shows now (its own address, or the one
+   * the main address derives): an answer about another address is not shown beside this one.
+   */
+  const detectedFor = (p) => (detection?.found && detection.asked[p] === ownOf(p) ? (detection.found.find((d) => d.protocol === p)?.result ?? null) : null);
 
   /**
    * 检测接口 (design §4): adding, or editing with a new key typed, the typed key to the typed addresses only; editing without
@@ -1227,15 +1268,17 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
         ? { providerId: provider.id, ...(addressChanged ? { baseUrl: address } : {}), overrides: ownOverSaved() }
         : { baseUrl: address, apiKey, overrides: typedOwnAddresses() };
     const inputs = detectionInputs();
+    const askedAt = askedNow();
     setDetectStop("");
     const asked = edits.current;
     const res = await run("detect", () => settled(actions.detectInterfaces(request)), () => "");
     // Edited (or left) meanwhile: the answer is about what is no longer typed, and is dropped.
     if (edits.current !== asked) return null;
     if (res.ok || res.error?.code !== "busy_here") {
-      // This detection's answer replaces the last one's, ticks included (the owner's own ticks stay), also when it failed.
+      // This detection's answer replaces the last one's, ticks included (the owner's own ticks stay), also when it failed — a failed
+      // one is kept as asked (`found: null`): the save does not ask the same again (§11: once, and again only on 检测接口).
       const present = res.ok ? presentAtAsked(res.value?.detected ?? []) : [];
-      setDetection(res.ok ? { found: res.value?.detected ?? [], inputs } : null);
+      setDetection({ found: res.ok ? (res.value?.detected ?? []) : null, inputs, asked: askedAt });
       if (!editing) {
         setF((cur) => {
           const own = cur.ticks.filter((p) => !cur.autoTicks.includes(p));
@@ -1274,31 +1317,69 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       return [...cur, ...fresh.map((m) => syncedModel(m, rev))];
     });
   };
-  /** The list read again (only the newest listing can be applied): a revision that waits becomes the new one. */
-  const relisted = (rev) => {
-    if (Number.isInteger(rev)) setPendingRev((cur) => (cur === null ? null : rev));
-  };
   /** Names in the form taken from a listing and not saved yet: they go only with a listing's revision. */
   const fromListing = () => latestModels.current.filter((m) => m.fromListing && !provider?.models.some((s) => s.name === m.name));
+  /** Whether a listing's revision is to go with a save: names taken from it wait for it, or its 完成 was pressed. */
+  const listingWaits = () => latestDone.current || fromListing().length > 0;
+  /** Takes models `names` off the form's list (their 高级 closed). */
+  const dropModels = (names) => {
+    if (names.length === 0) return;
+    setModels((cur) => cur.filter((m) => !names.includes(m.name)));
+    setOpen((cur) => new Set([...cur].filter((n) => !names.includes(n))));
+  };
   /**
-   * A save met 409 `listing_stale` (`patch`: what it sent), or would carry names from a listing without its revision: when the save
-   * moves no address, the list is read again at the saved addresses and its revision waits for 保存; otherwise (or when that read
-   * fails) the listing's names leave the form, as the sentence says. The owner's other edits stay.
+   * A list read again (only the newest listing can be applied; `names`, what it lists, `rev` its revision): the names taken from an
+   * earlier listing that it still lists go with it; one it no longer lists leaves the form — it is not served at the addresses read
+   * now, and saved with this revision it would be saved without where it was listed. Answers the names that left.
+   */
+  const rebase = (names, rev) => {
+    const have = new Set(names);
+    const waiting = fromListing();
+    const gone = waiting.filter((m) => !have.has(m.name)).map((m) => m.name);
+    dropModels(gone);
+    const kept = waiting.length > gone.length;
+    setPendingRev((cur) => (cur !== null || kept ? rev : null));
+    return gone;
+  };
+  /** The dialog read the list (`names`, at revision `rev`): what waits is re-based on it, and the dialog names what left. */
+  const relisted = (rev, names) => {
+    if (!Number.isInteger(rev)) return;
+    const gone = rebase(names, rev);
+    if (gone.length > 0) setSyncNotice((cur) => ({ afterDone: cur?.afterDone ?? false, gone: [...new Set([...(cur?.gone ?? []), ...gone])] }));
+  };
+  /** The list read again at the saved addresses, what waits re-based on it: `{rev, gone}`, or null when it could not be read. */
+  const reread = async () => {
+    const res = await run("save", () => settled(actions.listProviderModels(provider.id)), () => "");
+    if (!res.ok || !Number.isInteger(res.value?.listingRev)) return null;
+    return { rev: res.value.listingRev, gone: rebase(res.value.listed.map((m) => m.name), res.value.listingRev) };
+  };
+  /** Whether a save moves an address or an interface: a listing read before it cannot be applied with it. */
+  const movesAddresses = (patch) => "baseUrl" in patch || "interfaces" in patch || "overrides" in patch;
+  /**
+   * The list could not be read again: names taken from it stay (with what their owner set in 高级), waiting for a list that has them
+   * — 保存 reads it again —; with none, what was read is dropped (a 完成 pressed for it is lost), as the sentence says.
+   */
+  const unread = () => {
+    dropRev();
+    const waiting = fromListing().map((m) => m.name);
+    setRefusal({ code: "listing_stale", text: waiting.length > 0 ? listingUnread(waiting) : LISTING_DROPPED });
+  };
+  /**
+   * A save met 409 `listing_stale` (`patch`: what it sent): when the save moves no address, the list is read again at the saved
+   * addresses and its revision waits for 保存 (`rebase`: a name it no longer lists leaves, and is named); when that read fails, the
+   * listing's names wait (`unread`); when the save moves an address, they leave the form, as the sentence says. The owner's other
+   * edits stay.
    */
   const recoverListing = async (patch) => {
     if ("apiKey" in patch) setKeyCleared(true);
-    const moves = "baseUrl" in patch || "interfaces" in patch || "overrides" in patch;
-    if (!moves) {
-      const res = await run("save", () => settled(actions.listProviderModels(provider.id)), () => "");
-      if (res.ok && Number.isInteger(res.value?.listingRev)) {
-        setPendingRev(res.value.listingRev);
-        setRefusal({ code: "listing_stale", text: LISTING_RELISTED_SAVE });
-        return;
-      }
+    if (!movesAddresses(patch)) {
+      const read = await reread();
+      if (read === null) return unread();
+      setRefusal({ code: "listing_stale", text: `${LISTING_REREAD}${read.gone.length > 0 ? listingGone(read.gone) : ""}${AGAIN_SAVE}` });
+      return;
     }
-    setPendingRev(null);
-    const dropped = new Set(fromListing().map((m) => m.name));
-    setModels((cur) => cur.filter((m) => !dropped.has(m.name)));
+    dropRev();
+    dropModels(fromListing().map((m) => m.name));
     setRefusal({ code: "listing_stale", text: LISTING_DROPPED });
   };
   const changeModel = (name, next) => setModels((cur) => cur.map((m) => (m.name === name ? next : m)));
@@ -1326,8 +1407,10 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     // Detection runs once for what is typed (§4, §11), unless it already ran for exactly that; what it finds present is added to
     // the ticks made by hand. Nothing ticked then stops the save with the next step (§4: nothing is saved as Chat by default).
     let ticks = inOrder(f.ticks);
-    let found = detection?.inputs === detectionInputs() ? detection.found : null;
-    if (found === null) {
+    // (Asked for exactly this already: its answer, or null when it failed — then only the ticks made by hand.)
+    const known = detection !== null && detection.inputs === detectionInputs();
+    let found = known ? detection.found : null;
+    if (!known) {
       found = await detect();
       if (edits.current !== asked) return;
       const own = f.ticks.filter((p) => !f.autoTicks.includes(p));
@@ -1364,7 +1447,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   /** 同步模型's 完成 was saved: the form holds the list as saved now (a model without a context has the default one there). */
   const synced = (value, patch) => {
     if (Array.isArray(value?.models)) setModels(value.models.map(formModel));
-    setPendingRev(null);
+    dropRev();
     dispatch({ type: "toast", text: `已保存 ${value?.models?.length ?? patch.models?.length ?? latestModels.current.length} 个模型` });
     closeSync();
   };
@@ -1385,7 +1468,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     if (inDialog) {
       // Read at addresses the provider no longer has: read again, and the owner chooses 完成 again.
       if (code === "listing_stale") {
-        setSyncNotice(LISTING_RELISTED);
+        setSyncNotice((cur) => ({ afterDone: true, gone: cur?.gone ?? [] }));
         setRelist((n) => n + 1);
         return undefined;
       }
@@ -1408,9 +1491,18 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     if (ownChanges.length > 0) patch.overrides = ownChanges.map((p) => ({ protocol: p, baseUrl: ownOf(p) }));
     const list = models.map(wireModel);
     if (listChanged(list, provider.models)) patch.models = list;
-    if (pendingRev !== null) patch.listingRev = pendingRev;
-    // Names from a listing with no revision waiting (never by the page's own paths): read again first, nothing sent now.
-    if (pendingRev === null && fromListing().length > 0) return recoverListing(patch);
+    let rev = pendingRev;
+    // Names from a listing whose revision no longer waits (its list could not be read again): it is read again first. A save that
+    // moves an address cannot carry them (`recoverListing`); a read that fails, or no longer lists some of them, stops here and says so.
+    if (rev === null && fromListing().length > 0) {
+      if (movesAddresses(patch)) return recoverListing(patch);
+      const read = await reread();
+      if (read === null) return unread();
+      if (read.gone.length > 0) return setRefusal({ code: "listing_stale", text: `${LISTING_REREAD}${listingGone(read.gone)}${AGAIN_SAVE}` });
+      rev = read.rev;
+    }
+    // A revision goes only while something waits for it: an unrelated save never applies a listing nobody chose from.
+    if (rev !== null && listingWaits()) patch.listingRev = rev;
     const apiKey = keyRef.current.value.trim();
     if (apiKey) patch.apiKey = apiKey;
     if (Object.keys(patch).length === 0) {
@@ -1436,17 +1528,24 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     setQuestion(null);
     settle(res, held.patch, held.kind, false);
   };
-  /** The question's 取消: nothing is saved; a key it held is not kept (the field asks for it again), a listing waits for 保存. */
+  /**
+   * The question's 取消: nothing is saved. A key it held is not kept, nor one typed while its save was on its way (the field asks for it
+   * again: the field, the page and the draft drop it); a listing it carried waits for 保存.
+   */
   const cancelQuestion = () => {
     if (busy === "confirm") return;
     const held = pendingSave.current;
     pendingSave.current = null;
     setQuestion(null);
-    if (held && "apiKey" in held.patch) {
+    const typed = (keyRef.current?.value ?? "") !== "";
+    if (typed || (held && "apiKey" in held.patch)) {
       dropKey();
       setKeyCleared(true);
     }
-    if (held && held.patch.listingRev !== undefined) setPendingRev(held.patch.listingRev);
+    if (held && held.patch.listingRev !== undefined) {
+      setPendingRev(held.patch.listingRev);
+      setRevDone(true);
+    }
   };
 
   const submit = async (event) => {
@@ -1484,7 +1583,10 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     const changed = listChanged(list, provider.models);
     const otherChanges = sync.dirtyBefore || f.name.trim() !== provider.name || unsaved || keyCleared;
     if (otherChanges) {
-      if (rev !== null) setPendingRev(rev);
+      if (rev !== null) {
+        setPendingRev(rev);
+        setRevDone(true);
+      }
       return closeSync();
     }
     if (!changed && rev === null) return closeSync();
@@ -1507,7 +1609,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   };
 
   const ticked = inOrder(f.ticks);
-  const detectionLine = detection?.found.map((d) => `${protocolLabel(d.protocol)} ${DETECTION_WORDS[d.result]}`).join(" · ");
+  const detectionLine = detection?.found?.map((d) => `${protocolLabel(d.protocol)} ${DETECTION_WORDS[d.result]}`).join(" · ");
 
   return (
     <section className="page" aria-label={editing ? "编辑模型供应商" : "添加模型供应商"}>
@@ -1573,7 +1675,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
                   own={f.own[p]}
                   ownError={touched ? (ownErrors[p] ?? "") : ""}
                   address={rowAddress(p)}
-                  detected={detection?.found.find((d) => d.protocol === p)?.result ?? null}
+                  detected={detectedFor(p)}
                   test={editing && savedTicks.includes(p) ? { providerId: provider.id, model: testModelFor(p), run, busy, disabled: unsaved } : null}
                   stamp={testStamp}
                   onTick={() => toggleTick(p)}
@@ -1646,7 +1748,8 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
           saving={busy === "sync"}
           saveError={syncError}
           relist={relist}
-          notice={syncNotice}
+          afterDone={syncNotice?.afterDone === true}
+          gone={syncNotice?.gone ?? []}
         />
       )}
       {question && <RouteChangeModal changes={question.changes} saving={busy === "confirm"} onConfirm={confirmQuestion} onCancel={cancelQuestion} />}
