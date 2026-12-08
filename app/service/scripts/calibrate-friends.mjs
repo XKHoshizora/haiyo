@@ -36,7 +36,8 @@
 //        --write also writes calibration/friend-wordings.json and, when there is none yet, calibration.md's skeleton.
 //   [--root <repository root>]                          another checkout (tests); default: this script's own
 //
-// The URL, key and model come from the environment only. A key is never printed. The thresholds are the controller's to set: this
+// The URL, key and model come from the environment only. A key is never printed, nor a judge's answer: a failed call is named by its
+// HTTP status or its error's class only. The thresholds are the controller's to set: this
 // script measures and records; config.ts's FRIENDS.continueAt and FRIENDS.startAt stay null (closed) until someone writes the measured
 // value there, and --check then holds the two together.
 // Side effects: stdout; calibration.md under --measure; the file given to --json; friend-wordings.json under --wordings --write.
@@ -397,17 +398,22 @@ function secretFree(e, key) {
   const m = String(e?.message ?? e)
   return key ? m.replaceAll(key, '***') : m
 }
+/** What a failed call is, by its class only: a parse error's message quotes the answer it could not read (a judge's words). */
+const errorClass = (e) => (e instanceof Error && isStr(e.name) ? e.name : typeof e)
 async function judgeCall(env, body) {
   let last = ''
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch(env.url, { method: 'POST', headers: { authorization: `Bearer ${env.key}`, 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) })
-      if (res.status !== 200) throw new Error(`HTTP ${res.status}`)
+      if (res.status !== 200) {
+        last = `HTTP ${res.status}`
+        continue
+      }
       const json = await res.json()
       if (!json?.answers || typeof json.answers !== 'object') return { ok: false, error: '返回里没有 answers' }
       return { ok: true, answers: json.answers }
     } catch (e) {
-      last = secretFree(e, env.key)
+      last = errorClass(e)
     }
   }
   return { ok: false, error: last }

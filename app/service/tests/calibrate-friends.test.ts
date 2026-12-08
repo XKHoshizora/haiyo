@@ -368,4 +368,24 @@ describe("calibrate-friends --measure", () => {
     const r3 = await runAsync(["--measure", "start", "--root", root], { JUDGE_URL: afterStops.url, JUDGE_KEY: KEY });
     expect([r3.code, r3.out.includes("选出 0.75")]).toEqual([0, true]);
   });
+
+  it("an answer that is not JSON is never printed: only the error's class is (hardening afriends #20)", async () => {
+    const root = checkout();
+    const words = "synthetic judge words that must not leak";
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(`not json: ${words}`);
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/judge`;
+    const r = await runAsync(["--measure", "start", "--root", root, "--concurrency", "8"], { JUDGE_URL: url, JUDGE_KEY: KEY });
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("SyntaxError");
+    for (const leak of ["not json", words, KEY]) expect(r.err).not.toContain(leak);
+    expect(existsSync(docOf(root))).toBe(false);
+  });
 });
