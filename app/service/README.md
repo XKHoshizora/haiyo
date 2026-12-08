@@ -2888,8 +2888,10 @@ Agent, asked in a group, drew no picture for a reason only you should know and i
 `{名字} 没画这张图：要画的内容用到了保险箱里的笔记。可以在「记忆」里把那条笔记从保险箱取出来，或者换个不提它的说法再让 {名字} 画。`
 (its description touched a vault note — never a word of the note) or
 `{名字} 没画这张图：你的点数不够（这张约 {点数} 点）。{M月D日 HH:MM} 免费额度恢复后，再让 {名字} 画。` (your points short; the time
-on your own clock, as a reminder writes it), in that group after the message that asked, no button; once per reply that ended so.
-Not made when you or the Agent are no longer members there. A refusal or a failure of the drawing service is not told this way (its
+on your own clock, as a reminder writes it), in that group after the message that asked, no button. Its `detail` is
+`{"askedSeq", "status"}`: the message of yours it is about and why (`vault` | `no_points`) — once each: a 重试 or a 重新生成 of that
+message that meets the same wall again tells you nothing new; another reason for it is told. Not made when you or the Agent are no
+longer members there. A refusal or a failure of the drawing service is not told this way (its
 failed card, every reader; why for you alone on it), nor a reply that said something (`pictureNote` on it, for you alone).
 
 #### `GET /api/conversations/:id/whispers`

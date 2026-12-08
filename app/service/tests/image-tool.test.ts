@@ -352,7 +352,10 @@ describe("a picture not made, and a reply that then says nothing", () => {
   const VAULT_TOLD = (name: string) => `${name} 没画这张图：要画的内容用到了保险箱里的笔记。可以在「记忆」里把那条笔记从保险箱取出来，或者换个不提它的说法再让 ${name} 画。`;
   const POINTS_TOLD = (name: string, quote: string, when: string) => `${name} 没画这张图：你的点数不够（这张约 ${quote} 点）。${when} 免费额度恢复后，再让 ${name} 画。`;
   const whispersOf = async (ownerId: string) =>
-    (await db.query<{ conversation_id: string; agent_id: string; kind: string; body: { text: string; actions: string[] } }>("select conversation_id, agent_id, kind, body from whispers where owner_id = $1 order by created_at, id", [ownerId])).rows;
+    (await db.query<{ conversation_id: string; agent_id: string; kind: string; body: { text: string; actions: string[]; detail?: unknown } }>("select conversation_id, agent_id, kind, body from whispers where owner_id = $1 order by created_at, id", [ownerId])).rows;
+  /** The owner's points short today (FREE_DAILY_POINTS 20, a picture 6: 15 used, whatever the replies have used already). */
+  const pointsShort = (ownerId: string) =>
+    db.query("insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 15000000) on conflict (owner_id, day) do update set used_micro = free_usage.used_micro + 15000000", [ownerId]);
   async function drawingGroup(tag: string, handle: string, creator: "owner" | "member" = "owner") {
     const owner = await signUp(app, `it_tell_${tag}`);
     const member = await signUp(app, `it_tell_${tag}m`);
@@ -369,7 +372,7 @@ describe("a picture not made, and a reply that then says nothing", () => {
   it("in a group, a vault note touched and then no words (IMG-14g): nothing is posted; the owner alone is whispered why and what to do — never the note — and every member reads what they read before", async () => {
     const { owner, member, agent, g, name } = await drawingGroup("v", "teller");
     await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [owner.id, "我的银行卡密码是 839201，千万不要告诉别人"]);
-    await say(owner, g, "@teller 画一张便利贴");
+    const asked = await say(owner, g, "@teller 画一张便利贴");
     const before = await memberRead(member, g);
     draw("一张便利贴，上面写着 839201", "");
     gateway.empty();
@@ -377,11 +380,12 @@ describe("a picture not made, and a reply that then says nothing", () => {
     expect(vendor.prompts).toEqual([]);
     expect(await fromAgent(owner, g, agent.id)).toEqual([]);
     const told = await whispersOf(owner.id);
-    expect(told).toEqual([{ conversation_id: g, agent_id: agent.id, kind: "picture", body: { text: VAULT_TOLD(name), actions: [] } }]);
+    // (Its `detail`: which of the owner's messages it is about, and why — what keeps a 重试 of it from saying it twice.)
+    expect(told).toEqual([{ conversation_id: g, agent_id: agent.id, kind: "picture", body: { text: VAULT_TOLD(name), actions: [], detail: { askedSeq: asked, status: "vault" } } }]);
     expect(told[0]!.body.text).not.toMatch(/839201|银行卡|密码/);
     // The owner reads it as any whisper of theirs (sync).
     const synced = (await api(app, owner, "GET", "/api/sync")).json.whispers.filter((w: { kind: string }) => w.kind === "picture");
-    expect(synced).toEqual([expect.objectContaining({ conversationId: g, agentId: agent.id, text: VAULT_TOLD(name), actions: [], status: "open" })]);
+    expect(synced).toEqual([expect.objectContaining({ conversationId: g, agentId: agent.id, text: VAULT_TOLD(name), actions: [], status: "open", detail: { askedSeq: asked, status: "vault" } })]);
     // Every other member: byte for byte what they read before the reply ran.
     expect(await memberRead(member, g)).toBe(before);
     expect(await whispersOf(member.id)).toEqual([]);
@@ -391,7 +395,7 @@ describe("a picture not made, and a reply that then says nothing", () => {
     const { owner, member, agent, g, name } = await drawingGroup("p", "pointer");
     await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 15000000)", [owner.id]);
     await db.query("insert into accounts (principal_id, time_zone) values ($1, 'Asia/Tokyo') on conflict (principal_id) do update set time_zone = excluded.time_zone", [owner.id]);
-    await say(owner, g, "@pointer 画一只猫");
+    const asked = await say(owner, g, "@pointer 画一只猫");
     const before = await memberRead(member, g);
     draw(PROMPT, "");
     gateway.empty();
@@ -401,7 +405,9 @@ describe("a picture not made, and a reply that then says nothing", () => {
     // (The next Shanghai midnight, 16:00 UTC, read on the owner's Tokyo clock: 01:00.)
     const when = dateWords(nextSiteMidnight(new Date(), "Asia/Shanghai"), "Asia/Tokyo");
     expect(when).toMatch(/ 01:00$/);
-    expect(await whispersOf(owner.id)).toEqual([{ conversation_id: g, agent_id: agent.id, kind: "picture", body: { text: POINTS_TOLD(name, "6", when), actions: [] } }]);
+    expect(await whispersOf(owner.id)).toEqual([
+      { conversation_id: g, agent_id: agent.id, kind: "picture", body: { text: POINTS_TOLD(name, "6", when), actions: [], detail: { askedSeq: asked, status: "no_points" } } },
+    ]);
     expect(await memberRead(member, g)).toBe(before);
   });
 
@@ -454,6 +460,64 @@ describe("a picture not made, and a reply that then says nothing", () => {
     expect(await fromAgent(owner, g, agent.id)).toEqual([]);
     expect(await runOf(g)).toMatchObject({ status: "failed" });
     expect(await whispersOf(owner.id)).toEqual([]);
+  });
+
+  it("the owner's 重试 of such a reply, meeting the same wall for the same message, tells nothing new (one whisper); another reason for that message is told; a new message is a new request", async () => {
+    const { owner, agent, g, name } = await drawingGroup("r", "retrier");
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [owner.id, "我的银行卡密码是 839201，千万不要告诉别人"]);
+    const asked = await say(owner, g, "@retrier 画一张便利贴");
+    const wordless = async (prompt: string) => {
+      draw(prompt, "");
+      gateway.empty();
+      await app.agentWorker.runOnce();
+      // (A reply with no words fails, so its owner is offered 重试: worker.ts, unchanged.)
+      expect(await runOf(g)).toMatchObject({ status: "failed" });
+    };
+    const retry = async () => expect((await api(app, owner, "POST", `/api/conversations/${g}/runs/retry`, { runId: await latestRunId(db, g) })).status).toBe(201);
+    await wordless("一张便利贴，上面写着 839201");
+    await retry();
+    await wordless("一张便利贴，上面写着 839201");
+    const texts = async () => (await whispersOf(owner.id)).map((w) => [w.body.text, w.body.detail]);
+    expect(await texts()).toEqual([[VAULT_TOLD(name), { askedSeq: asked, status: "vault" }]]);
+    // The note taken out of the vault, and now the points short: a reason not yet told about that message.
+    await db.query("update owner_notes set vault = false where owner_id = $1", [owner.id]);
+    await pointsShort(owner.id);
+    await retry();
+    await wordless(PROMPT);
+    const when = dateWords(nextSiteMidnight(new Date(), "Asia/Shanghai"), "UTC");
+    expect(await texts()).toEqual([
+      [VAULT_TOLD(name), { askedSeq: asked, status: "vault" }],
+      [POINTS_TOLD(name, "6", when), { askedSeq: asked, status: "no_points" }],
+    ]);
+    // A new message is a new request: told, for that one.
+    const again = await say(owner, g, "@retrier 再画一张");
+    await wordless(PROMPT);
+    expect((await texts()).at(-1)).toEqual([POINTS_TOLD(name, "6", when), { askedSeq: again, status: "no_points" }]);
+    expect(await whispersOf(owner.id)).toHaveLength(3);
+    expect(vendor.prompts).toEqual([]);
+  });
+
+  it("the owner's 重新生成 of a group's failed card, short of points each time, is told once: the card stays the one to press, and a second press says nothing new", async () => {
+    const { owner, agent, g, name } = await drawingGroup("d", "redrawer");
+    const asked = await say(owner, g, "@redrawer 画一只猫");
+    vendor.answer = { kind: "unknown", reason: "timeout" };
+    draw(PROMPT, "");
+    gateway.empty();
+    await app.agentWorker.runOnce();
+    const [card] = await fromAgent(owner, g, agent.id);
+    expect(card).toMatchObject({ text: "", pictureFailed: true, pictureFor: asked });
+    vendor.answer = null;
+    await pointsShort(owner.id);
+    for (let press = 0; press < 2; press++) {
+      expect((await api(app, owner, "POST", `/api/conversations/${g}/pictures/redraw`, { seq: card.seq })).status).toBe(201);
+      draw(PROMPT, "");
+      gateway.empty();
+      await app.agentWorker.runOnce();
+    }
+    expect(vendor.prompts).toEqual([PROMPT]);
+    expect(await fromAgent(owner, g, agent.id)).toHaveLength(1);
+    const when = dateWords(nextSiteMidnight(new Date(), "Asia/Shanghai"), "UTC");
+    expect((await whispersOf(owner.id)).map((w) => [w.body.text, w.body.detail])).toEqual([[POINTS_TOLD(name, "6", when), { askedSeq: asked, status: "no_points" }]]);
   });
 
   it("in a group a picture that did not come, then no words (IMG-14g): the failed card is posted alone — a fact for every reader, why for the owner alone, no words put in the Agent's mouth", async () => {

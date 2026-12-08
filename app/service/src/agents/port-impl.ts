@@ -31,7 +31,7 @@ import { CONSULT_OWNER, SEARCH_WEB, withAlbumWording, type RunScope } from "./to
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { markToolsOff, markToolsOn } from "../providers/store.ts";
 import type { Hub } from "../sync/hub.ts";
-import { createWhisper, type WhisperBody } from "../whispers/store.ts";
+import { createWhisper, pictureToldAbout, type WhisperBody } from "../whispers/store.ts";
 import {
   albumNoted,
   askedByOf,
@@ -4326,18 +4326,23 @@ export class DbAgentPort implements AgentPort {
    * of kind `picture` in that group, no button (`pictureWithheldText`: the product's words, naming the Agent; the reset on the owner's
    * clock), made in a transaction of its own once the post found nothing to post (`createWhisper`'s own locks: the conversation's row, then
    * the Agent's for share, the whisper's row last) and pushed to them after commit. Nothing for any other note (a refusal or a failure has
-   * its failed card). Where it cannot be made — the owner or the Agent no longer a member there, the Agent deleted — nobody is told. Best
-   * effort: a failure here is logged (no text, no id of a note) and the run ends as it would have.
+   * its failed card). Where it cannot be made — the owner or the Agent no longer a member there, the Agent deleted — nobody is told. Once
+   * per request and reason: the whisper keeps the owner message the reply drew for (`askedSeq`, the draw's `triggerSeq`) and why
+   * (`detail`), and a 重试 or a 重新生成 of that message that meets the same wall makes none again (`pictureToldAbout`); another reason
+   * for it is told. Best effort: a failure here is logged (no text, no id of a note) and the run ends as it would have.
    */
-  private async pictureWithheld(run: RunTicket, note: PictureNote): Promise<void> {
+  private async pictureWithheld(run: RunTicket, note: PictureNote, askedSeq: number): Promise<void> {
     if (note.status !== "vault" && note.status !== "no_points") return;
     const { db, log, realtime } = this.deps;
+    const detail = { askedSeq, status: note.status };
+    const where = { ownerId: run.ownerId, conversationId: run.conversationId, agentId: run.agentId };
     try {
       const told = await db.tx(async (t) => {
+        if (await pictureToldAbout(t, where, detail)) return null;
         const named = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [run.agentId]);
         const text = named.rows[0] ? pictureWithheldText(note, named.rows[0].display_name, await personZone(t, run.ownerId)) : null;
         if (text === null) return null;
-        return createWhisper(t, { conversationId: run.conversationId, ownerId: run.ownerId, agentId: run.agentId, kind: "picture", body: { text, actions: [] } }, log);
+        return createWhisper(t, { ...where, kind: "picture", body: { text, actions: [], detail } }, log);
       });
       if (told) realtime.pushWhisper(told);
     } catch (err) {
@@ -4738,7 +4743,9 @@ export class DbAgentPort implements AgentPort {
       if (!posted) {
         // (IMG-14g: a reply in a group that drew nothing for a reason only its owner should know, and so posted nothing: its owner alone
         // is told why — `pictureWithheld`.)
-        if (as === "reply" && flags?.place === "group" && flags.picture === undefined && flags.pictureNote !== undefined) await this.pictureWithheld(run, flags.pictureNote);
+        if (as === "reply" && flags?.place === "group" && flags.picture === undefined && flags.pictureNote !== undefined && flags.tools?.draw) {
+          await this.pictureWithheld(run, flags.pictureNote, flags.tools.draw.triggerSeq);
+        }
         return "empty";
       }
       const { message, duplicate, triggered } = posted;
