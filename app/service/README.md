@@ -395,7 +395,12 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/session` | Any operator session, enrolment-only included: `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt}` |
 | `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
-| `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below) |
+| `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
+| `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle}]}`; audited with its count only |
+| `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
+| `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
+| `GET /api/admin/people/:id/usage` | `people.read`: 用量, the last 30 accounting days → `{since, days}` |
+| `GET /api/admin/people/:id/audit` `?before&limit` | `audit.read`: 操作记录, the audit rows naming the person, newest first, by pages → `{rows, next}` |
 
 `tests/admin-host.test.ts` keeps this table equal to what the app serves with `ADMIN_ORIGIN` set.
 
@@ -501,6 +506,16 @@ operator's confirmed personal-account link, and takes `{principalId, …}` of a 
   others in `src/admin/copy.ts`); the audit row keeps the code alone.
 - Lock order, every command the same: the person's account, then the role's ceiling row (settlement takes the run row, then
   the account, never the ceiling).
+
+**Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
+a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two
+slots (a third at once: 429 `rate_limited`): the pool keeps 8 connections for people. A lookup writes one audit row
+(`person.lookup`) with its count only; opening a person page one (`person.view`) with the person's id; a refusal of
+either a row with its code. The summary: `{id, handle, displayName, email, emailVerified, joinedAt, invite (hash prefix),
+tier, agents, balance, unreserved, held, free: {used, allowance}, ownAccount, grantLeft}` — the e-mail and the display
+name appear here alone. 点数流水's rows: `{id, at, points, reason, reasonCategory, caseRef, operator, reverses,
+reversedBy, reversible}`. 用量's days: `{day, runs, failed, free, balance, forgiven, memory}`. 操作记录's rows: `{id,
+at, command, outcome, operator, reasonCategory, caseRef, fields}`.
 
 ## Deployment
 

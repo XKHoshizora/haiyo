@@ -10,6 +10,7 @@ import { ADMIN_AUTH_BASE_PATH, OPERATOR_COOKIE_PREFIX, OPERATOR_SESSION_SECONDS,
 import { registerCommandRoutes } from "./commands.ts";
 import { operatorNoticeMail } from "./mail.ts";
 import { PROOF_FOR, proofHash, type ProofFor } from "./operations.ts";
+import { registerReadRoutes } from "./reads/routes.ts";
 import { voidFactors } from "./operators.ts";
 import { ROLE_PERMISSIONS } from "./permissions.ts";
 import { IDLE_SECONDS, betterAuthSession, endSession, recordSession, requireOperator } from "./sessions.ts";
@@ -482,6 +483,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
     },
   );
 
-  // The dispatcher and the reconciliation on demand (A3, src/admin/commands.ts).
+  // The dispatcher (A3, src/admin/commands.ts) and the reads (B2, src/admin/reads/routes.ts: the person page, the reconciliation).
   registerCommandRoutes(app, op, ADMIN_ROUTE);
+  registerReadRoutes(app, op, ADMIN_ROUTE);
 }

@@ -6,7 +6,7 @@ import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { clientIp } from "../limits.ts";
-import { AUDIT_ID, CASE_REF, REASON_CATEGORIES, logSecurity, reconcile, takeAuditId, witness, writeAudit, type AuditLog, type AuditRow, type FieldValue } from "./audit.ts";
+import { AUDIT_ID, CASE_REF, REASON_CATEGORIES, logSecurity, takeAuditId, witness, writeAudit, type AuditLog, type AuditRow, type FieldValue } from "./audit.ts";
 import type { OperatorAuth } from "./auth.ts";
 import { accountGrant, accountReverse, accountTakeBack, operatorConfirmLink, operatorLinkAccount } from "./commands/accounts.ts";
 import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
@@ -206,7 +206,7 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
 
 /**
  * `POST /api/admin/commands/:name` (the dispatcher, throttled to 10 a minute per operator account, scaled by RATE_LIMIT_SCALE like every
- * limit) and `GET /api/admin/reconciliation` (`audit.read`: the reconciliation on demand). Admin host only (`surface`).
+ * limit). Admin host only (`surface`). (The reconciliation on demand is a read: src/admin/reads/routes.ts.)
  */
 export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, surface: { surface: "admin" }): void {
   const db = app.deps.db;
@@ -242,10 +242,4 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
       return reply.code(out.status).send(out.body);
     },
   );
-
-  typed.get("/api/admin/reconciliation", { config: surface, schema: { params: z.object({}), querystring: z.strictObject({}) } }, async (req) => {
-    const s = await requireOperator(op, db, req);
-    if (!can(s.role, "audit.read")) throw new AppError(403, "forbidden");
-    return reconcile(db);
-  });
 }
