@@ -222,6 +222,12 @@ export interface HubControl {
   revoke(connectionId: string, o?: { agentId?: string; offers?: readonly string[] }): Promise<void>;
   /** A run was queued: offered now on the live sockets (X2), not at the next sweep. Never throws; without a socket, nothing. */
   wake(): void;
+  /**
+   * 停用账号 (B34 review B1), after the disable committed: the person's running external replies told to stop and ended, and every socket
+   * of theirs here closed 1013 (the client keeps its key; its auth is refused while they are disabled). (Optional: the hub has it; a
+   * test's double of the other members need not.)
+   */
+  disableOwner?(ownerId: string): Promise<void>;
 }
 
 /**

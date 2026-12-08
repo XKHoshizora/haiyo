@@ -45,7 +45,7 @@ afterAll(async () => {
 
 let n = 0;
 /** An owner's paired computer (its Ed25519 key) and an external Agent on it. */
-async function paired(): Promise<{ connectionId: string; agentId: string; key: KeyObject }> {
+async function paired(): Promise<{ connectionId: string; agentId: string; key: KeyObject; ownerId: string }> {
   const owner = await signUp(app, `exsk${++n}x${Math.floor(Math.random() * 1e6)}`);
   const made = (await mustCreateAgent(app, owner)) as { id: string };
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -56,7 +56,7 @@ async function paired(): Promise<{ connectionId: string; agentId: string; key: K
     made.id,
     c.rows[0]!.id,
   ]);
-  return { connectionId: c.rows[0]!.id, agentId: made.id, key: privateKey };
+  return { connectionId: c.rows[0]!.id, agentId: made.id, key: privateKey, ownerId: owner.id };
 }
 
 async function open(protocol = SUBPROTOCOL): Promise<TestSocket> {
@@ -121,6 +121,17 @@ describe("the connector socket", () => {
     expect((await (await authed(p, { generation: 1 })).closed).code).toBe(4401);
     await db.query("update external_connections set revoked_at = now() where id = $1", [p.connectionId]);
     expect((await (await authed(p, { generation: 2 })).closed).code).toBe(4401);
+  });
+
+  it("停用账号 (B34 review B1): a disabled owner's computer is refused after its signature — closed 1013 (try later: the client keeps its key), nothing raised; restored, it connects again", async () => {
+    const p = await paired();
+    await db.query("update principals set disabled_at = now() where id = $1", [p.ownerId]);
+    expect((await (await authed(p)).closed).code).toBe(1013);
+    expect((await db.query<{ seq: string }>("select socket_seq::text as seq from external_connections where id = $1", [p.connectionId])).rows[0]!.seq).toBe("0");
+    await db.query("update principals set disabled_at = null where id = $1", [p.ownerId]);
+    const s = await authed(p);
+    await s.next((e) => e.type === "ready");
+    s.close();
   });
 
   it("a client below the site's version: 4426; another subprotocol: 4426", async () => {

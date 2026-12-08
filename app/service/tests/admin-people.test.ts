@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
 import { COMMANDS, REASON_CATEGORIES } from "../src/admin/commands.ts";
+import { setHubControl } from "../src/agents/external/contracts.ts";
 import { PERMISSIONS } from "../src/admin/permissions.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { discoverable, reach } from "../src/social/reach.ts";
@@ -281,6 +282,23 @@ describe("person.disable and a reply settling meanwhile (B34 review B8)", () => 
     release();
     expect(await settling).toBe("settled");
     expect((await disabling).status).toBe(200);
+  }, 120_000);
+});
+
+describe("person.disable and the person's external Agents (B34 review B1)", () => {
+  it("after the disable commits, the hub ends the person's connector work: disableOwner is asked with the person", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const asked: string[] = [];
+    const fake = { online: () => false, cancel: () => {}, revoke: async () => {}, wake: () => {}, disableOwner: async (id: string) => void asked.push(id) };
+    setHubControl(fake);
+    try {
+      expect((await proven(owner, "person.disable", { personId: w.p.id })).status).toBe(200);
+      await until(async () => asked.length > 0);
+      expect(asked).toEqual([w.p.id]);
+    } finally {
+      setHubControl(null, fake);
+    }
   }, 120_000);
 });
 

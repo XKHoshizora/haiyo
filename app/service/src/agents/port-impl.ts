@@ -9,6 +9,7 @@ import { currentMembership, lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { AccountDisabled, admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
+import { runPartyDisabledSql } from "../principals/active.ts";
 import { placeOf, placeOfType, type Place } from "../social/place.ts";
 import type { ConversationType } from "../conversations/store.ts";
 import { reach } from "../social/reach.ts";
@@ -2900,10 +2901,15 @@ export class DbAgentPort implements AgentPort {
       if (unadmissible) return ended(unadmissible);
       // 5. The points — once a run.
       let billing: Billing;
-      if (admitted) billing = state.billing!;
-      else {
+      {
         try {
-          billing = (await admitExternal(t, config, run.id, agent, errand, () => new Date())).billing;
+          if (admitted) {
+            // Offered again (its offer ran out): its points were admitted once, but its owner or its caller may have been disabled since
+            // (停用账号, B34 review B1) — then it ends here as at its first admission.
+            const party = await t.query<{ disabled: boolean }>(`select ${runPartyDisabledSql("r")} as disabled from agent_runs r where r.id = $1`, [run.id]);
+            if (party.rows[0]?.disabled) throw new AccountDisabled();
+            billing = state.billing!;
+          } else billing = (await admitExternal(t, config, run.id, agent, errand, () => new Date())).billing;
         } catch (err) {
           // (Slice A, A4: as `begin`'s, R5 D12) Y's report refused for A's share or B's one number never ends the errand again: it ends HERE,
           // `failed no_quota`, its refusal recorded on its obligation (`no_summary_b`, engine.ts `reportEnded`), nothing offered.

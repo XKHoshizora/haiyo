@@ -14,7 +14,9 @@ import { CHECK_FAILURES, CLOSE_REVOKED, type CancelReason, type HubControl, type
 import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, type Product } from "./kind.ts";
 import { AGENT_ERROR, CAPPED, DEADLINES, KEY_REFUSED, leaveAsWaiting, postSecondsOf, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
+import { CLOSE_TRY_LATER } from "./socket.ts";
 import { issueRunToken } from "./tokens.ts";
+import { runPartyDisabledSql } from "../../principals/active.ts";
 import { project, renderEnvelope, waitingPassage, type Rendered } from "./view.ts";
 import { waitingForEnvelope } from "./waiting.ts";
 
@@ -453,6 +455,7 @@ export class ExternalHub implements HubControl {
           where r.offer_id = $1 and r.status = 'queued' and r.producer = 'external' and r.generation = $3
             and xa.connection_id = $2
             and ($4::uuid is null or r.id = $4) and ($5::int is null or r.attempt = $5)
+            and not ${runPartyDisabledSql("r")}
           for update of r`,
         [ref.offerId, s.connectionId, s.generation, ref.runId ?? null, ref.attempt ?? null],
       );
@@ -497,6 +500,7 @@ export class ExternalHub implements HubControl {
             where r.offer_id = $1 and r.status = 'running' and r.producer = 'external' and r.generation = $3
               and xa.connection_id = $2
               and ($4::uuid is null or r.id = $4) and ($5::int is null or r.attempt = $5)
+              and not ${runPartyDisabledSql("r")}
             for update of r`,
           [ref.offerId, s.connectionId, s.generation, ref.runId ?? null, ref.attempt ?? null],
         );
@@ -798,6 +802,34 @@ export class ExternalHub implements HubControl {
     }
     this.detach(s);
     s.close(CLOSE_REVOKED, "revoked");
+  }
+
+  /**
+   * 停用账号 (the back office's person disable, B34 review B1; contracts.ts `HubControl.disableOwner`), after its commit: the in-site worker
+   * never holds an external run, so nobody reads the mark the disable wrote on one — each running reply of the person's external Agents (or
+   * asked by them) is told `run.cancel {revoked}` and ended here as an ended access (port-impl.ts `endExternalRun`, under the end's own
+   * locks); then every socket of the person's in this process is detached and closed 1013 (try again later: the client keeps its key —
+   * socket.ts refuses its auth while the person is disabled, and lets it in again after a restore; nothing that was ended resumes). A socket
+   * in another process: its renewals and acceptances are stale from the disable's commit (`heartbeat`, `accept`), its next auth refused.
+   */
+  async disableOwner(ownerId: string): Promise<void> {
+    const { rows } = await this.deps.db.query<{ id: string; agent_id: string; owner_id: string; conversation_id: string; offer_id: string | null; connection_id: string }>(
+      `select r.id, r.agent_id, r.owner_id, r.conversation_id, r.offer_id::text as offer_id, xa.connection_id
+         from agent_runs r join external_agents xa on xa.agent_id = r.agent_id
+        where r.producer = 'external' and r.purpose = 'reply' and r.status = 'running' and (r.owner_id = $1 or r.caller_id = $1)
+        order by r.id`,
+      [ownerId],
+    );
+    for (const r of rows) {
+      // Told first, on its socket here (as `cancel`, read with the run: the socket may be closed below before a later read would find it).
+      if (r.offer_id !== null) this.sessions.get(r.connection_id)?.send({ type: "run.cancel", offerId: r.offer_id, reason: "revoked" satisfies CancelReason });
+      await this.deps.port.endExternalRun({ id: r.id, agentId: r.agent_id, ownerId: r.owner_id, conversationId: r.conversation_id }, { status: "cancelled", error: "access_ended" }, "running");
+    }
+    for (const s of [...this.sessions.values()]) {
+      if (s.ownerId !== ownerId) continue;
+      this.detach(s);
+      s.close(CLOSE_TRY_LATER, "account_disabled");
+    }
   }
 
   /** One sweep (sweep.ts) — then what may be offered on each socket here. */

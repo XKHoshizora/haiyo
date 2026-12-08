@@ -3,7 +3,9 @@ import type { Config } from "../../config.ts";
 import type { Tx } from "../../db.ts";
 import { AskerRefused, askerAdmissible } from "../../errands/limits.ts";
 import type { ErrandRow } from "../../errands/types.ts";
+import { AccountDisabled } from "../../metering/admit.ts";
 import { othersAdmissible, OthersLimit } from "../../metering/others.ts";
+import { runPartyDisabledSql } from "../../principals/active.ts";
 import type { ExternalStanding, WithStanding } from "./authority.ts";
 
 /**
@@ -77,8 +79,9 @@ export async function admitExternal(
     errand_id: string | null;
     errand_step: string | null;
     producer: string | null;
+    party_disabled: boolean;
   }>(
-    `select r.owner_id, r.status, r.source, r.purpose, r.lane, r.agent_id, r.errand_id, r.errand_step, a.producer
+    `select r.owner_id, r.status, r.source, r.purpose, r.lane, r.agent_id, r.errand_id, r.errand_step, a.producer, ${runPartyDisabledSql("r")} as party_disabled
        from agent_runs r left join agents a on a.principal_id = r.agent_id where r.id = $1 for update of r`,
     [runId],
   );
@@ -89,6 +92,9 @@ export async function admitExternal(
   // S1 carried K2: what the site's records say the Agent is (`agents.producer`, migration 103), never only the standing the caller
   // passes — an in-site Agent handed an external standing is refused.
   if (run.producer !== "external") throw new Error(`admitExternal: ${agent.id} is not an external Agent`);
+  // 停用账号 (B34 review B1, B2): a run of a disabled owner, or asked by a disabled person, is not admitted — as in-site (`admitRun`); the
+  // shared admission step ends it as an ended access (port-impl.ts `admissionRefused`).
+  if (run.party_disabled) throw new AccountDisabled();
   if (run.source !== null) throw new Error(`admitExternal: ${runId} is already admitted`);
   if ((await t.query("select 1 from usage_records where run_id = $1", [runId])).rowCount !== 0) throw new Error(`admitExternal: ${runId} is already settled`);
   if (run.purpose !== "reply") throw new Error(`admitExternal: ${runId} is not an Agent's reply`);

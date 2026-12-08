@@ -3,6 +3,7 @@ import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
 import { z } from "zod";
 import type { Db, Queryable } from "../../db.ts";
+import { disabledSql } from "../../principals/active.ts";
 import { SEEN_BILLINGS } from "./contracts.ts";
 import type { ExternalHub, Session } from "./hub.ts";
 
@@ -209,14 +210,21 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps)
     if (!auth.success) return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
     const a = auth.data;
     if (!versionAtLeast(a.version, deps.minVersion)) return void socket.close(CONNECTOR_CLOSE.upgradeRequired, "version");
-    const found = await db.query<{ public_key: string | null; generation: string }>(
-      "select public_key, generation::text as generation from external_connections where id = $1 and kind in ('connector', 'plugin') and revoked_at is null",
+    const found = await db.query<{ public_key: string | null; generation: string; owner_disabled: boolean }>(
+      `select xc.public_key, xc.generation::text as generation, ${disabledSql("xc.owner_id")} as owner_disabled
+         from external_connections xc where xc.id = $1 and xc.kind in ('connector', 'plugin') and xc.revoked_at is null`,
       [a.connectionId],
     );
     const c = found.rows[0];
     if (!c || c.public_key === null || Number(c.generation) !== a.generation || !signedBy(c.public_key, authMessage(nonce, a.connectionId, a.generation), a.sig)) {
       log.info({ metric: "connector_auth_refused" }, "connector socket: not authenticated");
       return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
+    }
+    // Its owner is disabled (停用账号, B34 review B1): not now — told only to the key's holder (after its signature), as "try again later",
+    // so the client keeps its key and connects again once the person is restored.
+    if (c.owner_disabled) {
+      log.info({ metric: "connector_auth_refused", why: "account_disabled" }, "connector socket: its owner is disabled");
+      return void socket.close(CLOSE_TRY_LATER, "account_disabled");
     }
     // THE socket fence (§4.2): raised for this socket, proving the connection still live at this generation — with what pays its key Agents.
     const r = await raiseSocket(db, a);

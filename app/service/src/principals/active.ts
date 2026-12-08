@@ -1,0 +1,27 @@
+import type { Queryable } from "../db.ts";
+
+/**
+ * THE question "is this person active" (the back office's 停用账号, `principals.disabled_at`; docs/design/2026-12-07-admin-foundation.md §3
+ * "What 停用账号 stops"): one predicate, asked at every point where work for a person — or contact with them — would start. A disabled
+ * person's sessions, their Agents' work and every call of theirs end at the disable (admin/commands/people.ts); these keep anything new
+ * from starting afterwards. A subquery in a select list or a condition takes no row lock.
+ */
+
+/** SQL: the principal whose id is the SQL expression `id` is a person an operator disabled. */
+export const disabledSql = (id: string): string => `exists (select 1 from principals o where o.id = ${id} and o.disabled_at is not null)`;
+
+/**
+ * SQL: run `r` (an `agent_runs` alias, or the table's name) is of a disabled person or asked by one — its owner, or its caller (a call BY
+ * the disabled person on another person's Agent: B34 review B2). Its caller is nobody (null) for a reply nobody asked for.
+ */
+export const runPartyDisabledSql = (r: string): string =>
+  `exists (select 1 from principals o where o.id in (${r}.owner_id, ${r}.caller_id) and o.disabled_at is not null)`;
+
+/** Whether principal `id` is there to work for: a person not disabled, or an Agent whose owner is not. False for no such principal. */
+export async function ownerActive(q: Queryable, id: string): Promise<boolean> {
+  const { rows } = await q.query<{ active: boolean }>(
+    "select not exists (select 1 from principals o where o.id = coalesce(p.owner_id, p.id) and o.disabled_at is not null) as active from principals p where p.id = $1",
+    [id],
+  );
+  return rows[0]?.active === true;
+}

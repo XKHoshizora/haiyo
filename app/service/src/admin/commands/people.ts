@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hubControl } from "../../agents/external/contracts.ts";
 import { announceEnded } from "../../agents/group-leave.ts";
 import { sendMail } from "../../auth/mailer.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
@@ -110,6 +111,13 @@ export const personDisable: Command<PersonInput> = {
 async function afterDisable(s: CommandServices, personId: string, sessions: readonly string[], stopped: Awaited<ReturnType<typeof stopPersonWork>>): Promise<void> {
   for (const id of sessions) s.sessions.emit(personId, id, s.log);
   if (s.runs !== null) await announceEnded(s.runs, stopped);
+  // Their external Agents' work, which no in-site worker holds (B34 review B1): each running reply told to stop and ended, their connector
+  // sockets here closed (agents/external/hub.ts `disableOwner`). Without a hub (external off) nothing of theirs is connected.
+  try {
+    await hubControl()?.disableOwner?.(personId);
+  } catch (err) {
+    s.log.error({ err, code: "disable_external" }, "停用账号: the person's external work could not be ended now (its leases run out)");
+  }
   for (const id of stopped.errands) s.errands.afterCommit(id);
 }
 
