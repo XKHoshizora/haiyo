@@ -89,11 +89,12 @@ export interface PublicPrincipal {
 
 /**
  * A person by exact handle. An Agent's name part finds nothing, for everyone including its owner: an Agent is found by its full
- * handle through `findAgentByHandle` (when it is discoverable) and cannot be befriended.
+ * handle through `findAgentByHandle` (when it is discoverable) and cannot be befriended. A person an operator disabled (停用账号) is not
+ * there for new contact (B34 review B5): found by nobody, answered exactly as a handle nobody has.
  */
 export async function findByHandle(db: Queryable, handle: string): Promise<PublicPrincipal | null> {
   const { rows } = await db.query<{ id: string; handle: string; display_name: string; avatar_version: number }>(
-    "select id, handle::text as handle, display_name, avatar_version from principals where handle = $1 and kind = 'human'",
+    "select id, handle::text as handle, display_name, avatar_version from principals where handle = $1 and kind = 'human' and disabled_at is null",
     [handle],
   );
   const r = rows[0];

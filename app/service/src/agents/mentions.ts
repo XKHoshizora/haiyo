@@ -304,8 +304,8 @@ export function mentionedHandles(tokens: readonly Token[]): string[] {
  * whose display name it is (trimmed, case ignored, the whole name: people first — two such people name nobody), else the
  * one Agent member with that name part. Two or more of one name part, or for a full handle two live Agents (only a write
  * that skipped the owner's account lock could make them), name nobody — and those are `shared`: a handle that asks an
- * Agent here without naming one (fix round 1, I-1). Handles that name nobody are absent from `named`. One query, none
- * when there is nothing to look up.
+ * Agent here without naming one (fix round 1, I-1). Handles that name nobody are absent from `named`. A person an operator
+ * disabled (停用账号) is named by nobody: not there for new contact (B34 review B5). One query, none when there is nothing to look up.
  */
 async function namedIn(q: Queryable, conversationId: string, handles: readonly string[]): Promise<{ named: Map<string, string>; shared: Set<string> }> {
   const named = new Map<string, string>();
@@ -321,7 +321,8 @@ async function namedIn(q: Queryable, conversationId: string, handles: readonly s
        left join principals o on o.id = p.owner_id
       where m.conversation_id = $1 and m.left_seq is null
         and (p.handle = any($2::citext[]) or (p.kind = 'human' and lower(btrim(p.display_name)) = any($3::text[])))
-        and not exists (select 1 from agents a where a.principal_id = p.id and a.deleted_at is not null)`,
+        and not exists (select 1 from agents a where a.principal_id = p.id and a.deleted_at is not null)
+        and p.disabled_at is null`,
     [conversationId, parts, bare],
   );
   const one = (ids: readonly string[]): string | null => (ids.length === 1 ? ids[0]! : null);

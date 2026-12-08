@@ -255,6 +255,11 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
     "",
     "B34 review B2: the deferred take's one statement also returns whether the calls' caller is disabled (runs.ts `takeHead`)",
   ],
+  [
+    "a.deleted_at is not null) and p.disabled_at is null",
+    "a.deleted_at is not null)",
+    "B34 review B5: the mention reading's one statement names no disabled person (agents/mentions.ts `namedIn`)",
+  ],
   [` or ${shapeOf(ownerDisabledSql("rcha"))}`, "", "B3 (Visibility): reachSql's step 1 also reads the Agent's owner's disable"],
   [` and not ${shapeOf(ownerDisabledSql("rchd"))}`, "", "B3 (Visibility): discoverableSql also reads the Agent's owner's disable"],
   [` and not ${shapeOf(ownerDisabledSql("lka"))}`, "", "B3 (Visibility): lookSeenSql also reads the Agent's owner's disable"],

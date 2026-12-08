@@ -2,6 +2,7 @@ import { endRunsInGroup, type EndedRuns } from "../agents/group-leave.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { StoredMessage } from "../messages/model.ts";
+import { ownerActive } from "../principals/active.ts";
 import { lockPair, lockPairs } from "../social/pair.ts";
 import { areFriends, blockBetween } from "../social/relations.ts";
 import type { Change } from "./events.ts";
@@ -22,9 +23,12 @@ import { holdBlob } from "../attachments/pending.ts";
 
 const forbidden = () => new AppError(403, "forbidden");
 
-/** Only friends without a block in either direction may put each other into a group. Caller holds the pair lock. */
+/**
+ * Only friends without a block in either direction may put each other into a group — and never one an operator disabled (停用账号: not
+ * there for new contact, B34 review B5; a group they are in already stays). Caller holds the pair lock.
+ */
 async function mayAdd(t: Tx, actorId: string, targetId: string): Promise<boolean> {
-  return (await areFriends(t, actorId, targetId)) && !(await blockBetween(t, actorId, targetId));
+  return (await areFriends(t, actorId, targetId)) && !(await blockBetween(t, actorId, targetId)) && (await ownerActive(t, targetId));
 }
 
 /**

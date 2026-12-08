@@ -23,14 +23,15 @@ export const personEndingsOn = (c: { errands: { enabled: boolean }; social: { en
 
 /**
  * SQL text for an expression evaluating to `ok` or `unreachable` (`owner` A, `agent` X, `person` P: SQL expressions — parameters with their
- * casts, columns). `ok` only while all of these hold: P is a person (a human principal that exists); A and P are friends; no block either
+ * casts, columns). `ok` only while all of these hold: P is a person (a human principal that exists, not disabled by an operator — 停用账号,
+ * B34 review B5); A and P are friends; no block either
  * way between A and P; no block either way between P and X; no bar standing between P and X's owner A (social/reach.ts `standingBarsSql`,
  * the bar `reach` reads between a person and an Agent's owner — a bar is between two people). Inner aliases start `prh`.
  */
 export function personReachSql(o: { owner: string; agent: string; person: string }): string {
   const { owner: A, agent: X, person: P } = o;
   return `(case
-    when not exists (select 1 from principals prhp where prhp.id = ${P} and prhp.kind = 'human') then 'unreachable'
+    when not exists (select 1 from principals prhp where prhp.id = ${P} and prhp.kind = 'human' and prhp.disabled_at is null) then 'unreachable'
     when not exists (select 1 from friendships prhf where prhf.a_id = least(${A}, ${P}) and prhf.b_id = greatest(${A}, ${P})) then 'unreachable'
     when ${blockedEitherWay(A, P)} or ${blockedEitherWay(P, X)} then 'unreachable'
     when exists (select 1 from ${standingBarsSql(P, A, "prhb")}) then 'unreachable'
