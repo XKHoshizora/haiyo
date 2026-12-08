@@ -37,7 +37,7 @@ import {
 } from "./contracts.ts";
 import { standingSql, type Product } from "./kind.ts";
 import { formOf } from "./profile.ts";
-import { signedBy } from "./socket.ts";
+import { PER_ADDRESS_PER_MINUTE, signedBy } from "./socket.ts";
 
 /**
  * External Agents, the wiring pass (docs/design/2026-12-08-external-agents-wiring.md §1 "Test turn", "断开 / re-pair / delete / second
@@ -78,12 +78,9 @@ const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH = 8;
 /** The code's life (§4.1; migration 103's check holds it to this). */
 const CODE_MINUTES = 10;
-/**
- * The connector's two routes, per client address (no session to count by): the sign-in's per-address number (auth/auth.ts
- * `accountAndIpLimiter`, 60 a minute) — as the signed avatar link, the other route without a session, takes it. A connector asks for its
- * status every 2 s (30 a minute, app/connector-stub/pair.mjs), inside it; 31^8 codes stay out of reach at that pace.
- */
-const PER_ADDRESS_PER_MINUTE = 60;
+// The connector's two routes are held per client address (no session to count by) to socket.ts `PER_ADDRESS_PER_MINUTE` — the sign-in's
+// number, which the socket's upgrade takes too (security S4-4). A connector asks for its status every 3 s (the stub every 2 s), inside it;
+// 31^8 codes stay out of reach at that pace.
 /** The owner's writes here: the Agent routes' write budget (agents/routes.ts, 30 a minute); the reads, the 留言 list's (routes.ts, 60). */
 const OWNER_WRITES_PER_MINUTE = 30;
 const OWNER_READS_PER_MINUTE = 60;

@@ -186,7 +186,26 @@ export interface ConnectorSocketDeps {
    * ("try again later") before `hello` — nothing of the key is read, and a client keeps its key and tries again by its back-off.
    */
   accepts?: () => boolean;
+  /** Upgrades a minute per client address (security S4-4); absent: `UPGRADES_PER_ADDRESS_PER_MINUTE`, scaled. Tests set a small one. */
+  upgradesPerMinute?: number;
 }
+
+/**
+ * The connector's routes without a session, per client address a minute — the pairing claim and status (pairing.ts) and the socket's
+ * upgrade: the sign-in's per-address number (auth/auth.ts `accountAndIpLimiter`, 60 a minute), as the signed avatar link, the other route
+ * without a session, takes it. A connector asks its pairing's status every 3 s (20 a minute) and reconnects 1 s doubling: inside it.
+ */
+export const PER_ADDRESS_PER_MINUTE = 60;
+export const UPGRADES_PER_ADDRESS_PER_MINUTE = PER_ADDRESS_PER_MINUTE;
+/**
+ * SECURITY S4-4 — a socket's frames in a heartbeat's period (the connector's `CLIENT_TIMES.heartbeatMs`, §4.2's 15 s): what an honest
+ * connector sends there at most — two heartbeats (its period's, and the one sent at once on `ready`) and, for each of its at most
+ * `SLOTS.max` runs, four frames (`run.accept`, its `run.result` or `run.failed`, that answer once more on a later socket, and the cost a
+ * killed run reports): 2 + 4 × 4. More is no connector of ours: closed 1008 (policy violation) and detached at once.
+ */
+export const FRAME_WINDOW_MS = 15_000;
+export const FRAMES_PER_WINDOW = 2 + SLOTS.max * 4;
+export const CLOSE_POLICY = 1008;
 
 /** The lowest connector version this site serves (`hello.minVersion`): the first one, haiyo-connect 1.2.0 (app/connector). */
 export const CONNECTOR_MIN_VERSION = "1.2.0";
@@ -200,7 +219,7 @@ type Socket = Pick<WebSocket, "send" | "close" | "terminate" | "on" | "protocol"
  * One connector socket, from `hello` to its close: authentication, then its frames handed to the hub. Never throws out of a socket event
  * (an exception there would take the process down): a failure closes the socket.
  */
-export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps): void {
+export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps, shared: SocketsShared = ALONE): void {
   const { db, hub, log } = deps;
   const send = (frame: Record<string, unknown>): void => {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame));
@@ -209,6 +228,8 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps)
   const nonce = randomBytes(32).toString("base64url");
   let session: Session | null = null;
   let authing = false;
+  /** (EXT-27) The socket's close was seen: nothing more of it is raised, attached or handled. */
+  let closed = false;
   let idle: NodeJS.Timeout | undefined;
   const alive = (): void => {
     clearTimeout(idle);
@@ -242,9 +263,13 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps)
       log.info({ metric: "connector_auth_refused" }, "connector socket: not authenticated");
       return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
     }
+    // (EXT-27) Closed while its key was read: nothing raised — a newer socket of the same key, made since, keeps its fence.
+    if (closed) return;
     // THE socket fence (§4.2): raised for this socket, proving the connection still live at this generation — with what pays its key Agents.
     const r = await raiseSocket(db, { ...a, capabilities: capabilitiesOf(a.capabilities) });
     if (!r) return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
+    // (EXT-27) Closed while its fence was raised: never attached — the hub would believe a dead socket live until its 45 s.
+    if (closed) return;
     session = {
       connectionId: a.connectionId,
       ownerId: r.ownerId,
@@ -259,45 +284,99 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps)
     await hub.ready(session);
   }
 
-  socket.on("message", (data: Buffer, isBinary: boolean) => {
-    void (async () => {
+  /** One frame, handled to its end (never throws: a failure closes the socket). A frame queued behind the socket's close is not handled. */
+  async function handle(data: Buffer, isBinary: boolean): Promise<void> {
+    try {
+      if (closed || shared.closing()) return;
+      if (isBinary || data.length > MAX_CONNECTOR_FRAME) return void socket.close(1003, "frame");
+      let raw: unknown;
       try {
-        alive();
-        if (isBinary || data.length > MAX_CONNECTOR_FRAME) return void socket.close(1003, "frame");
-        let raw: unknown;
-        try {
-          raw = JSON.parse(data.toString("utf8"));
-        } catch {
-          return void socket.close(1007, "json");
-        }
-        if (session === null) {
-          if (authing) return;
-          authing = true;
-          return await authenticate(raw);
-        }
-        const f = parseInbound(raw);
-        // Any other frame is dropped (§4.2: anything a fence does not match is dropped).
-        if (f === null) return;
-        if (f.type === "run.accept") await hub.accept(session, f);
-        else if (f.type === "heartbeat") await hub.heartbeat(session, f.runs);
-        else if (f.type === "run.result") await hub.result(session, f, f.text, f.truncated === true, { seen: f.seen, costUsd: f.costUsd });
-        else await hub.failed(session, f, f.code, { costUsd: f.costUsd });
+        raw = JSON.parse(data.toString("utf8"));
       } catch {
-        log.error({ code: "connector_frame" }, "connector socket: a frame could not be handled; the socket is closed");
-        socket.close(1011, "internal");
+        return void socket.close(1007, "json");
       }
-    })();
+      if (session === null) {
+        if (authing) return;
+        authing = true;
+        return await authenticate(raw);
+      }
+      const f = parseInbound(raw);
+      // Any other frame is dropped (§4.2: anything a fence does not match is dropped).
+      if (f === null) return;
+      if (f.type === "run.accept") await hub.accept(session, f);
+      else if (f.type === "heartbeat") await hub.heartbeat(session, f.runs);
+      else if (f.type === "run.result") await hub.result(session, f, f.text, f.truncated === true, { seen: f.seen, costUsd: f.costUsd });
+      else await hub.failed(session, f, f.code, { costUsd: f.costUsd });
+    } catch {
+      log.error({ code: "connector_frame" }, "connector socket: a frame could not be handled; the socket is closed");
+      socket.close(1011, "internal");
+    }
+  }
+
+  // SECURITY S4-4: a socket's frames are handled IN ORDER, one at a time (one chain per socket: never a handler per frame at once, so one
+  // socket holds at most one of the pool's connections at a time), within `FRAMES_PER_WINDOW` a heartbeat's period — past it, closed 1008.
+  let chain: Promise<void> = Promise.resolve();
+  let windowFrom = 0;
+  let inWindow = 0;
+  let refused = false;
+  socket.on("message", (data: Buffer, isBinary: boolean) => {
+    if (refused) return;
+    const now = Date.now();
+    if (now - windowFrom >= FRAME_WINDOW_MS) {
+      windowFrom = now;
+      inWindow = 0;
+    }
+    inWindow += 1;
+    if (inWindow > FRAMES_PER_WINDOW) {
+      refused = true;
+      log.warn({ metric: "connector_frame_budget" }, "connector socket: more frames than a connector sends; closed 1008");
+      if (session !== null) hub.detach(session);
+      return void socket.close(CLOSE_POLICY, "frames");
+    }
+    alive();
+    chain = chain.then(() => handle(data, isBinary));
+    // (EXT-28) What this socket is handling is what a closing server waits for before the database goes.
+    shared.handling(chain);
   });
   socket.on("close", () => {
+    closed = true;
     clearTimeout(idle);
     if (session !== null) hub.detach(session);
   });
 }
 
-/** Registers `CONNECTOR_WS_PATH` (app.ts, with the hub: wire.ts). `@fastify/websocket` must be registered first. */
+/** What the sockets of one registration share (EXT-28): whether the server is closing, and the frames under way. */
+export interface SocketsShared {
+  closing(): boolean;
+  handling(p: Promise<void>): void;
+}
+const ALONE: SocketsShared = { closing: () => false, handling: () => {} };
+
+/**
+ * Registers `CONNECTOR_WS_PATH` (app.ts, with the hub: wire.ts). `@fastify/websocket` must be registered first; with `@fastify/rate-limit`
+ * registered (app.ts), the upgrade itself is held to `upgradesPerMinute` a minute per client address (security S4-4): default the
+ * connector routes' own number (`PER_ADDRESS_PER_MINUTE`, scaled by the site's rate-limit scale) — over it, 429 and no socket.
+ */
 export function registerConnectorSocket(app: FastifyInstance, deps: ConnectorSocketDeps): void {
-  app.get(CONNECTOR_WS_PATH, { websocket: true }, (socket) => {
+  const scale = (app as { deps?: { config?: { rateLimitScale?: number } } }).deps?.config?.rateLimitScale ?? 1;
+  const max = deps.upgradesPerMinute ?? Math.max(1, Math.round(UPGRADES_PER_ADDRESS_PER_MINUTE * scale));
+  // (EXT-28) The frames under way on every socket of this registration: a closing server stops taking new ones, then waits for these —
+  // this hook is added after the hub's and the database's own, so it runs before them (Fastify runs `onClose` last-added first).
+  const under = new Set<Promise<void>>();
+  let closing = false;
+  const shared: SocketsShared = {
+    closing: () => closing,
+    handling: (p) => {
+      under.add(p);
+      void p.then(() => under.delete(p));
+    },
+  };
+  app.addHook("onClose", async () => {
+    closing = true;
+    while (under.size > 0) await Promise.allSettled([...under]);
+  });
+  app.get(CONNECTOR_WS_PATH, { websocket: true, config: { rateLimit: { max, timeWindow: "1 minute" } } }, (socket) => {
     if (deps.accepts !== undefined && !deps.accepts()) return void socket.close(CLOSE_TRY_LATER, "off");
-    handleConnectorSocket(socket, deps);
+    handleConnectorSocket(socket, deps, shared);
   });
 }
