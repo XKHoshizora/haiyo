@@ -4169,7 +4169,8 @@ owner also removes their Agent.
 order you give them, `text` its caption. One file, or none, is `POST …/messages` only.
 
 - While the site allows one file a message (`ATTACHMENTS_PER_MESSAGE` 1, `GET /api/site` `attachmentsPerMessage: 1`): 409
-  `albums_unavailable` to any request, nothing read or stored. A server without this route (step 0) answers 404.
+  `albums_unavailable` to any request, before its body is read (a malformed or unparsable body too), nothing stored. A server
+  without this route (step 0) answers 404.
 - Body (strict: an unknown key, `attachmentId` included, is 400): `clientTxn` (required, as for a send), `attachmentIds` (2–10
   ids; ids are compared lower-cased, and an id given twice — also in another case — is 400 `invalid_request` before anything
   else is done), `text` (optional caption, the rules of a caption above: may be empty or invisible), `replyToSeq`, `mentions`
@@ -7619,7 +7620,8 @@ its own process (the service is one process by design): once a minute after star
 and the next one still happens, and one info line (counts) is logged per run that deleted something. The
 timer stops on shutdown. `npm run attachments:sweep:prod -- [--older-than <minutes>]` runs the same sweep by
 hand (default 60). Send an upload within that time. Each unsent upload is retired in its own transaction that
-share-locks its conversation and uploader (the rows a send locks first), passes over a row a send holds, records the blob as
+share-locks its conversation and uploader (the rows a send locks first) — when another transaction holds either (a send), the
+upload is passed over until the next run, never waited for —, passes over a row a send holds, records the blob as
 possibly unreferenced (`pending_blobs`, below), writes a tombstone (`attachment_expiries`: an album's send then answers that id
 `expired`) and deletes the row, and commits; only then is the blob deleted. So no row that a send can claim ever points at
 missing bytes: a crash or a failed delete after the commit leaves a held blob, deleted by the same sweep once past the upload
