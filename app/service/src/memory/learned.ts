@@ -39,9 +39,23 @@ const WEEK_MS = 7 * 86_400_000;
 
 const key = (kind: string, id: string): string => `${kind}|${id}`;
 
+type Learner = { id: string; ownerId: string; memory: boolean; sharedNotes: boolean };
+
 /** What `agent` learned in the last `CHANGE_KEEP_DAYS` days, newest first; empty when its memory is off. Reads only. */
-export async function recentLearned(q: Queryable, agent: { id: string; ownerId: string; memory: boolean; sharedNotes: boolean }, now: Date): Promise<Learned> {
-  if (!agent.memory) return { items: [], week: 0 };
+export async function recentLearned(q: Queryable, agent: Learner, now: Date): Promise<Learned> {
+  const items = await read(q, agent, now);
+  return { items: items.map(({ createdAt: _c, ...item }) => item), week: items.filter((i) => thisWeek(i, now)).length };
+}
+
+/** Of what `recentLearned` lists, the notes first written in the last seven days — exactly the ones its `week` counts (the week's note, digest.ts). */
+export async function learnedThisWeek(q: Queryable, agent: Learner, now: Date): Promise<LearnedItem[]> {
+  return (await read(q, agent, now)).filter((i) => thisWeek(i, now)).map(({ createdAt: _c, ...item }) => item);
+}
+
+const thisWeek = (i: { createdAt: Date }, now: Date): boolean => i.createdAt.getTime() > now.getTime() - WEEK_MS;
+
+async function read(q: Queryable, agent: Learner, now: Date): Promise<Array<LearnedItem & { createdAt: Date }>> {
+  if (!agent.memory) return [];
   // In sequence: `q` may be one transaction client.
   const notes: Note[] = [...(agent.sharedNotes ? await listOwnerNotes(q, agent.ownerId) : []), ...(await listAgentNotes(q, agent.id))];
   const { rows } = await q.query<{ change_id: string; at: Date; how: "add" | "replace"; kind: string; note_id: string }>(
@@ -64,6 +78,5 @@ export async function recentLearned(q: Queryable, agent: { id: string; ownerId: 
     else if (n.origin === "owner" && n.createdAt.getTime() > since) items.push({ kind: n.kind, noteId: n.id, text: n.text, vault: n.vault, how: "manual", at: n.createdAt, changeId: null, createdAt: n.createdAt });
   }
   items.sort((a, b) => b.at.getTime() - a.at.getTime() || a.noteId.localeCompare(b.noteId));
-  const week = items.filter((i) => i.createdAt.getTime() > now.getTime() - WEEK_MS).length;
-  return { items: items.map(({ createdAt: _c, ...item }) => item), week };
+  return items;
 }

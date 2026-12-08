@@ -160,6 +160,8 @@ export async function memorySwitched(
   await t.query("delete from memory_catchups where agent_id = $1", [agent.id]);
   await t.query("delete from memory_flags where agent_id = $1", [agent.id]);
   if (!on) await discardPendingOf(t, agent.ownerId, agent.id);
+  // Its week's notes of what it learned go with the switch, their items with them (digest.ts): nothing of them is said or shown again.
+  if (!on) await t.query("delete from lesson_digests where agent_id = $1", [agent.id]);
   await t.query(
     `insert into memory_review_state (agent_id, conversation_id, reviewed_seq)
        select $1, c.id, c.seq from conversations c

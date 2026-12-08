@@ -74,6 +74,11 @@ export type SystemEvent =
    * In the Agent's own conversation, for its owner only (ring 1a): a sentence of the persona `personaVersion` looks like a fact
    * about the owner or someone else; the owner may move it to what the Agent knows about them. Answerable until `expiresAt`.
    */
+  /**
+   * In an Agent's own conversation, for its owner only: the Agent's few words about what it learned this week (memory/digest.ts), said
+   * after its reply the next time its owner talks to it. Only the id is stored: the words and the notes are read when the notice is.
+   */
+  | { event: "learned_week"; actorId: string; digestId: string }
   | { event: "persona_fact"; actorId: string; agentId: string; sentence: string; personaVersion: number; expiresAt: string }
   /** Errands (托办; nothing posts these until the errands lanes land): in A's own conversation, A's card of errand `errandId` (actor X). */
   | { event: "errand"; actorId: string; errandId: string }

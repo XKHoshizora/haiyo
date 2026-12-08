@@ -313,6 +313,12 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       text = `别人用你的 Agent 已经花到每天上限 ${formatPoints(system.points)} 点，先不回复别人，${when === null ? "下次重新算时" : `${when} `}恢复；已经在回复的会照常回完。`;
       break;
     }
+    case "learned_week":
+      // The week's note of what my Agent learned (pages/LearnedWeek.jsx draws it): for its owner alone (`card`), in that Agent's own
+      // conversation; anywhere else, or without the card, it shows nothing. It previews by its title, in the Agent's name.
+      if (!where.agentId || !system.card) return null;
+      text = `${n(where.agentId)}这周记下的`;
+      break;
     case "persona_fact":
       // The persona aid's card (pages/SocialCards.jsx draws it): for its Agent's owner alone (`card`), in that Agent's own conversation, while the
       // site's Agent social switch is on. It is activity there and previews as the service's own sentence; anywhere else it shows nothing.
@@ -817,7 +823,8 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
     // What a social reply of my own Agent could refer to of my notes (ring 1b): only there, only mine, whatever a message carries.
     shownNotes: m.kind === "text" && socialChat && keepsOwners(m.senderId) ? shownNotesView(m.shownNotes) : [],
     // 用上了: the newly learned notes a reply of my own Agent, in my own conversation with it, was the first to use — only there.
-    usedNotes: m.kind === "text" && typeof agentId === "string" && m.senderId === agentId ? shownNotesView(m.usedNotes).filter((n) => n.text !== null) : [],
+    // (Present only when there is one: a message that used none reads as it always did.)
+    ...((used) => (used.length > 0 ? { usedNotes: used } : {}))(m.kind === "text" && typeof agentId === "string" && m.senderId === agentId ? shownNotesView(m.usedNotes).filter((n) => n.text !== null) : []),
   };
   // What a reply's model looked at of the files of my messages (`coverage`: the service sends it to the asker alone, §6.4): the ONE
   // quiet line under it (pages/Messages.jsx draws it under an Agent's reply). No key on any other message, so an old view is unchanged.
@@ -927,7 +934,6 @@ function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, prop
     queries: [],
     refused: Array.isArray(m.refused) ? refusedLines(m.refused, nameOf) : [],
     shownNotes: [],
-    usedNotes: [],
     webCites: [],
   };
   if (m.ack === true) view.ack = true;

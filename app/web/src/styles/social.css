@@ -52,6 +52,12 @@
 /* 用上了, under a reply of my own Agent: the same quiet line; the note it names is cut to one line until it is opened. */
 .used-notes .shown-notes-toggle { max-width: 100%; }
 .used-notes-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* 每周小结 (pages/LearnedWeek.jsx): the Agent's words at a message's size, then the notes they are about, quiet; nothing wider than its column. */
+.learned-week { min-width: 0; overflow-wrap: anywhere; }
+.learned-week-words { margin: 0 0 8px; line-height: 1.55; color: var(--ink); white-space: pre-wrap; }
+.learned-week-items { margin: 0; padding-left: 18px; font-size: 14px; line-height: 1.5; color: var(--ink-2); }
+.learned-week-items li.muted { list-style: none; margin-left: -18px; }
+@media (pointer: coarse), (max-width: 480px) { .learned-week .card-actions .btn { min-height: 44px; } }
 .shown-note-edit { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; flex: 1 1 100%; min-width: 0; }
 .shown-note-edit input { flex: 1 1 12em; min-width: 0; }
 /* The disclosure where I let people in (the 「别人」 tab, the requests on the contacts page): one quiet line and its link. */

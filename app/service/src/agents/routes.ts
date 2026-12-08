@@ -8,6 +8,7 @@ import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { discardPendingOf } from "../memory/apply.ts";
 import { lockSwitchGroups, memorySwitched, SwitchAgain } from "../memory/pipeline.ts";
+import { count } from "../memory/stats.ts";
 import { chosenModel } from "../models/choice.ts";
 import { wireMessageSchema } from "../messages/model.ts";
 import { toWireFor } from "../messages/read.ts";
@@ -558,6 +559,8 @@ export function registerAgentRoutes(
           name: agentName.optional(),
           ...agentSettings,
           catchUp: z.boolean().optional(),
+          // Whether it may mention what it learned this week (memory/digest.ts; 以后不用说 sets it false, and true takes that back).
+          learnedDigest: z.boolean().optional(),
           lookDescription: persona.optional(),
           lookRevision: z.number().int().min(1).max(2_147_483_647).optional(),
         }),
@@ -583,7 +586,7 @@ export function registerAgentRoutes(
         if (current.deleted) throw deletedError();
         if (external !== undefined) assertOffered(current, req.body);
         assertProactiveAvailable(config, req.body.proactive);
-        const { chainBudget: budget, catchUp, lookDescription, lookRevision, ...fields } = req.body;
+        const { chainBudget: budget, catchUp, lookDescription, lookRevision, learnedDigest, ...fields } = req.body;
         // The look's text (the look's row after the Agent's: the lock order of every look write).
         if (lookDescription !== undefined && !(await saveLookDescription(t, current.id, lookRevision!, lookDescription))) throw new AppError(409, "look_changed");
         // Turning memory off or on: what it does to what memory would read, waits for or is waiting on, in this same transaction
@@ -604,8 +607,14 @@ export function registerAgentRoutes(
         ];
         if (asked.length > 0) await assertModelChoice(t, me.id, next.model, asked, config);
         const updated = await updateAgent(t, current, patch);
+        // 以后不用说, or taking it back: its own column, counted (after commit) when it turns off; what it already was changes nothing.
+        let muted = false;
+        if (learnedDigest !== undefined) {
+          const turned = await t.query("update agents set learned_digest = $2 where principal_id = $1 and learned_digest is distinct from $2", [current.id, learnedDigest]);
+          muted = (turned.rowCount ?? 0) > 0 && !learnedDigest;
+        }
         if (switching) await memorySwitched(t, current, req.body.memory === true, catchUp === true, { groups: groups ?? [], wait: last });
-        return { agent: updated, external, switched: switching ? { lookBack: req.body.memory === true && catchUp === true } : null };
+        return { agent: updated, external, muted, switched: switching ? { lookBack: req.body.memory === true && catchUp === true } : null };
       });
       let done: Awaited<ReturnType<typeof once>> | undefined;
       for (let attempt = 1; done === undefined; attempt++) {
@@ -617,6 +626,7 @@ export function registerAgentRoutes(
         }
       }
       const { agent, external, switched } = done;
+      if (done.muted) count(db, "digest_muted");
       // After commit: the reviewer drops what it had waiting for the Agent (and, looking back, reviews its own conversation now).
       if (switched) app.deps.memory?.switched(agent.id, agent.conversationId, switched.lookBack);
       conversations.publish({ messages: [], conversations: [{ conversationId: agent.conversationId, principalIds: [me.id] }] }, req.log);

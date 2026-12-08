@@ -10,6 +10,7 @@ import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
 import { picturesByAttachment } from "../images/records.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
+import { digestCardsOf } from "../memory/digest-read.ts";
 import { usedNotesOf, type UsedNote } from "../memory/used.ts";
 import { exactTs } from "../memory/write.ts";
 import { citesOf, foundOf, handedWebPages, lookupsOf, queriesOf, webCitesOf, webSourcesOf, type Cite, type MessageRef } from "./lookups.ts";
@@ -296,6 +297,9 @@ const isReport = (m: StoredMessage): boolean => m.kind === "text" && m.body.repo
 
 /** A memory-change notice (`memory_changed`, written by the reviewer): for its owner alone. */
 const isMemoryNotice = (m: StoredMessage): boolean => m.kind === "system" && m.body.event === "memory_changed";
+
+/** A week's note of what an Agent learned (`learned_week`, memory/digest.ts): for its owner alone, its words and notes read now. */
+const isDigestNotice = (m: StoredMessage): boolean => m.kind === "system" && m.body.event === "learned_week";
 
 /** A persona-aid card (`persona_fact`, memory/persona-aid.ts): a sentence of the persona that looks like a fact; for its Agent's owner alone. */
 const isPersonaCard = (m: StoredMessage): boolean => m.kind === "system" && m.body.event === "persona_fact";
@@ -711,6 +715,8 @@ export async function toWireForReaders(
 
   const { changes, owners } = await memoryChangesOf(q, msgs.filter((m) => shownToAnyone.has(m.id)));
   const personaCards = await personaCardsOf(q, msgs.filter((m) => shownToAnyone.has(m.id)));
+  // The weeks' notes among them (none: nothing is read), each as it stands now.
+  const digestCards = await digestCardsOf(q, [...new Set(msgs.filter((m) => shownToAnyone.has(m.id) && isDigestNotice(m)).map((m) => m.body.digestId).filter((id): id is string => typeof id === "string" && UUID.test(id)))]);
   // Errands (托办, A8a): each card and report, whose it is and what it says now — read only when the messages hold one (the module is
   // loaded then: it reaches back into modules that import this one).
   // (And the reports quoted by them: a quote of a report is marked to the report's owner, seam 5 of the integration.)
@@ -775,6 +781,16 @@ export async function toWireForReaders(
             Object.assign(wire.system, told, { count: told.lines.length });
           }
         }
+        list.push(wire);
+        continue;
+      }
+      if (isDigestNotice(m)) {
+        // Only the digest's owner is sent it, with what is left of it now; nothing left (or memory switched off since): sent to nobody.
+        const card = digestCards.get(String(m.body.digestId));
+        if (!card || card.ownerId !== reader) continue;
+        const wire = toWire(m, null, null, false, null);
+        const { ownerId: _o, ...shown } = card;
+        wire.system = { ...wire.system!, card: shown };
         list.push(wire);
         continue;
       }
