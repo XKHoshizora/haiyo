@@ -96,6 +96,8 @@ export interface DrawScope {
   stored(picture: { recordId: string; attachment: AttachmentRef }): void;
   /** What the owner alone is shown with the reply (`RunFlags.pictureNote`). */
   note(note: PictureNote): void;
+  /** What that note says now, if anything (`RunFlags.pictureNote`): what this reply was already told of its own record (H3). */
+  noted?(): PictureNote | undefined;
   /** How far the vendor says the picture is (0..1, rising, never 1), for the page's live drawing signal (port-impl.ts `activity`). */
   progress?(progress: number): void;
 }
@@ -154,11 +156,18 @@ function fromRecord(scope: Scope, draw: DrawScope, record: PictureRecord): ToolO
     case "failed":
       draw.note({ status: "unavailable" });
       return error(IMAGE_UNAVAILABLE);
-    default:
+    default: {
+      // This reply's own record, closed without a picture (`unknown`, `void`): the reason its first call was told stands — its owner's
+      // note is not overwritten, and the call hears the same (H3: a fuse or breaker that closed between the reservation and the request
+      // leaves a `void` its first call was told was 暂时用不了, never 没画成).
+      const told = record.runId === scope.id && !(OPEN_STATES as readonly string[]).includes(record.state) ? draw.noted?.() : undefined;
+      if (told?.status === "unavailable") return error(IMAGE_UNAVAILABLE);
+      if (told?.status === "not_made") return error(IMAGE_NOT_MADE);
       // `unknown`, `void`, `discarded` — and a record still open under another run: never asked for again by itself. (An open one may
       // not be redrawn until it is closed: the 重新生成 button is not named for it.)
       draw.note({ status: "not_made" });
       return error((OPEN_STATES as readonly string[]).includes(record.state) ? IMAGE_NOT_MADE_ASK : IMAGE_NOT_MADE);
+    }
   }
 }
 

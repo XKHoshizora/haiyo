@@ -542,6 +542,65 @@ describe("a picture is a reply by itself", () => {
   });
 });
 
+describe("a later call of the same reply, after its own record closed without a picture (H3)", () => {
+  it("the breaker opening between the reservation and the request (`void`): every call of the reply is told 暂时用不了, and the owner's note keeps that reason", async () => {
+    const { owner, agent, conv } = await owned("it_void_twice");
+    await say(owner, conv, "画一只猫");
+    const pictures = app.deps.pictures!;
+    const real = pictures.breaker;
+    // Open for the first look (before the reservation), closed for the second (before the request), as if it opened meanwhile.
+    let looks = 0;
+    pictures.breaker = { allows: () => ++looks === 1, record: () => false };
+    try {
+      gateway.callTools([
+        { name: GENERATE_IMAGE, input: { prompt: PROMPT } },
+        { name: GENERATE_IMAGE, input: { prompt: "换成一只狗" } },
+      ]);
+      gateway.reply("现在画不了。");
+      await app.agentWorker.runOnce();
+    } finally {
+      pictures.breaker = real;
+    }
+    expect([resultOf(gateway.calls[1]!, 0), resultOf(gateway.calls[1]!, 1)]).toEqual([{ error: IMAGE_UNAVAILABLE }, { error: IMAGE_UNAVAILABLE }]);
+    expect(vendor.prompts).toEqual([]);
+    expect((await records(conv)).map((r) => [r.state, r.charged])).toEqual([["void", "0"]]);
+    const [reply] = await fromAgent(owner, conv, agent.id);
+    expect(reply).toMatchObject({ text: "现在画不了。", pictureNote: { status: "unavailable" } });
+    expect(reply.attachment).toBeUndefined();
+  });
+
+  it("answered from what this reply's owner was already told of it — never a note overwritten; with nothing told, or another reply's record, as before", async () => {
+    const { owner, agent, conv } = await owned("it_void_told");
+    const seq = await say(owner, conv, "画一只猫");
+    const runId = await latestRunId(db, conv);
+    await db.query(
+      `insert into image_generations (owner_id, agent_id, conversation_id, trigger_seq, requester_id, run_id, state, model, price_version, reserved_micro, dispatched_at, closed_at)
+       values ($1, $2, $3, $4, $1, $5, 'void', 'm', '1', 6000000, null, now())`,
+      [owner.id, agent.id, conv, seq, runId],
+    );
+    const call = async (id: string, told: { status: string } | undefined) => {
+      const notes: unknown[] = [];
+      const scope = {
+        id,
+        agentId: agent.id as string,
+        ownerId: owner.id,
+        conversationId: conv,
+        place: "own" as const,
+        refs: new RunRefs({}, false),
+        draw: { triggerSeq: seq, ownerText: "画一只猫", until: null, locked: () => Promise.reject(new Error("never reached")), stored: () => notes.push("stored"), note: (n: unknown) => notes.push(n), noted: () => told as never },
+      };
+      const out = await generateImageTool({ pictures: app.deps.pictures, db }, scope, { prompt: "另一只猫" }, new AbortController().signal);
+      return { output: out.output, notes };
+    };
+    expect(await call(runId, { status: "unavailable" })).toEqual({ output: { error: IMAGE_UNAVAILABLE }, notes: [] });
+    expect(await call(runId, { status: "not_made" })).toEqual({ output: { error: IMAGE_NOT_MADE }, notes: [] });
+    expect(await call(runId, undefined)).toEqual({ output: { error: IMAGE_NOT_MADE }, notes: [{ status: "not_made" }] });
+    // Another reply's record (an automatic retry, the owner's 重试): what the record says, as before.
+    expect(await call("00000000-0000-4000-8000-00000000bbbb", { status: "unavailable" })).toEqual({ output: { error: IMAGE_NOT_MADE }, notes: [{ status: "not_made" }] });
+    expect(vendor.prompts).toEqual([]);
+  });
+});
+
 describe("while one picture is not priced", () => {
   const unpriced = scriptedGateway();
   // Everything set but the price: the address and the key's variable are there (an endpoint), the points and the cost are not.

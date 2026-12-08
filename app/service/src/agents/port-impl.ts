@@ -4106,6 +4106,7 @@ export class DbAgentPort implements AgentPort {
         note: (note) => {
           if (flags.picture === undefined) flags.pictureNote = note;
         },
+        noted: () => flags.pictureNote,
         // (How far the vendor says it is, when it says: on the drawing's live signal only — never written.)
         progress: (value) => this.activity(run, "image", value),
       };
