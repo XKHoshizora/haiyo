@@ -277,13 +277,15 @@ describe("the picture's original, as the vendor made it", () => {
     await openChat([wire(A1, 1, ME_ID, "画两张"), withOriginal(2, 1), drawn(3, "旧的一张", 2)]);
     fireEvent.click(within(row(2)).getByRole("button", { name: "图片.webp" }));
     await flush();
-    const link = within(document.querySelector(".viewer")).getByRole("link", { name: "下载原图" });
+    const link = within(document.querySelector(".viewer")).getByRole("link", { name: /^下载原图 / });
+    // It says what it is and how large, in words: an icon beside 下载's icon told nobody which was which.
+    expect(link.textContent).toMatch(/^原图 \d/);
     expect(link.getAttribute("href")).toBe(`/api/pictures/${idOf(1)}/original`);
     expect(link.getAttribute("download")).toBe("图片原图.png");
     expect(link.getAttribute("title")).toBe("下载原图");
     fireEvent.keyDown(document.querySelector(".viewer"), { key: "ArrowRight" });
     await flush();
-    expect(within(document.querySelector(".viewer")).queryByRole("link", { name: "下载原图" })).toBeNull();
+    expect(within(document.querySelector(".viewer")).queryByRole("link", { name: /^下载原图/ })).toBeNull();
     expect(within(document.querySelector(".viewer")).getByRole("link", { name: /^下载 / })).toBeTruthy();
   });
 

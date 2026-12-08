@@ -7,7 +7,8 @@ import React, { createContext, useContext, useEffect, useId, useMemo, useRef, us
 import { createPortal } from "react-dom";
 import { useStore } from "../data/store.jsx";
 import { senderName } from "../state/selectors.js";
-import { ChevronLeft, ChevronRight, Download, ImageDown, ImageOff, RotateCw, X } from "../icons.js";
+import { ChevronLeft, ChevronRight, Download, ImageOff, RotateCw, X } from "../icons.js";
+import { formatSize } from "../data/viewmodel.js";
 import { IconBtn, Btn } from "./primitives.jsx";
 import { useLayer } from "./layers.js";
 import { useVisualViewportBox } from "./visualViewport.js";
@@ -287,10 +288,11 @@ function Viewer({ images, index, opener, openedId, onShow, onClose, single = fal
               <a className="icon-btn viewer-btn" href={msg.src} download={msg.text} aria-label={`下载 ${msg.text}`} title="下载">
                 <Download size={20} aria-hidden="true" />
               </a>
-              {/* The picture as the vendor made it (round 6): the browser's own download, as 下载's — only for a picture that has one. */}
+              {/* The picture as the vendor made it (round 6): the browser's own download, as 下载's — only for a picture that has one. It says
+                  what it is and how large (原图 2.7 MB): two download icons side by side told nobody which was which (owner, 2026-12-08). */}
               {msg.original && (
-                <a className="icon-btn viewer-btn" href={msg.original.url} download={msg.original.name} aria-label="下载原图" title="下载原图">
-                  <ImageDown size={20} aria-hidden="true" />
+                <a className="viewer-original-btn" href={msg.original.url} download={msg.original.name} aria-label={`下载原图 ${formatSize(msg.original.size)}`} title="下载原图">
+                  原图 {formatSize(msg.original.size)}
                 </a>
               )}
             </>
