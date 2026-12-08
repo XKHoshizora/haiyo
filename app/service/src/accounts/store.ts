@@ -115,29 +115,76 @@ export async function lockAccount(t: Tx, ownerId: string): Promise<{ tier: strin
   return { tier: row.tier, balanceMicro: BigInt(row.balance_micro) };
 }
 
+/** A ledger reason: a grant, an adjustment (a negative one is a take-back), usage, or the exact reversal of a manual entry (撤销这笔). */
+export type LedgerReason = "grant" | "adjust" | "usage" | "reverse";
+
+/** A manual entry's link to the back office (migration 113): the audit row of the command that made it, and the entry it reverses. */
+export interface LedgerAudit {
+  auditId: string;
+  reversesId?: string | null;
+}
+
 /**
- * The only code that changes `accounts.balance_micro`: appends the ledger row and moves the balance by
- * `deltaMicro` in the caller's transaction, so the ledger always sums to the balance. Returns the new balance.
- * Callers that decide on the balance first take `lockAccount` before this.
+ * The only code that changes `accounts.balance_micro`: appends the ledger row and moves the balance by `deltaMicro` in the caller's
+ * transaction, so the ledger always sums to the balance. Returns the new entry's id and the new balance.
  */
-export async function applyLedger(
+async function postLedger(
   t: Tx,
   ownerId: string,
   deltaMicro: bigint,
-  reason: "grant" | "adjust" | "usage",
+  reason: LedgerReason,
   note: string | null,
-  usageId?: string,
-): Promise<bigint> {
+  usageId: string | null,
+  audit: LedgerAudit | null,
+): Promise<{ ledgerId: string; balanceMicro: bigint }> {
   await ensureAccount(t, ownerId);
-  await t.query(
-    "insert into balance_ledger (owner_id, delta_micro, reason, note, usage_id) values ($1, $2, $3, $4, $5)",
-    [ownerId, deltaMicro.toString(), reason, note, usageId ?? null],
+  const entry = await t.query<{ id: string }>(
+    "insert into balance_ledger (owner_id, delta_micro, reason, note, usage_id, audit_id, reverses_id) values ($1, $2, $3, $4, $5, $6, $7) returning id::text",
+    [ownerId, deltaMicro.toString(), reason, note, usageId, audit?.auditId ?? null, audit?.reversesId ?? null],
   );
   const { rows } = await t.query<{ balance_micro: string }>(
     "update accounts set balance_micro = balance_micro + $2 where principal_id = $1 returning balance_micro::text",
     [ownerId, deltaMicro.toString()],
   );
-  return BigInt(rows[0]!.balance_micro);
+  return { ledgerId: entry.rows[0]!.id, balanceMicro: BigInt(rows[0]!.balance_micro) };
+}
+
+/**
+ * Appends a ledger row and moves the balance (`postLedger`). Returns the new balance. Callers that decide on the balance first take
+ * `lockAccount` before this. `audit`: a manual entry's audit row (and the entry it reverses) — the back office's entries come through
+ * `applyManualLedger`, which requires it.
+ */
+export async function applyLedger(
+  t: Tx,
+  ownerId: string,
+  deltaMicro: bigint,
+  reason: LedgerReason,
+  note: string | null,
+  usageId?: string,
+  audit?: LedgerAudit,
+): Promise<bigint> {
+  return (await postLedger(t, ownerId, deltaMicro, reason, note, usageId ?? null, audit ?? null)).balanceMicro;
+}
+
+/**
+ * A manual entry of the back office (docs/design/2026-12-07-admin-foundation.md §2g: "New manual entries must carry an audit id"): a
+ * grant, a take-back (`adjust`, negative) or the reversal of one manual entry, naming the audit row of the command that makes it (its id
+ * taken before the row is written, in the same transaction; the reconciliation checks that the row names this entry back) — and for
+ * `reverse` the entry reversed (once: the unique constraint). No note: the reason category and case reference live in the audit row, never free text here. Returns the entry's id
+ * and the new balance. The caller holds the account's lock (`lockAccount` / `lockPots`) and has decided the amount under it.
+ */
+export async function applyManualLedger(
+  t: Tx,
+  ownerId: string,
+  deltaMicro: bigint,
+  reason: "grant" | "adjust" | "reverse",
+  audit: LedgerAudit,
+): Promise<{ ledgerId: string; balanceMicro: bigint }> {
+  if (deltaMicro === 0n) throw new Error("a manual ledger entry moves something");
+  if ((reason === "reverse") !== (audit.reversesId !== undefined && audit.reversesId !== null)) throw new Error("a reversal, and only a reversal, names the entry it reverses");
+  if (reason === "grant" && deltaMicro < 0n) throw new Error("a grant adds points");
+  if (reason === "adjust" && deltaMicro > 0n) throw new Error("a manual adjustment is a take-back");
+  return postLedger(t, ownerId, deltaMicro, reason, null, null, audit);
 }
 
 /** What the owner's free allowance has used on the current site day (0 if nothing). */

@@ -38,19 +38,34 @@ const createBody = (over: Record<string, unknown> = {}) => ({ operationId: rando
 const AUDIT_COLUMNS = ["id", "at", "operation_id", "actor", "role", "command", "outcome", "target_ids", "reason_category", "case_ref", "fields", "hash"];
 
 describe("the registry: one entry per named command", () => {
-  it("declares exactly invite.create and invite.revoke, each with one known permission, a danger level, a strict schema and its audit fields", () => {
-    expect(Object.keys(COMMANDS).sort()).toEqual(["invite.create", "invite.revoke"]);
+  /** A valid input of each command (the strictness check adds one unknown field to it). */
+  const SAMPLE: Record<string, Record<string, unknown>> = {
+    "invite.create": { uses: 1, ttlHours: 1 },
+    "invite.revoke": { prefix: "abcdef" },
+    "account.grant": { principalId: randomUUID(), points: "5" },
+    "account.takeBack": { principalId: randomUUID(), points: "5" },
+    "account.reverse": { principalId: randomUUID(), entryId: "12" },
+    "operator.linkAccount": { principalId: randomUUID() },
+    "operator.confirmLink": { token: "x".repeat(43) },
+  };
+  it("declares exactly its named commands, each with one known permission, a danger level, a strict schema and its audit fields", () => {
+    expect(Object.keys(COMMANDS).sort()).toEqual(Object.keys(SAMPLE).sort());
     for (const [name, c] of Object.entries(COMMANDS)) {
       expect(c.name).toBe(name);
       expect(PERMISSIONS).toContain(c.permission);
       expect(["normal", "money", "stops-someone"]).toContain(c.danger);
       // Strict: an unknown field is refused.
-      expect(c.input.safeParse({ ...(name === "invite.create" ? { uses: 1, ttlHours: 1 } : { prefix: "abcdef" }), extra: 1 }).success).toBe(false);
+      expect(c.input.safeParse(SAMPLE[name]).success).toBe(true);
+      expect(c.input.safeParse({ ...SAMPLE[name], extra: 1 }).success).toBe(false);
       for (const kind of Object.values(c.audit)) expect(["int", "id", "micro", "day", "bool"]).toContain(kind);
       for (const r of c.reasons) expect(REASON_CATEGORIES).toContain(r);
     }
     expect(COMMANDS["invite.create"]).toMatchObject({ permission: "invites.manage", danger: "normal" });
     expect(COMMANDS["invite.revoke"]).toMatchObject({ permission: "invites.manage", danger: "normal" });
+    // Money (§2d): one permission per consequence, each needing a factor proof.
+    expect(COMMANDS["account.grant"]).toMatchObject({ permission: "points.grant", danger: "money" });
+    expect(COMMANDS["account.takeBack"]).toMatchObject({ permission: "points.takeBack", danger: "money" });
+    expect(COMMANDS["account.reverse"]).toMatchObject({ permission: "points.reverse", danger: "money" });
   });
 });
 
@@ -357,7 +372,7 @@ describe("a dangerous command needs a factor proof made for its operation id wit
   };
   /** The proof the dialog makes for `body` of `command`. */
   const proofFor = (command: string, body: { operationId: string; input: Record<string, unknown>; reasonCategory: string; caseRef?: string }) => ({ command, ...body });
-  const env = () => ({ db, log: app.log, mailPolicy: app.operatorAuth!.mailPolicy });
+  const env = () => ({ db, log: app.log, mailPolicy: app.operatorAuth!.mailPolicy, config: app.deps.config });
   const sessionOf = (owner: Owner) => requireOperator(app.operatorAuth!, db, { headers: { cookie: owner.b.cookie } } as never);
   const meta = { ip: "203.0.113.9", userAgent: "haiyo-cli" };
 

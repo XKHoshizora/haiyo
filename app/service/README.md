@@ -394,7 +394,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `POST /api/admin/auth/sign-out` | Ends the session |
 | `GET /api/admin/session` | Any operator session, enrolment-only included: `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt}` |
 | `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
-| `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error}` |
+| `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below) |
 
 `tests/admin-host.test.ts` keeps this table equal to what the app serves with `ADMIN_ORIGIN` set.
@@ -431,7 +431,8 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 of the registry `COMMANDS`, declared once: its one permission, a strict zod schema of its input (unknown fields refused), its
 danger (`normal`, `money`, `stops-someone`), the reason categories it takes, its target, its audit field list and
 `run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
-`{prefix}` (permission `invites.manage`, `normal`; ordinary invites only). The admin app and the CLI both send
+`{prefix}` (permission `invites.manage`, `normal`; ordinary invites only); the money commands and the personal-account link
+(below). The admin app and the CLI both send
 `POST /api/admin/commands/<name>` with `{operationId (a UUID made when the dialog first submits, kept until a receipt is
 shown), input, reasonCategory (trial | compensation | test | other), caseRef? ([A-Za-z0-9-]{1,32})}`; the actor and role
 come from the session, never from the request.
@@ -460,15 +461,46 @@ come from the session, never from the request.
   hashes (`mail_outbox`, kind `admin_checkpoint`; a day without rows is mailed too), with the day's reconciliation. The
   checkpoint waits for every transaction that has written an audit row and not yet committed (one advisory lock, shared by
   writers and taken before a row's time is), so no row of a closed day commits behind it.
-- **Reconciliation** (with each checkpoint, and `GET /api/admin/reconciliation`): audit money events naming a ledger
-  entry that does not exist, accounts whose balance differs from their ledger, audit rows whose hash does not recompute,
-  receipts without their `ok` audit row. Manual ledger entries without an audit id are checked once the ledger has
-  `audit_id` (the money commands, B1): until then that finding is `null`.
+- **Reconciliation** (with each checkpoint, and `GET /api/admin/reconciliation`): manual ledger entries (grant, adjust,
+  reverse) after the cut-over (migration 114) that no `ok` audit row names (`ledgerWithoutAudit`: one made outside the
+  dispatcher — the old CLI's `credits:grant` until C1 — is listed), audit money events naming a ledger entry that does not
+  exist, accounts whose balance differs from their ledger, audit rows whose hash does not recompute, receipts without
+  their `ok` audit row.
 - **`security_log`**: each sign-in failure and command attempt with its code, the address and a coarse browser family
   (`chrome`, `edge`, `firefox`, `safari`, `cli`, `other`, `none`), kept 30 days (the sweep). Never an e-mail.
 - **The CLI** (`invite:create`, `invite:revoke`): signs in to `ADMIN_ORIGIN` as a named operator — e-mail, password and
   code typed and never echoed (read from stdin when it is not a terminal) — sends the command, and signs out; it needs no
   database credential. It speaks https only (plain http to this machine alone) and follows no redirect. The rest of the CLI moves in C1.
+
+**Money** (task B1, `src/admin/commands/accounts.ts`, `ceilings.ts`, `copy.ts`; `src/accounts/store.ts` `applyManualLedger`).
+Points move only through the ledger; a manual entry names the audit row of the command that made it (`audit_id`, its id
+taken before the row is written) and carries no note. Every money command is `money` (a proof for exactly it), needs the
+operator's confirmed personal-account link, and takes `{principalId, …}` of a person (an Agent: 409 `not_a_person`).
+- `account.grant` `{principalId, points}` (`points.grant`): `points` a decimal above 0 with at most 6 decimals (else 400
+  `invalid_points`); never to the operator's own linked account (403 `own_account`); charged to the role's ceiling of the
+  UTC day (409 `over_ceiling` `{left}`). The receipt's `result`: `{principalId, handle, points, balance, ledgerId, day,
+  message}` — `message` is §3's 「已发放 500 点 · @mika 现在有 1012 点 · 操作号 7f3a…」. Audit fields `{ledgerId,
+  amountMicro, balanceBeforeMicro, balanceAfterMicro, day}`.
+- `account.takeBack` `{principalId, points}` (`points.takeBack`): under the account's lock, refused beyond the
+  **unreserved** balance — the balance less what running replies and open pictures are promised of it (the pool's room for
+  a balance-only promise): 409 `over_unreserved` `{n}`. An `adjust` entry, negative.
+- `account.reverse` `{principalId, entryId}` (`points.reverse`, 撤销这笔): once per grant or take-back of the back office
+  (an audit id), for the same person (else 404 `not_found`; usage, an unaudited or a reversal entry: 409
+  `not_reversible`; again: 409 `already_reversed`). A grant's reversal takes back what is left of it within the unreserved
+  balance (the receipt names what stayed; nothing left: 409 `over_unreserved`); a take-back's gives it back whole, charged
+  to the ceiling. One `reverse` entry naming the reversed one (unique).
+- **The ceiling** (`role_day_ceilings`): one row per role and UTC day; every points-adding manual entry is charged to it in
+  the command's transaction; a reversal of a grant or a role change never refills it. Its number is set by maintenance
+  (`setCeiling`: no role sets its own, §2d) and holds from that day on; none means the role cannot grant.
+- **The personal-account link**: `operator.linkAccount` `{principalId}` mails a one-time link (one hour, kind
+  `operator_setup`) to that person's verified address (`no_verified_address`, `already_linked`, `link_mail_not_queued`);
+  `operator.confirmLink` `{token}` — sent by the admin app's page at `/link-account?token=` in the operator's signed-in
+  browser — confirms it for that operator only (`link_invalid`). Without a confirmed link a money command is 403
+  `link_required`. Both `points.grant`, `normal`.
+- A refusal's answer is `{error, message?, …values}`: `message` is the sentence to show (§3's exact strings and the
+  others in `src/admin/copy.ts`); the audit row keeps the code alone.
+- Lock order, every command the same: the person's account, then the role's ceiling row (settlement takes the run row, then
+  the account, never the ceiling).
 
 ## Deployment
 
@@ -793,6 +825,14 @@ before 091.
 names the one command it is for (whole with `proof_operation_id`, or both absent; a proof pending at the deploy is
 forgotten and made again). Its Down drops the column — proofs not yet used are forgotten; no person's row changes
 (`tests/migration-113-admin-money.test.ts`). It must be undone before 112.
+
+**Migration 114 (the back office's ledger: `114_admin_ledger.sql`).** The ledger's part of the design's "migration N+1":
+`balance_ledger.audit_id` (a manual entry's audit row; no foreign key — the reconciliation checks the pair) and `reverses_id` (unique: 撤销这笔 once), the
+reason `reverse`; `admin_ledger_cutover` (the last entry before it: where the reconciliation starts looking);
+`operator_link_requests` (pending personal-account links); and a GIN index on `admin_audit.target_ids` (the person page's
+操作记录). Its Down turns every reversal entry into an `adjust` of the same amount — no balance changes; which entry it
+reversed stays in its audit row — and drops the rest (`tests/migration-114-admin-ledger.test.ts`). It must be undone
+before 113.
 
 **Migration 097 (a person card has one life: `097_person_card_one_life.sql`; docs/design/2026-12-08-person-card-one-life.md
 §8).** It comes after 093–096 of the lanes that merge before it. **Deploy it with the instance and its workers stopped**: it

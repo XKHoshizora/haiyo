@@ -154,13 +154,21 @@ describe("reconciliation (daily on the sweep timer, and on demand)", () => {
     // (A person row of its own: this app answers the people's routes on the user host only, and the ledger needs no login.)
     await db.query(`insert into public."user" (id, name, email, "emailVerified", "createdAt", "updatedAt") values ('rec-login', 'Rec', 'rec@example.test', true, now(), now())`);
     const person = (await db.query<{ id: string }>("insert into principals (kind, handle, display_name, auth_user_id) values ('human', 'rec_person', 'Rec', 'rec-login') returning id")).rows[0]!;
+    // An automatic entry (usage) needs no audit row.
     await db.tx(async (t) => {
       await ensureAccount(t, person.id);
       await lockAccount(t, person.id);
-      await applyLedger(t, person.id, 5_000_000n, "grant", null);
+      await applyLedger(t, person.id, 5_000_000n, "usage", null);
     });
     await db.tx((t) => writeAudit(t, entry()));
-    expect(await reconcile(db)).toEqual({ ledgerWithoutAudit: null, auditWithoutLedger: [], balanceMismatch: [], hashMismatch: [], operationWithoutAudit: [] });
+    expect(await reconcile(db)).toEqual({ ledgerWithoutAudit: [], auditWithoutLedger: [], balanceMismatch: [], hashMismatch: [], operationWithoutAudit: [] });
+
+    // A manual entry made outside the dispatcher (the old CLI's way): no audit row names it.
+    const unaudited = await db.tx(async (t) => {
+      await lockAccount(t, person.id);
+      await applyLedger(t, person.id, 1_000_000n, "grant", null);
+      return (await t.query<{ id: string }>("select max(id)::text as id from balance_ledger")).rows[0]!.id;
+    });
 
     // An audit money event naming a ledger entry that does not exist.
     const orphan = await db.tx((t) => writeAudit(t, entry({ command: "points.grant", targetIds: [`principal:${person.id}`], fields: { ledgerId: "999999", amountMicro: "1000000" } })));
@@ -174,10 +182,10 @@ describe("reconciliation (daily on the sweep timer, and on demand)", () => {
 
     const found = await reconcile(db);
     expect(found.auditWithoutLedger).toEqual([orphan.id]);
-    expect(found.balanceMismatch).toEqual([{ principalId: person.id, balanceMicro: "5000001", ledgerMicro: "5000000" }]);
+    expect(found.balanceMismatch).toEqual([{ principalId: person.id, balanceMicro: "6000001", ledgerMicro: "6000000" }]);
     expect(found.hashMismatch).toEqual([tampered.id]);
-    // Manual ledger entries without an audit id: the ledger has no audit id yet (B1 adds it, with the cut-over): not checked.
-    expect(found.ledgerWithoutAudit).toBeNull();
+    // Manual ledger entries after the cut-over without their ok audit row (migration 113).
+    expect(found.ledgerWithoutAudit).toEqual([unaudited]);
   });
 
   it("checks EVERY row past the first thousand: the pages go on in the id's numeric order (2 comes before 1000)", async () => {
@@ -208,7 +216,7 @@ describe("reconciliation (daily on the sweep timer, and on demand)", () => {
     const owner = await enrolledOwner(app, db);
     const r = await owner.b.call("GET", "/api/admin/reconciliation");
     expect(r.status).toBe(200);
-    expect(r.json).toEqual({ ledgerWithoutAudit: null, auditWithoutLedger: [], balanceMismatch: [], hashMismatch: [], operationWithoutAudit: [] });
+    expect(r.json).toEqual({ ledgerWithoutAudit: [], auditWithoutLedger: [], balanceMismatch: [], hashMismatch: [], operationWithoutAudit: [] });
     await db.query("update operators set role = 'support' where id = $1", [owner.operatorId]);
     expect((await owner.b.call("GET", "/api/admin/reconciliation")).status).toBe(403);
   });

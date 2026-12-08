@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { expect } from "vitest";
 import { bootstrapOwner } from "../../src/admin/operators.ts";
@@ -97,6 +98,27 @@ export async function enrolledOwner(app: FastifyInstance, db: Pick<Db, "query">,
     return b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(uri), ...(proof ? { proof } : {}) });
   };
   return { operatorId, b, uri, prove };
+}
+
+/** A person of the people's site, for the back office's tests: a verified login, a principal and an account. */
+export interface Person {
+  id: string;
+  handle: string;
+  email: string;
+}
+
+/**
+ * Makes a person directly in the database (with `ADMIN_ORIGIN` set this app answers the people's routes on the user host only, and the
+ * back office needs nothing of a person but these rows): `name` lower-cased is the handle and the address's local part.
+ */
+export async function makePerson(db: Pick<Db, "query">, name: string): Promise<Person> {
+  const handle = name.toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 24);
+  const email = `${handle}@example.test`;
+  const login = `login-${randomUUID()}`;
+  await db.query(`insert into public."user" (id, name, email, "emailVerified", "createdAt", "updatedAt") values ($1, $2, $3, true, now(), now())`, [login, name, email]);
+  const id = (await db.query<{ id: string }>("insert into principals (kind, handle, display_name, auth_user_id) values ('human', $1, $2, $3) returning id", [handle, name, login])).rows[0]!.id;
+  await db.query("insert into accounts (principal_id) values ($1)", [id]);
+  return { id, handle, email };
 }
 
 /** Empties the operators' tables (the harness's clean-up does not reach the schema operator_auth). */

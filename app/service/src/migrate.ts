@@ -113,6 +113,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "112's Down REFUSES while any picture record is a later attempt (image_generations.n above 1: what was reserved and charged for a picture its owner asked for again with 重新生成). Otherwise it drops agent_runs.redraw_seq — a redraw still queued or running then answers its owner's message as an ordinary reply, from the message's first record — and holds the attempt at 1 again. No row is deleted. It must be undone before 111.",
   "113_admin_money":
     "113's Down drops operator_sessions.proof_hash: every factor proof an operator has made and not yet used is forgotten (the dialog asks for the password and code again). No person's row changes. It must be undone before 112.",
+  "114_admin_ledger":
+    "114's Down drops the tables operator_link_requests (every personal-account link not yet confirmed; confirmed links stay in operators) and admin_ledger_cutover (where the reconciliation starts looking for manual entries without their audit row), the person page's index of audit rows by target, and the columns balance_ledger.audit_id and reverses_id: every reversal entry (reason reverse, 撤销这笔) becomes an adjust entry of the same amount — the sums, so every balance, stay as they are; which entry it reversed stays in its audit row's reversesId — and the manual entries lose the id of their audit row. No balance changes. It must be undone before 113.",
 };
 
 /**
