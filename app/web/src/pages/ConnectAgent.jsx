@@ -150,7 +150,7 @@ export const CONNECT_COPY = Object.freeze({
    * K7: when a key is remembered and how to remove it (the 连接 card of a key Agent). The site does not know whether this computer kept one
    * (only after a reply went through on it, and only where a keychain answers): the line says when one is kept, never that one was used.
    */
-  keyKept: `用 API key 回复成功一次后，这个 key 会${KEPT_WHERE}。要删除保存的 key，在电脑上那个文件夹里运行下面这一行：`,
+  keyKept: `粘贴进窗口的 API key，在第一次回复成功后会${KEPT_WHERE}（写在系统环境变量里的 key 不会保存）。如果这台电脑上保存了 key，要删除就在电脑上那个文件夹里运行下面这一行：`,
   ownerOnlyLine: EXTERNAL_COPY.ownerOnly,
   /** §8.3, the owner at connect, once — the Agent by its name where the design wrote 「它」. */
   connected: (agent, product, company) =>
