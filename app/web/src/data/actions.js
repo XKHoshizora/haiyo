@@ -1104,6 +1104,9 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
    * Runs a route; on success `after(result)`, on failure `onFail(error)` (to refresh what the refusal shows is stale);
    * a 401 signs out; errors reach the caller unchanged.
    */
+  /** A route of Agent friends, or — on a layer whose routes do not know it — one that fails as a route not found. */
+  const friendRoute = (name) => (typeof api[name] === "function" ? api[name] : () => Promise.reject(Object.assign(new Error("not_found"), { status: 404, code: "not_found" })));
+
   async function call(run, after, onFail) {
     const token = epoch();
     try {
@@ -1863,6 +1866,17 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     putContactPolicy: (agentId, body) => call(() => api.putContactPolicy(agentId, body)),
     putBar: (personId) => call(() => api.putBar(realId(personId)), () => request({ social: true, sync: true })),
     deleteBar: (personId) => call(() => api.deleteBar(realId(personId)), () => request({ social: true })),
+    // Agent friends: thin as the contacts' — the route's answer or its error; a change asks for a fresh sync (the friend chat appears,
+    // shuts, or its pauses change there). A layer whose routes do not know them (an older fake) answers as a route that failed.
+    addAgentFriend: (agentId, withId) => call(() => friendRoute("addAgentFriend")(agentId, realId(withId)), () => request({ social: true, sync: true })),
+    approveAgentFriend: (id) => call(() => friendRoute("approveAgentFriend")(id), () => request({ social: true, sync: true })),
+    declineAgentFriend: (id) => call(() => friendRoute("declineAgentFriend")(id), () => request({ social: true })),
+    withdrawAgentFriend: (id) => call(() => friendRoute("withdrawAgentFriend")(id), () => request({ social: true })),
+    pauseAgentFriend: (id) => call(() => friendRoute("pauseAgentFriend")(id), () => request({ sync: true })),
+    resumeAgentFriend: (id) => call(() => friendRoute("resumeAgentFriend")(id), () => request({ sync: true })),
+    removeAgentFriend: (id) => call(() => friendRoute("removeAgentFriend")(id), () => request({ social: true, sync: true })),
+    getAgentFriends: (agentId) => call(() => friendRoute("getAgentFriends")(agentId)),
+    listAgentFriends: () => call(() => friendRoute("listAgentFriends")()),
     reportAgent: (body) => call(() => api.reportAgent(body)),
     /**
      * 举报这张形象 (design 2026-12-07 §5): the revision shown, and a note when one was written. Not Agent social's: it is offered whether

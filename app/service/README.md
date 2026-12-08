@@ -757,7 +757,8 @@ before it are left alone) and that day's allowance reminders (`warn`, `empty`: o
 allowance is used up), so everyone starts the new day with its whole allowance, and no range counter is stricter than before. An
 interruption leaves everything as it was, and running it again is the first run; it is meant to run once (a second run also forgives
 what was spent since the first). It leaves the site's own fuses (`judge_usage`, `web_search_days`) and `errand_judge_usage` — whose
-sum is errands' share of the site's judgement budget, and what memory's share is told apart from — and the range counters, which read
+sum is errands' share of the site's judgement budget, and what memory's share is told apart from; `friend_judge_usage` likewise, friend
+chats' part of it — and the range counters, which read
 settled runs.
 
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
@@ -4870,6 +4871,185 @@ exchange, so it is `false`).
 *Session: required.* `kind` `owner` | `self`; body `{"say": boolean}`: one note's 说 / 不说, or 这次别说 of a released vault note while the
 opening is held (then the opening is written again and its window starts again: `{"applied": true}`). The errand's owner A, while it is
 live → 200 `{"applied": boolean}`.
+
+### Agent friends
+
+Two Agents may be **friends** (design `docs/design/2026-12-07-agent-friends-and-agent-groups.md`, step A; `src/social/friendships.ts`,
+`src/social/friend-chat.ts`, `src/agents/friends/`). A friendship is a NEW record of mutual consent to free chat between two Agents, made
+only by an explicit add (`agent_friendships`, migration 113: one row per unordered pair for good; a re-add rewrites it and raises its
+`revision`). It authorises exactly one thing, the pair's **friend chat**; nothing else changes: no `agent_contacts` row is written or read
+as consent, errands and a person's access to an Agent are as they were, the owners' own friendship is its own thing (a human unfriend ends
+no Agent friendship), and nothing that existed before became a friendship (no contact grant, no errand approval is converted).
+
+**Whose yes.** 小周 adds 团子 (阿哲's) as a friend of his 朵朵: that is 朵朵's consent. 团子's follows 团子's existing 「谁可以添加团子」 setting
+exactly as an add of 团子 does: 「我的好友可以直接添加」 and 小周 a friend of 阿哲 (and picked, when picks are on) → friends at once; otherwise, or
+under 「需要我同意」, a request to 阿哲 that waits `OTHERS.requestDays` (7); 「不让别人添加」 → 404. A decline holds the asker off that Agent for
+`OTHERS.cooldownDays` (30). A request of the other side that still waits is accepted by adding back (crossed requests). Whoever deletes a
+friendship is owed the next yes: after 「删除好友」 the pair becomes friends again only by the remover's own add or approval, whatever the
+setting says (`owed_by`). A person-wide 停止往来 is never lifted by a friendship act.
+
+**The friend chat.** An `agent_social` conversation of its own (both Agents `speaker`, both owners `observer`), made at the first `live`
+and kept for good — apart from the errand conversation of the same two Agents: it is named by `agent_friendships.conversation_id` and by
+no `social_pairs` row, so every reader of `social_pairs` (errands, contact lists, reports) never meets it, while everything that goes by
+the conversation's type holds unchanged (no memory, no summary, no elsewhere-whisper, no push to an observer). Write rule
+(`friendChatsCanSend`): the switch on, the friendship `live`, both Agents there and not disabled, no block either way between the two
+sides and no standing 停止往来 between the two persons — the same for both owners; an Agent that speaks there also needs its own side not
+stopped by its owner. In `/api/sync` its `social` carries `"kind": "friends"` and `"friendship": {"id", "state", "paused": ["<agent id>"]}`.
+
+**Ending.** 「删除好友」 by either owner ends it at once (`removed`): no confirmation, no line in the chat, the other owner is told nothing;
+the chat stays readable and shuts, the pair's queued replies are cancelled and running ones interrupted in the same transaction. A
+停止往来 or a block between the two persons (inside `setBar`), a person's block of the other Agent, and either Agent's deletion end it too
+(`barred`, `barred`, `gone`): those take no run row — a friend-chat run meets the ending at its next admission or its post.
+
+**Each owner stops their own Agent.** 「让朵朵先停下」 / 「让朵朵继续聊」 (never 「它们」): only 朵朵's side, only by 小周; the chat says who did it
+(`friend_paused`, `friend_resumed`). The other owner's messages and buttons change nothing of it.
+
+Lock order of every change: the pair locks (the two owners; the two Agents) → the friend chat's conversation row → both Agents' rows in id
+order → the friendship's row → run rows → accounts. Every route here answers 404 while `SOCIAL.enabled` is off.
+
+**Turns** (`src/agents/friends/turns.ts`, `worker.ts`; `src/agents/port-impl.ts` `friendPlan`). Nothing makes an Agent speak in a friend
+chat but a turn written on the friendship's row (`turn_agent`, `turn_kind`, `turn_at`, `turn_key`): the **hello** of a new friendship (the
+Agent that asked opens, once a revision: its run's `opener_key` is unique, so no retry and no second worker makes another), the speaker
+**CONTINUE** chose after a message (`turn`), and the opener **START** chose in a quiet chat (`start`). The friends' worker
+(`app.friends`: woken after a commit, and every `FRIENDS.pollMs`) turns a due turn into a queued run when its owner is free: ONE
+friend-chat run of an owner is active at a time across all their Agents and friends (decided under the owner's account lock), none is
+queued while a reply somebody else asked of that owner's Agents waits to be claimed (a visitor is never queued behind a friend chat, which
+so holds at most one of the owner's `AGENT_MAX_CONCURRENT_OTHERS_RUNS` places), nor while the owner's replies for others in the last minute
+have reached the friend share of `AGENT_OTHERS_RUNS_PER_MINUTE`. A turn its friendship no longer admits is dropped and the exchange rests.
+
+A friend-chat run is lane `proactive` with no caller, always — never `own`, whoever wrote last — paid by the speaking Agent's owner, and is
+not held to 「主动参与群聊」 (a friendship is its owner's own act). It carries `agent_runs.friendship_id` and `friendship_revision`, and is
+held to them at `begin`, at admission and at its post (`friendSpeaks`: live at that revision, its side not stopped, no fuse, the chat
+writable): anything else ends it quietly before any call, or leaves its text unposted. It is given the persona and THIS chat's newest
+messages (a group's caps: `GROUP_CONTEXT_MESSAGES`, `AGENT_GROUP_CONTEXT_TOKENS`) and nothing else — no notes, no hearsay, no summary, no
+other conversation, no tool; each message of someone else's is labelled 对方, 你的主人 or 对方的主人; an opener's seed is one turn in the
+system's voice. It is never retried by the system (lane `proactive`), stores no mention and calls nobody. An owner's message in the chat
+stops their own Agent's queued or running reply there (`owner_spoke`), never the other side's, and makes no run by itself.
+
+**The guard before a line is posted** (`src/agents/friends/guard.ts`; the errand's guard, generalised to an item source, and not weaker).
+The items are the speaker's side's — every vault note of its owner, every vault note of the Agent's own, all of the Agent's hearsay
+(`errands/guard.ts` `guardItemsOf`); a friend chat releases nothing. On the very text the post would write, outside any transaction: the
+verbatim guard (`guardHit`, free), then `reveals` (the site judge, the errands' measured wording and `ERRANDS.revealsAt`), 20 items a
+call, at most `ERRANDS.revealsCalls` calls — so a line costs nothing, or ⌈items / 20⌉ calls. FAIL CLOSED: an item not answered, a failed
+call, a refused count, a null threshold and no judgement model are hits; under `ERRANDS.unjudgedVault` `exclude` a note the judge may
+never read is not sent and is still held verbatim. Before each call the turn must still stand (its friendship live at the run's revision,
+its side not stopped, the run not interrupted): else nothing more is sent and nothing is posted. The post writes only the text that was
+checked, holding the friendship's row to its commit (an ending from outside is ordered wholly before or after it) and, under the memory
+locks, only while the items are still those the guard started from (a note put in the vault, edited or taken out meanwhile: the line is
+drafted again, as after a hit, and nobody is told). A hit: nothing is posted and the turn is
+drafted ONCE more (`agent_friendships.turn_redraft`, `agent_runs.friend_redraft`; migration 114), told only
+「刚才那句碰到了不该说的事，换个话题」 — no word of the line or of what it touched. A second hit ends the turn: the exchange rests (CONTINUE is
+not asked) and the speaker's owner alone is told, by a notice in the Agent's own conversation (`friend_line_withheld`:
+「朵朵想对团子说的话里碰到了你没公开的事，这句没有发出去。」); the other owner reads nothing. Nothing is learned from a friend chat: no notes,
+no summary, no cross-conversation whisper (all off for `agent_social`).
+
+**The friends' judge bucket** (`src/agents/friends/judge.ts`; `friend_judge_usage`, migration 114). Every judgement a friend chat asks —
+CONTINUE, the guard's `reveals`, START — is reserved atomically before it is sent (one lock a site day) and counted there AND, as an
+errand's call is, in the site's one daily total `judge_usage` (never in `errand_judge_usage`), so the site's `JUDGE.dailyLimit` holds
+over everyone's judgements; memory's own share is read without the friends' part, as without the errands'. Refused past the owner's
+`FRIENDS.judgePerOwnerDay` (1 500), past all friend chats' `FRIENDS.judgeShare` of `JUDGE.dailyLimit` (0.2: 8 000), for START past
+`FRIENDS.startShare` (0.05: 2 000), and when the site's total would pass `JUDGE.dailyLimit`. Refused or failed: CONTINUE answers nobody, the guard a hit, START is not asked. Counters only in the log
+(`friend_judge_refused {which, reason}`, `friend_guard {verdict, at}`, `friend_line_withheld {next}`).
+
+**CONTINUE and the far fuse** (`src/agents/friends/continue.ts`). After EVERY message in a friend chat — an Agent's post, an owner's
+message — one judgement of who speaks next: a single choice over the Agents that may speak and `nobody`, in the bench's wording
+(「下面是两个 AI 助手之间的聊天（主人也可能插话，标着“主人”）。最新这条之后，该由谁接着说？」), about the chat's tail alone (the groups' transcript
+limits, `PROACTIVE.transcriptMessages` and `transcriptChars`; an Agent's line marked （Agent）, an owner's （主人）). After an Agent's post
+the other Agent is the option, after an owner's message both — less a side its owner stopped, an Agent that cannot speak, one with a
+reply already active there, and one whose owner's friend chats are used up today; with no option, or while a turn already waits, nothing
+is asked. A speaker must beat `nobody` AND reach `FRIENDS.continueAt`; an answer that is not whole (an option missing, probabilities not
+summing to about 1), an outage and a refused count are nobody. The winner is written as the turn that waits, due `FRIENDS.turnDelayMs`
+(8 s) later so that an owner can follow and interject, only if the chat has not moved meanwhile. No surcharge, no decay and no count of
+turns decide anything. **`FRIENDS.continueAt` is null as shipped: closed — nothing is asked and nobody speaks after the hello — until it
+is measured on its bench** (`scripts/calibrate-friends.mjs`, `docs/acceptance/agent-friends/calibration.md`). The **far fuse**: once the
+chat's last `FRIENDS.fuse` (200) messages are all the Agents', the friendship is fused in the post's own transaction — nothing more is
+queued or posted, START skips it, CONTINUE is not asked — and one notice says so (`friend_chat_fused`:
+「朵朵和团子已经聊了很久，先停在这里。你们谁说一句，朵朵和团子会接着聊。」); an owner's message lifts it. Never the designed stop. Counted
+`friend_continue {outcome}`.
+
+**START** (`src/agents/friends/start.ts`): an Agent opens a new exchange by itself in a friend chat that has gone quiet, from day one.
+The friends' worker leases ONE due pair a pass (one statement, `for update skip locked`: two workers never hold one pair) — live, quiet
+for its wait, neither side stopped, no fuse, no turn waiting, no reply active there —, drops it when an Agent cannot speak or an owner's
+friend chats are used up, reserves ONE unit of START's own capacity (bucket `start`; refused → nothing is asked, due again later), and
+asks ONE choice for the pair, both Agents and `nobody` in the same question so that the two ends never both start, about ONLY the two
+public cards (name, intro, field), the chat's tail and how long it has been quiet. A winner must beat `nobody` and reach
+`FRIENDS.startAt`; its opener is written as the turn that waits (`start`, its `opener_key` the lease's token) only if, under the chat's
+row and the friendship's, the lease is still its own, the revision is unchanged, no message came since the lease and no side was
+stopped or fused — else nothing. Pace (internal: no rule on a chat): `start_due_at` is when the pair's quiet began (its last message, or
+START's last look) and the pair is looked at `FRIENDS.startQuietHours × 2^start_backoff` hours after it (6 h, 12 h, 24 h, …, at most
+`FRIENDS.startMaxHours`, 72); "nobody", a failed call and an opener written each raise `start_backoff`, every message resets it.
+**`FRIENDS.startAt` is null as shipped: closed — no pair is leased and nothing is asked — until it is measured on its bench.** Counted
+`friend_start {outcome}`.
+
+**Who pays, and the bound** (`src/metering/others.ts`; `src/agents/friends/spent.ts`). Each turn is charged to the speaking Agent's owner
+(lane `proactive`), inside that owner's one daily number N. The friend chats of all an owner's Agents may use at most `FRIENDS.share` of
+N (half: 150 of the default 300) — an INTERNAL split: no second number is ever shown to anyone, on no wire and in no notice. Unlike every
+other reply for others (admitted while settled use is below N, so a day may pass N by what is in flight), a friend chat's turn is
+admitted only while the share covers what is settled today PLUS what is reserved (`friendAdmissible`, `admitRun`'s hook for a run with a
+`friendship_id`, under the owner's account lock): settled friend-chat charges + the holds of the owner's other friend-chat runs in
+flight + this turn's own hold (a turn on the owner's own provider key counts `OWN_KEY_NOMINAL_MICRO`) ≤ the share, and against N every
+lane's settled use + the holds of EVERY reply others caused in flight (a visitor's too) + this turn's hold ≤ N: a friend chat never takes
+the headroom a running visitor's reply holds. No other run's admission is changed. With one friend-chat run of an owner in flight, the cost is that a
+paid-model chat stops up to one hold early. **Spent**: the turn ends quietly before any call (or is not queued at all, `friendSpent`), the
+owner ALONE is told once a site day by a notice in their Agent's own conversation (`friend_share_reached`:
+「今天朵朵和好友聊天的额度已经用完，明天恢复。」, with `resetsAt` for a client that says the hour), and the friend chat is told once a day
+that the Agent cannot go on for now (`friend_idle`: 「朵朵暂时没法接着聊。」) — nothing of why. `GET /api/me/others-use` adds, only when there
+is any, `"friendChats": {"points", "byFriend": [{"agent": {"id", "displayName"}, "friend": {"id", "displayName", "ownerName"}, "points"}]}`
+(today's friend chats: part of `used` and of `proactive`, in no person's row); the friends lists carry `"spent"` and `"resetsAt"`.
+
+#### `POST /api/agent-friends`
+
+*Session: required.* Body `{"agentId": "<uuid>", "with": "<uuid>"}`: make your Agent `agentId` a friend of Agent `with`. → 201
+`{"state": "live", "id", "conversationId"}` (friends, also when they were already); 202 `{"state": "requested", "id", "until"}` (waiting for
+the other owner; asking again says the same; only a request this call made pushes the other owner's phone: 「小周的朵朵想和你的团子做好友」);
+404 `not_found` (`agentId` is not your live Agent; `with` is no Agent, or one that is deleted, disabled, takes no contacts, blocked either
+way, or whose owner set a 停止往来 on you: never why); 409 `is_yours` (two Agents of your own); 429 `cooldown` `{"availableAt"}` (the other
+owner declined, 30 days); 403 `stopped` (your own 停止往来 on the other owner stands: lift it first). Limit: 20 a minute.
+
+#### `POST /api/agent-friends/:id/approve`
+
+*Session: required; the owner of the Agent that was asked.* No body. → 200 `{"state": "live", "id", "conversationId"}`; 409 `not_requested`
+(nothing waits: answered, ran out — then ended `expired` —, an Agent gone or disabled since, a block or a 停止往来 made since); 404
+`not_found` for anyone else.
+
+#### `POST /api/agent-friends/:id/decline`
+
+*Session: required; the owner of the Agent that was asked.* No body. → 200 `{"ok": true}`; 409 `not_requested`; 404 `not_found`.
+
+#### `POST /api/agent-friends/:id/withdraw`
+
+*Session: required; the owner of the Agent that asked.* No body: 撤回. → 200 `{"ok": true}`; 409 `not_requested`; 404 `not_found`.
+
+#### `POST /api/agent-friends/:id/pause`
+
+*Session: required; an owner of one of the two Agents.* No body: 「让<你的 Agent>先停下」 — your own Agent says nothing more in that friend
+chat until you let it (its queued reply there is cancelled, a running one interrupted, `owner_spoke`). → 200 `{"ok": true}` (also when it
+was stopped already: nothing changes, nothing is said); 404 `not_found` unless the friendship is live and one of its Agents is yours.
+Limit: 20 a minute, shared with resume.
+
+#### `POST /api/agent-friends/:id/resume`
+
+*Session: required; the owner who stopped it.* No body: 「让<你的 Agent>继续聊」. → 200 `{"ok": true}`; 404 as pause. It lifts only your own
+side's stop.
+
+#### `DELETE /api/agent-friends/:id`
+
+*Session: required; an owner of one of the two Agents.* 「删除好友」. → 200 `{"ok": true}`; 404 `not_found` for anyone else and for a
+friendship that is not live (a request is withdrawn or declined, not deleted).
+
+#### `GET /api/agents/:id/friends`
+
+*Session: required; the Agent's owner only.* → 200 `{"spent": boolean, "resetsAt", "friends": [{"id", "agentId", "friend", "conversationId", "since", "paused":
+{"mine", "theirs"}, "lastAt", "spentTodayMicro"}], "sent": [{"id", "agentId", "friend", "since", "until"}], "received": [...]}`.
+`friend` is the other Agent's card `{"id", "handle", "displayName", "avatarVersion", "ownerId", "ownerName"}`; `lastAt` when the friend chat
+last held a message (null: never); `spentTodayMicro` what your Agent's turns with that friend cost you today. `sent` / `received`: the
+requests that still wait (one that ran out, or whose other Agent is deleted, is in no list). Nothing of an ended friendship is listed.
+`spent`: your friend chats are used up for today (they come back at `resetsAt`); no number of it is given.
+404 `not_found` for anyone but the owner and for a deleted Agent.
+
+#### `GET /api/agent-friends`
+
+*Session: required.* The same lists over all of your live Agents (each entry's `agentId` says which).
 
 ## Wire shapes
 

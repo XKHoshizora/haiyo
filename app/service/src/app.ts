@@ -69,6 +69,8 @@ import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./provider
 import { registerProviderRoutes } from "./providers/routes.ts";
 import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
+import { registerFriendshipRoutes } from "./social/friendship-routes.ts";
+import { createFriendsWorker, type FriendsWorker } from "./agents/friends/worker.ts";
 import { askOfExternalRun } from "./errands/ask.ts";
 import { BUILT, type Built } from "./errands/basis.ts";
 import { registerErrandRoutes } from "./errands/routes.ts";
@@ -205,6 +207,8 @@ declare module "fastify" {
     push: Notifier;
     /** The Agent social worker (src/memory/judge.ts): the persona aid, and in ring 1b the notes judge; `runOnce()` does one pass. Does nothing until lane A. */
     noteJudge: NoteJudge;
+    /** Agent friends' worker (src/agents/friends/worker.ts): queues the turns that wait in pair chats; `wake()` after a commit that made one wait. */
+    friends: FriendsWorker;
     /** The look's description writer (src/agents/look-writer.ts): `runOnce()` does one job; woken by an upload. */
     lookWriter: LookWriter;
     /** The operators' login (src/admin/auth.ts), or null when `ADMIN_ORIGIN` is unset: then nothing of the back office exists. */
@@ -295,6 +299,11 @@ export interface BuildOptions {
    * `heartbeat`.
    */
   errandsSweepTimer?: false;
+  /**
+   * Agent friends' worker by itself (its timer every `FRIENDS.pollMs`, and its wake-ups). Tests: `false` turns both off
+   * (`app.friends.tick()` does one pass by hand), as the harness does, for the same reason as `heartbeat`.
+   */
+  friendsTimer?: false;
   /**
    * What errands milestone 2 has built (errands/basis.ts `Built`), for the errands service and the reply worker's port alike. Default the
    * constants (`BUILT`: clamped until I3's flip). Tests: lifted, to run a milestone-2 path through the application as it is put together.
@@ -749,9 +758,12 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             },
           });
   const memory = deps.memory;
+  // Agent friends' worker (src/agents/friends/worker.ts) is built right after the port it announces through; the port wakes it by name.
+  let friendsWorker: FriendsWorker | null = null;
   const agentPort = createAgentPort({
     db: deps.db,
     config,
+    friends: { wake: () => friendsWorker?.wake(), posted: (at) => friendsWorker?.posted(at) },
     blobs: deps.blobs,
     realtime: app.realtime,
     conversations: deps.conversations,
@@ -813,6 +825,13 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     options.noteJudgeTimer === false ? { timer: false } : {},
   );
   app.decorate("noteJudge", noteJudge);
+  // Agent friends' worker (src/agents/friends/worker.ts): the turns that wait in friend chats. Its timer starts once the app is ready;
+  // closing the app stops it and waits for the pass under way, before the database closes.
+  friendsWorker = createFriendsWorker({ db: deps.db, config, judge: deps.judge, log: app.log, conversations: deps.conversations, announce: (run) => agentPort.announce(run), background: options.friendsTimer !== false });
+  const friends = friendsWorker;
+  app.decorate("friends", friends);
+  app.addHook("onReady", async () => friends.start());
+  app.addHook("onClose", async () => friends.stop());
   // The look's description writer: the site's vision model, woken by an upload; its outcome goes to the owner's tabs.
   const lookWriter = createLookWriter({
     db: deps.db,
@@ -936,6 +955,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerPrincipalRoutes(app);
   registerSocialRoutes(app);
   registerAgentContactRoutes(app);
+  registerFriendshipRoutes(app);
   registerErrandRoutes(app);
   registerConversationRoutes(app);
   registerMessageRoutes(app);

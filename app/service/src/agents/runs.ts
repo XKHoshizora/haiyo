@@ -1375,6 +1375,11 @@ export interface Triggered {
   /** Running runs the message ended (an owner's interjection in a social conversation, lane B's B6): their calls are abandoned after commit (`DbAgentPort.interruptRuns`). */
   stopped: readonly string[];
   /**
+   * Agent friends (step A §4.1): the message is an owner's in the friend chat of friendship `friendshipId` — after commit CONTINUE is
+   * asked who speaks next (agents/friends/worker.ts `said`). Absent for every other message.
+   */
+  friendChat?: { friendshipId: string; conversationId: string; seq: number };
+  /**
    * The owners' notices the 留言 its calls on external Agents were kept as may be due (external Agents design §2.6), decided, stored and
    * pushed after commit in their own transaction (`ExternalSeam.pushAfterCommit`, through `actOnTriggered`; S4R fix round 2, T4: this
    * transaction never asks for the Agent's row for them). Present only when one was kept.
@@ -2396,6 +2401,8 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
     `select p.id, p.kind, p.owner_id from social_pairs sp join principals p on p.id in (sp.a_id, sp.b_id) where sp.conversation_id = $1 order by p.id`,
     [conversationId],
   );
+  // No pair: the friend chat of two Agent friends (social/friend-chat.ts), where only an owner's message does anything.
+  if (parts.length === 0) return ownerInFriendChat(t, lock, message);
   const agents = parts.filter((p) => p.kind === "agent");
   const sender = message.senderId;
   // A supervisor: the owner of a participating Agent, in the conversation as its observer.
@@ -2469,6 +2476,65 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
   if (await foldCall(t, pair, ask, caller, message.seq, "human", askers)) return { ...noneTriggered(), ...told };
   await deferCall(t, agent, conversationId, message.seq, "human", caller, askers, pair.waiting, told, ask);
   return { ...noneTriggered(), ...told };
+}
+
+/**
+ * The Agents' replies in conversation `conversationId` stop (`agentIds`: only theirs): every queued one `cancelled`, every running one
+ * marked `interrupted`, with `reason` — the queued before the running (a run being claimed at that moment is seen as one or the other,
+ * as `endGrants` orders them), the run rows locked first as ONE set in ascending id (`lockActiveRuns`). What a change of an Agent
+ * friendship stops in its friend chat (social/friendships.ts: a removal, an owner's stop of their own Agent) and an owner's message
+ * there (`ownerInFriendChat`); the caller holds the rows that come before run rows in the lock order.
+ */
+export async function stopRunsIn(t: Tx, conversationId: string, agentIds: readonly string[], reason: "access_ended" | "owner_spoke"): Promise<{ cancelled: Announced[]; running: string[] }> {
+  const ids = await lockActiveRuns(t, "r.conversation_id = $1 and r.agent_id = any($2::uuid[]) and r.purpose = 'reply'", [conversationId, [...agentIds]]);
+  if (ids.length === 0) return { cancelled: [], running: [] };
+  const queued = await t.query<RunRow & { owner_id: string }>(
+    `update agent_runs r set status = 'cancelled', error = $2, finished_at = now() where r.id = any($1::uuid[]) and r.status = 'queued' returning ${RUN_COLUMNS}, r.owner_id`,
+    [ids, reason],
+  );
+  const running = await t.query<{ id: string }>(
+    "update agent_runs r set interrupted = coalesce(r.interrupted, $2) where r.id = any($1::uuid[]) and r.status = 'running' returning r.id",
+    [ids, reason],
+  );
+  return { cancelled: queued.rows.map((r) => ({ ownerId: r.owner_id, conversationId, run: toWireRun(r) })), running: running.rows.map((r) => r.id) };
+}
+
+/**
+ * An owner's message in the friend chat of two Agent friends (Agent friends, step A §3.1, §4), in the send's transaction, which holds
+ * the chat's row and both Agents' rows (the write rule's lock): the friendship's row next (the lock order), then the run rows. Only a
+ * live friendship's owner, there as an observer, does anything; nobody's message there ever makes a run by itself (no mention is read,
+ * no reply is of lane `own`). What it does:
+ *   - the far fuse is lifted (an owner wrote), and a turn CONTINUE had chosen is dropped: who speaks next is asked afresh, after commit
+ *     (`Triggered.friendChat`: CONTINUE, which is closed — nobody — until measured); a START lease in flight is void (a message came)
+ *     and the pair is quiet from now (START's pace begins again);
+ *   - the writer's OWN Agent gives way to them, as in any social conversation: its queued reply there is cancelled (`owner_spoke`) and
+ *     a running one interrupted; the other owner's Agent is not theirs to stop, and its reply under way goes on.
+ */
+async function ownerInFriendChat(t: Tx, lock: WriteLock, message: StoredMessage): Promise<Triggered> {
+  if (lock.membership.role !== "observer") return noneTriggered();
+  const conversationId = lock.conversation.id;
+  const found = await t.query<{ id: string; mine: string | null }>(
+    `select f.id, case when pl.owner_id = $2 then f.lo_id when ph.owner_id = $2 then f.hi_id end as mine
+       from agent_friendships f join principals pl on pl.id = f.lo_id join principals ph on ph.id = f.hi_id
+      where f.conversation_id = $1 and f.state = 'live' for update of f`,
+    [conversationId, message.senderId],
+  );
+  const chat = found.rows[0];
+  if (!chat || chat.mine === null) return noneTriggered();
+  // (The turn that goes: one CONTINUE chose — it is asked afresh — and any of the writer's own Agent, which gives way to them. The other
+  // side's opener that still waits, its hello, is its owner's own act and stays.)
+  await t.query(
+    `update agent_friendships
+        set fused_at = null, start_lease_until = null, start_lease_token = null, start_due_at = now(), start_backoff = 0,
+            turn_agent = case when turn_kind = 'turn' or turn_agent = $2 then null else turn_agent end,
+            turn_at = case when turn_kind = 'turn' or turn_agent = $2 then null else turn_at end,
+            turn_key = case when turn_kind = 'turn' or turn_agent = $2 then null else turn_key end,
+            turn_kind = case when turn_kind = 'turn' or turn_agent = $2 then null else turn_kind end
+      where id = $1`,
+    [chat.id, chat.mine],
+  );
+  const stopped = await stopRunsIn(t, conversationId, [chat.mine], "owner_spoke");
+  return { ...noneTriggered(), runs: stopped.cancelled, stopped: stopped.running, friendChat: { friendshipId: chat.id, conversationId, seq: Number(message.seq) } };
 }
 
 /**

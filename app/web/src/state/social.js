@@ -4,6 +4,7 @@ import { ME } from "../data/identities.js";
 import { nameOf } from "./selectors.js";
 import { questionIsOpen } from "./questionOpen.js";
 import { serverNow } from "../api/serverClock.js";
+import { friendBanner } from "../data/friendCopy.js";
 import { BANNER_DONE, BANNER_DONE_LISTENING, BANNER_ENDED, BANNER_OPEN, bannerTurn, headerMine, headerTwoOwners, personClosedText, personOpenLine } from "../data/errandCopy.js";
 
 const FROM_ME = `${ME}|`;
@@ -125,8 +126,33 @@ export function socialEnds(state, conv) {
   return { agentId: agents.has(otherId) ? otherId : [...agents][0] ?? null, otherId };
 }
 
-/** The line an observing owner reads in the header (plan "A12a"); in an errand's thread, the errand's header (`errandHeaderText`). */
+/**
+ * A friend chat (Agent friends: the service's `social.kind` `friends`) as the owner who watches it reads it: the friendship (`id`,
+ * `state`), my Agent and the other one, the other one's owner, and whether my own side is stopped. Null for every other conversation,
+ * and for a friend chat neither of whose Agents is mine.
+ */
+export function friendChatOf(state, conv) {
+  if (!isObserved(conv) || conv.social?.kind !== "friends" || !conv.social.friendship) return null;
+  const agents = conv.social.agents ?? [];
+  const mine = agents.find((a) => aliasOf(state, a.ownerId) === ME);
+  const theirs = agents.find((a) => aliasOf(state, a.ownerId) !== ME);
+  if (!mine || !theirs) return null;
+  const paused = Array.isArray(conv.social.friendship.paused) ? conv.social.friendship.paused : [];
+  return {
+    id: conv.social.friendship.id,
+    state: conv.social.friendship.state,
+    mineId: aliasOf(state, mine.id),
+    theirsId: aliasOf(state, theirs.id),
+    theirOwnerId: aliasOf(state, theirs.ownerId),
+    pausedMine: paused.includes(mine.id),
+    pausedTheirs: paused.includes(theirs.id),
+  };
+}
+
+/** The line an observing owner reads in the header (plan "A12a"); in an errand's thread, the errand's header (`errandHeaderText`); in a friend chat, its banner. */
 export function supervisionText(state, conv) {
+  const friends = friendChatOf(state, conv);
+  if (friends) return friendBanner(nameOf(state, friends.mineId), nameOf(state, friends.theirsId), nameOf(state, friends.theirOwnerId));
   const errandHeader = errandHeaderText(state, conv);
   if (errandHeader) return errandHeader;
   const { agentId, otherId } = socialEnds(state, conv);

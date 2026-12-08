@@ -154,7 +154,8 @@ export async function freeUsedToday(q: Queryable, ownerId: string, now: Date, ti
  * writes them (metering/settle.ts: `memory_usage`, then `free_usage`), so the two never wait on each other the other way round. Left as
  * they are: the site's own fuses (`judge_usage`, `web_search_days`), and `errand_judge_usage`, whose sum is errands' share of the site's
  * judge budget (errands/judge.ts `reserve`) and what memory's share is told apart from (memory/sort.ts: the site's less errands') —
- * erasing it would hand errands a second share of the day and count their calls as memory's.
+ * erasing it would hand errands a second share of the day and count their calls as memory's; and `friend_judge_usage` (Agent friends,
+ * migration 114) for the same reason: its sum is friend chats' part of the site's total (agents/friends/judge.ts).
  */
 const PERSON_DAY_COUNTERS = ["memory_usage", "free_usage", "memory_judge_usage"] as const;
 
