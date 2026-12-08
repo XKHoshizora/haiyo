@@ -1470,7 +1470,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     },
     /** Uploads the Agent's new avatar; on success its URL gets the next version at once. */
     uploadAgentAvatar: (agentId, file) =>
-      attempt(() => api.uploadAgentAvatar(agentId, file), agentWrite("avatar", agentId, () => setModel(bumpAvatar(getModel(), 0, agentId)))),
+      attempt(() => api.uploadAgentAvatar(agentId, file), agentWrite("avatar", agentId, () => setModel(bumpAvatar(getModel(), uuid(), agentId)))),
     /** body: {name, intro?, field?, model} → value: {persona}, for the persona box (nothing is stored). */
     draftPersona: (body) => attempt(() => api.draftPersona(body), { text: agentText("draft") }),
     /**
@@ -1866,7 +1866,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     loadHandleChange: () =>
       attempt(() => api.getMe(), { map: (me) => (typeof me?.handleChangeAvailableAt === "string" ? me.handleChangeAvailableAt : null), text: commonErrorText }),
     /** Uploads my new avatar; on success every URL of it gets a new version. */
-    uploadAvatar: (file) => call(() => api.uploadAvatar(file), () => setModel(bumpAvatar(getModel(), now()))),
+    uploadAvatar: (file) => call(() => api.uploadAvatar(file), () => setModel(bumpAvatar(getModel(), uuid()))),
     // social
     lookupPrincipal: (handle) => call(() => api.lookupPrincipal(handle)),
     sendFriendRequest: (handle) => call(() => api.sendFriendRequest(handle), () => request({ social: true }), staleSocial),

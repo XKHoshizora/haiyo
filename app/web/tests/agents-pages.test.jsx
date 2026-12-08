@@ -1968,7 +1968,9 @@ describe("editing an Agent", () => {
       expect(toastText()).toBe("头像已更新");
       const after = shown();
       expect(after.length).toBe(before.length);
-      expect(after.every((src) => src === `/api/principals/${AG1}/avatar?v=1`)).toBe(true);
+      // (A URL of this change: the service's version, 0 until its push, and a token of the change — never a version of its own.)
+      expect(after.every((src) => src === after[0])).toBe(true);
+      expect(after[0]).toMatch(new RegExp(`^/api/principals/${AG1}/avatar\\?v=0\\.tx-\\d+$`));
       // The form's own 保存 then sends the other edits alone.
       await click(inMain().getByRole("button", { name: "保存" }));
       expect(patchAgent).toHaveBeenCalledTimes(1);

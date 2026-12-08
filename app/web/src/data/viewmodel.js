@@ -1540,7 +1540,9 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
   const meId = model.me?.id ?? null;
   const alias = (id) => (id === null || id === undefined ? null : id === meId ? ME : id);
   const social = model.social;
-  const versions = model.avatarVersions ?? {};
+  // What each avatar's URL carries: the service's version, and beside it the token of my own last change here (model.js `bumpAvatar`).
+  const versions = { ...(model.avatarVersions ?? {}) };
+  for (const [id, bust] of Object.entries(model.avatarBusts ?? {})) versions[id] = `${versions[id] ?? 0}.${bust}`;
 
   const people = {};
   // An Agent is never a person: it is listed under `agents` (mine, and anyone else's I share a group with).
@@ -1767,7 +1769,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     othersOwnKeyPoints: typeof model.othersOwnKeyPoints === "string" ? model.othersOwnKeyPoints : null,
     /** {days, lines}: how far back turning an Agent's memory on again looks, as the site says; null when not said. */
     memoryCatchUp: model.memoryCatchUp ?? null,
-    /** principal id (the real one, mine too) → the version in its avatar URL; for an avatar of someone nobody names. */
+    /** principal id (the real one, mine too) → what its avatar URL carries (its version); for an avatar of someone nobody names. */
     avatarVersions: versions,
     /** Agent id → the revision of its look this reader may see (0 or absent: none); `lookRevisionFor` reads it. */
     lookRevisions: model.lookRevisions ?? {},

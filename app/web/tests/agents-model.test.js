@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import * as M from "../src/data/model.js";
 import { toView } from "../src/data/viewmodel.js";
 import { lastPreview } from "../src/state/selectors.js";
+import { ME } from "../src/data/identities.js";
 import { A1, A2, AG1, AG2, ANN, D1, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, at, direct, group, notice, runOf, syncOf, wire } from "./fixtures.js";
 
 const NOW = new Date(2026, 10, 16, 12, 0).getTime();
@@ -878,11 +879,28 @@ describe("avatar versions", () => {
     expect(s.avatarVersions[ANN]).toBe(5);
   });
 
-  it("bumpAvatar gives my own avatar a new version at once (batch 1), or the next one for an Agent of mine", () => {
+  it("bumpAvatar gives my own avatar (batch 1), or an Agent of mine, a URL of its own at once — the service's version kept as it is", () => {
     let s = loaded();
-    s = M.bumpAvatar(s, NOW);
-    expect(s.avatarVersions[ME_ID]).toBe(NOW);
-    s = M.bumpAvatar(s, 0, AG1);
-    expect(s.avatarVersions[AG1]).toBe(1);
+    const before = { me: toView(s).people[ME].avatar, agent: toView(s).agents[AG1].avatar };
+    s = M.bumpAvatar(s, "t1");
+    s = M.bumpAvatar(s, "t2", AG1);
+    expect(toView(s).people[ME].avatar).not.toBe(before.me);
+    expect(toView(s).agents[AG1].avatar).not.toBe(before.agent);
+    // (The numbers in the URLs stay the service's: only its pushes and answers set them.)
+    expect(s.avatarVersions[AG1]).toBe(0);
+  });
+
+  it("two tabs: a change of mine made after the service's version 2 never takes a URL the service's next version will have — the next change shows (User-test fixes: Avatar)", () => {
+    // The other tab's upload came first: the pushes brought the service to version 2. Then my own upload's answer.
+    let s = M.setAvatarVersion(M.setAvatarVersion(loaded(), AG1, 1), AG1, 2);
+    s = M.bumpAvatar(s, "mine", AG1);
+    const mine = toView(s).agents[AG1].avatar;
+    for (const n of [1, 2, 3, 4]) expect(mine).not.toBe(`/api/principals/${AG1}/avatar?v=${n}`);
+    // A later change anywhere (version 3): its push gives a URL never asked for before, so the new picture is fetched, not the one cached.
+    s = M.setAvatarVersion(s, AG1, 3);
+    expect(toView(s).agents[AG1].avatar).not.toBe(mine);
+    // And an answer naming the service's newer version still raises it.
+    s = M.applyAgent(s, agentOf(AG1, { avatarVersion: 4 }));
+    expect(toView(s).agents[AG1].avatar).toContain("v=4");
   });
 });

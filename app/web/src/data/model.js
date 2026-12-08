@@ -27,8 +27,9 @@
 // posted: transient, never a message, never in search, unread or the preview, and gone when the message, a terminal
 // `run`, a `gone` or a reconnect arrives. `dismissed[conversationId]` is the failed run I closed: an answer that still
 // carries it does not bring it back. `avatarVersions[id]` is the version put in a principal's avatar URL: set by
-// /api/sync and `principal` pushes, raised by every other answer that names one, and for my own avatar also a newer
-// cache-buster the moment I change it (`bumpAvatar`).
+// /api/sync and `principal` pushes, raised by every other answer that names one — the service's numbers only. `avatarBusts[id]`
+// is a token of my own last change of that avatar in this tab (`bumpAvatar`), put in its URL beside the version: never one of the
+// service's numbers, so no URL of mine can be one the service's next version will have (User-test fixes: Avatar, two tabs).
 //
 // Agents in a group (batch 2C; an Agent's dedicated conversation keeps `runs` and `streams` as above).
 // `groupRuns[conversationId][agentId]` is the latest reply of each Agent member of a group, as this reader may know
@@ -124,6 +125,8 @@ export function initial() {
     windows: {},
     /** principal id → the version in its avatar URL (see the header). */
     avatarVersions: {},
+    /** principal id → the token of my own last change of its avatar here, beside its version in the URL (see the header). */
+    avatarBusts: {},
     /**
      * Agent id → the revision of its look (形象) this reader may see, 0 for none (design 2026-12-07 §6): the latest word of whatever
      * named it — a sync's or a read's principal (absent: 0), a card or search answer, a `principal` push, my own Agent's record.
@@ -1499,14 +1502,14 @@ export function applyMyName(state, displayName) {
 }
 
 /**
- * An avatar I just changed (mine by default, or one of my Agents'): every URL of it gets a new version at once, so the
- * browser fetches it again; `version` when it is newer than the one held, else the next one. The push that follows
- * sets the service's own number.
+ * An avatar I just changed (mine by default, or one of my Agents'): every URL of it gets `bust` (a token of this change, unique)
+ * beside the service's version at once, so the browser fetches it again. The version itself stays the service's (its push sets
+ * it): a number of my own there could be one the service gives a later picture, whose URL would then be the old picture's,
+ * cached (two tabs changing it at once).
  */
-export function bumpAvatar(state, version, principalId = state.me?.id) {
-  if (typeof principalId !== "string") return state;
-  const current = state.avatarVersions[principalId] ?? 0;
-  return { ...state, avatarVersions: { ...state.avatarVersions, [principalId]: version > current ? version : current + 1 } };
+export function bumpAvatar(state, bust, principalId = state.me?.id) {
+  if (typeof principalId !== "string" || typeof bust !== "string" || bust === "") return state;
+  return { ...state, avatarBusts: { ...(state.avatarBusts ?? {}), [principalId]: bust } };
 }
 
 // ───────── my Agents
