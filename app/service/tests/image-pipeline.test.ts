@@ -357,6 +357,33 @@ describe("nothing is reserved and the vendor is not asked", () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("an answer the service cannot decode tells the breaker of a vendor error, never of a success (IMG-11): garbage keeps coming, the breaker opens", async () => {
+    const breaker = createBreaker({ window: 5, share: 0.2, refusals: 100, refusalsWithinMs: 1000, openMs: 60_000 }, () => 0);
+    const { engine, calls } = fakeEngine({ kind: "made", bytes: Buffer.from("not a picture at all") });
+    const { p, lines } = pictures(engine, { breaker });
+    expect(await drawPicture(p, request(await world("ip_junk_1")))).toEqual({ kind: "unavailable" });
+    expect(await drawPicture(p, request(await world("ip_junk_2")))).toEqual({ kind: "unavailable" });
+    expect(lines.filter((l) => l.metric === "image_breaker_open")).toHaveLength(1);
+    const third = await world("ip_junk_3");
+    expect(await drawPicture(p, request(third))).toEqual({ kind: "unavailable" });
+    expect(calls).toHaveLength(2);
+    expect(await recordOf(third)).toBeNull();
+  });
+
+  it("the breaker opening while the reservation waited for its locks (IMG-11): nothing is sent — the record ends `void`, the caller is told 暂时用不了, the fuse is untouched", async () => {
+    let open = false;
+    const breaker = { allows: () => !open, record: () => false };
+    const w = await world("ip_breaker_wait");
+    const { engine, calls } = fakeEngine({ kind: "made", bytes: await plainPng(8, 8) });
+    const base = request(w);
+    // (The breaker opens for everyone while this request's reservation holds its locks.)
+    const locked: DrawRequest["locked"] = (fn) => base.locked((t, state) => ((open = true), fn(t, state)));
+    expect(await drawPicture(pictures(engine, { breaker }).p, { ...base, locked })).toEqual({ kind: "unavailable" });
+    expect(calls).toHaveLength(0);
+    expect(await recordOf(w)).toMatchObject({ state: "void" });
+    expect((await db.query("select count(*)::int as n from image_days")).rows[0].n).toBe(0);
+  });
+
   it("when the reply has too little time left for a request; with enough, the request is cut at the reply's remaining time less its final words", async () => {
     const w = await world("ip_time");
     const { engine, calls } = fakeEngine({ kind: "made", bytes: await plainPng(8, 8) });

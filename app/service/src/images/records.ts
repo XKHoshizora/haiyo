@@ -23,8 +23,10 @@ export { storeGenerated } from "../attachments/store.ts";
  *
  * - `reserve`: the quote held as its OWN promise on the owner's pots (class `AB`, beside every running reply's hold: wallet.ts
  *   `readParts` adds every open record), admitted by the pool's tool rule (pool.ts `tool`: whole or refused) — not the reply's hold,
- *   not `web_micro`, outside `TOOLS.maxPoints` — and counted on the site's money fuse (`image_days`) in the same transaction.
- * - `markDispatched`: just before the one request the record ever makes.
+ *   not `web_micro`, outside `TOOLS.maxPoints` — once the site's money fuse (`image_days`) is seen to have room for it (read, not
+ *   taken: a reservation that never leaves spends nothing of it).
+ * - `dispatch`: just before the one request the record ever makes — `dispatched`, and the site's money fuse taken for it, on the site
+ *   day it is sent, in one transaction (`markDispatched` alone is the state's step).
  * - `markStored`: with the unlinked attachment row, in one transaction under the run's locks (`storeGenerated`).
  * - `capture`: in the transaction that inserts the reply's message — links the attachment and charges exactly what was reserved, the
  *   allowance of the site day AT CAPTURE first, then the balance (which may go below zero, as in settlement). Never twice: the record
@@ -165,16 +167,28 @@ export async function takeImageFuse(t: Tx, day: string, estimate: bigint, fuse: 
   return { at80: marked.rowCount === 1 };
 }
 
+/**
+ * Whether one more request at `estimate` micro-USD fits the site day `day`'s picture fuse as it stands now — READ, never taken (a
+ * reservation's check: the fuse is taken when the request leaves, `dispatch`). One statement, no lock.
+ */
+async function fuseHasRoom(q: Queryable, day: string, estimate: bigint, fuse: bigint): Promise<boolean> {
+  if (estimate > fuse) return false;
+  const { rows } = await q.query<{ spent: string }>("select spent_micro_usd::text as spent from image_days where day = $1::date", [day]);
+  return BigInt(rows[0]?.spent ?? "0") + estimate <= fuse;
+}
+
 /** What a reservation answered: the record, or why not — with the pots as they were (what the owner is told). */
-export type Reserved = { record: PictureRecord; at80: boolean } | { refused: "no_points"; freeLeftMicro: bigint; balanceMicro: bigint } | { refused: "site_fuse" };
+export type Reserved = { record: PictureRecord } | { refused: "no_points"; freeLeftMicro: bigint; balanceMicro: bigint } | { refused: "site_fuse" };
 
 /**
  * Reserves one picture for the owner message `triggerSeq`, in the caller's transaction, which already holds the run's locks in the
  * project's order (its conversation row, its Agent's row, its own: port-impl.ts `lockRun`) — then here the owner's account
- * (`lockPots`), and last the site's fuse row (`image_days`), as the web search's pre-hold takes them:
+ * (`lockPots`):
  * 1. the quote must fit WHOLE beside every promise on the owner's pots — every running reply's hold and every other open picture
  *    (pool.ts `tool`, class `AB`) — else `no_points`, with what is left of the day's allowance and the balance;
- * 2. the site's money fuse of the site day (`takeImageFuse`, at the quote's estimated cost) — else `site_fuse`;
+ * 2. the site's money fuse of the site day must have room for its estimated cost (`fuseHasRoom`: read here, taken by `dispatch` when
+ *    the request leaves — so a reservation that never leaves spends nothing of it, and a request sent after midnight counts on the day
+ *    it was sent: IMG-7) — else `site_fuse`;
  * 3. the record, `reserved` — attempt `n` (1, or the next after one that may be tried again: a redraw).
  * A refusal writes NOTHING (no record: the same message may be tried again). A second reservation of the same attempt violates the
  * key (`image_generations_key`) and throws: the caller reads the record first (`recordFor`), under the same locks.
@@ -188,21 +202,38 @@ export async function reserve(
   const { pots } = await lockPots(t, config, o.ownerId, now);
   const parts = await readParts(t, o.ownerId, null, true);
   if (tool(pots, parts, { run: pictureKey("new"), cls: "AB", x: o.quote.pointsMicro }) === null) return { refused: "no_points", freeLeftMicro: pots.A, balanceMicro: pots.B };
-  const fuse = await takeImageFuse(t, siteDay(now, config.siteTimezone), o.quote.costMicroUsd, o.fuseMicroUsd);
-  if (fuse === null) return { refused: "site_fuse" };
+  if (!(await fuseHasRoom(t, siteDay(now, config.siteTimezone), o.quote.costMicroUsd, o.fuseMicroUsd))) return { refused: "site_fuse" };
   const { rows } = await t.query<Row>(
     `insert into image_generations (owner_id, agent_id, conversation_id, trigger_seq, n, requester_id, run_id, state, model, price_version, reserved_micro, subject)
      values ($1, $2, $3, $4, $10, $1, $5, 'reserved', $6, $7, $8, $9)
      returning ${COLUMNS()}`,
     [o.ownerId, o.agentId, o.conversationId, o.triggerSeq, o.runId, o.quote.model, o.quote.priceVersion, o.quote.pointsMicro.toString(), Array.from(o.subject).slice(0, 30).join(""), o.n ?? 1],
   );
-  return { record: toRecord(rows[0]!), at80: fuse.at80 };
+  return { record: toRecord(rows[0]!) };
 }
 
-/** `reserved` → `dispatched`, just before the request leaves. False: it is no longer `reserved` (send nothing). */
+/** `reserved` → `dispatched` (the state's step alone; the pipeline's is `dispatch`). False: it is no longer `reserved` (send nothing). */
 export async function markDispatched(q: Queryable, id: string): Promise<boolean> {
   const res = await q.query("update image_generations set state = 'dispatched', dispatched_at = now() where id = $1 and state = 'reserved'", [id]);
   return res.rowCount === 1;
+}
+
+/**
+ * Just before the request leaves, in ONE transaction: the record's row locked, the site's money fuse of the site day the request is
+ * sent on (`day`) taken for it at its estimated cost (`takeImageFuse`), and the record `dispatched` — so the fuse counts exactly the
+ * requests that left, each on its own day (IMG-7). Whether this one marked 80 % of the day's money first; `fuse`: it would pass the
+ * day's money — nothing changed (the caller closes the record `void`: nothing was sent); `gone`: no longer `reserved` (send nothing).
+ * Locks the record's row, then the fuse's row; nothing takes them the other way round.
+ */
+export async function dispatch(db: Pick<Db, "tx">, id: string, o: { day: string; estimate: bigint; fuse: bigint }): Promise<{ at80: boolean } | "fuse" | "gone"> {
+  return db.tx(async (t) => {
+    const { rows } = await t.query<{ state: PictureState }>("select state from image_generations where id = $1 for update", [id]);
+    if (rows[0]?.state !== "reserved") return "gone";
+    const taken = await takeImageFuse(t, o.day, o.estimate, o.fuse);
+    if (taken === null) return "fuse";
+    if (!(await markDispatched(t, id))) throw new Error(`picture ${id}: no longer reserved under its own lock`);
+    return taken;
+  });
 }
 
 /**

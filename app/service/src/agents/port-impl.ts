@@ -4847,7 +4847,7 @@ export class DbAgentPort implements AgentPort {
     const { db, config, log } = this.deps;
     let recovered: Recovered | null;
     try {
-      recovered = await db.tx((t) => recoverRun(t, config, runId, log, this.now(), progress, this.deps.built, this.ledger));
+      recovered = await db.tx((t) => recoverRun(t, config, runId, log, () => this.now(), progress, this.deps.built, this.ledger));
     } finally {
       this.flags.delete(runId);
     }
@@ -5020,6 +5020,12 @@ export async function recoverRuns(
    */
   pictures: boolean = ledgerOn(config),
   blobs?: BlobStore,
+  /**
+   * Where a picture posted alone as a lost run's reply is published once its transaction has committed (IMG-15), as any message of the
+   * Agent's — no socket is open yet, but the phones' push hears of it (push/notify.ts listens to every published message). Absent:
+   * nothing is published.
+   */
+  conversations?: Pick<ConversationEvents, "publish">,
 ): Promise<number> {
   // Errands (B3; plan X22, T26): the moment replies began to be marked `material` — written once, at the first start that knows the
   // mark, and never again: the opening reads only the Agent's replies after it.
@@ -5032,11 +5038,12 @@ export async function recoverRuns(
   let recovered = 0;
   for (const run of rows) {
     try {
-      // Nothing is announced: no socket can be open yet, and the worker starts after this.
-      const done = await db.tx((t) => recoverRun(t, config, run.id, log, now(), false, built, pictures));
+      // Nothing is announced: no socket can be open yet, and the worker starts after this. (A picture posted alone is published.)
+      const done = await db.tx((t) => recoverRun(t, config, run.id, log, now, false, built, pictures));
       if (done === null) continue;
       recovered++;
       countRetry(log, done.retried);
+      if (conversations && done.resumed) conversations.publish({ messages: [done.resumed], conversations: [] }, log);
       if (blobs && done.retire && done.retire.length > 0) await retirePictures({ db, blobs }, done.retire, log);
     } catch (err) {
       log.error({ err, runId: run.id }, "agent run: could not be recovered at start-up; it stays running until the stale-run sweep or the next start releases it");
@@ -5111,8 +5118,11 @@ async function endClampedRun(t: Tx, config: Config, runId: string, built: Built 
  * in their order: that conversation's row and the `agents` row, then the run's, then (`settle`, `takeDeferred`) the owner's
  * `accounts` row. `progress`: a release's
  * knowledge that the reply had produced something, beside its row's `progressed` (a lost run is passing only without both).
+ * `clock`: read once here, for what the run's end records — and again by a picture's capture once it holds the owner's account row
+ * (`postPictureAlone`: the site day AT CAPTURE, IMG-6r).
  */
-async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<FastifyBaseLogger, "warn">, now: Date, progress = false, built?: Built, pictures = false): Promise<Recovered | null> {
+async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<FastifyBaseLogger, "warn">, clock: () => Date, progress = false, built?: Built, pictures = false): Promise<Recovered | null> {
+  const now = clock();
   const of = (
     await t.query<{ agent_id: string | null; conversation_id: string | null; errand_id: string | null }>("select agent_id, conversation_id, errand_id from agent_runs where id = $1", [runId])
   ).rows[0];
@@ -5147,7 +5157,7 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
   let retire: string[] = [];
   if (pictures && reply !== null) {
     const stored = posted ? null : await storedOfRun(t, runId);
-    if (stored !== null) resumed = await postPictureAlone(t, reply.agent, reply.conversationId, { id: runId, interrupted: state.interrupted }, stored, config, now);
+    if (stored !== null) resumed = await postPictureAlone(t, reply.agent, reply.conversationId, { id: runId, interrupted: state.interrupted }, stored, config, clock);
     if (resumed !== null) posted = { stopped: false, seq: String(resumed.seq) };
     retire = await closeOfRun(t, runId);
   }

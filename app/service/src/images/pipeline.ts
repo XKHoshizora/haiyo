@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { siteDay } from "../accounts/store.ts";
 import { RunNotRunning } from "../agents/runtime/port.ts";
 import { newBlobKey, type BlobStore } from "../attachments/blob.ts";
 import { discardBlob, holdBlob, type BlobLog } from "../attachments/pending.ts";
@@ -9,7 +10,7 @@ import type { Db, Tx } from "../db.ts";
 import type { AttachmentRef } from "../messages/model.ts";
 import { createBreaker, type Breaker } from "./breaker.ts";
 import type { ImageEngine } from "./engine.ts";
-import { closeRecord, markDispatched, markStored, recordFor, REDRAWABLE, reserve, storeGenerated, type ClosedState, type PictureRecord } from "./records.ts";
+import { closeRecord, dispatch, markStored, recordFor, REDRAWABLE, reserve, storeGenerated, type ClosedState, type PictureRecord } from "./records.ts";
 import { fuseMicroUsd, quoteOf, type Quote } from "./settings.ts";
 
 /**
@@ -19,13 +20,15 @@ import { fuseMicroUsd, quoteOf, type Quote } from "./settings.ts";
  *  1. the reply was not aborted, the site breaker is closed (`unavailable`), and the reply has time for a request (`not_made`) —
  *     nothing is written;
  *  2. under the run's locks: the message's record, if it has one, is the answer (`exists`: one picture per owner message, and nothing
- *     is ever sent twice); else the quote is reserved on the owner's pots and on the site's fuse (records.ts `reserve`) — refused,
- *     nothing is written (`no_points`, `unavailable`), so the same message may be tried again;
- *  3. `dispatched`, then the ONE request to the vendor (engine.ts), cut at the configured limit, at the worker's tool timer less the
- *     final words' margin, and at the reply's remaining time less that margin — whichever is shortest;
+ *     is ever sent twice); else the quote is reserved on the owner's pots, the site's fuse having room for it (records.ts `reserve`) —
+ *     refused, nothing is written (`no_points`, `unavailable`), so the same message may be tried again;
+ *  3. the breaker asked again (it may have opened while the reservation waited for its locks), then `dispatched` with the site's fuse
+ *     taken on the day the request leaves (records.ts `dispatch`) — either refusing, the record ends `void` (`unavailable`: nothing
+ *     sent); then the ONE request to the vendor (engine.ts), cut at the configured limit, at the worker's tool timer less the final
+ *     words' margin, and at the reply's remaining time less that margin — whichever is shortest;
  *  4. refused → `refused` (its category kept); an error → `failed`; no answer, or the reply aborted meanwhile → `unknown`;
  *  5. the bytes are re-encoded by the shared step (attachments/reencode.ts: one clean still, the first frame only, upright, no
- *     metadata, long side at most `LONG_SIDE`, WebP; an input it refuses → `failed`);
+ *     metadata, long side at most `LONG_SIDE`, WebP; an input it refuses → `failed`, which the breaker hears as the vendor's error);
  *  6. the blob is written under the pending-blob journal (`holdBlob` → `put`) — and — under the run's locks, the run still running and
  *     not interrupted — the unlinked attachment row (uploader: the Agent, under its quota) and `stored` are written in one transaction,
  *     which releases the journal's record. If any of it fails the blob is discarded through the journal and the record closed
@@ -36,7 +39,8 @@ import { fuseMicroUsd, quoteOf, type Quote } from "./settings.ts";
  *     naming — never fails the picture: the picture is kept without it (one WARN: the step and its class) and its file discarded, or
  *     left to the sweep under its hold.
  *
- * Every dispatch tells the breaker how it went (an abort of the reply's own tells it nothing). Logged: counts, outcome classes, times
+ * Every dispatch tells the breaker how it went — a picture as made only once it decoded (an abort of the reply's own tells it
+ * nothing). Logged: counts, outcome classes, times
  * and the model's id — never the prompt, the subject, a name or a byte.
  */
 
@@ -214,7 +218,6 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
     return reserved.refused === "no_points" ? { kind: "no_points", freeLeftMicro: reserved.freeLeftMicro, balanceMicro: reserved.balanceMicro } : { kind: "unavailable" };
   }
   const { record } = reserved;
-  if (reserved.at80) p.log.warn({ metric: "image_fuse_80", siteUsdPerDay: images.siteUsdPerDay }, "pictures: the site's daily money for pictures has reached 80 % of IMAGES.siteUsdPerDay");
 
   /** Closes the record and says how it ended (one line: the outcome class). */
   const end = async (to: ClosedState, said: Drawn, o: { refusalClass?: string } = {}): Promise<Drawn> => {
@@ -223,26 +226,52 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
     return said;
   };
 
-  if (req.signal.aborted || !(await markDispatched(p.db, record.id))) return end("void", { kind: "not_made" });
+  if (req.signal.aborted) return end("void", { kind: "not_made" });
+  // The breaker asked again: it may have opened while the reservation waited for its locks (IMG-11). Nothing is sent.
+  if (!p.breaker.allows()) {
+    p.log.info({ metric: "image_refused", by: "breaker" }, "pictures: not drawn, the site breaker is open");
+    return end("void", { kind: "unavailable" });
+  }
+  // `dispatched`, and the site's money fuse taken for this request on the day it leaves (IMG-7).
+  const sent = await dispatch(p.db, record.id, { day: siteDay(p.now(), p.config.siteTimezone), estimate: p.quote.costMicroUsd, fuse: p.fuseMicroUsd });
+  if (sent === "gone") return end("void", { kind: "not_made" });
+  if (sent === "fuse") {
+    p.log.info({ metric: "image_refused", by: "site_fuse" }, "pictures: not drawn, the site's daily money for pictures is used up");
+    return end("void", { kind: "unavailable" });
+  }
+  if (sent.at80) p.log.warn({ metric: "image_fuse_80", siteUsdPerDay: images.siteUsdPerDay }, "pictures: the site's daily money for pictures has reached 80 % of IMAGES.siteUsdPerDay");
   const started = Date.now();
   const reports = progressOf(req, p.now);
   const outcome = await p.engine.generate(req.prompt, { signal: req.signal, timeoutMs: limit, safetyId: safetyIdOf(p.config.authSecret, req.run.ownerId), ...reports.options }).finally(reports.settle);
-  // The breaker hears how the vendor did — not of the reply's own abort.
-  if (!(outcome.kind === "unknown" && outcome.reason === "aborted")) {
-    const opened = p.breaker.record(outcome.kind === "made" ? "ok" : outcome.kind === "refused" ? "refused" : "error");
-    if (opened) p.log.warn({ metric: "image_breaker_open", openMs: images.breaker.openMs }, "pictures: the site breaker opened (the vendor is refusing or failing); drawing is off for everyone for a while");
+  /** The breaker hears how the vendor did (never of the reply's own abort): a picture as made only once it decoded (IMG-11). */
+  const heard = (how: "ok" | "refused" | "error"): void => {
+    if (p.breaker.record(how)) p.log.warn({ metric: "image_breaker_open", openMs: images.breaker.openMs }, "pictures: the site breaker opened (the vendor is refusing or failing); drawing is off for everyone for a while");
+  };
+  if (outcome.kind === "refused") {
+    heard("refused");
+    return end("refused", { kind: "refused", category: outcome.category }, { refusalClass: outcome.category });
   }
-  if (outcome.kind === "refused") return end("refused", { kind: "refused", category: outcome.category }, { refusalClass: outcome.category });
-  if (outcome.kind === "failed") return end("failed", { kind: "unavailable" });
-  if (outcome.kind === "unknown" || req.signal.aborted) return end("unknown", { kind: "not_made" });
+  if (outcome.kind === "failed") {
+    heard("error");
+    return end("failed", { kind: "unavailable" });
+  }
+  if (outcome.kind === "unknown") {
+    if (outcome.reason !== "aborted") heard("error");
+    return end("unknown", { kind: "not_made" });
+  }
+  // (Made, but the reply was aborted meanwhile: not decoded, so the breaker hears nothing of it.)
+  if (req.signal.aborted) return end("unknown", { kind: "not_made" });
 
   let still: Awaited<ReturnType<typeof reencodeImage>>;
   try {
     still = await reencodeImage(outcome.bytes, { longSide: LONG_SIDE, format: "webp" });
   } catch (err) {
     if (!(err instanceof ReencodeRefused)) p.log.error({ failure: err instanceof Error ? err.name : typeof err }, "pictures: the re-encode failed unexpectedly");
+    // An answer that cannot be decoded is the vendor's failure (a ReencodeRefused); an unexpected error of ours is not the vendor's.
+    if (err instanceof ReencodeRefused) heard("error");
     return end("failed", { kind: "unavailable" });
   }
+  heard("ok");
 
   const blobKey = newBlobKey("att");
   const blobLog: BlobLog = { error: ({ outcome }, msg) => p.log.error({ outcome }, msg) };

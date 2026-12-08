@@ -891,7 +891,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     // closes and releases whatever is left open of runs that are gone.
     const pictures = ledgerOn(config) || (await openCount(deps.db)) > 0;
     agentPort.ledger = pictures;
-    const recovered = await recoverRuns(deps.db, config, app.log, undefined, deps.built, pictures, deps.blobs);
+    // (A stored picture recovery posts alone is published: the phones' push hears of it, IMG-15.)
+    const recovered = await recoverRuns(deps.db, config, app.log, undefined, deps.built, pictures, deps.blobs, deps.conversations);
     if (recovered > 0) app.log.info({ recovered }, "agent runs left running by the previous start were recovered");
     // External Agents: the sweep first (stored outcomes before any offer: a restart changes none), then every 30 s (hub.ts `start`).
     await externalHub?.start();

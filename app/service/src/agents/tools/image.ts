@@ -2,7 +2,7 @@ import { formatPoints, nextSiteMidnight } from "../../accounts/store.ts";
 import type { Db } from "../../db.ts";
 import { refusalWords } from "../../images/engine.ts";
 import { drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
-import { recordFor, REDRAWABLE, type PictureRecord } from "../../images/records.ts";
+import { OPEN_STATES, recordFor, REDRAWABLE, type PictureRecord } from "../../images/records.ts";
 import type { AttachmentRef, PictureNote } from "../../messages/model.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { cleanModelText } from "../../schemas.ts";
@@ -64,6 +64,12 @@ export const IMAGE_NO_POINTS_GROUP = "这次画不了图，原因只有主人自
 export const imageRefused = (words: string): string => (words ? `画图服务没有画这张：它认为内容不合规（${words}）。` : "画图服务没有画这张：它认为内容不合规。");
 export const IMAGE_UNAVAILABLE = "画图暂时用不了。";
 export const IMAGE_NOT_MADE = "这张没画成。主人可以在这张图的卡片上点「重新生成」再试一次，也可以再说一次。";
+/**
+ * Not made, where no card's 重新生成 can act on it now (PIC-REDRAW-NOTE): the message's latest record is another run's picture stored
+ * and never posted, or a request still open — never one the redraw may follow (runs.ts `redrawPicture`: 409 until reconciliation
+ * closes it). The fact, and the one way that works: asking again.
+ */
+export const IMAGE_NOT_MADE_ASK = "这张没画成。要再试，请主人再说一次。";
 /** A later reply to the same message, whose picture an earlier reply carried. */
 export const IMAGE_ALREADY = "这条消息已经画过一张图了，在你前面那条回复里。这次不再画；主人想再要一张，请主人再说一次。";
 export const IMAGE_PROMPT_LONG = `描述太长了（最多 ${PROMPT_MAX} 个字），写短一些再试。`;
@@ -136,7 +142,8 @@ function fromRecord(scope: Scope, draw: DrawScope, record: PictureRecord): ToolO
     case "stored":
       // This run's own picture (a second call in the same reply): the first answer again, with the same number.
       if (record.runId === scope.id && record.attachmentId !== null) return made(scope, record.attachmentId);
-      return error(IMAGE_NOT_MADE);
+      // Another run's picture, stored and never posted: no card shows it, and none may redraw it until it is discarded.
+      return error(IMAGE_NOT_MADE_ASK);
     case "captured":
       return { output: { note: IMAGE_ALREADY } };
     case "refused": {
@@ -148,9 +155,10 @@ function fromRecord(scope: Scope, draw: DrawScope, record: PictureRecord): ToolO
       draw.note({ status: "unavailable" });
       return error(IMAGE_UNAVAILABLE);
     default:
-      // `unknown`, `void`, `discarded` — and a record still open under another run: never asked for again by itself.
+      // `unknown`, `void`, `discarded` — and a record still open under another run: never asked for again by itself. (An open one may
+      // not be redrawn until it is closed: the 重新生成 button is not named for it.)
       draw.note({ status: "not_made" });
-      return error(IMAGE_NOT_MADE);
+      return error((OPEN_STATES as readonly string[]).includes(record.state) ? IMAGE_NOT_MADE_ASK : IMAGE_NOT_MADE);
   }
 }
 
