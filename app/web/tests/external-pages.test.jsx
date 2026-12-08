@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // External Agents (design 2026-12-01 revision 4; task W2), the pages: the mark in the chat's header, the members and the card; the owner's
 // lines while their external Agent's reply is under way (and `replying` only once its run is running); the Agent's page with its 连接 card
-// and its 留言 list (让它处理 / 全部让它处理 / 忽略, refused in a reduced form). Over the real data layer with the fake transport; the 留言
+// and its 留言 list (让 小助手 处理 / 全部让 小助手 处理 / 忽略, refused in a reduced form). Over the real data layer with the fake transport; the 留言
 // routes are the service's, answered by a fake `fetch`.
 import "./markdown-ready.js";
 import React from "react";
@@ -558,6 +558,20 @@ describe("my external Agent's page", () => {
     expect(document.querySelector('.main-col [aria-label="连接"] .connect-forget-command')).toBeNull();
   });
 
+  it("the key lines claim nothing the site cannot know (EXTK-K6): no key said to be kept or deleted when none may have been saved; every system named", () => {
+    // The card does not know whether its computer remembered a key (one is kept only after a reply went through on it; nothing on a computer
+    // without a keychain): the line says when one is kept and how to delete one, never that one was used.
+    expect(CONNECT_COPY.keyKept).not.toMatch(/^用过的/);
+    expect(CONNECT_COPY.keyKept).toContain("回复成功");
+    for (const os of ["Windows", "Mac", "Linux"]) expect(CONNECT_COPY.keyKept).toContain(os);
+    for (const os of ["Windows", "Mac", "Linux"]) expect(CONNECT_COPY.keyStart("Anthropic")).toContain(os);
+    // A refused key may never have been saved (typed in this window, refused at its first reply): its deletion is said conditionally.
+    const refused = CONNECT_COPY.keyRefused("小助手", "Anthropic");
+    expect(refused).not.toContain("这台电脑上保存的 key 已删除");
+    expect(refused).toContain("如果这台电脑上保存了 key，已一并删除");
+    expect(refused).not.toContain("它");
+  });
+
   it("a self-check that passed (or none reported) reads 可回复 as before", async () => {
     await openApp1({ external: { ...LOCAL, checkFailed: false } });
     fireRail();
@@ -838,7 +852,7 @@ describe("the entry 「连接我自己的 Agent」 (wiring §4 W1): drawn only w
 });
 
 describe("the 留言 list (§8.4)", () => {
-  it("newest first: sender, where, first line, how many; 让它处理 and 忽略 each; 全部让它处理; the newest notice", async () => {
+  it("newest first: sender, where, first line, how many; 让 小助手 处理 and 忽略 each; 全部让 小助手 处理; the newest notice", async () => {
     fakeFetch({ [`GET ${WAITING}`]: listOf() });
     await openPage();
     await openWaiting();
@@ -849,17 +863,26 @@ describe("the 留言 list (§8.4)", () => {
     expect(rows[0].textContent).toContain("周末去哪");
     expect(rows[0].textContent).not.toContain("第二行");
     expect(rows[0].textContent).toContain("2 条");
-    expect(within(rows[0]).getByRole("button", { name: "让它处理" })).toBeTruthy();
+    expect(within(rows[0]).getByRole("button", { name: "让 小助手 处理" })).toBeTruthy();
     expect(within(rows[0]).getByRole("button", { name: "忽略" })).toBeTruthy();
     // (A sender no longer known is 某人; an errand's turn says so; a call whose run did not post is offered 重试.)
     expect(rows[1].textContent).toContain("某人");
     expect(rows[1].textContent).toContain("托办");
     expect(within(rows[1]).getByRole("button", { name: "重试" })).toBeTruthy();
-    expect(within(waitingSection()).getByRole("button", { name: "全部让它处理" })).toBeTruthy();
+    expect(within(waitingSection()).getByRole("button", { name: "全部让 小助手 处理" })).toBeTruthy();
     expect(waitingSection().textContent).toContain("小安 给 你的 小助手 留了言");
+    // (The Agent by its name, buttons included — never 「它」.)
+    expect(waitingSection().textContent).not.toContain("它");
   });
 
-  it("让它处理 releases exactly the calls shown, says what came of each, and reads the list again", async () => {
+  it("a form not yet confirmed to keep off the computer's files (`unconfined`) is said by the Agent's name, never 「它」", async () => {
+    await openPage({ ...LOCAL, form: "unconfined" });
+    const card = document.querySelector('[aria-label="连接"]').textContent;
+    expect(card).toContain("仅主人（还没确认 小助手 碰不到电脑上的文件和命令）");
+    expect(card).not.toContain("它");
+  });
+
+  it("让 小助手 处理 releases exactly the calls shown, says what came of each, and reads the list again", async () => {
     let listed = listOf();
     const sent = fakeFetch({
       [`GET ${WAITING}`]: () => listed,
@@ -870,14 +893,14 @@ describe("the 留言 list (§8.4)", () => {
     });
     await openPage();
     await openWaiting();
-    await click(within(waitingSection().querySelectorAll("li")[0]).getByRole("button", { name: "让它处理" }));
+    await click(within(waitingSection().querySelectorAll("li")[0]).getByRole("button", { name: "让 小助手 处理" }));
     expect(sent.find((s) => s.key === `POST ${WAITING}/release`).body).toEqual({ calls: [C1, C2] });
     expect(waitingSection().textContent).toContain("已让 小助手 处理 1 条");
     expect(waitingSection().textContent).toContain("1 条已过期");
     expect(waitingSection().querySelectorAll("li")).toHaveLength(1);
   });
 
-  it("全部让它处理 names every call shown; 忽略 dismisses one group's", async () => {
+  it("全部让 小助手 处理 names every call shown; 忽略 dismisses one group's", async () => {
     const sent = fakeFetch({
       [`GET ${WAITING}`]: listOf(),
       [`POST ${WAITING}/release`]: (body) => ({ calls: body.calls.map((id) => ({ id, outcome: "pending", runId: null })) }),
@@ -885,7 +908,7 @@ describe("the 留言 list (§8.4)", () => {
     });
     await openPage();
     await openWaiting();
-    await click(within(waitingSection()).getByRole("button", { name: "全部让它处理" }));
+    await click(within(waitingSection()).getByRole("button", { name: "全部让 小助手 处理" }));
     expect(sent.find((s) => s.key === `POST ${WAITING}/release`).body).toEqual({ calls: [C1, C2, C3] });
     expect(waitingSection().textContent).toContain("3 条要等 小助手 回完正在回的消息再处理");
     await click(within(waitingSection().querySelectorAll("li")[1]).getByRole("button", { name: "忽略" }));
@@ -893,7 +916,7 @@ describe("the 留言 list (§8.4)", () => {
     expect(waitingSection().textContent).toContain("已忽略 1 条");
   });
 
-  it("v1's own (Claude Code on a subscription, 全部功能, 2026-12-07): the card says what others' calls wait for, never the 仅主人 line; its 留言 are offered 让它处理 and 全部让它处理, and a press releases them", async () => {
+  it("v1's own (Claude Code on a subscription, 全部功能, 2026-12-07): the card says what others' calls wait for, never the 仅主人 line; its 留言 are offered 让 小助手 处理 and 全部让 小助手 处理, and a press releases them", async () => {
     const sent = fakeFetch({
       [`GET ${WAITING}`]: listOf(),
       [`POST ${WAITING}/release`]: (body) => ({ calls: body.calls.map((id) => ({ id, outcome: "queued", runId: R1 })) }),
@@ -907,26 +930,26 @@ describe("the 留言 list (§8.4)", () => {
     expect(card).not.toContain("暂时只回复主人");
     await openWaiting();
     expect(waitingSection().textContent).not.toContain("暂时只回复主人");
-    expect(within(waitingSection().querySelectorAll("li")[0]).getByRole("button", { name: "让它处理" })).toBeTruthy();
-    await click(within(waitingSection()).getByRole("button", { name: "全部让它处理" }));
+    expect(within(waitingSection().querySelectorAll("li")[0]).getByRole("button", { name: "让 小助手 处理" })).toBeTruthy();
+    await click(within(waitingSection()).getByRole("button", { name: "全部让 小助手 处理" }));
     expect(sent.find((s) => s.key === `POST ${WAITING}/release`).body).toEqual({ calls: [C1, C2, C3] });
     expect(waitingSection().textContent).toContain("已让 小助手 处理 3 条");
   });
 
-  it("in a reduced form: the 仅主人 line, 忽略 only — no 让它处理, no 全部让它处理", async () => {
+  it("in a reduced form: the 仅主人 line, 忽略 only — no 让 小助手 处理, no 全部让 小助手 处理", async () => {
     // (The service's own line, as it serves it: the list says the web's, which names the Agent — review #32.)
     fakeFetch({ [`GET ${WAITING}`]: listOf({ form: "owner_only", releasable: false, formLine: "暂时只回复主人：还没能确认它不会读到你电脑上的私人设置。" }) });
     await openPage({ ...LOCAL, form: "owner_only" });
     await openWaiting();
     expect(waitingSection().textContent).toContain("暂时只回复主人：还没能确认 小助手 不会读到你电脑上的私人设置。");
     expect(waitingSection().textContent).not.toContain("确认它");
-    expect(within(waitingSection()).queryByRole("button", { name: /让它处理|重试/ })).toBeNull();
+    expect(within(waitingSection()).queryByRole("button", { name: /让 小助手 处理|重试/ })).toBeNull();
     expect(within(waitingSection()).getAllByRole("button", { name: "忽略" })).toHaveLength(2);
     // (Each 留言 says why too — fix round 1, finding 9.)
     for (const row of waitingSection().querySelectorAll("li")) expect(row.textContent).toContain("暂时只回复主人：还没能确认 小助手 不会读到你电脑上的私人设置。");
   });
 
-  it("resumed while the list is open: read again, and 让它处理 is offered (fix round 1, finding 4)", async () => {
+  it("resumed while the list is open: read again, and 让 小助手 处理 is offered (fix round 1, finding 4)", async () => {
     let paused = true;
     // (The service's answer: nothing releasable while the Agent is paused.)
     fakeFetch({ [`GET ${WAITING}`]: () => listOf({ releasable: !paused }) });
@@ -935,11 +958,11 @@ describe("the 留言 list (§8.4)", () => {
     await flush();
     await click(inList().getByText("小助手", { selector: ".row-name" }));
     await openWaiting();
-    expect(within(waitingSection()).queryByRole("button", { name: "让它处理" })).toBeNull();
+    expect(within(waitingSection()).queryByRole("button", { name: "让 小助手 处理" })).toBeNull();
     paused = false;
     await push(app.transport, { type: "agent", id: AG1 });
     await flush();
-    expect(within(waitingSection()).getAllByRole("button", { name: "让它处理" })).toHaveLength(1);
+    expect(within(waitingSection()).getAllByRole("button", { name: "让 小助手 处理" })).toHaveLength(1);
   });
 
   it("an open list shows a new 留言 when the 留言 push comes, with no press and no reload (W1 carried K3)", async () => {
@@ -1016,7 +1039,7 @@ describe("the 留言 list (§8.4)", () => {
     fakeFetch({ [`GET ${WAITING}`]: listOf(), [`POST ${WAITING}/release`]: { status: 409, error: "agent_offline" } });
     await openPage();
     await openWaiting();
-    await click(within(waitingSection().querySelectorAll("li")[0]).getByRole("button", { name: "让它处理" }));
+    await click(within(waitingSection().querySelectorAll("li")[0]).getByRole("button", { name: "让 小助手 处理" }));
     expect(waitingSection().textContent).toContain("小助手 未连接，连接后才能让 小助手 处理留言。");
     expect(waitingSection().querySelectorAll("li")).toHaveLength(2);
   });

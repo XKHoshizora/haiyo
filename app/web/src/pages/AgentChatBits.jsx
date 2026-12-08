@@ -542,9 +542,10 @@ export function useDecision() {
 export const greetingLine = (name) => `已创建。${name} 正在向你打招呼…`;
 
 /**
- * What a set-up greeting that could not be made adds to the failed-reply line (a greeting is never retried: `run.greets`): how to go on.
+ * What a set-up greeting that could not be made adds to the failed-reply line (a greeting is never retried: `run.greets`): how to go on,
+ * naming the Agent (never 「它」).
  */
-export const GREETING_FAILED_NEXT = "给它发一条消息，就会开始设定。";
+export const greetingFailedNext = (name) => `给 ${name} 发一条消息，就会开始设定。`;
 
 /** How a reply in a group ended that trying again cannot change: a member halted it, or its Agent was taken out. */
 const NOT_RETRIED = new Set(["halted", "agent_removed"]);
@@ -618,7 +619,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
         )}
         {/* (My external Agent's failure in its own words; the site's model words would be false for it — W1 carried K5.) */}
         {externalFailureText(state.agents[agent], run, conv) ?? runFailureText(run, now, source)}
-        {run.greets && <span className="notice-sub">{GREETING_FAILED_NEXT}</span>}
+        {run.greets && <span className="notice-sub">{greetingFailedNext(nameOf(state, agent))}</span>}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>
     </li>

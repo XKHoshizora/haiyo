@@ -42,7 +42,7 @@ import { effectiveLevel } from "../src/pages/ModelPicker.jsx";
 import { BAR_FOCUS_GAP } from "../src/pages/AgentForm.jsx";
 import { ModelGoneTag } from "../src/pages/Agents.jsx";
 import { StoreProvider, emptyState } from "../src/data/store.jsx";
-import { GREETING_FAILED_NEXT } from "../src/pages/AgentChatBits.jsx";
+import { greetingFailedNext } from "../src/pages/AgentChatBits.jsx";
 import { REVEAL_MAX_LAG_MS } from "../src/ui/reveal.js";
 
 beforeEach(() => {
@@ -415,7 +415,10 @@ describe("creating an Agent", () => {
       expect(list().querySelector("li.streaming")).toBeNull();
       const failed = list().querySelector("li.run-status");
       expect(failed).not.toBeNull();
-      expect(failed.textContent).toContain(GREETING_FAILED_NEXT);
+      // (The Agent by its name, never 「它」.)
+      expect(failed.textContent).toContain("给 MyBot 发一条消息，就会开始设定。");
+      expect(failed.textContent).toContain(greetingFailedNext("MyBot"));
+      expect(failed.textContent).not.toContain("它");
       expect(within(failed).queryByRole("button", { name: /重试/ })).toBeNull();
       // Nor does the empty conversation's hint stand beside it.
       expect(list().textContent).not.toContain("说点什么吧");

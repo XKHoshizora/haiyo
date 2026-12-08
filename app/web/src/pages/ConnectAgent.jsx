@@ -81,8 +81,11 @@ const osLabel = (os) => OS_LABELS[os] ?? os;
  */
 /** How the computer's window is stopped, said the same wherever the card asks for it (F9). */
 const STOP_WINDOW = "在电脑上运行那一行的窗口里按 Ctrl+C 停下";
-/** Where the computer keeps the key it remembers (K7), in words for anyone: per system, as the window says it. */
-const KEPT_WHERE = `加密保存在这台电脑上（Windows 用你的 Windows 账户加密，Mac 存在系统钥匙串里），只有你的账户能读，${PRODUCT_NAME} 看不到`;
+/**
+ * Where the computer keeps the key it remembers (K7), in words for anyone: per system, as the window says it (connector apikey.ts
+ * `KEPT_WHERE` — all three systems the connector runs on).
+ */
+const KEPT_WHERE = `加密保存在这台电脑上（Windows 用你的 Windows 账户加密，Mac 和 Linux 存在系统钥匙串里），只有你的账户能读，${PRODUCT_NAME} 看不到`;
 /** What the line with `--key` does, said after it (K7: remembered after the first reply that went through on it). */
 const keyAsked = (vendor) =>
   `运行后会请你粘贴 ${vendor} API key（输入时不显示）。第一次用这个 key 回复成功后，这个 key 会${KEPT_WHERE}；以后运行这一行不用再粘贴。`;
@@ -115,7 +118,7 @@ export const CONNECT_COPY = Object.freeze({
   /**
    * What the full form means on a subscription (§8.2's subscription answer, by the Agent's name; §2.3: others' calls are 留言 the owner
    * releases): the owner is answered at once; anyone else — an @ in a group, a message of their own — first becomes a 留言 for the owner,
-   * answered once the owner agrees there (the 留言 tab's 让它处理); and why: the vendor's terms.
+   * answered once the owner agrees there (the 留言 tab's 让 {名字} 处理); and why: the vendor's terms.
    */
   fullHow: (agent, product, vendor) =>
     `${agent} 用你的 ${product} 订阅回复。你找 ${agent}，${agent} 直接回复。别人找 ${agent}（在群里 @${agent}，或单独给 ${agent} 发消息），会先给你留言，你在 ${agent} 的「留言」里同意后，${agent} 再回复。${vendor} 不允许把订阅给别人用，违反可能被封号。`,
@@ -136,11 +139,17 @@ export const CONNECT_COPY = Object.freeze({
   keyRun: (vendor) => `要用 key：${STOP_WINDOW}，再在同一个文件夹里运行下面这一行。${keyAsked(vendor)}`,
   /** The same for an Agent whose computer is not running the line now (F9): nothing to stop — the line is run in a terminal. */
   keyStart: (vendor) => `在电脑上打开终端，进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），运行下面这一行。${keyAsked(vendor)}`,
-  /** The key the window holds was refused (D6), on the test step and on the 连接 card: no 重试 — the key is what to change. */
+  /**
+   * The key the window holds was refused (D6), on the test step and on the 连接 card: no 重试 — the key is what to change. The computer
+   * forgets a remembered key then, but a key typed in that window and refused at its first reply was never saved: said conditionally.
+   */
   keyRefused: (agent, vendor) =>
-    `${vendor} 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），别人找 ${agent} 会先给你留言。这台电脑上保存的 key 已删除。要换 key：${STOP_WINDOW}，再运行下面那一行，粘贴新的 key。`,
-  /** K7: where the remembered key is, and how to remove it (the 连接 card of a key Agent). */
-  keyKept: `用过的 API key ${KEPT_WHERE}。要删除这个 key，在电脑上那个文件夹里运行下面这一行：`,
+    `${vendor} 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），别人找 ${agent} 会先给你留言。如果这台电脑上保存了 key，已一并删除。要换 key：${STOP_WINDOW}，再运行下面那一行，粘贴新的 key。`,
+  /**
+   * K7: when a key is remembered and how to remove it (the 连接 card of a key Agent). The site does not know whether this computer kept one
+   * (only after a reply went through on it, and only where a keychain answers): the line says when one is kept, never that one was used.
+   */
+  keyKept: `用 API key 回复成功一次后，这个 key 会${KEPT_WHERE}。要删除保存的 key，在电脑上那个文件夹里运行下面这一行：`,
   ownerOnlyLine: EXTERNAL_COPY.ownerOnly,
   /** §8.3, the owner at connect, once — the Agent by its name where the design wrote 「它」. */
   connected: (agent, product, company) =>

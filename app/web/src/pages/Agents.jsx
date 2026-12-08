@@ -92,7 +92,8 @@ function ExternalStatusTag({ external }) {
 
 const ROUTE_LABELS = { cli: "命令行", acp: "ACP", plugin: "插件", mcp: "MCP", pap: "PAP" };
 /** The form its experiment earned (§4.5, §8.1 step 6). */
-const FORM_LABELS = { full: "全部功能", owner_only: "仅主人", unconfined: "仅主人（还没确认它碰不到电脑上的文件和命令）" };
+/** Each form as the card says it, the Agent by its name (never 「它」). */
+const FORM_LABELS = { full: () => "全部功能", owner_only: () => "仅主人", unconfined: (agent) => `仅主人（还没确认 ${agent} 碰不到电脑上的文件和命令）` };
 /** What pays the product (§8.2's two answers; a hosted assistant's vendor). */
 const BILLING_LABELS = { subscription: "我的订阅", key: "我自己的 Anthropic API key" };
 /** What the latest self-check read (§4.5). */
@@ -185,7 +186,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
           [
             "能回复谁",
             <>
-              {FORM_LABELS[x.form]}
+              {FORM_LABELS[x.form](agent.name)}
               {x.formWhy && <Reason>{x.formWhy}</Reason>}
               {x.form === "full" && x.billing === "subscription" && <Reason>{CONNECTION_COPY.othersWait(agent.name)}</Reason>}
             </>,
@@ -326,7 +327,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
 }
 
 /**
- * The 留言 routes (agents/external/routes.ts, S4R): the list, 让它处理 / 全部让它处理 (the calls shown, by id) and 忽略. Requested here until
+ * The 留言 routes (agents/external/routes.ts, S4R): the list, 让 {名字} 处理 / 全部让 {名字} 处理 (the calls shown, by id) and 忽略. Requested here until
  * api/routes.js and data/actions.js carry them (written need of the W2 report); `WaitingList` takes any other `routes`.
  */
 export const WAITING_ROUTES = {
@@ -360,7 +361,7 @@ function waitingRefusal(agentName, error) {
   switch (error?.code) {
     case "owner_only":
       return EXTERNAL_COPY.ownerOnly(agentName);
-    // (A press that met the Agent changed meanwhile. The Agent by its name; 「让它处理」 is only the button's.)
+    // (A press that met the Agent changed meanwhile. The Agent by its name; 「让 {名字} 处理」 is only the button's.)
     case "agent_offline":
       return `${agentName} 未连接，连接后才能让 ${agentName} 处理留言。`;
     case "agent_paused":
@@ -373,8 +374,8 @@ function waitingRefusal(agentName, error) {
 }
 
 /**
- * My external Agent's 留言 (§8.4): newest first, each a sender in a place — who, where, the first line, when, how many — with 让它处理 (重试
- * for a call whose run did not post) and 忽略, and 全部让它处理; in a reduced form (the service's `releasable` false) 忽略 only and the service's
+ * My external Agent's 留言 (§8.4): newest first, each a sender in a place — who, where, the first line, when, how many — with 让 {名字} 处理 (重试
+ * for a call whose run did not post) and 忽略, and 全部让 {名字} 处理; in a reduced form (the service's `releasable` false) 忽略 only and the service's
  * 仅主人 line. A press names exactly the calls shown; what came of it is said, and the list is read again. The service's newest notice of the
  * Agent's inbox is shown with it.
  */
@@ -402,7 +403,7 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
     }
   }, [agent.id, routes]);
   // Read again whenever what decides the service's answer changes on this page (fix round 1, finding 4): paused or resumed, bound,
-  // online, or its form — so 让它处理 is offered (or not) as the service would now answer.
+  // online, or its form — so 让 {名字} 处理 is offered (or not) as the service would now answer.
   const x = agent.external ?? {};
   // The service sends its 仅主人 line (`formLine`) for a reduced form; said here by the Agent's name — the service's own says 「它」 (review #32).
   const formLine = EXTERNAL_COPY.ownerOnly(agent.name);
@@ -460,7 +461,7 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
               {list.releasable && (
                 <div className="stack-actions">
                   <Btn variant="primary" disabled={busy !== null} onClick={() => press("all", "release", list.groups.flatMap(idsOf))}>
-                    {busy === "all" ? "处理中…" : "全部让它处理"}
+                    {busy === "all" ? "处理中…" : `全部让 ${agent.name} 处理`}
                   </Btn>
                 </div>
               )}
@@ -483,7 +484,7 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
                       <div className="member-actions">
                         {list.releasable && (
                           <Btn small variant="primary" disabled={busy !== null} onClick={() => press(`release:${key}`, "release", idsOf(g))}>
-                            {g.retry ? "重试" : "让它处理"}
+                            {g.retry ? "重试" : `让 ${agent.name} 处理`}
                           </Btn>
                         )}
                         <Btn small disabled={busy !== null} onClick={() => press(`dismiss:${key}`, "dismiss", idsOf(g))}>
