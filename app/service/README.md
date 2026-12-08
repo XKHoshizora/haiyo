@@ -523,7 +523,8 @@ Points move only through the ledger; a manual entry names the audit row of the c
 taken before the row is written) and carries no note. Every money command is `money` (a proof for exactly it), needs the
 operator's confirmed personal-account link, and takes `{principalId, …}` of a person (an Agent: 409 `not_a_person`).
 - `account.grant` `{principalId, points}` (`points.grant`): `points` a decimal above 0 with at most 6 decimals (else 400
-  `invalid_points`); never to the operator's own linked account (403 `own_account`); charged to the role's ceiling of the
+  `invalid_points`); never to the operator's own linked account (403 `own_account`) nor to a person an operator disabled
+  (409 `account_disabled`, 停用账号); charged to the role's ceiling of the
   UTC day (409 `over_ceiling` `{left}`). The receipt's `result`: `{principalId, handle, points, balance, ledgerId, day,
   message}` — `message` is §3's 「已发放 500 点 · @mika 现在有 1012 点 · 操作号 7f3a…」. Audit fields `{ledgerId,
   amountMicro, balanceBeforeMicro, balanceAfterMicro, day}`.

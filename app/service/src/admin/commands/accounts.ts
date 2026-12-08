@@ -59,13 +59,19 @@ async function linkedAccount(q: Queryable, operatorId: string): Promise<string> 
   return r.linked;
 }
 
-/** The person `principalId` names: their handle, or refused `not_found` / `not_a_person` (an Agent: points go to people only). */
-async function person(q: Queryable, principalId: string): Promise<{ handle: string }> {
-  const { rows } = await q.query<{ kind: string; handle: string }>("select kind, handle::text as handle from principals where id = $1", [principalId]);
+/**
+ * The person `principalId` names: their handle and whether an operator disabled them (停用账号, migration 118), or refused `not_found` /
+ * `not_a_person` (an Agent: points go to people only).
+ */
+async function person(q: Queryable, principalId: string): Promise<{ handle: string; disabled: boolean }> {
+  const { rows } = await q.query<{ kind: string; handle: string; disabled: boolean }>(
+    "select kind, handle::text as handle, disabled_at is not null as disabled from principals where id = $1",
+    [principalId],
+  );
   const r = rows[0];
   if (!r) throw new CommandRefused(404, "not_found");
   if (r.kind !== "human") throw new CommandRefused(409, "not_a_person");
-  return { handle: r.handle };
+  return { handle: r.handle, disabled: r.disabled };
 }
 
 /**
@@ -94,7 +100,9 @@ export const accountGrant: Command<{ principalId: string; points: string }> = {
     const micro = positivePoints(input.points);
     const own = await linkedAccount(t, ctx.operatorId);
     if (own === input.principalId) throw new CommandRefused(403, "own_account");
-    const { handle } = await person(t, input.principalId);
+    const { handle, disabled } = await person(t, input.principalId);
+    // A disabled person is given nothing (§3: 「这个账号已停用，不能发放」); a take-back or a reversal still may correct their balance.
+    if (disabled) throw new CommandRefused(409, "account_disabled");
     const before = (await lockAccount(t, input.principalId)).balanceMicro;
     const day = await chargeCeiling(t, ctx.role, micro, formatPoints);
     const entry = await applyManualLedger(t, input.principalId, micro, "grant", { auditId: await ctx.auditId() });
