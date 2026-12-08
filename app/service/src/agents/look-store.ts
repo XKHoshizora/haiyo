@@ -177,12 +177,19 @@ export async function takeDownLook(t: Tx, agentId: string, revision: number): Pr
 
 /**
  * Lifts an operator's hold on the look of `agentId` (task L6, `look:release`; the Agent locked by the caller): later uploads are shown
- * again, and a `private` picture uploaded while held is shown now (its revision unchanged: others never had it). `wasHeld` false:
- * there was no hold, and nothing changed. `shown`: a picture became visible to others. `was`: the look's state and revision before.
+ * again, and a `private` picture uploaded while held is shown now (its revision unchanged: others never had it). `revision`: the one
+ * the operator reviewed (`look:list --held`, `look:save --held`), compared under the look's lock — another one current now (uploaded
+ * since): `{ changed }` with it, and nothing changes ("LOOK-4 rest": nothing unseen is shown). `wasHeld` false: there was no hold, and
+ * nothing changed. `shown`: a picture became visible to others. `was`: the look's state and revision before.
  */
-export async function releaseHeldLook(t: Tx, agentId: string): Promise<{ wasHeld: false; shown: false } | { wasHeld: true; shown: boolean; was: { state: LookState; revision: number } }> {
+export async function releaseHeldLook(
+  t: Tx,
+  agentId: string,
+  revision: number,
+): Promise<{ wasHeld: false; shown: false } | { changed: number } | { wasHeld: true; shown: boolean; was: { state: LookState; revision: number } }> {
   const current = await lockLook(t, agentId);
   if (!current?.held) return { wasHeld: false, shown: false };
+  if (current.revision !== revision) return { changed: current.revision };
   await t.query(
     `update agent_looks set held = false, state = case when state = 'private' then 'shown' else state end, updated_at = now() where agent_id = $1`,
     [agentId],
@@ -205,6 +212,17 @@ export async function saveLookDescription(t: Tx, agentId: string, revision: numb
     [agentId, revision, text],
   );
   return (rowCount ?? 0) > 0;
+}
+
+/**
+ * A file store's failure as it may travel on — to the error log, to the command line: its code alone (`EACCES`, an S3 error's name).
+ * The store's own error names the file's place (a file system error's message and `path`), which no log carries (review LOOK-18).
+ */
+function storageFailure(err: unknown): Error {
+  const e = err as { code?: unknown; name?: unknown } | null;
+  const given = typeof e?.code === "string" ? e.code : typeof e?.name === "string" ? e.name : "";
+  const code = /^[A-Za-z0-9_]{1,64}$/.test(given) ? given : "unknown";
+  return Object.assign(new Error(`the look's file store failed (${code})`), { code });
 }
 
 /** Deletes held files nothing references any more (after the transaction that dropped them committed). Never throws. */
@@ -231,8 +249,8 @@ export async function storeLookFiles(
   let swapped = false;
   let done: { row: LookRow; previous: string[] };
   try {
-    await deps.blobs.put(keys.full, files.full);
-    await deps.blobs.put(keys.card, files.card);
+    await deps.blobs.put(keys.full, files.full).catch((err: unknown) => Promise.reject(storageFailure(err)));
+    await deps.blobs.put(keys.card, files.card).catch((err: unknown) => Promise.reject(storageFailure(err)));
     done = await deps.db.tx(async (t) => {
       const out = await swap(t, keys);
       await releaseBlob(t, keys.full);
@@ -275,14 +293,14 @@ export async function lookFileFor(q: Queryable, o: { agentId: string; viewerId: 
   return rows[0]?.key ?? null;
 }
 
-/** The bytes of a stored look file, or null when it is gone (dropped meanwhile). */
+/** The bytes of a stored look file, or null when it is gone (dropped meanwhile). Any other failure is thrown by its code alone. */
 export async function readLookFile(blobs: BlobStore, key: string): Promise<Buffer | null> {
   try {
     const chunks: Buffer[] = [];
     for await (const c of (await blobs.get(key)) as AsyncIterable<Buffer>) chunks.push(c);
     return Buffer.concat(chunks);
   } catch (err) {
-    if (!isMissingBlob(err)) throw err;
+    if (!isMissingBlob(err)) throw storageFailure(err);
     return null;
   }
 }

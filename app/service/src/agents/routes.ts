@@ -929,10 +929,18 @@ export function registerAgentRoutes(
   // 看图重写: a new draft of the description from the current picture, under the writer's daily budget, returned and never stored (the
   // owner saves it with the form, `PATCH` `lookDescription`). 5 a minute. Refused 409 `look_draft_unavailable` with `reason`: `no_look`,
   // `no_model` (no vision model to call), `no_budget` (the day's budget is spent); a call that gave nothing usable: 502 `look_draft_failed`.
+  // `?rev=N`: the revision on the owner's screen — another picture current now is 409 `look_changed`, nothing spent (review LOOK-16);
+  // the answer says the revision it describes.
   const lookDraftLimit = perPrincipalLimit(app, 5);
   api.post(
     "/api/agents/:id/look/draft",
-    { schema: { params: idParams, querystring: empty, response: { 200: z.object({ description: z.string() }) } } },
+    {
+      schema: {
+        params: idParams,
+        querystring: z.object({ rev: z.string().regex(/^[1-9][0-9]{0,9}$/).optional() }),
+        response: { 200: z.object({ description: z.string(), revision: z.number() }) },
+      },
+    },
     async (req) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
@@ -941,13 +949,15 @@ export function registerAgentRoutes(
       if (!agent) throw notFound();
       if (agent.deleted) throw deletedError();
       const closing = new AbortController();
-      const drafting = draftLookDescription({ ...app.deps, log: req.log }, me.id, agent.id, closing.signal);
+      const expected = req.query.rev === undefined ? undefined : Number(req.query.rev);
+      const drafting = draftLookDescription({ ...app.deps, log: req.log }, me.id, agent.id, closing.signal, expected);
       drafts.set(closing, drafting.catch(() => {}));
       try {
         const drafted = await drafting;
         if ("refused" in drafted) throw new AppError(409, "look_draft_unavailable", { reason: drafted.refused });
+        if ("changed" in drafted) throw new AppError(409, "look_changed");
         if ("failed" in drafted) throw new AppError(502, "look_draft_failed");
-        return { description: drafted.text };
+        return { description: drafted.text, revision: drafted.revision };
       } finally {
         drafts.delete(closing);
       }

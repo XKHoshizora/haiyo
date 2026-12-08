@@ -328,19 +328,22 @@ export type DraftRefusal = "no_look" | "no_model" | "no_budget";
 
 /**
  * 看图重写: one synchronous call under the same budget, for the current revision of the look of `agentId` (its owner `ownerId`, checked
- * by the caller). Returns the cleaned paragraph and changes nothing else (the box is filled; saving it is the owner's). A refusal is
- * `{ refused }`; a call that gave nothing usable is `{ failed: true }`.
+ * by the caller). Returns the cleaned paragraph and the revision it describes, and changes nothing else (the box is filled; saving it
+ * is the owner's). `expected`: the revision on the owner's screen — another one current now (replaced in another tab) is `{ changed }`
+ * before anything is spent (review LOOK-16). A refusal is `{ refused }`; a call that gave nothing usable is `{ failed: true }`.
  */
 export async function draftLookDescription(
   deps: LookWriterDeps,
   ownerId: string,
   agentId: string,
   closing: AbortSignal,
-): Promise<{ text: string } | { refused: DraftRefusal } | { failed: true }> {
+  expected?: number,
+): Promise<{ text: string; revision: number } | { refused: DraftRefusal } | { changed: true } | { failed: true }> {
   const { db, config, log } = deps;
   const { rows } = await db.query<{ revision: number; card_key: string | null }>("select revision, card_key from agent_looks where agent_id = $1 and state <> 'none'", [agentId]);
   const look = rows[0];
   if (!look?.card_key) return { refused: "no_look" };
+  if (expected !== undefined && look.revision !== expected) return { changed: true };
   const call = await writerCall(db, config, ownerId);
   if (!call) return { refused: "no_model" };
   const card = await readLookFile(deps.blobs, look.card_key);
@@ -354,5 +357,5 @@ export async function draftLookDescription(
     return { failed: true };
   }
   log.info({ metric: "look_draft_written", ...ids }, "look draft: a description was drafted");
-  return { text: described.text };
+  return { text: described.text, revision: look.revision };
 }

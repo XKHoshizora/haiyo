@@ -616,6 +616,31 @@ describe("logs", () => {
   });
 });
 
+describe("storage failures", () => {
+  // Review LOOK-18: a file store's error names the file's path (its message, its `path`); what reaches the error log is its code alone.
+  it("a file that cannot be read, or written, for another reason than being gone: 500, and the log has its code, never the store's path", async () => {
+    const { owner, agent } = await withLook("lk_log_fs");
+    const PATH = "/srv/STORE_CANARY/look-0000";
+    const refused = () => Object.assign(new Error(`EACCES: permission denied, open '${PATH}'`), { code: "EACCES", path: PATH, errno: -13, syscall: "open" });
+    lines.length = 0;
+    probe.beforeGet = () => {
+      throw refused();
+    };
+    expect((await fetchLook(owner, agent.id, "full", 1)).status).toBe(500);
+    probe.beforeGet = undefined;
+    probe.onPut = () => {
+      throw refused();
+    };
+    expect((await put(owner, agent.id, await plainPng(20, 20), "image/png")).status).toBe(500);
+    probe.onPut = undefined;
+    const text = lines.join("\n");
+    expect(text).toContain("EACCES");
+    expect(text).not.toContain("STORE_CANARY");
+    // Nothing of the failed upload is left: the look is as it was.
+    expect((await row(agent.id))!.revision).toBe(1);
+  });
+});
+
 describe("friends see no more than before", () => {
   it("the owner's friend who shares no conversation with the Agent and to whom it is not discoverable does not see it", async () => {
     const { owner, agent } = await withLook("lk_friend");
