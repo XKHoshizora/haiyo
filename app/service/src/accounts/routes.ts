@@ -114,7 +114,7 @@ export function registerAccountRoutes(app: FastifyInstance): void {
         );
         const debt = await t.query<{ overruns: string; adjustments: string }>(
           `select (select coalesce(sum(debt_micro), 0) from usage_records where owner_id = $1 and created_at >= $2)::text as overruns,
-                  (select coalesce(-sum(delta_micro), 0) from balance_ledger where owner_id = $1 and created_at >= $2 and reason = 'adjust' and delta_micro < 0)::text as adjustments`,
+                  (select coalesce(-sum(delta_micro), 0) from balance_ledger where owner_id = $1 and created_at >= $2 and reason in ('adjust', 'reverse') and delta_micro < 0)::text as adjustments`,
           [me.id, since],
         );
         // The days' pictures (images/records.ts), whatever the switch says now: a picture charged before it went off is still the owner's

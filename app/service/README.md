@@ -1239,7 +1239,8 @@ free-plus-balance figure (`via.points`, Wire shapes).
   the client shows each as its own line 联网搜索. Largest first.
 - `recentDebt` (present only when one is above 0; wallet v3, review M7): what of the same days took the balance down
   beyond what was reserved for it — `overruns`, what paid replies used past what was reserved for them (each its own
-  debt, `usage_records.debt_micro`), and `adjustments`, what the operator took back — so a minus on the balance can be
+  debt, `usage_records.debt_micro`), and `adjustments`, what the operator took back (a take-back, or 撤销这笔 of a grant: ledger reasons `adjust` and
+  `reverse`, below 0) — so a minus on the balance can be
   explained, also one a free-tier reply's charge landed on (Metering, The pool). A deploy's overlap, the third cause,
   leaves no mark of its own. The client does not show it yet.
 - Limit: 60 per minute.
