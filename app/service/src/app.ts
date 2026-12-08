@@ -80,7 +80,7 @@ import { registerConversationRoutes } from "./conversations/routes.ts";
 import { createReadEvents, type ReadEvents } from "./messages/read.ts";
 import { registerMessageRoutes } from "./messages/routes.ts";
 import { MAX_CONCURRENT_SEARCHES, MAX_SEARCHES_IN_FLIGHT } from "./messages/search.ts";
-import { clientIp, perPrincipalLimit } from "./limits.ts";
+import { addressKey, clientIp, perPrincipalLimit } from "./limits.ts";
 import { appOriginCheck } from "./origin.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
 import { createSlots, type Slots } from "./slots.ts";
@@ -633,10 +633,10 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   if (changeSweeper) app.addHook("onClose", async () => changeSweeper.stop());
 
   // The single source of throttling (Better Auth's own limiter is off). Routes that declare
-  // `config.rateLimit` are counted per client address (`clientIp`); the rest use limits.ts / createRateLimit.
+  // `config.rateLimit` are counted per client address (`addressKey`: an IPv6 client's /64); the rest use limits.ts / createRateLimit.
   await app.register(rateLimit, {
     global: false,
-    keyGenerator: clientIp,
+    keyGenerator: addressKey,
     errorResponseBuilder: () => new AppError(429, "rate_limited"),
   });
   const perMinute = { max: Math.max(1, Math.round(10 * config.rateLimitScale)), timeWindow: "1 minute" };

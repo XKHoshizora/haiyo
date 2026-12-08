@@ -903,6 +903,11 @@ request comes from the proxy, so tell the service where the real address is:
 Never set either unless the service is reachable only through that proxy. Better Auth itself reads and
 stores no client address (`disableIpTracking`).
 
+Every limit counted per client address counts an IPv6 client by its /64 (`addressKey` in `src/limits.ts`;
+`2001:db8:1:2::/64`): whoever holds a /64 can use any of its addresses, so each address alone would be a
+budget of its own. An IPv4 client written as IPv6 (`::ffff:192.0.2.1`) counts as its IPv4 address. The log
+shows the full address.
+
 **Logs.** JSON lines at info level on stdout (none under test unless a test passes `logStream`); Better Auth's
 own errors go to the same log. A request is logged as method, path, host and address: the query string is
 replaced by `?[redacted]` (it carries WebSocket tickets, e-mail verification tokens and search terms), and
@@ -1035,7 +1040,7 @@ ones the route then refuses. Over a limit: 429 `rate_limited`. Only
 | What | Limit | Counted per |
 |---|---|---|
 | `POST /api/register` | 10 | client address |
-| `POST /api/auth/sign-in/email` | 10 per client address + e-mail, and 60 per client address | address (+ e-mail, trimmed and lower-cased) |
+| `POST /api/auth/sign-in/email` | 10 per client address + e-mail, and 60 per client address; and 10 failed attempts (401) per e-mail in 10 minutes from any address (429 `sign_in_locked` `{"availableAt"}`; see the route) | address (+ e-mail, trimmed and lower-cased); e-mail |
 | `POST /api/auth/request-password-reset` | 10 per client address + e-mail, and 60 per client address (counters of its own) | address (+ e-mail) |
 | `GET /api/auth/verify-email` | 10 per client address + the e-mail the link names, and 60 per client address (counters of its own) | address (+ e-mail) |
 | `GET /api/principals/lookup` + `GET /api/principals/search` with `exact=1` | 30 together | principal |
@@ -3668,8 +3673,17 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 - Errors: 401 `invalid_email_or_password` (wrong password or unknown e-mail: the same answer, in about the
   same time), 403 `email_not_verified` (right password, e-mail not verified: a fresh verification mail is
   sent, whose link ends at `callbackURL` or `/`), 400 `invalid_email`, 400 `password_too_long`,
-  400 `invalid_request`.
-- Limit: 10 per minute per client address + e-mail, and 60 per minute per client address.
+  400 `invalid_request`, 429 `sign_in_locked` `{"availableAt"}` (below).
+- Limit: 10 per minute per client address + e-mail, and 60 per minute per client address. Besides, an e-mail
+  (trimmed, lower-cased) may have 10 failed attempts — answered 401 — in 10 minutes from the first, whatever
+  addresses they come from (`SIGN_IN_FAILURES`, `src/auth/auth.ts`: the back office's per-account number and
+  Windows 11's default lockout, Microsoft KB5020282); the count times `RATE_LIMIT_SCALE`. Further attempts, the
+  right password too, are 429 `sign_in_locked` with `availableAt` (ISO instant: when that window ends), checked
+  before the per-address counters' `rate_limited`. An attempt is counted before Better Auth sees it and given
+  back when its answer is anything but 401 (so attempts sent at once cannot all pass); a successful sign-in
+  forgets the e-mail's failures, and so does a password reset through `POST /api/auth/reset-password`, which
+  works throughout. The same for an e-mail nobody has, so it reveals no account. Kept in the process (one
+  instance): a restart forgets it.
 
 #### `POST /api/auth/sign-out`
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bumpSessionEpoch, request, setUnauthenticatedHandler } from "../src/api/http.js";
-import { FALLBACK_MESSAGE, VERIFY_FALLBACK, fieldOf, messageFor, verifyMessage } from "../src/auth/errors.js";
+import { FALLBACK_MESSAGE, VERIFY_FALLBACK, fieldOf, messageFor, signInLockedText, verifyMessage } from "../src/auth/errors.js";
 import { captureResetToken, clearResetToken, decide, parseRoute, takeResetToken } from "../src/auth/router.js";
 import * as v from "../src/auth/validation.js";
 
@@ -137,6 +137,18 @@ describe("error codes", () => {
 
   it("the unverified-e-mail text says a new mail was sent", () => {
     expect(messageFor("email_not_verified")).toContain("又发了一封验证邮件");
+  });
+
+  it("sign_in_locked: when to try again on the viewer's clock, and that a reset gets in at once (from the administrator without mail)", () => {
+    const at = "2026-12-08T03:47:10.000Z";
+    expect(signInLockedText(at, false, "Asia/Shanghai")).toBe(
+      "这个邮箱最近输错密码的次数太多，暂时不能登录。请在 11:47 以后再试；也可以点下面的「忘记密码」重设密码，重设后马上就能登录。",
+    );
+    expect(signInLockedText(at, true, "Asia/Tokyo")).toBe("这个邮箱最近输错密码的次数太多，暂时不能登录。请在 12:47 以后再试；也可以向管理员索取重置密码的链接，重设后马上就能登录。");
+    expect(signInLockedText(undefined)).toContain("请过几分钟再试；");
+    expect(messageFor("sign_in_locked", false, { availableAt: at })).toBe(signInLockedText(at));
+    expect(messageFor("sign_in_locked")).toBe(signInLockedText(null));
+    expect(fieldOf("sign_in_locked")).toBeNull();
   });
 
   it("codes about one field map to it, others to the form", () => {

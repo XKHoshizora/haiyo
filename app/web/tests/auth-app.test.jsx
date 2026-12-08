@@ -6,6 +6,7 @@ import { ApiError, bumpSessionEpoch, request, setUnauthenticatedHandler } from "
 import { deferred, fakeTimers, fakeTransport, settle, syncOf } from "./fixtures.js";
 import { AuthRoot, useSession } from "../src/auth/AuthRoot.jsx";
 import { RETURN_KEY, clearResetToken, takeReturn } from "../src/auth/router.js";
+import { signInLockedText } from "../src/auth/errors.js";
 import { LEGAL_VERSIONS } from "../src/legal/versions.js";
 import { draftKeys, peekDraft, saveDraft } from "../src/data/drafts.js";
 import { StoreProvider, createDataLayer, emptyState } from "../src/data/store.jsx";
@@ -248,6 +249,20 @@ describe("sign-in", () => {
     submit("登录");
     await screen.findByText(text);
     expect(screen.queryByTestId("app")).toBeNull();
+    expect(place()).toBe("/signin");
+  });
+
+  it("sign_in_locked says when to try again (on this clock) and that 忘记密码 gets in at once; the link is on the page", async () => {
+    const availableAt = new Date(Date.now() + 9 * 60_000).toISOString();
+    const api = signInApi({ signIn: vi.fn(async () => Promise.reject(new ApiError(429, "sign_in_locked", null, { availableAt }))) });
+    await signedOutAt(api);
+    typeInto("邮箱", "ann@x.com");
+    typeInto("密码", "right-or-wrong");
+    submit("登录");
+    const text = signInLockedText(availableAt);
+    expect(text).toMatch(/请在 \d\d:\d\d 以后再试；也可以点下面的「忘记密码」重设密码/);
+    await screen.findByText(text);
+    expect(screen.getByRole("link", { name: "忘记密码" }).getAttribute("href")).toBe("/forgot");
     expect(place()).toBe("/signin");
   });
 });

@@ -4,7 +4,7 @@ import type pg from "pg";
 import { z } from "zod";
 import { sendMail } from "../auth/mailer.ts";
 import { AppError } from "../errors.ts";
-import { clientIp } from "../limits.ts";
+import { addressKey, clientIp } from "../limits.ts";
 import { logSecurity } from "./audit.ts";
 import { ADMIN_AUTH_BASE_PATH, OPERATOR_COOKIE_PREFIX, OPERATOR_SESSION_SECONDS, type OperatorAuth } from "./auth.ts";
 import { registerCommandRoutes } from "./commands.ts";
@@ -182,8 +182,9 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
   // alone, for passwords and codes, so that changing address does not help. Scaled by RATE_LIMIT_SCALE like every limit.
   const per = (n: number) => Math.max(1, Math.round(n * config.rateLimitScale));
   const accounts = new WeakMap<FastifyRequest, string>();
-  const perAddressAccount = app.createRateLimit({ max: per(10), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op|${clientIp(req)}|${accounts.get(req) ?? ""}` });
-  const perAddress = app.createRateLimit({ max: per(60), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op|${clientIp(req)}` });
+  // (By `addressKey`: an IPv6 client's /64, as every address-keyed limit; the security log keeps the full address.)
+  const perAddressAccount = app.createRateLimit({ max: per(10), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op|${addressKey(req)}|${accounts.get(req) ?? ""}` });
+  const perAddress = app.createRateLimit({ max: per(60), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op|${addressKey(req)}` });
   const perAccount = app.createRateLimit({ max: per(10), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op-account|${accounts.get(req) ?? ""}` });
   const throttle = async (req: FastifyRequest, account: string | null) => {
     if (account !== null) accounts.set(req, account);
