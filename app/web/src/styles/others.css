@@ -7,7 +7,7 @@
   width: 5.5em; max-width: 100%; height: 36px; padding: 0 10px; box-sizing: border-box; text-align: center;
   border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-solid);
 }
-.others-number:focus { border-color: var(--purple); }
+.others-number:focus { border-color: var(--focus); }
 .others-number[aria-invalid="true"] { border-color: var(--warn); border-width: 2px; }
 .others-limit-sentence .field-hint, .others-limit-sentence .field-msg { margin-top: 6px; }
 .others-use h3 { margin: 20px 0 8px; }
