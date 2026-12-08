@@ -36,8 +36,11 @@ export const CONNECT_ROUTES = {
  * `CONNECT_COPY.run` names — so the line runs exactly as shown, no placeholder in it. `npx haiyo-connect@<pinned>` replaces it at C5.
  */
 const CONNECTOR_BIN = "node app/connector/bin/haiyo-connect.mjs";
-/** THE ONE LINE the owner runs on the computer to pair it (the code is spent once confirmed). */
-export const CONNECT_COMMAND = (code, origin = window.location.origin) => `${CONNECTOR_BIN} --site ${origin} --code ${code}`;
+/**
+ * THE ONE LINE the owner runs on the computer to pair it. The code is NOT in it (EXT-3): the window asks for it at its prompt — a command
+ * line is kept in the shell's history and shown in the process list — and the card shows the code beside the line to type there.
+ */
+export const CONNECT_COMMAND = (origin = window.location.origin) => `${CONNECTOR_BIN} --site ${origin} --pair`;
 /** The line that brings a paired computer back online (main.ts: without `--code` it connects with the key kept for that site). */
 export const CONNECT_RESTART_COMMAND = (origin = window.location.origin) => `${CONNECTOR_BIN} --site ${origin}`;
 /**
@@ -96,7 +99,9 @@ export const CONNECT_COPY = Object.freeze({
   local: "在我电脑上运行的",
   /** §4.1: the owner's question beside the machine's name, the same six digits on both screens. */
   check: (check, machine, os) => `电脑上显示的是 ${check} 吗？把「${machine} · ${osLabel(os)}」连接到你的账号？`,
-  run: `在这台电脑上打开终端，先进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），再运行下面这一行（需要 Node.js 24 或更新版本）。运行后会请你给这台电脑起个名字，然后显示 6 位数字：`,
+  run: `在这台电脑上打开终端，先进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），再运行下面这一行（需要 Node.js 24 或更新版本）。运行后先输入下面的配对码，再给这台电脑起个名字，然后会显示 6 位数字：`,
+  /** The code beside the line, to type at the window's prompt (EXT-3: never in the line). */
+  code: "配对码：",
   /** Once paired: the line with no code (the first one's code is spent), for a window closed or a computer restarted. */
   restart: (agent) => `以后电脑上那个窗口关掉了，要让 ${agent} 重新上线：在同一个文件夹里运行下面这一行（不用配对码）：`,
   copy: "复制",
@@ -141,11 +146,12 @@ export const CONNECT_COPY = Object.freeze({
   /** The same for an Agent whose computer is not running the line now (F9): nothing to stop — the line is run in a terminal. */
   keyStart: (vendor) => `在电脑上打开终端，进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），运行下面这一行。${keyAsked(vendor)}`,
   /**
-   * The key the window holds was refused (D6), on the test step and on the 连接 card: no 重试 — the key is what to change. The computer
-   * forgets a remembered key then, but a key typed in that window and refused at its first reply was never saved: said conditionally.
+   * The key the window holds was refused (D6), on the test step and on the 连接 card: no 重试 — the key is what to change. The page does not
+   * know where that key came from (the window's ANTHROPIC_API_KEY, one typed, one saved) nor whether a saved one was deleted (review B6: a
+   * refused environment key leaves a saved one in place): the window does, and says how to change it there — so the owner is sent to it.
    */
   keyRefused: (agent, vendor) =>
-    `${vendor} 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），别人找 ${agent} 会先给你留言。如果这台电脑上保存了 key，已一并删除。要换 key：${STOP_WINDOW}，再运行下面那一行，粘贴新的 key。`,
+    `${vendor} 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），别人找 ${agent} 会先给你留言。这个 key 从哪里来、这台电脑上还有没有保存，电脑上那个窗口里写着；要换 key，照那个窗口里写的做。`,
   /**
    * K7: when a key is remembered and how to remove it (the 连接 card of a key Agent). The site does not know whether this computer kept one
    * (only after a reply went through on it, and only where a keychain answers): the line says when one is kept, never that one was used.
@@ -285,7 +291,7 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
   }, [claim, found, label]);
 
   const copy = async () => {
-    const done = await copyText(CONNECT_COMMAND(pairing.code));
+    const done = await copyText(CONNECT_COMMAND());
     if (alive.current) setCopied(done);
   };
 
@@ -332,7 +338,7 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
         <>
           <p>{CONNECT_COPY.run}</p>
           <pre className="connect-command">
-            <code>{CONNECT_COMMAND(pairing.code)}</code>
+            <code>{CONNECT_COMMAND()}</code>
           </pre>
           <div className="stack-actions">
             <Btn small onClick={copy}>
@@ -344,6 +350,10 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
               {copied ? CONNECT_COPY.copied : CONNECT_COPY.copyFailed}
             </p>
           )}
+          <p className="connect-code">
+            {CONNECT_COPY.code}
+            <strong>{pairing.code}</strong>
+          </p>
           <p className="muted">{CONNECT_COPY.codeValid}</p>
           <p className="muted" role="status">
             {CONNECT_COPY.waiting}

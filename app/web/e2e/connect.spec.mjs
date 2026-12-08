@@ -35,12 +35,12 @@ test("connect Claude Code: a code and the one line, the six digits and 确认, t
   // (1) Claude Code alone.
   await expect(card.locator(".member-rows strong")).toHaveText(["Claude Code"]);
   await card.getByRole("button", { name: "Claude Code" }).click();
-  // (2) the one line, with this site and the service's own code; nothing raw beside it.
+  // (2) the one line, with this site — the code not in it (EXT-3: typed at the computer's prompt) but shown beside it.
   const origin = new URL(page.url()).origin;
   const line = card.locator(".connect-command");
-  await expect(line).toContainText(`--site ${origin}`);
-  const code = /--code ([A-Z2-9]{8})\b/.exec(await line.innerText())?.[1];
-  expect(code, "the line carries the code").toBeTruthy();
+  await expect(line).toHaveText(`node app/connector/bin/haiyo-connect.mjs --site ${origin} --pair`);
+  const code = /^[A-Z2-9]{8}$/.exec((await card.locator(".connect-code strong").innerText()).trim())?.[0];
+  expect(code, "the card shows the code beside the line").toBeTruthy();
   // The computer's side: the stub connector claims the code for a machine it names.
   const post = fetchTransport(origin);
   const key = makeKey();

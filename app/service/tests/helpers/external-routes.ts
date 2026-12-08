@@ -9,7 +9,7 @@ export const WHEN_WIRED = [
   "GET /api/external/pairings/:code",
   "POST /api/external/pairings/:code/confirm",
   "POST /api/connector/pair",
-  "POST /api/connector/pair/:code/status",
+  "POST /api/connector/pair/status",
   "POST /api/external/agents",
   "POST /api/external/agents/:id/test",
   "GET /api/external/agents/:id/test/:runId",

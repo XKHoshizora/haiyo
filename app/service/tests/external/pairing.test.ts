@@ -292,8 +292,12 @@ describe("pairing", () => {
     const { code, key } = await claimed(s, owner);
     expect(await status(s.post, code, key)).toEqual({ ok: true, state: "waiting" });
     expect(await status(s.post, code, makeKey())).toEqual({ ok: false, status: 404 });
-    const bad = await s.post(CONNECTOR_STATUS_PATH(code), { nonce: "n".repeat(24), sig: Buffer.alloc(64).toString("base64") });
+    const bad = await s.post(CONNECTOR_STATUS_PATH, { code, nonce: "n".repeat(24), sig: Buffer.alloc(64).toString("base64") });
     expect(bad).toEqual({ status: 404, json: { error: "not_found" } });
+    // (EXT-3) The code travels in the body of a constant path: the code's own path is no route (the 404 of a path that does not exist).
+    expect(CONNECTOR_STATUS_PATH).toBe("/api/connector/pair/status");
+    expect((await s.post(`/api/connector/pair/${code}/status`, { nonce: "n".repeat(24), sig: Buffer.alloc(64).toString("base64") })).status).toBe(404);
+    expect((await s.post(CONNECTOR_STATUS_PATH, { code: "not a code", nonce: "n".repeat(24), sig: Buffer.alloc(64).toString("base64") })).status).toBe(404);
     const open = (await s.call(owner, "POST", "/api/external/pairings", {})).json.code;
     expect(await status(s.post, open, key)).toEqual({ ok: false, status: 404 });
     expect(await status(s.post, "ABCDEFGH", key)).toEqual({ ok: false, status: 404 });
@@ -686,9 +690,13 @@ describe("what is logged", () => {
   });
 
   // Pinned for X2 (app.ts `redactUrl`, not P1's file — the report's request): the request log carries the path, and these paths carry a code.
-  it("the request log redacts the code in the pairing paths", () => {
+  it("the request log redacts the code in the pairing paths; the connector's constant paths are logged as they are", () => {
     expect(redactUrl("/api/external/pairings/ABCDEFGH", "/api/external/pairings/:code")).not.toContain("ABCDEFGH");
     expect(redactUrl("/api/external/pairings/ABCDEFGH/confirm", "/api/external/pairings/:code/confirm")).not.toContain("ABCDEFGH");
-    expect(redactUrl(CONNECTOR_STATUS_PATH("ABCDEFGH"), "/api/connector/pair/:code/status")).not.toContain("ABCDEFGH");
+    // (EXT-3) The connector's status question carries its code in the body: its path is constant, nothing in it to redact.
+    expect(redactUrl(CONNECTOR_STATUS_PATH, CONNECTOR_STATUS_PATH)).toBe("/api/connector/pair/status");
+    expect(redactUrl(CONNECTOR_PAIR_PATH, CONNECTOR_PAIR_PATH)).toBe("/api/connector/pair");
+    // An old connector's path with the code in it is no route (a 404, no route known): still never logged.
+    expect(redactUrl("/api/connector/pair/ABCDEFGH/status", undefined)).not.toContain("ABCDEFGH");
   });
 });

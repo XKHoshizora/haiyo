@@ -186,6 +186,35 @@ describe("the offer", () => {
   });
 });
 
+describe("one connection's failure stops nobody else's offers (security S4-2)", () => {
+  /** Two owners' connections, each with a queued run, both attached — the first one's capabilities unreadable (a row written before the socket validated them). */
+  async function twoOwners(hub: ExternalHub) {
+    const bad = await ownRun();
+    const good = await ownRun();
+    await db.query(`update external_connections set capabilities = '{"slots": "x"}'::jsonb where id = $1`, [bad.connection]);
+    const a = await socketOf(bad.connection);
+    const b = await socketOf(good.connection);
+    hub.attach(a);
+    hub.attach(b);
+    return { a, b, good };
+  }
+
+  it("a wake pass: the connection whose offer throws is passed over, the others are offered", async () => {
+    const { hub } = world();
+    const { b, good } = await twoOwners(hub);
+    hub.wake();
+    await hub.idle();
+    expect(offerIn(b)).toMatchObject({ type: "run.offer", runId: good.run.id });
+  });
+
+  it("a sweep: the same, and the sweep itself still ends", async () => {
+    const { hub } = world();
+    const { b, good } = await twoOwners(hub);
+    await expect(hub.sweep()).resolves.toBeTypeOf("number");
+    expect(offerIn(b)).toMatchObject({ type: "run.offer", runId: good.run.id });
+  });
+});
+
 describe("acceptance, heartbeats and the fences", () => {
   it("run.accept on the offer's socket: running, its lease (45 s) and reply time (300 s, agent_no_answer) stored, run.accepted sent; accepted again: stale", async () => {
     const { hub } = world();

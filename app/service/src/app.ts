@@ -464,9 +464,13 @@ export function redactQuery(url: string): string {
  * attachment's name (user content) in its path, so it is logged as its pattern. (Every other route with a path parameter has an
  * id or a number there: tests/logging.test.ts.)
  */
-/** The routes whose path carries a pairing code (agents/external/pairing.ts), and the code's segment in a path of theirs. */
+/**
+ * The routes whose path carries a pairing code (agents/external/pairing.ts: the owner's), and the code's segment in a path of theirs — or
+ * of an old connector's, which asked with the code in its path (a 404 now). The connector's status question is a constant path with the
+ * code in its body (EXT-3): logged as it is.
+ */
 const PAIRING_CODE_ROUTES = /^\/api\/(external\/pairings|connector\/pair)\/:code(\/|$)/;
-const PAIRING_CODE_PATH = /^(\/api\/(?:external\/pairings|connector\/pair))\/[^/?]+/;
+const PAIRING_CODE_PATH = /^(\/api\/(?:external\/pairings|connector\/pair))\/(?!status(?:[/?]|$))[^/?]+/;
 
 export function redactUrl(url: string, route?: string): string {
   const redacted = redactQuery(url);
