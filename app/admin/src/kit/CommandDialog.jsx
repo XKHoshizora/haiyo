@@ -171,7 +171,7 @@ export function CommandDialog({
   }
 
   return (
-    <Modal open title={title} onCancel={busy ? undefined : onClose} closable={!busy} maskClosable={false} footer={footer} width={560}>
+    <Modal open title={title} onCancel={busy ? undefined : onClose} closable={!busy} mask={{ closable: false }} footer={footer} width={560}>
       {phase === "receipt" ? (
         <Result
           status="success"
@@ -181,11 +181,11 @@ export function CommandDialog({
         />
       ) : null}
       {locked ? (
-        <Alert type="warning" showIcon message={phase === "checking" ? CHECKING : UNCERTAIN} description={`请点「核对这次操作」：会用同一个操作号去查，已经完成的不会再做一次。${pending ? ` ${operationShort(pending.operationId)}` : ""}`} />
+        <Alert type="warning" showIcon title={phase === "checking" ? CHECKING : UNCERTAIN} description={`请点「核对这次操作」：会用同一个操作号去查，已经完成的不会再做一次。${pending ? ` ${operationShort(pending.operationId)}` : ""}`} />
       ) : null}
       {/* The form stays mounted (hidden while locked or done), so what the operator typed is still there after a check's refusal. */}
       <div style={phase === "receipt" || locked ? { display: "none" } : undefined}>
-        <Spin spinning={busy} tip={phase === "proving" ? "正在确认是你……" : "正在提交……"}>
+        <Spin spinning={busy} description={phase === "proving" ? "正在确认是你……" : "正在提交……"}>
           <Form form={form} layout="vertical" initialValues={start} onValuesChange={(_, all) => setValues(all)} onFinish={submit} disabled={busy} requiredMark={false}>
             {fields}
             {fixedReason ? null : (
@@ -220,7 +220,7 @@ export function CommandDialog({
                 </Space>
               </div>
             ) : null}
-            {refusal ? <Alert type="error" showIcon message={refusal} /> : null}
+            {refusal ? <Alert type="error" showIcon title={refusal} /> : null}
           </Form>
         </Spin>
       </div>

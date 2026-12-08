@@ -88,7 +88,7 @@ function usePages(id, tab) {
 }
 
 function Paged({ query, columns, empty }) {
-  if (query.isError) return <Alert type="error" showIcon message={query.error?.line} />;
+  if (query.isError) return <Alert type="error" showIcon title={query.error?.line} />;
   const rows = query.data?.pages.flatMap((page) => page.rows) ?? [];
   return (
     <>
@@ -128,7 +128,7 @@ function LedgerTab({ id, canReverse, onReverse }) {
 function UsageTab({ id }) {
   const api = useApi();
   const query = useQuery({ queryKey: ["person", id, "usage"], queryFn: () => api.get(`/api/admin/people/${id}/usage`) });
-  if (query.isError) return <Alert type="error" showIcon message={query.error?.line} />;
+  if (query.isError) return <Alert type="error" showIcon title={query.error?.line} />;
   const columns = [
     { title: "日期", dataIndex: "day" },
     { title: "次数", dataIndex: "runs" },

@@ -40,7 +40,7 @@ function Shell({ linkToken }) {
   const context = useMemo(() => ({ ...(data ?? { state: "signedOut" }), permissions: data?.permissions ?? [], email, setEmail }), [data, email]);
 
   if (path === "/setup-password") return <SetupPasswordScreen token={linkToken} />;
-  if (session.isPending) return <Spin fullscreen tip="正在打开后台……" />;
+  if (session.isPending) return <Spin fullscreen description="正在打开后台……" />;
   if (session.isError) {
     return <Result status="warning" title={session.error?.line ?? "打不开后台，请稍后再试"} extra={<Button onClick={() => session.refetch()}>重试</Button>} />;
   }

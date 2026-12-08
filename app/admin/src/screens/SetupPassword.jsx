@@ -52,7 +52,7 @@ export function SetupPasswordScreen({ token }) {
           </Form.Item>
           <Button type="primary" htmlType="submit" loading={busy} block>设置密码</Button>
         </Form>
-        {error ? <Alert style={{ marginTop: 16 }} type="error" showIcon message={error} /> : null}
+        {error ? <Alert style={{ marginTop: 16 }} type="error" showIcon title={error} /> : null}
       </Card>
     </div>
   );

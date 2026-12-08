@@ -50,7 +50,7 @@ export function InvitesScreen() {
         <Button type="primary" onClick={() => setDialog({ kind: "create" })}>生成邀请码</Button>
         <Button onClick={() => setDialog({ kind: "revoke" })}>按编号作废</Button>
       </Space>
-      <Alert style={{ marginBottom: 16 }} type="info" showIcon message="这里只列出这次登录后在本页生成或作废的邀请码" description="服务器还不能列出全部邀请码。要作废别的邀请码，请点「按编号作废」，输入它的编号（命令行 invite:list 会列出）。" />
+      <Alert style={{ marginBottom: 16 }} type="info" showIcon title="这里只列出这次登录后在本页生成或作废的邀请码" description="服务器还不能列出全部邀请码。要作废别的邀请码，请点「按编号作废」，输入它的编号（命令行 invite:list 会列出）。" />
       <Table rowKey="prefix" columns={columns} dataSource={seen.rows} pagination={false} locale={{ emptyText: "还没有生成或作废过邀请码" }} />
 
       {dialog?.kind === "create" ? (
@@ -74,7 +74,7 @@ export function InvitesScreen() {
           receiptLine={(r) => `已生成邀请码 ${r.receipt.result.hashPrefix} · 可以注册 ${r.receipt.result.maxUses} 次 · ${formatTime(r.receipt.result.expiresAt)} 前有效 · ${operationShort(r.receipt.operationId)}`}
           receiptExtra={(r) =>
             r.once?.code ? (
-              <Space direction="vertical">
+              <Space orientation="vertical">
                 <span data-testid="invite-code">
                   <Typography.Text strong copyable={{ text: r.once.code }} style={{ fontSize: 18, fontFamily: "monospace" }}>
                     {r.once.code}
@@ -83,7 +83,7 @@ export function InvitesScreen() {
                 <Typography.Text type="secondary">这个码只显示这一次，关闭后就看不到了。请现在复制交给对方。</Typography.Text>
               </Space>
             ) : (
-              <Space direction="vertical">
+              <Space orientation="vertical">
                 <Typography.Text type="warning">邀请码已经生成，但码只在第一次回答里出现，这次没能收到。请作废它并重新生成。</Typography.Text>
                 <Button danger onClick={() => setDialog({ kind: "revoke", prefix: r.receipt.result.hashPrefix, regenerate: true })}>作废并重新生成</Button>
               </Space>

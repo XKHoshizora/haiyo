@@ -59,7 +59,7 @@ export function EnrolScreen() {
             <Button type="primary" htmlType="submit" loading={busy}>下一步</Button>
           </Form>
         ) : (
-          <Space direction="vertical" size="large" style={{ width: "100%" }}>
+          <Space orientation="vertical" size="large" style={{ width: "100%" }}>
             <div>
               <Typography.Paragraph>用验证器扫描这个二维码：</Typography.Paragraph>
               <QRCode value={enrolment.totpURI} type="svg" size={200} bordered={false} />
@@ -68,7 +68,7 @@ export function EnrolScreen() {
               </Typography.Paragraph>
             </div>
             <div>
-              <Alert type="warning" showIcon message="备用码只显示这一次" description="请抄下来或打印出来，离线保管，不要存在这台电脑或手机里。手机丢了时，用密码和一个备用码登录，再重新绑定验证器。每个备用码只能用一次。" />
+              <Alert type="warning" showIcon title="备用码只显示这一次" description="请抄下来或打印出来，离线保管，不要存在这台电脑或手机里。手机丢了时，用密码和一个备用码登录，再重新绑定验证器。每个备用码只能用一次。" />
               <ol data-testid="backup-codes" style={{ columns: 2, fontFamily: "monospace", marginTop: 12 }}>
                 {enrolment.backupCodes.map((c) => (
                   <li key={c}>{c}</li>
@@ -84,7 +84,7 @@ export function EnrolScreen() {
             </Form>
           </Space>
         )}
-        {error ? <Alert style={{ marginTop: 16 }} type="error" showIcon message={error} /> : null}
+        {error ? <Alert style={{ marginTop: 16 }} type="error" showIcon title={error} /> : null}
       </Card>
     </div>
   );

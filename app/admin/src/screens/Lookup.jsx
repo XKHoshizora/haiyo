@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Button, Form, Input, List, Select, Space, Typography } from "antd";
+import { Alert, Button, Form, Input, Select, Table, Typography } from "antd";
 import { useApi } from "../kit/api.js";
 import { navigate } from "../kit/router.js";
 
@@ -54,22 +54,22 @@ export function LookupScreen() {
         <Button type="primary" htmlType="submit" loading={busy}>查找</Button>
       </Form>
       <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>只按完整内容精确查找，不支持模糊搜索。每次查找都会记录（只记录找到几个人）。</Typography.Paragraph>
-      {error ? <Alert type="error" showIcon message={error} /> : null}
+      {error ? <Alert type="error" showIcon title={error} /> : null}
       {found !== null ? (
         found.length === 0 ? (
-          <Alert type="info" showIcon message="没有找到这个人（Agent 不在这里找）" />
+          <Alert type="info" showIcon title="没有找到这个人（Agent 不在这里找）" />
         ) : (
-          <List
+          <Table
+            rowKey="id"
+            size="small"
             bordered
             dataSource={found}
-            renderItem={(p) => (
-              <List.Item actions={[<Button key="open" type="link" onClick={() => navigate(`/people/${p.id}`)}>打开</Button>]}>
-                <Space>
-                  <Typography.Text strong>@{p.handle}</Typography.Text>
-                  <Typography.Text type="secondary">{p.id}</Typography.Text>
-                </Space>
-              </List.Item>
-            )}
+            pagination={false}
+            columns={[
+              { title: "用户名", dataIndex: "handle", render: (h) => <Typography.Text strong>@{h}</Typography.Text> },
+              { title: "ID", dataIndex: "id", render: (id) => <Typography.Text type="secondary">{id}</Typography.Text> },
+              { title: "", key: "open", render: (_, p) => <Button type="link" onClick={() => navigate(`/people/${p.id}`)}>打开</Button> },
+            ]}
           />
         )
       ) : null}

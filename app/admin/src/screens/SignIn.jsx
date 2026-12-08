@@ -77,7 +77,7 @@ export function SignInScreen() {
             <Button type="link" onClick={() => (setError(null), setStep("code"))} block>改用验证码</Button>
           </Form>
         )}
-        {error ? <Alert style={{ marginTop: 16 }} type="error" showIcon message={error} /> : null}
+        {error ? <Alert style={{ marginTop: 16 }} type="error" showIcon title={error} /> : null}
       </Card>
     </div>
   );
