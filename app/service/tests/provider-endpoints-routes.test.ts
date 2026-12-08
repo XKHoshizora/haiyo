@@ -230,7 +230,7 @@ describe("detection: what the probe is given", () => {
   const other = useApp({ env: { RATE_LIMIT_SCALE: "1" }, allowInsecureLocal: true, providerProbe: recording });
   beforeEach(() => void (seen.length = 0));
 
-  it("before saving: the typed key, the typed main address and overrides, and no saved origins (the typed ones alone)", async () => {
+  it("before saving: the typed key, the typed main address and overrides, and the typed origins (said: \"typed\")", async () => {
     const owner = await signUp(other.app, "tyde");
     const res = await api(other.app, owner, "POST", "/api/providers/detect", {
       baseUrl: "https://api.example.com/v1",
@@ -238,7 +238,7 @@ describe("detection: what the probe is given", () => {
       overrides: [{ protocol: "anthropic", baseUrl: "https://claude.example.com" }],
     });
     expect(res.status).toBe(200);
-    expect(seen).toEqual([{ baseUrl: "https://api.example.com", baseAsTyped: false, apiKey: KEY, overrides: { anthropic: "https://claude.example.com/v1" } }]);
+    expect(seen).toEqual([{ baseUrl: "https://api.example.com", baseAsTyped: false, apiKey: KEY, overrides: { anthropic: "https://claude.example.com/v1" }, keyOrigins: "typed" }]);
   });
 
   it("on edit: the saved key and its saved origins, the stored overrides under what is typed", async () => {

@@ -233,12 +233,44 @@ export const providerUnavailable = (): AppError => new AppError(502, "provider_u
  * `provider_unavailable` for a call the guard itself gave up on, saying why (`gaveUp`): the answer passed
  * `maxResponseBytes`, `timeoutMs` passed without progress, or there was no slot among the calls in flight (`busy`: nothing was
  * sent, and a moment later there may be one). Answered and logged as any `provider_unavailable`; a caller that counts its failures by
- * kind, or tells a moment's refusal from a failure, reads why (the judgement client's `JudgeError.reason`).
+ * kind, or tells a moment's refusal from a failure, reads why (the judgement client's `JudgeError.reason`). A caller that waits for a
+ * slot (detection, providers/probe.ts) asks `freed()` when the next one is given back.
  */
 export class GuardGaveUp extends AppError {
-  constructor(readonly gaveUp: "oversize" | "stalled" | "busy") {
+  readonly #freed: (() => Promise<void>) | undefined;
+
+  constructor(
+    readonly gaveUp: "oversize" | "stalled" | "busy",
+    freed?: () => Promise<void>,
+  ) {
     super(502, "provider_unavailable");
+    this.#freed = freed;
   }
+
+  /** `busy`: resolves when a guard counting on the same calls in flight next gives a slot back; null when that is not known. */
+  freed(): Promise<void> | null {
+    return this.#freed?.() ?? null;
+  }
+}
+
+/**
+ * Who waits for a slot of a count of calls in flight (`GuardGaveUp.freed`), by count: woken, all at once, when any guard counting
+ * on it gives a slot back (every guard the app builds counts on the one `calls`, so every slot given back passes here). A waiter
+ * that stopped waiting is let go at the next one.
+ */
+const waiting = new WeakMap<Slots, Set<() => void>>();
+function whenFreed(calls: Slots): Promise<void> {
+  return new Promise((resolve) => {
+    let set = waiting.get(calls);
+    if (set === undefined) waiting.set(calls, (set = new Set()));
+    set.add(resolve);
+  });
+}
+function wake(calls: Slots): void {
+  const set = waiting.get(calls);
+  if (set === undefined) return;
+  waiting.delete(calls);
+  for (const resolve of set) resolve();
 }
 
 /** `promise`, or the signal's reason as soon as it aborts. */
@@ -331,7 +363,7 @@ export function guardedFetch(opts: GuardOptions): typeof fetch {
     if (typeof input !== "string" && !(input instanceof URL)) throw new TypeError("guardedFetch takes a URL or a string, not a Request");
     const url = parseProviderUrl(typeof input === "string" ? input : input.href, local);
     if (!url) throw addressNotAllowed();
-    if (calls.take(SITE) !== "taken") throw new GuardGaveUp("busy");
+    if (calls.take(SITE) !== "taken") throw new GuardGaveUp("busy", () => whenFreed(calls));
 
     // From here on `finish` gives the slot back, exactly once, however the call ends.
     const own = new AbortController();
@@ -348,6 +380,7 @@ export function guardedFetch(opts: GuardOptions): typeof fetch {
       signal.removeEventListener("abort", finish);
       if (agent) void agent.destroy().catch(() => {});
       calls.release(SITE);
+      wake(calls);
     };
     /** (Re)starts the "no progress for timeoutMs" timer (`ms`: for another wait than `timeoutMs`). */
     const arm = (ms = opts.timeoutMs) => {

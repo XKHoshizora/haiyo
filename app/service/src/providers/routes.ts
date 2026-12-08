@@ -441,8 +441,8 @@ export function registerProviderRoutes(
       const main = mainOf(b.baseUrl);
       const overrides: Partial<Record<Protocol, string>> = {};
       for (const o of onceEach(b.overrides) ?? []) overrides[o.protocol] = storedOverride(o.protocol, o.baseUrl);
-      // No key origins: the probe takes the typed ones (the main address's and every effective address's), and no other.
-      return { detected: await detect({ baseUrl: main.url, baseAsTyped: main.asTyped, apiKey: b.apiKey, overrides }) };
+      // The typed key: the probe takes the typed origins (the main address's and every effective address's), and no other.
+      return { detected: await detect({ baseUrl: main.url, baseAsTyped: main.asTyped, apiKey: b.apiKey, overrides, keyOrigins: "typed" }) };
     },
   );
 
