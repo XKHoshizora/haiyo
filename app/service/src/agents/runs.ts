@@ -2413,7 +2413,7 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
     // two Agents (the only place an errand's thread is): no other message makes a statement for it (fix round 1, ruling a).
     if (config.errands.enabled && agents.length === 2) {
       const late = await lateMessage(t, conversationId, sender, config, ...(built === undefined ? [] : [queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours)]));
-      if (late !== null) return { ...noneTriggered(), runs: late.queued ? [{ ownerId: late.queued.ownerId, conversationId: late.queued.conversationId, run: late.queued.run }] : [] };
+      if (late !== null) return { ...noneTriggered(), runs: late.queued ? [{ ownerId: late.queued.ownerId, conversationId: late.queued.conversationId, run: late.queued.run }] : [], ...(late.waiting !== undefined && late.waiting.length > 0 ? { waiting: late.waiting } : {}) };
     }
     const interjected = await interjection(t, conversationId, owned.map((a) => a.id), config, Number(message.seq), built);
     // Errands milestone 2, R4 (D10): once steps are built, an owner's message in an OPEN thread counts once on its side, resets what D2

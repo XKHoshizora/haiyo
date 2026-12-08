@@ -194,6 +194,12 @@ export interface AgentPortDeps {
    */
   built?: Built;
   /**
+   * External Agents, slice B (docs/design/2026-12-08-external-errands-and-agent-talk.md D6): whether an external Agent's own reply may be
+   * offered `ask_agent` — tests lift it, as `built` lifts the errands' clamp; absent: the gate profile.ts `EXTERNAL_MAY_ASK`, which only
+   * the controller flips (after E-ERR I1–I4).
+   */
+  externalMayAsk?: boolean;
+  /**
    * Errands milestone 2, R2 (D6): the site judge X's step's text is held to (`reveals`, outside any transaction, on A's count). None (the
    * default; WRITTEN NEED: app.ts passes `deps.judge`): `reveals` fails closed — every eligible item is a hit. Read only by a lifted step.
    */
@@ -3103,8 +3109,9 @@ export class DbAgentPort implements AgentPort {
       // Its preparer (held since its plan, K3), and (S2, carried K4; fix round 1, K2) what this admitted plan is posted by: `may_ask` is
       // ALWAYS derived from the private plan / locked row (never trusted from caller-supplied `ExternalAdmitPlan`), and `external_mark` is
       // written ONLY from the private plan (`prepareExternalRun`), never overwritten by public re-admission (`admitExternalRun`).
-      // (And never in this pass: profile.ts `EXTERNAL_MAY_ASK` — an errand an external Agent started would need its step, which is not built.)
-      const canAsk = EXTERNAL_MAY_ASK && (privatePlan !== undefined ? privatePlan.mayAsk && mayAsk(config, agent, place, state) : mayAsk(config, agent, place, state));
+      // (Behind profile.ts `EXTERNAL_MAY_ASK`, closed as shipped — `externalMayAsk` lifts it for tests: an errand an external Agent starts
+      // takes one round, the errands page D6, and never needs a step, which is not built.)
+      const canAsk = (this.deps.externalMayAsk ?? EXTERNAL_MAY_ASK) && (privatePlan !== undefined ? privatePlan.mayAsk && mayAsk(config, agent, place, state) : mayAsk(config, agent, place, state));
       if (privatePlan !== undefined) {
         await t.query("update agent_runs set prepared_by = $2, external_mark = $3, may_ask = $4 where id = $1", [run.id, preparer, privatePlan.mark, canAsk]);
       } else {

@@ -89,11 +89,18 @@ export function standingKind(s: ExternalStanding): StandingKind | null {
  * - another person's words under the owner's act (a released 留言, a schedule's tick, a 重试 of a stranger's run) while the standing is
  *   `key` (the window holds the key) → `key`: they are answered on the key, as the stranger's own call would have been;
  * - only the owner's own words (`ownersOwnWords`), or another person's while the window holds no key → `owner`: the login when the
- *   computer has one, else the key.
+ *   computer has one, else the key;
+ * - (the errands page D5, F4; slice B) a row of an errand ANOTHER owner is the other side of (`others`: `othersErrands`), on any turn
+ *   but its opening — a report, whoever's act it runs by (the owner's errand, a released 留言, a 重试) — carries that side's words: on an
+ *   Agent whose standing is `key` (the window holds the key) → `key`, strict. While the window holds no key it falls to the line
+ *   above (`owner`), as a released 留言 does: a `key` offer there would lapse unseen and the owner would read 「已发给」 for a day over
+ *   an errand he started himself (review B1, 2026-12-08). The opening carries its owner's instruction alone and stays the owner's own words. A launch
+ *   rule only: no row is redefined (`ownersOwnWords` and THE evaluator read the rows as before).
  */
-export function launchBillingOf(s: ExternalStanding, asks: readonly Ask[], ownerId: string): LaunchBilling {
+export function launchBillingOf(s: ExternalStanding, asks: readonly Ask[], ownerId: string, others: ReadonlySet<string>): LaunchBilling {
   if (asks.some((a) => a.kind === "key")) return "key";
   if (s.billing !== "key") return "subscription";
+  if (asks.some((a) => a.errand !== null && a.errand.step !== "opening" && others.has(a.errand.id)) && standingKind(s) === "key") return "key";
   if (asks.length > 0 && asks.every((a) => a.kind === "owner_test")) return s.billingSeen === "key" ? "key" : "owner";
   if (asks.some((a) => a.kind !== "owner_test" && !ownersOwnWords(a, ownerId)) && standingKind(s) === "key") return "key";
   return "owner";
@@ -139,8 +146,19 @@ export interface AskedRun {
 export const ownersOwnWords = (a: Ask, ownerId: string): boolean => a.caller.id === ownerId && a.caller.lane === "own" && (a.via === "human" || a.errand !== null);
 
 /**
+ * What the owner's act of starting an errand (`owner_errand`) covers of that errand (design §2.3's table: "the opening (and redraft); the
+ * one final report"; the errands page D5, D6, slice B) — and, for an errand of the owner's own Agent TO this one, its answers (D1: both
+ * sides are the owner's). Nothing else: a step, an extension and an interim would answer the other side's words by themselves (the
+ * multi-round step is slice C), and a late report carries what the other side said AFTER the thread settled — it waits as a 留言 its
+ * owner releases (`owner_release`, a row of another kind, which runs).
+ */
+export const errandActCovers = (e: ErrandTuple): boolean => e.step === "opening" || e.step === "answer" || (e.step === "report" && e.report === "final");
+
+/**
  * THE EVALUATOR — the one place that decides which of a run's rows may run now (`s`: the Agent's standing now):
  * - an owner's act (`owner_*`) always — in a reduced form (`owner_only`, `unconfined`) only the owner's own words (`ownersOwnWords`);
+ *   the act of starting an errand (`owner_errand`) only for what that act covers (`errandActCovers`: never a step, an extension, an
+ *   interim or a late report — those carry the other side's later words, which no act of the owner's asked for);
  * - a standing's row only while the standing NOW is the same kind it was written under (`standingKind`: key ≠ hosted ≠ subscription);
  * - everything else waits: it becomes a 留言 carrying its caller and its errand turn.
  * Whether the Agent can reply at all (bound) is `canReply`'s, asked before.
@@ -149,7 +167,9 @@ export function partition(run: AskedRun, s: ExternalStanding): { run: Ask[]; wai
   const now = standingKind(s);
   const out = { run: [] as Ask[], wait: [] as Ask[] };
   for (const a of run.asks) {
-    const runs = isStandingKind(a.kind) ? a.kind === now : s.form === "full" || ownersOwnWords(a, run.ownerId);
+    const runs = isStandingKind(a.kind)
+      ? a.kind === now
+      : (a.kind !== "owner_errand" || a.errand === null || errandActCovers(a.errand)) && (s.form === "full" || ownersOwnWords(a, run.ownerId));
     (runs ? out.run : out.wait).push(a);
   }
   return out;
@@ -163,6 +183,17 @@ export async function incomingErrands(q: Queryable, agentId: string, asks: reado
   const ids = [...new Set(asks.flatMap((a) => (a.errand === null ? [] : [a.errand.id])))];
   if (ids.length === 0) return new Set();
   const { rows } = await q.query<{ id: string }>("select id from errands where id = any($1::uuid[]) and target_id = $2", [ids, agentId]);
+  return new Set(rows.map((r) => r.id));
+}
+
+/**
+ * The errands among `asks`' that ANOTHER owner is a side of (the errands page D5, F4; `launchBillingOf`): a run of such an errand past
+ * its opening carries that owner's or their Agent's words. Nothing read for rows of no errand.
+ */
+export async function othersErrands(q: Queryable, ownerId: string, asks: readonly Ask[]): Promise<Set<string>> {
+  const ids = [...new Set(asks.flatMap((a) => (a.errand === null ? [] : [a.errand.id])))];
+  if (ids.length === 0) return new Set();
+  const { rows } = await q.query<{ id: string }>("select id from errands where id = any($1::uuid[]) and (owner_id <> $2 or target_owner_id is distinct from $2)", [ids, ownerId]);
   return new Set(rows.map((r) => r.id));
 }
 
