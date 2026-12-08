@@ -10,8 +10,8 @@ import type { Role } from "./permissions.ts";
  * (migration 091), one row per Better Auth session of the operators' instance, and decided on the database's clock:
  * - the original login: 12 hours (`OPERATOR_SESSION_SECONDS`), kept across every replacement of the session;
  * - the last deliberate activity: 30 minutes (`IDLE_SECONDS`); a request marked `BACKGROUND_HEADER` does not count;
- * - the last factor proof: a `money` or `stops-someone` command needs one made for its operation id within 5 minutes
- *   (`PROOF_SECONDS`), used once (`consumeProof`); a command never renews it.
+ * - the last factor proof: a `money` or `stops-someone` command needs one made for its operation id and exactly that command as asked
+ *   (migration 113's `proof_hash`) within 5 minutes (`PROOF_SECONDS`), used once (`consumeProof`); a command never renews it.
  * A session whose row says `enrolment_only` (a password alone, or a backup code) may only finish enrolment.
  */
 
@@ -35,17 +35,18 @@ export interface OperatorSession {
 
 /**
  * Writes the row of a new operator session. `loginAt` null: the original login is now (a sign-in); else the replaced session's (an
- * enrolment, a proof). `factor`: a code was proven by this sign-in (now is the last factor proof), for `operationId` when the admin app
- * named one; without it the session is enrolment-only.
+ * enrolment, a proof). `factor`: a code was proven by this sign-in (now is the last factor proof), for the one command `proof` names when
+ * the admin app named one (its operation id and `proofHash`); without a factor the session is enrolment-only.
  */
 export async function recordSession(
   q: Queryable,
-  s: { sessionId: string; operatorId: string; loginAt: Date | null; factor: boolean; operationId: string | null },
+  s: { sessionId: string; operatorId: string; loginAt: Date | null; factor: boolean; proof: { operationId: string; hash: string } | null },
 ): Promise<void> {
+  const proof = s.factor ? s.proof : null;
   await q.query(
-    `insert into public.operator_sessions (session_id, operator_id, login_at, activity_at, factor_at, proof_operation_id, enrolment_only)
-     values ($1, $2, coalesce($3::timestamptz, now()), now(), case when $4::boolean then now() end, case when $4::boolean then $5::uuid end, not $4::boolean)`,
-    [s.sessionId, s.operatorId, s.loginAt, s.factor, s.operationId],
+    `insert into public.operator_sessions (session_id, operator_id, login_at, activity_at, factor_at, proof_operation_id, proof_hash, enrolment_only)
+     values ($1, $2, coalesce($3::timestamptz, now()), now(), case when $4::boolean then now() end, $5::uuid, $6, not $4::boolean)`,
+    [s.sessionId, s.operatorId, s.loginAt, s.factor, proof?.operationId ?? null, proof?.hash ?? null],
   );
 }
 
@@ -118,14 +119,16 @@ export async function requireOperator(op: OperatorAuth, db: Queryable, req: Fast
 }
 
 /**
- * Uses the session's factor proof for `operationId`: true once, when the proof was made for that operation within `PROOF_SECONDS`; it is
- * spent then (a command never renews it, §2d). For the dispatcher (A3), inside the command's transaction.
+ * Uses the session's factor proof for `operationId` asked as `hash` (src/admin/operations.ts `proofHash`: the command, its input, reason
+ * and case): true once, when the proof was made for exactly that within `PROOF_SECONDS`; it is spent then (a command never renews it,
+ * §2d). For the dispatcher, inside the command's transaction (a refusal rolls the spend back with everything else: the proof stays good
+ * for what it was made for, and only for that).
  */
-export async function consumeProof(q: Queryable, sessionId: string, operationId: string): Promise<boolean> {
+export async function consumeProof(q: Queryable, sessionId: string, operationId: string, hash: string): Promise<boolean> {
   const { rowCount } = await q.query(
-    `update public.operator_sessions set proof_operation_id = null
-      where session_id = $1 and proof_operation_id = $2::uuid and factor_at > now() - make_interval(secs => $3)`,
-    [sessionId, operationId, PROOF_SECONDS],
+    `update public.operator_sessions set proof_operation_id = null, proof_hash = null
+      where session_id = $1 and proof_operation_id = $2::uuid and proof_hash = $3 and factor_at > now() - make_interval(secs => $4)`,
+    [sessionId, operationId, hash, PROOF_SECONDS],
   );
   return (rowCount ?? 0) === 1;
 }

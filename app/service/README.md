@@ -388,7 +388,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | --- | --- |
 | `POST /api/admin/auth/sign-in/email` `{email, password}` | Without an authenticator: an **enrolment-only** session. With one: `{twoFactorRedirect: true}` and a challenge cookie, no session |
 | `POST /api/admin/auth/two-factor/enable` `{password}` | Enrolment-only session only: `{totpURI, backupCodes}` — the 10 codes are shown this once, to be kept offline |
-| `POST /api/admin/auth/two-factor/verify-totp` `{code, operationId?}` | Finishes enrolment (the session is replaced, keeping its original login), or answers the sign-in's challenge with a new session; `operationId` binds this proof to one command (below) |
+| `POST /api/admin/auth/two-factor/verify-totp` `{code, proof?}` | Finishes enrolment (the session is replaced, keeping its original login), or answers the sign-in's challenge with a new session; `proof` `{operationId, command, input, reasonCategory, caseRef?}` binds this proof to that one command as it will be sent (below) |
 | `POST /api/admin/auth/two-factor/verify-backup-code` `{code}` | Lost phone: password + one backup code give an enrolment-only session and end every other session of the operator. The login still asks everyone for a code, so only this session can enrol the new authenticator; the old one and the other codes are void from that enrolment's start (`two-factor/enable`). Left unfinished, nothing has changed |
 | `POST /api/admin/auth/reset-password` `{token, newPassword}` | Uses a setup link (one hour, once): sets the password, ends every session, voids the authenticator and codes, and mails a notice |
 | `POST /api/admin/auth/sign-out` | Ends the session |
@@ -411,7 +411,10 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 - **Three clocks per session**, on the database's clock (`src/admin/sessions.ts`): the original login ends it after 12
   hours (kept across every replacement); 30 minutes without deliberate activity end it — a request with the header
   `x-admin-background` (the admin app's own refreshes) does not count; the last factor proof: a dangerous command needs a
-  password + code sign-in made for its operation id within 5 minutes, used once (`consumeProof`, for the dispatcher, A3).
+  password + code sign-in made for it within 5 minutes, used once (`consumeProof`, for the dispatcher, A3). A proof is
+  for ONE command as asked: its operation id and the SHA-256 of the command's name, input, reason and case as the
+  request carries them (`proofHash`, canonical JSON; migration 113's `proof_hash`). The same operation id with another
+  amount, person, reason or command finds no proof — also after a refusal rolled the operation's binding back.
   A proof is a fresh sign-in inside the dialog: it replaces the session and voids the old one.
 - **Recovery**: lost phone, above. The sole owner who lost everything: `operator:recover --email`, with the database owner
   credential — every session ends, the authenticator, backup codes and password are void, a new setup link and a notice
@@ -785,6 +788,11 @@ and the checkpoint mails first, then force it with `PGOPTIONS='-c app.admin_audi
 checkpoint, receipt and security-log row is then gone for good:
 `node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
 before 091.
+
+**Migration 113 (the back office's money: `113_admin_money.sql`).** It adds `operator_sessions.proof_hash`: a factor proof
+names the one command it is for (whole with `proof_operation_id`, or both absent; a proof pending at the deploy is
+forgotten and made again). Its Down drops the column — proofs not yet used are forgotten; no person's row changes
+(`tests/migration-113-admin-money.test.ts`). It must be undone before 112.
 
 **Migration 097 (a person card has one life: `097_person_card_one_life.sql`; docs/design/2026-12-08-person-card-one-life.md
 §8).** It comes after 093–096 of the lanes that merge before it. **Deploy it with the instance and its workers stopped**: it

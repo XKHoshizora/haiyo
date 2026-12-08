@@ -64,12 +64,21 @@ async function setupToken(db: Pick<Db, "query">, email: string): Promise<string>
   return new URL(link).searchParams.get("token")!;
 }
 
+/** What a proof is made for (the dialog's command, as it will send it): the operation id, the command, its input, reason and case. */
+export interface ProofFor {
+  operationId: string;
+  command: string;
+  input: Record<string, unknown>;
+  reasonCategory: string;
+  caseRef?: string;
+}
+
 export interface Owner {
   operatorId: string;
   b: Browser;
   uri: string;
-  /** A new password + code sign-in in `b`, bound to `operationId` when given (the dialog's proof for a dangerous command). */
-  prove(operationId?: string): Promise<Answer>;
+  /** A new password + code sign-in in `b`, bound to one command when given (the dialog's proof for a dangerous command). */
+  prove(proof?: ProofFor): Promise<Answer>;
 }
 
 /** Bootstrap, setup link, password, enrolment: a fully enrolled owner, signed in. */
@@ -82,10 +91,10 @@ export async function enrolledOwner(app: FastifyInstance, db: Pick<Db, "query">,
   expect(enabled.status).toBe(200);
   const uri: string = enabled.json.totpURI;
   expect((await b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(uri) })).status).toBe(200);
-  const prove = async (operationId?: string) => {
+  const prove = async (proof?: ProofFor) => {
     const first = await b.call("POST", "/api/admin/auth/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
     expect(first.json).toMatchObject({ twoFactorRedirect: true });
-    return b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(uri), ...(operationId ? { operationId } : {}) });
+    return b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(uri), ...(proof ? { proof } : {}) });
   };
   return { operatorId, b, uri, prove };
 }

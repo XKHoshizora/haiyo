@@ -8,7 +8,7 @@ import { clientIp } from "../limits.ts";
 import { AUDIT_ID, CASE_REF, REASON_CATEGORIES, logSecurity, reconcile, witness, writeAudit, type AuditLog, type AuditRow, type FieldValue } from "./audit.ts";
 import type { OperatorAuth } from "./auth.ts";
 import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
-import { bindOperation, inputHash, storeReceipt, type Receipt } from "./operations.ts";
+import { bindOperation, inputHash, proofHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
 import { CommandRefused, type Command, type CommandContext, type CommandResult, type Registry } from "./registry.ts";
 import { consumeProof, requireOperator, type OperatorSession } from "./sessions.ts";
@@ -25,7 +25,8 @@ export type { Command, CommandContext, CommandResult, Registry };
  *  2. ONE transaction: the session, its operator and the role read AGAIN (a session ended or a permission taken away since the request
  *     came in refuses here, before any receipt or effect); the operation id bound to operator + command + target + input hash (`bindOperation`) — a stored receipt is returned
  *     as it is (the permission was just rechecked), a mismatch refused —; for a `money` / `stops-someone` command the factor proof made for
- *     this operation id within 5 minutes, spent (`consumeProof`); the command's `run` on that transaction; its audit row; its receipt;
+ *     this operation id AND this command as asked (`proofHash`) within 5 minutes, spent (`consumeProof`); the command's `run` on that
+ *     transaction; its audit row; its receipt;
  *     its security-log row. The effect, the receipt and the audit row commit together, or not at all;
  *  3. after the commit: the audit row's log line (the witness), then the command's after-commit work.
  * A refusal at any step is an audit row with its code only (no target, no reason, no field) in a small transaction of its own, a
@@ -151,7 +152,11 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
         await logSecurity(t, { event: "command", code: "replayed", operatorId: s.operatorId, auditId: row.id, ip: meta.ip, userAgent: meta.userAgent });
         return { row, receipt: bound.receipt, replayed: true };
       }
-      if (command.danger !== "normal" && !(await consumeProof(t, s.sessionId, opId))) throw new CommandRefused(403, "proof_required");
+      // The proof made for THIS command as asked (name, input, reason, case — as the request carries them, the dialog's own), not for the
+      // operation id alone: under the same id another amount, person or command finds no proof, before or after a refusal.
+      if (command.danger !== "normal" && !(await consumeProof(t, s.sessionId, opId, proofHash(command.name, envelope.data.input, reasonCategory, caseRef)))) {
+        throw new CommandRefused(403, "proof_required");
+      }
       const out = await command.run(t, ctx, input);
       checkResult(command, out);
       const row = await writeAudit(t, { operationId: opId, actor: s.operatorId, role, command: command.name, outcome: "ok", targetIds: out.targetIds, reasonCategory, caseRef, fields: out.fields });
