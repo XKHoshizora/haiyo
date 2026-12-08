@@ -141,9 +141,13 @@ export const CONNECT_COPY = Object.freeze({
   keyRun: (vendor) => `要用 key：${STOP_WINDOW}，再在同一个文件夹里运行下面这一行。${keyAsked(vendor)}`,
   /** The same for an Agent whose computer is not running the line now (F9): nothing to stop — the line is run in a terminal. */
   keyStart: (vendor) => `在电脑上打开终端，进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），运行下面这一行。${keyAsked(vendor)}`,
-  /** The key the window holds was refused (D6), on the test step and on the 连接 card: no 重试 — the key is what to change. */
+  /**
+   * The key the window holds was refused (D6), on the test step and on the 连接 card: no 重试 — the key is what to change. The page does not
+   * know where that key came from (the window's ANTHROPIC_API_KEY, one typed, one saved) nor whether a saved one was deleted (review B6):
+   * the window does, and says how to change it there — so the owner is sent to it.
+   */
   keyRefused: (agent, vendor) =>
-    `${vendor} 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），别人找 ${agent} 会先给你留言。这台电脑上保存的 key 已删除。要换 key：${STOP_WINDOW}，再运行下面那一行，粘贴新的 key。`,
+    `${vendor} 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），别人找 ${agent} 会先给你留言。这个 key 从哪里来、这台电脑上还有没有保存，电脑上那个窗口里写着；要换 key，照那个窗口里写的做。`,
   /** K7: where the remembered key is, and how to remove it (the 连接 card of a key Agent). */
   keyKept: `用过的 API key ${KEPT_WHERE}。要删除这个 key，在电脑上那个文件夹里运行下面这一行：`,
   ownerOnlyLine: EXTERNAL_COPY.ownerOnly,

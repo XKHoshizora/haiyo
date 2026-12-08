@@ -63,6 +63,8 @@ const SAY = {
   keySaved: (where: string) => `这个 API key 回复成功了，已经${where}。下次运行这一行不用再粘贴；要删除它，把这一行里的 --key 换成 --forget-key 运行一次。`,
   keyNotKept: "这台电脑上没有能加密保存 key 的地方，所以没有保存它；下次运行这一行还要再粘贴一次。",
   keyForgotten: "已删除这台电脑上为这个 Haiyo 保存的 API key。以后要用 key，运行带 --key 的那一行，再粘贴一次。",
+  /** (Review B6) Nothing was saved for this Haiyo: nothing deleted. */
+  keyNoneToForget: "这台电脑上没有为这个 Haiyo 保存 API key，不用删除。以后要用 key，运行带 --key 的那一行，再粘贴一次。",
   /** (EXTK-K3) The store did not delete it (a locked keychain, no permission): never 「已删除」. */
   keyNotForgotten: "没能删除这台电脑上为这个 Haiyo 保存的 API key（系统钥匙串可能锁着，或没有权限）。请解锁或处理好权限后，再运行一次这一行。",
   /** (EXTK-K3) A typed key that answered, after its site's key was deleted in another window since this one started: not saved. */
@@ -163,8 +165,9 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   // (K7) Forgetting the remembered key is all this line does.
   if (args.forgetKey === true) {
     if (args.key === true || args.pair === true) return io.print(SAY.usage), 2;
-    // (EXTK-K3) Said as it went: a store that did not delete it is never 「已删除」.
-    return io.apiKeys.forget(site) ? (io.print(SAY.keyForgotten), 0) : (io.print(SAY.keyNotForgotten), 1);
+    // (EXTK-K3, review B6) Said as it went: 「已删除」 only for a key really deleted.
+    const done = io.apiKeys.forget(site);
+    return done === "failed" ? (io.print(SAY.keyNotForgotten), 1) : (io.print(done === "deleted" ? SAY.keyForgotten : SAY.keyNoneToForget), 0);
   }
   // An explicit model that is not a model name is refused, never replaced: another model is another price (review #33).
   if (args.model !== undefined && !MODEL.test(args.model)) return io.print(SAY.badModel), 2;
@@ -221,7 +224,7 @@ const ON_LINE = {
   revoked: "这台电脑和 Haiyo 的连接已经失效（可能在网页上断开了，或连接到了别处）。要再连接，请在 Haiyo 上重新点「连接 Agent」。",
   tooOld: "这个 haiyo-connect 版本太旧了，请换成新版本再运行。",
   selfCheck: "Claude Code 的启动检查没有通过，这次没有回复，消息也没有交给 Claude Code。请确认 Claude Code 是正常安装的版本。",
-  /** A refused key (D6) this computer remembered — deleted now (EXTK-K2: only one that WAS the refused key). */
+  /** A refused key (D6) this computer remembered — deleted now (EXTK-K2: only one that WAS the refused key; review B6: only when it really was). */
   keyRefused:
     "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的 key 已删除。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。",
   /** (EXTK-K2) The refused key was the window's own ANTHROPIC_API_KEY: nothing this computer remembers is touched. */
@@ -230,6 +233,9 @@ const ON_LINE = {
   /** (EXTK-K2) A typed key not saved yet: nothing of it is on this computer. */
   keyRefusedUnsaved:
     "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这个 key 没有保存在这台电脑上。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。",
+  /** (Review B6) The refused key was the one remembered, but it was no longer saved here (another window deleted it): never 「已删除」. */
+  keyRefusedGone:
+    "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上已经没有保存这个 key 了。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。",
   /** (EXTK-K3) The refused, remembered key could not be deleted (a locked keychain): never 「已删除」. */
   keyRefusedKept:
     "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的这个 key 没能删除（系统钥匙串可能锁着）。要换 key：在这个窗口里按 Ctrl+C 停下，把那一行里的 --key 换成 --forget-key 运行一次，再运行带 --key 的那一行，粘贴新的 key。",
@@ -286,8 +292,9 @@ export function keyKeeper(o: { site: string; apiKeys: ApiKeyStore; key: string |
       } else if (e.type === "run_failed" && e.code === "key_refused") {
         pending = null;
         if (!rememberedIsMine) return o.print(o.from === "env" ? ON_LINE.keyRefusedEnv : ON_LINE.keyRefusedUnsaved);
-        rememberedIsMine = !o.apiKeys.forget(o.site);
-        o.print(rememberedIsMine ? ON_LINE.keyRefusedKept : ON_LINE.keyRefused);
+        const done = o.apiKeys.forget(o.site);
+        rememberedIsMine = done === "failed";
+        o.print(done === "failed" ? ON_LINE.keyRefusedKept : done === "deleted" ? ON_LINE.keyRefused : ON_LINE.keyRefusedGone);
       }
     },
     lastConnectionGone(): void {

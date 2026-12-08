@@ -539,8 +539,11 @@ describe("my external Agent's page", () => {
     // Its window runs (online): the line says how to stop it, in the same words as the notice (F9).
     expect(card.textContent).toContain(CONNECT_COPY.keyRun("Anthropic"));
     const stop = "在电脑上运行那一行的窗口里按 Ctrl+C 停下";
-    expect(CONNECT_COPY.keyRefused("小助手", "Anthropic")).toContain(stop);
     expect(CONNECT_COPY.keyRun("Anthropic")).toContain(stop);
+    // (Review B6) The page cannot know where the refused key came from or whether a saved one was deleted: it never says 「已删除」, and
+    // sends the owner to the window, which says both and how to change the key.
+    expect(CONNECT_COPY.keyRefused("小助手", "Anthropic")).not.toContain("已删除");
+    expect(CONNECT_COPY.keyRefused("小助手", "Anthropic")).toContain("电脑上那个窗口里");
     expect(card.querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND());
     expect(CONNECT_KEY_COMMAND()).toBe(`${CONNECT_RESTART_COMMAND()} --key`);
     expect(card.textContent).not.toContain("它");

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
-import type { ApiKeyStore } from "../src/apikey.ts";
+import type { ApiKeyStore, ForgetOutcome } from "../src/apikey.ts";
 import { beginWindow, keyKeeper, main, type MainIo } from "../src/main.ts";
 import type { Hidden } from "../src/secret.ts";
 import { KeyNotPrivate, type KeyStore, type StoredKey } from "../src/protocol/key.ts";
@@ -68,11 +68,10 @@ class MemoryApiKeys implements ApiKeyStore {
     this.kept.set(site, key);
     return true;
   }
-  forget(site: string): boolean {
+  forget(site: string): ForgetOutcome {
     this.forgotAt.set(site, Date.now());
-    if (this.forgetFails) return false;
-    this.kept.delete(site);
-    return true;
+    if (this.forgetFails) return "failed";
+    return this.kept.delete(site) ? "deleted" : "absent";
   }
   forgotSince(site: string, at: number): boolean {
     return (this.forgotAt.get(site) ?? -Infinity) >= at;
@@ -407,6 +406,20 @@ describe("haiyo-connect", () => {
     const remembered = refused("remembered");
     assert.equal(remembered.store.kept.size, 0);
     assert.match(remembered.line, /已删除/);
+    // (Review B6) The remembered key was already gone when it was refused (another window deleted it): never 「已删除」 — what is true, and the next step.
+    const store = new MemoryApiKeys();
+    const said: string[] = [];
+    keyKeeper({ site, apiKeys: store, key: REMEMBERED, from: "remembered", print: (l) => said.push(l) }).onEvent({ type: "run_failed", offerId: "o1", code: "key_refused" });
+    assert.doesNotMatch(said.at(-1)!, /已删除/);
+    assert.match(said.at(-1)!, /没有保存/);
+    assert.match(said.at(-1)!, /Ctrl\+C/);
+  });
+
+  it("review B6 — --forget-key with nothing saved says so, never 「已删除」", async () => {
+    const t = io();
+    assert.equal(await main(["--site", "https://haiyo.org", "--forget-key"], t.value), 0);
+    assert.doesNotMatch(t.printed.at(-1)!, /已删除/);
+    assert.match(t.printed.at(-1)!, /没有/);
   });
 
   it("EXTK-K3 — a delete the store could not do is said so (never 「已删除」); a typed key is not saved after its site's key was forgotten elsewhere since this window started", async () => {

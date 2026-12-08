@@ -508,6 +508,8 @@ describe("Claude Code on its owner's API key (key billing, once the site offers 
     await until(() => expect(within(page()).getByRole("button", { name: "知道了" })).toBeTruthy());
     press("知道了");
     await until(() => expect(text()).toContain(CONNECT_COPY.keyRefused("代码助手", "Anthropic")));
+    // (Review B6) Never 「已删除」: the page does not know; the window says it.
+    expect(text()).not.toContain("已删除");
     expect(within(page()).queryByRole("button", { name: "重试" })).toBeNull();
     expect(page().querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND());
     expect(text()).not.toContain("key_refused");

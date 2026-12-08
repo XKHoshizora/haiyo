@@ -139,15 +139,31 @@ describe("DPAPI for this account (Windows)", () => {
 });
 
 describe("forgetting, said as it went (EXTK-K3)", () => {
-  it("the keychain: done when the helper says so; macOS's 'not found' (44) is nothing to delete; a locked keychain's refusal is not done", () => {
+  it("the keychain: deleted when the helper says so; macOS's 'not found' (44) is nothing there (review B6: never said deleted); a locked keychain's refusal is not done", () => {
     const marks = tempDir("hy-marks-");
     dirs.push(marks);
     const answer = (status: number): CommandRunner => () => ({ ok: status === 0, stdout: "", status });
-    assert.equal(new KeychainApiKeys("darwin", answer(0), marks).forget(SITE), true);
-    assert.equal(new KeychainApiKeys("darwin", answer(44), marks).forget(SITE), true);
-    assert.equal(new KeychainApiKeys("darwin", answer(36), marks).forget(SITE), false);
-    assert.equal(new KeychainApiKeys("linux", answer(0), marks).forget(SITE), true);
-    assert.equal(new KeychainApiKeys("linux", answer(1), marks).forget(SITE), false);
+    assert.equal(new KeychainApiKeys("darwin", answer(0), marks).forget(SITE), "deleted");
+    assert.equal(new KeychainApiKeys("darwin", answer(44), marks).forget(SITE), "absent");
+    assert.equal(new KeychainApiKeys("darwin", answer(36), marks).forget(SITE), "failed");
+    // secret-tool's `clear` says 0 whether or not there was an entry: whether there was one is asked first (`lookup`).
+    const linux = (found: boolean, clears: boolean): CommandRunner => (_cmd, args) =>
+      args[0] === "lookup" ? { ok: found, stdout: found ? "x" : "", status: found ? 0 : 1 } : { ok: clears, stdout: "", status: clears ? 0 : 1 };
+    assert.equal(new KeychainApiKeys("linux", linux(true, true), marks).forget(SITE), "deleted");
+    assert.equal(new KeychainApiKeys("linux", linux(false, true), marks).forget(SITE), "absent");
+    assert.equal(new KeychainApiKeys("linux", linux(true, false), marks).forget(SITE), "failed");
+    assert.equal(NO_API_KEYS.forget(SITE), "absent");
+  });
+
+  it("DPAPI: a blob removed is deleted; none there is nothing there (review B6)", () => {
+    const dir = join(tempDir("hy-apikey-"), "haiyo-connect");
+    const marks = tempDir("hy-marks-");
+    dirs.push(dir, marks);
+    const store = new DpapiApiKeys(dir, windows().run, marks);
+    assert.equal(store.forget(SITE), "absent");
+    assert.equal(store.save(SITE, KEY), true);
+    assert.equal(store.forget(SITE), "deleted");
+    assert.equal(store.forget(SITE), "absent");
   });
 
   it("every forget is noted for the other windows of this computer: a window started before it reads it, one started after does not; another site's is not this one's", () => {
@@ -157,7 +173,7 @@ describe("forgetting, said as it went (EXTK-K3)", () => {
     const before = Date.now();
     const store = new DpapiApiKeys(dir, windows().run, marks);
     assert.equal(store.forgotSince(SITE, before), false);
-    assert.equal(store.forget(SITE), true);
+    assert.equal(store.forget(SITE), "absent");
     assert.equal(store.forgotSince(SITE, before), true);
     assert.equal(store.forgotSince(SITE, Date.now() + 1_000), false);
     assert.equal(store.forgotSince("https://other.test", before), false);
@@ -191,7 +207,7 @@ describe("the store is built at its first use (review K-5)", () => {
     const kept = new Map<string, string>();
     const lazy = lazyApiKeys(() => {
       built += 1;
-      return { where: "somewhere", load: (s) => kept.get(s) ?? null, save: (s, k) => (kept.set(s, k), true), forget: (s) => (kept.delete(s), true), forgotSince: () => false };
+      return { where: "somewhere", load: (s) => kept.get(s) ?? null, save: (s, k) => (kept.set(s, k), true), forget: (s) => (kept.delete(s) ? "deleted" : "absent"), forgotSince: () => false };
     });
     assert.equal(built, 0);
     assert.equal(lazy.load("https://haiyo.org"), null);
