@@ -6,6 +6,7 @@ import {
   DRAWING_LINE,
   PICTURE_BOX_AFTER_MS,
   PICTURE_FAILED_LINE,
+  PICTURE_SETTLE_MS,
   PICTURE_USUAL_MS,
   PICTURE_WATCHED_MS,
   SITE_PICTURE,
@@ -96,6 +97,13 @@ describe("what the stylesheet says", () => {
   it("an arriving picture is hidden under the loader until it has developed (the loader's last frame is the picture)", () => {
     expect(rulesFor(rules, ".attachment-image[data-arrival] img", null)[0].decl.opacity).toBe("0");
     expect(rulesFor(rules, ".attachment-image[data-arrival]", null)[0].decl.position).toBe("relative");
+    // The engine chooses each picture's shape: the box eases to it (the stylesheet's moment is the code's), the loader's frame filling
+    // the box at every frame of that; at once under reduced motion.
+    expect(rulesFor(rules, ":root", null).map((r) => r.decl["--picture-settle"]).filter(Boolean)).toEqual([`${PICTURE_SETTLE_MS}ms`]);
+    expect(rulesFor(rules, ".attachment-image[data-arrival]", null)[0].decl.transition.startsWith("width var(--picture-settle)")).toBe(true);
+    expect(rulesFor(rules, ".attachment-image[data-arrival] .image-open", null)[0].decl.transition.startsWith("aspect-ratio var(--picture-settle)")).toBe(true);
+    expect(rulesFor(rules, ".attachment-image[data-arrival] .image-open", "(prefers-reduced-motion: reduce)")[0].decl.transition).toBe("none");
+    expect(rulesFor(rules, ".picture-loader .ail-frame", null)[0].decl["aspect-ratio"]).toBe("auto");
   });
 
   it("the status line is drawn in the page's colours: its words the muted text, the sheen the page's purple", () => {

@@ -5,11 +5,14 @@ import { thumbMaxWidth, thumbSize } from "./thumbSize.js";
 /**
  * The picture's size as the service asks for it by default (service config.ts `IMAGES.model.size`, 1024x1024): the waiting box's shape
  * when the site does not say its size (an older service). The site says it (`GET /api/models` `pictureSize`: the size every picture is
- * asked for, the site's and never the model's), and the box takes that shape from its first frame — so the picture that lands in it
- * moves nothing. A picture whose own shape differs anyway (the size changed meanwhile, another engine) takes its own shape once it is
- * decoded, as any picture.
+ * asked for), and the box takes that shape from its first frame. An engine may still answer with a size of its own choosing, one picture
+ * landscape and the next portrait (measured on the acceptance site, 2026-12-08: asked 1024x1024, sent 1536x1024 then 1199x1312), so the
+ * picture's shape is known only once it is decoded: the box then eases to it (PICTURE_SETTLE_MS) while the picture develops.
  */
 export const SITE_PICTURE = Object.freeze({ width: 1024, height: 1024 });
+
+/** How long the box takes to ease from the waiting shape to the picture's own, in ms (styles.css `--picture-settle` says the same). */
+export const PICTURE_SETTLE_MS = 320;
 
 /**
  * The waiting box (whole px) in a window `viewportWidth` wide: the box of a picture of the site's size (`picture`; SITE_PICTURE when it is

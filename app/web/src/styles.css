@@ -837,10 +837,17 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
    ends without a picture leaves the box as the failed card (the loader's failed state), for good. The loader keeps to reduced motion by
    itself (a still cloud, the picture at once, the failed state at once). */
 .picture-frame { position: relative; display: block; width: 100%; }
-.attachment-image[data-arrival] { position: relative; }
+.attachment-image[data-arrival] { position: relative; transition: width var(--picture-settle) cubic-bezier(0.3, 0, 0.2, 1); }
 .attachment-image[data-arrival] img { opacity: 0; }
+/* The engine chooses each picture's shape, known only once it is decoded: the box eases from the waiting shape to the picture's own
+   (ui/pictureTiming.js PICTURE_SETTLE_MS, the same figure) while the loader develops it; at once under reduced motion. The loader's
+   frame fills its box rather than keeping a ratio of its own, so it is the box's shape at every frame of that. */
+:root { --picture-settle: 320ms; }
+.attachment-image[data-arrival] .image-open { transition: aspect-ratio var(--picture-settle) cubic-bezier(0.3, 0, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { .attachment-image[data-arrival], .attachment-image[data-arrival] .image-open { transition: none; } }
 .picture-loader { position: absolute; inset: 0; pointer-events: none; }
-.picture-loader .ail-frame { border-radius: 0; }
+.picture-loader > div, .picture-loader .ail { height: 100%; }
+.picture-loader .ail-frame { flex: 1 1 auto; min-height: 0; aspect-ratio: auto; border-radius: 0; }
 /* The owner's card whose 重新生成 may not be pressed now (its reply not stored yet, or the vendor refused it): no button shown. */
 .picture-loader[data-retry="off"] .ail-retry { display: none; }
 /* The failure page the owner chose (`glyph`: the dots gather into a circular arrow, its middle at 43 % of the frame): with no header

@@ -11,7 +11,8 @@ import { Avatar, Btn, ExternalMark, Tag, TextLink } from "../ui/primitives.jsx";
 import { MentionText } from "../ui/MentionText.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
 import { FileCard } from "../ui/FileCard.jsx";
-import { useGrowOnSize } from "../ui/useGrowOnSize.js";
+import { useGrowDuring, useGrowOnSize } from "../ui/useGrowOnSize.js";
+import { PICTURE_SETTLE_MS } from "../ui/pictureTiming.js";
 import { thumbMaxWidth, thumbSize } from "../ui/thumbSize.js";
 import { PictureWaitBox, usePictureArrival } from "../ui/PictureWait.jsx";
 import { PictureLoader } from "../ui/AiImageLoader.jsx";
@@ -86,8 +87,9 @@ function UnavailableCard({ name }) {
  * width and height, so the box is reserved from the picture's natural size as soon as it is known (at once for a cached one);
  * until then the placeholder (3:2, styles.css) holds the place. What opens it: ui/tapOpen.js. An Agent's picture whose waiting
  * box the reader just watched (`arrives`: that drawing's key, read when it is first shown; ui/PictureWait.jsx `usePictureArrival`)
- * holds that box's place and shape, the drawing's loader over it (ui/AiImageLoader.jsx), until it is decoded; then its own box, where
- * the loader develops it — and then the picture itself shows, as any other.
+ * holds that box's place and shape, the drawing's loader over it (ui/AiImageLoader.jsx), until it is decoded; then the box eases to
+ * its own shape (the engine chooses each picture's; styles.css `[data-arrival]`) while the loader, filling the box, develops it — and
+ * then the picture itself shows, as any other.
  */
 function ImageBody({ msg, arrives = null }) {
   const [broken, setBroken] = useState(false);
@@ -106,6 +108,8 @@ function ImageBody({ msg, arrives = null }) {
   }, [msg.src]);
   // (The box is its final size now: a list that was at its newest message stays there; scrolled up, nothing moves.)
   useGrowOnSize(frame?.width, frame?.height);
+  // (A drawn picture's box eases from the waiting shape to its own while it develops: the list follows it all the way.)
+  useGrowDuring(arrival.phase === "revealing", PICTURE_SETTLE_MS + 80);
   if (broken) return <UnavailableCard name={msg.text} />;
   return (
     <figure className="attachment-image" data-sized={box ? "" : undefined} data-arrival={arrival.phase ?? undefined} style={frame ? { width: frame.width } : undefined}>

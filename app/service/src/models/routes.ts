@@ -49,8 +49,8 @@ const modelsResponse = z.object({
   pictureModel: z.string().optional(),
   pictureVendor: z.string().optional(),
   /**
-   * With it: the size every picture is asked for (`IMAGES` model `size`: the site's, never the model's choice), in pixels — the shape the
-   * page gives a picture's waiting box from its first frame, so the picture that lands in it moves nothing.
+   * With it: the size every picture is asked for (`IMAGES` model `size`), in pixels — the shape the page gives a picture's waiting box
+   * from its first frame. An engine may answer with another size (the page eases the box to the picture's own once it has it).
    */
   pictureSize: z.object({ width: z.number(), height: z.number() }).optional(),
   memoryCatchUp: z.object({ days: z.number(), lines: z.number() }),
