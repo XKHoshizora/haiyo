@@ -9,8 +9,10 @@ import { installStaleChunkReload } from "./staleChunk.js";
 import { startShell } from "./shell/bridge.js";
 import { startKbdFlags } from "./ui/kbdFlags.js";
 import { startKbdDebug } from "./ui/kbdDebug.js";
+import { startTheme } from "./ui/theme.js";
 
 installStaleChunkReload();
+startTheme(); // (外观: what public/theme.js applied before the first paint, kept and followed from here on.)
 startShell(); // (The iOS app's shell, when this page is in it: `hello` and its events. Nothing in a browser.)
 // The composer's keyboard mode (from what the page runs in; inside the shell set again when its `hello` says the build) and the developer flags
 // (`?kbd=3|0|plain|auto`, `?kbdebug=1`; stored per device), before the first render.
