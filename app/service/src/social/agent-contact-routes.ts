@@ -188,7 +188,7 @@ export function registerAgentContactRoutes(app: FastifyInstance): void {
       const ended = await db.tx((t) => setBar(t, me.id, other, "stop", app.deps.built, personEndingsOn(app.deps.config)));
       await announceEnded(app.agentPort, ended);
       errandsEnded(ended.errands);
-      await announceBar(req, me.id, other, ended.ended > 0);
+      await announceBar(req, me.id, other, ended.ended > 0 || (ended.friends ?? 0) > 0);
       return { ok: true as const, ended: ended.ended };
     },
   );

@@ -151,17 +151,18 @@ describe("the address rate limits count", () => {
   it("is what the sign-in limiter in front of Better Auth counts too", async () => {
     await variant({ clientIpHeader: "x-real-ip" }, async (target) => {
       const a = await signUp(target, "ip_signin");
+      // (The right password: wrong ones would also lock the account itself, from any address — tests/sign-in-lock.test.ts.)
       const attempt = (ip: string) =>
         target.inject({
           method: "POST",
           url: "/api/auth/sign-in/email",
           remoteAddress: "10.0.0.1",
           headers: { "x-real-ip": ip },
-          payload: { email: a.email, password: "not the password" },
+          payload: { email: a.email, password: a.password },
         });
-      for (let i = 0; i < 10; i++) expect((await attempt("203.0.113.7")).statusCode).toBe(401);
+      for (let i = 0; i < 10; i++) expect((await attempt("203.0.113.7")).statusCode).toBe(200);
       expect((await attempt("203.0.113.7")).statusCode).toBe(429);
-      expect((await attempt("203.0.113.8")).statusCode).toBe(401);
+      expect((await attempt("203.0.113.8")).statusCode).toBe(200);
     });
   });
 });

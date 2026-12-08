@@ -101,7 +101,7 @@ function rig(built: Built, o: { limits?: Limits; gateway?: ScriptedGateway; befo
   const port = createAgentPort({ db, config: c, blobs, realtime: app.realtime, conversations, reads, log, errands, built, toolbox, judge: scriptedJudge().answer(() => ({ "reveals_*": 0.1 })) });
   const models = o.before ? withBefore(gateway, o.before) : gateway;
   const worker = createAgentWorker({ port, models, runTimeoutMs: c.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: c.tools });
-  return { worker, gateway, queries, lines };
+  return { worker, gateway, queries, lines, config: c };
 }
 
 const say = (s: string, who: string, text: string, txn: string) =>
@@ -369,9 +369,11 @@ describe("R6 fix round 1 (the task review's BLOCK findings)", () => {
     await dropQueued(e.errand.id);
   });
 
+  // (Hardening, I3 step 4 review: with the switch already off the answer is refused at its admission — no call at all,
+  // tests/errands-cross-switch.test.ts; here it is switched off once the answer was admitted, before its search.)
   test("finding 5: ERRANDS.crossOwner off for a cross-owner thread refuses the search (errand), nothing counted", async () => {
     const e = await answerDue("crossoff");
-    const r = rig(LIFTED, { crossOwner: false });
+    const r: ReturnType<typeof rig> = rig(LIFTED, { before: async () => void (r.config.errands = { ...r.config.errands, crossOwner: false }) });
     r.gateway.callTools(search("明天北京天气预报")).reply("周六可以。");
     await r.worker.runOnce();
     expect(r.queries).toEqual([]);

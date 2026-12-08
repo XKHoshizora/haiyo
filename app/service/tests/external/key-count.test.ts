@@ -136,32 +136,34 @@ describe("the site's conversion (one point is $0.001 of list price) and a key ru
 });
 
 describe("who may pay for a run (launchBillingOf, D2)", () => {
+  /** No errand another owner is a side of (authority.ts `othersErrands`): these rows serve none. */
+  const NONE: ReadonlySet<string> = new Set();
   const standing = (over: Partial<ExternalStanding> = {}): ExternalStanding => ({ hosted: false, billing: "key", billingSeen: "key", form: "full", bound: true, ...over });
   const ask = (kind: Ask["kind"]): Ask => ({ seq: 1, rev: null, kind, authorisedBy: kind === "key" ? null : "o", caller: { id: "o", lane: "own" }, via: "human", errand: null });
 
   it("another person's words (a key row) → only the key, whatever else the run carries", () => {
-    expect(launchBillingOf(standing(), [ask("key")], "o")).toBe("key");
-    expect(launchBillingOf(standing(), [ask("owner_message"), ask("key")], "o")).toBe("key");
+    expect(launchBillingOf(standing(), [ask("key")], "o", NONE)).toBe("key");
+    expect(launchBillingOf(standing(), [ask("owner_message"), ask("key")], "o", NONE)).toBe("key");
   });
 
   it("an Agent on a subscription → only the login", () => {
-    expect(launchBillingOf(standing({ billing: "subscription", billingSeen: "subscription" }), [ask("owner_message")], "o")).toBe("subscription");
-    expect(launchBillingOf(standing({ billing: "subscription", billingSeen: "unknown" }), [ask("owner_release")], "o")).toBe("subscription");
+    expect(launchBillingOf(standing({ billing: "subscription", billingSeen: "subscription" }), [ask("owner_message")], "o", NONE)).toBe("subscription");
+    expect(launchBillingOf(standing({ billing: "subscription", billingSeen: "unknown" }), [ask("owner_release")], "o", NONE)).toBe("subscription");
   });
 
   it("another person's words under the owner's act (a released 留言, a schedule, a 重试) while the window holds the key → the key; without the key → owner (F6)", () => {
     const stranger = (kind: Ask["kind"]): Ask => ({ ...ask(kind), caller: { id: "v", lane: "others" } });
     for (const k of ["owner_release", "owner_schedule", "owner_retry"] as const) {
-      expect(launchBillingOf(standing(), [stranger(k)], "o")).toBe("key");
-      expect(launchBillingOf(standing(), [ask("owner_message"), stranger(k)], "o")).toBe("key");
-      expect(launchBillingOf(standing({ billingSeen: "subscription" }), [stranger(k)], "o")).toBe("owner");
+      expect(launchBillingOf(standing(), [stranger(k)], "o", NONE)).toBe("key");
+      expect(launchBillingOf(standing(), [ask("owner_message"), stranger(k)], "o", NONE)).toBe("key");
+      expect(launchBillingOf(standing({ billingSeen: "subscription" }), [stranger(k)], "o", NONE)).toBe("owner");
     }
   });
 
   it("a key Agent's run of its owner's own acts → the login first (`owner`); its connection check while the key is seen → the key it tests", () => {
-    for (const k of ["owner_message", "owner_release", "owner_retry", "owner_schedule"] as const) expect(launchBillingOf(standing(), [ask(k)], "o")).toBe("owner");
-    expect(launchBillingOf(standing(), [ask("owner_test")], "o")).toBe("key");
-    expect(launchBillingOf(standing({ billingSeen: "subscription" }), [ask("owner_test")], "o")).toBe("owner");
-    expect(launchBillingOf(standing({ billingSeen: "unknown" }), [ask("owner_test")], "o")).toBe("owner");
+    for (const k of ["owner_message", "owner_release", "owner_retry", "owner_schedule"] as const) expect(launchBillingOf(standing(), [ask(k)], "o", NONE)).toBe("owner");
+    expect(launchBillingOf(standing(), [ask("owner_test")], "o", NONE)).toBe("key");
+    expect(launchBillingOf(standing({ billingSeen: "subscription" }), [ask("owner_test")], "o", NONE)).toBe("owner");
+    expect(launchBillingOf(standing({ billingSeen: "unknown" }), [ask("owner_test")], "o", NONE)).toBe("owner");
   });
 });

@@ -5,7 +5,7 @@ import { signUp, type Actor } from "../helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
 import { useApp } from "../helpers/harness.ts";
-import { lastMigration, undoAfter } from "../helpers/migrations.ts";
+import { lastMigration, migrationsAfter } from "../helpers/migrations.ts";
 
 /**
  * External Agents, task S1: migration 103 (design 2026-12-01 revision 4, §2.1 Records) — `agents.producer`, the run's frozen producer,
@@ -168,17 +168,7 @@ describe("103: the external Agents' records", () => {
     const offeredOwned = (await offeredOwner(url)).length === 1 && (await offeredOwner(url))[0]!.owner === OFFERED_OWNER;
     try {
       // The hub's (104), disclosures' (105) runs' processor (106), pairing claims (107) and failed checks (108) come after 103: taken back first.
-      await undoAfter(url, "112_picture_redraw");
-      await undoMigration(url, "112_picture_redraw", sure);
-      await undoMigration(url, "111_external_key_billing", sure);
-      await undoMigration(url, "110_external_claude_full", sure);
-      await undoMigration(url, "109_look_descriptions_rewritten", sure);
-      await undoMigration(url, "108_external_check_failed", sure);
-      await undoMigration(url, "107_external_pairing_claims", sure);
-      await undoMigration(url, "106_external_run_processor", sure);
-      await undoMigration(url, "105_external_disclosures", sure);
-      await undoMigration(url, "104_external_hub", sure);
-      await undoMigration(url, "103_external_agents", sure);
+      for (const name of [...migrationsAfter("103_external_agents").reverse(), "103_external_agents"]) await undoMigration(url, name, sure);
       expect(await last()).toBe("102_external_billing");
       expect([
         await exists("external_connections"),
@@ -227,33 +217,13 @@ describe("103 from zero: offered_at is 103's only when 103 added it (fix round 1
     try {
       await runMigrations(at, { quiet: true });
       expect(await offeredOwner(at)).toEqual([{ owner: OFFERED_OWNER }]);
-      await undoAfter(at, "112_picture_redraw");
-      await undoMigration(at, "112_picture_redraw", sure);
-      await undoMigration(at, "111_external_key_billing", sure);
-      await undoMigration(at, "110_external_claude_full", sure);
-      await undoMigration(at, "109_look_descriptions_rewritten", sure);
-      await undoMigration(at, "108_external_check_failed", sure);
-      await undoMigration(at, "107_external_pairing_claims", sure);
-      await undoMigration(at, "106_external_run_processor", sure);
-      await undoMigration(at, "105_external_disclosures", sure);
-      await undoMigration(at, "104_external_hub", sure);
-      await undoMigration(at, "103_external_agents", sure);
+      for (const name of [...migrationsAfter("103_external_agents").reverse(), "103_external_agents"]) await undoMigration(at, name, sure);
       expect(await offeredOwner(at)).toEqual([]);
       // An `offered_at` made before 103 (S3's and S4's tests add it `if not exists`): 103 keeps it, records nothing, and its Down leaves it.
       await on(at, "alter table agent_runs add column offered_at timestamptz");
       await runMigrations(at, { quiet: true });
       expect(await offeredOwner(at)).toEqual([{ owner: null }]);
-      await undoAfter(at, "112_picture_redraw");
-      await undoMigration(at, "112_picture_redraw", sure);
-      await undoMigration(at, "111_external_key_billing", sure);
-      await undoMigration(at, "110_external_claude_full", sure);
-      await undoMigration(at, "109_look_descriptions_rewritten", sure);
-      await undoMigration(at, "108_external_check_failed", sure);
-      await undoMigration(at, "107_external_pairing_claims", sure);
-      await undoMigration(at, "106_external_run_processor", sure);
-      await undoMigration(at, "105_external_disclosures", sure);
-      await undoMigration(at, "104_external_hub", sure);
-      await undoMigration(at, "103_external_agents", sure);
+      for (const name of [...migrationsAfter("103_external_agents").reverse(), "103_external_agents"]) await undoMigration(at, name, sure);
       expect(await offeredOwner(at)).toEqual([{ owner: null }]);
       await on(at, "alter table agent_runs drop column offered_at");
       await runMigrations(at, { quiet: true });

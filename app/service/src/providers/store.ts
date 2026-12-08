@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { lockAccount } from "../accounts/store.ts";
 import { PROTOCOLS, type Protocol } from "../config.ts";
@@ -6,7 +6,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound, type ErrorDetails } from "../errors.ts";
 import { forgetProviderRatios } from "../metering/tokens.ts";
 import { userText } from "../schemas.ts";
-import { openKey, sealKey } from "./crypto.ts";
+import { KeyUnreadableError, openKey, sealKey } from "./crypto.ts";
 import { modelLevels, type ModelLevel } from "./levels.ts";
 import {
   effectiveBaseUrl,
@@ -494,8 +494,9 @@ export async function updateProvider(t: Tx, ownerId: string, id: string, patch: 
  * reasoning, `defaultContextTokens`, nothing said of tools), keeping every model already there with its flags — `tools`
  * too —, up to `MAX_MODELS`. With `listing` (`/models/refresh`: list and apply in one transaction, under the row lock), the
  * snapshot is stored as a new revision and its sources applied to every model (`applyListing`); one read at addresses the
- * provider no longer has (it was fetched before an edit committed) is 409 `listing_stale`. With `confirm: false`, a change of
- * where a live Agent's next turn goes is 409 `route_change` (`ProviderPatch.confirm`).
+ * provider no longer has (it was fetched before an edit committed), or with a key saved since (`keyStamp`, the stamp of the key it
+ * was read with: `loadProviderForCall`), is 409 `listing_stale`. With `confirm: false`, a change of where a live Agent's next turn
+ * goes is 409 `route_change` (`ProviderPatch.confirm`).
  */
 export async function mergeListedModels(
   t: Tx,
@@ -503,10 +504,11 @@ export async function mergeListedModels(
   id: string,
   names: string[],
   defaultContextTokens: number,
-  opts: { listing?: ListingSnapshot; confirm?: boolean } = {},
+  opts: { listing?: ListingSnapshot; confirm?: boolean; keyStamp?: string } = {},
 ): Promise<ProviderRow> {
   const current = await lockOwnedProvider(t, ownerId, id);
   if (opts.listing !== undefined && !snapshotFits(opts.listing, current.endpoints)) throw new AppError(409, "listing_stale");
+  if (opts.keyStamp !== undefined && (await keyStampOf(t, id)) !== opts.keyStamp) throw new AppError(409, "listing_stale");
   let models = [...current.models];
   const known = new Set(models.map((m) => m.name));
   for (const name of names) {
@@ -520,7 +522,7 @@ export async function mergeListedModels(
     const interfaces = providerInterfaces(current);
     await refuseRouteChanges(t, id, { interfaces, models: current.models }, { interfaces, models });
   }
-  if (opts.listing !== undefined) await storeListing(t, ownerId, id, opts.listing);
+  if (opts.listing !== undefined) await storeListing(t, ownerId, id, opts.listing, opts.keyStamp);
   await t.query("update providers set models = $2::jsonb where id = $1", [id, JSON.stringify(models)]);
   return (await readOwned(t, ownerId, id))!;
 }
@@ -567,14 +569,15 @@ function snapshotFits(snapshot: ListingSnapshot, endpoints: readonly EndpointRow
 
 /**
  * Stores `snapshot` as the owner's provider's listing, a new revision; answers it. 404 when it is not theirs; 409
- * `listing_stale` when it was not read at the addresses the provider has now (an edit committed after it was fetched). Under the
- * provider's row, locked first.
+ * `listing_stale` when it was not read at the addresses the provider has now (an edit committed after it was fetched), or (with
+ * `keyStamp`, the stamp of the key it was read with) not with the key it has now. Under the provider's row, locked first.
  */
-export async function storeListing(t: Tx, ownerId: string, id: string, snapshot: ListingSnapshot): Promise<number> {
+export async function storeListing(t: Tx, ownerId: string, id: string, snapshot: ListingSnapshot, keyStamp?: string): Promise<number> {
   const { rows: found } = await t.query("select 1 from providers where id = $1 and owner_id = $2 for no key update", [id, ownerId]);
   if (found.length === 0) throw notFound();
-  // Read after the lock, in a new statement: the interfaces an edit committed while this waited for it.
+  // Read after the lock, in a new statement: the interfaces and the key an edit committed while this waited for it.
   if (!snapshotFits(snapshot, (await readOwned(t, ownerId, id))!.endpoints)) throw new AppError(409, "listing_stale");
+  if (keyStamp !== undefined && (await keyStampOf(t, id)) !== keyStamp) throw new AppError(409, "listing_stale");
   const { rows } = await t.query<{ rev: number }>(
     "update providers set listing = $3::jsonb, listing_rev = listing_rev + 1 where id = $1 and owner_id = $2 returning listing_rev as rev",
     [id, ownerId, JSON.stringify(snapshot)],
@@ -728,11 +731,17 @@ async function refuseRouteChanges(q: Queryable, providerId: string, before: Rout
  * its owner is told; then only that entry changed, as stored. False otherwise, written or not. Under the provider's row
  * (`for no key update`), so of two replies finding it out at the same moment one writes and the other, waiting for it, finds
  * it written. Nothing that holds a conversation's or an Agent's row then takes a provider's other than `for key share`
- * (`lockProviderModels`), which this does not wait for: it may come first in a transaction.
+ * (`lockProviderModels`), which this does not wait for: it may come first in a transaction. Told only while the model goes through
+ * `protocol` now (`modelRoute`): a reply begun before a route switch, finding it out late, changes nothing replies are offered.
  */
 export async function markToolsOff(t: Tx, ownerId: string, providerId: string, model: string, protocol: Protocol): Promise<boolean> {
   const wrote = await markTools(t, ownerId, providerId, model, false, protocol, (learned) => learned !== false);
-  return wrote !== null && wrote.owner === undefined;
+  if (wrote === null || wrote.owner !== undefined) return false;
+  // Only while replies go through `protocol` is what they are offered changed: one a route switch since sends elsewhere is not
+  // (the interfaces read after the row lock `markTools` took, in a statement of their own: what an edit committed meanwhile).
+  const row = await readOwned(t, ownerId, providerId);
+  const now = row?.models.find((m) => m.name === model);
+  return row !== null && now !== undefined && modelRoute(now, providerInterfaces(row)).via === protocol;
 }
 
 /**
@@ -805,7 +814,9 @@ export async function deleteProvider(t: Tx, ownerId: string, id: string): Promis
 /**
  * The models of the owner's provider, its interfaces, and its first interface (`ProviderRow.protocol`), or null when there is
  * no such provider of theirs. Takes a `for key share` lock: inside a transaction that is about to point an Agent at it, a
- * concurrent delete waits until it is done (and is then refused), or has already removed it (and this finds nothing).
+ * concurrent delete waits until it is done (and is then refused), or has already removed it (and this finds nothing). The
+ * interfaces are read in the locking statement itself: a caller that may wait for an edit takes the lock first, in a statement of
+ * its own (agents/store.ts `assertModelChoice` does), so what this reads is what that edit wrote, not what it removed.
  */
 export async function lockProviderModels(
   q: Queryable,
@@ -817,19 +828,53 @@ export async function lockProviderModels(
 }
 
 /**
+ * A provider's saved key that cannot be opened (`KeyUnreadableError`), with what the same read of its row said of its models and
+ * interfaces: whether the model asked for is there to call at all is decided from that read, never from another one an edit may
+ * have changed since (models/resolve.ts). Held in private fields: a log line of the error carries none of it.
+ */
+export class ProviderKeyUnreadable extends KeyUnreadableError {
+  readonly #models: ProviderModel[];
+  readonly #interfaces: ProviderInterfaces;
+
+  constructor(models: ProviderModel[], interfaces: ProviderInterfaces) {
+    super();
+    this.#models = models;
+    this.#interfaces = interfaces;
+  }
+
+  get models(): ProviderModel[] {
+    return this.#models;
+  }
+
+  get interfaces(): ProviderInterfaces {
+    return this.#interfaces;
+  }
+}
+
+/** A stamp of a sealed key (`key_cipher`): another one once the key is saved again (a new nonce each time), never the key. */
+const stampOf = (cipher: Buffer): string => createHash("sha256").update(cipher).digest("hex");
+
+/** The stamp of the key the provider has now (`stampOf`), read in a statement of its own (after a lock: what an edit committed). */
+async function keyStampOf(q: Queryable, id: string): Promise<string | null> {
+  const { rows } = await q.query<{ key_cipher: Buffer }>("select key_cipher from providers where id = $1", [id]);
+  return rows[0] ? stampOf(rows[0].key_cipher) : null;
+}
+
+/**
  * What calling the owner's provider takes, its key in plaintext; null when there is no such provider of theirs.
  * The one reader of a key outside crypto.ts: it goes straight to the upstream call and nowhere else. A key that
  * cannot be opened — another `PROVIDER_KEY_SECRET`, or a value sealed for another row (it is opened as this row's,
- * by the owner and id stored on it) — throws `KeyUnreadableError`. `protocol` and `baseUrl` are its first interface and
- * that interface's effective address (`ProviderRow`); `interfaces` all of them, `keyOrigins` where the key may go
- * (interfaces.ts `keyMaySend`).
+ * by the owner and id stored on it) — throws `ProviderKeyUnreadable` (a `KeyUnreadableError`). `protocol` and `baseUrl` are its
+ * first interface and that interface's effective address (`ProviderRow`); `interfaces` all of them, `keyOrigins` where the key
+ * may go (interfaces.ts `keyMaySend`); `keyStamp` which saving of the key this is (what a listing read with it is checked against
+ * when it is stored: `storeListing`, `mergeListedModels`).
  */
 export async function loadProviderForCall(
   q: Queryable,
   ownerId: string,
   providerId: string,
   secret: string,
-): Promise<{ protocol: Protocol; baseUrl: string; apiKey: string; models: ProviderModel[]; interfaces: ProviderInterfaces; keyOrigins: string[] } | null> {
+): Promise<{ protocol: Protocol; baseUrl: string; apiKey: string; models: ProviderModel[]; interfaces: ProviderInterfaces; keyOrigins: string[]; keyStamp: string } | null> {
   const { rows } = await q.query<ProviderDbRow & { owner_id: string; key_cipher: Buffer }>(
     `select ${COLUMNS}, p.owner_id, p.key_cipher from providers p where p.id = $1 and p.owner_id = $2`,
     [providerId, ownerId],
@@ -837,6 +882,20 @@ export async function loadProviderForCall(
   const r = rows[0];
   if (!r) return null;
   const row = toRow(r);
-  const apiKey = openKey(r.key_cipher, secret, { ownerId: r.owner_id, providerId: r.id });
-  return { protocol: row.protocol, baseUrl: row.baseUrl, apiKey, models: row.models, interfaces: providerInterfaces(row), keyOrigins: row.keyOrigins };
+  let apiKey: string;
+  try {
+    apiKey = openKey(r.key_cipher, secret, { ownerId: r.owner_id, providerId: r.id });
+  } catch (err) {
+    if (err instanceof KeyUnreadableError) throw new ProviderKeyUnreadable(row.models, providerInterfaces(row));
+    throw err;
+  }
+  return {
+    protocol: row.protocol,
+    baseUrl: row.baseUrl,
+    apiKey,
+    models: row.models,
+    interfaces: providerInterfaces(row),
+    keyOrigins: row.keyOrigins,
+    keyStamp: stampOf(r.key_cipher),
+  };
 }

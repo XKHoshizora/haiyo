@@ -100,7 +100,9 @@ export function registerAvatarPut(
 
 /**
  * The rules of `registerAvatarPut` with a cap (`maxBytes`) and an answer (`response`, what `handle` returns) of the caller's: the
- * Agent's look (`PUT /api/agents/:id/look`, 8 MB) takes its raw body so.
+ * Agent's look (`PUT /api/agents/:id/look`, 8 MB) takes its raw body so. `admit`: the budgets the upload counts against, counted
+ * once for a signed-in person before a byte of the body is read (the look's review LOOK-H2: someone over them holds no buffer of up
+ * to the cap); `handle` then counts nothing of its own.
  */
 export function registerRawImagePut<R extends z.ZodType>(
   app: FastifyInstance,
@@ -109,11 +111,15 @@ export function registerRawImagePut<R extends z.ZodType>(
   maxBytes: number,
   response: R,
   handle: (req: FastifyRequest, body: Buffer) => Promise<z.infer<R>>,
+  admit?: PrincipalLimit,
 ): void {
+  /** The requests `admit` counted before their body (any other is counted as its handler starts). */
+  const admitted = new WeakSet<FastifyRequest>();
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
+    // The type with or without parameters (`image/png; charset=…`): only the bytes decide what it is (the look's review LOOK-7).
     scope.addContentTypeParser(
-      /^(image\/[\w.+-]+|application\/octet-stream)$/i,
+      /^(image\/[\w.+-]+|application\/octet-stream)\s*(;.*)?$/i,
       { parseAs: "buffer", bodyLimit: maxBytes },
       (_req, body, done) => done(null, body),
     );
@@ -125,12 +131,17 @@ export function registerRawImagePut<R extends z.ZodType>(
         // server-wide timeouts, not the body deadline (body-deadline.ts). Anyone else's body stays under it; the
         // handler still gives every answer (the order of checks is unchanged).
         preParsing: async (req) => {
+          let me: { id: string };
           try {
-            await requirePrincipal(req);
+            me = await requirePrincipal(req);
             liftBodyDeadline(req);
           } catch {
             // Not signed in (or the session could not be checked now): the body deadline stays.
+            return;
           }
+          if (!admit) return;
+          admitted.add(req);
+          await admit(req, me.id);
         },
         schema: {
           params,
@@ -140,7 +151,10 @@ export function registerRawImagePut<R extends z.ZodType>(
         },
       },
       // The type provider cannot follow the generic `response`: typed as unknown here, still serialized through it when sent.
-      async (req) => handle(req, req.body) as Promise<unknown>,
+      async (req) => {
+        if (admit && !admitted.has(req)) await admit(req, (await requirePrincipal(req)).id);
+        return handle(req, req.body) as Promise<unknown>;
+      },
     );
   });
 }

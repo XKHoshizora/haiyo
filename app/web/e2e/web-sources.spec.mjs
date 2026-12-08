@@ -43,6 +43,26 @@ async function expectNoSideways(page, what) {
   expect(m.page, `${what}: the page's overflow`).toBeLessThanOrEqual(0);
 }
 
+/** Where an opened sources list is: its box, the block's and the button's, the chat's scroller (and how far from its end), the page. */
+function whereOpened(page) {
+  return page.evaluate(() => {
+    const box = (el) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return [r.top, r.bottom, r.left, r.right].map((v) => Math.round(v * 100) / 100);
+    };
+    const list = document.querySelector("ol.messages");
+    return {
+      view: [innerWidth, innerHeight],
+      doc: [document.documentElement.scrollHeight, document.documentElement.clientHeight, scrollY],
+      scroller: list && { box: box(list), top: list.scrollTop, height: list.scrollHeight, client: list.clientHeight },
+      sources: box(document.querySelector("ol.web-sources")),
+      block: box(document.querySelector(".sources-block")),
+      toggle: box(document.querySelector(".sources-toggle")),
+    };
+  });
+}
+
 const SOURCES = [
   { n: 1, url: "https://news.example.com/a/1", title: "北京明天晴" },
   { n: 2, url: "https://weather.example.org/b", title: "气象台：明天降温" },
@@ -249,7 +269,14 @@ test("twelve sources are one folded line under the reply; opened in place they a
     await page.keyboard.press("Enter");
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect(list.locator("a")).toHaveCount(5);
-    await expect(list).toBeInViewport({ ratio: 1 });
+    // (Seen once in the cloud held at a ratio of 0.987 for the whole wait — 2.5 px of the list out of sight, not a late scroll — and
+    // never here: a failure says where the list, the chat's scroller and the page were, for its log to be read.)
+    await expect(list)
+      .toBeInViewport({ ratio: 1 })
+      .catch(async (err) => {
+        err.message += `\nwhere: ${await whereOpened(page).then(JSON.stringify, String)}`;
+        throw err;
+      });
     await expect(toggle).toBeInViewport({ ratio: 1 });
     // Its owner's conversation: the words it searched for head the block.
     await expect(web.locator(".sources-block > *").first()).toHaveText("搜索词：北京 明天 天气、明天 降温");

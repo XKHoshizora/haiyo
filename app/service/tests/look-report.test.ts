@@ -149,5 +149,10 @@ describe("POST /api/agents/:id/look/report", () => {
     expect((await api(app, w.co, "POST", "/api/agents/not-a-uuid/look/report", { revision: 1 })).status).toBe(400);
     expect((await report(w.co, w.agent.id, { revision: w.revision, note: "y".repeat(REPORT_NOTE_MAX) })).status).toBe(201);
     expect(await rows(w.agent.id)).toHaveLength(1);
+    // Review LOOK-21: the limit counts characters (code points), so an emoji is one — the service takes 500 of them (1 000 UTF-16 units).
+    const emoji = "😀".repeat(REPORT_NOTE_MAX);
+    expect((await report(w.owner, w.agent.id, { revision: w.revision, note: `${emoji}😀` })).status).toBe(400);
+    expect((await report(w.owner, w.agent.id, { revision: w.revision, note: emoji })).status).toBe(201);
+    expect((await rows(w.agent.id)).map((r) => [...r.note].length)).toEqual([REPORT_NOTE_MAX, REPORT_NOTE_MAX]);
   });
 });

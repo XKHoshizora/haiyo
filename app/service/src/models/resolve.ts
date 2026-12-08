@@ -3,7 +3,7 @@ import { REASONING_LEVELS, type Config, type ReasoningAllowance, type ReasoningL
 import type { Queryable } from "../db.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis, type RoutableModel } from "../providers/interfaces.ts";
-import { listProviders, loadProviderForCall, providerInterfaces, toolsOf } from "../providers/store.ts";
+import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, toolsOf } from "../providers/store.ts";
 import type { ModelCall } from "./gateway.ts";
 
 /** An Agent's model, ready to call: where and how, what it can take, and (site models) what it costs. */
@@ -246,8 +246,12 @@ export async function resolveModel(
     provider = await loadProviderForCall(q, agent.ownerId, choice.providerId, config.providerKeySecret);
   } catch (err) {
     // A model there is nothing to call on is that whatever its key (design §3: unavailable everywhere, as `modelsUsable` says):
-    // read without the key, nothing to call → null; else the key's own failure stands.
-    if (err instanceof KeyUnreadableError && !(await modelsUsable(q, config, agent.ownerId, [choice]))[0]) return null;
+    // nothing to call → null; else the key's own failure stands. Decided from the same read of the provider as the key that
+    // could not be opened (not read again: an edit between the two could make it neither what was read nor what is there now).
+    if (err instanceof ProviderKeyUnreadable) {
+      const entry = listedOn(err.models, choice.model);
+      if (entry === undefined || providerRoute(entry, err.interfaces) === null) return null;
+    }
     throw err;
   }
   const listed = provider ? listedOn(provider.models, choice.model) : undefined;

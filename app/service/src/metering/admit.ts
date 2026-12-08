@@ -4,7 +4,7 @@ import type { Config } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { routeOf, type Resolved } from "../models/resolve.ts";
-import { othersAdmissible, OthersLimit, type OthersLane } from "./others.ts";
+import { othersAdmission, OthersLimit, type OthersLane } from "./others.ts";
 import { extendRound, fitsAllowance, holders, start, type PayClass } from "./pool.ts";
 import { maxCostMicro } from "./prices.ts";
 import { classOf, lockPots, modelPartOf, poolColumns, readParts, rowOf, shareOf, type PoolColumns } from "./wallet.ts";
@@ -28,10 +28,11 @@ import { classOf, lockPots, modelPartOf, poolColumns, readParts, rowOf, shareOf,
  * Money that does not block (Task H; README "Metering", The debt bound). A call starts while something is left of its
  * class (A + B⁺ for a free-tier model, B for a paid one), however large its hold:
  * - it fits beside every other promise, the capacities scaled by `HOLDS.maxOpenShare`: promised whole;
- * - it is alone on its pots (no other running run holds on a pot it shares) or a persona draft (its owner waits at the
- *   page, it never waits): it starts whatever its hold, promised what fits and over the rest;
+ * - it is alone on its pots (no other running run holds on a pot it shares): it starts whatever its hold, promised what fits
+ *   and over the rest;
  * - else it is held back (`HeldBack`): its run goes back to `queued` until one of the calls it waited for has ended
- *   (agents/port-impl.ts `begin`, `claimNext`).
+ *   (agents/port-impl.ts `begin`, `claimNext`); a persona draft, whose owner waits at the page, never waits: 503 `busy` at once
+ *   (security review S2, finding 2: past what is left only alone, as a reply).
  * A reply that offers tools makes several calls on one admission; before each after its first, extension (`raiseHold`)
  * holds what the reply has cost so far — at most what it held for its calls: an upstream that reports more is wrong and
  * the rest is forgiven — and the most of that call; where that does not fit beside the other promises, or the reply
@@ -151,14 +152,15 @@ async function paidReplyWaits(t: Tx, runId: string): Promise<boolean> {
  * - nothing left of what it may use is 402 `no_quota` with `reason` `free_and_balance` (free-tier model; `resetsAt`: the
  *   next site midnight) or `balance` (paid-tier model);
  * - a reply somebody other than the owner caused (`others`: its lane, `others` or `proactive`) is first held to the owner's one number
- *   for others' use (metering/others.ts `othersAdmissible`, under the account lock): while others' use today is below it the reply is
- *   admitted, whatever it may cost — nothing is reserved against the number — else `OthersLimit`. A provider's model too: its reply
- *   counts toward the number though it costs nothing;
+ *   for others' use (metering/others.ts `othersAdmission`, under the account lock): at it or past it, `OthersLimit`; below it but with
+ *   what the owner's other replies for others hold in flight reaching it, `HeldBack` behind them (they are decided on what they cost
+ *   first); else admitted, whatever it may cost. A provider's model too: its reply counts toward the number though it
+ *   costs nothing;
  * - a reply (`purpose` `reply`) starts by the pool's start rule (pool.ts `start`: it fits, scaled by `HOLDS.maxOpenShare`;
  *   or it is alone on its pots) or throws `HeldBack` with the runs it waits behind (pool.ts `holders`) and its class. On
  *   `AB` a reply also holds `lastCallMicro` (a reply offered tools: room for its last call; `reserveMicro`), counted as its
  *   hold is;
- * - a persona draft (`draft`) starts while something is left, whatever the holds;
+ * - a persona draft (`draft`) starts by the same start rule; where a reply would wait it is 503 `busy` (it never waits);
  * - a memory call (`memory`) on a site model takes the memory allowance and nothing else, and is 402 `no_quota` with
  *   `reason` `memory` when it is used up (unchanged).
  * The caller stores `chargeTo`, `holdMicro` and `overMicro` on the run in the same transaction (`admitRun` does).
@@ -175,8 +177,13 @@ export async function admit(
   runId: string | null = null,
   others: OthersLane | null = null,
 ): Promise<Admission> {
-  // Somebody other than the owner caused it: the owner's one number, decided once under the account lock before anything else.
-  if (purpose === "reply" && others !== null && !(await othersAdmissible(t, config, ownerId, now))) throw new OthersLimit();
+  // Somebody other than the owner caused it: the owner's one number, decided once under the account lock before anything else — and
+  // while only what the owner's other replies for others hold in flight stands in the way, it waits behind them (`othersAdmission`).
+  if (purpose === "reply" && others !== null) {
+    const n = await othersAdmission(t, config, ownerId, runId, now);
+    if (n === "limit") throw new OthersLimit();
+    if (n !== "ok") throw new HeldBack(n, "any");
+  }
   if (resolved.source === "provider") return { chargeTo: null, holdMicro: 0n };
   if (purpose === "memory") {
     // Memory is paid from its own allowance, whatever the model's tier: not the free allowance, not the balance.
@@ -210,10 +217,11 @@ export async function admit(
     const behind = holders(parts, run, cls);
     if (behind.length > 0) throw new HeldBack(behind, waitsOn(cls));
   }
-  const started = start(pots, parts, { run, cls, x: holdMicro, share: shareOf(config.holds.maxOpenShare), draft: purpose === "draft" });
+  const started = start(pots, parts, { run, cls, x: holdMicro, share: shareOf(config.holds.maxOpenShare) });
   // The class rule above and the pool's agree on whether anything is left; a refusal here is a bug.
   if (started.kind === "no_quota") throw new Error("admission: the pool found nothing left where the class rule found something");
-  if (started.kind === "waits") throw new HeldBack(holders(parts, run, cls), waitsOn(cls));
+  // (A persona draft never waits — its owner waits at the page: one that neither fits nor is alone is answered busy at once.)
+  if (started.kind === "waits") throw purpose === "draft" ? new AppError(503, "busy") : new HeldBack(holders(parts, run, cls), waitsOn(cls));
   return {
     chargeTo,
     holdMicro,
@@ -268,7 +276,7 @@ export async function admitRun(
   if ((await t.query("select 1 from usage_records where run_id = $1", [runId])).rowCount !== 0) {
     throw new Error(`admitRun: ${runId} is already settled`);
   }
-  // A reply somebody other than the Agent's owner caused meets the owner's one number (`othersAdmissible`).
+  // A reply somebody other than the Agent's owner caused meets the owner's one number (`othersAdmission`).
   const others: OthersLane | null = run.lane !== "own" && run.agent_id !== null ? run.lane : null;
   const at = typeof now === "function" ? (await lockAccount(t, ownerId), now()) : now;
   if (hook) await hook(at);

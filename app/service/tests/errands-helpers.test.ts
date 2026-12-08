@@ -110,9 +110,9 @@ describe("searchRows' two options", () => {
     const rewordings: Array<[now: string, before: string]> = [
       ["m.sender_id, m.kind, m.body ->> 'text' as text,", "m.sender_id, m.body ->> 'text' as text,"],
       [
-        `case when m.kind = 'file' then (select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
-                                               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o))
-                 else '[]'::jsonb end as attachments,`,
+        // (IMG-17a, 2026-12-08: no longer only for a file message — an Agent's reply that carries a picture gives its file too.)
+        `(select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
+               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as attachments,`,
         "case when m.kind = 'file' then m.body -> 'attachment' end as attachment,",
       ],
       ["or message_file_names(m.body) ilike $3", "or ((m.body -> 'attachment') ->> 'name') ilike $3"],

@@ -1,3 +1,5 @@
+import { friendSpeaks } from "../social/friend-chat.ts";
+import { friendBasisNow } from "./friends/guard.ts";
 import { randomUUID } from "node:crypto";
 import { lockAccount } from "../accounts/store.ts";
 import type { Config } from "../config.ts";
@@ -21,7 +23,7 @@ import { externalWire } from "../messages/principals.ts";
 import { acknowledgementTxn, postingRun, receiptTargetsOfRun, type ReceiptTarget } from "../messages/read.ts";
 import { capture, lockStored, pictureRef } from "../images/records.ts";
 import type { PictureNote } from "./tools/image.ts";
-import { insertMessage, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
+import { FAILED_PICTURE, insertMessage, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
 import { MESSAGE_TEXT_MAX } from "../messages/send.ts";
 import { exactTs, lockRoom } from "../memory/write.ts";
 import { placeOf } from "../social/place.ts";
@@ -332,8 +334,10 @@ export interface CarriedPicture {
  * the record's row locked by the caller (`record`: `stored`). Posted only where the run's own post would be: the run not interrupted,
  * its Agent neither deleted nor paused, still a member of the run's conversation when that is a group, never in a social conversation,
  * and — in a group — a call it answers still standing (`standingCalls`). Then the message `{text: "", attachment}` under the run's id
- * (`client_txn`: one reply per run, as any) and the capture, as `postAsAgent` makes them. Null, storing and charging nothing, when it
- * may not be posted: the caller discards the record. It calls nobody (no words, no mention) and quotes nothing.
+ * (`client_txn`: one reply per run, as any) and the capture, as `postAsAgent` makes them — `clock` read by the capture once the
+ * owner's account row is locked, so the site day that pays is the one AT CAPTURE, however long the recovery waited for its locks
+ * (IMG-6r; a `Date` is that moment as given). Null, storing and charging nothing, when it may not be posted: the caller discards the
+ * record. It calls nobody (no words, no mention) and quotes nothing.
  */
 export async function postPictureAlone(
   t: Tx,
@@ -342,7 +346,7 @@ export async function postPictureAlone(
   run: { id: string; interrupted: string | null },
   record: { id: string; attachmentId: string | null; triggerSeq: number },
   config: Pick<Config, "freeDailyMicro" | "siteTimezone">,
-  now: Date,
+  clock: Date | (() => Date),
 ): Promise<StoredMessage | null> {
   if (record.attachmentId === null || run.interrupted !== null || agent.deleted || agent.paused) return null;
   const own = conversationId === agent.conversationId;
@@ -355,7 +359,7 @@ export async function postPictureAlone(
   const f = file.rows[0];
   if (!f) return null;
   const message = await insertMessage(t, conversationId, agent.id, "text", { text: "", attachment: pictureRef({ id: f.id, name: f.name, size: Number(f.size), inline: true, mime: f.mime }), pictureFor: record.triggerSeq }, run.id);
-  await capture(t, config, record.id, message.id, now);
+  await capture(t, config, record.id, message.id, clock);
   return message;
 }
 
@@ -450,7 +454,14 @@ export async function postAsAgent(
   step?: StepPost,
   routed?: RoutedPost,
   picture?: CarriedPicture,
-): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended" }> {
+  /**
+   * Agent friends (step A §3.1): the run is a friend chat's turn — its friendship and revision as its row names them (the port's copy,
+   * read at `begin`). Its post is held to the friendship as it is NOW (`friendSpeaks`), in place of a visitor's access, and posts only
+   * `text`, the text its guard was run on, and only while the guard's items are still `basis` (the guard's record of them). Absent:
+   * every other reply, exactly as before.
+   */
+  friend?: { friendshipId: string; revision: number; text?: string; basis?: string },
+): Promise<PostedReply | null | ErrandRefused | { refused: "access_ended"; friendBasis?: true }> {
   if (!(built ?? BUILT).steps) routed = undefined;
   // A run that serves an errand (`errand_id`, written once with its row): its post takes the conversation's row, then BOTH of its
   // Agents' rows in one statement (`lockAgentsOf`: the lock order of a post in S), in place of `lockAgent`'s one, then the errand's.
@@ -537,7 +548,9 @@ export async function postAsAgent(
   const social = !own && (await placeOf(t, conversationId, agent)) === "social";
   if (social && claim === null) {
     if (ack) return null;
-    const refusal = await socialRefusal(t, agent, runId, run.rows[0].caller_id, config);
+    const refusal = friend === undefined ? await socialRefusal(t, agent, runId, run.rows[0].caller_id, config) : await friendRefusal(t, agent, runId, conversationId, friend, config);
+    // (A friend chat's line whose guard items moved: nothing marked, the port redrafts it — `friendBasis`.)
+    if (refusal === "friend_basis") return { refused: "access_ended", friendBasis: true };
     if (refusal !== null) return { refused: refusal };
   }
   // A person refused after `begin` dropped what it dropped (a block, a stop, a removal arriving while the reply was written): the
@@ -610,9 +623,17 @@ export async function postAsAgent(
   // In a group a reply with no visible text shows its members nothing, whatever it thought: nothing is posted. In its own
   // conversation a proposal is something to show (its card), with no text. A reply that carries a picture is posted whatever it says;
   // so is, in its own conversation (its owner its only reader), one with the owner's note of a picture not made — no words put in the
-  // Agent's mouth: the note alone, which the owner alone is sent.
-  const noted = own && !ack && claim === null && reply.pictureNote !== undefined;
+  // Agent's mouth: the note alone, which the owner alone is sent — and, in a group, one whose picture did not come (`FAILED_PICTURE`:
+  // its failed card is a fact for every reader, why stays the owner's: IMG-14g). A description held back or points short shows the
+  // members nothing (no card): nothing is posted there.
+  const noted = !ack && claim === null && reply.pictureNote !== undefined && (own || (!social && FAILED_PICTURE.has(reply.pictureNote.status)));
   if (!hasVisibleText(text) && proposalId === null && carried === null && !noted && (!own || automatic || !hasVisibleText(reasoning))) return null;
+  // Agent friends (step A §3.2): a friend chat's turn posts only the very text the guard was run on (`turnText`, the same rules); any
+  // other → nothing posted, the run marked as one whose access ended (never an unguarded line).
+  if (friend?.text !== undefined && text !== friend.text) {
+    await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [runId]);
+    return { refused: "access_ended" };
+  }
   // Milestone 2, R2 (D6): a lifted step posts only the very text its checks were run on (`turnText`, the same rules); any other → nothing
   // posted, marked as a moved basis (`notes_changed`: regenerated once, port-impl.ts `errandAfterEnd`).
   if (step !== undefined && claim !== null && text !== step.text) {
@@ -1091,6 +1112,32 @@ async function socialRefusal(t: Tx, agent: AgentRow, runId: string, callerId: st
   if (callerId === null || callerId === agent.ownerId || (await reach(t, callerId, agent.id, "social", config)) !== "ok") reason = "access_ended";
   if (reason !== null) await t.query("update agent_runs set interrupted = $2 where id = $1", [runId, reason]);
   return reason;
+}
+
+/**
+ * A friend chat's turn at its post (Agent friends, step A §3.1), under the chat's row and the Agent's: the friendship once more as it
+ * stands — live at the run's revision, the Agent's side not stopped by its owner, no fuse, the chat writable (friend-chat.ts
+ * `friendSpeaks`: an ending from outside holds an Agent's row of the friendship until it commits, so what is read here stands). Refused:
+ * the run is marked (`access_ended`; the mark commits), nothing is posted, nobody is told why — as a visitor's reply whose access ended.
+ */
+async function friendRefusal(
+  t: Tx,
+  agent: AgentRow,
+  runId: string,
+  conversationId: string,
+  friend: { friendshipId: string; revision: number; basis?: string },
+  config: Pick<Config, "social">,
+): Promise<"access_ended" | "friend_basis" | null> {
+  // The friendship's row held to the commit (review #1): an ending from outside is ordered wholly before this post or wholly after it.
+  const refused = await friendSpeaks(t, config, { conversationId, agentId: agent.id, friendshipId: friend.friendshipId, revision: friend.revision }, true);
+  if (refused !== null) {
+    await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [runId]);
+    return "access_ended";
+  }
+  // The items the guard checked the line against, as they are now under the memory locks (review #2): moved → not posted, nothing
+  // marked here — the port treats it as the guard's refusal (`friendWithheld`: drafted once more, against the items as they are now).
+  if (friend.basis !== undefined && (await friendBasisNow(t, { ownerId: agent.ownerId, agentId: agent.id })) !== friend.basis) return "friend_basis";
+  return null;
 }
 
 /** `p` as `withoutUnfinishedBlock` leaves its text: cut at its first `<af-` (the cites after it gone), its end trimmed. */

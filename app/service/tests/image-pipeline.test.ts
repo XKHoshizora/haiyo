@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
+import { siteDay } from "../src/accounts/store.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import { RunNotRunning } from "../src/agents/runtime/port.ts";
 import type { BlobStore } from "../src/attachments/blob.ts";
@@ -160,9 +161,10 @@ describe("progress, for an engine that reports it", () => {
     const w = await world("ip_progress");
     let late: ((p: number) => void) | undefined;
     const bytes = await plainPng(16, 16);
-    // (A report every 300 ms: each is past the pause between two said.)
+    // (A report every 300 ms: each is past the pause between two said.) The pipeline's clock is the test's alone: the reports' times.
+    const start = Date.now();
     let offset = 0;
-    const now = () => new Date(Date.now() + offset);
+    const now = () => new Date(start + offset);
     const engine: ImageEngine = {
       model: "gpt-image-2.6-sunburst",
       async generate(_prompt, o) {
@@ -184,8 +186,12 @@ describe("progress, for an engine that reports it", () => {
   it("a chatty engine is heard at most every 250 ms and on a rise of 1 % or more: its pushes stay few (the last before the end need not be said)", async () => {
     const w = await world("ip_progress_chatty");
     const bytes = await plainPng(16, 16);
+    // One clock, the reports' own: the pipeline paces by it and the test measures the pauses by it. (With this process's clock added in,
+    // the real milliseconds a busy machine spends between two reports counted toward the pause, and a report 245 ms after the last said
+    // was said.)
+    const start = Date.now();
     let offset = 0;
-    const now = () => new Date(Date.now() + offset);
+    const now = () => new Date(start + offset);
     const engine: ImageEngine = {
       model: "gpt-image-2.6-sunburst",
       async generate(_prompt, o) {
@@ -321,7 +327,8 @@ describe("no picture: the record is closed, the reservation released, nothing le
 describe("nothing is reserved and the vendor is not asked", () => {
   it("when the owner's points do not cover the quote: the pots are said, no record is made (the message may be tried again)", async () => {
     const w = await world("ip_points");
-    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 5000000)", [w.owner.id]);
+    // (Today by the pipeline's clock, this process's — not the database host's, which runs ahead: a day apart around midnight.)
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, 5000000)", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     const { engine, calls } = fakeEngine({ kind: "made", bytes: await plainPng(8, 8) });
     expect(await drawPicture(pictures(engine).p, request(w))).toEqual({ kind: "no_points", freeLeftMicro: 5_000_000n, balanceMicro: 0n });
     expect(calls).toHaveLength(0);
@@ -330,7 +337,7 @@ describe("nothing is reserved and the vendor is not asked", () => {
 
   it("when the site's money fuse is used up", async () => {
     const w = await world("ip_fuse");
-    await db.query("insert into image_days (day, dispatched, spent_micro_usd) values ((now() at time zone 'Asia/Shanghai')::date, 166, 996000)");
+    await db.query("insert into image_days (day, dispatched, spent_micro_usd) values ($1::date, 166, 996000)", [siteDay(new Date(), app.deps.config.siteTimezone)]);
     const { engine, calls } = fakeEngine({ kind: "made", bytes: await plainPng(8, 8) });
     expect(await drawPicture(pictures(engine).p, request(w))).toEqual({ kind: "unavailable" });
     expect(calls).toHaveLength(0);
@@ -355,6 +362,33 @@ describe("nothing is reserved and the vendor is not asked", () => {
     now += 60_000;
     expect(await drawPicture(p, request(third))).toEqual({ kind: "unavailable" });
     expect(calls).toHaveLength(3);
+  });
+
+  it("an answer the service cannot decode tells the breaker of a vendor error, never of a success (IMG-11): garbage keeps coming, the breaker opens", async () => {
+    const breaker = createBreaker({ window: 5, share: 0.2, refusals: 100, refusalsWithinMs: 1000, openMs: 60_000 }, () => 0);
+    const { engine, calls } = fakeEngine({ kind: "made", bytes: Buffer.from("not a picture at all") });
+    const { p, lines } = pictures(engine, { breaker });
+    expect(await drawPicture(p, request(await world("ip_junk_1")))).toEqual({ kind: "unavailable" });
+    expect(await drawPicture(p, request(await world("ip_junk_2")))).toEqual({ kind: "unavailable" });
+    expect(lines.filter((l) => l.metric === "image_breaker_open")).toHaveLength(1);
+    const third = await world("ip_junk_3");
+    expect(await drawPicture(p, request(third))).toEqual({ kind: "unavailable" });
+    expect(calls).toHaveLength(2);
+    expect(await recordOf(third)).toBeNull();
+  });
+
+  it("the breaker opening while the reservation waited for its locks (IMG-11): nothing is sent — the record ends `void`, the caller is told 暂时用不了, the fuse is untouched", async () => {
+    let open = false;
+    const breaker = { allows: () => !open, record: () => false };
+    const w = await world("ip_breaker_wait");
+    const { engine, calls } = fakeEngine({ kind: "made", bytes: await plainPng(8, 8) });
+    const base = request(w);
+    // (The breaker opens for everyone while this request's reservation holds its locks.)
+    const locked: DrawRequest["locked"] = (fn) => base.locked((t, state) => ((open = true), fn(t, state)));
+    expect(await drawPicture(pictures(engine, { breaker }).p, { ...base, locked })).toEqual({ kind: "unavailable" });
+    expect(calls).toHaveLength(0);
+    expect(await recordOf(w)).toMatchObject({ state: "void" });
+    expect((await db.query("select count(*)::int as n from image_days")).rows[0].n).toBe(0);
   });
 
   it("when the reply has too little time left for a request; with enough, the request is cut at the reply's remaining time less its final words", async () => {

@@ -4,6 +4,7 @@ import { AppError, notFound } from "../errors.ts";
 import type { PairEvent, StoredMessage } from "../messages/model.ts";
 import { AGENT_PROFILE_JOIN, agentProfile, agentProfileColumnsFor, type AgentProfile, type AgentProfileRow } from "../messages/principals.ts";
 import { handleOf } from "../principals/store.ts";
+import { friendChatsCanSend, lockFriendChatAgents } from "../social/friend-chat.ts";
 import { lockPair, orderedPair } from "../social/pair.ts";
 import { reachSql, type Reach, type ReachWhere } from "../social/reach.ts";
 import { canDirectSend } from "../social/relations.ts";
@@ -251,12 +252,14 @@ async function permission(
 async function socialPermission(q: Queryable, conversationId: string, opts: PermissionOptions): Promise<CanSend> {
   // The Agents' rows, in id order (`lockAgent`'s order), after the conversation row the write already holds.
   if (opts.lock) {
-    await q.query(
+    const locked = await q.query(
       `select principal_id from agents
         where principal_id in (select p.id from social_pairs sp join principals p on p.id in (sp.a_id, sp.b_id) where sp.conversation_id = $1 and p.kind = 'agent')
         order by principal_id for update`,
       [conversationId],
     );
+    // No pair there: the pair chat of two Agent friends (social/friend-chat.ts), whose Agents are locked the same way.
+    if ((locked.rowCount ?? 0) === 0) await lockFriendChatAgents(q, conversationId);
   }
   return (await socialCanSendMany(q, [conversationId], opts.config)).get(conversationId) ?? { ok: false, reason: "no_access" };
 }
@@ -300,6 +303,12 @@ export async function socialCanSendMany(q: Queryable, conversationIds: readonly 
               where sp.conversation_id = any($1::uuid[])) x`,
     [conversationIds],
   );
+  // A social conversation with no pair is the pair chat of two Agent friends: its own rule (social/friend-chat.ts `friendChatsCanSend`),
+  // asked only when one is among them — every other social conversation is answered by the statement above alone.
+  if (rows.length < new Set(conversationIds).size) {
+    const answered = new Set(rows.map((r) => r.id));
+    for (const [id, verdict] of await friendChatsCanSend(q, conversationIds.filter((id) => !answered.has(id)), config)) out.set(id, verdict);
+  }
   for (const r of rows) {
     // Agent to Agent with the switch off is `gone` from the first side whichever Agent is deleted.
     const [why, deleted] = r.r1 !== "ok" ? ([r.r1, r.d1 || (!r.with_person && r.d2)] as const) : r.r2 !== "ok" ? ([r.r2, r.d2] as const) : ([r.ungranted ? "no_access" : "ok", false] as const);

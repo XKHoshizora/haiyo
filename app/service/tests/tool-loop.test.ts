@@ -76,6 +76,8 @@ interface FakeOptions {
   extend?: (n: number, fake: Fake) => Promise<"ok" | "final" | "stop"> | "ok" | "final" | "stop";
   /** How an acknowledgement is answered (default "posted"). */
   acknowledge?: (said: { text: string; reasoning: string }) => Promise<"posted" | "refused" | "empty">;
+  /** How the reply's post is answered (default "posted"); it may throw, as a post whose transaction failed does. */
+  post?: (reply: Reply) => Promise<"posted" | "refused" | "empty">;
 }
 
 /** A port in memory: one run, prepared with `options`, recording everything the worker does with it. */
@@ -147,6 +149,7 @@ function fakePort(options: FakeOptions = {}): Fake {
       },
       post: async (_run, reply) => {
         fake.order.push("post");
+        if (options.post) return options.post(reply);
         fake.posted.push(reply);
         return "posted";
       },
@@ -1543,5 +1546,70 @@ describe("a picture's status (pictures in chat): once a picture is stored the ru
     const fake = drawing(async (call) => (call.name === "generate_image" ? stored : { output: { hits: [] } }));
     await runOn(fake, gateway);
     expect(fake.activities).toEqual(["image", "picture", "search", null]);
+  });
+});
+
+describe("a picture call the reply abandoned is waited for before the reply ends (IMG-2: the site has paid for what it may still store)", () => {
+  const DRAW: ToolSpec = {
+    name: "generate_image",
+    description: "画一张图。",
+    parameters: { type: "object", properties: { prompt: { type: "string" } }, required: ["prompt"], additionalProperties: false },
+  };
+  const drawing = (tool: FakeOptions["tool"], more: Omit<FakeOptions, "tool" | "tools" | "toolRun"> = {}) =>
+    fakePort({ tools: [DRAW, SEARCH], toolRun: { kinds: { generate_image: "image", search: "search" }, repeatsToTool: ["generate_image"] }, tool, ...more });
+  const stored: ToolOutcome = { output: { picture: "〔f1〕", note: "图已画好。" }, carries: true };
+  const draw = () => scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }], { text: "好的，我来画。" });
+  const aborted = (signal: AbortSignal) => new Promise<void>((resolve) => (signal.aborted ? resolve() : signal.addEventListener("abort", () => resolve(), { once: true })));
+
+  it("the owner's stop lands while the picture is being stored: the call ends after it was abandoned, and the stopped reply is posted WITH it", async () => {
+    const fake = drawing(async (_call, signal, f) => {
+      f.stop();
+      // The picture's storing step goes on past the abort (its transaction was under way): the call settles after it.
+      await aborted(signal);
+      await new Promise((r) => setTimeout(r, 30));
+      f.order.push("stored");
+      return stored;
+    });
+    await runOn(fake, draw());
+    expect(fake.order).toEqual(["ack", "tool", "stored", "post"]);
+    expect(fake.posted).toEqual([expect.objectContaining({ text: "", stopped: true, truncated: false })]);
+    expect(fake.finished.map((f) => f.end)).toEqual([{ status: "stopped" }]);
+  });
+
+  it("a stop that ends a call which then stores nothing posts nothing (a stop with nothing said, as ever)", async () => {
+    const fake = drawing(async (_call, signal, f) => {
+      f.stop();
+      await aborted(signal);
+      return { output: { error: "这张没画成。" } };
+    });
+    await runOn(fake, draw());
+    expect(fake.posted).toEqual([]);
+    expect(fake.finished.map((f) => f.end)).toEqual([{ status: "stopped" }]);
+  });
+
+  it("the call's own timer abandons it and the reply goes on: the picture it stores late is waited for at the reply's end — an answer with no words is posted with it", async () => {
+    const gateway = scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }]).empty();
+    const fake = drawing(async (_call, _signal, f) => {
+      await new Promise((r) => setTimeout(r, 500));
+      f.order.push("stored");
+      return stored;
+    });
+    await runOn(fake, gateway, { runTimeoutMs: 300 });
+    expect(fake.order).toEqual(["tool", "stored", "post"]);
+    expect(fake.posted).toHaveLength(1);
+    expect(fake.finished.map((f) => f.end)).toEqual([{ status: "done" }]);
+  });
+
+  it("a reply that carries a picture and whose post FAILS is ended as recovery ends a run (`release`: the picture posted alone, charged once) — never finished `busy`, which discards it; one that carries none is finished `busy` as ever", async () => {
+    const failing = async (): Promise<"posted"> => Promise.reject(new Error("Connection terminated unexpectedly"));
+    const carrying = drawing(async () => stored, { post: failing });
+    await runOn(carrying, scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }]).reply("画好了。"));
+    expect(carrying.finished).toEqual([]);
+    expect(carrying.releasedWith).toEqual([true]);
+
+    const plain = drawing(async () => ({ output: { error: "画图暂时用不了。" } }), { post: failing });
+    await runOn(plain, scriptedGateway().callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }]).reply("这次没画成。"));
+    expect(plain.released).toBe(0);
+    expect(plain.finished.map((f) => f.end)).toEqual([expect.objectContaining({ status: "failed", error: "busy" })]);
   });
 });

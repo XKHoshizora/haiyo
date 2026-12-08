@@ -91,15 +91,23 @@ export const isEndingLine = (code: string): boolean => ENDING.has(code) || M2_EN
  * counts, or null — no ending, or B's copy of one (B's own closing line, S4 K3: the ending A's line counts). A's closing lines of milestone 2
  * count (a stop's, the fuse's — `fuse_hours` / `fuse_turns` —, a provisional settling's): since the outbox drops the generic `done` X's final
  * writes beside them (S6 K4), they are the ending. Settled codes count `"done"`. One statement for an ending line.
+ * An errand ends once (flip review; R4's "count `errand_ended` once"): `messageId`, the line's stored message, counts only when no ending
+ * line of that errand reached that owner's chat before it (a lower seq there) — so a refused final's `points_self` (or its repeated
+ * `unavailable_self`) after the closing's own line counts nothing. Exactly one of them counts: the first in that chat. Without
+ * `messageId` (the sweep's replay) every ending line counts, as before.
  */
-export async function endingCounted(q: Queryable, code: string, errandId: string, ownerId: string, built: Built = BUILT): Promise<string | null> {
+export async function endingCounted(q: Queryable, code: string, errandId: string, ownerId: string, built: Built = BUILT, messageId?: string): Promise<string | null> {
   if (!m2Wire(built) || !isEndingLine(code)) return null;
-  const { rows } = await q.query<{ b: boolean; end_reason: EndReason | null }>(
-    "select owner_id <> $2 and target_owner_id = $2 as b, end_reason from errands where id = $1",
-    [errandId, ownerId],
+  const { rows } = await q.query<{ b: boolean; end_reason: EndReason | null; earlier: boolean }>(
+    `select e.owner_id <> $2 and e.target_owner_id = $2 as b, e.end_reason,
+            exists (select 1 from messages me, errand_deliveries d join messages m on m.id = d.message_id
+                     where me.id = $3 and d.errand_id = e.id and d.owner_id = $2 and d.kind = 'line' and d.code = any($4::text[])
+                       and m.conversation_id = me.conversation_id and m.seq < me.seq) as earlier
+       from errands e where e.id = $1`,
+    [errandId, ownerId, messageId ?? null, [...ENDING, ...M2_ENDING]],
   );
   const e = rows[0];
-  if (!e || e.b) return null;
+  if (!e || e.b || e.earlier) return null;
   return SETTLED.has(code) ? "done" : (e.end_reason ?? "unknown");
 }
 
@@ -384,10 +392,14 @@ async function storeDelivery(t: Tx, conversationId: string, d: DeliveryRow, late
   return { message, kind: d.kind, code: d.code, deliveryId: d.id, ...(reportKind ? { reportKind } : {}), ...(derived ? { derived } : {}) };
 }
 
-/** What re-deriving a late report at its discharge needs (engine.ts `LateCtx`): the cap, from the configuration the outbox runs with. */
+/**
+ * What re-deriving a late report at its discharge needs (engine.ts `LateCtx`): the cap, from the configuration the outbox runs with — and
+ * the lifetime its queue holds counted work to (store.ts `fuseBlockedSql`; flip review: absent, 72 is read whatever is configured).
+ */
 interface LateCap {
   lateReports?: number;
   turnsPerSide?: number;
+  lifetimeHours?: number;
 }
 
 /**
@@ -445,7 +457,7 @@ async function dischargeTold(t: Tx, d: DeliveryRow & { owed_key: string }, late:
 }
 
 /** The clamp of a report obligation's discharge: reports go by obligation (an obligation named by its report exists only then). */
-const liftedClamp = (late: LateCap) => ({ built: { ...BUILT, steps: true }, turnsPerSide: late.turnsPerSide ?? 1 });
+const liftedClamp = (late: LateCap) => ({ built: { ...BUILT, steps: true }, turnsPerSide: late.turnsPerSide ?? 1, ...(late.lifetimeHours === undefined ? {} : { lifetimeHours: late.lifetimeHours }) });
 
 /**
  * R2 fix round 2, F1: after a delivery whose discharge owed a late report (`dischargeReported`) has committed — its own transaction, in
@@ -501,7 +513,7 @@ async function afterDelivered(deps: DeliverDeps, errandId: string, done: Deliver
     if (kind === "line" && (ENDING.has(code) || (M2_ENDING.has(code) && m2Wire(deps.built)))) {
       // Milestone 2 (S4 K3; S6 fix round 1 #9): counted by `endingCounted` — B's own closing line never; A's closing lines of milestone 2.
       const reason = m2Wire(deps.built)
-        ? await endingCounted(deps.db, code, errandId, done.ownerId, deps.built)
+        ? await endingCounted(deps.db, code, errandId, done.ownerId, deps.built, message.id)
         : code === "done"
           ? "done"
           : ((await deps.db.query<{ end_reason: EndReason | null }>("select end_reason from errands where id = $1", [errandId])).rows[0]?.end_reason ?? "unknown");
@@ -553,10 +565,13 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
   let republished = false;
   const stuck: string[] = [];
   for (;;) {
+    // (I3 step 4 review: lines written in one moment go by meaning, never by their random ids — what ended it before what follows from it:
+    // a refused final's `no_summary` / `no_summary_b` after the line that says why, design v3 "Closing lines". Milestone 1 writes neither:
+    // its statement is as it was.)
     const { rows } = await deps.db.query<DeliveryRow>(
       `select ${DELIVERY_COLUMNS} from errand_deliveries d
         where d.errand_id = $1 and d.message_id is null and not (d.id = any($2::uuid[]))${m2 ? CLOSING_HELD : ""}
-        order by d.created_at, d.kind = 'line', d.n, d.id
+        order by d.created_at, d.kind = 'line', ${m2 ? "d.code in ('no_summary', 'no_summary_b'), " : ""}d.n, d.id
         limit 1`,
       m2 ? [errandId, stuck, [...CLOSING]] : [errandId, stuck],
     );
@@ -565,7 +580,11 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
       if (m2) await pushMarked(deps, errandId, republished);
       return stored;
     }
-    const late: LateCap = { lateReports: deps.config?.errands.lateReports ?? 0, turnsPerSide: deps.config?.errands.turnsPerSide ?? 1 };
+    const late: LateCap = {
+      lateReports: deps.config?.errands.lateReports ?? 0,
+      turnsPerSide: deps.config?.errands.turnsPerSide ?? 1,
+      ...(deps.config === undefined ? {} : { lifetimeHours: deps.config.errands.lifetimeHours }),
+    };
     const done = await deliverOne(deps.db, row, late);
     if (done === null) {
       // Delivered meanwhile (the next look skips it), or nowhere to go: not looked at again in this call.
@@ -978,7 +997,7 @@ interface M2Facts {
   consulting: Side | null;
   provisional: boolean;
   fuse: Fuse | null;
-  /** Each side's final summary (D12): `refused` while its final is owed refused, `running` while a final of that side's Agent is queued or runs beside it. */
+  /** Each side's final summary (D12; `summarySql`): `running` while a final of that side's Agent is queued or runs, `refused` while its final stands refused. */
   initiator_summary: "refused" | "running" | null;
   target_summary: "refused" | "running" | null;
   /** Y's final report is written (B's card, §4). */
@@ -986,19 +1005,23 @@ interface M2Facts {
 }
 
 /**
- * SQL: one side's summary state on errand `e` as its card shows it (D12; I3 step 3, design I3-3 — THE decision, read by the card and by
- * the press, limits.ts `summaryPress` through `summaryState`): null once that side's final report is written (the button goes with the
- * report — also one written by the owner's paid retry, whose obligation row stays refused) or while its final is merely owed; with its
- * final obligation refused (`errand_obligations`: told or still to be told — the view of what is owed drops a refusal once it is told)
- * `running` while a final report run of that side's Agent is active, else `refused` (the button).
+ * SQL: one side's summary state on errand `e` as its card shows it (D12; I3 step 3, design I3-3 v3 — THE decision, read by the card, by
+ * the press's check, limits.ts `summaryPress` through `summaryState`, and by the queue of the press itself, store.ts `queueSummary`): null
+ * once that side's final report is written (the button goes with the report — also one written by the owner's paid retry, whose
+ * obligation row stays refused); `running` while a final report run of that side's Agent is active — the automatic final or the owner's
+ * retry alike (I3 step 3 review); `refused` (the button) while its final obligation stands refused (`errand_obligations`: told or still to
+ * be told — the view of what is owed drops a refusal once it is told) on a thread whose endpoint is frozen (`done` or `ended` with
+ * `end_seq`: what a press covers, S5 fix round 1 #8 — a refusal on a thread settled before migration 082 shows no button the press would
+ * answer 404); else null (merely owed).
  */
 export const summarySql = (side: Side): string => {
   const agent = side === "initiator" ? "e.initiator_id" : "e.target_id";
   return `case when exists (select 1 from errand_reports p where p.errand_id = e.id and p.side = '${side}' and p.kind = 'final') then null
-            when exists (select 1 from errand_obligations o where o.errand_id = e.id and o.side = '${side}' and o.kind = 'final' and o.refused_at is not null)
-            then case when exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = ${agent} and r.errand_step = 'report'
-                                     and r.errand_report = 'final' and r.status in ('queued', 'running'))
-                      then 'running' else 'refused' end end`;
+            when exists (select 1 from agent_runs r where r.errand_id = e.id and r.agent_id = ${agent} and r.errand_step = 'report'
+                           and r.errand_report = 'final' and r.status in ('queued', 'running')) then 'running'
+            when e.state in ('done', 'ended') and e.end_seq is not null
+             and exists (select 1 from errand_obligations o where o.errand_id = e.id and o.side = '${side}' and o.kind = 'final' and o.refused_at is not null)
+            then 'refused' end`;
 };
 
 /** `side`'s summary state on errand `errandId` now (`summarySql`: the card's own decision), for the press. */

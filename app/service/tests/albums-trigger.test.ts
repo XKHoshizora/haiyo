@@ -4,6 +4,7 @@ import type { RunTicket } from "../src/agents/runtime/port.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox } from "../src/agents/tools/index.ts";
 import { RunRefs, takeCites } from "../src/agents/tools/refs.ts";
+import { othersByPerson, othersUseToday } from "../src/metering/others.ts";
 import { IMAGE_TOKENS } from "../src/metering/prices.ts";
 import { citesOf } from "../src/messages/lookups.ts";
 import type { ModelCall, ToolSpec } from "../src/models/gateway.ts";
@@ -162,6 +163,30 @@ describe("§6.1: one trigger per committed album per addressed Agent", () => {
     await cancelAll(w.agent.id);
     await cancelAll(other.id);
   });
+
+  it("the owner over their own minute: the album is stored with every file and its reply is a failed run, rate_limited, as for a text — no model call, no refusal line", async () => {
+    const owner = await signUp(app, `atmin${++n}`);
+    const agent = (await mustCreateAgent(app, owner, { handle: `atmin${n}x`, name: "小助手", model: FAST, persona: "简短地回答。" })) as { id: string; conversationId: string };
+    const own = agent.conversationId;
+    // The owner's replies of the last minute, as many as the limit allows (`AGENT_RUNS_PER_MINUTE`).
+    await db.query(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, created_at, started_at, finished_at)
+       select 'reply', $1, $2, $3, 'done', 0, now() - interval '30 seconds', now() - interval '30 seconds', now() - interval '29 seconds'
+         from generate_series(1, $4)`,
+      [own, agent.id, owner.id, app.deps.config.agentRunsPerMinute],
+    );
+    const { message, ids } = await album(owner, own, ["a.txt", "b.txt", "c.txt"], "这三个文件是什么？");
+    expect(message).not.toHaveProperty("refused");
+    expect(await linked(own, message.seq)).toBe(ids.length);
+    const limited = await db.query<{ status: string; error: string | null; covers: number }>(
+      "select status, error, covers_seq::int as covers from agent_runs where agent_id = $1 and status <> 'done'",
+      [agent.id],
+    );
+    expect(limited.rows).toEqual([{ status: "failed", error: "rate_limited", covers: message.seq }]);
+    const first = gateway.calls.length;
+    expect(await app.agentWorker.runOnce()).toBe(false);
+    expect(gateway.calls.length).toBe(first);
+  });
 });
 
 describe("§6.5: a reply with three tool rounds over an album of images", () => {
@@ -175,12 +200,37 @@ describe("§6.5: a reply with three tool rounds over an album of images", () => 
     const port = createAgentPort({ db: pool, config, blobs, realtime: app.realtime, conversations, reads, log: app.log, toolbox });
     return createAgentWorker({ port, models: gateway, runTimeoutMs: config.agentRunTimeoutMs, maxRunsInFlight: 1, background: false, log: app.log, tools: config.tools });
   }
-  /** The owner `name`'s album of `images` PNGs to their Agent, answered after three tool rounds: the reply's four calls and its usage record. */
+  /** The owner's account balance and the free allowance they used today (`free_usage`), in micro-points. */
+  const wallet = async (ownerId: string) => {
+    const { rows } = await db.query<{ balance: string; free: string }>(
+      `select (select balance_micro::text from accounts where principal_id = $1) as balance,
+              (select coalesce(sum(used_micro), 0)::text from free_usage where owner_id = $1) as free`,
+      [ownerId],
+    );
+    return { balance: BigInt(rows[0]!.balance), free: BigInt(rows[0]!.free) };
+  };
+  /** The one usage record of run `runId`: its input tokens, whether estimated, and what it took from the free allowance and the balance. */
+  const recordOf = async (runId: string) => {
+    const { rows } = await db.query<{ input: number; estimated: boolean; free: string; paid: string }>(
+      "select input_tokens::int as input, estimated, free_micro::text as free, balance_micro::text as paid from usage_records where run_id = $1",
+      [runId],
+    );
+    expect(rows).toHaveLength(1);
+    return { input: rows[0]!.input, estimated: rows[0]!.estimated, free: BigInt(rows[0]!.free), paid: BigInt(rows[0]!.paid) };
+  };
+  /** The site model `thinker`'s price of an input token (SITE_ENV). */
+  const THINKER_INPUT = BigInt((JSON.parse(SITE_ENV.SITE_MODELS) as Array<{ id: string; inputMicroPerToken: number }>).find((m) => m.id === "thinker")!.inputMicroPerToken);
+
+  /**
+   * The owner `name`'s album of `images` PNGs to their Agent, answered after three tool rounds: the reply's four calls, its one usage
+   * record, and what the owner's wallet lost meanwhile (balance and today's free allowance).
+   */
   async function answered(name: string, images: number) {
     const owner = await signUp(app, name);
     await grant(db, owner.id, 5_000n * 1_000_000n);
     const agent = (await mustCreateAgent(app, owner, { handle: `${name}x`, name: "小助手", model: THINKER, persona: "简短地回答。" })) as { id: string; conversationId: string };
     await album(owner, agent.conversationId, ["a.png", "b.png", "c.png"].slice(0, images), "这些图里是什么？");
+    const before = await wallet(owner.id);
     const first = gateway.calls.length;
     gateway
       .callTools([{ name: "clock", input: { n: 1 }, id: "k1" }])
@@ -190,11 +240,12 @@ describe("§6.5: a reply with three tool rounds over an album of images", () => 
     expect(await toolWorker().runOnce()).toBe(true);
     const calls = gateway.calls.slice(first);
     const run = (await db.query<{ id: string }>("select id from agent_runs where agent_id = $1 and purpose = 'reply' order by created_at desc limit 1", [agent.id])).rows[0]!;
-    const usage = (await db.query<{ input: number; estimated: boolean }>("select input_tokens::int as input, estimated from usage_records where run_id = $1", [run.id])).rows[0]!;
-    return { calls, usage };
+    const usage = await recordOf(run.id);
+    const after = await wallet(owner.id);
+    return { calls, usage, spent: { balance: before.balance - after.balance, free: after.free - before.free } };
   }
 
-  it("four calls, each carrying every image, each charged for them: one image more costs four times IMAGE_TOKENS (and its label)", async () => {
+  it("four calls, each carrying every image, each charged for them: one image more costs four times IMAGE_TOKENS (and its label); the owner's debit and today's free use are that one record", async () => {
     const two = await answered("mtra", 2);
     const three = await answered("mtrb", 3);
     expect([two.calls.map(imagesOf), three.calls.map(imagesOf)]).toEqual([
@@ -207,6 +258,39 @@ describe("§6.5: a reply with three tool rounds over an album of images", () => 
     expect(more).toBeGreaterThanOrEqual(4 * IMAGE_TOKENS);
     // The third image's label (`[图片 〔f3〕：c.png]`) is a few tokens a call; charged once, the image would add one IMAGE_TOKENS.
     expect(more).toBeLessThanOrEqual(4 * (IMAGE_TOKENS + 20));
+    // Settled once on the owner (design §6.5: one usage record a reply): the balance lost what the record took from it, today's free
+    // use grew by the rest — together at least the images of the four calls at the model's price.
+    for (const r of [two, three]) {
+      expect(r.spent).toEqual({ balance: r.usage.paid, free: r.usage.free });
+      expect(r.usage.paid + r.usage.free).toBeGreaterThanOrEqual(4n * BigInt(r.calls[0] ? imagesOf(r.calls[0]) : 0) * BigInt(IMAGE_TOKENS) * THINKER_INPUT);
+    }
+  });
+
+  it("a member's album in a group (others' use: one tool round, `OTHERS.toolCalls`): one usage record for its two calls, settled on the owner — the debit, today's others' total and the member's own line are that one record", async () => {
+    const w = await world();
+    const before = await wallet(w.owner.id);
+    await album(w.mia, w.g, ["a.png", "b.png"], `${w.at} 这些图里是什么？`);
+    const first = gateway.calls.length;
+    gateway.callTools([{ name: "clock", input: { n: 1 }, id: "m1" }]).reply("都是一个像素。");
+    expect(await toolWorker().runOnce()).toBe(true);
+    // A reply for others has one tool round (worker.ts): the call that asked for the tool, then its last — each carrying both images.
+    expect(gateway.calls.slice(first).map(imagesOf)).toEqual([2, 2]);
+    const run = (
+      await db.query<{ id: string; lane: string; caller: string }>(
+        "select id, lane, caller_id as caller from agent_runs where agent_id = $1 and conversation_id = $2 and purpose = 'reply' order by created_at desc limit 1",
+        [w.agent.id, w.g],
+      )
+    ).rows[0]!;
+    expect([run.lane, run.caller]).toEqual(["others", w.mia.id]);
+    const usage = await recordOf(run.id);
+    const charged = usage.free + usage.paid;
+    // At least the two images on each of the two calls, at the model's price.
+    expect(charged).toBeGreaterThanOrEqual(2n * 2n * BigInt(IMAGE_TOKENS) * THINKER_INPUT);
+    const after = await wallet(w.owner.id);
+    expect({ balance: before.balance - after.balance, free: after.free - before.free }).toEqual({ balance: usage.paid, free: usage.free });
+    const now = new Date();
+    expect(await othersUseToday(db, app.deps.config, w.owner.id, now)).toBe(charged);
+    expect((await othersByPerson(db, app.deps.config, w.owner.id, now)).map((p) => [p.person.id, p.pointsMicro])).toEqual([[w.mia.id, charged]]);
   });
 });
 

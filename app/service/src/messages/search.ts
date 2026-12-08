@@ -164,8 +164,10 @@ export interface SearchRow {
   kind: "text" | "file";
   text: string | null;
   /**
-   * A file message's files, in the sender's order (`attachmentsSql`: an album's every file, a one-file message's one, only well-formed
-   * ones); `[]` for a text message.
+   * A message's files, in the sender's order (`attachmentsSql`: an album's every file, a one-file message's one, only well-formed
+   * ones) — the very files `matchOn` matched its names in: so also an Agent's reply that carries a picture (pictures in chat: a text
+   * message's `attachment`, IMG-17a), never a result found by a file's name that shows neither text nor file; `[]` for a text message
+   * with none.
    */
   attachments: Array<{ id: string; name: string }>;
   sender_name: string;
@@ -236,9 +238,8 @@ export async function searchRows(q: Queryable, readerId: string, o: SearchRowsOp
         where ar.id = $13::uuid and ar.conversation_id = $14::uuid
      )
      select m.conversation_id, m.seq::text as seq, m.created_at, m.sender_id, m.kind, m.body ->> 'text' as text,
-            case when m.kind = 'file' then (select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
-                                               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o))
-                 else '[]'::jsonb end as attachments,
+            (select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
+               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as attachments,
             sp.display_name as sender_name, ${handleOf("sp")} as sender_handle, sp.kind as sender_kind,
             c.title, c.type as conversation_type${
       o.matched

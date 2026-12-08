@@ -1,4 +1,4 @@
-import { ledgerOn } from "./images/settings.ts";
+import { ledgerRead } from "./images/records.ts";
 import { config as loadDotenv } from "dotenv";
 import { createBlobStore } from "./attachments/blob.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
@@ -24,8 +24,9 @@ const USAGE =
   "credits:grant --handle <h> --points <n> [--note <text>] | credits:show --handle <h> | tier:set --handle <h> --tier <name> | models:list | memory:stats [--days <n>] | accounting:fresh-day (once, the day SITE_TIMEZONE changes) | " +
   "demo:seed --email <address> [--handle <h>] [--name <text>] (password from DEMO_PASSWORD or asked) | " +
   "agent:disable <full handle> | agent:enable <full handle> | reports:list [--open] | reports:close <id prefix> --outcome disabled|dismissed (disabled also disables the Agent, as agent:disable) | " +
-  "look:list [--open|--held] | look:save <report id prefix> <dir> (the reported picture, while it is the current one) | look:save --held <full handle> <dir> (the held Agent's current private picture: what look:release would show) | look:hide <report id prefix> (that revision only; later uploads private until released) | look:release <full handle> | " +
-  "operator:bootstrap --email <address> [--name <text>] (only when no operator exists) | operator:recover --email <the owner's address> (the sole owner who lost everything)";
+  "look:list [--open|--held] | look:save <report id prefix> <dir> (the reported picture, while it is the current one) | look:save --held <full handle> <dir> (the held Agent's current private picture: what look:release would show) | look:hide <report id prefix> (that revision only; later uploads private until released) | look:release <full handle> <revision> (the revision you reviewed) | " +
+  "operator:bootstrap --email <address> [--name <text>] (only when no operator exists) | operator:recover --email <the owner's address> (the sole owner who lost everything) | " +
+  "ceiling:set --role owner|support|moderator|finance|readonly --points <n> | --none (the most that role may issue in a UTC day, from today; --none: it cannot grant)";
 
 function databaseUrl(): string {
   const url = process.env.DATABASE_URL;
@@ -194,8 +195,9 @@ if (command === "migrate") {
       error: ({ err, ...what }: Record<string, unknown>, msg: string) =>
         console.error(`${msg} (${Object.entries(what).map(([k, v]) => `${k} ${String(v)}`).join(", ")}): ${String(err)}`),
     };
-    // (Pictures in chat: while the picture ledger is read, a picture a `stored` record still holds is not swept.)
-    const { unsent, abandoned } = await runSweep({ db, blobs: createBlobStore(config) }, config, log, olderThan, { keepStoredPictures: ledgerOn(config) });
+    // (Pictures in chat: while the picture ledger is read — the switch, or a record an earlier run left open, as the server's start reads
+    // it: IMG-8 — a picture a `stored` record still holds is not swept.)
+    const { unsent, abandoned } = await runSweep({ db, blobs: createBlobStore(config) }, config, log, olderThan, { keepStoredPictures: await ledgerRead(db, config) });
     console.log(`swept ${unsent} unsent attachment(s) older than ${olderThan} minutes and ${abandoned} abandoned blob(s)`);
     // The record of what memory changed too (kept 30 days): the server does this on its own timer as well.
     const changes = await sweepMemoryChanges(db);
@@ -451,14 +453,19 @@ if (command === "migrate") {
     await db.close();
   }
 } else if (command === "look:release") {
-  // By the Agent's full handle, as agent:enable.
-  const handle = args[0];
+  // By the Agent's full handle, as agent:enable, and the look's revision the operator reviewed (look:list --held, look:save --held):
+  // a picture uploaded since then is not shown unseen.
+  const [handle, revision] = args;
   if (handle === undefined || handle.startsWith("--")) throw new Error("look:release needs the Agent's full handle (<owner>.<name>)");
+  if (revision === undefined || !/^[1-9][0-9]{0,9}$/.test(revision)) throw new Error("look:release needs the look's revision you reviewed (look:list --held shows it)");
   const { releaseLook } = await import("./agents/look-moderation.ts");
   const db = createDb(databaseUrl());
   try {
-    const r = await releaseLook(db, handle);
+    const r = await releaseLook(db, handle, Number(revision));
     if (r === null) throw new Error(`no such Agent: ${handle}`);
+    if ("refused" in r) {
+      throw new Error(`that Agent's look is at revision ${r.current} now, not ${revision}: look at it first (look:save --held ${handle} <dir>), then look:release ${handle} ${r.current}`);
+    }
     console.log(
       !r.wasHeld ? `agent ${r.agentId.slice(0, 8)} was not held; nothing changed`
       : r.shown ? `released agent ${r.agentId.slice(0, 8)}: later uploads are shown; its current picture is shown now`
@@ -470,7 +477,7 @@ if (command === "migrate") {
 } else if (command === "accounting:fresh-day") {
   // The day SITE_TIMEZONE changes (the default's change to UTC, task TZ; README "Metering", The accounting day): every person's daily
   // counters of today's accounting date start at nothing, so the moved boundary costs nobody an allowance. Counts only. Once an accounting
-  // date (migration 113): a second run that date changes nothing and fails, saying when the first ran.
+  // date (migration 117): a second run that date changes nothing and fails, saying when the first ran.
   const config = loadConfig();
   const db = createDb(config.databaseUrl);
   try {
@@ -521,6 +528,32 @@ if (command === "migrate") {
     process.exitCode = 1;
   } finally {
     await op.close();
+    await db.close();
+  }
+} else if (command === "ceiling:set") {
+  // The back office's ceiling per role and UTC day (docs/design/2026-12-07-admin-foundation.md §2g): maintenance, with the database owner
+  // credential — no role sets its own number (§2d), so it is not a dispatcher command. From today on; what today issued stays counted.
+  const { ROLES } = await import("./admin/permissions.ts");
+  const role = requiredFlag(args, "--role");
+  if (!(ROLES as readonly string[]).includes(role)) throw new Error(`--role must be one of: ${ROLES.join(", ")}`);
+  const none = args.includes("--none");
+  const points = flag(args, "--points");
+  if (none === (points !== undefined)) throw new Error("give either --points <n> (the most that role may issue in a UTC day) or --none (it cannot grant)");
+  let micro: bigint | null = null;
+  if (points !== undefined) {
+    const parsed = parsePoints(points);
+    if (parsed === null || parsed < 0n) throw new Error("--points must be 0 or more, a decimal number with at most 6 fraction digits");
+    micro = parsed;
+  }
+  const { setCeiling } = await import("./admin/ceilings.ts");
+  const { witness } = await import("./admin/audit.ts");
+  const db = createDb(databaseUrl());
+  try {
+    const r = await setCeiling(db, role as (typeof ROLES)[number], micro);
+    // The audit row's outside witness (§2e), as operator:bootstrap prints it.
+    witness({ info: (details: Record<string, unknown>) => console.log(JSON.stringify(details)) }, r.audit);
+    console.log(`${role}: ${micro === null ? "cannot grant" : `at most ${formatPoints(micro)} points a UTC day`}, from ${r.day} on (actor: maintenance)`);
+  } finally {
     await db.close();
   }
 } else if (command === "memory:stats") {

@@ -419,7 +419,9 @@ describe("关于你 by the memory writer's own rules", () => {
 
 // Fix round, review #3: one check for "may carry a card", shared by prompting, the re-ask and posting.
 describe("which replies may carry a card", () => {
-  it("a confirmation's reply is told no proposal rules; a bare block it writes is no card, is not asked again, and posts nothing (charged nothing)", async () => {
+  // (Security review S2, finding 1: the block it wrote streamed to its owner — charged as a reply; only a run nothing of which reached its
+  // owner is forgiven.)
+  it("a confirmation's reply is told no proposal rules; a bare block it writes is no card, is not asked again, and posts nothing (charged: it streamed)", async () => {
     const { owner, agent, conv, id } = await proposed();
     expect((await confirm(owner, agent.id, id)).status).toBe(200);
     const before = callsHere().length;
@@ -436,7 +438,7 @@ describe("which replies may carry a card", () => {
     expect((await db.query("select count(*)::int as n from persona_proposals where agent_id = $1", [agent.id])).rows[0].n).toBe(1);
     expect((await runsOf(conv)).at(-1)).toEqual({ status: "cancelled", error: null, confirms: true });
     const u = (await db.query("select u.cost_micro::text as cost, u.forgiven_micro::text as forgiven from usage_records u join agent_runs r on r.id = u.run_id where r.conversation_id = $1 and r.confirms", [conv])).rows[0];
-    expect(u).toEqual({ cost: "700", forgiven: "700" });
+    expect(u).toEqual({ cost: "700", forgiven: "0" });
   });
 
   it("a confirmation's words with a block after them: the words are posted, the block dropped (no card)", async () => {

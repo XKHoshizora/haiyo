@@ -14,6 +14,8 @@ import { MemoryDisclosure } from "./ShownNotes.jsx";
 import { groupMentionsQuestion } from "./AgentForm.jsx";
 import { copyText } from "./messageActions.js";
 import { LIST_TAG } from "../data/errandCopy.js";
+import { FRIEND_TAG } from "../data/friendCopy.js";
+import { AgentFriends } from "./AgentFriends.jsx";
 
 /** The share link of an Agent (find-agent D2): its card on this site, by its id (`/a/<id>`, state/location.js `shareLinkOf`). */
 export const shareLinkFor = (agentId) => `${globalThis.location.origin}/a/${agentId}`;
@@ -225,6 +227,9 @@ export function AgentOthersTab({ agent }) {
         </ul>
       )}
 
+      {/* Agent friends: its friends, what it asked for and who asks it (pages/AgentFriends.jsx). */}
+      <AgentFriends agent={agent} />
+
       <h3>{`${agent.name}和别人的对话`}</h3>
       {observed.length === 0 ? (
         <p className="muted">{`${agent.name}还没有和别人聊过。`}</p>
@@ -243,6 +248,7 @@ export function AgentOthersTab({ agent }) {
                       {/* An errand's thread (托办, W4): the service's `errand` field of S says so, or (until that field comes) one of my
                           own errand cards names it (viewmodel's `errandThread`, which also draws it inert; re-review M6). */}
                       {c.errand || c.errandThread ? <Tag>{LIST_TAG}</Tag> : null}
+                      {c.social?.kind === "friends" ? <Tag>{FRIEND_TAG}</Tag> : null}
                       <time>{c.at}</time>
                     </span>
                     <span className="row-sub">

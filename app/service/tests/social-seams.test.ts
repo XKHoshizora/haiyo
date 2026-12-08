@@ -92,7 +92,7 @@ describe("the seams: reach is the rule, the money stubs say yes, notes are none"
   it("own and group notes are read as before, on a plain connection", async () => {
     const { owner, agent } = await world();
     expect(await loadNotes(db, asAgent(owner, agent), { place: "own" })).toEqual(NO_NOTES);
-    expect(await loadNotes(db, asAgent(owner, agent), { place: "group", conversationId: "00000000-0000-4000-8000-000000000000" })).toEqual(NO_NOTES);
+    expect(await loadNotes(db, asAgent(owner, agent), { place: "group", conversationId: "00000000-0000-4000-8000-000000000000", line: 0 })).toEqual(NO_NOTES);
   });
 
   it("the persona aid's worker (memory/judge.ts) makes no call with no persona to read", async () => {

@@ -95,15 +95,16 @@ const CHECKPOINT_LOCK = "admin_checkpoint";
 /**
  * Writes one audit row on `t` (the command's transaction, or a refusal's own) and returns it with its id, time and hash. The id and the
  * time are taken first (the time to the millisecond, so that the ISO text in the hash is the stored value), the hash is computed, and the
- * row is inserted whole: it is never updated. `unchecked`: skip this side's checks (tests prove the database's own).
+ * row is inserted whole: it is never updated. `unchecked`: skip this side's checks (tests prove the database's own). `id`: an id taken
+ * earlier in this transaction (`takeAuditId`) — a money command's ledger entry names its audit row before the row is written.
  */
-export async function writeAudit(t: Queryable, a: AuditInput, opts: { unchecked?: boolean } = {}): Promise<AuditRow> {
+export async function writeAudit(t: Queryable, a: AuditInput, opts: { unchecked?: boolean; id?: string } = {}): Promise<AuditRow> {
   if (opts.unchecked !== true) checkAuditInput(a);
   // Shared with every other writer, exclusive to the checkpoint (`checkpointClosedDays`), and taken BEFORE the time is: a checkpoint
   // waits for every transaction that has stamped a row, and a row stamped after it began is stamped after the day it closes. So no row
   // of a closed day can commit behind its checkpoint.
   await t.query(`select pg_advisory_xact_lock_shared(hashtextextended('${CHECKPOINT_LOCK}', 0))`);
-  const { rows } = await t.query<{ id: string; at: Date }>("select nextval('admin_audit_id_seq')::text as id, date_trunc('milliseconds', clock_timestamp()) as at");
+  const { rows } = await t.query<{ id: string; at: Date }>("select coalesce($1::bigint, nextval('admin_audit_id_seq'))::text as id, date_trunc('milliseconds', clock_timestamp()) as at", [opts.id ?? null]);
   const { id, at } = rows[0]!;
   const row: AuditRow = { ...a, id, at, hash: auditHash({ ...a, id, at }) };
   await t.query(
@@ -112,6 +113,11 @@ export async function writeAudit(t: Queryable, a: AuditInput, opts: { unchecked?
     [id, at, a.operationId, a.actor, a.role, a.command, a.outcome, a.targetIds, a.reasonCategory, a.caseRef, JSON.stringify(a.fields), row.hash],
   );
   return row;
+}
+
+/** Takes the id of an audit row this transaction will write (`writeAudit`'s `id`): what a ledger entry names before its row exists. */
+export async function takeAuditId(t: Queryable): Promise<string> {
+  return (await t.query<{ id: string }>("select nextval('admin_audit_id_seq')::text as id")).rows[0]!.id;
 }
 
 export interface AuditLog {
@@ -189,8 +195,11 @@ export async function sweepSecurityLog(q: Queryable): Promise<number> {
 // --- reconciliation ----------------------------------------------------------------------------------------------------------------
 
 export interface Reconciliation {
-  /** Manual ledger entries without an audit id since the cut-over: null until the ledger has `audit_id` (task B1). */
-  ledgerWithoutAudit: string[] | null;
+  /**
+   * Manual ledger entries (grant, adjust, reverse) after the cut-over (migration 116's `admin_ledger_cutover`) whose `ok` audit row does
+   * not name them (`fields.ledgerId`): no audit id — one made outside the dispatcher —, or one naming another row.
+   */
+  ledgerWithoutAudit: string[];
   /** Audit rows (ok) that name a ledger entry (`fields.ledgerId`) which does not exist. */
   auditWithoutLedger: string[];
   /** Accounts whose balance differs from the sum of their ledger. */
@@ -205,11 +214,20 @@ export interface Reconciliation {
 const FINDINGS_LISTED = 100;
 
 /**
- * The reconciliation (§2e): what should agree and does not. Read-only. The ledger check of manual entries without an audit id waits for
- * the ledger's `audit_id` (B1, with its cut-over); the rest runs now. Every audit row's hash is recomputed: a row changed by someone who
+ * The reconciliation (§2e): what should agree and does not. Read-only. Every audit row's hash is recomputed: a row changed by someone who
  * set the trigger aside without recomputing is found here; one changed and recomputed only against the log lines and checkpoint mails.
  */
 export async function reconcile(q: Queryable): Promise<Reconciliation> {
+  const ledgerWithoutAudit = (
+    await q.query<{ id: string }>(
+      // (No cut-over row — never so after migration 116, unless someone deleted it — checks every manual entry: the stricter reading.)
+      `select l.id::text as id from balance_ledger l
+        where l.id > coalesce((select ledger_id from admin_ledger_cutover), 0) and l.reason in ('grant', 'adjust', 'reverse')
+          and not exists (select 1 from admin_audit a where a.id = l.audit_id and a.outcome = 'ok' and a.fields->>'ledgerId' = l.id::text)
+        order by l.id limit $1`,
+      [FINDINGS_LISTED],
+    )
+  ).rows.map((r) => r.id);
   const auditWithoutLedger = (
     await q.query<{ id: string }>(
       `select a.id::text as id from admin_audit a
@@ -251,13 +269,12 @@ export async function reconcile(q: Queryable): Promise<Reconciliation> {
       [FINDINGS_LISTED],
     )
   ).rows.map((r) => r.id);
-  // `ledgerWithoutAudit` stays null (not checked) until B1 adds the ledger's audit id and its cut-over, and writes that query here.
-  return { ledgerWithoutAudit: null, auditWithoutLedger, balanceMismatch, hashMismatch, operationWithoutAudit };
+  return { ledgerWithoutAudit, auditWithoutLedger, balanceMismatch, hashMismatch, operationWithoutAudit };
 }
 
-/** How many findings a reconciliation holds (the unchecked ledger check counts none). */
+/** How many findings a reconciliation holds. */
 export const findingsOf = (r: Reconciliation): number =>
-  (r.ledgerWithoutAudit?.length ?? 0) + r.auditWithoutLedger.length + r.balanceMismatch.length + r.hashMismatch.length + r.operationWithoutAudit.length;
+  r.ledgerWithoutAudit.length + r.auditWithoutLedger.length + r.balanceMismatch.length + r.hashMismatch.length + r.operationWithoutAudit.length;
 
 // --- the daily checkpoint ----------------------------------------------------------------------------------------------------------
 
@@ -284,7 +301,7 @@ export function checkpointMail(days: Checkpoint[], found: Reconciliation): { sub
       ...days.map((d) => `${d.day}（UTC）：${d.count} 条操作记录，核对值 ${d.hash}`),
       n === 0
         ? "对账：没有发现问题。"
-        : `对账：发现 ${n} 处不一致（审计记录缺少点数流水 ${found.auditWithoutLedger.length}、余额与流水不符 ${found.balanceMismatch.length}、记录核对值不符 ${found.hashMismatch.length}、回执缺少审计记录 ${found.operationWithoutAudit.length}）。请登录运营后台查看。`,
+        : `对账：发现 ${n} 处不一致（点数流水缺少审计记录 ${found.ledgerWithoutAudit.length}、审计记录缺少点数流水 ${found.auditWithoutLedger.length}、余额与流水不符 ${found.balanceMismatch.length}、记录核对值不符 ${found.hashMismatch.length}、回执缺少审计记录 ${found.operationWithoutAudit.length}）。请登录运营后台查看。`,
       "核对值是当天每条记录的 SHA-256 按顺序（每行一个）再做一次 SHA-256。",
     ].join("\n"),
   };

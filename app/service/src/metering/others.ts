@@ -16,8 +16,9 @@ import { costMicro } from "./prices.ts";
  * an Agent on its owner's own key cannot be used by others without bound (`countsNominalSql`, the one counting rule).
  *
  * Admission is the whole rule (`othersAdmissible`): under the owner's account lock a reply of those lanes is admitted while the
- * measure is below N, N as it is at that moment. Nothing is reserved against N: an admitted reply always finishes and settles, so a
- * day may pass N by what the replies in flight cost.
+ * measure is below N, N as it is at that moment — and, in-site, while the measure plus what the owner's other replies of those lanes
+ * hold in flight is below it; else it waits behind them (`othersAdmission`). An admitted reply always finishes and settles, so a day
+ * may pass N by what the last reply admitted below it costs (hardening 2026-12-07: no longer by one reply per reply in flight).
  */
 
 export type OthersLane = "others" | "proactive";
@@ -74,11 +75,13 @@ export const chainCountSql = (nominal: string, cost: string): string => `greates
 export const chainsCountSql = (rows: string, nominal: string): string =>
   `(select coalesce(sum(${chainCountSql(nominal, "k.cost")}), 0) from (select j.chain, coalesce(sum(j.cost), 0) as cost from (${rows}) j group by j.chain) k)`;
 
+/** N from the account's own number (`accounts.others_points_micro`, as text; null: none set), else the configuration's. */
+const limitFrom = (config: Pick<Config, "others">, own: string | null): bigint => (own === null ? BigInt(config.others.pointsPerDay) * MICRO_PER_POINT : BigInt(own));
+
 /** The owner's N in micro-points: the account's own, else the configuration's. */
 export async function othersLimitOf(q: Queryable, config: Pick<Config, "others">, ownerId: string): Promise<bigint> {
   const { rows } = await q.query<{ points: string | null }>("select others_points_micro::text as points from accounts where principal_id = $1", [ownerId]);
-  const own = rows[0]?.points ?? null;
-  return own === null ? BigInt(config.others.pointsPerDay) * MICRO_PER_POINT : BigInt(own);
+  return limitFrom(config, rows[0]?.points ?? null);
 }
 
 /**
@@ -118,7 +121,8 @@ export const LAUNCH_BUDGET_SHARE_DIVISOR = 4n;
  * use today — the run's own chain counted in it, at its nominal while nothing is reported — plus that nominal (a run that stays within its
  * nominal adds nothing to the day), capped at ⌊N / 4⌋ but never below the nominal (`LAUNCH_BUDGET_SHARE_DIVISOR`, fix wave W2): the
  * least of `left + nominal` and `max(nominal, N / 4)`. Past N, the nominal alone. No lock: a bound for one launch, read in its offer's
- * transaction; nothing is reserved against N (two runs in flight may together pass it by what they spend, as in-site replies in flight may).
+ * transaction; nothing is reserved against N (two runs in flight may together pass it by what they spend: an external run holds nothing on
+ * the wallet, so `othersAdmission` does not see it).
  */
 export async function othersBudgetMicro(q: Queryable, config: Pick<Config, "others" | "siteTimezone">, ownerId: string, now: Date): Promise<bigint> {
   const limit = await othersLimitOf(q, config, ownerId);
@@ -144,12 +148,155 @@ export async function othersAdmissible(t: Tx, config: Pick<Config, "others" | "s
   return !(await othersReached(t, config, ownerId, now));
 }
 
+/**
+ * THE in-site admission of a reply for others (metering/admit.ts `admit`; hardening 2026-12-07, "admission reserves nothing against N"):
+ * takes the owner's account lock, then reads others' use today (the one measure) and — in one statement, the one that reads N — what the
+ * owner's other replies of the lanes others cause hold in flight: admitted and running with a hold (`hold_micro` > 0, the wallet's own
+ * hold, the most each can still cost; a provider's model holds nothing and is counted by its nominal at admission already). `"limit"` at
+ * N or past it (`OthersLimit`, as `othersAdmissible` decides); below it, when use plus what is in flight reaches N, those runs' ids in id
+ * order — the reply waits behind them (`HeldBack`) and is decided again on what they cost; else `"ok"`. The reply's own hold is not
+ * added: a reply below N with nothing in flight is admitted whatever it may cost, as before — so a day passes N by at most one reply
+ * (and its rounds), never by one per reply admitted at once. Released by nothing new: every ending settles its run's hold to 0 in the
+ * transaction that ends it. The statements `othersAdmissible` makes, the limit's widened (errands-b-quiet: no statement, no lock more).
+ */
+export async function othersAdmission(t: Tx, config: Pick<Config, "others" | "siteTimezone">, ownerId: string, runId: string | null, now: Date): Promise<"ok" | "limit" | string[]> {
+  await lockAccount(t, ownerId);
+  const used = await othersUseToday(t, config, ownerId, now);
+  const { rows } = await t.query<{ points: string | null; ids: string[] | null; held: string }>(
+    `select (select a.others_points_micro::text from accounts a where a.principal_id = $1) as points,
+            array_agg(r.id order by r.id) as ids, coalesce(sum(r.hold_micro), 0)::text as held
+       from agent_runs r
+      where r.owner_id = $1 and r.status = 'running' and r.purpose = 'reply' and r.lane = any($2::text[]) and r.hold_micro > 0
+        and r.id is distinct from $3::uuid`,
+    [ownerId, OTHERS_LANES, runId],
+  );
+  const row = rows[0]!;
+  const limit = limitFrom(config, row.points);
+  if (used >= limit) return "limit";
+  return row.ids !== null && used + BigInt(row.held) >= limit ? row.ids : "ok";
+}
+
 /** A reply refused at admission because others' use today has reached its owner's N. */
 export class OthersLimit extends Error {
   constructor() {
     super("others' use of the owner's Agents has reached its daily number");
     this.name = "OthersLimit";
   }
+}
+
+// ---------- Agent friends (design 2026-12-07, step A §5): the friend share of N, with what is in flight reserved.
+//
+// Friend chats happen while their owners are away, so — unlike every other reply for others, which is admitted while SETTLED use is
+// below N and may overshoot by what is in flight — a friend chat's turn is admitted only while the share covers what is settled PLUS what
+// is reserved (the controller's decision, 2026-12-07). The share is an internal split of the one number: nothing ever shows it.
+
+/** The friend share of the owner's N, in micro-points: `FRIENDS.share` of it as it is now (rounded down). */
+export async function friendShareOf(q: Queryable, config: Pick<Config, "others" | "friends">, ownerId: string): Promise<bigint> {
+  const n = await othersLimitOf(q, config, ownerId);
+  return (n * BigInt(Math.round(config.friends.share * 1_000_000))) / 1_000_000n;
+}
+
+/**
+ * Friend chats' use of `ownerId`'s points in the site day `now` is in, in micro-points, by the module's one measure: the settled charges
+ * of their friend-chat turns (runs that carry a friendship) plus `OWN_KEY_NOMINAL_MICRO` for each such turn on the owner's own provider
+ * key admitted that day (a friend-chat turn is never retried by the system, so a turn is its own chain). `friendshipId`: of one
+ * friendship alone. No lock: under the caller's, or advisory.
+ */
+export async function friendUseToday(q: Queryable, config: Pick<Config, "siteTimezone">, ownerId: string, now: Date, friendshipId?: string): Promise<bigint> {
+  const { rows } = await q.query<{ n: string }>(
+    `select ((select coalesce(sum(u.free_micro + u.balance_micro), 0)
+                from usage_records u join agent_runs r on r.id = u.run_id
+               where u.owner_id = $1 and u.created_at >= $2 and u.created_at < $3 and r.friendship_id is not null and ($5::uuid is null or r.friendship_id = $5::uuid))
+           + $4::bigint * (select count(*) from agent_runs r
+                            where r.owner_id = $1 and r.friendship_id is not null and ($5::uuid is null or r.friendship_id = $5::uuid) and r.source = 'provider'
+                              and r.admitted_at >= $2 and r.admitted_at < $3))::text as n`,
+    [ownerId, siteDayStart(now, config.siteTimezone, 0), nextSiteMidnight(now, config.siteTimezone), OWN_KEY_NOMINAL_MICRO.toString(), friendshipId ?? null],
+  );
+  return BigInt(rows[0]!.n);
+}
+
+/**
+ * Whether the owner's friend chats are spent for today, as far as settled use says (no lock, nothing reserved: what CONTINUE's options,
+ * START's lease and a waiting turn are held to before any run exists — admission decides, `friendAdmissible`): the friend share is used
+ * up, or the whole number is.
+ */
+export async function friendSpent(q: Queryable, config: Pick<Config, "others" | "friends" | "siteTimezone">, ownerId: string, now: Date): Promise<boolean> {
+  if ((await friendUseToday(q, config, ownerId, now)) >= (await friendShareOf(q, config, ownerId))) return true;
+  return othersReached(q, config, ownerId, now);
+}
+
+/**
+ * THE admission rule of a friend chat's turn (`admitRun`'s hook, for a run with a `friendship_id`), under the owner's account lock
+ * (taken here: a no-op when the caller holds it): admitted only while
+ *   settled friend-chat use today + the holds of the owner's OTHER friend-chat runs in flight + this turn's hold ≤ the friend share, and
+ *   settled others' use today (every lane others cause) + the holds of every reply others caused in flight (a visitor's too) + this
+ *   turn's hold ≤ N.
+ * `holdMicro`: what admission is about to hold for it (the wallet's own `hold_micro`: the most its call can cost); a turn on the
+ * owner's own provider key holds nothing and counts `OWN_KEY_NOMINAL_MICRO` instead, as it will once admitted. A run in flight whose
+ * hold is not written yet (claimed, not admitted) reserves nothing: one friend-chat run of an owner is active at a time
+ * (agents/friends/turns.ts), and each admission reads what the one before it wrote under this same lock.
+ */
+export async function friendAdmissible(
+  t: Tx,
+  config: Pick<Config, "others" | "friends" | "siteTimezone">,
+  turn: { ownerId: string; runId: string; holdMicro: bigint; provider?: boolean },
+  now: Date,
+): Promise<boolean> {
+  await lockAccount(t, turn.ownerId);
+  // What is in flight: the friend chats' holds (the share's), and the holds of every reply others caused (N's: a visitor's reply running
+  // with the last of N leaves none of it to a friend chat — review #8).
+  const held = await t.query<{ friends: string; others: string }>(
+    `select coalesce(sum(case when r.source = 'provider' then 0 else r.hold_micro end) filter (where r.friendship_id is not null), 0)::text as friends,
+            coalesce(sum(case when r.source = 'provider' then 0 else r.hold_micro end), 0)::text as others
+       from agent_runs r
+      where r.owner_id = $1 and r.status = 'running' and r.id <> $2
+        and (r.friendship_id is not null or (r.purpose = 'reply' and r.lane = any($3::text[])))`,
+    [turn.ownerId, turn.runId, OTHERS_LANES],
+  );
+  const own = turn.provider === true ? OWN_KEY_NOMINAL_MICRO : turn.holdMicro;
+  if ((await friendUseToday(t, config, turn.ownerId, now)) + BigInt(held.rows[0]!.friends) + own > (await friendShareOf(t, config, turn.ownerId))) return false;
+  return (await othersUseToday(t, config, turn.ownerId, now)) + BigInt(held.rows[0]!.others) + own <= (await othersLimitOf(t, config, turn.ownerId));
+}
+
+/** A friend chat's turn refused at admission: the friend share (or the whole number) does not cover it. */
+export class FriendShareSpent extends Error {
+  constructor() {
+    super("friend chats have used their share of the owner's daily number");
+    this.name = "FriendShareSpent";
+  }
+}
+
+/** One friend whose chats an owner's Agent paid for today (`friendChatsByFriend`). */
+export interface FriendUse {
+  agent: { id: string; displayName: string };
+  friend: { id: string; displayName: string; ownerName: string };
+  pointsMicro: bigint;
+}
+
+/**
+ * What each friend chat cost `ownerId` today, by the one measure (`friendUseToday`, per friendship): the owner's own Agent, the friend
+ * and whose it is, most first. Only friendships with any use today; they are part of the owner's total and of no person's row.
+ */
+export async function friendChatsByFriend(q: Queryable, config: Pick<Config, "siteTimezone">, ownerId: string, now: Date): Promise<FriendUse[]> {
+  const { rows } = await q.query<{ agent_id: string; agent_name: string; friend_id: string; friend_name: string; owner_name: string; points: string }>(
+    `with turns as (
+       select r.friendship_id, r.agent_id,
+              coalesce(sum(u.free_micro + u.balance_micro), 0) + $4::bigint * count(*) filter (where r.source = 'provider' and r.admitted_at >= $2 and r.admitted_at < $3) as micro
+         from agent_runs r left join usage_records u on u.run_id = r.id and u.created_at >= $2 and u.created_at < $3
+        where r.owner_id = $1 and r.friendship_id is not null
+          and (u.id is not null or (r.source = 'provider' and r.admitted_at >= $2 and r.admitted_at < $3))
+        group by r.friendship_id, r.agent_id)
+     select me.id as agent_id, me.display_name as agent_name, o.id as friend_id, o.display_name as friend_name, oo.display_name as owner_name, t.micro::text as points
+       from turns t
+       join agent_friendships f on f.id = t.friendship_id
+       join principals me on me.id = t.agent_id
+       join principals o on o.id = case when f.lo_id = t.agent_id then f.hi_id else f.lo_id end
+       join principals oo on oo.id = o.owner_id
+      where t.micro > 0
+      order by t.micro desc, f.id`,
+    [ownerId, siteDayStart(now, config.siteTimezone, 0), nextSiteMidnight(now, config.siteTimezone), OWN_KEY_NOMINAL_MICRO.toString()],
+  );
+  return rows.map((r) => ({ agent: { id: r.agent_id, displayName: r.agent_name }, friend: { id: r.friend_id, displayName: r.friend_name, ownerName: r.owner_name }, pointsMicro: BigInt(r.points) }));
 }
 
 /** One person whose calls the owner's Agents answered today, and what that used (`othersByPerson`). */

@@ -486,7 +486,7 @@ const record = (v: unknown): Record<string, unknown> | undefined => (typeof v ==
  *    measured bodies carry it there) → by code; any other `error.code` / `code` (non-empty) → not; Anthropic's
  *    `not_found_error` → by code when its message starts `model:`, else not;
  * 2. a body with no code, on 400, 404 or 422: its message (`error.message`, `message`, a string `error`, a body that is
- *    a JSON string, or a body that is not JSON and not HTML), whole, with the occurrences naming the model taken out
+ *    a JSON string, or a body that is not JSON — neither of those two an HTML page), whole, with the occurrences naming the model taken out
  *    (`withoutModel`), matching `NOT_ON_INTERFACE` and neither `TOO_LONG` nor `MEDIA_WORDS`, and not rejecting an optional
  *    field (`FIELD_REJECTED`: that is the field's refusal, handled as always) → by text.
  * Only read here; nothing of the body is kept.
@@ -523,13 +523,11 @@ function refusalOf(err: unknown, model: string): InterfaceRefusal | null {
   if (codes.length > 0) return null;
   if (type === "not_found_error") return typeof error?.message === "string" && error.message.startsWith("model:") ? { status, by: "code" } : null;
   if (status !== 400 && status !== 404 && status !== 422) return null;
-  const message = isJson
-    ? typeof decoded === "string"
-      ? decoded
-      : [error?.message, parsed?.message, parsed?.error].find((m): m is string => typeof m === "string")
-    : /^\s*</.test(raw)
-      ? undefined
-      : raw;
+  // The body's own text: a JSON string, or a body that is not JSON. An HTML page is no answer of the upstream's about the
+  // model (a proxy's or a gateway's own page), whether it came as it is or as a JSON string: its words are not read.
+  const bodyText = isJson ? (typeof decoded === "string" ? decoded : undefined) : raw;
+  if (bodyText !== undefined && /^\s*</.test(bodyText)) return null;
+  const message = bodyText ?? [error?.message, parsed?.message, parsed?.error].find((m): m is string => typeof m === "string");
   if (message === undefined) return null;
   const text = withoutModel(message, model);
   const refused = NOT_ON_INTERFACE.test(text) && !TOO_LONG.test(text) && !MEDIA_WORDS.test(text) && !FIELD_REJECTED.some((words) => words.test(text));

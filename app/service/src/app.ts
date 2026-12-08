@@ -1,4 +1,4 @@
-import { openCount, reconcile as reconcilePictures } from "./images/records.ts";
+import { ledgerRead, reconcile as reconcilePictures } from "./images/records.ts";
 import { openaiImages, type ImageEngine } from "./images/engine.ts";
 import { picturesOf, type Pictures } from "./images/pipeline.ts";
 import { ledgerOn, MIN_WEB_BUILD_PICTURES, notReady } from "./images/settings.ts";
@@ -11,7 +11,7 @@ import {
 } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { gatewayCeilingMs, loadConfig, type Config } from "./config.ts";
-import { createDb, type Db } from "./db.ts";
+import { createDb, DEFAULT_ACQUIRE_TIMEOUT_MS, type Db } from "./db.ts";
 import { ANSWER_FLOOR, type AnswerFloor } from "./auth/answer-floor.ts";
 import { createAuth, createSessionEvents, registerAuthRoutes, type Auth, type SessionEvents } from "./auth/auth.ts";
 import { registerRegistrationRoutes } from "./auth/register.ts";
@@ -69,6 +69,8 @@ import { createProviderProbe, PROBE_GUARD, type ProviderProbe } from "./provider
 import { registerProviderRoutes } from "./providers/routes.ts";
 import { createSocialEvents, type SocialEvents } from "./social/events.ts";
 import { registerAgentContactRoutes } from "./social/agent-contact-routes.ts";
+import { registerFriendshipRoutes } from "./social/friendship-routes.ts";
+import { createFriendsWorker, type FriendsWorker } from "./agents/friends/worker.ts";
 import { askOfExternalRun } from "./errands/ask.ts";
 import { BUILT, type Built } from "./errands/basis.ts";
 import { registerErrandRoutes } from "./errands/routes.ts";
@@ -80,12 +82,14 @@ import { registerConversationRoutes } from "./conversations/routes.ts";
 import { createReadEvents, type ReadEvents } from "./messages/read.ts";
 import { registerMessageRoutes } from "./messages/routes.ts";
 import { MAX_CONCURRENT_SEARCHES, MAX_SEARCHES_IN_FLIGHT } from "./messages/search.ts";
-import { clientIp, perPrincipalLimit } from "./limits.ts";
+import { addressKey, clientIp, perPrincipalLimit } from "./limits.ts";
 import { appOriginCheck } from "./origin.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
 import { createSlots, type Slots } from "./slots.ts";
 import type { Hub } from "./sync/hub.ts";
 import { registerSync } from "./sync/routes.ts";
+import { WS_PATH } from "./sync/ws.ts";
+import { PRODUCT_NAME } from "./brand.ts";
 import { registerWebClient } from "./web.ts";
 import { registerAppLinks } from "./app-links.ts";
 import { createApnsClient, type ApnsClient } from "./push/apns.ts";
@@ -99,7 +103,7 @@ import { createOperatorAuth, type OperatorAuth } from "./admin/auth.ts";
 import { registerHostSplit } from "./admin/host.ts";
 import { registerAdminRoutes } from "./admin/routes.ts";
 import { adminSweep } from "./admin/audit.ts";
-import { mailPolicy } from "./auth/mailer.ts";
+import { mailPolicy, sweepMail } from "./auth/mailer.ts";
 
 /** Everything the app needs from outside; tests override pieces (e.g. raised rate limits). */
 export interface Deps {
@@ -205,6 +209,8 @@ declare module "fastify" {
     push: Notifier;
     /** The Agent social worker (src/memory/judge.ts): the persona aid, and in ring 1b the notes judge; `runOnce()` does one pass. Does nothing until lane A. */
     noteJudge: NoteJudge;
+    /** Agent friends' worker (src/agents/friends/worker.ts): queues the turns that wait in pair chats; `wake()` after a commit that made one wait. */
+    friends: FriendsWorker;
     /** The look's description writer (src/agents/look-writer.ts): `runOnce()` does one job; woken by an upload. */
     lookWriter: LookWriter;
     /** The operators' login (src/admin/auth.ts), or null when `ADMIN_ORIGIN` is unset: then nothing of the back office exists. */
@@ -296,6 +302,11 @@ export interface BuildOptions {
    */
   errandsSweepTimer?: false;
   /**
+   * Agent friends' worker by itself (its timer every `FRIENDS.pollMs`, and its wake-ups). Tests: `false` turns both off
+   * (`app.friends.tick()` does one pass by hand), as the harness does, for the same reason as `heartbeat`.
+   */
+  friendsTimer?: false;
+  /**
    * What errands milestone 2 has built (errands/basis.ts `Built`), for the errands service and the reply worker's port alike. Default the
    * constants (`BUILT`: clamped until I3's flip). Tests: lifted, to run a milestone-2 path through the application as it is put together.
    */
@@ -317,7 +328,9 @@ export interface BuildOptions {
  *   made, pushed and counted (metering/reminders.ts `deliverReminders`);
  * - the web search's counts of site days more than a week old are deleted (agents/tools/web/hold.ts `sweepSearchDays`);
  * - unverified accounts whose verification link has expired are removed with their invite note, at most 100 a run
- *   (auth/invites.ts `sweepExpiredSignups`; the count is logged, nothing else).
+ *   (auth/invites.ts `sweepExpiredSignups`; the count is logged, nothing else);
+ * - mail rows queued 30 days ago (but one still to be delivered) and Better Auth's expired `verification` rows (reset links) are
+ *   deleted (auth/mailer.ts `sweepMail`; the counts are logged, nothing else).
  * (The phones of expired sessions are swept on the push's own timer, src/push/notify.ts: not here, so that turning this one
  * off never keeps them.)
  * `hub` null: nobody to tell yet.
@@ -340,6 +353,11 @@ export async function changeSweep(deps: Pick<Deps, "db">, config: Config, log: F
     return 0;
   });
   if (signups > 0) log.info({ metric: "expired_signups_removed", count: signups }, "unverified sign-ups with an expired link were removed");
+  const mail = await sweepMail(deps.db).catch((err: unknown) => {
+    log.warn({ code: (err as { code?: string }).code }, "mail retention sweep failed; trying again next interval");
+    return { mails: 0, links: 0 };
+  });
+  if (mail.mails + mail.links > 0) log.info({ metric: "mail_rows_removed", mails: mail.mails, links: mail.links }, "mail rows past their 30 days and expired reset links were removed");
   // The back office's (only with ADMIN_ORIGIN): the security log's 30 days, and each closed UTC day's audit checkpoint mailed to the
   // owners with the day's reconciliation (src/admin/audit.ts `adminSweep`; it logs its own failures).
   if (config.admin) await adminSweep(deps.db, mailPolicy(config), log);
@@ -405,6 +423,36 @@ export function imageEngineOf(
   }
   return openaiImages({ baseUrl: model.baseUrl, apiKey: apiKey.trim(), model: model.model, id: model.id, size: model.size, quality: model.quality, safetyIdentifier: model.safetyIdentifier, log });
 }
+
+/**
+ * The ceiling on requests one client address (an IPv6 client's /64) may make a minute over all routes together, times `RATE_LIMIT_SCALE`
+ * (security review S1-3): so that no single client looping on a cheap route — `GET /api/health` runs a statement, anonymously — can hold
+ * the pool's 10 connections (db.ts). 1 200 is ten times the largest budget one person has on any route (120 a minute: sends, the message
+ * list, one-message reads, the own reads), while one client is held to 20 requests a second.
+ * What it counts: the API — data calls, and one request per avatar and per picture shown (they are API routes and read the database).
+ * Not the web client's files (page, bundles, fonts: `config.webClient`, no database), so the app itself always loads and can say its
+ * own line. A cold start is then about 10 data calls plus one per avatar and picture on screen — some 20 to 80 — so 15 to 60 people
+ * behind one address (a campus, a carrier's shared IPv4 address) can open the app in the same minute. Reasoned, not measured.
+ */
+export const GLOBAL_PER_ADDRESS_PER_MINUTE = 1200;
+
+/** Routes the ceiling does not count: the two sockets (one upgrade, then frames with their own bounds) and the uploads (their own hourly budget and slots per person). The web client's files are left out by their route's `config.webClient`. */
+const UNCOUNTED_ROUTES = new Set([WS_PATH, CONNECTOR_WS_PATH, "/api/conversations/:id/attachments"]);
+
+/**
+ * A page navigation (the browser opening a URL: a mail's link, a download opened in a tab, a reload) as opposed to the app's own
+ * requests: `Sec-Fetch-Mode: navigate`, or, from a browser that sends no Sec-Fetch headers, a GET whose Accept asks for HTML.
+ */
+const isNavigation = (req: FastifyRequest): boolean => {
+  const mode = req.headers["sec-fetch-mode"];
+  if (typeof mode === "string") return mode === "navigate";
+  return req.method === "GET" && /^text\/html\b/i.test(req.headers.accept ?? "");
+};
+
+/** What a page navigation refused as too often is shown instead of `{"error":"rate_limited"}`: one plain line, no script, nothing loaded. */
+const TOO_OFTEN_PAGE =
+  `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${PRODUCT_NAME}</title></head>` +
+  '<body style="font-family:system-ui,sans-serif;margin:4em auto;max-width:28em;padding:0 1em;line-height:1.6"><p>访问太频繁了，请等一分钟再刷新。</p></body></html>';
 
 export function redactQuery(url: string): string {
   const q = url.indexOf("?");
@@ -564,6 +612,18 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     if ((isApi || isJson) && reply.getHeader("cache-control") === undefined) void reply.header("cache-control", "no-store");
     return payload;
   });
+  // A page navigation refused as too often (the ceiling, or a route's own limit: a mail's link, a download opened in a tab) is shown a
+  // plain line in a page, never the raw `{"error":"rate_limited"}` a script gets (review H2).
+  app.addHook("onSend", async (req, reply, payload) => {
+    if (reply.statusCode !== 429 || typeof payload !== "string" || !isNavigation(req)) return payload;
+    try {
+      if ((JSON.parse(payload) as { error?: unknown }).error !== "rate_limited") return payload;
+    } catch {
+      return payload;
+    }
+    void reply.header("content-type", "text/html; charset=utf-8").header("cache-control", "no-store");
+    return TOO_OFTEN_PAGE;
+  });
   // A session extended by a request (requirePrincipal) re-sets its cookie on that request's reply.
   relaySessionCookies(app);
 
@@ -632,14 +692,29 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   });
   if (changeSweeper) app.addHook("onClose", async () => changeSweeper.stop());
 
-  // The single source of throttling (Better Auth's own limiter is off). Routes that declare
-  // `config.rateLimit` are counted per client address (`clientIp`); the rest use limits.ts / createRateLimit.
+  // The single source of throttling (Better Auth's own limiter is off). Every route counts toward one ceiling per client address
+  // (`addressKey`: an IPv6 client's /64), `GLOBAL_PER_ADDRESS_PER_MINUTE` times `RATE_LIMIT_SCALE`, but the sockets and the uploads
+  // (`UNCOUNTED_ROUTES`); a route that declares `config.rateLimit` is counted by that instead, per client address too; the routes'
+  // own budgets per principal and per account (limits.ts / createRateLimit) come on top. It runs as the route's first onRequest hook,
+  // after the host split and the Origin check, before any body is read or any statement runs. No x-ratelimit headers but the
+  // registration's (README, Rate limits).
+  const noHeaders = { "x-ratelimit-limit": false, "x-ratelimit-remaining": false, "x-ratelimit-reset": false, "retry-after": false };
+  // The routes left out say so in their own config, set here before the plugin's onRoute hook reads it. (Not the plugin's `allowList`:
+  // its global options are merged into every `createRateLimit` limiter too, so it would also switch off the uploads' own budget.)
+  app.addHook("onRoute", (r) => {
+    if (UNCOUNTED_ROUTES.has(r.url) || r.config?.webClient === true) r.config = { ...r.config, rateLimit: false };
+  });
   await app.register(rateLimit, {
-    global: false,
-    keyGenerator: clientIp,
+    global: true,
+    max: Math.max(1, Math.round(GLOBAL_PER_ADDRESS_PER_MINUTE * config.rateLimitScale)),
+    timeWindow: "1 minute",
+    keyGenerator: addressKey,
+    addHeaders: noHeaders,
+    addHeadersOnExceeding: noHeaders,
     errorResponseBuilder: () => new AppError(429, "rate_limited"),
   });
-  const perMinute = { max: Math.max(1, Math.round(10 * config.rateLimitScale)), timeWindow: "1 minute" };
+  const withHeaders = { "x-ratelimit-limit": true, "x-ratelimit-remaining": true, "x-ratelimit-reset": true, "retry-after": true };
+  const perMinute = { max: Math.max(1, Math.round(10 * config.rateLimitScale)), timeWindow: "1 minute", addHeaders: withHeaders, addHeadersOnExceeding: withHeaders };
 
   // First among the routes: it registers the WebSocket plugin, whose route wrapper must see every route
   // (an upgrade request to any other route is then refused instead of answered over the raw socket).
@@ -749,9 +824,12 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             },
           });
   const memory = deps.memory;
+  // Agent friends' worker (src/agents/friends/worker.ts) is built right after the port it announces through; the port wakes it by name.
+  let friendsWorker: FriendsWorker | null = null;
   const agentPort = createAgentPort({
     db: deps.db,
     config,
+    friends: { wake: () => friendsWorker?.wake(), posted: (at) => friendsWorker?.posted(at) },
     blobs: deps.blobs,
     realtime: app.realtime,
     conversations: deps.conversations,
@@ -813,6 +891,13 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     options.noteJudgeTimer === false ? { timer: false } : {},
   );
   app.decorate("noteJudge", noteJudge);
+  // Agent friends' worker (src/agents/friends/worker.ts): the turns that wait in friend chats. Its timer starts once the app is ready;
+  // closing the app stops it and waits for the pass under way, before the database closes.
+  friendsWorker = createFriendsWorker({ db: deps.db, config, judge: deps.judge, log: app.log, conversations: deps.conversations, announce: (run) => agentPort.announce(run), background: options.friendsTimer !== false });
+  const friends = friendsWorker;
+  app.decorate("friends", friends);
+  app.addHook("onReady", async () => friends.start());
+  app.addHook("onClose", async () => friends.stop());
   // The look's description writer: the site's vision model, woken by an upload; its outcome goes to the owner's tabs.
   const lookWriter = createLookWriter({
     db: deps.db,
@@ -836,18 +921,39 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       // nothing but the look).
       await app.realtime.pushLookChanged(agentId, await app.realtime.lookAudience(deps.db, agentId, before));
     },
+    // Who may see it changed with the look as it was (the operator disabled or enabled the Agent: review LOOK-9): whoever was served it.
+    onAccess: (agentId) => app.realtime.pushLookToOpeners([agentId]),
+    // Listening again after any time it was not: what was signalled meanwhile is lost; whoever was served a look is told what they may
+    // see now (review LOOK-10).
+    onRelisten: () => app.realtime.pushLookToOpeners(),
     log: app.log,
+    // Each wait on the database lasts no longer than any connection to it is given (review LOOK-15).
+    deadlineMs: (deps.db.pool.options as pg.PoolConfig).connectionTimeoutMillis ?? DEFAULT_ACQUIRE_TIMEOUT_MS,
   });
   await lookChanges.ready;
   app.addHook("onClose", () => lookChanges.close());
   // The persona drafts this process is working on, by run id: the stale-run sweep leaves them alone, as it does the
   // worker's runs.
   const draftRuns = new Set<string>();
+  /**
+   * Pictures in chat: a reconciliation (images/records.ts `reconcile`), then the ledger read again (`ledgerRead`): the switch, or a record
+   * still open — so a start that found records left open lets the ledger go once they are all closed (IMG-16). A failure of either is
+   * logged; the ledger then stays as it was, and the next sweep tries again.
+   */
+  const reconciled = async (): Promise<void> => {
+    try {
+      await reconcilePictures(deps, app.log);
+      agentPort.ledger = await ledgerRead(deps.db, config);
+    } catch (err) {
+      app.log.warn({ code: (err as { code?: string }).code }, "pictures: reconciliation failed; the next sweep runs it again");
+    }
+  };
   const staleRunSweep = {
     run: async (): Promise<number> => {
       const released = await sweepStaleRuns(agentPort, deps.db, config, app.log, (id) => agentWorker.isWorking(id) || draftRuns.has(id) || memoryRuns.has(id));
-      // Pictures in chat: with the ledger read, whatever is open of runs that are gone is closed and released (images/records.ts `reconcile`).
-      if (agentPort.ledger) await reconcilePictures(deps, app.log).catch((err: unknown) => app.log.warn({ code: (err as { code?: string }).code }, "pictures: reconciliation failed; the next sweep runs it again"));
+      // Pictures in chat: with the ledger read, whatever is open of runs that are gone is closed and released (images/records.ts `reconcile`),
+      // and the ledger is read again — let go once nothing is open and the switch is off (`ledgerRead`, IMG-16).
+      if (agentPort.ledger) await reconciled();
       return released;
     },
   };
@@ -887,15 +993,16 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     // (Errands milestone 2, S0b: recovery queues under the same `built` as the port and the sweep — the constants.)
     // Pictures in chat (design 2026-12-07 §5, §10): the picture ledger is read while `IMAGES.enabled` — and by a start that finds
     // records an earlier run with the switch on left open (a rollback of the switch keeps capture, recovery and reconciliation): one
-    // count, which is 0 on a schema without the table. Then recovery posts a stored picture where it still may, and reconciliation
-    // closes and releases whatever is left open of runs that are gone.
-    const pictures = ledgerOn(config) || (await openCount(deps.db)) > 0;
+    // count, which is 0 on a schema without the table (`ledgerRead`). Then recovery posts a stored picture where it still may (and
+    // publishes it: the phones' push hears of it, IMG-15), and reconciliation closes and releases whatever is left open of runs that are
+    // gone — after which the ledger is read again, and let go when nothing is open and the switch is off.
+    const pictures = await ledgerRead(deps.db, config);
     agentPort.ledger = pictures;
-    const recovered = await recoverRuns(deps.db, config, app.log, undefined, deps.built, pictures, deps.blobs);
+    const recovered = await recoverRuns(deps.db, config, app.log, undefined, deps.built, pictures, deps.blobs, deps.conversations);
     if (recovered > 0) app.log.info({ recovered }, "agent runs left running by the previous start were recovered");
     // External Agents: the sweep first (stored outcomes before any offer: a restart changes none), then every 30 s (hub.ts `start`).
     await externalHub?.start();
-    if (pictures) await reconcilePictures(deps, app.log).catch((err: unknown) => app.log.warn({ code: (err as { code?: string }).code }, "pictures: the reconciliation at start failed; the stale-run sweep runs it again"));
+    if (pictures) await reconciled();
     if (errandsSweepsItself) sweepErrands();
     // Conversations with replies nobody has reviewed yet, and groups with flags nobody has acted on (a restart delays a review, never loses it), wait for their quiet again.
     const armed = (await memory?.resume()) ?? 0;
@@ -936,6 +1043,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerPrincipalRoutes(app);
   registerSocialRoutes(app);
   registerAgentContactRoutes(app);
+  registerFriendshipRoutes(app);
   registerErrandRoutes(app);
   registerConversationRoutes(app);
   registerMessageRoutes(app);

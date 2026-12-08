@@ -43,12 +43,16 @@ export async function voidFactors(t: Queryable, loginId: string, opts: { stillRe
 }
 
 /**
- * Refuses (`setup_mail_not_queued`: the caller's transaction rolls back, so nothing was changed) unless the setup mail just written on
- * `t` for `email` is queued — in `resend` mode a mail over the hourly cap is written `capped` and never delivered, and the link in it is
- * the ONLY way in after a bootstrap or a recovery: voiding the old credentials for a link nobody receives would lock the owner out.
+ * Refuses (`setup_mail_not_queued`: the caller's transaction rolls back, so nothing was changed) unless a setup mail for `email` was
+ * written on `t`, in this transaction (its `created_at` is the transaction's `now()`), and is queued — in `resend` mode a mail over the
+ * hourly cap is not written at all (auth/mailer.ts `sendMail`), and the link in it is the ONLY way in after a bootstrap or a recovery:
+ * voiding the old credentials for a link nobody receives would lock the owner out. (An earlier setup mail still queued is not this one.)
  */
 async function requireSetupMailQueued(t: Queryable, email: string): Promise<void> {
-  const { rows } = await t.query<{ status: string }>("select status from public.mail_outbox where lower(recipient) = $1 and kind = 'operator_setup' order by id desc limit 1", [email]);
+  const { rows } = await t.query<{ status: string }>(
+    "select status from public.mail_outbox where lower(recipient) = $1 and kind = 'operator_setup' and created_at = now() order by id desc limit 1",
+    [email],
+  );
   if (rows[0]?.status !== "queued") throw new OperatorRefused("setup_mail_not_queued");
 }
 
