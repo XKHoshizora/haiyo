@@ -168,6 +168,8 @@ export async function lockInstruction(t: Tx, ownConversationId: string, maxSeq: 
 interface AgentFacts {
   id: string;
   owner_id: string;
+  /** `agents.producer` (agents/external/kind.ts): `external` — its owner's own product writes its turns. */
+  producer: string;
   paused: boolean;
   deleted: boolean;
   model_source: "site" | "provider" | null;
@@ -280,7 +282,7 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     if (stored.rows[0]) return { state: stored.rows[0].outcome, ...(stored.rows[0].errand_id ? { errandId: stored.rows[0].errand_id } : {}) };
 
     const facts = await t.query<AgentFacts>(
-      `select a.principal_id as id, p.owner_id, a.paused, a.deleted_at is not null as deleted, a.model_source, a.site_model_id, a.provider_id, a.provider_model
+      `select a.principal_id as id, p.owner_id, a.producer, a.paused, a.deleted_at is not null as deleted, a.model_source, a.site_model_id, a.provider_id, a.provider_model
          from agents a join principals p on p.id = a.principal_id where a.principal_id = any($1::uuid[])`,
       [[ask.agentId, ask.targetId]],
     );
@@ -301,6 +303,11 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
           ])
         ).rows[0]?.id ?? null)
       : null;
+    // External Agents, slice B (docs/design/2026-12-08-external-errands-and-agent-talk.md D6: one round): A's further words to an open
+    // thread of an EXTERNAL X would be an extension — a turn of X's answering inside the thread, which an external Agent does not take
+    // (the multi-round step is slice C). Answered as for an Agent that cannot be asked now: `unavailable`, nothing staged, not stored;
+    // once the thread has settled (after the other side's one answer) the same words start a new errand.
+    if (continuing !== null && x.producer === "external") return { state: "unavailable" };
     // An unnamed turn bound to a thread extends that thread or nothing: never a new errand from words that named nobody.
     if (ask.continuation !== undefined && continuing !== ask.continuation.errandId) return { state: "not_named" };
     // F1: an answer to an ended thread's report starts a new errand only while that thread is still the newest of the pair, and never
@@ -1121,6 +1128,16 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     return keep(named === null ? { state: "not_named" } : { state: "unreachable", named: [named] }, { reason: "unreachable", strong: null, ...base }, p, "not_named");
   };
 
+  /**
+   * External Agents, slice B (D6): an external Agent starts AGENT errands only. A person as its target — a card it would have to follow up
+   * by itself, turn after turn — is answered `unavailable`, as for a recipient that cannot be asked now (not stored: nothing is written,
+   * `askPerson` is never called). One read, only on the person arm.
+   */
+  const askPersonOf: AskPerson = async (d0, ask) => {
+    const external = await deps.db.query("select 1 from agents where principal_id = $1 and producer = 'external'", [run.agentId]);
+    return (external.rowCount ?? 0) > 0 ? { state: "unavailable" } : (deps.askPerson ?? askPersonNotBuilt)(d0, ask);
+  };
+
   for (let attempt = 1; ; attempt++) switch (d.outcome) {
     case "veto": {
       // A veto made only by a named friend's `@handle` (a person with no Agent in the circle), with no Agent key read: a person.
@@ -1169,7 +1186,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
         if (bound !== null && answers && bound.person === true) {
           const p = bound.otherId;
           const base = { asked: [], mapped: [], keys: [], ...(bound.open ? {} : { answers: bound.messageId }) };
-          const asked = await (deps.askPerson ?? askPersonNotBuilt)(deps, {
+          const asked = await askPersonOf(deps, {
             ownerId: run.ownerId,
             agentId: run.agentId,
             personId: p,
@@ -1299,7 +1316,7 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
       // `matched_id` the person); `unreachable` is stored here (a `not_named` row whose record says so); `unavailable` is not stored.
       const p = d.id;
       const record: AskRecord = { v: 2, reason: null, strong: null, saidSha256: saidSha256(said), turns, asked: askedOf([p]), mapped: mappedBesides([p]), keys: keyRecord() };
-      const asked = await (deps.askPerson ?? askPersonNotBuilt)(deps, {
+      const asked = await askPersonOf(deps, {
         ownerId: run.ownerId,
         agentId: run.agentId,
         personId: p,
