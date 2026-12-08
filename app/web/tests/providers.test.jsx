@@ -2287,7 +2287,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       expect(patchProvider.mock.calls[0][1].listingRev).toBe(3);
       expect(listProviderModels).toHaveBeenCalledTimes(2);
       expect(dialog()).not.toBeNull();
-      expect(within(dialog()).getByRole("status").textContent).toBe("接口地址刚刚改过，模型列表已经重新读取。请再点一次“完成”。");
+      expect(within(dialog()).getByRole("status").textContent).toBe("这个供应商的设置刚刚在别处改过，模型列表已经重新读取。请再点一次“完成”。");
       expect(modelNames()).toEqual(["gpt-6-sol", "house-blend"]);
       expect(rowOf("house-blend").textContent).toContain("已添加");
       await done();
@@ -2312,7 +2312,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
     describe("7. no save carries names from a listing without its revision, nor drops the owner's other edits", () => {
       const SOL = { name: "gpt-6-sol", vision: false, pdf: false, reasoning: false, contextTokens: 64000 };
       const BLEND = { name: "house-blend", vision: false, pdf: false, reasoning: false };
-      const RELISTED = "接口地址刚刚改过，模型列表已经重新读取。请再点一次“保存”。";
+      const RELISTED = "这个供应商的设置刚刚在别处改过，模型列表已经重新读取。请再点一次“保存”。";
       const DROPPED = "接口地址改过以后，之前读取的模型列表已经过期，没有保存。请再点一次“保存”，然后重新点“同步模型”。";
       const addBlend = () => click(within(rowOf("house-blend")).getByRole("button", { name: "添加：house-blend" }));
       const closeDialog = () => click(within(dialog()).getByRole("button", { name: "关闭" }));
@@ -2422,7 +2422,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         await openSync({ listProviderModels });
         expect(listProviderModels).toHaveBeenCalledTimes(2);
         expect(within(dialog()).queryByRole("alert")).toBeNull();
-        expect(dialog().textContent).toContain("接口地址刚刚改过，模型列表已经重新读取。");
+        expect(dialog().textContent).toContain("这个供应商的设置刚刚在别处改过，模型列表已经重新读取。");
         expect(rowOf("house-blend")).toBeTruthy();
       });
 
@@ -2441,7 +2441,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         type("名称", "中转站二");
         await save();
         expect(listProviderModels).toHaveBeenCalledTimes(2);
-        expect(mainText()).toContain("接口地址刚刚改过，模型列表已经重新读取。新的列表里没有 house-blend，已从模型列表移除。请再点一次“保存”。");
+        expect(mainText()).toContain("这个供应商的设置刚刚在别处改过，模型列表已经重新读取。新的列表里没有 house-blend，已从模型列表移除。请再点一次“保存”。");
         expect(modelNames()).toEqual(["gpt-6-sol"]);
         await save();
         expect(patchProvider).toHaveBeenLastCalledWith(P1, { name: "中转站二" });
@@ -2455,7 +2455,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         await openSync({ listProviderModels, patchProvider });
         await addBlend();
         await done();
-        expect(within(dialog()).getByRole("status").textContent).toBe("接口地址刚刚改过，模型列表已经重新读取。新的列表里没有 house-blend，已从模型列表移除。请再点一次“完成”。");
+        expect(within(dialog()).getByRole("status").textContent).toBe("这个供应商的设置刚刚在别处改过，模型列表已经重新读取。新的列表里没有 house-blend，已从模型列表移除。请再点一次“完成”。");
         expect(modelNames()).toEqual(["gpt-6-sol"]);
         await done();
         expect(patchProvider).toHaveBeenLastCalledWith(P1, { listingRev: 4 });
@@ -2474,7 +2474,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         await flush();
         await save();
         expect(listProviderModels).toHaveBeenCalledTimes(2);
-        expect(mainText()).toContain("接口地址刚刚改过，需要重新读取模型列表，但这次没能读取，所以没有保存。请再点一次“保存”；如果一直不行，可以先移除 house-blend，再保存。");
+        expect(mainText()).toContain("这个供应商的设置刚刚在别处改过，需要重新读取模型列表，但这次没能读取，所以没有保存。请再点一次“保存”；如果一直不行，可以先移除 house-blend，再保存。");
         expect(modelNames()).toEqual(["gpt-6-sol", "house-blend"]);
         expect(within(modelRow("house-blend")).getByLabelText(/能看图片/).checked).toBe(true);
         expect(patchProvider).toHaveBeenCalledTimes(1);
@@ -2491,6 +2491,35 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         type("名称", "中转站二");
         await save();
         expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { name: "中转站二" });
+      });
+
+      it("the form's save that carried a waiting listing met the question and 取消: the listing is not taken as chosen — removing what waited, an unrelated rename carries no revision", async () => {
+        const patchProvider = vi.fn(async () => provider());
+        patchProvider.mockRejectedValueOnce(apiError(409, "route_change", null, { changes: [{ model: "gpt-6-sol", agents: [{ id: AG1, name: "Sol" }], from: null, to: null }] }));
+        await openSync({ listProviderModels: vi.fn(async () => answer(3)), patchProvider });
+        await addBlend();
+        await closeDialog();
+        await save();
+        expect(patchProvider.mock.calls[0][1]).toEqual({ models: [SOL, BLEND], listingRev: 3 });
+        await click(within(dialog()).getByRole("button", { name: "取消" }));
+        await click(within(modelRow("house-blend")).getByRole("button", { name: "移除：house-blend" }));
+        type("名称", "中转站二");
+        await save();
+        expect(patchProvider).toHaveBeenLastCalledWith(P1, { name: "中转站二" });
+      });
+
+      it("the list could not be read again and nothing taken from it waits: what was read is said to be out of date, for the cause it really has (another page changed the provider)", async () => {
+        const listProviderModels = vi.fn(async () => answer(5));
+        listProviderModels.mockResolvedValueOnce(answer(3)).mockResolvedValueOnce({ ok: false, error: "provider_unavailable" });
+        const patchProvider = vi.fn(async () => provider());
+        patchProvider.mockRejectedValueOnce(apiError(409, "listing_stale"));
+        await openEdit(provider(), { listProviderModels, patchProvider });
+        type("名称", "中转站二");
+        await click(inMain().getByRole("button", { name: "同步模型" }));
+        await done();
+        await save();
+        expect(patchProvider.mock.calls[0][1]).toEqual({ name: "中转站二", listingRev: 3 });
+        expect(mainText()).toContain("这个供应商的设置刚刚在别处改过，之前读取的模型列表已经过期，没有保存。请再点一次“保存”，然后重新点“同步模型”。");
       });
     });
   });
@@ -2910,6 +2939,18 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       await saveNew();
       expect(detectInterfaces).toHaveBeenCalledTimes(1);
       expect(app.api.createProvider.mock.calls[0][0].interfaces).toEqual(["anthropic"]);
+    });
+
+    it("6 (fix round). a detection the service could not make (rate_limited) is asked again by the next 保存 when nothing is ticked by hand: the add form is never stuck", async () => {
+      const detectInterfaces = vi.fn(async () => detected("present", "not_detected", "not_detected", "not_detected"));
+      detectInterfaces.mockRejectedValueOnce(apiError(429, "rate_limited"));
+      const app = await startAdding({ detectInterfaces });
+      await saveNew();
+      expect(detectInterfaces).toHaveBeenCalledTimes(1);
+      expect(app.api.createProvider).not.toHaveBeenCalled();
+      await saveNew();
+      expect(detectInterfaces).toHaveBeenCalledTimes(2);
+      expect(app.api.createProvider.mock.calls[0][0].interfaces).toEqual(["openai_chat"]);
     });
 
     it("4. a key brought back by Back and Forward is in the field only; the question's 取消 drops it everywhere: the field, the page, the draft", async () => {

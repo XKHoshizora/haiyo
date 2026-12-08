@@ -153,8 +153,12 @@ function detectionStop(found) {
 }
 /** Under the last ticked interface, whose box cannot be unticked. */
 const LAST_TICK = "至少保留一个接口。";
-/** In the 同步模型 dialog, a list read while the addresses changed (409 `listing_stale`): it was read again. */
-const LISTING_REREAD = "接口地址刚刚改过，模型列表已经重新读取。";
+/**
+ * A list read, or a save of one, that the service answered 409 `listing_stale` because the provider changed elsewhere meanwhile
+ * (another page moved its addresses, saved its key, or applied another 同步模型): the list was read again.
+ */
+const CHANGED_ELSEWHERE = "这个供应商的设置刚刚在别处改过，";
+const LISTING_REREAD = `${CHANGED_ELSEWHERE}模型列表已经重新读取。`;
 /**
  * After a list read again: the names taken from the earlier list that this one no longer has — they left the form (they are not
  * served at the addresses read now, and would be saved without where they were listed).
@@ -165,11 +169,13 @@ const AGAIN_DONE = "请再点一次“完成”。";
 const AGAIN_SAVE = "请再点一次“保存”。";
 /** A save that carried what an earlier 同步模型 read, refused as stale: it is dropped, and the save can be made again. */
 const LISTING_DROPPED = "接口地址改过以后，之前读取的模型列表已经过期，没有保存。请再点一次“保存”，然后重新点“同步模型”。";
+/** The same when the provider changed elsewhere and the list could not be read again (nothing taken from it waits). */
+const LISTING_EXPIRED = `${CHANGED_ELSEWHERE}之前读取的模型列表已经过期，没有保存。请再点一次“保存”，然后重新点“同步模型”。`;
 /**
  * The same, when the list could not be read again: the names taken from it stay in the form (with what their owner set) and wait for a
  * list that has them; 保存 reads it again, and the owner may take them off instead.
  */
-const listingUnread = (names) => `接口地址刚刚改过，需要重新读取模型列表，但这次没能读取，所以没有保存。请再点一次“保存”；如果一直不行，可以先移除 ${names.join("、")}，再保存。`;
+const listingUnread = (names) => `${CHANGED_ELSEWHERE}需要重新读取模型列表，但这次没能读取，所以没有保存。请再点一次“保存”；如果一直不行，可以先移除 ${names.join("、")}，再保存。`;
 /** Why a model goes through its interface (the service's `basis`, design §3). */
 const BASIS_WORDS = { owner: "你选的", declared: "供应商声明", family: "模型家族", default: "默认" };
 /** A migration's pin (the interface it had before several interfaces) while it is the only one. */
@@ -1362,7 +1368,7 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
   const unread = () => {
     dropRev();
     const waiting = fromListing().map((m) => m.name);
-    setRefusal({ code: "listing_stale", text: waiting.length > 0 ? listingUnread(waiting) : LISTING_DROPPED });
+    setRefusal({ code: "listing_stale", text: waiting.length > 0 ? listingUnread(waiting) : LISTING_EXPIRED });
   };
   /**
    * A save met 409 `listing_stale` (`patch`: what it sent): when the save moves no address, the list is read again at the saved
@@ -1407,8 +1413,10 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
     // Detection runs once for what is typed (§4, §11), unless it already ran for exactly that; what it finds present is added to
     // the ticks made by hand. Nothing ticked then stops the save with the next step (§4: nothing is saved as Chat by default).
     let ticks = inOrder(f.ticks);
-    // (Asked for exactly this already: its answer, or null when it failed — then only the ticks made by hand.)
-    const known = detection !== null && detection.inputs === detectionInputs();
+    // Asked for exactly this already: its answer; or it failed — reaching no provider, so asked again unless ticks made by hand let
+    // the save go on without it (§4's "once" is about the owner's key; a save with nothing ticked must never stop for good).
+    const handTicked = f.ticks.some((p) => !f.autoTicks.includes(p));
+    const known = detection !== null && detection.inputs === detectionInputs() && (detection.found !== null || handTicked);
     let found = known ? detection.found : null;
     if (!known) {
       found = await detect();
@@ -1542,9 +1550,10 @@ function ProviderForm({ provider = null, created = false, draftKey, onBack, onCr
       dropKey();
       setKeyCleared(true);
     }
+    // The listing it carried waits again: chosen (its 完成 pressed) only when it was the dialog's 完成, or was so before.
     if (held && held.patch.listingRev !== undefined) {
       setPendingRev(held.patch.listingRev);
-      setRevDone(true);
+      setRevDone(held.kind === "sync" || latestDone.current);
     }
   };
 
