@@ -8,13 +8,13 @@ import { ensureSocial } from "../src/conversations/store.ts";
 import type { Built } from "../src/errands/built.ts";
 import { readErrand } from "../src/errands/store.ts";
 import { sweep, type SweepDeps } from "../src/errands/sweep.ts";
-import { DOWN_REMOVES, undoMigration } from "../src/migrate.ts";
+import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { CLAMPED, seedErrand, setOwed } from "./helpers/errands.ts";
 import { truncateAll, useApp } from "./helpers/harness.ts";
-import { lendTodaysColumns, migrationBefore, undoAfter, upAgain } from "./helpers/migrations.ts";
+import { migrationBefore, undoAfter } from "./helpers/migrations.ts";
 import { SOCIAL_ON } from "./helpers/social.ts";
 
 /**
@@ -36,10 +36,8 @@ const BEFORE = migrationBefore(NAME);
  * each Up below. The last step puts every migration back.
  */
 const up = async (): Promise<void> => {
-  await upAgain(url, db);
+  await runMigrations(url, { quiet: true });
   await undoAfter(url, NAME);
-  // (People are signed up on this schema with today's code: what it reads of later migrations is lent, helpers/migrations.ts.)
-  await lendTodaysColumns(db);
 };
 beforeAll(async () => {
   // Rows another file's last test left (the database is emptied BEFORE each test): an errand to a person, a tagged message or a held
@@ -49,7 +47,7 @@ beforeAll(async () => {
   await up();
 });
 afterAll(async () => {
-  await upAgain(url, db);
+  await runMigrations(url, { quiet: true });
 });
 const silent = { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} };
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;

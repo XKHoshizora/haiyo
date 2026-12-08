@@ -2,6 +2,7 @@ import type { Product } from "../agents/external/kind.ts";
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { AppError } from "../errors.ts";
+import { principalDisabledSql } from "./active.ts";
 // (messages/principals.ts imports `handleOf` from here: each module reads the other's only inside functions, so the cycle is safe.)
 import { externalCardColumn, externalMarkOf, type ExternalMark } from "../messages/principals.ts";
 import { discoverableSql, lookRevisionSql } from "../social/reach.ts";
@@ -94,7 +95,7 @@ export interface PublicPrincipal {
  */
 export async function findByHandle(db: Queryable, handle: string): Promise<PublicPrincipal | null> {
   const { rows } = await db.query<{ id: string; handle: string; display_name: string; avatar_version: number }>(
-    "select id, handle::text as handle, display_name, avatar_version from principals where handle = $1 and kind = 'human' and disabled_at is null",
+    `select p.id, p.handle::text as handle, p.display_name, p.avatar_version from principals p where p.handle = $1 and p.kind = 'human' and not ${principalDisabledSql("p")}`,
     [handle],
   );
   const r = rows[0];

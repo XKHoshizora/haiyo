@@ -1,6 +1,7 @@
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { externalCardColumn } from "../messages/principals.ts";
+import { principalDisabledSql } from "./active.ts";
 import { discoverableSql, lookRevisionSql } from "../social/reach.ts";
 import {
   agentCardColumnsFor,
@@ -116,7 +117,7 @@ export async function circleOf(q: Queryable, viewerId: string, term: string, con
          select f.b_id as id from friendships f where f.a_id = $1
          union all
          select f.a_id from friendships f where f.b_id = $1
-       ) fs join principals fp on fp.id = fs.id and fp.kind = 'human' and fp.disabled_at is null
+       ) fs join principals fp on fp.id = fs.id and fp.kind = 'human' and not ${principalDisabledSql("fp")}
      ),
      candidates as (
        select src.id, min(src.rank) as rank from (

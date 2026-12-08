@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { ensureSocial } from "../src/conversations/store.ts";
-import { DOWN_REMOVES, undoMigration } from "../src/migrate.ts";
+import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
-import { lastMigration, lendTodaysColumns, migrationBefore, undoAfter, upAgain } from "./helpers/migrations.ts";
+import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.ts";
 
 /**
  * Migration 097 (a person card has one life: docs/design/2026-12-08-person-card-one-life.md, revision 2, §8 — the page calls it 096; this
@@ -23,7 +23,7 @@ const NAME = "097_person_card_one_life";
 const BEFORE = migrationBefore(NAME);
 
 afterAll(async () => {
-  await upAgain(url, db);
+  await runMigrations(url, { quiet: true });
 });
 
 const last = async () => (await db.query<{ name: string }>("select name from pgmigrations order by run_on desc, id desc limit 1")).rows[0]!.name;
@@ -121,7 +121,6 @@ describe("097: a person card has one life", () => {
   it("Up on every legacy shape: the backfill, the reopened card closed, the unposted supplements removed and told, the open counters rebased, an Agent errand untouched", async () => {
     try {
       await undoAfter(url, NAME);
-      await lendTodaysColumns(db);
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe(BEFORE);
       expect(await hasColumn()).toBe(false);
@@ -183,7 +182,7 @@ describe("097: a person card has one life", () => {
       )).rows[0]!.id;
       const agentBefore = await row(agent);
 
-      await upAgain(url, db);
+      await runMigrations(url, { quiet: true });
       expect(await last()).toBe(lastMigration());
 
       // (a) the backfill and the rebase: n = 2 posts of X's after the opening, p = 1 (a step owed and queued).
@@ -217,14 +216,13 @@ describe("097: a person card has one life", () => {
       // (d) the Agent errand: as it was, person_last_at null.
       expect(await row(agent)).toEqual({ ...agentBefore, person_last_at: null });
     } finally {
-      await upAgain(url, db);
+      await runMigrations(url, { quiet: true });
     }
   }, 120_000);
 
   it("review #2: a reopened card whose late at S's last seq was REFUSED (discharged by its told line), nothing written since — Up does not owe it again and does not fail on the delivery key", async () => {
     try {
       await undoAfter(url, NAME);
-      await lendTodaysColumns(db);
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe(BEFORE);
 
@@ -257,14 +255,14 @@ describe("097: a person card has one life", () => {
       });
       expect(await owed(id)).toEqual([]);
 
-      await upAgain(url, db);
+      await runMigrations(url, { quiet: true });
       expect(await last()).toBe(lastMigration());
       expect(await row(id)).toMatchObject({ state: "done", next_side: null });
       // (The refused late stands, discharged; no second late at the same endpoint.)
       expect(await owed(id)).toEqual([]);
       expect((await db.query("select 1 from errand_obligations where errand_id = $1 and kind = 'late'", [id])).rowCount).toBe(1);
     } finally {
-      await upAgain(url, db);
+      await runMigrations(url, { quiet: true });
     }
   }, 120_000);
 
@@ -275,7 +273,6 @@ describe("097: a person card has one life", () => {
     const done = await card(wb, { state: "done", endSeq: 1 });
     try {
       await undoAfter(url, NAME);
-      await lendTodaysColumns(db);
       await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/097 Down refused \(1: an open errand to a person\): 1 errand/);
       expect(await last()).toBe(NAME);
       expect(await hasColumn()).toBe(true);
@@ -292,11 +289,11 @@ describe("097: a person card has one life", () => {
       expect(await last()).toBe(BEFORE);
       expect(await hasColumn()).toBe(false);
 
-      await upAgain(url, db);
+      await runMigrations(url, { quiet: true });
       expect(await last()).toBe(lastMigration());
       expect(await hasColumn()).toBe(true);
     } finally {
-      await upAgain(url, db);
+      await runMigrations(url, { quiet: true });
     }
   }, 120_000);
 });

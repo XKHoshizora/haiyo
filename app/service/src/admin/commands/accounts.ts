@@ -6,6 +6,7 @@ import { sendMail } from "../../auth/mailer.ts";
 import type { Config } from "../../config.ts";
 import type { Queryable, Tx } from "../../db.ts";
 import { room } from "../../metering/pool.ts";
+import { principalDisabledSql } from "../../principals/active.ts";
 import { lockPots, readParts } from "../../metering/wallet.ts";
 import { REASON_CATEGORIES } from "../audit.ts";
 import { chargeCeiling, utcToday } from "../ceilings.ts";
@@ -65,7 +66,7 @@ async function linkedAccount(q: Queryable, operatorId: string): Promise<string> 
  */
 async function person(q: Queryable, principalId: string): Promise<{ handle: string; disabled: boolean }> {
   const { rows } = await q.query<{ kind: string; handle: string; disabled: boolean }>(
-    "select kind, handle::text as handle, disabled_at is not null as disabled from principals where id = $1",
+    `select p.kind, p.handle::text as handle, ${principalDisabledSql("p")} as disabled from principals p where p.id = $1`,
     [principalId],
   );
   const r = rows[0];

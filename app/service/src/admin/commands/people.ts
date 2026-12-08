@@ -3,6 +3,7 @@ import { hubControl } from "../../agents/external/contracts.ts";
 import { announceEnded } from "../../agents/group-leave.ts";
 import { sendMail } from "../../auth/mailer.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
+import { principalDisabledSql } from "../../principals/active.ts";
 import { personWorkCounts, stopPersonWork } from "../../social/agent-contacts.ts";
 import { accountDisabledMail } from "../mail.ts";
 import { CommandRefused, type Command, type CommandServices } from "../registry.ts";
@@ -35,7 +36,7 @@ const REASONS = ["test", "other"] as const;
  */
 async function lockPerson(t: Tx, personId: string): Promise<{ id: string; disabled: boolean; email: string | null }> {
   const { rows } = await t.query<{ id: string; kind: string; disabled: boolean; email: string | null }>(
-    `select p.id, p.kind, p.disabled_at is not null as disabled, u.email
+    `select p.id, p.kind, ${principalDisabledSql("p")} as disabled, u.email
        from principals p left join public."user" u on u.id = p.auth_user_id
       where p.id = $1 for no key update of p`,
     [personId],
@@ -59,7 +60,7 @@ export async function disablePreview(
   return db.tx(async (t) => {
     await t.query("set transaction read only");
     await t.query(`set local statement_timeout = ${Math.max(1, Math.trunc(timeoutMs))}`);
-    const person = await t.query<{ disabled: boolean }>("select disabled_at is not null as disabled from principals where id = $1 and kind = 'human'", [personId]);
+    const person = await t.query<{ disabled: boolean }>(`select ${principalDisabledSql("p")} as disabled from principals p where p.id = $1 and p.kind = 'human'`, [personId]);
     if (!person.rows[0]) return null;
     return { personId, disabled: person.rows[0].disabled, ...(await personWorkCounts(t, personId)) };
   });
