@@ -1003,7 +1003,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `model_gone` | Retrying while the Agent's model is not there to call (its `modelUsable` is false); also a run's error (Run): its model was not there to call, so no call was made |
 | 409 | `model_refused` | Retrying a reply whose model the provider refused on the interface it was called through, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not serve that model on that interface (Calling a model, Failures) |
 | 409 | `route_change` | A provider edit or refresh that would change where a live Agent's next turn goes, sent without `"confirm": true`; `changes` lists them (Model providers). Nothing was written |
-| 409 | `listing_stale` | Applying a provider's model list with a `listingRev` that is not the stored one, or one read at addresses the provider no longer has; also a list or refresh that an address edit overtook. List again (Model providers) |
+| 409 | `listing_stale` | Applying a provider's model list with a `listingRev` that is not the stored one, or one read at addresses the provider no longer has; also a list or refresh that an address edit, or the key saved again, overtook. List again (Model providers) |
 | 409 | `stale_proposal` | Confirming or discarding a persona proposal that can no longer be acted on: confirmed already, discarded (confirming), superseded by a newer one, or made against a persona that has changed since (see Persona proposals) |
 | 409 | `provider_in_use` | Deleting a provider that Agents still use; `agents: [{"id", "name"}]` names them |
 | 409 | `proactive_unavailable` | Turning an Agent's `proactive` on (`"proactive": true` on `POST /api/agents` or `PATCH /api/agents/:id`) while the site has no judgement model (`JUDGE` unset; `GET /api/models` says `proactiveAvailable: false`). Nothing is changed. Turning it off, and every other field, are never refused for this |
@@ -2876,7 +2876,8 @@ whether that address is its own (`override`).
   service stores `false` there (`markToolsOff`), on that model and interface only, unless `false` is there already. It
   tells you once with a whisper in that reply's conversation (Whispers: kind `tools_off`, the text
   `这个模型不支持查东西，已改为普通聊天。可以在模型设置里重新打开再试。`, no button) — only when you said nothing of
-  `tools`, since only then does what replies are offered change. After a reply through an interface in which the model
+  `tools` and the model goes through that interface now, since only then does what replies are offered change (a reply begun
+  before a route switch that finds it out late is learned on its interface, and nobody is told). After a reply through an interface in which the model
   made a tool call that ran, the service stores `true` there (`markToolsOn`) — only when neither you nor what was learned
   there says anything; never for a site model, and nobody is told. The interface written is the one the reply was
   resolved to when it began, even if an edit has moved the model since.
@@ -3167,8 +3168,8 @@ selected are added; Listings and sync). `source`: `upstream` when an address's o
 named any), else `sibling` when a sibling listing did, else `catalogue`. When no address gave anything, the answer is the
 first such address's failure, exactly as the test answers it, `detail` included: `{"ok": false, "error",
 "upstreamStatus"?, "detail"?}`, with the code refresh would answer; nothing is stored. A saved key that cannot be opened
-is `{"ok": false, "error": "provider_rejected"}`. 409 `listing_stale` when an edit changed the provider's addresses while
-they were read.
+is `{"ok": false, "error": "provider_rejected"}`. 409 `listing_stale` when an edit changed the provider's addresses, or its key
+was saved again, while they were read.
 
 **Where one address's list comes from, in order** (`createProviderProbe`, `src/providers/probe.ts`; the answer's `source`
 says which). Steps 2 and 3 are only for the OpenAI form (an address with OpenAI Chat or Responses); an address with only
@@ -3281,8 +3282,8 @@ failure; it counts as an address that gave no list, so the sources it gave befor
 not hide another address's list. When no address listed: the first
 failing address's failure — 502 `provider_rejected` or `provider_unavailable`, 400 `address_not_allowed` — or, when none
 failed, `{"listed": [], "provider"}` with nothing stored; then nothing changes. 409 `route_change` (Destination changes
-are confirmed: unless `"confirm": true`) and 409 `listing_stale` (an edit changed the addresses meanwhile) change
-nothing either.
+are confirmed: unless `"confirm": true`) and 409 `listing_stale` (an edit changed the addresses, or the key was saved again,
+meanwhile) change nothing either.
 
 ### Calling a model
 
@@ -6207,8 +6208,8 @@ answer). An upstream that refused the tools
 (the first round: Calling a model) marks them unusable (`toolsUnusable`, `refused`); that round's text is the reply, and
 nothing more is called. What marking the model does (`port-impl.ts` `toolsUnusable`, `tests/tools-capability.test.ts`):
 a provider's model gets `false` learned on the interface the reply was called through (`learned.<interface>.tools`,
-`markToolsOff`) — only when that does not say so already; and when, besides, its owner said nothing of `tools`, in the
-same transaction, its owner is told by a whisper in the reply's conversation (Whispers: `tools_off`), so once per model
+`markToolsOff`) — only when that does not say so already; and when, besides, its owner said nothing of `tools` and the model
+goes through that interface now, in the same transaction, its owner is told by a whisper in the reply's conversation (Whispers: `tools_off`), so once per model
 and interface however many replies find it out at once; where the whisper cannot be made (its owner or the Agent has
 left) the model is marked all the same. An owner's own `tools: true` wins over what is learned: the model stays offered
 tools, and nobody is told. A site model's configuration is never changed: one metric line (Metrics in the log,
