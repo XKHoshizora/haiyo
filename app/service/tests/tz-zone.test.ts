@@ -1,5 +1,6 @@
+import type { FastifyRequest } from "fastify";
 import { describe, expect, it } from "vitest";
-import { ianaZone, personZone, personZones, TIME_ZONE_HEADER, UNKNOWN_ZONE } from "../src/accounts/zone.ts";
+import { ianaZone, noteTimeZone, personZone, personZones, TIME_ZONE_HEADER, UNKNOWN_ZONE } from "../src/accounts/zone.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -76,5 +77,52 @@ describe("the zone a client carries", () => {
     const zones = await personZones(db, [a.id, b.id, c.id]);
     expect([zones.get(a.id), zones.get(b.id), zones.get(c.id)]).toEqual(["Asia/Tokyo", "America/Los_Angeles", "UTC"]);
     expect(lines.join("\n")).not.toMatch(/Asia\/Tokyo|America\/Los_Angeles|Europe\/Berlin|Mars\/Olympus/);
+  });
+
+  it("the same zone again takes no lock: a start is not held up by another transaction that holds the account row (a settlement's)", async () => {
+    const p = await signUp(app, "tz_nolock");
+    await call(p, "/api/me", "Asia/Tokyo");
+    const said = (zone: string) => ({ headers: { [TIME_ZONE_HEADER]: zone } }) as unknown as FastifyRequest;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const holder = db.tx(async (t) => {
+      await t.query("select 1 from accounts where principal_id = $1 for update", [p.id]);
+      locked();
+      await held;
+    });
+    await isLocked;
+    try {
+      const noted = noteTimeZone(db, said("Asia/Tokyo"), p.id).then(() => "noted");
+      expect(await Promise.race([noted, new Promise((r) => setTimeout(() => r("waited"), 2_000))])).toBe("noted");
+    } finally {
+      release();
+      await holder;
+    }
+    // A changed zone is still written (after the holder), and a person with no settings row yet gets one with the zone.
+    await noteTimeZone(db, said("America/Los_Angeles"), p.id);
+    expect(await stored(p.id)).toBe("America/Los_Angeles");
+    const fresh = await signUp(app, "tz_norow");
+    await db.query("delete from accounts where principal_id = $1", [fresh.id]);
+    await noteTimeZone(db, said("Europe/Berlin"), fresh.id);
+    expect(await stored(fresh.id)).toBe("Europe/Berlin");
+  });
+
+  it("read inside a caller's transaction on a schema without the column (090's Down): UTC, and the transaction goes on", async () => {
+    const p = await signUp(app, "tz_nocol");
+    await call(p, "/api/me", "Asia/Tokyo");
+    const ROLLBACK = new Error("rolled back on purpose");
+    await expect(
+      db.tx(async (t) => {
+        // (DDL is transactional: the column is back once this rolls back.)
+        await t.query("alter table accounts drop column time_zone");
+        expect((await personZones(t, [p.id])).get(p.id)).toBe(UNKNOWN_ZONE);
+        // The caller's next statement runs (a caught error would have left the transaction aborted: 25P02).
+        expect((await t.query<{ one: number }>("select 1 as one")).rows).toEqual([{ one: 1 }]);
+        throw ROLLBACK;
+      }),
+    ).rejects.toBe(ROLLBACK);
+    expect(await personZone(db, p.id)).toBe("Asia/Tokyo");
   });
 });
