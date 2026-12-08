@@ -22,9 +22,8 @@
 import { buildTooOld, reloadForBuild } from "../staleBuild.js";
 import * as routes from "../api/routes.js";
 import { openSocket } from "../api/socket.js";
+import { createOrder, holdAgent, holdAgentGone, holdAgentList, lookKey } from "./order.js";
 import {
-  applyAgent,
-  applyAgents,
   applyCatchup,
   applyConversation,
   applyDelta,
@@ -44,7 +43,6 @@ import {
   applyWhisper,
   applyWaiting,
   clearStreams,
-  dropAgent,
   markGroupRunsUnknown,
   markRunUnknown,
   openProposals,
@@ -149,7 +147,8 @@ function safeClose(socket) {
  * `stop()` (closes the socket, cancels timers; late answers are ignored), `pause()` / `resume()` (the iOS shell's
  * `haiyo:pause` / `haiyo:resume`: let the socket go quietly, and come back through the ordinary reconnect procedure below;
  * `paused: true` in the options starts without connecting, for a page that loads in the background) and `request({sync, social,
- * conversation, agents, agent, run, groupRuns})` (ask for fresh state after an action).
+ * conversation, agents, agent, run, groupRuns})` (ask for fresh state after an action). `order`: the order of answers about records, shared
+ * with the actions (data/order.js): the Agents' records it reads are held only when no later answer is, and a look push is the latest word.
  *
  * @param transport {connect({onEvent, onClose}) → Promise<{close()}>, getSync(), catchUp(positions),
  *   getConversation(id), getSocial(), listAgents(), getAgent(id), getMessage(conversationId, seq),
@@ -168,6 +167,7 @@ export function start(
     paused: startPaused = false,
     accountId = null,
     onAccountChanged = () => {},
+    order = createOrder(),
     // What each connection's site answer is handed to besides the limits below: the build floor (src/staleBuild.js) — a tab older than
     // the service's `minWebBuild` reloads itself, at load and at every reconnect.
     onSite = (res) => {
@@ -512,28 +512,33 @@ export function start(
   async function agents(my) {
     agentNeed.agents = false;
     agentNeed.agentIds.clear();
+    const ticket = order.send();
     const res = await transport.listAgents();
     if (my !== conn) return;
-    setModel(applyAgents(getModel(), res?.agents));
+    setModel(holdAgentList(order, getModel(), res?.agents, ticket));
   }
 
   /** One Agent after an `agent` push. 404: not mine any more (dropped); another failure: the whole list instead. */
   async function refreshAgent(my) {
     const [id] = agentNeed.agentIds;
     agentNeed.agentIds.delete(id);
+    const ticket = order.send();
     let agent;
     try {
       agent = await transport.getAgent(id);
     } catch (err) {
       if (my !== conn) return;
       if (isSignedOut(err)) throw err;
-      if (err?.status === 404) setModel(dropAgent(getModel(), id));
+      if (err?.status === 404) setModel(holdAgentGone(order, getModel(), id, ticket));
       else agentNeed.agents = true;
       return;
     }
     if (my !== conn) return;
     const before = getModel().agents[id];
-    setModel(applyAgent(getModel(), agent));
+    const next = holdAgent(order, getModel(), agent, ticket);
+    // (A later answer about it is held already: this one says nothing new.)
+    if (next === getModel()) return;
+    setModel(next);
     // Its model became usable or unusable (a provider edit, say): whether its failed replies can be tried again changed
     // with it, so the runs held for it — its own conversation's and its lines in groups — are asked for again.
     if (before && agent && before.modelUsable !== agent.modelUsable) {
@@ -702,6 +707,7 @@ export function start(
       case "principal":
         // Its avatar or its handle changed (a rename: an owner's also changes their Agents' full handles), or an Agent's look (形象): the
         // revision this reader may see now, 0 for none (an open viewer of it closes).
+        if (typeof event.id === "string") order.word(lookKey(event.id));
         setModel(setLookRevision(setPrincipalHandle(setAvatarVersion(model, event.id, event.avatarVersion), event.id, event.handle), event.id, event.lookRevision));
         return;
       case "run": {

@@ -13,6 +13,7 @@ import { isErrandClosed, withReplyOf } from "./personErrand.js";
 import { reportedOf } from "./reported.js";
 import { agentErrorText, commonErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, redrawErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
+import { agentKey, createOrder, holdAgent, holdAgentList, holdAgentLook, holdLooks } from "./order.js";
 import { heldAlbumTwin } from "./viewmodel.js";
 import { ALBUMS_OFF_REFILL_TEXT, ignoredText, retryHopeless } from "./uploadErrors.js";
 import {
@@ -31,12 +32,8 @@ import {
   stageItems,
   stagedOf,
   unstageItem,
-  applyAgent,
-  applyAgentLook,
-  applyAgents,
   applyExternal,
   applyGone,
-  applyLooks,
   searchedEntries,
   applyGroupRun,
   applyModels,
@@ -154,9 +151,10 @@ const dropped = (code) => ({ code, reason: null, status: 0 });
  * @param {() => number} deps.epoch changes on every stop(); answers to older requests are dropped
  * @param {(needs: {sync?: boolean, social?: boolean, conversation?: string}) => void} deps.request
  * @param {() => void} deps.signedOut called on a 401
+ * @param {object} [deps.order] the order of answers about records, shared with the sync engine (data/order.js)
  * @returns {{actions: object, reset: () => void}} `reset()` forgets requests in flight (call it on stop).
  */
-export function createActions({ getModel, setModel, api = routes, uuid, now, epoch, request, signedOut }) {
+export function createActions({ getModel, setModel, api = routes, uuid, now, epoch, request, signedOut, order = createOrder() }) {
   const realId = (id) => (id === ME ? getModel().me?.id ?? id : id);
   const peerConversation = (principalId) =>
     Object.values(getModel().conversations).find((c) => c.type === "direct" && c.peerId === principalId)?.id ?? null;
@@ -1268,15 +1266,24 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   /** The run held of `agentId` in a group (mine: only my Agents' runs are ever held), or of an Agent's conversation. */
   const heldRun = (conversationId, agentId) =>
     agentId ? getModel().groupRuns[conversationId]?.[agentId]?.run ?? null : getModel().runs[conversationId] ?? null;
-  /** An Agent changed by my own request: kept at once, and its conversation's flags (paused, deleted, canSend) refreshed. */
-  const agentChanged = (agent) => {
-    setModel(applyAgent(getModel(), agent));
+  /**
+   * An Agent changed by my own request (its answer, of `ticket`): kept at once unless a later answer about it is (data/order.js), and its
+   * conversation's flags (paused, deleted, canSend) refreshed.
+   */
+  const agentChanged = (agent, ticket) => {
+    setModel(holdAgent(order, getModel(), agent, ticket));
     if (agent?.conversationId) request({ conversation: agent.conversationId });
   };
-  const agentWrite = (action, agentId, after) => ({ after, refetch: refetchAgent(agentId), text: agentText(action), onFail: staleAgent(agentId) });
+  /** A write of my Agent's record: its ticket is taken as it is sent (now), and handed to `after(value, ticket)` with its answer. */
+  const agentWrite = (action, agentId, after) => {
+    const ticket = order.send();
+    return { after: (value) => after(value, ticket), refetch: refetchAgent(agentId), text: agentText(action), onFail: staleAgent(agentId) };
+  };
+  /** A write's answer that is my Agent's record (`agent`, of `ticket`): held unless a later answer about it is. */
+  const agentHeld = (agent, ticket) => setModel(holdAgent(order, getModel(), agent, ticket));
   /** An appellation write: its 400 and 404 are about the person named, so only an Agent deleted elsewhere makes the picture stale. */
   const appellationWrite = (agentId) => ({
-    ...agentWrite("appellation", agentId, (agent) => setModel(applyAgent(getModel(), agent))),
+    ...agentWrite("appellation", agentId, agentHeld),
     onFail: (error) => {
       if (error.code === "agent_deleted") request({ agent: agentId });
     },
@@ -1371,14 +1378,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     },
   });
 
-  let agentsVersion = 0;
   const agentActions = {
+    /** The list of my Agents read again: held for every Agent no later answer is held of (data/order.js). */
     loadAgents: () => {
-      const version = ++agentsVersion;
+      const ticket = order.send();
       return attempt(() => api.listAgents(), {
-        after: (res) => {
-          if (version === agentsVersion) setModel(applyAgents(getModel(), res?.agents));
-        },
+        after: (res) => setModel(holdAgentList(order, getModel(), res?.agents, ticket)),
         text: commonErrorText,
       });
     },
@@ -1388,14 +1393,14 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      * runs whatever page asked it). → loadAgents' result.
      */
     confirmExternal: (agentId, patch) => {
-      agentsVersion += 1;
+      // (The latest word on it: an answer of a request sent before now — the sync engine's list read included — is older.)
+      order.word(agentKey(agentId));
       setModel(applyExternal(getModel(), agentId, patch));
       return agentActions.loadAgents();
     },
     /** A newly connected external Agent: held in the store at once, then the records read again (even if the connect page unmounted). */
     confirmExternalAgent: (agent) => {
-      agentsVersion += 1;
-      setModel(applyAgent(getModel(), agent));
+      setModel(holdAgent(order, getModel(), agent, order.send()));
       return agentActions.loadAgents();
     },
     /**
@@ -1403,18 +1408,21 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      * conversation follows by sync; its greeting's run (`greeting`, when one was queued) is held for it (`noteGreeting`), so the
      * chat shows it being written from its first frame.
      */
-    createAgent: (body) =>
-      attempt(() => api.createAgent(body), {
+    createAgent: (body) => {
+      // (Its ticket as it is sent: a list read sent before does not drop it.)
+      const ticket = order.send();
+      return attempt(() => api.createAgent(body), {
         after: (agent) => {
           const { greeting, ...view } = agent ?? {};
-          setModel(noteGreeting(applyAgent(getModel(), agent ? view : agent), view.conversationId, greeting));
+          setModel(noteGreeting(holdAgent(order, getModel(), agent ? view : agent, ticket), view.conversationId, greeting));
           request({ sync: true });
         },
         refetch: () => request({ agents: true, sync: true }),
         text: agentText("create"),
-      }),
+      });
+    },
     patchAgent: (agentId, patch) =>
-      attempt(() => api.patchAgent(agentId, patch), agentWrite("edit", agentId, (agent) => setModel(applyAgent(getModel(), agent)))),
+      attempt(() => api.patchAgent(agentId, patch), agentWrite("edit", agentId, agentHeld)),
     pauseAgent: (agentId) => attempt(() => api.pauseAgent(agentId), agentWrite("pause", agentId, agentChanged)),
     resumeAgent: (agentId) => attempt(() => api.resumeAgent(agentId), agentWrite("resume", agentId, agentChanged)),
     deleteAgent: (agentId) => attempt(() => api.deleteAgent(agentId), agentWrite("delete", agentId, agentChanged)),
@@ -1442,7 +1450,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      */
     uploadAgentLook: (agentId, file, onProgress) =>
       attempt(() => api.putAgentLook(agentId, file, { onProgress }), {
-        ...agentWrite("look", agentId, (look) => setModel(applyAgentLook(getModel(), agentId, look))),
+        ...agentWrite("look", agentId, (look, ticket) => setModel(holdAgentLook(order, getModel(), agentId, look, ticket))),
         map: (answer) => answer?.look ?? null,
       }),
     /**
@@ -1451,7 +1459,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      */
     removeAgentLook: (agentId, revision) =>
       attempt(() => api.deleteAgentLook(agentId, revision), {
-        ...agentWrite("lookRemove", agentId, (look) => setModel(applyAgentLook(getModel(), agentId, look))),
+        ...agentWrite("lookRemove", agentId, (look, ticket) => setModel(holdAgentLook(order, getModel(), agentId, look, ticket))),
         map: (answer) => answer?.look ?? null,
       }),
     /**
@@ -1468,8 +1476,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     confirmProposal: (agentId, proposalId, edits) =>
       attempt(
         () => api.confirmProposal(agentId, proposalId, edits),
-        agentWrite("confirm", agentId, (agent) => {
-          setModel(applyAgent(getModel(), agent));
+        agentWrite("confirm", agentId, (agent, ticket) => {
+          agentHeld(agent, ticket);
           setModel(setProposalStatus(getModel(), conversationOfAgent(agentId), proposalId, "confirmed"));
         }),
       ),
@@ -1851,9 +1859,15 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
      * Finding people and Agents: my circle by a fragment; `exact: true` also the exact account name (routes.js `searchPrincipals`). The
      * looks of the Agents it names are kept (their cards show them).
      */
-    searchPrincipals: (q, options) => call(() => api.searchPrincipals(q, options), (answer) => setModel(applyLooks(getModel(), searchedEntries(answer)))),
+    searchPrincipals: (q, options) => {
+      const ticket = order.send();
+      return call(() => api.searchPrincipals(q, options), (answer) => setModel(holdLooks(order, getModel(), searchedEntries(answer), ticket)));
+    },
     /** An Agent's card by its id (a group's member, a share link): 404 when it is not to be found by me, whatever the reason. Its look is kept. */
-    agentCard: (agentId) => call(() => api.agentCard(agentId), (card) => setModel(applyLooks(getModel(), [card]))),
+    agentCard: (agentId) => {
+      const ticket = order.send();
+      return call(() => api.agentCard(agentId), (card) => setModel(holdLooks(order, getModel(), [card], ticket)));
+    },
     // (What these change reaches the held `agentContacts` through the `social` fetch they ask for: nothing is kept here.)
     addAgentContact: (agentId) => call(() => api.addAgentContact(agentId), () => request({ social: true, sync: true })),
     approveAgentContact: (agentId, subjectId) => call(() => api.approveAgentContact(agentId, subjectId), () => request({ social: true, sync: true })),

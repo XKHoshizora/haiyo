@@ -537,12 +537,13 @@ function putLookRevision(state, agentId, revision) {
 
 /**
  * The Agents an answer names (a sync's or a read's principals, a card, a search's entries): each one's `lookRevision`, absent as 0 —
- * the answer was made for this reader (`lookRevisionSql`), and a record is replaced whole, never merged. People are not looked at.
+ * the answer was made for this reader (`lookRevisionSql`), and a record is replaced whole, never merged. People are not looked at, nor
+ * an Agent a later word was had on (`newer(id)`, data/order.js: a push since the request was sent).
  */
-export function applyLooks(state, entries) {
+export function applyLooks(state, entries, newer = () => false) {
   let next = state;
   for (const p of entries ?? []) {
-    if (p && typeof p.id === "string" && p.kind === "agent") next = putLookRevision(next, p.id, lookRevisionOf(p.lookRevision));
+    if (p && typeof p.id === "string" && p.kind === "agent" && !newer(p.id)) next = putLookRevision(next, p.id, lookRevisionOf(p.lookRevision));
   }
   return next;
 }
@@ -1522,11 +1523,15 @@ function nameAgent(state, agent) {
   return "look" in agent ? putLookRevision(named, agent.id, ownLookRevision(agent.look)) : named;
 }
 
-/** `GET /api/agents`: the whole list (deleted ones included) replaces what is held. */
-export function applyAgents(state, list) {
-  const valid = (Array.isArray(list) ? list : []).filter(isAgentRecord);
+/**
+ * `GET /api/agents`: the whole list (deleted ones included) replaces what is held — but for an Agent a later answer brought
+ * (`newer(id)`, data/order.js): that one stays as it is held, present or gone.
+ */
+export function applyAgents(state, list, newer = () => false) {
+  const valid = (Array.isArray(list) ? list : []).filter(isAgentRecord).filter((a) => !newer(a.id));
   const agents = {};
   for (const a of valid) agents[a.id] = a;
+  for (const [id, a] of Object.entries(state.agents)) if (newer(id)) agents[id] = a;
   let next = { ...state, agents };
   for (const a of valid) next = nameAgent(next, a);
   return next;
