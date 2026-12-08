@@ -27,7 +27,6 @@ import {
   arrivingPicture,
   forgetRevealed,
   greetingLine,
-  isReplying,
   seesImages,
   thinkingLeftOpen,
   useDecision,
@@ -36,7 +35,7 @@ import { forgetSourcesChoices } from "./WebSources.jsx";
 import { ChatHitRow, SearchFooter } from "./SearchHits.jsx";
 import { useJumpTo } from "./useJumpTo.js";
 import { useMessageSearch } from "./useMessageSearch.js";
-import { externalRunLine, placeWhispers, runActive, searchHitView } from "../data/viewmodel.js";
+import { externalRunLine, isReplying, placeWhispers, searchHitView } from "../data/viewmodel.js";
 import { Whisper } from "./Whisper.jsx";
 import { LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { Search, Menu, ChevronLeft, X, Users } from "../icons.js";
@@ -224,7 +223,7 @@ export function ChatView({ conv }) {
   const agent = agentChat ? state.agents[conv.agentId] ?? null : null;
   const run = agentChat && !detached ? conv.run : null;
   // An external Agent's reply shows as being written only once its run is running (§2.5, `runActive`); its owner reads where it is meanwhile.
-  const replying = isReplying(run) && runActive(run.status, Boolean(agent?.external));
+  const replying = isReplying(run, Boolean(agent?.external));
   const externalLine = externalRunLine(agent, run);
   // The header's Agent (mine, or the one I talk to in a social conversation) carries its mark when it is external (§3.5).
   const headAgentId = agentChat ? conv.agentId : isSocialConv(conv) && !isObserved(conv) ? socialEnds(state, conv).agentId : null;

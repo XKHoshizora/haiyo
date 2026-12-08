@@ -827,6 +827,78 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     expect(card().textContent).toContain("暂时只回复主人：还没能确认 小助手 不会读到你电脑上的私人设置。");
     expect(card().textContent).toContain("已连接");
   });
+
+  it("re-paired, the record not read again: what was the old connection's (its route, its version, its checks) is not shown as the new one's (W12fin B)", async () => {
+    let polled = 0;
+    fakeFetch({
+      "POST /api/external/pairings": { code: "ROUT2345", expiresAt: "2026-12-03T10:10:00.000Z" },
+      "GET /api/external/pairings/ROUT2345": () =>
+        polled++ === 0
+          ? { state: "open", claim: null, connectionId: null }
+          : { state: "claimed", claim: { machine: "Mei 的台式机", os: "linux", products: ["claude_code"], check: "318405" }, connectionId: null },
+      "POST /api/external/pairings/ROUT2345/confirm": { connectionId: "00000000-0000-4000-8000-00000000cc05" },
+    });
+    const listAgents = async () => {
+      throw Object.assign(new Error("internal"), { status: 500, code: "internal" });
+    };
+    await openApp1({ external: { ...LOCAL, keyRefused: true }, api: { listAgents } });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    expect(card().textContent).toContain("连接方式");
+    expect(card().textContent).toContain("2.1.0");
+    await click(inCard().getByRole("button", { name: "重新连接" }));
+    await elapse(2000);
+    await elapse(2000);
+    await click(inCard().getByRole("button", { name: "确认" }));
+    await flush();
+    expect(card().textContent).toContain("Mei 的台式机");
+    expect(card().textContent).not.toContain("连接方式");
+    expect(card().textContent).not.toContain("2.1.0");
+    expect(card().textContent).not.toContain(CONNECT_COPY.keyRefused("小助手", "Anthropic"));
+    // (The record could not be read again: said, with 重新读取.)
+    expect(inCard().getByRole("button", { name: "重新读取" })).toBeTruthy();
+  });
+
+  it("an older read again that succeeds after a newer one failed does not hide 重新读取: the newest read decides (W12fin, last line)", async () => {
+    let polled = 0;
+    let firstRead;
+    let reads = 0;
+    fakeFetch({
+      [`POST ${EXT}/disconnect`]: {},
+      "POST /api/external/pairings": { code: "LATE2345", expiresAt: "2026-12-03T10:10:00.000Z" },
+      "GET /api/external/pairings/LATE2345": () =>
+        polled++ === 0
+          ? { state: "open", claim: null, connectionId: null }
+          : { state: "claimed", claim: { machine: "Mei 的台式机", os: "linux", products: ["claude_code"], check: "318405" }, connectionId: null },
+      "POST /api/external/pairings/LATE2345/confirm": { connectionId: "00000000-0000-4000-8000-00000000cc06" },
+    });
+    const listAgents = () => {
+      reads += 1;
+      // The first read (after 断开) answers late, and well; the second (after 重新连接) is refused at once.
+      if (reads === 1) return new Promise((resolve) => (firstRead = () => resolve({ agents: [agentOf(AG1, { model: null, external: { ...LOCAL, bound: false } })] })));
+      return Promise.reject(Object.assign(new Error("internal"), { status: 500, code: "internal" }));
+    };
+    await openApp1({ api: { listAgents } });
+    fireRail();
+    await flush();
+    await click(inList().getByText("小助手", { selector: ".row-name" }));
+    await click(inCard().getByRole("button", { name: "断开" }));
+    await flush();
+    await click(inCard().getByRole("button", { name: "重新连接" }));
+    await elapse(2000);
+    await elapse(2000);
+    await click(inCard().getByRole("button", { name: "确认" }));
+    await flush();
+    expect(reads).toBe(2);
+    expect(inCard().getByRole("button", { name: "重新读取" })).toBeTruthy();
+    firstRead();
+    await flush();
+    expect(inCard().getByRole("button", { name: "重新读取" })).toBeTruthy();
+    // (Nor does the older answer undo the newer confirmed change: it is 已连接, on the new computer.)
+    expect(card().textContent).toContain("已连接");
+    expect(card().textContent).toContain("Mei 的台式机");
+  });
 });
 
 describe("the entry 「连接我自己的 Agent」 (wiring §4 W1): drawn only when the site says external Agents are on", () => {
@@ -886,9 +958,10 @@ describe("the 留言 list (§8.4)", () => {
     let listed = listOf();
     const sent = fakeFetch({
       [`GET ${WAITING}`]: () => listed,
-      [`POST ${WAITING}/release`]: () => {
+      // (Each call the press names, and only those, answered: a press that left one out would not be told of it — W2.)
+      [`POST ${WAITING}/release`]: (body) => {
         listed = listOf({ groups: listOf().groups.slice(1), notice: null });
-        return { calls: [{ id: C1, outcome: "queued", runId: R1 }, { id: C2, outcome: "expired", runId: null }] };
+        return { calls: body.calls.map((id) => (id === C2 ? { id, outcome: "expired", runId: null } : { id, outcome: "queued", runId: R1 })) };
       },
     });
     await openPage();
@@ -1033,6 +1106,36 @@ describe("the 留言 list (§8.4)", () => {
     fail = false;
     await click(within(waitingSection()).getByRole("button", { name: "重新读取" }));
     expect(waitingSection().textContent).not.toContain("留言没能重新读取");
+  });
+
+  it("an older read of the list that answers after a newer one never brings back what the newer one no longer lists (W1; W2: a second press before a reload finishes)", async () => {
+    // Each read of the list answers when the test says, with what the list was when it was read.
+    const reads = [];
+    fakeFetch({
+      [`GET ${WAITING}`]: () =>
+        reads.length === 0
+          ? (reads.push(null), listOf())
+          : new Promise((resolve) => {
+              reads.push(resolve);
+            }),
+      [`POST ${WAITING}/dismiss`]: (body) => ({ calls: body.calls.map((id) => ({ id, outcome: "dismissed", runId: null })) }),
+    });
+    await openPage();
+    await openWaiting();
+    expect(waitingSection().querySelectorAll("li")).toHaveLength(2);
+    // 忽略 the second: the list is read again (the first read after it, still on its way).
+    await click(within(waitingSection().querySelectorAll("li")[1]).getByRole("button", { name: "忽略" }));
+    // 忽略 the first too: read again once more.
+    await click(within(waitingSection().querySelectorAll("li")[0]).getByRole("button", { name: "忽略" }));
+    expect(reads).toHaveLength(3);
+    // The newer read answers first (nothing waits), then the older (both still there when it was read).
+    reads[2](listOf({ groups: [], notice: null }));
+    await flush();
+    expect(waitingSection().textContent).toContain("没有等着处理的留言");
+    reads[1](listOf());
+    await flush();
+    expect(waitingSection().textContent).toContain("没有等着处理的留言");
+    expect(waitingSection().querySelectorAll("li")).toHaveLength(0);
   });
 
   it("a refused release says why (409 agent_offline), and the list stays", async () => {

@@ -135,11 +135,20 @@ function connectionRefusal(agentName, error) {
 
 /**
  * What a confirmed re-pair tells of the Agent's `external`: bound to this machine; not known to be online until its socket says so. What the
- * service decided of the Agent (its form, by `FORMS`) is not the machine's to change, so nothing else is touched (the records read again bring
- * the rest).
+ * old connection said — how it is connected (`route`, perhaps another method now), its connector's version, its self-check and key checks —
+ * is no longer known: cleared, never shown as the new one's, until the records read again bring it (W12fin B). What the service decided of
+ * the Agent (its form, by `FORMS`) is not the machine's to change, so it is not touched.
  */
 function repairedExternal(machine) {
-  return { bound: true, online: null, ...(typeof machine === "string" && machine !== "" ? { machine } : {}) };
+  return {
+    bound: true,
+    online: null,
+    route: undefined,
+    version: undefined,
+    checkFailed: undefined,
+    keyRefused: undefined,
+    ...(typeof machine === "string" && machine !== "" ? { machine } : {}),
+  };
 }
 
 /**
@@ -197,16 +206,21 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
     ...(doorbelled ? [["门铃 key", x.doorbell ? "已设置" : "未设置"]] : []),
   ];
 
-  /** A read of the records (after a change, or 重新读取): one that fails is said, with 重新读取. */
+  /**
+   * A read of the records (after a change, or 重新读取): one that fails is said, with 重新读取. Only the newest read this card sent says so,
+   * or that the records are read: an older one answering later (well or not) changes nothing (W12fin, last line).
+   */
+  const lastRead = useRef(0);
   const reading = async (read) => {
+    const mine = ++lastRead.current;
     const res = await read;
-    if (alive.current) setStale(res?.ok === false ? (res.text ?? commonErrorText(null)) : null);
+    if (alive.current && mine === lastRead.current) setStale(res?.ok === false ? (res.text ?? commonErrorText(null)) : null);
   };
   const reread = () => reading(store.loadAgents());
   /** What a confirmed answer changed (`patch`), written into the Agent's record, then the records read again. */
-  const confirmed = (patch) => reading(patch ? store.confirmExternal(agent.id, patch) : store.loadAgents());
+  const confirmed = (patch) => reading(store.confirmExternal(agent.id, patch));
   /** One press: its route, what came of it said (or why not), what its answer confirmed (`change(answer)`) held, the records read again. */
-  const press = async (work, done, change = null) => {
+  const press = async (work, done, change) => {
     if (busy) return;
     setBusy(true);
     setSaid(null);
@@ -225,7 +239,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
     }
     // Even if this card unmounted (another Agent selected before the answer came), keep the confirmed change in the shared record
     // and refresh the store (W1/W2 finishing, C / #3).
-    await confirmed(change ? change(answer) : null);
+    await confirmed(change(answer));
   };
   // 断开 at once (it asks nothing twice: 重新连接 undoes it, and is offered right there); not offered while nothing is connected.
   const disconnect = () => {
@@ -392,14 +406,18 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
       alive.current = false;
     };
   }, []);
+  // Reads of the list can overlap (a press's read again, a push's, a change of what decides the answer): only the newest one sent says
+  // what the list is, or that it could not be read — an older answer that comes later is left (W1; W2: a second press before a reload).
+  const lastRead = useRef(0);
   const load = useCallback(async () => {
+    const read = ++lastRead.current;
     try {
       const answer = await routes.list(agent.id);
-      if (!alive.current) return;
+      if (!alive.current || read !== lastRead.current) return;
       setList({ ...answer, groups: Array.isArray(answer?.groups) ? answer.groups : [] });
       setFailure(null);
     } catch (err) {
-      if (alive.current) setFailure(commonErrorText(err));
+      if (alive.current && read === lastRead.current) setFailure(commonErrorText(err));
     }
   }, [agent.id, routes]);
   // Read again whenever what decides the service's answer changes on this page (fix round 1, finding 4): paused or resumed, bound,

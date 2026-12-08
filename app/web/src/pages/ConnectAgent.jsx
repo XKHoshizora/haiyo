@@ -17,7 +17,8 @@ import { Btn, Field, Notice, focusInvalid } from "../ui/primitives.jsx";
 import { ChevronLeft } from "../icons.js";
 import { AvatarEditor } from "./AvatarEditor.jsx";
 import { copyText } from "./messageActions.js";
-import { NamePartInput, PERSONA_MAX, chars, openAgentChat, personaOf, randomPart, suggestHandle } from "./AgentForm.jsx";
+import { NamePartInput, openAgentChat, personaOf, randomPart, suggestHandle } from "./AgentForm.jsx";
+import { profileProblems } from "./agentProfile.js";
 
 /** The connect routes (api/routes.js, the shapes of contracts.ts); injectable so the card is tested against a double. */
 export const CONNECT_ROUTES = {
@@ -429,8 +430,14 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
   /** The steps this card walks: the billing question only when there is one to answer. */
   const steps = STEPS.filter((st) => st !== "billing" || billings.length > 1);
   const next = () => setStep(steps[steps.indexOf(step) + 1]);
+  /**
+   * Which pairing the card is on: a new one each time a product is chosen, the last one left by 返回. A pairing reports its 确认 even after
+   * it was left (PairingStep: so a re-pair still updates the store); here such a late answer moves nothing on (W12fin, last line).
+   */
+  const pairingNow = useRef(0);
   const back = () => {
     setSaid(null);
+    pairingNow.current += 1;
     const at = steps.indexOf(step);
     if (at <= 0 || step === "test") return onBack?.();
     // (A pairing is not stepped back into: going back from the profile starts at the product again.)
@@ -443,9 +450,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
   const errors = {
     name: agentNameProblem(f.name),
     handle: namePartProblem(f.handle),
-    intro: chars(f.intro.trim()) > 40 ? "简介不超过 40 个字" : "",
-    field: chars(f.field.trim()) > 20 ? "擅长领域不超过 20 个字" : "",
-    persona: chars(persona) > PERSONA_MAX ? `人格文档不超过 ${PERSONA_MAX} 个字` : "",
+    ...profileProblems({ intro: f.intro.trim(), field: f.field.trim(), persona }),
   };
   const shown = (key) => (touched ? errors[key] : "");
   const set = (key) => (event) => {
@@ -552,6 +557,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
                   type="button"
                   className="member-open"
                   onClick={() => {
+                    pairingNow.current += 1;
                     setProduct(p.product);
                     setStep("pair");
                   }}
@@ -569,14 +575,15 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
           <>
             <h3>{`连接 ${label}`}</h3>
             <PairingStep
+              key={pairingNow.current}
               product={product}
               routes={routes}
               pollMs={pollMs}
-              onPaired={(p) => {
-                if (!alive.current) return;
+              onPaired={((pairing) => (p) => {
+                if (!alive.current || pairing !== pairingNow.current) return;
                 setPaired(p);
                 next();
-              }}
+              })(pairingNow.current)}
             />
           </>
         )}

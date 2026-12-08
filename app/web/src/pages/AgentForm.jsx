@@ -18,6 +18,7 @@ import { useDecision } from "./AgentChatBits.jsx";
 import { LEVELS, ModelPicker, choiceList, effectiveLevel, modelKey, useModelSources } from "./ModelPicker.jsx";
 import { refusalText, settled, useAction } from "./useAction.js";
 import { CONNECT_COPY, ConnectAgent } from "./ConnectAgent.jsx";
+import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
 
 /** The prototype's two private-reply choices, by the service's `replyMode`. */
 export const REPLY_MODES = [
@@ -29,8 +30,6 @@ export const GROUP_MENTIONS = [
   ["members", "所有群成员"],
   ["owner", "仅我"],
 ];
-export const PERSONA_MAX = 20000;
-export const chars = (text) => [...text].length;
 
 /** 一次接话最多花费 when nothing else is said, in points (the service's default). */
 export const CHAIN_BUDGET_DEFAULT = "50";
@@ -501,9 +500,7 @@ export function AgentForm({ agent = null, connectOffered = false, connectRoutes 
   const errors = {
     name: agentNameProblem(f.name),
     handle: agent ? "" : namePartProblem(f.handle),
-    intro: chars(intro) > 40 ? "简介不超过 40 个字" : "",
-    field: chars(field) > 20 ? "擅长领域不超过 20 个字" : "",
-    persona: chars(persona) > PERSONA_MAX ? `人格文档不超过 ${PERSONA_MAX} 个字` : "",
+    ...profileProblems({ intro, field, persona }),
     chainBudget: budgetProblem(f.chainBudget),
     ownerAppellation: appellationProblem(f.ownerAppellation),
     lookDescription: look.picture && chars(look.sent) > PERSONA_MAX ? LOOK_TOO_LONG : "",

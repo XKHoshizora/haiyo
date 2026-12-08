@@ -931,6 +931,11 @@ function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, prop
  * or claimed (§2.5: a queued one may wait for the owner's computer or an offer for minutes).
  */
 export const runActive = (status, external = false) => (external ? status === "running" : status === "queued" || status === "running");
+/**
+ * Whether the Agent's reply `run` is being written now, as its own conversation shows it: active (`runActive`, the one list of statuses a
+ * group's row asks too — W2) and its message not here yet.
+ */
+export const isReplying = (run, external = false) => Boolean(run) && !run.posted && runActive(run.status, external);
 /** How a reply in a group ended that its owner is told of, though it did not fail: halted, or its Agent taken out. */
 const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
 
