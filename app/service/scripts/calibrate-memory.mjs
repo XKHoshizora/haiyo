@@ -387,10 +387,15 @@ const reviewSystem = (today, language = null) => {
   ].join('\n')
 }
 SN(F.review, 'review join', '].join("\\n");')
-SN(F.review, 'review user', 'conversation: shownLines.map(({ who, text }) => ({ who, text })),')
+// (越用越懂你 T0.3: with `MEMORY.learn.used` "off" — the default, and what this script measures — `used` is false, so an entry is
+// `{ who, text }` and a note `{ ref, room, text }`, as before; an `id`, `after` and `"new": true` are only ever added when it is not.)
+SN(F.review, 'review user', 'conversation: shownLines.map(({ who, text, seq }) => (used && who === "agent" ? { who, id: idOf(seq), text } : { who, text })),')
+SN(F.review, 'review user used', 'const used = !group && memory.learn.used !== "off" && notes.some((n) => n.fresh) && [...shownLines, ...after].some((m) => m.who === "agent");')
+SN(F.review, 'review user after', '...(used ? { after: after.map(({ text, seq }) => ({ id: idOf(seq), text })) } : {}),')
+SN(F.review, 'review user notes shape', 'notes: notes.map(({ ref, room, text, fresh }) => (used && fresh ? { ref, room, text, new: true } : { ref, room, text })),')
 SN(F.review, 'review agent lines', 'const shownLines = spoken.slice(0, lastOwner + 1);')
 SN(F.review, 'review user notes', 'room_left: roomLeft,')
-SN(F.review, 'review note entry', 'notes.push({ ref, room: kind, text });')
+SN(F.review, 'review note entry', 'notes.push({ ref, room: kind, text, fresh });')
 SN(F.review, 'review room left', 'roomLeft[kind] = Math.max(0, rooms[kind] - weightOf(all[kind]));')
 SN(F.review, 'review shown', 'export const shown = (text: string, max: number): string => cutToWeight(cleanText(text), max);')
 SN(F.review, 'review today', '`${get("year")} 年 ${get("month")} 月 ${get("day")} 日`')
