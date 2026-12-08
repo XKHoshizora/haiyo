@@ -384,3 +384,18 @@ describe("a body that is a JSON string is its own text", () => {
     expect(stub.requests).toHaveLength(1);
   });
 });
+
+describe("parked findings of the T2 re-review (night of 12-08)", () => {
+  it("B5: an HTML page is not read for words, also when the body is that page as a JSON string", () => {
+    const page = "<html><head><title>Model not found</title></head><body><h1>404</h1></body></html>";
+    expect(interfaceRefusal(apiError(404, page), GPT)).toBe(false);
+    expect(interfaceRefusal(apiError(404, json(page)), GPT)).toBe(false);
+    expect(interfaceRefusal(apiError(404, json(`  \n${page}`)), GPT)).toBe(false);
+  });
+
+  it("the length and HTML cases are not refusals even with otherwise-matching refusal words; a structured refusal code wins though its message names tools", () => {
+    expect(interfaceRefusal(apiError(400, json({ error: { message: `model ${GPT} is not supported: maximum context length is 8192 tokens` } })), GPT)).toBe(false);
+    expect(interfaceRefusal(apiError(404, `<html><body>model ${GPT} is not supported</body></html>`), GPT)).toBe(false);
+    expect(interfaceRefusal(apiError(400, json({ error: { code: "model_not_supported", message: "tools are not supported for this model" } })), GPT)).toBe(true);
+  });
+});
