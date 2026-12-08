@@ -804,11 +804,26 @@ export class ExternalHub implements HubControl {
   async sweep(): Promise<number> {
     const pass = (async () => {
       const ended = await sweepExternal(this.deps.db, this.deps.port, this.deps.config.external, { log: this.deps.log, cancel: this.cancel });
-      for (const id of [...this.sessions.keys()]) await this.offerQueued(id);
+      await this.offerEach();
       return ended;
     })();
     this.track(pass);
     return pass;
+  }
+
+  /**
+   * What may be offered on each socket here, one connection at a time — EACH ON ITS OWN (security S4-2): a connection whose offer pass
+   * fails is logged as a code and passed over; the connections after it are still offered (one owner's row could otherwise stop every
+   * other owner's runs, pass after pass). Its runs are tried again at the next pass.
+   */
+  private async offerEach(): Promise<void> {
+    for (const id of [...this.sessions.keys()]) {
+      try {
+        await this.offerQueued(id);
+      } catch (err) {
+        this.deps.log.error({ code: "external_offer_pass", pg: (err as { code?: string }).code }, "external hub: one connection's offers failed; the others were offered");
+      }
+    }
   }
 
   /** What `idle` waits for: the sweeps and wake passes under way. */
@@ -837,7 +852,7 @@ export class ExternalHub implements HubControl {
       try {
         do {
           this.wakeAgain = false;
-          for (const id of [...this.sessions.keys()]) await this.offerQueued(id);
+          await this.offerEach();
         } while (this.wakeAgain && !this.stopped);
       } catch (err) {
         this.deps.log.error({ code: "external_wake", pg: (err as { code?: string }).code }, "external hub: an offer after a queued run failed; the sweep offers it");

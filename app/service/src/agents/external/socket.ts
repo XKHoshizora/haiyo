@@ -4,7 +4,7 @@ import type { WebSocket } from "ws";
 import { z } from "zod";
 import type { Db, Queryable } from "../../db.ts";
 import { SEEN_BILLINGS } from "./contracts.ts";
-import type { ExternalHub, Session } from "./hub.ts";
+import { SLOTS, type ExternalHub, type Session } from "./hub.ts";
 
 /**
  * External Agents (design 2026-12-01 revision 4, §4.2 The protocol; task S2): THE SOCKET ROUTE haiyo-connect and the native plugins speak —
@@ -70,8 +70,32 @@ const authFrame = z.strictObject({
   generation: z.number().int().min(1),
   sig: z.string().min(1).max(256),
   version: z.string().min(1).max(64),
-  capabilities: z.record(z.string(), z.unknown()).default({}),
+  // Read by `capabilitiesOf`: whatever a client sends here, only what the site reads of it is kept.
+  capabilities: z.unknown().optional(),
 });
+
+/** What a connector declares that the site reads (§4.4 `slots`; ruling W1 `sessions`; key billing D4 `key`). */
+export interface Capabilities {
+  slots?: number;
+  sessions?: boolean;
+  key?: boolean;
+}
+/**
+ * SECURITY S4-2: the capabilities as they are STORED (`external_connections.capabilities`) — `slots` an integer within the hub's own
+ * bounds (hub.ts `SLOTS`, 1–4), `sessions` and `key` booleans — each kept only when it is one; anything else a client sent (another type, a
+ * number out of bounds, other keys, a megabyte of them) is not stored. A wrong value is no refusal: the field is absent and the hub reads
+ * its default (2 slots; no key, so a key Agent's launches read as the login). Every offer pass casts what is stored; nothing a client
+ * says can make that cast fail for everyone.
+ */
+export function capabilitiesOf(raw: unknown): Capabilities {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  const c = raw as Record<string, unknown>;
+  const out: Capabilities = {};
+  if (typeof c.slots === "number" && Number.isInteger(c.slots) && c.slots >= SLOTS.min && c.slots <= SLOTS.max) out.slots = c.slots;
+  if (typeof c.sessions === "boolean") out.sessions = c.sessions;
+  if (typeof c.key === "boolean") out.key = c.key;
+  return out;
+}
 const runRef = z.object({ offerId: z.uuid(), runId: z.uuid().optional(), attempt: z.number().int().min(1).optional() });
 const inbound = z.discriminatedUnion("type", [
   runRef.extend({ type: z.literal("run.accept") }),
@@ -131,7 +155,7 @@ export function parseInbound(raw: unknown): InboundFrame | null {
  */
 export async function raiseSocket(
   db: Pick<Db, "tx">,
-  a: { connectionId: string; generation: number; version: string; capabilities: Record<string, unknown> },
+  a: { connectionId: string; generation: number; version: string; capabilities: Capabilities },
 ): Promise<{ socketSeq: number; ownerId: string } | null> {
   return db.tx(async (t: Queryable) => {
     await t.query(
@@ -219,7 +243,7 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps)
       return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
     }
     // THE socket fence (§4.2): raised for this socket, proving the connection still live at this generation — with what pays its key Agents.
-    const r = await raiseSocket(db, a);
+    const r = await raiseSocket(db, { ...a, capabilities: capabilitiesOf(a.capabilities) });
     if (!r) return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
     session = {
       connectionId: a.connectionId,

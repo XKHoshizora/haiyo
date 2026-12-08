@@ -108,6 +108,25 @@ describe("the connector socket", () => {
     held.close();
   });
 
+  it("security S4-2: only what the site reads of the capabilities is kept — slots an integer 1–4, key and sessions booleans; anything else is not stored (the socket still authenticates)", async () => {
+    const capsOf = async (c: string) => (await db.query<{ caps: unknown }>("select capabilities as caps from external_connections where id = $1", [c])).rows[0]!.caps;
+    const p = await paired();
+    for (const [sent, kept] of [
+      [{ slots: "x", key: "yes", sessions: false, junk: "a".repeat(10_000) }, { sessions: false }],
+      [{ slots: 1.5 }, {}],
+      [{ slots: 1e10, key: true }, { key: true }],
+      [{ slots: 0 }, {}],
+      [{ slots: 3, sessions: false, key: true }, { slots: 3, sessions: false, key: true }],
+      [[1, 2], {}],
+    ] as const) {
+      const s = await authed(p, { version: "1.3.0", capabilities: sent as unknown as Record<string, unknown> });
+      await s.next((e) => e.type === "ready");
+      expect(await capsOf(p.connectionId)).toEqual(kept);
+      s.close();
+      await s.closed;
+    }
+  });
+
   it("a signature by another key: closed 4401, nothing raised", async () => {
     const p = await paired();
     const s = await authed(p, { sigBy: generateKeyPairSync("ed25519").privateKey });
