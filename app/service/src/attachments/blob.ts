@@ -51,6 +51,8 @@ export function blobsUntil(blobs: BlobStore, signal: AbortSignal): BlobStore {
     return new Promise<T>((resolve, reject) => {
       const onAbort = () => reject(signal.reason);
       signal.addEventListener("abort", onAbort, { once: true });
+      // (Aborted while the call was being made: a listener added now would never hear it.)
+      if (signal.aborted) onAbort();
       work.then(
         (v) => (signal.removeEventListener("abort", onAbort), resolve(v)),
         (e: unknown) => (signal.removeEventListener("abort", onAbort), reject(e)),

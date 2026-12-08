@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { siteDay } from "../accounts/store.ts";
 import { RunNotRunning } from "../agents/runtime/port.ts";
+import { SHUTDOWN_GRACE_MS } from "../agents/runtime/worker.ts";
 import { blobsUntil, newBlobKey, type BlobStore } from "../attachments/blob.ts";
 import { discardBlob, holdBlob, type BlobLog } from "../attachments/pending.ts";
 import { ReencodeRefused, reencodeImage } from "../attachments/reencode.ts";
@@ -33,7 +34,8 @@ import { fuseMicroUsd, quoteOf, type Quote } from "./settings.ts";
  *     not interrupted — the unlinked attachment row (uploader: the Agent, under its quota) and `stored` are written in one transaction,
  *     which releases the journal's record. If any of it fails the blob is discarded through the journal and the record closed
  *     (`unknown` when the run is gone or interrupted, `failed` otherwise). The write is cut at the tool's own deadline (the worker's
- *     tool timer, the reply's deadline) and at the reply's abort (H1): not in the store by then, the record is `unknown` and the blob's
+ *     tool timer, the reply's deadline) and STORE_AFTER_ABORT_MS after the reply's abort (H1; until then a stop keeps a picture whose
+ *     bytes are in hand, IMG-2): not in the store by then, the record is `unknown` and the blob's
  *     hold is left to the pending-blob sweep (the write may still land); once the bytes are in the store, the transaction is the
  *     picture's whatever the reply does meanwhile;
  *  7. the vendor's bytes exactly as received (the ORIGINAL, kept for download: migration 094; its type the one the decoder read):
@@ -144,6 +146,28 @@ const safetyIdOf = (secret: string, ownerId: string): string => createHmac("sha2
 
 /** The store step refused the picture: the run is interrupted, or its record is no longer `dispatched`. */
 class NotStorable extends Error {}
+
+/**
+ * How long the picture's write (and its re-encode before it) may still take after the reply's abort (its owner's stop, the service
+ * closing — IMG-2: a picture whose bytes are in hand is kept): half the grace the worker gives a call it abandoned (`SHUTDOWN_GRACE_MS`,
+ * waited from just after the same abort). Half, so that a store that does not answer is given up INSIDE that wait with room for the
+ * call's own ending — its record closed `unknown`, the owner's note written — and the stopped reply shows the failed card; a store that
+ * answers in time is the picture's, stored and carried by the stopped reply. Not the tool's own deadline alone: at a stop it may be
+ * minutes away, far past the worker's wait. Whichever of the two comes first cuts the write.
+ */
+export const STORE_AFTER_ABORT_MS = SHUTDOWN_GRACE_MS / 2;
+
+/** A signal that aborts `ms` after `signal` does (at once by `ms` if it already has). */
+function abortedAfter(signal: AbortSignal, ms: number): AbortSignal {
+  const later = new AbortController();
+  const start = () => {
+    const timer = setTimeout(() => later.abort(signal.reason), ms);
+    timer.unref?.();
+  };
+  if (signal.aborted) start();
+  else signal.addEventListener("abort", start, { once: true });
+  return later.signal;
+}
 
 /** The most a reported progress is said to be before the picture is stored. */
 export const PROGRESS_CEILING = 0.99;
@@ -279,18 +303,18 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
     return end("failed", { kind: "unavailable" });
   }
   heard("ok");
-  // Aborted while it was re-encoded: nothing is written (a picture not in the store when the reply ends is not made, H1).
-  if (req.signal.aborted) return end("unknown", { kind: "not_made" });
+  // (An abort while it was re-encoded does not end it: its bytes are in hand, and the write below is bounded after the abort — IMG-2.)
 
   /**
    * The storing step's clock (H1). `deadline`: the tool's own deadline (`deadlineIn`: the worker's tool timer and the reply's) — the
    * request was cut `finalWordsMs` before it exactly so that the storing fits, so a store that has not answered by then is not in time
-   * for this reply. `storing`: that, or the reply's own abort (its owner's stop, its time, the call's timer, the service closing) —
-   * handed to each write of the step, which the store cuts, and the picture's write is not waited for past it (`blobsUntil`). The
-   * step's clean-ups are bounded by the deadline alone.
+   * for this reply. `storing`: that, or STORE_AFTER_ABORT_MS after the reply's own abort (its owner's stop, the service closing) — never
+   * the abort itself, so a stop while the picture is written keeps a store that answers in time (IMG-2) — handed to each write of the
+   * step, which the store cuts, and the picture's write is not waited for past it (`blobsUntil`). The step's clean-ups are bounded by
+   * the deadline alone.
    */
   const deadline = AbortSignal.timeout(Math.max(0, deadlineIn()));
-  const storing = AbortSignal.any([req.signal, deadline]);
+  const storing = AbortSignal.any([abortedAfter(req.signal, STORE_AFTER_ABORT_MS), deadline]);
   const cleanup = { db: p.db, blobs: blobsUntil(p.blobs, deadline) };
   const blobKey = newBlobKey("att");
   const blobLog: BlobLog = { error: ({ outcome }, msg) => p.log.error({ outcome }, msg) };

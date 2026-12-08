@@ -843,7 +843,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     };
     /**
      * Picture calls this reply abandoned (its owner's stop, its time, the call's own timer, the service closing: IMG-2), each settling
-     * by itself — its signal aborted, its vendor request and its writes cut at once — and each waited for before the reply ends (within
+     * by itself — its signal aborted, its vendor request cut at once, a write of bytes in hand within half the grace — and each waited for before the reply ends (within
      * SHUTDOWN_GRACE_MS, H1), so that a picture whose storing transaction was already under way is carried by the reply (`carry`), never
      * left to the run's end to discard.
      */
@@ -1106,8 +1106,9 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       final = next === "final" || guard.exhausted() || guard.mustEnd() || unusable || stepsTokens >= room || bounds.callsCap !== undefined;
     }
 
-    // The picture calls it abandoned, settled before anything of its end: each one's signal is aborted, so its vendor request and its
-    // writes end at once (images/pipeline.ts), and what is left is its storing transaction under the run's lock — waited for no longer
+    // The picture calls it abandoned, settled before anything of its end: each one's signal is aborted, so its vendor request ends at
+    // once and the write of bytes already in hand within half this grace (images/pipeline.ts STORE_AFTER_ABORT_MS: kept if the store
+    // answers by then, IMG-2), and what is left is its storing transaction under the run's lock — waited for no longer
     // than SHUTDOWN_GRACE_MS in all (H1), the grace this worker gives any work it abandoned (its stop gives its runs as much). Neither
     // the reply's remaining time nor the call's own timer can be that bound: at a timeout, or at the call's timer, neither has any left,
     // and a picture a few milliseconds from stored would be left behind. One still running then is left: the run's end closes its record

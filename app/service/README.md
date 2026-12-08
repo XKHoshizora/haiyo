@@ -7039,12 +7039,15 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
 - **A picture is a reply by itself.** Once it is stored, the reply is posted with it however it ends: its last call failed, was
   cut off, ran out of time, said nothing, or its owner stopped it (`ToolOutcome.carries`; the run ends `done`, or `stopped`). A
   picture call the reply ABANDONED (its owner's stop, its time, the call's own timer, the service closing) is waited for before
-  the reply ends, for at most `SHUTDOWN_GRACE_MS` (5 s) in all — its signal is aborted, so its request and its writes end at once
-  (below), and a picture whose storing transaction was under way is then carried as any; one still running after the grace is left
+  the reply ends, for at most `SHUTDOWN_GRACE_MS` (5 s) in all — its signal is aborted, so its request ends at once and a picture
+  whose bytes are in hand (being re-encoded or written) is still stored if the store answers within half that grace (below), and is
+  then carried as any (charged once); one still running after the grace is left
   to the run's end, which closes its record (a storing step that comes later is refused, nothing charged; WARN `tool_left_unsettled`).
   **The writes are bounded** (`attachments/blob.ts`: a store call may be handed a signal; the file store stops its write, the S3
   store destroys its request): the picture's write is cut at the tool's own deadline — the worker's tool timer and the reply's
-  deadline, which the request was cut `finalWordsMs` before so that the storing fits — and at the reply's abort. Not in the store by
+  deadline, which the request was cut `finalWordsMs` before so that the storing fits — and 2.5 s after the reply's abort
+  (`STORE_AFTER_ABORT_MS`, half the worker's grace, so that a store that does not answer is given up with room inside that grace for
+  the call's own ending and the owner's note). Not in the store by
   then, it is not made: the record is `unknown` (nothing charged; 重新生成 works), the write's hold is left to the pending-blob sweep
   (the write may still land), WARN `image_store_late`. Once its bytes are in the store, its storing transaction is the picture's,
   whatever the reply does meanwhile. A reply that carries a picture and whose post FAILS (a transient database error) is not finished `busy`: it is

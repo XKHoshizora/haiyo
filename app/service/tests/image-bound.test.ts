@@ -2,7 +2,9 @@ import { S3Client } from "@aws-sdk/client-s3";
 import { afterEach, describe, expect, it } from "vitest";
 import { s3BlobStore, type BlobStore } from "../src/attachments/blob.ts";
 import { GENERATE_IMAGE } from "../src/agents/tools/image.ts";
+import { SHUTDOWN_GRACE_MS } from "../src/agents/runtime/worker.ts";
 import type { ImageEngine } from "../src/images/engine.ts";
+import { STORE_AFTER_ABORT_MS } from "../src/images/pipeline.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { latestRunId, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
@@ -156,7 +158,7 @@ describe("a reply carrying a picture whose post fails (H4)", () => {
 });
 
 describe("a reply whose picture's bytes go to a store that never answers (H1)", () => {
-  it("its owner's stop reaches the write: the run ends stopped at once with the failed card (not made, nothing charged), and 重新生成 draws it — charged once", async () => {
+  it("its owner's stop reaches the write within the worker's grace: the run ends stopped with the failed card (not made, nothing charged), and 重新生成 draws it — charged once", async () => {
     const { owner, agentId, conv, seq } = await asked("ib_stop_stalled");
     draw();
     const pictures = app.deps.pictures!;
@@ -170,7 +172,10 @@ describe("a reply whose picture's bytes go to a store that never answers (H1)", 
       const running = app.agentWorker.runOnce();
       await within(reached, 5000, "the picture's write");
       port.stopAsked(await latestRunId(db, conv));
-      await within(running, 3000, "the stopped reply");
+      // The write is given part of the grace after the stop (images/pipeline.ts STORE_AFTER_ABORT_MS), then the call settles with its note.
+      const stoppedAt = Date.now();
+      await within(running, SHUTDOWN_GRACE_MS + 2000, "the stopped reply");
+      expect(Date.now() - stoppedAt).toBeGreaterThanOrEqual(STORE_AFTER_ABORT_MS - 50);
     } finally {
       pictures.blobs = real;
     }
