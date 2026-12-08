@@ -390,6 +390,13 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
 
   /** The original's size when the row names it, else 0 (its file discarded, or left held for the sweep). Never throws. */
   async function keepOriginal(attachmentId: string): Promise<number> {
+    // The reply was aborted before this (a stop while the picture was stored): nothing waits for the original — a listener added now
+    // would never hear an abort that already happened (H2).
+    if (req.signal.aborted) {
+      dropOriginal();
+      keptWithout("late");
+      return 0;
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onAbort: (() => void) | undefined;
     const written = await Promise.race([
