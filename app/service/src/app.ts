@@ -1,4 +1,4 @@
-import { openCount, reconcile as reconcilePictures } from "./images/records.ts";
+import { ledgerRead, reconcile as reconcilePictures } from "./images/records.ts";
 import { openaiImages, type ImageEngine } from "./images/engine.ts";
 import { picturesOf, type Pictures } from "./images/pipeline.ts";
 import { ledgerOn, MIN_WEB_BUILD_PICTURES, notReady } from "./images/settings.ts";
@@ -862,11 +862,25 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // The persona drafts this process is working on, by run id: the stale-run sweep leaves them alone, as it does the
   // worker's runs.
   const draftRuns = new Set<string>();
+  /**
+   * Pictures in chat: a reconciliation (images/records.ts `reconcile`), then the ledger read again (`ledgerRead`): the switch, or a record
+   * still open — so a start that found records left open lets the ledger go once they are all closed (IMG-16). A failure of either is
+   * logged; the ledger then stays as it was, and the next sweep tries again.
+   */
+  const reconciled = async (): Promise<void> => {
+    try {
+      await reconcilePictures(deps, app.log);
+      agentPort.ledger = await ledgerRead(deps.db, config);
+    } catch (err) {
+      app.log.warn({ code: (err as { code?: string }).code }, "pictures: reconciliation failed; the next sweep runs it again");
+    }
+  };
   const staleRunSweep = {
     run: async (): Promise<number> => {
       const released = await sweepStaleRuns(agentPort, deps.db, config, app.log, (id) => agentWorker.isWorking(id) || draftRuns.has(id) || memoryRuns.has(id));
-      // Pictures in chat: with the ledger read, whatever is open of runs that are gone is closed and released (images/records.ts `reconcile`).
-      if (agentPort.ledger) await reconcilePictures(deps, app.log).catch((err: unknown) => app.log.warn({ code: (err as { code?: string }).code }, "pictures: reconciliation failed; the next sweep runs it again"));
+      // Pictures in chat: with the ledger read, whatever is open of runs that are gone is closed and released (images/records.ts `reconcile`),
+      // and the ledger is read again — let go once nothing is open and the switch is off (`ledgerRead`, IMG-16).
+      if (agentPort.ledger) await reconciled();
       return released;
     },
   };
@@ -906,15 +920,16 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     // (Errands milestone 2, S0b: recovery queues under the same `built` as the port and the sweep — the constants.)
     // Pictures in chat (design 2026-12-07 §5, §10): the picture ledger is read while `IMAGES.enabled` — and by a start that finds
     // records an earlier run with the switch on left open (a rollback of the switch keeps capture, recovery and reconciliation): one
-    // count, which is 0 on a schema without the table. Then recovery posts a stored picture where it still may, and reconciliation
-    // closes and releases whatever is left open of runs that are gone.
-    const pictures = ledgerOn(config) || (await openCount(deps.db)) > 0;
+    // count, which is 0 on a schema without the table (`ledgerRead`). Then recovery posts a stored picture where it still may (and
+    // publishes it: the phones' push hears of it, IMG-15), and reconciliation closes and releases whatever is left open of runs that are
+    // gone — after which the ledger is read again, and let go when nothing is open and the switch is off.
+    const pictures = await ledgerRead(deps.db, config);
     agentPort.ledger = pictures;
-    const recovered = await recoverRuns(deps.db, config, app.log, undefined, deps.built, pictures, deps.blobs);
+    const recovered = await recoverRuns(deps.db, config, app.log, undefined, deps.built, pictures, deps.blobs, deps.conversations);
     if (recovered > 0) app.log.info({ recovered }, "agent runs left running by the previous start were recovered");
     // External Agents: the sweep first (stored outcomes before any offer: a restart changes none), then every 30 s (hub.ts `start`).
     await externalHub?.start();
-    if (pictures) await reconcilePictures(deps, app.log).catch((err: unknown) => app.log.warn({ code: (err as { code?: string }).code }, "pictures: the reconciliation at start failed; the stale-run sweep runs it again"));
+    if (pictures) await reconciled();
     if (errandsSweepsItself) sweepErrands();
     // Conversations with replies nobody has reviewed yet, and groups with flags nobody has acted on (a restart delays a review, never loses it), wait for their quiet again.
     const armed = (await memory?.resume()) ?? 0;

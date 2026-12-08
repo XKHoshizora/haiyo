@@ -23,7 +23,7 @@ import { externalWire } from "../messages/principals.ts";
 import { acknowledgementTxn, postingRun, receiptTargetsOfRun, type ReceiptTarget } from "../messages/read.ts";
 import { capture, lockStored, pictureRef } from "../images/records.ts";
 import type { PictureNote } from "./tools/image.ts";
-import { insertMessage, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
+import { FAILED_PICTURE, insertMessage, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
 import { MESSAGE_TEXT_MAX } from "../messages/send.ts";
 import { exactTs, lockRoom } from "../memory/write.ts";
 import { placeOf } from "../social/place.ts";
@@ -334,8 +334,10 @@ export interface CarriedPicture {
  * the record's row locked by the caller (`record`: `stored`). Posted only where the run's own post would be: the run not interrupted,
  * its Agent neither deleted nor paused, still a member of the run's conversation when that is a group, never in a social conversation,
  * and — in a group — a call it answers still standing (`standingCalls`). Then the message `{text: "", attachment}` under the run's id
- * (`client_txn`: one reply per run, as any) and the capture, as `postAsAgent` makes them. Null, storing and charging nothing, when it
- * may not be posted: the caller discards the record. It calls nobody (no words, no mention) and quotes nothing.
+ * (`client_txn`: one reply per run, as any) and the capture, as `postAsAgent` makes them — `clock` read by the capture once the
+ * owner's account row is locked, so the site day that pays is the one AT CAPTURE, however long the recovery waited for its locks
+ * (IMG-6r; a `Date` is that moment as given). Null, storing and charging nothing, when it may not be posted: the caller discards the
+ * record. It calls nobody (no words, no mention) and quotes nothing.
  */
 export async function postPictureAlone(
   t: Tx,
@@ -344,7 +346,7 @@ export async function postPictureAlone(
   run: { id: string; interrupted: string | null },
   record: { id: string; attachmentId: string | null; triggerSeq: number },
   config: Pick<Config, "freeDailyMicro" | "siteTimezone">,
-  now: Date,
+  clock: Date | (() => Date),
 ): Promise<StoredMessage | null> {
   if (record.attachmentId === null || run.interrupted !== null || agent.deleted || agent.paused) return null;
   const own = conversationId === agent.conversationId;
@@ -357,7 +359,7 @@ export async function postPictureAlone(
   const f = file.rows[0];
   if (!f) return null;
   const message = await insertMessage(t, conversationId, agent.id, "text", { text: "", attachment: pictureRef({ id: f.id, name: f.name, size: Number(f.size), inline: true, mime: f.mime }), pictureFor: record.triggerSeq }, run.id);
-  await capture(t, config, record.id, message.id, now);
+  await capture(t, config, record.id, message.id, clock);
   return message;
 }
 
@@ -621,8 +623,10 @@ export async function postAsAgent(
   // In a group a reply with no visible text shows its members nothing, whatever it thought: nothing is posted. In its own
   // conversation a proposal is something to show (its card), with no text. A reply that carries a picture is posted whatever it says;
   // so is, in its own conversation (its owner its only reader), one with the owner's note of a picture not made — no words put in the
-  // Agent's mouth: the note alone, which the owner alone is sent.
-  const noted = own && !ack && claim === null && reply.pictureNote !== undefined;
+  // Agent's mouth: the note alone, which the owner alone is sent — and, in a group, one whose picture did not come (`FAILED_PICTURE`:
+  // its failed card is a fact for every reader, why stays the owner's: IMG-14g). A description held back or points short shows the
+  // members nothing (no card): nothing is posted there.
+  const noted = !ack && claim === null && reply.pictureNote !== undefined && (own || (!social && FAILED_PICTURE.has(reply.pictureNote.status)));
   if (!hasVisibleText(text) && proposalId === null && carried === null && !noted && (!own || automatic || !hasVisibleText(reasoning))) return null;
   // Agent friends (step A §3.2): a friend chat's turn posts only the very text the guard was run on (`turnText`, the same rules); any
   // other → nothing posted, the run marked as one whose access ended (never an unguarded line).

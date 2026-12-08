@@ -5,8 +5,11 @@ import { readOwnedAgent } from "../src/agents/store.ts";
 import { admit } from "../src/metering/admit.ts";
 import { resolveModel } from "../src/models/resolve.ts";
 import { recoverRuns } from "../src/agents/port-impl.ts";
+import { generateImageTool, IMAGE_NOT_MADE_ASK } from "../src/agents/tools/image.ts";
+import { RunRefs } from "../src/agents/tools/refs.ts";
+import { picturesOf } from "../src/images/pipeline.ts";
 import { sweepOrphans } from "../src/attachments/store.ts";
-import { capture, closeRecord, closeOfRun, markDispatched, markStored, openPictureParts, PictureNotStored, reconcile, recordFor, reserve, storeGenerated, type PictureRecord } from "../src/images/records.ts";
+import { capture, closeRecord, closeOfRun, dispatch, markDispatched, markStored, openPictureParts, PictureNotStored, reconcile, recordFor, reserve, storeGenerated, type PictureRecord } from "../src/images/records.ts";
 import { getMessage } from "../src/messages/read.ts";
 import { room } from "../src/metering/pool.ts";
 import { lockPots, readParts } from "../src/metering/wallet.ts";
@@ -95,7 +98,8 @@ describe("reserve", () => {
     const refused = await reserveFor(other);
     expect(refused).toEqual({ refused: "no_points", freeLeftMicro: 10_000_000n, balanceMicro: 0n });
     expect((await db.query("select count(*)::int as n from image_generations")).rows[0].n).toBe(1);
-    expect((await db.query("select dispatched, spent_micro_usd::text as spent from image_days")).rows).toEqual([{ dispatched: 1, spent: "6000" }]);
+    // (The site's money fuse is not taken by a reservation: by its dispatch, on the day it is sent — IMG-7.)
+    expect((await db.query("select dispatched, spent_micro_usd::text as spent from image_days")).rows).toEqual([]);
 
     // Ended without a picture: the promise is gone, and the second fits.
     expect(await closeRecord(db, record.id, "void")).toBe(true);
@@ -134,6 +138,36 @@ describe("reserve", () => {
     expect(await tight(NOON)).toEqual({ refused: "site_fuse" });
     expect((await db.query("select count(*)::int as n from image_generations")).rows[0].n).toBe(0);
     expect((await db.query("select count(*)::int as n from image_days")).rows[0].n).toBe(0);
+  });
+});
+
+describe("the site's money fuse is taken when the request leaves (IMG-7)", () => {
+  it("a reservation spends nothing of it; the dispatch takes it on ITS site day — a request sent after midnight counts on the day it was sent", async () => {
+    const w = await world("il_fuse_dispatch");
+    const before = new Date("2026-12-07T15:59:00Z"); // 23:59 in Shanghai
+    const after = new Date("2026-12-07T16:01:00Z"); // 00:01 the next day
+    const record = await mustReserve(w, before);
+    expect((await db.query("select count(*)::int as n from image_days")).rows[0].n).toBe(0);
+    expect(await dispatch(db, record.id, { day: siteDay(after, "Asia/Shanghai"), estimate: QUOTE.costMicroUsd, fuse: FUSE })).toEqual({ at80: false });
+    expect((await db.query("select day::text, dispatched, spent_micro_usd::text as spent from image_days")).rows).toEqual([{ day: "2026-12-08", dispatched: 1, spent: "6000" }]);
+    expect(await stateOf(record.id)).toMatchObject({ state: "dispatched" });
+  });
+
+  it("a reservation that never leaves spends nothing of it; a dispatch the fuse no longer admits sends nothing and changes nothing; one of a record no longer reserved, neither", async () => {
+    const w = await world("il_fuse_void");
+    const record = await mustReserve(w);
+    expect(await closeRecord(db, record.id, "void")).toBe(true);
+    expect((await db.query("select count(*)::int as n from image_days")).rows[0].n).toBe(0);
+    expect(await dispatch(db, record.id, { day: siteDay(NOON, "Asia/Shanghai"), estimate: QUOTE.costMicroUsd, fuse: FUSE })).toBe("gone");
+    expect((await db.query("select count(*)::int as n from image_days")).rows[0].n).toBe(0);
+
+    const v = await world("il_fuse_full");
+    const full = await mustReserve(v);
+    // Meanwhile other requests used the day's money up to less than one picture's estimate.
+    await db.query("insert into image_days (day, dispatched, spent_micro_usd) values ($1::date, 166, 996000)", [siteDay(NOON, "Asia/Shanghai")]);
+    expect(await dispatch(db, full.id, { day: siteDay(NOON, "Asia/Shanghai"), estimate: QUOTE.costMicroUsd, fuse: FUSE })).toBe("fuse");
+    expect(await stateOf(full.id)).toMatchObject({ state: "reserved" });
+    expect((await db.query("select dispatched, spent_micro_usd::text as spent from image_days")).rows).toEqual([{ dispatched: 166, spent: "996000" }]);
   });
 });
 
@@ -312,6 +346,52 @@ describe("recovery and reconciliation", () => {
     expect(await freeUsed(w.owner.id)).toEqual([{ day: expect.any(String), used: "6000000" }]);
   });
 
+  it("the picture start-up recovery posts is published as any message of the Agent's (IMG-15): what the phones' push and the sockets hang off", async () => {
+    const w = await world("il_crash_published");
+    const record = await mustReserve(w);
+    const picture = await store(w, record);
+    const published: Array<{ seq: number; attachment?: { id: string } }> = [];
+    const off = app.deps.conversations.onMessages((messages) => void published.push(...messages.map((m) => ({ seq: m.seq, attachment: m.body.attachment as { id: string } | undefined }))));
+    try {
+      expect(await recoverRuns(db, app.deps.config, app.log, undefined, undefined, true, app.deps.blobs, app.deps.conversations)).toBe(1);
+    } finally {
+      off();
+    }
+    const posted = (await db.query<{ seq: string }>("select seq::text from messages where conversation_id = $1 and sender_id = $2", [w.conv, w.agentId])).rows;
+    expect(published).toEqual([{ seq: Number(posted[0]!.seq), attachment: expect.objectContaining({ id: picture.id }) }]);
+  });
+
+  it("a recovery that waits for the owner's account lock across midnight charges the day AT CAPTURE (IMG-6r): the clock is read under the locks, as an ordinary post's", async () => {
+    const w = await world("il_crash_midnight");
+    const before = new Date("2026-12-07T15:59:00Z"); // 23:59 in Shanghai
+    const after = new Date("2026-12-07T16:01:00Z"); // 00:01 the next day
+    const record = await mustReserve(w, before);
+    await store(w, record);
+    let clock = before;
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let holderPid!: (pid: number) => void;
+    const pid = new Promise<number>((r) => (holderPid = r));
+    const holder = db.tx(async (t) => {
+      await t.query("select 1 from accounts where principal_id = $1 for update", [w.owner.id]);
+      holderPid((await t.query<{ pid: number }>("select pg_backend_pid() as pid")).rows[0]!.pid);
+      await held;
+    });
+    const holding = await pid;
+    const recovering = recoverRuns(db, app.deps.config, app.log, () => clock, undefined, true);
+    for (let i = 0; ; i++) {
+      if ((await db.query("select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))", [holding])).rowCount !== 0) break;
+      if (i > 200) throw new Error("the recovery never waited on the account lock");
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    clock = after;
+    release();
+    await holder;
+    expect(await recovering).toBe(1);
+    expect(await freeUsed(w.owner.id)).toEqual([{ day: "2026-12-08", used: "6000000" }]);
+    expect(await stateOf(record.id)).toMatchObject({ state: "captured", free: "6000000", balance: "0" });
+  });
+
   it("a crash with the picture stored, the Agent paused meanwhile: nothing is posted or charged, the picture is discarded and the reservation released", async () => {
     const w = await world("il_crash_paused");
     const record = await mustReserve(w);
@@ -350,6 +430,30 @@ describe("recovery and reconciliation", () => {
     expect(await reconcile({ db, blobs: app.deps.blobs }, app.log)).toEqual({ void: 0, unknown: 0, discarded: 1 });
     expect(await stateOf(record.id)).toMatchObject({ state: "discarded", free: "0", balance: "0" });
     expect((await db.query("select 1 from attachments where id = $1", [picture.id])).rowCount).toBe(0);
+  });
+});
+
+describe("what a later call is told of a record another run left behind (PIC-REDRAW-NOTE)", () => {
+  it("its picture stored, or its request still open: not made — and the 重新生成 button, which no card offers or can act on for it now, is not named", async () => {
+    const pictures = picturesOf(app.deps.config, { db, blobs: app.deps.blobs, engine: { model: QUOTE.model, generate: () => Promise.reject(new Error("never asked")) }, log: { info() {}, warn() {}, error() {} } })!;
+    for (const how of ["stored", "dispatched", "reserved"] as const) {
+      const w = await world(`il_left_${how}`);
+      const record = await mustReserve(w);
+      if (how === "stored") await store(w, record);
+      if (how === "dispatched") expect(await markDispatched(db, record.id)).toBe(true);
+      const scope = {
+        id: "00000000-0000-4000-8000-00000000bbbb",
+        agentId: w.agentId,
+        ownerId: w.owner.id,
+        conversationId: w.conv,
+        place: "own" as const,
+        refs: new RunRefs({}, false),
+        draw: { triggerSeq: w.seq, ownerText: "画一只淋雨的橘猫", until: null, locked: () => Promise.reject(new Error("never reached")), stored: () => {}, note: () => {} },
+      };
+      const out = await generateImageTool({ pictures, db }, scope, { prompt: "一只猫" }, new AbortController().signal);
+      expect(out.output).toEqual({ error: IMAGE_NOT_MADE_ASK });
+      expect(IMAGE_NOT_MADE_ASK).not.toContain("重新生成");
+    }
   });
 });
 
