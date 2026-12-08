@@ -5375,11 +5375,13 @@ change takes effect at the next). The phone's own "hide previews" setting still 
   「替 {owner} 来问你一件事」).
 - `none` — 只提示有新消息: `{"title": "Haiyo", "body": "你有新消息"}`, the payload of before byte for byte.
 A sender whose name could be read as the product's, or as nothing, is named 「{name}（@{handle}）」, and a group whose title could
-be is titled 「{title}（群）」 (`push/alert.ts` `looksLikeProduct`, security review S3-3): the name or title, as a person sees it,
-width folded, accents dropped, Cyrillic and Greek look-alike letters and the digits 0 and 1 read as the Latin letters they look like,
-lower case and only its letters and digits kept, holds the product's name anywhere — 「Haiyo 官方」, 「【ＨＡＩＹＯ】通知」,
-「H.a.i.y.o」, 「Ha1y0」. A name of one's own that holds those letters (「Shaiyo」) is shown the same way, in full with its handle:
-nothing is refused or hidden. A request's push (the product's title) names its asker by the same rule.
+be is titled 「{title}（群）」 — unless what is shown ends in 群 already (`push/alert.ts` `looksLikeProduct`, security review S3-3,
+fix round H6): the name or title, as a person sees it, width folded, accents dropped, Cyrillic and Greek look-alike letters and the
+digits 0 and 1 read as the Latin letters they look like, a lower-case l as I, cut into words (at anything but a Latin letter or a
+digit, and where a lower-case letter meets a capital), has the product's name as a word or as a run of words spelled apart —
+「Haiyo 官方」, 「Haiyo通知」, 「【ＨＡＩＹＯ】通知」, 「H.a.i.y.o」, 「Ha1y0」, 「HAlYO」. Letters inside a word of one's own
+(「Shaiyo」, 「Zhai Yong」, 「Shanghai Young」) are not. Nothing is refused or hidden. A request's push (the product's title) names its
+asker by the same rule.
 
 **Who a named push names** (NOTIF-AV: the iOS app's communication notifications; the contract agreed with the app). A push whose
 alert names its sender — the setting `full` or `sender`, the message readable, no block: the same reading, at the same moment, for

@@ -62,25 +62,41 @@ const LOOK_ALIKES: Readonly<Record<string, string>> = {
 const LATIN_OF = new Map(Object.entries(LOOK_ALIKES).flatMap(([latin, others]) => [...others].map((c) => [c, latin] as const)));
 
 /**
- * A text as compared with the product's name: what a person sees of it (`plainLine`), width folded and accents dropped (NFKD, no
- * combining marks), look-alike letters read as the Latin ones (`LOOK_ALIKES`), lower case, and only its letters and digits — spaces,
- * dots, dashes, brackets and the like go.
+ * A text's words as compared with the product's name: what a person sees of it (`plainLine`), width folded and accents dropped (NFKD,
+ * no combining marks), look-alike letters read as the Latin ones in their case (`LOOK_ALIKES`), cut into words where a person reads a
+ * break — anything but a Latin letter or a digit (a space, a dot, a dash, a bracket, a Chinese character) and a lower-case letter
+ * followed by a capital (「MyHaiyo」) — then lower case, with `l` read as `i` (「HAlYO」: a lower-case L is a capital I to the eye).
  */
-const productKey = (text: string): string =>
+const productWords = (text: string): string[] =>
   [...plainLine(text).normalize("NFKD").replace(/\p{M}/gu, "")]
-    .map((c) => LATIN_OF.get(c) ?? c)
+    .map((c) => {
+      const latin = LATIN_OF.get(c);
+      return latin === undefined ? c : c !== c.toLowerCase() ? latin.toUpperCase() : latin;
+    })
     .join("")
+    .replace(/(\p{Ll})(?=\p{Lu})/gu, "$1 ")
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]/gu, "");
-const PRODUCT_KEY = productKey(PRODUCT_NAME);
+    .replace(/l/g, "i")
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w !== "");
+const PRODUCT_KEY = productWords(PRODUCT_NAME).join("");
 
 /**
- * Whether a name or a title a push shows could be read as the product's own (security review S3-3): its `productKey` holds the product's
- * anywhere — 「Haiyo」, 「Haiyo 官方」, 「【ＨＡＩＹＯ】通知」, 「H.a.i.y.o」, 「Наіуо」 in Cyrillic, 「Ha1y0」 — and so does a name of one's own that
- * holds those letters (「Shaiyo」): it is never refused or hidden, only shown with whose it is (`shownName`, `shownTitle`).
+ * Whether a name or a title a push shows could be read as the product's own (security review S3-3, fix round H6): the product's name is
+ * one of its words, or a run of its words spelled apart — 「Haiyo」, 「Haiyo 官方」, 「Haiyo通知」, 「【ＨＡＩＹＯ】通知」, 「H.a.i.y.o」, 「Наіуо」 in
+ * Cyrillic, 「Ha1y0」, 「HAlYO」. Never the letters inside a word of one's own (「Shaiyo」, 「Zhai Yong」, 「Shanghai Young」). It is never refused
+ * or hidden, only shown with whose it is (`shownName`, `shownTitle`).
  */
 export function looksLikeProduct(text: string): boolean {
-  return productKey(text).includes(PRODUCT_KEY);
+  const words = productWords(text);
+  for (let i = 0; i < words.length; i++) {
+    let run = "";
+    for (let j = i; j < words.length && run.length < PRODUCT_KEY.length; j++) {
+      run += words[j];
+      if (run === PRODUCT_KEY) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -93,10 +109,13 @@ export function shownName(name: string, handle: string): string {
   return plainLine(name) === "" || looksLikeProduct(name) ? `${shown}（@${handle}）` : shown;
 }
 
-/** A group's title as a push shows it (cut at 60): one that could be read as the product's says it is a group's — 「{title}（群）」. */
+/**
+ * A group's title as a push shows it (cut at 60): one that could be read as the product's says it is a group's — 「{title}（群）」 — unless
+ * what is shown ends in 群 already (「Haiyo 测试群」, not 「Haiyo 测试群（群）」).
+ */
 export function shownTitle(title: string): string {
   const shown = cutText(title, PUSH_TITLE_CHARS, false, PUSH_TITLE_BYTES);
-  return looksLikeProduct(title) ? `${shown}（群）` : shown;
+  return looksLikeProduct(title) && !shown.trimEnd().endsWith("群") ? `${shown}（群）` : shown;
 }
 
 /**
