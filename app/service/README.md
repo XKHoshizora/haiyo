@@ -7057,7 +7057,8 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   releases it. **Recovery resumes the record**: a run lost with its picture stored — a crash, a stop of the service, the
   stale-run sweep — posts the picture alone as its reply, captures it (`postPictureAlone`: the site day read under the owner's
   account lock, as a post's) and publishes it — a start's recovery too, so the phones' push hears of it. That post is made in a
-  savepoint: when it fails for a reason of its own (not a busy or lost database), it is rolled back, the run ends `busy` and the
+  savepoint: a deadlock or a serialization failure is rolled back and the post tried once more in place; when it fails for a reason of
+  its own (not a busy or lost database), it is rolled back, the run ends `busy` and the
   picture is discarded — nothing charged (WARN `picture_alone_failed`), never a run left running for good; every other open record of a run
   that ends is closed under the run's locks (`closeOfRun`), and a **reconciliation** pass (at start, and with the stale-run
   sweep) closes what is open of runs that are gone. The attachment sweep leaves a picture a `stored` record still names.

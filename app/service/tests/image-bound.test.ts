@@ -155,6 +155,69 @@ describe("a reply carrying a picture whose post fails (H4)", () => {
     // The picture's 6 points and nothing of the reply's own words (recovery forgives them).
     expect(await freeUsed(owner.id)).toBe("6000000");
   });
+
+  /** The reply's post and its release both lost: the run left `running` with its picture `stored`, for recovery. */
+  async function leftForRecovery(name: string) {
+    const { owner, agentId, conv } = await asked(name);
+    draw();
+    gateway.reply("画好了。");
+    const port = app.agentPort;
+    const lost = () => Promise.reject(new Error("Connection terminated unexpectedly"));
+    port.post = lost;
+    port.release = lost;
+    try {
+      await app.agentWorker.runOnce();
+    } finally {
+      delete (port as { post?: unknown }).post;
+      delete (port as { release?: unknown }).release;
+    }
+    expect(await records(conv)).toEqual([{ n: 1, state: "stored", charged: "0" }]);
+    return { owner, agentId, conv, runId: await latestRunId(db, conv) };
+  }
+  /** Every message of `agentId`'s that carries a file meets `code` from the database — the first `times` of them (a sequence: not rolled back). */
+  async function refusing(agentId: string, code: string, times: number) {
+    await db.query("create sequence if not exists ib_refusals");
+    await db.query("select setval('ib_refusals', 1, false)");
+    await db.query(`create or replace function ib_refuse_code() returns trigger language plpgsql as $$ begin if nextval('ib_refusals') <= ${times} then raise exception 'refused by the test' using errcode = '${code}'; end if; return new; end $$`);
+    await db.query(`create trigger ib_refuse_code before insert on messages for each row when (new.sender_id = '${agentId}'::uuid and new.body ? 'attachment') execute function ib_refuse_code()`);
+    return async () => {
+      await db.query("drop trigger if exists ib_refuse_code on messages");
+      await db.query("drop function if exists ib_refuse_code()");
+    };
+  }
+
+  for (const [code, what] of [
+    ["40P01", "a deadlock"],
+    ["40001", "a serialization failure"],
+  ] as const) {
+    it(`recovery's post of the picture alone meeting ${what} once is tried again in place: the picture posted, charged once, the run done (H-C)`, async () => {
+      const { owner, agentId, conv, runId } = await leftForRecovery(`ib_retry_${code}`);
+      const done = await refusing(agentId, code, 1);
+      try {
+        expect(await app.agentPort.releaseRun(runId)).toBe(true);
+      } finally {
+        await done();
+      }
+      expect(await runOf(conv)).toEqual({ status: "done", error: null });
+      expect(await records(conv)).toEqual([{ n: 1, state: "captured", charged: "6000000" }]);
+      expect(await pictureCharges(owner.id)).toBe("6000000");
+      expect(await withPicture(owner, conv, agentId)).toBe(1);
+    });
+  }
+
+  it("recovery's post meeting a deadlock again on its second try is not rethrown: the run ends busy, nothing charged (H-C)", async () => {
+    const { owner, agentId, conv, runId } = await leftForRecovery("ib_retry_twice");
+    const done = await refusing(agentId, "40P01", 2);
+    try {
+      expect(await app.agentPort.releaseRun(runId)).toBe(true);
+    } finally {
+      await done();
+    }
+    expect(await runOf(conv)).toEqual({ status: "failed", error: "busy" });
+    expect(await records(conv)).toEqual([{ n: 1, state: "discarded", charged: "0" }]);
+    expect(await pictureCharges(owner.id)).toBe("0");
+    expect(await withPicture(owner, conv, agentId)).toBe(0);
+  });
 });
 
 describe("a reply whose picture's bytes go to a store that never answers (H1)", () => {

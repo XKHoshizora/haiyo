@@ -5452,24 +5452,31 @@ async function endClampedRun(t: Tx, config: Config, runId: string, built: Built 
  * own — a statement the database refuses, a check of the capture — is rolled back to before it (no message, nothing charged) and answered
  * `"failed"`, so that the run still ends (`BUSY`, the picture discarded by `closeOfRun`): a failure that repeats would otherwise fail every
  * recovery of the run for good, leaving it running with its holds. A database that is busy (`isBusy`) or gone fails the whole recovery,
- * as before, for the next one (the stale-run sweep's, the next start's) to try again: the picture is posted then, once.
+ * as before, for the next one (the stale-run sweep's, the next start's) to try again: the picture is posted then, once. A deadlock or a
+ * serialization failure (H-C) passes in a moment and is never rethrown — that would leave the run `running`, its holds standing, until
+ * the stale-run sweep —: the post is tried once more in place, after the rollback to the savepoint, and only then given up.
  */
 async function pictureAloneOrNot(t: Tx, runId: string, log: Pick<FastifyBaseLogger, "warn">, post: () => Promise<StoredMessage | null>): Promise<StoredMessage | null | "failed"> {
-  await t.query("savepoint picture_alone");
-  let posted: StoredMessage | null;
-  try {
-    posted = await post();
-  } catch (err) {
-    if (isBusy(err)) throw err;
-    // (A connection that is gone fails here too: the whole recovery fails, and the run is the next one's.)
-    await t.query("rollback to savepoint picture_alone");
+  for (let attempt = 1; ; attempt++) {
+    await t.query("savepoint picture_alone");
+    let posted: StoredMessage | null;
+    try {
+      posted = await post();
+    } catch (err) {
+      if (isBusy(err)) throw err;
+      // (A connection that is gone fails here too: the whole recovery fails, and the run is the next one's.)
+      await t.query("rollback to savepoint picture_alone");
+      await t.query("release savepoint picture_alone");
+      if (attempt === 1 && PASSING.has((err as { code?: unknown }).code as string)) continue;
+      log.warn({ runId, metric: "picture_alone_failed", failure: err instanceof Error ? err.name : typeof err }, "agent run: its stored picture could not be posted by recovery; the run ends without it (nothing charged)");
+      return "failed";
+    }
     await t.query("release savepoint picture_alone");
-    log.warn({ runId, metric: "picture_alone_failed", failure: err instanceof Error ? err.name : typeof err }, "agent run: its stored picture could not be posted by recovery; the run ends without it (nothing charged)");
-    return "failed";
+    return posted;
   }
-  await t.query("release savepoint picture_alone");
-  return posted;
 }
+/** A deadlock (`40P01`) or a serialization failure (`40001`): a statement's failure that passes once it is tried again. */
+const PASSING = new Set(["40P01", "40001"]);
 
 /**
  * One run of `recoverRuns` (and of `sweepStaleRuns`, `releaseRun`): null when it was no longer running (or does not
