@@ -8,7 +8,7 @@ import { estimateTokens } from "../src/metering/prices.ts";
 import { TOKENS_PER_WEIGHT, weight } from "../src/memory/weight.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import type { Note } from "../src/memory/store.ts";
-import { api, group, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { markOf, mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
@@ -349,6 +349,42 @@ describe("a run", () => {
     expect(system).toContain("现在是在群里：只在用得上的时候用这些，不要主动提起，也不要说是你记下的");
     expect(system).not.toContain("你有记忆");
     expect(system).toContain("，以及你没有被给到的任何笔记");
+  });
+
+  // Security review S3-1 (the product rule of 2026-11-20): a member who joined later learns nothing said before they joined through the
+  // notes either — not the hearsay of what was said then, not a vault note that began in the group.
+  it("in a group, a member who joined later is shown only the hearsay said after they joined and no vault note, not even one that began there", async () => {
+    const { mia, owner, ned, agent, g } = await world();
+    const cat = await signUp(app, "mpcat");
+    await insertOwner(owner.id, "OPEN-OWNER", false);
+    await insertOwner(owner.id, "VAULT-OWNER-HERE", true, g);
+    await insertSelf(agent.id, "VAULT-SELF-HERE", true, g);
+    // As the hearsay pass writes an entry (memory/hearsay.ts): from a message, its sender and its `created_at` read as a JS Date.
+    const heardFrom = async (who: Actor, text: string, entry: string): Promise<void> => {
+      await say(who, g, text);
+      const m = (await db.query<{ created_at: Date }>("select created_at from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [g, who.id])).rows[0]!;
+      await db.query("insert into agent_hearsay (agent_id, conversation_id, speaker_id, speaker_name, text, said_at) values ($1, $2, $3, '小周', $4, $5)", [agent.id, g, who.id, entry, m.created_at]);
+    };
+    await heardFrom(ned, "mpowen 下个月要去做手术", "HEARD-BEFORE");
+    // Someone who was there all along is shown both (no line).
+    await say(mia, g, "@helper_bot 你好");
+    await answer("好。");
+    const there = split(lastCall().system).json;
+    expect(there.about_owner).toEqual(["OPEN-OWNER", "VAULT-OWNER-HERE"]);
+    expect(there.own_notes).toEqual(["VAULT-SELF-HERE"]);
+    expect(there.heard.map((h: { text: string }) => h.text)).toEqual(["HEARD-BEFORE"]);
+    // Cat joins; what is said after is hers to hear about.
+    await befriend(app, mia, cat);
+    expect((await api(app, mia, "POST", `/api/conversations/${g}/members`, { principalId: cat.id })).status).toBe(201);
+    await heardFrom(ned, "mpowen 最近在学吉他", "HEARD-AFTER");
+    await say(cat, g, "@helper_bot 你主人最近身体怎么样？");
+    await answer("不清楚。");
+    const { system } = lastCall();
+    const { json } = split(system);
+    expect(json.about_owner).toEqual(["OPEN-OWNER"]);
+    expect(json.own_notes).toBeUndefined();
+    expect(json.heard.map((h: { text: string }) => h.text)).toEqual(["HEARD-AFTER"]);
+    for (const hidden of ["HEARD-BEFORE", "VAULT-OWNER-HERE", "VAULT-SELF-HERE"]) expect([hidden, system.includes(hidden)]).toEqual([hidden, false]);
   });
 
   it("with memory on and no notes yet, it is told it has memory all the same", async () => {

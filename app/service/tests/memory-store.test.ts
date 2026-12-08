@@ -225,6 +225,38 @@ describe("notesFor: the usage rules in one place", () => {
     );
     expect(names(none)).toEqual({ owner: ["o-open", "o-open-g2"], self: ["s-open", "s-open-g2"], hearsay: [] });
   });
+
+  // Security review S3-1: a reply whose asker joined the group later keeps to their line in the notes too (the product rule of 2026-11-20).
+  it("with an asker's line: only the hearsay written from a message after it, and nothing of the vault, not even what began there", async () => {
+    const w = await seeded();
+    let txn = 0;
+    const said = async (text: string): Promise<number> => {
+      const sent = await api(app, w.mia, "POST", `/api/conversations/${w.g1}/messages`, { text, clientTxn: `line-${++txn}` });
+      expect(sent.status).toBe(201);
+      return Number(sent.json.message.seq);
+    };
+    // As the hearsay pass writes an entry (memory/hearsay.ts): the message's sender and its `created_at`, read as a JS Date.
+    const heardFrom = async (seq: number, text: string): Promise<void> => {
+      const m = (await db.query<{ created_at: Date }>("select created_at from messages where conversation_id = $1 and seq = $2", [w.g1, seq])).rows[0]!;
+      await db.query("insert into agent_hearsay (agent_id, conversation_id, speaker_id, speaker_name, text, said_at) values ($1, $2, $3, 'Mia', $4, $5)", [w.agent.id, w.g1, w.mia.id, text, m.created_at]);
+    };
+    const before = await said("早先的话");
+    const after = await said("后来的话");
+    await heardFrom(before, "h-at-line");
+    await heardFrom(after, "h-after-line");
+    const at = async (line: number) =>
+      names(await notesFor(db, { id: w.agent.id, ownerId: w.owner.id, memory: true, sharedNotes: true }, { conversationId: w.g1, group: true, line }));
+    // The line at `before`: a person who joined there reads from `after` on. Hearsay from the message AT the line is theirs not to see;
+    // the seeded entry (no speaker, a time no message has) cannot be told and is left out too.
+    expect(await at(before)).toEqual({ owner: ["o-open", "o-open-g2"], self: ["s-open", "s-open-g2"], hearsay: ["h-after-line"] });
+    expect(await at(after)).toEqual({ owner: ["o-open", "o-open-g2"], self: ["s-open", "s-open-g2"], hearsay: [] });
+    // Line 0 bounds nothing: as before.
+    expect(await at(0)).toEqual({ owner: ["o-open", "o-open-g2", "o-vault-g1"], self: ["s-open", "s-open-g2", "s-vault-g1"], hearsay: ["h-after-line", "h-at-line", "h-g1"] });
+    // The owner's own conversation has no line: everything.
+    const own = names(await notesFor(db, { id: w.agent.id, ownerId: w.owner.id, memory: true, sharedNotes: true }, { conversationId: w.own, group: false, line: after }));
+    expect(own.hearsay).toEqual(["h-after-line", "h-at-line", "h-g1", "h-g2"]);
+    expect(own.owner).toEqual(EVERYTHING_O);
+  });
 });
 
 describe("the settings on the wire", () => {

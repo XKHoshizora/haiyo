@@ -317,6 +317,13 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "",
     "friends-default review #3: the social write rule also returns whether two owners' Agents have no live grant between them",
   ],
+  [
+    ` ${shapeOf(`and ($3::bigint = 0 or (select bool_and(m.seq > $3) from messages m
+                                 where m.sender_id = agent_hearsay.speaker_id and m.conversation_id = agent_hearsay.conversation_id
+                                   and m.created_at >= agent_hearsay.said_at and m.created_at < agent_hearsay.said_at + interval '2 milliseconds') is true)`)}`,
+    "",
+    "security review S3-1: the notes' hearsay read keeps to a group reply's asker's line (memory/store.ts `listHearsay` `after`; 0 for the own conversation) — a predicate more on the same statement, no statement more, no lock more (the asker's line is read once, before the notes, as it was read after them)",
+  ],
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's
 // statements, locks and shapes with no entry more — lane A's rewordings (A10's `notReport`, A13a's endings select, A13b's `mine`, fix round
