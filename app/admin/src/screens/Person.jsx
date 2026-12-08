@@ -3,7 +3,7 @@ import { Alert, Button, Descriptions, Result, Space, Spin, Table, Tabs, Tag, Typ
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../kit/api.js";
 import { reasonLabel } from "../kit/copy.js";
-import { commandLabel, formatDay, formatTime, ledgerLabel, outcomeLabel } from "../kit/format.js";
+import { WIDE, commandLabel, formatDay, formatTime, ledgerLabel, outcomeLabel } from "../kit/format.js";
 import { navigate } from "../kit/router.js";
 import { signed } from "../kit/points.js";
 import { useCan } from "../kit/session.js";
@@ -92,7 +92,7 @@ function Paged({ query, columns, empty }) {
   const rows = query.data?.pages.flatMap((page) => page.rows) ?? [];
   return (
     <>
-      <Table rowKey="id" size="small" loading={query.isPending} columns={columns} dataSource={rows} pagination={false} locale={{ emptyText: empty }} />
+      <Table rowKey="id" size="small" scroll={WIDE} loading={query.isPending} columns={columns} dataSource={rows} pagination={false} locale={{ emptyText: empty }} />
       {query.hasNextPage ? (
         <Button style={{ marginTop: 12 }} loading={query.isFetchingNextPage} onClick={() => query.fetchNextPage()}>加载更早的</Button>
       ) : null}
@@ -141,7 +141,7 @@ function UsageTab({ id }) {
   return (
     <>
       <Typography.Paragraph type="secondary">最近 30 天，按记账日；没有用量的日子不列出。单位：点。</Typography.Paragraph>
-      <Table rowKey="day" size="small" loading={query.isPending} columns={columns} dataSource={query.data?.days ?? []} pagination={false} locale={{ emptyText: "最近 30 天没有用量" }} />
+      <Table rowKey="day" size="small" scroll={WIDE} loading={query.isPending} columns={columns} dataSource={query.data?.days ?? []} pagination={false} locale={{ emptyText: "最近 30 天没有用量" }} />
     </>
   );
 }

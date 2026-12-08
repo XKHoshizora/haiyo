@@ -31,3 +31,9 @@ export const outcomeLabel = (code) => OUTCOME_LABELS[code] ?? `被拒绝（${cod
 /** A ledger entry's kind (app/service/src/admin/reads/people.ts LedgerRow.reason). */
 const LEDGER_LABELS = { grant: "发放", adjust: "收回", usage: "用量", reverse: "撤销" };
 export const ledgerLabel = (reason) => LEDGER_LABELS[reason] ?? reason;
+
+/**
+ * Every table's `scroll`: columns as wide as their content, and the table scrolls sideways when the screen is narrower (a phone), rather
+ * than squeezing a column to one character a line.
+ */
+export const WIDE = { x: "max-content" };

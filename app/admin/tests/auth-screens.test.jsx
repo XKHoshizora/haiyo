@@ -81,6 +81,23 @@ describe("sign-in", () => {
   });
 });
 
+describe("on a phone's width", () => {
+  it("the menu is behind a 「菜单」 button (a drawer), not a side column beside the page; choosing a screen closes it", async () => {
+    window.innerWidth = 390;
+    const { server, set } = authServer();
+    set("signedIn");
+    renderApp(server, "/invites");
+    expect(await screen.findByRole("heading", { name: "邀请码" })).toBeTruthy();
+    expect(document.querySelector(".ant-layout-sider")).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "找人" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "菜单" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "找人" }));
+    expect(await screen.findByPlaceholderText("完整的邮箱、用户名或 ID")).toBeTruthy();
+    expect(window.location.pathname).toBe("/people");
+    expect(document.querySelector(".ant-drawer-open")).toBeNull();
+  });
+});
+
 describe("first enrolment", () => {
   it("password → the authenticator's QR code and ten backup codes shown once → the first code → signed in", async () => {
     const { server, set } = authServer();

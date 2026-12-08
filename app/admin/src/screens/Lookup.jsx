@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Alert, Button, Form, Input, Select, Table, Typography } from "antd";
 import { useApi } from "../kit/api.js";
+import { WIDE } from "../kit/format.js";
 import { navigate } from "../kit/router.js";
 
 /**
@@ -61,6 +62,7 @@ export function LookupScreen() {
         ) : (
           <Table
             rowKey="id"
+            scroll={WIDE}
             size="small"
             bordered
             dataSource={found}

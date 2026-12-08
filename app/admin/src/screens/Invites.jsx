@@ -3,7 +3,7 @@ import { Alert, Button, Form, Input, InputNumber, Space, Table, Tag, Typography 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CommandDialog } from "../kit/CommandDialog.jsx";
 import { operationShort } from "../kit/copy.js";
-import { formatTime } from "../kit/format.js";
+import { WIDE, formatTime } from "../kit/format.js";
 
 /**
  * 邀请码 (§1.2 "Invites", §3 A): ordinary invites through `invite.create` and `invite.revoke` (app/service/src/admin/commands/invites.ts).
@@ -51,7 +51,7 @@ export function InvitesScreen() {
         <Button onClick={() => setDialog({ kind: "revoke" })}>按编号作废</Button>
       </Space>
       <Alert style={{ marginBottom: 16 }} type="info" showIcon title="这里只列出这次登录后在本页生成或作废的邀请码" description="服务器还不能列出全部邀请码。要作废别的邀请码，请点「按编号作废」，输入它的编号（命令行 invite:list 会列出）。" />
-      <Table rowKey="prefix" columns={columns} dataSource={seen.rows} pagination={false} locale={{ emptyText: "还没有生成或作废过邀请码" }} />
+      <Table rowKey="prefix" scroll={WIDE} columns={columns} dataSource={seen.rows} pagination={false} locale={{ emptyText: "还没有生成或作废过邀请码" }} />
 
       {dialog?.kind === "create" ? (
         <CommandDialog
