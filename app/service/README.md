@@ -1583,8 +1583,9 @@ the persona does.
 
 #### `PUT /api/agents/:id/look`
 
-*Session: required.* The raw picture as the body (any `image/*` or `application/octet-stream` Content-Type; the declared
-type is ignored), at most 8 MB. Counts against the avatar budget (10 a minute) and the 30 Agent writes. → 200 `{"look":
+*Session: required.* The raw picture as the body (any `image/*` or `application/octet-stream` Content-Type, with or without
+parameters; the declared type is ignored), at most 8 MB; an animated PNG or GIF is stored as its first frame. Counts against the
+avatar budget (10 a minute) and the 30 Agent writes, before the body is read (a 429 does not wait for it). → 200 `{"look":
 Look}` (the Agent's `look`: the next revision, `shown` — `private` while an operator's hold stands —, no description);
 400 `invalid_request` unless the bytes are a PNG, JPEG, WebP or GIF that decodes; 400 `image_too_large` over 40
 megapixels; 413 over 8 MB; 415 for another Content-Type; 409 `agent_deleted`; 404 `not_found` unless yours. The previous

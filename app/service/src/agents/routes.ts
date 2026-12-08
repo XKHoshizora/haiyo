@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { formatPoints, MICRO_PER_POINT, pointsBetween } from "../accounts/store.ts";
@@ -871,12 +871,15 @@ export function registerAgentRoutes(
   const lookAnswer = z.object({ look: lookView });
 
   // The owner's upload, raw bytes up to 8 MB: made into the two clean files (`full`, `card`) before anything is stored; the next
-  // revision, shown (private while held), the description cleared. The avatar budget (10 a minute) and the Agent writes' budget. Anyone
-  // but the owner, and an id that is no Agent: 404; a deleted Agent: 409.
+  // revision, shown (private while held), the description cleared. The avatar budget (10 a minute) and the Agent writes' budget,
+  // counted before the body is read (`registerRawImagePut`'s `admit`). Anyone but the owner, and an id that is no Agent: 404; a deleted
+  // Agent: 409.
+  const lookUploadBudgets = async (req: FastifyRequest, principalId: string): Promise<void> => {
+    await writeLimit(req, principalId);
+    await avatarLimit(req, principalId);
+  };
   registerRawImagePut(app, "/api/agents/:id/look", idParams, LOOK_MAX_BYTES, lookAnswer, async (req, body) => {
     const me = await requirePrincipal(req);
-    await writeLimit(req, me.id);
-    await avatarLimit(req, me.id);
     const id = (req.params as { id: string }).id;
     const seen = await readOwnedAgent(db, me.id, id);
     if (!seen) throw notFound();
@@ -896,7 +899,7 @@ export function registerAgentRoutes(
     await app.realtime.pushLookChanged(id, before);
     if (job === "queued") app.lookWriter.wake();
     return { look: ownLook(lookViewOf(row)) };
-  });
+  }, lookUploadBudgets);
 
   // The owner takes the look away: the next revision, no files, no text (look-store.ts `dropLook`); the files held in the same
   // transaction and deleted after it. `?rev=N`: the revision the owner was shown — another picture current now (replaced elsewhere

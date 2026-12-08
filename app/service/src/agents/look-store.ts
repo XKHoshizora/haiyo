@@ -22,8 +22,11 @@ export type LookSize = keyof typeof LOOK_SIZES;
 // over it refused at save with the persona's message, nothing cut). Migration 089's check says the same number
 // (tests/migration-089-agent-looks.test.ts holds the two together); the save (`PATCH /api/agents/:id` `lookDescription`) validates with
 // the persona's own schema.
-/** The upload's types, from its bytes (never the declared type). */
-const LOOK_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+/**
+ * The upload's types, from its bytes (never the declared type). An animated PNG is a PNG: the sniff names it `image/apng` only when its
+ * animation chunk lies within the bytes it reads, so it is admitted either way and, as a GIF is, stored as one still (review LOOK-H3).
+ */
+const LOOK_MIMES = new Set(["image/png", "image/apng", "image/jpeg", "image/webp", "image/gif"]);
 const SNIFF_BYTES = 4100;
 /** The type every stored file has: the re-encode writes WebP. */
 export const LOOK_MIME = "image/webp";

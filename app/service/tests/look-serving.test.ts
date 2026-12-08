@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { crc32 } from "node:zlib";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import { lookFilesOf, storeLookFiles, swapLook } from "../src/agents/look-store.ts";
@@ -136,6 +137,43 @@ describe("PUT /api/agents/:id/look: one clean still image, in two sizes", () => 
     const noise = await sharp(Buffer.from(Array.from({ length: 1000 * 1000 * 3 }, (_, i) => (i * 2654435761) % 251)), { raw: { width: 1000, height: 1000, channels: 3 } }).png({ compressionLevel: 0 }).toBuffer();
     expect(noise.length).toBeGreaterThan(2 * 1024 * 1024);
     expect((await put(owner, agent.id, noise, "image/png")).status).toBe(200);
+  });
+
+  // Review LOOK-7 (L1): the declared type is ignored, so a parameter on it (`; charset=…`) is no reason to refuse the upload.
+  it("a Content-Type with a parameter is taken as its type: image/png; charset=utf-8 and application/octet-stream; x=1 upload; text/plain is still 415", async () => {
+    const owner = await signUp(app, "lk_ctparam");
+    const agent = await mustCreateAgent(app, owner);
+    expect((await put(owner, agent.id, await plainPng(20, 30), "image/png; charset=utf-8")).status).toBe(200);
+    expect((await put(owner, agent.id, await plainPng(20, 30), "application/octet-stream; x=1")).json.look.revision).toBe(2);
+    expect((await put(owner, agent.id, await plainPng(20, 30), "text/plain; charset=utf-8")).status).toBe(415);
+  });
+
+  // Review LOOK-H3 (L1): an animated PNG is a PNG whose first frame is taken, as a GIF's is — wherever its animation chunk lies (the
+  // type read from the first 4 100 bytes says `image/apng` only when that chunk lies within them).
+  it("an animated PNG is taken as a PNG, its animation chunk near the start or far from it: stored as one still", async () => {
+    const owner = await signUp(app, "lk_apng");
+    const agent = await mustCreateAgent(app, owner);
+    const chunk = (type: string, data: Buffer) => {
+      const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+      const out = Buffer.alloc(8 + data.length + 4);
+      out.writeUInt32BE(data.length, 0);
+      body.copy(out, 4);
+      out.writeUInt32BE(crc32(body), 8 + data.length);
+      return out;
+    };
+    const acTL = chunk("acTL", Buffer.from([0, 0, 0, 1, 0, 0, 0, 0]));
+    const apng = async (pad: number) => {
+      const png = await plainPng(24, 36);
+      // Signature (8) and IHDR (25), then an optional text chunk of `pad` bytes, then acTL, then the rest (IDAT…IEND).
+      const text = pad > 0 ? [chunk("tEXt", Buffer.concat([Buffer.from("Comment\0", "latin1"), Buffer.alloc(pad, 0x61)]))] : [];
+      return Buffer.concat([png.subarray(0, 33), ...text, acTL, png.subarray(33)]);
+    };
+    for (const pad of [0, 6000]) {
+      const res = await put(owner, agent.id, await apng(pad), "image/png");
+      expect([pad, res.status]).toEqual([pad, 200]);
+      const meta = await sharp((await stored((await row(agent.id))!.full_key!))!).metadata();
+      expect([meta.format, meta.pages ?? 1, meta.width, meta.height]).toEqual(["webp", 1, 24, 36]);
+    }
   });
 
   it("anyone but the owner, and an id that is no Agent, get the same 404; a deleted Agent is 409; signed out is 401", async () => {
