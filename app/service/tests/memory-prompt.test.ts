@@ -387,6 +387,46 @@ describe("a run", () => {
     for (const hidden of ["HEARD-BEFORE", "VAULT-OWNER-HERE", "VAULT-SELF-HERE"]) expect([hidden, system.includes(hidden)]).toEqual([hidden, false]);
   });
 
+  // Fix round B1: the line holds only for an asker who joined LATER THAN THE AGENT (the rule of 2026-11-20, Task 10b: "an owner who
+  // joined with the Agent sees no difference"). A person seated at or before the Agent's own joining — not only a founder — is shown the
+  // group-born vault notes of the Agent's current stay, as before the line bounded the notes.
+  it("in a group joined late by its owner with the Agent, the owner and a member there before the Agent still see what began in the group", async () => {
+    const [mia, owner, ned, eve, cat, dan] = [await signUp(app, "mpbmia"), await signUp(app, "mpbowen"), await signUp(app, "mpbned"), await signUp(app, "mpbeve"), await signUp(app, "mpbcat"), await signUp(app, "mpbdan")];
+    const g = await group(app, mia, "后来的群", [ned, eve]);
+    const agent = await mustCreateAgent(app, owner, { handle: "late_bot", name: "晚到", model: FAST, persona: "你说话简短。" });
+    await say(mia, g, "在大家来之前说的话");
+    for (const who of [cat, owner]) {
+      await befriend(app, mia, who);
+      expect((await api(app, mia, "POST", `/api/conversations/${g}/members`, { principalId: who.id })).status).toBe(201);
+    }
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    const line = async (who: Actor): Promise<number> =>
+      Number((await db.query<{ s: string }>("select joined_seq::text as s from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null", [g, who.id])).rows[0]!.s);
+    expect(await line(owner)).toBeGreaterThan(0);
+    expect(await line(cat)).toBeGreaterThan(0);
+    await insertOwner(owner.id, "OPEN-OWNER", false);
+    await insertOwner(owner.id, "VAULT-OWNER-HERE", true, g);
+    await insertSelf(agent.id, "VAULT-SELF-HERE", true, g);
+    await say(ned, g, "mpbowen 下个月要去做手术");
+    const m = (await db.query<{ created_at: Date }>("select created_at from messages where conversation_id = $1 and sender_id = $2 order by seq desc limit 1", [g, ned.id])).rows[0]!;
+    await db.query("insert into agent_hearsay (agent_id, conversation_id, speaker_id, speaker_name, text, said_at) values ($1, $2, $3, '小周', 'HEARD-HERE', $4)", [agent.id, g, ned.id, m.created_at]);
+    const shown = async (who: Actor) => {
+      await say(who, g, "@late_bot 你好");
+      await answer("好。");
+      const { json } = split(lastCall().system);
+      return { owner: json.about_owner, self: json.own_notes, heard: json.heard?.map((h: { text: string }) => h.text) };
+    };
+    const everything = { owner: ["OPEN-OWNER", "VAULT-OWNER-HERE"], self: ["VAULT-SELF-HERE"], heard: ["HEARD-HERE"] };
+    // (1) The owner, who joined with the Agent.
+    expect(await shown(owner)).toEqual(everything);
+    // (2) A member seated before the Agent.
+    expect(await shown(cat)).toEqual(everything);
+    // (3) A member seated after the Agent: still nothing that began in the group from the vault.
+    await befriend(app, mia, dan);
+    expect((await api(app, mia, "POST", `/api/conversations/${g}/members`, { principalId: dan.id })).status).toBe(201);
+    expect(await shown(dan)).toEqual({ owner: ["OPEN-OWNER"], self: undefined, heard: undefined });
+  });
+
   it("with memory on and no notes yet, it is told it has memory all the same", async () => {
     const owner = await signUp(app, "mpfresh");
     const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "你说话简短。" });

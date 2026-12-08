@@ -9,7 +9,7 @@ import { weight } from "./weight.ts";
  * (`notesFor`). Three rooms: notes about the owner (`owner_notes`, shared by all their Agents), an Agent's own notes
  * (`agent_notes`), and what an Agent heard said in a group (`agent_hearsay`). A note is in the vault unless it was
  * sorted out; the vault is never shown in a group, except a note that began in that very group (and not even that to a
- * reply whose asker joined the group later: `notesFor`).
+ * reply whose asker joined the group later than the Agent: `notesFor`).
  */
 
 export type NoteKind = "owner" | "self";
@@ -160,16 +160,20 @@ export async function listHearsay(q: Queryable, agentId: string, conversationId?
  * conversation with it everything is shown. In a group: the notes of either kind that are not in the vault, those that
  * began in that very group, and the hearsay of that group only; nothing else, ever.
  *
- * A group reply whose asker joined later (`line`, its asker's line: agents/context.ts `askerLine`, the product rule of
- * 2026-11-20 — a reply shows nothing of what was said in its group at or before it) keeps to the line here too: of the
- * group's hearsay only what was written from a message after it (`listHearsay` `after`), and none of the vault, not even what
- * began in that group — a note does not record when in the group its words were said, so it may hold what came before the
- * asker. A line of 0 (or none: the memory review's read, which shows no asker anything) bounds nothing.
+ * A group reply keeps to its asker's line (`line`: agents/context.ts `askerLine`, the product rule of 2026-11-20 — a reply
+ * shows nothing of what was said in its group at or before it) here too: of the group's hearsay only what was written from a
+ * message after it (`listHearsay` `after`). The vault's "began in that group" exception holds only for an asker who did not
+ * join later than the Agent — their line at or before the Agent's current joining (`stay`, its membership now) — and then only
+ * for a note made in that stay (`created_at` at or after its `joined_at`; an earlier stay's may hold words said before a
+ * person seated between the two) that is not an owner-confirmed hearsay (made now from words of any time): the Agent reads
+ * nothing of its stay that predates such an asker. A later asker, or a stay not given, is shown none of the vault — a note does
+ * not record when in the group its words were said. A line of 0 (or none: the memory review's read, which shows no asker
+ * anything) bounds nothing.
  */
 export async function notesFor(
   q: Queryable,
   agent: { id: string; ownerId: string; memory: boolean; sharedNotes: boolean },
-  where: { conversationId: string; group: boolean; line?: number },
+  where: { conversationId: string; group: boolean; line?: number; stay?: { joinedSeq: number; joinedAt: Date } },
 ): Promise<{ owner: Note[]; self: Note[]; hearsay: Hearsay[] }> {
   if (!agent.memory) return { owner: [], self: [], hearsay: [] };
   const line = where.group ? (where.line ?? 0) : 0;
@@ -178,7 +182,11 @@ export async function notesFor(
   const self = await listAgentNotes(q, agent.id);
   const hearsay = await listHearsay(q, agent.id, where.group ? where.conversationId : undefined, line);
   if (!where.group) return { owner, self, hearsay };
-  const shown = (n: Note): boolean => !n.vault || (line === 0 && n.originConversationId === where.conversationId);
+  const stay = where.stay;
+  const bornHere = (n: Note): boolean =>
+    n.originConversationId === where.conversationId &&
+    (line === 0 || (stay !== undefined && line <= stay.joinedSeq && n.origin !== "hearsay" && n.createdAt.getTime() >= stay.joinedAt.getTime()));
+  const shown = (n: Note): boolean => !n.vault || bornHere(n);
   return { owner: owner.filter(shown), self: self.filter(shown), hearsay };
 }
 

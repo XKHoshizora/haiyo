@@ -257,6 +257,32 @@ describe("notesFor: the usage rules in one place", () => {
     expect(own.hearsay).toEqual(["h-after-line", "h-at-line", "h-g1", "h-g2"]);
     expect(own.owner).toEqual(EVERYTHING_O);
   });
+
+  // Fix round B1: an asker seated at or before the Agent's current joining (`stay`) is not later than the Agent — the vault's
+  // "began in this group" exception holds for them, for a note of the Agent's current stay that is not an owner-confirmed hearsay.
+  it("an asker at or before the Agent's joining keeps the group-born vault notes of the Agent's current stay, not an earlier stay's or a hearsay's", async () => {
+    const w = await seeded();
+    const born = (
+      await db.query<{ t: Date }>("select least((select min(created_at) from owner_notes where owner_id = $1), (select min(created_at) from agent_notes where agent_id = $2)) as t", [w.owner.id, w.agent.id])
+    ).rows[0]!.t;
+    await db.query("insert into agent_notes (agent_id, text, vault, origin, origin_conversation_id) values ($1, 's-hearsay-vault-g1', true, 'hearsay', $2)", [w.agent.id, w.g1]);
+    await db.query("insert into agent_notes (agent_id, text, vault, origin_conversation_id, created_at) values ($1, 's-vault-g1-earlier-stay', true, $2, $3::timestamptz - interval '1 day')", [w.agent.id, w.g1, born]);
+    const at = async (line: number, stay: { joinedSeq: number; joinedAt: Date } | undefined) =>
+      names(await notesFor(db, { id: w.agent.id, ownerId: w.owner.id, memory: true, sharedNotes: true }, { conversationId: w.g1, group: true, line, stay }));
+    const stay = { joinedSeq: 7, joinedAt: born };
+    // The owner joined with the Agent (7), or a member before it (3): as at line 0, minus the earlier stay's note and the hearsay note.
+    for (const line of [7, 3]) {
+      const got = await at(line, stay);
+      expect([line, got.owner, got.self]).toEqual([line, ["o-open", "o-open-g2", "o-vault-g1"], ["s-open", "s-open-g2", "s-vault-g1"]]);
+    }
+    // Later than the Agent, or the Agent's stay not known: none of the vault.
+    for (const [line, s] of [[8, stay], [3, undefined]] as const) {
+      const got = await at(line, s);
+      expect([line, got.owner, got.self]).toEqual([line, ["o-open", "o-open-g2"], ["s-open", "s-open-g2"]]);
+    }
+    // Line 0 (a founder) bounds nothing, as before.
+    expect((await at(0, stay)).self).toEqual(["s-hearsay-vault-g1", "s-open", "s-open-g2", "s-vault-g1", "s-vault-g1-earlier-stay"]);
+  });
 });
 
 describe("the settings on the wire", () => {

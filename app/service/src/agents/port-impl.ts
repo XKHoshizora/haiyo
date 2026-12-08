@@ -1983,8 +1983,10 @@ export class DbAgentPort implements AgentPort {
         if (inSite && state.errand_step === "extension" && extensionsBuilt(this.deps.built)) return this.stepPlan(t, run, agent, state, errand!, true, zone);
       } else if (social && (await runAccess(t, agent, state, this.deps.config)) !== "ok") return { end: ACCESS_ENDED };
       // In a group: the Agent must still be a member there (nothing else may have marked the run yet); the same in a social conversation.
-      const scene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
-      if (group && scene === null) return { end: REMOVED };
+      // (With its current stay there, which its notes keep to: `notesFor` `stay`.)
+      const groupScene = group ? await loadGroupScene(t, agent, run.conversationId) : null;
+      if (group && groupScene === null) return { end: REMOVED };
+      const scene = groupScene?.scene ?? null;
       const socialScene = social ? await loadSocialScene(t, agent, run.conversationId) : null;
       if (social && socialScene === null) return { end: REMOVED };
       // A block made since a call, either way, between the Agent's owner and whoever made it, or a limit's refusal of a call since
@@ -2061,12 +2063,17 @@ export class DbAgentPort implements AgentPort {
       // At most `MEMORY.passageShare` of the model's context goes to it: over that entries are left out (`fitNotes`).
       // A social run reads its place's notes (`loadNotes`, social: what a group is shown, minus hearsay and the origin exception; ring 1b),
       // never a group's. A group's keeps to its asker's line (`askerLine`, read here once for the whole run: the context below keeps to it
-      // too): what was said at or before it is not shown in the notes either (`notesFor`).
+      // too): what was said at or before it is not shown in the notes either, unless the asker is not later than the Agent (`notesFor`,
+      // with the Agent's stay read with the scene).
       const line = group ? await askerLine(t, run.id) : 0;
       const found =
         place === "own" && agent.persona === ""
           ? null
-          : await loadNotes(t, agent, place === "own" ? { place: "own" } : group ? { place: "group", conversationId: run.conversationId, line } : { place: "social" });
+          : await loadNotes(
+              t,
+              agent,
+              place === "own" ? { place: "own" } : group ? { place: "group", conversationId: run.conversationId, line, stay: groupScene?.stay } : { place: "social" },
+            );
       const notes = found === null ? NO_NOTES : fitNotes(found, place, zone, displayName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes;
       // A social run records what it was shown: the refs of the notes `fitNotes` kept (each note a visitor may be shown carries its ref);
       // written with the admission (step 3), for its owner's eyes only (messages/read.ts `shownNotes`).

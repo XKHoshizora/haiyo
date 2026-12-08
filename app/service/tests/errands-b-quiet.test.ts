@@ -324,6 +324,11 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "",
     "security review S3-1: the notes' hearsay read keeps to a group reply's asker's line (memory/store.ts `listHearsay` `after`; 0 for the own conversation) — a predicate more on the same statement, no statement more, no lock more (the asker's line is read once, before the notes, as it was read after them)",
   ],
+  [
+    "select joined_seq::text as joined_seq, joined_at from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null",
+    "select id, conversation_id, principal_id, role, joined_seq, left_seq, read_seq from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null",
+    "content-sec fix round B1: the group scene's check that the Agent is a member (agents/context.ts `loadGroupScene`, was `currentMembership`) returns its joining's seq and time, which the notes keep to (`notesFor` `stay`) — the same row by the same predicate, no statement more, no lock more",
+  ],
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's
 // statements, locks and shapes with no entry more — lane A's rewordings (A10's `notReport`, A13a's endings select, A13b's `mine`, fix round

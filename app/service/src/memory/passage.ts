@@ -13,9 +13,13 @@ export const LEFT_GROUP_TITLE = "一个已离开的群";
 /**
  * Where a run's notes are read for: the owner's own conversation with the Agent, a group, or a social conversation (whoever the
  * reply speaks to: ring 1b, option A, makes no distinction between people). A group's comes with the reply's asker's line
- * (agents/context.ts `askerLine`; 0 when nothing bounds it), which `notesFor` keeps to.
+ * (agents/context.ts `askerLine`; 0 when nothing bounds it) and the Agent's current stay there (its joining: `notesFor` `stay`),
+ * which `notesFor` keeps to.
  */
-export type NotesPlace = { place: "own" } | { place: "group"; conversationId: string; line: number } | { place: "social" };
+export type NotesPlace =
+  | { place: "own" }
+  | { place: "group"; conversationId: string; line: number; stay?: { joinedSeq: number; joinedAt: Date } }
+  | { place: "social" };
 
 /** A note a reply was shown: its kind, its id, and the version shown (the note's `updated_at` in `exactTs` form, memory/write.ts:30, compared in SQL only). */
 export interface ShownNote {
@@ -59,7 +63,7 @@ async function socialNotes(q: Queryable, agent: NotesAgent): Promise<PromptNotes
  */
 export async function loadNotes(q: Queryable, agent: NotesAgent, where: NotesPlace): Promise<PromptNotes> {
   if (where.place === "social") return socialNotes(q, agent);
-  const found = await notesFor(q, agent, where.place === "group" ? { conversationId: where.conversationId, group: true, line: where.line } : { conversationId: "", group: false });
+  const found = await notesFor(q, agent, where.place === "group" ? { conversationId: where.conversationId, group: true, line: where.line, stay: where.stay } : { conversationId: "", group: false });
   const ids = [...new Set(found.hearsay.map((h) => h.conversationId))];
   const titles = new Map<string, string>();
   if (ids.length > 0) {

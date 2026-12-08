@@ -2142,11 +2142,12 @@ an Agent's `sharedNotes` is off), the Agent's own notes, and what the Agent hear
 weight each, kept with the group and the speaker; the speaker's name counts toward the room as well as the text). A note is in the **vault** unless it was sorted out of it, and
 a group never gets a vault note: in the owner's own conversation with the Agent every note is shown; in a group, the
 notes of either kind that are not in the vault, those that were learned in that very group, and that group's hearsay,
-nothing else (`src/memory/store.ts` `notesFor`, the one place that decides). A group reply whose asker joined after the
-Agent (its asker's line above 0, `askerLine`: the product rule of 2026-11-20 that a reply shows nothing said at or before it)
-keeps to the line in its notes too: only the hearsay written from a message after the line (the entry's speaker and `said_at` name
-that message), and no vault note at all — not even one learned in that group, since a note does not record when there its words
-were said (security review S3-1). With `memory` off nothing is shown and
+nothing else (`src/memory/store.ts` `notesFor`, the one place that decides). A group reply keeps to its asker's line
+(`askerLine`: the product rule of 2026-11-20 that a reply shows nothing said at or before it) in its notes too: only the hearsay
+written from a message after the line (the entry's speaker and `said_at` name that message). A note learned in that group is shown
+from the vault only to an asker seated at or before the Agent's current joining (an owner who joined with the Agent sees no
+difference), and only one made in that stay that is not an owner-confirmed hearsay; to an asker who joined after the Agent, no vault
+note at all, since a note does not record when there its words were said (security review S3-1, fix round B1). With `memory` off nothing is shown and
 nothing is learned. **Turning it off** (`PATCH /api/agents/:id` `"memory": false`) discards, in the same transaction, the Agent's cards
 that wait for a decision (as deleting it does) and its flags not yet acted on (hearsay, the owner's own remarks in a group), and puts
 every review position of the Agent — its own conversation, every conversation it is a member of, any it was reviewed in — and where
