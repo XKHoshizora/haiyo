@@ -4806,10 +4806,13 @@ export class DbAgentPort implements AgentPort {
       const removed = refused && run.conversationId !== agent.conversationId && (external ? !state.rows[0].social : this.flags.get(run.id)?.place !== "social") && !(await currentMembership(t, run.conversationId, agent.id));
       const final = recorded(end, { posted, interrupted: state.rows[0].interrupted, social: state.rows[0].social, agent, removed });
       const ours = final.status === "failed" && final.error === "busy";
-      // An automatic run — a greeting (either kind) or a confirmation's reply: nobody asked for it — that delivered no message charges its
-      // owner nothing (fix round, review #1): a reasoning model that spent its output thinking, a failure after the upstream reported
-      // usage. Its usage is recorded, the whole cost forgiven, its hold released. An ordinary reply settles as it always did.
-      const undelivered = (state.rows[0].greets || state.rows[0].confirms) && reply === undefined;
+      // An automatic run — a greeting (either kind) or a confirmation's reply: nobody asked for it — of which NOTHING reached its owner
+      // charges its owner nothing (fix round, review #1): no message, nothing streamed (`progressed`: its first text or thinking), and an
+      // end its owner did not cause — a failure after the upstream reported usage, a model that returned nothing. Its usage is recorded,
+      // the whole cost forgiven, its hold released. What streamed was seen live in the Agent's own conversation, and a pause, a delete or a
+      // stop is its owner's choice: settled as any reply (security review S2, finding 1: else stream, pause before the post, repeat).
+      const s = state.rows[0];
+      const undelivered = (s.greets || s.confirms) && reply === undefined && !s.progressed && s.interrupted === null && (final.status === "failed" || final.status === "cancelled");
       // Pictures in chat (design 2026-12-07 §5): a run that is over holds no reservation — whatever record of it is still open is closed
       // here, under its locks and BEFORE it is settled (a picture its post captured is not open; one stored that no post took is
       // discarded, its file retired once this has committed). One statement, only while the ledger is read.

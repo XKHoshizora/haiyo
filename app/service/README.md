@@ -1682,9 +1682,10 @@ charged as a further call of the same reply), its words put before the card — 
 Only an ordinary reply of yours in the Agent's own conversation may carry a card (`src/agents/persona.ts` `mayPropose`, one
 check for the prompt, the re-ask and the post): never a greeting (the set-up greeting asks its first question), a
 confirmation's reply or a run of an errand; their text gets no proposal rules and any block in it is dropped. A greeting or
-a confirmation's reply that delivers no message (say, a reasoning model that spent its output thinking) charges nothing:
-its usage is recorded, the whole cost forgiven. What a greeting said is shown to later calls of the first topic, after the
-turn it answered.
+a confirmation's reply of which nothing reached you — no message, nothing streamed (no text, no thinking), and not ended by
+you — charges nothing (say, a call that failed after its upstream reported usage, or a model that returned nothing): its
+usage is recorded, the whole cost forgiven. What streamed you saw live, and a pause, a delete or a stop is yours: those
+settle as any reply. What a greeting said is shown to later calls of the first topic, after the turn it answered.
 
 **The block.** An Agent's reply proposes when its text (as stored: message-text rules, trimmed) holds exactly
 

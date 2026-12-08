@@ -309,7 +309,9 @@ describe("a greeting that delivers no message", () => {
     ).rows;
   const SPENT = { inputTokens: 600, outputTokens: 4000 };
 
-  it("a hello whose model spent its output thinking (reasoning, no text) posts nothing and is charged nothing: its usage recorded, the cost forgiven, the hold released", async () => {
+  // (Security review S2, finding 1: what streamed reached the owner — its thinking too — so it is charged; only a run nothing of which
+  // reached its owner is forgiven: tests/money-greeting-forgive.test.ts.)
+  it("a hello whose model spent its output thinking (reasoning, no text) posts nothing; its thinking streamed to its owner, so it is charged as a reply, the hold released", async () => {
     const owner = await signUp(app, "greet_u1");
     const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "简短。" });
     gateway.reply("", { reasoning: "想一想怎么打招呼……", usage: SPENT });
@@ -317,7 +319,7 @@ describe("a greeting that delivers no message", () => {
     expect(await messagesOf(owner, agent.conversationId)).toEqual([]);
     expect(await runsOf(agent.conversationId)).toEqual([{ status: "cancelled", error: null, greets: true, lane: "own" }]);
     const [u] = await usageOf(agent.conversationId);
-    expect(u).toEqual({ cost: String(600 * 1 + 4000 * 2), free: "0", balance: "0", forgiven: String(600 + 8000), input: "600", output: "4000", hold: "0" });
+    expect(u).toEqual({ cost: String(600 * 1 + 4000 * 2), free: String(600 + 8000), balance: "0", forgiven: "0", input: "600", output: "4000", hold: "0" });
   });
 
   it("a set-up greeting that failed after its upstream reported usage (its thinking used up) is charged nothing either; its failure is still shown", async () => {
