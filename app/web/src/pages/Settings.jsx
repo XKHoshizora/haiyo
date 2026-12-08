@@ -153,7 +153,7 @@ export function SettingsList() {
     <>
       <ListHeader title="设置" />
       <div className="settings-me">
-        <Avatar id={ME} size={56} online />
+        <Avatar id={ME} size={56} />
         <div>
           <strong>{state.account?.displayName ?? ""}</strong>
           <p className="muted">{self.handle}</p>

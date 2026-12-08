@@ -56,7 +56,7 @@ function Rail({ phone, onePane }) {
       {!phone && <BrandMark size={38} />}
       {!phone && (
         <button type="button" className="rail-me" onClick={() => go("settings")} aria-label="我的资料与设置">
-          <Avatar id={ME} size={48} online />
+          <Avatar id={ME} size={48} />
         </button>
       )}
       <div className="rail-nav">
