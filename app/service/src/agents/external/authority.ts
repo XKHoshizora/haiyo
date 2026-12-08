@@ -92,14 +92,15 @@ export function standingKind(s: ExternalStanding): StandingKind | null {
  *   computer has one, else the key;
  * - (the errands page D5, F4; slice B) a row of an errand ANOTHER owner is the other side of (`others`: `othersErrands`), on any turn
  *   but its opening — a report, whoever's act it runs by (the owner's errand, a released 留言, a 重试) — carries that side's words: on an
- *   Agent declared on a key → `key`, strict, whether or not the window holds the key now (never `owner`: without the key the offer
- *   lapses, the login is never reached). The opening carries its owner's instruction alone and stays the owner's own words. A launch
+ *   Agent whose standing is `key` (the window holds the key) → `key`, strict. While the window holds no key it falls to the line
+ *   above (`owner`), as a released 留言 does: a `key` offer there would lapse unseen and the owner would read 「已发给」 for a day over
+ *   an errand he started himself (review B1, 2026-12-08). The opening carries its owner's instruction alone and stays the owner's own words. A launch
  *   rule only: no row is redefined (`ownersOwnWords` and THE evaluator read the rows as before).
  */
 export function launchBillingOf(s: ExternalStanding, asks: readonly Ask[], ownerId: string, others: ReadonlySet<string>): LaunchBilling {
   if (asks.some((a) => a.kind === "key")) return "key";
   if (s.billing !== "key") return "subscription";
-  if (asks.some((a) => a.errand !== null && a.errand.step !== "opening" && others.has(a.errand.id))) return "key";
+  if (asks.some((a) => a.errand !== null && a.errand.step !== "opening" && others.has(a.errand.id)) && standingKind(s) === "key") return "key";
   if (asks.length > 0 && asks.every((a) => a.kind === "owner_test")) return s.billingSeen === "key" ? "key" : "owner";
   if (asks.some((a) => a.kind !== "owner_test" && !ownersOwnWords(a, ownerId)) && standingKind(s) === "key") return "key";
   return "owner";

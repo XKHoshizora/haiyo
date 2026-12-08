@@ -204,9 +204,10 @@ describe("who may pay for a run carrying the other side's words (launchBillingOf
     expect(launchBillingOf(key, [row("owner_retry", tuple("report", "final"))], OWNER, others)).toBe("key");
   });
 
-  it("also while the window holds no key (seen `unknown` / `subscription`): still `key` — the offer lapses, the login is never reached", () => {
+  it("while the window holds no key (seen `unknown` / `subscription`): `owner`, as a released 留言 there — a `key` offer would lapse unseen (review B1)", () => {
     for (const billingSeen of ["unknown", "subscription"] as const) {
-      expect(launchBillingOf({ ...key, billingSeen }, [row("owner_errand", tuple("report", "final"))], OWNER, others)).toBe("key");
+      expect(launchBillingOf({ ...key, billingSeen }, [row("owner_errand", tuple("report", "final"))], OWNER, others)).toBe("owner");
+      expect(launchBillingOf({ ...key, billingSeen }, [row("owner_release", tuple("report", "late"))], OWNER, others)).toBe("owner");
     }
   });
 
