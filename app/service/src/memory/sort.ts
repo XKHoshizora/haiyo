@@ -4,6 +4,7 @@ import { countJudgement, judgementsOn } from "../agents/proactive/decide.ts";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { siteAndErrandJudgementsOn } from "../errands/judge.ts";
+import { friendJudgementsOn } from "../agents/friends/judge.ts";
 import { JudgeError, type Answer, type Judge, type Question } from "../judge/client.ts";
 import { sameKey } from "./ops.ts";
 import { count } from "./stats.ts";
@@ -139,8 +140,16 @@ export async function askAllOutcome(deps: SortDeps, state: string, questions: re
     // to a share of their own: errands plan X5, PA2-N5); the rest is for unasked replies. Nor anything once the site's day is used up.
     // Both read in ONE statement (one snapshot: an errand call counted between two reads would make memory's own count too low); with
     // errands off, the site's total alone, as before errands — no errand query that could fail a note's sort (errands fix round 1, I-4).
-    const { total, errands } = config.errands?.enabled === true ? await siteAndErrandJudgementsOn(db, day) : { total: await judgementsOn(db, day), errands: 0 };
-    if (total - errands >= ceiling * config.memory.judgeShare * config.judge.dailyLimit || total >= config.judge.dailyLimit) {
+    // Agent friends' calls are in the site's total too (review #7) and are not memory's either: with errands off, their part is read
+    // BEFORE the total (a friends' call counted between the two reads makes memory's own count one too high, never too low).
+    const { total, errands, friends } =
+      config.errands?.enabled === true
+        ? await siteAndErrandJudgementsOn(db, day)
+        : await (async () => {
+            const friends = await friendJudgementsOn(db, day);
+            return { total: await judgementsOn(db, day), errands: 0, friends };
+          })();
+    if (total - errands - friends >= ceiling * config.memory.judgeShare * config.judge.dailyLimit || total >= config.judge.dailyLimit) {
       log.debug({ metric: "judge_memory_share" }, "memory's share of the site's judgements of the day is used up: not judged");
       return { answers: null, why: "site_share", started: false };
     }

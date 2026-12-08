@@ -441,8 +441,8 @@ export function registerProviderRoutes(
       const main = mainOf(b.baseUrl);
       const overrides: Partial<Record<Protocol, string>> = {};
       for (const o of onceEach(b.overrides) ?? []) overrides[o.protocol] = storedOverride(o.protocol, o.baseUrl);
-      // No key origins: the probe takes the typed ones (the main address's and every effective address's), and no other.
-      return { detected: await detect({ baseUrl: main.url, baseAsTyped: main.asTyped, apiKey: b.apiKey, overrides }) };
+      // The typed key: the probe takes the typed origins (the main address's and every effective address's), and no other.
+      return { detected: await detect({ baseUrl: main.url, baseAsTyped: main.asTyped, apiKey: b.apiKey, overrides, keyOrigins: "typed" }) };
     },
   );
 
@@ -684,7 +684,8 @@ export function registerProviderRoutes(
       const { outcomes, snapshot } = await readLists(req.log, req.params.id, target, true);
       if (snapshot === null) return failed(firstFailure(outcomes));
       // 409 `listing_stale` when an edit changed its addresses while this read them.
-      const listingRev = await db.tx((t) => storeListing(t, me.id, req.params.id, snapshot));
+      // (And when the key was saved again meanwhile: what the old one read is not stored.)
+      const listingRev = await db.tx((t) => storeListing(t, me.id, req.params.id, snapshot, target.keyStamp));
       const interfaces = target.interfaces;
       const listed = snapshot.entries.slice(0, MAX_LISTED_MODELS).map((entry) => {
         const saved = target.models.find((m) => m.name === entry.name);
@@ -735,7 +736,12 @@ export function registerProviderRoutes(
       const listed = snapshot.entries.map((e) => e.name);
       const { provider, affected } = await db.tx(async (t) => {
         const before = await ownedRow(t, me.id, req.params.id);
-        const provider = await mergeListedModels(t, me.id, req.params.id, listed, config.providerDefaultContextTokens, { listing: snapshot, confirm: req.body?.confirm === true });
+        // Under the row lock: a snapshot read at addresses it no longer has, or with a key saved again since, is listing_stale.
+        const provider = await mergeListedModels(t, me.id, req.params.id, listed, config.providerDefaultContextTokens, {
+          listing: snapshot,
+          confirm: req.body?.confirm === true,
+          keyStamp: target.keyStamp,
+        });
         return { provider, affected: await movedAgents(t, req.params.id, before, provider) };
       });
       pushMoved(req.log, me.id, req.params.id, affected);

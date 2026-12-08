@@ -210,3 +210,12 @@
   /* The question chip's ×: 26px drawn, 44 × 44 to the finger. */
   .errand-reply-chip .icon-btn::after { content: ""; position: absolute; inset: -9px; }
 }
+
+/* Agent friends (pages/AgentFriends.jsx): the offer under an Agent's card, the friends of my Agent, and the bar of a friend chat. */
+.agent-friend-offer { display: grid; gap: 8px; margin-top: 12px; min-width: 0; overflow-wrap: anywhere; }
+.agent-friend-offer .field-hint, .agent-friend-offer .muted { margin: 0; }
+.agent-friends { min-width: 0; overflow-wrap: anywhere; }
+.friend-chat-bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 16px; min-width: 0; }
+@media (pointer: coarse) {
+  .agent-friend-offer .btn, .agent-friends .btn, .friend-chat-bar .btn { min-height: 44px; }
+}

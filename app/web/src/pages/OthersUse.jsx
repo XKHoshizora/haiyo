@@ -2,6 +2,7 @@ import React, { useEffect, useId, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { commonErrorText } from "../data/errorTexts.js";
 import { formatPoints } from "../data/viewmodel.js";
+import { FRIEND_USE_HEADING, friendUseLine } from "../data/friendCopy.js";
 import { othersResetHint, othersStateOf, othersStateText, ownKeyText, reachedAt } from "../data/othersCopy.js";
 import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
 import { socialOn } from "../state/social.js";
@@ -207,6 +208,24 @@ export function OthersUsePage({ back }) {
                   <div className="member-body">
                     <strong><PersonLink person={row.person} linked={social} /></strong>
                     <p className="muted">@{row.person.handle} · 花了 {formatPoints(row.points)} 点</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+
+        {/* Agent friends: what today's friend chats of my Agents cost me, per friend (part of today's total above; only when there is any). */}
+        {Array.isArray(use.friendChats?.byFriend) && use.friendChats.byFriend.length > 0 && (
+          <>
+            <h3>{FRIEND_USE_HEADING}</h3>
+            <ul className="member-rows others-friends" aria-label={FRIEND_USE_HEADING}>
+              {use.friendChats.byFriend.map((row) => (
+                <li key={`${row.agent.id}:${row.friend.id}`}>
+                  <Avatar id={row.friend.id} size={40} />
+                  <div className="member-body">
+                    <strong>{friendUseLine(row.agent.displayName, row.friend.displayName, row.friend.ownerName)}</strong>
+                    <p className="muted">花了 {formatPoints(row.points)} 点</p>
                   </div>
                 </li>
               ))}

@@ -14,22 +14,36 @@ export const KEY_PIECE = 6;
 /** How much of an error body is read at most; the rest is not looked at. */
 export const DETAIL_BODY_BYTES = 64 * 1024;
 
-/** Whether `hay` holds a `size`-long run of `key` (the whole key when it is shorter), ignoring case when `caseless`. */
-function holdsRun(hay: string, key: string, size: number, caseless: boolean): boolean {
-  if (key === "") return false;
+/**
+ * Whether a text holds a `size`-long run of `key` (the whole key when it is shorter), ignoring case when `caseless`: the key's runs
+ * are found once, and the function made checks any number of texts against them.
+ */
+function runMatcher(key: string, size: number, caseless: boolean): (hay: string) => boolean {
+  if (key === "") return () => false;
   const k = caseless ? key.toLowerCase() : key;
-  const h = caseless ? hay.toLowerCase() : hay;
-  if (k.length < size) return h.includes(k);
+  if (k.length < size) return (hay) => (caseless ? hay.toLowerCase() : hay).includes(k);
   const pieces = new Set<string>();
   for (let i = 0; i + size <= k.length; i++) pieces.add(k.slice(i, i + size));
-  for (let i = 0; i + size <= h.length; i++) if (pieces.has(h.slice(i, i + size))) return true;
-  return false;
+  return (hay) => {
+    const h = caseless ? hay.toLowerCase() : hay;
+    for (let i = 0; i + size <= h.length; i++) if (pieces.has(h.slice(i, i + size))) return true;
+    return false;
+  };
 }
+
+/** Whether `hay` holds a `size`-long run of `key` (the whole key when it is shorter), ignoring case when `caseless`. */
+const holdsRun = (hay: string, key: string, size: number, caseless: boolean): boolean => runMatcher(key, size, caseless)(hay);
 
 /** Whether `text` holds the key or any `KEY_PIECE`-long run of it, ignoring case. */
 export function holdsKeyPiece(text: string, apiKey: string): boolean {
   return holdsRun(text, apiKey, KEY_PIECE, true);
 }
+
+/**
+ * `holdsKeyPiece` for one key, made once: for checking many texts (every id, owner and endpoint type of a listing of up to a
+ * thousand entries) without finding the key's runs again for each.
+ */
+export const keyPieceMatcher = (apiKey: string): ((text: string) => boolean) => runMatcher(apiKey, KEY_PIECE, true);
 
 /** Runs of this many characters of the key's base64 / base64url form count as the key (longer than a piece: fewer coincidences). */
 const ENCODED_PIECE = 8;

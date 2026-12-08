@@ -101,10 +101,10 @@ describe("the day the default changes (Asia/Shanghai → UTC) on an existing dat
     await db.query("insert into errand_judge_usage (owner_id, day, calls) values ($1, $2::date, 40)", [p.id, day]);
     await db.query("insert into judge_usage (day, calls) values ($1::date, 100) on conflict (day) do update set calls = excluded.calls", [day]);
     await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, 7)", [p.id, day]);
-    expect(await siteAndErrandJudgementsOn(db, day)).toEqual({ total: 100, errands: 40 });
+    expect(await siteAndErrandJudgementsOn(db, day)).toEqual({ total: 100, errands: 40, friends: 0 });
     await freshAccountingDay(db, new Date("2026-12-07T20:00:00Z"), "UTC");
     // Memory's own judgements are the site's less errands': 60 before, 60 after (erasing errands' 40 would have made it 100).
-    expect(await siteAndErrandJudgementsOn(db, day)).toEqual({ total: 100, errands: 40 });
+    expect(await siteAndErrandJudgementsOn(db, day)).toEqual({ total: 100, errands: 40, friends: 0 });
     // The owner's own memory judgements of the day start afresh.
     expect((await db.query("select count(*)::int as n from memory_judge_usage where owner_id = $1", [p.id])).rows[0].n).toBe(0);
   });

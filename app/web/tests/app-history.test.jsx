@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { A1, AG1, ANN, D1, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, direct, syncOf, wire } from "./fixtures.js";
 import { flush, installBrowser, openApp } from "./harness.jsx";
+import { historySteps } from "./history-steps.js";
 import { PAGE_KEYS, addressOf, keyOf, navOfAddress, parentOf } from "../src/state/location.js";
 import { goUp, useAppHistory } from "../src/state/appHistory.js";
 import { Modal } from "../src/ui/primitives.jsx";
@@ -75,12 +76,19 @@ const go = async (patch, replace = false) => {
   act(() => drive.set(patch, replace));
   await settle();
 };
+// A step of the history is waited for by its popstate, not by a fixed time (tests/history-steps.js).
 const back = async () => {
-  act(() => window.history.back());
+  await historySteps(() => window.history.back());
   await settle();
 };
+const forward = async () => {
+  await historySteps(() => window.history.forward());
+  await settle();
+};
+/** The page's own close: it goes back when its parent is the entry below (the entry is still this one until that popstate), else it replaces. */
 const up = async () => {
-  act(() => goUp(drive.dispatch));
+  const before = window.history.state;
+  await historySteps(() => goUp(drive.dispatch), () => (window.history.state === before ? 1 : 0));
   await settle();
 };
 const navNow = () => JSON.parse(document.querySelector("output").dataset.nav);
@@ -137,8 +145,7 @@ describe("navigating pushes, always, when the address differs", () => {
     await go({ section: "settings", pane: "main", settingsPage: "providers" });
     await back();
     expect(navNow()).toMatchObject({ section: "agents", agentId: AG });
-    act(() => window.history.forward());
-    await settle();
+    await forward();
     expect(navNow()).toMatchObject({ section: "settings", settingsPage: "providers" });
   });
 
@@ -187,8 +194,7 @@ describe("closing a page with its own button", () => {
     expect(at()).toBe("/");
     expect(navNow()).toMatchObject({ pane: "list", convId: null });
     // Forward is the conversation again: the entry was walked back to, not rewritten.
-    act(() => window.history.forward());
-    await settle();
+    await forward();
     expect(at()).toBe(`/chat/${C1}`);
   });
 
@@ -199,7 +205,7 @@ describe("closing a page with its own button", () => {
     act(() => goUp(drive.dispatch, "/settings/providers/new")); // the form that asked is not where the person is
     await settle();
     expect(at()).toBe(`/chat/${C1}`);
-    act(() => goUp(drive.dispatch, `/chat/${C1}`)); // the page that asked is still here
+    await historySteps(() => goUp(drive.dispatch, `/chat/${C1}`)); // the page that asked is still here: back to the list
     await settle();
     expect(at()).toBe("/");
   });
@@ -329,8 +335,7 @@ describe("an entry rewritten below another is not mistaken for its parent (m2)",
     expect(at()).toBe(`/chat/${C1}`);
     await up(); // nothing of ours below index 0: the entry becomes the list
     expect(at()).toBe("/");
-    act(() => window.history.forward());
-    await settle();
+    await forward();
     expect(at()).toBe(`/chat/${C1}/info`);
     await up();
     expect(at()).toBe(`/chat/${C1}`);
@@ -401,10 +406,9 @@ describe("the viewer is a key of the entry", () => {
     expect(at()).toBe(`/chat/${C1}`);
     await back();
     expect(window.history.state.viewer).toBeNull();
-    act(() => window.history.forward());
-    await settle();
+    await forward();
     expect(window.history.state.viewer).toBe("m3");
-    act(() => closeViewerEntry());
+    await historySteps(() => closeViewerEntry()); // back to the conversation's entry
     await settle();
     expect(window.history.state.viewer).toBeNull();
     expect(at()).toBe(`/chat/${C1}`);

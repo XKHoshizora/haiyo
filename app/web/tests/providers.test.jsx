@@ -2287,7 +2287,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
       expect(patchProvider.mock.calls[0][1].listingRev).toBe(3);
       expect(listProviderModels).toHaveBeenCalledTimes(2);
       expect(dialog()).not.toBeNull();
-      expect(within(dialog()).getByRole("status").textContent).toBe("接口地址刚刚改过，模型列表已经重新读取。请再点一次“完成”。");
+      expect(within(dialog()).getByRole("status").textContent).toBe("这个供应商的设置刚刚在别处改过，模型列表已经重新读取。请再点一次“完成”。");
       expect(modelNames()).toEqual(["gpt-6-sol", "house-blend"]);
       expect(rowOf("house-blend").textContent).toContain("已添加");
       await done();
@@ -2312,7 +2312,7 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
     describe("7. no save carries names from a listing without its revision, nor drops the owner's other edits", () => {
       const SOL = { name: "gpt-6-sol", vision: false, pdf: false, reasoning: false, contextTokens: 64000 };
       const BLEND = { name: "house-blend", vision: false, pdf: false, reasoning: false };
-      const RELISTED = "接口地址刚刚改过，模型列表已经重新读取。请再点一次“保存”。";
+      const RELISTED = "这个供应商的设置刚刚在别处改过，模型列表已经重新读取。请再点一次“保存”。";
       const DROPPED = "接口地址改过以后，之前读取的模型列表已经过期，没有保存。请再点一次“保存”，然后重新点“同步模型”。";
       const addBlend = () => click(within(rowOf("house-blend")).getByRole("button", { name: "添加：house-blend" }));
       const closeDialog = () => click(within(dialog()).getByRole("button", { name: "关闭" }));
@@ -2422,8 +2422,104 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         await openSync({ listProviderModels });
         expect(listProviderModels).toHaveBeenCalledTimes(2);
         expect(within(dialog()).queryByRole("alert")).toBeNull();
-        expect(dialog().textContent).toContain("接口地址刚刚改过，模型列表已经重新读取。");
+        expect(dialog().textContent).toContain("这个供应商的设置刚刚在别处改过，模型列表已经重新读取。");
         expect(rowOf("house-blend")).toBeTruthy();
+      });
+
+      // Re-review of fix round 1 (prov-T6b-rereview-codex.md, 7; night of 12-08).
+      /** The list as read again after another tab changed the addresses: house-blend is no longer on it. */
+      const withoutBlend = (rev) => answer(rev, { listed: [entry("gpt-6-sol", { added: true, via: "anthropic" })] });
+
+      it("保存 met listing_stale and the list read again no longer has a name taken from the old one: it leaves the form and the form names it; the next 保存 carries no revision for it", async () => {
+        const listProviderModels = vi.fn(async () => withoutBlend(4));
+        listProviderModels.mockResolvedValueOnce(answer(3));
+        const patchProvider = vi.fn(async () => provider());
+        patchProvider.mockRejectedValueOnce(apiError(409, "listing_stale"));
+        await openSync({ listProviderModels, patchProvider });
+        await addBlend();
+        await closeDialog();
+        type("名称", "中转站二");
+        await save();
+        expect(listProviderModels).toHaveBeenCalledTimes(2);
+        expect(mainText()).toContain("这个供应商的设置刚刚在别处改过，模型列表已经重新读取。新的列表里没有 house-blend，已从模型列表移除。请再点一次“保存”。");
+        expect(modelNames()).toEqual(["gpt-6-sol"]);
+        await save();
+        expect(patchProvider).toHaveBeenLastCalledWith(P1, { name: "中转站二" });
+      });
+
+      it("the same in the dialog: 完成 met listing_stale, the list read again lacks a name added from the old one: it leaves, the dialog names it; 完成 applies the new revision without it", async () => {
+        const listProviderModels = vi.fn(async () => withoutBlend(4));
+        listProviderModels.mockResolvedValueOnce(answer(3));
+        const patchProvider = vi.fn(async () => provider());
+        patchProvider.mockRejectedValueOnce(apiError(409, "listing_stale"));
+        await openSync({ listProviderModels, patchProvider });
+        await addBlend();
+        await done();
+        expect(within(dialog()).getByRole("status").textContent).toBe("这个供应商的设置刚刚在别处改过，模型列表已经重新读取。新的列表里没有 house-blend，已从模型列表移除。请再点一次“完成”。");
+        expect(modelNames()).toEqual(["gpt-6-sol"]);
+        await done();
+        expect(patchProvider).toHaveBeenLastCalledWith(P1, { listingRev: 4 });
+      });
+
+      it("保存 met listing_stale and the list could not be read again: the names taken from it stay, with what the owner set in 高级; nothing is saved, and 保存 reads it again", async () => {
+        const listProviderModels = vi.fn(async () => answer(5));
+        listProviderModels.mockResolvedValueOnce(answer(3)).mockResolvedValueOnce({ ok: false, error: "provider_unavailable" });
+        const patchProvider = vi.fn(async () => provider());
+        patchProvider.mockRejectedValueOnce(apiError(409, "listing_stale"));
+        await openSync({ listProviderModels, patchProvider });
+        await addBlend();
+        await closeDialog();
+        await click(within(modelRow("house-blend")).getByRole("button", { name: "高级设置：house-blend" }));
+        fireEvent.click(within(modelRow("house-blend")).getByLabelText(/能看图片/));
+        await flush();
+        await save();
+        expect(listProviderModels).toHaveBeenCalledTimes(2);
+        expect(mainText()).toContain("这个供应商的设置刚刚在别处改过，需要重新读取模型列表，但这次没能读取，所以没有保存。请再点一次“保存”；如果一直不行，可以先移除 house-blend，再保存。");
+        expect(modelNames()).toEqual(["gpt-6-sol", "house-blend"]);
+        expect(within(modelRow("house-blend")).getByLabelText(/能看图片/).checked).toBe(true);
+        expect(patchProvider).toHaveBeenCalledTimes(1);
+        await save();
+        expect(listProviderModels).toHaveBeenCalledTimes(3);
+        expect(patchProvider).toHaveBeenLastCalledWith(P1, { models: [SOL, { ...BLEND, vision: true }], listingRev: 5 });
+      });
+
+      it("a model added from the list and removed again, the dialog closed: an unrelated rename carries no revision (nothing waits for it)", async () => {
+        const app = await openSync({ listProviderModels: vi.fn(async () => answer(3)) });
+        await addBlend();
+        await click(within(rowOf("house-blend")).getByRole("button", { name: "移除：house-blend" }));
+        await closeDialog();
+        type("名称", "中转站二");
+        await save();
+        expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { name: "中转站二" });
+      });
+
+      it("the form's save that carried a waiting listing met the question and 取消: the listing is not taken as chosen — removing what waited, an unrelated rename carries no revision", async () => {
+        const patchProvider = vi.fn(async () => provider());
+        patchProvider.mockRejectedValueOnce(apiError(409, "route_change", null, { changes: [{ model: "gpt-6-sol", agents: [{ id: AG1, name: "Sol" }], from: null, to: null }] }));
+        await openSync({ listProviderModels: vi.fn(async () => answer(3)), patchProvider });
+        await addBlend();
+        await closeDialog();
+        await save();
+        expect(patchProvider.mock.calls[0][1]).toEqual({ models: [SOL, BLEND], listingRev: 3 });
+        await click(within(dialog()).getByRole("button", { name: "取消" }));
+        await click(within(modelRow("house-blend")).getByRole("button", { name: "移除：house-blend" }));
+        type("名称", "中转站二");
+        await save();
+        expect(patchProvider).toHaveBeenLastCalledWith(P1, { name: "中转站二" });
+      });
+
+      it("the list could not be read again and nothing taken from it waits: what was read is said to be out of date, for the cause it really has (another page changed the provider)", async () => {
+        const listProviderModels = vi.fn(async () => answer(5));
+        listProviderModels.mockResolvedValueOnce(answer(3)).mockResolvedValueOnce({ ok: false, error: "provider_unavailable" });
+        const patchProvider = vi.fn(async () => provider());
+        patchProvider.mockRejectedValueOnce(apiError(409, "listing_stale"));
+        await openEdit(provider(), { listProviderModels, patchProvider });
+        type("名称", "中转站二");
+        await click(inMain().getByRole("button", { name: "同步模型" }));
+        await done();
+        await save();
+        expect(patchProvider.mock.calls[0][1]).toEqual({ name: "中转站二", listingRev: 3 });
+        expect(mainText()).toContain("这个供应商的设置刚刚在别处改过，之前读取的模型列表已经过期，没有保存。请再点一次“保存”，然后重新点“同步模型”。");
       });
     });
   });
@@ -2783,6 +2879,78 @@ describe("one provider, several interfaces (design 2026-12-04 §11, T6b)", () =>
         expect(on(li.querySelector(".member-actions"), "flex-wrap")).toBe("wrap");
       }
       expect(interfaceRow("Anthropic Messages").querySelector(".interface-address").style.overflowWrap).toBe("anywhere");
+    });
+
+    it("4 (re-review). a key typed while a save without one waits for its answer: the question's 取消 drops it too — the field, the page, the draft — and the field asks for it again", async () => {
+      const answer = deferred();
+      const patchProvider = vi.fn(async () => relayOf({ endpoints: [ep("openai_chat"), ep("anthropic")] }));
+      patchProvider.mockImplementationOnce(() => answer.promise);
+      await openEdit(relayOf(), { patchProvider });
+      await tickInterface("OpenAI Chat Completions");
+      await save();
+      expect(patchProvider).toHaveBeenCalledWith(P1, { interfaces: ["openai_chat", "anthropic"] });
+      fireEvent.change(keyBox(), { target: { value: NEW_KEY } });
+      await flush();
+      await act(async () => answer.reject(apiError(409, "route_change", null, { changes: [{ model: "gpt-6-sol", agents: [{ id: AG1, name: "Sol" }], from: null, to: null }] })));
+      await flush();
+      await click(within(dialog()).getByRole("button", { name: "取消" }));
+      expect(patchProvider).toHaveBeenCalledTimes(1);
+      expect(keyBox().value).toBe("");
+      expect(document.documentElement.outerHTML).not.toContain(NEW_KEY);
+      expect(JSON.stringify(peekDraft(P1))).not.toContain(NEW_KEY);
+      expect(document.getElementById(keyBox().getAttribute("aria-describedby"))?.textContent).toBe("上次填写的密钥没有保存，请重新填写；如果不想更换，点“保留原密钥”。");
+    });
+
+    it("2 (re-review). a row left unticked holds an address of its own: detection asked the main address for it, so its words are not shown beside its own address; a ticked row's own address asked shows them", async () => {
+      const detectProviderInterfaces = vi.fn(async () => detected("present", "not_detected", "present", "present"));
+      await openEdit(relayOf({ endpoints: [ep("openai_chat"), ep("anthropic", "https://other.example/custom", true), ep("gemini", "https://g.example/v1beta", true)] }), { detectProviderInterfaces });
+      await openInterfaces();
+      await click(interfaceBox("Anthropic Messages"));
+      await click(inMain().getByRole("button", { name: "检测接口" }));
+      expect(detectProviderInterfaces).toHaveBeenLastCalledWith(P1, { overrides: [{ protocol: "anthropic", baseUrl: null }] });
+      expect(addressOf("Anthropic Messages")).toBe("https://other.example/custom/messages");
+      expect(interfaceRow("Anthropic Messages").textContent).not.toContain("已检测到");
+      expect(interfaceRow("Gemini API").textContent).toContain("已检测到");
+      // Ticked again after the detection: still not asked at its own address.
+      await click(interfaceBox("Anthropic Messages"));
+      expect(interfaceRow("Anthropic Messages").textContent).not.toContain("已检测到");
+    });
+
+    it("14. a saved address the form's own check would refuse (here http, as a test service's; or a migrated one longer than the field takes) is not checked while it is unchanged: a rename saves; changed, it is checked", async () => {
+      const LOCAL = "http://127.0.0.1:4100";
+      const app = await openEdit(relayOf({ baseUrl: LOCAL, endpoints: [ep("openai_chat", `${LOCAL}/v1`), ep("anthropic", `${LOCAL}/claude`, true)] }));
+      type("地址", `${LOCAL}/v2`);
+      await save();
+      expect(app.api.patchProvider).not.toHaveBeenCalled();
+      expect(inMain().getByLabelText("地址").getAttribute("aria-invalid")).toBe("true");
+      type("地址", LOCAL);
+      type("名称", "中转站二");
+      await save();
+      expect(app.api.patchProvider).toHaveBeenCalledWith(P1, { name: "中转站二" });
+    });
+
+    it("6 (re-review). an explicit 检测接口 that failed is not asked again by the save for the same inputs: a tick by hand saves at once", async () => {
+      const detectInterfaces = vi.fn(async () => detected("present", "not_detected", "not_detected", "not_detected"));
+      detectInterfaces.mockRejectedValueOnce(apiError(429, "rate_limited"));
+      const app = await startAdding({ detectInterfaces });
+      await click(inMain().getByRole("button", { name: "检测接口" }));
+      expect(detectInterfaces).toHaveBeenCalledTimes(1);
+      await tickInterface("Anthropic Messages");
+      await saveNew();
+      expect(detectInterfaces).toHaveBeenCalledTimes(1);
+      expect(app.api.createProvider.mock.calls[0][0].interfaces).toEqual(["anthropic"]);
+    });
+
+    it("6 (fix round). a detection the service could not make (rate_limited) is asked again by the next 保存 when nothing is ticked by hand: the add form is never stuck", async () => {
+      const detectInterfaces = vi.fn(async () => detected("present", "not_detected", "not_detected", "not_detected"));
+      detectInterfaces.mockRejectedValueOnce(apiError(429, "rate_limited"));
+      const app = await startAdding({ detectInterfaces });
+      await saveNew();
+      expect(detectInterfaces).toHaveBeenCalledTimes(1);
+      expect(app.api.createProvider).not.toHaveBeenCalled();
+      await saveNew();
+      expect(detectInterfaces).toHaveBeenCalledTimes(2);
+      expect(app.api.createProvider.mock.calls[0][0].interfaces).toEqual(["openai_chat"]);
     });
 
     it("4. a key brought back by Back and Forward is in the field only; the question's 取消 drops it everywhere: the field, the page, the draft", async () => {

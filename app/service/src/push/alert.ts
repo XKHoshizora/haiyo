@@ -200,7 +200,7 @@ async function mentionedNames(q: Queryable, conversationId: string, ids: string[
 }
 
 /** A request a push stands for (push/notify.ts `WaitingRequest`). */
-export type AlertRequest = { friendRequestId: string } | { agentId: string; subjectId: string };
+export type AlertRequest = { friendRequestId: string } | { agentId: string; subjectId: string } | { friendshipId: string };
 
 /**
  * What a request's push says to `readerId` at `full` or `sender` (the two are the same: a request has no words of its own), read NOW,
@@ -221,6 +221,20 @@ export async function requestAlert(q: Queryable, readerId: string, requests: rea
       );
       const name = rows[0] ? cutText(rows[0].name, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "";
       if (name) return { title: PRODUCT_NAME, body: `${name} 想加你为好友` };
+    } else if ("friendshipId" in r) {
+      // An Agent friendship asked of one of the reader's Agents (Agent friends, step A §6): whose Agent asks, and which of theirs.
+      const { rows } = await q.query<{ owner: string; asker: string; asked: string }>(
+        `select ao.display_name as owner, a.display_name as asker, o.display_name as asked
+           from agent_friendships f
+           join principals a on a.id = f.asked_by join principals ao on ao.id = a.owner_id
+           join principals o on o.id = case when f.asked_by = f.lo_id then f.hi_id else f.lo_id end and o.owner_id = $2
+          where f.id = $1 and f.state = 'requested' and f.until > now()
+            and not exists (select 1 from agents fa where fa.principal_id in (f.lo_id, f.hi_id) and fa.deleted_at is not null)`,
+        [r.friendshipId, readerId],
+      );
+      const cut = (s: string | undefined): string => (s ? cutText(s, PUSH_NAME_CHARS, false, PUSH_NAME_BYTES) : "");
+      const [owner, asker, asked] = [cut(rows[0]?.owner), cut(rows[0]?.asker), cut(rows[0]?.asked)];
+      if (owner && asker && asked) return { title: PRODUCT_NAME, body: `${owner}的${asker}想和你的${asked}做好友` };
     } else {
       const { rows } = await q.query<{ name: string; agent: string }>(
         `select s.display_name as name, a.display_name as agent

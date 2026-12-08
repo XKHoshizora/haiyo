@@ -372,6 +372,8 @@ export const LOOK_TEXT = Object.freeze({
   noModel: "现在没有能看图的模型，自己写几句吧。",
   /** The picture changed while the form was open: the description typed for the old one was not saved. */
   changed: "形象刚换过，描述没有保存，请看一下新的描述。",
+  /** The picture was taken away elsewhere while a description was being typed for it: the box went with it, the text was not saved. */
+  removedElsewhere: "形象刚在别处移除了，这里写的描述没有保存。",
   /** 看图重写 found no picture any more (taken away meanwhile). */
   gone: "形象已经移除了，没有可以看的图。",
 });

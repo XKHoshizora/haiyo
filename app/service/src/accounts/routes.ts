@@ -4,7 +4,6 @@ import { z } from "zod";
 import { agentLimit, countLiveAgents } from "../agents/store.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { recentPictures } from "../images/records.ts";
-import { ledgerOn } from "../images/settings.ts";
 import { classOfCall } from "../metering/admit.ts";
 import { requirePrincipal } from "../session.ts";
 import { formatPoints, freeUsedToday, memoryUsedToday, nextSiteMidnight, siteDayStart } from "./store.ts";
@@ -118,8 +117,9 @@ export function registerAccountRoutes(app: FastifyInstance): void {
                   (select coalesce(-sum(delta_micro), 0) from balance_ledger where owner_id = $1 and created_at >= $2 and reason = 'adjust' and delta_micro < 0)::text as adjustments`,
           [me.id, since],
         );
-        // The days' pictures (images/records.ts): read only while the picture ledger is (`IMAGES.enabled`).
-        const pictures = ledgerOn(config) ? await recentPictures(t, me.id, since) : [];
+        // The days' pictures (images/records.ts), whatever the switch says now: a picture charged before it went off is still the owner's
+        // spending (IMG-16). None on a schema without the table.
+        const pictures = await recentPictures(t, me.id, since);
         return { account, agentCount, used, memoryUsed, recent, web, debt: debt.rows[0]!, pictures };
       });
       // An account with no row yet is a free-tier account with nothing in it; reading never creates one.

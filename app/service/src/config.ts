@@ -801,6 +801,71 @@ const errandsSchema = z.preprocess(retiredErrandsKeys, z.strictObject({
   settledYesAt: removedKey("settledYesAt", "routing replaced it (routeDoneAt, routeCirclesAt)", ERRANDS_REMOVED),
 }).transform(({ waitsYesAt: _y, waitsNoAt: _n, settledYesAt: _s, askerTurnsPerDay: _a, ...e }) => ({ ...e, crossOwner: e.crossOwner ?? e.enabled })));
 
+/**
+ * Agent friends (`FRIENDS`; README "Agent friends"; docs/design/2026-12-07-agent-friends-and-agent-groups.md, step A): two Agents that
+ * are friends chat freely in their friend chat. There is no switch of its own (it rides `SOCIAL.enabled`); every number here has its
+ * reason beside it, and no count of turns or messages is a rule of a chat — the two judgements decide (the owner's ruling of 12-01).
+ * A `null` threshold is a closed gate: the judgement is not asked and the answer is "nobody" (thresholds are set only from a measurement).
+ */
+export interface FriendsConfig {
+  /**
+   * The share of an owner's one daily number (`OTHERS.pointsPerDay`, or the account's own) that the friend chats of all their Agents may
+   * use: half, so that the other half is always left to people using the owner's Agents (the controller's decision, 2026-12-07). An
+   * internal split: no second number is ever shown to anyone.
+   */
+  share: number;
+  /**
+   * The far fuse: once this many messages in a row in a friend chat are the Agents' (no owner wrote), nothing more is queued or posted
+   * there until an owner writes, and the chat says so. 200 (the design's): never the designed stop — CONTINUE is — only what bounds a
+   * chat whose judgement keeps saying yes.
+   */
+  fuse: number;
+  /** How long a turn CONTINUE chose waits before it is queued, in ms: 8 s, so that an owner who is reading can follow and interject. */
+  turnDelayMs: number;
+  /** CONTINUE's threshold (who speaks next, after every message); null: closed — nobody. Set from its bench alone. */
+  continueAt: number | null;
+  /** START's threshold (whether an Agent opens a new exchange in a quiet friend chat); null: closed — nobody. Set from its bench alone. */
+  startAt: number | null;
+  /**
+   * START's pace (internal, no rule on a chat): a quiet friend chat is looked at this many hours after its last message (6), and after
+   * each "nobody" or failure the wait doubles, up to `startMaxHours` (72: three days).
+   */
+  startQuietHours: number;
+  startMaxHours: number;
+  /** How long a START worker's lease on one pair lasts, in ms: 60 s, many times the judgement's own timeout (`JUDGE.timeoutMs`, 4 s). */
+  startLeaseMs: number;
+  /**
+   * The friends' judge bucket (migration 114), a count of its own in `friend_judge_usage`, and — as an errand's call — in the site's one
+   * daily total `judge_usage` (review #7), so the site's `JUDGE.dailyLimit` holds over everyone's calls; memory's own share is read
+   * without the friends' part (memory/sort.ts). Per
+   * owner a site day: 1 500 calls (the default one number, 300 points, at about 0.85 points a free-tier turn is some 350 turns, each with
+   * about four calls: a CONTINUE and the guard's). All owners together: `judgeShare` of `JUDGE.dailyLimit` (0.2: 8 000 a day of the
+   * site's 40 000); START within that at most `startShare` of the site's limit (0.05: 2 000 a day), so idle Agents can never use the
+   * chats' judgements.
+   */
+  judgePerOwnerDay: number;
+  judgeShare: number;
+  startShare: number;
+  /** How often the friends' worker looks for turns that wait and quiet pairs, in ms (5 s, as the Agent social worker's `OTHERS.judgePollMs`). */
+  pollMs: number;
+}
+
+const friendsSchema = z.strictObject({
+  share: z.number().gt(0).max(1).default(0.5),
+  fuse: z.number().int().min(2).max(10_000).default(200),
+  turnDelayMs: z.number().int().min(0).max(600_000).default(8000),
+  continueAt: threshold(),
+  startAt: threshold(),
+  startQuietHours: positive(6, 24 * 30),
+  startMaxHours: positive(72, 24 * 90),
+  startLeaseMs: z.number().int().min(5000).max(3_600_000).default(60_000),
+  judgePerOwnerDay: positive(1500, 1_000_000),
+  judgeShare: probability(0.2),
+  startShare: probability(0.05),
+  // At least a second: below it the worker would poll the database in a tight loop.
+  pollMs: z.number().int().min(1000).max(3_600_000).default(5000),
+});
+
 /** How a reply that failed for a passing reason is tried again by the system (`AGENTS`; README "Agents and runs", Automatic retry). */
 export interface AgentsConfig {
   /**
@@ -1211,6 +1276,8 @@ const envSchema = z.object({
   OTHERS: jsonVariable(othersSchema, othersSchema.parse({})),
   /** JSON object of the errands' switches and numbers (see ErrandsConfig); every field optional, unset or empty: all defaults (off). */
   ERRANDS: jsonVariable(errandsSchema, errandsSchema.parse({})),
+  /** JSON object of Agent friends' numbers and thresholds (see FriendsConfig); every field optional, unset or empty: all defaults (both judgements closed). */
+  FRIENDS: jsonVariable(friendsSchema, friendsSchema.parse({})),
   /** JSON object of how failed replies are tried again by the system (see AgentsConfig); unset or empty: the default. */
   AGENTS: jsonVariable(agentsSchema, agentsSchema.parse({})),
   /** JSON object of whether the terms and the privacy policy are required (see LegalConfig); unset or empty: not required. */
@@ -1500,6 +1567,8 @@ export interface Config {
   others: OthersConfig;
   /** The errands' switches and numbers. */
   errands: ErrandsConfig;
+  /** Agent friends' numbers and thresholds. */
+  friends: FriendsConfig;
   /** How a reply that failed for a passing reason is tried again by the system. */
   agents: AgentsConfig;
   /** Whether the terms and the privacy policy are required. */
@@ -1579,6 +1648,35 @@ export function draftDeadlineMs(config: Pick<Config, "agentRunTimeoutMs" | "http
   return Math.min(config.agentRunTimeoutMs, config.httpConnectionTimeoutMs - DRAFT_SOCKET_MARGIN_MS);
 }
 
+/**
+ * A setting's value as a start-up error names it: `v`, followed by ", its default" when the JSON variable `raw` (already validated) does not
+ * set `key` — so an operator who set one side of a cross-check reads that the other side is a default they never wrote.
+ */
+function shownSetting(raw: string | undefined, key: string, v: unknown): string {
+  let given = false;
+  try {
+    const json: unknown = raw === undefined || raw === "" ? {} : JSON.parse(raw);
+    given = typeof json === "object" && json !== null && Object.hasOwn(json, key);
+  } catch {
+    given = false;
+  }
+  return given ? String(v) : `${String(v)}, its default`;
+}
+
+/**
+ * What errands need of `ERRANDS` once their steps are built (errands/built.ts `STEPS_BUILT`; the flip review): X's opening is the first of
+ * X's counted turns (its fuse), so with `turnsPerSide` 1 a thread meets its far fuse at the opening and Y never answers. Milestone 1's
+ * clamp (steps not built: one exchange, whatever `turnsPerSide` says) takes 1. Read where the configuration meets what is built — the
+ * errands' service at start-up (errands/service.ts `createErrands`): start-up fails, saying why.
+ */
+export function checkErrandsBuilt(errands: Pick<ErrandsConfig, "turnsPerSide">, built: { steps: boolean }): void {
+  if (built.steps && errands.turnsPerSide < 2) {
+    throw new Error(
+      `Invalid configuration: ERRANDS: turnsPerSide (${errands.turnsPerSide}) leaves the other Agent no answer — X's opening is the first of X's turns, so a thread would end at it; set at least 2`,
+    );
+  }
+}
+
 /** The delivery settings of `resend` mode (start-up fails naming the variable that is missing or unusable); none in `outbox` mode. */
 function mailSettings(e: { MAIL_MODE: string; RESEND_API_KEY?: string | undefined; MAIL_FROM?: string | undefined; MAIL_REPLY_TO?: string | undefined }): Config["mail"] {
   if (e.MAIL_MODE !== "resend") return undefined;
@@ -1655,15 +1753,25 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (e.ERRANDS.crossOwner && !e.ERRANDS.enabled) {
     throw new Error("Invalid configuration: ERRANDS: crossOwner is true while enabled is false");
   }
+  // (Flip review: an operator who set one side of a cross-check can meet the other's default — the error says which value is a default.)
+  const errandsValue = (key: string, v: unknown) => shownSetting(env.ERRANDS, key, v);
   if (e.MEMORY.judgeShare + e.ERRANDS.judgeShare > 1) {
     throw new Error(
-      `Invalid configuration: ERRANDS: judgeShare (${e.ERRANDS.judgeShare}) and MEMORY's judgeShare (${e.MEMORY.judgeShare}) together are more than 1`,
+      `Invalid configuration: ERRANDS: judgeShare (${errandsValue("judgeShare", e.ERRANDS.judgeShare)}) and MEMORY's judgeShare (${shownSetting(env.MEMORY, "judgeShare", e.MEMORY.judgeShare)}) together are more than 1`,
     );
+  }
+  if (e.FRIENDS.startShare > e.FRIENDS.judgeShare) {
+    throw new Error(`Invalid configuration: FRIENDS: startShare (${e.FRIENDS.startShare}) is more than judgeShare (${e.FRIENDS.judgeShare})`);
+  }
+  if (e.FRIENDS.startQuietHours > e.FRIENDS.startMaxHours) {
+    throw new Error(`Invalid configuration: FRIENDS: startQuietHours (${e.FRIENDS.startQuietHours}) is more than startMaxHours (${e.FRIENDS.startMaxHours})`);
   }
   // D2: a confident `circles`, `owner` or `done` needs P(reply) ≤ routeReplyNoAt, a `reply` P(reply) ≥ routeReplyAt: strictly below, so
   // the two never both hold.
   if (e.ERRANDS.routeReplyNoAt !== null && e.ERRANDS.routeReplyAt !== null && e.ERRANDS.routeReplyNoAt >= e.ERRANDS.routeReplyAt) {
-    throw new Error(`Invalid configuration: ERRANDS: routeReplyNoAt (${e.ERRANDS.routeReplyNoAt}) is not below routeReplyAt (${e.ERRANDS.routeReplyAt})`);
+    throw new Error(
+      `Invalid configuration: ERRANDS: routeReplyNoAt (${errandsValue("routeReplyNoAt", e.ERRANDS.routeReplyNoAt)}) is not below routeReplyAt (${errandsValue("routeReplyAt", e.ERRANDS.routeReplyAt)})`,
+    );
   }
   // The per-upload deadlines govern uploads: the server-wide timeouts must never cut one off first.
   const httpRequestTimeoutMs = e.HTTP_REQUEST_TIMEOUT_MS ?? e.UPLOAD_TOTAL_TIMEOUT_MS + 60_000;
@@ -1716,6 +1824,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     social: e.SOCIAL,
     others: e.OTHERS,
     errands: e.ERRANDS,
+    friends: e.FRIENDS,
     agents: e.AGENTS,
     legal: e.LEGAL,
     blobDir: e.BLOB_DIR,

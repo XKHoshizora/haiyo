@@ -327,6 +327,52 @@ describe("the album route, switch on (ATTACHMENTS_PER_MESSAGE=10)", () => {
       expect(blobFiles()).toHaveLength(1);
     });
 
+    it("a conversation a send holds is passed over, never waited for: the sweep retires the other conversation's row and returns; the next sweep takes the held one", async () => {
+      const [a, b, c] = [await signUp(app, "alice"), await signUp(app, "bob"), await signUp(app, "carol")];
+      const { conversationId: held } = await befriend(app, a, b);
+      const { conversationId: free } = await befriend(app, a, c);
+      const [x] = (await h.uploads(a, held, 1)) as [string];
+      const [y] = (await h.uploads(a, free, 1)) as [string];
+      await h.backdate(x, 61);
+      await h.backdate(y, 61);
+      // A send's lock (`lockForWrite`): the conversation's row `for update`, until its transaction ends.
+      const holder = holdThen(db, ["select 1 from conversations where id = $1 for update", [held]], ["select 1", []]);
+      await holder.locked;
+      let swept: number | "waited";
+      try {
+        swept = await Promise.race([sweepOrphans({ db, blobs }, 60), new Promise<"waited">((r) => setTimeout(() => r("waited"), 10_000))]);
+      } finally {
+        holder.release();
+        await holder.done;
+      }
+      expect(swept).toBe(1);
+      expect(Object.keys(await h.links([x, y]))).toEqual([x]);
+      expect(blobFiles()).toHaveLength(1);
+      expect(await sweepOrphans({ db, blobs }, 60)).toBe(1);
+      expect(await h.links([x, y])).toEqual({});
+      expect(blobFiles()).toHaveLength(0);
+    });
+
+    it("an uploader whose row another transaction holds is passed over the same way, and retired once it is free", async () => {
+      const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
+      const { conversationId: dm } = await befriend(app, a, b);
+      const [x] = (await h.uploads(a, dm, 1)) as [string];
+      await h.backdate(x, 61);
+      const holder = holdThen(db, ["select 1 from principals where id = $1 for update", [a.id]], ["select 1", []]);
+      await holder.locked;
+      let swept: number | "waited";
+      try {
+        swept = await Promise.race([sweepOrphans({ db, blobs }, 60), new Promise<"waited">((r) => setTimeout(() => r("waited"), 10_000))]);
+      } finally {
+        holder.release();
+        await holder.done;
+      }
+      expect(swept).toBe(0);
+      expect(Object.keys(await h.links([x]))).toEqual([x]);
+      expect(await sweepOrphans({ db, blobs }, 60)).toBe(1);
+      expect(blobFiles()).toHaveLength(0);
+    });
+
     it("a send racing the sweep never links a row without bytes: the sweep retires it first, the send waits, then refuses it `expired` and stores nothing", async () => {
       const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
       const g = await group(app, a, "g", [b, await signUp(app, "carol")]);
@@ -371,6 +417,22 @@ describe("the album route, switch at its shipped value (ATTACHMENTS_PER_MESSAGE 
     expect(await h.messages(dm)).toBe(before);
     expect(Object.values(await h.links(ids))).toEqual([null, null, null]);
     expect((await h.send(a, dm, { clientTxn: key(), attachmentId: ids[2] })).status).toBe(201);
+  });
+
+  it("409 albums_unavailable before the body is read at all: a malformed JSON body, another content type, no body, a stranger — as a server without the route answers 404 to any", async () => {
+    const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
+    const { conversationId: dm } = await befriend(app, a, b);
+    const before = await h.messages(dm);
+    const post = (headers: Record<string, string>, payload?: string) =>
+      app.inject({ method: "POST", url: `/api/conversations/${dm}/albums`, headers: { cookie: a.cookie, ...headers }, ...(payload === undefined ? {} : { payload }) });
+    const answers = [
+      await post({ "content-type": "application/json" }, '{"clientTxn": "k1", "attachmentIds": ['),
+      await post({ "content-type": "text/plain" }, "两个文件"),
+      await post({}),
+      await app.inject({ method: "POST", url: `/api/conversations/${dm}/albums`, headers: { "content-type": "application/json" }, payload: "{" }),
+    ];
+    expect(answers.map((r) => [r.statusCode, r.json()])).toEqual(answers.map(() => [409, { error: "albums_unavailable" }]));
+    expect(await h.messages(dm)).toBe(before);
   });
 
   it("the fingerprint is held to at the shipped switch too (§4.3, step 1, both routes): a changed repeat is 409, a same one a duplicate, a row without one keeps today's answer", async () => {

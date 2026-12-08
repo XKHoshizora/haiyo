@@ -241,13 +241,14 @@ describe("Agents", () => {
     await expect(actions.pauseAgent(AG1)).resolves.toMatchObject({ ok: false, text: "这个 Agent 已删除。" });
   });
 
-  it("uploadAgentAvatar gives the Agent's avatar URL its next version at once", async () => {
+  it("uploadAgentAvatar gives the Agent's avatar URL a token of this change at once, beside the service's version", async () => {
     const uploadAgentAvatar = vi.fn(async () => ({ ok: true }));
     const { actions, view } = await loaded({ api: { uploadAgentAvatar } });
     const file = fakeFile("a.png", 10, "image/png");
     await expect(actions.uploadAgentAvatar(AG1, file)).resolves.toEqual({ ok: true, value: { ok: true } });
     expect(uploadAgentAvatar).toHaveBeenCalledWith(AG1, file);
-    expect(view().agents[AG1].avatar).toBe(`/api/principals/${AG1}/avatar?v=1`);
+    // (uuid is "tx-1" here: the version stays the service's 0 until its push.)
+    expect(view().agents[AG1].avatar).toBe(`/api/principals/${AG1}/avatar?v=0.tx-1`);
     uploadAgentAvatar.mockRejectedValueOnce(apiError(413, "too_large"));
     await expect(actions.uploadAgentAvatar(AG1, file)).resolves.toMatchObject({ ok: false, text: "头像不能超过 2 MB。" });
   });

@@ -4,7 +4,7 @@ import { ENDPOINT_ORDER, type ListedEntry } from "./interfaces.ts";
 import { NoListInAnswer, ProviderCallError, toProviderCallError, type ProviderProbe } from "./probe.ts";
 import type { ListingRead, ListingSnapshot } from "./store.ts";
 import { modelName } from "./store.ts";
-import { holdsKeyPiece } from "./upstream-detail.ts";
+import { keyPieceMatcher } from "./upstream-detail.ts";
 
 /**
  * Reading a provider's model lists for `POST …/models/list` and `…/models/refresh` (docs/design/2026-12-04-provider-endpoints.md
@@ -84,9 +84,10 @@ export interface ReadTarget {
 /** The usable names of a plain list (a probe without `listEntries`): as `modelName` reads them, each once, none holding a piece of the key. */
 function usableNames(names: readonly string[], apiKey: string, limit: number): string[] {
   const seen = new Set<string>();
+  const holdsKey = keyPieceMatcher(apiKey);
   for (const raw of names.slice(0, limit)) {
     const parsed = modelName.safeParse(raw);
-    if (parsed.success && !holdsKeyPiece(parsed.data, apiKey)) seen.add(parsed.data);
+    if (parsed.success && !holdsKey(parsed.data)) seen.add(parsed.data);
   }
   return [...seen];
 }

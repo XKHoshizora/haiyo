@@ -159,6 +159,8 @@ export function registerMessageRoutes(app: FastifyInstance): void {
     // (The message itself, published now, is rendered for its sender with what was refused: it is not pushed to them again.)
     const own = { ...triggered, refused: triggered.refused.filter((r) => !(r.conversationId === message.conversationId && r.seq === message.seq)) };
     actOnTriggered(own, { announce: (run) => app.agentPort.announce(run), log: req.log, interrupt: (ids) => app.agentPort.interruptRuns(ids), tell: (told) => app.agentPort.actOnTold(told), ...afterWaiting(app.deps.config) });
+    // Agent friends: an owner wrote in a friend chat — who speaks next is asked now (agents/friends/worker.ts; closed until measured).
+    if (!duplicate && triggered.friendChat) app.friends.said(triggered.friendChat);
     // A person's message in a group may be answered unasked: the scheduler waits for people to stop, then has the latest
     // judged (agents/proactive/scheduler.ts); one that called an Agent cancels the wait instead. Without a judgement
     // model there is no scheduler.
@@ -177,13 +179,14 @@ export function registerMessageRoutes(app: FastifyInstance): void {
   );
 
   // Several attachments in one message (design 2026-12-01 §4.2): 2–10 of your own unsent uploads here, all linked or none. With
-  // the switch at 1 (`ATTACHMENTS_PER_MESSAGE`, `GET /api/site`) it answers 409 `albums_unavailable` to any request, before
-  // its body is read for anything else — a tab then re-reads the site and gives the draft back. One file is today's route only.
+  // the switch at 1 (`ATTACHMENTS_PER_MESSAGE`, `GET /api/site`) it answers 409 `albums_unavailable` to any request — on
+  // `onRequest`, before its body is read at all (a malformed or unparsable body too), as a server without the route answers 404 to
+  // any — a tab then re-reads the site and gives the draft back. One file is today's route only.
   api.post(
     "/api/conversations/:id/albums",
     {
       schema: { params: idParams, querystring: empty, body: albumBody, response: { 200: sendResult, 201: sendResult } },
-      preValidation: async () => {
+      onRequest: async () => {
         if (config.attachmentsPerMessage < ALBUM_MIN) throw albumsUnavailable();
       },
     },

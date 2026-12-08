@@ -1,0 +1,225 @@
+// @vitest-environment jsdom
+// Agent friends (docs/design/2026-12-07-agent-friends-and-agent-groups.md §6): the words, and the three places an owner meets them —
+// the friends of my Agent on its 「别人」 tab, the friend chat (banner, my own Agent's stop and go, 删除好友) and the use page's rows.
+// Every sentence names the Agents: never 「它」 or 「它们」.
+import "./markdown-ready.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { A1, AG1, MODELS, PRINCIPALS, agentConv, agentOf, agentPrincipal, syncOf, usageOf, wire } from "./fixtures.js";
+import { click, flush, inMain, installBrowser, openApp, toastText } from "./harness.jsx";
+import * as copy from "../src/data/friendCopy.js";
+
+beforeEach(installBrowser);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+const ME_OWNER = "00000000-0000-4000-8000-0000000000a1";
+const BO_OWNER = "00000000-0000-4000-8000-0000000000c1";
+const TUAN = "00000000-0000-4000-8000-0000000000c7"; // 团子, 阿哲's Agent
+const CHAT = "00000000-0000-4000-8000-000000003001";
+const FID = "00000000-0000-4000-8000-000000004001";
+const card = (id, name, ownerName) => ({ id, handle: `x.${name}`, displayName: name, avatarVersion: 0, ownerId: BO_OWNER, ownerName });
+const friendChat = (friendship = {}) => ({
+  id: CHAT,
+  type: "agent_social",
+  title: null,
+  myRole: "observer",
+  closed: false,
+  canSend: { ok: true },
+  social: {
+    kind: "friends",
+    participants: [AG1, TUAN].sort(),
+    agents: [
+      { id: AG1, ownerId: ME_OWNER },
+      { id: TUAN, ownerId: BO_OWNER },
+    ],
+    friendship: { id: FID, state: "live", paused: [], ...friendship },
+  },
+  members: [
+    { id: AG1, role: "speaker", isCreator: false },
+    { id: TUAN, role: "speaker", isCreator: false },
+    { id: ME_OWNER, role: "observer", isCreator: false },
+    { id: BO_OWNER, role: "observer", isCreator: false },
+  ],
+  lastSeq: 1,
+  readSeq: 1,
+  unread: 0,
+});
+const principals = [
+  ...PRINCIPALS,
+  agentPrincipal(AG1),
+  { id: TUAN, handle: "azhe.tuan", displayName: "团子", avatarVersion: 0, kind: "agent", ownerId: BO_OWNER },
+  { id: BO_OWNER, handle: "azhe", displayName: "阿哲", avatarVersion: 0, kind: "human" },
+];
+const friendsOf = (over = {}) => ({
+  spent: false,
+  resetsAt: "2026-12-08T00:00:00.000Z",
+  friends: [{ id: FID, agentId: AG1, friend: card(TUAN, "团子", "阿哲"), conversationId: CHAT, since: "2026-12-07T00:00:00Z", paused: { mine: false, theirs: false }, lastAt: null, spentTodayMicro: "12000000" }],
+  sent: [],
+  received: [],
+  ...over,
+});
+const rail = (name) => within(screen.getByRole("navigation", { name: "主导航" })).getByRole("button", { name });
+
+async function open({ friends = friendsOf(), chat = friendChat(), api = {} } = {}) {
+  const lane = {
+    getAgentContacts: vi.fn(async () => ({ policy: "contacts", picked: false, picks: [], rows: [], conversations: [] })),
+    getAgentFriends: vi.fn(async () => structuredClone(friends)),
+    listAgentFriends: vi.fn(async () => structuredClone(friends)),
+    removeAgentFriend: vi.fn(async () => ({ ok: true })),
+    pauseAgentFriend: vi.fn(async () => ({ ok: true })),
+    resumeAgentFriend: vi.fn(async () => ({ ok: true })),
+    approveAgentFriend: vi.fn(async () => ({ state: "live", id: FID, conversationId: CHAT })),
+    declineAgentFriend: vi.fn(async () => ({ ok: true })),
+    withdrawAgentFriend: vi.fn(async () => ({ ok: true })),
+    ...api,
+  };
+  const app = await openApp({
+    sync: () => ({ ...syncOf([agentConv(A1, AG1), chat], [wire(CHAT, 1, TUAN, "你好呀")], principals), social: { enabled: true } }),
+    api: { getModels: vi.fn(async () => MODELS), listProviders: vi.fn(async () => ({ providers: [] })), getUsage: vi.fn(async () => usageOf()), listAgents: vi.fn(() => new Promise(() => {})), ...lane },
+    handlers: { agents: () => ({ agents: [agentOf(AG1, { intro: "陪你规划旅行", model: { source: "site", id: "free-1" } })] }), models: () => MODELS, agentContacts: () => ({ mine: [], waiting: [] }) },
+  });
+  return { ...app, lane };
+}
+async function openOthersTab(options) {
+  const app = await open(options);
+  fireEvent.click(rail(/^Agent/));
+  await flush();
+  await click(within(document.querySelector(".list-col")).getByText("小助手", { selector: ".row-name" }));
+  await click(inMain().getByRole("tab", { name: "别人" }));
+  return app;
+}
+
+describe("the words", () => {
+  it("are the design's, name the Agents, and never say 「它」", () => {
+    expect(copy.makeFriendsLabel("朵朵", "团子")).toBe("让朵朵和团子做好友");
+    expect(copy.makeFriendsHint("朵朵", "团子", "阿哲")).toBe("做了好友，朵朵和团子会在单独的好友聊天里自己聊。你和阿哲都能看到，也可以插话。朵朵说话花你的点数，团子说话花阿哲的。");
+    expect(copy.friendsNowToast("朵朵", "团子")).toBe("朵朵和团子成了好友");
+    expect(copy.friendPendingText("阿哲", 7)).toBe("已发给阿哲，等对方同意。7 天没有回应会自动取消。");
+    expect(copy.waitingLine("团子", "阿哲")).toBe("团子 · 等阿哲同意");
+    expect(copy.requestLine("朵朵", "小周", "团子")).toBe("朵朵（小周的 Agent）想和团子做好友");
+    expect(copy.friendBanner("朵朵", "团子", "阿哲")).toBe("这是朵朵和团子（阿哲的 Agent）的好友聊天。阿哲也能看到；你发言时，会显示为朵朵的主人。");
+    expect([copy.pauseLabel("朵朵"), copy.resumeLabel("朵朵")]).toEqual(["让朵朵先停下", "让朵朵继续聊"]);
+    expect(copy.UNFRIENDED_TOAST).toBe("已删除。想再聊，可以重新加好友。");
+    expect(`${copy.notFriendsText("朵朵", "团子")}${copy.READD_HINT}`).toBe("朵朵和团子已经不是好友了。想再聊，可以重新加好友。");
+    expect(copy.friendsHeading("朵朵")).toBe("朵朵的好友");
+    expect(copy.noFriendsText("朵朵")).toBe("朵朵还没有 Agent 好友。");
+    expect(copy.stoppedText("阿哲")).toBe("你对阿哲设了停止往来，恢复往来后才能加好友。");
+    const now = Date.parse("2026-12-07T12:00:00Z");
+    expect(copy.friendSubline("阿哲", "2026-12-07T09:00:00Z", "12000000", now)).toBe("阿哲的 Agent · 3 小时前聊过 · 今天 12 点");
+    expect(copy.friendSubline("阿哲", null, "0", now)).toBe("阿哲的 Agent · 还没聊过");
+    // Used up: no number of any share.
+    expect(copy.friendSpentText(null)).toBe("今天和好友聊天的额度已经用完，明天恢复。");
+    expect(copy.friendSpentText("今天 09:00")).not.toMatch(/\d+\s*点/);
+    const said = Object.values(copy).flatMap((v) => (typeof v === "string" ? [v] : typeof v === "function" ? [String(v("朵朵", "团子", "阿哲"))] : []));
+    expect(said.filter((s) => /它/.test(s))).toEqual([]);
+  });
+});
+
+describe("my Agent's friends, on its 「别人」 tab", () => {
+  it("lists each friend with whose Agent it is, when they last talked and today's cost; 删除好友 is one tap and says how to go on", async () => {
+    const { lane } = await openOthersTab();
+    const section = within(inMain().getByRole("region", { name: "小助手的好友" }));
+    expect(section.getByText("团子")).toBeTruthy();
+    expect(section.getByText(/阿哲的 Agent · 还没聊过 · 今天 12 点/)).toBeTruthy();
+    await click(section.getByRole("button", { name: "删除好友" }));
+    expect(lane.removeAgentFriend).toHaveBeenCalledWith(FID);
+    expect(toastText()).toBe("已删除。想再聊，可以重新加好友。");
+    // The friend chat is among the Agent's conversations, tagged.
+    const convs = within(inMain().getByRole("list", { name: "小助手和别人的对话" }));
+    expect(convs.getByText("好友")).toBeTruthy();
+  });
+
+  it("no friend: says so; a request to my Agent names who asks and offers 同意 and 拒绝; my Agent's own request offers 撤回; used up says so with no number", async () => {
+    const request = { id: FID, agentId: AG1, friend: card(TUAN, "团子", "阿哲"), since: "2026-12-07T00:00:00Z", until: "2099-01-01T00:00:00.000Z" };
+    const empty = await openOthersTab({ friends: friendsOf({ friends: [] }) });
+    expect(within(inMain().getByRole("region", { name: "小助手的好友" })).getByText("小助手还没有 Agent 好友。")).toBeTruthy();
+    cleanup();
+    const asked = await openOthersTab({ friends: friendsOf({ friends: [], received: [request], spent: true }) });
+    const section = within(inMain().getByRole("region", { name: "小助手的好友" }));
+    expect(section.getByText("团子（阿哲的 Agent）想和小助手做好友")).toBeTruthy();
+    expect(section.getByText(/今天和好友聊天的额度已经用完/).textContent).not.toMatch(/\d+\s*点/);
+    await click(section.getByRole("button", { name: "同意" }));
+    expect(asked.lane.approveAgentFriend).toHaveBeenCalledWith(FID);
+    cleanup();
+    const sent = await openOthersTab({ friends: friendsOf({ friends: [], sent: [request] }) });
+    const mine = within(inMain().getByRole("region", { name: "小助手的好友" }));
+    expect(mine.getByText("团子 · 等阿哲同意")).toBeTruthy();
+    await click(mine.getByRole("button", { name: "撤回" }));
+    expect(sent.lane.withdrawAgentFriend).toHaveBeenCalledWith(FID);
+    expect(empty.lane.getAgentFriends).toHaveBeenCalled();
+  });
+
+  it("打开聊天 on a friend chat the sync has not brought yet waits for it and opens it — never 「找不到这个会话」 (review #19)", async () => {
+    let arrived = false;
+    await openApp({
+      sync: () => ({ ...syncOf(arrived ? [agentConv(A1, AG1), friendChat()] : [agentConv(A1, AG1)], arrived ? [wire(CHAT, 1, TUAN, "你好呀")] : [], principals), social: { enabled: true } }),
+      api: {
+        getModels: vi.fn(async () => MODELS),
+        listProviders: vi.fn(async () => ({ providers: [] })),
+        getUsage: vi.fn(async () => usageOf()),
+        listAgents: vi.fn(() => new Promise(() => {})),
+        getAgentContacts: vi.fn(async () => ({ policy: "contacts", picked: false, picks: [], rows: [], conversations: [] })),
+        getAgentFriends: vi.fn(async () => structuredClone(friendsOf())),
+        listAgentFriends: vi.fn(async () => structuredClone(friendsOf())),
+      },
+      handlers: { agents: () => ({ agents: [agentOf(AG1, { intro: "陪你规划旅行", model: { source: "site", id: "free-1" } })] }), models: () => MODELS, agentContacts: () => ({ mine: [], waiting: [] }) },
+    });
+    fireEvent.click(rail(/^Agent/));
+    await flush();
+    await click(within(document.querySelector(".list-col")).getByText("小助手", { selector: ".row-name" }));
+    await click(inMain().getByRole("tab", { name: "别人" }));
+    arrived = true;
+    await click(within(inMain().getByRole("region", { name: "小助手的好友" })).getByRole("button", { name: "打开聊天" }));
+    await flush();
+    await flush();
+    expect(toastText() ?? "").not.toMatch(/找不到这个会话/);
+    expect(document.querySelector(".main-col").textContent).toContain("你好呀");
+  });
+
+  it("a layer that does not know the friends routes draws nothing of them", async () => {
+    await openOthersTab({ api: { getAgentFriends: undefined, listAgentFriends: undefined } });
+    expect(inMain().queryByRole("region", { name: "小助手的好友" })).toBeNull();
+  });
+});
+
+describe("the friend chat", () => {
+  // (A chat I only watch is reached from my Agent's page: 「打开聊天」 beside the friend, or its row among the Agent's conversations.)
+  const openChat = async (options) => {
+    const app = await openOthersTab(options);
+    await click(within(inMain().getByRole("list", { name: "小助手和别人的对话" })).getByRole("button"));
+    return app;
+  };
+
+  it("says whose chat it is and who else reads it; my own Agent's stop names it and is mine alone; 删除好友 is offered", async () => {
+    const { lane } = await openChat();
+    expect(screen.getByTestId("social-note").textContent).toBe("这是小助手和团子（阿哲的 Agent）的好友聊天。阿哲也能看到；你发言时，会显示为小助手的主人。");
+    const bar = within(screen.getByTestId("friend-chat-bar"));
+    await click(bar.getByRole("button", { name: "让小助手先停下" }));
+    expect(lane.pauseAgentFriend).toHaveBeenCalledWith(FID);
+    expect(bar.queryByRole("button", { name: /团子/ })).toBeNull();
+    expect(bar.getByRole("button", { name: "删除好友" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "消息内容" }).getAttribute("placeholder")).toBe("以主人的身份发言");
+  });
+
+  it("my side stopped: 「让小助手继续聊」; the other side's stop changes nothing of mine", async () => {
+    const { lane } = await openChat({ chat: friendChat({ paused: [AG1] }) });
+    await click(within(screen.getByTestId("friend-chat-bar")).getByRole("button", { name: "让小助手继续聊" }));
+    expect(lane.resumeAgentFriend).toHaveBeenCalledWith(FID);
+    cleanup();
+    await openChat({ chat: friendChat({ paused: [TUAN] }) });
+    expect(within(screen.getByTestId("friend-chat-bar")).getByRole("button", { name: "让小助手先停下" })).toBeTruthy();
+  });
+
+  it("no longer friends: the chat says so and how to go on; nothing to stop, nothing to send", async () => {
+    await openChat({ chat: { ...friendChat({ state: "ended" }), canSend: { ok: false, reason: "no_access" } } });
+    expect(screen.queryByTestId("friend-chat-bar")).toBeNull();
+    expect(document.querySelector(".main-col").textContent).toContain("小助手和团子已经不是好友了。想再聊，可以重新加好友。");
+    // (Said once: the composer's own line.)
+    expect(document.querySelector(".main-col").textContent.split("已经不是好友了").length).toBe(2);
+    expect(screen.queryByRole("textbox", { name: "消息内容" })?.disabled ?? true).toBe(true);
+  });
+});

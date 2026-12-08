@@ -26,11 +26,17 @@ export function lookAgentOf(state, conv) {
 
 /**
  * The look's picture at card size: the whole picture fitted in a 3:4 frame (nothing is cut), and a button that opens it large
- * (`onOpen(opener)`). A file that does not load (a revision gone between the word and the asking) is not drawn at all.
+ * (`onOpen(opener)`). A file that does not load (a revision gone between the word and the asking, or the network away) is not drawn at
+ * all — until the connection is live again: then it is asked for once more (LOOK-22), as an open viewer asks whether it still may show.
  */
 export function LookPicture({ agentId, name, revision, onOpen, className = "" }) {
+  const { state } = useStore();
   const src = agentLookUrl(agentId, "card", revision);
   const [failed, setFailed] = useState(null);
+  const live = state.connection === "live";
+  useEffect(() => {
+    if (live) setFailed(null);
+  }, [live]);
   if (failed === src) return null;
   return (
     <button type="button" className={`look-picture ${className}`.trim()} aria-label={lookButtonLabel(name)} onClick={(event) => onOpen(event.currentTarget)}>

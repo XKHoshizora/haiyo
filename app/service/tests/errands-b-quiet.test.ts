@@ -165,9 +165,9 @@ const MULTIATTACH_KNOWN: ReadonlyArray<readonly [now: string, before: string, wh
   // match through 081's indexed `message_file_names` in place of 007's single name.
   ["m.sender_id, m.kind, m.body ->> ? as text,", "m.sender_id, m.body ->> ? as text,", "multiattach T1 (S6): searchRows returns the kind"],
   [
-    `${shapeOf(`case when m.kind = 'file' then (select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
-                                               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o))
-                 else '[]'::jsonb end as attachments,`)}`,
+    // (Pictures in chat, IMG-17a: for every kind — a reply's picture is a text message's file — the same one statement, no lock.)
+    `${shapeOf(`(select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
+               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as attachments,`)}`,
     "case when m.kind = ? then m.body -> ? end as attachment,",
     "multiattach T1 (S6): searchRows returns every file's id and name (attachmentsSql) in place of the one attachment",
   ],

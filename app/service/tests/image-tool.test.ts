@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { DRAW_OWNER_ONLY, DRAW_RULES } from "../src/agents/runtime/prompt.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_ALREADY, IMAGE_MADE, IMAGE_NOT_MADE, IMAGE_NO_POINTS_GROUP, IMAGE_PROMPT_LONG, IMAGE_UNAVAILABLE, IMAGE_VAULT, imageNoPoints, imageRefused, vaultHit } from "../src/agents/tools/image.ts";
+import { SEARCH_MESSAGES } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import { PROGRESS_EVERY_MS } from "../src/images/pipeline.ts";
@@ -342,6 +343,24 @@ describe("a picture not made, and a reply that then says nothing", () => {
     await app.agentWorker.runOnce();
     expect(await fromAgent(owner, g, agent.id)).toEqual([]);
   });
+
+  it("in a group a picture that did not come, then no words (IMG-14g): the failed card is posted alone — a fact for every reader, why for the owner alone, no words put in the Agent's mouth", async () => {
+    const owner = await signUp(app, "it_card_g");
+    const member = await signUp(app, "it_card_gm");
+    const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "简短。", handle: "carder" });
+    const g = await group(app, owner, "画", [member, await signUp(app, "it_card_g3")]);
+    await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id });
+    vendor.answer = { kind: "refused", category: "sexual" };
+    const seq = await say(owner, g, "@carder 画一只猫");
+    draw(PROMPT, "");
+    gateway.empty();
+    await app.agentWorker.runOnce();
+    const mine = await fromAgent(owner, g, agent.id);
+    expect(mine.map((m) => [m.text, m.attachment, m.pictureNote, m.pictureFailed, m.pictureFor])).toEqual([["", undefined, { status: "refused", category: "色情" }, true, seq]]);
+    const theirs = await fromAgent(member, g, agent.id);
+    expect(theirs.map((m) => [m.text, m.pictureNote, m.pictureFailed])).toEqual([["", undefined, true]]);
+    expect(await runOf(g)).toEqual({ status: "done", error: null });
+  });
 });
 
 describe("no picture: what the model is told, what the owner alone is shown, nothing charged", () => {
@@ -483,6 +502,20 @@ describe("a picture is a reply by itself", () => {
       expect((await records(conv)).map((r) => r.state)).toEqual(["captured"]);
       expect(await runOf(conv)).toEqual({ status: "done", error: null });
     }
+  });
+
+  it("an Agent's search by the picture's file name finds the reply WITH its picture (IMG-17a) — never a result with neither text nor file", async () => {
+    const { owner, conv } = await owned("it_search_picture");
+    await say(owner, conv, "画一只猫");
+    draw(PROMPT, "");
+    gateway.empty();
+    await app.agentWorker.runOnce();
+    await say(owner, conv, "你画的那张呢？");
+    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "图片" } }]);
+    gateway.reply("在上面。");
+    await app.agentWorker.runOnce();
+    const found = resultOf(gateway.calls.at(-1)!) as unknown as { results: Array<{ text: string; file?: { ref: string; name: string } }> };
+    expect(found.results).toEqual([expect.objectContaining({ text: "", file: { ref: expect.stringMatching(/^〔f\d+〕$/), name: "图片.webp" } })]);
   });
 
   it("a call for a message whose picture an earlier reply already carried is told so, and nothing more is drawn or charged", async () => {

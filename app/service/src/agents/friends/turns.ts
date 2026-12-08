@@ -1,0 +1,205 @@
+import { lockAccount } from "../../accounts/store.ts";
+import type { Config } from "../../config.ts";
+import { VISIBLE_JOIN } from "../../conversations/store.ts";
+import type { Queryable, Tx } from "../../db.ts";
+import { attachmentsOf, type MessageBody } from "../../messages/model.ts";
+import { friendSpent } from "../../metering/others.ts";
+import { handleOf } from "../../principals/store.ts";
+import { friendSpeaks, type FriendRefusal } from "../../social/friend-chat.ts";
+import { overLaneLimit, RUN_COLUMNS, toWireRun, type Announced, type RunLimits, type RunRow } from "../runs.ts";
+import { lockAgent } from "../store.ts";
+
+// Agent friends, step A (design §3.1, §4): the turns of a friend chat. Nothing makes an Agent speak there but a turn written on the
+// friendship's row — the hello of a new friendship (`hello`), the speaker CONTINUE chose after a message (`turn`), the opener START chose
+// in a quiet chat (`start`) — which the friends' worker turns into a run here, when its owner is free.
+
+export type TurnKind = "hello" | "start" | "turn";
+
+/** What `queueTurn` did with the turn that waited on a friendship. */
+export type Queued =
+  /** Its run is queued (to announce after commit). */
+  | { queued: Announced }
+  /** It waits on: its owner is busy for now (another friend-chat run of theirs, a visitor's reply to claim, their replies a minute). */
+  | { waits: "friend_run" | "visitor" | "pace" | "active" }
+  /** It is dropped — the exchange rests there: nothing is said, nobody is told. */
+  | { dropped: FriendRefusal | "agent" | "taken" }
+  /** It is dropped because its owner's friend chats are used up for today (metering/others.ts `friendSpent`): after commit the two lines of agents/friends/spent.ts are told. */
+  | { spent: { ownerId: string; agentId: string; conversationId: string } }
+  /** Nothing was due (another worker took it, or it is not due yet). */
+  | null;
+
+/**
+ * The turn that waits on friendship `friendshipId`, when it is due at `now` (null: the database's clock, which wrote `turn_at` — never
+ * this process's, which may run behind it), becomes a queued run — or waits on, or is dropped. In one
+ * transaction, in the lock order of every change of a friendship (social/friendships.ts): the pair chat's row → the speaker's `agents`
+ * row (`lockAgent`) → the friendship's row → the run rows it reads → the owner's account, last.
+ *
+ * Spent (the turn is cleared; the owner and the chat are told once a day): the owner's friend chats are used up for today.
+ *
+ * Dropped (the turn is cleared and the exchange rests; a later message, or START, begins another): the friendship is no longer live at
+ * the row's revision, the speaker's side is stopped by its owner, the far fuse stands, the chat cannot be written in
+ * (friend-chat.ts `friendSpeaks`); the speaker is deleted, paused or has no model; or — an opener — its key was used already
+ * (`agent_runs.opener_key` is unique: a retry or a second worker makes no second one).
+ *
+ * Waits (nothing is written; the next pass asks again): the speaker still has a reply active in the chat (the redraft of a line the
+ * guard refused is written while the refused run is ending: it is queued once that run has ended); ONE friend-chat run of an owner is
+ * active at a time, across all their Agents
+ * and friends, and none is queued while a reply somebody else asked of that owner's Agents (lane `others`) waits to be claimed — so a
+ * friend chat holds at most one of the owner's `AGENT_MAX_CONCURRENT_OTHERS_RUNS` places and a visitor is never queued behind one — nor
+ * while the owner's replies for others in the last minute have reached the friend share of `AGENT_OTHERS_RUNS_PER_MINUTE` (the same
+ * share of the minute that the friend share is of the day: the rest is the visitors').
+ *
+ * The run: lane `proactive`, no caller, always — never `own`, whoever wrote last (design §3.1) — answering no call (`call_seqs` empty,
+ * no origin), carrying its friendship and the revision it was made for, and for an opener its kind and key.
+ */
+export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends" | "social" | "others">, friendshipId: string, now: Date | null = null): Promise<Queued> {
+  const found = await t.query<{ conversation_id: string | null; turn_agent: string | null }>("select conversation_id, turn_agent from agent_friendships where id = $1", [friendshipId]);
+  const seen = found.rows[0];
+  if (!seen?.conversation_id || !seen.turn_agent) return null;
+  const conversationId = seen.conversation_id;
+  const agent = await lockAgent(t, seen.turn_agent, conversationId);
+  const row = await t.query<{ revision: number; turn_agent: string | null; turn_kind: TurnKind | null; turn_key: string | null; turn_redraft: boolean; seq: string }>(
+    `select f.revision, f.turn_agent, f.turn_kind, f.turn_key, f.turn_redraft, (select c.seq from conversations c where c.id = f.conversation_id)::text as seq
+       from agent_friendships f where f.id = $1 and f.turn_agent = $2 and f.turn_at <= coalesce($3::timestamptz, now()) for update of f`,
+    [friendshipId, agent.id, now],
+  );
+  const turn = row.rows[0];
+  if (!turn || turn.turn_kind === null) return null;
+  const drop = async (why: Extract<Queued, { dropped: unknown }>["dropped"]): Promise<Queued> => {
+    await t.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [friendshipId]);
+    return { dropped: why };
+  };
+  if (agent.deleted || agent.paused || agent.model === null) return drop("agent");
+  const refused = await friendSpeaks(t, config, { conversationId, agentId: agent.id, friendshipId, revision: turn.revision });
+  if (refused !== null) return drop(refused);
+  const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, conversationId]);
+  if ((active.rowCount ?? 0) > 0) return { waits: "active" };
+  // The owner's account, last (the lock order): what is read under it is what every other friend-chat turn of this owner sees.
+  await lockAccount(t, agent.ownerId);
+  const busy = await t.query<{ friend: boolean; visitor: boolean }>(
+    `select exists (select 1 from agent_runs r where r.owner_id = $1 and r.friendship_id is not null and r.status in ('queued', 'running')) as friend,
+            exists (select 1 from agent_runs r where r.owner_id = $1 and r.purpose = 'reply' and r.lane = 'others' and r.status = 'queued') as visitor`,
+    [agent.ownerId],
+  );
+  // Used up for today, as far as settled use says (admission decides with what is reserved): the turn is not made at all.
+  if (await friendSpent(t, config, agent.ownerId, new Date())) {
+    await t.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [friendshipId]);
+    return { spent: { ownerId: agent.ownerId, agentId: agent.id, conversationId } };
+  }
+  if (busy.rows[0]!.friend) return { waits: "friend_run" };
+  if (busy.rows[0]!.visitor) return { waits: "visitor" };
+  const minute = { ...config, agentOthersRunsPerMinute: Math.max(1, Math.floor(config.agentOthersRunsPerMinute * config.friends.share)) };
+  if (await overLaneLimit(t, agent.ownerId, "proactive", minute, { waiting: false })) return { waits: "pace" };
+  const opener = turn.turn_kind === "turn" ? null : turn.turn_kind;
+  const made = await t.query<RunRow>(
+    `insert into agent_runs as r (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, caller_id, lane, asker_ids, call_seqs,
+                                  friendship_id, friendship_revision, opener, opener_key, friend_redraft)
+     values ('reply', $1, $2, $3, 'queued', $4, 'agent', null, 'proactive', null, '{}'::bigint[], $5, $6, $7, $8, $9)
+     on conflict (opener_key) where opener_key is not null do nothing
+     returning ${RUN_COLUMNS}`,
+    [conversationId, agent.id, agent.ownerId, turn.seq, friendshipId, turn.revision, opener, opener === null ? null : turn.turn_key, turn.turn_redraft ? true : null],
+  );
+  if (!made.rows[0]) return drop("taken");
+  await t.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [friendshipId]);
+  return { queued: { ownerId: agent.ownerId, conversationId, run: toWireRun(made.rows[0]) } };
+}
+
+/** The friendships whose turn is due at `now` (null: the database's clock), the longest waiting first (no lock: each is decided again under its own, `queueTurn`). */
+export async function dueTurns(q: Queryable, now: Date | null, limit: number): Promise<string[]> {
+  const { rows } = await q.query<{ id: string }>(
+    "select id from agent_friendships where turn_agent is not null and turn_at <= coalesce($1::timestamptz, now()) and state = 'live' order by turn_at, id limit $2",
+    [now, limit],
+  );
+  return rows.map((r) => r.id);
+}
+
+/** A message of a friend chat as a turn is shown it. */
+export interface ChatLine {
+  seq: number;
+  senderId: string;
+  name: string;
+  handle: string;
+  /** Its text; a message with files adds what was sent, by name alone (a turn is given no file: it has no tool to read one). */
+  text: string;
+}
+
+/**
+ * The newest `limit` messages of friend chat `conversationId` that Agent `agentId` can see (THE visibility rule), oldest first: what a
+ * turn is given of the chat's history, and nothing else of anything (design §3.1: this pair's history alone — no note, no summary, no
+ * other conversation). Notices are not messages; an owner's file is shown as its caption and its names.
+ */
+export async function chatLines(q: Queryable, conversationId: string, agentId: string, limit: number): Promise<ChatLine[]> {
+  const { rows } = await q.query<{ seq: string; sender_id: string; name: string; handle: string; body: MessageBody }>(
+    `select m.seq::text as seq, m.sender_id, p.display_name as name, ${handleOf("p")} as handle, m.body
+       from messages m ${VISIBLE_JOIN} join principals p on p.id = m.sender_id
+      where m.conversation_id = $2 and m.kind in ('text', 'file')
+      order by m.seq desc limit $3`,
+    [agentId, conversationId, limit],
+  );
+  return rows.reverse().map((r) => {
+    const files = attachmentsOf(r.body).map((a) => a.name);
+    const said = typeof r.body.text === "string" ? r.body.text : "";
+    const sent = files.length === 0 ? "" : `（发了文件：${files.join("、")}）`;
+    return { seq: Number(r.seq), senderId: r.sender_id, name: r.name, handle: r.handle, text: said === "" ? sent : sent === "" ? said : `${said}\n${sent}` };
+  });
+}
+
+/** What a turn's system text says of the friend: its public card (name, intro, field) and whose Agent it is. */
+export interface FriendFacts {
+  id: string;
+  name: string;
+  handle: string;
+  intro: string;
+  field: string;
+  ownerId: string;
+  ownerName: string;
+}
+
+/** The public card of Agent `friendId` and its owner's name, as they are now. */
+export async function friendFacts(q: Queryable, friendId: string): Promise<FriendFacts | null> {
+  const { rows } = await q.query<{ id: string; name: string; handle: string; intro: string; field: string; owner_id: string; owner_name: string }>(
+    `select p.id, p.display_name as name, ${handleOf("p")} as handle, a.intro, a.field, p.owner_id, o.display_name as owner_name
+       from principals p join agents a on a.principal_id = p.id join principals o on o.id = p.owner_id
+      where p.id = $1`,
+    [friendId],
+  );
+  const r = rows[0];
+  return r ? { id: r.id, name: r.name, handle: r.handle, intro: r.intro, field: r.field, ownerId: r.owner_id, ownerName: r.owner_name } : null;
+}
+
+/**
+ * The guard refused a line of a friend chat's turn (guard.ts; design §3.2): nothing of it is posted. A first draft's refusal writes the
+ * ONE redraft — the same turn again for the same Agent (an opener stays an opener, with a key of its own), marked `turn_redraft`, due
+ * now; it is queued once the refused run has ended (`queueTurn`: waits while that run is active). Returns `redraft`. A redraft's refusal
+ * writes nothing here: the turn ends and the exchange rests (`tell`: the caller tells the speaker's owner, alone). `gone`: the friendship
+ * is no longer the run's (ended, another revision, the side stopped), or the run was interrupted (its owner spoke): nothing is written
+ * and nobody is told.
+ * In the lock order: the chat's row → the Agent's → the friendship's.
+ */
+export async function lineWithheld(
+  t: Tx,
+  config: Pick<Config, "social">,
+  run: { id: string; agentId: string; conversationId: string },
+  friend: { friendshipId: string; revision: number },
+): Promise<"redraft" | "tell" | "gone"> {
+  await lockAgent(t, run.agentId, run.conversationId);
+  const row = await t.query<{ revision: number }>("select revision from agent_friendships where id = $1 for update", [friend.friendshipId]);
+  if (!row.rows[0]) return "gone";
+  if ((await friendSpeaks(t, config, { conversationId: run.conversationId, agentId: run.agentId, friendshipId: friend.friendshipId, revision: friend.revision })) !== null) return "gone";
+  const mine = await t.query<{ opener: "hello" | "start" | null; friend_redraft: boolean | null; status: string; interrupted: string | null }>(
+    "select opener, friend_redraft, status, interrupted from agent_runs where id = $1 and agent_id = $2",
+    [run.id, run.agentId],
+  );
+  if (!mine.rows[0]) return "gone";
+  // The run was stopped meanwhile — its owner wrote in the chat or stopped it, the friendship was removed (each marks it under the
+  // friendship's row, held here): the interruption stands, no redraft brings the turn back (review #9).
+  if (mine.rows[0].status !== "running" || mine.rows[0].interrupted !== null) return "gone";
+  if (mine.rows[0].friend_redraft === true) return "tell";
+  await t.query(
+    `update agent_friendships
+        set turn_agent = $2, turn_kind = $3, turn_at = now(), turn_key = gen_random_uuid(), turn_redraft = true
+      where id = $1`,
+    [friend.friendshipId, run.agentId, mine.rows[0].opener ?? "turn"],
+  );
+  return "redraft";
+}
