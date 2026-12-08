@@ -62,6 +62,18 @@ export class HeldBack extends Error {
   }
 }
 
+/**
+ * The run's owner is a person an operator disabled (停用账号, `principals.disabled_at`; design §3, boundary Admission): no call of theirs
+ * — a reply of any lane of their Agents', a persona draft, a memory call — is admitted. Thrown by `admitRun` under the run's row lock,
+ * before anything is written. A reply ends `access_ended` (agents/port-impl.ts `admissionRefused`); an owner call is not started.
+ */
+export class AccountDisabled extends AppError {
+  constructor() {
+    super(403, "account_disabled");
+    this.name = "AccountDisabled";
+  }
+}
+
 export type ChargeTo = "free" | "balance" | "memory";
 
 /** Where a call's cost goes (null: a provider model, which costs nothing) and what it holds meanwhile. */
@@ -261,9 +273,15 @@ export async function admitRun(
     purpose: "reply" | "draft" | "memory";
     lane: "own" | "others" | "proactive";
     agent_id: string | null;
-  }>("select owner_id, status, source, purpose, lane, agent_id from agent_runs where id = $1 for update", [runId]);
+    owner_disabled: boolean;
+  }>(
+    // (The owner's disable, read with the run's row: no statement more. A subquery in the select list takes no row lock.)
+    "select owner_id, status, source, purpose, lane, agent_id, (select o.disabled_at is not null from principals o where o.id = agent_runs.owner_id) as owner_disabled from agent_runs where id = $1 for update",
+    [runId],
+  );
   const run = rows[0];
   if (!run || run.owner_id !== ownerId || run.status !== "running") throw new Error(`admitRun: ${runId} is not a running run of ${ownerId}`);
+  if (run.owner_disabled) throw new AccountDisabled();
   if (run.source !== null) throw new Error(`admitRun: ${runId} is already admitted`);
   if ((await t.query("select 1 from usage_records where run_id = $1", [runId])).rowCount !== 0) {
     throw new Error(`admitRun: ${runId} is already settled`);

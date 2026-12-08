@@ -38,14 +38,23 @@ const createBody = (over: Record<string, unknown> = {}) => ({ operationId: rando
 const AUDIT_COLUMNS = ["id", "at", "operation_id", "actor", "role", "command", "outcome", "target_ids", "reason_category", "case_ref", "fields", "hash"];
 
 describe("the registry: one entry per named command", () => {
-  it("declares exactly invite.create and invite.revoke, each with one known permission, a danger level, a strict schema and its audit fields", () => {
-    expect(Object.keys(COMMANDS).sort()).toEqual(["invite.create", "invite.revoke"]);
+  it("declares exactly its named commands, each with one known permission, a danger level, a strict schema and its audit fields", () => {
+    // (B3: the person's disable and restore, tests/admin-people.test.ts.)
+    expect(Object.keys(COMMANDS).sort()).toEqual(["invite.create", "invite.revoke", "person.disable", "person.restore"]);
+    const id = "00000000-0000-4000-8000-000000000001";
+    const valid: Record<string, Record<string, unknown>> = {
+      "invite.create": { uses: 1, ttlHours: 1 },
+      "invite.revoke": { prefix: "abcdef" },
+      "person.disable": { personId: id },
+      "person.restore": { personId: id },
+    };
     for (const [name, c] of Object.entries(COMMANDS)) {
       expect(c.name).toBe(name);
       expect(PERMISSIONS).toContain(c.permission);
       expect(["normal", "money", "stops-someone"]).toContain(c.danger);
       // Strict: an unknown field is refused.
-      expect(c.input.safeParse({ ...(name === "invite.create" ? { uses: 1, ttlHours: 1 } : { prefix: "abcdef" }), extra: 1 }).success).toBe(false);
+      expect(c.input.safeParse(valid[name]).success).toBe(true);
+      expect(c.input.safeParse({ ...valid[name], extra: 1 }).success).toBe(false);
       for (const kind of Object.values(c.audit)) expect(["int", "id", "micro", "day", "bool"]).toContain(kind);
       for (const r of c.reasons) expect(REASON_CATEGORIES).toContain(r);
     }

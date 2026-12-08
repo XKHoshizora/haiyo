@@ -8,7 +8,7 @@ import type { ConversationEvents } from "../conversations/events.ts";
 import { currentMembership, lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
-import { admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
+import { AccountDisabled, admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
 import { placeOf, placeOfType, type Place } from "../social/place.ts";
 import type { ConversationType } from "../conversations/store.ts";
 import { reach } from "../social/reach.ts";
@@ -2665,6 +2665,13 @@ export class DbAgentPort implements AgentPort {
     open: "running" | "queued" = "running",
   ): Promise<{ end: RunEnd; told?: Told; recordedEnd: Recorded | null; errandEnded?: ErrandNext } | null> {
     const { config, log } = this.deps;
+    // Its owner's account was disabled (metering/admit.ts `AccountDisabled`; design §3, boundary Admission): no call, nothing held or charged.
+    // It ends as an ended access does — marked first, so that its end reads it so (`interruptionEnd`: quiet in a group and the owner's own
+    // conversation, `access_ended` in a social one; an errand's report refused with its line, errands/engine.ts `reportEnded`).
+    if (err instanceof AccountDisabled) {
+      await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = $1", [run.id]);
+      return { end: ENDED_AT_ADMISSION, recordedEnd: await this.endHere(t, run, ACCESS_ENDED, open) };
+    }
     const cause = errand === null ? null : err instanceof AskerRefused ? err.refused : err instanceof OthersLimit && state.errand_id !== null ? ("others_limit" as const) : null;
     if (cause !== null && errand !== null) {
       const closing = closingOf(this.deps.built);
@@ -3972,11 +3979,17 @@ export class DbAgentPort implements AgentPort {
         await t.query("update agent_runs set progressed = true where id = $1 and not progressed", [run.id]);
         const lane = { conversationId: run.conversationId, lane: state.lane, coversSeq: Number(state.covers_seq ?? 0) };
         const row = (
-          await t.query<{ charge_to: ChargeTo | null; hold: string; web: string; web_charge: string }>(
-            "select charge_to, hold_micro::text as hold, web_micro::text as web, web_charge_micro::text as web_charge from agent_runs where id = $1",
+          await t.query<{ charge_to: ChargeTo | null; hold: string; web: string; web_charge: string; owner_disabled: boolean }>(
+            // (The owner's disable, read with the run's money: no statement more. A subquery in the select list takes no row lock.)
+            `select charge_to, hold_micro::text as hold, web_micro::text as web, web_charge_micro::text as web_charge,
+                    (select o.disabled_at is not null from principals o where o.id = agent_runs.owner_id) as owner_disabled
+               from agent_runs where id = $1`,
             [run.id],
           )
         ).rows[0]!;
+        // Its owner's account was disabled (design §3, boundary Worker: checked before each round): no next call. The disable marked the run
+        // (`stopPersonWork`), so its end is recorded as an ended access; this stops a round the mark has not reached in this process.
+        if (row.owner_disabled) return "stop";
         // What its searches are charged so far (tools/web/hold.ts: their actual once the engine said it, else their price).
         const searchedCharge = BigInt(row.web_charge);
         // A provider's model costs nothing but the searches its tool held: those count with its lane. A reply for others has had its

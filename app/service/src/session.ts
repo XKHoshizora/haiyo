@@ -58,14 +58,22 @@ export async function requirePrincipal(req: FastifyRequest, { beforeTerms = fals
   const cookies = headers.getSetCookie();
   if (cookies.length > 0) sessionCookies.set(req, cookies);
   if (!session || !session.user.emailVerified) throw new AppError(401, "unauthenticated");
-  const { rows } = await req.server.deps.db.query<{ id: string; handle: string; display_name: string; avatar_version: number; accepted: boolean }>(
-    `select p.id, p.handle, p.display_name, p.avatar_version,
+  const { db } = req.server.deps;
+  const { rows } = await db.query<{ id: string; handle: string; display_name: string; avatar_version: number; disabled: boolean; accepted: boolean }>(
+    `select p.id, p.handle, p.display_name, p.avatar_version, p.disabled_at is not null as disabled,
             exists (select 1 from terms_acceptances t where t.principal_id = p.id and t.terms_version = $2 and t.privacy_version = $3) as accepted
        from principals p where p.auth_user_id = $1`,
     [session.user.id, LEGAL_VERSIONS.terms, LEGAL_VERSIONS.privacy],
   );
   const row = rows[0];
   if (!row) throw new AppError(401, "unauthenticated");
+  // An account an operator disabled (停用账号, `principals.disabled_at`; design §3, boundary Session): no request of it does anything. The
+  // disable deleted its sessions; one made since (a sign-in with the right password) is deleted here, at its first use — the sign-in page
+  // asks `GET /api/me` at once and says so (401 `account_disabled`: the web's sign-in line); every other tab falls back to signed out.
+  if (row.disabled) {
+    await db.query(`delete from "session" where id = $1`, [session.session.id]);
+    throw new AppError(401, "account_disabled");
+  }
   // The account the page names (`X-Account`: the web names the account its data layer runs for): a request for another account than
   // this session's — someone else signed in in this browser since — is answered with nothing of this one's and does nothing as it
   // (T2 fix 3, S1). Checked here, where every signed-in route reads its session, before any of the route's work.

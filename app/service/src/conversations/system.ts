@@ -353,6 +353,8 @@ export const ERRAND_LINES: Readonly<Record<string, string>> = {
   // One life (design 2026-12-08 §4; {X} the Agent, {Y} the person): the card closed while X's supplement was staged or held — it is
   // removed, never posted after the close.
   supplement_unsent: "{X} 还没发出的补充没有发给 {Y}。",
+  // The back office (migration 113): an operator ended it (a person's account disabled; later `errand.end`) — to both owners alike.
+  ended_operator: "这次托办已被管理员结束。",
 };
 /** What a line whose code is not in `ERRAND_LINES` says. */
 export const ERRAND_LINE_OTHER = "托办有了新进展";

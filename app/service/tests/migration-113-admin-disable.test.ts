@@ -28,15 +28,19 @@ const column = async (table: string, name: string) =>
 const table = async (name: string) => (await db.query<{ t: string | null }>("select to_regclass($1)::text as t", [`public.${name}`])).rows[0]!.t !== null;
 const index = async (name: string) => (await db.query("select 1 from pg_indexes where schemaname = 'public' and indexname = $1", [name])).rowCount === 1;
 
-/** An ended errand between a fresh owner's two Agents, with end cause `cause`; its id. */
-async function endedErrand(tag: string, cause: string): Promise<string> {
+/** A fresh owner and two Agents of theirs (made while the schema is today's: the people's routes read 113's column). */
+async function parties(tag: string): Promise<{ owner: string; x: string; own: string; y: string }> {
   const owner = await signUp(app, `m113_${tag}`);
   const x = (await mustCreateAgent(app, owner, { handle: `m113x_${tag}` })) as { id: string; conversationId: string };
   const y = (await mustCreateAgent(app, owner, { handle: `m113y_${tag}` })) as { id: string };
+  return { owner: owner.id, x: x.id, own: x.conversationId, y: y.id };
+}
+/** An ended errand between `p`'s two Agents, with end cause `cause`; its id. */
+async function endedErrand(p: { owner: string; x: string; own: string; y: string }, cause: string): Promise<string> {
   const { rows } = await db.query<{ id: string }>(
     `insert into errands (owner_id, initiator_id, target_id, target_owner_id, own_conversation_id, strong, state, end_reason, end_cause, ended_at)
      values ($1, $2, $3, $1, $4, true, 'ended', 'cancelled', $5, now()) returning id`,
-    [owner.id, x.id, y.id, x.conversationId, cause],
+    [p.owner, p.x, p.y, p.own, cause],
   );
   return rows[0]!.id;
 }
@@ -64,8 +68,10 @@ describe("113: a disabled person, the incident switches, the erasure list, an op
     expect(await column("erasures", "principal_id")).toBe(true);
     expect((await db.query("select count(*)::int as n from information_schema.columns where table_schema = 'public' and table_name = 'erasures'")).rows[0].n).toBe(2);
     // The operator's end of an errand.
-    await endedErrand("cause", "operator");
-    await expect(endedErrand("bad", "admin")).rejects.toThrow(/errands_end_cause_check/);
+    const shape = await parties("cause");
+    await endedErrand(shape, "operator");
+    await db.query("delete from errands");
+    await expect(endedErrand(shape, "admin")).rejects.toThrow(/errands_end_cause_check/);
     expect(await index("usage_records_created_at")).toBe(true);
     const removes = DOWN_REMOVES[NAME] ?? "";
     expect(removes).toMatch(/REFUSES/);
@@ -79,6 +85,7 @@ describe("113: a disabled person, the incident switches, the erasure list, an op
     await db.query("delete from site_switches");
     await db.query("insert into site_switches default values");
     const person = await signUp(app, "m113_person");
+    const down = await parties("down");
     try {
       await undoAfter(url, NAME);
       await db.query("update principals set disabled_at = now() where id = $1", [person.id]);
@@ -86,7 +93,7 @@ describe("113: a disabled person, the incident switches, the erasure list, an op
       expect(await last()).toBe(NAME);
       await db.query("update principals set disabled_at = null");
 
-      await endedErrand("down", "operator");
+      await endedErrand(down, "operator");
       await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/113 Down refused \(2: an errand an operator ended\): 1 errand/);
       await db.query("delete from errands");
 
@@ -106,7 +113,7 @@ describe("113: a disabled person, the incident switches, the erasure list, an op
       expect(await last()).toBe(BEFORE);
       expect(await column("principals", "disabled_at")).toBe(false);
       expect([await table("site_switches"), await table("erasures"), await index("usage_records_created_at")]).toEqual([false, false, false]);
-      await expect(endedErrand("old", "operator")).rejects.toThrow(/errands_end_cause_check/);
+      await expect(endedErrand(down, "operator")).rejects.toThrow(/errands_end_cause_check/);
 
       await runMigrations(url, { quiet: true });
       expect(await last()).toBe(lastMigration());

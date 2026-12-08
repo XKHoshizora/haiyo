@@ -23,7 +23,7 @@ import { endCancelled, errandAsks, keepOwed, retryLostTurn, lateMessage, owedOf,
 import { addDelivery, endErrand, endOrHalt, lockErrand, owedSql, requeueOnce } from "../errands/store.ts";
 import { queueClamp, type Built } from "../errands/basis.ts";
 import { hubControl } from "./external/contracts.ts";
-import type { ErrandStep, ReportKind } from "../errands/types.ts";
+import type { EndCause, ErrandStep, ReportKind } from "../errands/types.ts";
 import {
   asksOf,
   canReply,
@@ -635,14 +635,23 @@ export const behindMessageSql = (sender: string, run: string): string =>
  * (nothing waits while the Agent is paused; what an Agent's message in a group writes for it as the pause commits, which this
  * cannot see, the resume drops: `endWhatPauseMissed`) and is answered as usual (`takeDeferred`). Returns the cancelled runs to
  * announce, each with its own conversation, and the running ones to stop.
+ *
+ * `account_disabled` (the back office's 停用账号, social/agent-contacts.ts `stopPersonWork`, in the operator's transaction, which holds the
+ * owner's Agents' rows): the same ending of every lane — but the Agent is not paused (its owner is), so a queued run is cancelled with no
+ * error and a running one marked `access_ended` (a group's and the owner's own end quietly, a social one `access_ended`: port-impl.ts
+ * `interruptionEnd`), and an errand this ends ends for cause `operator`. The statements are the pause's, only their values differ.
  */
 export async function interruptRuns(
   t: Tx,
-  agent: AgentRow,
-  reason: "agent_paused" | "agent_deleted",
+  agent: Pick<AgentRow, "id" | "ownerId">,
+  reason: "agent_paused" | "agent_deleted" | "account_disabled",
   config?: Pick<Config, "errands">,
   built?: Built,
 ): Promise<{ cancelled: Announced[]; running: string[]; errands?: string[] }> {
+  // What each reason writes: the errand's end cause, a queued run's error and a running run's mark (`agent_runs_interrupted_check`).
+  const cause: EndCause = reason === "agent_paused" ? "paused" : reason === "agent_deleted" ? "deleted" : "operator";
+  const queuedError = reason === "account_disabled" ? null : reason;
+  const mark: Interruption = reason === "account_disabled" ? "access_ended" : reason;
   // (`built`, errands milestone 2: what is built — the constants unless a lane test lifts them. Once reports go by obligation (R1 fix
   // round 2: a report obligation goes only with its post or a recorded refusal that tells its owner), X's final and late reports a pause or
   // a delete leaves unmade are recorded REFUSED with their lines — on a `done` errand and on an `ended` one whose final X owes — never
@@ -740,7 +749,7 @@ export async function interruptRuns(
       continue;
     }
     // (I3-4, design v3: a pause or delete holds the Agent's rows, not S's — lifted, an open errand is halted and ended after commit.)
-    const done = await endOrHalt(t, e.id, "unavailable", { cause: reason === "agent_paused" ? "paused" : "deleted", side: e.side }, byObligation);
+    const done = await endOrHalt(t, e.id, "unavailable", { cause, side: e.side }, byObligation);
     if (done === null) continue;
     touched.push(e.id);
     ended.push(...done.cancelled);
@@ -753,10 +762,10 @@ export async function interruptRuns(
   const queued = await t.query<RunRow & CancelledRun & { conversation_id: string }>(
     `update agent_runs as r set status = 'cancelled', error = $2, finished_at = now()
       where r.id = any($1::uuid[]) and r.status = 'queued' and r.agent_id = $3${prelocked === null ? "" : " and (r.errand_id is null or r.errand_id = any($4::uuid[]))"} returning ${RUN_COLUMNS}, r.conversation_id${off ? ", r.agent_id, r.errand_id, r.errand_step, r.errand_report" : ""}`,
-    prelocked === null ? [ids, reason, agent.id] : [ids, reason, agent.id, prelocked],
+    prelocked === null ? [ids, queuedError, agent.id] : [ids, queuedError, agent.id, prelocked],
   );
   if (off) {
-    for (const done of await endCancelled(t, queued.rows, reason === "agent_paused" ? "paused" : "deleted", {
+    for (const done of await endCancelled(t, queued.rows, cause, {
       withSide: true,
       ...(byObligation ? { built, ...(config ? { lateReports: config.errands.lateReports } : {}) } : {}),
     })) {
@@ -766,7 +775,7 @@ export async function interruptRuns(
       endedRunning.push(...done.ended.running);
     }
   }
-  const running = await t.query<{ id: string }>("update agent_runs set interrupted = $2 where id = any($1::uuid[]) and status = 'running' and agent_id = $3 returning id", [ids, reason, agent.id]);
+  const running = await t.query<{ id: string }>("update agent_runs set interrupted = $2 where id = any($1::uuid[]) and status = 'running' and agent_id = $3 returning id", [ids, mark, agent.id]);
   await dropDeferred(t, { agentId: agent.id });
   const mine = new Set(running.rows.map((r) => r.id));
   return {

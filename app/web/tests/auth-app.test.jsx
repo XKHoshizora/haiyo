@@ -250,6 +250,19 @@ describe("sign-in", () => {
     expect(screen.queryByTestId("app")).toBeNull();
     expect(place()).toBe("/signin");
   });
+
+  it("an account an operator disabled: the right password signs in, the service refuses the session at once (401 account_disabled) and the form says so — whom to write to, never why", async () => {
+    const api = signInApi({ getMe: vi.fn().mockRejectedValueOnce(SIGNED_OUT()).mockRejectedValue(new ApiError(401, "account_disabled")) });
+    await signedOutAt(api);
+    typeInto("邮箱", "ann@x.com");
+    typeInto("密码", "correct horse");
+    submit("登录");
+    await screen.findByText("这个账号已被停用。如有疑问，请写信到 support@haiyo.org。");
+    expect(api.signIn).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("app")).toBeNull();
+    expect(place()).toBe("/signin");
+    expect(layers.some((l) => l.start.mock.calls.length > 0)).toBe(false);
+  });
 });
 
 describe("register", () => {

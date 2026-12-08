@@ -1,5 +1,5 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
-import { dropRefusedCalls, dropWaiting, lockActiveRuns, RUN_COLUMNS, standingCalls, toWireRun, type Announced, type RunRow } from "../agents/runs.ts";
+import { dropRefusedCalls, dropWaiting, interruptRuns, lockActiveRuns, RUN_COLUMNS, standingCalls, toWireRun, type Announced, type RunRow } from "../agents/runs.ts";
 import { refusedInGroup } from "../agents/refusal.ts";
 import type { Built } from "../errands/basis.ts";
 import { reportsBuilt } from "../errands/engine.ts";
@@ -423,6 +423,87 @@ export async function interruptOthersRuns(t: Tx, agentId: string, built?: Built)
     running: [...running.rows.map((r) => r.id), ...errandEnded.running, ...halted.running],
     ...(idle.length > 0 ? { idle } : {}),
   };
+}
+
+/**
+ * What an account's disable stops, as its confirmation reads it BEFORE it is confirmed (design §3 "What 停用账号 stops": 「会立刻结束：
+ * {n} 个正在进行的回复、{m} 个排队的回复、{k} 个进行中的托办」): the person's replies running and queued — every lane, their Agents' and any
+ * other run of theirs — and their live errands, as asker or as the one asked. One statement, nothing locked: what the disable then ends
+ * (`stopPersonWork`) is counted again in its own transaction.
+ */
+export async function personWorkCounts(q: Queryable, personId: string): Promise<{ running: number; queued: number; errands: number }> {
+  const { rows } = await q.query<{ running: number; queued: number; errands: number }>(
+    `select (select count(*) from agent_runs where owner_id = $1 and purpose = 'reply' and status = 'running')::int as running,
+            (select count(*) from agent_runs where owner_id = $1 and purpose = 'reply' and status = 'queued')::int as queued,
+            (select count(*) from errands where state in ('drafting', 'holding', 'open') and (owner_id = $1 or target_owner_id = $1))::int as errands`,
+    [personId],
+  );
+  return rows[0]!;
+}
+
+/**
+ * The back office's 停用账号 (design §3 "What 停用账号 stops", boundary Worker), in the operator's transaction, which has set
+ * `principals.disabled_at` already: everything of the person's at work stops, in every lane.
+ *   1. The person's Agents' rows `for update`, in id order (deleted ones have nothing at work).
+ *   2. Every live errand of the person's (`drafting`, `holding`, `open`) — asked by an Agent of theirs (`owner_id`), or asked of them or of
+ *      an Agent of theirs (`target_owner_id`) — locked before any run row (L2) and ended `unavailable` with cause `operator` (`ended_by`
+ *      null; both owners read `ended_operator`): an Agent's errand by `endOrHalt`, a card to a person by `haltPerson` — an OPEN one, once
+ *      reports go by obligation, is halted and marked here and ended after commit (`AfterCommit`, errands/deferred.ts `endDeferred`), as a
+ *      pause's is. With errands off nothing is read (the sweep ends every open thread then), as a pause reads none.
+ *   3. Each Agent's runs, as its pause ends them (runs.ts `interruptRuns`, reason `account_disabled`): every lane — its own, others', the
+ *      unasked — queued cancelled, running marked `access_ended`, the calls waiting for it dropped, its reports a `done` errand still owes
+ *      refused with their lines.
+ *   4. The person's own calls with no Agent (a persona draft, a memory call) still running: marked the same (they finish within their
+ *      deadline; admission refuses the next, metering/admit.ts `AccountDisabled`).
+ * Nothing here touches `agents.paused` or `agents.disabled_at`: restoring the person gives nothing back (no run resumes), and lifts no
+ * Agent's own ban. What was ended, for `announceEnded` after commit, and the errands to hand to `AfterCommit`.
+ */
+export async function stopPersonWork(
+  t: Tx,
+  personId: string,
+  config?: Pick<Config, "errands">,
+  built?: Built,
+): Promise<EndedRuns & { errands: string[]; counts: { running: number; queued: number; errands: number } }> {
+  const agents = (
+    await t.query<{ id: string }>(
+      `select a.principal_id as id from agents a join principals p on p.id = a.principal_id
+        where p.owner_id = $1 and a.deleted_at is null
+        order by a.principal_id for update of a`,
+      [personId],
+    )
+  ).rows.map((r) => r.id);
+  // What is at work now, under the Agents' locks (a reply of theirs is claimed, admitted or ended only under its Agent's lock).
+  const counts = await personWorkCounts(t, personId);
+  const out: EndedRuns & { errands: string[] } = { cancelled: [], running: [], idle: [], errands: [] };
+  const take = (e: EndedRuns | null): void => {
+    if (e === null) return;
+    out.cancelled.push(...e.cancelled);
+    out.running.push(...e.running);
+    out.idle!.push(...(e.idle ?? []));
+  };
+  if (config === undefined || config.errands.enabled) {
+    const live = await t.query<{ id: string; owner_id: string; person: boolean }>(
+      `select id, owner_id, target_kind = 'person' as person from errands
+        where state in ('drafting', 'holding', 'open') and (owner_id = $1 or target_owner_id = $1)
+        order by id for update`,
+      [personId],
+    );
+    for (const e of live.rows) {
+      const how = { reason: "unavailable" as const, cause: "operator" as const, side: e.owner_id === personId ? ("initiator" as const) : ("target" as const) };
+      const ended = e.person ? await haltPerson(t, e.id, how) : await endOrHalt(t, e.id, how.reason, { cause: how.cause, side: how.side }, reportsBuilt(built));
+      take(ended);
+      out.errands.push(e.id);
+    }
+  }
+  for (const agentId of agents) {
+    const ended = await interruptRuns(t, { id: agentId, ownerId: personId }, "account_disabled", config, built);
+    take(ended);
+    out.errands.push(...(ended.errands ?? []));
+  }
+  const own = await lockActiveRuns(t, "r.owner_id = $1 and r.agent_id is null", [personId]);
+  if (own.length > 0) await t.query("update agent_runs set interrupted = coalesce(interrupted, 'access_ended') where id = any($1::uuid[]) and status = 'running'", [own]);
+  const running = [...new Set(out.running)];
+  return { cancelled: out.cancelled, running, ...(out.idle!.length > 0 ? { idle: out.idle } : {}), errands: [...new Set(out.errands)], counts };
 }
 
 /** The one writer of bars: see `setBar`. */

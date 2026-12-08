@@ -8,6 +8,7 @@ import { lockAgent } from "../src/agents/store.ts";
 import { VISIBLE_JOIN, visibleJoin } from "../src/conversations/store.ts";
 import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
+import { ownerDisabledSql } from "../src/social/reach.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -237,7 +238,24 @@ const ONBOARD_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
     "fix-onboard fix round (review #6): the greeting (covers 0) is read in the first topic",
   ],
 ];
+/**
+ * The back office's 停用账号 (task B3, migration 113): each boundary reads `principals.disabled_at` inside a statement that was already made
+ * — a column more or a predicate more; no statement more, no lock more (a subquery in a select list or a predicate takes no row lock).
+ */
+const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  [" p.avatar_version, p.disabled_at is not null as disabled, exists", " p.avatar_version, exists", "B3 (Session): requirePrincipal's one statement also reads the account's disable"],
+  [
+    ", (select o.disabled_at is not null from principals o where o.id = agent_runs.owner_id) as owner_disabled",
+    "",
+    "B3 (Admission, Worker): admitRun's run read and extend's money read also read the owner's disable (metering/admit.ts `AccountDisabled`, port-impl.ts `extend`)",
+  ],
+  [` or ${shapeOf(ownerDisabledSql("rcha"))}`, "", "B3 (Visibility): reachSql's step 1 also reads the Agent's owner's disable"],
+  [` and not ${shapeOf(ownerDisabledSql("rchd"))}`, "", "B3 (Visibility): discoverableSql also reads the Agent's owner's disable"],
+  [` and not ${shapeOf(ownerDisabledSql("lka"))}`, "", "B3 (Visibility): lookSeenSql also reads the Agent's owner's disable"],
+  ["then null when e.end_cause = ? then ? when e.end_reason = ? then case", "then null when e.end_reason = ? then case", "B3: a person card's close reads the operator's end (errands/store.ts `personCloseSql`)"],
+];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  ...DISABLE_KNOWN,
   // (First: written with today's text of the one counting rule's amount; the entries below turn the rest of that statement back.)
   [
     shapeOf("+ (select coalesce(sum(greatest($5::bigint, k.cost)), 0) from (select j.chain, coalesce(sum(j.cost), 0) as cost from (select coalesce(r.retry_of, r.id) as chain, r.external_cost_micro as cost from agent_runs r where"),

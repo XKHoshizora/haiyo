@@ -8,9 +8,10 @@ import { clientIp } from "../limits.ts";
 import { AUDIT_ID, CASE_REF, REASON_CATEGORIES, logSecurity, reconcile, witness, writeAudit, type AuditLog, type AuditRow, type FieldValue } from "./audit.ts";
 import type { OperatorAuth } from "./auth.ts";
 import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
+import { disablePreview, personDisable, personRestore } from "./commands/people.ts";
 import { bindOperation, inputHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
-import { CommandRefused, type Command, type CommandContext, type CommandResult, type Registry } from "./registry.ts";
+import { CommandRefused, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
 import { consumeProof, requireOperator, type OperatorSession } from "./sessions.ts";
 
 export { CommandRefused, REASON_CATEGORIES };
@@ -36,6 +37,8 @@ export type { Command, CommandContext, CommandResult, Registry };
 export const COMMANDS: Registry = {
   [inviteCreate.name]: inviteCreate,
   [inviteRevoke.name]: inviteRevoke,
+  [personDisable.name]: personDisable,
+  [personRestore.name]: personRestore,
 };
 
 /** What every command request carries; nothing else (strict). */
@@ -50,6 +53,8 @@ export interface DispatchEnv {
   db: Db;
   log: AuditLog & { error(details: Record<string, unknown>, msg: string): void };
   mailPolicy: MailPolicy;
+  /** The running app's, handed to every command (registry.ts `CommandServices`); absent when `dispatch` is driven alone. */
+  services?: CommandServices;
 }
 
 export interface DispatchMeta {
@@ -143,7 +148,17 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
       if (!live || live.disabled) throw new CommandRefused(401, "unauthenticated");
       role = live.role;
       if (!can(role, command.permission)) throw new CommandRefused(403, "forbidden");
-      const ctx: CommandContext = { operatorId: s.operatorId, role, sessionId: s.sessionId, operationId: opId, reasonCategory, caseRef, afterCommit: (fn) => void after.push(fn) };
+      const ctx: CommandContext = {
+        operatorId: s.operatorId,
+        role,
+        sessionId: s.sessionId,
+        operationId: opId,
+        reasonCategory,
+        caseRef,
+        afterCommit: (fn) => void after.push(fn),
+        mailPolicy: env.mailPolicy,
+        ...(env.services ? { services: env.services } : {}),
+      };
       const bound = await bindOperation(t, { operationId: opId, operatorId: s.operatorId, command: command.name, target, inputHash: inputHash(input, reasonCategory, caseRef) });
       if (bound.kind === "mismatch") throw new CommandRefused(409, "operation_mismatch");
       if (bound.kind === "replay") {
@@ -182,7 +197,10 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
  */
 export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, surface: { surface: "admin" }): void {
   const db = app.deps.db;
-  const env: DispatchEnv = { db, log: app.log, mailPolicy: op.mailPolicy };
+  const { config, built, errands, sessions } = app.deps;
+  // (The reply worker's port is decorated before the back office's routes are registered, app.ts.)
+  const services: CommandServices = { config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, log: app.log };
+  const env: DispatchEnv = { db, log: app.log, mailPolicy: op.mailPolicy, services };
   const per = (n: number) => Math.max(1, Math.round(n * app.deps.config.rateLimitScale));
   const operators = new WeakMap<FastifyRequest, string>();
   const perOperator = app.createRateLimit({ max: per(10), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op-command|${operators.get(req) ?? ""}` });
@@ -220,4 +238,26 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
     if (!can(s.role, "audit.read")) throw new AppError(403, "forbidden");
     return reconcile(db);
   });
+
+  // 停用账号's confirmation, read before it is confirmed (`people.disable`, the command's own permission): what it would end now and
+  // whether the person is disabled already. Numbers only; no audit row (it changes nothing and names nothing of the person).
+  typed.get(
+    "/api/admin/people/:id/disable-preview",
+    {
+      config: surface,
+      schema: {
+        params: z.object({ id: z.uuid() }),
+        querystring: z.strictObject({}),
+        response: { 200: z.object({ personId: z.string(), disabled: z.boolean(), running: z.number(), queued: z.number(), errands: z.number() }) },
+      },
+    },
+    async (req) => {
+      const s = await requireOperator(op, db, req);
+      if (!can(s.role, "people.disable")) throw new AppError(403, "forbidden");
+      const preview = await disablePreview(db, req.params.id.toLowerCase(), config.searchStatementTimeoutMs);
+      if (preview === null) throw new AppError(404, "not_found");
+      return preview;
+    },
+  );
+
 }
