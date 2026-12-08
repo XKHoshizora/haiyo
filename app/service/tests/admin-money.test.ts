@@ -343,7 +343,7 @@ describe("account.reverse (撤销这笔)", () => {
     await spend(mika.id, 50);
     expect(await send(o, "account.reverse", body({ principalId: mika.id, entryId: g2.json.receipt.result.ledgerId }))).toMatchObject({
       status: 409,
-      json: { error: "over_unreserved", n: "0", message: "现在最多能收回 0 点，其余已被正在进行的回复占用" },
+      json: { error: "grant_spent", message: "这笔点数已经用掉或正在被使用，没有剩下可以收回的；要收回其他点数，请用“收回点数”" },
     });
 
     await send(o, "account.grant", body({ principalId: mika.id, points: "100" }));

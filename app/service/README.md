@@ -493,7 +493,7 @@ operator's confirmed personal-account link, and takes `{principalId, …}` of a 
 - `account.reverse` `{principalId, entryId}` (`points.reverse`, 撤销这笔): once per grant or take-back of the back office
   (an audit id), for the same person (else 404 `not_found`; usage, an unaudited or a reversal entry: 409
   `not_reversible`; again: 409 `already_reversed`). A grant's reversal takes back what is left of it within the unreserved
-  balance (the receipt names what stayed; nothing left: 409 `over_unreserved`); a take-back's gives it back whole, charged
+  balance (the receipt names what stayed; nothing left — used or held by a running reply: 409 `grant_spent`); a take-back's gives it back whole, charged
   to the ceiling. One `reverse` entry naming the reversed one (unique).
 - **The ceiling** (`role_day_ceilings`): one row per role and UTC day; every points-adding manual entry is charged to it in
   the command's transaction; a reversal of a grant or a role change never refills it. Its number is set by maintenance

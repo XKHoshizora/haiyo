@@ -64,6 +64,8 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
       return "这一笔不能撤销：只有运营后台发放或收回的点数可以撤销";
     case "already_reversed":
       return "这一笔已经撤销过了";
+    case "grant_spent":
+      return "这笔点数已经用掉或正在被使用，没有剩下可以收回的；要收回其他点数，请用“收回点数”";
     default:
       return undefined;
   }

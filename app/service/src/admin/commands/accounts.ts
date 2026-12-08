@@ -164,7 +164,8 @@ export const accountReverse: Command<{ principalId: string; entryId: string }> =
     if (delta > 0n) {
       // A grant: what is left of it, within the unreserved balance; what was used, or is promised to a running reply, stays.
       const back = delta < unreservedMicro ? delta : unreservedMicro;
-      if (back <= 0n) throw new CommandRefused(409, "over_unreserved", { n: "0" });
+      // Nothing of it is left: used, or promised to a running reply. Not `over_unreserved`'s sentence (a running reply may be none).
+      if (back <= 0n) throw new CommandRefused(409, "grant_spent");
       moved = -back;
       if (back < delta) short = formatPoints(delta - back);
       day = await utcToday(t);
