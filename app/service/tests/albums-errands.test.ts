@@ -14,6 +14,7 @@ import { runEnded, takeFinals } from "../src/errands/engine.ts";
 import { unreadInThread } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
 import { settleErrand } from "../src/errands/store.ts";
+import type { ToolState } from "../src/errands/types.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
@@ -101,6 +102,14 @@ describe("ask_agent over messages with files (§7.2)", () => {
     expect(ASK_NOTES.with_files).toBe(
       "主人这次的话是和文件一起发的。带着文件的消息现在不能用来托办（文件带不过去）。用你自己的话告诉主人：想让你去找别的 Agent，就不带文件、单独说一次。",
     );
+  });
+
+  it("with_files is one of the seam's own states (types.ts `ToolState`): the `AskTool` seam answers it with no cast, and the tool shows it with its note", async () => {
+    // (A compile-time check as much as a run-time one: `tsc --noEmit` refuses this double while `ToolState` lacks the state.)
+    const state: ToolState = "with_files";
+    const seam: ErrandsDeps = { ...errandsNotBuilt, ask: async () => ({ state }) };
+    const scope = { id: "r", agentId: "x", ownerId: "a", conversationId: "c", roundsWithResults: 0 } as unknown as RunScope;
+    expect((await askAgentTool(seam, scope)).output).toEqual({ about: ASK_MATERIAL, state: "with_files", note: ASK_NOTES.with_files });
   });
 
   it("an album whose caption asks for an errand: with_files, nothing stored, no errand — and the same answer when the tool is called again", async () => {
