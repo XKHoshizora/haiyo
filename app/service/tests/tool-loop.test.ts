@@ -1620,6 +1620,28 @@ describe("a picture call the reply abandoned is waited for before the reply ends
     ]);
   }, 15_000);
 
+  it("a call left unsettled at the grace does not stop the calls behind it being asked: one that settled with a picture is still carried (H-D)", async () => {
+    let n = 0;
+    const failing = async (): Promise<"posted"> => Promise.reject(new Error("Connection terminated unexpectedly"));
+    const fake = drawing(
+      async () => {
+        // The first never settles; the second stores its picture after its timer abandoned it.
+        if (++n === 1) return new Promise<ToolOutcome>(() => {});
+        await new Promise((r) => setTimeout(r, 500));
+        return stored;
+      },
+      { post: failing },
+    );
+    const gateway = scriptedGateway()
+      .callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }])
+      .callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }])
+      .reply("画好了。");
+    await runOn(fake, gateway, { runTimeoutMs: 300 });
+    // Carried: its failed post is ended as recovery ends a run, never finished `busy`.
+    expect(fake.releasedWith).toEqual([true]);
+    expect(fake.finished).toEqual([]);
+  }, 15_000);
+
   it("a reply that carries a picture and whose post FAILS is ended as recovery ends a run (`release`: the picture posted alone, charged once) — never finished `busy`, which discards it; one that carries none is finished `busy` as ever", async () => {
     const failing = async (): Promise<"posted"> => Promise.reject(new Error("Connection terminated unexpectedly"));
     const carrying = drawing(async () => stored, { post: failing });
