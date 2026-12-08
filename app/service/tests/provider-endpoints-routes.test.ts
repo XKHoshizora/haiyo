@@ -230,7 +230,7 @@ describe("detection: what the probe is given", () => {
   const other = useApp({ env: { RATE_LIMIT_SCALE: "1" }, allowInsecureLocal: true, providerProbe: recording });
   beforeEach(() => void (seen.length = 0));
 
-  it("before saving: the typed key, the typed main address and overrides, and no saved origins (the typed ones alone)", async () => {
+  it("before saving: the typed key, the typed main address and overrides, and the typed origins (said: \"typed\")", async () => {
     const owner = await signUp(other.app, "tyde");
     const res = await api(other.app, owner, "POST", "/api/providers/detect", {
       baseUrl: "https://api.example.com/v1",
@@ -238,7 +238,7 @@ describe("detection: what the probe is given", () => {
       overrides: [{ protocol: "anthropic", baseUrl: "https://claude.example.com" }],
     });
     expect(res.status).toBe(200);
-    expect(seen).toEqual([{ baseUrl: "https://api.example.com", baseAsTyped: false, apiKey: KEY, overrides: { anthropic: "https://claude.example.com/v1" } }]);
+    expect(seen).toEqual([{ baseUrl: "https://api.example.com", baseAsTyped: false, apiKey: KEY, overrides: { anthropic: "https://claude.example.com/v1" }, keyOrigins: "typed" }]);
   });
 
   it("on edit: the saved key and its saved origins, the stored overrides under what is typed", async () => {
@@ -502,6 +502,29 @@ describe("listing and applying a sync (§5): one read per distinct address, carr
     const done = await api(app, owner, "POST", `/api/providers/${p.id}/models/refresh`, { confirm: true });
     expect(done.status).toBe(200);
     expect(done.json.provider.models[0]).toMatchObject({ name: "o9-pro", via: "openai_responses" });
+  });
+
+  it("T5 (parked, night of 12-08): a key saved again while refresh or the list read upstream: what the old key read is listing_stale, and nothing is written", async () => {
+    const owner = await signUp(app, "refk");
+    const p = await mustCreate(owner, { baseUrl: `${root()}/v1`, interfaces: ["openai_chat"] });
+    // While the list is read (with the key as it was), its owner saves the key again in another tab.
+    let rekey = true;
+    stub.answer(async (req, res) => {
+      if (rekey && req.method === "GET" && req.path === "/v1/models") {
+        rekey = false;
+        await api(app, owner, "PATCH", `/api/providers/${p.id}`, { apiKey: KEY });
+      }
+      aggregator(req, res);
+    });
+    expect(await api(app, owner, "POST", `/api/providers/${p.id}/models/refresh`)).toEqual({ status: 409, json: { error: "listing_stale" } });
+    expect((await stored(p.id)).models).toEqual([]);
+    expect((await stored(p.id)).listing_rev).toBe(0);
+    rekey = true;
+    expect(await list(owner, p.id)).toEqual({ status: 409, json: { error: "listing_stale" } });
+    expect((await stored(p.id)).listing_rev).toBe(0);
+    // Read with the key it has: taken.
+    expect((await api(app, owner, "POST", `/api/providers/${p.id}/models/refresh`)).status).toBe(200);
+    expect((await stored(p.id)).listing_rev).toBe(1);
   });
 
   /** A 200 that is JSON without a list (an empty list, as refresh always read it), and one that is no JSON (a failure). */
