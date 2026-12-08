@@ -129,7 +129,7 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
   "119_learned":
     "119's Down drops the tables note_uses (every 用上了 mark: which reply first used which newly learned note), lesson_digests and lesson_digest_items (every week's note of what an Agent learned, and the notes each listed) and the column agents.learned_digest (which Agents were told 以后不用说). No note, message or memory change is touched.",
   "120_picture_whisper":
-    "120's Down deletes every whisper of kind picture: an owner no longer reads why their Agent drew nothing in a group (a vault note the description touched, or their points short). No other row changes; the code before 120 tells nobody. It must be undone before 117.",
+    "120's Down deletes every whisper of kind picture: an owner no longer reads why their Agent drew nothing in a group (a vault note the description touched, or their points short). No other row changes; the code before 120 tells nobody. It must be undone before 119.",
 };
 
 /**
