@@ -1165,7 +1165,8 @@ free-plus-balance figure (`via.points`, Wire shapes).
   are not listed. What web searches were charged is never in a model's `points`:
 - `recentPictures` (present only when pictures were drawn in these days; Agents and runs, Pictures in chat): per Agent, how many
   pictures and what they were charged (the allowance and the balance) — a line of its own: a picture is no usage record, so it
-  is in no model's `points`. Read only while `IMAGES.enabled`.
+  is in no model's `points`. Read whatever `IMAGES.enabled` says now (a picture charged before the switch went off is still the
+  owner's spending); none on a schema without the table.
 - `recentWeb` (present only when replies of these days searched the web; Agents and runs, Web search): per Agent, its
   replies' `searches` and what they were charged for them (`points`: a record's `web_micro` is its searches' charge —
   their actual by the pool's rule, their price by the old one — always covered by what was held for them, so each record
@@ -6295,7 +6296,8 @@ what looks like one is what someone wrote.
   `TOOLS.resultMaxWeight` whole (`more` when any were left out); `where` only in the Agent's own conversation, for what
   was said in a group (its title, `某个群` when it has none); `who` is the sender's name as a group's label shows it and
   who they are to the Agent by account (`你的主人`, `群成员`, `Agent`), `你自己` for the Agent; `text` at most a weight of
-  200 around what matched, `…` where it was cut; `file` for a one-file message; for an album `files` (`[{"ref", "name"}]`: the
+  200 around what matched, `…` where it was cut; `file` for a one-file message — and for an Agent's reply that carries a picture
+(Pictures in chat: its `图片.webp`, so a search by that name finds the reply with its picture, never a result with neither); for an album `files` (`[{"ref", "name"}]`: the
   files whose name holds the words first, then the others in the sender's order, at most 3, each with its own number) and
   `moreFiles` (how many it does not list, absent at 0). The tool's description names `files` and `moreFiles` only in a request whose
   context shows an album, in exactly the bytes of the text it replaces; any other request is sent the text as before albums. Its
@@ -6706,15 +6708,17 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   answered from that record, whatever they ask, and **nothing is ever sent to the vendor twice** (no idempotency key is
   documented). The loop hands the tool its own repeats (`ToolRun.repeatsToTool`; 3 calls a reply at most). 「再来一张」 is a new
   message, so a new picture.
-- **The record** (`image_generations.state`): `reserved` (the quote fits the owner's pots and the site's fuse) → `dispatched`
-  (written just before the one request) → `stored` (the re-encoded bytes are in the blob store, written through the pending-blob
+- **The record** (`image_generations.state`): `reserved` (the quote fits the owner's pots, and the site's fuse has room for it) →
+  `dispatched` (written just before the one request, with the site's money fuse taken for it on the site day it is sent —
+  `records.ts` `dispatch`) → `stored` (the re-encoded bytes are in the blob store, written through the pending-blob
   journal, with an unlinked attachment row of the Agent's, under the run's locks) → `captured` (the reply's post linked it and
   charged it, in ONE transaction with the message). The other endings are final, release the reservation and charge nothing:
   `void` (reserved, never sent), `refused` (the vendor's moderation; `refusal_class`), `failed` (the vendor answered with an
   error or nothing usable, or the picture could not be decoded or stored), `unknown` (no answer in time, an abort, a crash after
   the request left — never asked again), `discarded` (stored, but its reply could not be posted). Situations that reserve nothing
   — a vault hit, not enough points, the breaker, the fuse, too little time left — make NO record, so the same message may be
-  tried again.
+  tried again; the breaker opening or the fuse filling between the reservation and the request ends the record `void` (nothing
+  sent, the model told 暂时用不了).
 - **Money.** The quote is its OWN promise on the owner's pots (`AB`: the allowance first, then the balance), beside every running
   reply's hold: `wallet.ts` `readParts` adds every open record of a running run, admitted whole or refused (`pool.ts` `tool`). It
   is not the reply's hold, not `web_micro`, and outside `TOOLS.maxPoints`. It is charged once, by `capture`, inside
@@ -6725,9 +6729,14 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   (`via.picture`), on `GET /api/usage` (`recentPictures`) and in what 用量 says of drawing (`GET /api/models`).
 - **A picture is a reply by itself.** Once it is stored, the reply is posted with it however it ends: its last call failed, was
   cut off, ran out of time, said nothing, or its owner stopped it (`ToolOutcome.carries`; the run ends `done`, or `stopped`). A
+  picture call the reply ABANDONED (its owner's stop, its time, the call's own timer, the service closing) is waited for before
+  the reply ends — its signal is aborted, so its request ends at once, and a picture whose storing step was under way is then
+  carried as any. A reply that carries a picture and whose post FAILS (a transient database error) is not finished `busy`: it is
+  ended as recovery ends a run (`AgentPort.release`) — the picture alone, captured once, the reply's own tokens forgiven. A
   post refused for access (the Agent paused, deleted or removed, the owner's call no longer standing) discards the picture and
   releases it. **Recovery resumes the record**: a run lost with its picture stored — a crash, a stop of the service, the
-  stale-run sweep — posts the picture alone as its reply and captures it (`postPictureAlone`); every other open record of a run
+  stale-run sweep — posts the picture alone as its reply, captures it (`postPictureAlone`: the site day read under the owner's
+  account lock, as a post's) and publishes it — a start's recovery too, so the phones' push hears of it; every other open record of a run
   that ends is closed under the run's locks (`closeOfRun`), and a **reconciliation** pass (at start, and with the stale-run
   sweep) closes what is open of runs that are gone. The attachment sweep leaves a picture a `stored` record still names.
 - **Time.** One request may take the shortest of `IMAGES.timeoutMs` (100 s), the worker's tool timer less `finalWordsMs`
@@ -6743,16 +6752,19 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   `model.safetyIdentifier` on, calls carry a hashed `safety_identifier` (an HMAC of the owner's id), never an id of ours.
 - **Abuse.** Moderation is the vendor's default. A site **breaker** on the shared key (in memory, one instance): when more than
   `breaker.share` of the last `breaker.window` dispatches were refused or failed, or `breaker.refusals` safety refusals came
-  within `breaker.refusalsWithinMs`, drawing goes off for everyone for `breaker.openMs` (WARN, metric `image_breaker_open`). The
-  money fuse (`IMAGES.siteUsdPerDay`, table `image_days`) counts every reservation at `model.costMicroUsd`, one of unknown
+  within `breaker.refusalsWithinMs`, drawing goes off for everyone for `breaker.openMs` (WARN, metric `image_breaker_open`). It
+  hears a picture as made only once it decoded (an answer that cannot be decoded is the vendor's error), and is asked again just
+  before the request leaves. The money fuse (`IMAGES.siteUsdPerDay`, table `image_days`) counts every request at
+  `model.costMicroUsd` when it leaves, on the site day it leaves (a reservation that never leaves spends nothing), one of unknown
   outcome included (WARN `image_fuse_80` at 80 %).
 - **What the model is told** is material, never a sentence to post (`tools/image.ts`): the picture's number in the run and that it
   cannot see it; that the description held a locked note; that the owner's points do not cover it (in a group, nothing of the
   owner's money); the vendor's refusal with its category; that drawing is unavailable; that it was not made. **What the owner
   alone is shown** of a picture not made is the reply's `pictureNote` — in their own conversation also when the reply then says
   nothing or is stopped (a message with no text and the note, no words put in the Agent's mouth; the run ends `done` or `stopped`);
-  a reply that then fails still fails, with its 重试, and in a group a reply with no words still posts nothing (its members would
-  read an empty message). While a picture is made the run's `activity` is `image`; once the picture is stored it is `picture` (made,
+  a reply that then fails still fails, with its 重试. In a group a reply with no words posts only a picture that did not come
+  (`refused`, `unavailable`, `not_made`): its failed card alone, a fact for every reader, why for the owner alone; after a
+  description held back or points short it posts nothing (its members would read an empty message). While a picture is made the run's `activity` is `image`; once the picture is stored it is `picture` (made,
   the reply not posted yet) instead of `null`, until the reply ends or another tool's kind replaces it — the same number of frames as
   before, so nothing more is read for it (each run frame reads its audience once, `announceRun`).
 - **Later turns.** The Agent's own earlier picture is TEXT in its history, never image content:
@@ -6778,8 +6790,10 @@ pictures on, in this order:
    only, cannot see open reservations (an owner may be over-admitted by at most one quote), captures nothing, and its sweep
    deletes unlinked pictures after 60 minutes.
 Rolling back by setting `enabled` false (and restarting) is safe: nothing is dispatched or offered, and the start still reads the
-ledger once — a run lost with its picture stored posts and captures it, and reconciliation closes every other open record
-(`reserved` → `void`, `dispatched` → `unknown`, `stored` → `discarded`) and releases it. Changing the price: change `pointsMicro`
+ledger while anything is open (`records.ts` `ledgerRead`) — a run lost with its picture stored posts and captures it, and
+reconciliation closes every other open record (`reserved` → `void`, `dispatched` → `unknown`, `stored` → `discarded`) and
+releases it; the ledger is let go once nothing is open (read again after every reconciliation). `attachments:sweep` run by hand
+reads it the same way (a picture a `stored` record holds is spared), and `GET /api/usage` still lists the days' pictures. Changing the price: change `pointsMicro`
 and `priceVersion` together (each record keeps the version it was quoted at).
 
 **Pictures in chat: measuring the price.** The vendor prices by image token, so one picture's cost depends on the model, the size
