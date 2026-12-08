@@ -416,7 +416,9 @@ describe("mail is really sent", () => {
     const old = await queue("d");
     await db.query("update mail_outbox set expires_at = now() - interval '1 second' where id = $1", [old]);
     await queue("e", "verify_email", { deliver: false, perAddressHour: 1000 });
-    await sendMail(db, "verify_email", "other@example.test", "s", "b", { deliver: true, perAddressHour: 0 });
+    // A mail over the cap is no longer written (S1-2); a `capped` row from before still counts.
+    expect(await sendMail(db, "verify_email", "other@example.test", "s", "b", { deliver: true, perAddressHour: 0 })).toBe(false);
+    await db.query("insert into mail_outbox (recipient, kind, subject, body, deliver, status) values ('older@example.test', 'verify_email', 's', 'b', false, 'capped')");
     await app.mailSender.runOnce();
     const c = await mailCounts(db);
     expect(c.outboxOnly).toBe(1);
@@ -468,33 +470,46 @@ describe("a per-address cap on mail", () => {
   const counts = async (email: string, kind: string) =>
     (await db.query<{ deliver: boolean; status: string; last_error: string | null }>("select deliver, status, last_error from mail_outbox where recipient = $1 and kind = $2 order by id", [email, kind])).rows;
 
-  test("a fourth reset mail within the hour to one address is queued but never delivered, and the caller cannot tell", async () => {
+  test("a fourth reset mail within the hour to one address is not written at all (no row: a flood fills no table), and the caller cannot tell", async () => {
     const a = await signUp(app, "capped");
     const answers = [];
     for (let i = 0; i < 6; i++) answers.push(await api(app, null, "POST", "/api/auth/request-password-reset", { email: a.email }));
     const unknown = await api(app, null, "POST", "/api/auth/request-password-reset", { email: "nobody@example.test" });
     for (const r of [...answers, unknown]) expect(r).toEqual(answers[0]);
     const rows = await counts(a.email, "reset_password");
-    expect(rows).toHaveLength(6); // the same work for every request
-    expect(rows.map((r) => r.deliver)).toEqual([true, true, true, false, false, false]);
-    expect(rows.slice(3).every((r) => r.status === "capped" && !r.deliver)).toBe(true);
+    expect(rows).toHaveLength(3);
+    expect(rows.every((r) => r.deliver && r.status === "queued")).toBe(true);
     await app.mailSender.runOnce();
     expect((await db.query("select count(*)::int n from mail_outbox where kind = $1 and status = $2", ["reset_password", "sent"])).rows[0].n).toBe(3);
     // another kind and another address have their own allowance
     expect((await counts(a.email, "verify_email")).every((r) => r.deliver)).toBe(true);
+    // Once the oldest is an hour old, one more goes.
+    await db.query("update mail_outbox set created_at = now() - interval '61 minutes' where id = (select min(id) from mail_outbox where recipient = $1 and kind = 'reset_password')", [a.email]);
+    await api(app, null, "POST", "/api/auth/request-password-reset", { email: a.email });
+    await api(app, null, "POST", "/api/auth/request-password-reset", { email: a.email });
+    expect(await counts(a.email, "reset_password")).toHaveLength(4);
   });
 
-  test("twelve resets for one address at once with a cap of 3: exactly three are deliverable", async () => {
+  test("twelve resets for one address at once with a cap of 3: exactly three are written", async () => {
     const a = await signUp(app, "burst");
     const all = await Promise.all(Array.from({ length: 12 }, () => api(app, null, "POST", "/api/auth/request-password-reset", { email: a.email })));
     for (const r of all) expect(r).toEqual(all[0]);
     const rows = await counts(a.email, "reset_password");
-    expect(rows).toHaveLength(12);
+    expect(rows).toHaveLength(3);
     expect(rows.filter((r) => r.deliver)).toHaveLength(3);
-    expect(rows.filter((r) => r.status === "capped")).toHaveLength(9);
     // a capital letter in the address does not open another allowance
-    await sendMail(db, "reset_password", a.email.toUpperCase(), "s", "b", mailPolicy(app.deps.config));
-    expect((await db.query<{ deliver: boolean }>("select deliver from mail_outbox where kind = 'reset_password' order by id desc limit 1")).rows[0]!.deliver).toBe(false);
+    expect(await sendMail(db, "reset_password", a.email.toUpperCase(), "s", "b", mailPolicy(app.deps.config))).toBe(false);
+    expect(await counts(a.email, "reset_password")).toHaveLength(3);
+  });
+
+  test("a mail the cap leaves unwritten is one log line with its kind, never the address", async () => {
+    const warned: Array<[Record<string, unknown>, string]> = [];
+    const policy: MailPolicy = { deliver: true, perAddressHour: 1, log: { warn: (details, msg) => void warned.push([details, msg]) } };
+    expect(await sendMail(db, "verify_email", TO, "s", "b", policy)).toBe(true);
+    expect(warned).toEqual([]);
+    expect(await sendMail(db, "verify_email", TO, "s", "b", policy)).toBe(false);
+    expect(warned.map(([d]) => d)).toEqual([{ metric: "mail_capped", kind: "verify_email" }]);
+    expect(JSON.stringify(warned)).not.toContain(TO);
   });
 
   test("open registration of one address over and over: the cap holds, every answer is the same", async () => {
@@ -507,8 +522,7 @@ describe("a per-address cap on mail", () => {
       }
       for (const r of answers) expect(r).toEqual(answers[0]);
       const rows = await counts("again@example.test", "verify_email");
-      expect(rows).toHaveLength(5);
-      expect(rows.map((r) => r.deliver)).toEqual([true, true, true, false, false]);
+      expect(rows.map((r) => r.deliver)).toEqual([true, true, true]);
     } finally {
       await open.close();
     }

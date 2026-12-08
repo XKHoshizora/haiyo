@@ -101,7 +101,7 @@ function useAuthForm({ initial, rules: fieldRules, submit, noMail = false }) {
         setErrors({ [field]: messageFor(code, noMail) });
         setFocusRequest((n) => n + 1);
       } else {
-        setFormError(messageFor(code, noMail));
+        setFormError(messageFor(code, noMail, err));
       }
     } finally {
       if (alive.current) setBusy(false);

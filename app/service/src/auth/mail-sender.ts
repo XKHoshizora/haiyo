@@ -229,7 +229,10 @@ export interface MailDay {
   sent: number;
   failed: number;
   expired: number;
-  /** Written but over the hourly cap for their address: never delivered. */
+  /**
+   * Written but over the hourly cap for their address: never delivered. Only rows from before 2026-12-08: a mail over the cap is no
+   * longer written (auth/mailer.ts `sendMail`); it is the log's `mail_capped` line instead. Always 0 once those rows are swept.
+   */
   capped: number;
   /** Tries beyond the first, over the day's mails. */
   retries: number;

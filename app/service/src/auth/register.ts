@@ -106,7 +106,7 @@ export function registerRegistrationRoutes(
           const existing = await findAccountByEmail(client, email);
           if (existing?.verified) {
             // Never touched: its owner is told that someone tried, and nothing is created.
-            await noticeRegistrationAttempt(client, existing, config.appOrigin, mailPolicy(config));
+            await noticeRegistrationAttempt(client, existing, config.appOrigin, mailPolicy(config, app.log));
             return [];
           }
           // An unverified account proves nobody owns the address yet: the newest registration replaces it.
