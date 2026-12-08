@@ -60,17 +60,37 @@ describe("a reply ending around a picture the site has paid for", () => {
     expect(gateway.pending()).toBe(0);
   });
 
-  it("its owner's stop lands while the picture is being stored: the worker waits for the call it abandoned — the stopped reply carries the picture, charged once", async () => {
+  it("its owner's stop lands while the picture's storing transaction runs (its bytes are in the store): the worker waits for the call it abandoned — the stopped reply carries the picture, charged once", async () => {
     const { owner, agentId, conv } = await asked("ie_stop");
     draw();
-    // The picture's file is being written when the stop comes: its write waits for the test.
+    const runId = await latestRunId(db, conv);
+    // Once the picture's bytes are written, the run's row is held by the test, so that the picture's storing transaction (which locks
+    // it) is under way, waiting, when the stop comes; the test lets go once the worker has abandoned the call. (A stop that lands while
+    // the bytes are still being WRITTEN cuts the write: image-bound.test.ts.)
     const pictures = app.deps.pictures!;
     const real = pictures.blobs;
-    let open!: () => void;
-    const gate = new Promise<void>((r) => (open = r));
-    let writing!: () => void;
-    const reached = new Promise<void>((r) => (writing = r));
-    pictures.blobs = { put: async (key, body) => (writing(), await gate, real.put(key, body)), get: real.get.bind(real), delete: real.delete.bind(real) };
+    let letGo!: () => void;
+    const released = new Promise<void>((r) => (letGo = r));
+    let holding!: () => void;
+    const held = new Promise<void>((r) => (holding = r));
+    let holder: Promise<void> | undefined;
+    const isPicture = (body: unknown) => Buffer.isBuffer(body) && body.subarray(0, 4).toString("latin1") === "RIFF";
+    pictures.blobs = {
+      put: async (key, body, call) => {
+        const written = await real.put(key, body, call);
+        if (isPicture(body)) {
+          holder = db.tx(async (t) => {
+            await t.query("select 1 from agent_runs where id = $1 for update", [runId]);
+            holding();
+            await released;
+          });
+          await held;
+        }
+        return written;
+      },
+      get: real.get.bind(real),
+      delete: real.delete.bind(real),
+    };
     // The call's own signal, as the worker hands it to the port: aborted once the worker has abandoned the call.
     const port = app.agentPort;
     const tool = port.tool.bind(port);
@@ -78,16 +98,18 @@ describe("a reply ending around a picture the site has paid for", () => {
     port.tool = (run, call, s, until) => ((signal = s), tool(run, call, s, until));
     try {
       const running = app.agentWorker.runOnce();
-      await reached;
+      await held;
       // The stop route's step after its transaction (runs.ts `stopRun` kept it in the row): this process's attempt stops.
-      port.stopAsked(await latestRunId(db, conv));
+      port.stopAsked(runId);
       for (let i = 0; signal?.aborted !== true; i++) {
         if (i > 200) throw new Error("the worker never abandoned the call");
         await new Promise((r) => setTimeout(r, 10));
       }
-      open();
+      letGo();
+      await holder;
       await running;
     } finally {
+      letGo();
       pictures.blobs = real;
       delete (port as { tool?: unknown }).tool;
     }

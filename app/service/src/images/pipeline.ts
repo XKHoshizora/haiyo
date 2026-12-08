@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import { siteDay } from "../accounts/store.ts";
 import { RunNotRunning } from "../agents/runtime/port.ts";
-import { newBlobKey, type BlobStore } from "../attachments/blob.ts";
+import { blobsUntil, newBlobKey, type BlobStore } from "../attachments/blob.ts";
 import { discardBlob, holdBlob, type BlobLog } from "../attachments/pending.ts";
 import { ReencodeRefused, reencodeImage } from "../attachments/reencode.ts";
 import { nameOriginal, OriginalUnheld, type GeneratedOriginal } from "../attachments/store.ts";
@@ -32,7 +32,10 @@ import { fuseMicroUsd, quoteOf, type Quote } from "./settings.ts";
  *  6. the blob is written under the pending-blob journal (`holdBlob` → `put`) — and — under the run's locks, the run still running and
  *     not interrupted — the unlinked attachment row (uploader: the Agent, under its quota) and `stored` are written in one transaction,
  *     which releases the journal's record. If any of it fails the blob is discarded through the journal and the record closed
- *     (`unknown` when the run is gone or interrupted, `failed` otherwise);
+ *     (`unknown` when the run is gone or interrupted, `failed` otherwise). The write is cut at the tool's own deadline (the worker's
+ *     tool timer, the reply's deadline) and at the reply's abort (H1): not in the store by then, the record is `unknown` and the blob's
+ *     hold is left to the pending-blob sweep (the write may still land); once the bytes are in the store, the transaction is the
+ *     picture's whatever the reply does meanwhile;
  *  7. the vendor's bytes exactly as received (the ORIGINAL, kept for download: migration 094; its type the one the decoder read):
  *     held and written beside step 6, never in its way, waited for after `stored` no longer than the tool has left, then named on the
  *     picture's row in a transaction of its own (store.ts `nameOriginal`). Any failure of it — its hold, its write, its lateness, its
@@ -177,9 +180,13 @@ function progressOf(req: DrawRequest, now: () => Date): { options: { onProgress?
 export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn> {
   const { images } = p.config;
   const toolStarted = Date.now();
-  /** The time the tool has left at `now`: its timer's (from the call) and the reply's, each less the final words' margin. */
-  const timeLeft = (now = Date.now()) =>
-    Math.min(p.config.agentRunTimeoutMs - images.finalWordsMs - (now - toolStarted), req.until === null ? Number.POSITIVE_INFINITY : req.until - now - images.finalWordsMs);
+  /**
+   * The time to the tool's own deadline at `now`: when the worker abandons the call (its tool timer, `agentRunTimeoutMs` from the call) or
+   * the reply's tools must be done (`until`), whichever comes first.
+   */
+  const deadlineIn = (now = Date.now()) => Math.min(p.config.agentRunTimeoutMs - (now - toolStarted), req.until === null ? Number.POSITIVE_INFINITY : req.until - now);
+  /** The time the tool has left at `now`: to its own deadline, less the final words' margin. */
+  const timeLeft = (now = Date.now()) => deadlineIn(now) - images.finalWordsMs;
   if (req.signal.aborted) return { kind: "not_made" };
   // The message's record, read first without a lock (the common repeat: a second call in the same reply): its answer stands.
   const key = { agentId: req.run.agentId, conversationId: req.run.conversationId, triggerSeq: req.triggerSeq };
@@ -272,7 +279,19 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
     return end("failed", { kind: "unavailable" });
   }
   heard("ok");
+  // Aborted while it was re-encoded: nothing is written (a picture not in the store when the reply ends is not made, H1).
+  if (req.signal.aborted) return end("unknown", { kind: "not_made" });
 
+  /**
+   * The storing step's clock (H1). `deadline`: the tool's own deadline (`deadlineIn`: the worker's tool timer and the reply's) — the
+   * request was cut `finalWordsMs` before it exactly so that the storing fits, so a store that has not answered by then is not in time
+   * for this reply. `storing`: that, or the reply's own abort (its owner's stop, its time, the call's timer, the service closing) —
+   * handed to each write of the step, which the store cuts, and the picture's write is not waited for past it (`blobsUntil`). The
+   * step's clean-ups are bounded by the deadline alone.
+   */
+  const deadline = AbortSignal.timeout(Math.max(0, deadlineIn()));
+  const storing = AbortSignal.any([req.signal, deadline]);
+  const cleanup = { db: p.db, blobs: blobsUntil(p.blobs, deadline) };
   const blobKey = newBlobKey("att");
   const blobLog: BlobLog = { error: ({ outcome }, msg) => p.log.error({ outcome }, msg) };
   const failureOf = (err: unknown) => (err instanceof Error ? err.name : typeof err);
@@ -292,25 +311,37 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       return { ok: false, step: "hold", err };
     }
     try {
-      await p.blobs.put(originalKey, vendorBytes);
+      // (Handed the step's signal, which the store honours; its answer is waited for — nothing waits for it but `keepOriginal`, which
+      // waits no longer than its own clock — so its file is discarded only once the store has said it failed.)
+      await p.blobs.put(originalKey, vendorBytes, { signal: storing });
     } catch (err) {
-      await discardBlob(p, originalKey, blobLog);
+      await discardBlob(cleanup, originalKey, blobLog);
       return { ok: false, step: "write", err };
     }
     return { ok: true };
   })();
-  /** An original nobody will name: discarded once its write returns (until then — or if the process dies first — its hold is the sweep's). */
+  /**
+   * An original nobody will name: discarded once its write returns (until then — or if the process dies first — its hold is the sweep's),
+   * whenever that is: the store has just answered, and nothing waits for this.
+   */
   const dropOriginal = () => void originalWrite.then((w) => (w.ok ? discardBlob(p, originalKey, blobLog) : undefined));
   /** The picture is kept without its original: one line, the step that failed and its class (never a key, a name or a byte). */
   const keptWithout = (step: "hold" | "write" | "late" | "unheld" | "name", err?: unknown) =>
     p.log.warn({ metric: "image_original_dropped", step, ...(err === undefined ? {} : { failure: failureOf(err) }) }, "pictures: the picture is kept without its original");
 
   try {
-    await p.blobs.put(blobKey, still.data);
+    await blobsUntil(p.blobs, storing).put(blobKey, still.data);
   } catch (err) {
-    p.log.error({ failure: failureOf(err) }, "pictures: the picture could not be written to the blob store");
-    await discardBlob(p, blobKey, blobLog);
     dropOriginal();
+    if (storing.aborted) {
+      // Not in the store in time — the reply ended, or the tool's deadline passed (a store that does not answer: H1). Its outcome is not
+      // known (the write may still land), so nothing is deleted under it: its hold is the pending-blob sweep's. Not made, nothing charged;
+      // the record `unknown`, which the owner may draw again (重新生成).
+      p.log.warn({ metric: "image_store_late", by: req.signal.aborted ? "abort" : "deadline" }, "pictures: the picture was not in the blob store in time; it is not made");
+      return end("unknown", { kind: "not_made" });
+    }
+    p.log.error({ failure: failureOf(err) }, "pictures: the picture could not be written to the blob store");
+    await discardBlob(cleanup, blobKey, blobLog);
     return end("failed", { kind: "unavailable" });
   }
   let attachment: AttachmentRef | null = null;
@@ -345,7 +376,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       }
     }
     if (attachment === null) {
-      await discardBlob(p, blobKey, blobLog);
+      await discardBlob(cleanup, blobKey, blobLog);
       dropOriginal();
       return gone ? end("unknown", { kind: "not_made" }) : end("failed", { kind: "unavailable" });
     }
@@ -393,7 +424,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       );
       if (names === true) return original.size;
       keptWithout(err instanceof OriginalUnheld ? "unheld" : "name", err);
-      if (names === false) await discardBlob(p, originalKey, blobLog);
+      if (names === false) await discardBlob(cleanup, originalKey, blobLog);
       return 0;
     }
   }
