@@ -11,7 +11,7 @@ import {
 } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { gatewayCeilingMs, loadConfig, type Config } from "./config.ts";
-import { createDb, type Db } from "./db.ts";
+import { createDb, DEFAULT_ACQUIRE_TIMEOUT_MS, type Db } from "./db.ts";
 import { ANSWER_FLOOR, type AnswerFloor } from "./auth/answer-floor.ts";
 import { createAuth, createSessionEvents, registerAuthRoutes, type Auth, type SessionEvents } from "./auth/auth.ts";
 import { registerRegistrationRoutes } from "./auth/register.ts";
@@ -921,7 +921,14 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
       // nothing but the look).
       await app.realtime.pushLookChanged(agentId, await app.realtime.lookAudience(deps.db, agentId, before));
     },
+    // Who may see it changed with the look as it was (the operator disabled or enabled the Agent: review LOOK-9): whoever was served it.
+    onAccess: (agentId) => app.realtime.pushLookToOpeners([agentId]),
+    // Listening again after any time it was not: what was signalled meanwhile is lost; whoever was served a look is told what they may
+    // see now (review LOOK-10).
+    onRelisten: () => app.realtime.pushLookToOpeners(),
     log: app.log,
+    // Each wait on the database lasts no longer than any connection to it is given (review LOOK-15).
+    deadlineMs: (deps.db.pool.options as pg.PoolConfig).connectionTimeoutMillis ?? DEFAULT_ACQUIRE_TIMEOUT_MS,
   });
   await lookChanges.ready;
   app.addHook("onClose", () => lookChanges.close());

@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { formatPoints, MICRO_PER_POINT, pointsBetween } from "../accounts/store.ts";
@@ -880,12 +880,15 @@ export function registerAgentRoutes(
   const lookAnswer = z.object({ look: lookView });
 
   // The owner's upload, raw bytes up to 8 MB: made into the two clean files (`full`, `card`) before anything is stored; the next
-  // revision, shown (private while held), the description cleared. The avatar budget (10 a minute) and the Agent writes' budget. Anyone
-  // but the owner, and an id that is no Agent: 404; a deleted Agent: 409.
+  // revision, shown (private while held), the description cleared. The avatar budget (10 a minute) and the Agent writes' budget,
+  // counted before the body is read (`registerRawImagePut`'s `admit`). Anyone but the owner, and an id that is no Agent: 404; a deleted
+  // Agent: 409.
+  const lookUploadBudgets = async (req: FastifyRequest, principalId: string): Promise<void> => {
+    await writeLimit(req, principalId);
+    await avatarLimit(req, principalId);
+  };
   registerRawImagePut(app, "/api/agents/:id/look", idParams, LOOK_MAX_BYTES, lookAnswer, async (req, body) => {
     const me = await requirePrincipal(req);
-    await writeLimit(req, me.id);
-    await avatarLimit(req, me.id);
     const id = (req.params as { id: string }).id;
     const seen = await readOwnedAgent(db, me.id, id);
     if (!seen) throw notFound();
@@ -905,7 +908,7 @@ export function registerAgentRoutes(
     await app.realtime.pushLookChanged(id, before);
     if (job === "queued") app.lookWriter.wake();
     return { look: ownLook(lookViewOf(row)) };
-  });
+  }, lookUploadBudgets);
 
   // The owner takes the look away: the next revision, no files, no text (look-store.ts `dropLook`); the files held in the same
   // transaction and deleted after it. `?rev=N`: the revision the owner was shown — another picture current now (replaced elsewhere
@@ -935,10 +938,18 @@ export function registerAgentRoutes(
   // 看图重写: a new draft of the description from the current picture, under the writer's daily budget, returned and never stored (the
   // owner saves it with the form, `PATCH` `lookDescription`). 5 a minute. Refused 409 `look_draft_unavailable` with `reason`: `no_look`,
   // `no_model` (no vision model to call), `no_budget` (the day's budget is spent); a call that gave nothing usable: 502 `look_draft_failed`.
+  // `?rev=N`: the revision on the owner's screen — another picture current now is 409 `look_changed`, nothing spent (review LOOK-16);
+  // the answer says the revision it describes.
   const lookDraftLimit = perPrincipalLimit(app, 5);
   api.post(
     "/api/agents/:id/look/draft",
-    { schema: { params: idParams, querystring: empty, response: { 200: z.object({ description: z.string() }) } } },
+    {
+      schema: {
+        params: idParams,
+        querystring: z.object({ rev: z.string().regex(/^[1-9][0-9]{0,9}$/).optional() }),
+        response: { 200: z.object({ description: z.string(), revision: z.number() }) },
+      },
+    },
     async (req) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
@@ -947,13 +958,15 @@ export function registerAgentRoutes(
       if (!agent) throw notFound();
       if (agent.deleted) throw deletedError();
       const closing = new AbortController();
-      const drafting = draftLookDescription({ ...app.deps, log: req.log }, me.id, agent.id, closing.signal);
+      const expected = req.query.rev === undefined ? undefined : Number(req.query.rev);
+      const drafting = draftLookDescription({ ...app.deps, log: req.log }, me.id, agent.id, closing.signal, expected);
       drafts.set(closing, drafting.catch(() => {}));
       try {
         const drafted = await drafting;
         if ("refused" in drafted) throw new AppError(409, "look_draft_unavailable", { reason: drafted.refused });
+        if ("changed" in drafted) throw new AppError(409, "look_changed");
         if ("failed" in drafted) throw new AppError(502, "look_draft_failed");
-        return { description: drafted.text };
+        return { description: drafted.text, revision: drafted.revision };
       } finally {
         drafts.delete(closing);
       }
@@ -1003,28 +1016,35 @@ export function registerAgentRoutes(
     querystring: z.object({ rev: z.string().optional() }),
   };
   const REVISION = /^[1-9][0-9]{0,9}$/;
-  const lookFileKey = async (req: { validationError?: Error; params: { id: string; size: LookSize }; query: { rev?: string | undefined } }, viewerId: string): Promise<string> => {
-    if (req.validationError) throw notFound();
+  type LookFileRequest = { validationError?: Error; params: { id: string; size: LookSize }; query: { rev?: string | undefined } };
+  /** The Agent's id and the key of the file asked for, when `viewerId` may have it now; else null. */
+  const lookFileKey = async (req: LookFileRequest, viewerId: string): Promise<{ agentId: string; key: string } | null> => {
+    if (req.validationError) return null;
     const id = uuidParam.safeParse(req.params.id);
     const { size } = req.params;
     const rev = req.query.rev;
-    if (!id.success || rev === undefined || !REVISION.test(rev) || Number(rev) > 2_147_483_647) throw notFound();
+    if (!id.success || rev === undefined || !REVISION.test(rev) || Number(rev) > 2_147_483_647) return null;
     const key = await lookFileFor(db, { agentId: id.data, viewerId, size, revision: Number(rev), socialOn: socialOnSql(config) });
-    if (!key) throw notFound();
-    // Served: the viewer knows the Agent now, so its look's changes reach them, its deletion's 0 included (`Hub.pushLookChanged`).
-    app.realtime.noteLookOpened(id.data, viewerId);
-    return key;
+    return key ? { agentId: id.data, key } : null;
   };
+  // Served: the viewer knows the Agent now, so its look's changes reach them, its deletion's 0 included (`Hub.pushLookChanged`).
+  const served = (agentId: string, viewerId: string) => app.realtime.noteLookOpened(agentId, viewerId);
   // Declared before the GET, so Fastify does not derive a HEAD from it (that one would read the whole file).
   api.head("/api/agents/:id/look/:size", { schema: lookFileSchema, attachValidation: true }, async (req, reply) => {
     const me = await requirePrincipal(req);
-    await lookFileKey(req, me.id);
+    const file = await lookFileKey(req, me.id);
+    if (!file) throw notFound();
+    served(file.agentId, me.id);
     return reply.headers(LOOK_HEADERS).type(LOOK_MIME).send();
   });
   api.get("/api/agents/:id/look/:size", { schema: lookFileSchema, attachValidation: true }, async (req, reply) => {
     const me = await requirePrincipal(req);
-    const body = await readLookFile(app.deps.blobs, await lookFileKey(req, me.id));
-    if (!body) throw notFound();
+    const file = await lookFileKey(req, me.id);
+    const body = file && (await readLookFile(app.deps.blobs, file.key));
+    // The rule is asked again once the file is read, before a byte is sent (review LOOK-3): a block, a replacement or a removal that
+    // landed while it was read leaves the viewer nothing. (A file's key is never reused, so the same key is the same picture.)
+    if (!file || !body || (await lookFileKey(req, me.id))?.key !== file.key) throw notFound();
+    served(file.agentId, me.id);
     return reply.headers(LOOK_HEADERS).type(LOOK_MIME).send(body);
   });
 

@@ -325,7 +325,7 @@ describe("the job: one call per revision, with the card pixels and the fixed tex
     expect((await api(app, owner, "GET", `/api/agents/${agent.id}`)).json.look).toMatchObject({ job: "no_model", writer: true });
     expect((await api(app, owner, "GET", "/api/agents")).json.agents.find((a: { id: string }) => a.id === agent.id).look).toMatchObject({ writer: true });
     gateway.reply("后来才写的描述");
-    expect(await api(app, owner, "POST", `/api/agents/${agent.id}/look/draft`)).toEqual({ status: 200, json: { description: "后来才写的描述" } });
+    expect(await api(app, owner, "POST", `/api/agents/${agent.id}/look/draft`)).toEqual({ status: 200, json: { description: "后来才写的描述", revision: 2 } });
   });
 
   // Review finding 7 (2026-12-07): the current revision's card missing is a failure of that job, not a claim left running.
@@ -402,7 +402,7 @@ describe("POST /api/agents/:id/look/draft: 看图重写 drafts and changes nothi
     const before = await row(agent.id);
     gateway.reply(" 新的\n描述 ");
     const res = await api(app, owner, "POST", `/api/agents/${agent.id}/look/draft`);
-    expect(res).toEqual({ status: 200, json: { description: "新的 描述" } });
+    expect(res).toEqual({ status: 200, json: { description: "新的 描述", revision: 1 } });
     expect(gateway.calls.at(-1)!.system).toBe(lookInstruction(null));
     expect(await row(agent.id)).toEqual(before);
     expect((await days())[`${owner.id}@${today()}`]).toBe(2);
@@ -420,5 +420,21 @@ describe("POST /api/agents/:id/look/draft: 看图重写 drafts and changes nothi
     expect(await api(app, owner, "POST", `/api/agents/${bare.id}/look/draft`)).toMatchObject({ status: 409, json: { error: "look_draft_unavailable", reason: "no_look" } });
     const stranger = await signUp(app, "lw_draft_x");
     expect((await api(app, stranger, "POST", `/api/agents/${agent.id}/look/draft`)).status).toBe(404);
+  });
+
+  // Review LOOK-16: the draft names the picture on the owner's screen (`?rev=N`), compared before the budget is spent, and the answer
+  // says which picture it described — a replacement made meanwhile in another tab is never described into this box.
+  it("names the revision shown: another picture current now is 409 look_changed, with no call and nothing spent; the answer says the revision described", async () => {
+    const { owner, agent } = await withLook("lw_draft_rev");
+    gateway.reply("第一次");
+    await app.lookWriter.runOnce();
+    expect((await put(owner, agent.id, 600, 800)).json.look.revision).toBe(2);
+    const calls = gateway.calls.length;
+    const spent = (await days())[`${owner.id}@${today()}`];
+    expect(await api(app, owner, "POST", `/api/agents/${agent.id}/look/draft?rev=1`)).toEqual({ status: 409, json: { error: "look_changed" } });
+    expect([gateway.calls.length, (await days())[`${owner.id}@${today()}`]]).toEqual([calls, spent]);
+    for (const query of ["?rev=0", "?rev=two"]) expect((await api(app, owner, "POST", `/api/agents/${agent.id}/look/draft${query}`)).status).toBe(400);
+    gateway.reply("第二张的描述");
+    expect(await api(app, owner, "POST", `/api/agents/${agent.id}/look/draft?rev=2`)).toEqual({ status: 200, json: { description: "第二张的描述", revision: 2 } });
   });
 });

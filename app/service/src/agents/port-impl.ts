@@ -11,7 +11,7 @@ import { AppError } from "../errors.ts";
 import { admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
 import { placeOf, placeOfType, type Place } from "../social/place.ts";
 import type { ConversationType } from "../conversations/store.ts";
-import { reach } from "../social/reach.ts";
+import { lookSeenSql, reach, socialOnSql } from "../social/reach.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
 import { friendAdmissible, FriendShareSpent, OthersLimit, othersLimitOf, othersWanted } from "../metering/others.ts";
 import { assertCount, costMicro, isCount, maxCostMicro, type Price } from "../metering/prices.ts";
@@ -470,10 +470,10 @@ interface RunState {
   hearer_zone: string | null;
   /**
    * The Agent's look (task L3; agents/look-store.ts): its state and description, null with no picture (no row, or state `none`). Read by
-   * the begin's state read alone (`LOOK_STATE`: no statement more, no lock more), absent from every other; whether its reply is told of it
-   * is `lookHere`'s.
+   * the begin's state read alone (`lookStateSql`: no statement more, no lock more), absent from every other; whether its reply is told of it
+   * is `lookHere`'s. `readers`: every person reading the run's conversation now (its current human members) may see the look.
    */
-  look?: { state: "private" | "shown"; description: string } | null;
+  look?: { state: "private" | "shown"; description: string; readers: boolean } | null;
 }
 const RUN_STATE =
   "status, covers_seq::text, interrupted, lane, call_seqs::text[] as call_seqs, origin_seq::text as origin_seq, held_back_by is not null as marked, stop_asked, whisper_id is not null as told, triggered_by, caller_id, greets, confirms, retry_of, auto_attempt, progressed, " +
@@ -484,10 +484,16 @@ const RUN_STATE =
 /**
  * The look's column (task L3), read by the begin's state read alone (`lockRun`'s `withLook`): every other read of a run's state — its
  * end, recovery, the sweep — reads exactly what it read before, also on a schema older than 089's `agent_looks` (errands-m2-084.test.ts
- * runs recovery on 084's).
+ * runs recovery on 084's). With it, whether every person reading the run's conversation now — its current human members — may see the
+ * look (`lookSeenSql`, the rule the picture is served by): a reply is read by all of them, so a member the owner blocked, or who blocks
+ * the Agent, is never told in words what the picture would not show them (review LOOK-3). `socialOn`: the switch, as `lookSeenSql` takes it.
  */
-const LOOK_STATE =
-  ", (select jsonb_build_object('state', lk.state, 'description', lk.description) from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> 'none') as look";
+const lookStateSql = (socialOn: string): string =>
+  `, (select jsonb_build_object('state', lk.state, 'description', lk.description, 'readers', not exists (
+       select 1 from memberships lkh join principals lkp on lkp.id = lkh.principal_id and lkp.kind = 'human'
+        where lkh.conversation_id = agent_runs.conversation_id and lkh.left_seq is null
+          and not ${lookSeenSql({ look: "lk", viewer: "lkh.principal_id", socialOn })}))
+      from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> 'none') as look`;
 
 /**
  * Whether a reply is told of its Agent's look (task L3; design docs/design/2026-12-07-agent-look.md §4, with the controller's ruling of
@@ -496,7 +502,8 @@ const LOOK_STATE =
  * for is queued on a person's message alone). Never a greeting, a hello or a confirmation's reply (nobody asked anything), a told reply
  * (its owner's tell, answering no one), any errand run (its row names an errand: opening, step, answer, extension, report, end report —
  * whose own plans never read it either), an Agent↔Agent chat, nor a group reply only Agents called. A `private` look (a held Agent's
- * upload) is its owner's alone: their own conversation only. Nothing of another Agent's look is ever read.
+ * upload) is its owner's alone: their own conversation only. Nor when a person reading the conversation may not see the look
+ * (`readers`: a group member blocked either way; review LOOK-3). Nothing of another Agent's look is ever read.
  */
 function lookHere(
   state: Pick<RunState, "look" | "errand_id" | "greets" | "confirms" | "told" | "triggered_by">,
@@ -504,7 +511,7 @@ function lookHere(
   told: boolean,
   other: "human" | "agent" | null,
 ): boolean {
-  if (state.look == null || state.errand_id !== null || state.greets || state.confirms || state.told || told) return false;
+  if (state.look == null || !state.look.readers || state.errand_id !== null || state.greets || state.confirms || state.told || told) return false;
   if (place === "own") return true;
   if (state.look.state !== "shown") return false;
   return place === "group" ? state.triggered_by === "human" : other === "human";
@@ -1762,7 +1769,10 @@ export class DbAgentPort implements AgentPort {
     await this.lockThread(t, run);
     const errand = await this.errandOf(t, run);
     // (An external run, `queued`: its row's identity read with it, for `ticketIsRow`. An in-site run's statement is as it always was.)
-    const state = await t.query<RunState & Partial<RunIdentity>>(`select ${RUN_STATE}${withLook ? LOOK_STATE : ""}${open === "queued" ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`, [run.id]);
+    const state = await t.query<RunState & Partial<RunIdentity>>(
+      `select ${RUN_STATE}${withLook ? lookStateSql(socialOnSql(this.deps.config)) : ""}${open === "queued" ? RUN_IDENTITY : ""} from agent_runs where id = $1 for update`,
+      [run.id],
+    );
     // Ended elsewhere meanwhile (another instance's recovery, or the stale-run sweep): nothing more of it is done here. (An external
     // run's plan, `planRun`, locks it `queued`: the worker never claims it.)
     if (state.rows[0]?.status !== open) throw new RunNotRunning(run.id, state.rows[0]?.status ?? null);
@@ -1996,7 +2006,7 @@ export class DbAgentPort implements AgentPort {
     // This attempt's flags (`claimNext` started them): a later attempt of the same run has flags of its own.
     const mine = this.flagsOf(run.id);
     const opened = await db.tx(async (t) => {
-      // (The begin's read alone carries the look: `LOOK_STATE`.)
+      // (The begin's read alone carries the look: `lookStateSql`.)
       const { agent, state, errand } = await this.lockRun(t, run, "running", undefined, true);
       return this.planIn(t, run, agent, state, errand, now, this.siteModel);
     });

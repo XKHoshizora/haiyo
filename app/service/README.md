@@ -1651,7 +1651,8 @@ one-to-one chat with it, and in a group when it answers at least one person's ca
 queued on a person's message alone). Never a greeting, a hello, a confirmation's reply or a told reply (`告诉他们`), no errand
 run (opening, step, Y's answer, extension, interim, final or late report, Y's end report — to an Agent or to a person), no
 Agent↔Agent chat, no group reply only Agents called, and nothing anyone is shown of another Agent: a roster carries names and
-intros only. Elsewhere than its owner's own conversation a `private` look is never told. The passage is a paragraph right
+intros only. Elsewhere than its owner's own conversation a `private` look is never told, nor is any look while a person reading the
+conversation (a current member) may not see it — a group member blocked either way reads the reply too. The passage is a paragraph right
 after the persona: `LOOK_BEFORE`, the description, `LOOK_AFTER` (or `LOOK_NO_TEXT` alone while there is a picture and no
 text). The chat model never receives the picture. With no look, and in every run it is not told to, the system text is
 byte-identical to what it was. Cost, honestly (the service's estimate, one token per CJK character and per 3 Latin
@@ -1662,8 +1663,9 @@ the persona does.
 
 #### `PUT /api/agents/:id/look`
 
-*Session: required.* The raw picture as the body (any `image/*` or `application/octet-stream` Content-Type; the declared
-type is ignored), at most 8 MB. Counts against the avatar budget (10 a minute) and the 30 Agent writes. → 200 `{"look":
+*Session: required.* The raw picture as the body (any `image/*` or `application/octet-stream` Content-Type, with or without
+parameters; the declared type is ignored), at most 8 MB; an animated PNG or GIF is stored as its first frame. Counts against the
+avatar budget (10 a minute) and the 30 Agent writes, before the body is read (a 429 does not wait for it). → 200 `{"look":
 Look}` (the Agent's `look`: the next revision, `shown` — `private` while an operator's hold stands —, no description);
 400 `invalid_request` unless the bytes are a PNG, JPEG, WebP or GIF that decodes; 400 `image_too_large` over 40
 megapixels; 413 over 8 MB; 415 for another Content-Type; 409 `agent_deleted`; 404 `not_found` unless yours. The previous
@@ -1674,11 +1676,13 @@ when the site has no vision model to call).
 
 #### `POST /api/agents/:id/look/draft`
 
-*Session: required.* Body: none. 看图重写: one call of the writer for the current picture, under its daily budget; the
-draft is returned and nothing is stored (the owner saves it with `PATCH /api/agents/:id` `lookDescription`). 5 a minute,
-and the 30 Agent writes. → 200 `{"description": string}`; 409 `look_draft_unavailable` with `reason`: `no_look` (no
-picture), `no_model` (no vision model to call), `no_budget` (the day's budget is spent, yours or the site's); 502
-`look_draft_failed` (the call gave nothing usable); 409 `agent_deleted`; 404 `not_found` unless yours.
+*Session: required.* Body: none. `?rev=N`, optional: the revision on your screen. 看图重写: one call of the writer for the
+current picture, under its daily budget; the draft is returned and nothing is stored (the owner saves it with `PATCH
+/api/agents/:id` `lookDescription`). 5 a minute, and the 30 Agent writes. → 200 `{"description": string, "revision": number}`
+(the revision described); 409 `look_changed` when `rev` names another revision than the current picture (replaced since, in
+another tab: no call, nothing spent); 409 `look_draft_unavailable` with `reason`: `no_look` (no picture), `no_model` (no vision
+model to call), `no_budget` (the day's budget is spent, yours or the site's); 502 `look_draft_failed` (the call gave nothing
+usable); 400 `invalid_request` for a `rev` that is no positive whole number; 409 `agent_deleted`; 404 `not_found` unless yours.
 
 #### `DELETE /api/agents/:id/look`
 
@@ -1698,7 +1702,8 @@ shares a conversation with the Agent now or to whom it is discoverable, with no 
 current one (replaced, removed, hidden), an Agent without a look, a look you may not see (a `private` one, a disabled Agent's, a
 blocked side's), no such Agent. One open report per reporter, Agent and revision: reporting the same revision again while the first
 waits for the operator adds no row and answers with that report's `id` (its note stays the first one); a new revision is a new
-report. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`; 400 `invalid_request` for a malformed body. Counter `look_reported`
+report. A report made while a takedown, replacement or removal of that look is under way waits for it, and is then 404 when the
+revision is gone. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`; 400 `invalid_request` for a malformed body. Counter `look_reported`
 (never the note). The row is in `look_reports`.
 
 The operator works on the command line (it reads the database directly, as `reports:list` does):
@@ -1706,7 +1711,7 @@ The operator works on the command line (it reads the database directly, as `repo
   look's revision and state now, the reporter's id prefix, the reported picture's file (its `full` key, while it is still the current
   picture; `-` once it is not), the outcome (`open`, `hidden`, `superseded`) and, last, the reporter's note as one quoted field. The
   note and the file are for the operator's eyes; no conversation is shown, and no log line carries either.
-- `look:list --held`: the Agents held by a takedown, with the look's revision and state.
+- `look:list --held`: the Agents held by a takedown, with the look's revision and state (a deleted Agent is not listed).
 - `look:save <report id prefix> <dir>`: writes the reported picture (`full`, WebP) to `<dir>/look-<report>-r<revision>.webp`, never
   over a file already there; refused once that revision is no longer the current picture (there is nothing of it left).
 - `look:save --held <full handle> <dir>`: writes the held Agent's current `private` picture (`full`, WebP) — what `look:release` would
@@ -1717,15 +1722,20 @@ The operator works on the command line (it reads the database directly, as `repo
   revision moves on with no picture, and the Agent is **held**: its later uploads are `private` (its owner alone sees them; the owner's
   `look.held` is true) until released; every open report of that revision is closed `hidden`. No longer the current picture (the owner
   replaced or removed it since): nothing changes and nothing is held — a replacement survives — and the open reports of that revision
-  are closed `superseded`.
-- `look:release <full handle>`: lifts the hold; a `private` picture uploaded meanwhile is shown now.
+  are closed `superseded`. Two takedowns of one revision at once: one hides it, the other finds its report closed.
+- `look:release <full handle> <revision>`: lifts the hold; a `private` picture uploaded meanwhile is shown now. `<revision>` is the
+  look's revision you reviewed (`look:list --held`, `look:save --held`): when another one is current now (uploaded since), it is
+  refused, names the current one, and nothing changes — a picture is never shown unseen.
 
 The command line is another process, so the service hears of a takedown or a release through the database (`pg_notify` on
 `agent_look_changed`, sent in the change's transaction; the service listens on one connection of its own and listens again 5 seconds
-after losing it) and pushes as for the owner's own changes: `agent` to the owner's tabs, and `principal` with the revision each one
+after losing it; each wait on that connection — connecting, its LISTEN, its end at shutdown — lasts at most `DB_ACQUIRE_TIMEOUT_MS`,
+after which it is closed) and pushes as for the owner's own changes: `agent` to the owner's tabs, and `principal` with the revision each one
 may see now to whoever knows the Agent and whose view changed (0 after a takedown: an open viewer closes). The signal carries the
-Agent's id and the look's state and revision before the change (what each one could see then), nothing else. A change made while the service was not listening
-is learnt at the next sync.
+Agent's id and the look's state and revision before the change (what each one could see then), nothing else; `<id>:access`
+(`signalLookAccess`) says who may see it changed with the look as it was, and whoever was served it while connected is told the
+revision they may see now. A change made while the service was not listening is made up for once it listens again: whoever was
+served a look while connected is told the revision they may see now (0: an open viewer closes); everyone else learns it at the next sync.
 
 #### `HEAD /api/agents/:id/look/:size`
 
@@ -1737,7 +1747,8 @@ is learnt at the next sync.
 `?rev=N` the revision you were told (`lookRevision`). → 200 the file, `image/webp`, `Cache-Control: private, no-store`,
 `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`. 404 `not_found` for
 everything else alike: another revision (a replaced or removed picture is never served again), no `rev`, a size that is
-neither, an Agent without a look, a look you may not see.
+neither, an Agent without a look, a look you may not see. The rule is asked again once the file is read, before it is sent: a
+block, a replacement or a removal that lands meanwhile leaves nothing sent (404).
 
 ### Persona proposals
 

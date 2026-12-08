@@ -24,7 +24,7 @@ const USAGE =
   "credits:grant --handle <h> --points <n> [--note <text>] | credits:show --handle <h> | tier:set --handle <h> --tier <name> | models:list | memory:stats [--days <n>] | accounting:fresh-day (once, the day SITE_TIMEZONE changes) | " +
   "demo:seed --email <address> [--handle <h>] [--name <text>] (password from DEMO_PASSWORD or asked) | " +
   "agent:disable <full handle> | agent:enable <full handle> | reports:list [--open] | reports:close <id prefix> --outcome disabled|dismissed (disabled also disables the Agent, as agent:disable) | " +
-  "look:list [--open|--held] | look:save <report id prefix> <dir> (the reported picture, while it is the current one) | look:save --held <full handle> <dir> (the held Agent's current private picture: what look:release would show) | look:hide <report id prefix> (that revision only; later uploads private until released) | look:release <full handle> | " +
+  "look:list [--open|--held] | look:save <report id prefix> <dir> (the reported picture, while it is the current one) | look:save --held <full handle> <dir> (the held Agent's current private picture: what look:release would show) | look:hide <report id prefix> (that revision only; later uploads private until released) | look:release <full handle> <revision> (the revision you reviewed) | " +
   "operator:bootstrap --email <address> [--name <text>] (only when no operator exists) | operator:recover --email <the owner's address> (the sole owner who lost everything) | " +
   "ceiling:set --role owner|support|moderator|finance|readonly --points <n> | --none (the most that role may issue in a UTC day, from today; --none: it cannot grant)";
 
@@ -453,14 +453,19 @@ if (command === "migrate") {
     await db.close();
   }
 } else if (command === "look:release") {
-  // By the Agent's full handle, as agent:enable.
-  const handle = args[0];
+  // By the Agent's full handle, as agent:enable, and the look's revision the operator reviewed (look:list --held, look:save --held):
+  // a picture uploaded since then is not shown unseen.
+  const [handle, revision] = args;
   if (handle === undefined || handle.startsWith("--")) throw new Error("look:release needs the Agent's full handle (<owner>.<name>)");
+  if (revision === undefined || !/^[1-9][0-9]{0,9}$/.test(revision)) throw new Error("look:release needs the look's revision you reviewed (look:list --held shows it)");
   const { releaseLook } = await import("./agents/look-moderation.ts");
   const db = createDb(databaseUrl());
   try {
-    const r = await releaseLook(db, handle);
+    const r = await releaseLook(db, handle, Number(revision));
     if (r === null) throw new Error(`no such Agent: ${handle}`);
+    if ("refused" in r) {
+      throw new Error(`that Agent's look is at revision ${r.current} now, not ${revision}: look at it first (look:save --held ${handle} <dir>), then look:release ${handle} ${r.current}`);
+    }
     console.log(
       !r.wasHeld ? `agent ${r.agentId.slice(0, 8)} was not held; nothing changed`
       : r.shown ? `released agent ${r.agentId.slice(0, 8)}: later uploads are shown; its current picture is shown now`
