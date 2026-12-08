@@ -3,6 +3,7 @@ import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
 import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.ts";
+import { clearOperators } from "./helpers/operators.ts";
 
 /**
  * Migration 115 (the back office's money, docs/design/2026-12-07-admin-foundation.md §2d, §2g): a factor proof names the one command it
@@ -34,17 +35,27 @@ describe("115: the back office's money", () => {
     expect(removes).toMatch(/must be undone before 114/);
   });
 
-  it("Down drops what Up added; Up again puts it back", async () => {
+  it("Down forgets every pending proof (the code before it would spend one by its operation id alone) and drops what Up added; Up again puts it back", async () => {
     try {
       await undoAfter(url, NAME);
+      await clearOperators(db);
+      await db.query(`insert into operator_auth."user" (id, name, email, "emailVerified") values ('m115_login', 'm115', 'm115@example.test', true)`);
+      await db.query(`insert into operator_auth.session (id, "expiresAt", token, "updatedAt", "userId") values ('m115_session', now() + interval '1 hour', 'm115_token', now(), 'm115_login')`);
+      const operator = (await db.query<{ id: string }>("insert into operators (login_id, name, role) values ('m115_login', 'm115', 'owner') returning id")).rows[0]!.id;
+      await db.query(
+        "insert into operator_sessions (session_id, operator_id, login_at, activity_at, factor_at, proof_operation_id, proof_hash, enrolment_only) values ('m115_session', $1, now(), now(), now(), gen_random_uuid(), $2, false)",
+        [operator, "a".repeat(64)],
+      );
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe(BEFORE);
       expect(await column("operator_sessions", "proof_hash")).toBe(false);
       expect(await constraint("operator_sessions_proof_whole")).toBe(false);
+      expect((await db.query("select proof_operation_id, factor_at is not null as factor from operator_sessions where session_id = 'm115_session'")).rows).toEqual([{ proof_operation_id: null, factor: true }]);
       await runMigrations(url, { quiet: true });
       expect(await column("operator_sessions", "proof_hash")).toBe(true);
     } finally {
       await runMigrations(url, { quiet: true });
+      await clearOperators(db);
     }
     expect(await last()).toBe(lastMigration());
   }, 120_000);
