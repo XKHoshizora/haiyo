@@ -11,7 +11,7 @@ import type { Role } from "./permissions.ts";
  * - the original login: 12 hours (`OPERATOR_SESSION_SECONDS`), kept across every replacement of the session;
  * - the last deliberate activity: 30 minutes (`IDLE_SECONDS`); a request marked `BACKGROUND_HEADER` does not count;
  * - the last factor proof: a `money` or `stops-someone` command needs one made for its operation id and exactly that command as asked
- *   (migration 113's `proof_hash`) within 5 minutes (`PROOF_SECONDS`), used once (`consumeProof`); a command never renews it.
+ *   (migration 115's `proof_hash`) within 5 minutes (`PROOF_SECONDS`), used once (`consumeProof`); a command never renews it.
  * A session whose row says `enrolment_only` (a password alone, or a backup code) may only finish enrolment.
  */
 

@@ -29,7 +29,7 @@ export interface CommandContext {
   config: Config;
   /** Mail goes to `mail_outbox` on `t` (`sendMail`) under this policy. */
   mailPolicy: MailPolicy;
-  /** The id of this command's audit row, taken now, before the row is written (a ledger entry names it: migration 113). */
+  /** The id of this command's audit row, taken now, before the row is written (a ledger entry names it: migration 116). */
   auditId(): Promise<string>;
   /** In-process work to do after the transaction commits (a notice, a socket): never mail, which goes to `mail_outbox` on `t`. */
   afterCommit(fn: () => void | Promise<void>): void;

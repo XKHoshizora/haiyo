@@ -419,7 +419,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
   `x-admin-background` (the admin app's own refreshes) does not count; the last factor proof: a dangerous command needs a
   password + code sign-in made for it within 5 minutes, used once (`consumeProof`, for the dispatcher, A3). A proof is
   for ONE command as asked: its operation id and the SHA-256 of the command's name, input, reason and case as the
-  request carries them (`proofHash`, canonical JSON; migration 113's `proof_hash`). The same operation id with another
+  request carries them (`proofHash`, canonical JSON; migration 115's `proof_hash`). The same operation id with another
   amount, person, reason or command finds no proof — also after a refusal rolled the operation's binding back.
   A proof is a fresh sign-in inside the dialog: it replaces the session and voids the old one.
 - **Recovery**: lost phone, above. The sole owner who lost everything: `operator:recover --email`, with the database owner
@@ -468,7 +468,7 @@ come from the session, never from the request.
   checkpoint waits for every transaction that has written an audit row and not yet committed (one advisory lock, shared by
   writers and taken before a row's time is), so no row of a closed day commits behind it.
 - **Reconciliation** (with each checkpoint, and `GET /api/admin/reconciliation`): manual ledger entries (grant, adjust,
-  reverse) after the cut-over (migration 114) that no `ok` audit row names (`ledgerWithoutAudit`: one made outside the
+  reverse) after the cut-over (migration 116) that no `ok` audit row names (`ledgerWithoutAudit`: one made outside the
   dispatcher — the old CLI's `credits:grant` until C1 — is listed), audit money events naming a ledger entry that does not
   exist, accounts whose balance differs from their ledger, audit rows whose hash does not recompute, receipts without
   their `ok` audit row.
@@ -838,18 +838,18 @@ checkpoint, receipt and security-log row is then gone for good:
 `node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
 before 091.
 
-**Migration 113 (the back office's money: `113_admin_money.sql`).** It adds `operator_sessions.proof_hash`: a factor proof
+**Migration 115 (the back office's money: `115_admin_money.sql`).** It adds `operator_sessions.proof_hash`: a factor proof
 names the one command it is for (whole with `proof_operation_id`, or both absent; a proof pending at the deploy is
 forgotten and made again). Its Down drops the column — proofs not yet used are forgotten; no person's row changes
-(`tests/migration-113-admin-money.test.ts`). It must be undone before 112.
+(`tests/migration-115-admin-money.test.ts`). It must be undone before 114.
 
-**Migration 114 (the back office's ledger: `114_admin_ledger.sql`).** The ledger's part of the design's "migration N+1":
+**Migration 116 (the back office's ledger: `116_admin_ledger.sql`).** The ledger's part of the design's "migration N+1":
 `balance_ledger.audit_id` (a manual entry's audit row; no foreign key — the reconciliation checks the pair) and `reverses_id` (unique: 撤销这笔 once), the
 reason `reverse`; `admin_ledger_cutover` (the last entry before it: where the reconciliation starts looking);
 `operator_link_requests` (pending personal-account links); and a GIN index on `admin_audit.target_ids` (the person page's
 操作记录). Its Down turns every reversal entry into an `adjust` of the same amount — no balance changes; which entry it
-reversed stays in its audit row — and drops the rest (`tests/migration-114-admin-ledger.test.ts`). It must be undone
-before 113.
+reversed stays in its audit row — and drops the rest (`tests/migration-116-admin-ledger.test.ts`). It must be undone
+before 115.
 
 **Migration 097 (a person card has one life: `097_person_card_one_life.sql`; docs/design/2026-12-08-person-card-one-life.md
 §8).** It comes after 093–096 of the lanes that merge before it. **Deploy it with the instance and its workers stopped**: it

@@ -206,7 +206,7 @@ export interface AuditTabRow {
   fields: Record<string, unknown>;
 }
 
-/** The audit rows naming person `id` (`principal:<id>` among the target ids: migration 113's index), newest first. */
+/** The audit rows naming person `id` (`principal:<id>` among the target ids: migration 116's index), newest first. */
 export async function personAudit(t: Tx, id: string, o: { before: string | null; limit: number }): Promise<Page<AuditTabRow>> {
   const { rows } = await t.query<{ id: string; at: Date; command: string; outcome: string; operator: string | null; reason_category: string | null; case_ref: string | null; fields: Record<string, unknown> }>(
     `select a.id::text as id, a.at, a.command, a.outcome, o.name as operator, a.reason_category, a.case_ref, a.fields

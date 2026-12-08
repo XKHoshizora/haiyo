@@ -184,7 +184,7 @@ describe("reconciliation (daily on the sweep timer, and on demand)", () => {
     expect(found.auditWithoutLedger).toEqual([orphan.id]);
     expect(found.balanceMismatch).toEqual([{ principalId: person.id, balanceMicro: "6000001", ledgerMicro: "6000000" }]);
     expect(found.hashMismatch).toEqual([tampered.id]);
-    // Manual ledger entries after the cut-over without their ok audit row (migration 113).
+    // Manual ledger entries after the cut-over without their ok audit row (migration 116).
     expect(found.ledgerWithoutAudit).toEqual([unaudited]);
   });
 

@@ -196,7 +196,7 @@ export async function sweepSecurityLog(q: Queryable): Promise<number> {
 
 export interface Reconciliation {
   /**
-   * Manual ledger entries (grant, adjust, reverse) after the cut-over (migration 113's `admin_ledger_cutover`) whose `ok` audit row does
+   * Manual ledger entries (grant, adjust, reverse) after the cut-over (migration 116's `admin_ledger_cutover`) whose `ok` audit row does
    * not name them (`fields.ledgerId`): no audit id — one made outside the dispatcher —, or one naming another row.
    */
   ledgerWithoutAudit: string[];
@@ -220,7 +220,7 @@ const FINDINGS_LISTED = 100;
 export async function reconcile(q: Queryable): Promise<Reconciliation> {
   const ledgerWithoutAudit = (
     await q.query<{ id: string }>(
-      // (No cut-over row — never so after migration 113, unless someone deleted it — checks every manual entry: the stricter reading.)
+      // (No cut-over row — never so after migration 116, unless someone deleted it — checks every manual entry: the stricter reading.)
       `select l.id::text as id from balance_ledger l
         where l.id > coalesce((select ledger_id from admin_ledger_cutover), 0) and l.reason in ('grant', 'adjust', 'reverse')
           and not exists (select 1 from admin_audit a where a.id = l.audit_id and a.outcome = 'ok' and a.fields->>'ledgerId' = l.id::text)

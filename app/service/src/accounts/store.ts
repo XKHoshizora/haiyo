@@ -118,7 +118,7 @@ export async function lockAccount(t: Tx, ownerId: string): Promise<{ tier: strin
 /** A ledger reason: a grant, an adjustment (a negative one is a take-back), usage, or the exact reversal of a manual entry (撤销这笔). */
 export type LedgerReason = "grant" | "adjust" | "usage" | "reverse";
 
-/** A manual entry's link to the back office (migration 113): the audit row of the command that made it, and the entry it reverses. */
+/** A manual entry's link to the back office (migration 116): the audit row of the command that made it, and the entry it reverses. */
 export interface LedgerAudit {
   auditId: string;
   reversesId?: string | null;

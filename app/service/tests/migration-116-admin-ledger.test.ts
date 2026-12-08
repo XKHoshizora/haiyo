@@ -7,7 +7,7 @@ import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.
 import { makePerson } from "./helpers/operators.ts";
 
 /**
- * Migration 114 (the back office's money commands, docs/design/2026-12-07-admin-foundation.md §2e, §2g, §4.1 — the ledger's part of
+ * Migration 116 (the back office's money commands, docs/design/2026-12-07-admin-foundation.md §2e, §2g, §4.1 — the ledger's part of
  * "N+1"): the ledger's manual entries name their audit row (`audit_id`; the reconciliation checks the pair) and 撤销这笔 is one `reverse` entry per
  * reversed entry (`reverses_id`, unique); the reconciliation's cut-over; the personal-account link's requests; the audit's index by
  * target (the person page's 操作记录). Its Down turns a reversal into an `adjust` of the same amount (every balance stays). Through the
@@ -16,7 +16,7 @@ import { makePerson } from "./helpers/operators.ts";
 const { db } = useApp({ agentWorker: false });
 const url = testDatabaseUrl();
 const sure = { quiet: true, confirmed: true } as const;
-const NAME = "114_admin_ledger";
+const NAME = "116_admin_ledger";
 const BEFORE = migrationBefore(NAME);
 
 afterAll(async () => {
@@ -42,13 +42,13 @@ async function auditedGrant(owner: string, micro: number): Promise<{ entry: stri
   });
 }
 
-describe("114: the ledger's manual entries", () => {
+describe("116: the ledger's manual entries", () => {
   it("is applied (the last migration or under later ones): a reversal names its entry and an audit row, once; an audit id naming no row is the reconciliation's finding; its Down is declared", async () => {
     expect(await last()).toBe(lastMigration());
     for (const c of ["audit_id", "reverses_id"]) expect(await column("balance_ledger", c)).toBe(true);
     expect(await column("operator_link_requests", "token_hash")).toBe(true);
     expect((await db.query("select 1 from pg_indexes where indexname = 'admin_audit_targets'")).rowCount).toBe(1);
-    const owner = await person("m114_shape");
+    const owner = await person("m116_shape");
     await expect(db.query("insert into balance_ledger (owner_id, delta_micro, reason, audit_id) values ($1, -1, 'reverse', 1)", [owner])).rejects.toThrow(/balance_ledger_reverse_whole/);
     const stray = (await db.query<{ id: string }>("insert into balance_ledger (owner_id, delta_micro, reason, audit_id) values ($1, 1, 'grant', 999999999) returning id::text as id", [owner])).rows[0]!.id;
     expect((await reconcile(db)).ledgerWithoutAudit).toEqual([stray]);
@@ -61,13 +61,13 @@ describe("114: the ledger's manual entries", () => {
     const removes = DOWN_REMOVES[NAME] ?? "";
     expect(removes).toMatch(/adjust entry of the same amount/);
     expect(removes).toMatch(/operator_link_requests/);
-    expect(removes).toMatch(/must be undone before 113/);
+    expect(removes).toMatch(/must be undone before 115/);
   });
 
   it("Down turns a reversal into an adjust of the same amount and drops the rest; Up again puts it back with the cut-over at the last entry", async () => {
     try {
       await undoAfter(url, NAME);
-      const owner = await person("m114_down");
+      const owner = await person("m116_down");
       const g = await auditedGrant(owner, 5);
       await db.query("insert into balance_ledger (owner_id, delta_micro, reason, audit_id, reverses_id) values ($1, -3, 'reverse', $2, $3)", [owner, g.audit, g.entry]);
       await undoMigration(url, NAME, sure);
