@@ -47,6 +47,7 @@ npm run models:list                                 # the site models: id, label
 npm run demo:seed -- --email <address> [--handle <h>] [--name <text>]   # the App Review account, made or put back; asks for its password (Demo account, below)
 npx tsx src/cli.ts operator:bootstrap --email <address> [--name <text>]   # the back office's first owner, once (only when no operator exists); mails a setup link (Back office, below)
 npx tsx src/cli.ts operator:recover --email <the owner's address>        # the sole owner who lost password, phone and backup codes: sessions end, factors and password void, a new setup link
+npx tsx src/cli.ts ceiling:set --role <role> --points <n> | --none        # the most points that back-office role may issue in a UTC day, from today on (--none: it cannot grant); audited (Back office, The ceiling)
 npm run catalog:update [-- <models.json> <api.json>] # downloads models.dev (or reads saved copies) into src/providers/model-catalog.json; commit it (CI does it daily once its trigger is on master: Model providers, The daily catalogue update)
 ```
 
@@ -63,7 +64,7 @@ npm run inbox:list:prod -- [--to <email>]
 npm run attachments:sweep:prod -- [--older-than <min>]
 npm run credits:grant:prod -- --handle <h> --points <n> [--note <text>]   # likewise credits:show:prod, tier:set:prod, models:list:prod
 npm run demo:seed:prod -- --email <address>      # asks for the password, not shown (Demo account, below)
-node dist/cli.js operator:bootstrap --email <address>   # likewise operator:recover (Back office); maintenance, with the database owner credential
+node dist/cli.js operator:bootstrap --email <address>   # likewise operator:recover and ceiling:set (Back office); maintenance, with the database owner credential
 ```
 
 Deploy `dist/`, `migrations/`, `package.json` and `package-lock.json` together: the build looks for
@@ -497,7 +498,8 @@ operator's confirmed personal-account link, and takes `{principalId, …}` of a 
   to the ceiling. One `reverse` entry naming the reversed one (unique).
 - **The ceiling** (`role_day_ceilings`): one row per role and UTC day; every points-adding manual entry is charged to it in
   the command's transaction; a reversal of a grant or a role change never refills it. Its number is set by maintenance
-  (`setCeiling`: no role sets its own, §2d) and holds from that day on; none means the role cannot grant.
+  (`ceiling:set --role <role> --points <n> | --none` with the database owner credential, calling `setCeiling`, one audit row
+  `ceiling.set` printed as its witness: no role sets its own, §2d) and holds from that day on; none means the role cannot grant.
 - **The personal-account link**: `operator.linkAccount` `{principalId}` mails a one-time link (one hour, kind
   `operator_setup`) to that person's verified address (`no_verified_address`, `already_linked`, `link_mail_not_queued`);
   `operator.confirmLink` `{token}` — sent by the admin app's page at `/link-account?token=` in the operator's signed-in

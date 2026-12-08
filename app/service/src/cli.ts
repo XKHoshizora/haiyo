@@ -25,7 +25,8 @@ const USAGE =
   "demo:seed --email <address> [--handle <h>] [--name <text>] (password from DEMO_PASSWORD or asked) | " +
   "agent:disable <full handle> | agent:enable <full handle> | reports:list [--open] | reports:close <id prefix> --outcome disabled|dismissed (disabled also disables the Agent, as agent:disable) | " +
   "look:list [--open|--held] | look:save <report id prefix> <dir> (the reported picture, while it is the current one) | look:save --held <full handle> <dir> (the held Agent's current private picture: what look:release would show) | look:hide <report id prefix> (that revision only; later uploads private until released) | look:release <full handle> | " +
-  "operator:bootstrap --email <address> [--name <text>] (only when no operator exists) | operator:recover --email <the owner's address> (the sole owner who lost everything)";
+  "operator:bootstrap --email <address> [--name <text>] (only when no operator exists) | operator:recover --email <the owner's address> (the sole owner who lost everything) | " +
+  "ceiling:set --role owner|support|moderator|finance|readonly --points <n> | --none (the most that role may issue in a UTC day, from today; --none: it cannot grant)";
 
 function databaseUrl(): string {
   const url = process.env.DATABASE_URL;
@@ -520,6 +521,32 @@ if (command === "migrate") {
     process.exitCode = 1;
   } finally {
     await op.close();
+    await db.close();
+  }
+} else if (command === "ceiling:set") {
+  // The back office's ceiling per role and UTC day (docs/design/2026-12-07-admin-foundation.md §2g): maintenance, with the database owner
+  // credential — no role sets its own number (§2d), so it is not a dispatcher command. From today on; what today issued stays counted.
+  const { ROLES } = await import("./admin/permissions.ts");
+  const role = requiredFlag(args, "--role");
+  if (!(ROLES as readonly string[]).includes(role)) throw new Error(`--role must be one of: ${ROLES.join(", ")}`);
+  const none = args.includes("--none");
+  const points = flag(args, "--points");
+  if (none === (points !== undefined)) throw new Error("give either --points <n> (the most that role may issue in a UTC day) or --none (it cannot grant)");
+  let micro: bigint | null = null;
+  if (points !== undefined) {
+    const parsed = parsePoints(points);
+    if (parsed === null || parsed < 0n) throw new Error("--points must be 0 or more, a decimal number with at most 6 fraction digits");
+    micro = parsed;
+  }
+  const { setCeiling } = await import("./admin/ceilings.ts");
+  const { witness } = await import("./admin/audit.ts");
+  const db = createDb(databaseUrl());
+  try {
+    const r = await setCeiling(db, role as (typeof ROLES)[number], micro);
+    // The audit row's outside witness (§2e), as operator:bootstrap prints it.
+    witness({ info: (details: Record<string, unknown>) => console.log(JSON.stringify(details)) }, r.audit);
+    console.log(`${role}: ${micro === null ? "cannot grant" : `at most ${formatPoints(micro)} points a UTC day`}, from ${r.day} on (actor: maintenance)`);
+  } finally {
     await db.close();
   }
 } else if (command === "memory:stats") {

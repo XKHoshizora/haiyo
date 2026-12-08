@@ -1,9 +1,14 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { beforeEach, describe, expect, it } from "vitest";
 import { applyLedger, lockAccount } from "../src/accounts/store.ts";
 import { reconcile } from "../src/admin/audit.ts";
 import { ceilingToday, setCeiling } from "../src/admin/ceilings.ts";
 import { ROLES } from "../src/admin/permissions.ts";
+import { testDatabaseUrl } from "./helpers/env.ts";
 import { useApp } from "./helpers/harness.ts";
 import { ADMIN_ENV, ADMIN_ORIGIN, Browser, OWNER_EMAIL, OWNER_PASSWORD, clearOperators, enrolledOwner, makePerson, type Owner, type Person, type ProofFor } from "./helpers/operators.ts";
 import { totpCode } from "./helpers/totp.ts";
@@ -394,6 +399,42 @@ describe("the ceiling per role and UTC day", () => {
     expect(rows.at(-1)).toEqual({ actor: "maintenance", command: "ceiling.set", target_ids: ["role:owner"], fields: { ceilingMicro: null, day: set.day } });
     expect(rows[0]).toMatchObject({ fields: { ceilingMicro: micro(100) } });
   });
+
+  it("the maintenance command ceiling:set sets a role's number (or none) through setCeiling, prints its audit row as the witness, and refuses a bad argument before the database", async () => {
+    const cwd = fileURLToPath(new URL("..", import.meta.url));
+    const tsx = createRequire(import.meta.url).resolve("tsx/cli");
+    const env = { ...process.env, DATABASE_URL: testDatabaseUrl(), APP_ORIGIN: "http://localhost:5173", AUTH_SECRET: "test-secret-test-secret-test-secret-0000", PROVIDER_KEY_SECRET: "test-provider-key-secret-0000000000", ...ADMIN_ENV };
+    const run = async (args: string[], over: Record<string, string> = {}) => {
+      try {
+        const { stdout, stderr } = await promisify(execFile)(process.execPath, [tsx, "src/cli.ts", "ceiling:set", ...args], { cwd, env: { ...env, ...over } });
+        return { code: 0, stdout, stderr };
+      } catch (err) {
+        const e = err as { code?: number; stdout?: string; stderr?: string };
+        return { code: e.code ?? 1, stdout: e.stdout ?? "", stderr: e.stderr ?? "" };
+      }
+    };
+    const set = await run(["--role", "owner", "--points", "250.5"]);
+    expect(set.code).toBe(0);
+    expect(await ceilingToday(db, "owner")).toMatchObject({ ceilingMicro: 250_500_000n });
+    const stored = (await db.query<{ hash: string; fields: unknown }>("select hash, fields from admin_audit where command = 'ceiling.set' order by id")).rows;
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.fields).toMatchObject({ ceilingMicro: "250500000" });
+    const witnessed = set.stdout.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l) as { metric: string; audit: { actor: string; command: string; hash: string } });
+    expect(witnessed.map((w) => [w.metric, w.audit.actor, w.audit.command, w.audit.hash])).toEqual([["admin_audit", "maintenance", "ceiling.set", stored[0]!.hash]]);
+    expect(set.stdout).toMatch(/owner.*250\.5/);
+
+    const none = await run(["--role", "finance", "--none"]);
+    expect(none.code).toBe(0);
+    expect(await ceilingToday(db, "finance")).toMatchObject({ ceilingMicro: null });
+
+    // Refused before the database is touched (an unreachable one would fail otherwise with a connection error).
+    const nowhere = { DATABASE_URL: "postgres://nobody:nothing@127.0.0.1:1/none" };
+    for (const args of [["--points", "1"], ["--role", "nobody", "--points", "1"], ["--role", "owner"], ["--role", "owner", "--points", "1", "--none"], ["--role", "owner", "--points", "-1"], ["--role", "owner", "--points", "1.0000001"]]) {
+      const r = await run(args, nowhere);
+      expect([args.join(" "), r.code === 0, /ECONNREFUSED|connect/i.test(r.stderr)]).toEqual([args.join(" "), false, false]);
+    }
+    expect((await db.query("select count(*)::int as n from admin_audit where command = 'ceiling.set'")).rows[0].n).toBe(2);
+  }, 120_000);
 });
 
 describe("the personal-account link", () => {
