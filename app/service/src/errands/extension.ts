@@ -521,7 +521,7 @@ export async function acceptExtension(deps: ExtensionDeps, runId: string, cleane
       const message = out.message;
       // Fix round 1, #6: Y's answer owed already (Y busy in S) was owed at R — moved to R + 1 with the revision, so its admission reads it.
       await t.query("update errand_owed set revision = $2 where errand_id = $1 and side = 'target' and kind = 'answer'", [e.id, revision + 1]);
-      const turn = await queueTurn(t, e.id, "target", "answer", queueClamp(deps.config.errands.turnsPerSide, built));
+      const turn = await queueTurn(t, e.id, "target", "answer", queueClamp(deps.config.errands.turnsPerSide, built, deps.config.errands.lifetimeHours));
       queued = turn === "deferred" ? null : turn;
       posted = message;
       return "posted";
@@ -657,7 +657,7 @@ export async function postHeldSupplement(
       await clearHold(t, e.id, revision + 1);
       await bumpCard(t, e.id, built);
       await recoverExtension(t, e, built, { free: true });
-      queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: s }, queueClamp(E.turnsPerSide, built));
+      queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: s }, queueClamp(E.turnsPerSide, built, E.lifetimeHours));
       return "redrafted";
     }
     await clearHold(t, e.id, revision + 1);

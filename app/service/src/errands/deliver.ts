@@ -384,10 +384,14 @@ async function storeDelivery(t: Tx, conversationId: string, d: DeliveryRow, late
   return { message, kind: d.kind, code: d.code, deliveryId: d.id, ...(reportKind ? { reportKind } : {}), ...(derived ? { derived } : {}) };
 }
 
-/** What re-deriving a late report at its discharge needs (engine.ts `LateCtx`): the cap, from the configuration the outbox runs with. */
+/**
+ * What re-deriving a late report at its discharge needs (engine.ts `LateCtx`): the cap, from the configuration the outbox runs with — and
+ * the lifetime its queue holds counted work to (store.ts `fuseBlockedSql`; flip review: absent, 72 is read whatever is configured).
+ */
 interface LateCap {
   lateReports?: number;
   turnsPerSide?: number;
+  lifetimeHours?: number;
 }
 
 /**
@@ -445,7 +449,7 @@ async function dischargeTold(t: Tx, d: DeliveryRow & { owed_key: string }, late:
 }
 
 /** The clamp of a report obligation's discharge: reports go by obligation (an obligation named by its report exists only then). */
-const liftedClamp = (late: LateCap) => ({ built: { ...BUILT, steps: true }, turnsPerSide: late.turnsPerSide ?? 1 });
+const liftedClamp = (late: LateCap) => ({ built: { ...BUILT, steps: true }, turnsPerSide: late.turnsPerSide ?? 1, ...(late.lifetimeHours === undefined ? {} : { lifetimeHours: late.lifetimeHours }) });
 
 /**
  * R2 fix round 2, F1: after a delivery whose discharge owed a late report (`dischargeReported`) has committed — its own transaction, in
@@ -565,7 +569,11 @@ export async function deliver(deps: DeliverDeps, errandId: string): Promise<numb
       if (m2) await pushMarked(deps, errandId, republished);
       return stored;
     }
-    const late: LateCap = { lateReports: deps.config?.errands.lateReports ?? 0, turnsPerSide: deps.config?.errands.turnsPerSide ?? 1 };
+    const late: LateCap = {
+      lateReports: deps.config?.errands.lateReports ?? 0,
+      turnsPerSide: deps.config?.errands.turnsPerSide ?? 1,
+      ...(deps.config === undefined ? {} : { lifetimeHours: deps.config.errands.lifetimeHours }),
+    };
     const done = await deliverOne(deps.db, row, late);
     if (done === null) {
       // Delivered meanwhile (the next look skips it), or nowhere to go: not looked at again in this call.
