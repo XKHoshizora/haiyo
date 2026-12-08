@@ -1,11 +1,15 @@
 <!doctype html>
-<!-- The page's theme, in one place: `light` (the page has no dark mode yet; one would switch this class). The owner's components
-     (src/vendor/hoshizora-design) take the nearest `light` / `dark` before the system's setting, so a dark system cannot recolour them. -->
+<!-- The page's theme: `light` or `dark` (外观 in the settings, src/ui/theme.js), set by /theme.js below before anything is drawn, and kept
+     by the app. The class is what the owner's components read (src/vendor/hoshizora-design: they take the nearest `light` / `dark` before
+     the system's setting); `data-theme` (an explicit choice only) is what styles.css reads; the two metas are the browser's own colours. -->
 <html lang="zh-CN" class="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="referrer" content="same-origin" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#f1effd" />
+    <script src="/theme.js"></script>
     <link rel="icon" type="image/png" href="%BASE_URL%assets/agent-family-mark-v2.png" />
     <title>Haiyo</title>
   </head>

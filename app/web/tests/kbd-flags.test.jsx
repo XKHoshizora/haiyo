@@ -238,7 +238,7 @@ describe("the stylesheet: every design-3 rule hangs on html[data-kbd=\"3\"] (or 
     expect(css).toContain(".emoji-picker, .mention-picker { position: absolute; z-index: 45; bottom: calc(100% + 8px);");
     expect(css).toContain('html[data-kbd="3"] .composer { flex-shrink: 1;');
     expect(css).toContain('html[data-kbd="3"] :is(.emoji-picker, .mention-picker) { position: fixed;');
-    expect(css).toContain(".btn-primary:disabled { background: #a9a5c9;");
+    expect(css).toContain(".btn-primary:disabled { background: var(--disabled-fill);");
     expect(css).not.toMatch(/^\.btn[^{]*\[aria-disabled/m);
   });
 });
