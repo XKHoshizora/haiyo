@@ -272,6 +272,19 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "r.greets",
     "picture retry (docs/design/2026-12-08-picture-retry.md): the run columns (runs.ts `RUN_COLUMNS`) also return `redraw_seq`, a run that redraws its owner's picture — a column more, no statement more, no lock more",
   ],
+  [
+    "attachment_coverage = $4::jsonb, shown_notes = case when $5::boolean then $6::jsonb else shown_notes end where id = $1",
+    "attachment_coverage = $4::jsonb where id = $1",
+    "越用越懂你 T0.2: a reply in the owner's own conversation records the new notes it carried in the admission's one update of its run (port-impl.ts step 3) — a column more in a statement that was already made, no statement more, no lock more (the scenarios' counts are unchanged: 90/24 for `own`)",
+  ],
+  ...["owner_notes where owner_id", "agent_notes where agent_id"].map(
+    (room) =>
+      [
+        `, to_char(updated_at at time zone ?, ?) as version from ${room} = $1 order by created_at, id`,
+        ` from ${room} = $1 order by created_at, id`,
+        "越用越懂你 T0.2: an own-conversation reply reads its two rooms with each note's exact version (memory/passage.ts `ownRoomNotes`, write.ts `listRoomVersioned`) — the same two reads of the same rows, one column more each; no statement more, no lock more (a social reply's `listRoomExact` is another statement, untouched)",
+      ] as const,
+  ),
   ...ONBOARD_KNOWN,
   ...MULTIATTACH_KNOWN,
   ["case when $11::boolean and m.sender_id = $1 then r.id::text end as run_id, ", "", "B11: the context's page read also returns the posting run's id"],

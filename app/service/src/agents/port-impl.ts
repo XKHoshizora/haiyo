@@ -19,7 +19,7 @@ import { deliverReminder, remindInSettlement } from "../metering/reminders.ts";
 import { settle } from "../metering/settle.ts";
 import { classOf } from "../metering/wallet.ts";
 import { correctedEstimate, estimateTokens, holdTokens, planRatio, ratioKey, readRatio, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight as textWeight } from "../metering/tokens.ts";
-import { loadNotes, type ShownNote } from "../memory/passage.ts";
+import { freshRefs, loadNotes, type ShownNote } from "../memory/passage.ts";
 import { count } from "../memory/stats.ts";
 import { markRead, type ReadEvents } from "../messages/read.ts";
 import type { ToolCall, ToolSpec } from "../models/gateway.ts";
@@ -518,8 +518,9 @@ function lookHere(
 }
 
 /**
- * What a social reply was shown of its owner's notes, written with its admission (null when empty, also over an earlier attempt's): the
- * one write, in-site step 3's and an external run's admission step's (S1 fix round 1). Nothing for a run that is not social.
+ * What a social reply was shown of its owner's notes — or, for a reply in the owner's own conversation, the NEW notes it carried
+ * (越用越懂你 T0.2) —, written with its admission (null when empty, also over an earlier attempt's): the one write, in-site step 3's and an
+ * external run's admission step's (S1 fix round 1). Nothing for a group's run.
  */
 async function writeShownNotes(t: Tx, runId: string, social: { shown: readonly ShownNote[] } | null): Promise<void> {
   if (social === null) return;
@@ -813,7 +814,7 @@ async function runAccess(t: Tx, agent: AgentRow, state: Pick<RunState, "caller_i
  */
 export interface ExternalAdmitPlan {
   covers: number;
-  social: { shown: readonly ShownNote[] } | null;
+  social: { shown: readonly ShownNote[]; own?: boolean } | null;
   basis: PlanBasis;
   forOthers: boolean;
 }
@@ -937,8 +938,8 @@ interface FirstPlan {
   told: boolean;
   /** A reply somebody other than its owner caused: made at the Agent's level for such replies, with one tool round of one real call. */
   forOthers: boolean;
-  /** A social run: the notes it was shown, to be written to the run with its admission (B7c). */
-  social: { shown: readonly ShownNote[] } | null;
+  /** A social run: the notes it was shown, to be written to the run with its admission (B7c); a run of the owner's own conversation: the new notes it carried (T0.2). */
+  social: { shown: readonly ShownNote[]; own?: boolean } | null;
   /** Whether the reply may be offered `ask_agent` (`mayAsk`), as decided at preparation (an external run's is served to S2, §4.4). */
   mayAsk: boolean;
   /** Milestone 2, R2: a lifted step's snapshot (`StepBasis`), written to the run with its admission (`errand_basis`). */
@@ -2184,7 +2185,17 @@ export class DbAgentPort implements AgentPort {
       const notes = found === null ? NO_NOTES : fitNotes(found, place, zone, displayName, passageBudget(resolved.contextTokens, resolved.call.maxOutputTokens, config.memory.passageShare), planned).notes;
       // A social run records what it was shown: the refs of the notes `fitNotes` kept (each note a visitor may be shown carries its ref);
       // written with the admission (step 3), for its owner's eyes only (messages/read.ts `shownNotes`).
-      const socialNotes = social && found !== null ? { shown: [...notes.owner, ...notes.self].flatMap((n) => ("ref" in n ? [(n as { ref: ShownNote }).ref] : [])) } : null;
+      // A reply in the owner's OWN conversation records, the same way, only the NEW notes `fitNotes` kept (written or changed within
+      // `MEMORY.learn.freshDays`: `freshRefs`; 越用越懂你 T0.2) — what a later review may mark as used (memory/used.ts). It is read back
+      // for nobody: `shownNotes` on the wire stays a social reply's (messages/read.ts). A group's run records nothing.
+      const socialNotes =
+        found === null
+          ? null
+          : social
+            ? { shown: [...notes.owner, ...notes.self].flatMap((n) => ("ref" in n ? [(n as { ref: ShownNote }).ref] : [])) }
+            : place === "own"
+              ? { shown: freshRefs(notes, new Date(), config.memory.learn.freshDays), own: true }
+              : null;
       // What the web search's offer says of the reply (the product owner's rules, lane websearch2): a reply of an Agent
       // whose `webSearch` is on may have it, in every lane and on every model (a provider model's searches are paid from
       // its owner's points, tools/web/hold.ts); the toolbox adds it only while the site offers it, to a reply offered tools
@@ -2611,7 +2622,8 @@ export class DbAgentPort implements AgentPort {
       }
       // What a social reply was shown of its owner's notes: written with the admission, in this transaction (null when empty, also over
       // an earlier attempt's). (`withheld_notes`, ring 1b's old design, is never written: it stays null.)
-      await writeShownNotes(t, run.id, first.social);
+      // (An own-conversation reply's new notes, T0.2, go into the admission's one update below: no statement more for it.)
+      if (first.social?.own !== true) await writeShownNotes(t, run.id, first.social);
       // Milestone 2, R2 (D6): a lifted step's basis — the record of the guard state its input was read with — on the run, with its admission.
       // (The integrated fix round, D: a person thread's run with what its input was written on, read where the input was loaded.)
       if (first.step !== undefined) {
@@ -2625,12 +2637,20 @@ export class DbAgentPort implements AgentPort {
       // message with files, what of it the stored record's schema takes (`storedCoverage`); null for a run about no such file (also
       // over an earlier attempt's). No statement more for any run, one about files or not.
       const coverage = storedCoverage(context.coverage);
-      await t.query("update agent_runs set input_estimate = $2, ratio_key = $3, attachment_coverage = $4::jsonb where id = $1", [
-        run.id,
-        context.fixedTokens === 0 && tools.length === 0 ? context.inputTokensEstimate : null,
-        key,
-        coverage === null ? null : JSON.stringify(coverage),
-      ]);
+      // In the same statement too (越用越懂你 T0.2): for a reply in the owner's own conversation, the new notes it carried (`shown_notes`;
+      // null when none, also over an earlier attempt's). Any other run's `shown_notes` is left as it is (a social run's was written above).
+      const ownShown = first.social?.own === true ? first.social.shown : null;
+      await t.query(
+        "update agent_runs set input_estimate = $2, ratio_key = $3, attachment_coverage = $4::jsonb, shown_notes = case when $5::boolean then $6::jsonb else shown_notes end where id = $1",
+        [
+          run.id,
+          context.fixedTokens === 0 && tools.length === 0 ? context.inputTokensEstimate : null,
+          key,
+          coverage === null ? null : JSON.stringify(coverage),
+          ownShown !== null,
+          ownShown !== null && ownShown.length > 0 ? JSON.stringify(ownShown) : null,
+        ],
+      );
       // An automatic retry is counted as run once it is admitted: its call is made now (not at its claim).
       if (state.auto_attempt > 0) log.info({ metric: "auto_retry_ran", attempt: state.auto_attempt }, "agent run: an automatic retry was admitted");
       // (An errand's opening moves no read marker: nothing of it is shown to its owner, B4a; nor does a report, which leaves no trace in S, B9.)

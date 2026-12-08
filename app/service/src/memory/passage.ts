@@ -1,7 +1,7 @@
 import type { Queryable } from "../db.ts";
 import { NO_GROUP_TITLE, NO_NOTES, type PromptNote, type PromptNotes } from "../agents/runtime/prompt.ts";
-import { notesFor, type NoteKind } from "./store.ts";
-import { listRoomExact, type ExactNote } from "./write.ts";
+import { listHearsay, notesFor, type NoteKind } from "./store.ts";
+import { listRoomExact, listRoomVersioned, type ExactNote } from "./write.ts";
 
 /**
  * What a group the Agent's owner is no longer a member of is called in the passage: after leaving, the group's title is
@@ -53,6 +53,36 @@ async function socialNotes(q: Queryable, agent: NotesAgent): Promise<PromptNotes
 }
 
 /**
+ * What a reply in the owner's OWN conversation with the Agent is shown of its notes (`notesFor`'s rule for that place: everything —
+ * nothing with memory off, none about the owner when it does not use the shared ones), each note with its reference at the version read
+ * (`exactTs`, in the same read as its text), as a social reply's are: what `fitNotes` keeps of the NEW ones can then be recorded on the
+ * run (agents/port-impl.ts; 越用越懂你 T0.2). The texts given to the model are exactly `notesFor`'s.
+ */
+async function ownRoomNotes(q: Queryable, agent: NotesAgent): Promise<{ owner: SocialNote[]; self: SocialNote[] }> {
+  if (!agent.memory) return { owner: [], self: [] };
+  const withRef = (entries: Awaited<ReturnType<typeof listRoomVersioned>>): SocialNote[] =>
+    entries.map((e) => ({ ...e.note, ref: { kind: e.note.kind, id: e.note.id, version: e.version } }));
+  // In sequence: `q` is one transaction client, which runs one query at a time.
+  const owner = agent.sharedNotes ? withRef(await listRoomVersioned(q, { kind: "owner", ownerId: agent.ownerId })) : [];
+  const self = withRef(await listRoomVersioned(q, { kind: "self", agentId: agent.id }));
+  return { owner, self };
+}
+
+/**
+ * The references of the notes among `notes` (what `fitNotes` kept of a passage) that are new at `now`: written or last changed within
+ * `freshDays` days. What a reply of the owner's own conversation records (`agent_runs.shown_notes`): only the new ones, so the row
+ * stays small, and only they can later be marked used (memory/used.ts).
+ */
+export function freshRefs(notes: Pick<PromptNotes, "owner" | "self">, now: Date, freshDays: number): ShownNote[] {
+  const since = now.getTime() - freshDays * 86_400_000;
+  return [...notes.owner, ...notes.self].flatMap((n) => {
+    const note = n as Partial<SocialNote> & { createdAt?: Date };
+    if (note.ref === undefined) return [];
+    return Math.max(n.updatedAt.getTime(), note.createdAt?.getTime() ?? 0) > since ? [note.ref] : [];
+  });
+}
+
+/**
  * What a run is given of its Agent's memory (`notesFor`'s answer, rule for rule), with each piece of hearsay carrying
  * the title of the group it was said in — read here for just the conversations `notesFor` returned, and only while the
  * Agent's owner is a current member there (else `LEFT_GROUP_TITLE`); a group that has no title is
@@ -63,7 +93,11 @@ async function socialNotes(q: Queryable, agent: NotesAgent): Promise<PromptNotes
  */
 export async function loadNotes(q: Queryable, agent: NotesAgent, where: NotesPlace): Promise<PromptNotes> {
   if (where.place === "social") return socialNotes(q, agent);
-  const found = await notesFor(q, agent, where.place === "group" ? { conversationId: where.conversationId, group: true, line: where.line, stay: where.stay } : { conversationId: "", group: false });
+  // The owner's own conversation: the two rooms whole, each note with its version (`ownRoomNotes`), and all it heard, as `notesFor` says.
+  const found =
+    where.place === "group"
+      ? await notesFor(q, agent, { conversationId: where.conversationId, group: true, line: where.line, stay: where.stay })
+      : { ...(await ownRoomNotes(q, agent)), hearsay: agent.memory ? await listHearsay(q, agent.id) : [] };
   const ids = [...new Set(found.hearsay.map((h) => h.conversationId))];
   const titles = new Map<string, string>();
   if (ids.length > 0) {
