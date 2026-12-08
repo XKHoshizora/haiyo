@@ -292,7 +292,9 @@ describe("a reply's stream across reconnects, duplicates, a follow-up run and go
       }
     }
     expect(cases).toBeGreaterThan(1000);
-  });
+    // (Its own limit: a walk of every case — over a thousand, each its states drawn as the view draws them — is seconds of work alone,
+    // 2–3 s here, and took past the default 5 s when the whole suite ran on a loaded machine; nothing in it waits for anything.)
+  }, 30_000);
 
   it("a duplicate push of an earlier reply, at any point, never brings a bubble back or doubles a message", () => {
     for (let at = 5; at <= T.length; at += 1) {
