@@ -397,6 +397,8 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error}` |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below) |
 | `GET /api/admin/people/:id/disable-preview` | `people.disable`: what 停用账号 would end now, read before it is confirmed — `{personId, disabled, running, queued, errands}` (404 for no person); numbers only, no audit row |
+| `GET /api/admin/reports/:id/material` | `?operation=<id>`, `reports.material`: a report's note `{kind: agent \| look, note, hasPicture}`, only within 5 minutes of this operator's `report.material` of that report, the operation named (else 403 `material_not_granted`); `no-store` |
+| `GET /api/admin/reports/:id/picture` | `?operation=<id>`, likewise: a look report's reported picture, the site's own WebP, while it is still the Agent's picture (else 404) |
 
 `tests/admin-host.test.ts` keeps this table equal to what the app serves with `ADMIN_ORIGIN` set.
 
@@ -430,7 +432,9 @@ of the registry `COMMANDS`, declared once: its one permission, a strict zod sche
 danger (`normal`, `money`, `stops-someone`), the reason categories it takes, its target, its audit field list and
 `run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
 `{prefix}` (permission `invites.manage`, `normal`; ordinary invites only); `person.disable` and `person.restore`
-`{personId}` (`people.disable`; the disable `stops-someone`; **停用账号**, below). The admin app and the CLI both send
+`{personId}` (`people.disable`; the disable `stops-someone`; **停用账号**, below); `agent.disable` `{reportId}`
+(`agents.moderate`, `stops-someone`), `report.dismiss` `{reportId}` (`agents.moderate`) and `report.material`
+`{reportId}` (`reports.material`; **the report queue**, below). The admin app and the CLI both send
 `POST /api/admin/commands/<name>` with `{operationId (a UUID made when the dialog first submits, kept until a receipt is
 shown), input, reasonCategory (trial | compensation | test | other), caseRef? ([A-Za-z0-9-]{1,32})}`; the actor and role
 come from the session, never from the request.
@@ -446,7 +450,8 @@ come from the session, never from the request.
   envelope, or a reason the command does not take), 403 `forbidden` (the role lacks the permission), 400 `invalid_input`
   (the command's schema), 409 `operation_mismatch` (the id is bound to something else), 403 `proof_required`, 429
   `rate_limited` (10 commands a minute per operator account), and the command's own (`invite.revoke`: 404 `not_found`, 409
-  `ambiguous`; `person.*`: 404 `not_found`, 400 `not_a_person` for an Agent's id).
+  `ambiguous`; `person.*`: 404 `not_found`, 400 `not_a_person` for an Agent's id; `agent.disable`, `report.dismiss`: 404
+  `not_found`, 409 `already_handled`; `report.material`: 404 `not_found`).
 - **The audit** (`admin_audit`): one row per attempt — id, time, operation id, actor (operator id or `maintenance`),
   role, command, outcome (`ok`, `replayed` or the refusal's code), target ids (`invite:3fa9c2e1`), reason category, case
   reference, the command's declared fields (numbers, flags, id tokens: `invite.create` `{uses, ttlHours}`,
@@ -491,6 +496,15 @@ come from the session, never from the request.
   errands}, sessions}`; the audit row `{alreadyDisabled, running, queued, errands, sessions}`.
 - `person.restore {personId}` (`normal`) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
   own operator ban stays. Receipt `{personId, wasDisabled}`.
+
+**The report queue** (task B4, `src/admin/commands/reports.ts`). `agent.disable {reportId}` closes that Agent report
+`disabled` and disables its Agent in the same transaction (`closeReport`, the one path of `agent:disable` and
+`reports:close`: the replies others asked of it stop, its owner's own go on) — receipt `{reportId, agentId, outcome,
+agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` closes it `dismissed` and does nothing else.
+**查看举报材料**: `report.material {reportId}` (an Agent report or a look report) writes its audit row `{kind, hasNote,
+hasPicture}` and hands out nothing; for 5 minutes after it committed, that operator alone reads the note
+(`…/material?operation=<id>`) and a look report's reported picture (`…/picture?operation=<id>`). No word of a note is in
+a receipt, an audit row or a log line.
 
 ## Deployment
 

@@ -297,11 +297,11 @@ if (command === "migrate") {
   const db = createDb(databaseUrl());
   try {
     if (command === "agent:disable") {
-      const r = await disableAgent(db, handle);
+      const r = await db.tx((t) => disableAgent(t, handle));
       if (r === null) throw new Error(`no such Agent: ${handle}`);
       console.log(`disabled agent ${r.agentId.slice(0, 8)}: ${r.ended.cancelled.length} queued replies cancelled, ${r.ended.running.length} running replies interrupted; its rows are untouched; it is gone to everyone but its owner through the one access decision (refusedSql), in groups too`);
     } else {
-      const r = await enableAgent(db, handle);
+      const r = await db.tx((t) => enableAgent(t, handle));
       if (r === null) throw new Error(`no such Agent: ${handle}`);
       console.log(`enabled agent ${r.agentId.slice(0, 8)}`);
     }
@@ -330,7 +330,7 @@ if (command === "migrate") {
   const { closeReport } = await import("./social/reports.ts");
   const db = createDb(databaseUrl());
   try {
-    const r = await closeReport(db, prefix, outcome);
+    const r = await db.tx((t) => closeReport(t, prefix, outcome));
     if ("refused" in r) {
       throw new Error(
         r.refused === "short" ? "give at least 8 characters of the report's id (see reports:list)"

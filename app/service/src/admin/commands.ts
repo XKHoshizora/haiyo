@@ -9,6 +9,8 @@ import { AUDIT_ID, CASE_REF, REASON_CATEGORIES, logSecurity, reconcile, witness,
 import type { OperatorAuth } from "./auth.ts";
 import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
 import { disablePreview, personDisable, personRestore } from "./commands/people.ts";
+import { agentDisable, materialGrant, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
+import { LOOK_MIME, readLookFile } from "../agents/look-store.ts";
 import { bindOperation, inputHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
 import { CommandRefused, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
@@ -39,6 +41,9 @@ export const COMMANDS: Registry = {
   [inviteRevoke.name]: inviteRevoke,
   [personDisable.name]: personDisable,
   [personRestore.name]: personRestore,
+  [agentDisable.name]: agentDisable,
+  [reportDismiss.name]: reportDismiss,
+  [reportMaterial.name]: reportMaterial,
 };
 
 /** What every command request carries; nothing else (strict). */
@@ -260,4 +265,32 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
     },
   );
 
+  // 查看举报材料 (src/admin/commands/reports.ts): a report's material, only to the operator whose `report.material` of that report committed
+  // within 5 minutes (`?operation=<its id>`; the audit row is written before anything is handed out). Never cached, never logged.
+  const material = { params: z.object({ id: z.uuid() }), querystring: z.strictObject({ operation: z.uuid() }) };
+  const granted = async (req: FastifyRequest<{ Params: { id: string }; Querystring: { operation: string } }>) => {
+    const s = await requireOperator(op, db, req);
+    if (!can(s.role, "reports.material")) throw new AppError(403, "forbidden");
+    const reportId = req.params.id.toLowerCase();
+    if (!(await materialGrant(db, s.operatorId, req.query.operation.toLowerCase(), reportId))) throw new AppError(403, "material_not_granted");
+    const m = await reportMaterialOf(db, reportId);
+    if (m === null) throw new AppError(404, "not_found");
+    return m;
+  };
+  typed.get(
+    "/api/admin/reports/:id/material",
+    { config: surface, schema: { ...material, response: { 200: z.object({ kind: z.enum(["agent", "look"]), note: z.string(), hasPicture: z.boolean() }) } } },
+    async (req, reply) => {
+      const m = await granted(req);
+      void reply.header("cache-control", "no-store");
+      return { kind: m.kind, note: m.note, hasPicture: m.pictureKey !== null };
+    },
+  );
+  typed.get("/api/admin/reports/:id/picture", { config: surface, schema: material }, async (req, reply) => {
+    const m = await granted(req);
+    // The reported revision while it is still the Agent's picture: the site's own re-encoded WebP (agents/look-store.ts), nothing else.
+    const bytes = m.pictureKey === null ? null : await readLookFile(app.deps.blobs, m.pictureKey);
+    if (bytes === null) throw new AppError(404, "not_found");
+    return reply.header("content-type", LOOK_MIME).header("cache-control", "no-store").header("x-content-type-options", "nosniff").send(bytes);
+  });
 }

@@ -1,0 +1,221 @@
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { fsBlobStore } from "../src/attachments/blob.ts";
+import { COMMANDS } from "../src/admin/commands.ts";
+import { reach } from "../src/social/reach.ts";
+import { api, group, signUp, type Actor } from "./helpers/actors.ts";
+import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
+import { useApp } from "./helpers/harness.ts";
+import { plainPng } from "./helpers/images.ts";
+import { ADMIN_ENV, clearOperators, enrolledOwner, type Owner } from "./helpers/operators.ts";
+import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
+
+/**
+ * B4 of the back office (docs/design/2026-12-07-admin-foundation.md §2d, §2f, §3 B, Revision 4): the Agent report queue through the
+ * dispatcher — `agent.disable {reportId}` closes that report `disabled` and disables its Agent in ONE transaction (the replies others
+ * asked of it stop; its owner's own go on), `report.dismiss` only closes it, and `report.material` (查看举报材料) records the opening of a
+ * report's material before any of it is handed out: the note and the reported look picture, to that operator, for 5 minutes, through
+ * the two GET routes naming that operation. No word of a note in a receipt, an audit row or a log line.
+ */
+const dir = mkdtempSync(path.join(tmpdir(), "af-adminrep-"));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const lines: string[] = [];
+const { app, db } = useApp({
+  blobs: fsBlobStore(dir),
+  env: { ...SITE_ENV, ...ADMIN_ENV, RATE_LIMIT_SCALE: "1000" },
+  config: SOCIAL_ON,
+  agentWorker: false,
+  logStream: { write: (l: string) => void lines.push(l) },
+});
+const on = { social: { enabled: true } } as const;
+/** The app as the people's helpers reach it: on the user host (as tests/admin-host.test.ts). */
+const people = new Proxy(app, {
+  get(target, prop) {
+    if (prop !== "inject") return Reflect.get(target, prop);
+    return (opts: { headers?: Record<string, string> }) => target.inject({ ...opts, headers: { host: new URL(target.deps.config.appOrigin).host, ...opts.headers } } as never);
+  },
+});
+
+beforeEach(async () => {
+  await clearOperators(db);
+  lines.length = 0;
+});
+
+const NOTE = "NOTE_CANARY 他一直发广告 <b>";
+let n = 0;
+async function world() {
+  const tag = `${++n}${Math.random().toString(36).slice(2, 5)}`;
+  const owner = await signUp(people, `ro${tag}`);
+  const visitor = await signUp(people, `rv${tag}`);
+  const agent = (await mustCreateAgent(people, owner, { handle: `ry${tag}` })) as { id: string; conversationId: string };
+  const { conversationId } = await seedSocial(people, { owner, agentId: agent.id, visitor });
+  return { tag, owner, visitor, agent, social: conversationId };
+}
+const report = async (who: Actor, agentId: string, note?: string) => {
+  const r = await api(people, who, "POST", "/api/reports", { agentId, reason: "spam", ...(note === undefined ? {} : { note }) });
+  expect(r.status).toBe(201);
+  return r.json.id as string;
+};
+const makeRun = async (o: { conv: string; agent: string; owner: string; status: "queued" | "running"; lane: "own" | "others"; caller: string }) =>
+  (
+    await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, conversation_id, agent_id, owner_id, status, covers_seq, triggered_by, lane, caller_id, started_at)
+       values ('reply', $1, $2, $3, $4, 0, 'human', $5, $6, case when $4 = 'running' then now() end) returning id`,
+      [o.conv, o.agent, o.owner, o.status, o.lane, o.caller],
+    )
+  ).rows[0]!.id;
+const runOf = async (id: string) => (await db.query(`select status, error, interrupted from agent_runs where id = $1`, [id])).rows[0];
+const send = (b: Owner["b"], name: string, body: Record<string, unknown>) => b.call("POST", `/api/admin/commands/${name}`, body);
+const body = (input: Record<string, unknown>, operationId: string = randomUUID()) => ({ operationId, input, reasonCategory: "other", caseRef: "R-1208-2" });
+async function proven(owner: Owner, name: string, input: Record<string, unknown>) {
+  const operationId = randomUUID();
+  expect((await owner.prove(operationId)).status).toBe(200);
+  return send(owner.b, name, body(input, operationId));
+}
+const audit = async () => (await db.query("select command, outcome, target_ids, fields from admin_audit where actor <> 'maintenance' order by id")).rows;
+const reportRow = async (id: string) => (await db.query("select handled_at is not null as handled, outcome from agent_reports where id = $1", [id])).rows[0];
+
+describe("the registry", () => {
+  it("agent.disable stops someone (agents.moderate); report.dismiss is ordinary (agents.moderate); report.material is ordinary (reports.material); each takes a report's id and nothing else", () => {
+    expect(COMMANDS["agent.disable"]).toMatchObject({ permission: "agents.moderate", danger: "stops-someone" });
+    expect(COMMANDS["report.dismiss"]).toMatchObject({ permission: "agents.moderate", danger: "normal" });
+    expect(COMMANDS["report.material"]).toMatchObject({ permission: "reports.material", danger: "normal" });
+    for (const name of ["agent.disable", "report.dismiss", "report.material"]) {
+      expect(COMMANDS[name]!.input.safeParse({ reportId: randomUUID() }).success).toBe(true);
+      expect(COMMANDS[name]!.input.safeParse({ reportId: randomUUID(), outcome: "disabled" }).success).toBe(false);
+      expect(COMMANDS[name]!.input.safeParse({ handle: "a.b" }).success).toBe(false);
+    }
+  });
+});
+
+describe("agent.disable {reportId}", () => {
+  it("closes the report `disabled` and disables its Agent in one transaction: others' replies stop, the owner's own go on, reach is gone; once", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const id = await report(w.visitor, w.agent.id, NOTE);
+    const others = await makeRun({ conv: w.social, agent: w.agent.id, owner: w.owner.id, status: "queued", lane: "others", caller: w.visitor.id });
+    const own = await makeRun({ conv: w.agent.conversationId, agent: w.agent.id, owner: w.owner.id, status: "running", lane: "own", caller: w.owner.id });
+
+    expect(await send(owner.b, "agent.disable", body({ reportId: id }))).toMatchObject({ status: 403, json: { error: "proof_required" } });
+    expect(await reportRow(id)).toEqual({ handled: false, outcome: null });
+
+    const done = await proven(owner, "agent.disable", { reportId: id });
+    expect(done.status).toBe(200);
+    expect(done.json.receipt.result).toEqual({ reportId: id, agentId: w.agent.id, outcome: "disabled", agentGone: false, wasDisabled: false, ended: { queued: 1, running: 0 } });
+    expect(await reportRow(id)).toEqual({ handled: true, outcome: "disabled" });
+    expect((await db.query("select disabled_at is not null as d from agents where principal_id = $1", [w.agent.id])).rows[0]).toEqual({ d: true });
+    expect(await runOf(others)).toMatchObject({ status: "cancelled", error: "access_ended" });
+    expect(await runOf(own)).toMatchObject({ status: "running", interrupted: null });
+    expect(await reach(db, w.visitor.id, w.agent.id, "social", on)).toBe("gone");
+    expect((await audit()).at(-1)).toEqual({ command: "agent.disable", outcome: "ok", target_ids: [`report:${id}`, `principal:${w.agent.id}`], fields: { agentGone: false, wasDisabled: false, queued: 1, running: 0 } });
+
+    // Handled once: a second disable of the same report, or a dismissal of it, is refused and changes nothing.
+    expect(await proven(owner, "agent.disable", { reportId: id })).toMatchObject({ status: 409, json: { error: "already_handled" } });
+    expect(await send(owner.b, "report.dismiss", body({ reportId: id }))).toMatchObject({ status: 409, json: { error: "already_handled" } });
+    expect(await proven(owner, "agent.disable", { reportId: randomUUID() })).toMatchObject({ status: 404, json: { error: "not_found" } });
+    // A second report of an Agent disabled already: closed, nothing more stopped, said so.
+    const later = await report(w.owner, w.agent.id);
+    const again = await proven(owner, "agent.disable", { reportId: later });
+    expect(again.json.receipt.result).toMatchObject({ wasDisabled: true, agentGone: false });
+    expect(JSON.stringify(await audit())).not.toContain("NOTE_CANARY");
+  }, 120_000);
+
+  it("an Agent deleted since: the report is closed `disabled`, there is nothing to disable", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const id = await report(w.visitor, w.agent.id);
+    await db.query("update agents set deleted_at = now() where principal_id = $1", [w.agent.id]);
+    const done = await proven(owner, "agent.disable", { reportId: id });
+    expect(done.json.receipt.result).toMatchObject({ outcome: "disabled", agentGone: true, ended: { queued: 0, running: 0 } });
+    expect(await reportRow(id)).toEqual({ handled: true, outcome: "disabled" });
+    expect((await db.query("select disabled_at from agents where principal_id = $1", [w.agent.id])).rows[0].disabled_at).toBeNull();
+  }, 120_000);
+});
+
+describe("report.dismiss", () => {
+  it("closes the report `dismissed` and does nothing else; a role without agents.moderate is refused", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const id = await report(w.visitor, w.agent.id);
+    const others = await makeRun({ conv: w.social, agent: w.agent.id, owner: w.owner.id, status: "queued", lane: "others", caller: w.visitor.id });
+    const done = await send(owner.b, "report.dismiss", body({ reportId: id }));
+    expect(done).toMatchObject({ status: 200, json: { receipt: { result: { reportId: id, agentId: w.agent.id, outcome: "dismissed" } } } });
+    expect(await reportRow(id)).toEqual({ handled: true, outcome: "dismissed" });
+    expect((await db.query("select disabled_at from agents where principal_id = $1", [w.agent.id])).rows[0].disabled_at).toBeNull();
+    expect(await runOf(others)).toMatchObject({ status: "queued" });
+    const other = await report(w.owner, w.agent.id);
+    await db.query("update operators set role = 'support' where id = $1", [owner.operatorId]);
+    expect(await send(owner.b, "report.dismiss", body({ reportId: other }))).toMatchObject({ status: 403, json: { error: "forbidden" } });
+    expect(await reportRow(other)).toEqual({ handled: false, outcome: null });
+  }, 120_000);
+});
+
+describe("report.material (查看举报材料)", () => {
+  it("an Agent report: nothing is handed out without the recorded operation; after it, the note to that operator for 5 minutes; never in a receipt, the audit or a log line", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const id = await report(w.visitor, w.agent.id, NOTE);
+    const none = await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${randomUUID()}`);
+    expect(none).toMatchObject({ status: 403, json: { error: "material_not_granted" } });
+
+    const operationId = randomUUID();
+    const opened = await send(owner.b, "report.material", body({ reportId: id }, operationId));
+    expect(opened.status).toBe(200);
+    expect(opened.json.receipt.result).toEqual({ reportId: id, kind: "agent", agentId: w.agent.id, hasNote: true, hasPicture: false });
+    expect(opened.json.once).toBeUndefined();
+    const read = await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${operationId}`);
+    expect(read).toMatchObject({ status: 200, json: { kind: "agent", note: NOTE, hasPicture: false } });
+    // Not for another report, nor a picture it has none of.
+    const other = await report(w.owner, w.agent.id);
+    expect((await owner.b.call("GET", `/api/admin/reports/${other}/material?operation=${operationId}`)).status).toBe(403);
+    expect((await owner.b.call("GET", `/api/admin/reports/${id}/picture?operation=${operationId}`)).status).toBe(404);
+    // Recorded before anything was handed out, with what it is — never the note.
+    expect((await audit()).at(-1)).toEqual({ command: "report.material", outcome: "ok", target_ids: [`report:${id}`, `principal:${w.agent.id}`], fields: { kind: "agent", hasNote: true, hasPicture: false } });
+    const stored = JSON.stringify((await db.query("select receipt from admin_operations")).rows);
+    for (const where of [stored, JSON.stringify(await audit()), lines.join("\n")]) expect(where).not.toContain("NOTE_CANARY");
+    // The report is not handled by being read.
+    expect(await reportRow(id)).toEqual({ handled: false, outcome: null });
+    // 5 minutes later the operation grants nothing: another is recorded to read it again.
+    await db.query("update admin_operations set created_at = now() - interval '5 minutes 1 second' where id = $1", [operationId]);
+    expect((await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${operationId}`)).status).toBe(403);
+    // A role without reports.material: neither the command nor the read.
+    await db.query("update operators set role = 'support' where id = $1", [owner.operatorId]);
+    expect(await send(owner.b, "report.material", body({ reportId: id }))).toMatchObject({ status: 403, json: { error: "forbidden" } });
+    expect((await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${operationId}`)).status).toBe(403);
+    // Unknown report: 404, recorded as such.
+    await db.query("update operators set role = 'owner' where id = $1", [owner.operatorId]);
+    expect(await send(owner.b, "report.material", body({ reportId: randomUUID() }))).toMatchObject({ status: 404, json: { error: "not_found" } });
+  }, 120_000);
+
+  it("a look report: the note and the reported revision's picture (the site's WebP), while it is still the Agent's picture", async () => {
+    const owner = await enrolledOwner(app, db);
+    const w = await world();
+    const co = await signUp(people, `rc${w.tag}`);
+    const g = await group(people, w.owner, "look", [co, w.visitor]);
+    expect((await api(people, w.owner, "POST", `/api/conversations/${g}/members`, { principalId: w.agent.id })).status).toBe(201);
+    const put = await people.inject({ method: "PUT", url: `/api/agents/${w.agent.id}/look`, headers: { cookie: w.owner.cookie, "content-type": "image/png" }, payload: await plainPng(24, 30) });
+    expect(put.statusCode).toBe(200);
+    const revision = (JSON.parse(put.body) as { look: { revision: number } }).look.revision;
+    const rep = await api(people, co, "POST", `/api/agents/${w.agent.id}/look/report`, { revision, note: NOTE });
+    expect(rep.status).toBe(201);
+    const id = rep.json.id as string;
+
+    const operationId = randomUUID();
+    const opened = await send(owner.b, "report.material", body({ reportId: id }, operationId));
+    expect(opened.json.receipt.result).toEqual({ reportId: id, kind: "look", agentId: w.agent.id, hasNote: true, hasPicture: true });
+    expect((await owner.b.call("GET", `/api/admin/reports/${id}/material?operation=${operationId}`)).json).toEqual({ kind: "look", note: NOTE, hasPicture: true });
+    const picture = await app.inject({ method: "GET", url: `/api/admin/reports/${id}/picture?operation=${operationId}`, headers: { host: new URL(ADMIN_ENV.ADMIN_ORIGIN).host, cookie: owner.b.cookie } });
+    expect(picture.statusCode).toBe(200);
+    expect(picture.headers["content-type"]).toBe("image/webp");
+    expect(picture.headers["cache-control"]).toBe("no-store");
+    expect(picture.rawPayload.subarray(0, 4).toString("latin1")).toBe("RIFF");
+    expect(picture.rawPayload.subarray(8, 12).toString("latin1")).toBe("WEBP");
+    // Replaced since: nothing of the reported revision is left to hand out.
+    expect((await people.inject({ method: "PUT", url: `/api/agents/${w.agent.id}/look`, headers: { cookie: w.owner.cookie, "content-type": "image/png" }, payload: await plainPng(26, 30) })).statusCode).toBe(200);
+    expect((await owner.b.call("GET", `/api/admin/reports/${id}/picture?operation=${operationId}`)).status).toBe(404);
+    expect(lines.join("\n")).not.toContain("NOTE_CANARY");
+  }, 120_000);
+});

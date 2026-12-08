@@ -116,7 +116,8 @@ describe("I1a.1: access ends while a visitor's reply is mid-call", () => {
     "the owner's block of the visitor": (w) => api(app, w.owner, "PUT", `/api/blocks/${w.v.id}`),
     "the visitor's block of the Agent": (w) => api(app, w.v, "PUT", `/api/blocks/${w.agent.id}`),
     "the operator's disable": async (w) => {
-      const done = await disableAgent(db, await fullHandle(w.agent.id));
+      const handle = await fullHandle(w.agent.id);
+      const done = await db.tx((t) => disableAgent(t, handle));
       // (The command line has no hub: the route's own step, done here, abandons the call.)
       app.agentPort.interruptRuns(done!.ended.running);
       return { status: 200 };
@@ -386,7 +387,8 @@ describe("I1a.4: bars and blocks in a shared group (one access decision at every
 
   it("a disabled Agent answers nobody in a group: an @ is refused, it is no option for a reply nobody asked for, and its owner's own @ still goes", async () => {
     const w = await grouped();
-    expect(await disableAgent(db, await fullHandle(w.y.id))).not.toBeNull();
+    const handle = await fullHandle(w.y.id);
+    expect(await db.tx((t) => disableAgent(t, handle))).not.toBeNull();
     const seq = await say(w.v, w.g, `${w.at} 在吗`);
     expect((await runsOf(w.y.id, w.g)).length).toBe(0);
     const plain = await say(w.w, w.g, "今天谁有空");

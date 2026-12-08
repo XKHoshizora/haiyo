@@ -39,14 +39,17 @@ const AUDIT_COLUMNS = ["id", "at", "operation_id", "actor", "role", "command", "
 
 describe("the registry: one entry per named command", () => {
   it("declares exactly its named commands, each with one known permission, a danger level, a strict schema and its audit fields", () => {
-    // (B3: the person's disable and restore, tests/admin-people.test.ts.)
-    expect(Object.keys(COMMANDS).sort()).toEqual(["invite.create", "invite.revoke", "person.disable", "person.restore"]);
+    // (B3: the person's disable and restore, tests/admin-people.test.ts; B4: the report queue, tests/admin-reports.test.ts.)
+    expect(Object.keys(COMMANDS).sort()).toEqual(["agent.disable", "invite.create", "invite.revoke", "person.disable", "person.restore", "report.dismiss", "report.material"]);
     const id = "00000000-0000-4000-8000-000000000001";
     const valid: Record<string, Record<string, unknown>> = {
       "invite.create": { uses: 1, ttlHours: 1 },
       "invite.revoke": { prefix: "abcdef" },
       "person.disable": { personId: id },
       "person.restore": { personId: id },
+      "agent.disable": { reportId: id },
+      "report.dismiss": { reportId: id },
+      "report.material": { reportId: id },
     };
     for (const [name, c] of Object.entries(COMMANDS)) {
       expect(c.name).toBe(name);
