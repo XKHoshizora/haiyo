@@ -455,6 +455,8 @@ describe("an album, on the real port", () => {
   it("a model that cannot see images or read PDFs is told so file by file, and those blobs are not read", async () => {
     const { owner, conv } = await owned("albblind", "blind");
     const { ids } = await sendAlbum(owner, conv, [["a.png", PNG], ["b.pdf", PDF]]);
+    // (Only the reply's reads are measured: the upload itself reads a picture once, for its metadata — attachments/strip.ts.)
+    store.probe.gets = [];
     await answer("看不了。");
     expect(textsOf(lastCall())).toEqual([`[图片：a.png]${notShownSuffix("no_vision")}`, `[文件：b.pdf]${notShownSuffix("no_pdf")}`]);
     const keys = (await db.query<{ blob_key: string }>("select blob_key from attachments where id = any($1::uuid[])", [ids])).rows.map((r) => r.blob_key);

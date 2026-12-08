@@ -350,6 +350,8 @@ describe("attachments", () => {
 
     const blind = await owned("blind", "blind");
     const attachment = await sendFile(blind.owner, blind.conv, "pixel.png", PNG);
+    // (Only the reply's reads are measured: the upload itself reads a picture once, for its metadata — attachments/strip.ts.)
+    store.probe.gets = [];
     await answer("看不到图。");
     expect(lastCall().messages).toEqual([{ role: "user", parts: [{ type: "text", text: "[图片：pixel.png]" }] }]);
     expect(store.probe.gets).not.toContain(await blobKeyOf(attachment));
@@ -359,6 +361,7 @@ describe("attachments", () => {
     const { owner, conv } = await owned("gif");
     const gif = Buffer.from("47494638396101000100800000000000ffffff21f90401000000002c00000000010001000002024401003b", "hex");
     const attachment = await sendFile(owner, conv, "dance.gif", gif, "动图");
+    store.probe.gets = []; // (the reply's reads only, as above)
     await answer("看不了动图。");
     expect(lastCall().messages).toEqual([
       {
@@ -458,9 +461,10 @@ describe("reading attachments", () => {
     let open!: () => void;
     let reached!: () => void;
     const reading = new Promise<void>((resolve) => (reached = resolve));
+    // (Sent before the store hangs: the upload reads a picture once itself, for its metadata — attachments/strip.ts.)
+    await sendFile(owner, conv, "pixel.png", PNG, "看图");
     held = { opened: new Promise<void>((resolve) => (open = resolve)), reached };
     try {
-      await sendFile(owner, conv, "pixel.png", PNG, "看图");
       const calls = gateway.calls.length;
       const running = app.agentWorker.runOnce();
       await reading;
