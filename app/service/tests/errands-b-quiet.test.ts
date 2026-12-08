@@ -245,9 +245,15 @@ const ONBOARD_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
 const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
   [" p.avatar_version, p.disabled_at is not null as disabled, exists", " p.avatar_version, exists", "B3 (Session): requirePrincipal's one statement also reads the account's disable"],
   [
-    ", (select o.disabled_at is not null from principals o where o.id = agent_runs.owner_id) as owner_disabled",
+    // (Written out, not imported: principals/active.ts `runPartyDisabledSql`, pinned here on its own — review H5.)
+    shapeOf(", exists (select 1 from principals o where o.id in (agent_runs.owner_id, agent_runs.caller_id) and o.disabled_at is not null) as owner_disabled"),
     "",
-    "B3 (Admission, Worker): admitRun's run read and extend's money read also read the owner's disable (metering/admit.ts `AccountDisabled`, port-impl.ts `extend`)",
+    "B3 (Admission, Worker), B34 review B2: admitRun's run read and extend's money read also read the disable of the run's owner or caller (metering/admit.ts `AccountDisabled`, port-impl.ts `extend`)",
+  ],
+  [
+    shapeOf(", exists (select 1 from principals o where o.id = x.caller_id and o.disabled_at is not null) as caller_disabled"),
+    "",
+    "B34 review B2: the deferred take's one statement also returns whether the calls' caller is disabled (runs.ts `takeHead`)",
   ],
   [` or ${shapeOf(ownerDisabledSql("rcha"))}`, "", "B3 (Visibility): reachSql's step 1 also reads the Agent's owner's disable"],
   [` and not ${shapeOf(ownerDisabledSql("rchd"))}`, "", "B3 (Visibility): discoverableSql also reads the Agent's owner's disable"],

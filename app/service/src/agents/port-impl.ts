@@ -3986,9 +3986,10 @@ export class DbAgentPort implements AgentPort {
         const lane = { conversationId: run.conversationId, lane: state.lane, coversSeq: Number(state.covers_seq ?? 0) };
         const row = (
           await t.query<{ charge_to: ChargeTo | null; hold: string; web: string; web_charge: string; owner_disabled: boolean }>(
-            // (The owner's disable, read with the run's money: no statement more. A subquery in the select list takes no row lock.)
+            // (The disable of its owner or of the person who asked for it — B34 review B2 —, read with the run's money: no statement more.
+            // A subquery in the select list takes no row lock.)
             `select charge_to, hold_micro::text as hold, web_micro::text as web, web_charge_micro::text as web_charge,
-                    (select o.disabled_at is not null from principals o where o.id = agent_runs.owner_id) as owner_disabled
+                    ${runPartyDisabledSql("agent_runs")} as owner_disabled
                from agent_runs where id = $1`,
             [run.id],
           )

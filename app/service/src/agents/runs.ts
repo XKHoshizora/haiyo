@@ -12,6 +12,7 @@ import { recordFor, REDRAWABLE } from "../images/records.ts";
 import { postingRun } from "../messages/read.ts";
 import { othersLimitOf, othersReached } from "../metering/others.ts";
 import { reach } from "../social/reach.ts";
+import { disabledSql } from "../principals/active.ts";
 import { originOnlySql } from "./origin.ts";
 import { refusedInGroup } from "./refusal.ts";
 import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from "../social/place.ts";
@@ -2013,6 +2014,8 @@ interface Waited {
   caller_id: string | null;
   triggered_by: TriggeredBy;
   asker_ids: string[] | null;
+  /** Its caller is a person an operator disabled (停用账号): the assignment is not answered (`answerAssignment`; B34 review B2). */
+  caller_disabled: boolean;
 }
 
 /**
@@ -2036,7 +2039,7 @@ async function takeHead(t: Tx, agentId: string, conversationId: string): Promise
      )
      delete from deferred_calls x using taken k
       where x.agent_id = k.agent_id and x.conversation_id = k.conversation_id and x.message_seq = k.message_seq
-     returning x.message_seq::text as seq, x.lane, x.caller_id, x.triggered_by, x.asker_ids`,
+     returning x.message_seq::text as seq, x.lane, x.caller_id, x.triggered_by, x.asker_ids, ${disabledSql("x.caller_id")} as caller_disabled`,
     [agentId, conversationId],
   );
   return rows.map((r) => ({ ...r, seq: Number(r.seq) })).sort((a, b) => a.seq - b.seq);
@@ -2113,6 +2116,9 @@ async function answerAssignment(
   standing: WaitedStanding | null = null,
 ): Promise<Announced | null> {
   const identity: Caller = { id: taken[0]!.caller_id, lane: taken[0]!.lane };
+  // A call BY a person an operator disabled since (停用账号; B34 review B2): nobody answers it — the assignment is dropped (one identity: the
+  // calls of everyone else in the conversation are other assignments, answered as usual).
+  if (taken[0]!.caller_disabled) return null;
   // In its own conversation every call is its owner's, and nobody else can be refused there: an external Agent's reply is the owner's act
   // (each call by the kind it was accepted under; one with none is a 留言).
   // An external Agent's history (`covers_seq`) is never derived from its pins (fix round 4, item B): a call that became a 留言 here is

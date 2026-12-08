@@ -4,6 +4,7 @@ import type { Config } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { routeOf, type Resolved } from "../models/resolve.ts";
+import { runPartyDisabledSql } from "../principals/active.ts";
 import { othersAdmissible, OthersLimit, type OthersLane } from "./others.ts";
 import { extendRound, fitsAllowance, holders, start, type PayClass } from "./pool.ts";
 import { maxCostMicro } from "./prices.ts";
@@ -275,8 +276,9 @@ export async function admitRun(
     agent_id: string | null;
     owner_disabled: boolean;
   }>(
-    // (The owner's disable, read with the run's row: no statement more. A subquery in the select list takes no row lock.)
-    "select owner_id, status, source, purpose, lane, agent_id, (select o.disabled_at is not null from principals o where o.id = agent_runs.owner_id) as owner_disabled from agent_runs where id = $1 for update",
+    // (The disable of its owner or of the person who asked for it — a call BY a disabled person on another's Agent, B34 review B2 — read
+    // with the run's row: no statement more. A subquery in the select list takes no row lock.)
+    `select owner_id, status, source, purpose, lane, agent_id, ${runPartyDisabledSql("agent_runs")} as owner_disabled from agent_runs where id = $1 for update`,
     [runId],
   );
   const run = rows[0];
