@@ -2129,7 +2129,8 @@ the refusal on the connection until a result. Closed 4401 (not this connection a
 The run tools of ONE external run (`src/mcp/server.ts`): JSON-RPC 2.0 over HTTP, `Authorization: Bearer hyr_…` — the run's token,
 issued with its offer, good while that offer's run is running and no later than its deadline (else 401 `stale`). `tools/list` and
 `tools/call`: `read_more` (an earlier page of the conversation as the run may read it), `read_attachment` (a file the envelope named,
-by its ref) and, where the run may ask another Agent, `ask_agent`. 60 calls a minute per token (429 `rate_limited`); a run's own
+by its ref) and, where the run may ask another Agent, `ask_agent`. 60 calls a minute per token that passed its fence (429
+`rate_limited`); every request, a refused token's too, counts toward the site's ceiling per client address (Rate limits); a run's own
 allowance of files and characters is its ledger's. Nothing of a call's content is logged.
 
 #### `GET /api/mcp/run`
