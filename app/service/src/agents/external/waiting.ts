@@ -176,8 +176,8 @@ async function succeed(t: Tx, ids: readonly string[]): Promise<string[]> {
  * per seq, each expiring seven days from now.
  * - A converted call whose seq is a RELEASED call of the run it left at the offer (the form dropped meanwhile): that call gets its
  *   successor (`succeed`) — the same call, never a second one.
- * - A fresh call that would open a new item past `WAITING_FUSE` open items, or join one past `WAITING_FUSE` waiting calls, is not kept
- *   (EXT-22): `too_often` (runs.ts tells the sender as for an in-site call
+ * - A fresh call that would open a new item past `WAITING_FUSE` open items is not kept (EXT-22; an append to an open item always is,
+ *   review B5): `too_often` (runs.ts tells the sender as for an in-site call
  *   over `DEFERRED_PER_PAIR`), and the fuse says so (a WARN line, no person in it). A person's mention holds the Agent's row (`lockAgent`);
  *   an Agent's relay does not (the fuse is a far bound, not a count kept exact). A converted call was accepted already: it is always kept.
  * - The owner's notices are NOT decided here (T4): one due per distinct sender of the calls kept, returned for `storeNotices` after commit.
@@ -206,7 +206,9 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
   }
   const to = await receiptTargets(t, call, seqs);
   if (!call.converted) {
-    // EXT-22: the fuse counts open ITEMS for a call that opens one, and waiting calls for one that joins an open item (`WAITING_FUSE`).
+    // EXT-22, review B5: the fuse bounds open ITEMS (`WAITING_FUSE`), and applies only to a call that OPENS one — an append to an open item
+    // is always kept (the design: 200 open items; within an item, a release asks its newest `ITEM_CALLS`). The waiting calls are counted
+    // for the WARN line only.
     const { rows } = await t.query<{ items: number; calls: number; opens: boolean }>(
       `with w as (select conversation_id, receipt_to from external_waiting where agent_id = $1 and state = 'waiting')
        select (select count(*) from (select distinct conversation_id, receipt_to from w) i)::int as items, (select count(*) from w)::int as calls,
@@ -215,7 +217,7 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
       [call.agent.id, call.conversationId, [...new Set(seqs.map((s) => to.get(s) ?? null))]],
     );
     const { items, calls, opens } = rows[0]!;
-    if (opens ? items >= WAITING_FUSE : calls >= WAITING_FUSE) {
+    if (opens && items >= WAITING_FUSE) {
       log.warn({ metric: "external_waiting_fuse", items, waiting: calls }, "external Agents: an Agent's 留言 reached the far fuse (not a product rule): a new one was refused too_often");
       return { outcome: "too_often" };
     }

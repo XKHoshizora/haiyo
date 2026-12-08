@@ -1988,7 +1988,7 @@ whatever the owner's device or billing; a call not released seven days after it 
 shows as one 留言 (a sender in a place) is the waiting calls grouped when the list is read, and a press names the calls by id. A
 release asks a sender's newest 20 calls of those named (the others are in the history the reply is shown). The far fuse counts open
 留言 (a sender in a place): at 200 of one Agent a call that would open a new one is refused `too_often` (the sender's ordinary refusal
-line), and a call that joins an open one is refused once the Agent holds 200 waiting calls — so one sender's many calls never shut out
+line), and a call that joins an open one is always kept (a release asks its newest 20) — so one sender's many calls never shut out
 another sender; the log says so (`external_waiting_fuse`). It holds back fresh calls only — a call accepted already (a reply's calls
 that may not run at its offer, calls that waited) is always kept, even past 200, since a 留言 is never lost. The owner's notice of a
 留言 whose process was gone before it was made is made by the next sweep (at most one sweep's period late). Every route here is owner only: anyone else, and an id

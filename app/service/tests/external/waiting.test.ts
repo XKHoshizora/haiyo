@@ -405,7 +405,7 @@ describe("calls, the list's groups, overflow, the fuse, the minute, the owner's 
     });
   });
 
-  it(`EXT-22: the far fuse counts OPEN ITEMS (a sender in a place, as the owner's list groups them): ${WAITING_FUSE} calls of one sender no longer shut out a new sender; an append is kept until the Agent holds ${WAITING_FUSE} waiting calls`, async () => {
+  it(`EXT-22, review B5: the far fuse counts OPEN ITEMS (a sender in a place, as the owner's list groups them) and applies only to OPENING one: ${WAITING_FUSE} calls of one sender no longer shut out a new sender, and an append to an open item is always kept (a release asks its newest ${ITEM_CALLS})`, async () => {
     const w = await world();
     const { seam, warns } = realSeam();
     await withExt(async (t) => {
@@ -421,11 +421,12 @@ describe("calls, the list's groups, overflow, the fuse, the minute, the owner's 
       const mias = await send(t, w.mia, w.g, `${w.at} 我也找它`, configWith(seam));
       expect(await refusalsOf(t, w.x.id)).toEqual([]);
       expect((await callsOf(t, w.x.id)).filter((c) => c.caller === w.mia.id).map((c) => c.seq)).toEqual([mias.seq]);
-      // Mia once more: an append to her item, while 201 calls wait — the far bound on calls holds it: too_often, and the fuse says so.
-      // (Not Ned: the 200 calls just written are his minute's — that refusal would be the minute's, not the fuse's.)
+      // Mia once more: an append to her item, while 201 calls wait — kept: the 200 bounds open items, not the calls within one.
+      // (Not Ned: the 200 calls just written are his minute's — a refusal there would be the minute's, not the fuse's.)
       const again = await send(t, w.mia, w.g, `${w.at} 又一句`, configWith(seam));
-      expect(await refusalsOf(t, w.x.id)).toEqual([{ seq: again.seq, reason: "too_often" }]);
-      expect(warns).toEqual([expect.objectContaining({ metric: "external_waiting_fuse", waiting: WAITING_FUSE + 1 })]);
+      expect(await refusalsOf(t, w.x.id)).toEqual([]);
+      expect((await callsOf(t, w.x.id)).filter((c) => c.caller === w.mia.id).map((c) => c.seq)).toEqual([mias.seq, again.seq]);
+      expect(warns).toEqual([]);
     });
   });
 
