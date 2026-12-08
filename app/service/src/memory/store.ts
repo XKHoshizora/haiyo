@@ -8,7 +8,8 @@ import { weight } from "./weight.ts";
  * The notes of an Agent's memory as stored, and the one function that decides which of them a conversation may show
  * (`notesFor`). Three rooms: notes about the owner (`owner_notes`, shared by all their Agents), an Agent's own notes
  * (`agent_notes`), and what an Agent heard said in a group (`agent_hearsay`). A note is in the vault unless it was
- * sorted out; the vault is never shown in a group, except a note that began in that very group.
+ * sorted out; the vault is never shown in a group, except a note that began in that very group (and not even that to a
+ * reply whose asker joined the group later than the Agent: `notesFor`).
  */
 
 export type NoteKind = "owner" | "self";
@@ -108,8 +109,25 @@ export async function listAgentNotes(q: Queryable, agentId: string): Promise<Not
   return rows.map((r) => toNote("self", r));
 }
 
-/** What the Agent heard, oldest first: in one group, or in all of them. */
-export async function listHearsay(q: Queryable, agentId: string, conversationId?: string): Promise<Hearsay[]> {
+/**
+ * `listHearsay`'s predicate for `after` ($3): every message of the entry's group that can be the one it was written from — by its
+ * speaker, created at its `said_at` as a JS Date held it — has a seq above the line, and there is one (an index read per entry:
+ * `messages_sender_created_idx`). The message's microseconds were cut to the millisecond when the pass read them (pg's Date), and
+ * the float step of that parse can cut one millisecond more: hence the two. 0 asks nothing.
+ */
+const AFTER_LINE = `
+        and ($3::bigint = 0 or (select bool_and(m.seq > $3) from messages m
+                                 where m.sender_id = agent_hearsay.speaker_id and m.conversation_id = agent_hearsay.conversation_id
+                                   and m.created_at >= agent_hearsay.said_at and m.created_at < agent_hearsay.said_at + interval '2 milliseconds') is true)`;
+
+/**
+ * What the Agent heard, oldest first: in one group, or in all of them. With `after` (a seq of that one group, above 0: a reply's
+ * asker's line, agents/context.ts `askerLine`) only what was written from a message after it: an entry is the message it was
+ * written from (memory/hearsay.ts: its sender is the entry's speaker, its `created_at` the entry's `said_at`), and it is kept only
+ * when every message of the group that can be that one has a seq above the line — none found (a speaker gone, a time that matches
+ * nothing) or one at or before the line, and it is left out.
+ */
+export async function listHearsay(q: Queryable, agentId: string, conversationId?: string, after = 0): Promise<Hearsay[]> {
   const { rows } = await q.query<{
     id: string;
     agent_id: string;
@@ -121,9 +139,9 @@ export async function listHearsay(q: Queryable, agentId: string, conversationId?
   }>(
     `select id, agent_id, conversation_id, speaker_id, speaker_name, text, said_at
        from agent_hearsay
-      where agent_id = $1 and ($2::uuid is null or conversation_id = $2)
+      where agent_id = $1 and ($2::uuid is null or conversation_id = $2)${AFTER_LINE}
       order by created_at, id`,
-    [agentId, conversationId ?? null],
+    [agentId, conversationId ?? null, after],
   );
   return rows.map((r) => ({
     id: r.id,
@@ -141,19 +159,34 @@ export async function listHearsay(q: Queryable, agentId: string, conversationId?
  * Nothing when its memory is off; no notes about the owner when it does not use the shared ones. In the owner's own
  * conversation with it everything is shown. In a group: the notes of either kind that are not in the vault, those that
  * began in that very group, and the hearsay of that group only; nothing else, ever.
+ *
+ * A group reply keeps to its asker's line (`line`: agents/context.ts `askerLine`, the product rule of 2026-11-20 — a reply
+ * shows nothing of what was said in its group at or before it) here too: of the group's hearsay only what was written from a
+ * message after it (`listHearsay` `after`). The vault's "began in that group" exception holds only for an asker who did not
+ * join later than the Agent — their line at or before the Agent's current joining (`stay`, its membership now) — and then only
+ * for a note made in that stay (`created_at` at or after its `joined_at`; an earlier stay's may hold words said before a
+ * person seated between the two) that is not an owner-confirmed hearsay (made now from words of any time): the Agent reads
+ * nothing of its stay that predates such an asker. A later asker, or a stay not given, is shown none of the vault — a note does
+ * not record when in the group its words were said. A line of 0 (or none: the memory review's read, which shows no asker
+ * anything) bounds nothing.
  */
 export async function notesFor(
   q: Queryable,
   agent: { id: string; ownerId: string; memory: boolean; sharedNotes: boolean },
-  where: { conversationId: string; group: boolean },
+  where: { conversationId: string; group: boolean; line?: number; stay?: { joinedSeq: number; joinedAt: Date } },
 ): Promise<{ owner: Note[]; self: Note[]; hearsay: Hearsay[] }> {
   if (!agent.memory) return { owner: [], self: [], hearsay: [] };
+  const line = where.group ? (where.line ?? 0) : 0;
   // In sequence: `q` may be one transaction client, which runs one query at a time.
   const owner = agent.sharedNotes ? await listOwnerNotes(q, agent.ownerId) : [];
   const self = await listAgentNotes(q, agent.id);
-  const hearsay = await listHearsay(q, agent.id, where.group ? where.conversationId : undefined);
+  const hearsay = await listHearsay(q, agent.id, where.group ? where.conversationId : undefined, line);
   if (!where.group) return { owner, self, hearsay };
-  const shown = (n: Note): boolean => !n.vault || n.originConversationId === where.conversationId;
+  const stay = where.stay;
+  const bornHere = (n: Note): boolean =>
+    n.originConversationId === where.conversationId &&
+    (line === 0 || (stay !== undefined && line <= stay.joinedSeq && n.origin !== "hearsay" && n.createdAt.getTime() >= stay.joinedAt.getTime()));
+  const shown = (n: Note): boolean => !n.vault || bornHere(n);
   return { owner: owner.filter(shown), self: self.filter(shown), hearsay };
 }
 

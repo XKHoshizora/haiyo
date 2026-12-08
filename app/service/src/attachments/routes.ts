@@ -15,6 +15,7 @@ import { sniff, type Sniffed } from "./sniff.ts";
 import { discardBlob, holdBlob } from "./pending.ts";
 import type { UploadSlots } from "./slots.ts";
 import { findDownloadable, insertAttachment, quotaExceeded, usedBytes, type Downloadable } from "./store.ts";
+import { withoutMetadata } from "./strip.ts";
 
 /**
  * Uploads per principal per hour, times `RATE_LIMIT_SCALE` (design 2026-12-01 §9: 200, was 60 — an album is up to ten uploads).
@@ -320,20 +321,27 @@ export function registerAttachmentRoutes(app: FastifyInstance): void {
       throw err;
     }
 
+    // The blob the row will name: the one received, or its copy without metadata (`withoutMetadata` has then discarded the received one).
+    let blobKey = key;
     try {
       const { mime, inline } = await decideType(file.head);
+      // A picture shown in chat (the four `inline` types: how the service alone tells a picture from a document — there is no "send as a
+      // file") loses what its file says of where, when and with what it was taken before anyone can fetch it (strip.ts; security review
+      // S3-2). Every other file is the person's document, kept as sent.
+      const kept = inline ? await withoutMetadata({ db, blobs }, key, file.size, req.log) : { key, size: file.size };
+      blobKey = kept.key;
       // The right to send may have gone while the bytes streamed: re-checked under the send locks.
       const stored = await db.tx((t) =>
         insertAttachment(
           t,
-          { conversationId, uploaderId, blobKey: key, name: file.name, size: file.size, mime, inline },
+          { conversationId, uploaderId, blobKey: kept.key, name: file.name, size: kept.size, mime, inline },
           config.attachmentQuotaBytes,
           config,
         ),
       );
       return reply.code(201).send(stored);
     } catch (err) {
-      await discardBlob({ db, blobs }, key, req.log);
+      await discardBlob({ db, blobs }, blobKey, req.log);
       throw err;
     }
   }

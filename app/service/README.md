@@ -2222,7 +2222,12 @@ an Agent's `sharedNotes` is off), the Agent's own notes, and what the Agent hear
 weight each, kept with the group and the speaker; the speaker's name counts toward the room as well as the text). A note is in the **vault** unless it was sorted out of it, and
 a group never gets a vault note: in the owner's own conversation with the Agent every note is shown; in a group, the
 notes of either kind that are not in the vault, those that were learned in that very group, and that group's hearsay,
-nothing else (`src/memory/store.ts` `notesFor`, the one place that decides). With `memory` off nothing is shown and
+nothing else (`src/memory/store.ts` `notesFor`, the one place that decides). A group reply keeps to its asker's line
+(`askerLine`: the product rule of 2026-11-20 that a reply shows nothing said at or before it) in its notes too: only the hearsay
+written from a message after the line (the entry's speaker and `said_at` name that message). A note learned in that group is shown
+from the vault only to an asker seated at or before the Agent's current joining (an owner who joined with the Agent sees no
+difference), and only one made in that stay that is not an owner-confirmed hearsay; to an asker who joined after the Agent, no vault
+note at all, since a note does not record when there its words were said (security review S3-1, fix round B1). With `memory` off nothing is shown and
 nothing is learned. **Turning it off** (`PATCH /api/agents/:id` `"memory": false`) discards, in the same transaction, the Agent's cards
 that wait for a decision (as deleting it does) and its flags not yet acted on (hearsay, the owner's own remarks in a group), and puts
 every review position of the Agent — its own conversation, every conversation it is a member of, any it was reviewed in — and where
@@ -5642,7 +5647,14 @@ change takes effect at the next). The phone's own "hide previews" setting still 
 - `sender` — 只显示是谁发的: the same titles, body 「发来一条消息」 (in a group 「{sender}：发来一条消息」; the question card
   「替 {owner} 来问你一件事」).
 - `none` — 只提示有新消息: `{"title": "Haiyo", "body": "你有新消息"}`, the payload of before byte for byte.
-A sender whose name reads as the product's (any case or width) or as nothing is titled 「{name}（@{handle}）」.
+A sender whose name could be read as the product's, or as nothing, is named 「{name}（@{handle}）」, and a group whose title could
+be is titled 「{title}（群）」 — unless what is shown ends in 群 already (`push/alert.ts` `looksLikeProduct`, security review S3-3,
+fix round H6): the name or title, as a person sees it, width folded, accents dropped, Cyrillic and Greek look-alike letters and the
+digits 0 and 1 read as the Latin letters they look like, a lower-case l as I, cut into words (at anything but a Latin letter or a
+digit, and where a lower-case letter meets a capital), has the product's name as a word or as a run of words spelled apart —
+「Haiyo 官方」, 「Haiyo通知」, 「【ＨＡＩＹＯ】通知」, 「H.a.i.y.o」, 「Ha1y0」, 「HAlYO」. Letters inside a word of one's own
+(「Shaiyo」, 「Zhai Yong」, 「Shanghai Young」) are not. Nothing is refused or hidden. A request's push (the product's title) names its
+asker by the same rule.
 
 **Who a named push names** (NOTIF-AV: the iOS app's communication notifications; the contract agreed with the app). A push whose
 alert names its sender — the setting `full` or `sender`, the message readable, no block: the same reading, at the same moment, for
@@ -7867,7 +7879,15 @@ current member who may send there can upload; the refusals are exactly a send's 
 `cannot_send` with `reason`), checked before the body is read and again, under the send locks, after it
 was stored — an upload that finishes after you were unfriended or removed is refused and deleted. The
 server decides the type from the first bytes (the declared `Content-Type` and file name are ignored):
-`inline: true` only for PNG, JPEG, WebP and GIF. The name is for display only (NFC; path, control,
+`inline: true` only for PNG, JPEG, WebP and GIF. Such a picture (there is no "send as a file": `inline` is how the server
+tells a picture from a document) is stored without what its file says of where, when and with what it was taken
+(`src/attachments/strip.ts`, security review S3-2): its EXIF — GPS, make, model, time —, XMP, IPTC, comments, text chunks, a
+content-credentials manifest and anything after the picture's end (a second image, a motion photo's video) are left out, by
+reading the file's structure, never by decoding it: its pixels, format, frames and colour profile are byte for byte what was
+sent, and an orientation other than upright is written back as a minimal EXIF of that one tag, so it is turned as before.
+`size` is what is stored. A picture whose structure is not read (cut off, malformed — or a JPEG of more than 65 536 markers
+outside its scans, which no picture has: `JPEG_MARKERS_MAX`, so a crafted file costs no more than a moment) is kept as sent, and
+logged without detail. Every other file — HEIC, TIFF, PDF, anything — is the person's document, kept byte for byte. The name is for display only (NFC; path, control,
 bidi and zero-width characters removed; at most 120 characters; `file` when empty). Limits per
 principal: 3 at a time, shared by all of their tabs (a 4th: 429 `rate_limited` with `reason: "busy"`, not counted), and 200
 uploads per hour counted once an upload holds one of the three (429 `rate_limited`). The largest file one upload may carry is
