@@ -130,7 +130,8 @@ describe("the plan of an external run (planned from the product's profile; had o
     const prepared = await app.agentPort.prepareExternalRun(run, profileOf("claude_code"));
     if (!prepared.prepared) throw new Error(`not prepared: ${JSON.stringify(prepared)}`);
     const planned = prepared.plan;
-    expect(planned.admit).toMatchObject({ covers: seq, social: null, forOthers: false });
+    // (越用越懂你 T0.2: a reply in the owner's own conversation records the new notes it was shown, as in-site — none here.)
+    expect(planned.admit).toMatchObject({ covers: seq, social: { shown: [], own: true }, forOthers: false });
     expect(planned.system.length).toBeGreaterThan(0);
     expect(JSON.stringify(planned.messages.at(-1))).toContain("明天提醒我买牛奶");
     expect(prepared.billing).toBe("key");
