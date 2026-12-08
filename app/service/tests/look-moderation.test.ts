@@ -8,6 +8,9 @@ import { promisify } from "node:util";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { fsBlobStore } from "../src/attachments/blob.ts";
 import { heldLookFile, hideLook, listHeldLooks, listLookReports, releaseLook, reportedLookFile } from "../src/agents/look-moderation.ts";
+import { signalLookAccess } from "../src/agents/look-signal.ts";
+import { takeDownLook } from "../src/agents/look-store.ts";
+import { lockAgent } from "../src/agents/store.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
@@ -198,6 +201,47 @@ describe("pushes: the takedown and the release reach the server from another pro
     expect(await so.next((e) => e.type === "agent" && (e as unknown as { id: string }).id === w.agent.id, { from: from.o })).toEqual({ type: "agent", id: w.agent.id });
     await settled(sx);
     expect(sx.events.filter(isLook)).toEqual([]);
+  });
+
+  // Review LOOK-10: a notification sent while the service was not listening is never delivered; once it listens again, whoever was
+  // served a look while connected is told the revision they may see now (`Hub.pushLookToOpeners`, the listener's `onRelisten`).
+  it("a takedown the service did not hear: made up for once it listens again — whoever opened the look is told 0, a co-member who never opened it hears nothing", async () => {
+    const w = await world();
+    const { revision } = await upload(w.owner, w.agent.id);
+    const [sc, sx] = [await connect(app, w.co), await connect(app, w.other)];
+    const isLook = (e: Push) => e.type === "principal" && (e as unknown as { id: string }).id === w.agent.id && "lookRevision" in e;
+    expect(await fetchCard(w.co, w.agent.id, revision)).toBe(200);
+    // The takedown with no signal: as the command line's while the service's listening connection was down.
+    await db.tx(async (t) => {
+      await lockAgent(t, w.agent.id);
+      expect(await takeDownLook(t, w.agent.id, revision)).toMatchObject({ was: "shown" });
+    });
+    const from = { c: sc.events.length, x: sx.events.length };
+    await app.realtime.pushLookToOpeners();
+    expect(await sc.next(isLook, { from: from.c })).toMatchObject({ type: "principal", id: w.agent.id, lookRevision: 0 });
+    await app.realtime.idle();
+    const at = sx.events.length;
+    sx.send(JSON.stringify({ type: "ping" }));
+    await sx.next((e) => e.type === "pong", { from: at });
+    expect(sx.events.slice(from.x).filter(isLook)).toEqual([]);
+  });
+
+  // Review LOOK-9: the operator disabling (or enabling) the Agent leaves its look as it was but changes who may see it; the disable's
+  // transaction says so (`signalLookAccess`), and whoever opened the look is told the revision they may see now.
+  it("an access signal (the Agent disabled, then enabled, by another process): whoever opened the look is told 0, then the revision again", async () => {
+    const w = await world();
+    const { revision } = await upload(w.owner, w.agent.id);
+    const sc = await connect(app, w.co);
+    const isLook = (e: Push) => e.type === "principal" && (e as unknown as { id: string }).id === w.agent.id && "lookRevision" in e;
+    expect(await fetchCard(w.co, w.agent.id, revision)).toBe(200);
+    for (const [disabled, seen] of [["now()", 0], ["null", revision]] as const) {
+      const from = sc.events.length;
+      await db.tx(async (t) => {
+        await t.query(`update agents set disabled_at = ${disabled} where principal_id = $1`, [w.agent.id]);
+        await signalLookAccess(t, w.agent.id);
+      });
+      expect(await sc.next(isLook, { from })).toMatchObject({ lookRevision: seen });
+    }
   });
 });
 

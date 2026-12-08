@@ -1644,10 +1644,13 @@ The operator works on the command line (it reads the database directly, as `repo
 
 The command line is another process, so the service hears of a takedown or a release through the database (`pg_notify` on
 `agent_look_changed`, sent in the change's transaction; the service listens on one connection of its own and listens again 5 seconds
-after losing it) and pushes as for the owner's own changes: `agent` to the owner's tabs, and `principal` with the revision each one
+after losing it; each wait on that connection — connecting, its LISTEN, its end at shutdown — lasts at most `DB_ACQUIRE_TIMEOUT_MS`,
+after which it is closed) and pushes as for the owner's own changes: `agent` to the owner's tabs, and `principal` with the revision each one
 may see now to whoever knows the Agent and whose view changed (0 after a takedown: an open viewer closes). The signal carries the
-Agent's id and the look's state and revision before the change (what each one could see then), nothing else. A change made while the service was not listening
-is learnt at the next sync.
+Agent's id and the look's state and revision before the change (what each one could see then), nothing else; `<id>:access`
+(`signalLookAccess`) says who may see it changed with the look as it was, and whoever was served it while connected is told the
+revision they may see now. A change made while the service was not listening is made up for once it listens again: whoever was
+served a look while connected is told the revision they may see now (0: an open viewer closes); everyone else learns it at the next sync.
 
 #### `HEAD /api/agents/:id/look/:size`
 
