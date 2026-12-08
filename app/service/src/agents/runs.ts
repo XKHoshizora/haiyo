@@ -2416,9 +2416,12 @@ export async function triggerInSocial(t: Tx, lock: WriteLock, message: StoredMes
       const spoke = await ownerInThread(t, conversationId, sender, Number(message.seq), config, queueClamp(config.errands.turnsPerSide, built, config.errands.lifetimeHours));
       if (spoke !== null) {
         const q = spoke.queued;
+        // (errm2 R4: a replacement the interjection queued that this message's own settling cancelled — the far fuse met by the owner's
+        // count — is announced once, as it ended: the net result, never `queued` and then `cancelled`.)
+        const gone = new Set(spoke.cancelled.map((c) => c.run.id));
         return {
           ...interjected,
-          runs: [...interjected.runs, ...spoke.cancelled, ...(q ? [{ ownerId: q.ownerId, conversationId: q.conversationId, run: q.run }] : [])],
+          runs: [...interjected.runs.filter((r) => !gone.has(r.run.id)), ...spoke.cancelled, ...(q ? [{ ownerId: q.ownerId, conversationId: q.conversationId, run: q.run }] : [])],
           stopped: [...interjected.stopped, ...spoke.stopped.filter((id) => !interjected.stopped.includes(id))],
         };
       }

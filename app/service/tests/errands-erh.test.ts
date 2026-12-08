@@ -1,11 +1,14 @@
 import type { FastifyBaseLogger } from "fastify";
 import { beforeEach, describe, expect, test } from "vitest";
-import { lockConversation } from "../src/conversations/store.ts";
+import { triggerInSocial } from "../src/agents/runs.ts";
+import type { Config } from "../src/config.ts";
+import { lockConversation, lockForWrite } from "../src/conversations/store.ts";
 import type { Built, QueueClamp } from "../src/errands/basis.ts";
 import { deliver, summaryState } from "../src/errands/deliver.ts";
 import { reportEnded, takeFinals } from "../src/errands/engine.ts";
 import { stopByLimit } from "../src/errands/limits.ts";
-import { addReport, endErrand, queueSummary, settleErrand } from "../src/errands/store.ts";
+import { addReport, endErrand, queueSummary, queueTurn, settleErrand } from "../src/errands/store.ts";
+import { insertMessage } from "../src/messages/model.ts";
 import { signUp, type Actor } from "./helpers/actors.ts";
 import { SITE_ENV } from "./helpers/agents.ts";
 import { refuseFinal, seedErrand, type SeededErrand } from "./helpers/errands.ts";
@@ -15,7 +18,7 @@ import { SOCIAL_ON } from "./helpers/social.ts";
 /**
  * Errands, parked findings closed on the night of 2026-12-08 (lane errhard; hardening.md): the outbox's count and order of A's lines when
  * X's final is refused for A's points, the card's summary decision (and the press reading it), and the announcement of an owner's
- * message — added with its fix. Lifted (milestone 2, as shipped).
+ * message that both queued and cancelled a replacement. Lifted (milestone 2, as shipped).
  */
 const LIFTED = { steps: true, extensions: true } as const satisfies Built;
 const LIFT20: QueueClamp = { built: LIFTED, turnsPerSide: 20, lifetimeHours: 72 };
@@ -23,6 +26,11 @@ const { app, db } = useApp({ env: { ...SITE_ENV, ERRANDS: JSON.stringify({ enabl
 
 const quiet = { info: () => {}, error: () => {}, debug: () => {}, warn: () => {} } as unknown as FastifyBaseLogger;
 const counting = (metrics: Array<Record<string, unknown>>) => ({ ...quiet, info: (o: Record<string, unknown>) => void metrics.push(o) }) as unknown as FastifyBaseLogger;
+const config = (): Config => ({
+  ...app.deps.config,
+  social: { ...app.deps.config.social, enabled: true },
+  errands: { ...app.deps.config.errands, enabled: true, crossOwner: true, turnsPerSide: 20 },
+});
 
 let a: Actor;
 let b: Actor;
@@ -144,5 +152,34 @@ describe("I3 step 3 review: the summary the card shows is the one decision the p
       }),
     ).not.toBeNull();
     expect(await summaryState(db, e.errand.id, "initiator")).toBe("running");
+  });
+});
+
+describe("errm2 R4: an owner's message announces only the net result", () => {
+  test("one owner of both Agents speaks at turn 19 with Y's answer queued: the replacement the interjection queued and the fuse cancelled is announced once, cancelled", async () => {
+    const e = await seedErrand(app, { a, state: "open", nextSide: "target" });
+    const s = e.s!;
+    await db.query("update errands set initiator_turns = 19, initiator_fuse = 19, target_turns = 18, target_fuse = 18, thread_seq = 37, next_side = 'target' where id = $1", [e.errand.id]);
+    const q = await db.tx(async (t) => {
+      await lockConversation(t, s);
+      return queueTurn(t, e.errand.id, "target", "answer", LIFT20);
+    });
+    if (q === "deferred") throw new Error("Y's answer not queued");
+    const triggered = await db.tx(async (t) => {
+      const lock = await lockForWrite(t, s, a.id);
+      const message = await insertMessage(t, s, a.id, "text", { text: "就这样吧。" }, "erh-r4-a");
+      return triggerInSocial(t, lock, message, config(), LIFTED);
+    });
+    const e2 = (await db.query<{ state: string; fuse: string | null }>("select state, fuse from errands where id = $1", [e.errand.id])).rows[0]!;
+    expect(e2).toEqual({ state: "done", fuse: "turns" });
+    const ids = triggered.runs.map((r) => r.run.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const steps = await db.query<{ id: string; step: string; status: string }>("select id, errand_step as step, status from agent_runs where id = any($1::uuid[])", [ids]);
+    const stepOf = new Map(steps.rows.map((r) => [r.id, r.step]));
+    expect(triggered.runs.map((r) => [r.run.id === q.run.id ? "original" : stepOf.get(r.run.id), r.run.status])).toEqual([
+      ["original", "cancelled"],
+      ["answer", "cancelled"],
+      ["report", "queued"],
+    ]);
   });
 });
