@@ -17,7 +17,6 @@ import { useCoarsePointer } from "../ui/pointer.js";
 import { useComposerKeyboard } from "../ui/composerKeyboard.js";
 import { useAbove } from "../ui/abovePlacement.js";
 import { kbdMode, useKbdMode } from "../ui/kbdFlags.js";
-import "../styles/staging.css";
 
 /** The composer's own focus calls: `preventScroll` in design 3 (ui/kbdFlags.js: the keyboard never scrolls the document), plain in the other modes. */
 const focusField = (el) => {

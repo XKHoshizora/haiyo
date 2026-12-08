@@ -105,6 +105,8 @@ export const STAGE_MAX = 10;
 /** A chip refused `busy` (another tab of mine holds the upload places) is tried again by itself this long after, at most this often. */
 export const BUSY_RETRY_MS = 2000;
 export const BUSY_RETRIES = 5;
+/** Whether an upload refused `busy`, after `tries` such retries, is tried again by itself: a chip's and an album's re-upload alike (T7). */
+const busyAgain = (error, tries) => error.code === "rate_limited" && error.reason === "busy" && tries < BUSY_RETRIES;
 /** My whispers are asked for this many at a time (the service's most), at most `WHISPER_PAGES` pages for one page of messages. */
 export const WHISPER_PAGE = 100;
 export const WHISPER_PAGES = 3;
@@ -271,7 +273,10 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       const clientTxn = waiting.shift();
       // A staged file's (or an album's re-upload's) turn: it starts now with a slot, unless it is no longer wanted (`requestSlot`).
       if (typeof clientTxn !== "string") {
-        if (!clientTxn.wanted()) continue;
+        if (!clientTxn.wanted()) {
+          clientTxn.dropped?.();
+          continue;
+        }
         uploading += 1;
         clientTxn.start(slotRelease());
         continue;
@@ -420,9 +425,12 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       pump();
     };
   };
-  /** `start(release)` runs as soon as an upload place is free (now, if one is), unless `wanted()` says no by then. */
-  const requestSlot = (wanted, start) => {
-    waiting.push({ wanted, start });
+  /**
+   * `start(release)` runs as soon as an upload place is free (now, if one is), unless `wanted()` says no by then; then, or when the wait
+   * itself is given up (a sign-out: `reset`), `dropped()` — a request is never left without an end (T7).
+   */
+  const requestSlot = (wanted, start, dropped = null) => {
+    waiting.push({ wanted, start, dropped });
     pump();
   };
 
@@ -432,6 +440,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
   const stagedJobs = new Map();
   /** The controllers of an album's re-uploads in flight (stop() aborts them). */
   const keptUploads = new Set();
+  /** An album's re-uploads pausing after a `busy` refusal: each pause's timer → how its upload ends if it is stopped (reset). */
+  const keptPauses = new Map();
   let chips = 0;
 
   const objectUrl = (file) => {
@@ -526,7 +536,7 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       const error = errorOf(err);
       if (error.status === 401) signedOut();
       // Another tab of mine holds the places: tried again by itself after a pause, a few times (costing nothing of the hour, §4.4).
-      if (error.code === "rate_limited" && error.reason === "busy" && job.busyTries < BUSY_RETRIES) {
+      if (busyAgain(error, job.busyTries)) {
         patchChip(job, { status: "queued", progress: 0 });
         job.timer = setTimeout(() => {
           job.timer = null;
@@ -639,27 +649,45 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       .catch(() => {});
   }
 
-  /** One kept file uploaded once more (an expired file of an album) → {attachment} or {error}. */
+  /**
+   * One kept file uploaded once more (an expired file of an album) → {attachment} or {error}. Refused `busy` (another tab of mine holds
+   * the places), it is tried again by itself as a chip is (`busyAgain`, T7); a sign-out ends it (`stopped`) whether it runs, waits for a
+   * place or pauses — never left without an answer.
+   */
   function uploadKept(conversationId, file) {
     return new Promise((resolve) => {
       const at = epoch();
-      requestSlot(
-        () => at === epoch(),
-        (release) => {
-          const controller = new AbortController();
-          keptUploads.add(controller);
-          Promise.resolve()
-            .then(() => api.uploadAttachment(conversationId, file, { signal: controller.signal }))
-            .then(
-              (attachment) => resolve({ attachment }),
-              (err) => resolve({ error: errorOf(err) }),
-            )
-            .finally(() => {
-              keptUploads.delete(controller);
-              release();
-            });
-        },
-      );
+      let tries = 0;
+      const stopped = () => resolve({ error: dropped("stopped") });
+      const go = () =>
+        requestSlot(
+          () => at === epoch(),
+          (release) => {
+            const controller = new AbortController();
+            keptUploads.add(controller);
+            Promise.resolve()
+              .then(() => api.uploadAttachment(conversationId, file, { signal: controller.signal }))
+              .then(
+                (attachment) => resolve({ attachment }),
+                (err) => {
+                  const error = errorOf(err);
+                  if (at !== epoch() || !busyAgain(error, tries)) return resolve({ error });
+                  tries += 1;
+                  const timer = setTimeout(() => {
+                    keptPauses.delete(timer);
+                    go();
+                  }, BUSY_RETRY_MS);
+                  keptPauses.set(timer, stopped);
+                },
+              )
+              .finally(() => {
+                keptUploads.delete(controller);
+                release();
+              });
+          },
+          stopped,
+        );
+      go();
     });
   }
 
@@ -2001,7 +2029,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
         job.resolve({ ok: false, clientTxn, error: dropped("stopped") });
       }
       jobs.clear();
-      waiting.length = 0;
+      // (A staged file's or a re-upload's request waiting for a place is told it was given up: its upload ends now.)
+      for (const request of waiting.splice(0)) if (typeof request !== "string") request.dropped?.();
       uploading = 0;
       slotEpoch += 1;
       // Staged chips go with the model (`resetKeepingDrafts`): their uploads end, their files and thumbnails are let go — an unsent
@@ -2010,6 +2039,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       for (const key of [...stagedJobs.keys()]) stopChipJob(key);
       for (const controller of keptUploads) controller.abort();
       keptUploads.clear();
+      for (const [timer, stopped] of keptPauses) {
+        clearTimeout(timer);
+        stopped();
+      }
+      keptPauses.clear();
       for (const key of [...stagedFiles.keys()]) releaseFile(key);
     },
   };
