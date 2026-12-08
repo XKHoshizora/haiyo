@@ -3,7 +3,7 @@ import { api, befriend, signUp } from "./helpers/actors.ts";
 import { useApp } from "./helpers/harness.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 
-// Scale 1: 120 sends and 10 group creations per minute per principal. Albums on (design 2026-12-01 §4.2): an album is a send.
+// Scale 1: 120 sends per minute per principal (group creations: groups-ratelimit.test.ts). Albums on (design 2026-12-01 §4.2): an album is a send.
 const { app } = useApp({ env: { RATE_LIMIT_SCALE: "1", ATTACHMENTS_PER_MESSAGE: "10" } });
 
 describe("message and group rate limits", () => {
@@ -61,14 +61,5 @@ describe("message and group rate limits", () => {
     for (let i = 1; i <= 120; i++) expect((await list(a)).status).toBe(200);
     expect(await list(a)).toMatchObject({ status: 429, json: { error: "rate_limited" } });
     expect((await list(b)).status).toBe(200);
-  });
-
-  it("allows 10 group creations per minute per principal, then 429 rate_limited", async () => {
-    const [a, b, c] = [await signUp(app, "carol"), await signUp(app, "dave"), await signUp(app, "erin")];
-    await befriend(app, a, b);
-    await befriend(app, a, c);
-    const create = () => api(app, a, "POST", "/api/conversations", { title: "g", memberIds: [b.id, c.id] });
-    for (let i = 1; i <= 10; i++) expect((await create()).status).toBe(201);
-    expect(await create()).toMatchObject({ status: 429, json: { error: "rate_limited" } });
   });
 });

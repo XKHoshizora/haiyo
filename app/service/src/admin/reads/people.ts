@@ -26,7 +26,7 @@ export type LookupBy = { email: string } | { handle: string } | { id: string };
 export async function lookupPeople(t: Tx, by: LookupBy): Promise<FoundPerson[]> {
   const [where, value] =
     "email" in by
-      ? [`p.auth_user_id = (select u.id from "user" u where u.email = $1)`, by.email.trim().toLowerCase()]
+      ? [`p.auth_user_id = (select u.id from public."user" u where u.email = $1)`, by.email.trim().toLowerCase()]
       : "handle" in by
         ? ["p.handle = $1", by.handle.trim().replace(/^@/, "")]
         : ["p.id = $1::uuid", by.id];
