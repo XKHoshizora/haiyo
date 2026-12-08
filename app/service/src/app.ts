@@ -86,6 +86,7 @@ import { applyConnectTuning } from "./net-tuning.ts";
 import { createSlots, type Slots } from "./slots.ts";
 import type { Hub } from "./sync/hub.ts";
 import { registerSync } from "./sync/routes.ts";
+import { WS_PATH } from "./sync/ws.ts";
 import { registerWebClient } from "./web.ts";
 import { registerAppLinks } from "./app-links.ts";
 import { createApnsClient, type ApnsClient } from "./push/apns.ts";
@@ -413,6 +414,18 @@ export function imageEngineOf(
   return openaiImages({ baseUrl: model.baseUrl, apiKey: apiKey.trim(), model: model.model, id: model.id, size: model.size, quality: model.quality, safetyIdentifier: model.safetyIdentifier, log });
 }
 
+/**
+ * The ceiling on requests one client address (an IPv6 client's /64) may make a minute over all routes together, times `RATE_LIMIT_SCALE`
+ * (security review S1-3): so that no single client looping on a cheap route — `GET /api/health` runs a statement, anonymously — can hold
+ * the pool's 10 connections (db.ts). 1 200 is ten times the largest budget one person has on any route (120 a minute: sends, the message
+ * list, one-message reads, the own reads), so several people behind one address (a family, an office, a carrier's shared IPv4 address)
+ * using the app at once are never held by it, while one client is held to 20 requests a second.
+ */
+export const GLOBAL_PER_ADDRESS_PER_MINUTE = 1200;
+
+/** Routes the ceiling does not count: the two sockets (one upgrade, then frames with their own bounds) and the uploads (their own hourly budget and slots per person). */
+const UNCOUNTED_ROUTES = new Set([WS_PATH, CONNECTOR_WS_PATH, "/api/conversations/:id/attachments"]);
+
 export function redactQuery(url: string): string {
   const q = url.indexOf("?");
   return q < 0 ? url : `${url.slice(0, q)}?[redacted]`;
@@ -639,14 +652,29 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   });
   if (changeSweeper) app.addHook("onClose", async () => changeSweeper.stop());
 
-  // The single source of throttling (Better Auth's own limiter is off). Routes that declare
-  // `config.rateLimit` are counted per client address (`addressKey`: an IPv6 client's /64); the rest use limits.ts / createRateLimit.
+  // The single source of throttling (Better Auth's own limiter is off). Every route counts toward one ceiling per client address
+  // (`addressKey`: an IPv6 client's /64), `GLOBAL_PER_ADDRESS_PER_MINUTE` times `RATE_LIMIT_SCALE`, but the sockets and the uploads
+  // (`UNCOUNTED_ROUTES`); a route that declares `config.rateLimit` is counted by that instead, per client address too; the routes'
+  // own budgets per principal and per account (limits.ts / createRateLimit) come on top. It runs as the route's first onRequest hook,
+  // after the host split and the Origin check, before any body is read or any statement runs. No x-ratelimit headers but the
+  // registration's (README, Rate limits).
+  const noHeaders = { "x-ratelimit-limit": false, "x-ratelimit-remaining": false, "x-ratelimit-reset": false, "retry-after": false };
+  // The routes left out say so in their own config, set here before the plugin's onRoute hook reads it. (Not the plugin's `allowList`:
+  // its global options are merged into every `createRateLimit` limiter too, so it would also switch off the uploads' own budget.)
+  app.addHook("onRoute", (r) => {
+    if (UNCOUNTED_ROUTES.has(r.url)) r.config = { ...r.config, rateLimit: false };
+  });
   await app.register(rateLimit, {
-    global: false,
+    global: true,
+    max: Math.max(1, Math.round(GLOBAL_PER_ADDRESS_PER_MINUTE * config.rateLimitScale)),
+    timeWindow: "1 minute",
     keyGenerator: addressKey,
+    addHeaders: noHeaders,
+    addHeadersOnExceeding: noHeaders,
     errorResponseBuilder: () => new AppError(429, "rate_limited"),
   });
-  const perMinute = { max: Math.max(1, Math.round(10 * config.rateLimitScale)), timeWindow: "1 minute" };
+  const withHeaders = { "x-ratelimit-limit": true, "x-ratelimit-remaining": true, "x-ratelimit-reset": true, "retry-after": true };
+  const perMinute = { max: Math.max(1, Math.round(10 * config.rateLimitScale)), timeWindow: "1 minute", addHeaders: withHeaders, addHeadersOnExceeding: withHeaders };
 
   // First among the routes: it registers the WebSocket plugin, whose route wrapper must see every route
   // (an upgrade request to any other route is then refused instead of answered over the raw socket).

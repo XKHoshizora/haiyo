@@ -27,6 +27,17 @@ describe("message and group rate limits", () => {
     expect((await read(b)).status).toBe(200);
   });
 
+  it("allows 120 reads of the message list per minute per principal (a budget of its own), then 429 rate_limited; the other party is unaffected", async () => {
+    const [a, b] = [await signUp(app, "hal"), await signUp(app, "ivy")];
+    const { conversationId: dm } = await befriend(app, a, b);
+    const list = (who: typeof a) => api(app, who, "GET", `/api/conversations/${dm}/messages`);
+    // (Its budget is not the one-message reads': one of those first changes nothing here.)
+    expect((await api(app, a, "GET", `/api/conversations/${dm}/messages/1`)).status).toBeLessThan(429);
+    for (let i = 1; i <= 120; i++) expect((await list(a)).status).toBe(200);
+    expect(await list(a)).toMatchObject({ status: 429, json: { error: "rate_limited" } });
+    expect((await list(b)).status).toBe(200);
+  });
+
   it("allows 10 group creations per minute per principal, then 429 rate_limited", async () => {
     const [a, b, c] = [await signUp(app, "carol"), await signUp(app, "dave"), await signUp(app, "erin")];
     await befriend(app, a, b);
