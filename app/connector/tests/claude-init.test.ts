@@ -1,6 +1,7 @@
 // THE `init` ASSERTION (wiring 2026-12-08 §3) and THE TREE KILL, against a FAKE `claude` (the real binary is never run): unless the
 // stream's `system/init` shows exactly the site's tools, exactly the shim and no memory paths, the product is killed, the run fails
-// `self_check_failed`, and nothing is written to its stdin — the message never reaches the model.
+// `self_check_failed`, and nothing it produced is used. The message is written at once (EXT-INITWAIT: Claude Code reads its whole stdin
+// before it shows its init, so a wait for the init first was paid on every reply for nothing).
 import assert from "node:assert/strict";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -21,13 +22,12 @@ const run = { offerId: "00000000-0000-4000-8000-000000000001", runId: "10000000-
 const TOOLS = ["mcp__haiyo__read_more", "mcp__haiyo__read_attachment"];
 const SHIM = [{ name: "haiyo", status: "connected" }];
 
+/** An init that fails the assertion: the run fails `self_check_failed` (no cost said: the message was handed over), the product killed. */
 async function refused(init: FakeScenario["init"]): Promise<void> {
   const { fake, product } = setup({ init, text: "must never be produced" });
-  assert.deepEqual(await product.start(run).done, { ok: false, code: "self_check_failed", costUsd: 0 });
+  assert.deepEqual(await product.start(run).done, { ok: false, code: "self_check_failed" });
   const [rec] = fake.records();
   assert.ok(rec, "launched");
-  assert.equal(rec.stdin, null, "nothing was written to its stdin");
-  assert.equal(rec.stdinBeforeInit, false);
   await until(() => !alive(rec.pid), "the product killed");
 }
 
@@ -50,10 +50,25 @@ describe("the init assertion, every launch", () => {
     assert.deepEqual(await product.start(run).done, { ok: false, code: "self_check_failed" });
     assert.equal(fake.records()[0]!.stdin, ENVELOPE_STDIN);
   });
-  it("a build whose init comes only after its stdin closed: the message is written after the wait, the init then checked, the answer used (review #10)", async () => {
+  it("a build whose init comes only after its stdin closed (Claude Code's own order): the message is written AT ONCE — no wait paid per reply — the init then checked, the answer used (EXT-INITWAIT, review #10)", async () => {
     const { fake, product } = setup({ init: { tools: TOOLS, mcp_servers: SHIM }, initAfterStdin: true, text: "ok after stdin" });
     assert.deepEqual(await product.start(run).done, { ok: true, text: "ok after stdin", truncated: false, seen: "subscription" });
-    assert.equal(fake.records()[0]!.stdin, ENVELOPE_STDIN);
+    const rec = fake.records()[0]!;
+    assert.equal(rec.stdin, ENVELOPE_STDIN);
+    // The fake looks at its stdin 150 ms after it started: the message is already there (a wait for the init would still be running).
+    assert.equal(rec.stdinBeforeInit, true);
+  });
+  it("a build that shows its init first gets its message at once as well; its init is still checked before anything it produces is used", async () => {
+    const { fake, product } = setup({ init: { tools: TOOLS, mcp_servers: SHIM }, text: "ok init first" });
+    assert.deepEqual(await product.start(run).done, { ok: true, text: "ok init first", truncated: false, seen: "subscription" });
+    assert.equal(fake.records()[0]!.stdinBeforeInit, true);
+  });
+  it("a product that could not be started at all said nothing was spent (it never got the message)", async () => {
+    const none = tempDir("hy-none-");
+    const top = tempDir("hy-root-");
+    dirs.push(none, top);
+    const product = new ClaudeProduct({ binary: { command: join(none, "no-such-claude.exe"), args: [] }, root: join(top, "hy"), site: SITE, model: "sonnet", env });
+    assert.deepEqual(await product.start(run).done, { ok: false, code: "product_missing", costUsd: 0 });
   });
   it("a build whose init comes only after its stdin closed and FAILS the assertion: killed, its answer never used (review #10)", async () => {
     for (const init of [{ tools: [...TOOLS, "Bash"], mcp_servers: SHIM }, { tools: TOOLS, mcp_servers: [...SHIM, { name: "claude.ai Gmail" }] }]) {

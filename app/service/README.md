@@ -2093,10 +2093,12 @@ hour, 「{n} 人给 你的 {Agent} 留了言」, not pushed); the sender reads o
 whatever the owner's device or billing; a call not released seven days after it arrived expires and its sender reads 「{主人} 7 天内
 没有处理这条留言，{Agent} 不会回复它了。」. Each call is kept on its own, with its own seven days, which nothing renews; what the list
 shows as one 留言 (a sender in a place) is the waiting calls grouped when the list is read, and a press names the calls by id. A
-release asks a sender's newest 20 calls of those named (the others are in the history the reply is shown). The far fuse: at 200
-waiting calls of one Agent a new call is refused `too_often` (the sender's ordinary refusal line) and the log says so
-(`external_waiting_fuse`); it holds back fresh calls only — a call accepted already (a reply's calls that may not run at its offer,
-calls that waited) is always kept, even past 200, since a 留言 is never lost. Every route here is owner only: anyone else, and an id
+release asks a sender's newest 20 calls of those named (the others are in the history the reply is shown). The far fuse counts open
+留言 (a sender in a place): at 200 of one Agent a call that would open a new one is refused `too_often` (the sender's ordinary refusal
+line), and a call that joins an open one is always kept (a release asks its newest 20) — so one sender's many calls never shut out
+another sender; the log says so (`external_waiting_fuse`). It holds back fresh calls only — a call accepted already (a reply's calls
+that may not run at its offer, calls that waited) is always kept, even past 200, since a 留言 is never lost. The owner's notice of a
+留言 whose process was gone before it was made is made by the next sweep (at most one sweep's period late). Every route here is owner only: anyone else, and an id
 that is no Agent, gets the 404 of an id that does not exist. An in-site Agent has no 留言. Limit: 60 a minute for the list, 60 for
 release and dismiss.
 
@@ -2104,8 +2106,8 @@ release and dismiss.
 
 *Session: required.* → 200 `{"form": "full" | "owner_only" | "unconfined" | null, "releasable": boolean, "formLine": string | null,
 "notice": string | null, "groups": [{"conversation": {"id", "type", "title"}, "sender": {"id", "displayName"} | null, "lane", "errand",
-"calls": [{"id", "seq", "text", "at", "expiresAt", "retry", "lane", "errand"}], "firstLine", "at", "retry"}]}`: the newest 20 groups
-of waiting calls, newest first, each group's calls by number. A group is a sender (who reads the receipt) in a conversation, whatever
+"calls": [{"id", "seq", "text", "at", "expiresAt", "retry", "lane", "errand"}], "firstLine", "at", "retry"}]}`: every group of
+waiting calls (as many as the far fuse allows), newest first, each group's calls by number. A group is a sender (who reads the receipt) in a conversation, whatever
 the calls' lanes or errand turns (each call says its own; the group's `lane` is its newest call's, `errand` whether any call is an
 errand's). `releasable` false (a reduced form, not connected, paused or deleted): 忽略 only; in a
 reduced form `formLine` is the 仅主人 line. `notice`: the Agent's newest notice while a call waits. `retry`: the reply a release made
@@ -2166,10 +2168,12 @@ unknown, expired, used, void, a wrong check) is the same 404 `not_found` with on
 `{code, publicKey, machine, os, products}` (no session; 60 a minute per client address, as sign-in's) → 200
 `{check}`. The first claim is final: the very same claim again is answered the same, any other voids the code for both sides.
 
-#### `POST /api/connector/pair/:code/status`
-`{nonce, sig}` (no session; 60 a minute per address) → `{state: "waiting"}`, `{state:
+#### `POST /api/connector/pair/status`
+`{code, nonce, sig}` (no session; 60 a minute per address) → `{state: "waiting"}`, `{state:
 "confirmed", connectionId, generation}`, `{state: "void"}` or `{state: "expired"}` — `sig` the claimed key's Ed25519 signature of
 `haiyo-pair-status\n{code}\n{nonce}`; anyone else is answered 404. Every refusal on the connector's side is the same 404 `not_found`.
+Both connector routes are constant paths with the code in the body: the code is never in a URL a proxy or an access log keeps (the
+connector asks for it at a prompt, never on its command line).
 
 #### `POST /api/external/agents`
 `{connectionId, product, billing, namePart, name, intro?, field?, persona?}` (session; 30 a minute) → 201

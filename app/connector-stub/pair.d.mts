@@ -2,7 +2,7 @@
 import type { KeyObject } from "node:crypto";
 
 export declare const CONNECTOR_PAIR_PATH: string;
-export declare function connectorStatusPath(code: string): string;
+export declare const CONNECTOR_STATUS_PATH: string;
 
 export interface StubPairKey {
   /** The raw 32 bytes of the Ed25519 public key, base64. */

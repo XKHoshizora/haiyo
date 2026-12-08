@@ -1,4 +1,6 @@
 import type { FastifyBaseLogger } from "fastify";
+import { dateWords, personZone, UNKNOWN_ZONE } from "../../accounts/zone.ts";
+import { SWEEP_EVERY_MS } from "./sweep.ts";
 import { lockConversation } from "../../conversations/store.ts";
 import type { Db, Queryable, Tx } from "../../db.ts";
 import { AppError, notFound } from "../../errors.ts";
@@ -52,10 +54,15 @@ import {
 export const WAITING_DAYS = 7;
 /** A run made by a release asks at most this many of its calls, the newest (§2.6 Overflow; the others are in the history it is shown). */
 export const ITEM_CALLS = 20;
-/** The far fuse: waiting calls per Agent past which a FRESH call is not kept (§2.6 Overflow). Not a product rule: it says so when it trips. */
+/**
+ * The far fuse (§2.6 Overflow: "at 200 open items per Agent a new item is not made"), EXT-22: a fresh call that would open a NEW item — a
+ * sender in a place, as the owner's list groups them — is not kept while the Agent has this many open items; one that joins an open item
+ * is kept until the Agent holds this many waiting calls (the far bound on rows the fuse always was). So one sender's many calls never shut
+ * out another sender. Not a product rule: it says so when it trips.
+ */
 export const WAITING_FUSE = 200;
-/** The owner's list and envelope carry the newest this many groups (a sender in a place). */
-export const LIST_GROUPS = 20;
+/** The owner's own envelope carries the newest this many groups (§2.6 「今天谁找过我？」: newest 20). The owner's list carries every open one. */
+export const ENVELOPE_ITEMS = 20;
 /** The owner's notices: at most one per sender and Agent in this many minutes… */
 export const NOTICE_SENDER_QUIET_MINUTES = 10;
 /** …and this many pushed per Agent in an hour; past them the notice is the fold line, not pushed (design revision 3 §2.6, carried). */
@@ -169,7 +176,8 @@ async function succeed(t: Tx, ids: readonly string[]): Promise<string[]> {
  * per seq, each expiring seven days from now.
  * - A converted call whose seq is a RELEASED call of the run it left at the offer (the form dropped meanwhile): that call gets its
  *   successor (`succeed`) — the same call, never a second one.
- * - A fresh call past `WAITING_FUSE` waiting calls of the Agent is not kept: `too_often` (runs.ts tells the sender as for an in-site call
+ * - A fresh call that would open a new item past `WAITING_FUSE` open items is not kept (EXT-22; an append to an open item always is,
+ *   review B5): `too_often` (runs.ts tells the sender as for an in-site call
  *   over `DEFERRED_PER_PAIR`), and the fuse says so (a WARN line, no person in it). A person's mention holds the Agent's row (`lockAgent`);
  *   an Agent's relay does not (the fuse is a far bound, not a count kept exact). A converted call was accepted already: it is always kept.
  * - The owner's notices are NOT decided here (T4): one due per distinct sender of the calls kept, returned for `storeNotices` after commit.
@@ -195,14 +203,25 @@ export async function leaveWaiting(t: Tx, call: WaitingCall, log: Pick<FastifyBa
     const done = new Set(left.rows.map((r) => Number(r.seq)));
     seqs = seqs.filter((s) => !done.has(s));
     if (seqs.length === 0) return { outcome: "kept", notices: [] };
-  } else {
-    const { rows } = await t.query<{ n: number }>("select count(*)::int as n from external_waiting where agent_id = $1 and state = 'waiting'", [call.agent.id]);
-    if (rows[0]!.n >= WAITING_FUSE) {
-      log.warn({ metric: "external_waiting_fuse", waiting: rows[0]!.n }, "external Agents: an Agent has 200 waiting 留言 (a far fuse, not a product rule): a new one was refused too_often");
+  }
+  const to = await receiptTargets(t, call, seqs);
+  if (!call.converted) {
+    // EXT-22, review B5: the fuse bounds open ITEMS (`WAITING_FUSE`), and applies only to a call that OPENS one — an append to an open item
+    // is always kept (the design: 200 open items; within an item, a release asks its newest `ITEM_CALLS`). The waiting calls are counted
+    // for the WARN line only.
+    const { rows } = await t.query<{ items: number; calls: number; opens: boolean }>(
+      `with w as (select conversation_id, receipt_to from external_waiting where agent_id = $1 and state = 'waiting')
+       select (select count(*) from (select distinct conversation_id, receipt_to from w) i)::int as items, (select count(*) from w)::int as calls,
+              exists (select 1 from unnest($3::uuid[]) as x (reader)
+                       where not exists (select 1 from w where w.conversation_id = $2 and w.receipt_to is not distinct from x.reader)) as opens`,
+      [call.agent.id, call.conversationId, [...new Set(seqs.map((s) => to.get(s) ?? null))]],
+    );
+    const { items, calls, opens } = rows[0]!;
+    if (opens && items >= WAITING_FUSE) {
+      log.warn({ metric: "external_waiting_fuse", items, waiting: calls }, "external Agents: an Agent's 留言 reached the far fuse (not a product rule): a new one was refused too_often");
       return { outcome: "too_often" };
     }
   }
-  const to = await receiptTargets(t, call, seqs);
   const e = call.errand;
   const made = await t.query<ErrandCallRow & { receipt_to: string | null }>(
     `insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted,
@@ -981,6 +1000,28 @@ export async function settleEndedRuns(t: Tx): Promise<number> {
 }
 
 /**
+ * EXT-20 — THE NOTICES A RESTART LEFT UNMADE. A 留言 is kept in its send's transaction and its owner's notice is decided after that commit,
+ * in a transaction of its own (`storeNotices`, T4: deciding it takes the Agent's row, which the send's transaction must not wait on). A
+ * process gone between the two leaves the call without its notice — while its sender reads 「已告诉 …」. The call itself is the durable
+ * record of the notice due: each first call (no successor) still waiting whose sender has had no notice of this Agent since the notice
+ * window before it arrived (`NOTICE_SENDER_QUIET_MINUTES`: the window `noticeOf` keeps one notice per sender in) is due one. Calls made in
+ * the last sweep's period (`SWEEP_EVERY_MS`) are left to their own send's after-commit step; any race between the two is decided under the
+ * Agent's row by `noticeOf`'s own window — one notice.
+ */
+async function noticesLeftUnmade(q: Queryable): Promise<WaitingNotice[]> {
+  const { rows } = await q.query<{ owner_id: string; agent_id: string; conversation_id: string; receipt_to: string | null }>(
+    `select distinct c.owner_id, c.agent_id, c.conversation_id, c.receipt_to from external_waiting c
+      where c.state = 'waiting' and c.retry_of is null and c.arrived_at <= clock_timestamp() - make_interval(secs => $1)
+        and not exists (select 1 from external_waiting_notices n
+                         where n.agent_id = c.agent_id and n.sender_id is not distinct from c.receipt_to
+                           and n.created_at > c.arrived_at - interval '${NOTICE_SENDER_QUIET_MINUTES} minutes')
+      order by c.agent_id, c.conversation_id`,
+    [SWEEP_EVERY_MS / 1000],
+  );
+  return rows.map((r) => ({ ownerId: r.owner_id, agentId: r.agent_id, conversationId: r.conversation_id, senderId: r.receipt_to }));
+}
+
+/**
  * S2's sweep of the 留言: the runs that ended settled (`settleEndedRuns`) and the expiry (`expireWaiting`) in one transaction, then each
  * pair with a released call still pending and no active run: its run made (`startPendingIn`) under its conversation's row. What was made,
  * to announce after commit. After the expiry's commit, each expired call's caller is pushed their message again (EI-9: the receipt reads
@@ -991,7 +1032,12 @@ export async function sweepWaiting(db: Db, seam: ExternalSeam | undefined): Prom
     await settleEndedRuns(t);
     return expireDue(t);
   });
-  if (isWaitingSeam(seam)) seam.pushReceipts(receipts);
+  if (isWaitingSeam(seam)) {
+    seam.pushReceipts(receipts);
+    // (EXT-20) The owners' notices a restart left unmade, made now as after the send's commit (decided, stored, pushed).
+    const unmade = await noticesLeftUnmade(db);
+    if (unmade.length > 0) await seam.pushAfterCommit(unmade);
+  }
   const { rows } = await db.query<{ agent_id: string; conversation_id: string }>(
     `select distinct c.agent_id, c.conversation_id from external_waiting c
       where c.state = 'released' and c.run_id is null
@@ -1087,10 +1133,10 @@ export interface WaitingGroupView {
 }
 
 /**
- * The waiting calls of Agent `agentId` grouped as the owner sees them, the newest `LIST_GROUPS` groups (by their newest call) newest first,
- * each group's calls in numeric order. One statement; the groups have no identity in the database.
+ * The waiting calls of Agent `agentId` grouped as the owner sees them, newest first (by their newest call) — every group, or the newest
+ * `limit` — each group's calls in numeric order. One statement; the groups have no identity in the database.
  */
-async function groupsOf(q: Queryable, agentId: string, ownerId: string | null): Promise<WaitingGroupView[]> {
+async function groupsOf(q: Queryable, agentId: string, ownerId: string | null, limit: number | null): Promise<WaitingGroupView[]> {
   const { rows } = await q.query<{
     conversation_id: string;
     type: string;
@@ -1107,7 +1153,7 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null): 
         where c.agent_id = $1 and c.state = 'waiting' and ($2::uuid is null or c.owner_id = $2::uuid)
         group by c.conversation_id, c.receipt_to
         order by max(c.arrived_at) desc, c.conversation_id, c.receipt_to
-        limit ${LIST_GROUPS})
+        ${limit === null ? "" : `limit ${limit}`})
      select g.conversation_id, cv.type, cv.title, g.sender_id, ps.display_name as sender_name,
             (select json_agg(json_build_object('id', c.id, 'seq', c.seq::text, 'text', m.body->>'text', 'at', c.arrived_at, 'expires_at', c.expires_at,
                                                'retry', c.retry_of is not null, 'lane', c.lane, 'errand', c.errand_id is not null) order by c.seq, c.id)
@@ -1142,9 +1188,12 @@ async function groupsOf(q: Queryable, agentId: string, ownerId: string | null): 
   });
 }
 
-/** The owner's 留言 list of Agent `agentId` (§8.4): the newest `LIST_GROUPS` groups of its waiting calls, newest first. */
+/**
+ * The owner's 留言 list of Agent `agentId` (§8.4): EVERY open group of its waiting calls, newest first (EXT-22: never only the newest 20 —
+ * the older ones were out of sight and out of 全部让它处理, with no way to them). How many there can be is the far fuse's (`WAITING_FUSE`).
+ */
 export async function listWaiting(q: Queryable, ownerId: string, agentId: string): Promise<WaitingGroupView[]> {
-  return groupsOf(q, agentId, ownerId);
+  return groupsOf(q, agentId, ownerId, null);
 }
 
 /** The Agent's newest stored notice while any call of it waits (the owner's list shows it). */
@@ -1158,14 +1207,19 @@ export async function latestNotice(q: Queryable, ownerId: string, agentId: strin
   return rows[0]?.text ?? null;
 }
 
-/** How many groups the owner's own envelope carries (§2.6 「今天谁找过我？」: newest 20). */
-export const ENVELOPE_ITEMS = LIST_GROUPS;
+/** A group as its owner's own envelope carries it: also when its newest call came, as the owner reads a time (`lastHeard`, EXT-19b). */
+export type EnvelopeWaitingGroup = WaitingGroupView & { lastHeard: string };
 
 /**
  * The waiting calls of Agent `agentId` its owner's own envelope carries inside the system part (§2.6 「今天谁找过我？」 — it replaces the
  * answers an in-site Agent would have given itself): the newest `ENVELOPE_ITEMS` groups, newest first, each with the WHOLE text of its
- * newest `ITEM_CALLS` calls, oldest first. One statement. For the envelope's task (fitting it with the notes is the envelope's).
+ * newest `ITEM_CALLS` calls, oldest first, and when its newest call came ON ITS OWNER'S CLOCK (EXT-19b: accounts/zone.ts, as the web writes a
+ * date — never UTC, which the Agent would then tell its owner). For the envelope's task (fitting it with the notes is the envelope's).
  */
-export async function waitingForEnvelope(q: Queryable, agentId: string): Promise<WaitingGroupView[]> {
-  return (await groupsOf(q, agentId, null)).map((g) => ({ ...g, calls: g.calls.slice(-ITEM_CALLS) }));
+export async function waitingForEnvelope(q: Queryable, agentId: string): Promise<EnvelopeWaitingGroup[]> {
+  const groups = await groupsOf(q, agentId, null, ENVELOPE_ITEMS);
+  if (groups.length === 0) return [];
+  const owner = (await q.query<{ owner_id: string | null }>("select owner_id from principals where id = $1", [agentId])).rows[0]?.owner_id ?? null;
+  const zone = owner === null ? UNKNOWN_ZONE : await personZone(q, owner);
+  return groups.map((g) => ({ ...g, calls: g.calls.slice(-ITEM_CALLS), lastHeard: dateWords(new Date(g.at), zone) }));
 }

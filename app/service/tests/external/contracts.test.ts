@@ -59,14 +59,17 @@ describe("the connector's two pairing requests", () => {
   });
 
   it("a status question: a nonce of the connector's and its signature of `pairingStatusMessage`", () => {
-    expect(pairStatus.safeParse({ nonce: "n".repeat(22), sig: "s".repeat(88) }).success).toBe(true);
-    expect(pairStatus.safeParse({ nonce: "", sig: "x" }).success).toBe(false);
+    // (EXT-3) The code is in the body: a question without it is no question.
+    expect(pairStatus.safeParse({ code: "ABCD2345", nonce: "n".repeat(22), sig: "s".repeat(88) }).success).toBe(true);
+    expect(pairStatus.safeParse({ nonce: "n".repeat(22), sig: "s".repeat(88) }).success).toBe(false);
+    expect(pairStatus.safeParse({ code: "ABCD2345", nonce: "", sig: "x" }).success).toBe(false);
     expect(pairingStatusMessage("ABCD2345", "nonce-1").toString("utf8")).toBe("haiyo-pair-status\nABCD2345\nnonce-1");
   });
 
   it("the paths are the page's", () => {
     expect(CONNECTOR_PAIR_PATH).toBe("/api/connector/pair");
-    expect(CONNECTOR_STATUS_PATH("ABCD2345")).toBe("/api/connector/pair/ABCD2345/status");
+    // (EXT-3) A constant path: the code travels in the body.
+    expect(CONNECTOR_STATUS_PATH).toBe("/api/connector/pair/status");
   });
 });
 

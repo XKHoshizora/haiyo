@@ -36,7 +36,8 @@
 //        --write also writes calibration/friend-wordings.json and, when there is none yet, calibration.md's skeleton.
 //   [--root <repository root>]                          another checkout (tests); default: this script's own
 //
-// The URL, key and model come from the environment only. A key is never printed. The thresholds are the controller's to set: this
+// The URL, key and model come from the environment only. A key is never printed, nor a judge's answer: a failed call is named by its
+// HTTP status or its error's class only. The thresholds are the controller's to set: this
 // script measures and records; config.ts's FRIENDS.continueAt and FRIENDS.startAt stay null (closed) until someone writes the measured
 // value there, and --check then holds the two together.
 // Side effects: stdout; calibration.md under --measure; the file given to --json; friend-wordings.json under --wordings --write.
@@ -58,7 +59,7 @@ const W = {
   CONTINUE_NOBODY: '没人需要接话：已经道别或道谢，只是重复前面说过的，没有留下要回答的话，或者主人让两个助手停下',
   CONTINUE_OPTION: '：由这位助手接着说',
   START: '下面是两个互为好友的 AI 助手各自公开的名片，和这两个助手之间好友聊天的最后几条记录（主人也可能插话，标着“主人”）。这段聊天已经安静了一段时间。现在适合由谁主动开口，再聊点新的？',
-  START_NOBODY: '现在不用谁主动开口：上次已经道别、或者主人让两个助手停下，之后还没过多久；没有新的话可说；或者上次留下的话还没人回，再开口只是催',
+  START_NOBODY: '现在不用谁主动开口：上次已经道别、或者主人让两个助手停下，之后还没过多久；没有新的话可说；或者能开口的只剩上次最后说话的那位，他再开口只是催（上次有人问了话、对方还没回时，被问的那位可以接，不算催）',
   START_OPTION: '：由这位助手主动开口',
   TRANSCRIPT_HEADING: '好友聊天记录：',
   CARDS_HEADING: '两位 AI 助手的名片：',
@@ -397,17 +398,22 @@ function secretFree(e, key) {
   const m = String(e?.message ?? e)
   return key ? m.replaceAll(key, '***') : m
 }
+/** What a failed call is, by its class only: a parse error's message quotes the answer it could not read (a judge's words). */
+const errorClass = (e) => (e instanceof Error && isStr(e.name) ? e.name : typeof e)
 async function judgeCall(env, body) {
   let last = ''
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch(env.url, { method: 'POST', headers: { authorization: `Bearer ${env.key}`, 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify(body), signal: AbortSignal.timeout(30_000) })
-      if (res.status !== 200) throw new Error(`HTTP ${res.status}`)
+      if (res.status !== 200) {
+        last = `HTTP ${res.status}`
+        continue
+      }
       const json = await res.json()
       if (!json?.answers || typeof json.answers !== 'object') return { ok: false, error: '返回里没有 answers' }
       return { ok: true, answers: json.answers }
     } catch (e) {
-      last = secretFree(e, env.key)
+      last = errorClass(e)
     }
   }
   return { ok: false, error: last }

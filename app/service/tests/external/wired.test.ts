@@ -82,9 +82,10 @@ function computer(scenario: Parameters<typeof fakeClaude>[0]) {
     removeDir(root);
   });
   const run = (code: string) =>
-    main(["--site", SITE, "--code", code], {
+    // (EXT-3) The code is typed at the connector's prompt, never given on its command line.
+    main(["--site", SITE, "--pair"], {
       print: (l) => void printed.push(l),
-      ask: async () => "书房的电脑",
+      ask: async (q) => (q.includes("配对码") ? code : "书房的电脑"),
       // (Key billing) This computer's window holds no Anthropic key: nothing taken, nothing asked.
       takeKey: () => null,
       askKey: async () => ({ kind: "typed" as const, value: "" }),
@@ -155,8 +156,9 @@ describe("the app with EXTERNAL on, the real connector, a fake claude", () => {
     const served = new Set(app.routeList.filter((r) => !r.derived).map((r) => `${r.method} ${r.url}`));
     for (const r of WHEN_WIRED) expect([r, served.has(r)]).toEqual([r, true]);
     expect([...served].filter((r) => /external|connector|\/mcp\//.test(r)).sort()).toEqual([...WHEN_WIRED].sort());
-    // A pairing code's routes are the only ones whose path parameter is a secret the log redacts (app.ts `redactUrl`).
-    expect([...served].filter((r) => r.includes(":code")).length).toBe(3);
+    // A pairing code's routes are the only ones whose path parameter is a secret the log redacts (app.ts `redactUrl`): the owner's two
+    // (the connector's status question carries its code in the body since EXT-3).
+    expect([...served].filter((r) => r.includes(":code")).length).toBe(2);
   });
 
   it("pair by the three steps; the test turn is answered and posts nothing; an owner's message is answered once; a second one is offered at once; 断开 closes the socket and stops the client", async () => {

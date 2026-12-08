@@ -13,10 +13,10 @@ import { ANSWER_MAX_CHARS, type FailCode, type KillWhy, type Product, type RunEn
  * (cli/claude.ts) in a fresh directory (runroot.ts), with:
  *  - the envelope's system text in the `--system-prompt-file`, the MCP config naming only the local shim (no token: relay.ts holds it);
  *  - THE `init` ASSERTION: unless the stream's `system/init` shows exactly the site's tools, exactly the shim and no `memory_paths`, the
- *    process tree is killed and the run fails `self_check_failed`, and NOTHING the launch produced is used. A build that shows its init
- *    first has it checked before its message is written (the message then never reaches it); one that shows it only after reading its
- *    whole stdin gets the message after `INIT_WAIT_MS` and must then show a passing init before any answer or tool call (review #10).
- *    After init, a tool call outside the site's tools is killed the same way;
+ *    process tree is killed and the run fails `self_check_failed`, and NOTHING the launch produced is used. The message is written AT ONCE
+ *    (EXT-INITWAIT: Claude Code reads its whole stdin before it shows its init, so waiting for the init first was paid on every reply for
+ *    nothing); whatever the order, a passing init must come before any answer or tool call is used (review #10). After init, a tool call
+ *    outside the site's tools is killed the same way;
  *  - the message (the envelope's history and the turns to answer, `composeMessage`) on stdin, never in argv;
  *  - the answer: the `result` event's text, at most 8 000 characters — longer is cut THERE and said (`truncated`), never silently;
  *  - THE KILL of the whole tree (proc.ts) on the reply time (300 s after acceptance, sweep.ts `DEADLINES.replySeconds`: the site's own),
@@ -48,8 +48,6 @@ export interface ClaudeOptions {
   replyMs?: number;
   /** The tree kill (default proc.ts `killTree`; tests stand in for its verdict). */
   killTree?: (c: ChildProcess) => Promise<boolean>;
-  /** How long a launch's init is awaited before the message is written anyway (default `INIT_WAIT_MS`). */
-  initWaitMs?: number;
   /** The shim's script (default ../mcp-shim.ts, run by this very node). */
   shim?: string;
   /** The owner's Anthropic API key this window holds (secret.ts): only the key launch's environment ever gets it. Absent: none. */
@@ -65,13 +63,6 @@ export const PROBE_MS = 20_000;
 
 /** sweep.ts `DEADLINES.replySeconds`: the site's reply time after acceptance. */
 export const REPLY_MS = 300_000;
-/**
- * How long the init is awaited before the message is written (review #10). Not a limit — a wait: a build that reads its prompt first
- * pays it once per reply (small beside the 300 s reply time); a build that shows its init first but slower than this gets its message
- * before its check, and its output is still never used unless the init passes. The live check measures the real order and the init's
- * delay; this number is revisited from that measurement.
- */
-export const INIT_WAIT_MS = 2_000;
 const SHIM_SCRIPT = join(import.meta.dirname, "..", "mcp-shim.ts");
 
 /** Writes the MCP config naming only the shim (started by this node, with the relay's address: no secret). */
@@ -81,12 +72,22 @@ export function writeShimConfig(ctl: string, relayAddress: string, shim: string 
   return file;
 }
 
+/**
+ * SECURITY S4-1: Claude Code expands `@<path>` in a user prompt by itself — the harness reads the file and attaches it, with no tool call,
+ * so neither `--tools ""` nor the init assertion stands in the way. Every `@` the message carries where a path could start — before `/`,
+ * `~`, `.`, `\`, a quote, or a drive letter and `:` — is written as the full-width ＠ (U+FF20), which names no file; an ordinary @handle
+ * (`@代码助手`, `@helper`), an e-mail address and a lone `@` stay exactly as written.
+ */
+const PATH_MENTION = /@(?=["'~./\\]|[A-Za-z]:)/g;
+const unmentioned = (s: string): string => s.replace(PATH_MENTION, "＠");
+
 const partText = (p: RenderedPart): string =>
-  p.type === "text" ? p.text : p.kind === "image" ? `〔图片 ${p.ref}〕` : `〔文件 ${p.ref}：${p.name}〕`;
+  unmentioned(p.type === "text" ? p.text : p.kind === "image" ? `〔图片 ${p.ref}〕` : `〔文件 ${p.ref}：${p.name}〕`);
 
 /**
  * The message a run sends: the plan's history oldest first (the product's own earlier turns marked as its own), then the turns to answer
- * under the heading the system text names (view.ts `ASKED_ONLY`: 「要回答的消息」). Headings only — every word of a turn is the plan's.
+ * under the heading the system text names (view.ts `ASKED_ONLY`: 「要回答的消息」). Headings only — every word of a turn is the plan's,
+ * every path-like `@` in them written ＠ (S4-1, `unmentioned`).
  */
 export function composeMessage(e: Envelope): string {
   const lines: string[] = [];
@@ -322,7 +323,7 @@ export class ClaudeProduct implements Product {
     }
   }
 
-  /** Reads the product's stream: the init assertion, then the message, then the answer — or its end, whichever comes first. */
+  /** Writes the message and reads the product's stream: the init assertion, then the answer — or its end, whichever comes first. */
   private drive(child: ChildProcess, message: string, tools: readonly string[], launch: Launch, k: { killed(): KillWhy | null; onKill(fn: () => void): void }): Promise<Driven> {
     return new Promise<Driven>((resolve) => {
       let ended = false;
@@ -343,17 +344,13 @@ export class ClaudeProduct implements Product {
         if (ended) return;
         ended = true;
         clearTimeout(timer);
-        clearTimeout(initWait);
         resolve(e);
         void (this.o.killTree ?? killTree)(child);
       };
-      // BOTH ORDERS (review #10): a build that shows its init before reading stdin has it checked before the message is written; a build
-      // that reads its whole prompt first shows nothing until stdin is closed — after this wait the message is written, and its init must
-      // still come, and pass, before anything it produces is used (an answer or a tool call before a passing init: self_check_failed).
-      const initWait = setTimeout(write, this.o.initWaitMs ?? INIT_WAIT_MS);
-      // (A failure before the message was written to its stdin: the model never had it — the launch cost nothing, said as 0 so that the
-      // site never counts a key run's budget for it. After it: whatever was spent is unknown, and nothing is said.)
-      const unsent = (code: FailCode): Driven => ({ ok: false, code, ...(written ? {} : { costUsd: 0 }) });
+      // (A failure before the message reached a process — killed before it was written, or a product that never started — the model never
+      // had it: the launch cost nothing, said as 0 so that the site never counts a key run's budget for it. After it: whatever was spent is
+      // unknown, and nothing is said.)
+      const unsent = (code: FailCode): Driven => ({ ok: false, code, ...(written && child.pid !== undefined ? {} : { costUsd: 0 }) });
       // The reply time; a product that never showed its init by then never passed the check.
       const timer = setTimeout(() => end(initSeen ? { ok: false, code: "timeout" } : unsent("self_check_failed")), this.o.replyMs ?? REPLY_MS);
       k.onKill(() => end(unsent("cancelled")));
@@ -395,9 +392,6 @@ export class ClaudeProduct implements Product {
           if (e.type === "system" && e.subtype === "init") {
             if (!initHolds(e, tools) || !payerHolds(e, launch)) return end(unsent("self_check_failed"));
             initSeen = true;
-            clearTimeout(initWait);
-            // The message (unless already written: the build that reads stdin first), on stdin, then closed.
-            write();
           } else if (e.type === "result" || e.type === "assistant") {
             end(unsent("self_check_failed"));
           }
@@ -428,6 +422,9 @@ export class ClaudeProduct implements Product {
           end(answer);
         }
       };
+      // THE MESSAGE, AT ONCE (EXT-INITWAIT), once every handler above is attached: on stdin, then closed. Whatever order the build shows
+      // its init in, nothing it produces is used before a passing init (above).
+      write();
     });
   }
 }

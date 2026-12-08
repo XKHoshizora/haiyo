@@ -1,3 +1,4 @@
+import rateLimit from "@fastify/rate-limit";
 import fastifyWebsocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance } from "fastify";
 import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
@@ -6,7 +7,15 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { ExternalHub } from "../../src/agents/external/hub.ts";
 import { standingSql } from "../../src/agents/external/kind.ts";
-import { authMessage, CONNECTOR_WS_PATH, MAX_CONNECTOR_FRAME, registerConnectorSocket, SUBPROTOCOL } from "../../src/agents/external/socket.ts";
+import {
+  authMessage,
+  CONNECTOR_WS_PATH,
+  MAX_CONNECTOR_FRAME,
+  registerConnectorSocket,
+  SUBPROTOCOL,
+  UNSOLICITED_PER_WINDOW,
+  UPGRADES_PER_ADDRESS_PER_MINUTE,
+} from "../../src/agents/external/socket.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
 import { createAgentPort } from "../../src/agents/port-impl.ts";
 import type { Config } from "../../src/config.ts";
@@ -108,6 +117,25 @@ describe("the connector socket", () => {
     held.close();
   });
 
+  it("security S4-2: only what the site reads of the capabilities is kept — slots an integer 1–4, key and sessions booleans; anything else is not stored (the socket still authenticates)", async () => {
+    const capsOf = async (c: string) => (await db.query<{ caps: unknown }>("select capabilities as caps from external_connections where id = $1", [c])).rows[0]!.caps;
+    const p = await paired();
+    for (const [sent, kept] of [
+      [{ slots: "x", key: "yes", sessions: false, junk: "a".repeat(10_000) }, { sessions: false }],
+      [{ slots: 1.5 }, {}],
+      [{ slots: 1e10, key: true }, { key: true }],
+      [{ slots: 0 }, {}],
+      [{ slots: 3, sessions: false, key: true }, { slots: 3, sessions: false, key: true }],
+      [[1, 2], {}],
+    ] as const) {
+      const s = await authed(p, { version: "1.3.0", capabilities: sent as unknown as Record<string, unknown> });
+      await s.next((e) => e.type === "ready");
+      expect(await capsOf(p.connectionId)).toEqual(kept);
+      s.close();
+      await s.closed;
+    }
+  });
+
   it("a signature by another key: closed 4401, nothing raised", async () => {
     const p = await paired();
     const s = await authed(p, { sigBy: generateKeyPairSync("ed25519").privateKey });
@@ -138,6 +166,197 @@ describe("the connector socket", () => {
     expect((await first.closed).code).toBe(4409);
     expect(b.socketSeq).toBe(a.socketSeq + 1);
     second.close();
+  });
+
+  it("security S4-4: a socket's heartbeats are handled one at a time, and those that queue meanwhile are answered once, by the newest", async () => {
+    const p = await paired();
+    const s = await authed(p);
+    await s.next((e) => e.type === "ready");
+    let inFlight = 0;
+    let most = 0;
+    const seen: unknown[] = [];
+    const spy = vi.spyOn(hub, "heartbeat").mockImplementation(async (_s, refs) => {
+      most = Math.max(most, ++inFlight);
+      await new Promise((r) => setTimeout(r, 100));
+      inFlight -= 1;
+      seen.push(refs);
+    });
+    try {
+      const offer = (i: number) => `00000000-0000-4000-8000-00000000000${i}`;
+      for (let i = 0; i < 5; i += 1) s.send(JSON.stringify({ type: "heartbeat", runs: [{ offerId: offer(i) }] }));
+      await vi.waitFor(() => expect(seen.at(-1)).toEqual([{ offerId: offer(4) }]), { timeout: 5_000 });
+      await new Promise((r) => setTimeout(r, 300));
+      expect(most).toBe(1);
+      // The first may already be under way when the rest arrive; every one queued behind it is answered by the newest alone.
+      expect(seen.length).toBeLessThanOrEqual(2);
+    } finally {
+      spy.mockRestore();
+      s.close();
+    }
+  });
+
+  it("B1: a result held longer than the connector's patience never holds back a heartbeat or another run's frames; the same run's next frame waits for it", async () => {
+    const p = await paired();
+    const s = await authed(p);
+    await s.next((e) => e.type === "ready");
+    const A = "00000000-0000-4000-8000-0000000000a1";
+    const B = "00000000-0000-4000-8000-0000000000b1";
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const calls: string[] = [];
+    const result = vi.spyOn(hub, "result").mockImplementation(async (_s, ref) => {
+      calls.push(`result ${ref.offerId}`);
+      await held;
+      calls.push(`result ${ref.offerId} done`);
+    });
+    const failed = vi.spyOn(hub, "failed").mockImplementation(async (_s, ref) => void calls.push(`failed ${ref.offerId}`));
+    const accept = vi.spyOn(hub, "accept").mockImplementation(async (_s, ref) => void calls.push(`accept ${ref.offerId}`));
+    try {
+      s.send(JSON.stringify({ type: "run.result", offerId: A, text: "x" }));
+      await vi.waitFor(() => expect(calls).toEqual([`result ${A}`]));
+      const from = s.events.length;
+      s.send(JSON.stringify({ type: "heartbeat", runs: [] }));
+      s.send(JSON.stringify({ type: "run.failed", offerId: A, code: "cancelled" }));
+      s.send(JSON.stringify({ type: "run.accept", offerId: B }));
+      // The heartbeat is acknowledged and the other run's accept handled while A's result is still under way.
+      await s.next((e) => e.type === "heartbeat.ack", { from, timeoutMs: 3_000 });
+      await vi.waitFor(() => expect(calls).toContain(`accept ${B}`));
+      expect(calls).not.toContain(`failed ${A}`);
+      release();
+      await vi.waitFor(() => expect(calls.slice(-2)).toEqual([`result ${A} done`, `failed ${A}`]));
+    } finally {
+      release();
+      result.mockRestore();
+      failed.mockRestore();
+      accept.mockRestore();
+      s.close();
+    }
+  });
+
+  it(`security S4-4: more frames than the site's own offers can cause (${UNSOLICITED_PER_WINDOW} in a heartbeat's period with no offer, auth included) close the socket 1008; the hub forgets it`, async () => {
+    const p = await paired();
+    const s = await authed(p);
+    await s.next((e) => e.type === "ready");
+    for (let i = 0; i < UNSOLICITED_PER_WINDOW; i += 1) s.send(JSON.stringify({ type: "run.accept", offerId: "00000000-0000-4000-8000-0000000000d1" }));
+    expect((await s.closed).code).toBe(1008);
+    await vi.waitFor(() => expect(hub.online(p.connectionId)).toBe(false));
+  });
+
+  it("B4: a connector answering the site's own offers is never closed — nine quick completions on two slots plus heartbeats in one heartbeat's period", async () => {
+    const p = await paired();
+    const offers = Array.from({ length: 9 }, (_, i) => `00000000-0000-4000-8000-0000000000c${i}`);
+    const ready = hub.ready.bind(hub);
+    const readySpy = vi.spyOn(hub, "ready").mockImplementation(async (session) => {
+      await ready(session);
+      for (const offerId of offers) session.send({ type: "run.offer", offerId });
+    });
+    const accept = vi.spyOn(hub, "accept").mockImplementation(async (session, ref) => void session.send({ type: "run.accepted", offerId: ref.offerId }));
+    const result = vi.spyOn(hub, "result").mockImplementation(async (session, ref) => void session.send({ type: "run.done", offerId: ref.offerId }));
+    const s = await authed(p);
+    try {
+      await s.next((e) => e.type === "ready");
+      await vi.waitFor(() => expect(s.events.filter((e) => e.type === "run.offer")).toHaveLength(9), { timeout: 5_000 });
+      // The heartbeat sent at once on `ready`, then the period's one renewing both slots midway (the connector's 15 s).
+      s.send(JSON.stringify({ type: "heartbeat", runs: [] }));
+      offers.forEach((offerId, i) => {
+        s.send(JSON.stringify({ type: "run.accept", offerId }));
+        if (i === 4) s.send(JSON.stringify({ type: "heartbeat", runs: [{ offerId: offers[3] }, { offerId }] }));
+        s.send(JSON.stringify({ type: "run.result", offerId, text: "x" }));
+      });
+      await vi.waitFor(() => expect(s.isClosed || s.events.filter((e) => e.type === "run.done").length === 9).toBe(true), { timeout: 5_000 });
+      await new Promise((r) => setTimeout(r, 200));
+      expect(s.isClosed).toBe(false);
+      expect(s.events.filter((e) => e.type === "run.done")).toHaveLength(9);
+      expect(hub.online(p.connectionId)).toBe(true);
+    } finally {
+      readySpy.mockRestore();
+      accept.mockRestore();
+      result.mockRestore();
+      s.close();
+    }
+  });
+
+  it("security S4-4: the upgrade itself is held to a number a minute per client address (the pairing routes' own)", async () => {
+    const limited = Fastify();
+    // (By the request's own address: this bare server has none of the app's deps that `clientIp` reads.)
+    await limited.register(rateLimit, { global: false });
+    await limited.register(fastifyWebsocket, { options: { maxPayload: MAX_CONNECTOR_FRAME } });
+    registerConnectorSocket(limited, { db: app.deps.db, hub, log: quiet, minVersion: "1.2.0", upgradesPerMinute: 2 });
+    await limited.listen({ port: 0, host: "127.0.0.1" });
+    try {
+      const at = `ws://127.0.0.1:${(limited.server.address() as AddressInfo).port}${CONNECTOR_WS_PATH}`;
+      const tryOpen = () =>
+        new Promise<number>((resolve) => {
+          const ws = new WebSocket(at, SUBPROTOCOL);
+          ws.once("open", () => (ws.close(), resolve(101)));
+          ws.once("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
+          ws.once("error", () => resolve(0));
+        });
+      expect([await tryOpen(), await tryOpen(), await tryOpen()]).toEqual([101, 101, 429]);
+      expect(UPGRADES_PER_ADDRESS_PER_MINUTE).toBe(60);
+    } finally {
+      await limited.close();
+    }
+  });
+
+  it("EXT-27: a socket closed while its auth is read is never raised nor attached — the hub never believes it live, and a newer socket's fence stays", async () => {
+    const p = await paired();
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const query = app.deps.db.query.bind(app.deps.db);
+    const spy = vi.spyOn(app.deps.db, "query").mockImplementation((async (sql: string, params?: unknown[]) => {
+      if (typeof sql === "string" && sql.startsWith("select public_key")) await held;
+      return query(sql, params as never);
+    }) as never);
+    try {
+      const s = await authed(p);
+      await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+      s.close();
+      await s.closed;
+      await new Promise((r) => setTimeout(r, 100));
+      release();
+      await new Promise((r) => setTimeout(r, 300));
+      expect(hub.online(p.connectionId)).toBe(false);
+      expect((await db.query<{ seq: string }>("select socket_seq::text as seq from external_connections where id = $1", [p.connectionId])).rows[0]!.seq).toBe("0");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("EXT-28: closing the server waits for the frames its sockets are handling before it ends (the database outlives them)", async () => {
+    const own = Fastify();
+    await own.register(fastifyWebsocket, { options: { maxPayload: MAX_CONNECTOR_FRAME } });
+    registerConnectorSocket(own, { db: app.deps.db, hub, log: quiet, minVersion: "1.2.0" });
+    await own.listen({ port: 0, host: "127.0.0.1" });
+    const at = `ws://127.0.0.1:${(own.server.address() as AddressInfo).port}${CONNECTOR_WS_PATH}`;
+    const p = await paired();
+    const ws = new WebSocket(at, SUBPROTOCOL);
+    const s = new TestSocket(ws);
+    await new Promise<void>((r) => ws.once("open", () => r()));
+    const hello = await s.next((e) => e.type === "hello");
+    s.send(JSON.stringify({ type: "auth", connectionId: p.connectionId, generation: 1, sig: sign(null, authMessage(hello.nonce, p.connectionId, 1), p.key).toString("base64"), version: "1.2.0", capabilities: { slots: 2 } }));
+    await s.next((e) => e.type === "ready");
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let ended = false;
+    const spy = vi.spyOn(hub, "heartbeat").mockImplementation(async () => {
+      await held;
+      ended = true;
+    });
+    try {
+      s.send(JSON.stringify({ type: "heartbeat", runs: [] }));
+      await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+      let closed = false;
+      const closing = own.close().then(() => (closed = true));
+      await new Promise((r) => setTimeout(r, 200));
+      expect(closed).toBe(false);
+      release();
+      await closing;
+      expect(ended).toBe(true);
+    } finally {
+      spy.mockRestore();
+      release();
+    }
   });
 
   it("F1: once authenticated a socket may be silent 45 s, not the 10 s auth was given; at 45 s it is terminated (no close frame) and the hub forgets it in the same tick", async () => {

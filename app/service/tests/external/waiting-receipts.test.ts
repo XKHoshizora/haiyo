@@ -202,6 +202,41 @@ describe("EI-9 — the receipt is pushed on the answer (postExternal)", () => {
   });
 });
 
+describe("EXT-20 — the owner's notice a restart left unmade is made by the sweep", () => {
+  it("a 留言 kept with its send, its notice never stored (the process gone between): the next sweep stores and pushes it — once; a call whose sender was told is not told again", async () => {
+    const w = await world();
+    const notified: string[] = [];
+    const seam = createWaitingSeam(standingSql, { push: { waitingLeft: (n) => void notified.push(n.agentId) }, log: recordingLog().log as never, db });
+    (app.deps.config as WithExternal).external = seam;
+    setExternalWire({ online: () => false });
+    // The send commits the 留言; its after-commit step (the notice) never runs.
+    const seq = await db.tx(async (t) => {
+      const sent = await sendMessage(t, w.g, w.mia.id, { text: "@阿外 有人吗", clientTxn: `rr${tag()}`, mentions: [{ id: w.x, start: 0, length: 3 }] }, app.deps.config);
+      await maybeTrigger(t, sent.lock, sent.message, app.deps.config);
+      return sent.message.seq;
+    });
+    const noticesOf = async () => (await db.query<{ text: string }>("select text from external_waiting_notices where agent_id = $1", [w.x])).rows.map((r) => r.text);
+    expect(await noticesOf()).toEqual([]);
+    // A call made in the last sweep's period may still be having its notice made by its own send: left alone.
+    await sweepWaiting(db, seam);
+    expect(await noticesOf()).toEqual([]);
+    // Kept a minute ago: its notice is due, and made now.
+    const old = (await db.query<Record<string, unknown>>("select * from external_waiting where agent_id = $1 and seq = $2", [w.x, seq])).rows[0]!;
+    await db.query("delete from external_waiting where id = $1", [old.id]);
+    await db.query(
+      `insert into external_waiting (id, agent_id, owner_id, conversation_id, seq, caller_id, lane, via, askers, receipt_to, converted, arrived_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now() - interval '1 minute')`,
+      [old.id, old.agent_id, old.owner_id, old.conversation_id, old.seq, old.caller_id, old.lane, old.via, old.askers, old.receipt_to, old.converted],
+    );
+    await sweepWaiting(db, seam);
+    expect(await noticesOf()).toEqual([WAITING_COPY.noticeGroup((await db.query<{ n: string }>("select display_name as n from principals where id = $1", [w.mia.id])).rows[0]!.n, "外接的群", "阿外")]);
+    expect(notified).toEqual([w.x]);
+    await sweepWaiting(db, seam);
+    expect(await noticesOf()).toHaveLength(1);
+    expect(notified).toEqual([w.x]);
+  });
+});
+
 describe("EI-9 — the receipt is pushed on the expiry (sweepWaiting)", () => {
   it("the sweep hands the push each expired call's caller message once, after commit; a call still waiting is not pushed; the log holds nothing of anyone's words", async () => {
     const w = await world();
