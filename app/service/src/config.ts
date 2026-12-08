@@ -54,7 +54,7 @@ export type ReasoningAllowance = Readonly<Record<ThinkingLevel, number>>;
 export const DEFAULT_REASONING_ALLOWANCE: ReasoningAllowance = { low: 2000, medium: 6000, high: 12000, xhigh: 24000, max: 48000 };
 
 /** The service's own secrets: a site model's `apiKeyEnv` may not name one (its value would be sent upstream as a key). */
-export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8"] as const;
+export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8", "ADMIN_AUTH_SECRET"] as const;
 
 /** A model the site itself offers. `apiKeyEnv` names the environment variable holding the upstream key. */
 export interface SiteModel {
@@ -131,6 +131,40 @@ const judgeSchema = z.strictObject({
     .max(2),
   timeoutMs: z.number().int().min(500).max(30_000).default(4000),
   dailyLimit: z.number().int().min(1).max(10_000_000).default(40_000),
+});
+
+/**
+ * The description writer of an Agent's look (`LOOK`; agents/look-writer.ts, design docs/design/2026-12-07-agent-look.md §4): a site
+ * vision model the site pays for, called directly (the decision model's pattern: one call, a time limit, a daily budget, no owner
+ * metering). Every field has a default; unset or empty: all of them.
+ */
+export interface LookConfig {
+  /**
+   * The id of a site model with `vision: true` that writes the descriptions; null: the cheapest free-tier site model that sees images
+   * (agents/look-writer.ts `lookWriterModel`). None: the owner writes by hand.
+   */
+  model: string | null;
+  /**
+   * Calls one owner's looks may make an accounting day (uploads' drafts and 看图重写 together; 10), and the whole site's (300): counted
+   * before the call. The site pays them, so a small budget of their own bounds them — never the owner's points or memory allowance.
+   */
+  perOwnerDay: number;
+  siteDay: number;
+  /** How long one call may take, in ms. */
+  timeoutMs: number;
+  /**
+   * The most output tokens one call may use. Room for a long paragraph: the writer is asked for as long a description as the picture
+   * needs and no longer, and an answer cut at this limit is a failure (nothing is cut silently).
+   */
+  maxOutputTokens: number;
+}
+
+const lookSchema = z.strictObject({
+  model: z.string().min(1).max(64).nullable().default(null),
+  perOwnerDay: z.number().int().min(1).max(100_000).default(10),
+  siteDay: z.number().int().min(1).max(10_000_000).default(300),
+  timeoutMs: z.number().int().min(1000).max(120_000).default(30_000),
+  maxOutputTokens: z.number().int().min(100).max(8000).default(1000),
 });
 
 /** What the proactive replies are tuned by (`PROACTIVE`); every number is a site setting with this default. */
@@ -213,6 +247,84 @@ export interface ToolsConfig {
   runTimeoutMs: number;
   /** The web search (`search_web`, src/agents/tools/web/; `TOOLS.web`): off unless the operator turns it on. */
   web: WebSearchConfig;
+}
+
+/**
+ * Pictures in chat (`IMAGES`; design 2026-12-07, docs/design/2026-12-07-image-generation-in-chat.md §12; README "Agents and runs",
+ * Pictures): an Agent's chat model may be offered `generate_image` in a reply to a message ITS OWNER wrote; the service sends the
+ * prompt to ONE site image model and posts the picture as an attachment of the Agent's reply. A top-level variable, never a key of
+ * `TOOLS`: an older release parses `TOOLS` strictly and would refuse the start.
+ */
+export interface ImagesConfig {
+  /**
+   * The site switch: false (the default) — no reply is offered the tool, and no statement, prompt or wire differs from before the
+   * feature. True: the ledger is read (open reservations count in every owner's pots, a stored picture is resumed and reconciled),
+   * `/api/site` says the web build that draws pictures, and the tool is offered once the model below is priced (`imagesReady`).
+   */
+  enabled: boolean;
+  /** The one site image model. */
+  model: ImageModelConfig;
+  /**
+   * The most one request to the vendor may take, in ms (default 100 000: the worker abandons a tool at `AGENT_RUN_TIMEOUT_MS`, 120 s,
+   * so the adapter always ends first — design §5). A request is also cut at the reply's remaining time less `finalWordsMs`.
+   */
+  timeoutMs: number;
+  /**
+   * What a reply keeps for its final words after a picture, in ms (default 15 000, design §5): the adapter's limit is the reply's
+   * remaining time less this, and it stays this far under the worker's tool timer.
+   */
+  finalWordsMs: number;
+  /**
+   * The least time a request must be given, in ms: with less left of the reply nothing is reserved or sent (the model is told the
+   * picture was not made). Default 30 000 — a request given less would mostly end with its outcome unknown, which costs the site the
+   * picture and the owner nothing; the vendor documents complex prompts taking up to 2 minutes. To be retuned from measured times.
+   */
+  minTimeMs: number;
+  /**
+   * The site's money fuse (the operator's cost insurance, not a user rule): the most the site spends on pictures a site day, in USD,
+   * every dispatch counted at `model.costMicroUsd`, one of unknown outcome included. Null (the default): not set — the tool is not
+   * offered.
+   */
+  siteUsdPerDay: number | null;
+  /**
+   * The site circuit breaker on the shared key (design §9; in memory, one instance): drawing goes off for everyone for `openMs` when,
+   * of the last `window` dispatches, refusals and vendor errors are more than `share`, or when `refusals` safety refusals came within
+   * `refusalsWithinMs`. The defaults are the design's own example (20 % of 50; 10 refusals in 10 minutes; 30 minutes), to be retuned.
+   */
+  breaker: { window: number; share: number; refusals: number; refusalsWithinMs: number; openMs: number };
+}
+
+/** The site image model (`IMAGES.model`): what is called, and what one picture costs. */
+export interface ImageModelConfig {
+  /** Its id in the records and its label for owners (the settings line, the usage page); never its address or key variable. */
+  id: string;
+  label: string;
+  /** Who the prompt is sent to, named to owners (「画图描述会发给 {vendor}」). */
+  vendor: string;
+  /**
+   * Where it is called and with which key, configured exactly as a site model is (`SITE_MODELS[]`): the address of an OpenAI-compatible
+   * API including its version segment (https; `{baseUrl}/images/generations` is posted to — the gateway the site's chat models already
+   * go through) and the NAME of the environment variable holding the key (the same variable those models name). Both null by default:
+   * not set — the tool is not offered.
+   */
+  baseUrl: string | null;
+  apiKeyEnv: string | null;
+  /** Whether requests carry `safety_identifier` (a hash standing for the owner). Default false: the probed gateway was not sent one. */
+  safetyIdentifier: boolean;
+  /** The upstream model name. */
+  model: string;
+  /** One size and one quality: a price a picture is honest for one of each (other sizes: design §15, Later). */
+  size: "1024x1024" | "1024x1536" | "1536x1024";
+  quality: "low" | "medium" | "high" | "max";
+  /**
+   * What ONE picture costs its owner, fixed, in micro-points (1 point = 1 000 000), and what it is estimated to cost the site, in
+   * micro-USD (the fuse's count). Both null by default: NOT SET — the operator sets them after measuring real generations (README
+   * "Pictures", Measuring the price), and until both are set the tool is not offered.
+   */
+  pointsMicro: number | null;
+  costMicroUsd: number | null;
+  /** Names the price in each record (`image_generations.price_version`): change it whenever `pointsMicro` changes. */
+  priceVersion: string;
 }
 
 /**
@@ -349,6 +461,57 @@ const webSearchSchema = z
       maxResults: w.maxResults,
     };
   });
+
+/** External Agents: the site switch (variable `EXTERNAL`; wiring 2026-12-08 "Switch"). */
+export interface ExternalSwitch {
+  /**
+   * Whether new pairings, new external Agents and connector sockets are accepted. Off (the default) refuses only those: where any
+   * external Agent already exists, its seam, hub and sweep still run (agents/external/wire.ts), so its runs end by their stored
+   * outcomes and its mark and company line stay.
+   */
+  enabled: boolean;
+}
+const externalSchema = z.strictObject({ enabled: z.boolean().default(false) });
+
+const imagesSchema = z.strictObject({
+  enabled: z.boolean().default(false),
+  model: z
+    .strictObject({
+      id: z.string().min(1).max(64).default("gpt-image-2.6-sunburst"),
+      label: z.string().min(1).max(100).default("gpt-image-2.6-sunburst"),
+      vendor: z.string().min(1).max(40).default("OpenAI"),
+      baseUrl: z
+        .url()
+        .refine((u) => u.startsWith("https://"), "must be an https address")
+        .nullable()
+        .default(null),
+      // As a site model's (`SITE_MODELS[].apiKeyEnv`): the NAME of the environment variable that holds the key — the operator names
+      // the one the site's gateway already uses.
+      apiKeyEnv: keyVariable.nullable().default(null),
+      model: z.string().min(1).max(200).default("gpt-image-2.6-sunburst"),
+      safetyIdentifier: z.boolean().default(false),
+      size: z.enum(["1024x1024", "1024x1536", "1536x1024"]).default("1024x1024"),
+      quality: z.enum(["low", "medium", "high", "max"]).default("low"),
+      pointsMicro: z.number().int().min(1).max(1_000_000_000_000).nullable().default(null),
+      costMicroUsd: z.number().int().min(1).max(1_000_000_000).nullable().default(null),
+      priceVersion: z.string().min(1).max(40).default("1"),
+    })
+    .prefault({} as never),
+  timeoutMs: z.number().int().min(1000).max(600_000).default(100_000),
+  finalWordsMs: z.number().int().min(0).max(120_000).default(15_000),
+  minTimeMs: z.number().int().min(1000).max(600_000).default(30_000),
+  siteUsdPerDay: z.number().min(0).max(1_000_000).nullable().default(null),
+  breaker: defaulted({
+    window: positive(50, 10_000),
+    share: z.number().gt(0).max(1).default(0.2),
+    refusals: positive(10, 10_000),
+    refusalsWithinMs: z.number().int().min(1000).max(86_400_000).default(600_000),
+    openMs: z.number().int().min(1000).max(86_400_000).default(1_800_000),
+  }),
+});
+
+/** `IMAGES` unset: every default (off, nothing priced). */
+export const DEFAULT_IMAGES: Readonly<ImagesConfig> = Object.freeze(imagesSchema.parse({}));
 
 const toolsSchema = z.strictObject({
   enabled: z.boolean().default(true),
@@ -672,7 +835,7 @@ export interface FriendsConfig {
   /** How long a START worker's lease on one pair lasts, in ms: 60 s, many times the judgement's own timeout (`JUDGE.timeoutMs`, 4 s). */
   startLeaseMs: number;
   /**
-   * The friends' judge bucket (migration 095), a count of its own in `friend_judge_usage`, and — as an errand's call — in the site's one
+   * The friends' judge bucket (migration 114), a count of its own in `friend_judge_usage`, and — as an errand's call — in the site's one
    * daily total `judge_usage` (review #7), so the site's `JUDGE.dailyLimit` holds over everyone's calls; memory's own share is read
    * without the friends' part (memory/sort.ts). Per
    * owner a site day: 1 500 calls (the default one number, 300 points, at about 0.85 points a free-tier turn is some 350 turns, each with
@@ -1014,6 +1177,14 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   APP_ORIGIN: z.url(),
   AUTH_SECRET: z.string().min(32, "AUTH_SECRET must be at least 32 characters"),
+  /**
+   * The back office's own address (docs/design/2026-12-07-admin-foundation.md §2a), e.g. `https://test-admin.haiyo.org`: an origin only
+   * (scheme, host, port), on another host than APP_ORIGIN. Unset or empty: no back office at all — no admin route, no operators' login,
+   * no host check; the people's site is exactly as before. Checked with ADMIN_AUTH_SECRET below.
+   */
+  ADMIN_ORIGIN: optionalString,
+  /** A secret (one of `SERVICE_SECRET_VARIABLES`): the operators' login's own secret, never AUTH_SECRET. Needed with ADMIN_ORIGIN, refused without it. */
+  ADMIN_AUTH_SECRET: optionalString,
   /** Encrypts providers' API keys at rest. Required: the service does not start without it. */
   PROVIDER_KEY_SECRET: z.string().min(32, "PROVIDER_KEY_SECRET must be at least 32 characters"),
   /** JSON array of the models the site offers (see SiteModel); default none. */
@@ -1081,12 +1252,18 @@ const envSchema = z.object({
   AGENT_GROUP_CONTEXT_TOKENS: wholeNumber(12_000, 2_000, 200_000),
   /** JSON object configuring the judgement model (see JudgeConfig); unset or empty: none, and no Agent replies unprompted. */
   JUDGE: jsonVariable(judgeSchema.nullable(), null),
+  /** JSON object configuring the look's description writer (see LookConfig); every field optional, unset or empty: all defaults. */
+  LOOK: jsonVariable(lookSchema, lookSchema.parse({})),
   /** JSON object of the proactive-reply tunings (see ProactiveConfig); every field optional, unset or empty: all defaults. */
   PROACTIVE: jsonVariable(proactiveSchema, proactiveSchema.parse({})),
   /** JSON object of an Agent's memory tunings (see MemoryConfig); every field optional, unset or empty: all defaults. */
   MEMORY: jsonVariable(memorySchema, memorySchema.parse({})),
   /** JSON object of what bounds a reply's tools (see ToolsConfig); every field optional, unset or empty: all defaults. */
   TOOLS: jsonVariable(toolsSchema, toolsSchema.parse({})),
+  /** JSON object of pictures in chat (see ImagesConfig); every field optional, unset or empty: all defaults (off, nothing priced). */
+  IMAGES: jsonVariable(imagesSchema, imagesSchema.parse({})),
+  /** JSON object of the external Agents' switch (see ExternalSwitch); unset or empty: off. */
+  EXTERNAL: jsonVariable(externalSchema, externalSchema.parse({})),
   /** JSON object of what one owner's open holds may add up to (see HoldsConfig); unset or empty: the default. */
   HOLDS: jsonVariable(holdsSchema, holdsSchema.parse({})),
   /** JSON object of when an owner is reminded of the day's free allowance (see AllowanceConfig); unset or empty: the default. */
@@ -1264,10 +1441,54 @@ function appleSettings(e: { APPLE_TEAM_ID?: string | undefined; APPLE_BUNDLE_ID?
   return { app, push, missing: unset.length === Object.keys(given).length ? [] : unset, malformed };
 }
 
+/** The back office (`ADMIN_ORIGIN`, `ADMIN_AUTH_SECRET`): its origin, exactly as an `Origin` header names it, and its login's secret. */
+export interface AdminConfig {
+  origin: string;
+  authSecret: string;
+}
+
+/**
+ * Whether a host name is this machine's own (`localhost`, a name under `.localhost`, `127.0.0.1`, `[::1]`): the only place the back
+ * office may be spoken to over plain http (development, tests). Everywhere else it is https: the operators' cookies are Secure only
+ * there, and a password or a code must never travel in the clear (the design's §2a, §2d). Used here and by the CLI (src/admin/cli-client.ts).
+ */
+export function isThisMachine(hostname: string): boolean {
+  const h = hostname.toLowerCase();
+  return h === "localhost" || h.endsWith(".localhost") || h === "127.0.0.1" || h === "[::1]";
+}
+
+/**
+ * `ADMIN_ORIGIN` and `ADMIN_AUTH_SECRET` together, or neither (null: no back office). The origin must be an origin alone, https (http
+ * only on this machine), on another host name than the site's; the secret at least 32 characters (as AUTH_SECRET) and not AUTH_SECRET itself (§2d: its own secret).
+ */
+function adminSettings(e: { ADMIN_ORIGIN?: string | undefined; ADMIN_AUTH_SECRET?: string | undefined; APP_ORIGIN: string; AUTH_SECRET: string }): AdminConfig | null {
+  if (e.ADMIN_ORIGIN === undefined) {
+    if (e.ADMIN_AUTH_SECRET !== undefined) throw new Error("Invalid configuration: ADMIN_AUTH_SECRET is set but ADMIN_ORIGIN is not (the back office needs both, or neither)");
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(e.ADMIN_ORIGIN);
+  } catch {
+    throw new Error("Invalid configuration: ADMIN_ORIGIN must be an origin such as https://admin.example.org");
+  }
+  if ((url.protocol !== "https:" && url.protocol !== "http:") || url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "" || e.ADMIN_ORIGIN.replace(/\/$/, "") !== url.origin) {
+    throw new Error("Invalid configuration: ADMIN_ORIGIN must be an origin alone (scheme, host and port; no path, query or credentials), such as https://admin.example.org");
+  }
+  if (url.protocol !== "https:" && !isThisMachine(url.hostname)) throw new Error("Invalid configuration: ADMIN_ORIGIN must be https (plain http only on this machine: localhost, *.localhost, 127.0.0.1): the operators' cookies are Secure only over https");
+  // The host NAME, not host and port: a browser sends a host's cookies to every port of it.
+  if (url.hostname === new URL(e.APP_ORIGIN).hostname) throw new Error("Invalid configuration: ADMIN_ORIGIN must be on another host name than APP_ORIGIN, not only another port (the back office has an address of its own, and cookies ignore the port)");
+  if (e.ADMIN_AUTH_SECRET === undefined || e.ADMIN_AUTH_SECRET.length < 32) throw new Error("Invalid configuration: ADMIN_AUTH_SECRET must be set, at least 32 characters, when ADMIN_ORIGIN is");
+  if (e.ADMIN_AUTH_SECRET === e.AUTH_SECRET) throw new Error("Invalid configuration: ADMIN_AUTH_SECRET must not be AUTH_SECRET (the operators' login has a secret of its own)");
+  return { origin: url.origin, authSecret: e.ADMIN_AUTH_SECRET };
+}
+
 export interface Config {
   databaseUrl: string;
   appOrigin: string;
   authSecret: string;
+  /** The back office (`AdminConfig`), or null when `ADMIN_ORIGIN` is unset: then nothing of it exists. */
+  admin: AdminConfig | null;
   /** Encrypts providers' API keys at rest (src/providers/crypto.ts only). */
   providerKeySecret: string;
   /** The models the site offers. Their upstream keys are read from the variables named by `apiKeyEnv`. */
@@ -1322,12 +1543,18 @@ export interface Config {
   agentGroupContextTokens: number;
   /** The judgement model that decides whether an Agent replies unprompted; null: not configured, nobody does. */
   judge: JudgeConfig | null;
+  /** The look's description writer. */
+  look: LookConfig;
   /** The proactive replies' tunings. */
   proactive: ProactiveConfig;
   /** The memory tunings. */
   memory: MemoryConfig;
   /** What bounds a reply's tools. */
   tools: ToolsConfig;
+  /** Pictures in chat: the site switch, the one image model and its price, the fuse and the breaker. */
+  images: ImagesConfig;
+  /** External Agents: whether new pairings, Agents and sockets are accepted (`EXTERNAL`). Not the seam (`WithExternal.external`). */
+  externalSwitch: ExternalSwitch;
   /** What one owner's open holds against a source may add up to. */
   holds: HoldsConfig;
   /** When an owner is reminded of the day's free allowance. */
@@ -1477,6 +1704,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     }
     checkKeyVariable("JUDGE: a channel", channel.apiKeyEnv, new URL(channel.url).hostname, env);
   }
+  // The writer a site names must be a site model that sees images (strict, as every setting: an operator who named one must not believe
+  // descriptions are written when none could be).
+  if (e.LOOK.model !== null && !e.SITE_MODELS.some((m) => m.id === e.LOOK.model && m.vision)) {
+    throw new Error(`Invalid configuration: LOOK: model "${e.LOOK.model}" is not a site model with vision: true`);
+  }
   const duplicate = e.SITE_MODELS.find((m, i) => e.SITE_MODELS.findIndex((o) => o.id === m.id) !== i);
   if (duplicate) throw new Error(`Invalid configuration: SITE_MODELS: id "${duplicate.id}" appears more than once`);
   if (e.PROVIDER_DEFAULT_CONTEXT_TOKENS <= e.PROVIDER_DEFAULT_MAX_OUTPUT_TOKENS) {
@@ -1526,6 +1758,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     databaseUrl: e.DATABASE_URL,
     appOrigin: e.APP_ORIGIN,
     authSecret: e.AUTH_SECRET,
+    admin: adminSettings(e),
     providerKeySecret: e.PROVIDER_KEY_SECRET,
     siteModels: e.SITE_MODELS,
     freeDailyMicro: e.FREE_DAILY_POINTS,
@@ -1546,9 +1779,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     agentChainLimit: e.AGENT_CHAIN_LIMIT,
     agentGroupContextTokens: e.AGENT_GROUP_CONTEXT_TOKENS,
     judge: e.JUDGE,
+    look: e.LOOK,
     proactive: e.PROACTIVE,
     memory: e.MEMORY,
     tools: e.TOOLS,
+    images: e.IMAGES,
+    externalSwitch: e.EXTERNAL,
     holds: e.HOLDS,
     allowance: e.ALLOWANCE,
     whispers: e.WHISPERS,

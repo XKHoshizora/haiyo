@@ -238,10 +238,33 @@ const ONBOARD_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ],
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
+  // (First: written with today's text of the one counting rule's amount; the entries below turn the rest of that statement back.)
+  [
+    shapeOf("+ (select coalesce(sum(greatest($5::bigint, k.cost)), 0) from (select j.chain, coalesce(sum(j.cost), 0) as cost from (select coalesce(r.retry_of, r.id) as chain, r.external_cost_micro as cost from agent_runs r where"),
+    "+ $5::bigint * (select count(distinct coalesce(r.retry_of, r.id)) from agent_runs r where",
+    "key billing K2 (D5): others' use today counts each chain at the nominal or at what its product reported, when more (metering/others.ts chainsCountSql) — the same one statement, a subquery reshaped; no statement more, no lock more",
+  ],
+  [" and r.admitted_at < $3) j group by j.chain) k))::text as n", " and r.admitted_at < $3))::text as n", "key billing K2 (D5): the end of the same subquery"],
+  // (First: it follows TZ's column, which the next entry turns back.)
+  [
+    " as hearer_zone, (select jsonb_build_object(?, lk.state, ?, lk.description) from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> ?) as look",
+    " as hearer_zone",
+    "the Agent's look, task L3: the run's state read also returns its Agent's look (port-impl.ts `RUN_STATE`, `lookHere`) — a column more, no statement more, no lock more (a subquery in the select list takes no row lock)",
+  ],
   [
     " as social, (select to_jsonb(za) ->> ? from accounts za where za.principal_id = coalesce(agent_runs.caller_id, agent_runs.owner_id)) as hearer_zone",
     " as social",
     "task TZ: the run's state read also returns the zone of whom it answers (port-impl.ts `RUN_STATE`, `hearerOf`) — a column more, no statement more, no lock more (a subquery in the select list takes no row lock)",
+  ],
+  [
+    " as refused, bh.caller_id as answers",
+    " as refused",
+    "task TZ fix round: a group reply's calls read at its start also return the person behind each (runs.ts `dropRefusedCalls` `answers`: whose clock it is told) — a column more, no statement more, no lock more",
+  ],
+  [
+    "r.greets, r.redraw_seq::text as redraw_seq",
+    "r.greets",
+    "picture retry (docs/design/2026-12-08-picture-retry.md): the run columns (runs.ts `RUN_COLUMNS`) also return `redraw_seq`, a run that redraws its owner's picture — a column more, no statement more, no lock more",
   ],
   ...ONBOARD_KNOWN,
   ...MULTIATTACH_KNOWN,
@@ -264,6 +287,26 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "fix round 4, item 7: the social switch's cleanup says in its first look whether a queued run there serves an errand",
   ],
   [" and r.status = ? and ($2::boolean or r.errand_id is null) returning", " and r.status = ? returning", "fix round 4, item 7: an errand run the cleanup did not look for is left queued"],
+  [
+    "(r.source = ? or (r.source = ? and r.billing in (?, ?)))",
+    "r.source = ?",
+    "external Agents S1 (carried K3): others' use today reads THE one counting predicate (metering/others.ts countsNominalSql) — a provider's chain, or an external one on a key or a vendor",
+  ],
+  [
+    " q.purpose = ? and q.producer = ? and",
+    " q.purpose = ? and",
+    "external Agents S1: the claim never takes an external Agent's run (agent_runs.producer, migration 103) — its product produces the reply",
+  ],
+  [
+    "x.status = ? and x.producer = ?) < $1",
+    "x.status = ?) < $1",
+    "external Agents S1 fix round 1 (I8): the claim's count of the owner's running runs is of site runs — an external run running takes its product's slot, none of the site's",
+  ],
+  [
+    "x.lane <> ? and x.producer = ?) < $2",
+    "x.lane <> ?) < $2",
+    "external Agents S1 fix round 1 (I8): the same for the count of the owner's running runs for others",
+  ],
   [
     "admitted_at = $8, route = $9 where id = $1",
     "admitted_at = $8 where id = $1",

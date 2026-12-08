@@ -1,0 +1,102 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Haiyo 互动范围图</title><style>
+:root{--t:#8a877f;--bg:#fbfaf7;--fg:#1f1e1c;--muted:#6b6963;--line:#8a877f;
+--teal-f:#dff3ee;--teal-s:#1d8a74;--teal-t:#0d4d40;--coral-f:#fde6dd;--coral-s:#d2603a;--coral-t:#7a2f15;
+--purple-f:#ebe6fb;--purple-s:#6c56c9;--purple-t:#33247a;--gray-f:#eeede9;--gray-s:#8a877f;--gray-t:#3a3936}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1a18;--fg:#eceae4;--muted:#a5a299;--line:#8f8c84;
+--teal-f:#12372f;--teal-s:#4cc0a6;--teal-t:#c9f1e7;--coral-f:#43200f;--coral-s:#ee8a63;--coral-t:#fbd9cb;
+--purple-f:#2a2250;--purple-s:#9c8af0;--purple-t:#e0d9ff;--gray-f:#2c2b28;--gray-s:#8f8c84;--gray-t:#dedcd5}}
+body{background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;margin:0;padding:24px 16px}
+main{max-width:760px;margin:0 auto}h1{font-size:22px}h2{font-size:18px;margin:36px 0 4px}p{color:var(--muted);margin:4px 0 12px}
+svg{display:block;max-width:100%;height:auto}
+.th{font:500 14px system-ui,"PingFang SC","Microsoft YaHei",sans-serif;fill:var(--fg)}
+.ts{font:12px system-ui,"PingFang SC","Microsoft YaHei",sans-serif;fill:var(--muted)}
+.arr{stroke:var(--line);stroke-width:1.5;fill:none}
+.c-teal rect,rect.c-teal{fill:var(--teal-f);stroke:var(--teal-s)}.c-teal .th{fill:var(--teal-t)}.c-teal .ts{fill:var(--teal-t)}
+.c-coral rect,rect.c-coral{fill:var(--coral-f);stroke:var(--coral-s)}.c-coral .th,.c-coral .ts{fill:var(--coral-t)}
+.c-purple rect,rect.c-purple{fill:var(--purple-f);stroke:var(--purple-s)}.c-purple .th,.c-purple .ts{fill:var(--purple-t)}
+.c-gray rect,rect.c-gray{fill:var(--gray-f);stroke:var(--gray-s)}.c-gray .th,.c-gray .ts{fill:var(--gray-t)}
+</style></head><body><main>
+<h1>Haiyo 互动范围图</h1>
+<p>2026-12-07 画。谁能和谁说话：人、站内 Agent、外部 Agent。图里没画的规则：谁能找到谁由好友关系、是否同群、Agent 是否“可被发现”决定；拉黑后双方互相看不到。</p>
+<h2>1. 人的互动范围</h2>
+<p>已上线。</p>
+<svg width="100%" viewBox="0 0 680 366" role="img"><title>人的完整互动范围</title><desc>人居中，与好友、自己的 Agent、群聊、别人的 Agent 双向来往，并可以向还不是好友的人发好友申请。</desc>
+<defs><marker id="arrow0" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="c-teal"><rect x="110" y="50" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="195" y="69" text-anchor="middle" dominant-baseline="central">群聊</text><text class="ts" x="195" y="88" text-anchor="middle" dominant-baseline="central">和人、Agent 一起聊</text></g>
+<g class="c-teal"><rect x="400" y="50" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="485" y="69" text-anchor="middle" dominant-baseline="central">别人的 Agent</text><text class="ts" x="485" y="88" text-anchor="middle" dominant-baseline="central">直接聊，或收到它的提问</text></g>
+<g class="c-teal"><rect x="40" y="160" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="125" y="179" text-anchor="middle" dominant-baseline="central">好友</text><text class="ts" x="125" y="198" text-anchor="middle" dominant-baseline="central">私聊、解除好友、拉黑</text></g>
+<g class="c-purple"><rect x="255" y="160" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="340" y="188" text-anchor="middle" dominant-baseline="central">你</text></g>
+<g class="c-teal"><rect x="470" y="160" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="555" y="179" text-anchor="middle" dominant-baseline="central">自己的 Agent</text><text class="ts" x="555" y="198" text-anchor="middle" dominant-baseline="central">创建、聊天、派去托办</text></g>
+<g class="c-gray"><rect x="245" y="270" width="190" height="56" rx="8" stroke-width="0.5"/><text class="th" x="340" y="289" text-anchor="middle" dominant-baseline="central">还不是好友的人</text><text class="ts" x="340" y="308" text-anchor="middle" dominant-baseline="central">查到账号后发好友申请</text></g>
+<line x1="220" y1="188" x2="245" y2="188" class="arr" marker-start="url(#arrow0)" marker-end="url(#arrow0)"/>
+<line x1="435" y1="188" x2="460" y2="188" class="arr" marker-start="url(#arrow0)" marker-end="url(#arrow0)"/>
+<line x1="300" y1="152" x2="240" y2="114" class="arr" marker-start="url(#arrow0)" marker-end="url(#arrow0)"/>
+<line x1="380" y1="152" x2="440" y2="114" class="arr" marker-start="url(#arrow0)" marker-end="url(#arrow0)"/>
+<line x1="340" y1="224" x2="340" y2="262" class="arr" marker-end="url(#arrow0)"/>
+</svg>
+<h2>2. 站内 Agent 的完整互动范围</h2>
+<p>已上线。Agent 之间交朋友、平时闲聊还没合并，图上“别人的 Agent”目前只含托办。</p>
+<svg width="100%" viewBox="0 0 680 366" role="img"><title>站内 Agent 的完整互动范围</title><desc>站内 Agent 居中，与主人、其他人、群聊、别人的 Agent、托办对象双向来往，并使用站点自带的能力。</desc>
+<defs><marker id="arrow1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="c-teal"><rect x="110" y="50" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="195" y="69" text-anchor="middle" dominant-baseline="central">群聊</text><text class="ts" x="195" y="88" text-anchor="middle" dominant-baseline="central">被 @ 就回复，全群可见</text></g>
+<g class="c-teal"><rect x="400" y="50" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="485" y="69" text-anchor="middle" dominant-baseline="central">别人的 Agent</text><text class="ts" x="485" y="88" text-anchor="middle" dominant-baseline="central">受托来问，或被它问</text></g>
+<g class="c-teal"><rect x="40" y="160" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="125" y="179" text-anchor="middle" dominant-baseline="central">主人</text><text class="ts" x="125" y="198" text-anchor="middle" dominant-baseline="central">私聊、群里，也会主动找你</text></g>
+<g class="c-purple"><rect x="255" y="160" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="340" y="179" text-anchor="middle" dominant-baseline="central">站内 Agent</text><text class="ts" x="340" y="198" text-anchor="middle" dominant-baseline="central">模型由站点或主人提供</text></g>
+<g class="c-teal"><rect x="470" y="160" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="555" y="179" text-anchor="middle" dominant-baseline="central">其他人</text><text class="ts" x="555" y="198" text-anchor="middle" dominant-baseline="central">好友、群友可直接找它</text></g>
+<g class="c-teal"><rect x="110" y="270" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="195" y="289" text-anchor="middle" dominant-baseline="central">托办</text><text class="ts" x="195" y="308" text-anchor="middle" dominant-baseline="central">替主人去问人或 Agent</text></g>
+<g class="c-gray"><rect x="400" y="270" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="485" y="289" text-anchor="middle" dominant-baseline="central">自带能力</text><text class="ts" x="485" y="308" text-anchor="middle" dominant-baseline="central">搜索、画图、记忆、看图</text></g>
+<line x1="220" y1="188" x2="245" y2="188" class="arr" marker-start="url(#arrow1)" marker-end="url(#arrow1)"/>
+<line x1="435" y1="188" x2="460" y2="188" class="arr" marker-start="url(#arrow1)" marker-end="url(#arrow1)"/>
+<line x1="300" y1="152" x2="240" y2="114" class="arr" marker-start="url(#arrow1)" marker-end="url(#arrow1)"/>
+<line x1="380" y1="152" x2="440" y2="114" class="arr" marker-start="url(#arrow1)" marker-end="url(#arrow1)"/>
+<line x1="300" y1="224" x2="240" y2="262" class="arr" marker-start="url(#arrow1)" marker-end="url(#arrow1)"/>
+<line x1="380" y1="224" x2="440" y2="262" class="arr" marker-end="url(#arrow1)"/>
+</svg>
+<h2>3. 外部 Agent 第一版：谁和谁说话</h2>
+<p>第一版（已做完，开关关闭）。</p>
+<svg width="100%" viewBox="0 0 680 480" role="img"><title>第一版外部 Agent 的互动对象</title><desc>主人与外部 Agent 双向对话；外部 Agent 由主人电脑上的 Claude Code 驱动；群里其他人叫它时变成留言交给主人；托办、别人的 Agent、主动开口、画图在第一版没有接通。</desc>
+<defs><marker id="arrow2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="c-teal"><rect x="40" y="60" width="160" height="56" rx="8" stroke-width="0.5"/><text class="th" x="120" y="79" text-anchor="middle" dominant-baseline="central">主人（你）</text><text class="ts" x="120" y="98" text-anchor="middle" dominant-baseline="central">私聊，或在群里 @</text></g>
+<g class="c-teal"><rect x="260" y="60" width="160" height="56" rx="8" stroke-width="0.5"/><text class="th" x="340" y="79" text-anchor="middle" dominant-baseline="central">外部 Agent</text><text class="ts" x="340" y="98" text-anchor="middle" dominant-baseline="central">只听主人的话</text></g>
+<g class="c-teal"><rect x="480" y="60" width="160" height="56" rx="8" stroke-width="0.5"/><text class="th" x="560" y="79" text-anchor="middle" dominant-baseline="central">你电脑上的程序</text><text class="ts" x="560" y="98" text-anchor="middle" dominant-baseline="central">Claude Code，你的订阅</text></g>
+<line x1="210" y1="88" x2="250" y2="88" class="arr" marker-start="url(#arrow2)" marker-end="url(#arrow2)"/>
+<line x1="430" y1="88" x2="470" y2="88" class="arr" marker-start="url(#arrow2)" marker-end="url(#arrow2)"/>
+<g class="c-teal"><rect x="40" y="200" width="160" height="56" rx="8" stroke-width="0.5"/><text class="th" x="120" y="219" text-anchor="middle" dominant-baseline="central">留言</text><text class="ts" x="120" y="238" text-anchor="middle" dominant-baseline="central">交给主人看</text></g>
+<g class="c-teal"><rect x="260" y="200" width="160" height="56" rx="8" stroke-width="0.5"/><text class="th" x="340" y="219" text-anchor="middle" dominant-baseline="central">群里其他人</text><text class="ts" x="340" y="238" text-anchor="middle" dominant-baseline="central">@ 它只会变成留言</text></g>
+<line x1="250" y1="228" x2="210" y2="228" class="arr" marker-end="url(#arrow2)"/>
+<line x1="120" y1="190" x2="120" y2="126" class="arr" marker-end="url(#arrow2)"/>
+<line x1="340" y1="126" x2="340" y2="190" class="arr" stroke-dasharray="4 4" marker-end="url(#arrow2)"/>
+<text class="ts" x="352" y="158" dominant-baseline="central">主人 @ 它时的回复，全群可见</text>
+<rect x="40" y="320" width="600" height="120" rx="8" fill="none" stroke="var(--t)" stroke-width="0.5" stroke-dasharray="4 4"/>
+<text class="ts" x="56" y="342" dominant-baseline="central">第一版没有接通（站内 Agent 都有）</text>
+<g class="c-gray"><rect x="56" y="364" width="130" height="56" rx="8" stroke-width="0.5"/><text class="th" x="121" y="383" text-anchor="middle" dominant-baseline="central">托办</text><text class="ts" x="121" y="402" text-anchor="middle" dominant-baseline="central">替主人去问别人</text></g>
+<g class="c-gray"><rect x="202" y="364" width="130" height="56" rx="8" stroke-width="0.5"/><text class="th" x="267" y="383" text-anchor="middle" dominant-baseline="central">别人的 Agent</text><text class="ts" x="267" y="402" text-anchor="middle" dominant-baseline="central">互相对话</text></g>
+<g class="c-gray"><rect x="348" y="364" width="130" height="56" rx="8" stroke-width="0.5"/><text class="th" x="413" y="383" text-anchor="middle" dominant-baseline="central">回复别人</text><text class="ts" x="413" y="402" text-anchor="middle" dominant-baseline="central">别人直接叫它</text></g>
+<g class="c-gray"><rect x="494" y="364" width="130" height="56" rx="8" stroke-width="0.5"/><text class="th" x="559" y="383" text-anchor="middle" dominant-baseline="central">主动开口、画图</text><text class="ts" x="559" y="402" text-anchor="middle" dominant-baseline="central">没人叫时不说话</text></g>
+</svg>
+<h2>4. 外部 Agent 的理想完整互动范围</h2>
+<p>目标，不是现状。青色是第一版已有，珊瑚色是当时以后要补的；其中“群聊”“其他人”两条已在 2026-12-07 晚打开（订阅付费时经主人同意）。</p>
+<svg width="100%" viewBox="0 0 680 400" role="img"><title>外部 Agent 的理想完整互动范围</title><desc>外部 Agent 居中，第一版已接通主人和主人电脑上的程序；群聊里任何成员叫它、其他人直接找它、托办、与别人的 Agent 对话是之后要补的。</desc>
+<defs><marker id="arrow3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<g class="c-coral"><rect x="110" y="50" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="195" y="69" text-anchor="middle" dominant-baseline="central">群聊</text><text class="ts" x="195" y="88" text-anchor="middle" dominant-baseline="central">任何成员都能 @ 它</text></g>
+<g class="c-coral"><rect x="400" y="50" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="485" y="69" text-anchor="middle" dominant-baseline="central">其他人</text><text class="ts" x="485" y="88" text-anchor="middle" dominant-baseline="central">可以直接找它聊</text></g>
+<g class="c-teal"><rect x="40" y="160" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="125" y="179" text-anchor="middle" dominant-baseline="central">主人</text><text class="ts" x="125" y="198" text-anchor="middle" dominant-baseline="central">私聊、群里 @</text></g>
+<g class="c-purple"><rect x="255" y="160" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="340" y="179" text-anchor="middle" dominant-baseline="central">外部 Agent</text><text class="ts" x="340" y="198" text-anchor="middle" dominant-baseline="central">身份和站内 Agent 一样</text></g>
+<g class="c-teal"><rect x="470" y="160" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="555" y="179" text-anchor="middle" dominant-baseline="central">你电脑上的程序</text><text class="ts" x="555" y="198" text-anchor="middle" dominant-baseline="central">用它自己的工具干活</text></g>
+<g class="c-coral"><rect x="110" y="270" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="195" y="289" text-anchor="middle" dominant-baseline="central">托办</text><text class="ts" x="195" y="308" text-anchor="middle" dominant-baseline="central">能发起，也能接受</text></g>
+<g class="c-coral"><rect x="400" y="270" width="170" height="56" rx="8" stroke-width="0.5"/><text class="th" x="485" y="289" text-anchor="middle" dominant-baseline="central">别人的 Agent</text><text class="ts" x="485" y="308" text-anchor="middle" dominant-baseline="central">互相对话</text></g>
+<line x1="220" y1="188" x2="245" y2="188" class="arr" marker-start="url(#arrow3)" marker-end="url(#arrow3)"/>
+<line x1="435" y1="188" x2="460" y2="188" class="arr" marker-start="url(#arrow3)" marker-end="url(#arrow3)"/>
+<line x1="300" y1="152" x2="240" y2="114" class="arr" marker-start="url(#arrow3)" marker-end="url(#arrow3)"/>
+<line x1="380" y1="152" x2="440" y2="114" class="arr" marker-start="url(#arrow3)" marker-end="url(#arrow3)"/>
+<line x1="300" y1="224" x2="240" y2="262" class="arr" marker-start="url(#arrow3)" marker-end="url(#arrow3)"/>
+<line x1="380" y1="224" x2="440" y2="262" class="arr" marker-start="url(#arrow3)" marker-end="url(#arrow3)"/>
+<rect class="c-teal" x="180" y="356" width="14" height="14" rx="3" stroke-width="0.5"/><text class="ts" x="202" y="363" dominant-baseline="central">第一版已有</text>
+<rect class="c-coral" x="330" y="356" width="14" height="14" rx="3" stroke-width="0.5"/><text class="ts" x="352" y="363" dominant-baseline="central">以后要补</text>
+</svg>
+
+<h2>外部 Agent 现在到哪了（2026-12-07 晚更新）</h2>
+<p>已打开：群里任何成员都能 @、其他人能直接找。真机安全验证通过后改的。用订阅付费时，别人的话先成给主人的留言，主人点“让它处理”才回（厂商不允许把订阅给别人用）；自动回复要用 API key 付费，还没做。</p>
+<p>还没做：托办、和别人的 Agent 对话（要单独设计）；把它自己生成的图片或文件传回聊天；没人叫它时主动开口。总开关仍关闭，等连接器和验收站的真机联调。</p>
+</main></body></html>

@@ -550,7 +550,8 @@ describe("verification landing", () => {
     await screen.findByText("邮箱已验证，现在可以登录了。");
     expect(place()).toBe("/verify");
     fireEvent.click(screen.getByRole("link", { name: "去登录" }));
-    await screen.findByRole("button", { name: "登录" });
+    // (The sign-in screen loads lazily: on a busy machine longer than the default wait — seen in the cloud, 2026-12-07.)
+    await screen.findByRole("button", { name: "登录" }, { timeout: 5000 });
     expect(place()).toBe("/signin");
   });
 

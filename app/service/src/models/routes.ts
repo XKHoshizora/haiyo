@@ -2,8 +2,11 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { aboutPoints, formatPoints } from "../accounts/store.ts";
+import { V1_PRODUCTS } from "../agents/external/contracts.ts";
+import { PRODUCTS } from "../agents/external/kind.ts";
+import { externalOffersOf } from "../agents/external/profile.ts";
 import { siteOffersWebSearch } from "../agents/tools/web/engine.ts";
-import { REASONING_LEVELS } from "../config.ts";
+import { REASONING_LEVELS, type Config } from "../config.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/others.ts";
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
@@ -39,7 +42,27 @@ const modelsResponse = z.object({
   webSearchAvailable: z.literal(true).optional(),
   /** With it: about what one search costs, in points (`aboutPoints` of `TOOLS.web.pointsMicroPerSearch`): the form's 每次约 n 点. */
   webSearchPoints: z.string().optional(),
+  /** Pictures in chat (design 2026-12-07 §6): present (`true`) only while the site draws (`IMAGES.enabled`, one picture priced, its key there). */
+  picturesAvailable: z.literal(true).optional(),
+  /** With it: about what one picture costs in points, the image model's label and the vendor its description is sent to. */
+  picturePoints: z.string().optional(),
+  pictureModel: z.string().optional(),
+  pictureVendor: z.string().optional(),
+  /**
+   * With it: the size every picture is asked for (`IMAGES` model `size`), in pixels — the shape the page gives a picture's waiting box
+   * from its first frame. An engine may answer with another size (the page eases the box to the picture's own once it has it).
+   */
+  pictureSize: z.object({ width: z.number(), height: z.number() }).optional(),
   memoryCatchUp: z.object({ days: z.number(), lines: z.number() }),
+  /** External Agents (wiring 2026-12-08): present (`true`) only while the site accepts new ones (`EXTERNAL.enabled`) — the entry 接入 shows by it. */
+  external: z.literal(true).optional(),
+  /**
+   * With it (key billing D8): what the connect card may offer — each product of this pass with the billings `FORMS` lists for it and the
+   * form each is given (agents/external/profile.ts `externalOffersOf`), so the card and creation read ONE table.
+   */
+  externalOffers: z
+    .array(z.object({ product: z.enum(PRODUCTS), forms: z.object({ subscription: z.enum(["full", "owner_only", "unconfined"]).optional(), key: z.enum(["full", "owner_only", "unconfined"]).optional() }) }))
+    .optional(),
 });
 
 /**
@@ -64,6 +87,12 @@ function siteMedia(site: { id: string; model: string }): Omit<Abilities, "report
  * model is configured), that the site offers web search (`webSearchAvailable`, only when it does) and about what a search costs (`webSearchPoints`), and how far back turning an Agent's memory on again may look (`memoryCatchUp`: `MEMORY.catchUpDays`
  * and `MEMORY.catchUpLines`, what the question under 记忆 says).
  */
+/** `1536x1024` as the page reads it: `{ width: 1536, height: 1024 }`. */
+const pictureSizeOf = (size: Config["images"]["model"]["size"]): { width: number; height: number } => {
+  const [width, height] = size.split("x").map(Number) as [number, number];
+  return { width, height };
+};
+
 export function registerModelRoutes(app: FastifyInstance): void {
   const { config } = app.deps;
   const api = app.withTypeProvider<ZodTypeProvider>();
@@ -96,7 +125,19 @@ export function registerModelRoutes(app: FastifyInstance): void {
         othersOwnKeyPoints: formatPoints(OWN_KEY_NOMINAL_MICRO),
         providerDefaults: { contextTokens: config.providerDefaultContextTokens, maxOutputTokens: config.providerDefaultMaxOutputTokens },
         proactiveAvailable: config.judge !== null,
+        ...(config.externalSwitch.enabled ? { external: true as const, externalOffers: externalOffersOf(V1_PRODUCTS) } : {}),
         ...(web ? { webSearchAvailable: true as const, webSearchPoints: aboutPoints(searchMicro!) } : {}),
+        // Pictures in chat: only while the site draws — the pipeline is built (`deps.pictures`: the switch on, one picture priced, the
+        // key there). Then about what one costs, which model draws and who its description is sent to; absent otherwise.
+        ...(app.deps.pictures
+          ? {
+              picturesAvailable: true as const,
+              picturePoints: aboutPoints(app.deps.pictures.quote.pointsMicro),
+              pictureModel: config.images.model.label,
+              pictureVendor: config.images.model.vendor,
+              pictureSize: pictureSizeOf(config.images.model.size),
+            }
+          : {}),
         // How far back turning an Agent's memory on again may look (memory/catchup.ts): what its question says.
         memoryCatchUp: { days: config.memory.catchUpDays, lines: config.memory.catchUpLines },
       };

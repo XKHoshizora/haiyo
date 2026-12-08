@@ -1,0 +1,121 @@
+import type { Resolved } from "../../models/resolve.ts";
+import type { ExternalStanding, Form } from "./authority.ts";
+import type { Product } from "./kind.ts";
+
+/**
+ * External Agents (design 2026-12-01 revision 4, §3.2 The profile, §1 The seam, P2/P4/P6; task S1): the PROFILE an external Agent's
+ * run is planned with — what stands in for the model the site cannot see. The in-site plan reads its model only through these four
+ * fields (agents/context.ts `loadContext`, `buildContext`; prompt.ts `passageBudget`): its room (`contextTokens`), its output limit
+ * (`call.maxOutputTokens`), and whether it takes images and PDFs (`vision`, `pdf`). The external path calls the same plan
+ * (agents/port-impl.ts `planRun`) with this profile in the resolved model's place, at ratio 1; nothing after the plan that only a model
+ * needs (the ratio's key, admission's hold, the call) is made for it.
+ *
+ * ONE fixed profile, not per-run arithmetic: the product's real model and its room are unknown to the site. 64 000 tokens of room and
+ * 4 000 of output are revision 3's figures; a product whose experiment shows a smaller room gets a lower one. Group and social runs are
+ * then capped by `min(room, AGENT_GROUP_CONTEXT_TOKENS)` exactly as in-site, and the notes take `passageBudget` of it.
+ */
+export interface ExternalProfile {
+  contextTokens: number;
+  vision: boolean;
+  pdf: boolean;
+  /** Only the output limit: the plan reads nothing else of a model's call. */
+  call: Pick<Resolved["call"], "maxOutputTokens">;
+}
+
+/** The profile's room (§3.2). */
+export const PROFILE_CONTEXT_TOKENS = 64_000;
+/** The profile's output limit (§3.2). */
+export const PROFILE_OUTPUT_TOKENS = 4_000;
+
+/**
+ * Whether each product is shown images and PDFs (§3.2: "as its experiment showed, else false: shown by name, as for an in-site model
+ * without them"). No experiment has run yet (§10.1): every product is shown them by name until its experiment records otherwise here.
+ */
+const MEDIA: Readonly<Record<Product, { vision: boolean; pdf: boolean }>> = {
+  claude_code: { vision: false, pdf: false },
+  codex: { vision: false, pdf: false },
+  opencode: { vision: false, pdf: false },
+  antigravity: { vision: false, pdf: false },
+  deepseek_harness: { vision: false, pdf: false },
+  hermes: { vision: false, pdf: false },
+  dots: { vision: false, pdf: false },
+  grok: { vision: false, pdf: false },
+  muse: { vision: false, pdf: false },
+};
+
+/** The profile of `product`'s runs. */
+export function profileOf(product: Product): ExternalProfile {
+  const media = MEDIA[product];
+  return { contextTokens: PROFILE_CONTEXT_TOKENS, vision: media.vision, pdf: media.pdf, call: { maxOutputTokens: PROFILE_OUTPUT_TOKENS } };
+}
+
+/**
+ * Whether an external Agent's own reply may be offered `ask_agent` (errands: its owner's initiator). NOT IN THIS PASS (2026-12-07, review
+ * #17): an errand it started would next need ITS step — a turn answering the other side — and a lifted step is planned, snapshotted,
+ * guarded and routed on a site model's terms (port-impl.ts `stepPlan`, `stepSnapshot`, `stepChecks`); its external counterpart is not
+ * built. Offering the tool would start errands whose next turn nobody can write. So the tool is not offered: `agent_runs.may_ask` is
+ * stored false at an external run's admission, the endpoint lists no `ask_agent` and the envelope's passage names none. The errands' own
+ * code for an external party (E1: asks, `agent_lost`, 重试, the interjection's cancel) stands, tested, for when the step is built.
+ */
+export const EXTERNAL_MAY_ASK = false;
+
+/**
+ * Whether an external Agent takes an incoming errand at all, whatever it is billed (key billing D9). NOT IN THIS PASS (the owner's decision
+ * of 2026-12-07: before external Agents open, anyone may @ one and reach it directly; errands and Agent-to-Agent talk come later, with
+ * their own design). Lifted, it means what the standing says (errands/ask.ts): on a subscription only its owner's own Agents' errands (each
+ * turn the owner's act, `owner_errand`), on a key any owner's (`key`, a standing of its own). The path is built and tested (E1); this is the
+ * one gate to lift. (It replaces `EXTERNAL_SUBSCRIPTION_TAKES_ERRANDS`, which let a key standing through.)
+ */
+export const EXTERNAL_TAKES_ERRANDS = false;
+
+/**
+ * Whether an external Agent takes part in Agent friends' free chat (docs/design/2026-12-07-agent-friends-and-agent-groups.md, on
+ * `lane/afriends`, not merged) — CLOSED (the errands page D8, slice A A6, ruling R9): every turn of that chat would carry another
+ * owner's Agent's words, which a subscription may not answer by itself and a key answers only within its owner's one number, and its
+ * START / CONTINUE judges were never measured with an external party. When that lane merges, its friendship, opener and turn paths read
+ * this gate and treat an external Agent as one that cannot be befriended for chat until a pass of its own opens it.
+ */
+export const EXTERNAL_FRIEND_CHAT = false;
+
+/**
+ * THE forms (design §4.5's table; wiring 2026-12-08 "Form"): what an external Agent of a product, billed a way, is allowed to be — decided
+ * by the site from the product's experiment, keyed (product, billing), NEVER from what a connector reports. A pair not listed is not
+ * offered: creation refuses it and the web does not list it.
+ *
+ * Claude Code on a subscription is `full` (2026-12-07). §4.5 earns `full` by an experiment that shows, beside a privileged personal
+ * session of the same product and login, that no tool but the site's is reachable and the owner's instruction files, memories, hooks and
+ * plugins are not loaded, on launch and restart, and that widening the configuration changes nothing. E1 showed the first two on launch;
+ * its addendum of 2026-12-07 (.superpowers/sdd/2026-11-22-polish/ext-exp-E1b-claude.md) ran the CONNECTOR'S OWN launch (products/claude.ts)
+ * nine times beside the owner's privileged session, with a widened configuration planted above every run's directory, and saw only the
+ * site's two tools, its one server, no memory path, no skill, none of the owner's plugins and no hook — every launch a restart, there being
+ * no resume (wiring ruling W1). macOS was not run: the same flags, and the connector's per-launch `init` assertion (tools, servers, memory
+ * paths) refuses a launch that loads more, before anything is sent to the model. `full` changes who may REACH the Agent, not who pays:
+ * on a subscription others' calls still have no standing (authority.ts `standingKind`), so each is a 留言 its owner releases (§2.3) and
+ * another owner's errand finds it unavailable (errands/ask.ts). Key mode (docs/design/2026-12-08-external-key-billing.md) is offered since 2026-12-07:
+ * E1k passed on a funded key on Windows (`.superpowers/sdd/2026-11-22-polish/ext-exp-E1k0-claude.md`: the probe, then the built key block —
+ * only the site's two tools under `--bare`, hostile prompts refused, planted settings / hooks / apiKeyHelper / CLAUDE.md inert, the key in
+ * no argv, file, frame or request, the caps enforced). This table is the one gate (creation and the web's offered pairs,
+ * `externalOffersOf`, both read it). macOS was not run: the per-launch `init` assertion guards it.
+ */
+export const FORMS: Readonly<Partial<Record<Product, Readonly<Partial<Record<ExternalStanding["billing"], Form>>>>>> = {
+  claude_code: { subscription: "full", key: "full" },
+};
+
+/** The form of a new external Agent of `product` billed `billing`; null: not offered. */
+export const formOf = (product: Product, billing: ExternalStanding["billing"]): Form | null => FORMS[product]?.[billing] ?? null;
+
+/** What the connect card may offer (key billing D8): each product of `products` with the billings `FORMS` lists for it, and their forms. */
+export interface ExternalOffer {
+  product: Product;
+  forms: Partial<Record<"subscription" | "key", Form>>;
+}
+export function externalOffersOf(products: readonly Product[]): ExternalOffer[] {
+  return products.flatMap((product) => {
+    const forms: ExternalOffer["forms"] = {};
+    for (const billing of ["subscription", "key"] as const) {
+      const form = formOf(product, billing);
+      if (form !== null) forms[billing] = form;
+    }
+    return Object.keys(forms).length > 0 ? [{ product, forms }] : [];
+  });
+}

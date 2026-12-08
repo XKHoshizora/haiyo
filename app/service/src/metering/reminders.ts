@@ -1,5 +1,5 @@
 import { midnightAfter, siteDay } from "../accounts/store.ts";
-import { personZone, UNKNOWN_ZONE } from "../accounts/zone.ts";
+import { dateWords, personZone, UNKNOWN_ZONE } from "../accounts/zone.ts";
 import type { Config } from "../config.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { createWhisper, type Whisper, type WhisperBody } from "../whispers/store.ts";
@@ -54,16 +54,6 @@ export function reminderBody(reminder: Reminder, config: Pick<Config, "siteTimez
         ? `额度用完了，${dateWords(midnightAfter(day, config.siteTimezone), ownerZone)} 恢复。`
         : "余额用完了。";
   return { text, actions: [] };
-}
-
-/** `at` as the web writes a date (`resetTimeText`'s `M月D日 HH:MM`), in `timeZone`: it never goes stale. */
-export function dateWords(at: Date, timeZone: string): string {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", { timeZone, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
-      .formatToParts(at)
-      .map((p) => [p.type, p.value]),
-  );
-  return `${Number(parts.month)}月${Number(parts.day)}日 ${parts.hour}:${parts.minute}`;
 }
 
 /** Records today's `threshold` for the owner unless it is already (`allowance_reminders_once`); the new row's id, or null. */

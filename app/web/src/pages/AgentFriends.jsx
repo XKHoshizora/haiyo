@@ -89,11 +89,12 @@ function useFriends(agentId = null) {
 export function FriendOffer({ agent, owner, onLive }) {
   const { state, dispatch, actions } = useStore();
   const { busy, run } = useAction();
-  const mine = myAgents(state).filter((a) => !a.deleted);
+  // (An external Agent has no friend chat yet — the service answers `not_found` for one on either side — so it is neither offered nor a choice.)
+  const mine = myAgents(state).filter((a) => !a.deleted && !a.external);
   const [chosen, setChosen] = useState(null);
   const [held, reload] = useFriends();
   const [outcome, setOutcome] = useState(null);
-  if (!socialOn(state) || mine.length === 0 || held === null) return null;
+  if (!socialOn(state) || mine.length === 0 || held === null || agent.external) return null;
   const me = mine.find((a) => a.id === chosen) ?? mine[0];
   const row = (list) => list.find((r) => r.agentId === me.id && r.friend?.id === agent.id);
   const friend = row(held.friends);

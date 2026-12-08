@@ -187,7 +187,22 @@ async function freshDatabase() {
     // Migration 084 refuses a TRUNCATE that reaches report obligations (errands' milestone 2): the errands go first, by DELETE — their
     // obligations with them, by the errand's own cascade — and the emptied table then truncates with the rest.
     if (rows.some((r) => r.t === "public.errands")) await client.query("delete from errands");
-    if (rows.length > 0) await client.query(`truncate ${rows.map((r) => r.t).join(", ")} restart identity cascade`);
+    // Migration 092's insert-only tables (the back office's audit and its checkpoints) refuse a TRUNCATE by trigger: that one trigger is
+    // set aside around the truncate, inside its transaction (an `alter table … disable trigger` is transactional — nothing else sees it
+    // off), as the service tests' own clean-up does (tests/helpers/harness.ts, INSERT_ONLY).
+    const insertOnly = [["admin_audit", "admin_audit_insert_only_truncate"], ["admin_checkpoints", "admin_checkpoints_insert_only_truncate"]].filter(([t]) => rows.some((r) => r.t === `public.${t}`));
+    if (rows.length > 0) {
+      await client.query("begin");
+      try {
+        for (const [t, g] of insertOnly) await client.query(`alter table ${t} disable trigger ${g}`);
+        await client.query(`truncate ${rows.map((r) => r.t).join(", ")} restart identity cascade`);
+        for (const [t, g] of insertOnly) await client.query(`alter table ${t} enable trigger ${g}`);
+        await client.query("commit");
+      } catch (error) {
+        await client.query("rollback");
+        throw error;
+      }
+    }
   } finally {
     await client.end();
   }
@@ -199,9 +214,10 @@ async function freshDatabase() {
  * social switch: social.spec.mjs runs with it on, every other spec with the default, off), `ERRANDS` (errands, on by default with
  * the measured thresholds: a spec sets it only to try a value other than the shipped one), and `ATTACHMENTS_PER_MESSAGE` (albums'
  * step-1 switch: albums.spec.mjs runs with `"10"` and restores `{}` in afterAll, every other spec runs with the shipped default,
- * `1`), nothing else.
+ * `1`), and `EXTERNAL` (external Agents: connect.spec.mjs runs with it on and restores `{}`, every other spec with the default, off),
+ * nothing else.
  */
-const ADJUSTABLE = new Set(["AGENT_CHAIN_LIMIT", "MEMORY", "TOOLS", "LEGAL", "SOCIAL", "ERRANDS", "ATTACHMENTS_PER_MESSAGE"]);
+const ADJUSTABLE = new Set(["AGENT_CHAIN_LIMIT", "MEMORY", "TOOLS", "LEGAL", "SOCIAL", "ERRANDS", "ATTACHMENTS_PER_MESSAGE", "EXTERNAL"]);
 
 /**
  * The service process. `start()` spawns it (same environment every time, plus what the last `restart(extra)` set) and

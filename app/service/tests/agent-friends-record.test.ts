@@ -420,3 +420,14 @@ describe("where friends are", () => {
     expect((await api(app, p.a, "GET", `/api/agents/${p.x.id}/friends`)).json.friends[0].lastAt).toEqual(expect.any(String));
   });
 });
+
+describe("an external Agent (its friend chat is closed: agents/external/profile.ts EXTERNAL_FRIEND_CHAT)", () => {
+  it("is not there for a friendship, on either side: 404, no row, no chat", async () => {
+    const p = await pair({ friends: true });
+    // (An external Agent has no model: migration 103's check. The file's clean-up empties the database after a file that left one.)
+    await db.query("update agents set producer = 'external', model_source = null, site_model_id = null where principal_id = $1", [p.y.id]);
+    expect((await add(p.a, p.x.id, p.y.id)).status).toBe(404);
+    expect((await add(p.b, p.y.id, p.x.id)).status).toBe(404);
+    expect(await row(p)).toBeUndefined();
+  });
+});

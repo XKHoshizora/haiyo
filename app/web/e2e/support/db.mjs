@@ -140,3 +140,14 @@ export function backdateStop(setterId, otherId, days) {
     return rows[0].since.toISOString();
   });
 }
+
+/** The reports of Agent `agentId`'s look as the service stored them (`look_reports`), oldest first: `{reporterId, revision, note, open}`. */
+export function lookReportsOf(agentId) {
+  return withDatabase(async (client) => {
+    const { rows } = await client.query(
+      "select reporter_id, revision, note, handled_at is null as open from look_reports where agent_id = $1 order by created_at, id",
+      [agentId],
+    );
+    return rows.map((r) => ({ reporterId: r.reporter_id, revision: r.revision, note: r.note, open: r.open }));
+  });
+}

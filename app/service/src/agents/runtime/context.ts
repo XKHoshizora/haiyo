@@ -422,6 +422,25 @@ interface Kept {
   dropped: boolean[];
   /** Where it is in the entries the plan was made of (`shownAt`). */
   at: number;
+  /** Shown cut to one text (`keepNewest`, `keepPinned`: `bare`); absent otherwise. */
+  cut?: true;
+}
+
+/**
+ * One entry as `ContextPlan.build` wrote it — the plan's own account of what it showed, which nothing else may derive again (external
+ * Agents, wiring 2026-12-08 EI-1: the external view renders from these, never from a part's position or look). `parts` are the very
+ * part objects of the built turns, in order. `files`: each file of the entry the turns name (a pinned album's dropped files are not
+ * there), with the part that carries its CONTENT (`content`; `labelled`: that part starts with the file's label and a line break — a
+ * message's one text file — else it is the content alone) or null when the plan shows only its name (and, an album's, why not).
+ */
+export interface PlanStamp {
+  /** Its index in the entries the plan was made of (`LoadedContext.entries`, `LoadedContext.places`). */
+  at: number;
+  role: ContextEntry["role"];
+  parts: TurnPart[];
+  /** The entry is shown cut from the front to one text (no lead, no file). */
+  cut: boolean;
+  files: Array<{ index: number; attachment: ContextAttachment; content: TurnPart | null; labelled: boolean }>;
 }
 
 /** An entry as kept with none of its files' contents (yet). */
@@ -522,7 +541,7 @@ export class ContextPlan {
     if (this.keep(p)) return;
     if (isAlbumEntry(p.entry)) return this.keepAlbumInPart(p);
     const text = CUT_FRONT + lastToWeight(wholeText(p.entry), Math.max(0, weightWithin(this.left, this.ratio) - weight(CUT_FRONT)));
-    this.kept.push(kept(bare(p.entry, text), p.at));
+    this.kept.push({ ...kept(bare(p.entry, text), p.at), cut: true });
     this.left -= estimateTokens(text, this.ratio);
   }
 
@@ -547,7 +566,7 @@ export class ContextPlan {
   private keepNewest(p: Placed): void {
     if (this.keep(p)) return;
     const text = CUT_FRONT + lastToWeight(wholeText(p.entry), weightWithin(this.left, this.ratio) - weight(CUT_FRONT));
-    this.kept.push(kept(bare(p.entry, text), p.at));
+    this.kept.push({ ...kept(bare(p.entry, text), p.at), cut: true });
     this.left -= estimateTokens(text, this.ratio);
   }
 
@@ -753,7 +772,7 @@ export class ContextPlan {
    * from, not the plan's count; a replayed call or result at `TOOL_TEXT_FACTOR`); `fixed`: the part of it that is images
    * and PDFs at their constants — never a replayed part, which is text (`partText`) wherever it is weighed.
    */
-  build(): { messages: ModelCall["messages"]; tokens: number; fixed: number } {
+  build(): { messages: ModelCall["messages"]; tokens: number; fixed: number; stamps: PlanStamp[] } {
     this.noteNotShown();
     const oldestFirst = [...this.kept].reverse();
     while (oldestFirst[0]?.entry.role === "assistant") oldestFirst.shift();
@@ -772,19 +791,32 @@ export class ContextPlan {
     };
     /** An acknowledgement held back to head its answer's turn after the results (`ContextEntry.ack`). */
     let held: Part[] = [];
-    for (const [i, { entry, contents, reasons, notes, dropped }] of oldestFirst.entries()) {
+    /** What each entry was written as (`PlanStamp`): said here, where the parts are made. */
+    const stamps: PlanStamp[] = [];
+    for (const [i, { entry, contents, reasons, notes, dropped, at: entryAt, cut }] of oldestFirst.entries()) {
       const parts: Part[] = [];
       const files = filesOf(entry);
+      const shown: PlanStamp["files"] = [];
       if (isAlbumEntry(entry)) {
         // An album (design §6.2): its lead, each file's label and content in the sender's order (but those a pinned album that did
         // not fit left out), then its quote and caption.
         if ((entry.lead ?? "") !== "") parts.push({ type: "text", text: entry.lead! });
-        files.forEach((a, at) => dropped[at] || parts.push(...albumFileParts(a, contents[at] ?? null, reasons[at] ?? null, notes[at])));
+        files.forEach((a, at) => {
+          if (dropped[at]) return;
+          const made = albumFileParts(a, contents[at] ?? null, reasons[at] ?? null, notes[at]);
+          parts.push(...made);
+          shown.push({ index: at, attachment: a, content: contents[at] ? made[1]! : null, labelled: false });
+        });
         if (entry.text !== "") parts.push({ type: "text", text: entry.text });
       } else {
         if (entry.text !== "") parts.push({ type: "text", text: entry.text });
-        if (files[0]) parts.push(attachmentPart(files[0], contents[0] ?? null));
+        if (files[0]) {
+          const made = attachmentPart(files[0], contents[0] ?? null);
+          parts.push(made);
+          shown.push({ index: 0, attachment: files[0], content: contents[0] ? made : null, labelled: contents[0]?.type === "text" });
+        }
       }
+      stamps.push({ at: entryAt, role: entry.role, parts, cut: cut === true, files: shown });
       if (entry.ack && oldestFirst[i + 1]?.entry.replay) {
         held = parts;
         continue;
@@ -796,6 +828,6 @@ export class ContextPlan {
       add(entry.role, [...held, ...parts]);
       held = [];
     }
-    return { messages, tokens, fixed };
+    return { messages, tokens, fixed, stamps };
   }
 }

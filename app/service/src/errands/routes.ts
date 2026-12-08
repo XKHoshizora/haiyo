@@ -36,8 +36,19 @@ const sayM2 = z
 /** The consent a body carries (milestone 2's: both parts, or none). */
 const consentOf = (b: { say: boolean; notes?: VaultConsent["notes"]; revision?: number }): VaultConsent | undefined =>
   b.notes !== undefined && b.revision !== undefined ? { notes: b.notes, revision: b.revision } : undefined;
-/** 立即发送's body: the card version the card shows (a moment in microseconds: a safe integer). */
-const sendNow = z.object({ version: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) });
+/** The card version the card shows (a moment in microseconds: a safe integer). */
+const cardVersion = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+/** A held supplement's window as A's card shows it (`supplement.holdUntil`, ISO): the preview a press on it is bound to (one life, §4). */
+const shownHold = z.string().min(1).max(40).optional();
+/** 立即发送's body: the card version the card shows; on a held supplement also the supplement's `holdUntil`, which alone binds it. */
+const sendNow = z.object({ version: cardVersion, holdUntil: shownHold });
+/** 立即发送's body for a summary: the card version the card shows. */
+const summaryBody = z.object({ version: cardVersion });
+/**
+ * 撤回's body: on a held supplement the supplement's `holdUntil` the card shows (one life, §4, review #1 — the preview, not the card's
+ * version, which anything else may raise); an opening's 撤回 needs nothing. (`version` is accepted from an older page and not read.)
+ */
+const withdrawBody = z.object({ version: cardVersion.optional(), holdUntil: shownHold });
 
 /** Presses on errands a principal may make in a minute, the five routes together (A11). */
 const PRESSES_PER_MINUTE = 20;
@@ -68,10 +79,13 @@ export function registerErrandRoutes(app: FastifyInstance): void {
     built: app.deps.built,
   });
 
-  /** 撤回: A, while the errand is `drafting` or `holding` (opening.ts `withdraw`) — or an open person card's held supplement (the integrated fix round, C). */
-  api.post("/api/errands/:id/withdraw", { schema: { params: errandParams, querystring: empty, body: empty } }, async (req) => {
+  /**
+   * 撤回: A, while the errand is `drafting` or `holding` (opening.ts `withdraw`) — or an open person card's held supplement (the integrated
+   * fix round, C), bound to the preview shown: its `holdUntil` (one life, §4, review #1; another, or none → 404, nothing changed).
+   */
+  api.post("/api/errands/:id/withdraw", { schema: { params: errandParams, querystring: empty, body: withdrawBody } }, async (req) => {
     const me = await admit(req);
-    if ((await withdraw(deps(), req.params.id, me)) !== "withdrawn") throw notFound();
+    if ((await withdraw(deps(), req.params.id, me, req.body.holdUntil)) !== "withdrawn") throw notFound();
     return { ok: true as const };
   });
 
@@ -79,10 +93,11 @@ export function registerErrandRoutes(app: FastifyInstance): void {
    * 立即发送: A, while the errand is `holding` at the card version A's card shows (`version`) — the hold's own post now (opening.ts
    * `postOpening` with the press: every lock, re-check and outcome of the timer's). Anything else is 撤回's late answer (404, nothing
    * changed). The answer: what came of it, and A's card as it is now, to be drawn from at once (its re-publish follows as after the timer).
+   * On an open person card's held supplement the press is bound to the supplement shown, its `holdUntil` (review #1), not the version.
    */
   api.post("/api/errands/:id/send", { schema: { params: errandParams, querystring: empty, body: sendNow } }, async (req) => {
     const me = await admit(req);
-    const out = await postOpening(deps(), req.params.id, { by: me, version: req.body.version });
+    const out = await postOpening(deps(), req.params.id, { by: me, version: req.body.version, holdUntil: req.body.holdUntil });
     if (out === "not_holding" || out === "early") throw notFound();
     const { config, db } = app.deps;
     const card = await ownerCardOf(db, req.params.id, { errandsOn: config.errands.enabled, socialOn: config.social.enabled, built: app.deps.built, lifetimeHours: config.errands.lifetimeHours });
@@ -98,7 +113,7 @@ export function registerErrandRoutes(app: FastifyInstance): void {
    * path, before any session, statement or press counted (only reports by obligation record a refused final: there is nothing to press).
    */
   if (app.deps.built.steps) {
-    api.post("/api/errands/:id/summary", { schema: { params: errandParams, querystring: empty, body: sendNow } }, async (req) => {
+    api.post("/api/errands/:id/summary", { schema: { params: errandParams, querystring: empty, body: summaryBody } }, async (req) => {
       const me = await admit(req);
       const { config, db } = app.deps;
       const queued = await db.tx((t) => summaryPress(t, config, { errandId: req.params.id, by: me, version: req.body.version, now: () => new Date(), built: app.deps.built }));

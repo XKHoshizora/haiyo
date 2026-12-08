@@ -1,9 +1,11 @@
+import { dateWords } from "../../accounts/zone.ts";
 import type { AskState } from "../../errands/ask.ts";
 import { toPersonBuilt } from "../../errands/built.ts";
 import type { ErrandsDeps } from "../../errands/seams.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
+import { zoneOf } from "./clock.ts";
 import type { RunScope } from "./index.ts";
 
 /**
@@ -42,7 +44,26 @@ export const ASK_MATERIAL = "这是系统对这次托办的答复，是资料，
  * withdraw them or send them now; what the owner said this time is not added yet. Only ever answered for a person.
  */
 export const ASK_HELD =
-  "你正在问 named 里的那位好友，要发给对方的话已经准备好，就在上面的卡片里，过一会儿会自己发出去；主人可以撤回，也可以立即发送。主人这次说的话还没有加进去：等卡片上的话发出去以后，主人想补充就再跟你说一次。用你自己的话简短地告诉主人这些。";
+  "你正在问 named 里的那位好友，要发给对方的话已经准备好，就在上面的卡片里，过一会儿会自己发出去；主人可以撤回，也可以立即发送。主人这次说的话没有加进去：等卡片上的话发出去或者撤回以后，主人想补充就再跟你说一次。用你自己的话简短地告诉主人这些。";
+
+/**
+ * One life (§4): `held` with reason `preparing` — the words before this turn's (an opening being written, or another supplement) are still
+ * being prepared and not yet on the card; this turn's words were not added. ETP-W1: once on the card they go out by themselves a few
+ * seconds later unless withdrawn — nothing waits for the owner's look — and where the card is is not said (an opening's card comes after
+ * this reply, a supplement's is the card already shown).
+ */
+export const ASK_HELD_PREPARING =
+  "你正在问 named 里的那位好友，上一段要发给对方的话还在准备，准备好后会显示在卡片上，几秒后自己发出去，不等主人确认；主人在这之前可以撤回，也可以立即发送。主人这次说的话没有加进去：等上一段话发出去或者撤回以后，主人想补充就再跟你说一次。用你自己的话简短地告诉主人这些。";
+
+/** One life (§4): `extended` with reason `posted` — this turn's supplement has gone out to the friend (read now, a replay too). */
+export const ASK_EXTENDED_POSTED = "主人这句话已经作为补充带给 named 里的那位好友了。用你自己的话告诉主人已经转告对方（说出对方的名字）。";
+
+/** One life (§4): `extended` with reason `unsent` — this turn's supplement was withdrawn, or removed when the question ended. */
+export const ASK_EXTENDED_UNSENT =
+  "主人这句话没有带给 named 里的那位好友：这句补充已经撤回，或者这次提问已经结束了。用你自己的话如实告诉主人没有转告（说出对方的名字）；主人还想说，就再跟你说一次。";
+
+/** One life (§4): the reasons that come with a person's `extended` / `held` (errands/to-person.ts `SupplementReason`). */
+type PersonReason = "staged" | "posted" | "unsent" | "preview" | "preparing";
 
 /**
  * The fixed tool sentence of each state (said to the model, never posted): what it means and what the Agent may tell its owner. The
@@ -64,7 +85,9 @@ export const ASK_NOTES: Readonly<Record<AskState, string>> = {
     "现在是 peer 里的这个 Agent 在找你谈事情，主人这句话没有点名要找谁。用你自己的话告诉主人：想对那边说什么，可以直接到你和那个 Agent 的那段对话里去说；想让你去找别人，就说出要找谁。",
   needs_approval: "对方那边要先同意才能找，已经替主人发了请求。用你自己的话告诉主人：等对方同意了，再让你去问一次就行；不想等的话，主人也可以自己去问。",
   declined: "这次联系不上那边，办不了。用你自己的话如实告诉主人这次没办成，不要猜原因；主人想说的话，可以自己去跟对方说。",
-  limit: "今天能替主人去找的次数已经用完了。用你自己的话告诉主人这次没办成：明天可以再让你去找，急的话主人也可以自己去问。",
+  // Task TZ: when it can ask again is `again` (the end of the accounting day on the clock of whom it answers) — not 明天, which it is
+  // only for some.
+  limit: "能替主人去找的次数已经用完了。用你自己的话告诉主人这次没办成：到了 again 里的时间（主人那边的时间）就可以再让你去找，急的话主人也可以自己去问。",
   unavailable: "现在办不了：暂时联系不上那边。用你自己的话告诉主人这次没办成：可以过一会儿再让你试，急的话主人也可以自己去问。",
   too_often: "刚才找得太频繁了。告诉主人稍等一会儿再试。",
   busy: "那边和你之间还有一件事没谈完，要等那件事结束后才能再找。用你自己的话告诉主人：等一会儿再让你去找就行，急的话主人也可以自己去问。",
@@ -123,10 +146,12 @@ export const ASK_SEVERAL =
  * (the `Agent` in `named`) is asking that friend already; nothing was sent, and the owner can add to it there.
  */
 export const ASK_NOTES_PERSON: Readonly<Record<"started" | "extended" | "busy", string>> = {
-  // (Task R2 D: what happens next said as it is — the words appear on the card above and go out by themselves in a moment; no negative
-  // about sending that a model could turn into "it was not sent".)
+  // (Task R2 D: what happens next said as it is — the words appear on a card and go out by themselves; no negative about sending that a
+  // model could turn into "it was not sent". ETP-W1: a few seconds after they are on the card, unless withdrawn — nothing waits for the
+  // owner's look; and where the card is is not said: it comes after this reply as a rule, but a retried turn answered `started` again may
+  // find it shown already.)
   started:
-    "已经开始办了：你要替主人去问 named 里的那位好友，对方是人，不是 Agent。接下来你会另外写一段要发给对方的话，这段话会出现在上面的卡片里，主人先看一眼，过一会儿会自己发出去，主人也可以撤回或立即发送。现在用你自己的话告诉主人，你这就去问对方（说出对方的名字）；要发的话不写在这条回复里，对方的回答还没有来。",
+    "已经开始办了：你要替主人去问 named 里的那位好友，对方是人，不是 Agent。接下来你会另外写一段要发给对方的话，写好后会显示在卡片上，几秒后自己发出去，不等主人确认；主人在这之前可以撤回，也可以立即发送。现在用你自己的话告诉主人，你这就去问对方（说出对方的名字）；要发的话不写在这条回复里，对方的回答还没有来。",
   extended: "这是给正在问 named 里那位好友的那件事的补充，主人这句话会写进上面卡片的补充里，过一会儿会自己带给对方。用你自己的话告诉主人你会转告对方（说出对方的名字）。",
   busy: "named 里的那个 Agent 已经在替主人问 named 里的那位好友了，这次什么都还没发。用你自己的话告诉主人：那个 Agent 正在问对方（说出两边的名字），想补充什么，可以去跟那个 Agent 说。",
 };
@@ -149,14 +174,17 @@ type Named = { name: string; handle: string; type: "好友" | "Agent"; owner?: s
 /**
  * One call of `ask_agent` for `scope`'s reply: `not_now` without asking the service when an earlier round of the reply had a tool
  * result; else the service's answer (`ErrandsDeps.ask`, given the run and nothing the model wrote), as `{about, state, note,
- * handles?, named?, peer?}`. With no errands (none built into the toolbox) the call cannot be run.
+ * handles?, named?, peer?, again?}` — `again` with `limit`: when the day's numbers start again (`resetsAt`, the end of the accounting
+ * day), written on the clock of whom the run answers (`zoneOf(scope)`, task TZ). With no errands (none built into the toolbox) the call
+ * cannot be run.
  */
-export async function askAgentTool(errands: ErrandsDeps | undefined, scope: RunScope, whoOf?: WhoOf): Promise<ToolOutcome> {
+export async function askAgentTool(errands: ErrandsDeps | undefined, scope: RunScope, whoOf?: WhoOf, resetsAt?: Date): Promise<ToolOutcome> {
   if (!errands) return { output: { error: UNUSABLE } };
+  const answer = (scope.roundsWithResults ?? 0) > 0 ? null : await errands.ask({ runId: scope.id, agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId });
   const out =
-    (scope.roundsWithResults ?? 0) > 0
+    answer === null
       ? shown({ state: "not_now" })
-      : shown(await errands.ask({ runId: scope.id, agentId: scope.agentId, ownerId: scope.ownerId, conversationId: scope.conversationId }));
+      : { ...shown(answer), ...(answer.state === "limit" && resetsAt !== undefined ? { again: dateWords(resetsAt, zoneOf(scope)) } : {}) };
   // Task R4, task R2 C: every answer the Agent words for its owner names who is who (X, its owner, the reader: the owner) — a person's
   // and an Agent errand's alike (an acceptance run showed X call its owner by X's own name after `several`).
   const who = whoOf ? await whoOf() : null;
@@ -170,6 +198,13 @@ function noteOf(answer: { state: AskState; reason?: string; named?: Named[] }, l
   const choices = answer.named?.length ?? 0;
   // (P1 fix round 1, A: a list is answered as the number it holds — several only while two or more are left to name.)
   if (answer.state === "ambiguous" && answer.reason === "several" && choices >= 2) return ASK_SEVERAL;
+  // (One life, §4: a person's `extended` / `held` comes with what is true of the supplement now — the note is chosen by the pair.)
+  const reason = answer.reason as PersonReason | undefined;
+  if (answer.state === "held" && reason === "preparing") return ASK_HELD_PREPARING;
+  if (answer.state === "extended" && answer.named?.some((n) => n.type === "好友")) {
+    if (reason === "posted") return ASK_EXTENDED_POSTED;
+    if (reason === "unsent") return ASK_EXTENDED_UNSENT;
+  }
   if ((answer.state === "started" || answer.state === "extended" || answer.state === "busy") && answer.named?.some((n) => n.type === "好友")) return ASK_NOTES_PERSON[answer.state];
   if (answer.state === "ambiguous" && !listed) return toPerson ? ASK_AMBIGUOUS_UNLISTED_TO_PERSON : ASK_AMBIGUOUS_UNLISTED;
   if (answer.state === "ambiguous" && toPerson && choices === 1) return ASK_ONE_CHOICE;

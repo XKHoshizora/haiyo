@@ -210,5 +210,7 @@ describe("the activity line", () => {
     await push(transport, { type: "run", conversationId: A1, run: runOf(R1, "running"), activity: "ask" });
     const bubble = document.querySelector("ol.messages li.streaming .bubble");
     expect(bubble.textContent.trim()).toBe("正在准备托办…");
+    // (Its status line's icon: a request being drafted.)
+    expect(bubble.querySelector(".ati-root").dataset.icon).toBe("write");
   });
 });

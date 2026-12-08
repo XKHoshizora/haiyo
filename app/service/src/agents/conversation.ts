@@ -10,6 +10,7 @@ import { closingOf, fuseReached, pastLifetime, takeFinals, postTurn, routeCounte
 import { guardHit, guardState } from "../errands/guard.ts";
 import type { Route, RouteChecks } from "../errands/seams.ts";
 import { endWayClosed, errandReach } from "../errands/ground.ts";
+import { closePerson, personOpen } from "../errands/person-close.ts";
 import { personReplyNewer, tagMessage } from "../errands/person-thread.ts";
 import { claimTurn, endErrand, errandOfRun, isPerson, lockErrand, personSql } from "../errands/store.ts";
 import type { ErrandStep, QueuedTurn } from "../errands/types.ts";
@@ -18,8 +19,11 @@ import { appendSystem } from "../conversations/system.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import { foundOf, lookupsOf, queriesOf, type Cite, type LookupFields, type MessageRef } from "../messages/lookups.ts";
-import { acknowledgementTxn, postingRun } from "../messages/read.ts";
-import { insertMessage, MESSAGE_COLUMNS, toStored, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
+import { externalWire } from "../messages/principals.ts";
+import { acknowledgementTxn, postingRun, receiptTargetsOfRun, type ReceiptTarget } from "../messages/read.ts";
+import { capture, lockStored, pictureRef } from "../images/records.ts";
+import type { PictureNote } from "./tools/image.ts";
+import { insertMessage, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
 import { MESSAGE_TEXT_MAX } from "../messages/send.ts";
 import { exactTs, lockRoom } from "../memory/write.ts";
 import { placeOf } from "../social/place.ts";
@@ -69,9 +73,10 @@ import type { ProactiveLevel, ReasoningLevel } from "../config.ts";
 
 /**
  * What `postAsAgent` returns for a reply it posted (or found already posted): the message, whether it was a repeat, and what the message
- * called for; an errand's turn also what its post did to the thread (`errand`, errands/engine.ts `postTurn`).
+ * called for; an errand's turn also what its post did to the thread (`errand`, errands/engine.ts `postTurn`); an external reply that
+ * answered released 留言 calls also `receiptsChanged` (S8, switch on), for callers to refresh each sender's copy after commit.
  */
-export type PostedReply = { message: StoredMessage; duplicate: boolean; triggered: Triggered; errand?: TurnPosted };
+export type PostedReply = { message: StoredMessage; duplicate: boolean; triggered: Triggered; errand?: TurnPosted; receiptsChanged?: ReceiptTarget[] };
 
 export type { RoutedPost } from "../errands/engine.ts";
 
@@ -296,6 +301,64 @@ export interface AgentReply extends LookupFields {
    * (messages/model.ts `CONTEXT_ONLY_KEYS`). An acknowledgement of such a reply carries it too: no text of the turn is stored without it.
    */
   material?: boolean;
+  /**
+   * Pictures in chat (tools/image.ts `PictureNote`): what the Agent's owner alone is shown, with this reply, of a picture that was not
+   * made — stored as `pictureNote`, sent to that owner only (messages/read.ts). Never on an acknowledgement.
+   */
+  pictureNote?: PictureNote;
+  /**
+   * The owner's message the reply drew for (its picture, or its note), stored as `pictureFor` and sent to every reader: which replies
+   * are attempts at the same picture (the owner's 重新生成 asks again, runs.ts `redrawPicture`). Never on an acknowledgement.
+   */
+  pictureFor?: number;
+}
+
+/**
+ * The picture a reply carries to its post (pictures in chat, design 2026-12-07 §5, §6): the record the run's tool call stored
+ * (images/records.ts) and its unlinked attachment, as the port kept them (port-impl.ts `RunFlags.picture`), with what its capture
+ * needs — the allowance's size and the site's day (`config`), and the clock of the post (`now`: read by the capture under its locks,
+ * so the day whose allowance pays is the site day AT CAPTURE, however long the post waited for them).
+ */
+export interface CarriedPicture {
+  recordId: string;
+  attachment: AttachmentRef;
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone">;
+  now: () => Date;
+}
+
+/**
+ * A stored picture posted ALONE as its run's reply (design §5, "Recovery resumes the record"): the run was lost after its picture was
+ * stored — a crash, a stop of the service, the stale-run sweep — so there are no words to post, and the picture the owner asked for
+ * (and whose request the site has paid) is not thrown away. In the transaction that ends the run (port-impl.ts `recoverRun`), which
+ * holds the run's conversation row, its Agent's row (`agent`) and the run's own (`run`: read under its lock, still `running`), with
+ * the record's row locked by the caller (`record`: `stored`). Posted only where the run's own post would be: the run not interrupted,
+ * its Agent neither deleted nor paused, still a member of the run's conversation when that is a group, never in a social conversation,
+ * and — in a group — a call it answers still standing (`standingCalls`). Then the message `{text: "", attachment}` under the run's id
+ * (`client_txn`: one reply per run, as any) and the capture, as `postAsAgent` makes them. Null, storing and charging nothing, when it
+ * may not be posted: the caller discards the record. It calls nobody (no words, no mention) and quotes nothing.
+ */
+export async function postPictureAlone(
+  t: Tx,
+  agent: AgentRow,
+  conversationId: string,
+  run: { id: string; interrupted: string | null },
+  record: { id: string; attachmentId: string | null; triggerSeq: number },
+  config: Pick<Config, "freeDailyMicro" | "siteTimezone">,
+  now: Date,
+): Promise<StoredMessage | null> {
+  if (record.attachmentId === null || run.interrupted !== null || agent.deleted || agent.paused) return null;
+  const own = conversationId === agent.conversationId;
+  if (!own) {
+    if (!(await currentMembership(t, conversationId, agent.id))) return null;
+    if ((await placeOf(t, conversationId, agent)) === "social") return null;
+    if ((await standingCalls(t, run.id)).none) return null;
+  }
+  const file = await t.query<{ id: string; name: string; size: string; mime: string }>("select id, name, size, mime from attachments where id = $1 and message_id is null and inline", [record.attachmentId]);
+  const f = file.rows[0];
+  if (!f) return null;
+  const message = await insertMessage(t, conversationId, agent.id, "text", { text: "", attachment: pictureRef({ id: f.id, name: f.name, size: Number(f.size), inline: true, mime: f.mime }), pictureFor: record.triggerSeq }, run.id);
+  await capture(t, config, record.id, message.id, now);
+  return message;
 }
 
 /**
@@ -388,6 +451,7 @@ export async function postAsAgent(
   built?: Built,
   step?: StepPost,
   routed?: RoutedPost,
+  picture?: CarriedPicture,
   /**
    * Agent friends (step A §3.1): the run is a friend chat's turn — its friendship and revision as its row names them (the port's copy,
    * read at `begin`). Its post is held to the friendship as it is NOW (`friendSpeaks`), in place of a visitor's access, and posts only
@@ -434,6 +498,7 @@ export async function postAsAgent(
   // A run that has ended — another instance's recovery ended it while this one was still answering — is never posted;
   // nor is one its Agent's pause or delete interrupted, even once the Agent is resumed (runs.ts); nor a run of another
   // conversation's, here.
+  const extOn = externalWire() !== null;
   const run = await t.query<{
     status: string;
     interrupted: string | null;
@@ -449,9 +514,10 @@ export async function postAsAgent(
     errand_turn: number | null;
     errand_revision: number | null;
     errand_thread_seq: string | null;
+    producer?: "site" | "external";
   }>(
     `select status, interrupted, lane, caller_id, covers_seq::text as covers, whisper_id is not null as told, origin_seq is not null as origin, greets, confirms,
-            errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq
+            errand_id, errand_step, errand_turn, errand_revision, errand_thread_seq::text as errand_thread_seq${extOn ? ", producer" : ""}
        from agent_runs where id = $1 and agent_id = $2 and conversation_id = $3`,
     [runId, agentId, conversationId],
   );
@@ -547,9 +613,17 @@ export async function postAsAgent(
   const thoughtCut = reply.truncated || thought.length > REASONING_MAX;
   if (mark !== null) reasoning = withoutMarkPlaced(reasoning, mark, [], thoughtCut, refs !== null, refs?.webOffered === true).text.trim();
   const text = placed.text;
+  // The picture the reply carries (pictures in chat, design 2026-12-07 §5: "a picture is a reply by itself"): its record, `stored`
+  // and naming this file, its row locked from here to the commit — so nothing else captures or discards it meanwhile. Never on an
+  // acknowledgement, an errand's turn or a social reply (the tool is offered to none of them). A record that is no longer stored
+  // carries nothing: the reply is posted as one without a picture.
+  const carried = picture !== undefined && !ack && claim === null && !social ? await lockStored(t, picture.recordId, picture.attachment.id) : null;
   // In a group a reply with no visible text shows its members nothing, whatever it thought: nothing is posted. In its own
-  // conversation a proposal is something to show (its card), with no text.
-  if (!hasVisibleText(text) && proposalId === null && (!own || automatic || !hasVisibleText(reasoning))) return null;
+  // conversation a proposal is something to show (its card), with no text. A reply that carries a picture is posted whatever it says;
+  // so is, in its own conversation (its owner its only reader), one with the owner's note of a picture not made — no words put in the
+  // Agent's mouth: the note alone, which the owner alone is sent.
+  const noted = own && !ack && claim === null && reply.pictureNote !== undefined;
+  if (!hasVisibleText(text) && proposalId === null && carried === null && !noted && (!own || automatic || !hasVisibleText(reasoning))) return null;
   // Agent friends (step A §3.2): a friend chat's turn posts only the very text the guard was run on (`turnText`, the same rules); any
   // other → nothing posted, the run marked as one whose access ended (never an unguarded line).
   if (friend?.text !== undefined && text !== friend.text) {
@@ -563,7 +637,7 @@ export async function postAsAgent(
     return { refused: "errand_ended" };
   }
 
-  const body: MessageBody = { text };
+  const body: MessageBody = carried !== null && picture !== undefined ? { text, attachment: pictureRef(picture.attachment) } : { text };
   if (reasoning !== "") body.reasoning = reasoning;
   if (reply.stopped) body.stopped = true;
   if (truncated) body.truncated = true;
@@ -571,6 +645,9 @@ export async function postAsAgent(
   // Errands (B3; fix round 1, C2): written from a request that carried material, wherever the reply is (read by the opening's loader
   // alone) — decided before anything of the turn is stored, so what it says before a tool (its acknowledgement) carries it too.
   if (reply.material === true) body.material = true;
+  // (Pictures in chat: the owner's note of a picture that was not made — with the reply, and never beside a picture it does carry.)
+  if (!ack && reply.pictureNote !== undefined && carried === null) body.pictureNote = reply.pictureNote;
+  if (!ack && reply.pictureFor !== undefined && (carried !== null || body.pictureNote !== undefined)) body.pictureFor = reply.pictureFor;
   if (ack) {
     body.ack = true;
     // The reply has produced something (what recovery reads after a restart: runtime/port.ts `passingEnding`).
@@ -642,6 +719,10 @@ export async function postAsAgent(
   // those they can see, messages/read.ts) — where a link can be drawn, in its plain and its rendered text alike.
   Object.assign(body, citedFields(text, placed.cites, refs, read.mentions ?? []));
   const message = await insertMessage(t, conversationId, agentId, "text", body, runId, read);
+  // Its picture, captured HERE, in the transaction that stores the message: the attachment linked to it and the quote charged, once
+  // (images/records.ts `capture`), on the site day the capture reads from the post's clock under its locks. Anything that fails from here
+  // on rolls the message back with the charge.
+  if (carried !== null && picture !== undefined) await capture(t, picture.config, carried.id, message.id, picture.now);
   // (P4, N3: X's post on a person thread carries the errand's tag, as its opening did.)
   if (claim?.person === true) {
     await tagMessage(t, message.id, claim.errandId);
@@ -661,6 +742,8 @@ export async function postAsAgent(
   const triggered = own || social
     ? noneTriggered()
     : await triggerFromAgent(t, conversationId, message, agent, postedBy, config, () => askersHandedDown(t, runId, covered, message.seq));
+  const receiptsChanged = extOn && run.rows[0].producer === "external" ? await receiptTargetsOfRun(t, runId) : [];
+  const receiptField = receiptsChanged.length > 0 ? { receiptsChanged } : {};
   // An errand's turn (B7a): what its post does to the thread, in this transaction, after its message — at the cap the thread settles and
   // X's final report is queued (or owed); the caller hands what it queued to the errands' door after commit. The cap is the clamp's
   // (S0b, errands/basis.ts `effectiveTurns`: 1 a side until steps are built, whatever `turnsPerSide` says).
@@ -677,9 +760,9 @@ export async function postAsAgent(
       await t.query("update agent_runs set interrupted = null where id = $1 and interrupted = 'errand_ended'", [runId]);
       turn.ended = { ...turn.ended, running: turn.ended.running.filter((id) => id !== runId) };
     }
-    return { message, duplicate: false, triggered, errand: turn };
+    return { message, duplicate: false, triggered, errand: turn, ...receiptField };
   }
-  return { message, duplicate: false, triggered };
+  return { message, duplicate: false, triggered, ...receiptField };
 }
 
 /**
@@ -873,6 +956,17 @@ async function errandRefusal(
     await mark("errand_ended");
     return { refused: "errand_ended" };
   }
+  // One life (§1, ⚠ task 3): X's post on a PERSON card asks R-open under the post's locks (S, X, the errand), the clock read after them —
+  // a halted card posts nothing (whatever its run was told); one due to close (its deadline, P's way, X's side, a switch) is closed here
+  // through `closePerson` and nothing is posted.
+  if (isPerson(e)) {
+    const open = await personOpen(t, e, Date.now(), { config });
+    if (open !== "ok") {
+      await mark("errand_ended");
+      const closed = "close" in open ? await closePerson(t, e, open.close, built ? { built } : {}) : null;
+      return closed === null ? { refused: "errand_ended" } : { refused: "errand_ended", ended: { errandId: e.id, ended: closed.ended, queued: closed.queued } };
+    }
+  }
   if (!config.errands.enabled || !config.social.enabled || (e.targetOwnerId !== e.ownerId && !config.errands.crossOwner)) {
     await mark("access_ended");
     return { refused: "access_ended", ended: { errandId: e.id, ended: await endErrand(t, e.id, "unavailable", { cause: "switch", ...closingOf(built) }) } };
@@ -940,6 +1034,12 @@ async function errandRefusal(
     }
     if (step.verdict !== "clean" || guardHit(step.text, held.items)) {
       await mark("errand_ended");
+      // (One life: a person card's privacy stop is a real close — §1's table, through `closePerson`.)
+      if (isPerson(e)) {
+        const how = step.verdict === "no_count" ? { reason: "unavailable" as const, cause: "judge" as const, line: "privacy_spent" as const } : { reason: "private" as const };
+        const closed = await closePerson(t, e, how, built ? { built } : {});
+        return { refused: "errand_ended", ended: { errandId: e.id, ended: closed?.ended ?? null, queued: closed?.queued ?? null } };
+      }
       // (R2 fix round 2, F3: A's judge count used up — §4: A is told `privacy_spent`, the reason and cause milestone 1's opening ends with.)
       const ended =
         step.verdict === "no_count"
@@ -988,7 +1088,8 @@ async function errandRefusal(
     next: otherTurns < turns ? other : null,
     idle: false,
     // Milestone 2, R3 (D2): the route's counters, written by the claim itself (store.ts `claimTurn`) — once steps are built, with a route.
-    ...(lifted && routed !== undefined ? { counters: routeCounters(routed, side) } : {}),
+    // (One life, §2: a PERSON card writes no route counter — no `unsure_run`, no `*_consults`, no `consulting`: nothing reads them.)
+    ...(lifted && routed !== undefined && !isPerson(e) ? { counters: routeCounters(routed, side) } : {}),
     // (R4, carried K4: the next turn unpaid — for `postTurn`, after the message.)
     ...(nextUnpaid !== "ok" ? { budget: nextUnpaid } : {}),
     // (P4, N3: a person thread's post is tagged with the errand, `tagMessage`.)

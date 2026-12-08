@@ -84,7 +84,7 @@ These providers process what they receive under their own terms, and may keep it
 - Records of memory changes: deleted after 30 days.
 - Whispers: ones nobody acts on expire after 7 days (the "found elsewhere" kind after 24 hours by default); ones acted on or expired are deleted 30 days after they appeared.
 - Conversation summaries: deleted when a new topic starts or the Agent leaves the group.
-- Sign-in: you are signed out after 7 days without use; using it extends it. Address verification links work for 24 hours, password reset links for 1 hour. Sign-in records are not cleared on a schedule today.
+- Sign-in: you are signed out after 90 days without use; using it extends it. Address verification links work for 24 hours, password reset links for 1 hour. Sign-in records are not cleared on a schedule today.
 - Accounts, Agents, memory, usage, run records and e-mail records: kept for now.
 - Server logs: {{Owner to fill in: how long the hosting provider keeps logs}}.
 

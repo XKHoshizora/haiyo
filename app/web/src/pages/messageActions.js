@@ -1,6 +1,6 @@
 // What a message's menu offers (ui/BubbleMenu.jsx): only what the app already does, plus copy. Each action is `{id, label, icon, run}`.
 import { drawnTextOf } from "../state/selectors.js";
-import { Copy, Download, Reply } from "../icons.js";
+import { Copy, Download, ImageDown, Reply } from "../icons.js";
 
 /** A message's text as drawn, as plain text (the one function: state/selectors.js `drawnTextOf`, ui/drawnText.js). */
 export const plainText = drawnTextOf;
@@ -55,8 +55,8 @@ export const canReply = (msg) => REPLIABLE.has(msg.kind) && msg.seq !== null && 
 export const replyTarget = (msg) => (msg.kind === "file" || msg.kind === "image" ? { ...msg, mentions: [] } : msg);
 
 /**
- * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text), 保存图片 (a picture), 下载 (a file that
- * can be fetched; an album's each file, under its own name). `onReply(msg)` quotes it; `dispatch` shows the toast.
+ * The actions of `msg`: 回复 (a stored text, picture, file or album), 复制 (a text), 保存图片 (a picture), 下载原图 (an Agent's picture
+ * whose original the vendor made is kept: `picture.original`), 下载 (a file that can be fetched; an album's each file, under its own name). `onReply(msg)` quotes it; `dispatch` shows the toast.
  */
 export function messageActions({ state, dispatch, msg, onReply }) {
   const out = [];
@@ -70,6 +70,10 @@ export function messageActions({ state, dispatch, msg, onReply }) {
     });
   }
   if (msg.kind === "image" && msg.src) out.push({ id: "save", label: "保存图片", icon: Download, run: () => save(msg.src, msg.text) });
+  // An Agent's reply that carries a picture keeps both: 复制 its words (above) and 保存图片 its picture.
+  if (msg.kind === "text" && msg.picture?.url) out.push({ id: "save", label: "保存图片", icon: Download, run: () => save(msg.picture.url, msg.picture.name) });
+  // ... and, when the picture as the vendor made it is kept (round 6), 下载原图: the browser's own download of it, as 保存图片's.
+  if (msg.kind === "text" && msg.picture?.original) out.push({ id: "original", label: "下载原图", icon: ImageDown, run: () => save(msg.picture.original.url, msg.picture.original.name) });
   if (msg.kind === "file" && msg.attachment?.url && !msg.upload) out.push({ id: "download", label: "下载", icon: Download, run: () => save(msg.attachment.url, msg.text) });
   if (msg.kind === "album") {
     for (const item of msg.attachments) out.push({ id: `download:${item.index}`, label: `下载 ${item.name}`, icon: Download, run: () => save(item.url, item.name) });

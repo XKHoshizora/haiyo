@@ -211,19 +211,13 @@ test("pictures keep their own shape; the viewer fits the screen with its bar and
     expect(box.x + box.width).toBeLessThanOrEqual(375.5);
     expect(box.y + box.height).toBeLessThanOrEqual(812.5);
   };
-  for (const name of ["关闭", `下载 ${long}`, "在新标签页打开原图"]) await inside(viewer.getByRole(name === "关闭" ? "button" : "link", { name }));
+  for (const name of ["关闭", `下载 ${long}`]) await inside(viewer.getByRole(name === "关闭" ? "button" : "link", { name }));
   await inside(viewer.locator(".viewer-bar"));
   expect(await viewer.locator(".viewer-name").evaluate((el) => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis")).toBe(true);
   const img = await viewer.locator(".viewer-img").boundingBox();
   expect(Math.abs(img.x + img.width / 2 - 187.5)).toBeLessThanOrEqual(2);
   await polishShot(page, "mobile-viewer-375");
 
-  // Opened original: the address ends in the file's name and answers like the plain one.
-  const href = await viewer.getByRole("link", { name: "在新标签页打开原图" }).getAttribute("href");
-  expect(decodeURIComponent(href.split("/").pop())).toBe(long);
-  const named = await ann.request.get(href);
-  expect(named.status()).toBe(200);
-  expect(named.headers()["content-disposition"]).toContain("filename*=UTF-8''");
   await viewer.getByRole("button", { name: "关闭" }).click();
   await expect(viewer).toBeHidden();
 });

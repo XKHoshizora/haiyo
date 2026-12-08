@@ -1,8 +1,10 @@
 // One function per service endpoint (see app/service/README.md and the route files under app/service/src).
 // Paths are built here and nowhere else.
-import { request, requestBytes, upload } from "./http.js";
+import { headExists, request, requestBytes, requestBytesWithProgress, upload } from "./http.js";
 
 const seg = (value) => encodeURIComponent(String(value));
+/** The Content-Type a picture's bytes are sent with: its own when it says it is a picture, else plain bytes (the service decides by the bytes). */
+const pictureType = (file) => (file.type && file.type.startsWith("image/") ? file.type : "application/octet-stream");
 
 function withQuery(path, query = {}) {
   const params = new URLSearchParams();
@@ -81,8 +83,7 @@ export const createGroup = ({ title, memberIds }) => request("POST", "/api/conve
 export const getConversation = (conversationId) => request("GET", `/api/conversations/${seg(conversationId)}`);
 export const renameGroup = (conversationId, title) => request("PATCH", `/api/conversations/${seg(conversationId)}`, { title });
 /** Replaces the group's avatar with the image file (the rules of my own avatar; the creator only) → {ok: true} */
-export const uploadGroupAvatar = (conversationId, file) =>
-  requestBytes("PUT", `/api/conversations/${seg(conversationId)}/avatar`, file, file.type && file.type.startsWith("image/") ? file.type : "application/octet-stream");
+export const uploadGroupAvatar = (conversationId, file) => requestBytes("PUT", `/api/conversations/${seg(conversationId)}/avatar`, file, pictureType(file));
 /** Takes the group's avatar away (the creator only) → {ok: true} */
 export const removeGroupAvatar = (conversationId) => request("DELETE", `/api/conversations/${seg(conversationId)}/avatar`);
 /** A group's avatar, for a member. `version` is its `avatarVersion` from the conversation: a changed avatar is a new URL. */
@@ -140,7 +141,8 @@ export const getAgent = (agentId) => request("GET", `/api/agents/${seg(agentId)}
 /**
  * patch: any of {name, intro, field, persona, replyMode, groupMentions, chainBudget, ownerAppellation, reasoning, othersReasoning,
  * proactiveReasoning, model} (`model: null` clears it; `chainBudget` is a decimal string of points; `ownerAppellation` 1–20 characters,
- * or `null` to clear) → Agent
+ * or `null` to clear), and the look's description with the revision it is about, both or neither ({lookDescription, lookRevision}: 409
+ * look_changed when the picture changed since — nothing of the patch is kept then) → Agent
  */
 export const patchAgent = (agentId, patch) => request("PATCH", `/api/agents/${seg(agentId)}`, patch);
 export const pauseAgent = (agentId) => request("POST", `/api/agents/${seg(agentId)}/pause`);
@@ -150,10 +152,37 @@ export const deleteAgent = (agentId) => request("DELETE", `/api/agents/${seg(age
 export const putAppellation = (agentId, principalId, body) => request("PUT", `/api/agents/${seg(agentId)}/appellations/${seg(principalId)}`, body);
 export const deleteAppellation = (agentId, principalId) => request("DELETE", `/api/agents/${seg(agentId)}/appellations/${seg(principalId)}`);
 /** Replaces the Agent's avatar with the image file (the rules of my own avatar) → {ok: true} */
-export const uploadAgentAvatar = (agentId, file) =>
-  requestBytes("PUT", `/api/agents/${seg(agentId)}/avatar`, file, file.type && file.type.startsWith("image/") ? file.type : "application/octet-stream");
+export const uploadAgentAvatar = (agentId, file) => requestBytes("PUT", `/api/agents/${seg(agentId)}/avatar`, file, pictureType(file));
 /** body: {name, intro?, field?, model} → {persona} (returned, never stored) */
 export const draftPersona = (body) => request("POST", "/api/agents/draft-persona", body);
+
+// ───────── an Agent's look (形象; docs/design/2026-12-07-agent-look.md §6, app/service/README.md)
+/**
+ * The owner gives the Agent a new look: the picture's bytes (at most 8 MB; the service keeps only its own clean re-encode) → {look}.
+ * 400 invalid_request (not a PNG, JPEG, WebP or GIF it can decode), 400 image_too_large (over 40 megapixels), 413 too_large, 409
+ * agent_deleted, 404 not_found. `options`: {onProgress(fraction 0..1), signal}.
+ */
+export const putAgentLook = (agentId, file, options) => requestBytesWithProgress("PUT", `/api/agents/${seg(agentId)}/look`, file, pictureType(file), options);
+/**
+ * The owner takes the look away (its files and its description go) → {look}: null, or the hold an operator's takedown left. Idempotent.
+ * `revision`: the one shown — another picture current now (replaced elsewhere since) is 409 look_changed, and nothing is taken away.
+ */
+export const deleteAgentLook = (agentId, revision) => request("DELETE", withQuery(`/api/agents/${seg(agentId)}/look`, { rev: String(revision) }));
+/**
+ * 看图重写: a new description of the current look, written by the site's vision model and only returned (nothing is stored) →
+ * {description}; 409 look_draft_unavailable with `reason` no_look | no_model | no_budget; 502 look_draft_failed. The owner saves it
+ * with the form: `patchAgent(id, {lookDescription, lookRevision})`, 409 look_changed when the picture changed since.
+ */
+export const draftAgentLook = (agentId) => request("POST", `/api/agents/${seg(agentId)}/look/draft`);
+/** 举报这张形象: body {revision (the one shown), note?} (design §5: one open report per reporter, Agent and revision). */
+export const reportAgentLook = (agentId, body) => request("POST", `/api/agents/${seg(agentId)}/look/report`, body);
+/**
+ * The look's picture of one size — `card` (the card, the 资料 tab, 会话资料) or `full` (the viewer) — at the revision the reader may
+ * see (`lookRevision`); any other revision is a 404, so a picture replaced or taken away is never shown from an old address.
+ */
+export const agentLookUrl = (agentId, size, revision) => `/api/agents/${seg(agentId)}/look/${size}?rev=${encodeURIComponent(String(revision))}`;
+/** Whether that revision's large picture is still mine to see (`HEAD`): true, false (404: replaced, taken away, no longer mine), null (not known). */
+export const lookStillShown = (agentId, revision) => headExists(agentLookUrl(agentId, "full", revision));
 
 // ───────── persona proposals
 /** edits: optional {persona?, intro?, field?} to confirm instead of the proposal's own → Agent */
@@ -202,9 +231,17 @@ export const getGroupRuns = (conversationId) => request("GET", `/api/conversatio
 export const stopRun = (conversationId, runId) => request("POST", `/api/conversations/${seg(conversationId)}/runs/${seg(runId)}/stop`);
 /**
  * Tries the failed reply `runId` again: the failure shown, named by its id (in a group as in an Agent's conversation). → {run};
- * 409 nothing_to_retry when nothing of it is left to answer (its calls refused since, or a later reply took it on).
+ * 409 nothing_to_retry when nothing of it is left to answer (its calls refused since, or a later reply took it on). `agentId`: the
+ * Agent whose failure it is, where the line names one (a group, a social conversation): an external Agent's failure in a social
+ * conversation is found only by it (external Agents wiring 2026-12-08 EI-8; the service's run-routes.ts ignores it elsewhere).
  */
-export const retryRun = (conversationId, runId) => request("POST", `/api/conversations/${seg(conversationId)}/runs/retry`, { runId });
+export const retryRun = (conversationId, runId, agentId = null) =>
+  request("POST", `/api/conversations/${seg(conversationId)}/runs/retry`, agentId ? { runId, agentId } : { runId });
+/**
+ * 重新生成 on the failed picture card of reply `seq` (the owner's: a new reply that draws that message's picture again) → {run}, the run
+ * carrying `redraws`; 409 busy_run / agent_paused / agent_deleted / model_gone / nothing_to_retry, 400 invalid_request, 429 rate_limited.
+ */
+export const redrawPicture = (conversationId, seq) => request("POST", `/api/conversations/${seg(conversationId)}/pictures/redraw`, { seq });
 export const dismissRun = (conversationId, agentId) =>
   request("POST", `/api/conversations/${seg(conversationId)}/runs/dismiss`, agentId ? { agentId } : undefined);
 export const resetTopic = (conversationId) => request("POST", `/api/conversations/${seg(conversationId)}/topic`); // → {message}
@@ -257,12 +294,21 @@ export const putOthersLimits = (body) => request("PUT", "/api/me/others-limits",
 export const seenOthersNotice = () => request("POST", "/api/me/others-limits/seen");
 
 // ───────── Errands (托办; app/service/README.md "Agent social", Errands): 404 until errands are built and while either switch is off
-export const withdrawErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/withdraw`, {});
+/**
+ * 撤回: an opening's (nothing more needed), or a held supplement's — `holdUntil`, the supplement's window as the card showed it: the preview
+ * the press is bound to (one life §4, review #1; not the card's version, which anything else on the card may raise).
+ */
+export const withdrawErrand = (errandId, holdUntil) =>
+  request("POST", `/api/errands/${seg(errandId)}/withdraw`, typeof holdUntil === "string" ? { holdUntil } : {});
 export const endErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/end`, {});
 /** 不回答 on a question card (an errand to a person; P only). Refused `errand_closed` when the card is not open (data/personErrand.js). */
 export const declineErrand = (errandId) => request("POST", `/api/errands/${seg(errandId)}/decline`, {});
-/** 立即发送: version, the card version the held card shows → { outcome: "posted" | "redrafting" | "ended", card } (A's card now, or null) */
-export const sendErrandNow = (errandId, version) => request("POST", `/api/errands/${seg(errandId)}/send`, { version });
+/**
+ * 立即发送: version, the card version the held card shows; on a held supplement also its `holdUntil` as shown, which alone binds the press
+ * (review #1) → { outcome: "posted" | "redrafting" | "ended", card } (A's card now, or null)
+ */
+export const sendErrandNow = (errandId, version, holdUntil) =>
+  request("POST", `/api/errands/${seg(errandId)}/send`, typeof holdUntil === "string" ? { version, holdUntil } : { version });
 /** say: whether the notes the errand's card lists may be said → (lane A) */
 export const sayErrandNotes = (errandId, say) => request("POST", `/api/errands/${seg(errandId)}/notes`, { say });
 /** kind: "owner" | "self"; say: whether this one note may be said → (lane A) */
@@ -314,6 +360,22 @@ export const getUsage = () => request("GET", "/api/usage");
 /** → {siteModels: [{id, label, tier, vision, pdf, reasoning, contextTokens}], providerDefaults: {contextTokens, maxOutputTokens}} */
 export const getModels = () => request("GET", "/api/models");
 
+// ───────── external Agents: the owner's connect card (service agents/external/contracts.ts, wiring 2026-12-08 §2 "Pairing")
+/** `OWNER_PAIRINGS_PATH` `{agentId?}` (`agentId`: pairing that external Agent again) → `OwnerPairingMade` {code, expiresAt}. */
+export const createPairing = (agentId = null) => request("POST", "/api/external/pairings", agentId ? { agentId } : {});
+/** → `OwnerPairingView` {state: open | claimed | confirmed | void | expired, claim: {machine, os, products, check} | null, connectionId}. */
+export const getPairing = (code) => request("GET", `/api/external/pairings/${seg(code)}`);
+/** body: `ownerConfirm` {check, contextChoice?}: binds only if `check` is the stored claim's. */
+export const confirmPairing = (code, body) => request("POST", `/api/external/pairings/${seg(code)}/confirm`, body);
+/** body: `externalAgentCreate` {connectionId, product, billing, namePart, name, intro?, field?, persona?} (strict: nothing else). */
+export const createExternalAgent = (body) => request("POST", "/api/external/agents", body);
+/** The test turn → {runId}. */
+export const startExternalTest = (agentId) => request("POST", `/api/external/agents/${seg(agentId)}/test`, {});
+/** → `TestTurn` {state: waiting | answered | failed, code}: status only, never the answer. */
+export const getExternalTest = (agentId, runId) => request("GET", `/api/external/agents/${seg(agentId)}/test/${seg(runId)}`);
+/** `DISCONNECT_PATH` → 204. */
+export const disconnectExternal = (agentId) => request("POST", `/api/agents/${seg(agentId)}/external/disconnect`, {});
+
 // ───────── search
 export const searchConversation = (conversationId, { q, before, limit }) =>
   request("GET", withQuery(`/api/conversations/${seg(conversationId)}/search`, { q, before, limit }));
@@ -331,6 +393,8 @@ export function uploadAttachment(conversationId, file, options) {
   return upload(attachmentUploadUrl(conversationId), form, options);
 }
 export const attachmentUrl = (attachmentId) => `/api/attachments/${seg(attachmentId)}`;
+/** An Agent's picture as the vendor made it (round 6: `attachment.original`): downloaded as an attachment (Content-Disposition). */
+export const pictureOriginalUrl = (attachmentId) => `/api/pictures/${seg(attachmentId)}/original`;
 /**
  * A principal's avatar. `version` is its `avatarVersion` (or, for my own avatar just after I changed it, a newer
  * cache-buster): a changed avatar is a new URL, fetched again at once. The service ignores it.
@@ -339,4 +403,4 @@ export const avatarUrl = (principalId, version = 0) =>
   `/api/principals/${seg(principalId)}/avatar${version ? `?v=${encodeURIComponent(String(version))}` : ""}`;
 export const myAvatarUploadUrl = () => "/api/me/avatar";
 /** Replaces my avatar with the image file (PNG, JPEG or WebP, at most 2 MiB; the service decides by the bytes). → {ok: true} */
-export const uploadAvatar = (file) => requestBytes("PUT", myAvatarUploadUrl(), file, file.type && file.type.startsWith("image/") ? file.type : "application/octet-stream");
+export const uploadAvatar = (file) => requestBytes("PUT", myAvatarUploadUrl(), file, pictureType(file));

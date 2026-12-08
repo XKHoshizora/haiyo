@@ -26,14 +26,21 @@ export async function runSweep(
   config: { uploadTotalTimeoutMs: number },
   log: SweepLogger,
   olderThanMinutes: number = DEFAULT_UNSENT_AFTER_MINUTES,
+  /** Pictures in chat: `keepStoredPictures` while the picture ledger is read (attachments/store.ts `retireOrphan`). */
+  o: { keepStoredPictures?: boolean } = {},
 ): Promise<SweepCounts> {
-  const unsent = await sweepOrphans(deps, olderThanMinutes, {
-    error: ({ err, attachmentId }, msg) => log.error({ err, attachmentId }, msg),
-  });
+  const unsent = await sweepOrphans(
+    deps,
+    olderThanMinutes,
+    {
+      error: (details, msg) => log.error(details, msg),
+    },
+    o,
+  );
   // Also blobs no row came to reference: refused uploads whose delete failed, uploads cut off or
   // interrupted by a crash, replaced avatars. Only once they are past the upload deadline.
   const abandoned = await sweepPendingBlobs(deps, abandonedAfterMs(config), {
-    error: ({ err, key }, msg) => log.error({ err, key }, msg),
+    error: ({ key, outcome }, msg) => log.error({ key, outcome }, msg),
   });
   return { unsent, abandoned };
 }

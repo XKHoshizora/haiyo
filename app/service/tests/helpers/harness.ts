@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach } from "vitest";
 import { buildApp, type BuildOptions, type Deps } from "../../src/app.ts";
 import { loadConfig, type Config } from "../../src/config.ts";
 import { createDb, type Db } from "../../src/db.ts";
+import { externalRowsExist } from "../../src/agents/external/wire.ts";
 import { settled as memoryCountsSettled } from "../../src/memory/stats.ts";
 import { testDatabaseUrl } from "./env.ts";
 
@@ -94,8 +95,23 @@ async function tablesChildrenFirst(c: Pick<Db, "query">): Promise<string[]> {
   return out;
 }
 
-/** Tables the clean-up never deletes from itself: their rows go by the stated cascade of a parent it deletes (R2S D5). */
-const BY_CASCADE: ReadonlySet<string> = new Set(["errand_obligations"]);
+/**
+ * Tables the clean-up never deletes from itself: their rows go by the stated cascade of a parent it deletes (R2S D5). The external
+ * Agents' three (migration 100) are refused their own DELETE as well — a row of `external_run_asks` goes only with its run, one of
+ * `external_run_asks_left` only with that row, one of `external_deferred_asks` only with its call — and go by those cascades.
+ */
+const BY_CASCADE: ReadonlySet<string> = new Set(["errand_obligations", "external_run_asks", "external_run_asks_left", "external_deferred_asks"]);
+
+/**
+ * Insert-only tables (migration 092: the back office's audit and its checkpoints) and the trigger that refuses every update, delete and
+ * truncate of them — the design's named interim until the service runs as a non-owner role. No cascade reaches them, so the clean-up sets
+ * that one trigger aside around its own delete, INSIDE its transaction (an `alter table … disable trigger` is transactional: nothing else
+ * ever sees it off). What the test database's owner can do here, the site's owner credential can do too: the design says so plainly.
+ */
+const INSERT_ONLY: ReadonlyMap<string, string> = new Map([
+  ["admin_audit", "admin_audit_insert_only"],
+  ["admin_checkpoints", "admin_checkpoints_insert_only"],
+]);
 
 /**
  * Empties every table but the migrations' by DELETE, children first (`tablesChildrenFirst`), and restarts every sequence — in ONE
@@ -131,7 +147,10 @@ export async function truncateAll(db: Db, once = false): Promise<void> {
     ).rows;
     const q = (t: string): string => `"${t.replace(/"/g, '""')}"`;
     const statements = tables.filter((t) => !BY_CASCADE.has(t)).map((t) => `delete from public.${q(t)}`);
-    await c.query(`${CLEAN_UP_MARK} ${[...statements, ...sequences.map((r) => `alter sequence ${r.s} restart`)].join("; ")}`);
+    const guarded = [...INSERT_ONLY].filter(([t]) => tables.includes(t));
+    const off = guarded.map(([t, trigger]) => `alter table public.${q(t)} disable trigger ${q(trigger)}`);
+    const on = guarded.map(([t, trigger]) => `alter table public.${q(t)} enable trigger ${q(trigger)}`);
+    await c.query(`${CLEAN_UP_MARK} ${[...off, ...statements, ...on, ...sequences.map((r) => `alter sequence ${r.s} restart`)].join("; ")}`);
   });
 }
 
@@ -230,7 +249,7 @@ export const NO_ANSWER_FLOOR = { ms: 0, jitterMs: 0 } as const;
  * runs outside the app's statement timeout.
  */
 export function useApp(
-  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "apns" | "errands" | "built">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "noteJudgeTimer" | "errandsSweepTimer"> & {
+  extra: Partial<Pick<Deps, "blobs" | "uploads" | "models" | "providerProbe" | "judge" | "webEngine" | "imageEngine" | "apns" | "errands" | "built">> & { env?: Record<string, string>; config?: Partial<Config> } & Omit<BuildOptions, "memory" | "tools" | "heartbeat" | "greeting" | "pushTimer" | "pushNow" | "noteJudgeTimer" | "errandsSweepTimer" | "lookWriter"> & {
       memory?: boolean;
       tools?: boolean;
       greeting?: boolean;
@@ -265,6 +284,8 @@ export function useApp(
     noteJudgeTimer: false,
     // Nor Agent friends' worker (`app.friends.tick()` works by hand).
     friendsTimer: false,
+    // Nor the look's description writer (`app.lookWriter.runOnce()` writes by hand).
+    lookWriter: false,
     // Nor the errands' sweep by itself, unless the file asks (`app.errandsSweep.run()` by hand).
     ...(errandsSweepTimer ? {} : { errandsSweepTimer: false as const }),
     // What errands milestone 2 has built, when a file lifts it (default the constants).
@@ -315,6 +336,9 @@ export function useApp(
     database = createDb(config.databaseUrl, { statementTimeoutMs: config.dbStatementTimeoutMs, acquireTimeoutMs: config.dbAcquireTimeoutMs });
     // (I3's flip: a file's `errandsBuilt` is the whole app's world — the app's `built` too, which the social routes' endings and recovery
     // read — unless the file gives `built` itself; one built for the errands and another for the routes would end nothing either way.)
+    // External Agents' rows a run that was cut short left behind (afterAll, below, clears a finished file's): the app must not be built
+    // wired by them (wire.ts reads at build whether any exists). One cheap look; nothing to do on a schema below 103.
+    if (await externalRowsExist(database).catch(() => false)) await truncateAll(database, true);
     instance = await buildApp({ config, db: database, ...(errandsBuilt && overrides.built === undefined ? { built: errandsBuilt } : {}), ...overrides }, options);
     await instance.ready();
   });
@@ -334,9 +358,14 @@ export function useApp(
       const left = await database
         .query("select exists (select 1 from errands where target_id = target_owner_id) or exists (select 1 from messages where errand_reply_of is not null) as found")
         .then((r) => r.rows[0]?.found === true, () => false); // (a schema below 086 has no such column: nothing to do)
+      // So do audit rows the back office wrote: 092's Down refuses while one exists (a schema below 092 has no such table: nothing to do).
+      const audited = await database.query("select exists (select 1 from admin_audit) as found").then((r) => r.rows[0]?.found === true, () => false);
       // By the harness's own clean-up (children first): `truncate errands cascade` is refused by the obligations' guard, and a first
       // version of this swallowed that refusal and cleaned nothing (2026-12-07).
-      if (left) await truncateAll(database, true);
+      // So do external Agents' rows: the next file's app would be built WIRED by them (src/agents/external/wire.ts reads, at build,
+      // whether any exists) — a file that made none of them must not get the seam, the hub and their routes from a neighbour's last test.
+      const external = await externalRowsExist(database).catch(() => false);
+      if (left || audited || external) await truncateAll(database, true);
     }
     await database?.close();
     for (const [name, value] of previous) {

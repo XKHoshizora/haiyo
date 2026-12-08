@@ -12,8 +12,15 @@ import { chosenModel } from "../models/choice.ts";
 import { wireMessageSchema } from "../messages/model.ts";
 import { toWireFor } from "../messages/read.ts";
 import { modelsUsable } from "../models/resolve.ts";
+import { companyOf } from "../conversations/system.ts";
+import { externalWire, markOf } from "../messages/principals.ts";
 import { avatarBudget, registerAvatarPut, registerRawImagePut, storeAvatar } from "../principals/avatar-upload.ts";
 import { socialOnSql } from "../social/reach.ts";
+import { parseStanding, type ExternalStanding } from "./external/authority.ts";
+import { PRODUCTS, standingSql, type Product } from "./external/kind.ts";
+import { detachForDelete } from "./external/pairing.ts";
+import { REPORT_NOTE_MAX } from "../social/reports.ts";
+import type { LookAudience } from "../sync/hub.ts";
 import { NAME_PART_PATTERN, swapAvatarKey } from "../principals/store.ts";
 import { agentName, userText, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
@@ -22,7 +29,9 @@ import { expireOfAgent } from "../whispers/store.ts";
 import { rememberAbout } from "../memory/about.ts";
 import { createAgent, queueConfirmation, resetTopic } from "./conversation.ts";
 import { leaveGroupsOfDeleted } from "./group-leave.ts";
-import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, lookFileFor, lookFilesOf, lookViewOf, lookViewsOf, readLookFile, storeLookFiles, swapLook, type LookSize, type LookView } from "./look-store.ts";
+import { discardLookFiles, dropLook, LOOK_MAX_BYTES, LOOK_MIME, LOOK_SIZES, lookFileFor, lookFilesOf, lookViewOf, lookViewsOf, readLookFile, saveLookDescription, storeLookFiles, swapLook, type LookSize, type LookView } from "./look-store.ts";
+import { draftLookDescription, lookWriterReady } from "./look-writer.ts";
+import { reportLook } from "./look-moderation.ts";
 import { aboutItem, ABOUT_MAX, agentField, agentIntro, agentPersona, confirmProposal, discardProposal, draftPersona, proposedPersona, recordNotKept } from "./persona.ts";
 import { endWhatPauseMissed, interruptRuns, wireRunSchema } from "./runs.ts";
 import { endFriendshipsOfAgent } from "../social/friendships.ts";
@@ -33,6 +42,7 @@ import {
   GROUP_MENTIONS,
   type LevelAsked,
   listOwnedAgents,
+  lockAgent,
   lockOwnedAgent,
   readOwnedAgent,
   removeAppellation,
@@ -130,7 +140,9 @@ const agentSettings = {
 
 /**
  * The owner's view of the Agent's look (design 2026-12-07 §6): null while there is no picture (and no takedown hold). `description` is
- * shown to the owner alone; `source` says who wrote it (null: none); `job` is the description writer's state for this revision.
+ * shown to the owner alone; `source` says who wrote it (null: none); `job` is the description writer's state for this revision (history:
+ * `no_model` says there was no vision model when that picture came); `writer` whether a description can be drafted from the picture now
+ * (看图重写: what `POST …/look/draft` can serve, look-writer.ts `lookWriterReady`; review finding 19).
  */
 const lookView = z
   .object({
@@ -140,6 +152,7 @@ const lookView = z
     source: z.enum(["owner", "writer"]).nullable(),
     job: z.enum(["idle", "queued", "running", "failed", "no_model", "no_budget"]),
     held: z.boolean(),
+    writer: z.boolean(),
   })
   .nullable();
 
@@ -185,6 +198,38 @@ const agentView = z.object({
   deleted: z.boolean(),
   conversationId: z.string(),
   createdAt: z.string(),
+  /**
+   * External Agents (design 2026-12-01 §7 `toView`; S8): what the 连接 card shows of an Agent its owner's own product answers for —
+   * present only for such an Agent, and only while S8's switch is on (messages/principals.ts `externalWire`).
+   */
+  external: z
+    .object({
+      product: z.enum(PRODUCTS),
+      mark: z.string(),
+      family: z.enum(["local", "hosted"]),
+      route: z.enum(["cli", "acp", "plugin", "mcp", "pap"]),
+      form: z.enum(["full", "owner_only", "unconfined"]),
+      formWhy: z.string().nullable(),
+      billing: z.enum(["subscription", "key", "vendor"]),
+      billingSeen: z.enum(["subscription", "key", "unknown"]),
+      /** §2.2: its connection's generation is live (`canReply`). */
+      bound: z.boolean(),
+      /** §2.2: bound, and a socket of that generation is authenticated now (the hub's memory, by connectionId). */
+      online: z.boolean(),
+      /** §3.5 `{公司}`: the company its company line names (conversations/system.ts `companyOf`). */
+      processor: z.string(),
+      /** §8.4 连接 card: connector / plugin version last reported on the connection; null when none (or hosted). */
+      version: z.string().nullable(),
+      /** §8.4 连接 card: the machine the owner named at pairing; null for hosted assistants. */
+      machine: z.string().nullable(),
+      /** §8.4 定时处理: daily times configured on the Agent (empty array when unset). */
+      schedule: z.array(z.string()),
+      /** Its computer's check of the product failed and no check has passed since (contracts.ts `ExternalCheckView`, review #31): it cannot reply. */
+      checkFailed: z.boolean(),
+      /** Anthropic did not accept the key its computer's window holds, and no run has answered since (key billing D6): strangers' calls wait. */
+      keyRefused: z.boolean(),
+    })
+    .optional(),
   look: lookView,
 });
 
@@ -198,12 +243,80 @@ const confirmedView = agentView.extend({
   keptAppellation: z.string().optional(),
 });
 
+type ExternalView = NonNullable<z.infer<typeof agentView>["external"]>;
+
+/**
+ * SQL (S8): what the owner's view reads of the Agent whose id is the SQL expression `agentId` — S1's standing (agents/external/kind.ts
+ * `standingSql`: the one rule of `bound`, form and billing, only the owner's own connection) joined with what the 连接 card shows of its
+ * `external_agents` and `external_connections` rows (plus `connectionId`, passed internally to `hub.online(connectionId)` and never sent on
+ * the wire); null for an in-site Agent. Spliced as ONE column into the owner query and the locked query the routes make anyway
+ * (agents/store.ts `readOwnedAgent`, `lockAgent`), only with S8's switch on.
+ */
+export const externalViewSql = (agentId: string): string =>
+  `(${standingSql(agentId)} || (select jsonb_build_object('product', xv.product, 'family', xv.family, 'route', xv.route, 'formWhy', xv.form_why, 'processor', xv.processor, 'connectionId', xv.connection_id, 'version', xvc.client_version, 'machine', xvc.machine, 'schedule', xv.schedule, 'checkFailed', xvc.check_failed is not distinct from 'self_check_failed', 'keyRefused', xvc.check_failed is not distinct from 'key_refused')
+      from external_agents xv join principals xvp on xvp.id = xv.agent_id join external_connections xvc on xvc.id = xv.connection_id and xvc.owner_id = xvp.owner_id
+     where xv.agent_id = ${agentId}))`;
+
+/**
+ * The owner's view of an external Agent from what `externalViewSql` read (`raw`), its standing as the locked row carries it where the
+ * route holds that row (`locked`: what is true now under the lock), and whether its computer is connected (`online`, by `connectionId`).
+ */
+function externalViewOf(raw: unknown, locked: ExternalStanding | null | undefined, online: (connectionId: string) => boolean): ExternalView | undefined {
+  // Not external (any more, under the lock): no view.
+  if (raw === null || raw === undefined || locked === null) return undefined;
+  const r = raw as {
+    product: Product;
+    family: ExternalView["family"];
+    route: ExternalView["route"];
+    formWhy: string | null;
+    processor: string | null;
+    connectionId: string;
+    version: string | null;
+    machine: string | null;
+    schedule: unknown;
+    checkFailed: boolean;
+    keyRefused: boolean;
+  };
+  const s = locked ?? parseStanding(raw)!;
+  const schedule = Array.isArray(r.schedule) ? r.schedule.filter((t): t is string => typeof t === "string") : [];
+  return {
+    product: r.product,
+    mark: markOf(r.product),
+    family: r.family,
+    route: r.route,
+    form: s.form,
+    formWhy: r.formWhy ?? null,
+    billing: s.billing,
+    billingSeen: s.billingSeen,
+    bound: s.bound,
+    online: s.bound && online(r.connectionId),
+    processor: companyOf({ product: r.product, processor: r.processor }),
+    version: r.version ?? null,
+    machine: r.machine ?? null,
+    schedule,
+    checkFailed: r.checkFailed === true,
+    keyRefused: r.keyRefused === true,
+  };
+}
+
+/**
+ * §2.1: what an external Agent is not offered — a model (the site cannot see its product's; `agents_external_no_model`), and the switches
+ * that make replies or use the site's tools (`proactive`, `whisper_elsewhere`, `web_search`): naming a model, or turning one of those on,
+ * is 409 `not_offered`. Turning them off, and every other setting, is as for any Agent.
+ */
+function assertOffered(current: AgentRow, body: { model?: unknown; proactive?: boolean; whisperElsewhere?: boolean; webSearch?: boolean }): void {
+  const on = (asked: boolean | undefined, now: boolean) => asked === true && !now;
+  if ((body.model !== undefined && body.model !== null) || on(body.proactive, current.proactive) || on(body.whisperElsewhere, current.whisperElsewhere) || on(body.webSearch, current.webSearch)) {
+    throw new AppError(409, "not_offered");
+  }
+}
+
 /**
  * An Agent as its owner sees it, with its configuration (persona, model, `groupMentions`, …), which nobody else is shown,
  * what it calls its owner and the people and Agents the owner named (`ownerAppellation`, `appellations`), and whether its
- * model is there to call (`modelUsable`, models/resolve.ts `modelsUsable`).
+ * model is there to call (`modelUsable`, models/resolve.ts `modelsUsable`). An external Agent's `external` (S8) when given.
  */
-const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: boolean, web = false, look: LookView | null = null): z.infer<typeof agentView> => ({
+const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: boolean, web = false, look: z.infer<typeof lookView> = null, external?: ExternalView): z.infer<typeof agentView> => ({
   id: a.id,
   handle: a.handle,
   name: a.name,
@@ -235,6 +348,7 @@ const toView = (a: AgentRow, appellations: AppellationEntry[], modelUsable: bool
   conversationId: a.conversationId,
   createdAt: a.createdAt.toISOString(),
   look,
+  ...(external === undefined ? {} : { external }),
 });
 
 const deletedError = () => new AppError(409, "agent_deleted");
@@ -254,15 +368,31 @@ export function registerAgentRoutes(
   // Whether the site offers web search now (tools/web/engine.ts `siteOffersWebSearch`): the view shows the Agent's switch only then.
   const web = siteOffersWebSearch(config, app.deps.webEngine);
   const api = app.withTypeProvider<ZodTypeProvider>();
-  /** The owner's view of `agent`. */
-  const viewOf = async (agent: AgentRow) =>
+  /** The owner's view of a look, with whether the writer can draft its description now (read at each answer, as the draft route reads it). */
+  const ownLook = (look: LookView | null | undefined): z.infer<typeof lookView> => (look ? { ...look, writer: lookWriterReady(config) } : null);
+  /** The owner's view of `agent` (an external one's `external`, S8, as the route read it). */
+  const viewOf = async (agent: AgentRow, external?: ExternalView) =>
     toView(
       agent,
       (await appellationEntriesOf(db, [agent.id])).get(agent.id)!,
       (await modelsUsable(db, config, agent.ownerId, [agent.model]))[0]!,
       web,
-      (await lookViewsOf(db, [agent.id])).get(agent.id) ?? null,
+      ownLook((await lookViewsOf(db, [agent.id])).get(agent.id)),
+      external,
     );
+  /**
+   * `lockOwnedAgent` for the routes that answer the owner's view: with S8's switch off, exactly it. On, its same two statements — the
+   * owner query, then `lockAgent` — each with the view's one column (`externalViewSql`): an external Agent's view, its standing as the
+   * locked row carries it. Lock order unchanged: the Agent's own conversation's row, then the Agent's.
+   */
+  const lockOwned = async (t: Tx, ownerId: string, agentId: string): Promise<{ agent: AgentRow; external?: ExternalView }> => {
+    const w = externalWire();
+    if (w === null) return { agent: await lockOwnedAgent(t, ownerId, agentId) };
+    const seen = await readOwnedAgent(t, ownerId, agentId, externalViewSql);
+    if (!seen) throw notFound();
+    const agent = await lockAgent(t, agentId, undefined, externalViewSql);
+    return { agent, external: externalViewOf(seen.external, agent.external, w.online) };
+  };
 
   // Create, edit, pause, resume, delete, avatar, new topics and confirming or discarding a proposal share one budget.
   const writeLimit = perPrincipalLimit(app, 30);
@@ -382,7 +512,22 @@ export function registerAgentRoutes(
       const named = await appellationEntriesOf(db, ids);
       const usable = await modelsUsable(db, config, me.id, agents.map((a) => a.model));
       const looks = await lookViewsOf(db, ids);
-      return { agents: agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, web, looks.get(a.id) ?? null)) };
+      // With S8's switch on, attach the owner external view for model-less Agents (every external Agent has model === null by
+      // `agents_external_no_model`, so an owner whose Agents all have site/provider models pays zero extra statements).
+      const w = externalWire();
+      const noModel = w === null ? [] : agents.filter((a) => a.model === null).map((a) => a.id);
+      const extBy = new Map<string, ExternalView>();
+      if (w !== null && noModel.length > 0) {
+        const { rows } = await db.query<{ id: string; external: unknown }>(
+          `select p.id, ${externalViewSql("p.id")} as external from principals p where p.id = any($1::uuid[]) and p.owner_id = $2`,
+          [noModel, me.id],
+        );
+        for (const r of rows) {
+          const v = externalViewOf(r.external, undefined, w.online);
+          if (v !== undefined) extBy.set(r.id, v);
+        }
+      }
+      return { agents: agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, web, ownLook(looks.get(a.id)), extBy.get(a.id))) };
     },
   );
 
@@ -392,9 +537,11 @@ export function registerAgentRoutes(
     async (req) => {
       const me = await requirePrincipal(req);
       await readLimit(req, me.id);
-      const agent = await readOwnedAgent(db, me.id, req.params.id);
+      // With S8's switch on, the same owner query carries the external view's column.
+      const w = externalWire();
+      const agent = w === null ? await readOwnedAgent(db, me.id, req.params.id) : await readOwnedAgent(db, me.id, req.params.id, externalViewSql);
       if (!agent) throw notFound();
-      return viewOf(agent);
+      return viewOf(agent, w === null ? undefined : externalViewOf((agent as { external?: unknown }).external, undefined, w.online));
     },
   );
 
@@ -405,13 +552,22 @@ export function registerAgentRoutes(
         params: idParams,
         querystring: empty,
         // Strict: the name part (so the handle) and the owner are not keys, so naming them is a 400. `catchUp` only with `memory` turned back on.
-        body: z.strictObject({ name: agentName.optional(), ...agentSettings, catchUp: z.boolean().optional() }),
+        // `lookDescription` with `lookRevision`, both or neither: the owner's text for that revision of the look (design 2026-12-07 §4), under
+        // the persona's rule and far limit (no shorter cap: the owner's ruling of 2026-12-07); a picture changed since is 409 `look_changed`.
+        body: z.strictObject({
+          name: agentName.optional(),
+          ...agentSettings,
+          catchUp: z.boolean().optional(),
+          lookDescription: persona.optional(),
+          lookRevision: z.number().int().min(1).max(2_147_483_647).optional(),
+        }),
         response: { 200: agentView },
       },
     },
     async (req) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
+      if ((req.body.lookDescription === undefined) !== (req.body.lookRevision === undefined)) throw new AppError(400, "invalid_request");
       // Turning memory off or on writes rows of the Agent's groups: their rows first, before the Agent's (the lock order;
       // memory/pipeline.ts `lockSwitchGroups`). Only when it switches: a `memory` that is what it already is takes nothing. What it
       // is now is looked at first, outside the transaction. When it switches after all (another request switched it since the look),
@@ -423,10 +579,13 @@ export function registerAgentRoutes(
       // One try: `last`, the switch waits for a group it did not take first as for any lock.
       const once = (last: boolean) => db.tx(async (t) => {
         const groups = groupsFirst ? await lockSwitchGroups(t, me.id, req.params.id) : null;
-        const current = await lockOwnedAgent(t, me.id, req.params.id);
+        const { agent: current, external } = await lockOwned(t, me.id, req.params.id);
         if (current.deleted) throw deletedError();
+        if (external !== undefined) assertOffered(current, req.body);
         assertProactiveAvailable(config, req.body.proactive);
-        const { chainBudget: budget, catchUp, ...fields } = req.body;
+        const { chainBudget: budget, catchUp, lookDescription, lookRevision, ...fields } = req.body;
+        // The look's text (the look's row after the Agent's: the lock order of every look write).
+        if (lookDescription !== undefined && !(await saveLookDescription(t, current.id, lookRevision!, lookDescription))) throw new AppError(409, "look_changed");
         // Turning memory off or on: what it does to what memory would read, waits for or is waiting on, in this same transaction
         // (memory/pipeline.ts `memorySwitched`). Whether to look back at what was said while it was off is said only when turning it on.
         const switching = req.body.memory !== undefined && req.body.memory !== current.memory;
@@ -446,7 +605,7 @@ export function registerAgentRoutes(
         if (asked.length > 0) await assertModelChoice(t, me.id, next.model, asked, config);
         const updated = await updateAgent(t, current, patch);
         if (switching) await memorySwitched(t, current, req.body.memory === true, catchUp === true, { groups: groups ?? [], wait: last });
-        return { agent: updated, switched: switching ? { lookBack: req.body.memory === true && catchUp === true } : null };
+        return { agent: updated, external, switched: switching ? { lookBack: req.body.memory === true && catchUp === true } : null };
       });
       let done: Awaited<ReturnType<typeof once>> | undefined;
       for (let attempt = 1; done === undefined; attempt++) {
@@ -457,12 +616,12 @@ export function registerAgentRoutes(
           groupsFirst = true;
         }
       }
-      const { agent, switched } = done;
+      const { agent, external, switched } = done;
       // After commit: the reviewer drops what it had waiting for the Agent (and, looking back, reviews its own conversation now).
       if (switched) app.deps.memory?.switched(agent.id, agent.conversationId, switched.lookBack);
       conversations.publish({ messages: [], conversations: [{ conversationId: agent.conversationId, principalIds: [me.id] }] }, req.log);
       app.realtime.pushAgentChanged(me.id, agent.id);
-      return viewOf(agent);
+      return viewOf(agent, external);
     },
   );
 
@@ -485,10 +644,15 @@ export function registerAgentRoutes(
         await writeLimit(req, me.id);
         // A delete drops the Agent's look in its transaction (store.ts `setAgentState`): the files held there, discarded after commit.
         const droppedFiles: string[] = [];
-        const { agent, changed, interrupted, whispers, friends } = await db.tx(async (t) => {
-          const current = await lockOwnedAgent(t, me.id, req.params.id);
+        // A delete: what each connected person who knows the Agent could see of its look before (read under its lock).
+        let lookBefore: LookAudience = new Map();
+        const { agent, external, changed, interrupted, whispers, friends } = await db.tx(async (t) => {
+          const { agent: current, external } = await lockOwned(t, me.id, req.params.id);
           // A deleted Agent stays deleted: deleting again is a no-op, anything else is refused.
           if (current.deleted && !("deleted" in change)) throw deletedError();
+          // An external Agent is disconnected in the delete's own transaction (external/pairing.ts): a refused delete changes nothing.
+          if ("deleted" in change) await detachForDelete(t, req, current.id);
+          if ("deleted" in change && !current.deleted) lookBefore = await app.realtime.lookAudience(t, current.id);
           const changed = await setAgentState(t, current, change, droppedFiles);
           // Pausing or deleting ends the Agent's active reply for good, in this transaction (runs.ts); resuming a paused
           // Agent first ends what its pause could not see (`endWhatPauseMissed`). Given the configuration, a pause with errands off
@@ -509,7 +673,7 @@ export function registerAgentRoutes(
           if ("deleted" in change) await t.query("delete from agent_appellations where agent_id = $1", [current.id]);
           // So are its open whispers, everywhere (src/whispers/): none is left with buttons that lead nowhere.
           const whispers = "deleted" in change ? await expireOfAgent(t, current.id) : [];
-          return { agent: { ...current, ...("deleted" in change ? { deleted: true } : change) }, changed, interrupted, whispers, friends };
+          return { agent: { ...current, ...("deleted" in change ? { deleted: true } : change) }, external, changed, interrupted, whispers, friends };
         });
         if (interrupted) {
           // Before answering: from now on nothing of those runs reaches the owner, and their calls are abandoned. A told
@@ -532,7 +696,7 @@ export function registerAgentRoutes(
         }
         if (droppedFiles.length > 0) {
           await discardLookFiles(app.deps, droppedFiles, req.log);
-          await app.realtime.pushLookChanged(agent.id);
+          await app.realtime.pushLookChanged(agent.id, lookBefore);
         }
         if ("deleted" in change) {
           // The delete has committed: a failure of the leaving (even of its first query) is not the client's; the start-up sweep finishes it.
@@ -540,7 +704,7 @@ export function registerAgentRoutes(
             req.log.error({ err, agentId: agent.id }, "a deleted Agent's leaving of its groups failed; the next start finishes it"),
           );
         }
-        return viewOf(agent);
+        return viewOf(agent, external);
       },
     );
   stateRoute("post", "/api/agents/:id/pause", { paused: true });
@@ -559,14 +723,14 @@ export function registerAgentRoutes(
     apply: (t: Tx, agent: AgentRow, target: string) => Promise<boolean>,
   ) => {
     const target = uuidParam.safeParse(params.principalId);
-    const { agent, changed } = await db.tx(async (t) => {
-      const current = await lockOwnedAgent(t, ownerId, params.id);
+    const { agent, external, changed } = await db.tx(async (t) => {
+      const { agent: current, external } = await lockOwned(t, ownerId, params.id);
       if (current.deleted) throw deletedError();
       if (!target.success) throw notFound();
-      return { agent: current, changed: await apply(t, current, target.data) };
+      return { agent: current, external, changed: await apply(t, current, target.data) };
     });
     if (changed) app.realtime.pushAgentChanged(ownerId, agent.id);
-    return viewOf(agent);
+    return viewOf(agent, external);
   };
 
   // What the Agent calls someone (store.ts `setAppellation` says who may be named): insert or replace.
@@ -727,36 +891,97 @@ export function registerAgentRoutes(
     if (!seen) throw notFound();
     if (seen.deleted) throw deletedError();
     const files = await lookFilesOf(body);
+    // The writer's job for the new revision: queued, or `no_model` at once when the site has no vision model to call (agents/look-writer.ts).
+    const job = lookWriterReady(config) ? "queued" : "no_model";
+    // What each connected person who knows the Agent could see of its look before (read under its lock): who is told of the change.
+    let before: LookAudience = new Map();
     const row = await storeLookFiles(app.deps, req.log, files, async (t, keys) => {
       const current = await lockOwnedAgent(t, me.id, id);
       if (current.deleted) throw deletedError();
-      return swapLook(t, id, keys);
+      before = await app.realtime.lookAudience(t, id);
+      return swapLook(t, id, keys, job);
     });
     app.realtime.pushAgentChanged(me.id, id);
-    await app.realtime.pushLookChanged(id);
-    return { look: lookViewOf(row) };
+    await app.realtime.pushLookChanged(id, before);
+    if (job === "queued") app.lookWriter.wake();
+    return { look: ownLook(lookViewOf(row)) };
   });
 
   // The owner takes the look away: the next revision, no files, no text (look-store.ts `dropLook`); the files held in the same
-  // transaction and deleted after it. Idempotent: without a look nothing changes and nobody is told.
+  // transaction and deleted after it. `?rev=N`: the revision the owner was shown — another picture current now (replaced elsewhere
+  // since) is 409 `look_changed` and nothing changes. Idempotent: without a look nothing changes and nobody is told.
   api.delete(
     "/api/agents/:id/look",
-    { schema: { params: idParams, querystring: empty, response: { 200: lookAnswer } } },
+    { schema: { params: idParams, querystring: z.object({ rev: z.string().regex(/^[1-9][0-9]{0,9}$/) }), response: { 200: lookAnswer } } },
     async (req) => {
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
-      const { dropped, look } = await db.tx(async (t) => {
+      const { dropped, look, before } = await db.tx(async (t) => {
         const current = await lockOwnedAgent(t, me.id, req.params.id);
         if (current.deleted) throw deletedError();
-        const dropped = await dropLook(t, current.id);
-        return { dropped, look: (await lookViewsOf(t, [current.id])).get(current.id) ?? null };
+        const before = await app.realtime.lookAudience(t, current.id);
+        const dropped = await dropLook(t, current.id, Number(req.query.rev));
+        return { dropped, look: (await lookViewsOf(t, [current.id])).get(current.id) ?? null, before };
       });
       if (dropped) {
         await discardLookFiles(app.deps, dropped, req.log);
         app.realtime.pushAgentChanged(me.id, req.params.id);
-        await app.realtime.pushLookChanged(req.params.id);
+        await app.realtime.pushLookChanged(req.params.id, before);
       }
-      return { look };
+      return { look: ownLook(look) };
+    },
+  );
+
+  // 看图重写: a new draft of the description from the current picture, under the writer's daily budget, returned and never stored (the
+  // owner saves it with the form, `PATCH` `lookDescription`). 5 a minute. Refused 409 `look_draft_unavailable` with `reason`: `no_look`,
+  // `no_model` (no vision model to call), `no_budget` (the day's budget is spent); a call that gave nothing usable: 502 `look_draft_failed`.
+  const lookDraftLimit = perPrincipalLimit(app, 5);
+  api.post(
+    "/api/agents/:id/look/draft",
+    { schema: { params: idParams, querystring: empty, response: { 200: z.object({ description: z.string() }) } } },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await writeLimit(req, me.id);
+      await lookDraftLimit(req, me.id);
+      const agent = await readOwnedAgent(db, me.id, req.params.id);
+      if (!agent) throw notFound();
+      if (agent.deleted) throw deletedError();
+      const closing = new AbortController();
+      const drafting = draftLookDescription({ ...app.deps, log: req.log }, me.id, agent.id, closing.signal);
+      drafts.set(closing, drafting.catch(() => {}));
+      try {
+        const drafted = await drafting;
+        if ("refused" in drafted) throw new AppError(409, "look_draft_unavailable", { reason: drafted.refused });
+        if ("failed" in drafted) throw new AppError(502, "look_draft_failed");
+        return { description: drafted.text };
+      } finally {
+        drafts.delete(closing);
+      }
+    },
+  );
+
+  // 举报这张形象 (design §5): a report of revision `revision` — the one the reporter was shown — of the look, with an optional note (the
+  // report's far limit, as POST /api/reports). Whoever may see that revision now may report it, the social switch on or off; anything
+  // else (another revision, no look, a look not theirs to see, no Agent) is the same 404, so a report tells nobody a look exists. One
+  // open report per reporter, Agent and revision: a repeat is answered with the first. Five a minute, as POST /api/reports. Never the note in a log.
+  const lookReportLimit = perPrincipalLimit(app, 5);
+  api.post(
+    "/api/agents/:id/look/report",
+    {
+      schema: {
+        params: idParams,
+        querystring: empty,
+        body: z.object({ revision: z.number().int().min(1).max(2_147_483_647), note: userText(0, REPORT_NOTE_MAX).optional() }),
+        response: { 201: z.object({ id: z.string() }) },
+      },
+    },
+    async (req, reply) => {
+      const me = await requirePrincipal(req);
+      await lookReportLimit(req, me.id);
+      const id = await reportLook(db, config, { reporterId: me.id, agentId: req.params.id, revision: req.body.revision, note: req.body.note ?? "" });
+      if (id === null) throw notFound();
+      req.log.info({ metric: "look_reported" }, "a look was reported");
+      return reply.code(201).send({ id });
     },
   );
 
@@ -771,24 +996,32 @@ export function registerAgentRoutes(
     "cache-control": "private, no-store",
     "content-security-policy": "default-src 'none'; sandbox",
   } as const;
-  const lookFileSchema = { params: z.object({ id: z.string(), size: z.string() }), querystring: z.object({ rev: z.string().optional() }) };
+  // `:size` is one of two fixed words, never anything a person wrote (the request log keeps the path: tests/logging.test.ts). A size
+  // the schema refuses is attached, not thrown, so it gets the same 404 as everything else rather than the schema's 400.
+  const lookFileSchema = {
+    params: z.object({ id: z.string(), size: z.enum(Object.keys(LOOK_SIZES) as [LookSize, ...LookSize[]]) }),
+    querystring: z.object({ rev: z.string().optional() }),
+  };
   const REVISION = /^[1-9][0-9]{0,9}$/;
-  const lookFileKey = async (req: { params: { id: string; size: string }; query: { rev?: string | undefined } }, viewerId: string): Promise<string> => {
+  const lookFileKey = async (req: { validationError?: Error; params: { id: string; size: LookSize }; query: { rev?: string | undefined } }, viewerId: string): Promise<string> => {
+    if (req.validationError) throw notFound();
     const id = uuidParam.safeParse(req.params.id);
     const { size } = req.params;
     const rev = req.query.rev;
-    if (!id.success || (size !== "card" && size !== "full") || rev === undefined || !REVISION.test(rev) || Number(rev) > 2_147_483_647) throw notFound();
-    const key = await lookFileFor(db, { agentId: id.data, viewerId, size: size as LookSize, revision: Number(rev), socialOn: socialOnSql(config) });
+    if (!id.success || rev === undefined || !REVISION.test(rev) || Number(rev) > 2_147_483_647) throw notFound();
+    const key = await lookFileFor(db, { agentId: id.data, viewerId, size, revision: Number(rev), socialOn: socialOnSql(config) });
     if (!key) throw notFound();
+    // Served: the viewer knows the Agent now, so its look's changes reach them, its deletion's 0 included (`Hub.pushLookChanged`).
+    app.realtime.noteLookOpened(id.data, viewerId);
     return key;
   };
   // Declared before the GET, so Fastify does not derive a HEAD from it (that one would read the whole file).
-  api.head("/api/agents/:id/look/:size", { schema: lookFileSchema }, async (req, reply) => {
+  api.head("/api/agents/:id/look/:size", { schema: lookFileSchema, attachValidation: true }, async (req, reply) => {
     const me = await requirePrincipal(req);
     await lookFileKey(req, me.id);
     return reply.headers(LOOK_HEADERS).type(LOOK_MIME).send();
   });
-  api.get("/api/agents/:id/look/:size", { schema: lookFileSchema }, async (req, reply) => {
+  api.get("/api/agents/:id/look/:size", { schema: lookFileSchema, attachValidation: true }, async (req, reply) => {
     const me = await requirePrincipal(req);
     const body = await readLookFile(app.deps.blobs, await lookFileKey(req, me.id));
     if (!body) throw notFound();

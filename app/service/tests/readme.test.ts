@@ -4,6 +4,7 @@ import { AUTH_BASE_PATH, AUTH_ENDPOINTS } from "../src/auth/auth.ts";
 import { BUILT } from "../src/errands/basis.ts";
 import { signUp } from "./helpers/actors.ts";
 import { mustCreateAgent } from "./helpers/agents.ts";
+import { WHEN_WIRED } from "./helpers/external-routes.ts";
 import { useApp } from "./helpers/harness.ts";
 
 /**
@@ -45,7 +46,10 @@ describe("README route reference", () => {
     // `BUILT`, I3's flip) — until then NOT served (milestone 1 unchanged: the app's own 404), from then served like any other.
     for (const r of UNTIL_BUILT) expect([r, served.includes(r)]).toEqual([r, BUILT.steps]);
     const built = BUILT.steps ? [] : UNTIL_BUILT;
-    expect({ undocumented: served.filter((r) => !documented.includes(r)), notServed: documented.filter((r) => !served.includes(r) && !built.includes(r)) }).toEqual({
+    // External Agents: documented, and served only by a wired app (helpers/external-routes.ts; tests/external/wired.test.ts serves
+    // every one) — this app has no external row and no switch, so none of them.
+    for (const r of WHEN_WIRED) expect([r, documented.includes(r), served.includes(r)]).toEqual([r, true, false]);
+    expect({ undocumented: served.filter((r) => !documented.includes(r)), notServed: documented.filter((r) => !served.includes(r) && !built.includes(r) && !(WHEN_WIRED as readonly string[]).includes(r)) }).toEqual({
       undocumented: [],
       notServed: [],
     });

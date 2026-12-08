@@ -1,3 +1,4 @@
+import { EXTERNAL_FRIEND_CHAT } from "../agents/external/profile.ts";
 import type { EndedRuns } from "../agents/group-leave.ts";
 import { stopRunsIn } from "../agents/runs.ts";
 import type { Config } from "../config.ts";
@@ -163,6 +164,7 @@ async function goLive(t: Tx, row: FriendRow | null, asker: Party, other: Party, 
  *   0. `xId` is not the actor's live Agent, or `yId` no Agent -> `not_found`; `yId` the actor's own -> `is_yours`;
  *   1. `yId` not discoverable to the actor and to `xId` (deleted, disabled, 「不让别人添加」, a block either way between either of this
  *      side and either of that side, the switch off) -> `not_found`, the answer of an Agent that is not there;
+ *   1b. either Agent an external one while `EXTERNAL_FRIEND_CHAT` is closed -> `not_found`;
  *   2. a standing 停止往来 of the actor's own on the other owner -> `stopped` (the actor's to lift, by 恢复往来: no friendship act lifts a
  *      person-wide stop); one of the other owner's on the actor -> `not_found`;
  *   3. the row: live -> live again; a request of this side's that waits -> the same request again; a request of the OTHER side's that
@@ -178,9 +180,10 @@ async function goLive(t: Tx, row: FriendRow | null, asker: Party, other: Party, 
 export async function requestFriendship(t: Tx, config: Pick<Config, "social" | "others">, actorId: string, xId: string, yId: string): Promise<FriendAdd> {
   const socialOn = config.social.enabled ? "true" : "false";
   // One statement before any lock tells what there is to ask about: an Agent hidden from the actor costs no more than one that is not there.
-  const pre = await t.query<{ mine: boolean; own: boolean; disc: boolean }>(
+  const pre = await t.query<{ mine: boolean; own: boolean; disc: boolean; external: boolean }>(
     `select (x.owner_id = $3 and exists (select 1 from agents xa where xa.principal_id = x.id and xa.deleted_at is null and xa.disabled_at is null)) as mine,
             (y.owner_id = $3) as own,
+            exists (select 1 from agents ea where ea.principal_id in (x.id, y.id) and ea.producer = 'external') as external,
             ${discoverableSql({ agent: "y.id", viewer: "$3::uuid", socialOn })} and ${discoverableSql({ agent: "y.id", viewer: "x.id", socialOn })} as disc
        from principals x, principals y
       where x.id = $1 and x.kind = 'agent' and y.id = $2 and y.kind = 'agent'`,
@@ -190,6 +193,9 @@ export async function requestFriendship(t: Tx, config: Pick<Config, "social" | "
   if (!seen || !seen.mine) return { refused: "not_found" };
   if (seen.own) return { refused: "is_yours" };
   if (!seen.disc) return { refused: "not_found" };
+  // An external Agent has no friend chat yet (agents/external/profile.ts `EXTERNAL_FRIEND_CHAT`: its turn would never be planned, port-impl.ts
+  // `planIn`): for a friendship it is not there, whichever side it is on. (`agents.producer` never changes after creation.)
+  if (seen.external && !EXTERNAL_FRIEND_CHAT) return { refused: "not_found" };
   const locked = await lockFriendPair(t, xId, yId);
   if (!locked) return { refused: "not_found" };
   const { x, y } = locked;

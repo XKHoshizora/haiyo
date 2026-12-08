@@ -1075,7 +1075,8 @@ describe("the form's cards (the owner's layout, 2026-12-05)", () => {
     expect(first.textContent).toContain("（名字部分创建后不可修改，前面跟随你的账号名）");
     expect(regionNames()).toEqual(["基本设置", ...Object.keys(CARDS)]);
     const cards = regions().slice(1);
-    expect(labelsIn(cards[0])).toEqual(["头像", "小助手怎么称呼你", "小助手怎么称呼别人", "简介", "擅长领域", "人格文档"]);
+    // (形象 under 头像 once the Agent exists — design 2026-12-07 §3 — and, with a picture, its description right under it.)
+    expect(labelsIn(cards[0])).toEqual(["头像", "形象", "小助手怎么称呼你", "小助手怎么称呼别人", "简介", "擅长领域", "人格文档"]);
     expect(labelsIn(cards[2])[0]).toBe("群里谁可以叫小助手");
     expect(first.compareDocumentPosition(cards[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });

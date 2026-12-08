@@ -124,6 +124,11 @@ export function initial() {
     windows: {},
     /** principal id → the version in its avatar URL (see the header). */
     avatarVersions: {},
+    /**
+     * Agent id → the revision of its look (形象) this reader may see, 0 for none (design 2026-12-07 §6): the latest word of whatever
+     * named it — a sync's or a read's principal (absent: 0), a card or search answer, a `principal` push, my own Agent's record.
+     */
+    lookRevisions: {},
     /** agent id → my Agent as the service answers it (deleted ones included). */
     agents: {},
     /** provider id → my model provider: {id, name, protocol (its first interface), baseUrl, keyLast4, endpoints?, models}. Never an API key. */
@@ -159,7 +164,19 @@ export function initial() {
     groupRuns: {},
     /** conversation id → whisper id → my whisper there (see the header). */
     whispers: {},
+    /**
+     * My external Agent's id → how many `waiting` pushes came for it (its 留言 inbox changed: a 留言 left, expired or handled; external
+     * Agents, W1 carried K3). A count, never content: the 留言 tab's 新 and the open list's reading again both follow it.
+     */
+    waiting: {},
   };
+}
+
+/** A `waiting` push for my Agent `agentId`: its count goes up by one (`waiting`). Anything but an id changes nothing. */
+export function applyWaiting(state, agentId) {
+  if (typeof agentId !== "string" || agentId === "") return state;
+  const waiting = state.waiting ?? {};
+  return { ...state, waiting: { ...waiting, [agentId]: (waiting[agentId] ?? 0) + 1 } };
 }
 
 /** Which of my stays in a conversation this is; changes whenever I leave it (or am found to have left). */
@@ -503,6 +520,58 @@ export function setAvatarVersion(state, principalId, version) {
   return { ...state, avatarVersions: { ...state.avatarVersions, [principalId]: version } };
 }
 
+// ───────── an Agent's look (形象, design 2026-12-07 §5-6)
+
+/** A look's revision as the wire says it (`lookRevision`): a positive whole number, else 0 — absent is 0, "none for you". */
+export const lookRevisionOf = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
+
+/** The revision of my own Agent's look as its record says it (`look`: null, or none: 0). */
+const ownLookRevision = (look) => (look && look.state !== "none" ? lookRevisionOf(look.revision) : 0);
+
+/** Sets one Agent's look revision (the latest word); the same state when nothing changes. */
+function putLookRevision(state, agentId, revision) {
+  const held = state.lookRevisions ?? {};
+  if (held[agentId] === revision) return state;
+  return { ...state, lookRevisions: { ...held, [agentId]: revision } };
+}
+
+/**
+ * The Agents an answer names (a sync's or a read's principals, a card, a search's entries): each one's `lookRevision`, absent as 0 —
+ * the answer was made for this reader (`lookRevisionSql`), and a record is replaced whole, never merged. People are not looked at.
+ */
+export function applyLooks(state, entries) {
+  let next = state;
+  for (const p of entries ?? []) {
+    if (p && typeof p.id === "string" && p.kind === "agent") next = putLookRevision(next, p.id, lookRevisionOf(p.lookRevision));
+  }
+  return next;
+}
+
+/** The entries a search answer lists that may be Agents' cards (its circle's, the exact Agent, the exact person's Agents), unchecked. */
+export const searchedEntries = (answer) => [
+  ...(Array.isArray(answer?.circle) ? answer.circle : []),
+  answer?.exact?.agent,
+  ...(Array.isArray(answer?.exact?.agents) ? answer.exact.agents : []),
+];
+
+/**
+ * A `principal` push: a look push always carries `lookRevision` (0: none for you now, an open viewer closes); an avatar or handle push
+ * carries it only when it is above 0, so there its absence is 0 too — for an Agent whose look is held (a person's push changes nothing).
+ */
+export function setLookRevision(state, principalId, revision) {
+  if (typeof principalId !== "string") return state;
+  if (revision === undefined && !(principalId in (state.lookRevisions ?? {}))) return state;
+  return putLookRevision(state, principalId, lookRevisionOf(revision));
+}
+
+/** My Agent's look as an answer of its own routes gave it (`PUT`/`DELETE …/look`: `{look}`): its record and its revision follow. */
+export function applyAgentLook(state, agentId, look) {
+  const agent = state.agents?.[agentId];
+  const kept = look && typeof look === "object" ? look : null;
+  const next = agent ? { ...state, agents: { ...state.agents, [agentId]: { ...agent, look: kept } } } : state;
+  return putLookRevision(next, agentId, ownLookRevision(kept));
+}
+
 // ───────── a reply in progress (runs and their streams)
 
 /**
@@ -701,7 +770,10 @@ export function applySync(state, sync) {
     groupRuns: filterValues(state.groupRuns, (_slots, id) => holdsGroupRuns(conversations[id]?.type)),
     // My whispers: the answered and expired ones of the conversations kept stay; the open ones are this snapshot's.
     whispers: answeredWhispers(state.whispers ?? {}, conversations),
+    // The looks of the Agents this snapshot names are its word; those of Agents it does not name (a card's) stay as last said.
+    lookRevisions: sameOwner ? state.lookRevisions ?? {} : {},
   };
+  next = applyLooks(next, sync.principals);
   next = putWhispers(next, sync.whispers);
   next = placeGreetings(next, state.greetings);
   for (const id of Object.keys(next.groupRuns)) next = pruneGroupSlots(next, id);
@@ -862,7 +934,7 @@ export function applyPrincipals(state, principals) {
   if (valid.length === 0) return state;
   const next = { ...state.principals };
   for (const p of valid) next[p.id] = withOwner(next[p.id], p);
-  return { ...state, principals: next, avatarVersions: raiseVersionsOf(state.avatarVersions, valid) };
+  return applyLooks({ ...state, principals: next, avatarVersions: raiseVersionsOf(state.avatarVersions, valid) }, valid);
 }
 
 /** Prepends an older page (`GET /api/conversations/:id/messages?before=`) and the people it names. */
@@ -1436,14 +1508,18 @@ export function bumpAvatar(state, version, principalId = state.me?.id) {
 
 const isAgentRecord = (a) => a && typeof a.id === "string" && typeof a.handle === "string" && typeof a.name === "string";
 
-/** The Agent's principal entry follows the Agent (its name now, for notices and senders); its avatar version only rises. */
+/**
+ * The Agent's principal entry follows the Agent (its name now, for notices and senders); its avatar version only rises. Its look's
+ * revision is its record's (the owner sees a private look too); a record that says nothing of a look (an older service) leaves it.
+ */
 function nameAgent(state, agent) {
   const entry = { ...(state.principals[agent.id] ?? {}), id: agent.id, handle: agent.handle, displayName: agent.name, kind: "agent" };
-  return {
+  const named = {
     ...state,
     principals: { ...state.principals, [agent.id]: entry },
     avatarVersions: raiseVersion(state.avatarVersions, agent.id, agent.avatarVersion),
   };
+  return "look" in agent ? putLookRevision(named, agent.id, ownLookRevision(agent.look)) : named;
 }
 
 /** `GET /api/agents`: the whole list (deleted ones included) replaces what is held. */
@@ -1460,6 +1536,23 @@ export function applyAgents(state, list) {
 export function applyAgent(state, agent) {
   if (!isAgentRecord(agent)) return state;
   return nameAgent({ ...state, agents: { ...state.agents, [agent.id]: agent } }, agent);
+}
+
+/**
+ * What a confirmed answer of an external Agent's connection says (断开, 重新连接, 定时处理, 门铃 — W1/W2 finishing): merged into its held
+ * record's `external`, the one place its connection state is kept (the page's header, list row and 连接 card all read it). A key set to
+ * `undefined` is cleared (no longer known); `null` is kept (meaningful for `processor: null`, unreadable). Nothing for an Agent not held,
+ * or not external.
+ */
+export function applyExternal(state, agentId, patch) {
+  const agent = state.agents[agentId];
+  if (!agent || !agent.external || typeof agent.external !== "object" || !patch || typeof patch !== "object") return state;
+  const external = { ...agent.external };
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) delete external[k];
+    else external[k] = v;
+  }
+  return { ...state, agents: { ...state.agents, [agentId]: { ...agent, external } } };
 }
 
 /** An Agent the service no longer knows as mine. */
@@ -1581,7 +1674,9 @@ function chargedCopy(state, conv, wire) {
   // relay — carrying `refused`: the service decided who that is, so the copy is applied as sent, whatever this client knows of the
   // sender yet (T2 fix 2, R5).)
   // (An errand's card, its vault card and B's card are pushed again at every change of their state, plan X17.)
-  const again = kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused);
+  // (My message whose 留言 receipts changed — a waiting line turned into its expiry, or gone once answered — is pushed again to me, the one
+  // reader they are for, carrying the whole current `receipts`, `[]` included: external Agents, W1 carried K2.)
+  const again = kept?.via !== undefined || REPUBLISHED.has(kept?.system?.event) || Array.isArray(kept?.refused) || Array.isArray(kept?.receipts);
   return again ? applyMessageUpdate(state, kept) : state;
 }
 
@@ -1742,14 +1837,25 @@ function wireRun(run) {
   if (typeof run.resetsAt === "string") out.resetsAt = run.resetsAt;
   // A told reply's 重试 is offered until then (its whisper's day): the view stops offering it at that moment (viewmodel.js).
   if (isMoment(run.retryableUntil)) out.retryableUntil = run.retryableUntil;
+  // The owner's 重新生成 (`redraws`): the owner message whose picture this reply draws again.
+  if (Number.isSafeInteger(run.redraws) && run.redraws > 0) out.redraws = run.redraws;
   return out;
 }
 
 const isActive = (status) => status === "queued" || status === "running";
 
-/** The kinds of a tool's work a running reply's status may say (a `run` push's `activity`; `ask`: an errand, 托办); anything else is none. */
-const ACTIVITIES = new Set(["search", "file", "time", "web", "ask"]);
+/**
+ * The kinds of a tool's work a running reply's status may say (a `run` push's `activity`; `ask`: an errand, 托办; `image`: a picture being
+ * made; `picture`: no tool's — a picture is made and stored, the reply not posted yet); anything else is none.
+ */
+const ACTIVITIES = new Set(["search", "file", "time", "web", "ask", "image", "picture"]);
 const isActivity = (value) => typeof value === "string" && ACTIVITIES.has(value);
+/**
+ * How far a picture being drawn is, as its vendor says (a `run` push's `progress` with `activity` image, only when the vendor says): a
+ * number in 0..1, kept on the push that carried it alone — a push without one says nothing of it (the page's loader keeps what it was
+ * last told, ui/AiImageLoader.jsx).
+ */
+const isProgress = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
 
 /** Whether a message of the conversation's Agent after `since` is held (or shown in a detached window). */
 function heldReplyAfter(state, conversationId, since) {
@@ -1773,7 +1879,7 @@ function heldReplyAfter(state, conversationId, since) {
  * older one's stream. `activity`: what the push says its tool is doing now (`search`, `file`, `time`), kept on a run
  * that is running and in order only; every push says it anew (one without it: nothing is being looked at).
  */
-export function applyRun(state, conversationId, run, { ordered = true, since, activity } = {}) {
+export function applyRun(state, conversationId, run, { ordered = true, since, activity, progress } = {}) {
   const conv = state.conversations[conversationId];
   if (!conv) return state;
   if (run !== null && !(run && typeof run.id === "string" && typeof run.status === "string")) return state;
@@ -1799,6 +1905,7 @@ export function applyRun(state, conversationId, run, { ordered = true, since, ac
     if (!next.posted && heldReplyAfter(state, conversationId, from)) next.posted = true;
   }
   if (next && ordered && !next.joined && next.status === "running" && isActivity(activity)) next.activity = activity;
+  if (next?.activity === "image" && isProgress(progress)) next.progress = progress;
   let streams = state.streams;
   if (prev && prev.id !== next?.id) streams = without(streams, prev.id);
   if (next && (next.status !== "running" || next.joined)) streams = without(streams, next.id);
@@ -1955,7 +2062,7 @@ export function ownsAgent(state, agentId) {
  */
 function slotValue(state, agentId, entry) {
   // What its tool is doing now (a push's `activity`), for either: a kind, never more.
-  const activity = isActivity(entry.activity) ? { activity: entry.activity } : {};
+  const activity = isActivity(entry.activity) ? { activity: entry.activity, ...(entry.activity === "image" && isProgress(entry.progress) ? { progress: entry.progress } : {}) } : {};
   if (ownsAgent(state, agentId) && isRun(entry.run)) return { run: wireRun(entry.run), ...activity };
   if ("state" in entry && isGroupState(entry.state)) return { state: entry.state, ...activity };
   return null;
@@ -1971,7 +2078,7 @@ function heldMessageOf(state, conversationId, agentId, since) {
 }
 
 /** My Agent's slot after `run` (or none): `applyRun`'s rules, for one Agent of the group (`activity` likewise). */
-function ownerSlot(prev, run, ordered, from, heldReply, activity) {
+function ownerSlot(prev, run, ordered, from, heldReply, activity, progress) {
   const prevRun = prev && "run" in prev ? prev.run : null;
   let next = run;
   if (next && next.status === "failed" && prev?.dismissed === next.id) next = null;
@@ -1999,14 +2106,23 @@ function ownerSlot(prev, run, ordered, from, heldReply, activity) {
     if (!slot.posted && heldReply(from)) slot.posted = true;
   }
   if (ordered && !slot.joined && next?.status === "running" && activity) slot.activity = activity;
+  if (slot.activity === "image" && progress !== undefined) slot.progress = progress;
+  // A reply that draws (`drew`, kept for its run): the page keeps its picture's waiting box by the run (viewmodel `groupRunRow`).
+  if (next && ((prev?.drew && prevRun?.id === next.id) || DRAWING.has(slot.activity))) slot.drew = true;
   return slot;
 }
 
+/** The kinds that say a reply draws: a picture being made, or made and not posted yet. */
+const DRAWING = new Set(["image", "picture"]);
+
 /**
  * Someone else's Agent's slot after `value` (there is no run id to tell runs apart: a push is the latest word), and what
- * its tool is doing while it is replying (`activity`, a push's).
+ * its tool is doing while it is replying (`activity`, a push's). For a reply that draws, what stands for its run: `replyFrom`
+ * — the lastSeq when this connection first saw it draw (its reply comes after it) — and `drew`, both kept across its pushes
+ * until its reply is held (a later reply starts afresh): the page keeps its picture's waiting box by them (viewmodel
+ * `groupRunRow`).
  */
-function memberSlot(prev, value, ordered, from, heldReply, activity) {
+function memberSlot(prev, value, ordered, from, heldReply, activity, progress) {
   if (!ordered && prev && !prev.joined && !prev.unknown) return prev;
   const slot = { state: value };
   if (!ordered) slot.joined = true;
@@ -2014,6 +2130,13 @@ function memberSlot(prev, value, ordered, from, heldReply, activity) {
     slot.since = from;
     if (value === "replying" && heldReply(from)) slot.posted = true;
     if (value === "replying" && activity) slot.activity = activity;
+    if (slot.activity === "image" && progress !== undefined) slot.progress = progress;
+    if (value === "replying") {
+      const same = prev && !prev.joined && !prev.posted && prev.state === "replying" && typeof prev.replyFrom === "number";
+      if (same && prev.drew) slot.drew = true;
+      if (DRAWING.has(slot.activity)) slot.drew = true;
+      if (slot.drew) slot.replyFrom = same ? prev.replyFrom : from;
+    }
   }
   return slot;
 }
@@ -2025,7 +2148,7 @@ function putGroupSlot(state, conversationId, agentId, value, { ordered, since })
   const from = typeof since === "number" ? since : conv.lastSeq;
   const heldReply = (after) => heldMessageOf(state, conversationId, agentId, after);
   const next =
-    "run" in value ? ownerSlot(prev, value.run, ordered, from, heldReply, value.activity) : memberSlot(prev, value.state, ordered, from, heldReply, value.activity);
+    "run" in value ? ownerSlot(prev, value.run, ordered, from, heldReply, value.activity, value.progress) : memberSlot(prev, value.state, ordered, from, heldReply, value.activity, value.progress);
   if (next === prev) return state;
   return putGroupSlots(state, conversationId, emptySlot(next) ? without(slots, agentId) : { ...slots, [agentId]: next });
 }
@@ -2212,5 +2335,27 @@ export function applyModels(state, answer) {
   const webSearchPoints = typeof answer.webSearchPoints === "string" && /^\d{1,9}(\.\d)?$/.test(answer.webSearchPoints) ? answer.webSearchPoints : null;
   // What one reply to someone else on an owner's own key counts toward the owner's one number (decimal points).
   const othersOwnKeyPoints = typeof answer.othersOwnKeyPoints === "string" && POINTS_TEXT.test(answer.othersOwnKeyPoints) ? answer.othersOwnKeyPoints : null;
-  return { ...state, siteModels, providerDefaults, proactiveAvailable: answer.proactiveAvailable === true, memoryCatchUp, webSearchAvailable: answer.webSearchAvailable === true, webSearchPoints, othersOwnKeyPoints };
+  // Pictures in chat (`picturesAvailable`, only when the site draws): about what one picture costs (a number of points, one decimal at
+  // most), the image model's label and the vendor its description is sent to.
+  const picturesAvailable = answer.picturesAvailable === true;
+  const picturePoints = picturesAvailable && typeof answer.picturePoints === "string" && /^\d{1,9}(\.\d)?$/.test(answer.picturePoints) ? answer.picturePoints : null;
+  const named = (v) => (picturesAvailable && typeof v === "string" && v.trim() !== "" ? v : null);
+  // The size every picture is asked for (the site's), for a picture's waiting box: whole pixels, or null (an older service says none).
+  const size = answer.pictureSize;
+  const pictureSize = picturesAvailable && size && typeof size === "object" && whole(size.width) && whole(size.height) ? { width: size.width, height: size.height } : null;
+  return {
+    ...state,
+    siteModels,
+    providerDefaults,
+    proactiveAvailable: answer.proactiveAvailable === true,
+    memoryCatchUp,
+    webSearchAvailable: answer.webSearchAvailable === true,
+    webSearchPoints,
+    othersOwnKeyPoints,
+    picturesAvailable,
+    picturePoints,
+    pictureModel: named(answer.pictureModel),
+    pictureVendor: named(answer.pictureVendor),
+    pictureSize,
+  };
 }

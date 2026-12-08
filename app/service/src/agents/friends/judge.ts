@@ -8,7 +8,7 @@ import { judgementsOn } from "../proactive/decide.ts";
 /**
  * Agent friends, step A (design §4.4): the friends' judge bucket. Every question a friend chat puts to the site's judgement model — who
  * speaks next (CONTINUE), whether a line reveals something private (the guard's `reveals`), whether a quiet pair opens an exchange
- * (START) — is counted BEFORE it is sent, in `friend_judge_usage` (migration 095) AND in the site's one daily total `judge_usage`
+ * (START) — is counted BEFORE it is sent, in `friend_judge_usage` (migration 114) AND in the site's one daily total `judge_usage`
  * (review #7: as an errand's call is), never in `errand_judge_usage`. So the site's daily limit holds over everyone's calls (the
  * errands', memory's and the groups' checks all read `judge_usage`); memory's own share is read without the friends' part, as without
  * the errands' (memory/sort.ts), and START — the one call nobody's message asked for — cannot use the chats'.

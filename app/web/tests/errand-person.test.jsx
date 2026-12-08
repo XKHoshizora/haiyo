@@ -40,7 +40,8 @@ const personErrand = (fields = {}) => ({
   nextSide: null,
   idle: false,
   listening: false,
-  consulting: null,
+  // (One life §6: `close` — null while open; to P only "closed" once it closed. No `consulting` on a person errand.)
+  close: null,
   targetKind: "person",
   ownerId: BO,
   ownerName: "阿波",
@@ -128,17 +129,22 @@ describe("P's question card (R2-10)", () => {
     expect(within(questionCard()).getByText("20 分钟内可以回答")).toBeTruthy();
   });
 
-  it("consulting (X passed it on to A): still open — P may still reply", async () => {
-    await openAsP(sOf({ errand: personErrand({ consulting: "initiator" }) }));
-    expect(within(questionCard()).getByRole("button", { name: "不回答" })).toBeTruthy();
-    expect(chip()).toBeTruthy();
+  it("X writing, or P replied already: still open — P may reply, and 不回答 is always there (one life §6)", async () => {
+    for (const fields of [{ nextSide: "initiator" }, { nextSide: "target" }]) {
+      cleanup();
+      await openAsP(sOf({ errand: personErrand(fields) }));
+      expect(within(questionCard()).getByRole("button", { name: "不回答" })).toBeTruthy();
+      expect(chip()).toBeTruthy();
+    }
   });
 
   for (const [label, errand] of [
-    // (Task R1b: a card settled inside its lifetime stays answerable — errand-person-r.test.jsx; settled and past it, closed.)
-    ["answered and settled, its time passed (done)", personErrand({ state: "done", expiresAt: new Date(NOW - 1000).toISOString() })],
-    ["declined, ended by A, or unreachable (ended)", personErrand({ state: "ended" })],
-    ["expired (its time passed)", personErrand({ expiresAt: new Date(NOW - 1000).toISOString() })],
+    // (One life §6: the one rule — open, no `close`, `expiresAt` ahead; anything else is closed. To P, `close` is only "closed".)
+    ["closed by the service (ended, close: closed)", personErrand({ state: "ended", close: "closed" })],
+    ["a legacy settled card (done, close: closed)", personErrand({ state: "done", close: "closed" })],
+    ["a copy that says open but carries close", personErrand({ close: "closed" })],
+    ["its deadline passed before the service closed it", personErrand({ expiresAt: new Date(NOW - 1000).toISOString() })],
+    ["no time at all", personErrand({ expiresAt: null })],
   ]) {
     it(`closed — ${label}: quiet, 「这个问题已经结束」 and nothing to press; no chip`, async () => {
       await openAsP(sOf({ errand }));
@@ -267,7 +273,7 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
 describe("不回答 (R2-9)", () => {
   it("one tap declines: the route is called with the card's id, the card closes, the chip goes", async () => {
     const { api, env } = await openAsP();
-    env.convs = [sOf({ errand: personErrand({ state: "ended" }) })];
+    env.convs = [sOf({ errand: personErrand({ state: "ended", close: "closed" }) })];
     await click(within(questionCard()).getByRole("button", { name: "不回答" }));
     // (Sent once its 撤销 window is over: fix round 1, item 10.)
     await elapse(5000);
@@ -283,7 +289,7 @@ describe("不回答 (R2-9)", () => {
     });
     const { env } = await openAsP(sOf(), [opening()], { api: { declineErrand } });
     // (The service's S says what closed it: the fetch that follows reads it so.)
-    env.convs = [sOf({ errand: personErrand({ state: "done" }) })];
+    env.convs = [sOf({ errand: personErrand({ state: "ended", close: "closed" }) })];
     await click(within(questionCard()).getByRole("button", { name: "不回答" }));
     await elapse(5000);
     expect(declineErrand).toHaveBeenCalledWith(E1);
@@ -369,8 +375,7 @@ describe("A in S (an observer)", () => {
   for (const [label, fields] of [
     ["open", {}],
     ["X writing", { nextSide: "initiator" }],
-    ["consulting A (X's report already told A what P wants decided)", { consulting: "initiator" }],
-    ["settled by X (done, its lifetime ahead)", { state: "done", answered: true }],
+    ["P replied and X answered (P's turn)", { nextSide: "target" }],
   ]) {
     it(`the banner, ${label}: 「小安 还可以回复，3 天内有效。」 with 结束 — no 正在回复, no 在等主人回话, no 已办完`, async () => {
       const { api } = await openAsA(watchedS(fields));
@@ -386,22 +391,27 @@ describe("A in S (an observer)", () => {
     expect(banner().textContent).toContain("小安 还可以回复，5 小时内有效。");
   });
 
-  // (Task R3 B: `answered` is true only for a card closed by its lifetime after an answer — the service never says it of one A ended.)
-  it("closed after an answer by its lifetime — settled then past it, or expired after a report: 已办完。, no 结束", async () => {
-    await openAsA(watchedS({ state: "done", answered: true, expiresAt: new Date(NOW - 60_000).toISOString() }));
-    expect(banner().textContent).toBe("已办完。");
-    cleanup();
-    await openAsA(watchedS({ state: "ended", answered: true }));
-    expect(banner().textContent).toBe("已办完。");
-  });
+  // One life §6: a closed card's banner is the sentence of the wire's `close` — never a guess from the state or the lines — and offers nothing.
+  for (const [label, fields, text] of [
+    ["the deadline after P replied (answered)", { state: "ended", close: "answered" }, "已办完。"],
+    ["a legacy settled card (done, answered)", { state: "done", close: "answered" }, "已办完。"],
+    ["A's 结束 (ended_self)", { state: "ended", close: "ended_self" }, "已结束。"],
+    ["P's 不回答 after replying (ended_other)", { state: "ended", close: "ended_other" }, "小安 结束了这次提问。"],
+    ["P's 不回答 before any reply (declined_by_person)", { state: "ended", close: "declined_by_person" }, "小安 没有回答。"],
+    ["no reply in time (no_reply)", { state: "ended", close: "no_reply" }, "小安 还没回复，这次已结束。"],
+    ["P out of reach (unreachable)", { state: "ended", close: "unreachable" }, "联系不上 小安，这次已结束。"],
+    ["X's side (unavailable_self)", { state: "ended", close: "unavailable_self" }, "小助手 现在没法继续，这次已结束。"],
+    ["the deadline passed before the service closed it (close still null)", { expiresAt: new Date(NOW - 60_000).toISOString() }, "这次已结束。"],
+  ]) {
+    it(`closed — ${label}: 「${text}」, no 结束`, async () => {
+      await openAsA(watchedS(fields));
+      expect(banner().textContent).toBe(text);
+      expect(within(banner()).queryByRole("button")).toBeNull();
+    });
+  }
 
-  it("ended with no answer reported (A's 结束 before any report, P's 不回答, unreachable): 这次已结束。", async () => {
-    await openAsA(watchedS({ state: "ended", answered: false }));
-    expect(banner().textContent).toBe("这次已结束。");
-  });
-
-  it("A may write in S on a card X settled while P can still answer: the composer is there", async () => {
-    await openAsA(watchedS({ state: "done", answered: true }));
+  it("A may write in S while the card is open: the composer is there", async () => {
+    await openAsA(watchedS({ nextSide: "target" }));
     expect(inMain().getByRole("textbox", { name: "消息内容" })).toBeTruthy();
   });
 
@@ -427,6 +437,10 @@ const personCard = (fields = {}) => ({
   conversationId: null,
   first: false,
   version: 2,
+  // (One life §6: a person card carries `targetKind`, `expiresAt` — null before the post — and `close`.)
+  targetKind: "person",
+  expiresAt: null,
+  close: null,
   ...fields,
 });
 const cardMsg = (seq, card) => notice(A1, seq, "托办：小助手 去问 小安", { event: "errand", actorId: AG1, errandId: E1, card });
@@ -462,10 +476,9 @@ describe("A's preview card for a friend", () => {
   });
 
   it("posted: (task R2 B) 「{P} 还可以回复…」 and 查看对话, which opens S (A is an observer there)", async () => {
-    await openAX([ASK, cardMsg(2, personCard({ state: "open", holdUntil: null, conversationId: SA }))]);
+    await openAX([ASK, cardMsg(2, personCard({ state: "open", holdUntil: null, conversationId: SA, expiresAt: new Date(NOW + 72 * H).toISOString() }))]);
     const foot = li(2).querySelector(".errand-foot");
-    // (No `expiresAt` on this copy: the line without its time.)
-    expect(foot.textContent).toContain("小安 还可以回复。");
+    expect(foot.textContent).toContain("小安 还可以回复，3 天内有效。");
     const link = within(foot).getByRole("link", { name: /查看对话/ });
     expect(link.getAttribute("href")).toBe(`/chat/${SA}`);
     await click(link);
@@ -475,9 +488,9 @@ describe("A's preview card for a friend", () => {
   // Task R2 B: from the post until the card really closes, ONE state on A's card — P can still answer, until when — and 结束 always.
   const LATER = new Date(NOW + 72 * H).toISOString();
   for (const [label, fields] of [
-    ["open", { state: "open", answered: false }],
-    ["consulting A", { state: "open", answered: true, consulting: "initiator", nextSide: null }],
-    ["settled by X, its lifetime ahead", { state: "done", answered: true }],
+    ["open", { state: "open" }],
+    ["X writing", { state: "open", nextSide: "initiator" }],
+    ["P's turn after X answered", { state: "open", nextSide: "target" }],
   ]) {
     it(`sent, ${label}: 「小安 还可以回复，3 天内有效。」, 查看对话 and 结束`, async () => {
       const { api } = await openAX([ASK, cardMsg(2, personCard({ holdUntil: null, conversationId: SA, expiresAt: LATER, ...fields }))]);
@@ -489,49 +502,46 @@ describe("A's preview card for a friend", () => {
     });
   }
 
-  it("settled, its lifetime passed: 已办完, no 结束", async () => {
-    await openAX([ASK, cardMsg(2, personCard({ state: "done", answered: true, holdUntil: null, conversationId: SA, expiresAt: new Date(NOW - 60_000).toISOString() }))]);
-    const foot = li(2).querySelector(".errand-foot");
-    expect(foot.textContent).toContain("已办完");
-    expect(within(foot).queryByRole("button", { name: "结束" })).toBeNull();
-  });
+  // One life §6: a closed card says the sentence of its `close` — drawn from the card alone, no line loaded — with nothing to press.
+  const PAST = new Date(NOW - 60_000).toISOString();
+  for (const [label, fields, text] of [
+    ["the deadline after P replied (answered)", { state: "ended", reason: "expired", close: "answered", expiresAt: PAST }, "已办完"],
+    ["a legacy settled card (done)", { state: "done", close: "answered", expiresAt: PAST }, "已办完"],
+    ["A's 结束 (ended_self)", { state: "ended", reason: "cancelled", close: "ended_self", expiresAt: LATER }, "已结束。"],
+    ["P's 不回答 after replying (ended_other)", { state: "ended", reason: "declined", close: "ended_other", expiresAt: LATER }, "小安 结束了这次提问。"],
+    ["P's 不回答 before any reply", { state: "ended", reason: "declined", close: "declined_by_person", expiresAt: LATER }, "小安 没有回答。"],
+    ["no reply in time", { state: "ended", reason: "expired", close: "no_reply", expiresAt: PAST }, "小安 还没回复，这次已结束。"],
+    ["P out of reach", { state: "ended", reason: "unavailable", close: "unreachable", expiresAt: LATER }, "联系不上 小安，这次已结束。"],
+    ["the turns' fuse", { state: "ended", reason: "expired", close: "fuse_turns", expiresAt: LATER }, "已经来回谈了 20 轮，先停在这里（这是防止谈个没完的上限，平时碰不到）。"],
+    ["the deadline passed before the service closed it (close still null)", { state: "open", expiresAt: PAST }, "这次已结束。"],
+  ]) {
+    it(`closed — ${label}: 「${text}」 from \`close\`, no 结束, not 已发给`, async () => {
+      await openAX([ASK, cardMsg(2, personCard({ holdUntil: null, conversationId: SA, ...fields }))]);
+      const foot = li(2).querySelector(".errand-foot");
+      expect(foot.textContent).toContain(text);
+      expect(foot.textContent).not.toMatch(/已发给|还可以回复/);
+      expect(within(li(2)).queryByRole("button")).toBeNull();
+    });
+  }
 
-  // Task R3 B (tester's s11): was 已办完 for a card A ended after a report — beside the line 「已结束。」. A card its owner ended reads the
-  // ended wording the line uses, whatever state preceded it; 已办完 stays for a card closed by its lifetime after an answer.
-  it("ended by A after a report (reason cancelled): 已结束。 like its line — never 已办完, even should `answered` say true", async () => {
-    await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "cancelled", answered: true, holdUntil: null, conversationId: SA, expiresAt: LATER })), lineMsg(3, "ended_self")]);
+  it("the ending is read from `close`, never searched in the lines: a line held beside it changes nothing", async () => {
+    await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "cancelled", close: "ended_self", holdUntil: null, conversationId: SA, expiresAt: LATER })), lineMsg(3, "no_reply")]);
     expect(li(2).querySelector(".errand-foot").textContent).toContain("已结束。");
-    expect(li(2).querySelector(".errand-foot").textContent).not.toContain("已办完");
-    expect(li(3).textContent).toBe("已结束。");
-    cleanup();
-    await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "cancelled", answered: false, holdUntil: null, conversationId: SA, expiresAt: LATER })), lineMsg(3, "ended_self")]);
-    expect(li(2).querySelector(".errand-foot").textContent).toContain("已结束。");
-    expect(li(2).querySelector(".errand-foot").textContent).not.toContain("已办完");
-  });
-
-  it("R3 A: a card a newer question took the place of (cancelled, no line written): 已结束。, no 结束, not 已发给", async () => {
-    await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "cancelled", answered: false, holdUntil: null, conversationId: SA, expiresAt: LATER }))]);
-    const foot = li(2).querySelector(".errand-foot");
-    expect(foot.textContent).toContain("已结束。");
-    expect(foot.textContent).not.toMatch(/已办完|已发给|还可以回复/);
-    expect(within(foot).queryByRole("button", { name: "结束" })).toBeNull();
-  });
-
-  it("closed by its lifetime after an answer (expired, `answered`): 已办完 stays", async () => {
-    await openAX([ASK, cardMsg(2, personCard({ state: "ended", reason: "expired", answered: true, holdUntil: null, conversationId: SA, expiresAt: new Date(NOW - 60_000).toISOString() }))]);
-    expect(li(2).querySelector(".errand-foot").textContent).toContain("已办完");
+    expect(li(2).querySelector(".errand-foot").textContent).not.toContain("还没回复");
+    expect(li(3).textContent).toBe("小安 还没回复，这次已结束。");
   });
 
   for (const [code, text] of [
     ["unreachable", "联系不上 小安，这次已结束。"],
     ["declined_by_person", "小安 没有回答。"],
     ["no_reply", "小安 还没回复，这次已结束。"],
+    // (One life §1, §4: a supplement not yet posted when the card closed — a plain sentence, never the code.)
+    ["supplement_unsent", "小助手 还没发出的补充没有发给 小安。"],
   ]) {
-    it(`the line ${code}: 「${text}」, and the card's footer says it`, async () => {
-      await openAX([ASK, cardMsg(2, personCard({ state: "ended", holdUntil: null, conversationId: SA, reason: code })), lineMsg(3, code)]);
+    it(`the line ${code}: 「${text}」`, async () => {
+      await openAX([ASK, cardMsg(2, personCard({ state: "ended", holdUntil: null, conversationId: SA, reason: "unavailable", close: code === "supplement_unsent" ? "unreachable" : code })), lineMsg(3, code)]);
       expect(li(3).textContent).toBe(text);
-      expect(li(2).querySelector(".errand-foot").textContent).toContain(text);
-      expect(within(li(2)).queryByRole("button")).toBeNull();
+      expect(li(3).textContent).not.toContain(code);
     });
   }
 });

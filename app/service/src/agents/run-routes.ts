@@ -5,17 +5,27 @@ import { notFound } from "../errors.ts";
 import { perPrincipalLimit, type PrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
+import { externalWire } from "../messages/principals.ts";
 import { modelRouteOf } from "../models/resolve.ts";
+import { canReply, parseStanding } from "./external/authority.ts";
+import { externalViewSql } from "./routes.ts";
 import { readOwnedAgent } from "./store.ts";
-import { dismissRun, groupRuns, haltAgents, latestRun, ownedAgentOf, retryRun, stopRun, toWireRun, wireRunSchema, withRefusedRoutes } from "./runs.ts";
+import { dismissRun, externalRoute, groupRuns, haltAgents, latestRun, ownedAgentOf, redrawPicture, retryRun, stopRun, toWireRun, wireRunSchema, withRefusedRoutes } from "./runs.ts";
 
 const empty = z.object({});
 const idParams = z.object({ id: uuidParam });
 const ok = z.object({ ok: z.literal(true) });
 /** Retry and dismiss: which Agent's run, in a group (required there); in an Agent's own conversation it plays no part. */
 const agentBody = z.object({ agentId: uuidParam.optional() }).nullish();
-/** `POST …/runs/retry`: the failed run to answer again. */
-const retryBody = z.object({ runId: uuidParam });
+/**
+ * `POST …/runs/retry`: the failed run to answer again. `agentId` (External Agents, S8; optional): in a social conversation with S8's
+ * switch on, the owner's own external Agent whose failure it is — the owner observes there, so the route is told which Agent
+ * (runs.ts `retryRun`'s `social.externalAgentId`). Accepted as `unknown` here and parsed only when consumed, so with S8 off — and for
+ * any in-site retry — `{ runId, agentId: null }` or an extra `agentId` answers exactly as before this branch (never 400).
+ */
+const retryBody = z.object({ runId: uuidParam, agentId: z.unknown().optional() });
+/** The reply whose failed picture card was pressed (重新生成), by its seq. */
+const redrawBody = z.object({ seq: z.number().int().positive() });
 
 /**
  * The owner's view of their Agent's replies, per conversation (README "Replies"). For anyone else, and for a
@@ -44,8 +54,17 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
       const run = await latestRun(db, req.params.id);
       // A failure the owner dismissed is no longer shown. One shown is retryable by the Agent's model as it is now.
       if (!run || (run.status === "failed" && run.dismissed_at !== null)) return { run: null };
-      const agent = run.status === "failed" ? await readOwnedAgent(db, me.id, agentId) : null;
+      if (run.status !== "failed") return { run: toWireRun(run, undefined) };
       await withRefusedRoutes(db, [run]);
+      // External Agents (S8, its switch on): the same owner query carries the Agent's standing (S1's expression, through the owner's view
+      // column); an external Agent's failure is retryable while it can reply — bound (`canReply`, §2.2), never by a model's route.
+      if (externalWire() !== null) {
+        const seen = await readOwnedAgent(db, me.id, agentId, externalViewSql);
+        const standing = seen === null ? null : parseStanding(seen.external);
+        if (seen !== null && standing !== null) return { run: toWireRun(run, externalRoute(canReply({ model: seen.model, external: standing }))) };
+        return { run: toWireRun(run, seen ? await modelRouteOf(db, config, seen) : undefined) };
+      }
+      const agent = await readOwnedAgent(db, me.id, agentId);
       return { run: toWireRun(run, agent ? await modelRouteOf(db, config, agent) : undefined) };
     },
   );
@@ -78,8 +97,10 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
         // This process's worker stops it within 50 ms; a later attempt of it ends stopped (the stop is kept in its row).
         // A run nobody here is working on (another instance's, or one left by a process that is gone) would never read
         // the flag: it is released now, as recovery would end it.
+        // An external Agent's run is nobody's here either, but it is not lost: its product is told to stop and the run ends stopped
+        // (port-impl.ts `stopExternalRun`; null: no external run).
         if (app.agentWorker.isWorking(req.params.runId)) app.agentPort.stopAsked(req.params.runId);
-        else await app.agentPort.releaseRun(req.params.runId);
+        else if ((await app.agentPort.stopExternalRun(req.params.runId)) === null) await app.agentPort.releaseRun(req.params.runId);
       }
       return { ok: true as const };
     },
@@ -92,7 +113,27 @@ export function registerRunRoutes(app: FastifyInstance, { readLimit }: { readLim
       const me = await requirePrincipal(req);
       await writeLimit(req, me.id);
       // The failure the owner was shown, by its id (runs.ts `retryRun`).
-      const queued = await db.tx((t) => retryRun(t, me.id, req.params.id, req.body.runId, config));
+      // (With S8's switch on, a valid UUID `agentId` names an external Agent's failure in a social conversation; with S8 off, or when
+      // absent / null / not a UUID, it is ignored so an in-site retry answers exactly as before this branch.)
+      const parsed = externalWire() !== null ? uuidParam.safeParse(req.body.agentId) : null;
+      const named = parsed?.success ? parsed.data : undefined;
+      const queued = await db.tx((t) =>
+        named === undefined ? retryRun(t, me.id, req.params.id, req.body.runId, config) : retryRun(t, me.id, req.params.id, req.body.runId, config, { externalAgentId: named }),
+      );
+      app.agentPort.announce(queued);
+      return reply.code(201).send({ run: queued.run });
+    },
+  );
+
+  // The owner's 重新生成 on a failed picture card (runs.ts `redrawPicture`): a new reply that draws that message's picture again.
+  api.post(
+    "/api/conversations/:id/pictures/redraw",
+    { schema: { params: idParams, querystring: empty, body: redrawBody, response: { 201: z.object({ run: wireRunSchema }) } } },
+    async (req, reply) => {
+      const me = await requirePrincipal(req);
+      await writeLimit(req, me.id);
+      // (Whether its reply could draw now is the port's to say: the reads its offer and its drawing make.)
+      const queued = await db.tx((t) => redrawPicture(t, me.id, req.params.id, req.body.seq, config, (tx, agent) => app.agentPort.drawRefusal(tx, agent)));
       app.agentPort.announce(queued);
       return reply.code(201).send({ run: queued.run });
     },

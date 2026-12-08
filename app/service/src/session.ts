@@ -23,6 +23,22 @@ export interface Principal {
   sessionId: string;
 }
 
+/** The `Set-Cookie` values Better Auth answered a request's session lookup with, until its reply is sent. */
+const sessionCookies = new WeakMap<FastifyRequest, string[]>();
+
+/**
+ * Every reply carries the session cookie its request's `requirePrincipal` had re-set: a session is extended by whichever signed-in
+ * request comes first on a new day (not only `GET /api/me`), and its cookie must follow, or the browser drops it at the expiry of the
+ * sign-in. Also on an error reply (the extension has happened). Only a map lookup per reply: no statement, nothing logged.
+ * Registered before any route (app.ts).
+ */
+export function relaySessionCookies(app: FastifyInstance): void {
+  app.addHook("onSend", async (req, reply, payload) => {
+    for (const cookie of sessionCookies.get(req) ?? []) void reply.header("set-cookie", cookie);
+    return payload;
+  });
+}
+
 /**
  * The only way a handler learns who is acting: the session cookie, resolved by Better Auth.
  * Throws 401 `unauthenticated` for no/expired/revoked sessions, unverified e-mail, or a user without a principal;
@@ -34,7 +50,13 @@ export interface Principal {
  * Only while the site requires them (`LEGAL.required`, config.ts `LegalConfig`); off, nobody is refused for them.
  */
 export async function requirePrincipal(req: FastifyRequest, { beforeTerms = false }: { beforeTerms?: boolean } = {}): Promise<Principal> {
-  const session = await authCall(() => req.server.auth.api.getSession({ headers: fromNodeHeaders(req.headers) }));
+  const { headers, response: session } = await authCall(() =>
+    req.server.auth.api.getSession({ headers: fromNodeHeaders(req.headers), returnHeaders: true }),
+  );
+  // The cookie Better Auth re-set (the session extended, once a day at most; or a dead session's cookie cleared) goes out with
+  // whatever this request answers, by `relaySessionCookies`: without it the browser would drop the cookie at its old expiry.
+  const cookies = headers.getSetCookie();
+  if (cookies.length > 0) sessionCookies.set(req, cookies);
   if (!session || !session.user.emailVerified) throw new AppError(401, "unauthenticated");
   const { rows } = await req.server.deps.db.query<{ id: string; handle: string; display_name: string; avatar_version: number; accepted: boolean }>(
     `select p.id, p.handle, p.display_name, p.avatar_version,

@@ -205,7 +205,9 @@ async function cardOf(errandId: string): Promise<Record<string, unknown>> {
 /** 立即发送 on A's card, at the version the card shows. */
 async function sendNow(errandId: string): Promise<{ status: number; json: Record<string, unknown> }> {
   const card = await cardOf(errandId);
-  const res = await api(app, a, "POST", `/api/errands/${errandId}/send`, { version: card.version });
+  // (One life, review #1: a supplement's 立即发送 names the supplement shown — its `holdUntil`.)
+  const held = card.supplement as { holdUntil: string } | null | undefined;
+  const res = await api(app, a, "POST", `/api/errands/${errandId}/send`, { version: card.version, ...(held ? { holdUntil: held.holdUntil } : {}) });
   await idle();
   return res;
 }
@@ -216,7 +218,7 @@ async function consulting(): Promise<{ id: string; s: string }> {
   route = "owner";
   expect(await runWith("这个我得问问阿丽，我转告她后再回复你。")).toBe(true);
   expect(await runWith("小周问油钱怎么分。")).toBe(true);
-  expect(await errandRow(card.id)).toMatchObject({ consulting: "initiator" });
+  expect(await errandRow(card.id)).toMatchObject({ consulting: null });
   route = "reply";
   return card;
 }
@@ -229,7 +231,7 @@ describe("C: a supplement to a person is held like an opening (its own preview: 
     expect((await ask("跟小周说油钱我出一半")).state).toBe("extended");
     expect(await runWith(SUPPLEMENT)).toBe(true);
     expect(await xPosts(s)).toEqual(before);
-    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: "initiator", revision: 0 });
+    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: null, revision: 0 });
     const card = await cardOf(id);
     expect(card.supplement).toEqual({ text: SUPPLEMENT, holdUntil: expect.any(String) });
     const left = Date.parse((card.supplement as { holdUntil: string }).holdUntil) - Date.now();
@@ -248,11 +250,12 @@ describe("C: a supplement to a person is held like an opening (its own preview: 
     const before = await xPosts(s);
     expect((await ask("跟小周说油钱我出一半")).state).toBe("extended");
     expect(await runWith(SUPPLEMENT)).toBe(true);
-    const res = await api(app, a, "POST", `/api/errands/${id}/withdraw`, {});
+    // (One life, §4 / review #1: 撤回 is bound to the preview shown — the supplement's own window, `holdUntil`.)
+    const res = await api(app, a, "POST", `/api/errands/${id}/withdraw`, { holdUntil: ((await cardOf(id)).supplement as { holdUntil: string }).holdUntil });
     await idle();
     expect(res.status).toBe(200);
     expect(await xPosts(s)).toEqual(before);
-    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: "initiator", revision: 0 });
+    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: null, revision: 0 });
     expect((await cardOf(id)).supplement).toBeNull();
     // Not wedged: another supplement is asked, written from its own instruction alone.
     expect((await ask("跟小周说周日也行")).state).toBe("extended");
@@ -390,14 +393,15 @@ describe("H: X's step and supplement read the whole outward instruction, revisio
 });
 
 describe("G: search_messages never returns a tagged message to an ordinary run", () => {
-  test("a closed card's tagged reply in S: P's ordinary message's run searches and does not find it", async () => {
+  test("a card's tagged reply in S: P's ordinary message's run searches and does not find it", async () => {
     const { id, s } = await openCard();
     await liveRow();
     await reply(id, s, "紫藤花开在三号门，到时候见");
     route = "done";
     expect(await runWith("好的，三号门见。")).toBe(true);
-    expect((await errandRow(id)).state).toBe("done");
-    // X's final to A.
+    // (One life, §2: a route `done` settles nothing — the card stays open and X owes A an interim.)
+    expect((await errandRow(id)).state).toBe("open");
+    // X's interim to A.
     expect(await runWith("小周说三号门见。")).toBe(true);
     await chat(s, "你记得紫藤在哪吗");
     const from = gateway.calls.length;
@@ -415,10 +419,12 @@ describe("F: A's final needs no way to P", () => {
     const { id, s } = await openCard();
     await reply(id, s, "周六可以");
     expect(await runWith("那就周六早上八点见？")).toBe(true);
-    await db.query("update errands set opened_at = $2 where id = $1", [id, new Date(Date.now() - app.deps.config.errands.lifetimeHours * 3_600_000 - 3_600_000)]);
+    // (One life, 097: the card's deadline runs from its last update — both clocks moved back.)
+    await db.query("update errands set opened_at = $2, person_last_at = $2 where id = $1", [id, new Date(Date.now() - app.deps.config.errands.lifetimeHours * 3_600_000 - 3_600_000)]);
     await app.deps.errands.sweep();
     await idle();
-    expect(await errandRow(id)).toMatchObject({ state: "done" });
+    // (One life: the deadline closes the card — ended, expired; never settled.)
+    expect(await errandRow(id)).toMatchObject({ state: "ended", end_reason: "expired" });
     expect((await runsIn(s)).filter((r) => r.status === "queued").map((r) => r.report)).toEqual(["final"]);
     await db.tx((t) => unfriend(t, zhou.id, a.id));
     expect(await runWith("小周说周六可以，我问了八点，他还没回。")).toBe(true);

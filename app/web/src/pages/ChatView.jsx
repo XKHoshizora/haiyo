@@ -4,7 +4,7 @@ import { useStore } from "../data/store.jsx";
 import { ME } from "../data/identities.js";
 import { convTitle, convSubtitle, drawnTextOf, groupCounts, isAgent, nameOf, publishBlock } from "../state/selectors.js";
 import { FriendChatBar } from "./AgentFriends.jsx";
-import { disclosureOf, errandBanner, isObserved, isSocialConv, pictureConv, socialOn, supervisionText } from "../state/social.js";
+import { disclosureOf, errandBanner, isObserved, isSocialConv, pictureConv, socialEnds, socialOn, supervisionText } from "../state/social.js";
 import { END } from "../data/errandCopy.js";
 import { composerQuestion } from "../state/question.js";
 import { useExpiryTick } from "./ErrandQuestion.jsx";
@@ -25,6 +25,7 @@ import {
   IMAGE_HINT,
   RunStatusLine,
   StreamBubble,
+  arrivingPicture,
   forgetRevealed,
   greetingLine,
   isReplying,
@@ -36,11 +37,13 @@ import { forgetSourcesChoices } from "./WebSources.jsx";
 import { ChatHitRow, SearchFooter } from "./SearchHits.jsx";
 import { useJumpTo } from "./useJumpTo.js";
 import { useMessageSearch } from "./useMessageSearch.js";
-import { placeWhispers, searchHitView } from "../data/viewmodel.js";
+import { externalRunLine, placeWhispers, runActive, searchHitView } from "../data/viewmodel.js";
 import { Whisper } from "./Whisper.jsx";
+import { LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { Search, Menu, ChevronLeft, X, Users } from "../icons.js";
 import { usePhone } from "../ui/pointer.js";
 import { afterListResize, listGeometry } from "../ui/listFollow.js";
+import { PICTURE_FAILED_LINE } from "../ui/pictureTiming.js";
 
 import { Composer } from "./Composer.jsx";
 import { droppedFiles, useStageFiles } from "./useSendFiles.js";
@@ -86,7 +89,8 @@ const topWithin = (node, list) => node.getBoundingClientRect().top - list.getBou
 function AgentModel({ agentId, deleted = false }) {
   const { state } = useStore();
   const agent = state.agents[agentId];
-  if (deleted || !agent?.loaded || !agent.mine || agent.deleted) return null;
+  // (An external Agent has no model here: its owner's own product replies, and the header carries its mark instead.)
+  if (deleted || !agent?.loaded || !agent.mine || agent.deleted || agent.external) return null;
   return (
     <>
       {" · "}
@@ -220,7 +224,19 @@ export function ChatView({ conv }) {
   const counts = groupCounts(state, conv);
   const agent = agentChat ? state.agents[conv.agentId] ?? null : null;
   const run = agentChat && !detached ? conv.run : null;
-  const replying = isReplying(run);
+  // An external Agent's reply shows as being written only once its run is running (§2.5, `runActive`); its owner reads where it is meanwhile.
+  const replying = isReplying(run) && runActive(run.status, Boolean(agent?.external));
+  const externalLine = externalRunLine(agent, run);
+  // The header's Agent (mine, or the one I talk to in a social conversation) carries its mark when it is external (§3.5).
+  const headAgentId = agentChat ? conv.agentId : isSocialConv(conv) && !isObserved(conv) ? socialEnds(state, conv).agentId : null;
+  const headMark = headAgentId ? state.agents[headAgentId]?.external?.mark ?? null : null;
+  // A social conversation I watch (my Agent and the other end): each external end's mark, by name (fix round 1, finding 1).
+  const watchedMarks = isObserved(conv)
+    ? Object.values(socialEnds(state, conv)).flatMap((id) => {
+        const mark = id ? state.agents[id]?.external?.mark : null;
+        return mark ? [{ id, text: `${nameOf(state, id)} · ${mark}` }] : [];
+      })
+    : [];
   const failedRun = run?.status === "failed" ? run : null;
   // Its greeting being written while nothing is in the conversation yet (`greetingLine`).
   const greeting = agentChat && !detached && replying && run.greets === true && messages.length === 0 && !hasOlder;
@@ -259,13 +275,24 @@ export function ChatView({ conv }) {
     agentChat && gone && gone.convId === conv.id && !detached && gone.runId !== showing && thinkingLeftOpen(gone.runId)
       ? newestFrom(conv.messages, conv.agentId)?.id ?? null
       : null;
+  // The same moment, for a picture: the stored reply carries the picture whose waiting box the reader watched in the bubble, and it
+  // develops in that box's loader (MessageItem `pictureArrives`: the drawing's key, the bubble's run id, read when it is first shown) —
+  // any other picture is simply there. `arrivals`: message id → the key of the drawing it takes over.
+  const arrivals = new Map();
+  const handedOver = agentChat && gone && gone.convId === conv.id && !detached && gone.runId !== showing;
+  const arrivalOf = handedOver ? arrivingPicture(gone.runId, newestFrom(conv.messages, conv.agentId)) : null;
+  if (arrivalOf !== null) arrivals.set(arrivalOf, gone.runId);
+  // A picture drawn again (重新生成: its bubble showed no box — the failed card above waited): it develops in a loader of its own.
+  const redrawn = handedOver && gone.redraws !== null ? newestFrom(conv.messages, conv.agentId) : null;
+  if (redrawn?.picture && redrawn.seq > (gone.since ?? 0)) arrivals.set(redrawn.id, `message:${redrawn.id}`);
   useLayoutEffect(() => {
     shownStream.current = replying && conv.stream ? { convId: conv.id, runId: run.id, stream: conv.stream } : null;
     // A bubble that gave way here (to its stored message, its end, a newer reply) is not made again: what it had shown
     // is forgotten. Not when the conversation was left or a detached window hides it: made again, it goes on from there.
     const was = bubbleShown.current;
     if (was && was.convId === conv.id && !detached && was.runId !== showing) forgetRevealed(was.runId);
-    bubbleShown.current = showing ? { convId: conv.id, runId: showing } : null;
+    const shownRun = finishing ? finishing.run : run;
+    bubbleShown.current = showing ? { convId: conv.id, runId: showing, redraws: shownRun?.redraws ?? null, since: shownRun?.since ?? null } : null;
     if (finish && !finishing) setFinish(null);
   });
   useEffect(() => {
@@ -282,12 +309,32 @@ export function ChatView({ conv }) {
   // (A social conversation reads like a group where its Agent's replies are concerned: a row per Agent, and its state only.)
   const runsHeld = group || isSocialConv(conv);
   const groupRows = runsHeld && !detached ? conv.agentRuns ?? [] : [];
+  // The pictures being drawn again (重新生成), by Agent and owner message: the latest failed card of each waits meanwhile — mine, by the
+  // run that redraws it (in my Agent's conversation, or my Agent's row in a group).
+  const redrawing = new Set();
+  if (agentChat && replying && run.redraws) redrawing.add(`${conv.agentId}:${run.redraws}`);
+  for (const r of groupRows) if (r.kind === "replying" && r.mine && r.run?.redraws) redrawing.add(`${r.agentId}:${r.run.redraws}`);
+  // The group rows of replies that draw (`reply`), as shown at the last commit: `{ convId, rows: [{ agentId, key }] }`, or null. One
+  // that gives way in this render (its reply is held) hands its picture over as the bubble does (`arrivals`): a picture whose box
+  // the reader watched develops in it — for every member, as every member saw the box.
+  const drawingShown = useRef(null);
+  const drawingRows = groupRows.filter((r) => r.kind === "replying" && r.reply).map((r) => ({ agentId: r.agentId, key: r.reply.key }));
+  const drew = drawingShown.current;
+  if (drew && drew.convId === conv.id && !detached) {
+    for (const r of drew.rows.filter((row) => !drawingRows.some((d) => d.key === row.key))) {
+      const id = arrivingPicture(r.key, newestFrom(conv.messages, r.agentId));
+      if (id !== null) arrivals.set(id, r.key);
+    }
+  }
+  useLayoutEffect(() => {
+    drawingShown.current = { convId: conv.id, rows: drawingRows };
+  });
   const hasAgents = runsHeld && (isSocialConv(conv) || conv.members.some((id) => isAgent(state, id)));
   const live = state.connection === "live";
   /** What changes at the end of the list besides messages: the bubble growing, the status lines coming or going. */
   const tail = `${replying ? `${run.id}:${conv.stream?.text.length ?? 0}:${conv.stream?.reasoning.length ?? 0}:${run.activity ?? ""}` : ""}|${finishing ? `finishing:${finishing.runId}` : ""}|${failedRun?.id ?? ""}|${groupRows
-    .map((r) => `${r.agentId}:${r.kind}:${r.run?.id ?? ""}:${r.activity ?? ""}`)
-    .join(",")}|${whispers.map((w) => `${w.id}:${w.status}`).join(",")}`;
+    .map((r) => `${r.agentId}:${r.kind}:${r.run?.id ?? ""}:${r.activity ?? ""}${r.line ? `:${r.line}` : ""}`)
+    .join(",")}|${whispers.map((w) => `${w.id}:${w.status}`).join(",")}${externalLine ? `|${externalLine}` : ""}`;
   // A group with Agents: what their replies are now is fetched when it opens, and again when the connection comes back
   // (the pushes of a break are not sent again).
   useEffect(() => {
@@ -343,7 +390,9 @@ export function ChatView({ conv }) {
       announced.current.seq = seq;
       // An errand's report is read as what it is, a 转述 (relayed), never as the Agent's own words (fix round 1, finding 9).
       const name = nameOf(state, conv.agentId);
-      setAnnouncement(newestReply.report ? `${name} 转述：${newestReply.text}` : `${name}：${drawnTextOf(state, newestReply)}`);
+      // (A reply whose picture did not come says so first: its failed card is announced with it, once.)
+      const failed = newestReply.pictureFailed ? `${PICTURE_FAILED_LINE}。` : "";
+      setAnnouncement(newestReply.report ? `${name} 转述：${newestReply.text}` : `${name}：${failed}${drawnTextOf(state, newestReply)}`);
     }
   }, [conv.id, newestReply?.seq]);
 
@@ -383,12 +432,16 @@ export function ChatView({ conv }) {
   // An Agent's text shown rich once its tree has come (or plain again), and a reply being revealed at every frame,
   // change its height: a list that was at the newest message stays there — one read of its height, then the scroll (its
   // position read back after it costs no layout). Scrolled up: nothing is read, and the browser keeps what is on screen
-  // in place.
-  const keepNewestInView = () => {
+  // in place. The same for what the reader opens (a reply's web pages, ReplyLookups.jsx; 显示全部): then `keep`, what
+  // they pressed or now have the focus, never leaves — the list goes down no further than puts its top at the list's top.
+  // Says whether the list follows the newest message (whether it was at it).
+  const keepNewestInView = (keep = null) => {
     const list = listRef.current;
-    if (!list || detached || !atBottom.current || showHits) return;
-    list.scrollTop = list.scrollHeight;
+    if (!list || detached || !atBottom.current || showHits) return false;
+    const end = list.scrollHeight;
+    list.scrollTop = keep ? Math.min(end, list.scrollTop + Math.max(0, keep.getBoundingClientRect().top - list.getBoundingClientRect().top)) : end;
     lastTop.current = list.scrollTop;
+    return true;
   };
 
   // Whatever changes the list's own height — the keyboard (the chat's height taken and given back), the header's title growing to a second line after
@@ -619,7 +672,10 @@ export function ChatView({ conv }) {
     <section className={`chat${dropping ? " dropping" : ""}`} aria-label={convTitle(state, conv)} {...dropHandlers}>
       <header className="chat-head">
         <IconBtn label="返回列表" className="only-mobile" onClick={up}><ChevronLeft size={22} /></IconBtn>
-        <ConvAvatar conv={pictureConv(state, conv)} size={56} />
+        {/* An Agent's avatar with a look (形象) is the button that opens it large; anything else is drawn as it is. */}
+        <LookAvatarButton agentId={lookAgentOf(state, conv)}>
+          <ConvAvatar conv={pictureConv(state, conv)} size={56} />
+        </LookAvatarButton>
         <div className="chat-title">
           <h2>
             {convTitle(state, conv)}
@@ -627,8 +683,20 @@ export function ChatView({ conv }) {
               <>
                 {" "}
                 <Tag>Agent</Tag>
+                {headMark && (
+                  <>
+                    {" "}
+                    <Tag>{headMark}</Tag>
+                  </>
+                )}
               </>
             )}
+            {watchedMarks.map((m) => (
+              <React.Fragment key={m.id}>
+                {" "}
+                <Tag>{m.text}</Tag>
+              </React.Fragment>
+            ))}
           </h2>
           {(subtitle || counts || agentChat) && (
             <p>
@@ -719,20 +787,39 @@ export function ChatView({ conv }) {
               ) : whisper ? (
                 <Whisper key={`w:${whisper.id}`} whisper={whisper} conv={conv} />
               ) : (
-                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
+                <MessageItem key={msg.id} msg={msg} conv={conv} thinkingOpen={msg.id === openThinkingOf} pictureArrives={arrivals.get(msg.id) ?? null} pictureRedrawing={Boolean(msg.pictureFailed) && redrawing.has(`${msg.from}:${msg.pictureFor}`)} flash={flash !== null && msg.seq === flash} onReply={block ? () => dispatch({ type: "toast", text: block.text }) : quote} onJump={jumpTo} />
               ),
             )}
             {failedRun && <RunStatusLine key={failedRun.id} conv={conv} run={failedRun} />}
+            {/* My external Agent's reply under way (§2.5): handed to its product, or waiting for my computer — the system's line, to me alone. */}
+            {externalLine && (
+              <li className="msg-system" data-testid="external-run-line">
+                <span>{externalLine}</span>
+              </li>
+            )}
             {/* An Agent conversation with nothing in it yet (its greeting could not be made, or none was): the system's hint,
                 never a line as the Agent. */}
-            {agentChat && !detached && !hasOlder && messages.length === 0 && !replying && !failedRun && (
+            {agentChat && !detached && !hasOlder && messages.length === 0 && !replying && !failedRun && !externalLine && (
               <li className="msg-system">
                 <span>{`和 ${convTitle(state, conv)} 说点什么吧。`}</span>
               </li>
             )}
             {groupRows.map((row) =>
               row.kind === "replying" ? (
-                <GroupReplying key={`${row.agentId}:replying`} conv={conv} row={row} />
+                <React.Fragment key={`${row.agentId}:replying`}>
+                  <GroupReplying conv={conv} row={row} />
+                  {/* My external Agent's reply under way (§2.5): the owner's line, under its row; an in-site row has none. */}
+                  {row.line && (
+                    <li className="msg-system" data-testid="external-run-line">
+                      <span>{row.line}</span>
+                    </li>
+                  )}
+                </React.Fragment>
+              ) : row.kind === "external" ? (
+                // Queued while my computer is offline (§8.3): no reply being written, the owner's line alone.
+                <li key={`${row.agentId}:external`} className="msg-system" data-testid="external-run-line">
+                  <span>{row.line}</span>
+                </li>
               ) : row.kind === "status" ? (
                 <RunStatusLine key={`${row.agentId}:${row.run.id}`} conv={conv} run={row.run} agentId={row.agentId} />
               ) : (

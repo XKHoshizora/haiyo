@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PRODUCTS } from "../agents/external/kind.ts";
 import { REASONING_LEVELS } from "../config.ts";
 import type { Tx } from "../db.ts";
 import type { LineCode } from "../errands/types.ts";
@@ -122,6 +123,11 @@ export interface AttachmentRef {
   inline: boolean;
   /** The content type the server decided from the bytes (`Content-Type` of the download); absent on a message sent before it was kept. */
   mime?: string;
+  /**
+   * ON THE WIRE ONLY, never stored in a body: an Agent's reply picture whose original is kept (migration 094) — the vendor's file's size
+   * in bytes and its type (`GET /api/pictures/:id/original`). Absent on everything else, and on a picture made before it was kept.
+   */
+  original?: { size: number; type: string };
 }
 
 /**
@@ -132,7 +138,8 @@ export interface AttachmentRef {
  * `text`. An Agent's reply (`postAsAgent`) may add `reasoning` (non-empty), `stopped: true`, `truncated: true` and
  * `proposalId` (the `persona_proposals` row it made), what its tools looked up (messages/lookups.ts: `lookups`,
  * `found`, and in its own conversation `queries` — never sent as stored: messages/read.ts) and its citations, beside its
- * text (`cites`, messages/lookups.ts `Cite`: its text holds none); its greeting `fixed: true`.
+ * text (`cites`, messages/lookups.ts `Cite`: its text holds none); its greeting `fixed: true`; and ONE picture, `attachment`, an inline
+ * still (`replyPictureOf`; pictures in chat, design 2026-12-07 §10) — its `kind` stays `text`.
  * Later kinds (task cards...) add fields, so readers must not assume more than this.
  */
 export type MessageBody = MessageBodyFields & (OneFileBody | AlbumBody);
@@ -191,6 +198,19 @@ export function attachmentsOf(body: MessageBody): AttachmentRef[] {
   const { attachments, attachment } = b as { attachments?: unknown; attachment?: unknown };
   if (attachments !== undefined) return Array.isArray(attachments) ? attachments.filter(isFile) : [];
   return isFile(attachment) ? [attachment] : [];
+}
+
+/**
+ * The ONE picture an Agent's text reply carries (pictures in chat, design 2026-12-07 §10), or null: a text body's `attachment` when it
+ * is a well-formed file AND an inline still (the server's own re-encoded picture: attachments/reencode.ts); never `attachments`, never
+ * a file that is not shown inline. Written by `postAsAgent` alone — a person's send with a file is a `file` message (messages/send.ts)
+ * — and read by every reader through messages/read.ts `filesOf`.
+ */
+export function replyPictureOf(body: MessageBody): AttachmentRef | null {
+  const b: unknown = body;
+  if (typeof b !== "object" || b === null || Array.isArray(b)) return null;
+  const { attachments, attachment } = b as { attachments?: unknown; attachment?: unknown };
+  return attachments === undefined && isFile(attachment) && attachment.inline ? attachment : null;
 }
 
 /**
@@ -300,6 +320,24 @@ export type AlbumCoverage = z.infer<typeof albumCoverageSchema>;
  */
 export const attachmentCoverageSchema = z.array(albumCoverageSchema);
 export type AttachmentCoverage = z.infer<typeof attachmentCoverageSchema>;
+
+/**
+ * What an Agent's owner alone is shown of a picture that was not made (stored in the reply's body as `pictureNote`, written by the
+ * tool: agents/tools/image.ts, which re-exports this).
+ */
+export const pictureNoteSchema = z.union([
+  z.object({ status: z.enum(["vault", "unavailable", "not_made"]) }),
+  z.object({ status: z.literal("no_points"), quote: z.string(), freeLeft: z.string(), balance: z.string(), resetsAt: z.string() }),
+  z.object({ status: z.literal("refused"), category: z.string().optional() }),
+]);
+export type PictureNote = z.infer<typeof pictureNoteSchema>;
+
+/**
+ * The notes of a picture the Agent set out to draw and that did not come — the drawing service refused it, failed, or gave no picture
+ * (pictures in chat): its reply shows the failed card to every reader (`pictureFailed`: messages/read.ts). Not a description held back
+ * (`vault`) nor a shortage of points (`no_points`): nothing was drawn at all, and why is the owner's alone.
+ */
+export const FAILED_PICTURE: ReadonlySet<PictureNote["status"]> = new Set(["refused", "unavailable", "not_made"]);
 
 /** A count: an integer, 0 or more. */
 const count = () => z.number().int().min(0);
@@ -462,7 +500,15 @@ export async function insertMessage(
 export const PROPOSAL_STATUSES = ["open", "confirmed", "discarded", "superseded", "stale"] as const;
 
 /** An `AttachmentRef` on the wire. */
-const wireAttachmentSchema = z.object({ id: z.string(), name: z.string(), size: z.number(), inline: z.boolean(), mime: z.string().optional() });
+const wireAttachmentSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  size: z.number(),
+  inline: z.boolean(),
+  mime: z.string().optional(),
+  /** An Agent's reply picture whose original is kept (migration 094): its size and type; download `GET /api/pictures/:id/original`. */
+  original: z.object({ size: z.number(), type: z.string() }).optional(),
+});
 
 /** Two files are the same file: equal field by field (BY VALUE — the order their keys were written in does not matter). */
 const sameFile = (a: AttachmentRef, b: AttachmentRef): boolean => a.id === b.id && a.name === b.name && a.size === b.size && a.inline === b.inline && a.mime === b.mime;
@@ -482,7 +528,10 @@ const wireShape = {
    * reader that knows only `attachment` (a reader that knows albums shows `caption`, never this).
    */
   text: z.string(),
-  /** A one-file message's file. (On an album: the compatibility first file, see `wireAlbumSchema`.) */
+  /**
+   * A one-file message's file. (On an album: the compatibility first file, see `wireAlbumSchema`.) On an Agent's TEXT reply: the one
+   * picture it carries, an inline still (`replyPictureOf`); a reader from before pictures in chat shows such a reply's words only.
+   */
   attachment: wireAttachmentSchema.optional(),
   /** An album's files: see `wireAlbumSchema`. Never on any other message. */
   attachments: z.never().optional(),
@@ -537,11 +586,35 @@ const wireShape = {
    */
   refused: z.array(z.object({ agentId: z.string(), reason: z.enum(["others_limit", "too_often"]) })).optional(),
   /**
+   * External Agents (design 2026-12-01 §2.5, §8.3; S8): a message whose call(s) on an external Agent became a 留言, to the
+   * person the receipt is for alone (S4 `receiptsFor`, messages/read.ts; absent for everyone else and for every message that never
+   * had a 留言). Empty array `[]` once all such 留言 on this message have been answered (so a re-push clears the stale receipt).
+   */
+  receipts: z.array(z.object({ agentId: z.string(), state: z.enum(["waiting", "expired"]), text: z.string() })).optional(),
+  /**
    * An Agent's final reply, to the sender of the file messages it answered only (absent for everyone else, on the `ack:` message, and
    * when every file was shown): ONE summary of how many of all those files the model looked at (`WireCoverage`, the projection of
    * `agent_runs.attachment_coverage`, design §6.4). Shown as one quiet line under the reply.
    */
   coverage: coverageWireSchema.optional(),
+  /**
+   * An Agent's reply, to the Agent's owner only (absent for everyone else): a picture its run was asked for was NOT made, and why —
+   * the fact alone, as the service recorded it with the reply (agents/tools/image.ts `PictureNote`; pictures in chat, design 2026-12-07
+   * §3): `vault` (the description held a locked note and was not sent), `no_points` (with the quote, what was left of the day's free
+   * allowance and the balance, in points, and when the allowance resets), `refused` (the vendor refused it; `category` when known),
+   * `unavailable`, `not_made`.
+   */
+  pictureNote: pictureNoteSchema.optional(),
+  /**
+   * An Agent's reply, to every reader: the picture it set out to draw did not come (its note was `refused`, `unavailable` or `not_made`)
+   * — the fact alone, for the reply's failed card (why stays in `pictureNote`, the owner's).
+   */
+  pictureFailed: z.literal(true).optional(),
+  /**
+   * An Agent's reply that drew (a picture, or a note of one not made), to every reader: the owner's message it drew for — the replies
+   * that are attempts at the same picture (the owner's 重新生成, docs/design/2026-12-08-picture-retry.md).
+   */
+  pictureFor: z.number().optional(),
   /** An Agent's reply that proposed a persona (agents/persona.ts): shown to the Agent's owner only. */
   proposal: z
     .object({
@@ -561,24 +634,39 @@ const wireShape = {
     })
     .optional(),
   /**
-   * An Agent's reply, to the Agent's owner only (absent for everyone else): what the run that posted it used — the
-   * model (a site model's id and its label now, the id when it is no longer configured; a provider model's name), the
-   * reasoning level it was sent — and what the owner was charged for it (points: free allowance plus balance, `"0"` on a
-   * provider). Absent when the reply has no run (the greeting) or the run's records are not all there.
+   * An Agent's reply, to the Agent's owner only (absent for everyone else): for an in-site reply, what the run that posted it used —
+   * the model (a site model's id and its label now, the id when it is no longer configured; a provider model's name), the reasoning
+   * level it was sent — and what the owner was charged for it (points: free allowance plus balance, `"0"` on a provider). For an
+   * external Agent's reply (S8, switch on): `{source: "external", product, label, billing, processor}` — no site model or charge.
+   * Absent when the reply has no run (the greeting) or the run's records are not all there.
    */
   via: z
-    .object({
-      model: z.union([
-        z.object({ source: z.literal("site"), id: z.string(), label: z.string() }),
-        z.object({ source: z.literal("provider"), model: z.string() }),
-      ]),
-      reasoning: z.enum(REASONING_LEVELS),
-      points: z.string(),
-      /** Present (true) only when nobody called the Agent: the reply came from a proactive run. Never false. */
-      proactive: z.literal(true).optional(),
-      /** Present only when its run searched the web (agents/tools/web): how many searches its `points` include. */
-      webSearches: z.number().optional(),
-    })
+    .union([
+      z.object({
+        model: z.union([
+          z.object({ source: z.literal("site"), id: z.string(), label: z.string() }),
+          z.object({ source: z.literal("provider"), model: z.string() }),
+        ]),
+        reasoning: z.enum(REASONING_LEVELS),
+        points: z.string(),
+        /** Present (true) only when nobody called the Agent: the reply came from a proactive run. Never false. */
+        proactive: z.literal(true).optional(),
+        /** Present only when its run searched the web (agents/tools/web): how many searches its `points` include. */
+        webSearches: z.number().optional(),
+        /**
+         * Present only on a reply that carries a picture the owner was charged for (pictures in chat): what the picture cost, in points —
+         * its own amount, NOT in `points` (which is the reply's model and searches).
+         */
+        picture: z.object({ points: z.string() }).optional(),
+      }),
+      z.object({
+        source: z.literal("external"),
+        product: z.enum(PRODUCTS),
+        label: z.string(),
+        billing: z.enum(["subscription", "key", "vendor"]),
+        processor: z.string(),
+      }),
+    ])
     .optional(),
   /**
    * An Agent's reply whose tools ran: how many calls of each kind (only kinds above 0), to whoever reads the reply. A

@@ -1,0 +1,279 @@
+import { createPublicKey, randomBytes, verify } from "node:crypto";
+import type { FastifyBaseLogger, FastifyInstance } from "fastify";
+import type { WebSocket } from "ws";
+import { z } from "zod";
+import type { Db, Queryable } from "../../db.ts";
+import { SEEN_BILLINGS } from "./contracts.ts";
+import type { ExternalHub, Session } from "./hub.ts";
+
+/**
+ * External Agents (design 2026-12-01 revision 4, §4.2 The protocol; task S2): THE SOCKET ROUTE haiyo-connect and the native plugins speak —
+ * `wss://<site>/api/connector/ws`, subprotocol `haiyo-connector.1`, JSON text frames ≤ 1 MiB.
+ *
+ * Auth: the site sends `hello {nonce, serverTime, minVersion}`; the client answers `auth {connectionId, generation, sig, version,
+ * capabilities}` — `sig` its Ed25519 signature (the key pairing bound, `external_connections.public_key`: the raw 32 bytes, base64) over
+ * `authMessage(nonce, connectionId, generation)`; then ONE statement raises the connection's `socket_seq` (this socket's fence, §4.2) and
+ * records the client's version and capabilities, the hub takes the socket (a second socket of the same key closes the first, 4409) and
+ * the site answers `ready {socketSeq, agents}`. Anything else closes the socket: 4401 (not authenticated: no such live connection, an older
+ * generation, a bad signature, no `auth` in time), 4426 (the client's version is below `minVersion`, or not this subprotocol).
+ * After `ready`, the run frames go to the hub (`run.accept`, `heartbeat`, `run.result`, `run.failed`), each fenced there by one statement.
+ * A socket that sends nothing for 45 s is terminated and detached at once (the Agent offline, §2.2; wiring F1). Nothing is logged but
+ * codes and ids.
+ *
+ * Not wired (nothing switched on): `registerConnectorSocket` needs `@fastify/websocket` registered (sync/ws.ts does) and sync/ws.ts's
+ * upgrade hook to admit `CONNECTOR_WS_PATH` (written need).
+ */
+export const CONNECTOR_WS_PATH = "/api/connector/ws";
+export const SUBPROTOCOL = "haiyo-connector.1";
+/** §4.2: frames ≤ 1 MiB. */
+export const MAX_CONNECTOR_FRAME = 1024 * 1024;
+export const CONNECTOR_CLOSE = { unauthenticated: 4401, replaced: 4409, upgradeRequired: 4426 } as const;
+/** Time to send `auth` after `hello`. */
+export const AUTH_WITHIN_MS = 10_000;
+/** §2.2: no frame for 45 s → offline. */
+export const IDLE_CLOSE_MS = 45_000;
+
+/** What a client signs to authenticate a socket (§4.2 `sig(…)`): the subprotocol, the nonce of this socket's `hello`, its connection and generation. */
+export const authMessage = (nonce: string, connectionId: string, generation: number): Buffer => Buffer.from(`${SUBPROTOCOL}\n${nonce}\n${connectionId}\n${generation}`, "utf8");
+
+/** The DER prefix of an Ed25519 SubjectPublicKeyInfo: + the raw 32 bytes is the key. */
+const ED25519_SPKI = Buffer.from("302a300506032b6570032100", "hex");
+
+/** Whether `sig` (base64) is the connection's key's signature of `message`; false for anything malformed. */
+export function signedBy(publicKey: string, message: Buffer, sig: string): boolean {
+  try {
+    const raw = Buffer.from(publicKey, "base64");
+    if (raw.length !== 32) return false;
+    const key = createPublicKey({ key: Buffer.concat([ED25519_SPKI, raw]), format: "der", type: "spki" });
+    return verify(null, message, key, Buffer.from(sig, "base64"));
+  } catch {
+    return false;
+  }
+}
+
+/** `a ≥ b` for dotted numeric versions (`1.2.10` ≥ `1.2.9`); a version that is not one is below everything. */
+export function versionAtLeast(a: string, b: string): boolean {
+  const parse = (v: string) => (/^\d+(\.\d+)*$/.test(v) ? v.split(".").map(Number) : null);
+  const x = parse(a);
+  const y = parse(b);
+  if (x === null || y === null) return false;
+  for (let i = 0; i < Math.max(x.length, y.length); i += 1) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0);
+    if (d !== 0) return d > 0;
+  }
+  return true;
+}
+
+const authFrame = z.strictObject({
+  type: z.literal("auth"),
+  connectionId: z.uuid(),
+  generation: z.number().int().min(1),
+  sig: z.string().min(1).max(256),
+  version: z.string().min(1).max(64),
+  capabilities: z.record(z.string(), z.unknown()).default({}),
+});
+const runRef = z.object({ offerId: z.uuid(), runId: z.uuid().optional(), attempt: z.number().int().min(1).optional() });
+const inbound = z.discriminatedUnion("type", [
+  runRef.extend({ type: z.literal("run.accept") }),
+  z.object({ type: z.literal("heartbeat"), runs: z.array(runRef).max(16).default([]) }),
+  // `seen`: which payer the launch used, read from its `init` (key billing D4); `costUsd`: the product's own `total_cost_usd` (D5).
+  runRef.extend({
+    type: z.literal("run.result"),
+    text: z.string().max(MAX_CONNECTOR_FRAME),
+    truncated: z.boolean().optional(),
+    seen: z.enum(SEEN_BILLINGS).optional(),
+    costUsd: z.unknown().optional(),
+  }),
+  // `code`: the connector's own word for why (haiyo-connect: `self_check_failed`, `key_refused`, `timeout`, `product_missing`…); a word,
+  // never text. No `seen`: a key is never read from a failure (D4).
+  runRef.extend({ type: z.literal("run.failed"), code: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/).optional(), costUsd: z.unknown().optional() }),
+]);
+
+/**
+ * The most one run's reported cost is believed (key billing F3), in US dollars, where the run had no budget of its own (a key run's
+ * budget is its ceiling, hub.ts): what one launch of the profile can cost at list price — 64 000 tokens in and 4 000 out (profile.ts), on
+ * each of the key launch's 9 turns (the connector's `MAX_TURNS`), at the dearest Claude model's $15 / $75 a million — 9 × (0.96 + 0.30)
+ * ≈ $11.34, rounded up. A connector is the owner's program: what it says is never more than this.
+ */
+export const REPORTED_COST_CEILING_USD = 12;
+
+/**
+ * A reported cost as the site counts it (F3): a finite number of 0 or more, at most `REPORTED_COST_CEILING_USD`; anything else — absent,
+ * negative, not a number, a value JSON read as infinite — is a cost not known (the chain counts its nominal). Never a reason to drop the
+ * frame or close the socket: the answer it carries is what matters.
+ */
+export function readCostUsd(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.min(v, REPORTED_COST_CEILING_USD) : undefined;
+}
+
+type Inbound = z.infer<typeof inbound>;
+type Costed<T> = Omit<T, "costUsd"> & { costUsd?: number };
+/** A run frame as the hub is handed it: a result's or a failure's cost read (`readCostUsd`). */
+export type InboundFrame = Exclude<Inbound, { type: "run.result" | "run.failed" }> | Costed<Extract<Inbound, { type: "run.result" }>> | Costed<Extract<Inbound, { type: "run.failed" }>>;
+
+/** The run frames after `ready`, as this route reads them (exported for its tests), a reported cost read by `readCostUsd`. */
+export function parseInbound(raw: unknown): InboundFrame | null {
+  const f = inbound.safeParse(raw);
+  if (!f.success) return null;
+  const d = f.data;
+  if (d.type !== "run.result" && d.type !== "run.failed") return d;
+  const { costUsd, ...rest } = d;
+  const cost = readCostUsd(costUsd);
+  return cost === undefined ? rest : { ...rest, costUsd: cost };
+}
+
+/**
+ * THE socket fence (§4.2) raised for an authenticated socket — and, in the SAME transaction, what pays its key-declared Agents' launches
+ * (key billing D4, F5): `key` when the window says it holds a key (`capabilities.key === true`), else `subscription` — absent included, an
+ * old connector. Nothing is offered on the socket before this commits (the hub attaches it after), so no offer is ever decided on a stale
+ * reading. The Agents' rows first, then the connection's (raised only while still live at this generation). Its owner and the new
+ * `socket_seq`, or null: no such live connection.
+ */
+export async function raiseSocket(
+  db: Pick<Db, "tx">,
+  a: { connectionId: string; generation: number; version: string; capabilities: Record<string, unknown> },
+): Promise<{ socketSeq: number; ownerId: string } | null> {
+  return db.tx(async (t: Queryable) => {
+    await t.query(
+      `update external_agents xa set billing_seen = $3, updated_at = now()
+         from external_connections xc
+        where xa.connection_id = $1 and xc.id = xa.connection_id and xc.generation = $2 and xc.revoked_at is null
+          and xa.billing = 'key'`, // no "is distinct from" filter: every authentication takes the rows' locks, so two windows of one connection are serialized and the one that raises the sequence last also wrote the reading last (review F5-b)
+      [a.connectionId, a.generation, a.capabilities.key === true ? "key" : "subscription"],
+    );
+    const raised = await t.query<{ socket_seq: string; owner_id: string }>(
+      `update external_connections set socket_seq = socket_seq + 1, client_version = $3, capabilities = $4::jsonb, updated_at = now()
+        where id = $1 and generation = $2 and revoked_at is null returning socket_seq::text as socket_seq, owner_id`,
+      [a.connectionId, a.generation, a.version, JSON.stringify(a.capabilities)],
+    );
+    const r = raised.rows[0];
+    return r ? { socketSeq: Number(r.socket_seq), ownerId: r.owner_id } : null;
+  });
+}
+
+export interface ConnectorSocketDeps {
+  db: Db;
+  hub: ExternalHub;
+  log: Pick<FastifyBaseLogger, "info" | "warn" | "error">;
+  /** The lowest client version served (§4.7: the plugins stop below it). */
+  minVersion: string;
+  /**
+   * Whether connector sockets are accepted now (the site's switch, `EXTERNAL.enabled`); absent: yes. Off: the socket is closed 1013
+   * ("try again later") before `hello` — nothing of the key is read, and a client keeps its key and tries again by its back-off.
+   */
+  accepts?: () => boolean;
+}
+
+/** The lowest connector version this site serves (`hello.minVersion`): the first one, haiyo-connect 1.2.0 (app/connector). */
+export const CONNECTOR_MIN_VERSION = "1.2.0";
+/** `ws`'s code for "try again later": what a connector socket gets while the site's switch is off. */
+export const CLOSE_TRY_LATER = 1013;
+
+/** The part of a socket this handler uses (`ws`'s `WebSocket`). */
+type Socket = Pick<WebSocket, "send" | "close" | "terminate" | "on" | "protocol" | "readyState" | "OPEN">;
+
+/**
+ * One connector socket, from `hello` to its close: authentication, then its frames handed to the hub. Never throws out of a socket event
+ * (an exception there would take the process down): a failure closes the socket.
+ */
+export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps): void {
+  const { db, hub, log } = deps;
+  const send = (frame: Record<string, unknown>): void => {
+    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame));
+  };
+  if (socket.protocol !== SUBPROTOCOL) return void socket.close(CONNECTOR_CLOSE.upgradeRequired, "subprotocol");
+  const nonce = randomBytes(32).toString("base64url");
+  let session: Session | null = null;
+  let authing = false;
+  let idle: NodeJS.Timeout | undefined;
+  const alive = (): void => {
+    clearTimeout(idle);
+    idle = setTimeout(silent, session === null ? AUTH_WITHIN_MS : IDLE_CLOSE_MS);
+    idle.unref?.();
+  };
+  /**
+   * Silent too long. Before `auth`: closed. After it (F1, §2.2 "no frame for 45 s → offline"): `terminate()`d — a half-open socket would
+   * never answer a close frame, and `ws` would wait 30 s more for one — and detached from the hub in the same tick, so the Agent is offline
+   * at 45 s and nothing more is offered on it.
+   */
+  function silent(): void {
+    if (session === null) return void socket.close(1000, "idle");
+    hub.detach(session);
+    socket.terminate();
+  }
+  alive();
+  send({ type: "hello", nonce, serverTime: new Date().toISOString(), minVersion: deps.minVersion });
+
+  async function authenticate(raw: unknown): Promise<void> {
+    const auth = authFrame.safeParse(raw);
+    if (!auth.success) return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
+    const a = auth.data;
+    if (!versionAtLeast(a.version, deps.minVersion)) return void socket.close(CONNECTOR_CLOSE.upgradeRequired, "version");
+    const found = await db.query<{ public_key: string | null; generation: string }>(
+      "select public_key, generation::text as generation from external_connections where id = $1 and kind in ('connector', 'plugin') and revoked_at is null",
+      [a.connectionId],
+    );
+    const c = found.rows[0];
+    if (!c || c.public_key === null || Number(c.generation) !== a.generation || !signedBy(c.public_key, authMessage(nonce, a.connectionId, a.generation), a.sig)) {
+      log.info({ metric: "connector_auth_refused" }, "connector socket: not authenticated");
+      return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
+    }
+    // THE socket fence (§4.2): raised for this socket, proving the connection still live at this generation — with what pays its key Agents.
+    const r = await raiseSocket(db, a);
+    if (!r) return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
+    session = {
+      connectionId: a.connectionId,
+      ownerId: r.ownerId,
+      generation: a.generation,
+      socketSeq: r.socketSeq,
+      send,
+      close: (code, reason) => socket.close(code, reason),
+    };
+    hub.attach(session);
+    // From here the socket is silent too long at 45 s (F1), not at the 10 s `auth` was given.
+    alive();
+    await hub.ready(session);
+  }
+
+  socket.on("message", (data: Buffer, isBinary: boolean) => {
+    void (async () => {
+      try {
+        alive();
+        if (isBinary || data.length > MAX_CONNECTOR_FRAME) return void socket.close(1003, "frame");
+        let raw: unknown;
+        try {
+          raw = JSON.parse(data.toString("utf8"));
+        } catch {
+          return void socket.close(1007, "json");
+        }
+        if (session === null) {
+          if (authing) return;
+          authing = true;
+          return await authenticate(raw);
+        }
+        const f = parseInbound(raw);
+        // Any other frame is dropped (§4.2: anything a fence does not match is dropped).
+        if (f === null) return;
+        if (f.type === "run.accept") await hub.accept(session, f);
+        else if (f.type === "heartbeat") await hub.heartbeat(session, f.runs);
+        else if (f.type === "run.result") await hub.result(session, f, f.text, f.truncated === true, { seen: f.seen, costUsd: f.costUsd });
+        else await hub.failed(session, f, f.code, { costUsd: f.costUsd });
+      } catch {
+        log.error({ code: "connector_frame" }, "connector socket: a frame could not be handled; the socket is closed");
+        socket.close(1011, "internal");
+      }
+    })();
+  });
+  socket.on("close", () => {
+    clearTimeout(idle);
+    if (session !== null) hub.detach(session);
+  });
+}
+
+/** Registers `CONNECTOR_WS_PATH` (app.ts, with the hub: wire.ts). `@fastify/websocket` must be registered first. */
+export function registerConnectorSocket(app: FastifyInstance, deps: ConnectorSocketDeps): void {
+  app.get(CONNECTOR_WS_PATH, { websocket: true }, (socket) => {
+    if (deps.accepts !== undefined && !deps.accepts()) return void socket.close(CLOSE_TRY_LATER, "off");
+    handleConnectorSocket(socket, deps);
+  });
+}

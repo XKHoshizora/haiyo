@@ -830,6 +830,40 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 /* A phone: at most 70% of the bubble column (82% of the list, which is padded 12px a side). */
 @media (max-width: 860px) { .attachment-image { max-width: min(280px, calc(0.574 * (100vw - 24px))); } }
 .attachment-image .image-open:focus-visible { outline-offset: -2px; }
+/* Pictures in chat (ui/PictureWait.jsx, ui/AiImageLoader.jsx): the box a picture being drawn waits in — a picture's frame, the drawing's
+   loader filling it (the owner's AiImageLoader: its own black frame, with the box's corners) — and its stage line under it (the reply's
+   status line, below). The picture that lands in the box's place develops in the same loader, laid over it: the picture itself is
+   hidden until the loader is done, then shows as any other (the loader's last frame is the picture, in the same box). A drawing that
+   ends without a picture leaves the box as the failed card (the loader's failed state), for good. The loader keeps to reduced motion by
+   itself (a still cloud, the picture at once, the failed state at once). */
+.picture-frame { position: relative; display: block; width: 100%; }
+.attachment-image[data-arrival] { position: relative; transition: width var(--picture-settle) cubic-bezier(0.3, 0, 0.2, 1); }
+.attachment-image[data-arrival] img { opacity: 0; }
+/* The engine chooses each picture's shape, known only once it is decoded: the box eases from the waiting shape to the picture's own
+   (ui/pictureTiming.js PICTURE_SETTLE_MS, the same figure) while the loader develops it; at once under reduced motion. The loader's
+   frame fills its box rather than keeping a ratio of its own, so it is the box's shape at every frame of that. */
+:root { --picture-settle: 320ms; }
+.attachment-image[data-arrival] .image-open { transition: aspect-ratio var(--picture-settle) cubic-bezier(0.3, 0, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) { .attachment-image[data-arrival], .attachment-image[data-arrival] .image-open { transition: none; } }
+.picture-loader { position: absolute; inset: 0; pointer-events: none; }
+.picture-loader > div, .picture-loader .ail { height: 100%; }
+.picture-loader .ail-frame { flex: 1 1 auto; min-height: 0; aspect-ratio: auto; border-radius: 0; }
+/* The owner's card whose 重新生成 may not be pressed now (its reply not stored yet, or the vendor refused it): no button shown. */
+.picture-loader[data-retry="off"] .ail-retry { display: none; }
+/* The failure page the owner chose (`glyph`: the dots gather into a circular arrow, its middle at 43 % of the frame): with no header
+   above the frame, the component centres 没画成 (and 重新生成) on the arrow — here they stand in one row under it, as with its header
+   the button does (a 3:2 card at 360 px is 129 px high: a row clears the arrow, a column would not). */
+.picture-loader .ail[data-fail="glyph"] .ail-frame:first-child .ail-fail { align-content: flex-end; padding-bottom: 8%; }
+.picture-stage { margin: 0; font-size: 12.5px; color: var(--ink-3); }
+/* The status line of a reply at work (ui/AiTypingIndicator.jsx): the owner's indicator in the page's colours — its words in the muted
+   text colour (as the line always was), the sheen crossing them in the page's purple — and the seconds of 正在思考… N 秒 (or of a
+   picture being drawn) after it, plain, in figures of one width so the line does not shiver as they change. */
+.typing-status { display: inline-flex; align-items: center; max-width: 100%; min-width: 0; vertical-align: middle; }
+.typing-host { display: inline-flex; min-width: 0; }
+.typing-indicator.ati-root { color: var(--ink-3); --ati-dim: var(--ink-3); --ati-bright: var(--purple-dark); }
+/* The line under a picture being drawn (`wave`): its letters rise in the muted text colour the line always had. */
+.typing-indicator.typing-wave.ati-root { --ati-bright: var(--ink-3); }
+.typing-after { color: var(--ink-3); font-weight: 500; line-height: 1.3; white-space: pre; font-variant-numeric: tabular-nums; }
 .card {
   padding: 12px 14px; border-radius: 12px; background: rgba(255, 255, 255, 0.85); border: 1px solid var(--line-strong);
   width: min(520px, 100%); font-size: 14px; text-align: left;
@@ -1057,6 +1091,10 @@ form.page-body .member-rows { max-width: var(--field-w); }
 .check input, .checks input, .radio-cards input, .device-rows input { width: 18px; height: 18px; accent-color: var(--purple); flex: none; }
 .stack-actions { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .stack-actions.row-actions { flex-direction: row; flex-wrap: wrap; margin-top: 14px; }
+/* 接入外部 Agent (ConnectAgent.jsx): the one command — wrapped, never a sideways scroll, selected whole by one tap — and the six digits
+   the owner compares with the ones on the computer. */
+.connect-command { margin: 0; padding: 10px 12px; border-radius: var(--radius); background: var(--purple-tint); font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.connect-digits { margin: 4px 0 0; font-size: 34px; font-weight: 700; letter-spacing: 0.18em; font-variant-numeric: tabular-nums; }
 .plain-list { margin: 10px 0; padding-left: 18px; list-style: disc; }
 .plain-list li { padding: 2px 0; }
 .apply-box { margin-top: 14px; padding: 14px; border-radius: 12px; border: 1px dashed var(--line-strong); max-width: 620px; }
@@ -1451,6 +1489,10 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .viewer-actions { flex: none; display: flex; align-items: center; gap: 4px; }
 .viewer .viewer-btn { width: 44px; height: 44px; color: var(--viewer-ink); text-decoration: none; }
 @media (hover: hover) { .viewer .viewer-btn:hover:not(:disabled) { background: var(--viewer-hover); } }
+/* 下载原图 says what it is: a labelled pill (原图 2.7 MB), as tall to the finger as its icon neighbours (44px) though drawn 30px. */
+.viewer-original-btn { flex: none; position: relative; display: inline-flex; align-items: center; height: 30px; padding: 0 12px; margin: 0 4px; border: 1px solid var(--viewer-line); border-radius: 15px; color: var(--viewer-ink); font-size: 13px; white-space: nowrap; text-decoration: none; font-variant-numeric: tabular-nums; }
+.viewer-original-btn::before { content: ""; position: absolute; inset: -7px 0; }
+@media (hover: hover) { .viewer-original-btn:hover { background: var(--viewer-hover); } }
 .viewer :focus-visible { outline-color: var(--viewer-ink); }
 .viewer-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 8px calc(16px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); touch-action: none; user-select: none; }
 .viewer-img { display: block; min-width: 0; min-height: 0; margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; transform-origin: center; will-change: transform; }

@@ -49,6 +49,11 @@ async function openChats({ messages = BASE, groupMessages = [], api = {}, open =
 
 const timeline = () => document.querySelector("ol.messages");
 const bubbleText = () => timeline().querySelector("li.streaming")?.querySelector(".bubble").textContent ?? null;
+/** The status line of the reply being written: what its indicator is told (`label|icon`, tests/hoshizora-fake.js), or null for none. */
+const statusShown = () => {
+  const el = timeline().querySelector("li.streaming .bubble .ati-root");
+  return el ? `${el.dataset.label}|${el.dataset.icon}` : null;
+};
 const storedLi = (seq) => timeline().querySelector(`li[data-msg="m${seq}"]`);
 const lookupLine = (seq) => storedLi(seq).querySelector(".msg-lookups");
 const runPush = (transport, fields = {}) => push(transport, { type: "run", conversationId: A1, run: runOf(R1, "running"), ...fields });
@@ -182,14 +187,20 @@ describe("while a reply's tool runs", () => {
     const { transport } = await openChats();
     await runPush(transport);
     expect(bubbleText()).toContain("正在回复…");
+    // Each line is the reply's status line, with the icon of the kind of work (never guessed from its words).
+    expect(statusShown()).toBe("正在回复…|write");
     await runPush(transport, { activity: "search" });
     expect(bubbleText().trim()).toBe("正在查聊天记录…");
+    expect(statusShown()).toBe("正在查聊天记录…|search");
     await runPush(transport, { activity: "file" });
     expect(bubbleText().trim()).toBe("正在看文件…");
+    expect(statusShown()).toBe("正在看文件…|read");
     await runPush(transport, { activity: "time" });
     expect(bubbleText().trim()).toBe("正在看时间…");
+    expect(statusShown()).toBe("正在看时间…|think");
     await runPush(transport, { activity: null });
     expect(bubbleText().trim()).toBe("正在回复…");
+    expect(statusShown()).toBe("正在回复…|write");
     // Text written before the call: kept, and the line under it while the tool runs.
     await push(transport, { type: "delta", conversationId: A1, runId: R1, text: "我先查一下。" });
     await elapse(REVEAL_MAX_LAG_MS + 100);
@@ -201,7 +212,9 @@ describe("while a reply's tool runs", () => {
     // The web search (a run offered it): 正在上网查找….
     await runPush(transport, { activity: "web" });
     expect(bubbleText()).toContain("正在上网查找…");
+    expect(statusShown()).toBe("正在上网查找…|search");
     await runPush(transport, { activity: null });
+    expect(statusShown()).toBeNull();
     // A kind this page does not know says nothing of itself.
     await runPush(transport, { activity: "fax" });
     expect(bubbleText().trim()).toBe("我先查一下。");
@@ -786,10 +799,16 @@ describe("a reply that searched the web (its webSources and webCites)", () => {
     expect(document.activeElement).toBe(toggle(3));
   });
 
-  it("opening it moves the chat only when its first row would be out of sight, and never so far that its button leaves", async () => {
+  it("in a chat scrolled up, opening it moves the chat only when its first row would be out of sight, and never so far that its button leaves", async () => {
     // (No words: the block holds the list alone — the list and its first row are measured apart. Reply 4 has words.)
     await openChats({ messages: [...BASE, webReply(3, { webSources: many(12), webCites: [] }), webReply(4, { webSources: many(12), webCites: [], queries: ["天气"] })] });
     const scroller = timeline();
+    // The reader scrolled up (a scroll up, away from the end): the chat no longer follows its newest message.
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 5000 });
+    scroller.scrollTop = 2000;
+    fireEvent.scroll(scroller);
+    scroller.scrollTop = 1000;
+    fireEvent.scroll(scroller);
     const rect = (top, bottom) => ({ top, bottom, left: 0, right: 300, width: 300, height: bottom - top, x: 0, y: top });
     let now = {};
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function measured() {
@@ -820,6 +839,42 @@ describe("a reply that searched the web (its webSources and webCites)", () => {
     expect(await opened({ toggle: rect(580, 598), block: rect(600, 880), first: rect(600, 618), list: rect(620, 880) }, 4)).toBe(280);
     // The button already above the edge: nothing moves further.
     expect(await opened({ toggle: rect(-40, -22), block: rect(900, 1180), first: rect(900, 944) })).toBe(0);
+  });
+
+  it("in a chat at its newest message, opening it (and 显示全部) keeps the chat there, its end in sight — never so far that the button (the row given the focus) leaves", async () => {
+    // With the words on top: in sight, the list running below the edge — the case a chat scrolled up leaves as it is.
+    await openChats({ messages: [...BASE, webReply(3, { webSources: many(12), webCites: [], queries: ["天气"] })] });
+    await flush();
+    const scroller = timeline();
+    const rect = (top, bottom) => ({ top, bottom, left: 0, right: 300, width: 300, height: bottom - top, x: 0, y: top });
+    let now = {};
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function measured() {
+      if (this === scroller) return rect(0, 600);
+      if (this.classList.contains("sources-toggle")) return now.toggle;
+      if (this.matches(".web-sources > li:nth-child(6) a")) return now.sixth;
+      return rect(0, 0);
+    });
+    // (jsdom: the list's end is its scrollHeight, its own height being 0.)
+    const end = (at) => Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: at });
+    const moved = async (press, rects, { from = 4400, to = 4700 } = {}) => {
+      now = rects;
+      end(to);
+      scroller.scrollTop = from;
+      await click(press());
+      return scroller.scrollTop - from;
+    };
+    // Down to the end: the block and what follows it in sight, the button still in sight.
+    expect(await moved(() => toggle(3), { toggle: rect(500, 518) })).toBe(300);
+    await click(toggle(3));
+    // A block taller than what is left above the button: as far as puts the button at the top, no further.
+    expect(await moved(() => toggle(3), { toggle: rect(100, 118) })).toBe(100);
+    await click(toggle(3));
+    // The button already above the edge: nothing moves further.
+    expect(await moved(() => toggle(3), { toggle: rect(-40, -22) })).toBe(0);
+    // 显示全部 the same: to the end, never so far that the row given the focus (the sixth) leaves.
+    expect(await moved(() => more(3), { sixth: rect(200, 232) }, { to: 9000 })).toBe(200);
+    expect(list(3).querySelectorAll("a")).toHaveLength(12);
+    expect(document.activeElement).toBe(list(3).querySelectorAll("a")[5]);
   });
 
   /**

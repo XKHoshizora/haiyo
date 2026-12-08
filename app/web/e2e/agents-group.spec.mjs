@@ -742,7 +742,7 @@ test("a reply in an Agent's own conversation is revealed a little at every frame
     window.__revealed = seen;
     const tick = () => {
       const bubble = document.querySelector('[data-testid="message-list"] li.streaming .bubble');
-      if (bubble && !bubble.querySelector(".dots")) seen.push(bubble.textContent.length);
+      if (bubble && !bubble.querySelector(".dots, .typing-status")) seen.push(bubble.textContent.length);
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);

@@ -81,8 +81,16 @@ const sweepDeps = (): SweepDeps => ({
  * queued final stays bound as its obligation until its report, which Down's markers here would have to refuse first.
  */
 async function startUp(): Promise<void> {
-  await recoverRuns(db, app.deps.config, silent, undefined, M1_RULES);
-  await sweep({ ...sweepDeps(), built: M1_RULES });
+  // The schema here is 084's, the code is today's: the one list every run statement returns (agents/runs.ts `RUN_COLUMNS`) reads
+  // `agent_runs.redraw_seq` since migration 112 (a picture's 重新生成). A real start-up never meets this — migrations run before any
+  // code — so this walk lends the column for its start-up and takes it back (the schema comparisons around it see 084's own).
+  await db.query("alter table agent_runs add column redraw_seq bigint");
+  try {
+    await recoverRuns(db, app.deps.config, silent, undefined, M1_RULES);
+    await sweep({ ...sweepDeps(), built: M1_RULES });
+  } finally {
+    await db.query("alter table agent_runs drop column redraw_seq");
+  }
 }
 /**
  * P7b: errands to a person are built and shipped (`BUILT.toPerson`), and their sweep reads columns of migrations after 084 (086's, the held

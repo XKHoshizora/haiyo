@@ -2,11 +2,13 @@ import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import { formatPoints } from "../accounts/store.ts";
 import type { Config, ReasoningLevel } from "../config.ts";
 import { VISIBLE_JOIN, visibleJoin, type ConversationType } from "../conversations/store.ts";
+import { companyOf, externalOfSql, laterJoinerDisclosures, type ExternalOf } from "../conversations/system.ts";
 import type { Queryable } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
 import { toPersonBuilt } from "../errands/built.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
+import { picturesByAttachment } from "../images/records.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
 import { exactTs } from "../memory/write.ts";
 import { citesOf, foundOf, handedWebPages, lookupsOf, queriesOf, webCitesOf, webSourcesOf, type Cite, type MessageRef } from "./lookups.ts";
@@ -15,9 +17,12 @@ import {
   albumText,
   attachmentsOf,
   coverageWireSchema,
+  FAILED_PICTURE,
   isAlbum,
   isAlbumFiles,
   MESSAGE_COLUMNS,
+  pictureNoteSchema,
+  replyPictureOf,
   toStored,
   type AlbumFiles,
   type AttachmentRef,
@@ -27,7 +32,7 @@ import {
   type WireCoverage,
   type WireMessage,
 } from "./model.ts";
-import { principalsOf, type SyncPrincipal } from "./principals.ts";
+import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from "./principals.ts";
 
 /**
  * What rendering a message needs of the configuration: the site models, whose labels `via` names them by when a message
@@ -57,8 +62,12 @@ const wireText = (m: StoredMessage): string => (typeof m.body.text === "string" 
  * A file message's files by T0's one rule (`attachmentsOf`: only well-formed files; `attachments`, when present, alone decides): an
  * album (`isAlbum`: 2 to 10) as `album`, else at most its one file as `one`. A one-file message's well-formed `attachment` is read
  * exactly as before albums, so its bytes on the wire are unchanged; a file that is not well formed is no file (never a failed read).
+ * A TEXT message — an Agent's reply, the only writer (agents/conversation.ts `postAsAgent`; pictures in chat, design 2026-12-07 §10) —
+ * may hold ONE picture: its well-formed `attachment` when that is an inline still (`replyPictureOf`), as `one`. THE projection every
+ * reader shares: the wire, a quote of it (`attachmentName`), both searches (they render through here), the push's line.
  */
 const filesOf = (m: StoredMessage): { album: AlbumFiles | null; one: AttachmentRef | null } => {
+  if (m.kind === "text") return { album: null, one: replyPictureOf(m.body) };
   if (m.kind !== "file") return { album: null, one: null };
   const files = attachmentsOf(m.body);
   if (isAlbum(m.body) && isAlbumFiles(files)) return { album: files, one: null };
@@ -168,13 +177,53 @@ function toWireProposal(r: ProposalRow): WireProposal {
 }
 
 type WireVia = NonNullable<WireMessage["via"]>;
+type SiteOrProviderVia = Extract<WireVia, { model: unknown }>;
+type WireReceipt = NonNullable<WireMessage["receipts"]>[number];
+
+/** One `(conversationId, readerId, seq)` whose rendered `receipts` changed and should be re-pushed to `readerId`. */
+export interface ReceiptTarget {
+  conversationId: string;
+  readerId: string;
+  seq: number;
+}
+
+/**
+ * Distinct `(conversationId, readerId, seq)` messages whose 留言 calls belonged to `runId`: for callers (`agents/conversation.ts`
+ * `postAsAgent`, S2 `hub.ts`, S4 `waiting.ts`) to push a refreshed copy to each sender once the run answers or settles.
+ */
+export async function receiptTargetsOfRun(q: Queryable, runId: string): Promise<ReceiptTarget[]> {
+  const { rows } = await q.query<{ conversation_id: string; receipt_to: string; seq: string }>(
+    "select distinct conversation_id, receipt_to, seq::text from external_waiting where run_id = $1 order by conversation_id, receipt_to, seq::text",
+    [runId],
+  );
+  return rows.map((r) => ({ conversationId: r.conversation_id, readerId: r.receipt_to, seq: Number(r.seq) }));
+}
+
+/** Whether rendered message `m` carries a `receipts` state (waiting, expired, or cleared `[]`) that a re-push (`Hub.pushCharged`) must deliver. */
+export const hasReceiptUpdate = (m: WireMessage | undefined): boolean => m?.receipts !== undefined;
+
+/**
+ * SQL fragments spliced into `toWireForReaders`'s visibility query ONLY when S8's switch (`externalWire`) is on — zero extra statements
+ * for in-site messages, and byte-for-byte unchanged SQL when S8 is off.
+ */
+export const EXTERNAL_VIA_OUTER = ", posting.billing as via_billing, posting.ext as via_ext";
+/**
+ * (EI-10) The external run's own processor (`agent_runs.processor`, written at its acceptance, migration 106): a run says who processed
+ * IT, never a processor read later; '' (unread at acceptance) is the company line's fallback. A run with none recorded (accepted before
+ * 106) reads its Agent's, as before.
+ */
+export const EXTERNAL_VIA_INNER = `, run.billing as billing, case when run.source = 'external' then (select jsonb_build_object('product', xr.product, 'processor', coalesce(run.processor, xr.processor))
+      from agents xg join external_agents xr on xr.agent_id = xg.principal_id
+     where xg.principal_id = sender.id and xg.producer = 'external') end as ext`;
+export const EXTERNAL_RECEIPT_COLUMN =
+  ", exists (select 1 from external_waiting ew where ew.conversation_id = m.conversation_id and ew.receipt_to = r.reader_id and ew.seq = m.seq) as has_receipts";
 
 /**
  * What the visibility query of `toWireForReaders` reads of the run that posted a message, for the reader who owns the
  * Agent that sent it (every column null for anyone else, and when any of the run's records is missing).
  */
 interface ViaRow {
-  via_source: "site" | "provider" | null;
+  via_source: "site" | "provider" | "external" | null;
   via_model: string | null;
   via_reasoning: ReasoningLevel | null;
   /** Micro-points charged for the run (free allowance plus balance), as text. */
@@ -183,17 +232,30 @@ interface ViaRow {
   via_proactive: boolean | null;
   /** The web searches its points include (usage record `web_searches`, migration 064). */
   via_web: number | null;
+  /** Only with S8's switch on: persisted billing and external Agent metadata for `via_source = 'external'`. */
+  via_billing?: "subscription" | "key" | "vendor" | null;
+  via_ext?: ExternalOf | null;
 }
 
 /**
- * `via` from what the query read: a site model by its id and its configured label now (its id when it is no longer
- * configured; never its upstream name, address, key variable or prices), a provider model by the name its owner saved;
- * `webSearches` only when its run searched the web.
+ * `via` from what the query read: for an external reply (S8, switch on), `{source: "external", product, label, billing, processor}`
+ * without requiring a site model or usage record; for a site model its id and configured label now (id when no longer configured; never
+ * upstream name, address, key variable or prices); for a provider model the name its owner saved; `webSearches` only when its run searched the web.
  */
 function toWireVia(r: ViaRow, config: ReadConfig): WireVia | null {
+  if (r.via_source === "external") {
+    if (r.via_billing == null || r.via_ext == null) return null;
+    return {
+      source: "external",
+      product: r.via_ext.product,
+      label: PRODUCT_NAMES[r.via_ext.product],
+      billing: r.via_billing,
+      processor: companyOf(r.via_ext),
+    };
+  }
   if (r.via_source === null || r.via_model === null || r.via_reasoning === null || r.via_points === null) return null;
   const id = r.via_model;
-  const model: WireVia["model"] =
+  const model: SiteOrProviderVia["model"] =
     r.via_source === "site" ? { source: "site", id, label: config.siteModels.find((m) => m.id === id)?.label ?? id } : { source: "provider", model: id };
   return {
     model,
@@ -403,6 +465,15 @@ function toWire(
   if (msg.kind === "text") {
     // Only an Agent's reply carries these (postAsAgent); nobody can send them. Its reasoning only to whom it is for.
     if (withReasoning && typeof msg.body.reasoning === "string" && msg.body.reasoning !== "") wire.reasoning = msg.body.reasoning;
+    // What a picture that was not made came to (pictures in chat): why, to whom the reasoning is for — the owner of the Agent that sent
+    // it; and that its picture did not come (`pictureFailed`, the reply's failed card), to every reader, as each of them watched it fail.
+    if (msg.body.pictureNote !== undefined) {
+      const note = pictureNoteSchema.safeParse(msg.body.pictureNote);
+      if (note.success && withReasoning) wire.pictureNote = note.data;
+      if (note.success && FAILED_PICTURE.has(note.data.status)) wire.pictureFailed = true;
+    }
+    // Which owner message a reply that drew was for, to every reader: replies that are attempts at the same picture (重新生成).
+    if (typeof msg.body.pictureFor === "number" && Number.isSafeInteger(msg.body.pictureFor)) wire.pictureFor = msg.body.pictureFor;
     if (msg.body.stopped === true) wire.stopped = true;
     if (msg.body.ack === true) wire.ack = true;
     if (msg.body.truncated === true) wire.truncated = true;
@@ -465,13 +536,14 @@ export async function toWireForReaders(
   const out = new Map<string, WireMessage[]>(readers.map((r) => [r, []]));
   if (readers.length === 0 || msgs.length === 0) return out;
 
+  const extOn = externalWire() !== null;
   const threads = config.errands?.enabled === true && toPersonBuilt(built);
-  const shown = await q.query<{ reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; refused: WireMessage["refused"] | null; shown_notes: unknown; coverage: unknown; thread_of?: string | null } & ViaRow>(
+  const shown = await q.query<{ reader_id: string; id: string; with_reasoning: boolean; with_queries: boolean; refused: WireMessage["refused"] | null; shown_notes: unknown; coverage: unknown; thread_of?: string | null; has_receipts?: boolean } & ViaRow>(
     `select r.reader_id, m.id,${threads ? "\n            case when c.type = 'agent_social' and m.kind <> 'system' then m.errand_reply_of::text end as thread_of," : ""}
             coalesce(c.type = 'agent' or (c.type in ('group', 'agent_social') and sender.owner_id = r.reader_id), false) as with_reasoning,
             coalesce(c.type = 'agent' and sender.owner_id = r.reader_id, false) as with_queries,
             posting.source as via_source, posting.model as via_model, posting.reasoning as via_reasoning, posting.points as via_points,
-            posting.proactive as via_proactive, posting.web as via_web, refusal.refused, posting.shown_notes, covered.coverage
+            posting.proactive as via_proactive, posting.web as via_web, refusal.refused, posting.shown_notes, covered.coverage${extOn ? `${EXTERNAL_VIA_OUTER}${EXTERNAL_RECEIPT_COLUMN}` : ""}
        from unnest($1::uuid[]) as r (reader_id)
        cross join messages m ${visibleJoin("r.reader_id")}
        join conversations c on c.id = m.conversation_id
@@ -481,7 +553,7 @@ export async function toWireForReaders(
          -- usage record, or no model on the run: no \`via\`, toWireVia), and what a social reply could refer to (\`shownNotes\`).
          select run.source, run.model, run.reasoning, run.lane = 'proactive' as proactive,
                 (u.free_micro + u.balance_micro)::text as points, u.web_searches as web,
-                case when c.type = 'agent_social' then run.shown_notes end as shown_notes
+                case when c.type = 'agent_social' then run.shown_notes end as shown_notes${extOn ? EXTERNAL_VIA_INNER : ""}
            from agent_runs run
            left join usage_records u on u.run_id = run.id
           where sender.owner_id = r.reader_id and m.kind = 'text' and ${postingRun("m", "run")} and m.client_txn = run.id::text
@@ -518,14 +590,60 @@ export async function toWireForReaders(
   const viaFor = new Map<string, WireVia>();
   /** reader|message → what a limit refused of its calls, for its sender. */
   const refusedFor = new Map<string, NonNullable<WireMessage["refused"]>>();
+  /** reader|message pairs that have at least one `external_waiting` row for this reader (only when S8's switch is on). */
+  const hasReceiptRow = new Set<string>();
+  const receiptPairs = new Map<string, [string, string]>();
+  const convByMsg = extOn ? new Map(msgs.map((m) => [m.id, m.conversationId])) : null;
   /** reader|message → one summary of what the run behind a final reply was shown of that reader's file messages, when not every file. */
   const coverageFor = new Map<string, WireCoverage>();
   for (const r of shown.rows) {
     const via = toWireVia(r, config);
     if (via) viaFor.set(`${r.reader_id}|${r.id}`, via);
     if (r.refused && r.refused.length > 0) refusedFor.set(`${r.reader_id}|${r.id}`, r.refused);
+    if (extOn && r.has_receipts === true) {
+      hasReceiptRow.add(`${r.reader_id}|${r.id}`);
+      const convId = convByMsg!.get(r.id);
+      if (convId !== undefined) receiptPairs.set(`${r.reader_id}|${convId.toLowerCase()}`, [r.reader_id, convId]);
+    }
     const coverage = coverageOf(r.coverage);
     if (coverage) coverageFor.set(`${r.reader_id}|${r.id}`, coverage);
+  }
+  /** reader|conversation|seq → S4 `receiptsFor` results (only queried when `has_receipts` matched, zero extra queries in-site). */
+  const receiptsBySeq = new Map<string, WireReceipt[]>();
+  if (receiptPairs.size > 0) {
+    const { receiptsFor } = await import("../agents/external/waiting.ts");
+    for (const [readerId, convId] of receiptPairs.values()) {
+      const list = await receiptsFor(q, readerId, convId);
+      const convLower = convId.toLowerCase();
+      for (const item of list) {
+        const k = `${readerId}|${convLower}|${item.seq}`;
+        const arr = receiptsBySeq.get(k);
+        const entry: WireReceipt = { agentId: item.agentId, state: item.state, text: item.text };
+        if (arr) arr.push(entry);
+        else receiptsBySeq.set(k, [entry]);
+      }
+    }
+  }
+  // An Agent's reply that carries a picture (pictures in chat, design 2026-12-07 §6): what the picture cost, said in `via` to the owner
+  // of the Agent that drew it alone — read from the picture's record by its attachment, in one more query, only when a message here
+  // carries a picture at all (no message does until the switch has been on: the queries are otherwise the ones they were).
+  const pictured = msgs.flatMap((m) => {
+    const picture = m.kind === "text" && shownToAnyone.has(m.id) ? replyPictureOf(m.body) : null;
+    return picture === null ? [] : [{ id: m.id, attachmentId: picture.id }];
+  });
+  /** message → its picture's original (`{size, type}`; migration 094), for every reader the message is shown to: who may fetch the picture
+   * may fetch it (`GET /api/pictures/:id/original` asks the picture's own rule). Read by the same one query, from the picture's row. */
+  const originalOf = new Map<string, { size: number; type: string }>();
+  if (pictured.length > 0) {
+    const costs = await picturesByAttachment(q, pictured.map((p) => p.attachmentId), { originals: true });
+    for (const p of pictured) {
+      const cost = costs.get(p.attachmentId);
+      if (!cost) continue;
+      if (cost.original) originalOf.set(p.id, cost.original);
+      const key = `${cost.ownerId.toLowerCase()}|${p.id}`;
+      const via = viaFor.get(key);
+      if (via) viaFor.set(key, { ...via, picture: { points: formatPoints(cost.pointsMicro) } });
+    }
   }
   /** reader|message → what the run that posted a social reply could refer to, for the owner of the Agent that sent it. */
   const notesFor = await shownNotesOf(q, shown.rows, new Map(msgs.map((m) => [m.id, m.senderId])));
@@ -672,6 +790,9 @@ export async function toWireForReaders(
       const quotedReport = quoted !== null && isReport(quoted) ? errands.get(quoted.id) : undefined;
       const quote = quoted !== null && isReport(quoted) && quotedReport?.ownerId !== reader ? null : quoted;
       const wire = toWire(m, quote, proposalFor(reader, m), reasoningFor.has(key), viaFor.get(key) ?? null, lookedFor(reader, m, key));
+      // A reply's picture that has its original kept: its size and type, to whoever is shown the reply.
+      const kept = originalOf.get(m.id);
+      if (kept && wire.attachment) wire.attachment = { ...wire.attachment, original: kept };
       if (quote !== null && quotedReport !== undefined && wire.replyTo?.visible === true) {
         // Its words plain: no mention of the quoted report travels with it (a report is stored with none).
         const { mentions: _m, ...marked } = wire.replyTo;
@@ -680,6 +801,8 @@ export async function toWireForReaders(
       // Its sender's alone: what a limit refused of its calls.
       const refused = refusedFor.get(key);
       if (refused) wire.refused = refused;
+      // Its receipt recipient's alone (S8, switch on): waiting/expired 留言 receipts (S4 `receiptsFor`), or `[]` once answered.
+      if (hasReceiptRow.has(key)) wire.receipts = receiptsBySeq.get(`${reader}|${m.conversationId.toLowerCase()}|${m.seq}`) ?? [];
       // The asker's alone (an album's sender): how much of their albums the reply's model looked at, when not all of it.
       const coverage = coverageFor.get(key);
       if (coverage) wire.coverage = coverage;
@@ -720,9 +843,55 @@ export interface MessagePage {
 }
 
 /**
+ * SQL (S8, `listMessages` when `externalWire() !== null` and `before === undefined`): detects whether this membership is a later human
+ * joiner in a group that still has an undisclosed external Agent who joined earlier (`xm.joined_seq < me.joined_seq`). Null for every
+ * in-site group, founding member, non-group, or already-disclosed membership — so zero extra queries run for them.
+ */
+export const LATER_JOINER_DISCLOSE_COLUMN = `, case when exists (select 1 from conversations c where c.id = me.conversation_id and c.type = 'group') and exists (select 1 from principals p where p.id = me.principal_id and p.kind = 'human') and not exists (select 1 from external_member_disclosures d where d.membership_id = me.id) and exists (select 1 from memberships xm join agents xa on xa.principal_id = xm.principal_id and xa.producer = 'external' where xm.conversation_id = me.conversation_id and xm.left_seq is null and xm.joined_seq < me.joined_seq) then jsonb_build_object('id', me.id, 'joinedSeq', me.joined_seq) end as disclose`;
+
+/**
+ * Claims and builds the one-time first-open `external_processor` disclosure wire messages for a later-joining membership in
+ * `conversationId` (§3.5, S8). Atomic via `external_member_disclosures`: concurrent first opens deliver it exactly once. Skips any
+ * Agent whose real `external_processor` notice is already on `existing`.
+ */
+async function claimLaterJoinerDisclosures(
+  q: Queryable,
+  conversationId: string,
+  membershipId: string,
+  joinedSeq: number,
+  existing: readonly WireMessage[],
+): Promise<WireMessage[]> {
+  const claimed = await q.query("insert into external_member_disclosures (membership_id) values ($1) on conflict (membership_id) do nothing returning membership_id", [membershipId]);
+  if (claimed.rowCount === 0) return [];
+  const already = new Set(existing.filter((m) => m.system?.event === "external_processor" && typeof m.system.agentId === "string").map((m) => String(m.system!.agentId)));
+  const due = (await laterJoinerDisclosures(q, conversationId, joinedSeq)).filter((d) => !already.has(d.agentId));
+  if (due.length === 0) return [];
+  const now = new Date().toISOString();
+  const used = new Set<number>();
+  return due.map((d) => {
+    // Each Agent's own join notice lay at `d.joinedSeq + 1 <= joinedSeq`, strictly below every real message visible to this membership.
+    let seq = d.joinedSeq + 1;
+    while (used.has(seq)) seq -= 1;
+    used.add(seq);
+    return {
+      conversationId,
+      seq,
+      senderId: null,
+      kind: "system" as const,
+      text: d.text,
+      system: { event: "external_processor", actorId: d.agentId, agentId: d.agentId, external: d.external },
+      createdAt: now,
+    };
+  });
+}
+
+/**
  * Up to `limit` visible messages with seq < `before`, newest page first. Null when not a current member.
  * Membership and messages come from one statement; rendering re-checks visibility, so a concurrent
  * removal can only hide messages, never reveal them.
+ * External Agents (S8, switch on): on the first page (`before === undefined`) of a later human joiner's group membership, delivers the
+ * one-time `external_processor` disclosure for every current external Agent who joined before them (`claimLaterJoinerDisclosures`), even
+ * when 50+ newer messages have pushed their `member_joined` off the page.
  */
 export async function listMessages(
   q: Queryable,
@@ -732,8 +901,9 @@ export async function listMessages(
   config: ReadConfig,
   built?: Built,
 ): Promise<MessagePage | null> {
-  const { rows } = await q.query<MessageRow | { [K in keyof MessageRow]: null }>(
-    `select ${MESSAGE_COLUMNS}
+  const checkDisclose = externalWire() !== null && before === undefined;
+  const { rows } = await q.query<(MessageRow | { [K in keyof MessageRow]: null }) & { disclose?: { id: string; joinedSeq: number } | null }>(
+    `select ${MESSAGE_COLUMNS}${checkDisclose ? LATER_JOINER_DISCLOSE_COLUMN : ""}
        from memberships me
        left join lateral (
          select m.* from messages m ${VISIBLE_JOIN}
@@ -747,7 +917,10 @@ export async function listMessages(
   if (rows.length === 0) return null; // not a current member
   const found = rows.filter((r): r is MessageRow => r.id !== null);
   const page = found.slice(0, limit).reverse().map(toStored);
-  const messages = await toWireFor(q, readerId, page, config, built);
+  const rendered = await toWireFor(q, readerId, page, config, built);
+  const disclose = checkDisclose ? rows[0]?.disclose ?? null : null;
+  const firstOpen = disclose ? await claimLaterJoinerDisclosures(q, conversationId, disclose.id, disclose.joinedSeq, rendered) : [];
+  const messages = firstOpen.length === 0 ? rendered : [...firstOpen, ...rendered];
   return {
     messages,
     nextBefore: found.length > limit ? page[0]!.seq : null,

@@ -48,8 +48,8 @@ async function watchStream(page) {
     const list = document.querySelector('[data-testid="message-list"]');
     new MutationObserver(() => {
       const bubble = list.querySelector("li.streaming .bubble");
-      // (正在回复… shows until the first piece arrives.)
-      const text = bubble && !bubble.querySelector(".dots") ? bubble.textContent : "";
+      // (正在回复… — the status line, or the dots alone — shows until the first piece arrives.)
+      const text = bubble && !bubble.querySelector(".dots, .typing-status") ? bubble.textContent : "";
       const seen = window.__streamSeen;
       if (text && seen[seen.length - 1] !== text) {
         seen.push(text);

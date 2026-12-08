@@ -1,5 +1,6 @@
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
+import { TIME_ZONE_HEADER } from "../src/accounts/zone.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
@@ -77,14 +78,20 @@ const say = async (who: Actor, conv: string, text: string) => {
   const sent = await api(app, who, "POST", `/api/conversations/${conv}/messages`, { text, clientTxn: `ebr${++txn}` });
   if (sent.status !== 201) throw new Error(`say: ${sent.status}`);
 };
+/**
+ * The owners' zone, which their client says (task TZ): a replay's dates are the person's the reply answers — here the owner's — never the
+ * accounting day's (this file's SITE_TIMEZONE is Shanghai). Los Angeles is a calendar day behind Shanghai for most of each day.
+ */
+const OWNER_ZONE = "America/Los_Angeles";
 async function owned(name: string) {
   const owner = await signUp(app, name);
+  expect((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: owner.cookie, [TIME_ZONE_HEADER]: OWNER_ZONE } })).statusCode).toBe(200);
   const agent = await mustCreateAgent(app, owner, { handle: `${name}_bot`, name: "小助手", model: PAID, persona: "简短地回答。" });
   await grant(db, owner.id, 50_000_000n);
   return { owner, agent, own: agent.conversationId as string };
 }
 const handle = async (id: string) => (await db.query<{ h: string }>(`select ${handleOf("p")} as h from principals p where id = $1`, [id])).rows[0]!.h;
-const today = () => siteDateTime(new Date(), app.deps.config.siteTimezone).date;
+const today = () => siteDateTime(new Date(), OWNER_ZONE).date;
 
 /** The thread settled with X's reports (the final, then late ones); a canary, an address and a call in S. */
 async function settleWith(e: SeededErrand, reports: string[]) {

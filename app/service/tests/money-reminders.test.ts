@@ -424,9 +424,9 @@ describe("reminders of the day's free allowance and of the balance", () => {
       await deliverReminder(db, app.deps.config, id);
       expect([zone, await whispersIn(owner, ann.conversationId)]).toEqual([zone, [`额度用完了，${resetText(zone)} 恢复。`]]);
     }
-    // Shanghai's midnight is 01:00 in Tokyo and 08:00 the day before in Los Angeles (winter).
+    // Shanghai's midnight is 01:00 in Tokyo and, the day before, 08:00 in Los Angeles in winter (09:00 under daylight saving time).
     expect(resetText("Asia/Tokyo")).toMatch(/ 01:00$/);
-    expect(resetText("America/Los_Angeles")).toMatch(/ 08:00$/);
+    expect(resetText("America/Los_Angeles")).toMatch(/ 0[89]:00$/);
   });
 
   it("the sweep delivers what is due oldest first, and reminders recorded together in the order they were recorded: ids as numbers, 10 after 9, not as text", async () => {

@@ -11,7 +11,7 @@ import { ME } from "./identities.js";
 import { cleanWithMentions } from "./mentions.js";
 import { isErrandClosed, withReplyOf } from "./personErrand.js";
 import { reportedOf } from "./reported.js";
-import { agentErrorText, commonErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
+import { agentErrorText, commonErrorText, isInterface, otherInterfaces, profileErrorText, providerErrorText, redrawErrorText, replyErrorText, whisperErrorText } from "./errorTexts.js";
 import { attachmentsPerMessage } from "./sync.js";
 import { heldAlbumTwin } from "./viewmodel.js";
 import { ALBUMS_OFF_REFILL_TEXT, ignoredText, retryHopeless } from "./uploadErrors.js";
@@ -32,8 +32,12 @@ import {
   stagedOf,
   unstageItem,
   applyAgent,
+  applyAgentLook,
   applyAgents,
+  applyExternal,
   applyGone,
+  applyLooks,
+  searchedEntries,
   applyGroupRun,
   applyModels,
   applyMyHandle,
@@ -1370,8 +1374,33 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     },
   });
 
+  let agentsVersion = 0;
   const agentActions = {
-    loadAgents: () => attempt(() => api.listAgents(), { after: (res) => setModel(applyAgents(getModel(), res?.agents)), text: commonErrorText }),
+    loadAgents: () => {
+      const version = ++agentsVersion;
+      return attempt(() => api.listAgents(), {
+        after: (res) => {
+          if (version === agentsVersion) setModel(applyAgents(getModel(), res?.agents));
+        },
+        text: commonErrorText,
+      });
+    },
+    /**
+     * An external Agent's connection changed, as a route's answer confirmed it (`patch`: what changed of its `external` — 断开, 重新连接,
+     * 定时处理, 门铃): held at once in its record, the only place its connection state is kept, then the records read again (here, so it
+     * runs whatever page asked it). → loadAgents' result.
+     */
+    confirmExternal: (agentId, patch) => {
+      agentsVersion += 1;
+      setModel(applyExternal(getModel(), agentId, patch));
+      return agentActions.loadAgents();
+    },
+    /** A newly connected external Agent: held in the store at once, then the records read again (even if the connect page unmounted). */
+    confirmExternalAgent: (agent) => {
+      agentsVersion += 1;
+      setModel(applyAgent(getModel(), agent));
+      return agentActions.loadAgents();
+    },
     /**
      * body: {handle, name, intro?, field?, persona?, replyMode?, groupMentions?, reasoning?, model?} → value: the Agent. Its
      * conversation follows by sync; its greeting's run (`greeting`, when one was queued) is held for it (`noteGreeting`), so the
@@ -1410,6 +1439,34 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       attempt(() => api.uploadAgentAvatar(agentId, file), agentWrite("avatar", agentId, () => setModel(bumpAvatar(getModel(), 0, agentId)))),
     /** body: {name, intro?, field?, model} → value: {persona}, for the persona box (nothing is stored). */
     draftPersona: (body) => attempt(() => api.draftPersona(body), { text: agentText("draft") }),
+    /**
+     * The Agent's new look (形象, design 2026-12-07 §3): the picture as the page made it (`shrinkLook`), its sending told to
+     * `onProgress(fraction)` → value: the look; the Agent's record and its look's revision follow at once (the pushes say the same).
+     */
+    uploadAgentLook: (agentId, file, onProgress) =>
+      attempt(() => api.putAgentLook(agentId, file, { onProgress }), {
+        ...agentWrite("look", agentId, (look) => setModel(applyAgentLook(getModel(), agentId, look))),
+        map: (answer) => answer?.look ?? null,
+      }),
+    /**
+     * Takes the look shown (`revision`) away (its files and its description go at once) → value: what the record's look is now (null, or a
+     * takedown's hold). Replaced elsewhere since: 409 look_changed, nothing taken away, and the Agent read again (the new picture shown).
+     */
+    removeAgentLook: (agentId, revision) =>
+      attempt(() => api.deleteAgentLook(agentId, revision), {
+        ...agentWrite("lookRemove", agentId, (look) => setModel(applyAgentLook(getModel(), agentId, look))),
+        map: (answer) => answer?.look ?? null,
+      }),
+    /**
+     * 看图重写 → value: the new description (nothing is stored: the form saves it). A refusal's `error.reason` says why (no_look | no_model
+     * | no_budget); the Agent is fetched again then, so its look's state is the service's.
+     */
+    draftAgentLook: (agentId) =>
+      attempt(() => api.draftAgentLook(agentId), {
+        map: (answer) => (typeof answer?.description === "string" ? answer.description : null),
+        text: agentText("lookDraft"),
+        onFail: staleAgent(agentId),
+      }),
     /** edits: optional {persona?, intro?, field?}. On success the Agent is kept and the card reads confirmed. */
     confirmProposal: (agentId, proposalId, edits) =>
       attempt(
@@ -1530,7 +1587,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
       }
       const keep = (run) =>
         setModel(agentId ? applyGroupRun(getModel(), conversationId, agentId, { run }, { ordered: true }) : applyRun(getModel(), conversationId, run, { ordered: true }));
-      return attempt(() => api.retryRun(conversationId, failed), {
+      // (The Agent is named where the line names one: an external Agent's failure in a social conversation is found only by it — EI-8.)
+      return attempt(() => (agentId ? api.retryRun(conversationId, failed, agentId) : api.retryRun(conversationId, failed)), {
         after: (res) => {
           // In order: nothing of this reply's runs happened between the failed run and its retry.
           if ((heldRun(conversationId, agentId)?.id ?? null) === failed && res?.run) keep(res.run);
@@ -1543,6 +1601,23 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
           }
           staleReply(conversationId, agentId)(error);
         },
+      });
+    },
+    /**
+     * 重新生成 on the failed picture card of my Agent's reply `seq` (in a group: my Agent `agentId`'s): a new reply that draws that message's
+     * picture again; its run, which says what it redraws, is held at once — while the run held is still the one held at the press (as
+     * `retryRun`: a run pushed meanwhile is newer than the answer). Refused, why — the Agent by its `name` (the page's).
+     */
+    redrawPicture: (conversationId, seq, { agentId = null, name } = {}) => {
+      const pressedOn = heldRun(conversationId, agentId)?.id ?? null;
+      const keep = (run) =>
+        setModel(agentId ? applyGroupRun(getModel(), conversationId, agentId, { run }, { ordered: true }) : applyRun(getModel(), conversationId, run, { ordered: true }));
+      return attempt(() => api.redrawPicture(conversationId, seq), {
+        after: (res) => {
+          if ((heldRun(conversationId, agentId)?.id ?? null) === pressedOn && res?.run) keep(res.run);
+        },
+        refetch: () => request(agentId ? { groupRuns: conversationId } : { run: conversationId }),
+        text: (error) => redrawErrorText(error, name ?? "这个 Agent"),
       });
     },
     /**
@@ -1671,8 +1746,29 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
           else if (error.code === "stale_whisper") void refreshWhisper(conversationId, whisperId);
         },
       }),
-    /** The site's models again (Settings and the Agent form open). */
-    loadModels: () => attempt(() => api.getModels(), { after: (res) => setModel(applyModels(getModel(), res)), text: commonErrorText }),
+    /**
+     * The site's models again (Settings and the Agent form open) — and whether external Agents are on (`external`, the service's switch:
+     * only `true` is on; absent or anything else is off). Held as `externalAvailable`, which `applyModels` leaves as it is.
+     */
+    loadModels: () =>
+      attempt(() => api.getModels(), {
+        after: (res) =>
+          setModel({
+            ...applyModels(getModel(), res),
+            ...(res && typeof res === "object" ? { externalAvailable: res.external === true, externalOffers: Array.isArray(res.externalOffers) ? res.externalOffers : null } : {}),
+          }),
+        text: commonErrorText,
+      }),
+    /**
+     * Whether the site said external Agents are on, as the last read of its models held it (`externalAvailable`); false before any. (A
+     * reader of the model's own field while the view model does not carry it: the page re-renders on every model change, so it is current.)
+     */
+    externalOn: () => getModel().externalAvailable === true,
+    /**
+     * What the connect card may offer, as the site said it (`externalOffers`: each product with its billings and forms — the service's
+     * `FORMS`, key billing D8); null before any read or from a site that does not say (the card then offers what it always did).
+     */
+    externalOffers: () => getModel().externalOffers ?? null,
   };
 
   const actions = {
@@ -1754,10 +1850,13 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     // Agent social (lane A, lane B): thin on purpose: the route's answer, or its error as it came (a 401 signs out). What a page
     // keeps of it is the page's: nothing is held here, and none is called while the site's switch is off (state.social.enabled).
     listAgentContacts: () => call(() => api.listAgentContacts()),
-    /** Finding people and Agents: my circle by a fragment; `exact: true` also the exact account name (routes.js `searchPrincipals`). */
-    searchPrincipals: (q, options) => call(() => api.searchPrincipals(q, options)),
-    /** An Agent's card by its id (a group's member, a share link): 404 when it is not to be found by me, whatever the reason. */
-    agentCard: (agentId) => call(() => api.agentCard(agentId)),
+    /**
+     * Finding people and Agents: my circle by a fragment; `exact: true` also the exact account name (routes.js `searchPrincipals`). The
+     * looks of the Agents it names are kept (their cards show them).
+     */
+    searchPrincipals: (q, options) => call(() => api.searchPrincipals(q, options), (answer) => setModel(applyLooks(getModel(), searchedEntries(answer)))),
+    /** An Agent's card by its id (a group's member, a share link): 404 when it is not to be found by me, whatever the reason. Its look is kept. */
+    agentCard: (agentId) => call(() => api.agentCard(agentId), (card) => setModel(applyLooks(getModel(), [card]))),
     // (What these change reaches the held `agentContacts` through the `social` fetch they ask for: nothing is kept here.)
     addAgentContact: (agentId) => call(() => api.addAgentContact(agentId), () => request({ social: true, sync: true })),
     approveAgentContact: (agentId, subjectId) => call(() => api.approveAgentContact(agentId, subjectId), () => request({ social: true, sync: true })),
@@ -1779,6 +1878,22 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     getAgentFriends: (agentId) => call(() => friendRoute("getAgentFriends")(agentId)),
     listAgentFriends: () => call(() => friendRoute("listAgentFriends")()),
     reportAgent: (body) => call(() => api.reportAgent(body)),
+    /**
+     * 举报这张形象 (design 2026-12-07 §5): the revision shown, and a note when one was written. Not Agent social's: it is offered whether
+     * the site's switch is on or off.
+     */
+    reportAgentLook: (agentId, revision, note) => call(() => api.reportAgentLook(agentId, { revision, ...(note ? { note } : {}) })),
+    /**
+     * Whether the look an open viewer shows is still mine to see (asked again after a reconnect: the pushes sent while away were missed) →
+     * true, false (replaced, taken away, no longer mine), or null when that cannot be known now. Never throws.
+     */
+    lookStillShown: async (agentId, revision) => {
+      try {
+        return await api.lookStillShown(agentId, revision);
+      } catch {
+        return null;
+      }
+    },
     answerPersonaFact: (agentId, seq, move) => call(() => api.answerPersonaFact(agentId, seq, move)),
     // The people it names (who used my Agents today, whom I stopped) join the model: each is then a person the pages can draw by id,
     // a friend or not (the use page links to their profile, where 停止往来 lives).
@@ -1798,7 +1913,8 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     putOthersLimits: (body) => call(() => api.putOthersLimits(body)),
     seenOthersNotice: () => call(() => api.seenOthersNotice()),
     // Errands (托办, Step 0): thin, as the social ones are. Each route answers 404 until errands are built; nothing calls these yet.
-    withdrawErrand: (errandId) => call(() => api.withdrawErrand(errandId)),
+    // (`holdUntil`: a held supplement's window as shown — the preview its 撤回 is bound to; an opening's 撤回 passes none.)
+    withdrawErrand: (errandId, holdUntil) => call(() => (holdUntil === undefined ? api.withdrawErrand(errandId) : api.withdrawErrand(errandId, holdUntil))),
     endErrand: (errandId) => call(() => api.endErrand(errandId)),
     declineErrand,
     undoDecline,
@@ -1811,11 +1927,11 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     /**
      * 立即发送 on A's held card (`seq` in `conversationId`; `version` the card version it shows): the answer's card (A's card now) is put in
      * place of the copy held at once (`applyMessageUpdate`: never over a newer copy), before the service's re-publish arrives. Resolves
-     * the answer ({ outcome, card }).
+     * the answer ({ outcome, card }). On a held supplement `holdUntil` is its window as shown (the press is bound to it, review #1).
      */
-    sendErrandNow: (conversationId, seq, errandId, version) =>
+    sendErrandNow: (conversationId, seq, errandId, version, holdUntil) =>
       call(
-        () => api.sendErrandNow(errandId, version),
+        () => (holdUntil === undefined ? api.sendErrandNow(errandId, version) : api.sendErrandNow(errandId, version, holdUntil)),
         (res) => {
           if (!res?.card || typeof res.card !== "object") return;
           const model = getModel();

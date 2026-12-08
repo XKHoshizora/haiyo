@@ -19,6 +19,7 @@
 // replies (`GET …/runs`) are loaded when asked (`request({groupRuns})`: the group was opened, or the connection came
 // back while it is open), and on a reconnect for every group holding any — on the same few lanes as the runs above, once
 // at a time per group; one that fails is tried once more, then its replies being written are shown as unknown.
+import { buildTooOld, reloadForBuild } from "../staleBuild.js";
 import * as routes from "../api/routes.js";
 import { openSocket } from "../api/socket.js";
 import {
@@ -41,6 +42,7 @@ import {
   applySocial,
   applySync,
   applyWhisper,
+  applyWaiting,
   clearStreams,
   dropAgent,
   markGroupRunsUnknown,
@@ -48,6 +50,7 @@ import {
   openProposals,
   positionsOf,
   setAvatarVersion,
+  setLookRevision,
   setPeerRead,
   setPrincipalHandle,
   setRead,
@@ -165,6 +168,11 @@ export function start(
     paused: startPaused = false,
     accountId = null,
     onAccountChanged = () => {},
+    // What each connection's site answer is handed to besides the limits below: the build floor (src/staleBuild.js) — a tab older than
+    // the service's `minWebBuild` reloads itself, at load and at every reconnect.
+    onSite = (res) => {
+      if (buildTooOld(res)) reloadForBuild();
+    },
   },
 ) {
   let alive = true;
@@ -287,6 +295,7 @@ export function start(
       if (my !== conn || !alive) return;
       const next = applySite(getModel(), res);
       if (next !== getModel()) setModel(next);
+      onSite(res);
     } catch {
       // (The route needs no session: a failure here is the network's or the service's. It stays 1, as this connection began; the next connection asks.)
     }
@@ -691,8 +700,9 @@ export function start(
         agentNeed.cards.add(event.id);
         return;
       case "principal":
-        // Its avatar or its handle changed (a rename: an owner's also changes their Agents' full handles).
-        setModel(setPrincipalHandle(setAvatarVersion(model, event.id, event.avatarVersion), event.id, event.handle));
+        // Its avatar or its handle changed (a rename: an owner's also changes their Agents' full handles), or an Agent's look (形象): the
+        // revision this reader may see now, 0 for none (an open viewer of it closes).
+        setModel(setLookRevision(setPrincipalHandle(setAvatarVersion(model, event.id, event.avatarVersion), event.id, event.handle), event.id, event.lookRevision));
         return;
       case "run": {
         if (typeof event.conversationId !== "string") return;
@@ -704,8 +714,8 @@ export function start(
           return;
         }
         if (!event.run) return;
-        // (`activity`: what its tool is doing now, while it runs tools; only a kind.)
-        setModel(applyRun(model, event.conversationId, event.run, { since, activity: event.activity }));
+        // (`activity`: what its tool is doing now, while it runs tools; only a kind — and, drawing, how far its vendor says it is.)
+        setModel(applyRun(model, event.conversationId, event.run, { since, activity: event.activity, progress: event.progress }));
         return;
       }
       case "delta":
@@ -714,6 +724,11 @@ export function start(
       case "whisper":
         // A whisper of mine made, answered or expired (one of a conversation not held is left to the sync that brings it).
         setModel(applyWhisper(model, event.whisper));
+        return;
+      case "waiting":
+        // My external Agent's 留言 inbox changed (a 留言 left, expired or handled): counted, its list read again where it is open
+        // (Agents.jsx WaitingList). Nothing of a 留言 comes with it.
+        setModel(applyWaiting(model, event.agentId));
         return;
       default:
         return;

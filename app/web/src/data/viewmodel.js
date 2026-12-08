@@ -1,8 +1,9 @@
 // Model → the state shape the prototype's pages and selectors read (people, agents, convs, order,
 // relations, blocks). The signed-in user appears as the alias id "me"; every other id is the real one.
 // Every avatar URL carries its principal's version (`avatarUrl(id, version)`), so a changed avatar shows at once.
-import { attachmentUrl, avatarUrl, groupAvatarUrl } from "../api/routes.js";
+import { attachmentUrl, avatarUrl, groupAvatarUrl, pictureOriginalUrl } from "../api/routes.js";
 import { isPast } from "./deadline.js";
+import { resetTimeText } from "./errorTexts.js";
 import { ME } from "./identities.js";
 import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
@@ -59,6 +60,10 @@ const timeOf = (iso) => {
 
 /** What a reply that is only a persona proposal reads as wherever its text would be shown (it has none). */
 export const PROPOSAL_ONLY = "[设定提议]";
+/** What a one-line preview says of a picture, and before the words of an Agent's reply that carries one (the service's push says the same). */
+export const PICTURE_LABEL = "[图片]";
+/** `words` as a line names a reply that carries a picture: 「[图片] {words}」, the picture alone 「[图片]」. */
+export const withPictureLabel = (words) => (words ? `${PICTURE_LABEL} ${words}` : PICTURE_LABEL);
 
 function quoteView(replyTo, alias, proposalAt = () => false) {
   if (!replyTo) return null;
@@ -75,6 +80,8 @@ function quoteView(replyTo, alias, proposalAt = () => false) {
     text: replyTo.text || ((replyTo.kind ?? "text") === "text" && proposalAt(replyTo.seq) ? PROPOSAL_ONLY : replyTo.text ?? ""),
     kind: replyTo.kind ?? "text",
     attachmentName: replyTo.attachmentName ?? null,
+    // A quoted reply that carries a picture (a TEXT message the service names a file of): 「[图片]」 goes before its words.
+    ...((replyTo.kind ?? "text") === "text" && typeof replyTo.attachmentName === "string" ? { picture: true } : {}),
     // A quote of an album (2-10 files): how many it has (its `text` is then the caption alone); absent for one file.
     ...(albumCount(replyTo.attachmentCount) ? { attachmentCount: replyTo.attachmentCount } : {}),
     // The quoted message's mentions that lie inside the preview (the wire sends them, to whoever may see the quote), for the one drawn-text function.
@@ -129,6 +136,30 @@ function readFiles(m) {
   if (albumCount(files.length)) return { m: { ...rest, caption }, files };
   if (files.length === 1) return { m: { ...rest, attachment: files[0] }, files: null };
   return { m: { ...rest, kind: "text" }, files: null };
+}
+
+/**
+ * The ONE picture an Agent's TEXT reply carries (pictures in chat, design 2026-12-07 §10: the wire's `attachment` on a `text` message,
+ * an inline still — the service sends it for an Agent's reply alone), as a file's view; null for every other message. With
+ * `original` when the service names one (`originalOf`).
+ */
+const pictureOf = (m) => {
+  if (!(m.kind === "text" && m.attachments === undefined && isFile(m.attachment) && m.attachment.inline)) return null;
+  const original = originalOf(m.attachment);
+  return original ? { ...attachmentView(m.attachment), original } : attachmentView(m.attachment);
+};
+
+/** The types an original may be (the service's wire), and the name it is saved under — the service's own, 图片原图 and its extension. */
+const ORIGINAL_NAMES = { "image/png": "图片原图.png", "image/jpeg": "图片原图.jpg", "image/webp": "图片原图.webp", "image/gif": "图片原图.gif" };
+
+/**
+ * A reply picture's original, as the vendor made it (round 6: the wire's `attachment.original`, `{size, type}`, sent only when one is
+ * kept): `{size, type, url, name}` — where it is downloaded (pictureOriginalUrl) and under what name; null for none or anything else.
+ */
+function originalOf(a) {
+  const o = a.original;
+  if (!o || typeof o !== "object" || !Number.isSafeInteger(o.size) || o.size <= 0 || !Object.hasOwn(ORIGINAL_NAMES, o.type)) return null;
+  return { size: o.size, type: o.type, url: pictureOriginalUrl(a.id), name: ORIGINAL_NAMES[o.type] };
 }
 
 /** An album's files (`readFiles`), else null. */
@@ -205,9 +236,27 @@ export function noticeText(system, fallback, nameOf, where = {}) {
       text = `${n(system.actorId)}创建了群聊「${title}」，并邀请${listed}${more}加入`;
       break;
     }
-    case "member_joined":
+    case "member_joined": {
       text = `${n(system.actorId)}邀请${n(system.principalId)}加入了群聊`;
+      // An external Agent joining: the line naming the company that processes what it reads (§3.5).
+      const company = companyLineOf(system, n);
+      if (company !== null) text = `${text}。${company}`;
       break;
+    }
+    case "social_opened": {
+      // Shown by the conversation's disclosure, not as a notice — but an external Agent's first contact says its company (§3.5).
+      const company = companyLineOf(system, n);
+      if (company === null) return null;
+      text = company;
+      break;
+    }
+    case "external_processor": {
+      // The company changed, or a later joiner's first open (§3.5): the line with the company now.
+      const company = companyLineOf(system, n);
+      if (company === null) return fallback;
+      text = company;
+      break;
+    }
     case "member_left":
       text = `${n(system.principalId)}退出了群聊${system.newCreatorId ? `，${n(system.newCreatorId)}成为新的创建者` : ""}`;
       break;
@@ -381,6 +430,8 @@ const isText = (v) => typeof v === "string" && v.length > 0;
  * points, proactive?: true}`.
  */
 function viaView(via) {
+  // An external Agent's reply (W1 carried K5): who replied — the owner's own product — and what paid, for its owner alone as any `via`.
+  if (via && typeof via === "object" && via.source === "external") return externalViaView(via);
   if (!via || typeof via !== "object" || !VIA_LEVELS.has(via.reasoning) || typeof via.points !== "string") return null;
   const m = via.model;
   let model = null;
@@ -395,7 +446,54 @@ function viaView(via) {
     points: via.points,
     ...(via.proactive === true ? { proactive: true } : {}),
     ...(isCountAbove0(via.webSearches) ? { webSearches: via.webSearches } : {}),
+    // What its picture cost (pictures in chat): the picture's own amount, not in `points`.
+    ...(typeof via.picture?.points === "string" && POINTS_SHOWN.test(via.picture.points) ? { picture: { points: via.picture.points } } : {}),
   };
+}
+
+/** A number of points as the service writes one (`formatPoints`: digits, at most six decimals). */
+const POINTS_SHOWN = /^-?\d{1,12}(\.\d{1,6})?$/;
+
+/**
+ * A picture asked for again (重新生成): of the replies of one Agent that drew for the same owner message (`pictureFor`) and show a card
+ * (its picture, or its failed card), only the latest shows it; an earlier one whose picture did not come is said to have been drawn again
+ * (`pictureRedrawn`: one quiet line in place of its card) — never a second failed card beside the new one. A later reply that drew nothing
+ * (a description held back, points short: no card) leaves the card as it was, still to be pressed — the service's rule for a press
+ * (agents/runs.ts `redrawPicture`: a later reply WITH a card leaves nothing to redraw). In place, on the views of `messages` (fresh
+ * objects); returns them.
+ */
+function latestAttempts(messages) {
+  const latest = new Map();
+  for (const m of messages) if (m.pictureFor !== undefined && (m.picture || m.pictureFailed)) latest.set(`${m.from}:${m.pictureFor}`, m);
+  for (const m of messages) {
+    if (!m.pictureFailed || m.pictureFor === undefined || latest.get(`${m.from}:${m.pictureFor}`) === m) continue;
+    delete m.pictureFailed;
+    delete m.pictureRetry;
+    m.pictureRedrawn = true;
+  }
+  return messages;
+}
+
+/** The owner message a reply that drew was for (`pictureFor`), when it says one that can be: else null. */
+const drewFor = (m) => (Number.isSafeInteger(m.pictureFor) && m.pictureFor > 0 ? m.pictureFor : null);
+
+/**
+ * The owner's ONE quiet line under a reply whose picture was not made (`pictureNote`, sent to the Agent's owner alone; pictures in
+ * chat, design 2026-12-07 §3): the fact only — 没发出：含锁起来的笔记 · 约 6 点：今日免费剩 x、余额 y，{when}重置 · 服务商拒绝（{类别}） ·
+ * 画图暂时不可用. Null for anything that is not one of them — and for `not_made`, which the reply's failed card says itself (没画成:
+ * `pictureFailed`, ui/PictureWait.jsx), never twice. `timeZone` is for tests (the page uses the browser's).
+ */
+export function pictureNoteLine(note, now = Date.now(), timeZone) {
+  if (!note || typeof note !== "object") return null;
+  if (note.status === "vault") return "没发出：含锁起来的笔记";
+  if (note.status === "unavailable") return "画图暂时不可用";
+  if (note.status === "refused") return typeof note.category === "string" && note.category !== "" ? `服务商拒绝（${note.category}）` : "服务商拒绝";
+  if (note.status === "no_points") {
+    if (![note.quote, note.freeLeft, note.balance].every((v) => typeof v === "string" && POINTS_SHOWN.test(v))) return null;
+    const when = resetTimeText(note.resetsAt, now, timeZone);
+    return `约 ${note.quote} 点：今日免费剩 ${note.freeLeft}、余额 ${note.balance}${when ? `，${when}重置` : ""}`;
+  }
+  return null;
 }
 
 const LOOKUP_KINDS = ["search", "file", "time", "web"];
@@ -716,11 +814,21 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   };
   // What a reply's model looked at of the files of my messages (`coverage`: the service sends it to the asker alone, §6.4): the ONE
   // quiet line under it (pages/Messages.jsx draws it under an Agent's reply). No key on any other message, so an old view is unchanged.
+  // What a picture that was not made came to (`pictureNote`: the service sends it to the Agent's owner alone): the fact, for the one
+  // quiet line under the reply (pages/Messages.jsx). No key on any other message.
+  if (m.kind === "text" && m.pictureNote !== undefined && keepsOwners(m.senderId)) {
+    const line = pictureNoteLine(m.pictureNote, now);
+    if (line !== null) view.pictureNote = { line, usage: m.pictureNote.status === "no_points" };
+  }
   if (m.kind === "text" && m.coverage !== undefined) {
     const line = coverageLine(m.coverage);
     if (line !== null) view.coverage = line;
   }
   view.webCites = m.kind === "text" ? webCitesView(m.webCites, view.webSources, m.text ?? "") : [];
+  // The 留言 receipts of its calls to external Agents (§2.5: one neutral line; its expiry), the service's own lines, each `{key, text}` (drawn
+  // after the refusal lines); no key at all when there are none (an in-site message's view is as it was).
+  const receipts = receiptLines(m.receipts);
+  if (receipts.length > 0) view.receipts = receipts;
   if (hidden) view.hidden = true;
   // An errand's report (托办): an Agent's message the service marks `report: true`, to its owner alone, with `errand: {id, conversationId}`
   // (the errand and its thread S; app/service/README.md "Errand fields elsewhere", messages/model.ts `wireMessageSchema`, frozen). It is
@@ -756,6 +864,21 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   // An Agent's acknowledgement: shown as any message, but never the chat list's preview (state/selectors.js).
   if (m.ack === true) view.ack = true;
   if (kind === "image") view.src = attachment.url;
+  // An Agent's reply that carries a picture: still a `text` message, with `picture` (pages/Messages.jsx draws it inside the reply, over
+  // its words; ui/ImageViewer.jsx steps through it). Never in an errand's thread, where the other side's words are drawn inert. No key on
+  // any other message, so an old view is unchanged.
+  const picture = view.relayed || view.report ? null : pictureOf(m);
+  if (picture) view.picture = picture;
+  // An Agent's reply whose picture was set out to be drawn and did not come (`pictureFailed`, sent to every reader): its failed card,
+  // where the picture would have been. Never beside a picture, never in an errand's thread. Its owner may ask for it again
+  // (`pictureRetry`: 重新生成) after a picture not made or a drawing service that failed — never after a refusal; and only on a reply
+  // that says which message it drew for (`pictureFor`): one stored before replies said so could not be asked for again.
+  else if (m.kind === "text" && m.pictureFailed === true && !view.relayed && !view.report) {
+    view.pictureFailed = true;
+    if (keepsOwners(m.senderId) && drewFor(m) !== null && (m.pictureNote?.status === "not_made" || m.pictureNote?.status === "unavailable")) view.pictureRetry = true;
+  }
+  // The owner message a reply that drew was for (`pictureFor`, every reader): which replies are attempts at the same picture.
+  if (m.kind === "text" && drewFor(m) !== null) view.pictureFor = drewFor(m);
   return view;
 }
 
@@ -803,28 +926,41 @@ function albumView(m, files, { alias, meId, pair, peerReadSeq, now, nameOf, prop
   return view;
 }
 
-/** Whether a run is queued or running. */
-const runActive = (status) => status === "queued" || status === "running";
+/**
+ * Whether a run shows as a reply being written: queued or running — an external Agent's (`external`) only once it is running, accepted
+ * or claimed (§2.5: a queued one may wait for the owner's computer or an offer for minutes).
+ */
+export const runActive = (status, external = false) => (external ? status === "running" : status === "queued" || status === "running");
 /** How a reply in a group ended that its owner is told of, though it did not fail: halted, or its Agent taken out. */
 const ENDED_IN_GROUP = new Set(["halted", "agent_removed"]);
 
 /**
  * One row of a group's Agent replies (model.js `groupRuns`), or null when there is nothing to show:
- * - `replying`: being written (its owner gets `run`, to stop it), and `activity` while its tool runs (what it looks at);
+ * - `replying`: being written (its owner gets `run`, to stop it), and `activity` while its tool runs (what it looks at); a reply
+ *   that draws also `reply: {key, since}` — what its picture's waiting box is kept by, and where the reply began (AgentChatBits);
  * - `status`: my Agent's reply failed, was halted, or its Agent was taken out — the status line, with `run`;
  * - `unavailable`: someone else's Agent could not reply (no reason is known, nor shown).
  */
-function groupRunRow(agentId, slot, offersAt) {
+function groupRunRow(conversationId, agentId, slot, offersAt, agent = null) {
   // A reply being written that runs a tool now: what kind of thing it looks at (its status line); no key otherwise.
-  const activity = slot.activity ? { activity: slot.activity } : {};
+  const activity = slot.activity ? { activity: slot.activity, ...(slot.progress !== undefined ? { progress: slot.progress } : {}) } : {};
   if ("run" in slot) {
     const run = offerAsOf(slot.run, offersAt);
     if (!run) return null;
-    if (runActive(run.status)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity };
+    const external = Boolean(agent?.external);
+    // My external Agent's owner line (§2.5, §8.3): on its row while running (`line`), or alone while queued and my computer is offline
+    // (`external`); an in-site row gets no key.
+    const line = external && !slot.posted && !slot.unknown ? externalRunLine(agent, { ...run, posted: false }) : null;
+    // A reply that draws (`drew`, model.js): what the page keeps its picture's waiting box by — its run, and where it began.
+    const reply = slot.drew ? { reply: { key: run.id, since: typeof slot.since === "number" ? slot.since : null } } : {};
+    if (runActive(run.status, external)) return slot.posted || slot.unknown ? null : { agentId, mine: true, kind: "replying", run, ...activity, ...reply, ...(line ? { line } : {}) };
     if (run.status === "failed" || (run.status === "cancelled" && ENDED_IN_GROUP.has(run.error))) return { agentId, mine: true, kind: "status", run };
+    if (line) return { agentId, mine: true, kind: "external", run, line };
     return null;
   }
-  if (slot.state === "replying") return slot.posted || slot.unknown ? null : { agentId, mine: false, kind: "replying", ...activity };
+  // (Someone else's: no run id is ever sent — the conversation, the Agent and where its drawing was first seen stand for it.)
+  const reply = slot.drew && typeof slot.replyFrom === "number" ? { reply: { key: `${conversationId}:${agentId}:${slot.replyFrom}`, since: slot.replyFrom } } : {};
+  if (slot.state === "replying") return slot.posted || slot.unknown ? null : { agentId, mine: false, kind: "replying", ...activity, ...reply };
   if (slot.state === "unavailable") return { agentId, mine: false, kind: "unavailable" };
   return null;
 }
@@ -853,12 +989,12 @@ export function deadlinesOf(model) {
   return out.filter((ms) => Number.isFinite(ms));
 }
 
-/** A group's rows, one per Agent with something to show, in the group's member order (then by id). */
-function groupRunRows(conv, slots, offersAt) {
+/** A group's rows, one per Agent with something to show, in the group's member order (then by id). `agentOf(id)`: the Agent's view, if any. */
+function groupRunRows(conv, slots, offersAt, agentOf) {
   const at = new Map(conv.members.map((m, i) => [m.id, i]));
   const place = (id) => at.get(id) ?? Number.MAX_SAFE_INTEGER;
   return Object.entries(slots ?? {})
-    .map(([agentId, slot]) => groupRunRow(agentId, slot, offersAt))
+    .map(([agentId, slot]) => groupRunRow(conv.id, agentId, slot, offersAt, agentOf(agentId)))
     .filter(Boolean)
     .sort((a, b) => place(a.agentId) - place(b.agentId) || (a.agentId < b.agentId ? -1 : 1));
 }
@@ -944,6 +1080,8 @@ function pendingBaseView(p, { held, alias, now }) {
           text: quoted.text ?? "",
           kind: quoted.kind === "file" ? "file" : "text",
           attachmentName: quotedAlbum ? quotedAlbum[0].name : quoted.attachment?.name ?? null,
+          // A quoted Agent reply that carries a picture (`pictureOf`): 「[图片]」 before its words, as the service's quote of it says once sent.
+          ...(pictureOf(quoted) ? { picture: true } : {}),
           // An album's: how many files, and its caption's mentions, so the quote reads as its bubble does (@name). A legacy message's
           // quote carries neither and reads exactly as before albums (its words as typed).
           ...(quotedAlbum
@@ -1017,6 +1155,239 @@ function personView(p, version) {
   };
 }
 
+// ───────── External Agents (design 2026-12-01 revision 4, §2.5, §3.5, §8.3, §8.4; task W2)
+//
+// An external Agent is an ordinary Agent whose replies its owner's own product produces. Everywhere it appears it carries the mark
+// 「外接 · {产品}」 — from the owner's record (`GET /api/agents`, agents/routes.ts `toView`'s `external`) or, for anyone else, from its public
+// profile (a principal's `external {product}`, messages/principals.ts `agentProfile`). An in-site Agent's view gets no key at all.
+
+/** The products of §9 by the service's ids (agents/external/kind.ts `PRODUCTS`), as people read them. */
+export const EXTERNAL_PRODUCTS = Object.freeze({
+  claude_code: "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+  deepseek_harness: "DeepSeek Harness",
+  hermes: "Hermes Agent",
+  dots: "dots",
+  grok: "Grok Bot",
+  muse: "Muse",
+});
+
+/** A product's name (`EXTERNAL_PRODUCTS`); one this client does not know yet by its id; null for anything that is no id. */
+export const productLabel = (id) => (typeof id === "string" && id !== "" ? (Object.hasOwn(EXTERNAL_PRODUCTS, id) ? EXTERNAL_PRODUCTS[id] : id) : null);
+
+/** The lines of the design that the web says (§3.5, §8.2, §8.3, §4.7), verbatim. System wording, in no Agent's voice. */
+export const EXTERNAL_COPY = Object.freeze({
+  /** Everywhere the Agent appears (§3.5). */
+  mark: (product) => `外接 · ${product}`,
+  /** The company line (§3.5, §8.3): join, first contact, errand notice, later joiners, a changed processor. */
+  company: (agent, product, company) => `${agent} 是外接的 ${product}，${agent} 读到的内容会交给 ${company ?? EXTERNAL_COPY.someCompany(product)} 处理和保存。`,
+  /** `{公司}` when the self-check could not read the processor (§3.5; the design's 「它所用的」 said without 「它」 — review #32). */
+  someCompany: (product) => `${product} 背后的公司和模型服务商`,
+  /** The card (§3.5). */
+  repliedBy: (owner, product) => `由 ${owner} 自己的 ${product} 回复`,
+  /** The owner, once their run was accepted (§2.5). */
+  handedOver: (product) => `已交给 ${product}，可能要几分钟`,
+  /** The owner, their own message while the computer is offline (§8.3). */
+  offline: (agent) => `你的电脑现在不在线，${agent} 上线后会接着回复。`,
+  /** The 连接 card of a local Agent not online (§4.7). */
+  asleep: (agent) => `电脑睡眠或关机时，${agent} 不在线。`,
+  /** The self-check read a subscription where a key was declared (§8.2). */
+  billingMismatch: (product, agent) => `检测到 ${product} 正在用订阅登录，别人找 ${agent} 会先给你留言，直到改用 key。`,
+  /**
+   * §4.5's 仅主人 line, for the Agent's page, the connect card and each 留言 (§8.3), Agent `agent` by its name where the design and the
+   * service's `WAITING_COPY.ownerOnly` say 「它」 (review #32): the 留言 list says this one wherever the service sends its `formLine`.
+   */
+  ownerOnly: (agent) => `暂时只回复主人：还没能确认 ${agent} 不会读到你电脑上的私人设置。`,
+  /** A completed reply's owner-only line (W1 carried K5; the design has no exact text: for the owner's review). */
+  via: (product) => `由你自己的 ${product} 回复`,
+  /** What paid it, after `via` (the same words as for review). */
+  viaBilling: Object.freeze({ subscription: "用你的订阅", key: "用你的 key", vendor: null }),
+  /**
+   * Why a reply failed (§2.1's codes, §2.4's outcomes), the owner's line (W1 carried K5; the design gives no exact text: for the owner's
+   * review). 重试 is offered by the run's `retryable`, as for any reply, and `retry` is said after these only where it is (`retrySaid`; fix
+   * round 1, finding 12).
+   */
+  failed: Object.freeze({
+    agent_offline: (agent) => `你的电脑一直不在线，${agent} 这次没有回复。`,
+    agent_no_answer: (_agent, product) => `${product} 没有在时限内回复。`,
+    agent_lost: (agent, product) => `和 ${product} 的连接断了，不知道 ${agent} 回完没有，这次没有回复。`,
+    agent_error: (_agent, product) => `${product} 出错了，这次没有回复。`,
+    agent_config: (_agent, product) => `${product} 的设置有问题，这次没有回复。请检查电脑上的 ${product}。`,
+    // What the site could not hand over at all (the hub's refusals of an envelope, wiring §2 "Hub adapters"): said with what to do next.
+    too_large: (agent, product) => `这次要交给 ${product} 的内容太大了，${agent} 没有回复。少发几个文件，或者分几次发。`,
+    asked_unseen: (agent) => `${agent} 没能读到你刚才那条消息，这次没有回复。`,
+    owner_words: (agent) => `${agent} 只读你自己写的内容，这里的对话读不到，所以没有回复。`,
+    // Key billing (docs/design/2026-12-08-external-key-billing.md D5, D6): the owner's own API key refused; a cap the key launch was given.
+    key_refused: (agent) => `Anthropic 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），${agent} 这次没有回复。`,
+    max_turns: (agent) => `${agent} 这次要查的东西太多，停下了，没有回复。`,
+    budget_spent: (agent) => `今天别人能花你的额度用完了，${agent} 这次停下了，什么也没有发出去。`,
+  }),
+  /** After a failure of `retrySaid`, where 重试 is offered. */
+  retry: "可以重试。",
+  /** The failures after which `retry` is said (a setting to fix is said instead for `agent_config`). */
+  retrySaid: Object.freeze(new Set(["agent_offline", "agent_no_answer", "agent_lost", "agent_error", "asked_unseen"])),
+});
+
+const EXTERNAL_FAMILIES = new Set(["local", "hosted"]);
+const EXTERNAL_ROUTES = new Set(["cli", "acp", "plugin", "mcp", "pap"]);
+const EXTERNAL_FORMS = new Set(["full", "owner_only", "unconfined"]);
+const EXTERNAL_BILLINGS = new Set(["subscription", "key", "vendor"]);
+const EXTERNAL_SEEN = new Set(["subscription", "key", "unknown"]);
+
+/**
+ * An Agent's `external` as the service sends it, or null when it is not external (no object, no product): `{product, productLabel, mark}`
+ * and, from the owner's record only, each of `family`, `route`, `form`, `formWhy`, `billing`, `billingSeen`, `bound`, `online`, `checkFailed`, `keyRefused`, `processor`
+ * (null: unreadable), `version`, `machine`, `schedule`, `doorbell` (set or not), `doorbellRotatedAt` that has its shape — anything else is left out, never defaulted.
+ */
+export function externalView(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const label = productLabel(raw.product);
+  if (label === null) return null;
+  const out = { product: raw.product, productLabel: label, mark: EXTERNAL_COPY.mark(label) };
+  const keep = (key, ok) => {
+    if (Object.hasOwn(raw, key) && ok(raw[key])) out[key] = raw[key];
+  };
+  keep("family", (v) => EXTERNAL_FAMILIES.has(v));
+  keep("route", (v) => EXTERNAL_ROUTES.has(v));
+  keep("form", (v) => EXTERNAL_FORMS.has(v));
+  keep("formWhy", (v) => typeof v === "string" && v !== "");
+  keep("billing", (v) => EXTERNAL_BILLINGS.has(v));
+  keep("billingSeen", (v) => EXTERNAL_SEEN.has(v));
+  keep("bound", (v) => typeof v === "boolean");
+  keep("online", (v) => typeof v === "boolean");
+  // Its computer's self-check of the product did not pass (wiring §3, `self_check_failed`; review #31): it cannot reply though bound and
+  // online. ⚠ The service's contract has no such field yet — this is the name the web reads.
+  keep("checkFailed", (v) => typeof v === "boolean");
+  // Anthropic did not accept the key its computer's window holds (key billing D6): strangers' calls wait as 留言 until a run answers.
+  keep("keyRefused", (v) => typeof v === "boolean");
+  keep("processor", (v) => v === null || (typeof v === "string" && v !== ""));
+  keep("version", (v) => typeof v === "string" && v !== "");
+  keep("machine", (v) => typeof v === "string" && v !== "");
+  keep("schedule", (v) => Array.isArray(v) && v.every((t) => typeof t === "string" && /^\d{2}:\d{2}$/.test(t)));
+  // A hosted doorbell (§5.1, Grok): whether one is set and when it was last changed — never the key (W1 carried K8).
+  keep("doorbell", (v) => typeof v === "boolean");
+  keep("doorbellRotatedAt", (v) => typeof v === "string" && v !== "");
+  return out;
+}
+
+/** `{external}` for a view when `raw` is an external Agent's, else nothing (an in-site Agent's view is as it was). */
+const externalKey = (raw) => {
+  const external = externalView(raw);
+  return external ? { external } : {};
+};
+
+/**
+ * An external reply's `via` (`{source: "external", product, billing}`, the owner-only field of messages/read.ts, S8): `{external: {product,
+ * productLabel, billing?}}`, `billing` only when it has its shape; null without a product.
+ */
+function externalViaView(via) {
+  const label = productLabel(via.product);
+  if (label === null) return null;
+  return { external: { product: via.product, productLabel: label, ...(EXTERNAL_BILLINGS.has(via.billing) ? { billing: via.billing } : {}) } };
+}
+
+/**
+ * Why my external Agent's reply failed (§2.1's codes, §2.4), in its own words — the site's model words would be false for it —, or null
+ * for an Agent that is not external, a run that did not fail, or a code of the site's (its words stay `runFailureText`'s).
+ */
+export function externalFailureText(agent, run, conv = null) {
+  const x = agent?.external;
+  if (!x || run?.status !== "failed" || !Object.hasOwn(EXTERNAL_COPY.failed, run.error ?? "")) return null;
+  return externalFailureLine(run.error, agent.name, x.productLabel, retryOffered(conv, agent, run));
+}
+
+/**
+ * Whether 重试 is offered for `agent`'s failed `run` in `conv`: as the run says (`retryable`) — except an EXTERNAL Agent's run in an
+ * errand's thread S (`conv.errand`; the errands page D4, fix wave W7): the errand's engine queues a lost turn or report once more by
+ * itself, and the owner's 重试 there only ever answers busy or nothing to retry. (The wire does not say whether a run of S is a turn or a
+ * report; neither needs the owner's 重试.) Everywhere else, and for an in-site Agent, unchanged.
+ */
+export function retryOffered(conv, agent, run) {
+  if (run?.retryable !== true) return false;
+  return !(agent?.external && conv?.errand);
+}
+
+/**
+ * The words of external failure `code` (one of `EXTERNAL_COPY.failed`), its Agent `agent` and product `product`; 「可以重试。」 after them
+ * only when `retryOffered` — the 重试 button beside them is (fix round 1, finding 12).
+ */
+export function externalFailureLine(code, agent, product, retryOffered) {
+  const words = EXTERNAL_COPY.failed[code](agent, product);
+  return retryOffered && EXTERNAL_COPY.retrySaid.has(code) ? `${words}${EXTERNAL_COPY.retry}` : words;
+}
+
+/**
+ * The line the owner reads in their external Agent's own conversation about the reply under way (§2.5, §8.3), or null: once its run is
+ * running (accepted or claimed), 「已交给 {产品}，可能要几分钟」; while it is queued and the owner's computer is offline (a local Agent), 「你的电脑
+ * 现在不在线，{Agent} 上线后会接着回复。」. Never for an in-site Agent, someone else's, or a run that posted or ended.
+ */
+export function externalRunLine(agent, run) {
+  const x = agent?.external;
+  if (!x || agent.mine !== true || !run || run.posted) return null;
+  if (run.status === "running") return EXTERNAL_COPY.handedOver(x.productLabel);
+  if (run.status === "queued" && x.family === "local" && x.online === false) return EXTERNAL_COPY.offline(agent.name);
+  return null;
+}
+
+/**
+ * The company line a notice carries (`system.external`: `{agentId, product, processor}`, the Agent and its company as S8 stored them at
+ * that moment), its Agent named as it is now (`n`); null when it carries none of that shape.
+ */
+function companyLineOf(system, n) {
+  const x = system.external;
+  return x && typeof x === "object" && typeof x.agentId === "string" ? companyLine(x, n(x.agentId)) : null;
+}
+
+/**
+ * THE company line of an `external` as a notice or an errand's card carries it (`{agentId, product, processor}`, S8), its Agent named
+ * `name`; null for any other shape (W1 carried K1: the notices and both errand cards say it through this one function).
+ */
+export function companyLine(x, name) {
+  if (!x || typeof x !== "object") return null;
+  const product = productLabel(x.product);
+  if (product === null) return null;
+  return EXTERNAL_COPY.company(name, product, typeof x.processor === "string" && x.processor !== "" ? x.processor : null);
+}
+
+/**
+ * A card's own `external` (`{agentId, product, processor}`, S8) when it is about the participant the card names (fix round 1, finding 2),
+ * else null: its `agentId` is that participant's `id`, or — the participant sent without an id — any Agent but `other`, the card's other
+ * end (the conversation's own Agent, of whom the card's `external` may speak instead).
+ */
+export function cardExternalFor(raw, id, other = null) {
+  if (!raw || typeof raw !== "object" || typeof raw.agentId !== "string") return null;
+  return (typeof id === "string" ? raw.agentId === id : raw.agentId !== other) ? raw : null;
+}
+
+/**
+ * THE one helper of the mark wherever an Agent is named to a person (§3.5; W1 carried K1) — headers, member lists and rosters, bylines,
+ * the mention picker, cards, errand cards: `raw` (a card's or a profile's own `external`) first, else what this page knows of Agent `id`
+ * (its view's `external`); null for an in-site Agent or a person.
+ */
+export function externalOf(state, id, raw = null) {
+  const own = externalView(raw);
+  if (own) return own;
+  return typeof id === "string" ? state?.agents?.[id]?.external ?? null : null;
+}
+
+/**
+ * The 留言 receipts of a message (`receipts`, sent by the service to the one reader they are for: agents/external/waiting.ts `receiptsFor`
+ * through messages/read.ts, S8): the service's own line of each, one per Agent, as `{key, text}` — `key` its Agent's id, stable and unique
+ * (two Agents named alike are two lines, two keys), in the order their Agents first come. An Agent's expiry is its line, whatever waiting
+ * line of it the copy carries too (an expiry leaves no waiting line beside it). Anything of another shape says nothing.
+ */
+function receiptLines(receipts) {
+  if (!Array.isArray(receipts)) return [];
+  const byAgent = new Map();
+  for (const r of receipts) {
+    if (!r || typeof r.agentId !== "string" || (r.state !== "waiting" && r.state !== "expired") || typeof r.text !== "string" || r.text === "") continue;
+    if (!byAgent.has(r.agentId) || (r.state === "expired" && byAgent.get(r.agentId).state !== "expired")) byAgent.set(r.agentId, r);
+  }
+  return [...byAgent.values()].map((r) => ({ key: r.agentId, text: r.text }));
+}
+
 /** 话多话少 by the service's `proactiveLevel`, with their labels (the second is the default). */
 export const PROACTIVE_LEVELS = [
   ["less", "少说"],
@@ -1030,6 +1401,28 @@ export const proactiveLevelLabel = (id) => (PROACTIVE_LEVELS.find(([level]) => l
 
 /** The prototype's two private-reply choices, by the service's `replyMode`. */
 const PRIVATE_REPLY = { always: "收到消息时回复", mention: "仅在我点名时回复" };
+
+const LOOK_STATES = new Set(["none", "private", "shown"]);
+const LOOK_JOBS = new Set(["idle", "queued", "running", "failed", "no_model", "no_budget"]);
+/**
+ * My Agent's look as its record says it (`look`, the owner's view; design 2026-12-07 §6), or null when there is none to show or to say
+ * anything of: `{revision, state: none | private | shown, picture (state is not none), description, source: owner | writer | null, job,
+ * held, writer}` — `held`: an operator took a picture down, and new ones stay private until released; `job` is history (`no_model`: there
+ * was no vision model when that picture came); `writer`: a description can be drafted from the picture now (看图重写 is offered).
+ */
+export function ownLookView(look) {
+  if (!look || typeof look !== "object" || !LOOK_STATES.has(look.state) || !(Number.isSafeInteger(look.revision) && look.revision > 0)) return null;
+  return {
+    revision: look.revision,
+    state: look.state,
+    picture: look.state !== "none",
+    description: typeof look.description === "string" ? look.description : "",
+    source: look.source === "owner" || look.source === "writer" ? look.source : null,
+    job: LOOK_JOBS.has(look.job) ? look.job : "idle",
+    held: look.held === true,
+    writer: look.writer === true,
+  };
+}
 
 /**
  * My Agent in the shape the prototype's Agents page reads (`role` is the persona), plus the service's own fields.
@@ -1078,12 +1471,16 @@ function agentView(a, version, loaded) {
     proactiveReasoning: a.proactiveReasoning ?? "none",
     paused: Boolean(a.paused),
     deleted: Boolean(a.deleted),
+    /** Its look (形象) as only its owner is told it, or null (no picture, no takedown's hold): `ownLookView`. */
+    look: ownLookView(a.look),
     ownerId: ME,
     mine: true,
     conversationId: a.conversationId ?? null,
     createdAt: a.createdAt ?? null,
     avatar: avatarUrl(a.id, version),
     loaded,
+    /** An external Agent's mark and, loaded, what its owner sees of its connection (`externalView`); absent for an in-site Agent. */
+    ...externalKey(a.external),
   };
 }
 
@@ -1105,6 +1502,8 @@ function othersAgentView(p, version, ownerId) {
     mine: false,
     avatar: avatarUrl(p.id, version),
     loaded: false,
+    /** An external Agent's mark, from its public profile (`external {product}`); absent for an in-site one. */
+    ...externalKey(p.external),
   };
 }
 
@@ -1121,6 +1520,10 @@ function usageView(u) {
     recentWeb: (Array.isArray(u.recentWeb) ? u.recentWeb : [])
       .filter((w) => w && typeof w === "object" && isCountAbove0(w.searches) && typeof w.points === "string")
       .map((w) => ({ agentId: typeof w.agentId === "string" ? w.agentId : null, searches: w.searches, pointsText: displayPoints(w.points) })),
+    // Pictures, a line of their own per Agent (pictures in chat): only entries with a count above 0.
+    recentPictures: (Array.isArray(u.recentPictures) ? u.recentPictures : [])
+      .filter((p) => p && typeof p === "object" && isCountAbove0(p.pictures) && typeof p.points === "string")
+      .map((p) => ({ agentId: typeof p.agentId === "string" ? p.agentId : null, pictures: p.pictures, pointsText: displayPoints(p.points) })),
   };
 }
 
@@ -1181,6 +1584,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
       conversationId: conv?.id ?? null,
       paused: conv?.agent?.paused,
       deleted: conv?.agent?.deleted,
+      external: p.external,
     };
     agents[p.id] = agentView(known, versions[p.id], false);
   }
@@ -1224,7 +1628,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const errandsOf = (m) => (personS ? errandThread && (openingOf(m, conv.social) !== null || replyOfMessage(m) !== null) : errandThread);
     const viewOf = (m) =>
       messageView(m, { alias, meId, pair: direct || agentChat, peerReadSeq: conv.peerReadSeq, now, nameOf, agentId: conv.agentId, keepsOwners, proposalAt: (seq) => proposalOnly.has(seq), social: model.socialOn === true, socialChat, errandThread: errandsOf(m), convSocial: conv.social ?? null });
-    const messages = held.map(viewOf);
+    const messages = latestAttempts(held.map(viewOf));
     const win = model.windows?.[conv.id] ?? null;
     const claimed = new Set();
     let lastPendingAt = null;
@@ -1252,7 +1656,7 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     const run = heldRun && !heldRun.unknown ? offerAsOf(heldRun, offersAt) : null;
     const streamed = run && run.status === "running" && !run.posted && !run.joined ? model.streams?.[run.id] : null;
     // A group, or a social conversation: each Agent's reply in progress or failed (never streamed), and (a group only) whether its Agents are talking.
-    const agentRuns = conv.type === "group" || socialChat ? groupRunRows(conv, model.groupRuns?.[conv.id], offersAt) : [];
+    const agentRuns = conv.type === "group" || socialChat ? groupRunRows(conv, model.groupRuns?.[conv.id], offersAt, (id) => agents[id] ?? null) : [];
     // My whispers here, where they sit (`placeWhispers` interleaves them with the messages shown); an open one past its
     // `openUntil` reads expired (`whisperAsOf`).
     const whispers = Object.values(model.whispers?.[conv.id] ?? {})
@@ -1347,14 +1751,25 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     webSearchAvailable: model.webSearchAvailable === true,
     // About what one search costs, in points (`GET /api/models` `webSearchPoints`), for the form's line; null: not said.
     webSearchPoints: typeof model.webSearchPoints === "string" ? model.webSearchPoints : null,
+    // Whether the site draws pictures (`GET /api/models` `picturesAvailable`), about what one costs, with which model, sent to whom.
+    picturesAvailable: model.picturesAvailable === true,
+    picturePoints: typeof model.picturePoints === "string" ? model.picturePoints : null,
+    pictureModel: typeof model.pictureModel === "string" ? model.pictureModel : null,
+    pictureVendor: typeof model.pictureVendor === "string" ? model.pictureVendor : null,
+    // The size every picture is asked for (`GET /api/models` `pictureSize`), the shape of a picture's waiting box; null: not said.
+    pictureSize: model.pictureSize ?? null,
     // What one reply to someone else on my own key counts toward my one number (`GET /api/models` `othersOwnKeyPoints`); null: not said.
     othersOwnKeyPoints: typeof model.othersOwnKeyPoints === "string" ? model.othersOwnKeyPoints : null,
     /** {days, lines}: how far back turning an Agent's memory on again looks, as the site says; null when not said. */
     memoryCatchUp: model.memoryCatchUp ?? null,
     /** principal id (the real one, mine too) → the version in its avatar URL; for an avatar of someone nobody names. */
     avatarVersions: versions,
+    /** Agent id → the revision of its look this reader may see (0 or absent: none); `lookRevisionFor` reads it. */
+    lookRevisions: model.lookRevisions ?? {},
     /** The site's Agent social switch (the sync's `social`): nothing of Agent social is shown, and no route of it called, while `enabled` is false. */
     social: { enabled: model.socialOn === true },
+    /** My external Agent's id → how many `waiting` pushes came (model.js `waiting`): its 留言 tab's 新 and its open list follow it. */
+    waitingNews: model.waiting ?? {},
   };
 }
 
@@ -1463,6 +1878,8 @@ export function searchHitView(wireMessage, { meId, now }) {
     from: m.senderId === null || m.senderId === undefined ? null : m.senderId === meId ? ME : m.senderId,
     file: Boolean(attachment),
     text,
+    // An Agent's reply that carries a picture: the list says 「[图片]」 before its words (`text` stays the words: the mentions' ranges).
+    ...(pictureOf(m) ? { picture: true } : {}),
     // (Its stored mentions, so that the list can draw the words as the bubble does: a mention is @name, not the handle typed.)
     mentions: attachment ? [] : mentionsIn(m.text ?? "", m.mentions).map((x) => ({ ...x, id: x.id === meId ? ME : x.id })),
     at: formatAt(timeOf(m.createdAt), now),

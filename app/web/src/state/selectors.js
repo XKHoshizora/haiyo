@@ -2,7 +2,7 @@ import { isPast } from "../data/deadline.js";
 import { ME } from "../data/identities.js";
 import { previewOfMarkdown } from "../ui/markdownPreview.js";
 import { drawnText } from "../ui/drawnText.js";
-import { PROPOSAL_ONLY } from "../data/viewmodel.js";
+import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
 import { agentContactsOf, errandBanner, friendChatOf, iBlocked, incomingRequests, isObserved, socialEnds } from "./social.js";
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
@@ -26,6 +26,16 @@ export function myAgents(state) {
   return Object.values(state.agents)
     .filter((a) => a.mine)
     .sort((a, b) => Number(a.deleted) - Number(b.deleted) || createdAtOf(a) - createdAtOf(b));
+}
+
+/**
+ * The revision of an Agent's look (形象) I may see now, 0 for none: what the data layer last heard (`lookRevisions`), else `said` — the
+ * answer in a page's hand that named it (a search's card), absent as 0.
+ */
+export function lookRevisionFor(state, agentId, said = 0) {
+  const held = state.lookRevisions?.[agentId];
+  const value = held === undefined ? said : held;
+  return Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
 
 export const nameOf = (state, id) => entity(state, id)?.name || "未知";
@@ -125,6 +135,8 @@ export function lastPreview(state, conv) {
   if (last.kind === "file") body = "[文件]";
   // Several files in one message: how many and of what kind, then its caption (as drawn: a mention is @name).
   if (last.kind === "album") body = `${albumLabel(last.attachments)}${last.caption ? drawnTextOf(state, { ...last, text: last.caption }) : ""}`;
+  // An Agent's reply that carries a picture: 「[图片] {its words}」, the picture alone 「[图片]」 (the push's line says the same).
+  if (last.kind === "text" && last.picture) body = withPictureLabel(body);
   // A reply that is only a persona proposal has no text of its own.
   if (last.kind === "text" && last.proposal && !body) body = PROPOSAL_ONLY;
   const group = conv.type === "group" || conv.type === "social";
@@ -166,8 +178,9 @@ function socialBlock(state, conv) {
   const watching = conv.myRole === "observer";
   // An errand to a person in this conversation (S): the write rule above is the pair's (P and X), and a card is a ground of its own.
   const card = conv.errand?.targetKind === "person" ? conv.errand : null;
-  // Task R2: A, watching S, may write there whenever the banner says the card is open (consulting or not) — the service admits A's words
-  // while A's card is open and tags them (person-thread.ts). Closed, the rule's answer stands, and the banner invites nothing.
+  // Task R2: A, watching S, may write there whenever the banner says the card is open (one life §6: state/questionOpen.js `personIsOpen`,
+  // whoever's turn it is) — the service admits A's words while A's card is open and tags them (person-thread.ts). Closed, the rule's
+  // answer stands, and the banner invites nothing.
   if (watching && card && errandBanner(state, conv)?.end === true) return null;
   // Task R3: P, in a conversation whose only ground was a person card (no ordinary way to X: `no_access` / `not_friends`), reads the card's
   // own 「这个问题已经结束」 — never that a relationship changed, nothing of chatting or of the Agent. Another reason keeps its words.

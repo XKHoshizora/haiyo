@@ -86,8 +86,8 @@ export async function meanColour(img: Buffer): Promise<number[]> {
 
 // ---------- header-only pictures of a claimed size (NOTIF-AV's tests: the avatar link's contract checks) ----------
 /**
- * Pictures by their first bytes alone: enough for the service's readers (attachments/sniff.ts, push/avatar-link.ts `imageSize`) to take
- * them for an image of that type and size. Nothing here decodes them.
+ * Pictures by their first bytes alone: enough for attachments/sniff.ts (an avatar's upload) to take them for an image of that type and
+ * size. Nothing decodes them: since NOTIF-AV2 they are the pictures the avatar link cannot serve.
  */
 
 /** A PNG: the signature, an IHDR of `w` × `h`, an IEND. */

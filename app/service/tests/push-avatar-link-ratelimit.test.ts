@@ -1,8 +1,11 @@
 import { expect, test } from "vitest";
 import { AVATAR_LINK_PATH, avatarLink } from "../src/push/avatar-link.ts";
 import { signUp } from "./helpers/actors.ts";
-import { PNG } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import { plainPng } from "./helpers/images.ts";
+
+/** A picture that decodes (the link converts what it serves, NOTIF-AV2). */
+const PNG = await plainPng(8, 8);
 
 /**
  * NOTIF-AV: the signed avatar link is throttled per client address as the other GETs anyone may make without a session are (an e-mail

@@ -110,6 +110,15 @@ describe("R2 D: a held card is not “not sent” — the notes", () => {
     expect(ASK_NOTES_PERSON.started).toMatch(/撤回/);
   });
 
+  test("ETP-W1: words not yet on the card go out by themselves a few seconds after they are, unless withdrawn — never “the owner looks first”, never “above”", () => {
+    const preparing = (askTool as Record<string, unknown>).ASK_HELD_PREPARING as string;
+    for (const note of [ASK_NOTES_PERSON.started, preparing]) {
+      expect(note).not.toMatch(/先看|看一眼|过目|上面|上方/);
+      expect(note).toMatch(/几秒后自己发出去/);
+      expect(note).toMatch(/在这之前可以撤回/);
+    }
+  });
+
   test("the held answer's note is ASK_HELD (with who)", async () => {
     const out = (await call({ state: "held", named: [zhe] })).output as Record<string, unknown>;
     expect(out.note).toBe(`${held}${ASK_WHO}`);
@@ -178,7 +187,9 @@ describe("R2 D: the flow", () => {
       const out = await turn("再问问小周带不带相机");
       expect(out.state).toBe("held");
       expect(out.named).toEqual([{ name: "小周", handle: `@${zhou.handle}`, type: "好友" }]);
-      expect(String(out.note).startsWith((askTool as Record<string, unknown>).ASK_HELD as string)).toBe(true);
+      // (One life, §4: a held opening on the card is `preview` — ASK_HELD; one still being written is `preparing` — ASK_HELD_PREPARING.)
+      const note = (askTool as Record<string, unknown>)[state === "holding" ? "ASK_HELD" : "ASK_HELD_PREPARING"] as string;
+      expect(String(out.note).startsWith(note)).toBe(true);
       expect(out.who).toEqual({ you: AGENT, your_owner: OWNER, reading: OWNER });
     });
   }

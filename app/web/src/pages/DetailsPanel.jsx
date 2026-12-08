@@ -1,15 +1,17 @@
 import React, { useState } from "react";
 import { useUp } from "../state/appHistory.js";
 import { useStore } from "../data/store.jsx";
-import { agentDeleted, convTitle, isAgent, isMyAgent, TYPE_LABEL, nameOf, otherMember } from "../state/selectors.js";
+import { agentDeleted, convTitle, isAgent, isMyAgent, lookRevisionFor, TYPE_LABEL, nameOf, otherMember } from "../state/selectors.js";
 import { blockedMe, iBlocked, isObserved, isSocialConv, pictureConv, socialEnds, socialOn } from "../state/social.js";
 import { Avatar, ConvAvatar, IdentityLine, IconBtn, Btn, Tag, KV, Reason } from "../ui/primitives.jsx";
+import { externalOf } from "../data/viewmodel.js";
 import { BlockModal } from "./BlockModal.jsx";
 import { LeaveAgentModal } from "./LeaveAgentModal.jsx";
 import { ReportModal } from "./ReportModal.jsx";
 import { NewTopicModal } from "./AgentChatBits.jsx";
 import { AgentModelSwitch, everywhereNote } from "./ModelPicker.jsx";
 import { MemberSheet } from "./PersonProfile.jsx";
+import { AgentLook, LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
 import { ME } from "../data/identities.js";
 import { X } from "../icons.js";
 
@@ -35,8 +37,18 @@ export function DetailsPanel({ conv }) {
   const deleted = agentChat && agentDeleted(state, conv);
   // My Agent's own conversation: its model, switched right here (as in the header), once its record is loaded.
   const myAgent = agentChat ? state.agents[conv.agentId] : null;
-  const modelRow = myAgent?.mine && myAgent.loaded ? [["模型", <AgentModelSwitch key="model" agentId={conv.agentId} />]] : [];
+  // (My external Agent has no model here: its row says who replies — my own product, §3.5.)
+  const modelRow = myAgent?.external
+    ? [["回复", `你自己的 ${myAgent.external.productLabel}`]]
+    : myAgent?.mine && myAgent.loaded
+      ? [["模型", <AgentModelSwitch key="model" agentId={conv.agentId} />]]
+      : [];
+  /** An external Agent's mark (§3.5: everywhere it appears), or null. */
+  const markOf = (id) => externalOf(state, id)?.mark ?? null;
   const go = (patch) => dispatch({ type: "nav", patch: { pane: "main", ...patch } });
+  // The Agent this conversation's picture is of, and its look (形象, design 2026-12-07 §3): it takes the 64px avatar's place.
+  const lookAgent = lookAgentOf(state, conv);
+  const look = lookAgent ? lookRevisionFor(state, lookAgent) : 0;
 
   return (
     <div className="side">
@@ -46,7 +58,11 @@ export function DetailsPanel({ conv }) {
       </header>
       <div className="side-body">
         <div className="side-hero">
-          <ConvAvatar conv={pictureConv(state, conv)} size={64} />
+          {look > 0 ? (
+            <AgentLook agentId={lookAgent} name={nameOf(state, lookAgent)} revision={look} mine={isMyAgent(state, lookAgent)} />
+          ) : (
+            <ConvAvatar conv={pictureConv(state, conv)} size={64} />
+          )}
           <strong>{convTitle(state, conv)}</strong>
           <Tag tone="solid">{TYPE_LABEL[conv.type]}</Tag>
         </div>
@@ -54,6 +70,7 @@ export function DetailsPanel({ conv }) {
         <h3>发言成员</h3>
         <ul className="side-list">
           {conv.members.map((id) => {
+            const mark = markOf(id);
             const face = (
               <>
                 <Avatar id={id} size={36} />
@@ -62,16 +79,21 @@ export function DetailsPanel({ conv }) {
             );
             return (
               <li key={id}>
-                {/* Agent social, in a group: every member but me is a button of its own (a profile, an Agent's card), apart from the model switch. */}
+                {/* Agent social, in a group: every member but me is a button of its own (a profile, an Agent's card), apart from the model switch.
+                    Without it, an Agent whose look I may see is the button that opens it (with 举报这张形象: review finding 5); the rest as before. */}
                 {group && socialOn(state) && id !== ME ? (
                   <button type="button" className="member-open" onClick={() => setMemberOpen(id)}>
                     {face}
                   </button>
+                ) : group && isAgent(state, id) ? (
+                  <LookAvatarButton agentId={id} className="member-open">
+                    {face}
+                  </LookAvatarButton>
                 ) : (
                   face
                 )}
                 {/* In a group, an Agent of mine: its model, switched right here (for every conversation it is in). */}
-                {group && isMyAgent(state, id) && state.agents[id].loaded && (
+                {group && isMyAgent(state, id) && state.agents[id].loaded && !mark && (
                   <span className="side-model">
                     <AgentModelSwitch agentId={id} note={everywhereNote(nameOf(state, id))} />
                   </span>
@@ -82,7 +104,10 @@ export function DetailsPanel({ conv }) {
         </ul>
         <KV
           rows={[
-            ["谁能看", conv.members.map((id) => (isAgent(state, id) ? `${nameOf(state, id)}（Agent）` : nameOf(state, id))).join("、")],
+            [
+              "谁能看",
+              conv.members.map((id) => (isAgent(state, id) ? `${nameOf(state, id)}（Agent${markOf(id) ? ` · ${markOf(id)}` : ""}）` : nameOf(state, id))).join("、"),
+            ],
             ...(agentChat ? [["不随关系获得", AGENT_NOT_GRANTED]] : []),
             ...modelRow,
           ]}

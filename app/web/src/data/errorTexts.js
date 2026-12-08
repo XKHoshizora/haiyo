@@ -359,6 +359,27 @@ const MEMORY_NOTE = {
   not_found: "这条已经不存在了，已刷新。",
 };
 
+/**
+ * The look's own lines (形象, design 2026-12-07 §3), said under its description box: where the description stands when no text came
+ * by itself, and why 看图重写 wrote nothing. Each says the next step in plain words (the owner can always write it by hand).
+ */
+export const LOOK_TEXT = Object.freeze({
+  /** The writer (or 看图重写) gave nothing usable. */
+  failed: "没能看图写出描述，自己写几句吧，或者再点「看图重写」。",
+  /** The day's budget of the site's vision model is spent. */
+  noBudget: "今天看图写描述的次数用完了，自己写几句吧。",
+  /** The site has no model that sees pictures (看图重写 is not offered then). */
+  noModel: "现在没有能看图的模型，自己写几句吧。",
+  /** The picture changed while the form was open: the description typed for the old one was not saved. */
+  changed: "形象刚换过，描述没有保存，请看一下新的描述。",
+  /** 看图重写 found no picture any more (taken away meanwhile). */
+  gone: "形象已经移除了，没有可以看的图。",
+});
+/** 看图重写 refused for its look (`look_draft_unavailable`), by the service's `reason`. */
+const LOOK_DRAFT_REFUSED = { no_model: LOOK_TEXT.noModel, no_budget: LOOK_TEXT.noBudget, no_look: LOOK_TEXT.gone };
+/** What an Agent action's refusal says when nothing more is known (the look's own sentences; any other action: the generic one). */
+const AGENT_GENERIC = { look: "形象没有保存成功，请再试一次。", lookRemove: "形象没有移除成功，请再试一次。" };
+
 const AGENT = {
   create: {
     handle_taken: "你已经有一个用这个账号名的 Agent 了，请换一个。",
@@ -389,6 +410,24 @@ const AGENT = {
     agent_deleted: AGENT_DELETED,
     not_found: AGENT_NOT_FOUND,
   },
+  // The look (形象): the avatar's sentences for the look's own limits (the service decodes PNG, JPEG, WebP and GIF, up to 40 megapixels and 8 MB).
+  look: {
+    invalid_request: "形象需要是 PNG、JPEG、WebP 或 GIF 格式的图片。",
+    image_too_large: "图片太大（超过 4000 万像素），请换一张。",
+    too_large: "形象不能超过 8 MB。",
+    rate_limited: "形象换得太频繁了，请稍等一分钟再试。",
+    agent_deleted: AGENT_DELETED,
+    not_found: AGENT_NOT_FOUND,
+  },
+  // The picture shown was replaced elsewhere since (409 look_changed): nothing was taken away; the new one is shown, to be looked at first.
+  lookRemove: { look_changed: "形象刚换过，没有移除，请看一下新的形象。", agent_deleted: AGENT_DELETED, not_found: AGENT_NOT_FOUND },
+  // 看图重写 (its `look_draft_unavailable` is said by its reason: `agentErrorText`).
+  lookDraft: {
+    look_draft_failed: LOOK_TEXT.failed,
+    rate_limited: "看图重写太频繁了，请稍等一分钟再试。",
+    agent_deleted: AGENT_DELETED,
+    not_found: AGENT_NOT_FOUND,
+  },
   draft: {
     ...MODEL_FAILED,
     invalid_request: "所选模型不可用，请换一个模型。",
@@ -416,13 +455,19 @@ const AGENT = {
 };
 
 /**
- * Why an Agent action was refused. action: create | edit | appellation | pause | resume | delete | avatar | draft | confirm | discard | memoryUndo | memoryConfirm | memoryDiscard | memoryNote.
- * `now` places a `no_quota` reset time.
+ * Why an Agent action was refused. action: create | edit | appellation | pause | resume | delete | avatar | look | lookRemove | lookDraft |
+ * draft | confirm | discard | memoryUndo | memoryConfirm | memoryDiscard | memoryNote. `now` places a `no_quota` reset time.
  */
 export function agentErrorText(action, error, now = Date.now()) {
   if (error?.code === "no_quota" && action in AGENT) return noQuotaText(error, now);
-  return pick(AGENT, action, error);
+  if (action === "lookDraft" && error?.code === "look_draft_unavailable") return LOOK_DRAFT_REFUSED[error.reason] ?? LOOK_TEXT.failed;
+  const text = pick(AGENT, action, error);
+  return text === GENERIC ? AGENT_GENERIC[action] ?? text : text;
 }
+
+/** Why 举报这张形象 was refused: the look shown is not there to report any more (taken away, replaced, or no longer mine to see). */
+const LOOK_REPORT = { not_found: "这张形象已经不在了，不用再举报。", rate_limited: "举报太频繁了，请稍等一分钟再试。" };
+export const lookReportErrorText = (error) => pick({ report: LOOK_REPORT }, "report", error);
 
 // A 404 on a conversation's reply routes: not mine, not an Agent's conversation, or a run of another conversation.
 const NOT_FOUND = "找不到要操作的内容，它可能已经不存在了。";
@@ -456,6 +501,24 @@ const REPLY = {
 };
 /** Why a reply action was refused. action: stop | retry | dismiss | topic | halt */
 export const replyErrorText = (action, error) => pick(REPLY, action, error);
+
+/**
+ * Why the owner's 重新生成 on a failed picture card was refused (the service's `redrawPicture`): the 重试's sentences, the Agent by its
+ * `name` where one is named; a later attempt already made, and a card that may not be pressed, said as what they are.
+ */
+export function redrawErrorText(error, name) {
+  const code = error?.code;
+  if (code === "agent_paused") return `${name}已暂停，恢复后才能重新生成。`;
+  if (code === "agent_deleted") return `${name}已删除。`;
+  if (code === "model_gone") return MODEL_GONE.sentence;
+  // (Before any reply was queued: what it would have needed to draw — the site's drawing, its model's tools, the drawing service.)
+  if (code === "pictures_off") return `${name}现在不能画图。`;
+  if (code === "model_cannot_draw") return `${name}现在用的模型不能画图，换一个支持工具的模型后再试。`;
+  if (code === "pictures_unavailable") return `画图暂时不可用，过一会儿再让${name}重新生成。`;
+  if (code === "invalid_request") return "这张图现在不能重新生成。";
+  if (code === "nothing_to_retry") return "这张图已经重新生成过了。";
+  return replyErrorText("retry", error);
+}
 
 const PROVIDER_NOT_FOUND = "找不到这个供应商。";
 /** A call to my provider: as for any model call, except that a saved key that can no longer be opened reads as refused too. */

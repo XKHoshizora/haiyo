@@ -36,7 +36,9 @@ export type LineCode = "done" | "withdrawn" | "ended_self" | "ended_other" | "pr
   // An errand to a person (P3, N10): the person pressed 不回答 — A reads 「{P} 没有回答。」.
   | "declined_by_person"
   // An errand to a person (P5, N10): no reply of the person's within the card's lifetime — A reads 「{P} 还没回复，这次已结束。」.
-  | "no_reply";
+  | "no_reply"
+  // One life (migration 097, person-close.ts `closePerson`): a supplement of A's not yet posted when the card closed — removed, A told once.
+  | "supplement_unsent";
 
 /** Why the far fuse stopped a thread (D3): its turns on either side, or its hours since it opened. */
 export type Fuse = "turns" | "hours";
@@ -69,7 +71,13 @@ export interface ErrandRow { id: string; ownerId: string; initiatorId: string; t
   /** D12: S's last seq when the thread ended or settled; null before. */
   endSeq: number | null;
   /** Migration 086: an Agent's errand, or a person's (then `targetId` = `targetOwnerId` = P; store.ts `isPerson`). */
-  targetKind: TargetKind }
+  targetKind: TargetKind;
+  /**
+   * Migration 097 (`errands.person_last_at`): when a person card's thread last moved — written by person-thread.ts `tagMessage` alone, so
+   * every message of the thread moves it. Its deadline is this (else `openedAt`) + `ERRANDS.lifetimeHours` (engine.ts `pastLifetime`). An
+   * Agent errand's is always null (and null on a schema before 097).
+   */
+  lastAt: Date | null }
 
 /** One obligation of a side (`errand_owed`, 084): what it owes, at which revision, how far it is to cover, tried how often, refused when. */
 export interface OwedRow { errandId: string; side: Side; kind: Owed; revision: number; uptoSeq: number | null; tries: number;

@@ -350,6 +350,19 @@ describe("replies", () => {
     expect(model().runs[A1]).toMatchObject({ id: R2, status: "running" });
   });
 
+  it("a redraw answer that arrives after a newer run was pushed changes nothing", async () => {
+    const answer = deferred();
+    const { actions, model, transport } = await failedRun({ redrawPicture: vi.fn(() => answer.promise) });
+    const drawing = actions.redrawPicture(A1, 3, { name: "小助手" });
+    // The redraw ran and ended, and a later reply has begun, all before its answer came.
+    const R3 = "00000000-0000-4000-8000-0000000000e9";
+    transport.socket.emit({ type: "run", conversationId: A1, run: runOf(R2, "done", { redraws: 2 }) });
+    transport.socket.emit({ type: "run", conversationId: A1, run: runOf(R3, "running") });
+    answer.resolve({ run: runOf(R2, "queued", { redraws: 2 }) });
+    await drawing;
+    expect(model().runs[A1]).toMatchObject({ id: R3, status: "running" });
+  });
+
   it("dismissRun clears the failure; stopRun stops the current run; both say why when refused", async () => {
     const api = { dismissRun: vi.fn(async () => ({ ok: true })), stopRun: vi.fn(async () => ({ ok: true })) };
     const { actions, model, transport } = await failedRun(api);
@@ -444,7 +457,8 @@ describe("replies in a group (batch 2C)", () => {
     const { actions, model, transport, view } = await inGroup(api);
     transport.socket.emit(ownerPush(runOf(R1, "failed", { error: "busy", retryable: true })));
     await expect(actions.retryRun(G1, AG1)).resolves.toMatchObject({ ok: true });
-    expect(api.retryRun).toHaveBeenCalledWith(G1, R1);
+    // (The Agent is named: a social conversation's external Agent's 重试 404s without it — wiring EI-8.)
+    expect(api.retryRun).toHaveBeenCalledWith(G1, R1, AG1);
     expect(model().groupRuns[G1][AG1].run).toMatchObject({ id: R2, status: "queued" });
     expect(model().runs[G1]).toBeUndefined();
     transport.socket.emit(ownerPush(runOf(R2, "failed", { error: "rate_limited", retryable: true })));
@@ -491,6 +505,35 @@ describe("usage and site models", () => {
     expect(model().usage).toEqual(usage);
     await expect(actions.loadModels()).resolves.toMatchObject({ ok: true });
     expect(model().siteModels.map((m) => m.id)).toEqual(["paid-1"]);
+  });
+
+  it("whether external Agents are on is read defensively from `/api/models` `external`: only `true` is on (wiring §4 W1)", async () => {
+    const base = { siteModels: [], providerDefaults: { contextTokens: 16000, maxOutputTokens: 2048 } };
+    for (const [answer, on] of [
+      [{ ...base, external: true }, true],
+      [{ ...base, external: false }, false],
+      [base, false],
+      [{ ...base, external: "yes" }, false],
+    ]) {
+      const { actions, model } = await loaded({ api: { getModels: vi.fn(async () => answer) } });
+      await actions.loadModels();
+      expect(model().externalAvailable).toBe(on);
+    }
+  });
+
+  it("what the connect card may offer is kept as the site said it (`externalOffers`, key billing D8): a list, else nothing", async () => {
+    const base = { siteModels: [], providerDefaults: { contextTokens: 16000, maxOutputTokens: 2048 }, external: true };
+    const offers = [{ product: "claude_code", forms: { subscription: "full", key: "full" } }];
+    for (const [answer, kept] of [
+      [{ ...base, externalOffers: offers }, offers],
+      [base, null],
+      [{ ...base, externalOffers: "all" }, null],
+    ]) {
+      const { actions } = await loaded({ api: { getModels: vi.fn(async () => answer) } });
+      expect(actions.externalOffers()).toBe(null);
+      await actions.loadModels();
+      expect(actions.externalOffers()).toEqual(kept);
+    }
   });
 });
 

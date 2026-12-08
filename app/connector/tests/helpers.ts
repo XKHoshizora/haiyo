@@ -1,0 +1,125 @@
+// Test helpers: a folder of its own for a FAKE `claude` (tests/fixtures/fake-claude.mjs, never the real binary), an envelope, an offer.
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Envelope, RunMcp } from "../src/protocol/frames.ts";
+
+export const FAKE_CLAUDE = join(import.meta.dirname, "fixtures", "fake-claude.mjs");
+
+export interface FakeScenario {
+  init: { tools: string[]; mcp_servers: unknown[]; memory_paths?: unknown; apiKeySource?: string } | null;
+  text?: string;
+  isError?: boolean;
+  child?: boolean;
+  hang?: boolean;
+  toolUse?: string;
+  initAfterStdin?: boolean;
+  cost?: number;
+  refused?: boolean;
+  /** The refusal's error kind (Agent SDK `SDKAssistantMessageError`; default authentication_failed). */
+  errorKind?: string;
+  retry?: boolean;
+  capped?: "error_max_turns" | "error_max_budget_usd";
+  /** What replaces the fields above in a launch carrying --bare (the key launch). */
+  bare?: Partial<Omit<FakeScenario, "bare" | "loggedIn">>;
+  /** What `claude auth status --json` answers. */
+  loggedIn?: boolean;
+}
+export interface FakeRecord {
+  argv: string[];
+  env: Record<string, string>;
+  cwd: string;
+  pid: number;
+  mcpConfig: string | null;
+  systemPrompt: string | null;
+  stdinBeforeInit: boolean;
+  stdin: string | null;
+  childPid: number | null;
+}
+
+/** A fresh folder holding a copy of the fake and its scenario; `records()` reads what each launch recorded, in launch order. */
+export function fakeClaude(scenario: FakeScenario): { dir: string; command: { command: string; args: string[] }; records(): FakeRecord[]; scenario(s: FakeScenario): void } {
+  const dir = mkdtempSync(join(tmpdir(), "hy-fake-"));
+  copyFileSync(FAKE_CLAUDE, join(dir, "fake-claude.mjs"));
+  const write = (s: FakeScenario) => writeFileSync(join(dir, "scenario.json"), JSON.stringify(s));
+  write(scenario);
+  return {
+    dir,
+    command: { command: process.execPath, args: [join(dir, "fake-claude.mjs")] },
+    records: () =>
+      readdirSync(dir)
+        .filter((f) => /^record-\d+\.json$/.test(f))
+        .sort((a, b) => Number(a.slice(7, -5)) - Number(b.slice(7, -5)))
+        .map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as FakeRecord),
+    scenario: write,
+  };
+}
+
+export function tempDir(prefix = "hy-test-"): string {
+  return mkdtempSync(join(tmpdir(), prefix));
+}
+export function removeDir(dir: string): void {
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
+
+export const SITE = "https://haiyo.test";
+export const TOKEN = "hy-run-token-THIS-MUST-NEVER-BE-WRITTEN-0123456789";
+export const mcp = (over: Partial<RunMcp> = {}): RunMcp => ({ url: `${SITE}/api/mcp/run`, token: TOKEN, tools: ["read_more", "read_attachment"], ...over });
+
+export const envelope = (over: Partial<Envelope> = {}): Envelope => ({
+  header: { mark: null, place: "own" },
+  system: "SYSTEM-TEXT persona and notes",
+  history: [
+    { role: "user", parts: [{ type: "text", text: "OWNER-1 hello" }] },
+    { role: "assistant", parts: [{ type: "text", text: "AGENT-1 hi" }] },
+    {
+      role: "user",
+      parts: [
+        { type: "text", text: "OWNER-2 two files" },
+        { type: "attachment", ref: "i0a1b2c3", kind: "image", mime: "image/png" },
+        { type: "attachment", ref: "p9f8e7d6", kind: "pdf", mime: "application/pdf", name: "plan.pdf" },
+      ],
+    },
+  ],
+  new: null,
+  asked: [{ place: 3, parts: [{ type: "text", text: "OWNER-2 two files" }] }],
+  refs: [],
+  ...over,
+});
+
+/** The stdin the envelope above is sent as (the format products/claude.ts `composeMessage` writes). */
+export const ENVELOPE_STDIN = [
+  "对话（从早到晚）：",
+  "",
+  "OWNER-1 hello",
+  "",
+  "〔你之前的回复〕",
+  "AGENT-1 hi",
+  "",
+  "OWNER-2 two files",
+  "〔图片 i0a1b2c3〕",
+  "〔文件 p9f8e7d6：plan.pdf〕",
+  "",
+  "「要回答的消息」",
+  "",
+  "OWNER-2 two files",
+  "",
+].join("\n");
+
+/** Whether process `pid` is still alive. */
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+export async function until(pred: () => boolean | Promise<boolean>, what: string, ms = 10_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!(await pred())) {
+    if (Date.now() > end) throw new Error(`timed out: ${what}`);
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}

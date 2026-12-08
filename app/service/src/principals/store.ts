@@ -1,6 +1,9 @@
+import type { Product } from "../agents/external/kind.ts";
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
 import { AppError } from "../errors.ts";
+// (messages/principals.ts imports `handleOf` from here: each module reads the other's only inside functions, so the cycle is safe.)
+import { externalCardColumn, externalMarkOf, type ExternalMark } from "../messages/principals.ts";
 import { discoverableSql, lookRevisionSql } from "../social/reach.ts";
 
 /**
@@ -100,18 +103,22 @@ export async function findByHandle(db: Queryable, handle: string): Promise<Publi
 /**
  * What anyone an Agent is discoverable to is told of it: its public profile, its owner's name, its intro and its field, nothing
  * else. The one card of an Agent: the lookup, the search and the card by id all answer it (find-agent fix round 1, F4). `lookRevision`:
- * the revision of its look the viewer may see (`lookRevisionSql`), present only when there is one (absent: 0).
+ * the revision of its look the viewer may see (`lookRevisionSql`), present only when there is one (absent: 0). `external`: an external
+ * Agent's mark 「外接 · {产品}」 (design §3.5, ruling I; wiring EI-7), only while S8's switch is on and only for an external Agent.
  */
-export type AgentCard = PublicPrincipal & { kind: "agent"; ownerId: string; ownerName: string; intro: string; field: string; lookRevision?: number };
+export type AgentCard = PublicPrincipal & { kind: "agent"; ownerId: string; ownerName: string; intro: string; field: string; lookRevision?: number; external?: ExternalMark };
 
 /**
  * SQL: the select list of an Agent's card — Agent `ag` (a `principals` alias), its owner `o` (a `principals` alias) and its `agents`
  * row `a` — and `agentCardOf`, its row's mapping: every query that answers a card reads it through these two.
  */
 export const AGENT_CARD_COLUMNS = `ag.id, ${handleOf("ag")} as handle, ag.display_name, ag.avatar_version, ag.owner_id, o.display_name as owner_name, a.intro, a.field`;
-/** `AGENT_CARD_COLUMNS` and `look_revision`: the revision of the look of Agent `ag` that `viewer` (a SQL expression) may see. */
+/**
+ * `AGENT_CARD_COLUMNS`, `look_revision` (the revision of the look of Agent `ag` that `viewer`, a SQL expression, may see) and — S8's switch
+ * on — the external product of `a` (`externalCardColumn`, spliced when the query is made: off, the very statement it was).
+ */
 export const agentCardColumnsFor = (viewer: string, socialOn: string): string =>
-  `${AGENT_CARD_COLUMNS}, ${lookRevisionSql({ agent: "ag.id", viewer, socialOn })} as look_revision`;
+  `${AGENT_CARD_COLUMNS}, ${lookRevisionSql({ agent: "ag.id", viewer, socialOn })} as look_revision${externalCardColumn("a")}`;
 export interface AgentCardRow {
   id: string;
   handle: string;
@@ -123,6 +130,8 @@ export interface AgentCardRow {
   field: string;
   /** Read with `agentCardColumnsFor` only. */
   look_revision?: number;
+  /** Read with `agentCardColumnsFor` while S8's switch is on: an external Agent's product, else null. */
+  agent_product?: Product | null;
 }
 export const agentCardOf = (r: AgentCardRow): AgentCard => ({
   id: r.id,
@@ -135,6 +144,7 @@ export const agentCardOf = (r: AgentCardRow): AgentCard => ({
   intro: r.intro,
   field: r.field,
   ...(r.look_revision ? { lookRevision: r.look_revision } : {}),
+  ...externalMarkOf(r.agent_product),
 });
 
 /**
@@ -165,13 +175,21 @@ export async function findAgentByHandle(q: Queryable, handle: string, viewerId: 
  * them (`discoverableSql`, the switch on). SQL boolean over `p`, a `principals` alias; `viewer` a SQL expression.
  */
 export const agentSeenSql = (p: string, viewer: string, config: Pick<Config, "social">): string =>
+  `(${agentKnownSql(p, viewer)}
+    or ${discoverableSql({ agent: `${p}.id`, viewer, socialOn: config.social.enabled ? "true" : "false" })})`;
+
+/**
+ * `agentSeenSql` without discovery: `viewer` already knows the Agent — it is theirs, it shares a conversation with them now, or they
+ * block it. Whom a change of the Agent may be told to unasked (`Hub.pushLookChanged`): being discoverable to someone is no reason to
+ * tell them it exists.
+ */
+export const agentKnownSql = (p: string, viewer: string): string =>
   `(${p}.owner_id = ${viewer}
     or exists (select 1 from memberships them
                  join memberships me on me.conversation_id = them.conversation_id
                                     and me.principal_id = ${viewer} and me.left_seq is null
                 where them.principal_id = ${p}.id and them.left_seq is null)
-    or exists (select 1 from blocks mine where mine.blocker_id = ${viewer} and mine.blocked_id = ${p}.id)
-    or ${discoverableSql({ agent: `${p}.id`, viewer, socialOn: config.social.enabled ? "true" : "false" })})`;
+    or exists (select 1 from blocks mine where mine.blocker_id = ${viewer} and mine.blocked_id = ${p}.id))`;
 
 /**
  * Whose avatar `viewerId` may load by id: any person's, and an Agent's only when the viewer can see it (`agentSeenSql`: owns it,

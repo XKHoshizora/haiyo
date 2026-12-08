@@ -6,7 +6,7 @@
 // opens and gives it back to 会话资料. jsdom draws nothing: the one-column layout is modelled by what is hidden.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ANN, BO, D1, G1, direct, emptySocial, group, syncOf, wire } from "./fixtures.js";
 import { PEOPLE, flush, installBrowser, openApp } from "./harness.jsx";
 import { COARSE_QUERY, PHONE_QUERY } from "../src/ui/pointer.js";
@@ -147,11 +147,13 @@ describe("the tab's title follows the page", () => {
     render(<AuthRoot api={api} createLayer={() => ({ start() {}, stop() {}, onSignedOut: () => () => {} })}>{() => null}</AuthRoot>);
     // (The account screens load lazily: on a busy machine that takes longer than the default wait, as tests/auth-app.test.jsx says.)
     await screen.findByRole("heading", { name: "注册账号" }, { timeout: 5000 });
-    expect(document.title).toBe("注册账号 · Haiyo");
+    // (The title and the focus are set by the screen's effects, which may run after its heading is found: waited for, not raced —
+    // W1 fix round 1, finding 10.)
+    await waitFor(() => expect(document.title).toBe("注册账号 · Haiyo"), { timeout: 5000 });
     fireEvent.click(screen.getByRole("link", { name: /去登录/ }));
     await screen.findByRole("heading", { name: "登录 Haiyo" }, { timeout: 5000 });
-    expect(document.title).toBe("登录 Haiyo");
+    await waitFor(() => expect(document.title).toBe("登录 Haiyo"), { timeout: 5000 });
     // A change of screen puts the focus on its heading (the link that was pressed is gone with the old screen).
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "登录 Haiyo" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "登录 Haiyo" })), { timeout: 5000 });
   });
 });

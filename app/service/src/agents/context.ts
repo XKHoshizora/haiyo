@@ -1,3 +1,4 @@
+import { picturesByAttachment } from "../images/records.ts";
 import type { FastifyBaseLogger } from "fastify";
 import type { Readable } from "node:stream";
 import { isMissingBlob, type BlobStore } from "../attachments/blob.ts";
@@ -57,6 +58,7 @@ import {
   UTF8_MAX_BYTES_PER_CHAR,
   type ContextAttachment,
   type ContextEntry,
+  type PlanStamp,
 } from "./runtime/context.ts";
 
 /**
@@ -264,6 +266,11 @@ export interface LeftOut {
 export interface BuiltContext {
   /** Never empty when `loadContext` found an owner's message (`hasOwnerTurn`). */
   messages: ModelCall["messages"];
+  /**
+   * What each entry `messages` shows was written as, oldest first (runtime/context.ts `PlanStamp`): the plan's own account, which the
+   * external view renders from (external Agents, wiring 2026-12-08 EI-1). Nothing in-site reads it.
+   */
+  stamps: readonly PlanStamp[];
   /**
    * Tokens of the system text and the turns — text in weight, images and PDFs at their constants — at ratio 1: what the
    * budget was planned in. Settlement falls back on it corrected by the model's learned ratio (`correctedEstimate`) when
@@ -552,7 +559,7 @@ const withRef = (ref: string | null): { ref?: string } => (ref === null ? {} : {
 const isUuid = (id: string): boolean => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
 
 /** What `LoadedContext.attachments` holds a file under: its message's seq and its id (`loadContext`, `buildContext`). */
-const fileKey = (seq: number, id: string): string => `${seq}:${id}`;
+export const fileKey = (seq: number, id: string): string => `${seq}:${id}`;
 
 /**
  * SQL: the ids of the attachments that are message `m`'s own (claimed by it: `attachments.message_id`, attachments/store.ts
@@ -760,6 +767,19 @@ async function loadPage(
       run.addressed ?? [],
     ],
   );
+  // Pictures in chat (design 2026-12-07 §11): the Agent's OWN earlier replies that carry a picture — the only messages of the Agent's
+  // that have a file — are shown as a TEXT label (`pictureLabel`), never as image content: what each was drawn for (the record's
+  // `subject`, the owner's own words) is read by its attachment, in one more statement only when the page holds such a reply (none
+  // does until the site has drawn: the page's statements are otherwise the ones they were). The subject is the start of the owner's
+  // message the picture was drawn for: only a reader who may see that message is given it — in a group, one after the asker's line (the
+  // membership cutoff, `group.after`; a reply of a run that also answered a later call can be shown past that line while its picture's
+  // message is not). Any other reads the label without it (its number alone).
+  const drawnIds = rows.flatMap((r) => (r.sender_id === run.agentId ? (r.attachments ?? []).slice(0, 1).map((a) => a.id) : []));
+  const drawnFor = drawnIds.length === 0 ? new Map<string, { subject: string; triggerSeq: number }>() : await picturesByAttachment(q, drawnIds);
+  const subjectOf = (id: string): string => {
+    const drawn = drawnFor.get(id);
+    return drawn !== undefined && drawn.triggerSeq > (run.group?.after ?? 0) ? drawn.subject : "";
+  };
   const quotedSeqs = [...new Set(rows.flatMap((r) => (typeof r.reply_to === "number" && Number.isSafeInteger(r.reply_to) ? [r.reply_to] : [])))];
   /**
    * A quoted message as it is shown: its text, or (when it has none) its attachment, labelled once numbers are known — an album's
@@ -807,9 +827,11 @@ async function loadPage(
     // only: its files are never the model's, only recorded (`hidden`) — as not visible only when the asker's line, the membership cutoff,
     // is why; else the budget's (T4 part 4, item C).
     const visible = seq > from;
-    const files = visible ? (r.attachments ?? []) : [];
+    // (The Agent's own picture is no file of the turn: its label, below.)
+    const picture = role === "assistant" ? (r.attachments ?? [])[0] : undefined;
+    const files = visible && picture === undefined ? (r.attachments ?? []) : [];
     const hidden =
-      !visible && (r.attachments ?? []).length > 0
+      !visible && picture === undefined && (r.attachments ?? []).length > 0
         ? { senderId: r.sender_id, files: r.attachments!, reason: seq <= (run.group?.after ?? 0) ? ("not_visible" as const) : ("budget" as const) }
         : null;
     const own = r.own_files === null ? null : new Set(r.own_files);
@@ -822,7 +844,10 @@ async function loadPage(
           : quotedFile.length > 1
             ? quotedAlbumLabel(quotedFile)
             : attachmentLabel(toAttachment(quotedFile[0]!, replyTo, run.conversationId, refs, quotedOwn.get(replyTo) ?? null)));
-      const text = entryText(r.text ?? "", quote);
+      const said = entryText(r.text ?? "", quote);
+      // Its own earlier picture: the label first (numbered with `refs` in a reply offered tools), then what it said.
+      const drawn = picture === undefined ? "" : pictureLabel(refs?.file(picture.id, { conversationId: run.conversationId, seq }) ?? null, subjectOf(picture.id));
+      const text = drawn === "" ? said : said === "" ? drawn : `${drawn}\n${said}`;
       const plain: ContextEntry = {
         role,
         text: block === null ? text : text === "" ? block : `${text}\n\n${block}`,
@@ -862,6 +887,16 @@ async function loadPage(
   const older = rows[rows.length - 1]?.unread ?? null;
   return { loaded, oldest: rows.length > 0 ? Number(rows[rows.length - 1]!.seq) : null, more: rows.length === limit, unread: older === null ? null : unreadCoverage(run, older) };
 }
+
+/**
+ * How the Agent's own earlier picture reads in a later turn (pictures in chat, design 2026-12-07 §11): TEXT, never image content —
+ * `[图片 〔f3〕：按主人的话「一只淋雨的橘猫」画的]`: the run's file number when the reply is offered tools (`ref`; none otherwise), and the
+ * owner's own words it was drawn for (the record's `subject`: the start of their message — no model's prompt is stored, and nothing
+ * is captioned). A picture whose record is gone, or whose owner's message the reader may not see (`loadPage`), says only that the
+ * Agent drew it. Never `[图片]` alone.
+ */
+export const pictureLabel = (ref: string | null, subject: string): string =>
+  `[图片${ref === null ? "" : ` ${ref}`}：${subject === "" ? "你画的一张图" : `按主人的话「${subject}」画的`}]`;
 
 /**
  * SQL, the scalar `loadPage` reads on a full page's oldest row (`before`: its seq): the owner's (`$6`) file messages the Agent (`$1`)
@@ -1396,7 +1431,7 @@ export async function buildContext(
   for (const [slot, attachment, index] of plan.attachments(false)) await show(slot, index, attachment);
   plan.keepOlder();
   for (const [slot, attachment, index] of plan.attachments(true)) await show(slot, index, attachment);
-  const { messages, tokens, fixed } = plan.build();
+  const { messages, tokens, fixed, stamps } = plan.build();
   const oldest = plan.shownAt()[0];
   const shownFrom = oldest === undefined ? null : (loaded.places[oldest] ?? null);
   // The record: what the turn left unread, then the plan's, then the calls kept from the model as their text only (recorded apart from what it
@@ -1408,5 +1443,5 @@ export async function buildContext(
   const albums = plan.showsAlbum();
   const system = !albums && loaded.systemWithoutAlbumNote !== undefined ? loaded.systemWithoutAlbumNote : loaded.system;
   const shownChars = plan.shownChars();
-  return { messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, ...(shownChars.size > 0 ? { shownChars } : {}), albums, system };
+  return { messages, inputTokensEstimate: systemTokens(system) + tokens, fixedTokens: fixed, shownFrom, coverage, ...(shownChars.size > 0 ? { shownChars } : {}), albums, system, stamps };
 }

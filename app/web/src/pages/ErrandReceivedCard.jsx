@@ -16,6 +16,7 @@ import {
   receivedWhy,
 } from "../data/errandCopy.js";
 import { nameOf } from "../state/selectors.js";
+import { cardExternalFor, companyLine, externalOf } from "../data/viewmodel.js";
 import { ErrandHead, ThreadLink } from "./ErrandCard.jsx";
 
 /** A name of `askedBy` as the service sends it: the display name itself, or a principal-like object with one. */
@@ -61,12 +62,23 @@ export function ErrandReceivedCard({ msg, conv }) {
   const ending = receivedState(card, names);
   const open = card.state !== "ended";
   const link = s && (ending ? ending.link : true);
+  // External disclosure (§3.5; W1 carried K1; W1/W2 finishing, D / #2): X's mark stands beside X only when the visitor X is external; the
+  // card's supplied `external` ({agentId, product, processor}) is attributed to X when it names X, or to Y (this conversation's own Agent)
+  // when it names Y — never attributed to an in-site visitor and never dropped when Y is external.
+  const visitor = card.askedBy?.agent && typeof card.askedBy.agent === "object" ? card.askedBy.agent : null;
+  const visitorId = typeof visitor?.id === "string" ? visitor.id : null;
+  const ownId = typeof conv.agentId === "string" ? conv.agentId : null;
+  const xExternal = cardExternalFor(card.external, visitorId, ownId);
+  const ownExternal = !xExternal && ownId !== null ? cardExternalFor(card.external, ownId) : null;
+  const x = externalOf(state, visitorId ?? xExternal?.agentId ?? null, visitor?.external ?? xExternal);
+  const company = xExternal ? companyLine(xExternal, names.x) : ownExternal ? companyLine(ownExternal, names.y) : null;
   return (
     <li className="msg-memory errand-row" data-msg={msg.id}>
       <div className="errand-face errand-received-card">
         {/* The whole sentence, as one, for a screen reader (the face splits it into the head's two lines and the body line). */}
         {open && <p className="sr-only errand-received-text">{receivedText(names)}</p>}
-        <ErrandHead name={names.x} line1={receivedWho(names)} line2={receivedWhy(names)} wrap hidden={open} />
+        <ErrandHead name={names.x} line1={receivedWho(names)} line2={receivedWhy(names)} wrap hidden={open} external={x ? { product: x.product } : null} />
+        {company && <p className="muted errand-company">{company}</p>}
         {/* (Once it ended, the card no longer invites me to write there: it says how it ended.) */}
         {open && (
           <p className="errand-body errand-received-body" aria-hidden="true">

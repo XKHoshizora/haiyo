@@ -312,8 +312,10 @@ describe("the walk: ask, hold, opening, P replies, X answers, P replies, X settl
     await reply(id, s, "好，八点见！");
     route = "done";
     expect(await runWith("太好了，周六八点山脚见，我告诉阿丽。")).toBe(true);
-    expect(await errandRow(id)).toMatchObject({ state: "done" });
-    // X's final to A, queued and written; delivered into A's own conversation.
+    // (One life, §2: a route `done` settles nothing — the card stays open; what it owes is X's report to A, an interim.)
+    expect(await errandRow(id)).toMatchObject({ state: "open" });
+    expect((await runsOf(id)).filter((r) => r.status === "queued").map((r) => r.report)).toEqual(["interim"]);
+    // X's report to A, queued and written; delivered into A's own conversation.
     expect(await runWith("小周答应了周六早上八点山脚见。")).toBe(true);
     const report = lastRequest();
     for (const line of PERSON_REPORT_TASK) expect(report.system).toContain(line);
@@ -330,7 +332,7 @@ describe("the owner route and consulting; the supplement", () => {
     await reply(id, s, "我得看看阿丽能不能出一半油钱？");
     route = "owner";
     expect(await runWith("这个我得问问阿丽，我转告她后再回复你。")).toBe(true);
-    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: "initiator", next_side: "target" });
+    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: null, next_side: "target" });
     // The interim owed in the post's commit, taken at X's run's end: run it.
     expect((await runsOf(id)).filter((r) => r.status === "queued").map((r) => r.report)).toEqual(["interim"]);
     expect(await runWith("小周问你能不能出一半油钱。")).toBe(true);
@@ -340,7 +342,7 @@ describe("the owner route and consulting; the supplement", () => {
     await reply(id, s, "不急，等你消息");
     expect((await runsOf(id)).filter((r) => r.status === "queued").map((r) => r.step)).toEqual(["step"]);
     expect(await runWith("好的，有消息我告诉你。")).toBe(true);
-    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: "initiator" });
+    expect(await errandRow(id)).toMatchObject({ state: "open", consulting: null });
     // A's supplement, naming 小周: extended, its run admitted through personReach, posted tagged, consulting cleared, nothing queued for P.
     route = "reply";
     const got = await ask("跟小周说油钱我出一半");

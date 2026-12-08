@@ -1,4 +1,7 @@
 import type { FastifyBaseLogger } from "fastify";
+import { canReply, parseStanding, standingKind, type WithExternal } from "../agents/external/authority.ts";
+import { hubControl } from "../agents/external/contracts.ts";
+import { EXTERNAL_TAKES_ERRANDS } from "../agents/external/profile.ts";
 import { calledLastMinute, lockAccounts, overLaneLimit } from "../agents/runs.ts";
 import { agentModelOf, lockAgents } from "../agents/store.ts";
 import type { Config } from "../config.ts";
@@ -17,7 +20,7 @@ import { intentScored, reserveContinues, reserveIntent } from "./judge.ts";
 import { askerAdmissible, threadsReached } from "./limits.ts";
 import { ownerMayErrand } from "./owners.ts";
 import { type FriendNamed, friendRows, friendsAgents, friendsNamed, PERSON_HANDLES_MAX, vetoIsFriends } from "./person.ts";
-import { type AskPerson, askPersonNotBuilt, type PersonOutcome } from "./to-person.ts";
+import { type AskPerson, askPersonNotBuilt, type PersonOutcome, supplementOf } from "./to-person.ts";
 import { circleOf, flagsNow } from "./recipient.ts";
 import {
   answersAskBack,
@@ -43,7 +46,7 @@ import {
   unreadableNamed,
   type Verdict,
 } from "./resolve.ts";
-import type { AskTool } from "./seams.ts";
+import type { AfterCommit, AskTool } from "./seams.ts";
 import { BUILT, extensionsBuilt, toPersonBuilt, type Built } from "./basis.ts";
 import { storeAskNames } from "./deliver.ts";
 import { continuationOf, latestReportOf, newestOfPair, stageExtension } from "./extension.ts";
@@ -65,6 +68,11 @@ export interface AskDeps {
   log: Pick<FastifyBaseLogger, "info" | "error">;
   /** Called after an ask that started an errand has committed: the notes pass (A6a), which takes its lease first. */
   started?: (errandId: string) => void;
+  /**
+   * One life (review #3): after an ask that closed A's person card due to close (to-person.ts `askPerson`, R-open under its locks) has
+   * committed: the close's ended runs and queued final, and its outbox (the line, the cards) — the errands service's `afterCommit`.
+   */
+  afterCommit?: AfterCommit;
   /** After an ask that made a request to B has committed: B's phone is told someone waits (as the add route does; never waited for). */
   push?: Pick<Notifier, "requestWaiting">;
   /** After an ask that made a request to B has committed: A and B refetch their lists. */
@@ -74,6 +82,12 @@ export interface AskDeps {
    * As shipped every ask is milestone 1's, statement for statement.
    */
   built?: Built;
+  /**
+   * External Agents, slice A (docs/design/2026-12-08-external-errands-and-agent-talk.md): whether an external Agent takes an incoming
+   * errand — tests lift it, as `built` lifts the errands' clamp; absent: the gate profile.ts `EXTERNAL_TAKES_ERRANDS`, which only the
+   * controller flips.
+   */
+  externalTakesErrands?: boolean;
   /**
    * Milestone 2 (S3 fix round 1, #1; D9, R10, §4): the continuation judgement — whether A's unnamed turn `said` answers the report `report`
    * (as delivered to A) X brought from its open thread (F1: or any report delivered to the speaking owner by its Agent, of either side,
@@ -335,8 +349,24 @@ export async function askAgent(deps: AskDeps, ask: Ask): Promise<AskOutcome> {
     }
 
     if (y.paused) return { state: "unavailable" };
-    const model = agentModelOf(y);
-    if (model === null || !(await modelUsable(t, config, { ownerId: y.owner_id, model }))) return { state: "unavailable" };
+    // External Agents, E1 (design P9, §4.5): an external target (its standing, read where the external seam is given) is asked while it can
+    // reply (`canReply`: bound), never by a model — and only in a form that takes incoming errands: `owner_only` answers its owner alone, and
+    // another owner's errand runs only under a standing its own (`standingKind`: `key`, `hosted`). IN THIS PASS no external Agent takes an
+    // incoming errand at all, on a subscription or on a key (profile.ts `EXTERNAL_TAKES_ERRANDS`: errands come later, the owner's decision;
+    // key billing D9). Anything else is an Agent that cannot be asked: `unavailable` (step 3's, not stored), the line every such Agent gets.
+    const seam = (config as WithExternal).external;
+    const ext = seam === undefined ? null : parseStanding((await t.query<{ s: unknown }>(`select (${seam.standingSql("$1::uuid")}) as s`, [y.id])).rows[0]?.s);
+    if (ext !== null) {
+      if (!canReply({ model: null, external: ext }) || ext.form === "owner_only" || !(deps.externalTakesErrands ?? EXTERNAL_TAKES_ERRANDS) || (standingKind(ext) === null && cross)) {
+        return { state: "unavailable" };
+      }
+      // Slice A, A3 (the errands page D4): its computer not online NOW (the hub's memory: per process, exact on one instance) — no thread
+      // is started that could only lapse; the asking Agent is told as for any Agent that cannot be asked. No hub: nothing is online.
+      if (!(hubControl()?.online(y.id) ?? false)) return { state: "unavailable" };
+    } else {
+      const model = agentModelOf(y);
+      if (model === null || !(await modelUsable(t, config, { ownerId: y.owner_id, model }))) return { state: "unavailable" };
+    }
 
     // The thread extended, locked here (S3): after both Agents' rows, before the accounts — the errand-then-account order a run's admission
     // holds (agents/port-impl.ts `begin`).
@@ -565,7 +595,36 @@ export function createAskTool(deps: AskToolDeps): AskTool {
     // P1 fix round 1, F: once an errand to a person is built, `not_named` with cross-owner errands off reaches it as `own_only` — it can
     // reach its owner's own Agents only, and its note promises no friend (the note is chosen by it; never shown).
     if (answer.state === "not_named" && toPersonBuilt(deps.built) && !deps.config.errands.crossOwner) return { ...answer, reason: "own_only" } as Awaited<ReturnType<AskTool>>;
-    return (reason === "first_contact" || reason === "several" ? { ...answer, reason } : answer) as Awaited<ReturnType<AskTool>>;
+    // One life (§4): a person's `extended` / `held` reaches it with what is true of the supplement now — the note is chosen by the pair.
+    const person = (answer.state === "extended" || answer.state === "held") && reason !== undefined && PERSON_REASONS.has(reason);
+    return (reason === "first_contact" || reason === "several" || person ? { ...answer, reason } : answer) as Awaited<ReturnType<AskTool>>;
+  };
+}
+
+/** One life (§4): the reasons a person's `extended` / `held` carries to the tool (to-person.ts `SupplementReason`). */
+const PERSON_REASONS: ReadonlySet<string> = new Set(["staged", "posted", "unsent", "preview", "preparing"]);
+
+/**
+ * External Agents, E1 (design §4.4, S7; wiring EI-11): the errands' ask for an EXTERNAL run — what the run token's MCP `ask_agent` calls
+ * (mcp/server.ts `RunMcpDeps.ask`, `AskTool`'s shape), once it has claimed the run's one ask and found no earlier tool result (`not_now`
+ * is the handler's, before this). The run must be an external Agent's (`producer` `external`) and running (its token fenced by the
+ * handler); then it is the in-site tool exactly (`createAskTool`): a reply in the Agent's own conversation, lane `own`, called by its
+ * owner, with calls — so an Agent that answers its owner alone (`owner_only`) is still its owner's initiator. Anything else throws (the
+ * handler answers it as unusable).
+ */
+export function askFromRun(deps: AskToolDeps): AskTool {
+  return askOfExternalRun(deps.db, createAskTool(deps));
+}
+
+/**
+ * `ask` — THE errands' ask as the service built it (service.ts: its hooks, its continuation judge, its person arm) — for an external run's
+ * MCP `ask_agent` (app.ts hands it `deps.errands.ask`, so the external tool is the in-site tool itself, never a second one built apart).
+ */
+export function askOfExternalRun(db: Pick<AskToolDeps["db"], "query">, ask: AskTool): AskTool {
+  return async (run) => {
+    const { rows } = await db.query<{ producer: string; status: string }>("select producer, status from agent_runs where id = $1", [run.runId]);
+    if (rows[0]?.producer !== "external" || rows[0].status !== "running") throw new Error("errands: not an external asking run");
+    return ask(run);
   };
 }
 
@@ -632,6 +691,8 @@ async function storedAnswer(deps: AskToolDeps, run: Run, row: StoredRow): Promis
     // P1: a person's started or extended instruction (`matched_id` a human) answers with who it went to; an Agent's as before. Fix round 1,
     // A: a person who is no candidate now is not named nor confirmed — `not_named`.
     const p = await principalNow(deps, run.ownerId, row.matched_id);
+    // One life (§4): a person's `extended` is not answered as stored — what became of its supplement is read NOW (`supplementOf`).
+    if (p.human && p.named !== null && row.outcome === "extended") return { state: "extended", named: [p.named], reason: await supplementOf(deps.db, row.id) };
     if (p.human) return p.named === null ? { state: "not_named" } : { state: row.outcome, named: [p.named] };
   }
   return { state: row.outcome };
@@ -1037,9 +1098,10 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     if (out.state === "unavailable" || out.state === "too_often") return { state: out.state };
     // Task R2 D: X's card to P held for the owner's look (its opening, or its supplement) — not stored (重试 asks again); P named while a
     // current friend (else what a turn naming nobody reachable gets).
+    // (One life, §4: with the reason askPerson read under its locks — `preview` / `preparing` — which chooses the note.)
     if (out.state === "held") {
       const p1 = await personNow(deps, run.ownerId, p);
-      return p1 === null ? { state: "not_named" } : { state: "held", named: [p1] };
+      return p1 === null ? { state: "not_named" } : { state: "held", named: [p1], ...(out.reason ? { reason: out.reason } : {}) };
     }
     // P2: A's daily numbers — stored, as an Agent's `limit` (nothing about P is said).
     if (out.state === "limit") return keep({ state: "limit" }, { reason: null, strong: true, ...base }, p);
@@ -1053,7 +1115,9 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
     // off) is not named nor confirmed: `not_named`, what a turn naming nobody reachable gets, whatever the cause. P2 fix round 1, C: a
     // current friend whose way is lost (a block either way A–P or P–X, a bar) is `unreachable`, named — one answer for every lost way.
     const named = await personNow(deps, run.ownerId, p);
-    if (out.state === "started" || out.state === "extended") return named === null ? { state: "not_named" } : { state: out.state, named: [named] };
+    // (One life, §4: `extended` with what became of this turn's supplement — `staged` / `posted` / `unsent`.)
+    if (out.state === "started" || out.state === "extended")
+      return named === null ? { state: "not_named" } : { state: out.state, named: [named], ...(out.state === "extended" && out.reason ? { reason: out.reason } : {}) };
     return keep(named === null ? { state: "not_named" } : { state: "unreachable", named: [named] }, { reason: "unreachable", strong: null, ...base }, p, "not_named");
   };
 

@@ -32,6 +32,27 @@ export const holdGroupThenAgent = (db: Db, g: string, agentId: string) =>
   holdThen(db, ["select 1 from conversations where id = $1 for update", [g]], ["select 1 from agents where principal_id = $1 for update", [agentId]]);
 
 /**
+ * A person's mention in a group (runs.ts `triggerInGroup`) holds the called Agent's row (`lockAgent`) and then, as `reachAgents` does,
+ * asks for its owner's account (`lockAccounts`): the order agents → accounts. `pid` resolves to its backend (`waitersBehind`) once it
+ * holds the row. Any path holding that account first must never ask for that Agent's row before it commits (external Agents' 留言 notices,
+ * S4R fix round 2 T4: stored after commit).
+ */
+export function holdAgentThenAccount(db: Db, agentId: string, ownerId: string): { pid: Promise<number>; release: () => void; done: Promise<void> } {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  let locked!: (pid: number) => void;
+  const pid = new Promise<number>((r) => (locked = r));
+  const done = db.tx(async (t) => {
+    const mine = await backendPid(t);
+    await t.query("select 1 from agents where principal_id = $1 for update", [agentId]);
+    locked(mine);
+    await held;
+    await t.query("select 1 from accounts where principal_id = $1 for update", [ownerId]);
+  });
+  return { pid, release, done };
+}
+
+/**
  * At least `n` statements of this database are waiting for a lock, each one whose text matches one of `like` (`ilike` patterns): the
  * statement under test, not some other waiter (a reviewer's or a sweep's).
  */

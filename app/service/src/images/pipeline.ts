@@ -1,0 +1,371 @@
+import { createHmac } from "node:crypto";
+import { RunNotRunning } from "../agents/runtime/port.ts";
+import { newBlobKey, type BlobStore } from "../attachments/blob.ts";
+import { discardBlob, holdBlob, type BlobLog } from "../attachments/pending.ts";
+import { ReencodeRefused, reencodeImage } from "../attachments/reencode.ts";
+import { nameOriginal, OriginalUnheld, type GeneratedOriginal } from "../attachments/store.ts";
+import type { Config } from "../config.ts";
+import type { Db, Tx } from "../db.ts";
+import type { AttachmentRef } from "../messages/model.ts";
+import { createBreaker, type Breaker } from "./breaker.ts";
+import type { ImageEngine } from "./engine.ts";
+import { closeRecord, markDispatched, markStored, recordFor, REDRAWABLE, reserve, storeGenerated, type ClosedState, type PictureRecord } from "./records.ts";
+import { fuseMicroUsd, quoteOf, type Quote } from "./settings.ts";
+
+/**
+ * The picture pipeline (pictures in chat, design 2026-12-07 §5, §8, §9): from a prompt to a `stored` picture, for one owner message.
+ * In this order, each step's refusal ending it there:
+ *
+ *  1. the reply was not aborted, the site breaker is closed (`unavailable`), and the reply has time for a request (`not_made`) —
+ *     nothing is written;
+ *  2. under the run's locks: the message's record, if it has one, is the answer (`exists`: one picture per owner message, and nothing
+ *     is ever sent twice); else the quote is reserved on the owner's pots and on the site's fuse (records.ts `reserve`) — refused,
+ *     nothing is written (`no_points`, `unavailable`), so the same message may be tried again;
+ *  3. `dispatched`, then the ONE request to the vendor (engine.ts), cut at the configured limit, at the worker's tool timer less the
+ *     final words' margin, and at the reply's remaining time less that margin — whichever is shortest;
+ *  4. refused → `refused` (its category kept); an error → `failed`; no answer, or the reply aborted meanwhile → `unknown`;
+ *  5. the bytes are re-encoded by the shared step (attachments/reencode.ts: one clean still, the first frame only, upright, no
+ *     metadata, long side at most `LONG_SIDE`, WebP; an input it refuses → `failed`);
+ *  6. the blob is written under the pending-blob journal (`holdBlob` → `put`) — and — under the run's locks, the run still running and
+ *     not interrupted — the unlinked attachment row (uploader: the Agent, under its quota) and `stored` are written in one transaction,
+ *     which releases the journal's record. If any of it fails the blob is discarded through the journal and the record closed
+ *     (`unknown` when the run is gone or interrupted, `failed` otherwise);
+ *  7. the vendor's bytes exactly as received (the ORIGINAL, kept for download: migration 094; its type the one the decoder read):
+ *     held and written beside step 6, never in its way, waited for after `stored` no longer than the tool has left, then named on the
+ *     picture's row in a transaction of its own (store.ts `nameOriginal`). Any failure of it — its hold, its write, its lateness, its
+ *     naming — never fails the picture: the picture is kept without it (one WARN: the step and its class) and its file discarded, or
+ *     left to the sweep under its hold.
+ *
+ * Every dispatch tells the breaker how it went (an abort of the reply's own tells it nothing). Logged: counts, outcome classes, times
+ * and the model's id — never the prompt, the subject, a name or a byte.
+ */
+
+/** What the stored picture is called (its download name; search matches a file's name as any attachment's). */
+export const PICTURE_NAME = "图片.webp";
+/** The stored picture's long side at most, in pixels (design §8; the look's full size is the same). */
+export const LONG_SIDE = 1536;
+
+export interface PictureLog {
+  info(details: Record<string, unknown>, msg: string): void;
+  warn(details: Record<string, unknown>, msg: string): void;
+  error(details: Record<string, unknown>, msg: string): void;
+}
+
+/** What the pipeline runs on: built once at start when pictures can be drawn (`picturesOf`), else there is none. */
+export interface Pictures {
+  db: Db;
+  blobs: BlobStore;
+  engine: ImageEngine;
+  breaker: Breaker;
+  quote: Quote;
+  /** The site's money fuse a day, in micro-USD. */
+  fuseMicroUsd: bigint;
+  config: Pick<Config, "images" | "freeDailyMicro" | "siteTimezone" | "agentRunTimeoutMs" | "attachmentQuotaBytes" | "authSecret">;
+  log: PictureLog;
+  now: () => Date;
+}
+
+/**
+ * The pipeline for `config`, or null when pictures cannot be drawn under it (images/settings.ts `notReady`: the switch off, or the
+ * price of one picture, its estimated cost or the fuse not set — the feature then refuses to draw: no reply is offered the tool).
+ */
+export function picturesOf(
+  config: Pictures["config"],
+  deps: { db: Db; blobs: BlobStore; engine: ImageEngine; log: PictureLog; now?: () => Date; breaker?: Breaker },
+): Pictures | null {
+  const quote = quoteOf(config.images);
+  const fuse = fuseMicroUsd(config.images);
+  if (quote === null || fuse === null) return null;
+  return {
+    db: deps.db,
+    blobs: deps.blobs,
+    engine: deps.engine,
+    breaker: deps.breaker ?? createBreaker(config.images.breaker),
+    quote,
+    fuseMicroUsd: fuse,
+    config,
+    log: deps.log,
+    now: deps.now ?? (() => new Date()),
+  };
+}
+
+/** One request for a picture, as the tool makes it for its run. */
+export interface DrawRequest {
+  run: { id: string; ownerId: string; agentId: string; conversationId: string };
+  /** The owner's message the picture is for: the record's key. */
+  triggerSeq: number;
+  /**
+   * The owner asked for it again (重新生成: the run's `redraw_seq`, docs/design/2026-12-08-picture-retry.md): when the message's latest
+   * record is another run's and ended without a picture that may be tried again (`REDRAWABLE`), the next attempt is reserved — as a
+   * first one is — instead of that record being the answer.
+   */
+  redraw?: boolean;
+  /** What a later reply's context calls the picture: the start of the owner's message (cut to 30 characters when stored). */
+  subject: string;
+  /** What is sent to the vendor: already checked against the owner's vault (the tool's guard). Never stored, never logged. */
+  prompt: string;
+  /** When the reply's tools must be done (epoch ms: the worker's deadline); null: not known — only the configured limits apply. */
+  until: number | null;
+  /** The reply's own abort: its owner's stop, the service closing, the worker's tool timer. */
+  signal: AbortSignal;
+  /**
+   * Where how far the vendor is goes, for an engine that reports it (`ImageEngine.generate` `onProgress`): a number in 0..1, rising,
+   * never 1 (the picture is not stored yet) — the run's live drawing signal (port-impl.ts `activity`), never written anywhere.
+   */
+  progress?: (progress: number) => void;
+  /**
+   * One transaction under the run's locks in the project's order — the run's conversation row, its Agent's row, its own (port-impl.ts
+   * `lockRun`) — the run `running` (it rejects with `RunNotRunning` otherwise), with the run's `interrupted` mark as read under them.
+   */
+  locked<T>(fn: (t: Tx, state: { interrupted: string | null }) => Promise<T>): Promise<T>;
+}
+
+/** How a request for a picture ended, for the tool to answer its model and tell its owner. */
+export type Drawn =
+  | { kind: "made"; recordId: string; attachment: AttachmentRef }
+  /** The message already has a record (an earlier call, an earlier run): its state is the answer. */
+  | { kind: "exists"; record: PictureRecord }
+  | { kind: "no_points"; freeLeftMicro: bigint; balanceMicro: bigint }
+  | { kind: "refused"; category: string }
+  /** The breaker, the fuse, or the vendor answered with an error or nothing usable. */
+  | { kind: "unavailable" }
+  /** No time left for a request, no answer in time, or the outcome is not known. */
+  | { kind: "not_made" };
+
+/** An opaque stand-in for the human who asked, for the vendor's abuse handling: an HMAC of the owner's id under the service's secret. */
+const safetyIdOf = (secret: string, ownerId: string): string => createHmac("sha256", secret).update(`image-safety:${ownerId}`).digest("hex").slice(0, 32);
+
+/** The store step refused the picture: the run is interrupted, or its record is no longer `dispatched`. */
+class NotStorable extends Error {}
+
+/** The most a reported progress is said to be before the picture is stored. */
+export const PROGRESS_CEILING = 0.99;
+
+/** The least rise, and the least time after the last report said, for another to be said: each said is a push to the run's audience. */
+export const PROGRESS_STEP = 0.01;
+export const PROGRESS_EVERY_MS = 250;
+
+/**
+ * What an engine's reports become (`DrawRequest.progress`): finite numbers only, cut to 0..PROGRESS_CEILING, each at least
+ * PROGRESS_STEP above the last said and PROGRESS_EVERY_MS after it (`now`: the pipeline's clock) — a late, lower or too early one is
+ * dropped, and the last before the end need not be said — and none once the call has settled. Nothing when the request has nowhere to
+ * send them.
+ */
+function progressOf(req: DrawRequest, now: () => Date): { options: { onProgress?: (progress: number) => void }; settle(): void } {
+  const tell = req.progress;
+  let said = -1;
+  let saidAt = Number.NEGATIVE_INFINITY;
+  let settled = false;
+  const onProgress = (value: number) => {
+    if (settled || typeof value !== "number" || !Number.isFinite(value) || req.signal.aborted) return;
+    const p = Math.min(PROGRESS_CEILING, Math.max(0, value));
+    // (The rise compared with a hair's room: 0.25 then 0.26 is a rise of 1 %, whatever the floating point makes of it.)
+    if (p - said < PROGRESS_STEP - 1e-9) return;
+    const at = now().getTime();
+    if (at - saidAt < PROGRESS_EVERY_MS) return;
+    said = p;
+    saidAt = at;
+    tell!(p);
+  };
+  return { options: tell ? { onProgress } : {}, settle: () => void (settled = true) };
+}
+
+export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn> {
+  const { images } = p.config;
+  const toolStarted = Date.now();
+  /** The time the tool has left at `now`: its timer's (from the call) and the reply's, each less the final words' margin. */
+  const timeLeft = (now = Date.now()) =>
+    Math.min(p.config.agentRunTimeoutMs - images.finalWordsMs - (now - toolStarted), req.until === null ? Number.POSITIVE_INFINITY : req.until - now - images.finalWordsMs);
+  if (req.signal.aborted) return { kind: "not_made" };
+  // The message's record, read first without a lock (the common repeat: a second call in the same reply): its answer stands.
+  const key = { agentId: req.run.agentId, conversationId: req.run.conversationId, triggerSeq: req.triggerSeq };
+  const known = await recordFor(p.db, key);
+  // (A redraw opens the next attempt after one that may be tried again; anything else of the message's record is the answer.)
+  const again = req.redraw === true && known !== null && known.runId !== req.run.id && REDRAWABLE.has(known.state);
+  if (known !== null && !again) return { kind: "exists", record: known };
+  if (!p.breaker.allows()) {
+    p.log.info({ metric: "image_refused", by: "breaker" }, "pictures: not drawn, the site breaker is open");
+    return { kind: "unavailable" };
+  }
+  // The time one request may take: the configured limit, under the time the tool has left (`timeLeft`: the worker's tool timer and
+  // the reply's remaining time, each less what the final words — and the storing — need).
+  const limit = Math.min(images.timeoutMs, timeLeft(toolStarted));
+  if (limit < images.minTimeMs) {
+    p.log.info({ metric: "image_refused", by: "time" }, "pictures: not drawn, the reply has too little time left for a request");
+    return { kind: "not_made" };
+  }
+
+  let reserved: Awaited<ReturnType<typeof reserve>> | { exists: PictureRecord };
+  try {
+    reserved = await req.locked(async (t) => {
+      // Under the run's locks now: a record made meanwhile (another reply of the same message cannot run beside this one, but be sure).
+      const meanwhile = await recordFor(t, key);
+      if (meanwhile !== null && (!again || meanwhile.id !== known!.id)) return { exists: meanwhile };
+      const n = again ? known!.n + 1 : 1;
+      return reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, n, subject: req.subject, quote: p.quote, fuseMicroUsd: p.fuseMicroUsd }, p.now());
+    });
+  } catch (err) {
+    if (err instanceof RunNotRunning) return { kind: "not_made" };
+    throw err;
+  }
+  if ("exists" in reserved) return { kind: "exists", record: reserved.exists };
+  if ("refused" in reserved) {
+    p.log.info({ metric: "image_refused", by: reserved.refused }, "pictures: not drawn, nothing was reserved");
+    return reserved.refused === "no_points" ? { kind: "no_points", freeLeftMicro: reserved.freeLeftMicro, balanceMicro: reserved.balanceMicro } : { kind: "unavailable" };
+  }
+  const { record } = reserved;
+  if (reserved.at80) p.log.warn({ metric: "image_fuse_80", siteUsdPerDay: images.siteUsdPerDay }, "pictures: the site's daily money for pictures has reached 80 % of IMAGES.siteUsdPerDay");
+
+  /** Closes the record and says how it ended (one line: the outcome class). */
+  const end = async (to: ClosedState, said: Drawn, o: { refusalClass?: string } = {}): Promise<Drawn> => {
+    await closeRecord(p.db, record.id, to, o);
+    p.log.info({ metric: "image_generation", model: p.quote.model, outcome: to }, "pictures: a generation ended without a picture");
+    return said;
+  };
+
+  if (req.signal.aborted || !(await markDispatched(p.db, record.id))) return end("void", { kind: "not_made" });
+  const started = Date.now();
+  const reports = progressOf(req, p.now);
+  const outcome = await p.engine.generate(req.prompt, { signal: req.signal, timeoutMs: limit, safetyId: safetyIdOf(p.config.authSecret, req.run.ownerId), ...reports.options }).finally(reports.settle);
+  // The breaker hears how the vendor did — not of the reply's own abort.
+  if (!(outcome.kind === "unknown" && outcome.reason === "aborted")) {
+    const opened = p.breaker.record(outcome.kind === "made" ? "ok" : outcome.kind === "refused" ? "refused" : "error");
+    if (opened) p.log.warn({ metric: "image_breaker_open", openMs: images.breaker.openMs }, "pictures: the site breaker opened (the vendor is refusing or failing); drawing is off for everyone for a while");
+  }
+  if (outcome.kind === "refused") return end("refused", { kind: "refused", category: outcome.category }, { refusalClass: outcome.category });
+  if (outcome.kind === "failed") return end("failed", { kind: "unavailable" });
+  if (outcome.kind === "unknown" || req.signal.aborted) return end("unknown", { kind: "not_made" });
+
+  let still: Awaited<ReturnType<typeof reencodeImage>>;
+  try {
+    still = await reencodeImage(outcome.bytes, { longSide: LONG_SIDE, format: "webp" });
+  } catch (err) {
+    if (!(err instanceof ReencodeRefused)) p.log.error({ failure: err instanceof Error ? err.name : typeof err }, "pictures: the re-encode failed unexpectedly");
+    return end("failed", { kind: "unavailable" });
+  }
+
+  const blobKey = newBlobKey("att");
+  const blobLog: BlobLog = { error: ({ outcome }, msg) => p.log.error({ outcome }, msg) };
+  const failureOf = (err: unknown) => (err instanceof Error ? err.name : typeof err);
+  await holdBlob(p.db, blobKey);
+
+  // The vendor's own file, kept for download (design "Original, kept for download"; migration 094): its bytes exactly as received —
+  // decoded just above, so a real picture of the type the decoder read — under a key of its own. Held right before its own write and
+  // written BESIDE the picture's, never in its way: nothing of it can throw into the picture's path (this promise never rejects), the
+  // picture's step never waits on it, and it is named on the picture's row only afterwards, in a transaction of its own.
+  const originalKey = newBlobKey("att");
+  const vendorBytes = outcome.bytes;
+  const originalWrite: Promise<{ ok: true } | { ok: false; step: "hold" | "write"; err: unknown }> = (async () => {
+    try {
+      await holdBlob(p.db, originalKey);
+    } catch (err) {
+      // Nothing written. (A hold whose answer was lost names a key with no file: the sweep drops it.)
+      return { ok: false, step: "hold", err };
+    }
+    try {
+      await p.blobs.put(originalKey, vendorBytes);
+    } catch (err) {
+      await discardBlob(p, originalKey, blobLog);
+      return { ok: false, step: "write", err };
+    }
+    return { ok: true };
+  })();
+  /** An original nobody will name: discarded once its write returns (until then — or if the process dies first — its hold is the sweep's). */
+  const dropOriginal = () => void originalWrite.then((w) => (w.ok ? discardBlob(p, originalKey, blobLog) : undefined));
+  /** The picture is kept without its original: one line, the step that failed and its class (never a key, a name or a byte). */
+  const keptWithout = (step: "hold" | "write" | "late" | "unheld" | "name", err?: unknown) =>
+    p.log.warn({ metric: "image_original_dropped", step, ...(err === undefined ? {} : { failure: failureOf(err) }) }, "pictures: the picture is kept without its original");
+
+  try {
+    await p.blobs.put(blobKey, still.data);
+  } catch (err) {
+    p.log.error({ failure: failureOf(err) }, "pictures: the picture could not be written to the blob store");
+    await discardBlob(p, blobKey, blobLog);
+    dropOriginal();
+    return end("failed", { kind: "unavailable" });
+  }
+  let attachment: AttachmentRef | null = null;
+  try {
+    attachment = await req.locked(async (t, state) => {
+      if (state.interrupted !== null) throw new NotStorable();
+      const ref = await storeGenerated(t, { conversationId: req.run.conversationId, uploaderId: req.run.agentId, blobKey, name: PICTURE_NAME, size: still.data.length, mime: still.mime }, p.config.attachmentQuotaBytes);
+      if (!(await markStored(t, record.id, ref.id, outcome.usage?.outputTokens ?? null))) throw new NotStorable();
+      return ref;
+    });
+  } catch (err) {
+    const gone = err instanceof RunNotRunning || err instanceof NotStorable;
+    if (!gone) {
+      // An error from the database may have come after its COMMIT (the answer lost with the connection): the record then names this
+      // very file — `stored`, or already moved on by recovery (`captured`: posted and paid for) — which must not be deleted. Only this
+      // transaction ever sets the record's attachment, so a record of ours naming one IS the commit. Asked once; not known, the file is
+      // left to the pending-blob sweep, which never deletes a blob an attachment names.
+      const after = await recordFor(p.db, key).catch(() => undefined);
+      if (after != null && after.id === record.id && after.attachmentId !== null) {
+        if (after.state !== "stored" && after.state !== "captured") {
+          // Committed, then discarded meanwhile (its run ended): the discard retires its file; nothing here touches it.
+          dropOriginal();
+          return { kind: "not_made" };
+        }
+        attachment = { id: after.attachmentId, name: PICTURE_NAME, size: still.data.length, inline: true, mime: still.mime };
+      } else {
+        p.log.error({ failure: failureOf(err), code: (err as { code?: string }).code }, "pictures: the picture could not be stored");
+        if (after === undefined) {
+          dropOriginal(); // never named by the picture's step: no row can name it
+          return { kind: "unavailable" };
+        }
+      }
+    }
+    if (attachment === null) {
+      await discardBlob(p, blobKey, blobLog);
+      dropOriginal();
+      return gone ? end("unknown", { kind: "not_made" }) : end("failed", { kind: "unavailable" });
+    }
+  }
+
+  // The picture is stored. Its original is waited for no longer than the tool has left (`timeLeft`, the remaining time the request
+  // was cut at, read again now), nor past the reply's abort; then named on the row in a transaction of its own.
+  const originalBytes = await keepOriginal(attachment.id);
+  p.log.info({ metric: "image_generation", model: p.quote.model, outcome: "stored", ms: Date.now() - started, bytes: still.data.length, width: still.width, height: still.height, originalBytes }, "pictures: a picture was made and stored");
+  return { kind: "made", recordId: record.id, attachment };
+
+  /** The original's size when the row names it, else 0 (its file discarded, or left held for the sweep). Never throws. */
+  async function keepOriginal(attachmentId: string): Promise<number> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onAbort: (() => void) | undefined;
+    const written = await Promise.race([
+      originalWrite,
+      new Promise<"late">((resolve) => {
+        timer = setTimeout(() => resolve("late"), Math.max(0, timeLeft()));
+        onAbort = () => resolve("late");
+        req.signal.addEventListener("abort", onAbort, { once: true });
+      }),
+    ]);
+    clearTimeout(timer);
+    if (onAbort) req.signal.removeEventListener("abort", onAbort);
+    if (written === "late" || req.signal.aborted) {
+      dropOriginal();
+      keptWithout("late");
+      return 0;
+    }
+    if (!written.ok) {
+      keptWithout(written.step, written.err);
+      return 0;
+    }
+    const original: GeneratedOriginal = { key: originalKey, size: vendorBytes.length, mime: still.inputMime };
+    try {
+      await p.db.tx((t) => nameOriginal(t, attachmentId, original));
+      return original.size;
+    } catch (err) {
+      // Its COMMIT's answer may be what was lost: the row is asked once. Naming it, it is kept. Not naming it, the file is discarded.
+      // Not known, it is left: committed, the row names it (the sweep never deletes a named key); not, its hold stands (the sweep's).
+      const names = await p.db.query<{ original_key: string | null }>("select original_key from attachments where id = $1", [attachmentId]).then(
+        (r) => r.rows[0]?.original_key === originalKey,
+        () => undefined,
+      );
+      if (names === true) return original.size;
+      keptWithout(err instanceof OriginalUnheld ? "unheld" : "name", err);
+      if (names === false) await discardBlob(p, originalKey, blobLog);
+      return 0;
+    }
+  }
+}
