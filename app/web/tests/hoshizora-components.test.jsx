@@ -18,10 +18,7 @@ let PictureLoader;
 beforeAll(async () => {
   vi.resetModules();
   ({ TypingStatus } = await import("../src/ui/AiTypingIndicator.jsx"));
-  let loadImageLoader;
-  ({ PictureLoader, loadImageLoader } = await import("../src/ui/AiImageLoader.jsx"));
-  // (Its script is a chunk of its own, asked for with the first card: here, up front — the real one.)
-  await loadImageLoader();
+  ({ PictureLoader } = await import("../src/ui/AiImageLoader.jsx"));
 });
 
 /** The observers made, to drive: `see(visible)` tells each that its element is (not) on screen. */
