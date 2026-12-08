@@ -2,6 +2,7 @@ import type { ConversationType } from "../conversations/store.ts";
 import type { Queryable } from "../db.ts";
 import { AppError } from "../errors.ts";
 import type { Mention, MentionsRead } from "../messages/model.ts";
+import { principalDisabledSql } from "../principals/active.ts";
 import { handleOf } from "../principals/store.ts";
 
 /**
@@ -322,7 +323,7 @@ async function namedIn(q: Queryable, conversationId: string, handles: readonly s
       where m.conversation_id = $1 and m.left_seq is null
         and (p.handle = any($2::citext[]) or (p.kind = 'human' and lower(btrim(p.display_name)) = any($3::text[])))
         and not exists (select 1 from agents a where a.principal_id = p.id and a.deleted_at is not null)
-        and p.disabled_at is null`,
+        and not ${principalDisabledSql("p")}`,
     [conversationId, parts, bare],
   );
   const one = (ids: readonly string[]): string | null => (ids.length === 1 ? ids[0]! : null);

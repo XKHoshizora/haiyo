@@ -243,22 +243,24 @@ const ONBOARD_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
  * — a column more or a predicate more; no statement more, no lock more (a subquery in a select list or a predicate takes no row lock).
  */
 const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
-  [" p.avatar_version, p.disabled_at is not null as disabled, exists", " p.avatar_version, exists", "B3 (Session): requirePrincipal's one statement also reads the account's disable"],
+  // (fixcloud: the column is read through principals/active.ts `principalDisabledSql`, `(to_jsonb(p) ->> 'disabled_at') is not null`, so
+  // that today's code still answers on a schema 118's Down took it from — the same statements, the same counts and locks, only their text.)
+  [" p.avatar_version, ((to_jsonb(p) ->> ?) is not null) as disabled, exists", " p.avatar_version, exists", "B3 (Session): requirePrincipal's one statement also reads the account's disable"],
   [
     // (Written out, not imported: principals/active.ts `runPartyDisabledSql`, pinned here on its own — review H5.)
     shapeOf(
-      ", exists (select 1 from principals o where o.disabled_at is not null and (o.id = agent_runs.owner_id or (o.id = agent_runs.caller_id and agent_runs.errand_step is distinct from 'report'))) as owner_disabled",
+      ", exists (select 1 from principals o where ((to_jsonb(o) ->> 'disabled_at') is not null) and (o.id = agent_runs.owner_id or (o.id = agent_runs.caller_id and agent_runs.errand_step is distinct from 'report'))) as owner_disabled",
     ),
     "",
     "B3 (Admission, Worker), B34 review B2, re-review R1: admitRun's run read and extend's money read also read the disable of the run's owner, or of its caller unless it is a report run (metering/admit.ts `AccountDisabled`, port-impl.ts `extend`)",
   ],
   [
-    shapeOf(", exists (select 1 from principals o where o.id = x.caller_id and o.disabled_at is not null) as caller_disabled"),
+    shapeOf(", exists (select 1 from principals o where o.id = x.caller_id and ((to_jsonb(o) ->> 'disabled_at') is not null)) as caller_disabled"),
     "",
     "B34 review B2: the deferred take's one statement also returns whether the calls' caller is disabled (runs.ts `takeHead`)",
   ],
   [
-    "a.deleted_at is not null) and p.disabled_at is null",
+    "a.deleted_at is not null) and not ((to_jsonb(p) ->> ?) is not null)",
     "a.deleted_at is not null)",
     "B34 review B5: the mention reading's one statement names no disabled person (agents/mentions.ts `namedIn`)",
   ],

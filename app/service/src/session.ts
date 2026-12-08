@@ -10,6 +10,7 @@ import { acceptanceFields, assertCurrentVersions, LEGAL_VERSIONS, recordAcceptan
 import { memoryChoice, memoryModelUsable } from "./memory/call.ts";
 import { MEMORY_LANGUAGE_CODES } from "./memory/language.ts";
 import { getDream, getMemoryLanguage, getMemoryModel, getNewNotes } from "./memory/store.ts";
+import { principalDisabledSql } from "./principals/active.ts";
 import { handleChangeAvailableAt } from "./principals/store.ts";
 import { NOTIFICATION_DETAILS, shownNotificationDetail } from "./push/detail.ts";
 import { perPrincipalLimit } from "./limits.ts";
@@ -60,7 +61,7 @@ export async function requirePrincipal(req: FastifyRequest, { beforeTerms = fals
   if (!session || !session.user.emailVerified) throw new AppError(401, "unauthenticated");
   const { db } = req.server.deps;
   const { rows } = await db.query<{ id: string; handle: string; display_name: string; avatar_version: number; disabled: boolean; accepted: boolean }>(
-    `select p.id, p.handle, p.display_name, p.avatar_version, p.disabled_at is not null as disabled,
+    `select p.id, p.handle, p.display_name, p.avatar_version, ${principalDisabledSql("p")} as disabled,
             exists (select 1 from terms_acceptances t where t.principal_id = p.id and t.terms_version = $2 and t.privacy_version = $3) as accepted
        from principals p where p.auth_user_id = $1`,
     [session.user.id, LEGAL_VERSIONS.terms, LEGAL_VERSIONS.privacy],

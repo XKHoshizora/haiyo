@@ -12,6 +12,7 @@ import type { Db, Queryable, Tx } from "../db.ts";
 import { AppError, isBusy } from "../errors.ts";
 import { PRODUCT_NAME } from "../brand.ts";
 import { addressKey, failureLock } from "../limits.ts";
+import { principalDisabledSql } from "../principals/active.ts";
 import { lockAccountEmail } from "./accounts.ts";
 import { holdUntilFloor, startAnswerClock, type AnswerFloor } from "./answer-floor.ts";
 import { isVerified, pendingInviteOf, takeInviteUse } from "./invites.ts";
@@ -309,7 +310,7 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
         create: {
           before: async (session) => {
             const { rows } = await currentDb(db).query<{ disabled: boolean }>(
-              "select disabled_at is not null as disabled from principals where auth_user_id = $1",
+              `select ${principalDisabledSql("p")} as disabled from principals p where p.auth_user_id = $1`,
               [session.userId],
             );
             if (rows[0]?.disabled) throw new APIError("UNAUTHORIZED", { code: "ACCOUNT_DISABLED", message: "account disabled" });

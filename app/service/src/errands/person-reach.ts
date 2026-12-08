@@ -1,5 +1,6 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import type { Queryable, Tx } from "../db.ts";
+import { principalDisabledSql } from "../principals/active.ts";
 import { standingBarsSql } from "../social/reach.ts";
 import { blockedEitherWay } from "../social/relations.ts";
 import { haltPerson } from "./person-close.ts";
@@ -31,7 +32,7 @@ export const personEndingsOn = (c: { errands: { enabled: boolean }; social: { en
 export function personReachSql(o: { owner: string; agent: string; person: string }): string {
   const { owner: A, agent: X, person: P } = o;
   return `(case
-    when not exists (select 1 from principals prhp where prhp.id = ${P} and prhp.kind = 'human' and prhp.disabled_at is null) then 'unreachable'
+    when not exists (select 1 from principals prhp where prhp.id = ${P} and prhp.kind = 'human' and not ${principalDisabledSql("prhp")}) then 'unreachable'
     when not exists (select 1 from friendships prhf where prhf.a_id = least(${A}, ${P}) and prhf.b_id = greatest(${A}, ${P})) then 'unreachable'
     when ${blockedEitherWay(A, P)} or ${blockedEitherWay(P, X)} then 'unreachable'
     when exists (select 1 from ${standingBarsSql(P, A, "prhb")}) then 'unreachable'

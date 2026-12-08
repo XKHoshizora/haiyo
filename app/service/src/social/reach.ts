@@ -1,5 +1,6 @@
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
+import { principalDisabledSql } from "../principals/active.ts";
 import { blockedEitherWay } from "./relations.ts";
 
 // Whether one party may reach an Agent: the read-only leaf of Agent social (plan D2), in the pattern of `relations.ts`, so that
@@ -53,7 +54,7 @@ interface ReachSqlOptions {
  * `discoverableSql`, `lookSeenSql`). Written over the alias alone, so that every statement it is spliced into carries the same text.
  */
 export const ownerDisabledSql = (a: string): string =>
-  `exists (select 1 from principals ${a}q join principals ${a}w on ${a}w.id = ${a}q.owner_id where ${a}q.id = ${a}.principal_id and ${a}w.disabled_at is not null)`;
+  `exists (select 1 from principals ${a}q join principals ${a}w on ${a}w.id = ${a}q.owner_id where ${a}q.id = ${a}.principal_id and ${principalDisabledSql(`${a}w`)})`;
 
 /**
  * SQL (`access_bars <alias> where …`, to follow `from`): the bars that stand between persons `p` and `o` (SQL expressions): a row
