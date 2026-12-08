@@ -41,7 +41,8 @@ import { socialPlaceSql } from "../social/place.ts";
  * same Agent; other conversations' leavings take other whisper rows.
  */
 
-export const WHISPER_KINDS = ["found_elsewhere", "tools_off", "memory", "allowance"] as const;
+/** (`picture`: why an Agent drew nothing in a group, for its owner alone — agents/tools/image.ts `pictureWithheldText`, migration 118.) */
+export const WHISPER_KINDS = ["found_elsewhere", "tools_off", "memory", "allowance", "picture"] as const;
 export type WhisperKind = (typeof WHISPER_KINDS)[number];
 /** What a whisper's row stores (a `found_elsewhere` one never `accepted`: migration 058). */
 export const WHISPER_STATUSES = ["open", "accepted", "declined", "expired"] as const;

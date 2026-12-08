@@ -823,6 +823,12 @@ it needs no stop. Its Down drops it — which dates were started afresh is lost,
 on: `node dist/cli.js migrate:down --name 117_accounting_fresh_days --i-understand-this-deletes-data --in-production`. It must be
 undone before 116.
 
+**Migration 118 (the whisper kind `picture`: `118_picture_whisper.sql`).** It lets `whispers.kind` be `picture` — why an Agent
+asked in a group drew nothing, told to its owner alone (Whispers; IMG-14g) (`tests/migration-118-picture-whisper.test.ts`). Only a
+check changes: it needs no stop. Its Down deletes every `picture` whisper and puts the check back without the kind:
+`node dist/cli.js migrate:down --name 118_picture_whisper --i-understand-this-deletes-data --in-production`. It must be undone
+before 117.
+
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
 operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and
 `user."twoFactorEnabled"`), reached only by the operators' instance (Back office, below) — and, in public, `operators` (a
@@ -2771,7 +2777,7 @@ answers are byte for byte what they were before it existed. Its owner gets only 
 conversation (made at or after the seq their membership began): after leaving and coming back, the earlier ones are not
 sent again.
 
-**WireWhisper**: `{"id", "conversationId", "agentId", "afterSeq": 42, "kind": "found_elsewhere" | "tools_off" | "memory" | "allowance",
+**WireWhisper**: `{"id", "conversationId", "agentId", "afterSeq": 42, "kind": "found_elsewhere" | "tools_off" | "memory" | "allowance" | "picture",
 "text": "…", "actions": ["tell", "dismiss"], "status": "open" | "telling" | "told" | "accepted" | "declined" | "expired",
 "lastTellFailed"?: true, "openUntil"?, "createdAt", "revision": 0, "detail"?: …}`. `telling`, `told`, `lastTellFailed`
 and `openUntil` are a `found_elsewhere` whisper's only (below); it is never `accepted`. `openUntil` (ISO instant), on an
@@ -2877,7 +2883,14 @@ model and interface each time it is turned off there; not made when its owner or
 all the same). `allowance` — a reminder about your money (Metering, Reminders): in the replying Agent's own conversation
 (after a persona draft, or a reply whose Agent was deleted, the conversation of the Agent you used last), no button, once
 per threshold and site day (`余额用完了。` once each time the balance falls to zero or below); the used-up one's `detail` is
-`{"resetsAt"}`, the instant the allowance comes back, for the client to say in its own clock.
+`{"resetsAt"}`, the instant the allowance comes back, for the client to say in its own clock. `picture` (migration 118) — your
+Agent, asked in a group, drew no picture for a reason only you should know and its reply then posted nothing there (no words):
+`{名字} 没画这张图：要画的内容用到了保险箱里的笔记。可以在「记忆」里把那条笔记从保险箱取出来，或者换个不提它的说法再让 {名字} 画。`
+(its description touched a vault note — never a word of the note) or
+`{名字} 没画这张图：你的点数不够（这张约 {点数} 点）。{M月D日 HH:MM} 免费额度恢复后，再让 {名字} 画。` (your points short; the time
+on your own clock, as a reminder writes it), in that group after the message that asked, no button; once per reply that ended so.
+Not made when you or the Agent are no longer members there. A refusal or a failure of the drawing service is not told this way (its
+failed card, every reader; why for you alone on it), nor a reply that said something (`pictureNote` on it, for you alone).
 
 #### `GET /api/conversations/:id/whispers`
 
@@ -7073,7 +7086,8 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   nothing or is stopped (a message with no text and the note, no words put in the Agent's mouth; the run ends `done` or `stopped`);
   a reply that then fails still fails, with its 重试. In a group a reply with no words posts only a picture that did not come
   (`refused`, `unavailable`, `not_made`): its failed card alone, a fact for every reader, why for the owner alone; after a
-  description held back or points short it posts nothing (its members would read an empty message). While a picture is made the run's `activity` is `image`; once the picture is stored it is `picture` (made,
+  description held back or points short it posts nothing (its members would read an empty message) — and its owner alone is told
+  why by a whisper of kind `picture` in that group (Whispers; IMG-14g, the owner's decision of 2026-12-08). While a picture is made the run's `activity` is `image`; once the picture is stored it is `picture` (made,
   the reply not posted yet) instead of `null`, until the reply ends or another tool's kind replaces it — the same number of frames as
   before, so nothing more is read for it (each run frame reads its audience once, `announceRun`).
 - **Later turns.** The Agent's own earlier picture is TEXT in its history, never image content:

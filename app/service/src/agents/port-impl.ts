@@ -67,7 +67,7 @@ import { AskerRefused } from "../errands/limits.ts";
 import { addRead, contextBudget, holdsNewest, minimalTokens, partText, withReads, type ContextEntry, type FileReads } from "./runtime/context.ts";
 import type { Pictures } from "../images/pipeline.ts";
 import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
-import { GENERATE_IMAGE, type DrawScope, type PictureNote } from "./tools/image.ts";
+import { GENERATE_IMAGE, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
 import { ledgerOn } from "../images/settings.ts";
 import { albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type StoredMessage } from "../messages/model.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, writtenSince, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
@@ -4320,6 +4320,32 @@ export class DbAgentPort implements AgentPort {
   }
 
   /**
+   * IMG-14g (the owner's decision of 2026-12-08): the reply of `run`, in a group, drew no picture for a reason only its owner should know
+   * (`note`: a vault note its description touched, or the owner's points short) and posted nothing — no words, so the owner's note had no
+   * message to ride on (conversation.ts `postAsAgent`: its members would read an empty message). Its owner alone is told why, by a whisper
+   * of kind `picture` in that group, no button (`pictureWithheldText`: the product's words, naming the Agent; the reset on the owner's
+   * clock), made in a transaction of its own once the post found nothing to post (`createWhisper`'s own locks: the conversation's row, then
+   * the Agent's for share, the whisper's row last) and pushed to them after commit. Nothing for any other note (a refusal or a failure has
+   * its failed card). Where it cannot be made — the owner or the Agent no longer a member there, the Agent deleted — nobody is told. Best
+   * effort: a failure here is logged (no text, no id of a note) and the run ends as it would have.
+   */
+  private async pictureWithheld(run: RunTicket, note: PictureNote): Promise<void> {
+    if (note.status !== "vault" && note.status !== "no_points") return;
+    const { db, log, realtime } = this.deps;
+    try {
+      const told = await db.tx(async (t) => {
+        const named = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [run.agentId]);
+        const text = named.rows[0] ? pictureWithheldText(note, named.rows[0].display_name, await personZone(t, run.ownerId)) : null;
+        if (text === null) return null;
+        return createWhisper(t, { conversationId: run.conversationId, ownerId: run.ownerId, agentId: run.agentId, kind: "picture", body: { text, actions: [] } }, log);
+      });
+      if (told) realtime.pushWhisper(told);
+    } catch (err) {
+      log.warn({ err: (err as Error)?.name, runId: run.id }, "pictures: the owner could not be told why a picture was not drawn in a group");
+    }
+  }
+
+  /**
    * `AgentPort.toolsWorked`: a tool call of the reply ran. Only for a provider's model whose entry said nothing of tools
    * when the reply began is anything done — then, once per reply, `tools: true` is stored on it (`markToolsOn`: only over
    * nothing, so its owner's word and a failure found meanwhile stay). Every other reply — a site model's, a model whose
@@ -4709,7 +4735,12 @@ export class DbAgentPort implements AgentPort {
         if ("ended" in posted) await this.afterErrand(posted.ended);
         return "refused";
       }
-      if (!posted) return "empty";
+      if (!posted) {
+        // (IMG-14g: a reply in a group that drew nothing for a reason only its owner should know, and so posted nothing: its owner alone
+        // is told why — `pictureWithheld`.)
+        if (as === "reply" && flags?.place === "group" && flags.picture === undefined && flags.pictureNote !== undefined) await this.pictureWithheld(run, flags.pictureNote);
+        return "empty";
+      }
       const { message, duplicate, triggered } = posted;
       // An errand's turn (B7a): counted by its number, and what its post did to the thread (settled, X's final report queued) goes
       // through the errands' door once committed, after the message is published (below).
