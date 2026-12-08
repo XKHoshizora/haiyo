@@ -12,6 +12,7 @@ import { recordFor, REDRAWABLE } from "../images/records.ts";
 import { postingRun } from "../messages/read.ts";
 import { othersLimitOf, othersReached } from "../metering/others.ts";
 import { reach } from "../social/reach.ts";
+import { disabledSql } from "../principals/active.ts";
 import { originOnlySql } from "./origin.ts";
 import { refusedInGroup } from "./refusal.ts";
 import { groupPlaceSql, placeOf, placeOfType, socialPlaceSql, type Place } from "../social/place.ts";
@@ -23,7 +24,7 @@ import { endCancelled, errandAsks, keepOwed, retryLostTurn, lateMessage, owedOf,
 import { addDelivery, endErrand, endOrHalt, lockErrand, owedSql, requeueOnce } from "../errands/store.ts";
 import { queueClamp, type Built } from "../errands/basis.ts";
 import { hubControl } from "./external/contracts.ts";
-import type { ErrandStep, ReportKind } from "../errands/types.ts";
+import type { EndCause, ErrandStep, ReportKind } from "../errands/types.ts";
 import {
   asksOf,
   canReply,
@@ -635,14 +636,23 @@ export const behindMessageSql = (sender: string, run: string): string =>
  * (nothing waits while the Agent is paused; what an Agent's message in a group writes for it as the pause commits, which this
  * cannot see, the resume drops: `endWhatPauseMissed`) and is answered as usual (`takeDeferred`). Returns the cancelled runs to
  * announce, each with its own conversation, and the running ones to stop.
+ *
+ * `account_disabled` (the back office's 停用账号, social/agent-contacts.ts `stopPersonWork`, in the operator's transaction, which holds the
+ * owner's Agents' rows): the same ending of every lane — but the Agent is not paused (its owner is), so a queued run is cancelled with no
+ * error and a running one marked `access_ended` (a group's and the owner's own end quietly, a social one `access_ended`: port-impl.ts
+ * `interruptionEnd`), and an errand this ends ends for cause `operator`. The statements are the pause's, only their values differ.
  */
 export async function interruptRuns(
   t: Tx,
-  agent: AgentRow,
-  reason: "agent_paused" | "agent_deleted",
+  agent: Pick<AgentRow, "id" | "ownerId">,
+  reason: "agent_paused" | "agent_deleted" | "account_disabled",
   config?: Pick<Config, "errands">,
   built?: Built,
 ): Promise<{ cancelled: Announced[]; running: string[]; errands?: string[] }> {
+  // What each reason writes: the errand's end cause, a queued run's error and a running run's mark (`agent_runs_interrupted_check`).
+  const cause: EndCause = reason === "agent_paused" ? "paused" : reason === "agent_deleted" ? "deleted" : "operator";
+  const queuedError = reason === "account_disabled" ? null : reason;
+  const mark: Interruption = reason === "account_disabled" ? "access_ended" : reason;
   // (`built`, errands milestone 2: what is built — the constants unless a lane test lifts them. Once reports go by obligation (R1 fix
   // round 2: a report obligation goes only with its post or a recorded refusal that tells its owner), X's final and late reports a pause or
   // a delete leaves unmade are recorded REFUSED with their lines — on a `done` errand and on an `ended` one whose final X owes — never
@@ -740,7 +750,7 @@ export async function interruptRuns(
       continue;
     }
     // (I3-4, design v3: a pause or delete holds the Agent's rows, not S's — lifted, an open errand is halted and ended after commit.)
-    const done = await endOrHalt(t, e.id, "unavailable", { cause: reason === "agent_paused" ? "paused" : "deleted", side: e.side }, byObligation);
+    const done = await endOrHalt(t, e.id, "unavailable", { cause, side: e.side }, byObligation);
     if (done === null) continue;
     touched.push(e.id);
     ended.push(...done.cancelled);
@@ -753,10 +763,10 @@ export async function interruptRuns(
   const queued = await t.query<RunRow & CancelledRun & { conversation_id: string }>(
     `update agent_runs as r set status = 'cancelled', error = $2, finished_at = now()
       where r.id = any($1::uuid[]) and r.status = 'queued' and r.agent_id = $3${prelocked === null ? "" : " and (r.errand_id is null or r.errand_id = any($4::uuid[]))"} returning ${RUN_COLUMNS}, r.conversation_id${off ? ", r.agent_id, r.errand_id, r.errand_step, r.errand_report" : ""}`,
-    prelocked === null ? [ids, reason, agent.id] : [ids, reason, agent.id, prelocked],
+    prelocked === null ? [ids, queuedError, agent.id] : [ids, queuedError, agent.id, prelocked],
   );
   if (off) {
-    for (const done of await endCancelled(t, queued.rows, reason === "agent_paused" ? "paused" : "deleted", {
+    for (const done of await endCancelled(t, queued.rows, cause, {
       withSide: true,
       ...(byObligation ? { built, ...(config ? { lateReports: config.errands.lateReports } : {}) } : {}),
     })) {
@@ -766,7 +776,7 @@ export async function interruptRuns(
       endedRunning.push(...done.ended.running);
     }
   }
-  const running = await t.query<{ id: string }>("update agent_runs set interrupted = $2 where id = any($1::uuid[]) and status = 'running' and agent_id = $3 returning id", [ids, reason, agent.id]);
+  const running = await t.query<{ id: string }>("update agent_runs set interrupted = $2 where id = any($1::uuid[]) and status = 'running' and agent_id = $3 returning id", [ids, mark, agent.id]);
   await dropDeferred(t, { agentId: agent.id });
   const mine = new Set(running.rows.map((r) => r.id));
   return {
@@ -2016,6 +2026,8 @@ interface Waited {
   caller_id: string | null;
   triggered_by: TriggeredBy;
   asker_ids: string[] | null;
+  /** Its caller is a person an operator disabled (停用账号): the assignment is not answered (`answerAssignment`; B34 review B2). */
+  caller_disabled: boolean;
 }
 
 /**
@@ -2039,7 +2051,7 @@ async function takeHead(t: Tx, agentId: string, conversationId: string): Promise
      )
      delete from deferred_calls x using taken k
       where x.agent_id = k.agent_id and x.conversation_id = k.conversation_id and x.message_seq = k.message_seq
-     returning x.message_seq::text as seq, x.lane, x.caller_id, x.triggered_by, x.asker_ids`,
+     returning x.message_seq::text as seq, x.lane, x.caller_id, x.triggered_by, x.asker_ids, ${disabledSql("x.caller_id")} as caller_disabled`,
     [agentId, conversationId],
   );
   return rows.map((r) => ({ ...r, seq: Number(r.seq) })).sort((a, b) => a.seq - b.seq);
@@ -2116,6 +2128,9 @@ async function answerAssignment(
   standing: WaitedStanding | null = null,
 ): Promise<Announced | null> {
   const identity: Caller = { id: taken[0]!.caller_id, lane: taken[0]!.lane };
+  // A call BY a person an operator disabled since (停用账号; B34 review B2): nobody answers it — the assignment is dropped (one identity: the
+  // calls of everyone else in the conversation are other assignments, answered as usual).
+  if (taken[0]!.caller_disabled) return null;
   // In its own conversation every call is its owner's, and nobody else can be refused there: an external Agent's reply is the owner's act
   // (each call by the kind it was accepted under; one with none is a 留言).
   // An external Agent's history (`covers_seq`) is never derived from its pins (fix round 4, item B): a call that became a 留言 here is

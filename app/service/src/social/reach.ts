@@ -7,7 +7,8 @@ import { blockedEitherWay } from "./relations.ts";
 //
 // THE rule (design §1.2; plan A1; D3; Controller ruling 2026-11-24 (attack, I8)). P is the subject when it is a person, else the
 // subject's owner; O is the Agent's owner. In order:
-//   1. the Agent is deleted (or is no Agent) -> gone; disabled, or (social and the switch off), with P not O -> gone;
+//   1. the Agent is deleted (or is no Agent) -> gone; disabled, its owner's account disabled (the back office's 停用账号, migration 118), or
+//      (social and the switch off), with P not O -> gone;
 //   2. P is O -> ok;
 //   3. a block either way between P and O, P and the Agent, the subject and the Agent, or the subject and O -> blocked;
 //   4. a bar between P and O (either one's: any row of `access_bars` either way) -> barred. No row passes a bar that stands (fix
@@ -47,6 +48,14 @@ interface ReachSqlOptions {
 }
 
 /**
+ * SQL boolean over `agents` alias `a`: the Agent's owner is a person an operator disabled (停用账号, `principals.disabled_at`, migration
+ * 118; design §3, boundary Visibility). To everyone but its owner such an Agent is not there, as a disabled Agent is (`reachSql` step 1,
+ * `discoverableSql`, `lookSeenSql`). Written over the alias alone, so that every statement it is spliced into carries the same text.
+ */
+export const ownerDisabledSql = (a: string): string =>
+  `exists (select 1 from principals ${a}q join principals ${a}w on ${a}w.id = ${a}q.owner_id where ${a}q.id = ${a}.principal_id and ${a}w.disabled_at is not null)`;
+
+/**
  * SQL (`access_bars <alias> where …`, to follow `from`): the bars that stand between persons `p` and `o` (SQL expressions): a row
  * in either direction. A `block` row stands only while its block does (a row left behind by an unblock an older process served
  * bars nobody: the table heals on read, A-3 review m4); a `stop` row stands until its setter lifts it. The one definition: `reachSql`
@@ -71,7 +80,8 @@ export function reachSql(o: ReachSqlOptions): string {
   const own = (cond: string): string => `exists (select 1 from agent_contacts rchc where rchc.agent_id = ${A} and rchc.subject_id = ${S} and ${cond})`;
   // Barred while any bar stands between P and O, either way: nothing passes it.
   const bar = `exists (select 1 from ${standingBarsSql(P, O, "rchb")})`;
-  const unavailable = o.where === "social" ? `rcha.disabled_at is not null or not (${o.socialOn})` : `rcha.disabled_at is not null`;
+  const off = `rcha.disabled_at is not null or ${ownerDisabledSql("rcha")}`;
+  const unavailable = o.where === "social" ? `${off} or not (${o.socialOn})` : off;
   return `(case
     when coalesce((select rcha.deleted_at is not null from agents rcha where rcha.principal_id = ${A}), true) then 'gone'
     when ${P} is distinct from ${O} and coalesce((select ${unavailable} from agents rcha where rcha.principal_id = ${A}), true) then 'gone'
@@ -114,14 +124,15 @@ export async function closedBySubject(q: Queryable, subjectId: string, agentId: 
 }
 
 /**
- * SQL boolean: the Agent `agent` may be found by `viewer` (a lookup, an avatar): it is not deleted or disabled, it takes contacts
+ * SQL boolean: the Agent `agent` may be found by `viewer` (a lookup, an avatar): it is not deleted or disabled (nor its owner's account:
+ * `ownerDisabledSql`), it takes contacts
  * (`contact_policy` is not `none`), no block lies either way between the viewer and its owner or between the viewer and the Agent,
  * the switch is on, and the viewer is not its owner. Never a word of why not: every caller answers a "no" as it answers an
  * unknown handle.
  */
 export function discoverableSql(o: { agent: string; viewer: string; socialOn: string }): string {
   return `(${o.socialOn} and exists (select 1 from agents rchd join principals rchp on rchp.id = rchd.principal_id
-            where rchd.principal_id = ${o.agent} and rchd.deleted_at is null and rchd.disabled_at is null and rchd.contact_policy <> 'none'
+            where rchd.principal_id = ${o.agent} and rchd.deleted_at is null and rchd.disabled_at is null and not ${ownerDisabledSql("rchd")} and rchd.contact_policy <> 'none'
               and rchp.owner_id <> ${o.viewer}
               and not ${blockedEitherWay(o.viewer, "rchp.owner_id, rchp.id")}))`;
 }
@@ -131,7 +142,7 @@ export function discoverableSql(o: { agent: string; viewer: string; socialOn: st
  * expression. The profile data (`lookRevisionSql`), the pushes and GET/HEAD of every size all ask it. A viewer may see the look when it
  * is there (`state` not `none`) and
  *  - they are the Agent's owner (who also sees a `private` look), or
- *  - it is `shown`, the Agent is neither deleted nor disabled, no block lies either way between the viewer and the Agent or its owner
+ *  - it is `shown`, the Agent is neither deleted nor disabled (nor its owner's account), no block lies either way between the viewer and the Agent or its owner
  *    (`blockedEitherWay`), and the viewer shares a conversation with it now (both current members) or it is discoverable to them
  *    (`discoverableSql`, the switch on).
  * Unlike `agentSeenSql` (the avatar's), a co-member blocked either way does not pass, nor does the viewer's own block. Its inner
@@ -143,7 +154,7 @@ export function lookSeenSql(o: { look: string; viewer: string; socialOn: string 
   return `(${L}.state <> 'none' and (
     ${owner} = ${o.viewer}
     or (${L}.state = 'shown'
-        and exists (select 1 from agents lka where lka.principal_id = ${L}.agent_id and lka.deleted_at is null and lka.disabled_at is null)
+        and exists (select 1 from agents lka where lka.principal_id = ${L}.agent_id and lka.deleted_at is null and lka.disabled_at is null and not ${ownerDisabledSql("lka")})
         and not ${blockedEitherWay(o.viewer, `${L}.agent_id, ${owner}`)}
         and (exists (select 1 from memberships lkt
                        join memberships lkm on lkm.conversation_id = lkt.conversation_id and lkm.principal_id = ${o.viewer} and lkm.left_seq is null

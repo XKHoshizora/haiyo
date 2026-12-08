@@ -1,6 +1,7 @@
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { undoMigration } from "../../src/migrate.ts";
+import type { Db } from "../../src/db.ts";
+import { runMigrations, undoMigration } from "../../src/migrate.ts";
 
 /**
  * The chain of migrations as the runner sees it, read from the folder: so a test that takes back what was applied after a migration
@@ -57,4 +58,32 @@ export function migrationBefore(name: string, dir: string = MIGRATIONS_DIR): str
  */
 export async function undoAfter(databaseUrl: string, name: string): Promise<void> {
   for (const later of migrationsAfter(name).reverse()) await undoMigration(databaseUrl, later, { quiet: true, confirmed: true });
+}
+
+/**
+ * What today's code reads on every signed-in request and every run admission, lent to a schema that a walk took back under the migration
+ * that adds it (`tests/errands-m2-084.test.ts`, `tests/errands-one-life-097.test.ts` sign people up and run the start-up's code there).
+ * A real start-up never meets this — migrations run before any code. Each entry: the migration, and the statement that lends its column.
+ */
+const LENT: ReadonlyArray<{ migration: string; lend: string; takeBack: string }> = [
+  {
+    // 118: an account an operator disabled (`requirePrincipal`, `admitRun`, `extend`, `reachSql` read it).
+    migration: "118_admin_disable",
+    lend: "alter table principals add column if not exists disabled_at timestamptz",
+    takeBack: "alter table principals drop column if exists disabled_at",
+  },
+];
+
+const applied = async (db: Pick<Db, "query">, name: string): Promise<boolean> =>
+  ((await db.query("select 1 from pgmigrations where name = $1", [name])).rowCount ?? 0) > 0;
+
+/** Lends every column of `LENT` whose migration is not applied now (see there). */
+export async function lendTodaysColumns(db: Pick<Db, "query">): Promise<void> {
+  for (const l of LENT) if (!(await applied(db, l.migration))) await db.query(l.lend);
+}
+
+/** `runMigrations`, the lent columns taken back first (their migrations then add them as they are written). */
+export async function upAgain(databaseUrl: string, db: Pick<Db, "query">): Promise<void> {
+  for (const l of LENT) if (!(await applied(db, l.migration))) await db.query(l.takeBack);
+  await runMigrations(databaseUrl, { quiet: true });
 }

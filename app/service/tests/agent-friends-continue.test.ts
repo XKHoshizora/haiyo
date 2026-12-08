@@ -203,6 +203,26 @@ describe("CONTINUE: one choice after each message", () => {
     }
   });
 
+  it("a pair with an owner an operator disabled (停用账号): nothing is asked and nobody is chosen, whichever side would speak; after a restore the choice is asked again", async () => {
+    const restore = open();
+    try {
+      const p = await friends();
+      await noHello(p);
+      judge.answer(byName({ 朵朵: 0.9, 团子: 0.9 }));
+      await db.query("update principals set disabled_at = now() where id = $1", [p.b.id]);
+      const from = judge.calls.length;
+      await say(p.a, p.conv, "你们聊");
+      expect(picks(from)).toEqual([]);
+      expect(await waiting(p.id)).toMatchObject({ turn_agent: null });
+      expect((await db.query("select 1 from friend_judge_usage where continue_calls > 0")).rowCount).toBe(0);
+      await db.query("update principals set disabled_at = null where id = $1", [p.b.id]);
+      await say(p.a, p.conv, "接着聊");
+      expect(picks(from)).toHaveLength(1);
+    } finally {
+      restore();
+    }
+  });
+
   it("the delay before a turn: a turn CONTINUE chose is due only FRIENDS.turnDelayMs later, so an owner can follow and interject — and an owner's message drops it and asks afresh", async () => {
     const restore = open({ turnDelayMs: 8000 });
     try {

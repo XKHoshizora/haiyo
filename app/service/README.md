@@ -403,6 +403,9 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
 | `GET /api/admin/people/:id/usage` | `people.read`: 用量, the last 30 accounting days → `{since, days}` |
 | `GET /api/admin/people/:id/audit` `?before&limit` | `audit.read`: 操作记录, the audit rows naming the person, newest first, by pages → `{rows, next}` |
+| `GET /api/admin/people/:id/disable-preview` | `people.disable`: what 停用账号 would end now, read before it is confirmed — `{personId, disabled, running, queued, errands}` (404 for no person); numbers only, no audit row |
+| `GET /api/admin/reports/:id/material` | `?operation=<id>`, `reports.material`: a report's note `{kind: agent \| look, note, hasPicture}`, only within 5 minutes of this operator's `report.material` of that report, the operation named (else 403 `material_not_granted`); `no-store` |
+| `GET /api/admin/reports/:id/picture` | `?operation=<id>`, likewise: a look report's reported picture, the site's own WebP, while it is still the Agent's picture (else 404) |
 
 `tests/admin-host.test.ts` keeps this table equal to what the app serves with `ADMIN_ORIGIN` set.
 
@@ -438,7 +441,10 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 of the registry `COMMANDS`, declared once: its one permission, a strict zod schema of its input (unknown fields refused), its
 danger (`normal`, `money`, `stops-someone`), the reason categories it takes, its target, its audit field list and
 `run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
-`{prefix}` (permission `invites.manage`, `normal`; ordinary invites only); the money commands and the personal-account link
+`{prefix}` (permission `invites.manage`, `normal`; ordinary invites only); `person.disable` and `person.restore`
+`{personId}` (`people.disable`; the disable `stops-someone`; **停用账号**, below); `agent.disable` `{reportId}`
+(`agents.moderate`, `stops-someone`), `report.dismiss` `{reportId}` (`agents.moderate`) and `report.material`
+`{reportId}` (`reports.material`; **the report queue**, below); the money commands and the personal-account link
 (below). The admin app and the CLI both send
 `POST /api/admin/commands/<name>` with `{operationId (a UUID made when the dialog first submits, kept until a receipt is
 shown), input, reasonCategory (trial | compensation | test | other), caseRef? ([A-Za-z0-9-]{1,32})}`; the actor and role
@@ -455,7 +461,8 @@ come from the session, never from the request.
   envelope, or a reason the command does not take), 403 `forbidden` (the role lacks the permission), 400 `invalid_input`
   (the command's schema), 409 `operation_mismatch` (the id is bound to something else), 403 `proof_required`, 429
   `rate_limited` (10 commands a minute per operator account), and the command's own (`invite.revoke`: 404 `not_found`, 409
-  `ambiguous`).
+  `ambiguous`; `person.*`: 404 `not_found`, 400 `not_a_person` for an Agent's id; `agent.disable`, `report.dismiss`: 404
+  `not_found`, 409 `already_handled`; `report.material`: 404 `not_found`).
 - **The audit** (`admin_audit`): one row per attempt — id, time, operation id, actor (operator id or `maintenance`),
   role, command, outcome (`ok`, `replayed` or the refusal's code), target ids (`invite:3fa9c2e1`), reason category, case
   reference, the command's declared fields (numbers, flags, id tokens: `invite.create` `{uses, ttlHours}`,
@@ -479,12 +486,45 @@ come from the session, never from the request.
   code typed and never echoed (read from stdin when it is not a terminal) — sends the command, and signs out; it needs no
   database credential. It speaks https only (plain http to this machine alone) and follows no redirect. The rest of the CLI moves in C1.
 
+**停用账号 / 恢复账号** (task B3, `src/admin/commands/people.ts`; migration 118). `person.disable {personId}` sets
+`principals.disabled_at` and, in the same transaction, stops the person at four boundaries; each re-reads the column.
+- **Session**: their sessions are deleted (after commit each is announced: socket tickets revoked, sockets closed), and
+  `requirePrincipal` deletes any made since at its first use and answers **401 `account_disabled`** — the web's sign-in says
+  「这个账号已被停用。如有疑问，请写信到 support@haiyo.org。」; every other tab falls back to signed out.
+- **Visibility**: to everyone but them their Agents are `gone` (`reachSql` step 1, discovery, the look); messages already in
+  shared conversations stay.
+- **Admission**: no call of theirs is admitted (`admitRun`: `AccountDisabled`) — a reply of any lane ends as an ended access
+  before any call; a persona draft or a memory call is not started.
+- **Worker**: every lane stops (`stopPersonWork`) — each Agent's queued replies cancelled and running ones marked, as its
+  pause does (`interruptRuns`, reason `account_disabled`: no error, `access_ended`), the calls waiting for them dropped, their
+  own calls with no Agent marked; every live errand of theirs (asker or asked) ends `unavailable` with cause **`operator`**,
+  `ended_by` null, and both owners read 「这次托办已被管理员结束。」 (`ended_operator`); before each further round a reply
+  reads the disable again (`extend`). Nothing is paused and no Agent's own `agents.disabled_at` is touched.
+- One neutral mail (`mail_outbox`, kind `account_disabled`): 「你的 Haiyo 账号已被停用。如果你觉得是误会，请回复这封邮件。」
+  — the reply goes to `MAIL_REPLY_TO`. Disabling again changes nothing and mails nothing.
+- Before confirming, `GET /api/admin/people/:id/disable-preview` gives the sentence's numbers:
+  「会立刻结束：{running} 个正在进行的回复、{queued} 个排队的回复、{errands} 个进行中的托办；恢复账号后它们不会自动继续。」 The
+  receipt says what was ended under the disable's own locks: `{personId, alreadyDisabled, ended: {running, queued,
+  errands}, sessions}`; the audit row `{alreadyDisabled, running, queued, errands, sessions}`.
+- `person.restore {personId}` (`normal`) lifts the person's disable alone: nothing that was ended resumes, and an Agent's
+  own operator ban stays. Receipt `{personId, wasDisabled}`.
+
+**The report queue** (task B4, `src/admin/commands/reports.ts`). `agent.disable {reportId}` closes that Agent report
+`disabled` and disables its Agent in the same transaction (`closeReport`, the one path of `agent:disable` and
+`reports:close`: the replies others asked of it stop, its owner's own go on) — receipt `{reportId, agentId, outcome,
+agentGone, wasDisabled, ended: {queued, running}}`. `report.dismiss {reportId}` closes it `dismissed` and does nothing else.
+**查看举报材料**: `report.material {reportId}` (an Agent report or a look report) writes its audit row `{kind, hasNote,
+hasPicture}` and hands out nothing; for 5 minutes after it committed, that operator alone reads the note
+(`…/material?operation=<id>`) and a look report's reported picture (`…/picture?operation=<id>`). No word of a note is in
+a receipt, an audit row or a log line.
+
 **Money** (task B1, `src/admin/commands/accounts.ts`, `ceilings.ts`, `copy.ts`; `src/accounts/store.ts` `applyManualLedger`).
 Points move only through the ledger; a manual entry names the audit row of the command that made it (`audit_id`, its id
 taken before the row is written) and carries no note. Every money command is `money` (a proof for exactly it), needs the
 operator's confirmed personal-account link, and takes `{principalId, …}` of a person (an Agent: 409 `not_a_person`).
 - `account.grant` `{principalId, points}` (`points.grant`): `points` a decimal above 0 with at most 6 decimals (else 400
-  `invalid_points`); never to the operator's own linked account (403 `own_account`); charged to the role's ceiling of the
+  `invalid_points`); never to the operator's own linked account (403 `own_account`) nor to a person an operator disabled
+  (409 `account_disabled`, 停用账号); charged to the role's ceiling of the
   UTC day (409 `over_ceiling` `{left}`). The receipt's `result`: `{principalId, handle, points, balance, ledgerId, day,
   message}` — `message` is §3's 「已发放 500 点 · @mika 现在有 1012 点 · 操作号 7f3a…」. Audit fields `{ledgerId,
   amountMicro, balanceBeforeMicro, balanceAfterMicro, day}`.
@@ -862,6 +902,18 @@ reason `reverse`; `admin_ledger_cutover` (the last entry before it: where the re
 reversed stays in its audit row — and drops the rest (`tests/migration-116-admin-ledger.test.ts`). It must be undone
 before 115.
 
+**Migration 118 (the back office's disable, incident switches and erasure list: `118_admin_disable.sql`).** It adds
+`principals.disabled_at` (a person an operator disabled, 停用账号: a person's row only — an Agent keeps its own
+`agents.disabled_at`, and restoring a person never lifts it), the one-row `site_switches` (registration paused, the site's paid
+work paused, a banner of at most 280 characters; a missing row reads as everything off), `erasures` (the ids of people erased,
+re-applied after a restore: ids only, no foreign key), the end cause `operator` on `errands` (an errand an operator ended,
+`ended_by` null), and the index `usage_records_created_at` for the spend view (`tests/migration-118-admin-disable.test.ts`). It
+reads nothing the old code writes, so it needs no stop of its own. Its Down **refuses**, saying which and how many and
+changing nothing, while a person is disabled, an errand was ended by an operator, the erasure list holds an id or a switch is
+on; otherwise it drops all five:
+`node dist/cli.js migrate:down --name 118_admin_disable --i-understand-this-deletes-data --in-production`. It must be undone
+before 117.
+
 **Migration 097 (a person card has one life: `097_person_card_one_life.sql`; docs/design/2026-12-08-person-card-one-life.md
 §8).** It comes after 093–096 of the lanes that merge before it. **Deploy it with the instance and its workers stopped**: it
 rewrites rows the old code counts, settles and reopens. Errands to a person only (no Agent errand is read or changed): it
@@ -1071,6 +1123,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 400 | `key_required` | An edit of a provider without `apiKey` after which its main address or an interface's address is on an origin the saved key was not entered for: send the key again (Model providers) |
 | 400 | `context_too_small` | A run's error (not an HTTP answer there): the model's context, less its output limit and the system text (the persona), cannot hold your newest message, or 200 tokens of it; no call was made. Not retryable: shorten the persona, choose a lower reasoning level (at a level the output limit includes its thinking allowance, so a long persona on a small-context model can fail so where `none` works) or a model with a larger context. As an HTTP answer only from `POST /api/agents/draft-persona`, when the model's context cannot hold the draft's instruction and data |
 | 401 | `unauthenticated` | No valid session (or a WebSocket ticket that is unknown, used or expired) |
+| 401 | `account_disabled` | Any route with *Session: required*, `GET /api/me` included, when an operator disabled the account (停用账号, Back office): the session is deleted at once. A sign-in with the right password makes one, which its first use ends so; nothing was done |
 | 402 | `no_quota` | A site-model call cannot start: nothing is left to pay for it (see Metering). `reason` `free_and_balance` (a free-tier model: today's free allowance and the balance are both used up; `resetsAt`, the next midnight in `SITE_TIMEZONE`, ISO instant) or `balance` (a paid-tier model: no balance) |
 | 403 | `forbidden` | Cross-site request, or not allowed by the route's rule (e.g. only the creator renames) |
 | 403 | `terms_required` | While the site requires the terms (`LEGAL.required`; at registration, 400 `terms_required` for an acceptance missing): every route that needs a session, while the account has not accepted the terms and the privacy policy in force (Accounts and sessions, Terms); not `GET /api/me` and `POST /api/me/terms`, which the question needs. Nothing was done |

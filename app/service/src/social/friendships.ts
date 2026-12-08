@@ -7,6 +7,7 @@ import { appendSystem } from "../conversations/system.ts";
 import type { Queryable, Tx } from "../db.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { OWN_KEY_NOMINAL_MICRO } from "../metering/others.ts";
+import { ownerActive } from "../principals/active.ts";
 import { handleOf } from "../principals/store.ts";
 import type { FriendState } from "./friend-chat.ts";
 import { lockPairs, orderedPair } from "./pair.ts";
@@ -276,6 +277,8 @@ export async function approveFriendship(t: Tx, actorId: string, id: string): Pro
   const row = (await expired(t, locked.row))!;
   if (row.state !== "requested") return { refused: "not_requested" };
   if (mine.deleted || mine.disabled || theirs.deleted || theirs.disabled) return { refused: "not_requested" };
+  // The asking Agent's owner was disabled since (停用账号, re-review R2): not there for new contact — the request stays as it is.
+  if (!(await ownerActive(t, theirs.id))) return { refused: "not_requested" };
   // A block either way between either of one side and either of the other, made since (the owner's own 「不让别人添加」 is no bar to their own yes).
   const blocked = await t.query<{ blocked: boolean }>(
     `select ${blockedEitherWay("$1::uuid", "$3::uuid, $4::uuid")} or ${blockedEitherWay("$2::uuid", "$3::uuid, $4::uuid")} as blocked`,

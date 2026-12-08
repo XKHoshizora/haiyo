@@ -106,6 +106,18 @@ describe("the hello: one explicit opener a revision", () => {
     expect(await texts(p.conv)).toHaveLength(1);
   });
 
+  it("a turn that waits in a pair with an owner an operator disabled (停用账号) is not queued, whichever side's owner it is: it is dropped and the exchange rests", async () => {
+    // The speaker's own owner (小周's 朵朵 owes the hello), then the friend's owner.
+    for (const side of ["a", "b"] as const) {
+      const p = await friends();
+      expect(await friendship(p.id)).toMatchObject({ turn_agent: p.x.id, turn_kind: "hello" });
+      await db.query("update principals set disabled_at = now() where id = $1", [p[side].id]);
+      expect(await app.friends.tick()).toBe(0);
+      expect(await runs(p.conv)).toEqual([]);
+      expect(await friendship(p.id)).toMatchObject({ turn_agent: null, turn_kind: null });
+    }
+  });
+
   it("a re-add after a removal is a new revision with its own hello", async () => {
     const p = await friends();
     expect(await app.friends.tick()).toBe(1);

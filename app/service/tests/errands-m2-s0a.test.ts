@@ -73,8 +73,9 @@ describe("the 14 new line codes (§4)", () => {
   test("the service says each one with the errand's names; the stored-names rendering is the same sentence (27 codes in all)", async () => {
     const s = await seedErrand(app, { a, b, state: "open" });
     await tx((t) => storeAskNames(t, s.errand.id));
-    // (27, then 28: an errand to a person's `unreachable`, P2; 29: its `declined_by_person`, P3; 30: its `no_reply`, P5; 31: one life's `supplement_unsent`.)
-    expect(Object.keys(ERRAND_LINES)).toHaveLength(31);
+    // (27, then 28: an errand to a person's `unreachable`, P2; 29: its `declined_by_person`, P3; 30: its `no_reply`, P5; 31: one life's `supplement_unsent`;
+    // 32: the back office's `ended_operator`, migration 118.)
+    expect(Object.keys(ERRAND_LINES)).toHaveLength(32);
     const rows = (await db.query<{ x: string; y: string }>("select px.display_name as x, py.display_name as y from principals px, principals py where px.id = $1 and py.id = $2", [s.x, s.y])).rows[0]!;
     const want: Record<string, string> = {
       provisional: `先谈到这里，还有没定的，${rows.x} 在总结里写了。`,

@@ -239,4 +239,24 @@ describe("START: one leased pair, one choice for the pair", () => {
       restore();
     }
   });
+
+  it("a pair with an owner an operator disabled (停用账号) is not looked at — whichever side — and is again after a restore", async () => {
+    const restore = open();
+    try {
+      judge.answer(byName({ 团子: 0.9 }));
+      const from = judge.calls.length;
+      const p = await friends();
+      await quiet(p, 7);
+      // 小周 is disabled: 团子 (阿哲's) would be the one to open.
+      await db.query("update principals set disabled_at = now() where id = $1", [p.a.id]);
+      for (let i = 0; i < 3; i++) expect(await app.friends.tick()).toBe(0);
+      expect(starts(from)).toEqual([]);
+      expect(await row(p.id)).toMatchObject({ start_lease_token: null, turn_agent: null, start_backoff: 0 });
+      await db.query("update principals set disabled_at = null where id = $1", [p.a.id]);
+      expect(await app.friends.tick()).toBe(1);
+      expect(starts(from)).toHaveLength(1);
+    } finally {
+      restore();
+    }
+  });
 });

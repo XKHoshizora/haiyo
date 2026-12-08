@@ -3,7 +3,8 @@ import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
 import { z } from "zod";
 import type { Db, Queryable } from "../../db.ts";
-import { SEEN_BILLINGS } from "./contracts.ts";
+import { disabledSql } from "../../principals/active.ts";
+import { CLOSE_TRY_LATER, SEEN_BILLINGS } from "./contracts.ts";
 import { SLOTS, type ExternalHub, type Session } from "./hub.ts";
 
 /**
@@ -221,8 +222,7 @@ export const CLOSE_POLICY = 1008;
 
 /** The lowest connector version this site serves (`hello.minVersion`): the first one, haiyo-connect 1.2.0 (app/connector). */
 export const CONNECTOR_MIN_VERSION = "1.2.0";
-/** `ws`'s code for "try again later": what a connector socket gets while the site's switch is off. */
-export const CLOSE_TRY_LATER = 1013;
+export { CLOSE_TRY_LATER };
 
 /** The part of a socket this handler uses (`ws`'s `WebSocket`). */
 type Socket = Pick<WebSocket, "send" | "close" | "terminate" | "on" | "protocol" | "readyState" | "OPEN">;
@@ -269,8 +269,9 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps,
     if (!auth.success) return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
     const a = auth.data;
     if (!versionAtLeast(a.version, deps.minVersion)) return void socket.close(CONNECTOR_CLOSE.upgradeRequired, "version");
-    const found = await db.query<{ public_key: string | null; generation: string }>(
-      "select public_key, generation::text as generation from external_connections where id = $1 and kind in ('connector', 'plugin') and revoked_at is null",
+    const found = await db.query<{ public_key: string | null; generation: string; owner_disabled: boolean }>(
+      `select public_key, generation::text as generation, ${disabledSql("external_connections.owner_id")} as owner_disabled
+         from external_connections where id = $1 and kind in ('connector', 'plugin') and revoked_at is null`,
       [a.connectionId],
     );
     const c = found.rows[0];
@@ -280,6 +281,12 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps,
     }
     // (EXT-27) Closed while its key was read: nothing raised — a newer socket of the same key, made since, keeps its fence.
     if (closed) return;
+    // Its owner is disabled (停用账号, B34 review B1): not now — told only to the key's holder (after its signature), as "try again later",
+    // so the client keeps its key and connects again once the person is restored.
+    if (c.owner_disabled) {
+      log.info({ metric: "connector_auth_refused", why: "account_disabled" }, "connector socket: its owner is disabled");
+      return void socket.close(CLOSE_TRY_LATER, "account_disabled");
+    }
     // THE socket fence (§4.2): raised for this socket, proving the connection still live at this generation — with what pays its key Agents.
     const r = await raiseSocket(db, { ...a, capabilities: capabilitiesOf(a.capabilities) });
     if (!r) return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");

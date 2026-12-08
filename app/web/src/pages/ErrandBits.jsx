@@ -10,7 +10,7 @@ import { receivedNames } from "./ErrandReceivedCard.jsx";
 /** The label's word alone, for a report whose errand's card is not held here (Y's name is not known: the report carries none). */
 const REPORT_WORD = "转述";
 /** A line that names nobody (its sentence needs no card). */
-const NAMELESS = new Set(["done", "withdrawn", "ended_self", "ended_other", "expired"]);
+const NAMELESS = new Set(["done", "withdrawn", "ended_self", "ended_other", "expired", "ended_operator"]);
 /** Whether the errand's card held here can name Y: Y's card now, or Y's name as stored with the errand (`targetName`). */
 const namesY = (card) => Boolean(card?.target) || typeof card?.targetName === "string";
 

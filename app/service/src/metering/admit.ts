@@ -4,6 +4,7 @@ import type { Config } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { routeOf, type Resolved } from "../models/resolve.ts";
+import { runPartyDisabledSql } from "../principals/active.ts";
 import { othersAdmission, OthersLimit, type OthersLane } from "./others.ts";
 import { extendRound, fitsAllowance, holders, start, type PayClass } from "./pool.ts";
 import { maxCostMicro } from "./prices.ts";
@@ -60,6 +61,18 @@ export class HeldBack extends Error {
   ) {
     super("admission: the holds of the owner's other running calls leave no room for this one now");
     this.name = "HeldBack";
+  }
+}
+
+/**
+ * The run's owner is a person an operator disabled (停用账号, `principals.disabled_at`; design §3, boundary Admission): no call of theirs
+ * — a reply of any lane of their Agents', a persona draft, a memory call — is admitted. Thrown by `admitRun` under the run's row lock,
+ * before anything is written. A reply ends `access_ended` (agents/port-impl.ts `admissionRefused`); an owner call is not started.
+ */
+export class AccountDisabled extends AppError {
+  constructor() {
+    super(403, "account_disabled");
+    this.name = "AccountDisabled";
   }
 }
 
@@ -269,9 +282,16 @@ export async function admitRun(
     purpose: "reply" | "draft" | "memory";
     lane: "own" | "others" | "proactive";
     agent_id: string | null;
-  }>("select owner_id, status, source, purpose, lane, agent_id from agent_runs where id = $1 for update", [runId]);
+    owner_disabled: boolean;
+  }>(
+    // (The disable of its owner or of the person who asked for it — a call BY a disabled person on another's Agent, B34 review B2 — read
+    // with the run's row: no statement more. A subquery in the select list takes no row lock.)
+    `select owner_id, status, source, purpose, lane, agent_id, ${runPartyDisabledSql("agent_runs")} as owner_disabled from agent_runs where id = $1 for update`,
+    [runId],
+  );
   const run = rows[0];
   if (!run || run.owner_id !== ownerId || run.status !== "running") throw new Error(`admitRun: ${runId} is not a running run of ${ownerId}`);
+  if (run.owner_disabled) throw new AccountDisabled();
   if (run.source !== null) throw new Error(`admitRun: ${runId} is already admitted`);
   if ((await t.query("select 1 from usage_records where run_id = $1", [runId])).rowCount !== 0) {
     throw new Error(`admitRun: ${runId} is already settled`);

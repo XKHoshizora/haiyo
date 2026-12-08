@@ -2,8 +2,9 @@ import { PRODUCT_NAME } from "../brand.ts";
 import { RESET_PASSWORD_TTL_SECONDS } from "../auth/mail-copy.ts";
 
 /**
- * The operators' mails (docs/design/2026-12-07-admin-foundation.md §2d): plain text, Chinese, to the operator's own address. None of them
- * is ever logged; the link in a setup mail is the only way to (re)set an operator's password.
+ * The back office's mails (docs/design/2026-12-07-admin-foundation.md §2d, §3): plain text, Chinese — the operators', to the operator's own
+ * address, and the one a person gets when an operator disables their account. None of them is ever logged; the link in a setup mail is the
+ * only way to (re)set an operator's password.
  */
 
 /** Where the admin app takes a setup link (its page for a new password; `app/admin` builds it, task A4). */
@@ -22,6 +23,17 @@ export function operatorSetupMail(link: string): { subject: string; body: string
       `链接 ${lifetime}内有效，且只能使用一次。之前的密码、验证器和备用码都已作废。`,
       "如果你没有在等这封邮件，请立刻联系站点所有者。",
     ].join("\n"),
+  };
+}
+
+/**
+ * To a PERSON whose account an operator disabled (design §3: one neutral mail, Revision 4: disabled + a contact address, no reason): the
+ * reply goes to the site's reply address (`MAIL_REPLY_TO`).
+ */
+export function accountDisabledMail(): { subject: string; body: string } {
+  return {
+    subject: `你的 ${PRODUCT_NAME} 账号已被停用`,
+    body: `你的 ${PRODUCT_NAME} 账号已被停用。如果你觉得是误会，请回复这封邮件。`,
   };
 }
 

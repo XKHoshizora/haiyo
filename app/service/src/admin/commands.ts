@@ -10,10 +10,13 @@ import { AUDIT_ID, CASE_REF, REASON_CATEGORIES, logSecurity, takeAuditId, witnes
 import type { OperatorAuth } from "./auth.ts";
 import { accountGrant, accountReverse, accountTakeBack, operatorConfirmLink, operatorLinkAccount } from "./commands/accounts.ts";
 import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
+import { disablePreview, personDisable, personRestore } from "./commands/people.ts";
+import { agentDisable, materialGrant, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
+import { LOOK_MIME, readLookFile } from "../agents/look-store.ts";
 import { refusalMessage } from "./copy.ts";
 import { bindOperation, inputHash, proofHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
-import { CommandRefused, type Command, type CommandContext, type CommandResult, type Registry } from "./registry.ts";
+import { CommandRefused, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
 import { consumeProof, requireOperator, type OperatorSession } from "./sessions.ts";
 
 export { CommandRefused, REASON_CATEGORIES };
@@ -40,6 +43,11 @@ export type { Command, CommandContext, CommandResult, Registry };
 export const COMMANDS: Registry = {
   [inviteCreate.name]: inviteCreate,
   [inviteRevoke.name]: inviteRevoke,
+  [personDisable.name]: personDisable,
+  [personRestore.name]: personRestore,
+  [agentDisable.name]: agentDisable,
+  [reportDismiss.name]: reportDismiss,
+  [reportMaterial.name]: reportMaterial,
   [accountGrant.name]: accountGrant,
   [accountTakeBack.name]: accountTakeBack,
   [accountReverse.name]: accountReverse,
@@ -60,6 +68,8 @@ export interface DispatchEnv {
   log: AuditLog & { error(details: Record<string, unknown>, msg: string): void };
   mailPolicy: MailPolicy;
   config: Config;
+  /** The running app's, handed to every command (registry.ts `CommandServices`); absent when `dispatch` is driven alone. */
+  services?: CommandServices;
 }
 
 export interface DispatchMeta {
@@ -167,6 +177,7 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
         mailPolicy: env.mailPolicy,
         auditId: async () => (auditId ??= await takeAuditId(t)),
         afterCommit: (fn) => void after.push(fn),
+        ...(env.services ? { services: env.services } : {}),
       };
       const bound = await bindOperation(t, { operationId: opId, operatorId: s.operatorId, command: command.name, target, inputHash: inputHash(input, reasonCategory, caseRef) });
       if (bound.kind === "mismatch") throw new CommandRefused(409, "operation_mismatch");
@@ -210,7 +221,10 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
  */
 export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, surface: { surface: "admin" }): void {
   const db = app.deps.db;
-  const env: DispatchEnv = { db, log: app.log, mailPolicy: op.mailPolicy, config: app.deps.config };
+  const { config, built, errands, sessions } = app.deps;
+  // (The reply worker's port is decorated before the back office's routes are registered, app.ts.)
+  const services: CommandServices = { config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, log: app.log };
+  const env: DispatchEnv = { db, log: app.log, mailPolicy: op.mailPolicy, config, services };
   const per = (n: number) => Math.max(1, Math.round(n * app.deps.config.rateLimitScale));
   const operators = new WeakMap<FastifyRequest, string>();
   const perOperator = app.createRateLimit({ max: per(10), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op-command|${operators.get(req) ?? ""}` });
@@ -242,4 +256,54 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
       return reply.code(out.status).send(out.body);
     },
   );
+
+  // 停用账号's confirmation, read before it is confirmed (`people.disable`, the command's own permission): what it would end now and
+  // whether the person is disabled already. Numbers only; no audit row (it changes nothing and names nothing of the person).
+  typed.get(
+    "/api/admin/people/:id/disable-preview",
+    {
+      config: surface,
+      schema: {
+        params: z.object({ id: z.uuid() }),
+        querystring: z.strictObject({}),
+        response: { 200: z.object({ personId: z.string(), disabled: z.boolean(), running: z.number(), queued: z.number(), errands: z.number() }) },
+      },
+    },
+    async (req) => {
+      const s = await requireOperator(op, db, req);
+      if (!can(s.role, "people.disable")) throw new AppError(403, "forbidden");
+      const preview = await disablePreview(db, req.params.id.toLowerCase(), config.searchStatementTimeoutMs);
+      if (preview === null) throw new AppError(404, "not_found");
+      return preview;
+    },
+  );
+
+  // 查看举报材料 (src/admin/commands/reports.ts): a report's material, only to the operator whose `report.material` of that report committed
+  // within 5 minutes (`?operation=<its id>`; the audit row is written before anything is handed out). Never cached, never logged.
+  const material = { params: z.object({ id: z.uuid() }), querystring: z.strictObject({ operation: z.uuid() }) };
+  const granted = async (req: FastifyRequest<{ Params: { id: string }; Querystring: { operation: string } }>) => {
+    const s = await requireOperator(op, db, req);
+    if (!can(s.role, "reports.material")) throw new AppError(403, "forbidden");
+    const reportId = req.params.id.toLowerCase();
+    if (!(await materialGrant(db, s.operatorId, req.query.operation.toLowerCase(), reportId))) throw new AppError(403, "material_not_granted");
+    const m = await reportMaterialOf(db, reportId);
+    if (m === null) throw new AppError(404, "not_found");
+    return m;
+  };
+  typed.get(
+    "/api/admin/reports/:id/material",
+    { config: surface, schema: { ...material, response: { 200: z.object({ kind: z.enum(["agent", "look"]), note: z.string(), hasPicture: z.boolean() }) } } },
+    async (req, reply) => {
+      const m = await granted(req);
+      void reply.header("cache-control", "no-store");
+      return { kind: m.kind, note: m.note, hasPicture: m.pictureKey !== null };
+    },
+  );
+  typed.get("/api/admin/reports/:id/picture", { config: surface, schema: material }, async (req, reply) => {
+    const m = await granted(req);
+    // The reported revision while it is still the Agent's picture: the site's own re-encoded WebP (agents/look-store.ts), nothing else.
+    const bytes = m.pictureKey === null ? null : await readLookFile(app.deps.blobs, m.pictureKey);
+    if (bytes === null) throw new AppError(404, "not_found");
+    return reply.header("content-type", LOOK_MIME).header("cache-control", "no-store").header("x-content-type-options", "nosniff").send(bytes);
+  });
 }
