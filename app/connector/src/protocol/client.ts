@@ -172,6 +172,9 @@ export class ConnectorClient {
     if (this.stopped) return void s.drop();
     this.socket = s;
     this.ready = false;
+    // (EXT-27) The silence the local cancel measures starts here when nothing was acknowledged before (a first socket, or one after a socket
+    // given up): a socket that never says `hello` or `ready` is given up after the same 30 s and replaced, never waited on for good.
+    if (this.lastAck === null) this.lastAck = this.clock.now();
     s.onMessage((text) => this.receive(s, text));
     s.onClose(({ code, clean }) => this.closed(s, code, clean));
     this.emit({ type: "socket_open" });

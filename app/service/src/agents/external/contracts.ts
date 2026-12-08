@@ -70,8 +70,11 @@ export interface PairClaimed {
 
 /** What the connector signs to ask how its claim stands: only the key that claimed the code is answered. */
 export const pairingStatusMessage = (code: string, nonce: string): Buffer => Buffer.from(`haiyo-pair-status\n${code}\n${nonce}`, "utf8");
-/** Connector → `POST CONNECTOR_STATUS_PATH(code)`: a nonce of its own and its key's signature (base64) of `pairingStatusMessage`. */
-export const pairStatus = z.strictObject({ nonce: z.string().min(16).max(64), sig: z.string().min(1).max(256) });
+/**
+ * Connector → `POST CONNECTOR_STATUS_PATH`: the code, a nonce of its own and its key's signature (base64) of `pairingStatusMessage`. The
+ * code is in the BODY (EXT-3: a path is what proxies and access logs keep); one that is not a code is the same 404 as an unknown one.
+ */
+export const pairStatus = z.strictObject({ code: z.string().max(64), nonce: z.string().min(16).max(64), sig: z.string().min(1).max(256) });
 export type PairStatus = z.infer<typeof pairStatus>;
 /**
  * Its answer: `waiting` (claimed, the owner has not confirmed), `confirmed` with the connection to authenticate sockets as, `void` (a
@@ -79,8 +82,9 @@ export type PairStatus = z.infer<typeof pairStatus>;
  */
 export type PairState = { state: "waiting" } | { state: "confirmed"; connectionId: string; generation: number } | { state: "void" } | { state: "expired" };
 
+/** The connector's two routes: constant paths, the code in each body (EXT-3). */
 export const CONNECTOR_PAIR_PATH = "/api/connector/pair";
-export const CONNECTOR_STATUS_PATH = (code: string): string => `/api/connector/pair/${code}/status`;
+export const CONNECTOR_STATUS_PATH = "/api/connector/pair/status";
 
 // The owner's side (signed in; the card of ConnectAgent.jsx).
 export const OWNER_PAIRINGS_PATH = "/api/external/pairings";

@@ -84,12 +84,22 @@ export const openSocket: OpenSocket = (url, protocol) => {
       onMessage.add(fn);
       for (const text of inbox.splice(0)) fn(text);
     },
-    onClose: (fn) => void onClose.add(fn),
+    onClose: (fn) => {
+      onClose.add(fn);
+      // (EXT-27) A close that came before anyone listened — with the upgrade itself, in the same packet (the site's 1013 while its switch
+      // is off) — is told to the listener too, on the next microtask: a socket's close is never lost to the order of setup.
+      if (ended !== null) {
+        const c = ended;
+        queueMicrotask(() => fn(c));
+      }
+    },
   };
 
+  let ended: { code: number; clean: boolean } | null = null;
   const finish = (code: number, clean: boolean): void => {
     if (closedOnce) return;
     closedOnce = true;
+    ended = { code, clean };
     for (const fn of onClose) fn({ code, clean });
   };
 

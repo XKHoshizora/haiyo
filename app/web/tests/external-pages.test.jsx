@@ -539,8 +539,11 @@ describe("my external Agent's page", () => {
     // Its window runs (online): the line says how to stop it, in the same words as the notice (F9).
     expect(card.textContent).toContain(CONNECT_COPY.keyRun("Anthropic"));
     const stop = "在电脑上运行那一行的窗口里按 Ctrl+C 停下";
-    expect(CONNECT_COPY.keyRefused("小助手", "Anthropic")).toContain(stop);
     expect(CONNECT_COPY.keyRun("Anthropic")).toContain(stop);
+    // (Review B6) The page cannot know where the refused key came from or whether a saved one was deleted: it never says 「已删除」, and
+    // sends the owner to the window, which says both and how to change the key.
+    expect(CONNECT_COPY.keyRefused("小助手", "Anthropic")).not.toContain("已删除");
+    expect(CONNECT_COPY.keyRefused("小助手", "Anthropic")).toContain("电脑上那个窗口里");
     expect(card.querySelector(".connect-command").textContent).toBe(CONNECT_KEY_COMMAND());
     expect(CONNECT_KEY_COMMAND()).toBe(`${CONNECT_RESTART_COMMAND()} --key`);
     expect(card.textContent).not.toContain("它");
@@ -565,10 +568,11 @@ describe("my external Agent's page", () => {
     expect(CONNECT_COPY.keyKept).toContain("回复成功");
     for (const os of ["Windows", "Mac", "Linux"]) expect(CONNECT_COPY.keyKept).toContain(os);
     for (const os of ["Windows", "Mac", "Linux"]) expect(CONNECT_COPY.keyStart("Anthropic")).toContain(os);
-    // A refused key may never have been saved (typed in this window, refused at its first reply): its deletion is said conditionally.
+    // A refused key may never have been saved (typed in this window), or be the window's ANTHROPIC_API_KEY while a saved one stays (review
+    // B6): no deletion is claimed, not even conditionally — the window says what happened.
     const refused = CONNECT_COPY.keyRefused("小助手", "Anthropic");
-    expect(refused).not.toContain("这台电脑上保存的 key 已删除");
-    expect(refused).toContain("如果这台电脑上保存了 key，已一并删除");
+    expect(refused).not.toContain("删除");
+    expect(refused).toContain("电脑上那个窗口里");
     expect(refused).not.toContain("它");
   });
 
@@ -790,7 +794,9 @@ describe("the 连接 card's handlers (§8.4; W1 carried K8): against the design'
     await openPage({ ...LOCAL, bound: false });
     await click(inCard().getByRole("button", { name: "重新连接" }));
     expect(sent.find((s) => s.key === "POST /api/external/pairings").body).toEqual({ agentId: AG1 });
-    expect(card().textContent).toContain(`--code WXYZ6789`);
+    // (EXT-3) The code beside the line, never in it.
+    expect(card().textContent).toContain("配对码：WXYZ6789");
+    expect(card().querySelector(".connect-command").textContent).not.toContain("WXYZ6789");
     await elapse(2000);
     await elapse(2000);
     expect(card().textContent).toContain("电脑上显示的是 105822 吗？把「Mei 的新电脑 · macOS」连接到你的账号？");

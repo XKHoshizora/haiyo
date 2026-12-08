@@ -253,6 +253,31 @@ describe("「今天谁找过我？」 (design §2.6; review 2026-12-07 #19): the
     expect(offerIn(s2)!.envelope.system).not.toContain(WAITING_HEAD);
   });
 
+  it("EXT-19b: when a 留言 came is told on the owner's own clock (accounts.time_zone), as the web writes a date — never UTC", async () => {
+    const hub = hubWith();
+    const { run, connection, owner } = await ownRun();
+    await db.query(
+      "insert into accounts (principal_id, time_zone) values ($1, 'Asia/Tokyo') on conflict (principal_id) do update set time_zone = excluded.time_zone",
+      [owner.id],
+    );
+    await left(run, owner, await person(), "楼里的群", "WAITING-TEXT 什么时候来的？");
+    // (A call's arrival never changes — 101 — so the row is kept again as having come then.)
+    await db.query(
+      `with gone as (delete from external_waiting where agent_id = $1 returning *)
+       insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, receipt_to, converted, arrived_at)
+       select agent_id, owner_id, conversation_id, seq, caller_id, lane, via, receipt_to, converted, '2026-12-07T03:05:00Z' from gone`,
+      [run.agentId],
+    );
+    const s = await socketOf(connection);
+    hub.attach(s);
+    await hub.ready(s);
+    const system = offerIn(s)!.envelope.system as string;
+    expect(system).toContain("WAITING-TEXT 什么时候来的？");
+    // (Not a word of UTC on that line — the system text's own clock line may name the owner's offset, `UTC+09:00`.)
+    expect(system).toContain("（最近一次 12月7日 12:05）");
+    expect(system).not.toContain("03:05");
+  });
+
   it("fitted into what the plan left: newest first, a group that does not fit and everything older dropped — never part of one, never the history's room", () => {
     const g = (name: string, text: string) => ({
       conversation: { id: "c", type: "group", title: "群" },
@@ -262,12 +287,14 @@ describe("「今天谁找过我？」 (design §2.6; review 2026-12-07 #19): the
       calls: [{ id: "i", seq: 1, text, at: "2026-12-07T03:00:00.000Z", expiresAt: "2026-12-14T03:00:00.000Z", retry: false, lane: "others" as const, errand: false }],
       firstLine: text,
       at: "2026-12-07T03:00:00.000Z",
+      lastHeard: "12月7日 11:00",
       retry: false,
     });
     const groups = [g("新的", "NEWEST"), g("中间", "MIDDLE ".repeat(400)), g("旧的", "OLDEST")];
     expect(waitingPassage([], 10_000)).toBeNull();
     const all = waitingPassage(groups, 100_000)!;
     expect(all.indexOf("NEWEST")).toBeLessThan(all.indexOf("OLDEST"));
+    expect(all).toContain("12月7日 11:00");
     const tight = waitingPassage(groups, 200)!;
     expect(tight).toContain("NEWEST");
     expect(tight).not.toContain("MIDDLE");

@@ -8,7 +8,6 @@ import {
   expireWaiting,
   ITEM_CALLS,
   leaveWaiting,
-  LIST_GROUPS,
   listWaiting,
   receiptsFor,
   releaseAllNow,
@@ -406,26 +405,63 @@ describe("calls, the list's groups, overflow, the fuse, the minute, the owner's 
     });
   });
 
-  it(`the far fuse counts WAITING CALLS: at ${WAITING_FUSE} a fresh call is not kept — through runs.ts a refusal row too_often for its sender, and the log says the fuse tripped; a CONVERTED call (accepted already) is kept past it, no refusal`, async () => {
+  it(`EXT-22, review B5: the far fuse counts OPEN ITEMS (a sender in a place, as the owner's list groups them) and applies only to OPENING one: ${WAITING_FUSE} calls of one sender no longer shut out a new sender, and an append to an open item is always kept (a release asks its newest ${ITEM_CALLS})`, async () => {
     const w = await world();
     const { seam, warns } = realSeam();
     await withExt(async (t) => {
       h.standings.set(w.x.id, SUBSCRIPTION);
       await send(t, w.ned, w.g, `${w.at} 先来的`, configWith(seam));
-      // 199 more waiting calls of X (seqs of their own; the one-waiting-row-per-message index in place).
+      // 199 more waiting calls of Ned's in the group: ONE item, 200 calls.
       await t.query(
         `insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, receipt_to, converted, expires_at)
          select $1, $2, $3, 100000 + g, $4, 'others', 'human', $4, false, now() + interval '7 days' from generate_series(1, $5) g`,
         [w.x.id, w.owner.id, w.g, w.ned.id, WAITING_FUSE - 1],
       );
+      // Mia is a new item: kept, whatever Ned has left.
+      const mias = await send(t, w.mia, w.g, `${w.at} 我也找它`, configWith(seam));
+      expect(await refusalsOf(t, w.x.id)).toEqual([]);
+      expect((await callsOf(t, w.x.id)).filter((c) => c.caller === w.mia.id).map((c) => c.seq)).toEqual([mias.seq]);
+      // Mia once more: an append to her item, while 201 calls wait — kept: the 200 bounds open items, not the calls within one.
+      // (Not Ned: the 200 calls just written are his minute's — a refusal there would be the minute's, not the fuse's.)
+      const again = await send(t, w.mia, w.g, `${w.at} 又一句`, configWith(seam));
+      expect(await refusalsOf(t, w.x.id)).toEqual([]);
+      expect((await callsOf(t, w.x.id)).filter((c) => c.caller === w.mia.id).map((c) => c.seq)).toEqual([mias.seq, again.seq]);
+      expect(warns).toEqual([]);
+    });
+  });
+
+  it(`EXT-22: at ${WAITING_FUSE} open items a NEW sender is not kept — a refusal row too_often for its sender, the log says the fuse tripped; a CONVERTED call (accepted already) is kept past it, no refusal`, async () => {
+    const w = await world();
+    const { seam, warns } = realSeam();
+    await withExt(async (t) => {
+      h.standings.set(w.x.id, SUBSCRIPTION);
+      // 200 items: one waiting call each, each read by another person (its receipt's reader).
+      await t.query(
+        `insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, receipt_to, converted, expires_at)
+         select $1, $2, $3, 100000 + g, $4, 'others', 'human', gen_random_uuid(), false, now() + interval '7 days' from generate_series(1, $5) g`,
+        [w.x.id, w.owner.id, w.g, w.ned.id, WAITING_FUSE],
+      );
       const mias = await send(t, w.mia, w.g, `${w.at} 第201个`, configWith(seam));
       expect(await refusalsOf(t, w.x.id)).toEqual([{ seq: mias.seq, reason: "too_often" }]);
       expect((await callsOf(t, w.x.id)).filter((c) => c.caller === w.mia.id)).toEqual([]);
-      expect(warns).toEqual([expect.objectContaining({ metric: "external_waiting_fuse", waiting: WAITING_FUSE })]);
+      expect(warns).toEqual([expect.objectContaining({ metric: "external_waiting_fuse", items: WAITING_FUSE })]);
       const late = await say(t, w.g, w.mia.id, "早先的");
       expect(await leaveWaiting(t, callOf(w, { seqs: [late], caller: others(w.mia), converted: true }), log)).toMatchObject({ outcome: "kept" });
       expect(await callAt(t, w, late)).toMatchObject({ state: "waiting", caller: w.mia.id });
       expect(await refusalsOf(t, w.x.id)).toEqual([{ seq: mias.seq, reason: "too_often" }]);
+    });
+  });
+
+  it("EXT-22: the owner's list shows EVERY open item — never only the newest 20, which left older ones out of sight and out of 全部让它处理; the envelope still carries the newest 20", async () => {
+    const w = await world();
+    await withExt(async (t) => {
+      await t.query(
+        `insert into external_waiting (agent_id, owner_id, conversation_id, seq, caller_id, lane, via, receipt_to, converted, expires_at)
+         select $1, $2, $3, 100000 + g, $4, 'others', 'human', gen_random_uuid(), false, now() + interval '7 days' from generate_series(1, $5) g`,
+        [w.x.id, w.owner.id, w.g, w.ned.id, ENVELOPE_ITEMS + 5],
+      );
+      expect(await listWaiting(t, w.owner.id, w.x.id)).toHaveLength(ENVELOPE_ITEMS + 5);
+      expect(await waitingForEnvelope(t, w.x.id)).toHaveLength(ENVELOPE_ITEMS);
     });
   });
 
@@ -1083,7 +1119,7 @@ describe("errand calls: each call its own turn, released unchanged; expired with
       const e = await seedErrand(app, { a: w.owner, b: w.mia, state: "done", x: w.x.id, y });
       await t.query("update errands set listening_until = now() + interval '1 hour' where id = $1", [e.errand.id]);
       const seqs: number[] = [];
-      for (let turn = 1; turn <= LIST_GROUPS + 1; turn++) {
+      for (let turn = 1; turn <= ENVELOPE_ITEMS + 1; turn++) {
         const seq = await say(t, e.s!, y, `第${turn}步`);
         seqs.push(seq);
         const errand = { id: e.errand.id, step: "step" as const, report: null, turn, revision: e.errand.revision };

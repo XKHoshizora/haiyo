@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { systemTool } from "./proc.ts";
 import { dataDir, privateEmpty, type CommandRunner } from "./protocol/key.ts";
@@ -16,6 +17,9 @@ import { dataDir, privateEmpty, type CommandRunner } from "./protocol/key.ts";
  * No protected store (no secret service; DPAPI refused): nothing is remembered — the window asks at each start, and says so. Every helper
  * child gets the key (or its blob) on stdin only, with a scrubbed environment; the key reaches nothing else but the key launch.
  */
+/** What a forget did (`ApiKeyStore.forget`). */
+export type ForgetOutcome = "deleted" | "absent" | "failed";
+
 export interface ApiKeyStore {
   /** Where a key is kept here, in words for the owner (null: nowhere — nothing is remembered). */
   readonly where: string | null;
@@ -23,8 +27,17 @@ export interface ApiKeyStore {
   load(site: string): string | null;
   /** Remembers `key` for `site`; whether it was. Never a plain file. */
   save(site: string, key: string): boolean;
-  /** Forgets what is remembered for `site` (nothing remembered: nothing happens). */
-  forget(site: string): void;
+  /**
+   * Forgets what is remembered for `site`, and says what happened (review B6: 「已删除」 only for a key really deleted): `deleted` — a key
+   * was there and is gone; `absent` — none was there (nothing happens); `failed` — the store did not do it (a locked keychain, a file it
+   * may not remove; EXTK-K3). The time of the forget is noted either way (`forgotSince`).
+   */
+  forget(site: string): ForgetOutcome;
+  /**
+   * (EXTK-K3) Whether `site`'s key was forgotten at or after `at` (a window's start), by any window of this computer: a key that window
+   * holds, typed and not saved yet, is then never saved — the owner asked this computer to keep none.
+   */
+  forgotSince(site: string, at: number): boolean;
 }
 
 /** The operating system's words for where the key is kept (K7's copy; the card says the same per system). */
@@ -35,10 +48,32 @@ export const KEPT_WHERE = Object.freeze({
 });
 
 /** Nothing can be kept protected here: nothing is. */
-export const NO_API_KEYS: ApiKeyStore = { where: null, load: () => null, save: () => false, forget: () => {} };
+export const NO_API_KEYS: ApiKeyStore = { where: null, load: () => null, save: () => false, forget: () => "absent", forgotSince: () => false };
 
 /** The entry of a site's key (a digest of its origin: no URL characters in a keychain field or a file name). */
 const entryOf = (site: string): string => `apikey-${createHash("sha256").update(site).digest("hex").slice(0, 16)}`;
+
+/**
+ * (EXTK-K3) When a site's key was last forgotten on this computer: a file of this account's temporary folder holding a time and nothing
+ * else (no key, no site: its name is the entry's digest) — what another window, holding a typed key not saved yet, reads before it saves.
+ * Not in the data folder: a computer no longer connected keeps nothing there (EXT-KEY-LEFT), and the mark only matters while windows run.
+ */
+const markOf = (dir: string, site: string): string => join(dir, `haiyo-connect-forgot-${entryOf(site)}`);
+function markForgotten(dir: string, site: string, at: number): void {
+  try {
+    writeFileSync(markOf(dir, site), String(at), { mode: 0o600 });
+  } catch {
+    // (A folder that cannot be written: another window's typed key may be saved later — the next --forget-key removes it.)
+  }
+}
+function forgottenSince(dir: string, site: string, at: number): boolean {
+  try {
+    const t = Number(readFileSync(markOf(dir, site), "utf8").trim());
+    return Number.isFinite(t) && t >= at;
+  } catch {
+    return false;
+  }
+}
 /** What is kept: the site and the key, as one base64 line (no quoting anywhere; a key for another site is no key). */
 const encode = (site: string, key: string): string => Buffer.from(JSON.stringify({ site, key }), "utf8").toString("base64");
 function decode(text: string, site: string): string | null {
@@ -63,19 +98,23 @@ export const runHelper: CommandRunner = (cmd, args, input) => {
   // A locked keychain's unlock dialog must not freeze a connected window (its heartbeats ride this event loop): past HELPER_MS the helper
   // is killed and the call counts as failed — the key is then not remembered, or asked again (review K-1).
   const r = spawnSync(cmd, args, { input, encoding: "utf8", env: helperEnv(), windowsHide: true, stdio: ["pipe", "pipe", "ignore"], timeout: HELPER_MS });
-  return { ok: r.status === 0 && r.error === undefined, stdout: r.stdout ?? "" };
+  return { ok: r.status === 0 && r.error === undefined, stdout: r.stdout ?? "", status: r.error === undefined ? r.status : null };
 };
 
 const SERVICE = "haiyo-connect";
+/** macOS `security`'s exit status for "the specified item could not be found" (errSecItemNotFound): nothing to delete. */
+const SECURITY_NOT_FOUND = 44;
 
 /** macOS's login keychain or Linux's secret service. */
 export class KeychainApiKeys implements ApiKeyStore {
   readonly where: string;
   private readonly platform: "darwin" | "linux";
   private readonly run: CommandRunner;
-  constructor(platform: "darwin" | "linux", run: CommandRunner = runHelper) {
+  private readonly marks: string;
+  constructor(platform: "darwin" | "linux", run: CommandRunner = runHelper, marks: string = tmpdir()) {
     this.platform = platform;
     this.run = run;
+    this.marks = marks;
     this.where = KEPT_WHERE[platform];
   }
   load(site: string): string | null {
@@ -93,9 +132,23 @@ export class KeychainApiKeys implements ApiKeyStore {
         : this.run("secret-tool", ["store", `--label=${SERVICE} API key`, "service", SERVICE, "account", entryOf(site)], secret)
     ).ok;
   }
-  forget(site: string): void {
-    if (this.platform === "darwin") this.run("/usr/bin/security", ["delete-generic-password", "-s", SERVICE, "-a", entryOf(site)]);
-    else this.run("secret-tool", ["clear", "service", SERVICE, "account", entryOf(site)]);
+  /**
+   * Deleted when the helper says so (EXTK-K3): a locked keychain's refusal is no 「已删除」; on macOS "not found" is nothing there. Linux's
+   * `secret-tool clear` says 0 whether or not there was an entry, so whether there was one is asked first (review B6).
+   */
+  forget(site: string): ForgetOutcome {
+    markForgotten(this.marks, site, Date.now());
+    if (this.platform === "darwin") {
+      const r = this.run("/usr/bin/security", ["delete-generic-password", "-s", SERVICE, "-a", entryOf(site)]);
+      return r.ok ? "deleted" : r.status === SECURITY_NOT_FOUND ? "absent" : "failed";
+    }
+    const found = this.run("secret-tool", ["lookup", "service", SERVICE, "account", entryOf(site)]);
+    const there = found.ok && found.stdout.trim() !== "";
+    if (!this.run("secret-tool", ["clear", "service", SERVICE, "account", entryOf(site)]).ok) return "failed";
+    return there ? "deleted" : "absent";
+  }
+  forgotSince(site: string, at: number): boolean {
+    return forgottenSince(this.marks, site, at);
   }
 }
 
@@ -119,9 +172,11 @@ export class DpapiApiKeys implements ApiKeyStore {
   readonly where = KEPT_WHERE.win32;
   private readonly dir: string;
   private readonly run: CommandRunner;
-  constructor(dir: string = dataDir("win32"), run: CommandRunner = runHelper) {
+  private readonly marks: string;
+  constructor(dir: string = dataDir("win32"), run: CommandRunner = runHelper, marks: string = tmpdir()) {
     this.dir = dir;
     this.run = run;
+    this.marks = marks;
   }
   private file(site: string): string {
     return join(this.dir, entryOf(site));
@@ -156,8 +211,20 @@ export class DpapiApiKeys implements ApiKeyStore {
       return false;
     }
   }
-  forget(site: string): void {
-    rmSync(this.file(site), { force: true });
+  /** Deleted when the blob's file was there and is removed; failed when it could not be removed (EXTK-K3). */
+  forget(site: string): ForgetOutcome {
+    markForgotten(this.marks, site, Date.now());
+    const file = this.file(site);
+    if (!existsSync(file)) return "absent";
+    try {
+      rmSync(file);
+      return "deleted";
+    } catch (e) {
+      return (e as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "failed";
+    }
+  }
+  forgotSince(site: string, at: number): boolean {
+    return forgottenSince(this.marks, site, at);
   }
 }
 
@@ -189,5 +256,6 @@ export function lazyApiKeys(make: () => ApiKeyStore = apiKeyStore): ApiKeyStore 
     load: (site) => get().load(site),
     save: (site, key) => get().save(site, key),
     forget: (site) => get().forget(site),
+    forgotSince: (site, at) => get().forgotSince(site, at),
   };
 }

@@ -1,0 +1,71 @@
+/**
+ * The back office's fixed copy (plain Simplified Chinese, each line saying what is true or what to do next). The design's own strings
+ * (docs/design/2026-12-07-admin-foundation.md §2g, §3 "Exact strings") are word for word; a refusal the service words itself
+ * (`message`, app/service/src/admin/copy.ts) is shown as the service sends it, and these lines cover the codes it leaves unworded.
+ */
+
+/** §2g: the answer to a command was lost on the way. */
+export const UNCERTAIN = "发出去了没有还不确定";
+/** §2g: … while the operator's check is running. */
+export const CHECKING = "发出去了没有还不确定，正在核对……";
+
+/** 「操作号 7f3a…」 (§3's receipt): the first four characters of an operation id. */
+export const operationShort = (operationId) => `操作号 ${String(operationId).slice(0, 4)}…`;
+
+/** The reason categories a command takes (app/service/src/admin/audit.ts REASON_CATEGORIES), as §2g names them. */
+export const REASONS = [
+  { value: "trial", label: "试用补充" },
+  { value: "compensation", label: "补偿问题" },
+  { value: "test", label: "测试" },
+  { value: "other", label: "其他" },
+];
+export const reasonLabel = (value) => REASONS.find((r) => r.value === value)?.label ?? value ?? "";
+
+/** §3: the case reference's hint (`[A-Za-z0-9-]{1,32}`, app/service/src/admin/audit.ts CASE_REF). */
+export const CASE_REF_HINT = "选填，只能用字母、数字和横线";
+export const CASE_REF = /^[A-Za-z0-9-]{1,32}$/;
+
+/** §3's step-up line in the dialog. */
+export const PROOF_LINE = "为了安全，请再确认一次是你：";
+
+/** §3: a bad amount (the service's own sentence for `invalid_points`). */
+export const INVALID_POINTS = "点数要大于 0，最多 6 位小数";
+
+/** Codes the service answers without a sentence of its own (`error`), and what the operator does next. */
+const LINES = {
+  network: "连不上服务器，请检查网络后再试",
+  unauthenticated: "登录已失效，请重新登录",
+  session_expired: "登录已超时，请重新登录",
+  enrolment_required: "请先绑定验证器，完成后才能使用后台",
+  already_enrolled: "这个账号已经绑定过验证器，请直接登录",
+  forbidden: "你的角色不能做这件事",
+  rate_limited: "操作太频繁了，请过一分钟再试",
+  busy: "服务器正忙，请稍后再试",
+  internal: "服务器出错了，请稍后再试",
+  failed: "服务器出错了，这次操作没有生效，请稍后再试",
+  not_found: "没有找到，请检查后再试",
+  invalid_request: "填写的内容不对，请检查后再试",
+  invalid_input: "填写的内容不对，请检查后再试",
+  operation_mismatch: "这个操作号已经用在另一项操作上，请关闭对话框重新开始",
+  unknown_command: "后台和服务器版本不一致，请刷新页面",
+  ambiguous: "这个编号对应不止一个邀请码，请多输入几位",
+  // The operators' sign-in (Better Auth's codes, lower-cased by app/service/src/admin/routes.ts).
+  invalid_email_or_password: "邮箱或密码不对",
+  invalid_password: "密码不对",
+  invalid_code: "验证码不对或已过期，请重新输入",
+  otp_has_expired: "验证码不对或已过期，请重新输入",
+  invalid_two_factor_cookie: "这次登录已过期，请重新输入邮箱和密码",
+  too_many_attempts_request_new_code: "验证码错误次数太多，请重新输入邮箱和密码",
+  account_temporarily_locked: "验证码错误次数太多，账号暂时锁定，请稍后再试",
+  invalid_backup_code: "备用码不对或已经用过",
+  invalid_token: "这个链接无效或已过期，请联系站点所有者重新发送",
+  password_too_short: "密码至少要 10 个字符",
+  password_too_long: "密码最多 128 个字符",
+  enrolment_not_rotated: "绑定没有完成，请重新登录后再试",
+};
+
+/** The line for a refusal: the service's own sentence when it sent one, else ours for its code, else a general one naming the code. */
+export function refusalLine(code, message) {
+  if (typeof message === "string" && message !== "") return message;
+  return LINES[code] ?? `出错了（${code}），请稍后再试`;
+}

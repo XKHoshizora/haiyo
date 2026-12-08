@@ -9,8 +9,9 @@
 
 import { createHmac, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 
+// Both routes are constant paths; the code travels in each body (EXT-3: never in a URL a proxy or an access log keeps).
 export const CONNECTOR_PAIR_PATH = "/api/connector/pair";
-export const connectorStatusPath = (code) => `${CONNECTOR_PAIR_PATH}/${code}/status`;
+export const CONNECTOR_STATUS_PATH = "/api/connector/pair/status";
 
 /** C1: a key pair of its own (a real connector keeps it in the OS keychain, else a 0600 file). `publicKey`: the raw 32 bytes, base64. */
 export function makeKey() {
@@ -52,7 +53,7 @@ export async function claim(post, { code, key, machine, os, products }) {
 /** C1: how the claim stands, asked with a fresh nonce signed by the key. `{ok: true, ...PairState}` or `{ok: false}` (not this key's, or gone). */
 export async function status(post, code, key, nonce = randomBytes(24).toString("base64url")) {
   const sig = sign(null, pairingStatusMessage(code, nonce), key.privateKey).toString("base64");
-  const r = await post(connectorStatusPath(code), { nonce, sig });
+  const r = await post(CONNECTOR_STATUS_PATH, { code, nonce, sig });
   if (r.status !== 200 || typeof r.json?.state !== "string") return { ok: false, status: r.status };
   return { ok: true, ...r.json };
 }
