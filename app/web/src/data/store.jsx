@@ -3,6 +3,7 @@ import * as routes from "../api/routes.js";
 import { navAtStart } from "../state/location.js";
 import { reducer } from "../state/reducer.js";
 import { createActions } from "./actions.js";
+import { createOrder } from "./order.js";
 import { forgetOthersUse } from "./othersUseCache.js";
 import { initial, resetKeepingDrafts, restoreUnsentAlbums } from "./model.js";
 import { defaultStorage, loadUnsentAlbums, saveUnsentAlbums } from "./unsentAlbums.js";
@@ -162,7 +163,10 @@ export function createDataLayer({
     running?.stop();
   }
 
+  /** The order of answers about records (data/order.js): one for this layer, the actions' and every sync engine's alike. */
+  const order = createOrder();
   const { actions, reset: forgetRequests } = createActions({
+    order,
     getModel,
     setModel,
     api,
@@ -214,7 +218,7 @@ export function createDataLayer({
           }
         }
       };
-      engine = startSync(tx, { getModel, setModel, timers, now, random, onSignedOut: notifySignedOut, onStatus: setConnection, paused, accountId, onAccountChanged });
+      engine = startSync(tx, { getModel, setModel, timers, now, random, onSignedOut: notifySignedOut, onStatus: setConnection, paused, accountId, onAccountChanged, order });
     },
     retire,
     /** Whether it was retired: such a layer is never started again (the sign-in gate makes a fresh one: T2 fix 4, U1). */

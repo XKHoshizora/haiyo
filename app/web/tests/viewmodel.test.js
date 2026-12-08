@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as M from "../src/data/model.js";
-import { toView, formatAt, formatMessageAt, formatMessageTitle, expiryText, formatPoints, replyPoints, displayPoints, balancePoints, namesAgent, webAddress } from "../src/data/viewmodel.js";
+import { toView, formatAt, formatMessageAt, formatMessageTitle, expiryText, formatPoints, replyPoints, displayPoints, balancePoints, namesAgent, noticeText, webAddress, whisperText } from "../src/data/viewmodel.js";
+import { dateTimeText } from "../src/data/errorTexts.js";
 import { ME } from "../src/data/identities.js";
 import { convSubtitle, convTitle, entity, groupCounts, isAgent, lastPreview, myAgents, nameOf, ownerOf, publishBlock, senderName } from "../src/state/selectors.js";
 import {
@@ -230,11 +231,42 @@ describe("messages", () => {
     );
     const v = toView(M.applySync(M.initial(), sync), { now: NOW });
     expect(v.convs[A1].messages.map((m) => [m.text, Boolean(m.hidden)])).toEqual([
-      ["别人今天用你的 Agent 已经花到每天上限 1,500.5 点，今天不再回复别人；已经在回复的会照常回完。", false],
+      // (An event without the instant it works again — one stored before task TZ: no time, and nothing that is not true in every zone.)
+      ["别人用你的 Agent 已经花到每天上限 1,500.5 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。", false],
       // (A number that is not one: the service's own sentence.)
       ["服务端句子", false],
     ]);
     expect(v.convs[G1].messages.map((m) => Boolean(m.hidden))).toEqual([true]);
+  });
+
+  it("task TZ (7b): the owner's notice says when replies for others work again, from the instant it carries, in the viewer's own clock — never 今天, which is not the accounting day", () => {
+    // 2026-12-07 20:00 UTC: the accounting day (UTC) ends at 12-08 00:00 UTC — 09:00 on the 8th in Tokyo, 16:00 on the 7th in Los Angeles.
+    const system = { event: "others_limit_reached", actorId: AG1, agentId: AG1, points: "300", resetsAt: "2026-12-08T00:00:00.000Z" };
+    const now = Date.parse("2026-12-07T20:00:00Z");
+    const said = (timeZone) => noticeText(system, "服务端句子", () => "x", { now, timeZone });
+    expect(said("Asia/Tokyo")).toBe("别人用你的 Agent 已经花到每天上限 300 点，先不回复别人，12月8日 09:00 恢复；已经在回复的会照常回完。");
+    expect(said("America/Los_Angeles")).toBe("别人用你的 Agent 已经花到每天上限 300 点，先不回复别人，12月7日 16:00 恢复；已经在回复的会照常回完。");
+    // An instant that is not one: the words without a time.
+    expect(noticeText({ ...system, resetsAt: "明天" }, "服务端句子", () => "x", { now, timeZone: "Asia/Tokyo" })).toBe(
+      "别人用你的 Agent 已经花到每天上限 300 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。",
+    );
+    // Through the view: this browser's own clock.
+    const sync = syncOf([agentConv(A1, AG1, { lastSeq: 1 })], [notice(A1, 1, "服务端句子", system)], [...PRINCIPALS, agentPrincipal(AG1)]);
+    const v = toView(M.applySync(M.initial(), sync), { now: NOW });
+    expect(v.convs[A1].messages[0].text).toBe(`别人用你的 Agent 已经花到每天上限 300 点，先不回复别人，${dateTimeText(system.resetsAt)} 恢复；已经在回复的会照常回完。`);
+  });
+
+  it("task TZ (8b): the used-up allowance reminder says when it comes back from the instant it carries, in the viewer's own clock (a traveller reads her clock now); one without it shows its stored words", () => {
+    const stored = { id: "w1", conversationId: A1, agentId: AG1, afterSeq: 0, kind: "allowance", text: "额度用完了，12月8日 09:00 恢复。", actions: [], status: "open", createdAt: at(1), revision: 0 };
+    const reminder = { ...stored, detail: { resetsAt: "2026-12-08T00:00:00.000Z" } };
+    expect(whisperText({ ...stored, resetsAt: reminder.detail.resetsAt }, "Asia/Tokyo")).toBe("额度用完了，12月8日 09:00 恢复。");
+    expect(whisperText({ ...stored, resetsAt: reminder.detail.resetsAt }, "America/Los_Angeles")).toBe("额度用完了，12月7日 16:00 恢复。");
+    expect(whisperText(stored, "America/Los_Angeles")).toBe(stored.text);
+    // Through the model and the view: the instant is kept for an allowance whisper only (a moment), and worded in this browser's clock.
+    const viewOf = (w) => toView(M.applySync(M.initial(), { ...syncOf([agentConv(A1, AG1)], [], [...PRINCIPALS, agentPrincipal(AG1)]), whispers: [w] }), { now: NOW }).convs[A1].whispers[0];
+    expect(viewOf(reminder).text).toBe(`额度用完了，${dateTimeText(reminder.detail.resetsAt)} 恢复。`);
+    expect(viewOf({ ...reminder, detail: { resetsAt: "明天" } }).text).toBe(stored.text);
+    expect(viewOf({ ...reminder, kind: "tools_off", text: "别的" }).text).toBe("别的");
   });
 
   it("my Agent carries none of the numbers others' use of it no longer has, whatever a (stale) answer says: others' use is the owner's one number", () => {

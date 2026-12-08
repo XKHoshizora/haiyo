@@ -117,18 +117,16 @@ export function fitsAllowance(pots: Pots, parts: readonly Part[], o: { run: stri
 export type Started = { kind: "started"; part: Part } | { kind: "waits" } | { kind: "no_quota" };
 
 /**
- * A reply's first call of class `cls` and hold `x` (v3 §3): refused `no_quota` with nothing left of its class; started with
- * promised x when it fits the share-scaled room; else, alone on its pots (or a draft, which never waits), started whatever
- * its hold — promised what fits unscaled, the rest over; else it waits.
+ * A call's first hold of class `cls` and size `x` (v3 §3): refused `no_quota` with nothing left of its class; started with
+ * promised x when it fits the share-scaled room; else, alone on its pots, started whatever its hold — promised what fits
+ * unscaled, the rest over; else it waits. A persona draft is held to the same rule (security review S2, finding 2: beside a
+ * call holding the room it was promised nothing and forgiven whole); its owner waits at the page, so admission answers a
+ * draft that would wait busy at once (admit.ts).
  */
-export function start(
-  pots: Pots,
-  parts: readonly Part[],
-  o: { run: string; cls: PayClass; x: bigint; share?: bigint; draft?: boolean },
-): Started {
+export function start(pots: Pots, parts: readonly Part[], o: { run: string; cls: PayClass; x: bigint; share?: bigint }): Started {
   if (!somethingLeft(pots, o.cls)) return { kind: "no_quota" };
   if (o.x <= room(pots, parts, o.cls, o.share ?? SHARE_WHOLE)) return { kind: "started", part: { run: o.run, cls: o.cls, promised: o.x, over: 0n } };
-  if (o.draft === true || alone(pots, parts, o.run, o.cls)) {
+  if (alone(pots, parts, o.run, o.cls)) {
     const promised = min(o.x, room(pots, parts, o.cls));
     return { kind: "started", part: { run: o.run, cls: o.cls, promised, over: o.x - promised } };
   }

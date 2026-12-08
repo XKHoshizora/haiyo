@@ -9,7 +9,7 @@ import { TOOL_MATERIAL } from "../runtime/prompt.ts";
 import type { DbAgentPort } from "../port-impl.ts";
 import { RUN_COLUMNS, toWireRun, type RunRow } from "../runs.ts";
 import { microToUsd, othersBudgetMicro, usdToMicro } from "../../metering/others.ts";
-import { asksOf, incomingErrands, launchBillingOf, type WaitingNotice, type WithExternal } from "./authority.ts";
+import { asksOf, incomingErrands, launchBillingOf, othersErrands, type WaitingNotice, type WithExternal } from "./authority.ts";
 import { CHECK_FAILURES, CLOSE_REVOKED, type CancelReason, type HubControl, type IssueToken, type LaunchReport, type RenderRun, type RunOfferFrame } from "./contracts.ts";
 import { profileOf, type ExternalProfile } from "./profile.ts";
 import { canReply, type Product } from "./kind.ts";
@@ -335,7 +335,9 @@ export class ExternalHub implements HubControl {
           // (Key billing D2, D5, F6) Who may pay for this launch, from the rows it is asked and the standing now; a stranger's call on the
           // key (a `key` row) is offered with what is left of the owner's one number for others (plus the run's own nominal) as its budget.
           // Kept on the run with the fence: its end reads them (F3, F4).
-          const billing = launchBillingOf(standing, asks, run.ownerId);
+          // (The errands page D5, slice B: a report of an errand another owner is the other side of carries that side's words — on a key
+          // it is a strict key launch too, never the login. No budget: an owner's act carries none, key billing R1; `--max-turns` bounds it.)
+          const billing = launchBillingOf(standing, asks, run.ownerId, await othersErrands(t, run.ownerId, asks));
           const budgetUsd =
             billing === "key" && asks.some((a) => a.kind === "key") ? microToUsd(await othersBudgetMicro(t, this.deps.config, run.ownerId, new Date())) : null;
           const fenced = await t.query<{ offer_id: string; attempt: number; accept_by: Date }>(

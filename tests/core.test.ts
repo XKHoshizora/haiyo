@@ -642,7 +642,8 @@ describe("providers and protected storage", () => {
       b = encrypt("secret");
     expect(a).not.toBe(b);
     expect(decrypt(a)).toBe("secret");
-    expect(() => decrypt(a.slice(0, -2) + "ff")).toThrow();
+    // a changed last byte (never the same two characters again: one cipher in 256 already ends in "ff")
+    expect(() => decrypt(a.slice(0, -2) + (a.endsWith("ff") ? "00" : "ff"))).toThrow();
   });
   it.each([
     "http://api.canalapi.com/v1",

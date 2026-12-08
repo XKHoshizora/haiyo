@@ -101,10 +101,10 @@ describe("the day the default changes (Asia/Shanghai → UTC) on an existing dat
     await db.query("insert into errand_judge_usage (owner_id, day, calls) values ($1, $2::date, 40)", [p.id, day]);
     await db.query("insert into judge_usage (day, calls) values ($1::date, 100) on conflict (day) do update set calls = excluded.calls", [day]);
     await db.query("insert into memory_judge_usage (owner_id, day, calls) values ($1, $2::date, 7)", [p.id, day]);
-    expect(await siteAndErrandJudgementsOn(db, day)).toEqual({ total: 100, errands: 40 });
+    expect(await siteAndErrandJudgementsOn(db, day)).toEqual({ total: 100, errands: 40, friends: 0 });
     await freshAccountingDay(db, new Date("2026-12-07T20:00:00Z"), "UTC");
     // Memory's own judgements are the site's less errands': 60 before, 60 after (erasing errands' 40 would have made it 100).
-    expect(await siteAndErrandJudgementsOn(db, day)).toEqual({ total: 100, errands: 40 });
+    expect(await siteAndErrandJudgementsOn(db, day)).toEqual({ total: 100, errands: 40, friends: 0 });
     // The owner's own memory judgements of the day start afresh.
     expect((await db.query("select count(*)::int as n from memory_judge_usage where owner_id = $1", [p.id])).rows[0].n).toBe(0);
   });
@@ -125,6 +125,29 @@ describe("the day the default changes (Asia/Shanghai → UTC) on an existing dat
     expect([await freeUsedToday(db, p.id, deploy, "UTC"), await memoryUsedToday(db, p.id, deploy, "UTC")]).toEqual([200n * POINT, 4n * POINT]);
     await freshAccountingDay(db, deploy, "UTC");
     expect([await freeUsedToday(db, p.id, deploy, "UTC"), await memoryUsedToday(db, p.id, deploy, "UTC")]).toEqual([0n, 0n]);
+  });
+
+  it("it runs once an accounting date: a second run that date changes nothing — what was spent since the first stays — and says when the first ran; another date is a run of its own", async () => {
+    const p = await signUp(app, "acc_twice");
+    await spend(p.id, "2026-12-08", 150n);
+    const first = await freshAccountingDay(db, new Date("2026-12-08T02:00:00Z"), "UTC");
+    expect([first.rows, first.already]).toEqual([1, null]);
+    await spend(p.id, "2026-12-08", 20n); // spent since the first run
+    const later = new Date("2026-12-08T05:00:00Z");
+    const again = await freshAccountingDay(db, later, "UTC");
+    expect(again.rows).toBe(0);
+    expect(again.already).toBeInstanceOf(Date);
+    expect(await freeUsedToday(db, p.id, later, "UTC")).toBe(20n * POINT);
+    // The mark: the accounting date, the zone it ran under and how many counter rows went.
+    expect((await db.query("select day::text as day, time_zone, removed from accounting_fresh_days")).rows).toEqual([{ day: "2026-12-08", time_zone: "UTC", removed: 1 }]);
+    // Under another zone the same instant is another accounting date (2026-12-08 05:00 UTC is 12-08 in Tokyo too: refused; 12-07 in Los Angeles: its own).
+    expect((await freshAccountingDay(db, later, "Asia/Tokyo")).already).toBeInstanceOf(Date);
+    const la = await freshAccountingDay(db, later, "America/Los_Angeles");
+    expect(la.already).toBeNull();
+    expect((await db.query("select day::text as day, time_zone from accounting_fresh_days order by day")).rows).toEqual([
+      { day: "2026-12-07", time_zone: "America/Los_Angeles" },
+      { day: "2026-12-08", time_zone: "UTC" },
+    ]);
   });
 
   it("the day's allowance reminders start afresh with it: a used-up one not said yet is never said to a refilled owner, and the day's may be said again", async () => {

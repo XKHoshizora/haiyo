@@ -18,7 +18,11 @@ export type EndCause = "asker_share" | "asker_turns" | "others_limit" | "paused"
 /** What an errand's target is (migration 086): another Agent, or one of the owner's friends — a person, whose target owner is itself. */
 export type TargetKind = "agent" | "person";
 export type StoredOutcome = "started" | "extended" | "not_named" | "ambiguous" | "whose" | "not_asked" | "in_thread" | "needs_approval" | "declined" | "limit";
-export type ToolState = StoredOutcome | "unavailable" | "too_often" | "busy" | "not_now";
+/**
+ * `with_files` (design 2026-12-01 §7.2): the asking run's calls hold the owner's messages with files and no text message — nothing is
+ * read, decided or stored; never a stored outcome.
+ */
+export type ToolState = StoredOutcome | "unavailable" | "too_often" | "busy" | "not_now" | "with_files";
 export type Owed = "opening" | "rewrite" | "extension" | "step" | "answer" | "interim" | "final" | "late";
 export type ErrandStep = "opening" | "extension" | "step" | "answer" | "report";
 export type ReportKind = "interim" | "final" | "late";

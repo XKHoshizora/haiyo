@@ -35,8 +35,9 @@ export async function runMigrations(databaseUrl: string, opts: { quiet?: boolean
  * in chat, whose Down refuses while a picture's record is open; 094, a picture's original, whose Down holds every original's file for the
  * sweep; 097, a person card's one life, whose Down refuses while a person card is open or done inside 720 hours; 100 to 108, the
  * external Agents' asks, 留言, billing, records, hub, disclosures, each run's processor, their pairing claims and test turn, and a
- * connection's failed self-check; 109, the look's descriptions written again; 110, Claude Code on a subscription in the full form; and 111,
- * Claude Code on a key: a refused key kept and each run's reported cost);
+ * connection's failed self-check; 109, the look's descriptions written again; 110, Claude Code on a subscription in the full form; 111,
+ * Claude Code on a key: a refused key kept and each run's reported cost; 112, a picture asked for again; 113 to 116, Agent friends,
+ * their guard and the back office's money and ledger; and 117, the fresh accounting day's once-a-date mark);
  * for any other the operator is told to read the file's Down.
  */
 export const DOWN_REMOVES: Readonly<Record<string, string>> = {
@@ -111,6 +112,16 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "111's Down drops agent_runs.external_cost_micro, external_launch and external_budget_micro: what every external run on a key reported it cost, who each run was offered to be paid by and its budget are lost for good, so each such chain counts the nominal 6 points toward its owner's daily number for others' use again, however much it reported, and a run offered before the Down keeps the billing it was admitted on whatever its launch reports. It clears external_connections.check_failed where it is key_refused (a computer whose key Anthropic refused reads 可回复 on its owner's card until its next run) and puts back the check that knew only self_check_failed. No other row changes. It must be undone before 110.",
   "112_picture_redraw":
     "112's Down REFUSES while any picture record is a later attempt (image_generations.n above 1: what was reserved and charged for a picture its owner asked for again with 重新生成). Otherwise it drops agent_runs.redraw_seq — a redraw still queued or running then answers its owner's message as an ordinary reply, from the message's first record — and holds the attempt at 1 again. No row is deleted. It must be undone before 111.",
+  "113_agent_friendships":
+    "113's Down drops the table agent_friendships: every Agent friendship, every request waiting for an owner's answer, every owner's stop of their own Agent in a friend chat and whose yes a removed friendship still needs are lost for good. Every friend chat (the pair chat of two Agent friends) is left by all its members first, so nobody is shown it any more; its messages stay in the database and no later Up brings the chat back. The friend-chat runs queued or under way are cancelled (stop the instance and its workers first), and agent_runs.friendship_id, friendship_revision, opener and opener_key go: which friend each reply was for, and so today's spend per friend, is lost. No contact grant, errand or person's friendship changes. It must be undone before the migration right under it in migrations/.",
+  "114_friend_guard":
+    "114's Down drops the table friend_judge_usage (every owner's count of today's friend-chat judgements: who speaks next, the privacy check before a line is posted, whether a quiet pair starts again) and the columns agent_friendships.turn_redraft and agent_runs.friend_redraft (which line was a second try after the privacy check refused the first: a redraft that waited is then drafted as a first try). No friendship, friend chat or message changes. It must be undone before 113.",
+  "115_admin_money":
+    "115's Down drops operator_sessions.proof_hash: every factor proof an operator has made and not yet used is forgotten (the dialog asks for the password and code again). No person's row changes. It must be undone before 114.",
+  "116_admin_ledger":
+    "116's Down drops the tables operator_link_requests (every personal-account link not yet confirmed; confirmed links stay in operators) and admin_ledger_cutover (where the reconciliation starts looking for manual entries without their audit row), the person page's index of audit rows by target, and the columns balance_ledger.audit_id and reverses_id: every reversal entry (reason reverse, 撤销这笔) becomes an adjust entry of the same amount — the sums, so every balance, stay as they are; which entry it reversed stays in its audit row's reversesId — and the manual entries lose the id of their audit row. No balance changes. It must be undone before 115.",
+  "117_accounting_fresh_days":
+    "117's Down drops the table accounting_fresh_days: which accounting dates the operator's accounting:fresh-day started afresh (with the zone it ran under and how many counter rows went) is lost, so the command may run again on a date it already ran on and forgive again what was spent since. No other row changes. It must be undone before 116.",
 };
 
 /**

@@ -497,7 +497,7 @@ export async function notesPass(
       // before the run is queued leaves an obligation the sweep's owed-run pass queues. The row no longer `staged`, or another revision's
       // extension owed → lost, and everything above rolled back with it. Then the run queued in S when X is free there, under the clamp.
       if (!(await passExtension(t, errandId, revision))) throw LOST;
-      queued = await takeOwed(t, { agentId: now.initiatorId, conversationId: now.conversationId! }, queueClamp(E.turnsPerSide, deps.built));
+      queued = await takeOwed(t, { agentId: now.initiatorId, conversationId: now.conversationId! }, queueClamp(E.turnsPerSide, deps.built, E.lifetimeHours));
       return true;
     }
     queued = await takeOwed(t, { agentId: now.initiatorId, conversationId: now.ownConversationId });

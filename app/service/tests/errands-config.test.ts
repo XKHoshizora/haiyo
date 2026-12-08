@@ -1,5 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { loadConfig } from "../src/config.ts";
+import type { Db } from "../src/db.ts";
+import type { Built } from "../src/errands/basis.ts";
+import { createErrands } from "../src/errands/service.ts";
 
 /** `ERRANDS` (errands Step 0, Task 0.2): every key, its default and its range; a value out of range stops the start naming the group. */
 const base = {
@@ -211,6 +214,28 @@ describe("ERRANDS", () => {
     expect(() => errands({ routeReplyNoAt: 0.6, routeReplyAt: 0.6 })).toThrow(/ERRANDS.*routeReplyNoAt/);
     expect(errands({ routeReplyNoAt: 0.7 }).routeReplyNoAt).toBe(0.7);
     expect(errands({ routeReplyAt: 0.6, routeReplyNoAt: 0.59 }).routeReplyAt).toBe(0.6);
+  });
+
+  test("a cross-check failed by one value the operator set and one left at its default says which is the default", () => {
+    // (Flip review: setting one of the pair, or MEMORY's share alone, can meet the other's new default; the error says so.)
+    expect(() => errands({ routeReplyAt: 0.6 })).toThrow("ERRANDS: routeReplyNoAt (0.7, its default) is not below routeReplyAt (0.6)");
+    expect(() => errands({ routeReplyNoAt: 0.9 })).toThrow("ERRANDS: routeReplyNoAt (0.9) is not below routeReplyAt (0.85, its default)");
+    expect(() => errands({ routeReplyNoAt: 0.7, routeReplyAt: 0.6 })).toThrow("ERRANDS: routeReplyNoAt (0.7) is not below routeReplyAt (0.6)");
+    expect(() => loadConfig({ ...base, MEMORY: '{"judgeShare":0.8}' })).toThrow("ERRANDS: judgeShare (0.3, its default) and MEMORY's judgeShare (0.8) together are more than 1");
+    expect(() => errands({ judgeShare: 0.9 })).toThrow("ERRANDS: judgeShare (0.9) and MEMORY's judgeShare (0.25, its default) together are more than 1");
+    expect(() => loadConfig({ ...base, MEMORY: '{"judgeShare":0.9}', ERRANDS: '{"judgeShare":0.2}' })).toThrow("ERRANDS: judgeShare (0.2) and MEMORY's judgeShare (0.9) together are more than 1");
+  });
+
+  test("turnsPerSide 1 stops the errands' start once steps are built (X's opening is the first of X's turns: Y could never answer); milestone 1's clamp keeps 1", () => {
+    const one = errands({ turnsPerSide: 1 });
+    const c = { ...loadConfig({ ...base }), errands: one };
+    const quiet = { info: () => {}, error: () => {} };
+    const start = (built: Built, config = c) => createErrands({ db: {} as Db, judge: null, config, log: quiet as never, built });
+    expect(() => start({ steps: true, extensions: true })).toThrow(/^Invalid configuration: ERRANDS: turnsPerSide \(1\) .*at least 2/);
+    // Without `built` the service reads what is built (the constants: steps built).
+    expect(() => createErrands({ db: {} as Db, judge: null, config: c, log: quiet as never })).toThrow(/ERRANDS: turnsPerSide/);
+    expect(() => start({ steps: false, extensions: false })).not.toThrow();
+    expect(() => start({ steps: true, extensions: true }, { ...c, errands: { ...one, turnsPerSide: 2 } })).not.toThrow();
   });
 
   test("I3's flip removed askerTurnsPerDay: any value of it stops the start, saying so; it is no key of the result", () => {

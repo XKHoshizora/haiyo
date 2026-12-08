@@ -1,5 +1,5 @@
 import type http from "node:http";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { guardedFetch } from "../src/providers/guard.ts";
 import type { SiblingTable } from "../src/providers/listing-siblings.ts";
 import { modelHints } from "../src/providers/hints.ts";
@@ -15,6 +15,12 @@ import { protocolStub, type ProtocolStub, type StubHandler } from "./helpers/mod
  */
 
 const KEY = "sk-live-Q7f3K9pX2mZ8vB4n";
+/** A promise and its resolve, for steps that wait on each other instead of on the clock. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
 const send = (res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
   res.writeHead(status, { "content-type": "application/json", ...headers });
   res.end(typeof body === "string" ? body : JSON.stringify(body));
@@ -63,7 +69,7 @@ const origin = (s: ProtocolStub) => new URL(s.baseUrl).origin;
 const guard = () => guardedFetch({ ...PROBE_GUARD, calls: createSlots(8), allowInsecureLocal: true });
 const NO_SIBLINGS: SiblingTable = { rules: [], generic: [] };
 const probeWith = (table: SiblingTable = NO_SIBLINGS, detectMs?: number) => createProviderProbe(guard(), table, undefined, detectMs);
-const at = (over: Partial<DetectTarget> = {}): DetectTarget => ({ baseUrl: origin(stub), baseAsTyped: false, apiKey: KEY, ...over });
+const at = (over: Partial<DetectTarget> = {}): DetectTarget => ({ baseUrl: origin(stub), baseAsTyped: false, apiKey: KEY, keyOrigins: "typed", ...over });
 const seen = (s: ProtocolStub = stub) => s.requests.map((r) => `${r.method} ${r.path}`);
 const posts = (s: ProtocolStub = stub) => seen(s).filter((r) => r.startsWith("POST "));
 /** Answers by `METHOD path`: the table's entries, else 404 "Not support". */
@@ -263,7 +269,7 @@ describe("detect: where the key may go", () => {
     expect(handed).toEqual([["address_not_allowed", `${origin(stub)}/v1`]]);
   });
 
-  it("without keyOrigins, the key goes only to the typed origins: the main address and the overrides", async () => {
+  it("with the typed key (keyOrigins \"typed\"), the key goes only to the typed origins: the main address and the overrides", async () => {
     stub.answer(allServed());
     other.answer(byRoute({ "POST /v1/messages": (res) => send(res, 200, SHAPES.messages) }));
     const detected = await probeWith().detect(at({ overrides: { anthropic: `${origin(other)}/v1` } }));
@@ -274,7 +280,7 @@ describe("detect: where the key may go", () => {
   it("an address the guard refuses (a private network address) is blocked, even when it is among the key's origins", async () => {
     stub.answer(allServed());
     const strict = createProviderProbe(guardedFetch({ ...PROBE_GUARD, calls: createSlots(8) }), NO_SIBLINGS);
-    const detected = await strict.detect({ baseUrl: "https://10.0.0.5", baseAsTyped: false, apiKey: KEY });
+    const detected = await strict.detect({ baseUrl: "https://10.0.0.5", baseAsTyped: false, apiKey: KEY, keyOrigins: "typed" });
     // The guard refuses the listing before any connection, so there is no candidate: no interface gets a request.
     expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
     stub.answer(byRoute({ "GET /v1/models": (res) => send(res, 200, THREE) }));
@@ -454,7 +460,7 @@ describe("detect: the review's findings (fix round 1)", () => {
 
     handed.length = 0;
     const strict = createProviderProbe(guardedFetch({ ...PROBE_GUARD, calls: createSlots(8) }), NO_SIBLINGS);
-    await strict.detect({ baseUrl: "https://10.0.0.5", baseAsTyped: false, apiKey: KEY }, { onListingFailure });
+    await strict.detect({ baseUrl: "https://10.0.0.5", baseAsTyped: false, apiKey: KEY, keyOrigins: "typed" }, { onListingFailure });
     expect(handed).toEqual([["address_not_allowed", undefined, "https://10.0.0.5/v1"]]);
 
     handed.length = 0;
@@ -462,5 +468,144 @@ describe("detect: the review's findings (fix round 1)", () => {
     stub.answer(allServed());
     await probeWith().detect(at(), { onListingFailure });
     expect(handed).toEqual([]);
+  });
+});
+
+describe("detect: parked findings of the T3 re-review (night of 12-08)", () => {
+  /** A count of one slot, held by `hold` until `free()`: what the guard's other calls in flight look like to a detection. */
+  const oneSlot = () => {
+    const calls = createSlots(1);
+    return { calls, probe: (detectMs?: number) => createProviderProbe(guardedFetch({ ...PROBE_GUARD, calls, allowInsecureLocal: true }), NO_SIBLINGS, undefined, detectMs) };
+  };
+
+  it("F6: the listing waits for a free slot too: one taken at the moment the detection starts does not make every interface not_detected", async () => {
+    stub.answer(allServed());
+    const { calls, probe } = oneSlot();
+    expect(calls.take("site")).toBe("taken");
+    setTimeout(() => calls.release("site"), 120);
+    const detected = await probe().detect(at());
+    expect(detected.map((d) => d.result)).toEqual(["present", "present", "present", "present"]);
+    expect(seen()[0]).toBe("GET /v1/models");
+  });
+
+  it("F6: a request waiting for a slot takes it as soon as another guarded call gives it back, not at its next look (a slot free only a moment is not missed)", async () => {
+    // Another call holds the one slot until the stub answers it; a millisecond after it gives the slot back, the slot is taken
+    // again for good (as a reply's call would take it). A detection waiting meanwhile must have taken it within that moment.
+    // Each step waits for the one before it (no sleeps): the held call is at the stub, then the detection's listing has asked
+    // for a slot and found none, then the held call is answered.
+    const heldArrived = deferred<() => void>();
+    stub.answer((req, res) => {
+      if (req.path === "/held") return void heldArrived.resolve(() => send(res, 200, {}));
+      return allServed()(req, res);
+    });
+    const base = createSlots(1);
+    let stealing = false;
+    const refused = deferred<void>();
+    const calls = {
+      take: (p: string) => {
+        const taken = base.take(p);
+        if (stealing && taken !== "taken") refused.resolve();
+        return taken;
+      },
+      release: (p: string) => {
+        base.release(p);
+        if (stealing) setTimeout(() => base.take("site"), 1);
+      },
+      inProgress: (p?: string) => base.inProgress(p),
+    };
+    const fetch = guardedFetch({ ...PROBE_GUARD, calls, allowInsecureLocal: true });
+    const held = fetch(`${origin(stub)}/held`).then((res) => res.text());
+    const answerHeld = await heldArrived.promise;
+    stealing = true;
+    // (A deadline far beyond the run: what is tested is who takes the slot, not how long anything takes.)
+    const detection = createProviderProbe(fetch, NO_SIBLINGS, undefined, 60_000).detect(at());
+    await refused.promise;
+    answerHeld();
+    await held;
+    const detected = await detection;
+    // The listing took the slot the held call gave back before the other caller could, and so did each probe after it.
+    expect(seen()).toContain("GET /v1/models");
+    expect(detected.map((d) => d.result)).toEqual(["present", "present", "present", "present"]);
+  });
+
+  it("F4: a model that declares an interface is taken to chat: an Anthropic-owned alias declaring Chat is Anthropic's candidate, and ranks above a reasoning model", async () => {
+    expect(modelHints("claude-audio-alias").chat).toBe(false);
+    stub.answer(allServed(list({ ...gateway("claude-audio-alias", "anthropic"), supported_endpoint_types: ["openai"] })));
+    await probeWith().detect(at());
+    expect(stub.requests.find((r) => r.path === "/v1/messages")?.body.model).toBe("claude-audio-alias");
+    // Both declare Chat: the one that does not reason is asked, though its name alone does not say it chats.
+    stub.reset();
+    stub.answer(allServed(list({ ...gateway("o3", "openai"), supported_endpoint_types: ["openai"] }, { ...gateway("my-audio-alias", "custom"), supported_endpoint_types: ["openai"] })));
+    await probeWith().detect(at());
+    expect(stub.requests.find((r) => r.path === "/v1/chat/completions")?.body.model).toBe("my-audio-alias");
+  });
+
+  it("F7: a sibling's refusal is handed over with the sibling's address, not the listing's", async () => {
+    // The base offers no list; the sibling's name now resolves to a private address (the guard refuses it).
+    let lookups = 0;
+    const resolve = async () => [{ address: lookups++ === 0 ? "127.0.0.1" : "10.0.0.5", family: 4 }];
+    stub.answer(byRoute({}));
+    const port = new URL(stub.baseUrl).port;
+    const probe = createProviderProbe(guardedFetch({ ...PROBE_GUARD, calls: createSlots(8), allowInsecureLocal: true, resolve }), { rules: [{ hostSuffixes: ["localhost"], paths: ["/s/models"] }], generic: [] });
+    const handed: Array<[string, string]> = [];
+    await probe.detect({ ...at(), baseUrl: `http://localhost:${port}`, keyOrigins: [`http://localhost:${port}`] }, { onListingFailure: (f, address) => void handed.push([f.code, address]) });
+    expect(handed).toEqual([["address_not_allowed", `http://localhost:${port}/s/models`]]);
+  });
+
+  it("F7: a callback that throws does not make the detection fail", async () => {
+    stub.answer(byRoute({ "GET /v1/models": (res) => send(res, 401, { error: { message: "bad key" } }) }));
+    const detected = await probeWith().detect(at(), {
+      onListingFailure: () => {
+        throw new Error("a caller's own mistake");
+      },
+    });
+    expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+  });
+
+  it("the key's origins are always said: the typed ones before saving (\"typed\"), the saved ones after", async () => {
+    stub.answer(allServed());
+    other.answer(byRoute({ "POST /v1/messages": (res) => send(res, 200, SHAPES.messages) }));
+    const typed = await probeWith().detect(at({ overrides: { anthropic: `${origin(other)}/v1` }, keyOrigins: "typed" }));
+    expect(typed.find((d) => d.protocol === "anthropic")!.result).toBe("present");
+    other.reset();
+    const saved = await probeWith().detect(at({ overrides: { anthropic: `${origin(other)}/v1` }, keyOrigins: [origin(stub)] }));
+    expect(saved.find((d) => d.protocol === "anthropic")!.result).toBe("blocked");
+    expect(other.requests).toEqual([]);
+  });
+
+  it("the probes get what is left of the one deadline after a listing that answered late, not a deadline of their own", async () => {
+    // A transport of the test's own and a fake clock: the listing answers when the test says, and the probes never answer.
+    const listingAnswer = deferred<Response>();
+    const posted: string[] = [];
+    const fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "GET") return listingAnswer.promise;
+      posted.push(String(url));
+      return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true }));
+    }) as typeof globalThis.fetch;
+    // Lets the real I/O and promise jobs run without moving the fake clock (setImmediate is not faked).
+    const until = async (ok: () => boolean) => {
+      for (let i = 0; i < 1000 && !ok(); i++) await new Promise((r) => setImmediate(r));
+    };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let settled = false;
+      const detection = createProviderProbe(fetch, NO_SIBLINGS, undefined, 450)
+        .detect(at())
+        .then((d) => ((settled = true), d));
+      await vi.advanceTimersByTimeAsync(300);
+      listingAnswer.resolve(new Response(JSON.stringify(THREE), { status: 200, headers: { "content-type": "application/json" } }));
+      await until(() => posted.length === 4);
+      expect(posted).toHaveLength(4);
+      // 450 from the start, not from the listing's answer (which would be 750).
+      await vi.advanceTimersByTimeAsync(149);
+      await until(() => settled);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await until(() => settled);
+      expect(settled).toBe(true);
+      expect((await detection).map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

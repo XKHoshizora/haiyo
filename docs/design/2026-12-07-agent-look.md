@@ -108,6 +108,7 @@ stale revision. 「看图重写」 is a synchronous draft under the same budget:
 | A reply in the Agent's own conversation with its owner | A greeting, hello or confirmation reply (nobody asked anything) |
 | A reply in a person's one-to-one chat with it (`other.kind = human`, no errand) | Any errand run: opening, step, answer, extension, report, end report |
 | A group reply that answers at least one person's message (for an unasked reply, the latest message is a person's) | Agent-to-Agent: a social chat with another Agent, a group reply called only by Agents |
+| | Any reply while a person reading the conversation (a current member) may not see the look (`lookSeenSql`: a member blocked either way; review LOOK-3, 2026-12-08) |
 | | Any roster: other Agents' looks never appear in anyone's prompt |
 
 The passage, as fixed sentences around the owner-authored text (treated like the persona):
@@ -129,7 +130,8 @@ Cost, honestly: 134 estimated tokens fixed (40 with no text) plus the descriptio
 
 **Closed testing (invited testers) ships with:**
 - 「举报这张形象」 on the card and in the viewer: `POST /api/agents/:id/look/report {revision, note?}` (note ≤ 500). It is not gated by the social switch, keeps one open report per reporter, Agent and revision, and is bound to the shown revision. Toast 「已举报，管理员会看」.
-- Operator commands: `look:list [--open|--held]`, `look:save <report> <dir>` (the reported file, only while it is still current), and `look:hide <report>`. Hiding removes that revision only, so an innocent replacement survives. It purges the files and the text, and sets `held`, so later uploads stay `private` (owner-only) until `look:release <agent>`.
+- Operator commands: `look:list [--open|--held]`, `look:save <report> <dir>` (the reported file, only while it is still current), and `look:hide <report>`. Hiding removes that revision only, so an innocent replacement survives. It purges the files and the text, and sets `held`, so later uploads stay `private` (owner-only) until `look:release <agent> <revision>` — the revision the operator reviewed
+  (`look:save --held`); one uploaded since is refused, never shown unseen ("LOOK-4 rest", 2026-12-08).
 - Logs carry ids, outcome codes and counts only, including on error paths.
 
 **Before strangers join (specified, NOT built now; the gate for the public trial).** Every new or replaced look starts `private` and is

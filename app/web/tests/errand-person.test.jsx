@@ -218,7 +218,7 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
     expect(hint).toContain("这个问题已经结束");
     expect(document.querySelector(".composer [role='status']")?.textContent).toBe("这个问题已经结束");
     expect(screen.queryByText(/发送失败/)).toBeNull();
-    expect(within(questionCard()).getByText("这个问题已经结束")).toBeTruthy();
+    expect(questionCard().querySelector(".errand-foot-state").textContent).toBe("这个问题已经结束");
     expect(within(questionCard()).queryByRole("button")).toBeNull();
   });
 
@@ -237,6 +237,65 @@ describe("the chip 「回复 {A} 的问题」 (R2-1)", () => {
     await click(sendButton());
     expect(sendMessage).toHaveBeenCalledTimes(2);
     expect("errandReplyOf" in sendMessage.mock.calls[1][1]).toBe(false);
+  });
+
+  // (12, etp-P6 review: the notice goes with the refused reply's words — not with whatever the composer's chip holds.)
+  const notices = () => [...document.querySelectorAll(".composer .composer-hint")].map((p) => p.textContent).filter((t) => t === "这个问题已经结束");
+
+  it("12 a reply that failed and is sent again with 重试 after its question closed: its words come back WITH 「这个问题已经结束」", async () => {
+    let n = 0;
+    const sendMessage = vi.fn(async () => {
+      n += 1;
+      throw n === 1 ? apiError(0, "network_error") : apiError(409, "errand_closed");
+    });
+    const { env, transport } = await openAsP(sOf(), [opening()], { api: { sendMessage } });
+    type("周六可以");
+    await click(sendButton());
+    await flush();
+    // Meanwhile the question closed and a new one came: its chip on over the empty box; P began words for it.
+    const E2 = "00000000-0000-4000-8000-00000000e602";
+    env.convs = [sOf({ lastSeq: 3, errand: personErrand({ id: E2 }) })];
+    await act(async () => transport.socket.emit({ type: "message", message: wire(S, 3, AGB, "还有一个问题", { errand: { id: E2 }, errandReplyOf: E2 }) }));
+    await act(async () => transport.socket.emit({ type: "conversation", id: S }));
+    await flush();
+    type("另外");
+    expect(chip()?.textContent).toContain("回复 阿波 的问题");
+    await click(within(document.querySelector("ol.messages")).getByRole("button", { name: /重试/ }));
+    await flush();
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(sendMessage.mock.calls[1][1].errandReplyOf).toBe(E1);
+    expect(box().value).toBe("另外\n周六可以");
+    expect(notices()).toEqual(["这个问题已经结束"]);
+    // (The new question's chip stays the new question's.)
+    expect(chip()?.textContent).toContain("回复 阿波 的问题");
+  });
+
+  it("12 after the refusal, a successful ordinary send takes 「这个问题已经结束」 away; the next question's chip comes without it", async () => {
+    let n = 0;
+    const sendMessage = vi.fn(async (_id, body) => {
+      n += 1;
+      if (n === 1) throw apiError(409, "errand_closed");
+      return { message: wire(S, 2, ME_ID, body.text, { clientTxn: body.clientTxn }) };
+    });
+    const { env, transport } = await openAsP(sOf(), [opening()], { api: { sendMessage } });
+    env.convs = [sOf({ errand: personErrand({ state: "ended", close: "closed" }) })];
+    type("周六可以");
+    await click(sendButton());
+    await flush();
+    expect(notices()).toEqual(["这个问题已经结束"]);
+    await click(sendButton());
+    await flush();
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(box().value).toBe("");
+    expect(notices()).toEqual([]);
+    // A new question opens: its chip, and no word of the old one's ending.
+    const E2 = "00000000-0000-4000-8000-00000000e602";
+    env.convs = [sOf({ lastSeq: 3, errand: personErrand({ id: E2 }) })];
+    await act(async () => transport.socket.emit({ type: "message", message: wire(S, 3, AGB, "还有一个问题", { errand: { id: E2 }, errandReplyOf: E2 }) }));
+    await flush();
+    type("好");
+    expect(chip()?.textContent).toContain("回复 阿波 的问题");
+    expect(notices()).toEqual([]);
   });
 
   it("files staged with the chip on: 发送 waits and says why (a reply is text); the chip taken off, the files go as before", async () => {
@@ -278,7 +337,7 @@ describe("不回答 (R2-9)", () => {
     // (Sent once its 撤销 window is over: fix round 1, item 10.)
     await elapse(5000);
     expect(api.declineErrand).toHaveBeenCalledWith(E1);
-    expect(within(questionCard()).getByText("这个问题已经结束")).toBeTruthy();
+    expect(questionCard().querySelector(".errand-foot-state").textContent).toBe("这个问题已经结束");
     expect(within(questionCard()).queryByRole("button")).toBeNull();
     expect(chip()).toBeNull();
   });
@@ -293,7 +352,7 @@ describe("不回答 (R2-9)", () => {
     await click(within(questionCard()).getByRole("button", { name: "不回答" }));
     await elapse(5000);
     expect(declineErrand).toHaveBeenCalledWith(E1);
-    expect(within(questionCard()).getByText("这个问题已经结束")).toBeTruthy();
+    expect(questionCard().querySelector(".errand-foot-state").textContent).toBe("这个问题已经结束");
     expect(within(questionCard()).queryByRole("alert")).toBeNull();
     expect(chip()).toBeNull();
   });

@@ -2,7 +2,7 @@
 // the service runs with `EXTERNAL {"enabled": true}` (restored after), the code is claimed by the stub connector (app/connector-stub:
 // its pairing and its socket client, no product), so the six digits the card shows are the service's own `pairingCheck` of that claim, and
 // the test turn is offered to the stub's socket and answered by it. Nothing is answered here in the service's place. Since 2026-12-07
-// Claude Code on a subscription is 全部功能 (`full`): another member's @ in a group is a 留言 for the owner, and 让它处理 has it answered.
+// Claude Code on a subscription is 全部功能 (`full`): another member's @ in a group is a 留言 for the owner, and 让 代码助手 处理 has it answered.
 import { test, expect } from "./support/fixtures.mjs";
 import { agentMessagesWith, chatPane, goTo, openAgentDetail, openChat } from "./support/app.mjs";
 import { createGroupApi, sendApi } from "./support/accounts.mjs";
@@ -85,7 +85,7 @@ test("connect Claude Code: a code and the one line, the six digits and 确认, t
   expect((await page.request.delete(`/api/agents/${made.id}`, { headers: { origin } })).status()).toBeLessThan(300);
 });
 
-test("全部功能 on a subscription: Bob @s it in a group — a 留言 for Ann, Bob told; Ann's 让它处理 — the reply in the group", async ({ people }) => {
+test("全部功能 on a subscription: Bob @s it in a group — a 留言 for Ann, Bob told; Ann's 让 代码助手 处理 — the reply in the group", async ({ people }) => {
   await restartService({ EXTERNAL: JSON.stringify({ enabled: true }) });
   const [ann, bob, cy] = await people.friendsOf(["Ann", "Bob", "Cy"]);
   const page = ann.page;
@@ -117,17 +117,17 @@ test("全部功能 on a subscription: Bob @s it in a group — a 留言 for Ann,
   const bobChat = await openChat(bob.page, "外接的群");
   await expect(bobChat).toContainText(`代码助手 暂时不能自动回复，已告诉 ${ann.displayName}。`);
   expect(stub.frames.filter((f) => f.type === "run.offer")).toHaveLength(0);
-  // Ann: the Agent's 留言 — Bob's, in the group, with 让它处理 and 全部让它处理 — and her 让它处理.
+  // Ann: the Agent's 留言 — Bob's, in the group, with 让 代码助手 处理 and 全部让 代码助手 处理 — and her 让 代码助手 处理.
   const detail = await openAgentDetail(page, "代码助手");
   await expect(detail).toContainText("全部功能");
   await expect(detail).toContainText("别人找 代码助手，会先给你留言，你同意后 代码助手 再回复。");
   await detail.getByRole("tab", { name: /^留言/ }).click();
   const waiting = detail.getByRole("region", { name: "留言" });
-  await expect(waiting.getByRole("button", { name: "全部让它处理" })).toBeVisible();
+  await expect(waiting.getByRole("button", { name: "全部让 代码助手 处理" })).toBeVisible();
   const row = waiting.locator("li").filter({ hasText: bob.displayName });
   await expect(row).toContainText("「外接的群」");
   await expect(row).toContainText("@代码助手 帮我看看这段");
-  await row.getByRole("button", { name: "让它处理" }).click();
+  await row.getByRole("button", { name: "让 代码助手 处理" }).click();
   await expect(waiting.getByRole("status")).toHaveText("已让 代码助手 处理 1 条。");
   // Offered to the computer once, answered — in the group, where Bob asked; Bob's line goes.
   await expect.poll(() => stub.frames.filter((f) => f.type === "run.offer").length, { timeout: 30_000 }).toBe(1);

@@ -17,7 +17,8 @@ import { Btn, Field, Notice, focusInvalid } from "../ui/primitives.jsx";
 import { ChevronLeft } from "../icons.js";
 import { AvatarEditor } from "./AvatarEditor.jsx";
 import { copyText } from "./messageActions.js";
-import { NamePartInput, PERSONA_MAX, chars, openAgentChat, personaOf, randomPart, suggestHandle } from "./AgentForm.jsx";
+import { NamePartInput, openAgentChat, personaOf, randomPart, suggestHandle } from "./AgentForm.jsx";
+import { profileProblems } from "./agentProfile.js";
 
 /** The connect routes (api/routes.js, the shapes of contracts.ts); injectable so the card is tested against a double. */
 export const CONNECT_ROUTES = {
@@ -84,8 +85,11 @@ const osLabel = (os) => OS_LABELS[os] ?? os;
  */
 /** How the computer's window is stopped, said the same wherever the card asks for it (F9). */
 const STOP_WINDOW = "在电脑上运行那一行的窗口里按 Ctrl+C 停下";
-/** Where the computer keeps the key it remembers (K7), in words for anyone: per system, as the window says it. */
-const KEPT_WHERE = `加密保存在这台电脑上（Windows 用你的 Windows 账户加密，Mac 存在系统钥匙串里），只有你的账户能读，${PRODUCT_NAME} 看不到`;
+/**
+ * Where the computer keeps the key it remembers (K7), in words for anyone: per system, as the window says it (connector apikey.ts
+ * `KEPT_WHERE` — all three systems the connector runs on).
+ */
+const KEPT_WHERE = `加密保存在这台电脑上（Windows 用你的 Windows 账户加密，Mac 和 Linux 存在系统钥匙串里），只有你的账户能读，${PRODUCT_NAME} 看不到`;
 /** What the line with `--key` does, said after it (K7: remembered after the first reply that went through on it). */
 const keyAsked = (vendor) =>
   `运行后会请你粘贴 ${vendor} API key（输入时不显示）。第一次用这个 key 回复成功后，这个 key 会${KEPT_WHERE}；以后运行这一行不用再粘贴。`;
@@ -120,7 +124,7 @@ export const CONNECT_COPY = Object.freeze({
   /**
    * What the full form means on a subscription (§8.2's subscription answer, by the Agent's name; §2.3: others' calls are 留言 the owner
    * releases): the owner is answered at once; anyone else — an @ in a group, a message of their own — first becomes a 留言 for the owner,
-   * answered once the owner agrees there (the 留言 tab's 让它处理); and why: the vendor's terms.
+   * answered once the owner agrees there (the 留言 tab's 让 {名字} 处理); and why: the vendor's terms.
    */
   fullHow: (agent, product, vendor) =>
     `${agent} 用你的 ${product} 订阅回复。你找 ${agent}，${agent} 直接回复。别人找 ${agent}（在群里 @${agent}，或单独给 ${agent} 发消息），会先给你留言，你在 ${agent} 的「留言」里同意后，${agent} 再回复。${vendor} 不允许把订阅给别人用，违反可能被封号。`,
@@ -143,13 +147,16 @@ export const CONNECT_COPY = Object.freeze({
   keyStart: (vendor) => `在电脑上打开终端，进入 ${PRODUCT_NAME} 代码所在的文件夹（最外层、里面有 app 文件夹的那个），运行下面这一行。${keyAsked(vendor)}`,
   /**
    * The key the window holds was refused (D6), on the test step and on the 连接 card: no 重试 — the key is what to change. The page does not
-   * know where that key came from (the window's ANTHROPIC_API_KEY, one typed, one saved) nor whether a saved one was deleted (review B6):
-   * the window does, and says how to change it there — so the owner is sent to it.
+   * know where that key came from (the window's ANTHROPIC_API_KEY, one typed, one saved) nor whether a saved one was deleted (review B6: a
+   * refused environment key leaves a saved one in place): the window does, and says how to change it there — so the owner is sent to it.
    */
   keyRefused: (agent, vendor) =>
     `${vendor} 没有接受电脑上那个窗口里的 API key（可能填错了，或额度用完了），别人找 ${agent} 会先给你留言。这个 key 从哪里来、这台电脑上还有没有保存，电脑上那个窗口里写着；要换 key，照那个窗口里写的做。`,
-  /** K7: where the remembered key is, and how to remove it (the 连接 card of a key Agent). */
-  keyKept: `用过的 API key ${KEPT_WHERE}。要删除这个 key，在电脑上那个文件夹里运行下面这一行：`,
+  /**
+   * K7: when a key is remembered and how to remove it (the 连接 card of a key Agent). The site does not know whether this computer kept one
+   * (only after a reply went through on it, and only where a keychain answers): the line says when one is kept, never that one was used.
+   */
+  keyKept: `粘贴进窗口的 API key，在第一次回复成功后会${KEPT_WHERE}（写在系统环境变量里的 key 不会保存）。如果这台电脑上保存了 key，要删除就在电脑上那个文件夹里运行下面这一行：`,
   ownerOnlyLine: EXTERNAL_COPY.ownerOnly,
   /** §8.3, the owner at connect, once — the Agent by its name where the design wrote 「它」. */
   connected: (agent, product, company) =>
@@ -433,8 +440,14 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
   /** The steps this card walks: the billing question only when there is one to answer. */
   const steps = STEPS.filter((st) => st !== "billing" || billings.length > 1);
   const next = () => setStep(steps[steps.indexOf(step) + 1]);
+  /**
+   * Which pairing the card is on: a new one each time a product is chosen, the last one left by 返回. A pairing reports its 确认 even after
+   * it was left (PairingStep: so a re-pair still updates the store); here such a late answer moves nothing on (W12fin, last line).
+   */
+  const pairingNow = useRef(0);
   const back = () => {
     setSaid(null);
+    pairingNow.current += 1;
     const at = steps.indexOf(step);
     if (at <= 0 || step === "test") return onBack?.();
     // (A pairing is not stepped back into: going back from the profile starts at the product again.)
@@ -447,9 +460,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
   const errors = {
     name: agentNameProblem(f.name),
     handle: namePartProblem(f.handle),
-    intro: chars(f.intro.trim()) > 40 ? "简介不超过 40 个字" : "",
-    field: chars(f.field.trim()) > 20 ? "擅长领域不超过 20 个字" : "",
-    persona: chars(persona) > PERSONA_MAX ? `人格文档不超过 ${PERSONA_MAX} 个字` : "",
+    ...profileProblems({ intro: f.intro.trim(), field: f.field.trim(), persona }),
   };
   const shown = (key) => (touched ? errors[key] : "");
   const set = (key) => (event) => {
@@ -556,6 +567,7 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
                   type="button"
                   className="member-open"
                   onClick={() => {
+                    pairingNow.current += 1;
                     setProduct(p.product);
                     setStep("pair");
                   }}
@@ -573,14 +585,15 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
           <>
             <h3>{`连接 ${label}`}</h3>
             <PairingStep
+              key={pairingNow.current}
               product={product}
               routes={routes}
               pollMs={pollMs}
-              onPaired={(p) => {
-                if (!alive.current) return;
+              onPaired={((pairing) => (p) => {
+                if (!alive.current || pairing !== pairingNow.current) return;
                 setPaired(p);
                 next();
-              }}
+              })(pairingNow.current)}
             />
           </>
         )}

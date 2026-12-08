@@ -1197,6 +1197,12 @@ function leftOutTo(ordered: readonly Loaded[], shownAt: readonly number[], from:
 /** Whether there is anything to answer: an owner's message among what may be shown (in a group, anyone else's). */
 export const hasOwnerTurn = (loaded: LoadedContext): boolean => loaded.entries.some((e) => e.role === "user" && e.created !== true);
 
+/** The Agent's current stay in a group: the seq and the time it joined (its membership with `left_seq` null). */
+export interface GroupStay {
+  joinedSeq: number;
+  joinedAt: Date;
+}
+
 /**
  * What `loadGroupScene` read of a group: its scene but for the roster, which waits for who spoke (`withRoster`), and
  * whom the roster can be made of.
@@ -1216,15 +1222,22 @@ export interface LoadedScene extends Omit<GroupScene, "people" | "morePeople"> {
  * now (`inGroupNow`: current members, not deleted — a deleted one is leaving), in the order they joined, at most
  * `GROUP_AGENTS_NAMED` named; and whom its roster can list (`LoadedScene.members`), each with who they are to the Agent
  * by account and what its owner wants them called — its owner `agents.owner_appellation`, anyone else their
- * `agent_appellations` row's — read in one query, bounded however large the group. Null when the Agent itself is not
- * a current member there. Plain reads, under the caller's lock on the group's row (which every membership change takes).
+ * `agent_appellations` row's — read in one query, bounded however large the group. With it, the Agent's current stay
+ * there (`GroupStay`, from the same read that finds it a member), which the notes keep to (memory/store.ts `notesFor`).
+ * Null when the Agent itself is not a current member there. Plain reads, under the caller's lock on the group's row (which
+ * every membership change takes).
  */
 export async function loadGroupScene(
   q: Queryable,
   agent: Pick<AgentRow, "id" | "ownerId" | "ownerAppellation">,
   conversationId: string,
-): Promise<LoadedScene | null> {
-  if (!(await currentMembership(q, conversationId, agent.id))) return null;
+): Promise<{ scene: LoadedScene; stay: GroupStay } | null> {
+  const membership = await q.query<{ joined_seq: string; joined_at: Date }>(
+    "select joined_seq::text as joined_seq, joined_at from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null",
+    [conversationId, agent.id],
+  );
+  const mine = membership.rows[0];
+  if (!mine) return null;
   const title = await q.query<{ title: string | null }>("select title from conversations where id = $1", [conversationId]);
   const { rows } = await q.query<{ name: string; handle: string; intro: string }>(
     `select p.display_name as name, ${handleOf("p")} as handle, a.intro
@@ -1253,17 +1266,20 @@ export async function loadGroupScene(
     [conversationId, agent.id, agent.ownerId, GROUP_PEOPLE_NAMED],
   );
   return {
-    title: title.rows[0]?.title ?? null,
-    agents: rows.slice(0, GROUP_AGENTS_NAMED),
-    more: rows.length > GROUP_AGENTS_NAMED,
-    members: people.rows.map((r) => ({
-      id: r.id,
-      name: r.name,
-      handle: r.handle,
-      role: speakerRole(r.id, r.kind, agent.ownerId),
-      appellation: r.id === agent.ownerId ? agent.ownerAppellation : r.appellation,
-    })),
-    inGroup: people.rows[0]?.in_group ?? 0,
+    scene: {
+      title: title.rows[0]?.title ?? null,
+      agents: rows.slice(0, GROUP_AGENTS_NAMED),
+      more: rows.length > GROUP_AGENTS_NAMED,
+      members: people.rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        handle: r.handle,
+        role: speakerRole(r.id, r.kind, agent.ownerId),
+        appellation: r.id === agent.ownerId ? agent.ownerAppellation : r.appellation,
+      })),
+      inGroup: people.rows[0]?.in_group ?? 0,
+    },
+    stay: { joinedSeq: Number(mine.joined_seq), joinedAt: mine.joined_at },
   };
 }
 

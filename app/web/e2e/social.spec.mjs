@@ -199,7 +199,8 @@ for (const [size, contextOptions] of SIZES) {
     expect([use.reached, use.resetsAt]).toEqual([true, new Date(accountingEnd(usedUpAt)).toISOString()]);
     main = await openUsePage(ann.page);
     await expect(main.getByText(usedUpInTokyo(usedUpAt, { whole: false })).first()).toBeVisible();
-    await expect(main.getByText("每天 09:00（你这里的时间）重新算。")).toBeVisible();
+    // (The next start only, on her clock: 今天 or 明天 by Tokyo's date — task TZ, 7c.)
+    await expect(main.getByText(/下次在(今天|明天) 09:00（你这里的时间）重新算。/)).toBeVisible();
     expect(await noSideways(ann.page)).toBe(true);
     await shot(ann.page, "24-use-page-reached");
     // The list of her Agents says it ONCE above the list (the number is one for all of them); no card carries it, and the name is whole.

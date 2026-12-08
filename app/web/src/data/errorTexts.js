@@ -318,6 +318,18 @@ export function resetTimeText(resetsAt, now, timeZone) {
 }
 
 /**
+ * An instant as a date and time in the viewer's clock, never relative: "12月8日 09:00" (as the service writes one, accounts/zone.ts
+ * `dateWords`). For a line that stays — a whisper, a notice in the history —, where "明天" would go stale; null for no instant.
+ * `timeZone` (an IANA name) is for tests; the page uses the browser's zone.
+ */
+export function dateTimeText(at, timeZone) {
+  const ms = typeof at === "string" ? Date.parse(at) : NaN;
+  if (!Number.isFinite(ms)) return null;
+  const c = wallClock(ms, timeZone);
+  return `${c.m}月${c.d}日 ${pad(c.hh)}:${pad(c.mm)}`;
+}
+
+/**
  * Why a site-model call could not start (`no_quota`): the free allowance and the balance are both used up (a free-tier
  * model; `resetsAt` says when the allowance comes back), or there is no balance (a paid-tier model).
  * @param {{reason?: string|null, resetsAt?: string|null}} details the error's (an HTTP 402) or the run's
@@ -372,6 +384,8 @@ export const LOOK_TEXT = Object.freeze({
   noModel: "现在没有能看图的模型，自己写几句吧。",
   /** The picture changed while the form was open: the description typed for the old one was not saved. */
   changed: "形象刚换过，描述没有保存，请看一下新的描述。",
+  /** The picture was taken away elsewhere while a description was being typed for it: the box went with it, the text was not saved. */
+  removedElsewhere: "形象刚在别处移除了，这里写的描述没有保存。",
   /** 看图重写 found no picture any more (taken away meanwhile). */
   gone: "形象已经移除了，没有可以看的图。",
 });

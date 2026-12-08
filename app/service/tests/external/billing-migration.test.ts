@@ -6,6 +6,7 @@ import { SITE_ENV } from "../helpers/agents.ts";
 import { testDatabaseUrl } from "../helpers/env.ts";
 import { seedErrand } from "../helpers/errands.ts";
 import { useApp } from "../helpers/harness.ts";
+import { lastMigration, migrationsAfter } from "../helpers/migrations.ts";
 import { SOCIAL_ON } from "../helpers/social.ts";
 
 /**
@@ -27,7 +28,7 @@ const person = () => signUp(app, `exbm${++n}x${Math.floor(Math.random() * 1e6)}`
 
 describe("102 on a populated database", () => {
   it("Down leaves an external errand answer as never admitted (no asker turn), its usage row without a source; Up puts the schema back", async () => {
-    expect(await last()).toBe("112_picture_redraw");
+    expect(await last()).toBe(lastMigration());
     const a = await person();
     const b = await person();
     const { errand, s } = await seedErrand(app, { a, b, state: "open" });
@@ -44,17 +45,7 @@ describe("102 on a populated database", () => {
     expect(await turns()).toBe(1);
     try {
       // The external Agents' records, hub, disclosures and runs' processor (103, 104, 105, 106) come after 102: taken back first.
-      await undoMigration(url, "112_picture_redraw", sure);
-      await undoMigration(url, "111_external_key_billing", sure);
-      await undoMigration(url, "110_external_claude_full", sure);
-      await undoMigration(url, "109_look_descriptions_rewritten", sure);
-      await undoMigration(url, "108_external_check_failed", sure);
-      await undoMigration(url, "107_external_pairing_claims", sure);
-      await undoMigration(url, "106_external_run_processor", sure);
-      await undoMigration(url, "105_external_disclosures", sure);
-      await undoMigration(url, "104_external_hub", sure);
-      await undoMigration(url, "103_external_agents", sure);
-      await undoMigration(url, "102_external_billing", sure);
+      for (const name of [...migrationsAfter("102_external_billing").reverse(), "102_external_billing"]) await undoMigration(url, name, sure);
       expect(await last()).toBe("101_external_waiting");
       expect((await db.query("select source, model, admitted_at from agent_runs where id = $1", [id])).rows).toEqual([{ source: null, model: null, admitted_at: null }]);
       expect((await db.query("select source, model, cost_micro::text as cost from usage_records where run_id = $1", [id])).rows).toEqual([{ source: null, model: null, cost: "0" }]);
@@ -64,7 +55,7 @@ describe("102 on a populated database", () => {
       await expect(db.query("update agent_runs set source = 'external' where id = $1", [id])).rejects.toThrow();
       await expect(db.query("update usage_records set source = 'external' where run_id = $1", [id])).rejects.toThrow();
       await runMigrations(url, { quiet: true });
-      expect(await last()).toBe("112_picture_redraw");
+      expect(await last()).toBe(lastMigration());
       // And the new ones again.
       await expect(db.query("update usage_records set source = 'site' where run_id = $1", [id])).rejects.toThrow();
       await db.query("update agent_runs set source = 'external', billing = 'key', admitted_at = now() where id = $1", [id]);

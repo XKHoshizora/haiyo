@@ -13,6 +13,7 @@ import { useAppHistory } from "../src/state/appHistory.js";
 import { Modal } from "../src/ui/primitives.jsx";
 import { Select } from "../src/ui/Select.jsx";
 import { MediaBody } from "../src/ui/MediaBody.jsx";
+import { historySteps } from "./history-steps.js";
 
 const C1 = "00000000-0000-4000-8000-0000000000c1";
 const C2 = "00000000-0000-4000-8000-0000000000c2";
@@ -58,8 +59,14 @@ function Page({ locked = false, inner = null, onDone = null, second = false }) {
 }
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-const back = async () => {
-  act(() => window.history.back());
+/** Back, and the `pops` popstates it brings (the browser's step and any the app takes after it: tests/history-steps.js). */
+const back = async (pops = 1) => {
+  await historySteps(() => window.history.back(), pops);
+  await settle();
+};
+/** `run`, which makes the app leave a layer's entry itself (one step back), and that step. */
+const leaving = async (run) => {
+  await historySteps(run);
   await settle();
 };
 const drawnPath = () => document.querySelector("output").dataset.path;
@@ -137,8 +144,7 @@ describe("the primitive", () => {
       () => fireEvent.mouseDown(document.querySelector(".modal-backdrop")),
     ]) {
       await openIt();
-      act(close);
-      await settle();
+      await leaving(close);
       expect(dialogs()).toEqual([]);
       expect(window.location.pathname).toBe(`/chat/${C2}`);
       expect(window.history.state.layers ?? []).toEqual([]);
@@ -205,8 +211,8 @@ describe("the primitive", () => {
     // Back while it may not be left: the browser is taken forward onto the dialog's own entry again — no new entry is added (one
     // added without a gesture may be skipped by a later Back in Chrome: the audit's original bug).
     const pushed = vi.spyOn(window.history, "pushState");
-    await back();
-    // (Two steps of the browser's, Back and the step forward: on a busy machine the second may come after the first wait.)
+    await back(2);
+    // (Two steps of the browser's, Back and the step forward: both waited for, by their popstates.)
     await waitFor(() => expect(window.history.state).toEqual(own));
     expect(pushed).not.toHaveBeenCalled();
     pushed.mockRestore();
@@ -271,8 +277,9 @@ describe("the primitive", () => {
 // none of which is open — Forward onto a closed dialog, a reload or a restored tab with a dialog open — it steps back to the page's
 // own entry at once, quietly, without opening the dialog again. Back never does nothing; Forward onto a closed dialog stays on the page.
 describe("an entry of a layer that is not open", () => {
-  const forward = async () => {
-    act(() => window.history.forward());
+  /** Forward, and the `pops` popstates it brings. */
+  const forward = async (pops = 1) => {
+    await historySteps(() => window.history.forward(), pops);
     await settle();
   };
   /** At /chat/C2 pushed over /chat/C1. */
@@ -288,10 +295,10 @@ describe("an entry of a layer that is not open", () => {
     await atSecond();
     const page = window.history.state;
     await openIt();
-    fireEvent.click(screen.getByRole("button", { name: "完成" }));
-    await settle();
+    await leaving(() => fireEvent.click(screen.getByRole("button", { name: "完成" })));
     expect(window.history.state).toEqual(page);
-    await forward();
+    // The browser's step onto the closed dialog's entry, then the app's own step back off it: two popstates.
+    await forward(2);
     expect(dialogs()).toEqual([]);
     expect(drawnPath()).toBe(`/chat/${C2}`);
     expect(window.history.state).toEqual(page);
@@ -308,8 +315,7 @@ describe("an entry of a layer that is not open", () => {
     view.unmount();
     await settle();
     expect(window.history.state.layers).toHaveLength(1);
-    render(<Page />);
-    await settle();
+    await leaving(() => render(<Page />));
     expect(dialogs()).toEqual([]);
     expect(window.history.state).toEqual(page);
     expect(drawnPath()).toBe(`/chat/${C2}`);
@@ -322,8 +328,7 @@ describe("an entry of a layer that is not open", () => {
     const page = window.history.state;
     cleanup();
     window.history.pushState({ ...page, index: page.index + 1, prev: `/chat/${C2}#`, layers: ["layer-from-before"] }, "", `/chat/${C2}`);
-    render(<Page />);
-    await settle();
+    await leaving(() => render(<Page />));
     expect(window.history.state).toEqual(page);
     await back();
     expect(drawnPath()).toBe(`/chat/${C1}`);
@@ -353,8 +358,7 @@ describe("an entry of a layer that is not open", () => {
     await settle();
     expect(window.history.state).toMatchObject({ index: 0, path: `/chat/${C1}` });
     await openIt();
-    fireEvent.click(screen.getByRole("button", { name: "完成" }));
-    await settle();
+    await leaving(() => fireEvent.click(screen.getByRole("button", { name: "完成" })));
     expect(window.location.pathname).toBe("/");
     expect(drawnPath()).toBe("/");
     // The first entry itself became the list: nothing superseded is left below to step over (there is nothing below).
@@ -374,8 +378,8 @@ describe("an entry of a layer that is not open", () => {
     const drawn = [];
     const watch = new MutationObserver(() => drawn.push(drawnPath()));
     watch.observe(document.querySelector("output"), { attributes: true });
-    act(() => window.history.go(-2));
-    await settle();
+    // The browser's jump, then the app's step over the superseded entry: two popstates.
+    await historySteps(() => window.history.go(-2), 2);
     await settle();
     watch.disconnect();
     expect(drawnPath()).toBe(`/chat/${C1}`);

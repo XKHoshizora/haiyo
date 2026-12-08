@@ -92,7 +92,8 @@ function ExternalStatusTag({ external }) {
 
 const ROUTE_LABELS = { cli: "命令行", acp: "ACP", plugin: "插件", mcp: "MCP", pap: "PAP" };
 /** The form its experiment earned (§4.5, §8.1 step 6). */
-const FORM_LABELS = { full: "全部功能", owner_only: "仅主人", unconfined: "仅主人（还没确认它碰不到电脑上的文件和命令）" };
+/** Each form as the card says it, the Agent by its name (never 「它」). */
+const FORM_LABELS = { full: () => "全部功能", owner_only: () => "仅主人", unconfined: (agent) => `仅主人（还没确认 ${agent} 碰不到电脑上的文件和命令）` };
 /** What pays the product (§8.2's two answers; a hosted assistant's vendor). */
 const BILLING_LABELS = { subscription: "我的订阅", key: "我自己的 Anthropic API key" };
 /** What the latest self-check read (§4.5). */
@@ -134,11 +135,20 @@ function connectionRefusal(agentName, error) {
 
 /**
  * What a confirmed re-pair tells of the Agent's `external`: bound to this machine; not known to be online until its socket says so. What the
- * service decided of the Agent (its form, by `FORMS`) is not the machine's to change, so nothing else is touched (the records read again bring
- * the rest).
+ * old connection said — how it is connected (`route`, perhaps another method now), its connector's version, its self-check and key checks —
+ * is no longer known: cleared, never shown as the new one's, until the records read again bring it (W12fin B). What the service decided of
+ * the Agent (its form, by `FORMS`) is not the machine's to change, so it is not touched.
  */
 function repairedExternal(machine) {
-  return { bound: true, online: null, ...(typeof machine === "string" && machine !== "" ? { machine } : {}) };
+  return {
+    bound: true,
+    online: null,
+    route: undefined,
+    version: undefined,
+    checkFailed: undefined,
+    keyRefused: undefined,
+    ...(typeof machine === "string" && machine !== "" ? { machine } : {}),
+  };
 }
 
 /**
@@ -185,7 +195,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
           [
             "能回复谁",
             <>
-              {FORM_LABELS[x.form]}
+              {FORM_LABELS[x.form](agent.name)}
               {x.formWhy && <Reason>{x.formWhy}</Reason>}
               {x.form === "full" && x.billing === "subscription" && <Reason>{CONNECTION_COPY.othersWait(agent.name)}</Reason>}
             </>,
@@ -196,16 +206,21 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
     ...(doorbelled ? [["门铃 key", x.doorbell ? "已设置" : "未设置"]] : []),
   ];
 
-  /** A read of the records (after a change, or 重新读取): one that fails is said, with 重新读取. */
+  /**
+   * A read of the records (after a change, or 重新读取): one that fails is said, with 重新读取. Only the newest read this card sent says so,
+   * or that the records are read: an older one answering later (well or not) changes nothing (W12fin, last line).
+   */
+  const lastRead = useRef(0);
   const reading = async (read) => {
+    const mine = ++lastRead.current;
     const res = await read;
-    if (alive.current) setStale(res?.ok === false ? (res.text ?? commonErrorText(null)) : null);
+    if (alive.current && mine === lastRead.current) setStale(res?.ok === false ? (res.text ?? commonErrorText(null)) : null);
   };
   const reread = () => reading(store.loadAgents());
   /** What a confirmed answer changed (`patch`), written into the Agent's record, then the records read again. */
-  const confirmed = (patch) => reading(patch ? store.confirmExternal(agent.id, patch) : store.loadAgents());
+  const confirmed = (patch) => reading(store.confirmExternal(agent.id, patch));
   /** One press: its route, what came of it said (or why not), what its answer confirmed (`change(answer)`) held, the records read again. */
-  const press = async (work, done, change = null) => {
+  const press = async (work, done, change) => {
     if (busy) return;
     setBusy(true);
     setSaid(null);
@@ -224,7 +239,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
     }
     // Even if this card unmounted (another Agent selected before the answer came), keep the confirmed change in the shared record
     // and refresh the store (W1/W2 finishing, C / #3).
-    await confirmed(change ? change(answer) : null);
+    await confirmed(change(answer));
   };
   // 断开 at once (it asks nothing twice: 重新连接 undoes it, and is offered right there); not offered while nothing is connected.
   const disconnect = () => {
@@ -326,7 +341,7 @@ export function ConnectionCard({ agent, actions = CONNECTION_ROUTES, connect = C
 }
 
 /**
- * The 留言 routes (agents/external/routes.ts, S4R): the list, 让它处理 / 全部让它处理 (the calls shown, by id) and 忽略. Requested here until
+ * The 留言 routes (agents/external/routes.ts, S4R): the list, 让 {名字} 处理 / 全部让 {名字} 处理 (the calls shown, by id) and 忽略. Requested here until
  * api/routes.js and data/actions.js carry them (written need of the W2 report); `WaitingList` takes any other `routes`.
  */
 export const WAITING_ROUTES = {
@@ -360,7 +375,7 @@ function waitingRefusal(agentName, error) {
   switch (error?.code) {
     case "owner_only":
       return EXTERNAL_COPY.ownerOnly(agentName);
-    // (A press that met the Agent changed meanwhile. The Agent by its name; 「让它处理」 is only the button's.)
+    // (A press that met the Agent changed meanwhile. The Agent by its name; 「让 {名字} 处理」 is only the button's.)
     case "agent_offline":
       return `${agentName} 未连接，连接后才能让 ${agentName} 处理留言。`;
     case "agent_paused":
@@ -373,8 +388,8 @@ function waitingRefusal(agentName, error) {
 }
 
 /**
- * My external Agent's 留言 (§8.4): newest first, each a sender in a place — who, where, the first line, when, how many — with 让它处理 (重试
- * for a call whose run did not post) and 忽略, and 全部让它处理; in a reduced form (the service's `releasable` false) 忽略 only and the service's
+ * My external Agent's 留言 (§8.4): newest first, each a sender in a place — who, where, the first line, when, how many — with 让 {名字} 处理 (重试
+ * for a call whose run did not post) and 忽略, and 全部让 {名字} 处理; in a reduced form (the service's `releasable` false) 忽略 only and the service's
  * 仅主人 line. A press names exactly the calls shown; what came of it is said, and the list is read again. The service's newest notice of the
  * Agent's inbox is shown with it.
  */
@@ -391,18 +406,22 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
       alive.current = false;
     };
   }, []);
+  // Reads of the list can overlap (a press's read again, a push's, a change of what decides the answer): only the newest one sent says
+  // what the list is, or that it could not be read — an older answer that comes later is left (W1; W2: a second press before a reload).
+  const lastRead = useRef(0);
   const load = useCallback(async () => {
+    const read = ++lastRead.current;
     try {
       const answer = await routes.list(agent.id);
-      if (!alive.current) return;
+      if (!alive.current || read !== lastRead.current) return;
       setList({ ...answer, groups: Array.isArray(answer?.groups) ? answer.groups : [] });
       setFailure(null);
     } catch (err) {
-      if (alive.current) setFailure(commonErrorText(err));
+      if (alive.current && read === lastRead.current) setFailure(commonErrorText(err));
     }
   }, [agent.id, routes]);
   // Read again whenever what decides the service's answer changes on this page (fix round 1, finding 4): paused or resumed, bound,
-  // online, or its form — so 让它处理 is offered (or not) as the service would now answer.
+  // online, or its form — so 让 {名字} 处理 is offered (or not) as the service would now answer.
   const x = agent.external ?? {};
   // The service sends its 仅主人 line (`formLine`) for a reduced form; said here by the Agent's name — the service's own says 「它」 (review #32).
   const formLine = EXTERNAL_COPY.ownerOnly(agent.name);
@@ -460,7 +479,7 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
               {list.releasable && (
                 <div className="stack-actions">
                   <Btn variant="primary" disabled={busy !== null} onClick={() => press("all", "release", list.groups.flatMap(idsOf))}>
-                    {busy === "all" ? "处理中…" : "全部让它处理"}
+                    {busy === "all" ? "处理中…" : `全部让 ${agent.name} 处理`}
                   </Btn>
                 </div>
               )}
@@ -483,7 +502,7 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
                       <div className="member-actions">
                         {list.releasable && (
                           <Btn small variant="primary" disabled={busy !== null} onClick={() => press(`release:${key}`, "release", idsOf(g))}>
-                            {g.retry ? "重试" : "让它处理"}
+                            {g.retry ? "重试" : `让 ${agent.name} 处理`}
                           </Btn>
                         )}
                         <Btn small disabled={busy !== null} onClick={() => press(`dismiss:${key}`, "dismiss", idsOf(g))}>

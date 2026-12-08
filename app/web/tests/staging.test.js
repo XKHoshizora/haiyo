@@ -632,6 +632,55 @@ describe("an album whose answer is lost, or refused", () => {
     expect(env.messages(D1).some((m) => m.id === "tx:tx-1")).toBe(false);
   });
 
+  it("T7 an expired file's re-upload refused `busy` (another tab of mine fills the places) is tried again by itself, as a chip's is; the album goes", async () => {
+    const env = await loaded({ sendAlbum: vi.fn() });
+    const files = await stagedDone(env, D1, ["a", "b"]);
+    env.api.sendAlbum.mockRejectedValueOnce(apiError(400, "attachment_unavailable", null, { ids: [{ id: files[0].id, state: "expired" }] }));
+    env.api.sendAlbum.mockImplementationOnce(async (id, body) => ({ message: album(D1, 4, ME_ID, body.attachmentIds.map((x, i) => ({ ...files[i], id: x })), "") }));
+    vi.useFakeTimers();
+    const sent = env.actions.sendStaged(D1, "");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(env.up.calls).toHaveLength(3);
+    env.up.fail(2, apiError(429, "rate_limited", "busy"));
+    await vi.advanceTimersByTimeAsync(BUSY_RETRY_MS - 1);
+    expect(env.up.calls).toHaveLength(3);
+    expect(env.last(D1)).toMatchObject({ kind: "album", status: "sending" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(env.up.calls).toHaveLength(4);
+    expect(env.up.calls[3].file.name).toBe("a");
+    env.up.finish(3, ATT(41, { name: "a" }));
+    await expect(sent).resolves.toMatchObject({ ok: true, clientTxn: "tx-1" });
+    expect(env.api.sendAlbum.mock.calls[1][1].attachmentIds).toEqual([ATT(41).id, files[1].id]);
+  });
+
+  it("T7 a sign-out while an expired file's re-upload still waits for a place (a fourth): the send ends, never left hanging", async () => {
+    const env = await loaded({ sendAlbum: vi.fn() });
+    const files = await stagedDone(env, D1, ["a", "b", "c", "d"]);
+    env.api.sendAlbum.mockRejectedValueOnce(apiError(400, "attachment_unavailable", null, { ids: files.map((f) => ({ id: f.id, state: "expired" })) }));
+    const sent = env.actions.sendStaged(D1, "");
+    await settle();
+    // Three places: the fourth waits.
+    expect(env.up.calls).toHaveLength(7);
+    env.layer.stop();
+    const outcome = await Promise.race([sent, settle().then(() => "still waiting")]);
+    expect(outcome).toMatchObject({ ok: false });
+  });
+
+  it("T7 编辑 after a refusal naming a file not mine (`not_yours`): that file is left out, the rest come back as they were, nothing goes up again", async () => {
+    const env = await loaded({ sendAlbum: vi.fn() });
+    const files = await stagedDone(env, D1, ["a", "b", "c"]);
+    const ids = [{ id: files[1].id, state: "not_yours" }];
+    env.api.sendAlbum.mockRejectedValueOnce(apiError(400, "attachment_unavailable", null, { ids }));
+    await expect(env.actions.sendStaged(D1, "看")).resolves.toMatchObject({ ok: false, error: { code: "attachment_unavailable", ids } });
+    await expect(env.actions.reviseFailed("tx-1")).resolves.toMatchObject({ ok: true });
+    expect(env.staged(D1).items.map((i) => [i.name, i.status, i.id])).toEqual([
+      ["a", "done", files[0].id],
+      ["c", "done", files[2].id],
+    ]);
+    await settle();
+    expect(env.up.calls).toHaveLength(3);
+  });
+
   it("删除 removes a failed album", async () => {
     const env = await loaded({ sendAlbum: vi.fn(async () => Promise.reject(apiError(500, "unknown"))) });
     await stagedDone(env, D1, ["a", "b"]);

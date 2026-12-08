@@ -49,6 +49,28 @@ export async function guardItems(q: Db, errandId: string, revision?: number): Pr
   return (await guardState(q, errandId, revision)).items;
 }
 
+/**
+ * The guard's items by their SOURCE rather than by an errand (Agent friends, step A §3.2: the guard generalised to an item source): every
+ * vault note of `ownerId`, every vault note of their Agent `agentId`, and all of that Agent's hearsay — nothing released (a friend chat
+ * releases nothing). One statement, one snapshot; `unjudged` as an errand's items have it (a vault note its owner placed by hand, or any
+ * under a `new_notes` setting other than `auto`: `reveals` leaves it out under `unjudgedVault = exclude`; the verbatim guard never does).
+ */
+export async function guardItemsOf(q: Pick<Db, "query">, who: { ownerId: string; agentId: string }): Promise<GuardItem[]> {
+  const { rows } = await q.query<{ kind: GuardItem["kind"]; id: string; text: string; vault: boolean; unjudged: boolean; updated_at: Date }>(
+    `with setting as (select coalesce((select new_notes from accounts where principal_id = $1), 'auto') as new_notes)
+     select 'owner' as kind, o.id::text, o.text, true as vault, (o.vault_by = 'owner' or (select new_notes from setting) <> 'auto') as unjudged, o.updated_at
+       from owner_notes o where o.owner_id = $1 and o.vault
+     union all
+     select 'self', g.id::text, g.text, true, (g.vault_by = 'owner' or (select new_notes from setting) <> 'auto'), g.updated_at
+       from agent_notes g where g.agent_id = $2 and g.vault
+     union all
+     select 'hearsay', h.id::text, h.text, false, false, h.created_at
+       from agent_hearsay h where h.agent_id = $2`,
+    [who.ownerId, who.agentId],
+  );
+  return rows.map((r) => ({ kind: r.kind, id: r.id, text: r.text, vault: r.vault, unjudged: r.unjudged === true, updatedAt: r.updated_at }));
+}
+
 /** A note the errand lists (its card's list: `use`, `typed`, `named`, `said` at revision R or below) as it is now: null version when gone. */
 export interface ListedNow {
   kind: "owner" | "self";

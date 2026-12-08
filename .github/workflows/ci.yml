@@ -125,6 +125,9 @@ jobs:
       # The errand benches: a bench file not written yet is "missing (pending)"; add --require-all once all four have landed.
       - run: node scripts/calibrate-errands.mjs --check
         working-directory: app/service
+      # Agent friends' two benches (CONTINUE, START): whole, and the wordings the service's.
+      - run: node scripts/calibrate-friends.mjs --check --require-all
+        working-directory: app/service
 
   web:
     name: web lint, tests, build

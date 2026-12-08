@@ -27,8 +27,9 @@
 // posted: transient, never a message, never in search, unread or the preview, and gone when the message, a terminal
 // `run`, a `gone` or a reconnect arrives. `dismissed[conversationId]` is the failed run I closed: an answer that still
 // carries it does not bring it back. `avatarVersions[id]` is the version put in a principal's avatar URL: set by
-// /api/sync and `principal` pushes, raised by every other answer that names one, and for my own avatar also a newer
-// cache-buster the moment I change it (`bumpAvatar`).
+// /api/sync and `principal` pushes, raised by every other answer that names one — the service's numbers only. `avatarBusts[id]`
+// is a token of my own last change of that avatar in this tab (`bumpAvatar`), put in its URL beside the version: never one of the
+// service's numbers, so no URL of mine can be one the service's next version will have (User-test fixes: Avatar, two tabs).
 //
 // Agents in a group (batch 2C; an Agent's dedicated conversation keeps `runs` and `streams` as above).
 // `groupRuns[conversationId][agentId]` is the latest reply of each Agent member of a group, as this reader may know
@@ -124,6 +125,8 @@ export function initial() {
     windows: {},
     /** principal id → the version in its avatar URL (see the header). */
     avatarVersions: {},
+    /** principal id → the token of my own last change of its avatar here, beside its version in the URL (see the header). */
+    avatarBusts: {},
     /**
      * Agent id → the revision of its look (形象) this reader may see, 0 for none (design 2026-12-07 §6): the latest word of whatever
      * named it — a sync's or a read's principal (absent: 0), a card or search answer, a `principal` push, my own Agent's record.
@@ -537,12 +540,13 @@ function putLookRevision(state, agentId, revision) {
 
 /**
  * The Agents an answer names (a sync's or a read's principals, a card, a search's entries): each one's `lookRevision`, absent as 0 —
- * the answer was made for this reader (`lookRevisionSql`), and a record is replaced whole, never merged. People are not looked at.
+ * the answer was made for this reader (`lookRevisionSql`), and a record is replaced whole, never merged. People are not looked at, nor
+ * an Agent a later word was had on (`newer(id)`, data/order.js: a push since the request was sent).
  */
-export function applyLooks(state, entries) {
+export function applyLooks(state, entries, newer = () => false) {
   let next = state;
   for (const p of entries ?? []) {
-    if (p && typeof p.id === "string" && p.kind === "agent") next = putLookRevision(next, p.id, lookRevisionOf(p.lookRevision));
+    if (p && typeof p.id === "string" && p.kind === "agent" && !newer(p.id)) next = putLookRevision(next, p.id, lookRevisionOf(p.lookRevision));
   }
   return next;
 }
@@ -1179,25 +1183,28 @@ export function discardPending(state, clientTxn) {
 /**
  * A failed text message goes back to its composer: its text and mentions are put there (`refills`, which the composer
  * takes, Composer.jsx) and the unsent entry goes. Fix round 1, I-2: a message the service refused for a stale mention
- * is never sent again as it is, nor without its mentions.
+ * is never sent again as it is, nor without its mentions. `ended`: a reply refused because its question has ended (`errand_closed`) —
+ * the words come back saying so (the refill's `ended`, which the composer says with them: etp-P6 review 12), and the composer's chip is
+ * left as it is (the ended card is nobody's to answer).
  */
-export function refillComposer(state, clientTxn) {
+export function refillComposer(state, clientTxn, { ended = false } = {}) {
   const p = state.pending[clientTxn];
   if (!p || p.status !== "failed" || p.file || p.attachment) return state;
-  let next = putRefill(discardPending(state, clientTxn), p.conversationId, p.text ?? "", p.mentions);
-  // What it replied to comes back with it — its quote, and the question card it answered (`errandReplyOf`) — unless the composer holds
-  // another already (a draft begun since keeps its own).
+  let next = putRefill(discardPending(state, clientTxn), p.conversationId, p.text ?? "", p.mentions, ended);
+  // What it replied to comes back with it — its quote, and the question card it answered (`errandReplyOf`) while it is open — unless the
+  // composer holds another already (a draft begun since keeps its own).
   const busy = Boolean(state.drafts[p.conversationId]);
   if (Number.isSafeInteger(p.replyToSeq) && stagedOf(next, p.conversationId).quote === null) next = setStagedQuote(next, p.conversationId, p.replyToSeq);
-  if (typeof p.errandReplyOf === "string" && (!busy || !state.replyTo?.[p.conversationId])) next = setReplyTo(next, p.conversationId, p.errandReplyOf);
+  if (!ended && typeof p.errandReplyOf === "string" && (!busy || !state.replyTo?.[p.conversationId])) next = setReplyTo(next, p.conversationId, p.errandReplyOf);
   return next;
 }
 
 /**
  * Words to put back in a composer (`text`, its `mentions`' ranges): after those still waiting there to be taken, on a line of their own —
- * two refusals before the composer took the first both come back (none lost).
+ * two refusals before the composer took the first both come back (none lost). `ended`: they were a reply to a question that has ended
+ * (kept while any of the words waiting are).
  */
-function putRefill(state, conversationId, text, mentions) {
+function putRefill(state, conversationId, text, mentions, ended = false) {
   const was = state.refills?.[conversationId] ?? null;
   const picked = Array.isArray(mentions) ? mentions : [];
   const shift = was && was.text !== "" ? was.text.length + 1 : 0;
@@ -1206,8 +1213,9 @@ function putRefill(state, conversationId, text, mentions) {
         n: was.n + 1,
         text: was.text === "" ? text : text === "" ? was.text : `${was.text}\n${text}`,
         mentions: [...was.mentions, ...picked.map((m) => ({ ...m, start: m.start + shift }))],
+        ...(was.ended || ended ? { ended: true } : {}),
       }
-    : { n: (state.refills?.[conversationId]?.n ?? 0) + 1, text, mentions: picked };
+    : { n: (state.refills?.[conversationId]?.n ?? 0) + 1, text, mentions: picked, ...(ended ? { ended: true } : {}) };
   return { ...state, refills: { ...(state.refills ?? {}), [conversationId]: entry } };
 }
 
@@ -1494,14 +1502,14 @@ export function applyMyName(state, displayName) {
 }
 
 /**
- * An avatar I just changed (mine by default, or one of my Agents'): every URL of it gets a new version at once, so the
- * browser fetches it again; `version` when it is newer than the one held, else the next one. The push that follows
- * sets the service's own number.
+ * An avatar I just changed (mine by default, or one of my Agents'): every URL of it gets `bust` (a token of this change, unique)
+ * beside the service's version at once, so the browser fetches it again. The version itself stays the service's (its push sets
+ * it): a number of my own there could be one the service gives a later picture, whose URL would then be the old picture's,
+ * cached (two tabs changing it at once).
  */
-export function bumpAvatar(state, version, principalId = state.me?.id) {
-  if (typeof principalId !== "string") return state;
-  const current = state.avatarVersions[principalId] ?? 0;
-  return { ...state, avatarVersions: { ...state.avatarVersions, [principalId]: version > current ? version : current + 1 } };
+export function bumpAvatar(state, bust, principalId = state.me?.id) {
+  if (typeof principalId !== "string" || typeof bust !== "string" || bust === "") return state;
+  return { ...state, avatarBusts: { ...(state.avatarBusts ?? {}), [principalId]: bust } };
 }
 
 // ───────── my Agents
@@ -1522,11 +1530,15 @@ function nameAgent(state, agent) {
   return "look" in agent ? putLookRevision(named, agent.id, ownLookRevision(agent.look)) : named;
 }
 
-/** `GET /api/agents`: the whole list (deleted ones included) replaces what is held. */
-export function applyAgents(state, list) {
-  const valid = (Array.isArray(list) ? list : []).filter(isAgentRecord);
+/**
+ * `GET /api/agents`: the whole list (deleted ones included) replaces what is held — but for an Agent a later answer brought
+ * (`newer(id)`, data/order.js): that one stays as it is held, present or gone.
+ */
+export function applyAgents(state, list, newer = () => false) {
+  const valid = (Array.isArray(list) ? list : []).filter(isAgentRecord).filter((a) => !newer(a.id));
   const agents = {};
   for (const a of valid) agents[a.id] = a;
+  for (const [id, a] of Object.entries(state.agents)) if (newer(id)) agents[id] = a;
   let next = { ...state, agents };
   for (const a of valid) next = nameAgent(next, a);
   return next;
@@ -1772,6 +1784,8 @@ function whisperOf(w) {
     // An open found_elsewhere one reads expired from then (its day): the view says so at that moment (viewmodel.js).
     ...(isMoment(w.openUntil) ? { openUntil: w.openUntil } : {}),
     ...(hits.length > 0 ? { hits } : {}),
+    // A used-up allowance reminder's instant (`detail.resetsAt`, task TZ): the view words it in this browser's clock (`whisperText`).
+    ...(w.kind === "allowance" && isMoment(w.detail?.resetsAt) ? { resetsAt: w.detail.resetsAt } : {}),
   };
 }
 

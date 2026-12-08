@@ -115,29 +115,76 @@ export async function lockAccount(t: Tx, ownerId: string): Promise<{ tier: strin
   return { tier: row.tier, balanceMicro: BigInt(row.balance_micro) };
 }
 
+/** A ledger reason: a grant, an adjustment (a negative one is a take-back), usage, or the exact reversal of a manual entry (撤销这笔). */
+export type LedgerReason = "grant" | "adjust" | "usage" | "reverse";
+
+/** A manual entry's link to the back office (migration 116): the audit row of the command that made it, and the entry it reverses. */
+export interface LedgerAudit {
+  auditId: string;
+  reversesId?: string | null;
+}
+
 /**
- * The only code that changes `accounts.balance_micro`: appends the ledger row and moves the balance by
- * `deltaMicro` in the caller's transaction, so the ledger always sums to the balance. Returns the new balance.
- * Callers that decide on the balance first take `lockAccount` before this.
+ * The only code that changes `accounts.balance_micro`: appends the ledger row and moves the balance by `deltaMicro` in the caller's
+ * transaction, so the ledger always sums to the balance. Returns the new entry's id and the new balance.
  */
-export async function applyLedger(
+async function postLedger(
   t: Tx,
   ownerId: string,
   deltaMicro: bigint,
-  reason: "grant" | "adjust" | "usage",
+  reason: LedgerReason,
   note: string | null,
-  usageId?: string,
-): Promise<bigint> {
+  usageId: string | null,
+  audit: LedgerAudit | null,
+): Promise<{ ledgerId: string; balanceMicro: bigint }> {
   await ensureAccount(t, ownerId);
-  await t.query(
-    "insert into balance_ledger (owner_id, delta_micro, reason, note, usage_id) values ($1, $2, $3, $4, $5)",
-    [ownerId, deltaMicro.toString(), reason, note, usageId ?? null],
+  const entry = await t.query<{ id: string }>(
+    "insert into balance_ledger (owner_id, delta_micro, reason, note, usage_id, audit_id, reverses_id) values ($1, $2, $3, $4, $5, $6, $7) returning id::text",
+    [ownerId, deltaMicro.toString(), reason, note, usageId, audit?.auditId ?? null, audit?.reversesId ?? null],
   );
   const { rows } = await t.query<{ balance_micro: string }>(
     "update accounts set balance_micro = balance_micro + $2 where principal_id = $1 returning balance_micro::text",
     [ownerId, deltaMicro.toString()],
   );
-  return BigInt(rows[0]!.balance_micro);
+  return { ledgerId: entry.rows[0]!.id, balanceMicro: BigInt(rows[0]!.balance_micro) };
+}
+
+/**
+ * Appends a ledger row and moves the balance (`postLedger`). Returns the new balance. Callers that decide on the balance first take
+ * `lockAccount` before this. `audit`: a manual entry's audit row (and the entry it reverses) — the back office's entries come through
+ * `applyManualLedger`, which requires it.
+ */
+export async function applyLedger(
+  t: Tx,
+  ownerId: string,
+  deltaMicro: bigint,
+  reason: LedgerReason,
+  note: string | null,
+  usageId?: string,
+  audit?: LedgerAudit,
+): Promise<bigint> {
+  return (await postLedger(t, ownerId, deltaMicro, reason, note, usageId ?? null, audit ?? null)).balanceMicro;
+}
+
+/**
+ * A manual entry of the back office (docs/design/2026-12-07-admin-foundation.md §2g: "New manual entries must carry an audit id"): a
+ * grant, a take-back (`adjust`, negative) or the reversal of one manual entry, naming the audit row of the command that makes it (its id
+ * taken before the row is written, in the same transaction; the reconciliation checks that the row names this entry back) — and for
+ * `reverse` the entry reversed (once: the unique constraint). No note: the reason category and case reference live in the audit row, never free text here. Returns the entry's id
+ * and the new balance. The caller holds the account's lock (`lockAccount` / `lockPots`) and has decided the amount under it.
+ */
+export async function applyManualLedger(
+  t: Tx,
+  ownerId: string,
+  deltaMicro: bigint,
+  reason: "grant" | "adjust" | "reverse",
+  audit: LedgerAudit,
+): Promise<{ ledgerId: string; balanceMicro: bigint }> {
+  if (deltaMicro === 0n) throw new Error("a manual ledger entry moves something");
+  if ((reason === "reverse") !== (audit.reversesId !== undefined && audit.reversesId !== null)) throw new Error("a reversal, and only a reversal, names the entry it reverses");
+  if (reason === "grant" && deltaMicro < 0n) throw new Error("a grant adds points");
+  if (reason === "adjust" && deltaMicro > 0n) throw new Error("a manual adjustment is a take-back");
+  return postLedger(t, ownerId, deltaMicro, reason, null, null, audit);
 }
 
 /** What the owner's free allowance has used on the current site day (0 if nothing). */
@@ -154,7 +201,8 @@ export async function freeUsedToday(q: Queryable, ownerId: string, now: Date, ti
  * writes them (metering/settle.ts: `memory_usage`, then `free_usage`), so the two never wait on each other the other way round. Left as
  * they are: the site's own fuses (`judge_usage`, `web_search_days`), and `errand_judge_usage`, whose sum is errands' share of the site's
  * judge budget (errands/judge.ts `reserve`) and what memory's share is told apart from (memory/sort.ts: the site's less errands') —
- * erasing it would hand errands a second share of the day and count their calls as memory's.
+ * erasing it would hand errands a second share of the day and count their calls as memory's; and `friend_judge_usage` (Agent friends,
+ * migration 114) for the same reason: its sum is friend chats' part of the site's total (agents/friends/judge.ts).
  */
 const PERSON_DAY_COUNTERS = ["memory_usage", "free_usage", "memory_judge_usage"] as const;
 
@@ -166,17 +214,28 @@ const PERSON_DAY_COUNTERS = ["memory_usage", "free_usage", "memory_judge_usage"]
  * for an allowance. The day's allowance reminders (`warn`, `empty`) start afresh with them: one recorded and not said yet would tell a
  * refilled owner the allowance is used up, and one said would keep the fresh day's from being said. Earlier dates are history and are
  * left. What was spent stays in `usage_records` and the ledger; only the day's counters go. ONE transaction: an interruption leaves
- * everything as it was, and running it again is the first run. Returns how many counter rows went.
+ * everything as it was, and running it again is the first run.
+ *
+ * Once an accounting date (migration 117, `accounting_fresh_days`): the run's mark — that date, the zone, how many rows went — is written
+ * first, in the same transaction, keyed by the date. A second run on that date (a second deploy, an operator's repeat) finds it and changes
+ * nothing, so it never forgives what was spent since the first; two at once, the second waits on the first's key and then finds it.
+ * Returns how many counter rows went, and `already`: when the first run of that date ran (null for the first run itself).
  */
-export async function freshAccountingDay(db: Pick<Db, "tx">, now: Date, timezone: string): Promise<{ rows: number }> {
+export async function freshAccountingDay(db: Pick<Db, "tx">, now: Date, timezone: string): Promise<{ rows: number; already: Date | null }> {
   const day = siteDay(now, timezone);
   return db.tx(async (t) => {
+    const marked = await t.query("insert into accounting_fresh_days (day, time_zone) values ($1::date, $2) on conflict (day) do nothing", [day, timezone]);
+    if (marked.rowCount === 0) {
+      const first = await t.query<{ ran_at: Date }>("select ran_at from accounting_fresh_days where day = $1::date", [day]);
+      return { rows: 0, already: first.rows[0]!.ran_at };
+    }
     let rows = 0;
     for (const table of PERSON_DAY_COUNTERS) rows += (await t.query(`delete from ${table} where day >= $1::date`, [day])).rowCount ?? 0;
     // The look writer's budget (agents/look-writer.ts): each owner's day is a person's counter; the site's own (`site`) is a fuse, left.
     rows += (await t.query("delete from look_days where day >= $1::date and scope <> 'site'", [day])).rowCount ?? 0;
     await t.query("delete from allowance_reminders where day >= $1::date and threshold in ('warn', 'empty')", [day]);
-    return { rows };
+    await t.query("update accounting_fresh_days set removed = $2 where day = $1::date", [day, rows]);
+    return { rows, already: null };
   });
 }
 

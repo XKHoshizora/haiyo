@@ -429,6 +429,24 @@ describe("reminders of the day's free allowance and of the balance", () => {
     expect(resetText("America/Los_Angeles")).toMatch(/ 0[89]:00$/);
   });
 
+  it("task TZ (8b): the used-up reminder carries the instant it comes back (`detail.resetsAt`), so a page words it in its viewer's clock wherever she is now; the other two carry none", async () => {
+    const { deliverReminder } = await import("../src/metering/reminders.ts");
+    const { TIME_ZONE_HEADER } = await import("../src/accounts/zone.ts");
+    const owner = await signUp(app, "empty_instant");
+    expect((await app.inject({ method: "GET", url: "/api/me", headers: { cookie: owner.cookie, [TIME_ZONE_HEADER]: "Asia/Tokyo" } })).statusCode).toBe(200);
+    const ann = await mustCreateAgent(app, owner, { model: FREE, name: "Ann", persona: "简短地回答。" });
+    const bob = await mustCreateAgent(app, owner, { model: FREE, name: "Bob", persona: "简短地回答。" });
+    await deliverReminder(db, app.deps.config, await recorded(owner.id, "empty", ann.id));
+    await deliverReminder(db, app.deps.config, await recorded(owner.id, "warn", bob.id));
+    const wire = async (conv: string) => (await api(app, owner, "GET", `/api/conversations/${conv}/whispers`)).json.whispers as Array<Record<string, unknown>>;
+    const [empty] = await wire(ann.conversationId);
+    // (The words stored are written in the zone the owner was in when it was made: what a client that does not read the instant shows.)
+    expect(empty).toMatchObject({ kind: "allowance", text: `额度用完了，${resetText("Asia/Tokyo")} 恢复。`, detail: { resetsAt: nextSiteMidnight(new Date(), "Asia/Shanghai").toISOString() } });
+    const [warn] = await wire(bob.conversationId);
+    expect(warn).toMatchObject({ kind: "allowance", text: WARN });
+    expect(warn).not.toHaveProperty("detail");
+  });
+
   it("the sweep delivers what is due oldest first, and reminders recorded together in the order they were recorded: ids as numbers, 10 after 9, not as text", async () => {
     const owners: Array<{ owner: Actor; agent: { id: string } }> = [];
     for (const name of ["tiea", "tieb", "tiec"]) {

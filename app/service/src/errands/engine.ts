@@ -1,5 +1,16 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
-import { isStandingKind, standingKind, writeAsks, type Ask, type AskKind, type ErrandTuple, type ExternalStanding } from "../agents/external/authority.ts";
+import {
+  errandActCovers,
+  isStandingKind,
+  standingKind,
+  writeAsks,
+  type Ask,
+  type AskKind,
+  type ErrandTuple,
+  type ExternalStanding,
+  type WaitingNotice,
+  type WithExternal,
+} from "../agents/external/authority.ts";
 import { lockActiveRuns, RUN_COLUMNS, toWireRun, type Announced, type Lane, type RunRow, type TriggeredBy } from "../agents/runs.ts";
 import { nextSiteMidnight } from "../accounts/store.ts";
 import { lockAgent, lockAgentsOf } from "../agents/store.ts";
@@ -75,6 +86,22 @@ export interface TurnPosted {
    * `endErrand` ended, for after commit. The posting run itself is not among the runs it marked (its post stands: the caller unmarks it).
    */
   ended?: EndedRuns | null;
+}
+
+// ---------- external Agents, slice B (docs/design/2026-12-08-external-errands-and-agent-talk.md D5, D6): an external initiator takes ONE round
+
+/**
+ * Whether Agent `agentId` is an external Agent (agents/external/kind.ts: `agents.producer`) — its owner's own product writes its turns.
+ * One read by its key, made only where the answer changes what an errand does next (never on an ordinary reply's path).
+ *
+ * THE RULE it serves (D5, D6, D7): an external X writes its opening and its one final report — what its owner's act of starting the
+ * errand authorises (design 2026-12-01 §2.3) — and nothing by itself after the other side's words: no step (`postTurn`,
+ * `ownerInThread`: the side that must act cannot, so the thread settles and X's final is owed), no late report (`lateMessage`: those
+ * words wait as a 留言 its owner releases), no obligation that would queue one (`oweLate`). The authority's own fence is beside it
+ * (`errandAsks`, authority.ts `partition`): a stray ticket of such a turn is asked nothing and never offered.
+ */
+export async function externalParty(t: Pick<Tx, "query">, agentId: string): Promise<boolean> {
+  return ((await t.query("select 1 from agents where principal_id = $1 and producer = 'external'", [agentId])).rowCount ?? 0) > 0;
 }
 
 // ---------- milestone 2, R3: routing at the post (D2), the far fuse (D3), consulting an owner (D4)
@@ -225,6 +252,10 @@ export async function stopForBudget(
  *   5. otherwise the thread goes on: the writer's owner consulted when the post consults (Y: B's `asks_you` at the message's seq, `seq`,
  *      through `routed.asksYou`; X: an interim report owed, taken at X's run's end), and the other side's turn queued (`queueTurn`).
  * Each settling owes X's final at the frozen endpoint (`settleAtPost`) and hands back the thread's counts (`thread`).
+ *
+ * External Agents, slice B (D6: one round): between 4 and 5, Y's post on a thread whose initiator is an EXTERNAL Agent — X cannot take
+ * the step that would follow (`externalParty`) — settles the thread provisionally, routed or not: X's final, which its owner's act
+ * authorised, is owed; no step is ever owed or queued. (1–4 came first: the fuse's and a confident `done`'s own lines stand.)
  */
 export async function postTurn(
   t: Tx,
@@ -278,8 +309,10 @@ export async function postTurn(
             : routing.route.outcome === "done" || routing.route.outcome === "circles"
               ? "done"
               : null;
-    if (how !== null) {
-      const done = await settleAtPost(t, e, how, config, clamp);
+    // (Slice B, D6: read only when the thread would otherwise go on to X's step.)
+    const oneRound = how === null && claim.side === "target" && (await externalParty(t, e.initiatorId));
+    if (how !== null || oneRound) {
+      const done = await settleAtPost(t, e, how ?? "provisional", config, clamp);
       if (done === null) return posted;
       return { ...posted, settled: true, queued: done.queued, thread: done.thread };
     }
@@ -400,6 +433,10 @@ export interface OwnerSpoke {
  *     them (stale) → interrupted (`owner_spoke`: its end queues its successor, free — an owner's words never cost the thread its retry);
  *  4. with no turn of the next side active, its turn is owed and queued (`queueTurn`; owed, when that Agent has another run in S).
  * Null when S holds no open errand, or the writer is neither owner. Takes the errand's row before any run's (L2).
+ *
+ * External Agents, slice B (D5): B's words would pass the turn to an EXTERNAL X, which takes no step (`externalParty`) — the side that
+ * must act cannot, so the thread settles as at 2, provisionally: both finals owed, Y's obsolete turn cancelled, nothing queued for X
+ * but its final. B's words never owe X a run of their own.
  */
 export async function ownerInThread(
   t: Tx,
@@ -425,7 +462,8 @@ export async function ownerInThread(
   await t.query("delete from errand_owed where errand_id = $1 and side = $2 and kind = $3", [e.id, side, side === "initiator" ? "step" : "answer"]);
   await countRoute(t, e.id, resetsBy({ owner: side, same, consulting: e.consulting }));
   const now = (await lockErrand(t, e.id))!;
-  const fuse = fuseMet(now, clamp.turnsPerSide ?? 1, config.errands.lifetimeHours);
+  const met = fuseMet(now, clamp.turnsPerSide ?? 1, config.errands.lifetimeHours);
+  const fuse: ThreadOutcome | null = met ?? (next === "initiator" && !isPerson(now) && (await externalParty(t, now.initiatorId)) ? "provisional" : null);
   if (fuse !== null) {
     // R4 review 6: cancel queued obsolete turns/interims/extensions and interrupt running ones BEFORE `settleAtPost` calls `oweFinals`,
     // so an obsolete queued step cannot occupy X's final-report slot.
@@ -622,14 +660,20 @@ export async function oweTargetFinal(t: Tx, errandId: string, clamp: QueueClamp 
  * Clamped (M1): only X reports (only B's message owes one). Lifted (R5, D12): A's message owes Y a `late` report too (never after an End:
  * only `done` threads listen). It queues no turn, stops nothing and is counted nowhere. `{ queued }`: the run it queued (null when owed,
  * capped, or nothing).
+ *
+ * External Agents, slice B (D5; design 2026-12-01 §2.3 "Identity kept", §2.6 errand items): B's later words owe an EXTERNAL X no late
+ * report — nothing is owed and nothing queued. They wait as a 留言 of the errand in X's list (`leaveLate`: one call a message, its errand
+ * turn `report` / `late`, its caller A in A's own lane), which only its owner's 让它处理 turns into a run (`owner_release`); unreleased, it
+ * expires with the listening or after seven days (S4's sweep). `waiting`: the owner's notices it is due, for the caller to push after
+ * commit (runs.ts `Triggered.waiting`).
  */
 export async function lateMessage(
   t: Tx,
   conversationId: string,
   senderId: string,
-  config: { errands: { lateReports: number } },
+  config: { errands: { lateReports: number } } & WithExternal,
   clamp: QueueClamp = {},
-): Promise<{ queued: QueuedTurn | null } | null> {
+): Promise<{ queued: QueuedTurn | null; waiting?: WaitingNotice[] } | null> {
   const listening = await t.query<{ id: string }>(
     "select id from errands where conversation_id = $1 and state = 'done' and listening_until > now() order by created_at desc, id desc limit 1",
     [conversationId],
@@ -650,7 +694,9 @@ export async function lateMessage(
   // R1S: once reports go by obligation, a message with nothing a report could relay (a file without a caption) owes nothing — a late one
   // owed for it would only end with nothing to tell.
   if (lifted && !(await unreportedSpeech(t, e.id, null, reportSide))) return { queued: null };
-  if (!(await oweLate(t, e, config, clamp, reportSide))) return { queued: null };
+  const external = reportSide === "initiator" && (await externalParty(t, e.initiatorId));
+  if (external) return { queued: null, waiting: await leaveLate(t, e, config.external) };
+  if (!(await oweLate(t, e, config, clamp, reportSide, false))) return { queued: null };
   const agentId = reportSide === "initiator" ? e.initiatorId : e.targetId;
   // Queued at once when that side's Agent has no run in S, else left for that run's end.
   const queued =
@@ -660,12 +706,40 @@ export async function lateMessage(
 }
 
 /**
+ * Slice B (D5): the other owner's message just written in S (the caller holds S's row: it is S's last) kept as ONE call of errand `e`'s 留言
+ * for its external initiator — through the external seam (`leaveWaiting`), in this transaction: its errand turn the late report it would
+ * have been (`report` / `late`, at the errand's revision), its caller the errand's owner in the owner's own lane (what a late report's
+ * run is admitted as, port-impl.ts `errandAccess`), fresh (`converted` false: nobody's minute counts a call in lane `own`). Nothing kept
+ * without the seam, or past the Agent's 200 waiting calls (S4's far fuse). The owner's notices it is due.
+ */
+async function leaveLate(t: Tx, e: ErrandRow, seam: WithExternal["external"]): Promise<WaitingNotice[]> {
+  if (seam === undefined || e.conversationId === null) return [];
+  const last = await t.query<{ seq: string }>("select coalesce(max(seq), 0)::text as seq from messages where conversation_id = $1", [e.conversationId]);
+  const seq = Number(last.rows[0]!.seq);
+  if (!(seq > 0)) return [];
+  const kept = await seam.leaveWaiting(t, {
+    agent: { id: e.initiatorId, ownerId: e.ownerId },
+    conversationId: e.conversationId,
+    seqs: [seq],
+    caller: { id: e.ownerId, lane: "own" },
+    triggeredBy: "human",
+    askers: null,
+    errand: { id: e.id, step: "report", report: "late", turn: null, revision: e.revision },
+    converted: false,
+  });
+  return kept.outcome === "kept" ? kept.notices : [];
+}
+
+/**
  * Fix round 3, ruling 2 (`lateMessage`'s statement): `side`'s late report owed under the cap, each late report counted once. Whether it is.
  * Milestone 2 (R1, R5; fix round 1, finding 6), once reports go by obligation (`clamp`'s `built`): a REFUSED final (D12: waiting for its
  * owner's press) does not keep the late one from being owed beside it — it covers only to `end_seq`, the late one what came after — and a
  * late message past the cap says so to A once (`late_spent`, §4), and says nothing to B (§4: B reads `—`).
  */
-async function oweLate(t: Tx, e: ErrandRow, config: { errands: { lateReports: number } }, clamp: QueueClamp = {}, side: Side = "initiator"): Promise<boolean> {
+async function oweLate(t: Tx, e: ErrandRow, config: { errands: { lateReports: number } }, clamp: QueueClamp = {}, side: Side = "initiator", external?: boolean): Promise<boolean> {
+  // Slice B (D5): an EXTERNAL initiator is owed no late report by anything (`external`: read here unless the caller has) — the other
+  // owner's later words are its 留言 (`lateMessage`), and no line says a report was "spent" that was never X's to write by itself.
+  if (side === "initiator" && (external ?? (await externalParty(t, e.initiatorId)))) return false;
   if (!reportsBuilt(clamp.built)) return oweLateM1(t, e.id, config);
   if (side === "target" && e.ownerId === e.targetOwnerId) return false;
   // Fix round 2 (findings 3, 5, 6): the late one is owed BESIDE whatever else the side owes — a final by obligation covers only to `end_seq`,
@@ -1156,6 +1230,13 @@ export async function reportEnded(
     end.error === "access_ended" &&
     (await t.query<{ marked: boolean }>("select interrupted = 'access_ended' as marked from agent_runs where id = $1", [run.id])).rows[0]?.marked === true;
   if ((cause !== null || access) && (e.state === "drafting" || e.state === "holding" || e.state === "open")) return runEnded(t, run, end, clamp, config);
+  // Slice B (D5): an EXTERNAL X's late report runs only as its owner's release of a 留言 (`owner_release`; a stray ticket of the errands'
+  // own is asked nothing it may run and ends here too). It answers no obligation: none is kept, owed again or refused with a line —
+  // its 留言 reopens for its owner by S4's rule (waiting.ts `settleWaitingRun`: the item with 重试). Its access ended still stops the listening.
+  if (run.report === "late" && side === "initiator" && (await externalParty(t, e.initiatorId))) {
+    if (access && e.state === "done") await closeReports(t, e, late, side);
+    return { queued: await owedOfSide(), ended: null };
+  }
   if (cause !== null || access) {
     await refuseReport(t, e, run, late);
     // (C2, R1S review; R2S D3: the listening stops here, its cutoff HELD while anything whose discharge derives stands — `closeReports`.)
@@ -1393,8 +1474,14 @@ async function refuseTold(
       return false;
     }
   }
-  const told = refusedLine(e, side, kind, Number(upto));
-  const line = o.line ? await o.line(key, Number(upto)) : (((kind === "final" ? await adoptClosing(t, e, side, key) : null)) ?? (await lineTo(t, e, side, told.code, told.n, key)));
+  const named = refusedLine(e, side, kind, Number(upto));
+  // Slice B (D6's lost-final line): an EXTERNAL X's final lost for good on a thread settled provisionally is never told `provisional`
+  // (「…{X} 在总结里写了」: the summary it names was not written) — A reads `unavailable_self` (「{X} 现在没法继续，这次已结束。」). Read only
+  // where that line would be told. (PARKED for an in-site X, whose refused final on such a thread still reads `provisional`: a copy
+  // decision outside this slice.)
+  const lost = o.line === undefined && named.code === "provisional" && side === "initiator" && (await externalParty(t, e.initiatorId));
+  const told: { code: LineCode; n: number } = lost ? { code: "unavailable_self", n: named.n } : named;
+  const line = o.line ? await o.line(key, Number(upto)) : (((kind === "final" ? await adoptClosing(t, e, side, key, lost) : null)) ?? (await lineTo(t, e, side, told.code, told.n, key)));
   if (at !== undefined) {
     await t.query("update errand_obligations set refused_at = now(), tries = tries + 1, line_id = $2, upto_seq = coalesce(upto_seq, $3::bigint) where id = $1", [at.id, line, upto]);
   } else {
@@ -1412,25 +1499,27 @@ async function refuseTold(
  * line itself when it is still held (written by the ending or the settling, not yet in the owner's chat, naming no obligation yet) — it
  * is made the refusal's line (its `owed_key` the obligation's), so the owner reads ONE line for the thread's end, never the ending's and
  * then the refusal's with the same words. Worded truthfully: B's `provisional_b` (「…{Y} 在总结里写了」) becomes `done_b` — no summary
- * was written. Its id; null when no closing line is held (delivered already, an errand closed while clamped): the caller writes the
- * refusal's own line then, as before.
+ * was written; and (slice B, `lost`) A's `provisional` (「…{X} 在总结里写了」) of an external X whose final is lost becomes
+ * `unavailable_self`, for the same reason. Its id; null when no closing line is held (delivered already, an errand closed while clamped):
+ * the caller writes the refusal's own line then, as before.
  */
-async function adoptClosing(t: Tx, e: ErrandRow, side: Side, key: string): Promise<string | null> {
+async function adoptClosing(t: Tx, e: ErrandRow, side: Side, key: string, lost = false): Promise<string | null> {
   const ownerId = side === "initiator" ? e.ownerId : e.targetOwnerId;
   const agentId = side === "initiator" ? e.initiatorId : e.targetId;
   const { rows } = await t.query<{ id: string }>(
     `update errand_deliveries d
         set owed_key = $4,
-            code = case when d.code = 'provisional_b' and not exists (select 1 from errand_deliveries x where x.errand_id = d.errand_id and x.owner_id = d.owner_id
-                                                                     and x.kind = 'line' and x.code = 'done_b' and x.n = d.n)
-                        then 'done_b' else d.code end
+            code = case when d.code = $6::text and not exists (select 1 from errand_deliveries x where x.errand_id = d.errand_id and x.owner_id = d.owner_id
+                                                                     and x.kind = 'line' and x.code = $7::text and x.n = d.n)
+                        then $7::text else d.code end
       where d.id = (select c.id from errand_deliveries c
                      where c.errand_id = $1 and c.owner_id = $2 and c.agent_id = $3 and c.kind = 'line' and c.message_id is null and c.owed_key is null
                        and c.code = any($5::text[])
                      order by c.id limit 1)
         and not exists (select 1 from errand_deliveries m where m.errand_id = $1 and m.owner_id = $2 and m.kind = 'line' and m.owed_key = $4)
       returning d.id`,
-    [e.id, ownerId, agentId, key, [...CLOSING]],
+    // (What a held line that names an unwritten summary is told as instead: B's always, A's only for an external X's lost final.)
+    [e.id, ownerId, agentId, key, [...CLOSING], side === "target" ? "provisional_b" : lost ? "provisional" : null, side === "target" ? "done_b" : lost ? "unavailable_self" : null],
   );
   return rows[0]?.id ?? null;
 }
@@ -1518,6 +1607,12 @@ async function nextPage(t: Tx, runId: string): Promise<QueuedTurn | null> {
  * One row per sequence the run answers (`call_seqs`), else one for the last message it covers (`covers_seq`; an opening, a step and a
  * report answer no call). True when rows were written; false (nothing written) for a run that serves no errand, has rows already, is no
  * longer queued, or that nothing authorises.
+ *
+ * Slice B (the errands page D5, D6, D7; F3, F4): the owner's act covers the opening and the one final report (and an answer to the
+ * owner's own Agent's errand) — authority.ts `errandActCovers`. A late report's ticket is still written as that act's row, which THE
+ * evaluator does not let run: at its offer it leaves the run as a 留言 with its errand turn (§2.3 "Identity kept"), released by its owner.
+ * A STEP, an EXTENSION and an INTERIM of the owner's errand are asked NOTHING — false: nothing authorises a turn that would answer the
+ * other side by itself, and a thread never waits on a 留言 — so such a ticket is never offered and ends unauthorised at its admission.
  */
 export async function errandAsks(t: Tx, runId: string, standing: ExternalStanding): Promise<boolean> {
   const { rows } = await t.query<{
@@ -1549,6 +1644,7 @@ export async function errandAsks(t: Tx, runId: string, standing: ExternalStandin
   const seqs = r.calls !== null && r.calls.length > 0 ? r.calls.map(Number) : r.covers === null ? [] : [Number(r.covers)];
   if (seqs.length === 0 || seqs.some((s) => !(s > 0))) return false;
   const errand: ErrandTuple = { id: r.errand_id, step: r.errand_step, report: r.errand_report, turn: r.errand_turn, revision: r.errand_revision };
+  if (kind === "owner_errand" && !errandActCovers(errand) && !(errand.step === "report" && errand.report === "late")) return false;
   const caller = { id: r.caller_id, lane: r.lane };
   const by = isStandingKind(kind) ? null : r.owner_id;
   await writeAsks(t, runId, seqs.map((seq): Ask => ({ seq, rev: null, kind, authorisedBy: by, caller, via: r.triggered_by, errand })), "new");

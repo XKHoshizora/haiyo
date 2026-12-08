@@ -151,7 +151,7 @@ function measureTags() {
   clone.remove();
   area.remove();
   flat.remove();
-  return { tags, lines, scrollTop: box.scrollTop, mirrorScrollTop: mirror.scrollTop, boxTop: at.top, lineHeight, heights: { box: box.scrollHeight, layer: mirror.scrollHeight } };
+  return { tags, lines, scrollTop: box.scrollTop, mirrorScrollTop: mirror.scrollTop, boxTop: at.top, lineHeight, heights: { box: box.scrollHeight, layer: mirror.scrollHeight }, widths: { box: box.clientWidth, layer: mirror.clientWidth }, fonts: [cs.fontSize, getComputedStyle(mirror).fontSize], sameText: mirror.textContent.replace(/\u200b$/, "") === box.value };
 }
 
 /**
@@ -169,7 +169,7 @@ async function expectTagsAligned(page, label) {
   const m = await page.evaluate(measureTags);
   expect(m.tags.length, `${label}: tags drawn`).toBeGreaterThan(0);
   expect(m.lines.textarea, `${label}: lines in the textarea's own layout and in the div's`).toBe(m.lines.div);
-  expect(Math.abs(m.heights.box - m.heights.layer), `${label}: the layer itself is as tall as the box's text (box ${m.heights.box}, layer ${m.heights.layer})`).toBeLessThanOrEqual(1);
+  expect(Math.abs(m.heights.box - m.heights.layer), `${label}: the layer itself is as tall as the box's text (box ${m.heights.box}, layer ${m.heights.layer}; widths ${m.widths.box}/${m.widths.layer}, type ${m.fonts.join("/")}, same text ${m.sameText})`).toBeLessThanOrEqual(1);
   for (const tag of m.tags) {
     if (tag.textareaEndLine !== null) expect(tag.drawnEndLine, `${label}: ${tag.text} ends on the textarea's line`).toBe(tag.textareaEndLine);
     expect(tag.same, `${label}: ${tag.text} is drawn over the same characters`).toBe(true);

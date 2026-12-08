@@ -47,6 +47,7 @@ npm run models:list                                 # the site models: id, label
 npm run demo:seed -- --email <address> [--handle <h>] [--name <text>]   # the App Review account, made or put back; asks for its password (Demo account, below)
 npx tsx src/cli.ts operator:bootstrap --email <address> [--name <text>]   # the back office's first owner, once (only when no operator exists); mails a setup link (Back office, below)
 npx tsx src/cli.ts operator:recover --email <the owner's address>        # the sole owner who lost password, phone and backup codes: sessions end, factors and password void, a new setup link
+npx tsx src/cli.ts ceiling:set --role <role> --points <n> | --none        # the most points that back-office role may issue in a UTC day, from today on (--none: it cannot grant); audited (Back office, The ceiling)
 npm run catalog:update [-- <models.json> <api.json>] # downloads models.dev (or reads saved copies) into src/providers/model-catalog.json; commit it (CI does it daily once its trigger is on master: Model providers, The daily catalogue update)
 ```
 
@@ -63,7 +64,7 @@ npm run inbox:list:prod -- [--to <email>]
 npm run attachments:sweep:prod -- [--older-than <min>]
 npm run credits:grant:prod -- --handle <h> --points <n> [--note <text>]   # likewise credits:show:prod, tier:set:prod, models:list:prod
 npm run demo:seed:prod -- --email <address>      # asks for the password, not shown (Demo account, below)
-node dist/cli.js operator:bootstrap --email <address>   # likewise operator:recover (Back office); maintenance, with the database owner credential
+node dist/cli.js operator:bootstrap --email <address>   # likewise operator:recover and ceiling:set (Back office); maintenance, with the database owner credential
 ```
 
 Deploy `dist/`, `migrations/`, `package.json` and `package-lock.json` together: the build looks for
@@ -275,8 +276,9 @@ request is refused),
 `ERRANDS` (the switches and numbers of errands, 托办, JSON, every field optional; Agent social, Errands: `enabled` and `crossOwner`
 (booleans, default `true`, the owner's ruling of 2026-11-29; `crossOwner`, when absent, follows `enabled`, and is taken only with it),
 `onlyOwners` (empty: every owner), every count, share, weight and threshold listed there with its default and range; any other key, a
-value out of range, `crossOwner: true` with `enabled: false`, `judgeShare` with `MEMORY`'s over 1, `routeReplyNoAt` not below
-`routeReplyAt`, or a removed key (`askerTurnsPerDay`, `waitsYesAt`, `waitsNoAt`, `settledYesAt`) stops the start; unset: ON for every owner (with `SOCIAL.enabled` on too); `{"enabled": false}` turns it off, and nothing of errands is
+value out of range, `crossOwner: true` with `enabled: false`, `judgeShare` with `MEMORY`'s over 1 (the error says which value is a
+default), `routeReplyNoAt` not below `routeReplyAt` (likewise), `turnsPerSide` 1 (X's opening is the first of X's turns: Y could never
+answer), or a removed key (`askerTurnsPerDay`, `waitsYesAt`, `waitsNoAt`, `settledYesAt`) stops the start; unset: ON for every owner (with `SOCIAL.enabled` on too); `{"enabled": false}` turns it off, and nothing of errands is
 then reachable),
 `AGENTS` (how a reply that failed for a passing reason is tried again by the system, JSON, every field optional;
 Replies, Automatic retry: `autoRetryDelaysMs` (the waits before each automatic retry of one original call, in ms; at
@@ -388,14 +390,19 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | --- | --- |
 | `POST /api/admin/auth/sign-in/email` `{email, password}` | Without an authenticator: an **enrolment-only** session. With one: `{twoFactorRedirect: true}` and a challenge cookie, no session |
 | `POST /api/admin/auth/two-factor/enable` `{password}` | Enrolment-only session only: `{totpURI, backupCodes}` — the 10 codes are shown this once, to be kept offline |
-| `POST /api/admin/auth/two-factor/verify-totp` `{code, operationId?}` | Finishes enrolment (the session is replaced, keeping its original login), or answers the sign-in's challenge with a new session; `operationId` binds this proof to one command (below) |
+| `POST /api/admin/auth/two-factor/verify-totp` `{code, proof?}` | Finishes enrolment (the session is replaced, keeping its original login), or answers the sign-in's challenge with a new session; `proof` `{operationId, command, input, reasonCategory, caseRef?}` binds this proof to that one command as it will be sent (below) |
 | `POST /api/admin/auth/two-factor/verify-backup-code` `{code}` | Lost phone: password + one backup code give an enrolment-only session and end every other session of the operator. The login still asks everyone for a code, so only this session can enrol the new authenticator; the old one and the other codes are void from that enrolment's start (`two-factor/enable`). Left unfinished, nothing has changed |
 | `POST /api/admin/auth/reset-password` `{token, newPassword}` | Uses a setup link (one hour, once): sets the password, ends every session, voids the authenticator and codes, and mails a notice |
 | `POST /api/admin/auth/sign-out` | Ends the session |
 | `GET /api/admin/session` | Any operator session, enrolment-only included: `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt}` |
 | `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
-| `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error}` |
-| `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below) |
+| `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
+| `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
+| `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle}]}`; audited with its count only |
+| `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
+| `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
+| `GET /api/admin/people/:id/usage` | `people.read`: 用量, the last 30 accounting days → `{since, days}` |
+| `GET /api/admin/people/:id/audit` `?before&limit` | `audit.read`: 操作记录, the audit rows naming the person, newest first, by pages → `{rows, next}` |
 
 `tests/admin-host.test.ts` keeps this table equal to what the app serves with `ADMIN_ORIGIN` set.
 
@@ -411,7 +418,10 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 - **Three clocks per session**, on the database's clock (`src/admin/sessions.ts`): the original login ends it after 12
   hours (kept across every replacement); 30 minutes without deliberate activity end it — a request with the header
   `x-admin-background` (the admin app's own refreshes) does not count; the last factor proof: a dangerous command needs a
-  password + code sign-in made for its operation id within 5 minutes, used once (`consumeProof`, for the dispatcher, A3).
+  password + code sign-in made for it within 5 minutes, used once (`consumeProof`, for the dispatcher, A3). A proof is
+  for ONE command as asked: its operation id and the SHA-256 of the command's name, input, reason and case as the
+  request carries them (`proofHash`, canonical JSON; migration 115's `proof_hash`). The same operation id with another
+  amount, person, reason or command finds no proof — also after a refusal rolled the operation's binding back.
   A proof is a fresh sign-in inside the dialog: it replaces the session and voids the old one.
 - **Recovery**: lost phone, above. The sole owner who lost everything: `operator:recover --email`, with the database owner
   credential — every session ends, the authenticator, backup codes and password are void, a new setup link and a notice
@@ -428,7 +438,8 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 of the registry `COMMANDS`, declared once: its one permission, a strict zod schema of its input (unknown fields refused), its
 danger (`normal`, `money`, `stops-someone`), the reason categories it takes, its target, its audit field list and
 `run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
-`{prefix}` (permission `invites.manage`, `normal`; ordinary invites only). The admin app and the CLI both send
+`{prefix}` (permission `invites.manage`, `normal`; ordinary invites only); the money commands and the personal-account link
+(below). The admin app and the CLI both send
 `POST /api/admin/commands/<name>` with `{operationId (a UUID made when the dialog first submits, kept until a receipt is
 shown), input, reasonCategory (trial | compensation | test | other), caseRef? ([A-Za-z0-9-]{1,32})}`; the actor and role
 come from the session, never from the request.
@@ -457,15 +468,57 @@ come from the session, never from the request.
   hashes (`mail_outbox`, kind `admin_checkpoint`; a day without rows is mailed too), with the day's reconciliation. The
   checkpoint waits for every transaction that has written an audit row and not yet committed (one advisory lock, shared by
   writers and taken before a row's time is), so no row of a closed day commits behind it.
-- **Reconciliation** (with each checkpoint, and `GET /api/admin/reconciliation`): audit money events naming a ledger
-  entry that does not exist, accounts whose balance differs from their ledger, audit rows whose hash does not recompute,
-  receipts without their `ok` audit row. Manual ledger entries without an audit id are checked once the ledger has
-  `audit_id` (the money commands, B1): until then that finding is `null`.
+- **Reconciliation** (with each checkpoint, and `GET /api/admin/reconciliation`): manual ledger entries (grant, adjust,
+  reverse) after the cut-over (migration 116) that no `ok` audit row names (`ledgerWithoutAudit`: one made outside the
+  dispatcher — the old CLI's `credits:grant` until C1 — is listed), audit money events naming a ledger entry that does not
+  exist, accounts whose balance differs from their ledger, audit rows whose hash does not recompute, receipts without
+  their `ok` audit row.
 - **`security_log`**: each sign-in failure and command attempt with its code, the address and a coarse browser family
   (`chrome`, `edge`, `firefox`, `safari`, `cli`, `other`, `none`), kept 30 days (the sweep). Never an e-mail.
 - **The CLI** (`invite:create`, `invite:revoke`): signs in to `ADMIN_ORIGIN` as a named operator — e-mail, password and
   code typed and never echoed (read from stdin when it is not a terminal) — sends the command, and signs out; it needs no
   database credential. It speaks https only (plain http to this machine alone) and follows no redirect. The rest of the CLI moves in C1.
+
+**Money** (task B1, `src/admin/commands/accounts.ts`, `ceilings.ts`, `copy.ts`; `src/accounts/store.ts` `applyManualLedger`).
+Points move only through the ledger; a manual entry names the audit row of the command that made it (`audit_id`, its id
+taken before the row is written) and carries no note. Every money command is `money` (a proof for exactly it), needs the
+operator's confirmed personal-account link, and takes `{principalId, …}` of a person (an Agent: 409 `not_a_person`).
+- `account.grant` `{principalId, points}` (`points.grant`): `points` a decimal above 0 with at most 6 decimals (else 400
+  `invalid_points`); never to the operator's own linked account (403 `own_account`); charged to the role's ceiling of the
+  UTC day (409 `over_ceiling` `{left}`). The receipt's `result`: `{principalId, handle, points, balance, ledgerId, day,
+  message}` — `message` is §3's 「已发放 500 点 · @mika 现在有 1012 点 · 操作号 7f3a…」. Audit fields `{ledgerId,
+  amountMicro, balanceBeforeMicro, balanceAfterMicro, day}`.
+- `account.takeBack` `{principalId, points}` (`points.takeBack`): under the account's lock, refused beyond the
+  **unreserved** balance — the balance less what running replies and open pictures are promised of it (the pool's room for
+  a balance-only promise): 409 `over_unreserved` `{n}`. An `adjust` entry, negative.
+- `account.reverse` `{principalId, entryId}` (`points.reverse`, 撤销这笔): once per grant or take-back of the back office
+  (an audit id), for the same person (else 404 `not_found`; usage, an unaudited or a reversal entry: 409
+  `not_reversible`; again: 409 `already_reversed`). A grant's reversal takes back what is left of it within the unreserved
+  balance (the receipt names what stayed; nothing left — used or held by a running reply: 409 `grant_spent`); a take-back's gives it back whole, charged
+  to the ceiling. One `reverse` entry naming the reversed one (unique).
+- **The ceiling** (`role_day_ceilings`): one row per role and UTC day; every points-adding manual entry is charged to it in
+  the command's transaction; a reversal of a grant or a role change never refills it. Its number is set by maintenance
+  (`ceiling:set --role <role> --points <n> | --none` with the database owner credential, calling `setCeiling`, one audit row
+  `ceiling.set` printed as its witness: no role sets its own, §2d) and holds from that day on; none means the role cannot grant.
+- **The personal-account link**: `operator.linkAccount` `{principalId}` mails a one-time link (one hour, kind
+  `operator_setup`) to that person's verified address (`no_verified_address`, `already_linked`, `link_mail_not_queued`);
+  `operator.confirmLink` `{token}` — sent by the admin app's page at `/link-account?token=` in the operator's signed-in
+  browser — confirms it for that operator only (`link_invalid`). Without a confirmed link a money command is 403
+  `link_required`. Both `points.grant`, `normal`.
+- A refusal's answer is `{error, message?, …values}`: `message` is the sentence to show (§3's exact strings and the
+  others in `src/admin/copy.ts`); the audit row keeps the code alone.
+- Lock order, every command the same: the person's account, then the role's ceiling row (settlement takes the run row, then
+  the account, never the ceiling).
+
+**Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
+a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two
+slots (a third at once: 429 `rate_limited`): the pool keeps 8 connections for people. A lookup writes one audit row
+(`person.lookup`) with its count only; opening a person page one (`person.view`) with the person's id; a refusal of
+either a row with its code. The summary: `{id, handle, displayName, email, emailVerified, joinedAt, invite (hash prefix),
+tier, agents, balance, unreserved, held, free: {used, allowance}, ownAccount, grantLeft}` — the e-mail and the display
+name appear here alone. 点数流水's rows: `{id, at, points, reason, reasonCategory, caseRef, operator, reverses,
+reversedBy, reversible}`. 用量's days: `{day, runs, failed, free, balance, forgiven, memory}`. 操作记录's rows: `{id,
+at, command, outcome, operator, reasonCategory, caseRef, fields}`.
 
 ## Deployment
 
@@ -755,10 +808,20 @@ So deploy it between 00:00 and 16:00 UTC, and run `node dist/cli.js accounting:f
 deletes the per-person counters of the current accounting day and later (`memory_usage`, `free_usage`, `memory_judge_usage`; days
 before it are left alone) and that day's allowance reminders (`warn`, `empty`: one not said yet would tell a refilled owner the
 allowance is used up), so everyone starts the new day with its whole allowance, and no range counter is stricter than before. An
-interruption leaves everything as it was, and running it again is the first run; it is meant to run once (a second run also forgives
-what was spent since the first). It leaves the site's own fuses (`judge_usage`, `web_search_days`) and `errand_judge_usage` — whose
-sum is errands' share of the site's judgement budget, and what memory's share is told apart from — and the range counters, which read
+interruption leaves everything as it was, and running it again is the first run. It runs once an accounting date: its first step, in
+the same transaction, writes a mark keyed by that date (`accounting_fresh_days`, migration 117: the date, the zone it ran under, how
+many counter rows went), and a second run on that date finds it, changes nothing — so it never forgives what was spent since the
+first — and fails, saying when the first ran. It leaves the site's own fuses (`judge_usage`, `web_search_days`) and `errand_judge_usage` — whose
+sum is errands' share of the site's judgement budget, and what memory's share is told apart from; `friend_judge_usage` likewise, friend
+chats' part of it — and the range counters, which read
 settled runs.
+
+**Migration 117 (the fresh accounting day's mark: `117_accounting_fresh_days.sql`).** It adds `accounting_fresh_days` (one row a
+run of `accounting:fresh-day`, keyed by the accounting date it started afresh, with the `SITE_TIMEZONE` it ran under, how many
+counter rows went and when; above) (`tests/migration-117-accounting-fresh-days.test.ts`). A new table that only the command reads:
+it needs no stop. Its Down drops it — which dates were started afresh is lost, so the command may run again on a date it already ran
+on: `node dist/cli.js migrate:down --name 117_accounting_fresh_days --i-understand-this-deletes-data --in-production`. It must be
+undone before 116.
 
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
 operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and
@@ -785,6 +848,19 @@ and the checkpoint mails first, then force it with `PGOPTIONS='-c app.admin_audi
 checkpoint, receipt and security-log row is then gone for good:
 `node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
 before 091.
+
+**Migration 115 (the back office's money: `115_admin_money.sql`).** It adds `operator_sessions.proof_hash`: a factor proof
+names the one command it is for (whole with `proof_operation_id`, or both absent; a proof pending at the deploy is
+forgotten and made again). Its Down drops the column — proofs not yet used are forgotten; no person's row changes
+(`tests/migration-115-admin-money.test.ts`). It must be undone before 114.
+
+**Migration 116 (the back office's ledger: `116_admin_ledger.sql`).** The ledger's part of the design's "migration N+1":
+`balance_ledger.audit_id` (a manual entry's audit row; no foreign key — the reconciliation checks the pair) and `reverses_id` (unique: 撤销这笔 once), the
+reason `reverse`; `admin_ledger_cutover` (the last entry before it: where the reconciliation starts looking);
+`operator_link_requests` (pending personal-account links); and a GIN index on `admin_audit.target_ids` (the person page's
+操作记录). Its Down turns every reversal entry into an `adjust` of the same amount — no balance changes; which entry it
+reversed stays in its audit row — and drops the rest (`tests/migration-116-admin-ledger.test.ts`). It must be undone
+before 115.
 
 **Migration 097 (a person card has one life: `097_person_card_one_life.sql`; docs/design/2026-12-08-person-card-one-life.md
 §8).** It comes after 093–096 of the lanes that merge before it. **Deploy it with the instance and its workers stopped**: it
@@ -903,6 +979,11 @@ request comes from the proxy, so tell the service where the real address is:
 Never set either unless the service is reachable only through that proxy. Better Auth itself reads and
 stores no client address (`disableIpTracking`).
 
+Every limit counted per client address counts an IPv6 client by its /64 (`addressKey` in `src/limits.ts`;
+`2001:db8:1:2::/64`): whoever holds a /64 can use any of its addresses, so each address alone would be a
+budget of its own. An IPv4 client written as IPv6 (`::ffff:192.0.2.1`) counts as its IPv4 address. The log
+shows the full address.
+
 **Logs.** JSON lines at info level on stdout (none under test unless a test passes `logStream`); Better Auth's
 own errors go to the same log. A request is logged as method, path, host and address: the query string is
 replaced by `?[redacted]` (it carries WebSocket tickets, e-mail verification tokens and search terms), and
@@ -972,7 +1053,8 @@ too — and holds the reply worker's loop until the truncate has ended; the hub'
 - **HEAD.** Every `GET` route also answers `HEAD` with the same status and headers and no body (Fastify
   runs the `GET` handler). `HEAD /api/attachments/:id` and `HEAD /api/principals/:id/avatar` are their own routes (below): they do not read the whole file.
 - **Order of checks.** Cross-site `Origin` (403) → shape of path, query and body (400) → session (401) → the terms accepted (403 `terms_required`) →
-  rate limit (429) → the route's own rules. Registration counts its rate limit before checking the shape,
+  rate limit (429) → the route's own rules. The ceiling per client address over every route (Rate limits) is counted right
+  after the cross-site check, before the shape. Registration counts its rate limit before checking the shape,
   and so do the sign-in, reset-request and verification-link limiters in front of Better Auth. While `SOCIAL.enabled` is off,
   `GET /api/principals/search` and `GET /api/principals/agent-card/:id` check the session and then answer 404, before the shape.
 
@@ -1003,7 +1085,7 @@ Every error body is `{"error": "<snake_case_code>"}`, sometimes with details nex
 | 409 | `model_gone` | Retrying while the Agent's model is not there to call (its `modelUsable` is false); also a run's error (Run): its model was not there to call, so no call was made |
 | 409 | `model_refused` | Retrying a reply whose model the provider refused on the interface it was called through, while the Agent's model is still called the same way (Run); also a run's error, and 502 from `POST /api/agents/draft-persona`: the provider does not serve that model on that interface (Calling a model, Failures) |
 | 409 | `route_change` | A provider edit or refresh that would change where a live Agent's next turn goes, sent without `"confirm": true`; `changes` lists them (Model providers). Nothing was written |
-| 409 | `listing_stale` | Applying a provider's model list with a `listingRev` that is not the stored one, or one read at addresses the provider no longer has; also a list or refresh that an address edit overtook. List again (Model providers) |
+| 409 | `listing_stale` | Applying a provider's model list with a `listingRev` that is not the stored one, or one read at addresses the provider no longer has; also a list or refresh that an address edit, or the key saved again, overtook. List again (Model providers) |
 | 409 | `stale_proposal` | Confirming or discarding a persona proposal that can no longer be acted on: confirmed already, discarded (confirming), superseded by a newer one, or made against a persona that has changed since (see Persona proposals) |
 | 409 | `provider_in_use` | Deleting a provider that Agents still use; `agents: [{"id", "name"}]` names them |
 | 409 | `proactive_unavailable` | Turning an Agent's `proactive` on (`"proactive": true` on `POST /api/agents` or `PATCH /api/agents/:id`) while the site has no judgement model (`JUDGE` unset; `GET /api/models` says `proactiveAvailable: false`). Nothing is changed. Turning it off, and every other field, are never refused for this |
@@ -1028,14 +1110,17 @@ file's label and its whole caption must fit, or the run ends `context_too_small`
 
 All limits are per minute unless stated, multiplied by `RATE_LIMIT_SCALE`, counted in fixed windows that
 start with the first request, and count every request that reaches them (see Order of checks), including
-ones the route then refuses. Over a limit: 429 `rate_limited`. Only
+ones the route then refuses. Over a limit: 429 `rate_limited` — but a page navigation (`Sec-Fetch-Mode: navigate`, or a GET
+whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the same 429 as a small HTML page with one line,
+「访问太频繁了，请等一分钟再刷新。」, never the raw JSON. Only
 `POST /api/register` sends `x-ratelimit-limit` / `x-ratelimit-remaining` / `x-ratelimit-reset` headers and
 `retry-after` on its 429; elsewhere wait for the window (a minute; uploads an hour) to pass.
 
 | What | Limit | Counted per |
 |---|---|---|
+| Every route together, but `GET /api/ws`, the connector's socket, `POST /api/conversations/:id/attachments`, the web client's files, and the routes below counted per client address instead (registration, the pairing routes, the push avatar link) | 1 200 (`GLOBAL_PER_ADDRESS_PER_MINUTE`, `src/app.ts`: ten times the largest budget of one person, so several people behind one address are never held; it keeps one client looping on a cheap route such as `GET /api/health` from holding the database pool). Counted first, before the shape, the session and the route's own limits (an onRequest hook) | client address (an IPv6 client's /64) |
 | `POST /api/register` | 10 | client address |
-| `POST /api/auth/sign-in/email` | 10 per client address + e-mail, and 60 per client address | address (+ e-mail, trimmed and lower-cased) |
+| `POST /api/auth/sign-in/email` | 10 per client address + e-mail, and 60 per client address; and 10 failed attempts (401) per e-mail in 10 minutes from any address (429 `sign_in_locked` `{"availableAt"}`; see the route) | address (+ e-mail, trimmed and lower-cased); e-mail |
 | `POST /api/auth/request-password-reset` | 10 per client address + e-mail, and 60 per client address (counters of its own) | address (+ e-mail) |
 | `GET /api/auth/verify-email` | 10 per client address + the e-mail the link names, and 60 per client address (counters of its own) | address (+ e-mail) |
 | `GET /api/principals/lookup` + `GET /api/principals/search` with `exact=1` | 30 together | principal |
@@ -1053,6 +1138,7 @@ ones the route then refuses. Over a limit: 429 `rate_limited`. Only
 | `POST /api/conversations` | 10 | principal |
 | `PATCH /api/conversations/:id`, `POST /api/conversations/:id/members`, `DELETE /api/conversations/:id/members/:principalId`, `PUT`, `DELETE /api/conversations/:id/avatar` | 20 together | principal |
 | `POST /api/conversations/:id/messages` + `POST /api/conversations/:id/albums` | 120 together (an album is one send, whatever its number of files) | principal |
+| `GET /api/conversations/:id/messages` (the message list) | 120 (a budget of its own) | principal |
 | Replies started (each message that queues a reply of one of your Agents — yours, or anyone's or an Agent's in a group the Agent is in —, each call that waits for one of your Agents' replies under way, and `POST …/runs/retry`) | Counted for you in two lanes, under your account's lock (so exactly, also for messages to two of your Agents at the same moment) and not scaled by `RATE_LIMIT_SCALE`: 20 for the replies you called for yourself — your own lane: your messages to your Agents, in their conversations and in groups, your Agents' calls on each other that you are behind, retries (`AGENT_RUNS_PER_MINUTE`) — and 20 together for every reply someone else called for on your Agents (`AGENT_OTHERS_RUNS_PER_MINUTE`), so that others' mentions cannot use up your own minute. Each lane counts the replies started in the last minute (the stored runs); the others' lane also counts the calls of someone else's that wait for one of your Agents' replies under way, each as it was accepted (`deferred_calls.accepted_at`: a call is met by the minute as it is made, never later). A run is `own` when you called for it — yourself, or through an Agent's message you are behind — else `others` (a third lane, `proactive`, is for replies nobody called for — an Agent answering in a group unasked — and counts with `others` toward `AGENT_OTHERS_RUNS_PER_MINUTE`), and keeps its lane and its caller for ever (Agents and runs, One identity per reply). An Agent's message is the call of whoever called for the reply that posted it, unless that reply was its owner's own: then its owner's (Agents and runs, In a group); so a member's call that one of your Agents relays to another of yours is the member's, not yours. Neither lane nor caller is ever on the wire. Over the count of your own lane a message of yours starts no reply: the message is still sent, and a `failed` run with error `rate_limited` (retryable) is recorded instead, so you see it (`run` push, `GET …/run`, in a group `GET …/runs`) and can retry — it started nothing and is not counted; in a group one such run per Agent stands for every one of your mentions over the limit while it is the Agent's latest there and you have not dismissed it; a retry over it is 429. Your own call that waits for a reply under way is not held to your minute (it starts nothing now; the waiting calls are bounded, 8 per Agent and conversation). Someone else's call over the others' count starts nothing either — it is not queued, folded or left waiting — and no run records it: the one person it is for reads a line on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`), the one outward result — you see nothing of it, nor do the other members. A reply queued later for calls that waited is not met by any minute again: each call was, as it was made. A reply that ended `model_gone` called nothing and is not counted either; and someone else's call on an Agent of yours whose model is not there to call (`modelUsable` false) starts no reply at all: a `failed` run with error `model_gone` is recorded at once (the group shows its one 暂时无法回复 line), not counted toward your minute — so such calls cannot crowd out calls on your other Agents — and counted toward the caller's own (below) | owner |
 | Calls on other people's Agents (a mention in a group that would start a reply of an Agent whose owner is someone else, made by a person or by an Agent's message they are behind: their own Agent's, or one relaying their call) | 5 together per person (`AGENT_CALLER_RUNS_PER_MINUTE`), counted under the caller's account lock, so exactly, and not scaled by `RATE_LIMIT_SCALE`: the replies they called for started in the last minute, and their calls that wait for a reply under way, each as it was accepted; calls on the caller's own Agents never count. It is met by EVERY such call as it is made — one that would start a reply, one that would be folded into a reply not begun yet (which is not counted), and one that would wait. Over it the mention starts nothing — no run, no `rate_limited` run, no notice to the group or to the Agent's owner (the message is sent as any), only one log line (Metrics in the log) and a line for the person the call is for on their copy of the message (`refused`, reason `too_often`: Messages, `WireMessage`): the sender of a person's message, or the person behind an Agent's relay (on the Agent's message; a relay nobody is behind records nothing). It is checked after the owner's number for others' use (Agents and runs, The owner's number for others' use) and before the owner's replies a minute | caller |
 | `GET /api/agents`, `GET /api/agents/:id`, `GET /api/providers`, `GET /api/conversations/:id/run`, `GET /api/conversations/:id/runs` | 120 together | principal |
@@ -1165,7 +1251,8 @@ free-plus-balance figure (`via.points`, Wire shapes).
   are not listed. What web searches were charged is never in a model's `points`:
 - `recentPictures` (present only when pictures were drawn in these days; Agents and runs, Pictures in chat): per Agent, how many
   pictures and what they were charged (the allowance and the balance) — a line of its own: a picture is no usage record, so it
-  is in no model's `points`. Read only while `IMAGES.enabled`.
+  is in no model's `points`. Read whatever `IMAGES.enabled` says now (a picture charged before the switch went off is still the
+  owner's spending); none on a schema without the table.
 - `recentWeb` (present only when replies of these days searched the web; Agents and runs, Web search): per Agent, its
   replies' `searches` and what they were charged for them (`points`: a record's `web_micro` is its searches' charge —
   their actual by the pool's rule, their price by the old one — always covered by what was held for them, so each record
@@ -1173,7 +1260,8 @@ free-plus-balance figure (`via.points`, Wire shapes).
   the client shows each as its own line 联网搜索. Largest first.
 - `recentDebt` (present only when one is above 0; wallet v3, review M7): what of the same days took the balance down
   beyond what was reserved for it — `overruns`, what paid replies used past what was reserved for them (each its own
-  debt, `usage_records.debt_micro`), and `adjustments`, what the operator took back — so a minus on the balance can be
+  debt, `usage_records.debt_micro`), and `adjustments`, what the operator took back (a take-back, or 撤销这笔 of a grant: ledger reasons `adjust` and
+  `reverse`, below 0) — so a minus on the balance can be
   explained, also one a free-tier reply's charge landed on (Metering, The pool). A deploy's overlap, the third cause,
   leaves no mark of its own. The client does not show it yet.
 - Limit: 60 per minute.
@@ -1426,7 +1514,8 @@ save the Agent to keep it.
   left out), with `"对主人的称呼"` after them only when you gave `ownerAppellation` (not `null`). The `model` only chooses who writes
   the draft: it is never in the data. Reasoning `none`; the model's output limit.
 - Refused before any call, with nothing recorded: 400 for the model; 402 `no_quota` when nothing is left (as a reply;
-  a draft never waits for your replies' holds: Metering, Money that does not block; its settlement may write a reminder
+  a draft never waits for your replies' holds — where a reply would wait it is 503 `busy` at once: Metering, Money that does
+  not block; its settlement may write a reminder
   about your money: Metering, Reminders); 400
   `context_too_small` when the model's context, less its output limit and the instruction, cannot hold the data; 429
   `rate_limited` when you already have `AGENT_MAX_CONCURRENT_RUNS` (4) model calls running (replies, drafts and memory
@@ -1571,7 +1660,8 @@ one-to-one chat with it, and in a group when it answers at least one person's ca
 queued on a person's message alone). Never a greeting, a hello, a confirmation's reply or a told reply (`告诉他们`), no errand
 run (opening, step, Y's answer, extension, interim, final or late report, Y's end report — to an Agent or to a person), no
 Agent↔Agent chat, no group reply only Agents called, and nothing anyone is shown of another Agent: a roster carries names and
-intros only. Elsewhere than its owner's own conversation a `private` look is never told. The passage is a paragraph right
+intros only. Elsewhere than its owner's own conversation a `private` look is never told, nor is any look while a person reading the
+conversation (a current member) may not see it — a group member blocked either way reads the reply too. The passage is a paragraph right
 after the persona: `LOOK_BEFORE`, the description, `LOOK_AFTER` (or `LOOK_NO_TEXT` alone while there is a picture and no
 text). The chat model never receives the picture. With no look, and in every run it is not told to, the system text is
 byte-identical to what it was. Cost, honestly (the service's estimate, one token per CJK character and per 3 Latin
@@ -1582,8 +1672,9 @@ the persona does.
 
 #### `PUT /api/agents/:id/look`
 
-*Session: required.* The raw picture as the body (any `image/*` or `application/octet-stream` Content-Type; the declared
-type is ignored), at most 8 MB. Counts against the avatar budget (10 a minute) and the 30 Agent writes. → 200 `{"look":
+*Session: required.* The raw picture as the body (any `image/*` or `application/octet-stream` Content-Type, with or without
+parameters; the declared type is ignored), at most 8 MB; an animated PNG or GIF is stored as its first frame. Counts against the
+avatar budget (10 a minute) and the 30 Agent writes, before the body is read (a 429 does not wait for it). → 200 `{"look":
 Look}` (the Agent's `look`: the next revision, `shown` — `private` while an operator's hold stands —, no description);
 400 `invalid_request` unless the bytes are a PNG, JPEG, WebP or GIF that decodes; 400 `image_too_large` over 40
 megapixels; 413 over 8 MB; 415 for another Content-Type; 409 `agent_deleted`; 404 `not_found` unless yours. The previous
@@ -1594,11 +1685,13 @@ when the site has no vision model to call).
 
 #### `POST /api/agents/:id/look/draft`
 
-*Session: required.* Body: none. 看图重写: one call of the writer for the current picture, under its daily budget; the
-draft is returned and nothing is stored (the owner saves it with `PATCH /api/agents/:id` `lookDescription`). 5 a minute,
-and the 30 Agent writes. → 200 `{"description": string}`; 409 `look_draft_unavailable` with `reason`: `no_look` (no
-picture), `no_model` (no vision model to call), `no_budget` (the day's budget is spent, yours or the site's); 502
-`look_draft_failed` (the call gave nothing usable); 409 `agent_deleted`; 404 `not_found` unless yours.
+*Session: required.* Body: none. `?rev=N`, optional: the revision on your screen. 看图重写: one call of the writer for the
+current picture, under its daily budget; the draft is returned and nothing is stored (the owner saves it with `PATCH
+/api/agents/:id` `lookDescription`). 5 a minute, and the 30 Agent writes. → 200 `{"description": string, "revision": number}`
+(the revision described); 409 `look_changed` when `rev` names another revision than the current picture (replaced since, in
+another tab: no call, nothing spent); 409 `look_draft_unavailable` with `reason`: `no_look` (no picture), `no_model` (no vision
+model to call), `no_budget` (the day's budget is spent, yours or the site's); 502 `look_draft_failed` (the call gave nothing
+usable); 400 `invalid_request` for a `rev` that is no positive whole number; 409 `agent_deleted`; 404 `not_found` unless yours.
 
 #### `DELETE /api/agents/:id/look`
 
@@ -1618,7 +1711,8 @@ shares a conversation with the Agent now or to whom it is discoverable, with no 
 current one (replaced, removed, hidden), an Agent without a look, a look you may not see (a `private` one, a disabled Agent's, a
 blocked side's), no such Agent. One open report per reporter, Agent and revision: reporting the same revision again while the first
 waits for the operator adds no row and answers with that report's `id` (its note stays the first one); a new revision is a new
-report. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`; 400 `invalid_request` for a malformed body. Counter `look_reported`
+report. A report made while a takedown, replacement or removal of that look is under way waits for it, and is then 404 when the
+revision is gone. Limit: five a minute. → 201 `{"id"}`; 404 `not_found`; 400 `invalid_request` for a malformed body. Counter `look_reported`
 (never the note). The row is in `look_reports`.
 
 The operator works on the command line (it reads the database directly, as `reports:list` does):
@@ -1626,7 +1720,7 @@ The operator works on the command line (it reads the database directly, as `repo
   look's revision and state now, the reporter's id prefix, the reported picture's file (its `full` key, while it is still the current
   picture; `-` once it is not), the outcome (`open`, `hidden`, `superseded`) and, last, the reporter's note as one quoted field. The
   note and the file are for the operator's eyes; no conversation is shown, and no log line carries either.
-- `look:list --held`: the Agents held by a takedown, with the look's revision and state.
+- `look:list --held`: the Agents held by a takedown, with the look's revision and state (a deleted Agent is not listed).
 - `look:save <report id prefix> <dir>`: writes the reported picture (`full`, WebP) to `<dir>/look-<report>-r<revision>.webp`, never
   over a file already there; refused once that revision is no longer the current picture (there is nothing of it left).
 - `look:save --held <full handle> <dir>`: writes the held Agent's current `private` picture (`full`, WebP) — what `look:release` would
@@ -1637,15 +1731,20 @@ The operator works on the command line (it reads the database directly, as `repo
   revision moves on with no picture, and the Agent is **held**: its later uploads are `private` (its owner alone sees them; the owner's
   `look.held` is true) until released; every open report of that revision is closed `hidden`. No longer the current picture (the owner
   replaced or removed it since): nothing changes and nothing is held — a replacement survives — and the open reports of that revision
-  are closed `superseded`.
-- `look:release <full handle>`: lifts the hold; a `private` picture uploaded meanwhile is shown now.
+  are closed `superseded`. Two takedowns of one revision at once: one hides it, the other finds its report closed.
+- `look:release <full handle> <revision>`: lifts the hold; a `private` picture uploaded meanwhile is shown now. `<revision>` is the
+  look's revision you reviewed (`look:list --held`, `look:save --held`): when another one is current now (uploaded since), it is
+  refused, names the current one, and nothing changes — a picture is never shown unseen.
 
 The command line is another process, so the service hears of a takedown or a release through the database (`pg_notify` on
 `agent_look_changed`, sent in the change's transaction; the service listens on one connection of its own and listens again 5 seconds
-after losing it) and pushes as for the owner's own changes: `agent` to the owner's tabs, and `principal` with the revision each one
+after losing it; each wait on that connection — connecting, its LISTEN, its end at shutdown — lasts at most `DB_ACQUIRE_TIMEOUT_MS`,
+after which it is closed) and pushes as for the owner's own changes: `agent` to the owner's tabs, and `principal` with the revision each one
 may see now to whoever knows the Agent and whose view changed (0 after a takedown: an open viewer closes). The signal carries the
-Agent's id and the look's state and revision before the change (what each one could see then), nothing else. A change made while the service was not listening
-is learnt at the next sync.
+Agent's id and the look's state and revision before the change (what each one could see then), nothing else; `<id>:access`
+(`signalLookAccess`) says who may see it changed with the look as it was, and whoever was served it while connected is told the
+revision they may see now. A change made while the service was not listening is made up for once it listens again: whoever was
+served a look while connected is told the revision they may see now (0: an open viewer closes); everyone else learns it at the next sync.
 
 #### `HEAD /api/agents/:id/look/:size`
 
@@ -1657,7 +1756,8 @@ is learnt at the next sync.
 `?rev=N` the revision you were told (`lookRevision`). → 200 the file, `image/webp`, `Cache-Control: private, no-store`,
 `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`. 404 `not_found` for
 everything else alike: another revision (a replaced or removed picture is never served again), no `rev`, a size that is
-neither, an Agent without a look, a look you may not see.
+neither, an Agent without a look, a look you may not see. The rule is asked again once the file is read, before it is sent: a
+block, a replacement or a removal that lands meanwhile leaves nothing sent (404).
 
 ### Persona proposals
 
@@ -1682,9 +1782,10 @@ charged as a further call of the same reply), its words put before the card — 
 Only an ordinary reply of yours in the Agent's own conversation may carry a card (`src/agents/persona.ts` `mayPropose`, one
 check for the prompt, the re-ask and the post): never a greeting (the set-up greeting asks its first question), a
 confirmation's reply or a run of an errand; their text gets no proposal rules and any block in it is dropped. A greeting or
-a confirmation's reply that delivers no message (say, a reasoning model that spent its output thinking) charges nothing:
-its usage is recorded, the whole cost forgiven. What a greeting said is shown to later calls of the first topic, after the
-turn it answered.
+a confirmation's reply of which nothing reached you — no message, nothing streamed (no text, no thinking), and not ended by
+you — charges nothing (say, a call that failed after its upstream reported usage, or a model that returned nothing): its
+usage is recorded, the whole cost forgiven. What streamed you saw live, and a pause, a delete or a stop is yours: those
+settle as any reply. What a greeting said is shown to later calls of the first topic, after the turn it answered.
 
 **The block.** An Agent's reply proposes when its text (as stored: message-text rules, trimmed) holds exactly
 
@@ -2125,7 +2226,8 @@ the refusal on the connection until a result. Closed 4401 (not this connection a
 The run tools of ONE external run (`src/mcp/server.ts`): JSON-RPC 2.0 over HTTP, `Authorization: Bearer hyr_…` — the run's token,
 issued with its offer, good while that offer's run is running and no later than its deadline (else 401 `stale`). `tools/list` and
 `tools/call`: `read_more` (an earlier page of the conversation as the run may read it), `read_attachment` (a file the envelope named,
-by its ref) and, where the run may ask another Agent, `ask_agent`. 60 calls a minute per token (429 `rate_limited`); a run's own
+by its ref) and, where the run may ask another Agent, `ask_agent`. 60 calls a minute per token that passed its fence (429
+`rate_limited`); every request, a refused token's too, counts toward the site's ceiling per client address (Rate limits); a run's own
 allowance of files and characters is its ledger's. Nothing of a call's content is logged.
 
 #### `GET /api/mcp/run`
@@ -2146,7 +2248,12 @@ an Agent's `sharedNotes` is off), the Agent's own notes, and what the Agent hear
 weight each, kept with the group and the speaker; the speaker's name counts toward the room as well as the text). A note is in the **vault** unless it was sorted out of it, and
 a group never gets a vault note: in the owner's own conversation with the Agent every note is shown; in a group, the
 notes of either kind that are not in the vault, those that were learned in that very group, and that group's hearsay,
-nothing else (`src/memory/store.ts` `notesFor`, the one place that decides). With `memory` off nothing is shown and
+nothing else (`src/memory/store.ts` `notesFor`, the one place that decides). A group reply keeps to its asker's line
+(`askerLine`: the product rule of 2026-11-20 that a reply shows nothing said at or before it) in its notes too: only the hearsay
+written from a message after the line (the entry's speaker and `said_at` name that message). A note learned in that group is shown
+from the vault only to an asker seated at or before the Agent's current joining (an owner who joined with the Agent sees no
+difference), and only one made in that stay that is not an owner-confirmed hearsay; to an asker who joined after the Agent, no vault
+note at all, since a note does not record when there its words were said (security review S3-1, fix round B1). With `memory` off nothing is shown and
 nothing is learned. **Turning it off** (`PATCH /api/agents/:id` `"memory": false`) discards, in the same transaction, the Agent's cards
 that wait for a decision (as deleting it does) and its flags not yet acted on (hearsay, the owner's own remarks in a group), and puts
 every review position of the Agent — its own conversation, every conversation it is a member of, any it was reviewed in — and where
@@ -2466,8 +2573,10 @@ owner's own provider key admitted today (a reply and its automatic retries are o
 never charged, so that an Agent on the owner's own key is not unlimited. What running replies hold does not count. The owner has one
 number N: 300 points a site day (midnight in `SITE_TIMEZONE`; `OTHERS.pointsPerDay`) unless they set another (`PUT
 /api/me/others-limits`). A reply for others is admitted while others' use today is below N (`othersAdmissible`, under the owner's
-account lock); nothing is reserved against N, so the replies admitted last may carry the day past it by what they cost (each is held on
-the wallet for what it may cost, as the owner's own is). Triggers ask the same measure before queueing a run (`othersReached`, the early
+account lock) and, with the owner's other replies for others in flight, while others' use plus what those hold on the wallet is below N
+too; otherwise it waits behind them (held back, as a reply waits for the wallet: queued again, decided once one of them has settled —
+`othersAdmission`), so only the reply admitted last may carry the day past N, by what it costs (each is held on the wallet for what it may
+cost, as the owner's own is; an external Agent's run holds nothing there). Triggers ask the same measure before queueing a run (`othersReached`, the early
 check, without the lock); admission decides for good; and a web search of a reply others caused is refused (`lane_budget`) once the
 measure has reached N — the reply goes on without it. Raising N above today's use answers calls again at once; lowering it to today's
 use or below refuses at once. The owner's own calls, in groups and in the Agent's own conversation, never count and are never refused.
@@ -2771,7 +2880,8 @@ conversation after the message it was answering, no button (nothing to answer: i
 model and interface each time it is turned off there; not made when its owner or the Agent is no longer a member there (the model is marked
 all the same). `allowance` — a reminder about your money (Metering, Reminders): in the replying Agent's own conversation
 (after a persona draft, or a reply whose Agent was deleted, the conversation of the Agent you used last), no button, once
-per threshold and site day (`余额用完了。` once each time the balance falls to zero or below).
+per threshold and site day (`余额用完了。` once each time the balance falls to zero or below); the used-up one's `detail` is
+`{"resetsAt"}`, the instant the allowance comes back, for the client to say in its own clock.
 
 #### `GET /api/conversations/:id/whispers`
 
@@ -2880,7 +2990,8 @@ whether that address is its own (`override`).
   service stores `false` there (`markToolsOff`), on that model and interface only, unless `false` is there already. It
   tells you once with a whisper in that reply's conversation (Whispers: kind `tools_off`, the text
   `这个模型不支持查东西，已改为普通聊天。可以在模型设置里重新打开再试。`, no button) — only when you said nothing of
-  `tools`, since only then does what replies are offered change. After a reply through an interface in which the model
+  `tools` and the model goes through that interface now, since only then does what replies are offered change (a reply begun
+  before a route switch that finds it out late is learned on its interface, and nobody is told). After a reply through an interface in which the model
   made a tool call that ran, the service stores `true` there (`markToolsOn`) — only when neither you nor what was learned
   there says anything; never for a site model, and nobody is told. The interface written is the one the reply was
   resolved to when it began, even if an edit has moved the model since.
@@ -3171,8 +3282,8 @@ selected are added; Listings and sync). `source`: `upstream` when an address's o
 named any), else `sibling` when a sibling listing did, else `catalogue`. When no address gave anything, the answer is the
 first such address's failure, exactly as the test answers it, `detail` included: `{"ok": false, "error",
 "upstreamStatus"?, "detail"?}`, with the code refresh would answer; nothing is stored. A saved key that cannot be opened
-is `{"ok": false, "error": "provider_rejected"}`. 409 `listing_stale` when an edit changed the provider's addresses while
-they were read.
+is `{"ok": false, "error": "provider_rejected"}`. 409 `listing_stale` when an edit changed the provider's addresses, or its key
+was saved again, while they were read.
 
 **Where one address's list comes from, in order** (`createProviderProbe`, `src/providers/probe.ts`; the answer's `source`
 says which). Steps 2 and 3 are only for the OpenAI form (an address with OpenAI Chat or Responses); an address with only
@@ -3285,8 +3396,8 @@ failure; it counts as an address that gave no list, so the sources it gave befor
 not hide another address's list. When no address listed: the first
 failing address's failure — 502 `provider_rejected` or `provider_unavailable`, 400 `address_not_allowed` — or, when none
 failed, `{"listed": [], "provider"}` with nothing stored; then nothing changes. 409 `route_change` (Destination changes
-are confirmed: unless `"confirm": true`) and 409 `listing_stale` (an edit changed the addresses meanwhile) change
-nothing either.
+are confirmed: unless `"confirm": true`) and 409 `listing_stale` (an edit changed the addresses, or the key was saved again,
+meanwhile) change nothing either.
 
 ### Calling a model
 
@@ -3587,7 +3698,7 @@ reader who did not register not to click the link and to ignore the mail (someon
 their address), the reset mail to ignore it if it was not the reader's own doing. A third kind,
 `registration_attempt`, is described under `POST /api/register`.
 
-**Mail delivery** (`src/auth/mail-sender.ts`, `src/auth/mailer.ts`; migration `050_mail_delivery.sql`; `tests/mail-send.test.ts`, `tests/config-mail.test.ts`). `mail_outbox` stays the source of truth: a mail is a row first (written in the transaction of the work that causes it, as ever), with `deliver` (the row is to be sent: `MAIL_MODE` was `resend` when it was queued and its address was not over the cap), `status` `queued` | `sent` | `failed` | `expired` | `capped`, `attempts`, `next_attempt_at`, `expires_at`, `sent_at`, `last_error` (a short code such as `http_500`, `network`, `timeout`, `expired`, `capped` — never the provider's words or the address) and `provider_id`. In `outbox` mode nothing more happens: rows have `deliver` false and stay `queued` (there that word means nothing; `inbox:list` shows them as ever), and rows written in `outbox` mode are never sent after a later switch to `resend`. In `resend` mode an in-process sender looks every 3 seconds for due rows with `deliver`, claims them one at a time (`for update skip locked`, adding the try and leasing the row for a minute, so two passes or a process that dies mid-call never send one twice), and calls `POST https://api.resend.com/emails` with `Authorization: Bearer <RESEND_API_KEY>`, `Idempotency-Key: mail-<row id>-<first 16 hex of sha256(address, subject, text)>` (the key follows the content, so a database wiped and a row id reused cannot collide with an older mail at the provider, which keeps keys 24 hours) and the JSON `{from, to:[address], subject, text, html?, reply_to?}` (https://resend.com/docs/api-reference/emails/send-email). 2xx: `sent`, with the provider's id. Network error, timeout, 409 `concurrent_idempotent_requests`, 429, 5xx, (a retry is never set later than the mail's `expires_at`, so a row is closed on time): tried again after 1, 4 and 10 minutes, then every 15 minutes, until the mail's `expires_at` (set at queue time from the routes' own link lifetimes: a reset 1 hour, a verification 24 hours, a registration notice 24 hours); the tries stay counted in `attempts`. Any other answer (other 4xx, 409 `invalid_idempotent_request`) fails the mail at once. **401/403** (a refused or restricted key, an unverified sending domain) is not a failure of the mail: it puts the whole sender in a pause — one error log line (code only), no further calls, rows stay `queued` and still expire — with one probe every 5 minutes with the oldest due row; the first success ends the pause (one info line). `mail:status` shows it as a warning line while queued rows wait on such an answer. A row never goes out after `expires_at`: it ends `expired`. A call in flight when the service stops is abandoned and its row is tried again after the lease. **Per-address cap** (counted case-insensitively; the count and the insert run in one transaction under an advisory lock on the address and kind, so a burst of simultaneous requests cannot all find room; note that anyone can use the cap to hold back the mails of an address they do not own, with the same answer for everyone): `MAIL_PER_ADDRESS_HOUR` (default 5) mails of one kind to one address in an hour are delivered, whichever IPs ask; over it a row is still written by the same statements, with status `capped` (its own column in `mail:status`, not counted as failed) and not sent, and the route answers as for any other request (no difference for the caller, with the account known or not). Requests never wait for delivery and answer the same whatever the provider does. `npm run mail:status` prints, per day of the last 7, the queued, sent, failed, expired, capped and retry numbers, from the outbox itself (no counter table). Each mail also carries an HTML version (`html` beside `text` in the call; the idempotency key is unchanged).
+**Mail delivery** (`src/auth/mail-sender.ts`, `src/auth/mailer.ts`; migration `050_mail_delivery.sql`; `tests/mail-send.test.ts`, `tests/config-mail.test.ts`). `mail_outbox` stays the source of truth: a mail is a row first (written in the transaction of the work that causes it, as ever), with `deliver` (the row is to be sent: `MAIL_MODE` was `resend` when it was queued and its address was not over the cap), `status` `queued` | `sent` | `failed` | `expired` | `capped`, `attempts`, `next_attempt_at`, `expires_at`, `sent_at`, `last_error` (a short code such as `http_500`, `network`, `timeout`, `expired`, `capped` — never the provider's words or the address) and `provider_id`. In `outbox` mode nothing more happens: rows have `deliver` false and stay `queued` (there that word means nothing; `inbox:list` shows them as ever), and rows written in `outbox` mode are never sent after a later switch to `resend`. In `resend` mode an in-process sender looks every 3 seconds for due rows with `deliver`, claims them one at a time (`for update skip locked`, adding the try and leasing the row for a minute, so two passes or a process that dies mid-call never send one twice), and calls `POST https://api.resend.com/emails` with `Authorization: Bearer <RESEND_API_KEY>`, `Idempotency-Key: mail-<row id>-<first 16 hex of sha256(address, subject, text)>` (the key follows the content, so a database wiped and a row id reused cannot collide with an older mail at the provider, which keeps keys 24 hours) and the JSON `{from, to:[address], subject, text, html?, reply_to?}` (https://resend.com/docs/api-reference/emails/send-email). 2xx: `sent`, with the provider's id. Network error, timeout, 409 `concurrent_idempotent_requests`, 429, 5xx, (a retry is never set later than the mail's `expires_at`, so a row is closed on time): tried again after 1, 4 and 10 minutes, then every 15 minutes, until the mail's `expires_at` (set at queue time from the routes' own link lifetimes: a reset 1 hour, a verification 24 hours, a registration notice 24 hours); the tries stay counted in `attempts`. Any other answer (other 4xx, 409 `invalid_idempotent_request`) fails the mail at once. **401/403** (a refused or restricted key, an unverified sending domain) is not a failure of the mail: it puts the whole sender in a pause — one error log line (code only), no further calls, rows stay `queued` and still expire — with one probe every 5 minutes with the oldest due row; the first success ends the pause (one info line). `mail:status` shows it as a warning line while queued rows wait on such an answer. A row never goes out after `expires_at`: it ends `expired`. A call in flight when the service stops is abandoned and its row is tried again after the lease. **Per-address cap** (counted case-insensitively; the count and the insert run in one transaction under an advisory lock on the address and kind, so a burst of simultaneous requests cannot all find room; note that anyone can use the cap to hold back the mails of an address they do not own, with the same answer for everyone): `MAIL_PER_ADDRESS_HOUR` (default 5) mails of one kind to one address in an hour are delivered, whichever IPs ask; over it nothing is written (no row: a flood of requests for one address fills no table and keeps no copy of the address and its link; the rows that reached the cap are still within the hour, so it holds, and once the oldest is an hour old one more mail goes), one warn line `{"metric": "mail_capped", "kind"}` is logged (never the address), and the route answers as for any other request (no difference for the caller, with the account known or not). Rows with status `capped` are only those written before 2026-12-08. Requests never wait for delivery and answer the same whatever the provider does. `npm run mail:status` prints, per day of the last 7, the queued, sent, failed, expired, capped (rows from before 2026-12-08 only) and retry numbers, from the outbox itself (no counter table). **Retention** (`sweepMail`, on the changes' sweep, `src/app.ts` `changeSweep`; `tests/mail-retention.test.ts`): a row queued 30 days ago (`MAIL_KEEP_DAYS`; the privacy policy states no period) is deleted, whatever became of it, unless it is still to be delivered (queued, `deliver`, before its `expires_at`); so are Better Auth's `verification` rows past their `expiresAt` (reset links, refused by then anyway). At most 20 batches of 500 rows of each a run; the counts are logged (`mail_rows_removed`), nothing else. Each mail also carries an HTML version (`html` beside `text` in the call; the idempotency key is unchanged).
 
 Sessions last 90 days from their last use (`SESSION_LIFETIME_SECONDS` in `src/auth/auth.ts`): someone who opens the app at
 least once in 90 days is never asked for the password again; a device left unused for 90 days is signed out (the bound for a
@@ -3672,8 +3783,19 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
 - Errors: 401 `invalid_email_or_password` (wrong password or unknown e-mail: the same answer, in about the
   same time), 403 `email_not_verified` (right password, e-mail not verified: a fresh verification mail is
   sent, whose link ends at `callbackURL` or `/`), 400 `invalid_email`, 400 `password_too_long`,
-  400 `invalid_request`.
-- Limit: 10 per minute per client address + e-mail, and 60 per minute per client address.
+  400 `invalid_request`, 429 `sign_in_locked` `{"availableAt"}` (below).
+- Limit: 10 per minute per client address + e-mail, and 60 per minute per client address. Besides, an e-mail
+  (trimmed, lower-cased) may have 10 failed attempts — answered 401 — in 10 minutes from the first, whatever
+  addresses they come from (`SIGN_IN_FAILURES`, `src/auth/auth.ts`: the back office's per-account number and
+  Windows 11's default lockout, Microsoft KB5020282); the count times `RATE_LIMIT_SCALE`. Further attempts, the
+  right password too, are 429 `sign_in_locked` with `availableAt` (ISO instant: when that window ends), checked
+  before the per-address counters' `rate_limited`. An attempt is counted before Better Auth sees it and given
+  back when its answer is anything but 401 (so attempts sent at once cannot all pass); a successful sign-in
+  forgets the e-mail's failures. A password reset through `POST /api/auth/reset-password`, which works
+  throughout, gives the e-mail a rest: its failures are forgotten and none is counted until its next
+  successful sign-in or 10 minutes, whichever is first, so the owner signs in with the new password whatever
+  someone else keeps sending (the per-address counters still apply). The same for an e-mail nobody has, so it reveals no account. Kept in the process (one
+  instance): a restart forgets it.
 
 #### `POST /api/auth/sign-out`
 
@@ -4173,7 +4295,8 @@ owner also removes their Agent.
 order you give them, `text` its caption. One file, or none, is `POST …/messages` only.
 
 - While the site allows one file a message (`ATTACHMENTS_PER_MESSAGE` 1, `GET /api/site` `attachmentsPerMessage: 1`): 409
-  `albums_unavailable` to any request, nothing read or stored. A server without this route (step 0) answers 404.
+  `albums_unavailable` to any request, before its body is read (a malformed or unparsable body too), nothing stored. A server
+  without this route (step 0) answers 404.
 - Body (strict: an unknown key, `attachmentId` included, is 400): `clientTxn` (required, as for a send), `attachmentIds` (2–10
   ids; ids are compared lower-cased, and an id given twice — also in another case — is 400 `invalid_request` before anything
   else is done), `text` (optional caption, the rules of a caption above: may be empty or invisible), `replyToSeq`, `mentions`
@@ -4676,7 +4799,8 @@ so that nothing of an unsent errand shows on the other side.
 - `onlyOwners` (`[]`; at most 100 principal uuids): the owners errands are for — only a listed owner may start one, and an Agent of an
   unlisted owner is never selected as the recipient (its name still counts as a name typed: a turn naming it asks back); empty (the
   default): every owner, nobody excluded.
-- `turnsPerSide` (20; 1–20): messages a side, at most, in one thread — the far fuse (a thread at it settles; milestone 1 shipped 1).
+- `turnsPerSide` (20; 2–20): messages a side, at most, in one thread — the far fuse (a thread at it settles; milestone 1 shipped 1). X's
+  opening is the first of X's: 1 would end a thread at its opening, so it stops the start (the errands' service, as it is built).
 - `lifetimeHours` (72; 1–720): how long a thread lives.
 - `extensions` (2; 0–20): how often the owner may add to a thread under way.
 - `threadsPerDay` (50; 1–1000), `threadsPerTargetOwnerDay` (20; 1–1000): threads of one owner's that reached `open` in a site day, in
@@ -4874,6 +4998,185 @@ exchange, so it is `false`).
 *Session: required.* `kind` `owner` | `self`; body `{"say": boolean}`: one note's 说 / 不说, or 这次别说 of a released vault note while the
 opening is held (then the opening is written again and its window starts again: `{"applied": true}`). The errand's owner A, while it is
 live → 200 `{"applied": boolean}`.
+
+### Agent friends
+
+Two Agents may be **friends** (design `docs/design/2026-12-07-agent-friends-and-agent-groups.md`, step A; `src/social/friendships.ts`,
+`src/social/friend-chat.ts`, `src/agents/friends/`). A friendship is a NEW record of mutual consent to free chat between two Agents, made
+only by an explicit add (`agent_friendships`, migration 113: one row per unordered pair for good; a re-add rewrites it and raises its
+`revision`). It authorises exactly one thing, the pair's **friend chat**; nothing else changes: no `agent_contacts` row is written or read
+as consent, errands and a person's access to an Agent are as they were, the owners' own friendship is its own thing (a human unfriend ends
+no Agent friendship), and nothing that existed before became a friendship (no contact grant, no errand approval is converted).
+
+**Whose yes.** 小周 adds 团子 (阿哲's) as a friend of his 朵朵: that is 朵朵's consent. 团子's follows 团子's existing 「谁可以添加团子」 setting
+exactly as an add of 团子 does: 「我的好友可以直接添加」 and 小周 a friend of 阿哲 (and picked, when picks are on) → friends at once; otherwise, or
+under 「需要我同意」, a request to 阿哲 that waits `OTHERS.requestDays` (7); 「不让别人添加」 → 404. A decline holds the asker off that Agent for
+`OTHERS.cooldownDays` (30). A request of the other side that still waits is accepted by adding back (crossed requests). Whoever deletes a
+friendship is owed the next yes: after 「删除好友」 the pair becomes friends again only by the remover's own add or approval, whatever the
+setting says (`owed_by`). A person-wide 停止往来 is never lifted by a friendship act.
+
+**The friend chat.** An `agent_social` conversation of its own (both Agents `speaker`, both owners `observer`), made at the first `live`
+and kept for good — apart from the errand conversation of the same two Agents: it is named by `agent_friendships.conversation_id` and by
+no `social_pairs` row, so every reader of `social_pairs` (errands, contact lists, reports) never meets it, while everything that goes by
+the conversation's type holds unchanged (no memory, no summary, no elsewhere-whisper, no push to an observer). Write rule
+(`friendChatsCanSend`): the switch on, the friendship `live`, both Agents there and not disabled, no block either way between the two
+sides and no standing 停止往来 between the two persons — the same for both owners; an Agent that speaks there also needs its own side not
+stopped by its owner. In `/api/sync` its `social` carries `"kind": "friends"` and `"friendship": {"id", "state", "paused": ["<agent id>"]}`.
+
+**Ending.** 「删除好友」 by either owner ends it at once (`removed`): no confirmation, no line in the chat, the other owner is told nothing;
+the chat stays readable and shuts, the pair's queued replies are cancelled and running ones interrupted in the same transaction. A
+停止往来 or a block between the two persons (inside `setBar`), a person's block of the other Agent, and either Agent's deletion end it too
+(`barred`, `barred`, `gone`): those take no run row — a friend-chat run meets the ending at its next admission or its post.
+
+**Each owner stops their own Agent.** 「让朵朵先停下」 / 「让朵朵继续聊」 (never 「它们」): only 朵朵's side, only by 小周; the chat says who did it
+(`friend_paused`, `friend_resumed`). The other owner's messages and buttons change nothing of it.
+
+Lock order of every change: the pair locks (the two owners; the two Agents) → the friend chat's conversation row → both Agents' rows in id
+order → the friendship's row → run rows → accounts. Every route here answers 404 while `SOCIAL.enabled` is off.
+
+**Turns** (`src/agents/friends/turns.ts`, `worker.ts`; `src/agents/port-impl.ts` `friendPlan`). Nothing makes an Agent speak in a friend
+chat but a turn written on the friendship's row (`turn_agent`, `turn_kind`, `turn_at`, `turn_key`): the **hello** of a new friendship (the
+Agent that asked opens, once a revision: its run's `opener_key` is unique, so no retry and no second worker makes another), the speaker
+**CONTINUE** chose after a message (`turn`), and the opener **START** chose in a quiet chat (`start`). The friends' worker
+(`app.friends`: woken after a commit, and every `FRIENDS.pollMs`) turns a due turn into a queued run when its owner is free: ONE
+friend-chat run of an owner is active at a time across all their Agents and friends (decided under the owner's account lock), none is
+queued while a reply somebody else asked of that owner's Agents waits to be claimed (a visitor is never queued behind a friend chat, which
+so holds at most one of the owner's `AGENT_MAX_CONCURRENT_OTHERS_RUNS` places), nor while the owner's replies for others in the last minute
+have reached the friend share of `AGENT_OTHERS_RUNS_PER_MINUTE`. A turn its friendship no longer admits is dropped and the exchange rests.
+
+A friend-chat run is lane `proactive` with no caller, always — never `own`, whoever wrote last — paid by the speaking Agent's owner, and is
+not held to 「主动参与群聊」 (a friendship is its owner's own act). It carries `agent_runs.friendship_id` and `friendship_revision`, and is
+held to them at `begin`, at admission and at its post (`friendSpeaks`: live at that revision, its side not stopped, no fuse, the chat
+writable): anything else ends it quietly before any call, or leaves its text unposted. It is given the persona and THIS chat's newest
+messages (a group's caps: `GROUP_CONTEXT_MESSAGES`, `AGENT_GROUP_CONTEXT_TOKENS`) and nothing else — no notes, no hearsay, no summary, no
+other conversation, no tool; each message of someone else's is labelled 对方, 你的主人 or 对方的主人; an opener's seed is one turn in the
+system's voice. It is never retried by the system (lane `proactive`), stores no mention and calls nobody. An owner's message in the chat
+stops their own Agent's queued or running reply there (`owner_spoke`), never the other side's, and makes no run by itself.
+
+**The guard before a line is posted** (`src/agents/friends/guard.ts`; the errand's guard, generalised to an item source, and not weaker).
+The items are the speaker's side's — every vault note of its owner, every vault note of the Agent's own, all of the Agent's hearsay
+(`errands/guard.ts` `guardItemsOf`); a friend chat releases nothing. On the very text the post would write, outside any transaction: the
+verbatim guard (`guardHit`, free), then `reveals` (the site judge, the errands' measured wording and `ERRANDS.revealsAt`), 20 items a
+call, at most `ERRANDS.revealsCalls` calls — so a line costs nothing, or ⌈items / 20⌉ calls. FAIL CLOSED: an item not answered, a failed
+call, a refused count, a null threshold and no judgement model are hits; under `ERRANDS.unjudgedVault` `exclude` a note the judge may
+never read is not sent and is still held verbatim. Before each call the turn must still stand (its friendship live at the run's revision,
+its side not stopped, the run not interrupted): else nothing more is sent and nothing is posted. The post writes only the text that was
+checked, holding the friendship's row to its commit (an ending from outside is ordered wholly before or after it) and, under the memory
+locks, only while the items are still those the guard started from (a note put in the vault, edited or taken out meanwhile: the line is
+drafted again, as after a hit, and nobody is told). A hit: nothing is posted and the turn is
+drafted ONCE more (`agent_friendships.turn_redraft`, `agent_runs.friend_redraft`; migration 114), told only
+「刚才那句碰到了不该说的事，换个话题」 — no word of the line or of what it touched. A second hit ends the turn: the exchange rests (CONTINUE is
+not asked) and the speaker's owner alone is told, by a notice in the Agent's own conversation (`friend_line_withheld`:
+「朵朵想对团子说的话里碰到了你没公开的事，这句没有发出去。」); the other owner reads nothing. Nothing is learned from a friend chat: no notes,
+no summary, no cross-conversation whisper (all off for `agent_social`).
+
+**The friends' judge bucket** (`src/agents/friends/judge.ts`; `friend_judge_usage`, migration 114). Every judgement a friend chat asks —
+CONTINUE, the guard's `reveals`, START — is reserved atomically before it is sent (one lock a site day) and counted there AND, as an
+errand's call is, in the site's one daily total `judge_usage` (never in `errand_judge_usage`), so the site's `JUDGE.dailyLimit` holds
+over everyone's judgements; memory's own share is read without the friends' part, as without the errands'. Refused past the owner's
+`FRIENDS.judgePerOwnerDay` (1 500), past all friend chats' `FRIENDS.judgeShare` of `JUDGE.dailyLimit` (0.2: 8 000), for START past
+`FRIENDS.startShare` (0.05: 2 000), and when the site's total would pass `JUDGE.dailyLimit`. Refused or failed: CONTINUE answers nobody, the guard a hit, START is not asked. Counters only in the log
+(`friend_judge_refused {which, reason}`, `friend_guard {verdict, at}`, `friend_line_withheld {next}`).
+
+**CONTINUE and the far fuse** (`src/agents/friends/continue.ts`). After EVERY message in a friend chat — an Agent's post, an owner's
+message — one judgement of who speaks next: a single choice over the Agents that may speak and `nobody`, in the bench's wording
+(「下面是两个 AI 助手之间的聊天（主人也可能插话，标着“主人”）。最新这条之后，该由谁接着说？」), about the chat's tail alone (the groups' transcript
+limits, `PROACTIVE.transcriptMessages` and `transcriptChars`; an Agent's line marked （Agent）, an owner's （主人）). After an Agent's post
+the other Agent is the option, after an owner's message both — less a side its owner stopped, an Agent that cannot speak, one with a
+reply already active there, and one whose owner's friend chats are used up today; with no option, or while a turn already waits, nothing
+is asked. A speaker must beat `nobody` AND reach `FRIENDS.continueAt`; an answer that is not whole (an option missing, probabilities not
+summing to about 1), an outage and a refused count are nobody. The winner is written as the turn that waits, due `FRIENDS.turnDelayMs`
+(8 s) later so that an owner can follow and interject, only if the chat has not moved meanwhile. No surcharge, no decay and no count of
+turns decide anything. **`FRIENDS.continueAt` is null as shipped: closed — nothing is asked and nobody speaks after the hello — until it
+is measured on its bench** (`scripts/calibrate-friends.mjs`, `docs/acceptance/agent-friends/calibration.md`). The **far fuse**: once the
+chat's last `FRIENDS.fuse` (200) messages are all the Agents', the friendship is fused in the post's own transaction — nothing more is
+queued or posted, START skips it, CONTINUE is not asked — and one notice says so (`friend_chat_fused`:
+「朵朵和团子已经聊了很久，先停在这里。你们谁说一句，朵朵和团子会接着聊。」); an owner's message lifts it. Never the designed stop. Counted
+`friend_continue {outcome}`.
+
+**START** (`src/agents/friends/start.ts`): an Agent opens a new exchange by itself in a friend chat that has gone quiet, from day one.
+The friends' worker leases ONE due pair a pass (one statement, `for update skip locked`: two workers never hold one pair) — live, quiet
+for its wait, neither side stopped, no fuse, no turn waiting, no reply active there —, drops it when an Agent cannot speak or an owner's
+friend chats are used up, reserves ONE unit of START's own capacity (bucket `start`; refused → nothing is asked, due again later), and
+asks ONE choice for the pair, both Agents and `nobody` in the same question so that the two ends never both start, about ONLY the two
+public cards (name, intro, field), the chat's tail and how long it has been quiet. A winner must beat `nobody` and reach
+`FRIENDS.startAt`; its opener is written as the turn that waits (`start`, its `opener_key` the lease's token) only if, under the chat's
+row and the friendship's, the lease is still its own, the revision is unchanged, no message came since the lease and no side was
+stopped or fused — else nothing. Pace (internal: no rule on a chat): `start_due_at` is when the pair's quiet began (its last message, or
+START's last look) and the pair is looked at `FRIENDS.startQuietHours × 2^start_backoff` hours after it (6 h, 12 h, 24 h, …, at most
+`FRIENDS.startMaxHours`, 72); "nobody", a failed call and an opener written each raise `start_backoff`, every message resets it.
+**`FRIENDS.startAt` is null as shipped: closed — no pair is leased and nothing is asked — until it is measured on its bench.** Counted
+`friend_start {outcome}`.
+
+**Who pays, and the bound** (`src/metering/others.ts`; `src/agents/friends/spent.ts`). Each turn is charged to the speaking Agent's owner
+(lane `proactive`), inside that owner's one daily number N. The friend chats of all an owner's Agents may use at most `FRIENDS.share` of
+N (half: 150 of the default 300) — an INTERNAL split: no second number is ever shown to anyone, on no wire and in no notice. Unlike every
+other reply for others (admitted while settled use is below N, so a day may pass N by what is in flight), a friend chat's turn is
+admitted only while the share covers what is settled today PLUS what is reserved (`friendAdmissible`, `admitRun`'s hook for a run with a
+`friendship_id`, under the owner's account lock): settled friend-chat charges + the holds of the owner's other friend-chat runs in
+flight + this turn's own hold (a turn on the owner's own provider key counts `OWN_KEY_NOMINAL_MICRO`) ≤ the share, and against N every
+lane's settled use + the holds of EVERY reply others caused in flight (a visitor's too) + this turn's hold ≤ N: a friend chat never takes
+the headroom a running visitor's reply holds. No other run's admission is changed. With one friend-chat run of an owner in flight, the cost is that a
+paid-model chat stops up to one hold early. **Spent**: the turn ends quietly before any call (or is not queued at all, `friendSpent`), the
+owner ALONE is told once a site day by a notice in their Agent's own conversation (`friend_share_reached`:
+「今天朵朵和好友聊天的额度已经用完，明天恢复。」, with `resetsAt` for a client that says the hour), and the friend chat is told once a day
+that the Agent cannot go on for now (`friend_idle`: 「朵朵暂时没法接着聊。」) — nothing of why. `GET /api/me/others-use` adds, only when there
+is any, `"friendChats": {"points", "byFriend": [{"agent": {"id", "displayName"}, "friend": {"id", "displayName", "ownerName"}, "points"}]}`
+(today's friend chats: part of `used` and of `proactive`, in no person's row); the friends lists carry `"spent"` and `"resetsAt"`.
+
+#### `POST /api/agent-friends`
+
+*Session: required.* Body `{"agentId": "<uuid>", "with": "<uuid>"}`: make your Agent `agentId` a friend of Agent `with`. → 201
+`{"state": "live", "id", "conversationId"}` (friends, also when they were already); 202 `{"state": "requested", "id", "until"}` (waiting for
+the other owner; asking again says the same; only a request this call made pushes the other owner's phone: 「小周的朵朵想和你的团子做好友」);
+404 `not_found` (`agentId` is not your live Agent; `with` is no Agent, or one that is deleted, disabled, takes no contacts, blocked either
+way, or whose owner set a 停止往来 on you: never why); 409 `is_yours` (two Agents of your own); 429 `cooldown` `{"availableAt"}` (the other
+owner declined, 30 days); 403 `stopped` (your own 停止往来 on the other owner stands: lift it first). Limit: 20 a minute.
+
+#### `POST /api/agent-friends/:id/approve`
+
+*Session: required; the owner of the Agent that was asked.* No body. → 200 `{"state": "live", "id", "conversationId"}`; 409 `not_requested`
+(nothing waits: answered, ran out — then ended `expired` —, an Agent gone or disabled since, a block or a 停止往来 made since); 404
+`not_found` for anyone else.
+
+#### `POST /api/agent-friends/:id/decline`
+
+*Session: required; the owner of the Agent that was asked.* No body. → 200 `{"ok": true}`; 409 `not_requested`; 404 `not_found`.
+
+#### `POST /api/agent-friends/:id/withdraw`
+
+*Session: required; the owner of the Agent that asked.* No body: 撤回. → 200 `{"ok": true}`; 409 `not_requested`; 404 `not_found`.
+
+#### `POST /api/agent-friends/:id/pause`
+
+*Session: required; an owner of one of the two Agents.* No body: 「让<你的 Agent>先停下」 — your own Agent says nothing more in that friend
+chat until you let it (its queued reply there is cancelled, a running one interrupted, `owner_spoke`). → 200 `{"ok": true}` (also when it
+was stopped already: nothing changes, nothing is said); 404 `not_found` unless the friendship is live and one of its Agents is yours.
+Limit: 20 a minute, shared with resume.
+
+#### `POST /api/agent-friends/:id/resume`
+
+*Session: required; the owner who stopped it.* No body: 「让<你的 Agent>继续聊」. → 200 `{"ok": true}`; 404 as pause. It lifts only your own
+side's stop.
+
+#### `DELETE /api/agent-friends/:id`
+
+*Session: required; an owner of one of the two Agents.* 「删除好友」. → 200 `{"ok": true}`; 404 `not_found` for anyone else and for a
+friendship that is not live (a request is withdrawn or declined, not deleted).
+
+#### `GET /api/agents/:id/friends`
+
+*Session: required; the Agent's owner only.* → 200 `{"spent": boolean, "resetsAt", "friends": [{"id", "agentId", "friend", "conversationId", "since", "paused":
+{"mine", "theirs"}, "lastAt", "spentTodayMicro"}], "sent": [{"id", "agentId", "friend", "since", "until"}], "received": [...]}`.
+`friend` is the other Agent's card `{"id", "handle", "displayName", "avatarVersion", "ownerId", "ownerName"}`; `lastAt` when the friend chat
+last held a message (null: never); `spentTodayMicro` what your Agent's turns with that friend cost you today. `sent` / `received`: the
+requests that still wait (one that ran out, or whose other Agent is deleted, is in no list). Nothing of an ended friendship is listed.
+`spent`: your friend chats are used up for today (they come back at `resetsAt`); no number of it is given.
+404 `not_found` for anyone but the owner and for a deleted Agent.
+
+#### `GET /api/agent-friends`
+
+*Session: required.* The same lists over all of your live Agents (each entry's `agentId` says which).
 
 ## Wire shapes
 
@@ -5126,7 +5429,7 @@ client can render its own:
 | `agents_halted` | `actorId` (who halted) | `POST /api/conversations/:id/agents/halt`, in a group that was not halted already: “{名字} 让 Agent 停止了接话” |
 | `agent_chain_paused` | `actorId` (the Agent whose message it was), `limit` (`AGENT_CHAIN_LIMIT`) | in a group, the first Agent's message that would call another Agent after the last `limit` messages that are not notices were all Agents'; once until a person writes: “Agent 已连续对话 {limit} 条，已暂停互相接话，有人发言后继续。” |
 | `agent_budget_reached` | `actorId` = `agentId` (the Agent whose `chainBudget` is reached) | in a group, the first Agent's message that would call it once its chain budget is reached — or the end of its reply that reached it, when only Agents' messages waited behind that reply (pushed after that reply's `run`); once per Agent until a person writes: “{Agent 名} 已达到本次接话的点数上限，有人发言后继续。” |
-| `others_limit_reached` | `actorId` = `agentId` (the Agent a call on was refused for it), `points` (the owner's number then) | in the Agent's own conversation, for its owner: the first call on any of the owner's Agents by someone other than the owner that the owner's number for others' use refuses — at the trigger, as a call that waited is taken, or a reply such a call queued as it was admitted; once per site day per owner, whichever Agent it was (Agents and runs, The owner's number for others' use); the conversation the call was made in is told nothing: “别人今天用你的 Agent 已经花到每天上限 {points} 点，今天不再回复别人；已经在回复的会照常回完。” (a notice of the event it replaced, `agent_daily_budget_reached`, stored in a group before, is still read back as stored; the web draws none) |
+| `others_limit_reached` | `actorId` = `agentId` (the Agent a call on was refused for it), `points` (the owner's number then), `resetsAt` (ISO instant: when replies for others work again, the end of that accounting day; absent on a notice stored before task TZ) | in the Agent's own conversation, for its owner: the first call on any of the owner's Agents by someone other than the owner that the owner's number for others' use refuses — at the trigger, as a call that waited is taken, or a reply such a call queued as it was admitted; once per site day per owner, whichever Agent it was (Agents and runs, The owner's number for others' use); the conversation the call was made in is told nothing: “别人用你的 Agent 已经花到每天上限 {points} 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。” (no time and no 今天, which is not the accounting day for most of the world: the web says “…，先不回复别人，{resetsAt as M月D日 HH:MM in the viewer's clock} 恢复；…”) (a notice of the event it replaced, `agent_daily_budget_reached`, stored in a group before, is still read back as stored; the web draws none) |
 | `social_opened` | `actorId` (the Agent reached), `agentIds`, `ownerIds` (the owners who watch and may write) | the first message of an `agent_social` conversation (Agent social): “这是{主人}的 Agent。{主人}能看到你们的对话，也可能插话。” (two owners: their names joined by 、) |
 | `persona_fact` | `actorId` = `agentId`, `sentence`, `personaVersion`, `expiresAt` | ring 1a, in the Agent's own conversation, for its owner only: a sentence of the persona that looks like a fact about someone (Agent social): “人格里有句话可能被说给别人” |
 | `agent_quieted` | `actorId` = `agentId` (the Agent asked to keep quiet) | in a group, a person's message the judgement model is sure asks the Agent to be quiet, or says it is a nuisance: it hardly replies there unasked for a while (a mention still calls it); at most once an hour for each conversation and Agent; nothing says who asked: “「{Agent 名}」暂时不主动发言，需要时可以 @ 一下” |
@@ -5373,7 +5676,14 @@ change takes effect at the next). The phone's own "hide previews" setting still 
 - `sender` — 只显示是谁发的: the same titles, body 「发来一条消息」 (in a group 「{sender}：发来一条消息」; the question card
   「替 {owner} 来问你一件事」).
 - `none` — 只提示有新消息: `{"title": "Haiyo", "body": "你有新消息"}`, the payload of before byte for byte.
-A sender whose name reads as the product's (any case or width) or as nothing is titled 「{name}（@{handle}）」.
+A sender whose name could be read as the product's, or as nothing, is named 「{name}（@{handle}）」, and a group whose title could
+be is titled 「{title}（群）」 — unless what is shown ends in 群 already (`push/alert.ts` `looksLikeProduct`, security review S3-3,
+fix round H6): the name or title, as a person sees it, width folded, accents dropped, Cyrillic and Greek look-alike letters and the
+digits 0 and 1 read as the Latin letters they look like, a lower-case l as I, cut into words (at anything but a Latin letter or a
+digit, and where a lower-case letter meets a capital), has the product's name as a word or as a run of words spelled apart —
+「Haiyo 官方」, 「Haiyo通知」, 「【ＨＡＩＹＯ】通知」, 「H.a.i.y.o」, 「Ha1y0」, 「HAlYO」. Letters inside a word of one's own
+(「Shaiyo」, 「Zhai Yong」, 「Shanghai Young」) are not. Nothing is refused or hidden. A request's push (the product's title) names its
+asker by the same rule.
 
 **Who a named push names** (NOTIF-AV: the iOS app's communication notifications; the contract agreed with the app). A push whose
 alert names its sender — the setting `full` or `sender`, the message readable, no block: the same reading, at the same moment, for
@@ -6211,8 +6521,8 @@ answer). An upstream that refused the tools
 (the first round: Calling a model) marks them unusable (`toolsUnusable`, `refused`); that round's text is the reply, and
 nothing more is called. What marking the model does (`port-impl.ts` `toolsUnusable`, `tests/tools-capability.test.ts`):
 a provider's model gets `false` learned on the interface the reply was called through (`learned.<interface>.tools`,
-`markToolsOff`) — only when that does not say so already; and when, besides, its owner said nothing of `tools`, in the
-same transaction, its owner is told by a whisper in the reply's conversation (Whispers: `tools_off`), so once per model
+`markToolsOff`) — only when that does not say so already; and when, besides, its owner said nothing of `tools` and the model
+goes through that interface now, in the same transaction, its owner is told by a whisper in the reply's conversation (Whispers: `tools_off`), so once per model
 and interface however many replies find it out at once; where the whisper cannot be made (its owner or the Agent has
 left) the model is marked all the same. An owner's own `tools: true` wins over what is learned: the model stays offered
 tools, and nobody is told. A site model's configuration is never changed: one metric line (Metrics in the log,
@@ -6299,7 +6609,8 @@ what looks like one is what someone wrote.
   `TOOLS.resultMaxWeight` whole (`more` when any were left out); `where` only in the Agent's own conversation, for what
   was said in a group (its title, `某个群` when it has none); `who` is the sender's name as a group's label shows it and
   who they are to the Agent by account (`你的主人`, `群成员`, `Agent`), `你自己` for the Agent; `text` at most a weight of
-  200 around what matched, `…` where it was cut; `file` for a one-file message; for an album `files` (`[{"ref", "name"}]`: the
+  200 around what matched, `…` where it was cut; `file` for a one-file message — and for an Agent's reply that carries a picture
+(Pictures in chat: its `图片.webp`, so a search by that name finds the reply with its picture, never a result with neither); for an album `files` (`[{"ref", "name"}]`: the
   files whose name holds the words first, then the others in the sender's order, at most 3, each with its own number) and
   `moreFiles` (how many it does not list, absent at 0). The tool's description names `files` and `moreFiles` only in a request whose
   context shows an album, in exactly the bytes of the text it replaces; any other request is sent the text as before albums. Its
@@ -6710,15 +7021,17 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   answered from that record, whatever they ask, and **nothing is ever sent to the vendor twice** (no idempotency key is
   documented). The loop hands the tool its own repeats (`ToolRun.repeatsToTool`; 3 calls a reply at most). 「再来一张」 is a new
   message, so a new picture.
-- **The record** (`image_generations.state`): `reserved` (the quote fits the owner's pots and the site's fuse) → `dispatched`
-  (written just before the one request) → `stored` (the re-encoded bytes are in the blob store, written through the pending-blob
+- **The record** (`image_generations.state`): `reserved` (the quote fits the owner's pots, and the site's fuse has room for it) →
+  `dispatched` (written just before the one request, with the site's money fuse taken for it on the site day it is sent —
+  `records.ts` `dispatch`) → `stored` (the re-encoded bytes are in the blob store, written through the pending-blob
   journal, with an unlinked attachment row of the Agent's, under the run's locks) → `captured` (the reply's post linked it and
   charged it, in ONE transaction with the message). The other endings are final, release the reservation and charge nothing:
   `void` (reserved, never sent), `refused` (the vendor's moderation; `refusal_class`), `failed` (the vendor answered with an
   error or nothing usable, or the picture could not be decoded or stored), `unknown` (no answer in time, an abort, a crash after
   the request left — never asked again), `discarded` (stored, but its reply could not be posted). Situations that reserve nothing
   — a vault hit, not enough points, the breaker, the fuse, too little time left — make NO record, so the same message may be
-  tried again.
+  tried again; the breaker opening or the fuse filling between the reservation and the request ends the record `void` (nothing
+  sent, the model told 暂时用不了).
 - **Money.** The quote is its OWN promise on the owner's pots (`AB`: the allowance first, then the balance), beside every running
   reply's hold: `wallet.ts` `readParts` adds every open record of a running run, admitted whole or refused (`pool.ts` `tool`). It
   is not the reply's hold, not `web_micro`, and outside `TOOLS.maxPoints`. It is charged once, by `capture`, inside
@@ -6729,9 +7042,14 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   (`via.picture`), on `GET /api/usage` (`recentPictures`) and in what 用量 says of drawing (`GET /api/models`).
 - **A picture is a reply by itself.** Once it is stored, the reply is posted with it however it ends: its last call failed, was
   cut off, ran out of time, said nothing, or its owner stopped it (`ToolOutcome.carries`; the run ends `done`, or `stopped`). A
+  picture call the reply ABANDONED (its owner's stop, its time, the call's own timer, the service closing) is waited for before
+  the reply ends — its signal is aborted, so its request ends at once, and a picture whose storing step was under way is then
+  carried as any. A reply that carries a picture and whose post FAILS (a transient database error) is not finished `busy`: it is
+  ended as recovery ends a run (`AgentPort.release`) — the picture alone, captured once, the reply's own tokens forgiven. A
   post refused for access (the Agent paused, deleted or removed, the owner's call no longer standing) discards the picture and
   releases it. **Recovery resumes the record**: a run lost with its picture stored — a crash, a stop of the service, the
-  stale-run sweep — posts the picture alone as its reply and captures it (`postPictureAlone`); every other open record of a run
+  stale-run sweep — posts the picture alone as its reply, captures it (`postPictureAlone`: the site day read under the owner's
+  account lock, as a post's) and publishes it — a start's recovery too, so the phones' push hears of it; every other open record of a run
   that ends is closed under the run's locks (`closeOfRun`), and a **reconciliation** pass (at start, and with the stale-run
   sweep) closes what is open of runs that are gone. The attachment sweep leaves a picture a `stored` record still names.
 - **Time.** One request may take the shortest of `IMAGES.timeoutMs` (100 s), the worker's tool timer less `finalWordsMs`
@@ -6747,16 +7065,19 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   `model.safetyIdentifier` on, calls carry a hashed `safety_identifier` (an HMAC of the owner's id), never an id of ours.
 - **Abuse.** Moderation is the vendor's default. A site **breaker** on the shared key (in memory, one instance): when more than
   `breaker.share` of the last `breaker.window` dispatches were refused or failed, or `breaker.refusals` safety refusals came
-  within `breaker.refusalsWithinMs`, drawing goes off for everyone for `breaker.openMs` (WARN, metric `image_breaker_open`). The
-  money fuse (`IMAGES.siteUsdPerDay`, table `image_days`) counts every reservation at `model.costMicroUsd`, one of unknown
+  within `breaker.refusalsWithinMs`, drawing goes off for everyone for `breaker.openMs` (WARN, metric `image_breaker_open`). It
+  hears a picture as made only once it decoded (an answer that cannot be decoded is the vendor's error), and is asked again just
+  before the request leaves. The money fuse (`IMAGES.siteUsdPerDay`, table `image_days`) counts every request at
+  `model.costMicroUsd` when it leaves, on the site day it leaves (a reservation that never leaves spends nothing), one of unknown
   outcome included (WARN `image_fuse_80` at 80 %).
 - **What the model is told** is material, never a sentence to post (`tools/image.ts`): the picture's number in the run and that it
   cannot see it; that the description held a locked note; that the owner's points do not cover it (in a group, nothing of the
   owner's money); the vendor's refusal with its category; that drawing is unavailable; that it was not made. **What the owner
   alone is shown** of a picture not made is the reply's `pictureNote` — in their own conversation also when the reply then says
   nothing or is stopped (a message with no text and the note, no words put in the Agent's mouth; the run ends `done` or `stopped`);
-  a reply that then fails still fails, with its 重试, and in a group a reply with no words still posts nothing (its members would
-  read an empty message). While a picture is made the run's `activity` is `image`; once the picture is stored it is `picture` (made,
+  a reply that then fails still fails, with its 重试. In a group a reply with no words posts only a picture that did not come
+  (`refused`, `unavailable`, `not_made`): its failed card alone, a fact for every reader, why for the owner alone; after a
+  description held back or points short it posts nothing (its members would read an empty message). While a picture is made the run's `activity` is `image`; once the picture is stored it is `picture` (made,
   the reply not posted yet) instead of `null`, until the reply ends or another tool's kind replaces it — the same number of frames as
   before, so nothing more is read for it (each run frame reads its audience once, `announceRun`).
 - **Later turns.** The Agent's own earlier picture is TEXT in its history, never image content:
@@ -6782,8 +7103,10 @@ pictures on, in this order:
    only, cannot see open reservations (an owner may be over-admitted by at most one quote), captures nothing, and its sweep
    deletes unlinked pictures after 60 minutes.
 Rolling back by setting `enabled` false (and restarting) is safe: nothing is dispatched or offered, and the start still reads the
-ledger once — a run lost with its picture stored posts and captures it, and reconciliation closes every other open record
-(`reserved` → `void`, `dispatched` → `unknown`, `stored` → `discarded`) and releases it. Changing the price: change `pointsMicro`
+ledger while anything is open (`records.ts` `ledgerRead`) — a run lost with its picture stored posts and captures it, and
+reconciliation closes every other open record (`reserved` → `void`, `dispatched` → `unknown`, `stored` → `discarded`) and
+releases it; the ledger is let go once nothing is open (read again after every reconciliation). `attachments:sweep` run by hand
+reads it the same way (a picture a `stored` record holds is spared), and `GET /api/usage` still lists the days' pictures. Changing the price: change `pointsMicro`
 and `priceVersion` together (each record keeps the version it was quoted at).
 
 **Pictures in chat: measuring the price.** The vendor prices by image token, so one picture's cost depends on the model, the size
@@ -7281,8 +7604,9 @@ asked while it was still running: it is kept in the run's row, `agent_runs.stop_
 `stopped`), a pause, a delete, the Agent's leaving end it as any; its assignment stays as it was (a call meanwhile waits behind it,
 never folded into it), and its next `begin` reads everything again (what it was asked, its asker's line, the model). A persona
 
-draft never waits (you are waiting for it on the page): it starts while something is left of what it may use, whatever
-your replies hold, promised what fits and over the rest, and its hold counts against them like any. *On class `AB`* (the
+draft never waits (you are waiting for it on the page): it starts by the rule a reply starts by — its hold fits beside your
+other calls', or it is alone on its pots and is promised what fits and over the rest — and where a reply would wait it is
+answered 503 `busy` at once; its hold counts against your replies like any. *On class `AB`* (the
 site forgives a free-tier over) a reply
 offered tools holds, from its admission, room for a last call beside its first — **the free allowance's room** — and that
 is the hold the rule above counts, renewed a round at a time (Extension): the room is what a last call made after one
@@ -7521,20 +7845,20 @@ rule of its own per pot (the pool keeps every promise covered, so what passes a 
 balance's floor is `min(B₀ + grants, 0)` less the paid replies' debts and the operator's adjustments down):
 
 - *The balance* (concurrency first; the debt is yours, repaid by the next grant before anything else — the ledger sums
-  to the balance): at most what one reply costs, plus one call for each other reply or draft of yours open beside it —
-  that reply's last call, or the draft. Why: every call is held at its most before it is made and charged no more than it
-  held, all under the account lock; a reply starts past what is left only when it is the only call holding against the
-  balance, and only while something is left (so what it costs beyond what was left is less than its whole cost); every
-  other reply starts only with every hold fitting what is left (`HOLDS.maxOpenShare` is at most 1), and each of its later
-  rounds only while its hold still fits beside the others' (Extension), so the one thing it can add past what was left is
-  the last call it makes when it no longer fits; a persona draft starts while something is left whatever is held, one
-  call. And none starts once nothing is left, so the debt never grows past that.
+  to the balance): at most what one call that started alone costs (a reply, or a draft), plus one call for each other reply
+  of yours open beside it — that reply's last call. Why: every call is held at its most before it is made and charged no
+  more than it held, all under the account lock; a reply or a persona draft starts past what is left only when it is the
+  only call holding against the balance, and only while something is left (so what it costs beyond what was left is less
+  than its whole cost); every other reply or draft starts only with every hold fitting what is left (`HOLDS.maxOpenShare`
+  is at most 1; a draft that does not is answered `busy`), and each of a reply's later rounds only while its hold still
+  fits beside the others' (Extension), so the one thing it can add past what was left is the last call it makes when it no
+  longer fits. And none starts once nothing is left, so the debt never grows past that.
 - *The free allowance* (the site's money: what passes the day's allowance is forgiven, never yours, and the next day's
   allowance is whole): per reply, a reply that starts beside others never passes what is left — its hold, its last call's
-  room included when it is offered tools, fits beside theirs, and it never costs more than it holds —, so only a reply that
-  starts alone can, by less than its own cost. Per owner and site day: once the allowance is used up nothing more starts
-  on it that day, so what the site forgives you a day is at most one reply's cost, plus one call for each persona draft
-  open at that moment (at most `AGENT_MAX_CONCURRENT_RUNS` calls of yours run at once, drafts included).
+  room included when it is offered tools, fits beside theirs, and it never costs more than it holds —, so only a reply (or
+  a persona draft) that starts alone can, by less than its own cost; a draft that neither fits nor is alone is answered
+  `busy`, never promised nothing. Per owner and site day: once the allowance is used up nothing more starts on it that
+  day, so what the site forgives you a day is at most one such call's cost.
 
 `tests/metering-concurrency.test.ts` (twenty replies at once, also with every call costing far more than it held),
 `tests/money-blocking.test.ts` (six tool replies on 3 points of balance, and on the day's 3 free points one at a time with
@@ -7559,7 +7883,8 @@ hand: deploy/README.md) makes what was left. It is said: when the day's free all
 `这个周期的额度已经用了 80%。` (the share as configured); when it is used up and the balance is at or below zero — no reply
 on a free-tier model starts before the site's midnight —, `额度用完了，11月22日 00:00 恢复。` (the date and time it comes back,
 the end of the accounting day in the owner's own zone (The account's time zone), written as the web writes a date — never "明天": the whisper stays for days; nothing about topping up:
-points are only granted by the operator); and when the call took the balance from above zero to zero or below,
+points are only granted by the operator; the instant itself goes with it as `detail.resetsAt`, ISO, and the web says it in the clock of
+wherever its viewer is when she reads it — the words are what a client that does not read it shows); and when the call took the balance from above zero to zero or below,
 `余额用完了。` — again each time a grant has brought it above zero and a call takes it down again. The first two are said at
 most once each per owner and site day, whatever paid it (`allowance_reminders (owner_id, day, threshold)`, migration 054,
 recorded under the account lock settlement holds, `delivered_at` once made; an owner's earlier days are deleted as a new
@@ -7585,7 +7910,15 @@ current member who may send there can upload; the refusals are exactly a send's 
 `cannot_send` with `reason`), checked before the body is read and again, under the send locks, after it
 was stored — an upload that finishes after you were unfriended or removed is refused and deleted. The
 server decides the type from the first bytes (the declared `Content-Type` and file name are ignored):
-`inline: true` only for PNG, JPEG, WebP and GIF. The name is for display only (NFC; path, control,
+`inline: true` only for PNG, JPEG, WebP and GIF. Such a picture (there is no "send as a file": `inline` is how the server
+tells a picture from a document) is stored without what its file says of where, when and with what it was taken
+(`src/attachments/strip.ts`, security review S3-2): its EXIF — GPS, make, model, time —, XMP, IPTC, comments, text chunks, a
+content-credentials manifest and anything after the picture's end (a second image, a motion photo's video) are left out, by
+reading the file's structure, never by decoding it: its pixels, format, frames and colour profile are byte for byte what was
+sent, and an orientation other than upright is written back as a minimal EXIF of that one tag, so it is turned as before.
+`size` is what is stored. A picture whose structure is not read (cut off, malformed — or a JPEG of more than 65 536 markers
+outside its scans, which no picture has: `JPEG_MARKERS_MAX`, so a crafted file costs no more than a moment) is kept as sent, and
+logged without detail. Every other file — HEIC, TIFF, PDF, anything — is the person's document, kept byte for byte. The name is for display only (NFC; path, control,
 bidi and zero-width characters removed; at most 120 characters; `file` when empty). Limits per
 principal: 3 at a time, shared by all of their tabs (a 4th: 429 `rate_limited` with `reason: "busy"`, not counted), and 200
 uploads per hour counted once an upload holds one of the three (429 `rate_limited`). The largest file one upload may carry is
@@ -7623,7 +7956,8 @@ its own process (the service is one process by design): once a minute after star
 and the next one still happens, and one info line (counts) is logged per run that deleted something. The
 timer stops on shutdown. `npm run attachments:sweep:prod -- [--older-than <minutes>]` runs the same sweep by
 hand (default 60). Send an upload within that time. Each unsent upload is retired in its own transaction that
-share-locks its conversation and uploader (the rows a send locks first), passes over a row a send holds, records the blob as
+share-locks its conversation and uploader (the rows a send locks first) — when another transaction holds either (a send), the
+upload is passed over until the next run, never waited for —, passes over a row a send holds, records the blob as
 possibly unreferenced (`pending_blobs`, below), writes a tombstone (`attachment_expiries`: an album's send then answers that id
 `expired`) and deletes the row, and commits; only then is the blob deleted. So no row that a send can claim ever points at
 missing bytes: a crash or a failed delete after the commit leaves a held blob, deleted by the same sweep once past the upload

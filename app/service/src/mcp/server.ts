@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { BlobStore } from "../attachments/blob.ts";
 import { findDownloadable } from "../attachments/store.ts";
 import type { Db, Queryable } from "../db.ts";
+import { AppError } from "../errors.ts";
 import { errandsNotBuilt, type AskTool } from "../errands/seams.ts";
 import { askerLine, readPrefix } from "../agents/context.ts";
 import { profileOf, type ExternalProfile } from "../agents/external/profile.ts";
@@ -91,8 +92,10 @@ export interface RunMcpDeps {
   /** The profile a product's runs are planned with (`profileOf`). */
   profile?: (product: Product) => ExternalProfile;
   /**
-   * Calls a minute one token may make (`RUN_MCP_CALLS_PER_MINUTE`, scaled by the site's rate-limit scale); absent: not limited (the
-   * endpoint's own tests). Needs `@fastify/rate-limit` registered on `app` (app.ts). Over it: 429, nothing read, nothing spent.
+   * Calls a minute one VERIFIED token may make (`RUN_MCP_CALLS_PER_MINUTE`, scaled by the site's rate-limit scale); absent: not limited
+   * (the endpoint's own tests). Needs `@fastify/rate-limit` registered on `app` (app.ts). Counted once the token has passed its fence:
+   * a token that does not pass is 401 and counts only toward the site's ceiling per client address (app.ts), like any request — never a
+   * budget of its own, which a caller could make afresh with every made-up token. Over it: 429, nothing read, nothing spent.
    */
   perMinute?: number;
 }
@@ -176,28 +179,23 @@ export function registerRunMcp(app: FastifyInstance, deps: RunMcpDeps): void {
   };
 
   app.get(RUN_MCP_PATH, async (_req, reply) => reply.code(405).header("allow", "POST").send());
-  // (The limit's key is a digest of the presented token — never the token — or the caller's address without one.)
-  const limited =
-    deps.perMinute === undefined
-      ? {}
-      : {
-          config: {
-            rateLimit: {
-              max: deps.perMinute,
-              timeWindow: "1 minute",
-              keyGenerator: (req: FastifyRequest) => {
-                const raw = bearer(req.headers.authorization);
-                return raw === null ? `mcp:ip:${req.ip}` : `mcp:${createHash("sha256").update(raw).digest("base64url")}`;
-              },
-            },
-          },
-        };
-  app.post(RUN_MCP_PATH, limited, async (req, reply) => {
+  // The route has no rate limit of its own (which would replace the site's ceiling per address with a key the caller chooses): every
+  // request counts toward that ceiling, and a token that passed its fence has `perMinute` of its own besides. The key is a digest of
+  // the token — never the token.
+  const tokenKeys = new WeakMap<FastifyRequest, string>();
+  const perToken =
+    deps.perMinute === undefined ? null : app.createRateLimit({ max: deps.perMinute, timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => tokenKeys.get(req) ?? "" });
+  app.post(RUN_MCP_PATH, async (req, reply) => {
     const raw = bearer(req.headers.authorization);
     const body: unknown = req.body;
     const id = isRequest(body) ? body.id : null;
     const run = raw === null ? null : await fenceRun(deps.db, raw, now);
     if (raw === null || run === null) return stale(reply, id);
+    if (perToken !== null) {
+      tokenKeys.set(req, `mcp:${createHash("sha256").update(raw).digest("base64url")}`);
+      const counted = await perToken(req);
+      if ("isExceeded" in counted && counted.isExceeded) throw new AppError(429, "rate_limited");
+    }
     if (!isRequest(body)) return reply.code(400).send(rpcError(null, -32600, "one JSON-RPC 2.0 request a POST"));
     if (body.id === undefined) return reply.code(202).send();
     const ok = (result: unknown) => reply.code(200).send({ jsonrpc: "2.0", id: body.id, result });

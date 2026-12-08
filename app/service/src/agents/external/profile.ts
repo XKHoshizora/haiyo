@@ -50,12 +50,14 @@ export function profileOf(product: Product): ExternalProfile {
 }
 
 /**
- * Whether an external Agent's own reply may be offered `ask_agent` (errands: its owner's initiator). NOT IN THIS PASS (2026-12-07, review
- * #17): an errand it started would next need ITS step — a turn answering the other side — and a lifted step is planned, snapshotted,
- * guarded and routed on a site model's terms (port-impl.ts `stepPlan`, `stepSnapshot`, `stepChecks`); its external counterpart is not
- * built. Offering the tool would start errands whose next turn nobody can write. So the tool is not offered: `agent_runs.may_ask` is
- * stored false at an external run's admission, the endpoint lists no `ask_agent` and the envelope's passage names none. The errands' own
- * code for an external party (E1: asks, `agent_lost`, 重试, the interjection's cancel) stands, tested, for when the step is built.
+ * Whether an external Agent's own reply may be offered `ask_agent` (errands: its owner's initiator) — CLOSED until the controller's
+ * experiment E-ERR I1–I4 (docs/design/2026-12-08-external-errands-and-agent-talk.md §3, §4). What it opens is built (slice B, D5, D6): an
+ * external Agent starts AGENT errands and takes ONE round — its opening, then its one final report once the other side has answered
+ * (errands/engine.ts `externalParty`: no step, no extension, no late report by itself; the other owner's later words are a 留言 its owner
+ * releases) — because a lifted step is planned, snapshotted, guarded and routed on a site model's terms (port-impl.ts `stepPlan`,
+ * `stepSnapshot`, `stepChecks`) and its external counterpart is slice C. While closed: `agent_runs.may_ask` is stored false at an external
+ * run's admission, the endpoint lists no `ask_agent` and the envelope's passage names none. Read through the port's `externalMayAsk`
+ * (agents/port-impl.ts), which tests lift; only the controller flips this constant.
  */
 export const EXTERNAL_MAY_ASK = false;
 

@@ -25,6 +25,27 @@ export function operatorSetupMail(link: string): { subject: string; body: string
   };
 }
 
+/** Where the admin app takes a personal-account link (its page sends `operator.confirmLink` with the token; `app/admin` builds it). */
+export const LINK_PATH = "/link-account";
+
+/**
+ * The personal-account link (§2d "a one-time link mailed to that account's verified address"): to a PERSON's verified address — the
+ * account an operator named as their own — so it says plainly who asks and that nothing happens if it is not them.
+ */
+export function operatorLinkMail(link: string, handle: string): { subject: string; body: string } {
+  return {
+    subject: `${PRODUCT_NAME}：确认把这个账号关联到运营后台`,
+    body: [
+      "你好，",
+      `${PRODUCT_NAME} 运营后台的一位运营人员申请把这个账号（@${handle}）关联为自己的个人账号。`,
+      "如果这是你本人，请用已经登录运营后台的浏览器打开下面的链接确认：",
+      link,
+      `链接 ${lifetime}内有效，只能使用一次。`,
+      "如果你不知道这件事，不用理会这封邮件：这个账号不会被关联，也不会有任何变化。",
+    ].join("\n"),
+  };
+}
+
 /** After an operator's password was (re)set or their login was recovered: so that a reset nobody asked for is noticed. */
 export function operatorNoticeMail(what: "password_set" | "recovered"): { subject: string; body: string } {
   const line =

@@ -313,7 +313,9 @@ describe("avatar", () => {
     expect(await sent.text()).toBe("cropped-bytes");
     expect(dialogOf()).toBeNull();
     expect(toastText()).toBe("头像已更新");
-    const versioned = `/api/principals/${ME_ID}/avatar?v=${NOW}`;
+    // (A URL of this change: the service's version kept, a token of the change beside it.)
+    const versioned = mine()[0];
+    expect(versioned).toMatch(new RegExp(`^/api/principals/${ME_ID}/avatar\\?v=\\d+\\.tx-\\d+$`));
     expect(mine().length).toBeGreaterThanOrEqual(3);
     expect(mine().every((src) => src === versioned)).toBe(true);
   });

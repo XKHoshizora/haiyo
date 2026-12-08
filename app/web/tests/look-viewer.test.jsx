@@ -224,6 +224,23 @@ describe("会话资料", () => {
     expect(viewerImg().getAttribute("src")).toBe(`/api/agents/${AGB}/look/full?rev=3`);
   });
 
+  it("a card picture that did not load is not drawn — and is asked for again once the connection is back, its opener with it (LOOK-22)", async () => {
+    const app = await openVisitor();
+    await openChat("小帮手");
+    await openDetails();
+    const hero = () => document.querySelector(".side-hero");
+    const picture = () => within(hero()).queryByRole("button", { name: "查看小帮手的形象" });
+    await act(async () => fireEvent.error(picture().querySelector("img")));
+    expect(picture()).toBeNull();
+    // (Nothing else brings it back while the connection stays as it was.)
+    await flush();
+    expect(picture()).toBeNull();
+    await act(async () => app.transport.socket.drop(1006));
+    await act(async () => app.timers.advance(60_000));
+    await flush();
+    expect(picture().querySelector("img").getAttribute("src")).toBe(`/api/agents/${AGB}/look/card?rev=3`);
+  });
+
   it("without a look, the avatar as before", async () => {
     await openVisitor({ look: 0 });
     await openChat("小帮手");

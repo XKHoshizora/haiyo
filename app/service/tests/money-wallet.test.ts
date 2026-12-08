@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { applyManualLedger, lockAccount } from "../src/accounts/store.ts";
 import { createAgentPort, recoverRuns, sweepStaleRuns, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { isRunEnd } from "../src/agents/runtime/port.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
@@ -668,6 +669,13 @@ describe("by lane, by tier, across the day (V3.6)", () => {
     expect(await usage()).toEqual({ overruns: "1", adjustments: "0" });
     await grant(db, owner.id, -POINT / 2n);
     expect(await usage()).toEqual({ overruns: "1", adjustments: "0.5" });
+    // 撤销这笔 of a grant (reason reverse, the back office's) is an operator's entry down too.
+    await db.tx(async (t) => {
+      await lockAccount(t, owner.id);
+      const granted = await applyManualLedger(t, owner.id, POINT, "grant", { auditId: "900000001" });
+      await applyManualLedger(t, owner.id, -POINT, "reverse", { auditId: "900000002", reversesId: granted.ledgerId });
+    });
+    expect(await usage()).toEqual({ overruns: "1", adjustments: "1.5" });
     // Nothing to explain: no field.
     const calm = await signUp(app, "calm");
     expect((await api(app, calm, "GET", "/api/usage")).json).not.toHaveProperty("recentDebt");

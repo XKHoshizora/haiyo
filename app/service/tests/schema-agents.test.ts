@@ -311,11 +311,12 @@ describe("agent, provider, metering and run tables", () => {
       await rejectedWith(UNIQUE_VIOLATION, runSql, [group, agent, owner, "queued"]);
       await rejectedWith(UNIQUE_VIOLATION, runSql, [group, other, owner, "running"]);
       expect((await db.query(`select count(*)::int as n from agent_runs where status in ('queued', 'running')`)).rows).toEqual([{ n: 3 }]);
-      // Only the new index: the old one-per-agent index is gone.
+      // Only the new index: the old one-per-agent index is gone. (`agent_runs_opener_key_idx`, migration 113: an Agent friends' opener is
+      // made once per key — partial, on `opener_key` alone, so it bounds no run without one.)
       const indexes = await db.query<{ indexname: string; indexdef: string }>(
         `select indexname, indexdef from pg_indexes where tablename = 'agent_runs' and indexdef like '%UNIQUE%'`,
       );
-      expect(indexes.rows.map((r) => r.indexname).sort()).toEqual(["agent_runs_one_active_per_agent_conversation", "agent_runs_pkey"]);
+      expect(indexes.rows.map((r) => r.indexname).sort()).toEqual(["agent_runs_one_active_per_agent_conversation", "agent_runs_opener_key_idx", "agent_runs_pkey"]);
     });
 
     test("interrupted is null, agent_paused, agent_deleted, agent_removed or halted", async () => {

@@ -25,9 +25,6 @@ const ZONE_MAX = 64;
 /** The characters an IANA name is written in. */
 const ZONE_CHARS = /^[A-Za-z][A-Za-z0-9_+\-/]*$/;
 
-/** Postgres' `undefined_column`: this code on a schema before 090 (its Down taken, or an older migration's test). */
-const UNDEFINED_COLUMN = "42703";
-
 /** `v` as an IANA zone name in its canonical spelling, when it is one this runtime knows; else null. */
 export function ianaZone(v: unknown): string | null {
   if (typeof v !== "string" || v.length === 0 || v.length > ZONE_MAX || !ZONE_CHARS.test(v)) return null;
@@ -53,17 +50,18 @@ export function dateWords(at: Date, timeZone: string): string {
   return `${Number(parts.month)}月${Number(parts.day)}日 ${parts.hour}:${parts.minute}`;
 }
 
-/** The stored zone of each of `ids` (people); UTC for one not known. Read on `q` (a run's transaction, a snapshot, the pool). */
+/**
+ * The stored zone of each of `ids` (people); UTC for one not known. Read on `q` (a run's transaction, a snapshot, the pool). The column is
+ * read out of the row's JSON (`to_jsonb(a) ->> 'time_zone'`, as port-impl.ts `RUN_STATE` reads it): on a schema without it (090's Down
+ * taken, an older migration's test) that is null — UTC — and never an error, which inside a caller's transaction would leave it aborted.
+ */
 export async function personZones(q: Queryable, ids: readonly string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>(ids.map((id) => [id, UNKNOWN_ZONE]));
   if (ids.length === 0) return out;
-  let rows: Array<{ principal_id: string; time_zone: string | null }>;
-  try {
-    rows = (await q.query<{ principal_id: string; time_zone: string | null }>("select principal_id, time_zone from accounts where principal_id = any($1::uuid[])", [[...new Set(ids)]])).rows;
-  } catch (err) {
-    if ((err as { code?: string }).code === UNDEFINED_COLUMN) return out;
-    throw err;
-  }
+  const { rows } = await q.query<{ principal_id: string; time_zone: string | null }>(
+    "select a.principal_id, to_jsonb(a) ->> 'time_zone' as time_zone from accounts a where a.principal_id = any($1::uuid[])",
+    [[...new Set(ids)]],
+  );
   // A name this runtime does not know (stored by a newer one, say) is no zone either.
   for (const r of rows) out.set(r.principal_id, ianaZone(r.time_zone) ?? UNKNOWN_ZONE);
   return out;
@@ -75,10 +73,13 @@ export async function personZone(q: Queryable, id: string): Promise<string> {
 }
 
 /**
- * Keeps the zone the caller's client said (`X-Time-Zone`), when it is a real name and not what is stored: one statement, which writes
- * nothing when it is the same (the row is not touched) and makes the settings row as the other settings do. Best effort: a client that said
- * nothing or something invalid changes nothing, and a failure here never fails the request it rides on (it is not logged: nothing of it
- * may name the zone).
+ * Keeps the zone the caller's client said (`X-Time-Zone`), when it is a real name and not what is stored: one statement — an update where
+ * it differs, else an insert where there is no settings row yet (made as the other settings make it). The same zone again (every start)
+ * writes nothing and takes no lock: an update whose condition fails locks no row, and the insert is not tried while the row exists — so a
+ * start never waits on a transaction holding the account row (a settlement's). (An upsert's `on conflict do update … where` locks the row
+ * even when its condition fails.) Best effort: a client that said nothing or something invalid changes nothing, a settings row made by
+ * another between the read and the insert leaves the zone to the next start, and a failure here never fails the request it rides on (it is
+ * not logged: nothing of it may name the zone).
  */
 export async function noteTimeZone(q: Queryable, req: FastifyRequest, principalId: string): Promise<void> {
   const said = req.headers[TIME_ZONE_HEADER];
@@ -86,8 +87,10 @@ export async function noteTimeZone(q: Queryable, req: FastifyRequest, principalI
   if (zone === null) return;
   try {
     await q.query(
-      `insert into accounts (principal_id, time_zone) values ($1, $2)
-       on conflict (principal_id) do update set time_zone = excluded.time_zone where accounts.time_zone is distinct from excluded.time_zone`,
+      `with changed as (update accounts set time_zone = $2::text where principal_id = $1::uuid and time_zone is distinct from $2::text returning 1)
+       insert into accounts (principal_id, time_zone)
+       select $1::uuid, $2::text where not exists (select 1 from accounts where principal_id = $1::uuid)
+       on conflict (principal_id) do nothing`,
       [principalId, zone],
     );
   } catch {

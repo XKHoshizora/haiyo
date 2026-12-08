@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { crc32 } from "node:zlib";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import { lookFilesOf, storeLookFiles, swapLook } from "../src/agents/look-store.ts";
@@ -136,6 +137,43 @@ describe("PUT /api/agents/:id/look: one clean still image, in two sizes", () => 
     const noise = await sharp(Buffer.from(Array.from({ length: 1000 * 1000 * 3 }, (_, i) => (i * 2654435761) % 251)), { raw: { width: 1000, height: 1000, channels: 3 } }).png({ compressionLevel: 0 }).toBuffer();
     expect(noise.length).toBeGreaterThan(2 * 1024 * 1024);
     expect((await put(owner, agent.id, noise, "image/png")).status).toBe(200);
+  });
+
+  // Review LOOK-7 (L1): the declared type is ignored, so a parameter on it (`; charset=…`) is no reason to refuse the upload.
+  it("a Content-Type with a parameter is taken as its type: image/png; charset=utf-8 and application/octet-stream; x=1 upload; text/plain is still 415", async () => {
+    const owner = await signUp(app, "lk_ctparam");
+    const agent = await mustCreateAgent(app, owner);
+    expect((await put(owner, agent.id, await plainPng(20, 30), "image/png; charset=utf-8")).status).toBe(200);
+    expect((await put(owner, agent.id, await plainPng(20, 30), "application/octet-stream; x=1")).json.look.revision).toBe(2);
+    expect((await put(owner, agent.id, await plainPng(20, 30), "text/plain; charset=utf-8")).status).toBe(415);
+  });
+
+  // Review LOOK-H3 (L1): an animated PNG is a PNG whose first frame is taken, as a GIF's is — wherever its animation chunk lies (the
+  // type read from the first 4 100 bytes says `image/apng` only when that chunk lies within them).
+  it("an animated PNG is taken as a PNG, its animation chunk near the start or far from it: stored as one still", async () => {
+    const owner = await signUp(app, "lk_apng");
+    const agent = await mustCreateAgent(app, owner);
+    const chunk = (type: string, data: Buffer) => {
+      const body = Buffer.concat([Buffer.from(type, "latin1"), data]);
+      const out = Buffer.alloc(8 + data.length + 4);
+      out.writeUInt32BE(data.length, 0);
+      body.copy(out, 4);
+      out.writeUInt32BE(crc32(body), 8 + data.length);
+      return out;
+    };
+    const acTL = chunk("acTL", Buffer.from([0, 0, 0, 1, 0, 0, 0, 0]));
+    const apng = async (pad: number) => {
+      const png = await plainPng(24, 36);
+      // Signature (8) and IHDR (25), then an optional text chunk of `pad` bytes, then acTL, then the rest (IDAT…IEND).
+      const text = pad > 0 ? [chunk("tEXt", Buffer.concat([Buffer.from("Comment\0", "latin1"), Buffer.alloc(pad, 0x61)]))] : [];
+      return Buffer.concat([png.subarray(0, 33), ...text, acTL, png.subarray(33)]);
+    };
+    for (const pad of [0, 6000]) {
+      const res = await put(owner, agent.id, await apng(pad), "image/png");
+      expect([pad, res.status]).toEqual([pad, 200]);
+      const meta = await sharp((await stored((await row(agent.id))!.full_key!))!).metadata();
+      expect([meta.format, meta.pages ?? 1, meta.width, meta.height]).toEqual(["webp", 1, 24, 36]);
+    }
   });
 
   it("anyone but the owner, and an id that is no Agent, get the same 404; a deleted Agent is 409; signed out is 401", async () => {
@@ -277,6 +315,25 @@ describe("one look-visibility rule (lookSeenSql) for every size, the profile dat
     // Deleted (straight in the table: the rule alone, before the route's purge).
     await db.query("update agents set deleted_at = now() where principal_id = $1", [agent.id]);
     expect(await status(co, agent.id)).toBe(404);
+  });
+
+  // Review LOOK-3 of L1 (2026-12-07): the rule is asked again once the file is read, before anything is sent — a block, a replacement or a
+  // removal that lands while the file is being read leaves the viewer with nothing.
+  it("a block, a replacement or a removal that lands while the file is being read: 404, nothing of the picture sent", async () => {
+    const { owner, agent, co } = await world("lk_mid");
+    const during = async (change: () => Promise<unknown>, rev: number) => {
+      probe.beforeGet = async () => {
+        probe.beforeGet = undefined;
+        await change();
+      };
+      const res = await fetchLook(co, agent.id, "full", rev);
+      return [res.status, res.body.length > 0 && res.status === 200];
+    };
+    expect(await during(() => block(owner.id, co.id), 1)).toEqual([404, false]);
+    await unblock(owner.id, co.id);
+    expect(await status(co, agent.id)).toBe(200);
+    expect(await during(async () => expect((await put(owner, agent.id, await plainPng(30, 40), "image/png")).status).toBe(200), 1)).toEqual([404, false]);
+    expect(await during(() => api(app, owner, "DELETE", `/api/agents/${agent.id}/look?rev=2`), 2)).toEqual([404, false]);
   });
 
   it("a member who has left no longer sees it", async () => {
@@ -556,6 +613,87 @@ describe("logs", () => {
       expect(line).toContain(`"outcome":"${code}"`);
       for (const secret of ["simulated blob store outage", "EIO", "stack", "at "]) expect([secret, line.includes(secret)]).toEqual([secret, false]);
     }
+  });
+});
+
+describe("storage failures", () => {
+  // Review LOOK-18: a file store's error names the file's path (its message, its `path`); what reaches the error log is its code alone.
+  it("a file that cannot be read, or written, for another reason than being gone: 500, and the log has its code, never the store's path", async () => {
+    const { owner, agent } = await withLook("lk_log_fs");
+    const PATH = "/srv/STORE_CANARY/look-0000";
+    const refused = () => Object.assign(new Error(`EACCES: permission denied, open '${PATH}'`), { code: "EACCES", path: PATH, errno: -13, syscall: "open" });
+    lines.length = 0;
+    probe.beforeGet = () => {
+      throw refused();
+    };
+    expect((await fetchLook(owner, agent.id, "full", 1)).status).toBe(500);
+    probe.beforeGet = undefined;
+    probe.onPut = () => {
+      throw refused();
+    };
+    expect((await put(owner, agent.id, await plainPng(20, 20), "image/png")).status).toBe(500);
+    probe.onPut = undefined;
+    const text = lines.join("\n");
+    expect(text).toContain("EACCES");
+    expect(text).not.toContain("STORE_CANARY");
+    // Nothing of the failed upload is left: the look is as it was.
+    expect((await row(agent.id))!.revision).toBe(1);
+  });
+});
+
+// Review LOOK-T (L1): what the storage tests above would not have caught.
+describe("the storage's guarantees, each pinned", () => {
+  /** Runs `before(key)` ahead of each blob the server writes while `fn` runs (the store's own `put` is put back after). */
+  async function aheadOfWrites<T>(before: (key: string) => Promise<void>, fn: () => Promise<T>): Promise<T> {
+    const write = blobs.put;
+    blobs.put = async (key, body) => {
+      await before(key);
+      return write(key, body);
+    };
+    try {
+      return await fn();
+    } finally {
+      blobs.put = write;
+    }
+  }
+
+  it("the Agent deleted while its upload is being written: the swap, under the Agent's lock, refuses it (409) and the new files are discarded", async () => {
+    const { owner, agent, look } = await withLook("lk_t_recheck");
+    let deleted = false;
+    const res = await aheadOfWrites(
+      async () => {
+        if (deleted) return;
+        deleted = true;
+        await db.query("update agents set deleted_at = now() where principal_id = $1", [agent.id]);
+      },
+      async () => put(owner, agent.id, await plainPng(30, 30), "image/png"),
+    );
+    expect(res).toEqual({ status: 409, json: { error: "agent_deleted" } });
+    const fresh = probe.puts.slice(-2).map((p) => p.key);
+    expect(fresh).toHaveLength(2);
+    expect([await stored(fresh[0]!), await stored(fresh[1]!)]).toEqual([null, null]);
+    expect(await pending(fresh)).toEqual([]);
+    expect(await row(agent.id)).toMatchObject({ revision: 1, full_key: look.full_key, card_key: look.card_key });
+  });
+
+  it("the new files are held (committed, seen from another connection) before a byte of them is written", async () => {
+    const { owner, agent } = await withLook("lk_t_holds");
+    const heldAtWrite: boolean[] = [];
+    const res = await aheadOfWrites(
+      async (key) => void heldAtWrite.push((await db.query("select 1 from pending_blobs where key = $1", [key])).rowCount === 1),
+      async () => put(owner, agent.id, await plainPng(30, 30), "image/png"),
+    );
+    expect(res.status).toBe(200);
+    expect(heldAtWrite).toEqual([true, true]);
+  });
+
+  it("the sweep keeps a held key the look still names: its full file as well as its card", async () => {
+    const { agent } = await withLook("lk_t_sweep");
+    const now = (await row(agent.id))!;
+    await db.query("insert into pending_blobs (key, created_at) values ($1, now() - interval '1 day'), ($2, now() - interval '1 day')", [now.full_key, now.card_key]);
+    await sweepPendingBlobs({ db, blobs }, 60_000, { error: () => {} });
+    expect([await stored(now.full_key!), await stored(now.card_key!)].map((b) => b !== null)).toEqual([true, true]);
+    expect(await pending([now.full_key!, now.card_key!])).toEqual([]);
   });
 });
 

@@ -41,7 +41,8 @@ describe("a burst of persona drafts", () => {
     const started = answers.filter((a) => a.status === 200);
     expect(started.length).toBeGreaterThanOrEqual(1);
     expect(started.length).toBeLessThanOrEqual(4);
-    for (const a of answers.filter((x) => x.status !== 200)) expect([[429, "rate_limited"], [402, "no_quota"]]).toContainEqual([a.status, a.json.error]);
+    // (Security review S2, finding 2: a draft past what is left only alone on its pots — beside the one that holds, 503 busy at once.)
+    for (const a of answers.filter((x) => x.status !== 200)) expect([[429, "rate_limited"], [402, "no_quota"], [503, "busy"]]).toContainEqual([a.status, a.json.error]);
     const { rows } = await db.query<{ cost: string; free: string; forgiven: string }>(
       "select cost_micro::text as cost, free_micro::text as free, forgiven_micro::text as forgiven from usage_records where owner_id = $1 and purpose = 'draft'",
       [owner.id],
