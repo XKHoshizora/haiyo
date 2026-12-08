@@ -1277,7 +1277,8 @@ const ADMITTED_BY_OBLIGATION = admittedSql(`((r.agent_id = e.initiator_id
  * The run's own tuple is never changed to fit: a run keeps the revision it was queued for (`takeOwed`), and what the errand must be for
  * it is ONE statement on the two locked rows (`ADMITTED`, fix round 1 ruling d), which at begin's first step (`read`) also records the
  * thread position it read, and at its admission (`read` false) holds a turn to that position too.
- * "no_access" for any of that; then "switch" when either switch is off (`ERRANDS.enabled`, `SOCIAL.enabled`), and, once S exists,
+ * "no_access" for any of that; then "switch" when either switch is off (`ERRANDS.enabled`, `SOCIAL.enabled`) — or `ERRANDS.crossOwner`
+ * for a cross-owner errand's run other than X's own reports (`crossSwitchOff`) —, and, once S exists,
  * "reach" when `reach(initiator, target, 'social')` is not `ok`. "ok" otherwise.
  */
 async function errandAccess(
@@ -1311,12 +1312,22 @@ async function errandAccess(
   if (step === null || !(step in sideOf) || (!targetReport && sideOf[step] !== null && sideOf[step] !== side)) return "no_access";
   const admitted = await t.query(lifted ? ADMITTED_BY_OBLIGATION : ADMITTED, [run.id, e.id, read, effectiveTurns(config.errands.turnsPerSide, built), extensionsBuilt(built)]);
   if ((admitted.rowCount ?? 0) === 0) return "no_access";
-  if (!config.errands.enabled || !config.social.enabled) return "switch";
+  if (!config.errands.enabled || !config.social.enabled || crossSwitchOff(config, e, side, step)) return "switch";
   // (F1 fix round 1, item 7: an answer errand's way, errands/ground.ts `errandReach`.)
   // (The integrated fix round, F: X's final of an errand to a PERSON goes to A alone — it needs no way to P, whatever `personReach` says now.)
   if (e.conversationId !== null && !personFinal(e, side, step, state.errand_report) && (await errandReach(t, e, config)) !== "ok") return "reach";
   return "ok";
 }
+
+/**
+ * I3 step 4 review, first bullet (hardening): `ERRANDS.crossOwner` off is a switch off for a run of a cross-owner errand (its target's
+ * owner is not its owner: another owner's Agent, or a person) — at its admission (`errandAccess`) and at its report's post
+ * (`postReportIn`), as the post of a turn (agents/conversation.ts `errandRefusal`), an opening and an extension already read it — so
+ * nothing of it is paid from the other owner's points or reaches that side while the operator has it off. X's own reports aside: A's
+ * points, written to A alone, and every closing owes X's final (as a person final asks no way to P).
+ */
+const crossSwitchOff = (config: Pick<Config, "errands">, e: ErrandRow, side: "initiator" | "target" | null, step: ErrandStep | null): boolean =>
+  e.targetOwnerId !== e.ownerId && !config.errands.crossOwner && !(side === "initiator" && step === "report");
 
 /**
  * The sequences a plan effectively pins/answers (matching context.ts `callsSeen`: `origin_seq` for an origin-only run, `call_seqs` when
@@ -3676,7 +3687,7 @@ export class DbAgentPort implements AgentPort {
     // (errands/engine.ts `runEnded`). A report written and delivered before is history and stays.
     // (The integrated fix round, F: a person errand's final for A asks no way to P — `personFinal`.)
     const access =
-      !config.errands.enabled || !config.social.enabled
+      !config.errands.enabled || !config.social.enabled || crossSwitchOff(config, e, side, "report")
         ? "switch"
         : !personFinal(e, side, "report", r.errand_report) && (await errandReach(t, e, config)) !== "ok"
           ? "reach"
