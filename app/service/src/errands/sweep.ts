@@ -935,7 +935,7 @@ async function unpublished(deps: SweepDeps, swept: Swept): Promise<void> {
         if (r.d_kind === "line" && isEndingLine(r.d_code)) {
           const of = await deps.db.query<{ errand_id: string }>("select errand_id from errand_deliveries where 'errand-unpublished:' || id::text = $1", [r.key]);
           const errandId = of.rows[0]?.errand_id;
-          const reason = errandId === undefined ? null : await endingCounted(deps.db, r.d_code, errandId, r.d_owner, deps.built);
+          const reason = errandId === undefined ? null : await endingCounted(deps.db, r.d_code, errandId, r.d_owner, deps.built, r.id);
           if (reason !== null) deps.log.info({ metric: "errand_ended", reason }, "an errand ended");
         }
       } else if (r.d_kind === "line" && ENDING.has(r.d_code)) {

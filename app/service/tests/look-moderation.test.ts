@@ -8,6 +8,10 @@ import { promisify } from "node:util";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { fsBlobStore } from "../src/attachments/blob.ts";
 import { heldLookFile, hideLook, listHeldLooks, listLookReports, releaseLook, reportedLookFile } from "../src/agents/look-moderation.ts";
+import { signalLookAccess } from "../src/agents/look-signal.ts";
+import { takeDownLook } from "../src/agents/look-store.ts";
+import { lockAgent } from "../src/agents/store.ts";
+import type { Db, Tx } from "../src/db.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { testDatabaseUrl } from "./helpers/env.ts";
@@ -144,21 +148,122 @@ describe("held: later uploads are private until look:release", () => {
     const card = await api(app, w.co, "GET", `/api/principals/agent-card/${w.agent.id}`);
     if (card.status === 200) expect(card.json.lookRevision ?? 0).toBe(0);
 
-    expect(await releaseLook(db, w.handle)).toEqual({ agentId: w.agent.id, wasHeld: true, shown: true });
+    expect(await releaseLook(db, w.handle, held.revision)).toEqual({ agentId: w.agent.id, wasHeld: true, shown: true });
     expect(await look(w.agent.id)).toMatchObject({ revision: held.revision, state: "shown", held: false });
     expect(await fetchCard(w.co, w.agent.id, held.revision)).toBe(200);
     expect((await upload(w.owner, w.agent.id)).state).toBe("shown");
-    expect(await releaseLook(db, w.handle)).toEqual({ agentId: w.agent.id, wasHeld: false, shown: false });
-    expect(await releaseLook(db, `${w.owner.handle}.nobody`)).toBeNull();
+    expect(await releaseLook(db, w.handle, held.revision + 1)).toEqual({ agentId: w.agent.id, wasHeld: false, shown: false });
+    expect(await releaseLook(db, `${w.owner.handle}.nobody`, 1)).toBeNull();
   });
 
   it("release with no picture uploaded since: the hold lifts, nothing is shown", async () => {
     const w = await world();
     const { revision } = await upload(w.owner, w.agent.id);
     await hideLook(deps, await report(w.co, w.agent.id, revision), log);
-    expect(await releaseLook(db, w.handle)).toEqual({ agentId: w.agent.id, wasHeld: true, shown: false });
+    expect(await releaseLook(db, w.handle, revision + 1)).toEqual({ agentId: w.agent.id, wasHeld: true, shown: false });
     expect(await look(w.agent.id)).toMatchObject({ state: "none", held: false });
     expect((await api(app, w.owner, "GET", `/api/agents/${w.agent.id}`)).json.look).toBeNull();
+  });
+
+  // Review "LOOK-4 rest" (2026-12-07): the release names the revision the operator looked at (`look:list --held`, `look:save --held`);
+  // an upload since then is not shown unseen.
+  it("release names the revision reviewed: another one current now (uploaded since) is refused, nothing changes; the reviewed one is shown", async () => {
+    const w = await world();
+    const { revision } = await upload(w.owner, w.agent.id);
+    await hideLook(deps, await report(w.co, w.agent.id, revision), log);
+    const reviewed = await upload(w.owner, w.agent.id);
+    const since = await upload(w.owner, w.agent.id);
+    expect(await releaseLook(db, w.handle, reviewed.revision)).toEqual({ agentId: w.agent.id, refused: "look_changed", current: since.revision });
+    expect(await look(w.agent.id)).toMatchObject({ revision: since.revision, state: "private", held: true });
+    expect(await fetchCard(w.co, w.agent.id, since.revision)).toBe(404);
+    expect(await releaseLook(db, w.handle, since.revision)).toEqual({ agentId: w.agent.id, wasHeld: true, shown: true });
+    expect(await fetchCard(w.co, w.agent.id, since.revision)).toBe(200);
+  });
+
+  // Review LOOK-25: a held Agent deleted since has nothing left to release (its look is gone, its handle no longer names it).
+  it("a held Agent that was deleted is no longer listed as held", async () => {
+    const w = await world();
+    const { revision } = await upload(w.owner, w.agent.id);
+    await hideLook(deps, await report(w.co, w.agent.id, revision), log);
+    expect((await listHeldLooks(db)).map((h) => h.agentId)).toContain(w.agent.id);
+    expect((await api(app, w.owner, "DELETE", `/api/agents/${w.agent.id}`)).status).toBe(200);
+    expect((await listHeldLooks(db)).map((h) => h.agentId)).not.toContain(w.agent.id);
+  });
+});
+
+describe("races between a takedown and a report, or two takedowns", () => {
+  /** `db` whose transactions, their work done, wait for `gate` before they commit; `atCommit` settles when one is there. */
+  function gatedAtCommit(): { db: Db; atCommit: Promise<void>; release: () => void } {
+    let release!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const atCommit = new Promise<void>((r) => (reached = r));
+    const gated = {
+      ...db,
+      tx: ((fn: (t: Tx) => Promise<unknown>) =>
+        db.tx(async (t) => {
+          const out = await fn(t);
+          reached();
+          await gate;
+          return out;
+        })) as Db["tx"],
+    } as Db;
+    return { db: gated, atCommit, release };
+  }
+
+  // Review LOOK-13: a report of the revision a takedown is removing waits for it, then finds that revision gone — no report is left open
+  // on a revision already hidden.
+  it("a report of the revision being hidden waits for the takedown, then is 404; no open report is left on that revision", async () => {
+    const w = await world();
+    const { revision } = await upload(w.owner, w.agent.id);
+    const id = await report(w.co, w.agent.id, revision);
+    const g = gatedAtCommit();
+    const hiding = hideLook({ db: g.db, blobs }, id, log);
+    await g.atCommit;
+    const late = api(app, w.other, "POST", `/api/agents/${w.agent.id}/look/report`, { revision });
+    const early = await Promise.race([late.then((r) => r.status), new Promise<"waiting">((r) => setTimeout(() => r("waiting"), 1000))]);
+    g.release();
+    expect(await hiding).toMatchObject({ hidden: { reportId: id, revision, closed: 1 } });
+    expect([early, (await late).status]).toEqual(["waiting", 404]);
+    expect((await outcomes(w.agent.id)).filter((o) => o.outcome === null)).toEqual([]);
+  });
+
+  // Review LOOK-14: each takedown reads its report, then takes the Agent and the look, and only then locks its report — so two operators
+  // hiding two reports of one revision at once never hold one report each while waiting on the other's.
+  it("two takedowns of two reports of one revision, each having read its report before the other goes on: one hides it, the other finds it closed", async () => {
+    const w = await world();
+    const { revision } = await upload(w.owner, w.agent.id);
+    const [a, b] = [await report(w.co, w.agent.id, revision), await report(w.other, w.agent.id, revision)];
+    let there = 0;
+    let open!: () => void;
+    const both = new Promise<void>((r) => (open = r));
+    const barrier = {
+      ...db,
+      tx: ((fn: (t: Tx) => Promise<unknown>) =>
+        db.tx((t) => {
+          let n = 0;
+          const query = t.query.bind(t) as (...args: unknown[]) => Promise<unknown>;
+          const held = new Proxy(t, {
+            get: (target, prop) =>
+              prop === "query"
+                ? async (...args: unknown[]) => {
+                    // Before each one's second statement: both have read (or, as before, locked) their report.
+                    if (++n === 2) {
+                      if (++there === 2) open();
+                      await both;
+                    }
+                    return query(...args);
+                  }
+                : Reflect.get(target, prop),
+          });
+          return fn(held);
+        })) as Db["tx"],
+    } as Db;
+    const done = await Promise.all([hideLook({ db: barrier, blobs }, a, log), hideLook({ db: barrier, blobs }, b, log)]);
+    const hidden = done.find((d) => "hidden" in d);
+    expect(hidden).toMatchObject({ hidden: { revision, closed: 2 } });
+    expect(done.filter((d) => "refused" in d)).toEqual([{ refused: "already" }]);
+    expect((await outcomes(w.agent.id)).map((o) => o.outcome)).toEqual(["hidden", "hidden"]);
   });
 });
 
@@ -193,11 +298,52 @@ describe("pushes: the takedown and the release reach the server from another pro
     expect(sc.events.slice(from.c).filter(isLook)).toEqual([]);
 
     from = { o: so.events.length, c: sc.events.length };
-    await releaseLook(db, w.handle);
+    await releaseLook(db, w.handle, held.revision);
     expect(await sc.next(isLook, { from: from.c })).toMatchObject({ lookRevision: held.revision });
     expect(await so.next((e) => e.type === "agent" && (e as unknown as { id: string }).id === w.agent.id, { from: from.o })).toEqual({ type: "agent", id: w.agent.id });
     await settled(sx);
     expect(sx.events.filter(isLook)).toEqual([]);
+  });
+
+  // Review LOOK-10: a notification sent while the service was not listening is never delivered; once it listens again, whoever was
+  // served a look while connected is told the revision they may see now (`Hub.pushLookToOpeners`, the listener's `onRelisten`).
+  it("a takedown the service did not hear: made up for once it listens again — whoever opened the look is told 0, a co-member who never opened it hears nothing", async () => {
+    const w = await world();
+    const { revision } = await upload(w.owner, w.agent.id);
+    const [sc, sx] = [await connect(app, w.co), await connect(app, w.other)];
+    const isLook = (e: Push) => e.type === "principal" && (e as unknown as { id: string }).id === w.agent.id && "lookRevision" in e;
+    expect(await fetchCard(w.co, w.agent.id, revision)).toBe(200);
+    // The takedown with no signal: as the command line's while the service's listening connection was down.
+    await db.tx(async (t) => {
+      await lockAgent(t, w.agent.id);
+      expect(await takeDownLook(t, w.agent.id, revision)).toMatchObject({ was: "shown" });
+    });
+    const from = { c: sc.events.length, x: sx.events.length };
+    await app.realtime.pushLookToOpeners();
+    expect(await sc.next(isLook, { from: from.c })).toMatchObject({ type: "principal", id: w.agent.id, lookRevision: 0 });
+    await app.realtime.idle();
+    const at = sx.events.length;
+    sx.send(JSON.stringify({ type: "ping" }));
+    await sx.next((e) => e.type === "pong", { from: at });
+    expect(sx.events.slice(from.x).filter(isLook)).toEqual([]);
+  });
+
+  // Review LOOK-9: the operator disabling (or enabling) the Agent leaves its look as it was but changes who may see it; the disable's
+  // transaction says so (`signalLookAccess`), and whoever opened the look is told the revision they may see now.
+  it("an access signal (the Agent disabled, then enabled, by another process): whoever opened the look is told 0, then the revision again", async () => {
+    const w = await world();
+    const { revision } = await upload(w.owner, w.agent.id);
+    const sc = await connect(app, w.co);
+    const isLook = (e: Push) => e.type === "principal" && (e as unknown as { id: string }).id === w.agent.id && "lookRevision" in e;
+    expect(await fetchCard(w.co, w.agent.id, revision)).toBe(200);
+    for (const [disabled, seen] of [["now()", 0], ["null", revision]] as const) {
+      const from = sc.events.length;
+      await db.tx(async (t) => {
+        await t.query(`update agents set disabled_at = ${disabled} where principal_id = $1`, [w.agent.id]);
+        await signalLookAccess(t, w.agent.id);
+      });
+      expect(await sc.next(isLook, { from })).toMatchObject({ lookRevision: seen });
+    }
   });
 });
 
@@ -245,7 +391,7 @@ describe("look:list and look:save (in-process)", () => {
     expect(held).toMatchObject({ state: "private" });
     expect(await heldLookFile(db, w.handle)).toEqual({ agentId: w.agent.id, revision: held.revision, key: (await look(w.agent.id)).full_key });
     expect(await heldLookFile(db, `${w.owner.handle}.nobody`)).toEqual({ refused: "no_agent" });
-    await releaseLook(db, w.handle);
+    await releaseLook(db, w.handle, held.revision);
     expect(await heldLookFile(db, w.handle)).toEqual({ refused: "not_held" });
   });
 });
@@ -328,10 +474,12 @@ describe("the commands (cli.ts)", () => {
 
       // Before releasing, the operator saves what the release would show: the held Agent's current private picture (finding 4).
       const heldOut = mkdtempSync(path.join(tmpdir(), "af-lookmod-held-"));
+      let reviewed = 0;
       try {
         expect((await cli("look:save", "--held", w.handle, heldOut)).code).not.toBe(0); // held, no picture yet
         const privately = await upload(w.owner, w.agent.id);
         expect(privately.state).toBe("private");
+        reviewed = privately.revision;
         const saved = await cli("look:save", "--held", w.handle, heldOut);
         expect([saved.code, saved.stderr]).toEqual([0, ""]);
         const files = readdirSync(heldOut);
@@ -345,11 +493,16 @@ describe("the commands (cli.ts)", () => {
         rmSync(heldOut, { recursive: true, force: true });
       }
 
-      const released = await cli("look:release", w.handle);
+      // The release names the revision reviewed (LOOK-4 rest): none, or another, is refused and changes nothing.
+      expect((await cli("look:release", w.handle)).code).not.toBe(0);
+      const stale = await cli("look:release", w.handle, String(reviewed - 1));
+      expect([stale.code !== 0, stale.stderr.includes(`revision ${reviewed}`)]).toEqual([true, true]);
+      expect((await look(w.agent.id)).held).toBe(true);
+      const released = await cli("look:release", w.handle, String(reviewed));
       expect([released.code, released.stderr]).toEqual([0, ""]);
       expect(released.stdout).toContain(w.agent.id.slice(0, 8));
       expect((await look(w.agent.id)).held).toBe(false);
-      expect((await cli("look:release", `${w.owner.handle}.nobody`)).code).not.toBe(0);
+      expect((await cli("look:release", `${w.owner.handle}.nobody`, "1")).code).not.toBe(0);
       expect((await cli("look:hide")).code).not.toBe(0);
 
       await app.realtime.idle();

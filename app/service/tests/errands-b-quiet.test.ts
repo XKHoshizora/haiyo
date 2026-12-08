@@ -8,7 +8,7 @@ import { lockAgent } from "../src/agents/store.ts";
 import { VISIBLE_JOIN, visibleJoin } from "../src/conversations/store.ts";
 import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
-import { ownerDisabledSql } from "../src/social/reach.ts";
+import { lookSeenSql, ownerDisabledSql } from "../src/social/reach.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -166,9 +166,9 @@ const MULTIATTACH_KNOWN: ReadonlyArray<readonly [now: string, before: string, wh
   // match through 081's indexed `message_file_names` in place of 007's single name.
   ["m.sender_id, m.kind, m.body ->> ? as text,", "m.sender_id, m.body ->> ? as text,", "multiattach T1 (S6): searchRows returns the kind"],
   [
-    `${shapeOf(`case when m.kind = 'file' then (select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
-                                               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o))
-                 else '[]'::jsonb end as attachments,`)}`,
+    // (Pictures in chat, IMG-17a: for every kind — a reply's picture is a text message's file — the same one statement, no lock.)
+    `${shapeOf(`(select coalesce(jsonb_agg(jsonb_build_object('id', f ->> 'id', 'name', f ->> 'name') order by o), '[]'::jsonb)
+               from jsonb_array_elements(${attachmentsSql("m")}) with ordinality as af (f, o)) as attachments,`)}`,
     "case when m.kind = ? then m.body -> ? end as attachment,",
     "multiattach T1 (S6): searchRows returns every file's id and name (attachmentsSql) in place of the one attachment",
   ],
@@ -239,7 +239,7 @@ const ONBOARD_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
   ],
 ];
 /**
- * The back office's 停用账号 (task B3, migration 113): each boundary reads `principals.disabled_at` inside a statement that was already made
+ * The back office's 停用账号 (task B3, migration 118): each boundary reads `principals.disabled_at` inside a statement that was already made
  * — a column more or a predicate more; no statement more, no lock more (a subquery in a select list or a predicate takes no row lock).
  */
 const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
@@ -276,9 +276,14 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
   [" and r.admitted_at < $3) j group by j.chain) k))::text as n", " and r.admitted_at < $3))::text as n", "key billing K2 (D5): the end of the same subquery"],
   // (First: it follows TZ's column, which the next entry turns back.)
   [
-    " as hearer_zone, (select jsonb_build_object(?, lk.state, ?, lk.description) from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> ?) as look",
-    " as hearer_zone",
-    "the Agent's look, task L3: the run's state read also returns its Agent's look (port-impl.ts `RUN_STATE`, `lookHere`) — a column more, no statement more, no lock more (a subquery in the select list takes no row lock)",
+    // (Written as in the source, port-impl.ts `lookStateSql`, with L1's `lookSeenSql` spelled by call; this file's switch is on.)
+    shapeOf(` as hearer_zone, (select jsonb_build_object('state', lk.state, 'description', lk.description, 'readers', not exists (
+       select 1 from memberships lkh join principals lkp on lkp.id = lkh.principal_id and lkp.kind = 'human'
+        where lkh.conversation_id = agent_runs.conversation_id and lkh.left_seq is null
+          and not ${lookSeenSql({ look: "lk", viewer: "lkh.principal_id", socialOn: "true" })}))
+      from agent_looks lk where lk.agent_id = agent_runs.agent_id and lk.state <> 'none') as look`),
+    "as hearer_zone",
+    "the Agent's look, task L3: the run's state read also returns its Agent's look (port-impl.ts `RUN_STATE`, `lookHere`), and (review LOOK-3) whether every person reading the conversation may see it — a column more, no statement more, no lock more (subqueries in the select list take no row lock)",
   ],
   [
     " as social, (select to_jsonb(za) ->> ? from accounts za where za.principal_id = coalesce(agent_runs.caller_id, agent_runs.owner_id)) as hearer_zone",
@@ -345,6 +350,25 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     ", (not x.with_person and (select pw.owner_id from principals pw where pw.id = x.who) is distinct from (select pk.owner_id from principals pk where pk.id = x.asked) and not exists (select ? from agent_contacts g where g.state = ? and ((g.agent_id = x.asked and g.subject_id = x.who) or (g.agent_id = x.who and g.subject_id = x.asked)))) as ungranted",
     "",
     "friends-default review #3: the social write rule also returns whether two owners' Agents have no live grant between them",
+  ],
+  [
+    ` ${shapeOf(`and ($3::bigint = 0 or (select bool_and(m.seq > $3) from messages m
+                                 where m.sender_id = agent_hearsay.speaker_id and m.conversation_id = agent_hearsay.conversation_id
+                                   and m.created_at >= agent_hearsay.said_at and m.created_at < agent_hearsay.said_at + interval '2 milliseconds') is true)`)}`,
+    "",
+    "security review S3-1: the notes' hearsay read keeps to a group reply's asker's line (memory/store.ts `listHearsay` `after`; 0 for the own conversation) — a predicate more on the same statement, no statement more, no lock more (the asker's line is read once, before the notes, as it was read after them)",
+  ],
+  [
+    "select joined_seq::text as joined_seq, joined_at from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null",
+    "select id, conversation_id, principal_id, role, joined_seq, left_seq, read_seq from memberships where conversation_id = $1 and principal_id = $2 and left_seq is null",
+    "content-sec fix round B1: the group scene's check that the Agent is a member (agents/context.ts `loadGroupScene`, was `currentMembership`) returns its joining's seq and time, which the notes keep to (`notesFor` `stay`) — the same row by the same predicate, no statement more, no lock more",
+  ],
+  [
+    shapeOf(
+      "select (select a.others_points_micro::text from accounts a where a.principal_id = $1) as points, array_agg(r.id order by r.id) as ids, coalesce(sum(r.hold_micro), 0)::text as held from agent_runs r where r.owner_id = $1 and r.status = 'running' and r.purpose = 'reply' and r.lane = any($2::text[]) and r.hold_micro > 0 and r.id is distinct from $3::uuid",
+    ),
+    "select others_points_micro::text as points from accounts where principal_id = $1",
+    "hardening (admission reserves nothing against N): the admission of a reply for others reads N together with what the owner's other replies for others hold in flight (metering/others.ts `othersAdmission`) — the same one statement, widened; no statement more, no lock more",
   ],
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's

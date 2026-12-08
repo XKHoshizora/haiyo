@@ -18,8 +18,8 @@
 // from assistive technology (the line under it says what happens), and once failed it is read in place by its own name (图片。没画成).
 // Its words are the component's own Chinese — the page's language (`locale`: the document's `lang`, index.html; named, since a card is
 // made before it is placed, where no ancestor's `lang` can be read) — but for `failed`, the page's
-// 没画成 (the 画图 the page says everywhere, where the component says 生成失败), and its `alt`, 图片. Its theme is the page's (index.html
-// pins `light`). Its shape is its box's (`aspect`, as CSS writes a ratio; the component's `--ail-aspect`), its width the box's
+// 没画成 (the 画图 the page says everywhere, where the component says 生成失败), and its `alt`, 图片. Its theme is the page's (the class
+// `light` / `dark` on <html>, ui/theme.js). Its shape is its box's (`aspect`, as CSS writes a ratio; the component's `--ail-aspect`), its width the box's
 // (`--ail-max-width` none).
 // The component itself keeps its frames to the screen: none while its card is off screen or the tab hidden, none once it has settled, a
 // still cloud under reduced motion (it reads the same media query as the page).

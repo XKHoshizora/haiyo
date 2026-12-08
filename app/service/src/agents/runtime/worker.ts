@@ -420,13 +420,17 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
    * time is up (`deadline`), or the tool has taken `runTimeoutMs` (`AGENT_RUN_TIMEOUT_MS`); a tool that ignores it is
    * not waited for. `outcome` null: it failed or took too long (the call is answered `UNUSABLE`); `interrupted`: the
    * reply itself ends. A failure is logged by its kind only, never its message.
+   * `settles` (a picture's call, IMG-2): what the call still does after it was abandoned is handed back (`abandoned`: its
+   * outcome once it settles, null for a failure), for the reply to wait for before it ends — the site has paid for a picture
+   * whose storing step may still commit, and that picture must reach the reply, never be left behind its end.
    */
   async function runTool(
     run: RunTicket,
     toolCall: ToolCall,
     shutdown: AbortSignal,
     deadline: number,
-  ): Promise<{ outcome: ToolOutcome | null; interrupted: Interruption | null }> {
+    settles = false,
+  ): Promise<{ outcome: ToolOutcome | null; interrupted: Interruption | null; abandoned?: Promise<ToolOutcome | null> }> {
     const controller = new AbortController();
     let why: Interruption | "slow" | null = null;
     const abort = (reason: Interruption | "slow"): void => {
@@ -443,13 +447,17 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     late.unref();
     shutdown.addEventListener("abort", onShutdown, { once: true });
     if (shutdown.aborted) abort("shutdown");
+    let working: Promise<ToolOutcome> | undefined;
     try {
-      return { outcome: await untilAborted(port.tool(run, toolCall, controller.signal, deadline), controller.signal), interrupted: null };
+      working = port.tool(run, toolCall, controller.signal, deadline);
+      return { outcome: await untilAborted(working, controller.signal), interrupted: null };
     } catch (err) {
       const reason = why as Interruption | "slow" | null;
       if (reason === null) log.error({ runId: run.id, tool: toolCall.name, failure: err instanceof Error ? err.name : typeof err }, "agent run: a tool failed");
       if (reason === "slow") log.warn({ runId: run.id, tool: toolCall.name, metric: "tool_timeout" }, "agent run: a tool took too long and was abandoned");
-      return { outcome: null, interrupted: reason === null || reason === "slow" ? null : reason };
+      // (Abandoned — not failed by itself: its signal is aborted, so it ends soon; what it ends with is the reply's to wait for.)
+      const abandoned = settles && reason !== null && working !== undefined ? { abandoned: working.then((o): ToolOutcome | null => o, (): null => null) } : {};
+      return { outcome: null, interrupted: reason === null || reason === "slow" ? null : reason, ...abandoned };
     } finally {
       clearInterval(stopCheck);
       clearTimeout(slow);
@@ -530,6 +538,14 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     out.end();
     const failed = (end: RunEnd) => finish(run, end, usage, failedFallback);
     /**
+     * The run's end once its reply was offered to `post`. A reply that carries a picture and whose post FAILED (its transaction did not
+     * go through: our trouble, IMG-2) is not finished `busy` — that would discard the stored picture the site has paid for — but ended
+     * as recovery ends a run (`release`): the picture is posted alone as its reply and captured there (charged once), the reply's own
+     * tokens are forgiven as `busy` forgives them, and, should that fail too, the stale-run sweep or the next start does the same.
+     */
+    const afterPost = (posted: "posted" | "refused" | "failed", ok: RunEnd, settledOn: Estimated): Promise<void> =>
+      posted === "failed" && carrying === true ? release(run, true) : finish(run, ended(posted, ok), usage, settledOn);
+    /**
      * What a reply that carries something posts where it would otherwise post nothing: what it said so far (maybe nothing), as cut —
      * settled on what its calls reported (`failedFallback`: a failed call counts only that). True when it was posted (the run is
      * finished); false when the post found nothing to show after all, and the reply ends as it would have.
@@ -542,7 +558,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       if (carrying === "note" && !stopped && (failure !== null || finished === null)) return false;
       const posted = await post(run, { text: cleanModelText(out.text), reasoning: cleanModelText(out.reasoning), stopped, truncated: cut, ...looked, ...answered });
       if (posted === "empty") return false;
-      await finish(run, ended(posted, { status: stopped ? "stopped" : "done" }), usage, stopped ? fallback : failedFallback);
+      await afterPost(posted, { status: stopped ? "stopped" : "done" }, stopped ? fallback : failedFallback);
       return true;
     };
     // Tagged passing or not by THE classifier (port.ts `passingEnding`), with the upstream's status when it answered one.
@@ -571,7 +587,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       // All it said was inside a persona block it never finished (in a group, also: it only thought, or said only the
       // mark and labels): as a stop with nothing said.
       if (posted === "empty") return finish(run, { status: "stopped" }, usage, fallback);
-      return finish(run, ended(posted, { status: "stopped" }), usage, fallback);
+      return afterPost(posted, { status: "stopped" }, fallback);
     }
     // A complete answer, or one cut off by the time limit (posted as truncated). Nothing said: failed — an answer that
     // finished with nothing in it is the provider's answer (`provider_unavailable`); the reply's time running out is said
@@ -588,7 +604,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     // All it said was inside a persona block that a limit cut off (in a group, also: it only thought, or said only the
     // mark and labels): as an answer that said nothing — it had produced something, so it is never passing.
     if (posted === "empty") return failed(finished === null && noAnswer === UNAVAILABLE ? failedEnd("took_too_long", { kind: "timeout", progress: true }) : noAnswer);
-    return finish(run, ended(posted, { status: "done" }), usage, fallback);
+    return afterPost(posted, { status: "done" }, fallback);
   }
 
   /**
@@ -804,6 +820,17 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
      * the owner's note of a picture not made (`"note"`), when it ends with no words or is stopped.
      */
     let carrying: boolean | "note" = false;
+    /** What a call's outcome says the reply now carries (`ToolOutcome.carries`): a picture over the owner's note, never the reverse. */
+    const carry = (outcome: ToolOutcome): void => {
+      if (outcome.carries === true) carrying = true;
+      else if (outcome.carries === "note" && carrying === false) carrying = "note";
+    };
+    /**
+     * Picture calls this reply abandoned (its owner's stop, its time, the call's own timer, the service closing: IMG-2), each settling
+     * by itself — its signal aborted, its vendor request cut at once — and each waited for before the reply ends, so that a picture
+     * whose storing step was already under way is carried by the reply (`carry`), never left to the run's end to discard.
+     */
+    const abandoned: Array<Promise<ToolOutcome | null>> = [];
     /** What the tools that ran looked up, for the reply's message. */
     const looked = new LookedUp();
     /**
@@ -972,7 +999,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               shown = kind;
               port.activity(run, kind);
             }
-            const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline);
+            const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline, kind === "image");
+            if (ran.abandoned) abandoned.push(ran.abandoned);
             if (ran.interrupted !== null) {
               cut = ran.interrupted;
               break;
@@ -981,8 +1009,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               tally.failed++;
               output = { error: UNUSABLE };
             } else {
-              if (ran.outcome.carries === true) carrying = true;
-              else if (ran.outcome.carries === "note" && carrying === false) carrying = "note";
+              carry(ran.outcome);
               // The picture's call ended with a picture stored: the status says so (`picture`) in place of the quiet the next call
               // would bring — the frame it replaces, so a reply that draws is told as many frames as before.
               if (ran.outcome.carries === true && kind === "image" && shown !== "picture") {
@@ -1062,6 +1089,12 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       final = next === "final" || guard.exhausted() || guard.mustEnd() || unusable || stepsTokens >= room || bounds.callsCap !== undefined;
     }
 
+    // The picture calls it abandoned, settled before anything of its end (no timer of their own: each one's signal is aborted, so its
+    // vendor request ends at once, and what is left is its storing step under the run's lock).
+    for (const late of abandoned) {
+      const outcome = await late;
+      if (outcome !== null) carry(outcome);
+    }
     quiet();
     log.info({ metric: "tool_rounds", runId: run.id, ...tally, final }, "agent run: its tool rounds");
     // A card that came bare is asked once more for its words, with no tools (`withOwnWords`).

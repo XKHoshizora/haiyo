@@ -67,8 +67,8 @@ export async function undoAfter(databaseUrl: string, name: string): Promise<void
  */
 const LENT: ReadonlyArray<{ migration: string; lend: string; takeBack: string }> = [
   {
-    // 113: an account an operator disabled (`requirePrincipal`, `admitRun`, `extend`, `reachSql` read it).
-    migration: "113_admin_disable",
+    // 118: an account an operator disabled (`requirePrincipal`, `admitRun`, `extend`, `reachSql` read it).
+    migration: "118_admin_disable",
     lend: "alter table principals add column if not exists disabled_at timestamptz",
     takeBack: "alter table principals drop column if exists disabled_at",
   },

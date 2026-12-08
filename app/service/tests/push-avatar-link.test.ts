@@ -110,6 +110,7 @@ describe("a link that does not serve", () => {
     expect((await get(path)).statusCode).toBe(200);
     const [, , , , kind, id, exp, sig] = path.split("/");
     expect(kind).toBe("p");
+    const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     const flip = (s: string) => `${s.slice(0, -1)}${s.at(-1) === "A" ? "B" : "A"}`;
     for (const altered of [
       `${AVATAR_LINK_PATH}/g/${id}/${exp}/${sig}`,
@@ -121,6 +122,8 @@ describe("a link that does not serve", () => {
       `${AVATAR_LINK_PATH}/p/${id}/${Number(exp) - 86400}/${sig}`,
       `${AVATAR_LINK_PATH}/p/${id}/1e12/${sig}`,
       `${AVATAR_LINK_PATH}/p/${id}/${exp}/${flip(sig!)}`,
+      // every other spelling of the same 32 bytes (the last character carries two unused bits) is not the link either
+      ...[1, 2, 3].map((d) => `${AVATAR_LINK_PATH}/p/${id}/${exp}/${sig!.slice(0, -1)}${B64[(B64.indexOf(sig!.at(-1)!) & ~3) | ((B64.indexOf(sig!.at(-1)!) + d) & 3)]}`),
       `${AVATAR_LINK_PATH}/p/${id}/${exp}/${sig!.slice(0, 42)}`,
       `${AVATAR_LINK_PATH}/p/${id}/${exp}/${sig}A`,
       `${AVATAR_LINK_PATH}/p/${id}/${exp}/`,

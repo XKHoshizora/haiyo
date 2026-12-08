@@ -40,7 +40,7 @@ create index usage_records_created_at on usage_records (created_at);
 
 -- Down Migration
 -- REFUSES, naming how many (never a row's contents) and changing nothing, while it would undo an operator's decision silently: a person
--- disabled (dropping the column would let them sign in and their Agents answer again), an errand ended by an operator (the check before 113
+-- disabled (dropping the column would let them sign in and their Agents answer again), an errand ended by an operator (the check before 118
 -- cannot hold it), a person on the erasure list (a restore could no longer be cleaned), or an incident switch that is on (registration or
 -- the site's paid work would start again unannounced). Restore the people, clear the switches and keep the list elsewhere first.
 do $$
@@ -49,19 +49,19 @@ declare
 begin
   select count(*) into bad from principals where disabled_at is not null;
   if bad > 0 then
-    raise exception '113 Down refused (1: a disabled person): % person(s); restore them first, then roll back', bad;
+    raise exception '118 Down refused (1: a disabled person): % person(s); restore them first, then roll back', bad;
   end if;
   select count(*) into bad from errands where end_cause = 'operator';
   if bad > 0 then
-    raise exception '113 Down refused (2: an errand an operator ended): % errand(s); the check before 113 cannot hold them', bad;
+    raise exception '118 Down refused (2: an errand an operator ended): % errand(s); the check before 118 cannot hold them', bad;
   end if;
   select count(*) into bad from erasures;
   if bad > 0 then
-    raise exception '113 Down refused (3: the erasure list): % id(s); keep the list elsewhere first, then roll back', bad;
+    raise exception '118 Down refused (3: the erasure list): % id(s); keep the list elsewhere first, then roll back', bad;
   end if;
   select count(*) into bad from site_switches where registration_paused or site_paid_paused or banner is not null;
   if bad > 0 then
-    raise exception '113 Down refused (4: an incident switch is on): clear the pauses and the banner first, then roll back';
+    raise exception '118 Down refused (4: an incident switch is on): clear the pauses and the banner first, then roll back';
   end if;
 end $$;
 

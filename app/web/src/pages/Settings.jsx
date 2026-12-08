@@ -15,6 +15,7 @@ import { AvatarEditor } from "./AvatarEditor.jsx";
 import { ProvidersPage } from "./Providers.jsx";
 import { UsagePage } from "./Usage.jsx";
 import { OthersUsePage } from "./OthersUse.jsx";
+import { AppearanceSetting } from "./AppearanceSetting.jsx";
 import { ChevronLeft, ChevronRight } from "../icons.js";
 import { usePhone } from "../ui/pointer.js";
 import { useSession } from "../auth/AuthRoot.jsx";
@@ -153,7 +154,7 @@ export function SettingsList() {
     <>
       <ListHeader title="设置" />
       <div className="settings-me">
-        <Avatar id={ME} size={56} online />
+        <Avatar id={ME} size={56} />
         <div>
           <strong>{state.account?.displayName ?? ""}</strong>
           <p className="muted">{self.handle}</p>
@@ -169,6 +170,7 @@ export function SettingsList() {
         <li className="rows-label">通知</li>
         {notificationsOff && <li className="rows-note">通知已关闭。想收到新消息提醒，请在系统设置里找到 {PRODUCT_NAME}，打开通知。</li>}
         <NotificationSetting />
+        <AppearanceSetting />
         {/* (A phone has no profile page open beside this list: the way out of the account is here.) */}
         {phone && signOut && (
           <li>

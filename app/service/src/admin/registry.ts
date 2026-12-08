@@ -48,10 +48,14 @@ export interface CommandContext {
   operationId: string;
   reasonCategory: ReasonCategory;
   caseRef: string | null;
+  /** The service's configuration (the wallet's allowance and day, the admin origin of a mailed link). */
+  config: Config;
+  /** Mail goes to `mail_outbox` on `t` (`sendMail`) under this policy. */
+  mailPolicy: MailPolicy;
+  /** The id of this command's audit row, taken now, before the row is written (a ledger entry names it: migration 116). */
+  auditId(): Promise<string>;
   /** In-process work to do after the transaction commits (a notice, a socket): never mail, which goes to `mail_outbox` on `t`. */
   afterCommit(fn: () => void | Promise<void>): void;
-  /** How a mail a command writes to `mail_outbox` on `t` is delivered (the site's, as every other mail). */
-  mailPolicy: MailPolicy;
   /** The running app's (see `CommandServices`); absent when `dispatch` is driven alone. */
   services?: CommandServices;
 }
@@ -81,11 +85,16 @@ export interface Command<I = any> {
 
 export type Registry = Readonly<Record<string, Command>>;
 
-/** A refusal decided by the dispatcher or a command: its HTTP status and code; the transaction rolls back, a code row is written. */
+/**
+ * A refusal decided by the dispatcher or a command: its HTTP status and code, and the values its sentence names (`left` of
+ * `over_ceiling`, `n` of `over_unreserved`: point amounts as text). The transaction rolls back; the audit row holds the code only; the
+ * answer carries the values and the sentence (src/admin/copy.ts `refusalMessage`).
+ */
 export class CommandRefused extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    readonly values: Readonly<Record<string, string>> = {},
   ) {
     super(code);
     this.name = "CommandRefused";

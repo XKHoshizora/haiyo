@@ -426,7 +426,9 @@ describe("the holds of one owner's replies are capped together by queueing, not 
     }
   });
 
-  it("a persona draft never waits: it starts while something is left, whatever the replies hold, and its hold counts against the next reply", async () => {
+  // (Security review S2, finding 2: a draft past what is left only alone, as a reply — beside a call that holds the room it is promised
+  // nothing and was forgiven whole; now it is answered busy at once: tests/money-draft-alone.test.ts.)
+  it("a persona draft never waits: alone it starts while something is left, whatever its hold; beside a call that holds the room it is answered busy at once", async () => {
     const owner = await signUp(app, "drafter");
     const paid = await meteredAgent(app, db, owner, PAID);
     await grant(db, owner.id, 1n * POINT);
@@ -437,19 +439,17 @@ describe("the holds of one owner's replies are capped together by queueing, not 
       holdMicro: MAX_COST,
       overMicro: POINT,
     });
-    // 1 point left, all of it promised: a draft starts all the same, all of its hold over.
+    // 1 point left, all of it promised: a draft is answered busy, nothing held.
     const draft = await runningRun(db, owner.id);
-    expect(await db.tx((t) => admitRun(t, app.deps.config, draft, owner.id, paid.resolved, ESTIMATE, new Date()))).toEqual({
-      chargeTo: "balance",
-      holdMicro: MAX_COST,
-      overMicro: MAX_COST,
-    });
-    // A reply now waits behind both.
+    const busy = await db.tx((t) => admitRun(t, app.deps.config, draft, owner.id, paid.resolved, ESTIMATE, new Date())).catch((e: unknown) => e);
+    expect(busy).toBeInstanceOf(AppError);
+    expect(busy).toMatchObject({ status: 503, code: "busy" });
+    // A reply waits behind the one that holds.
     const other = await meteredAgent(app, db, owner, PAID);
     const next = await runningRun(db, owner.id, other);
     const waited = await db.tx((t) => admitRun(t, app.deps.config, next, owner.id, other.resolved, ESTIMATE, new Date())).catch((e: unknown) => e);
     expect(waited).toBeInstanceOf(HeldBack);
-    expect([...(waited as HeldBack).behind].sort()).toEqual([reply, draft].sort());
+    expect([...(waited as HeldBack).behind]).toEqual([reply]);
     // Nothing left: a reply and a draft are refused, as always.
     await grant(db, owner.id, -1n * POINT);
     const lastDraft = await runningRun(db, owner.id);

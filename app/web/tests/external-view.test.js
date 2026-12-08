@@ -3,7 +3,7 @@
 // message, and `replying` only once an external Agent's run is RUNNING (§2.5). An in-site Agent's view is unchanged: no key is added.
 import { describe, expect, it } from "vitest";
 import * as M from "../src/data/model.js";
-import { EXTERNAL_COPY, externalFailureText, externalRunLine, externalView, productLabel, retryOffered, runActive, toView } from "../src/data/viewmodel.js";
+import { EXTERNAL_COPY, externalFailureText, externalRunLine, externalView, isReplying, productLabel, retryOffered, runActive, toView } from "../src/data/viewmodel.js";
 import { ME } from "../src/data/identities.js";
 import { A1, AG1, AG2, ANN, BO, G1, ME_ID, PRINCIPALS, agentConv, agentOf, agentPrincipal, group, notice, runOf, syncOf, wire } from "./fixtures.js";
 
@@ -122,6 +122,17 @@ describe("running-only `replying` (§2.5)", () => {
   it("an in-site run is active queued or running; an external one only running", () => {
     expect([runActive("queued"), runActive("running"), runActive("failed")]).toEqual([true, true, false]);
     expect([runActive("queued", true), runActive("running", true), runActive("done", true)]).toEqual([false, true, false]);
+  });
+
+  it("the Agent's own conversation asks the same one question as a group's row (W2: no second list of statuses to drift apart)", () => {
+    for (const status of ["queued", "running", "done", "failed", "cancelled"]) {
+      for (const external of [false, true]) {
+        expect(isReplying(runOf("r1", status), external)).toBe(runActive(status, external));
+        // A reply whose message is here is not being written any more.
+        expect(isReplying({ ...runOf("r1", status), posted: true }, external)).toBe(false);
+      }
+    }
+    expect(isReplying(null)).toBe(false);
   });
 
   /** A group with my Agent AG1 in it, its slot pushed `run`. */

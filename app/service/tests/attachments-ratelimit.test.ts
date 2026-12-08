@@ -12,8 +12,10 @@ import { closeAllSockets } from "./helpers/ws.ts";
 const blobDir = mkdtempSync(path.join(tmpdir(), "af-att-rl-"));
 afterAll(() => rmSync(blobDir, { recursive: true, force: true }));
 
-// Scale 1: the limits as shipped — 200 uploads an hour per principal (design 2026-12-01 §9), 3 at once.
-const { app } = useApp({ blobs: fsBlobStore(blobDir), env: { RATE_LIMIT_SCALE: "1" } });
+// Scale 1: the limits as shipped — 200 uploads an hour per principal (design 2026-12-01 §9), 3 at once. The per-file cap at its
+// smallest (1 MiB), so that a refusal for size is cheap to send.
+const MAX_BYTES = 1024 ** 2;
+const { app } = useApp({ blobs: fsBlobStore(blobDir), env: { RATE_LIMIT_SCALE: "1", ATTACHMENT_MAX_BYTES: String(MAX_BYTES) } });
 afterEach(async () => {
   destroyOpenRequests();
   await closeAllSockets();
@@ -60,6 +62,21 @@ describe("upload rate limit", () => {
     const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
     const { conversationId: dm } = await befriend(app, a, b);
     for (let i = 1; i <= 200; i++) expect((await upload(a, dm)).status, `upload ${i}`).toBe(201);
+    expect(await upload(a, dm)).toEqual(HOURLY);
+    expect((await upload(b, dm)).status).toBe(201);
+  }, 60_000);
+
+  it("an upload refused after it took its slot is counted (§9): 199 accepted and one over the per-file cap (413 too_large), then the next is 429 rate_limited", async () => {
+    const [a, b] = [await signUp(app, "alice"), await signUp(app, "bob")];
+    const { conversationId: dm } = await befriend(app, a, b);
+    for (let i = 1; i <= 199; i++) expect((await upload(a, dm)).status, `upload ${i}`).toBe(201);
+    const big = await app.inject({
+      method: "POST",
+      url: `/api/conversations/${dm}/attachments`,
+      headers: { cookie: a.cookie, "content-type": MULTIPART },
+      payload: multipart([{ name: "file", filename: "big.bin", type: "application/octet-stream", data: Buffer.alloc(MAX_BYTES + 1, 120) }]),
+    });
+    expect([big.statusCode, JSON.parse(big.body)]).toEqual([413, { error: "too_large" }]);
     expect(await upload(a, dm)).toEqual(HOURLY);
     expect((await upload(b, dm)).status).toBe(201);
   }, 60_000);

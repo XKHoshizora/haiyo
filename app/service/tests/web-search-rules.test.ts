@@ -533,9 +533,13 @@ describe("the pre-hold under the owner's one number", () => {
     const agent = await meteredAgent(app, db, owner, PAID);
     const g1 = await group(app, owner, "一", [await signUp(app, "bgnum_a"), await signUp(app, "bgnum_b")]);
     const g2 = await group(app, owner, "二", [await signUp(app, "bgnum_c"), await signUp(app, "bgnum_d")]);
+    // Both replies are admitted before the number is lowered: since 2026-12-09 admission counts what the owner's other replies for
+    // others hold in flight (metering/others.ts `othersAdmission`), so under a number of 1 the second would be held back behind the
+    // first. The search's own pre-hold still counts settled use only — what this test is about.
+    const admitted = { others: await admittedIn(owner.id, agent, g1, "others"), proactive: await admittedIn(owner.id, agent, g2, "proactive") };
     expect((await api(app, owner, "PUT", "/api/me/others-limits", { points: "1" })).status).toBe(200);
     for (const lane of ["others", "proactive"] as const) {
-      const r = { runId: await admittedIn(owner.id, agent, lane === "others" ? g1 : g2, lane), ownerId: owner.id, agentId: agent.agentId, conversationId: lane === "others" ? g1 : g2, lane };
+      const r = { runId: admitted[lane], ownerId: owner.id, agentId: agent.agentId, conversationId: lane === "others" ? g1 : g2, lane };
       // Its own search, held: nothing is settled yet, so the next one is held too (holds are no use).
       await preHold(r, {}, webConfig());
       await preHold(r, {}, webConfig());

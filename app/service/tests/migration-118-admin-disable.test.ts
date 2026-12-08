@@ -7,7 +7,7 @@ import { useApp } from "./helpers/harness.ts";
 import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.ts";
 
 /**
- * Migration 113 (the back office's migration N+2, docs/design/2026-12-07-admin-foundation.md §4.1): `principals.disabled_at` (a person
+ * Migration 118 (the back office's migration N+2, docs/design/2026-12-07-admin-foundation.md §4.1): `principals.disabled_at` (a person
  * only), the one-row `site_switches`, the id-only `erasures`, the errands' end cause `operator`, and the index on `usage_records
  * (created_at)`. Its Down REFUSES while any of them holds an operator's decision; otherwise it drops them. Through the real runner on this
  * database; whatever happens, the last step puts every migration back.
@@ -15,7 +15,7 @@ import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.
 const { app, db } = useApp({ agentWorker: false, env: SITE_ENV });
 const url = testDatabaseUrl();
 const sure = { quiet: true, confirmed: true } as const;
-const NAME = "113_admin_disable";
+const NAME = "118_admin_disable";
 const BEFORE = migrationBefore(NAME);
 
 afterAll(async () => {
@@ -28,11 +28,11 @@ const column = async (table: string, name: string) =>
 const table = async (name: string) => (await db.query<{ t: string | null }>("select to_regclass($1)::text as t", [`public.${name}`])).rows[0]!.t !== null;
 const index = async (name: string) => (await db.query("select 1 from pg_indexes where schemaname = 'public' and indexname = $1", [name])).rowCount === 1;
 
-/** A fresh owner and two Agents of theirs (made while the schema is today's: the people's routes read 113's column). */
+/** A fresh owner and two Agents of theirs (made while the schema is today's: the people's routes read 118's column). */
 async function parties(tag: string): Promise<{ owner: string; x: string; own: string; y: string }> {
-  const owner = await signUp(app, `m113_${tag}`);
-  const x = (await mustCreateAgent(app, owner, { handle: `m113x_${tag}` })) as { id: string; conversationId: string };
-  const y = (await mustCreateAgent(app, owner, { handle: `m113y_${tag}` })) as { id: string };
+  const owner = await signUp(app, `m118_${tag}`);
+  const x = (await mustCreateAgent(app, owner, { handle: `m118x_${tag}` })) as { id: string; conversationId: string };
+  const y = (await mustCreateAgent(app, owner, { handle: `m118y_${tag}` })) as { id: string };
   return { owner: owner.id, x: x.id, own: x.conversationId, y: y.id };
 }
 /** An ended errand between `p`'s two Agents, with end cause `cause`; its id. */
@@ -45,13 +45,13 @@ async function endedErrand(p: { owner: string; x: string; own: string; y: string
   return rows[0]!.id;
 }
 
-describe("113: a disabled person, the incident switches, the erasure list, an operator's end of an errand", () => {
+describe("118: a disabled person, the incident switches, the erasure list, an operator's end of an errand", () => {
   it("is applied (the last migration or under later ones) with its shapes; its Down is declared", async () => {
     expect(await last()).toBe(lastMigration());
     expect(await column("principals", "disabled_at")).toBe(true);
     // A person only: an Agent has its own switch (agents.disabled_at).
-    const person = await signUp(app, "m113_shape");
-    const agent = (await mustCreateAgent(app, person, { handle: "m113_shape_bot" })) as { id: string };
+    const person = await signUp(app, "m118_shape");
+    const agent = (await mustCreateAgent(app, person, { handle: "m118_shape_bot" })) as { id: string };
     await db.query("update principals set disabled_at = now() where id = $1", [person.id]);
     await expect(db.query("update principals set disabled_at = now() where id = $1", [agent.id])).rejects.toThrow(/principals_disabled_human/);
     await db.query("update principals set disabled_at = null where id = $1", [person.id]);
@@ -76,7 +76,7 @@ describe("113: a disabled person, the incident switches, the erasure list, an op
     const removes = DOWN_REMOVES[NAME] ?? "";
     expect(removes).toMatch(/REFUSES/);
     expect(removes).toMatch(/principals\.disabled_at/);
-    expect(removes).toMatch(/must be undone before 112/);
+    expect(removes).toMatch(/must be undone before 117/);
   });
 
   it("Down refuses, saying which and how many and changing nothing, while a person is disabled, an errand was ended by an operator, an id is listed or a switch is on; with none it drops everything; Up puts it back", async () => {
@@ -84,27 +84,27 @@ describe("113: a disabled person, the incident switches, the erasure list, an op
     await db.query("delete from erasures");
     await db.query("delete from site_switches");
     await db.query("insert into site_switches default values");
-    const person = await signUp(app, "m113_person");
+    const person = await signUp(app, "m118_person");
     const down = await parties("down");
     try {
       await undoAfter(url, NAME);
       await db.query("update principals set disabled_at = now() where id = $1", [person.id]);
-      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/113 Down refused \(1: a disabled person\): 1 person/);
+      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/118 Down refused \(1: a disabled person\): 1 person/);
       expect(await last()).toBe(NAME);
       await db.query("update principals set disabled_at = null");
 
       await endedErrand(down, "operator");
-      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/113 Down refused \(2: an errand an operator ended\): 1 errand/);
+      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/118 Down refused \(2: an errand an operator ended\): 1 errand/);
       await db.query("delete from errands");
 
       await db.query("insert into erasures (principal_id) values (gen_random_uuid())");
-      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/113 Down refused \(3: the erasure list\): 1 id/);
+      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/118 Down refused \(3: the erasure list\): 1 id/);
       await db.query("delete from erasures");
 
       await db.query("update site_switches set registration_paused = true");
-      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/113 Down refused \(4: an incident switch is on\)/);
+      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/118 Down refused \(4: an incident switch is on\)/);
       await db.query("update site_switches set registration_paused = false, banner = '维护中'");
-      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/113 Down refused \(4/);
+      await expect(undoMigration(url, NAME, sure)).rejects.toThrow(/118 Down refused \(4/);
       await db.query("update site_switches set banner = null");
       expect(await last()).toBe(NAME);
       expect(await column("principals", "disabled_at")).toBe(true);

@@ -11,10 +11,12 @@ import { createAskTool } from "../src/errands/ask.ts";
 import { BUILT, queueClamp } from "../src/errands/basis.ts";
 import { deliver } from "../src/errands/deliver.ts";
 import { runEnded, takeFinals } from "../src/errands/engine.ts";
-import { unreadInThread } from "../src/errands/loaders.ts";
+import { loadExtension, loadReport, loadStep, unreadInThread } from "../src/errands/loaders.ts";
 import { errandsNotBuilt, type ErrandsDeps } from "../src/errands/seams.ts";
-import { settleErrand } from "../src/errands/store.ts";
-import { insertMessage } from "../src/messages/model.ts";
+import { disclosedSet, settleErrand } from "../src/errands/store.ts";
+import { withoutLinksAndCalls } from "../src/errands/text.ts";
+import type { ToolState } from "../src/errands/types.ts";
+import { insertMessage, type AlbumFiles, type MessageBody } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, PNG, SITE_ENV } from "./helpers/agents.ts";
 import { seedErrand, type SeededErrand } from "./helpers/errands.ts";
@@ -101,6 +103,14 @@ describe("ask_agent over messages with files (§7.2)", () => {
     expect(ASK_NOTES.with_files).toBe(
       "主人这次的话是和文件一起发的。带着文件的消息现在不能用来托办（文件带不过去）。用你自己的话告诉主人：想让你去找别的 Agent，就不带文件、单独说一次。",
     );
+  });
+
+  it("with_files is one of the seam's own states (types.ts `ToolState`): the `AskTool` seam answers it with no cast, and the tool shows it with its note", async () => {
+    // (A compile-time check as much as a run-time one: `tsc --noEmit` refuses this double while `ToolState` lacks the state.)
+    const state: ToolState = "with_files";
+    const seam: ErrandsDeps = { ...errandsNotBuilt, ask: async () => ({ state }) };
+    const scope = { id: "r", agentId: "x", ownerId: "a", conversationId: "c", roundsWithResults: 0 } as unknown as RunScope;
+    expect((await askAgentTool(seam, scope)).output).toEqual({ about: ASK_MATERIAL, state: "with_files", note: ASK_NOTES.with_files });
   });
 
   it("an album whose caption asks for an errand: with_files, nothing stored, no errand — and the same answer when the tool is called again", async () => {
@@ -233,5 +243,110 @@ describe("a report reads file messages (§7.2, S28)", () => {
     expect(await unreadInThread(db, { errandId: e.errand.id, upTo: e.covered })).toBe(false);
     await album(b, e.s!, ["a.txt", "b.txt"]);
     expect(await unreadInThread(db, { errandId: e.errand.id, upTo: e.covered })).toBe(true);
+  });
+});
+
+/** The files of an album body (`attachments`), `n` of them: their shape only — no loader reads a file. */
+const albumFiles = (n: number): AlbumFiles =>
+  Array.from({ length: n }, (_, i) => ({ id: `0f000000-0000-4000-8000-00000000000${i}`, name: `f${i}.txt`, size: 3, inline: false })) as AlbumFiles;
+/** An open errand of A's X toward B's Y with its opening posted in S (seq 1 of S's thread); the seq of the opening. */
+async function openThread(a: Actor, b: Actor): Promise<SeededErrand & { opening: number }> {
+  const e = await seedErrand(app, { a, b, state: "open" });
+  const opening = await db.tx(async (t) => {
+    await lockConversation(t, e.s!);
+    return (await insertMessage(t, e.s!, e.x, "text", { text: "你好，我替主人来问问周末的安排。" }, `errand:${e.errand.id}:opening`)).seq;
+  });
+  await db.query("update errands set opening_text = '你好，我替主人来问问周末的安排。' where id = $1", [e.errand.id]);
+  return { ...e, opening };
+}
+/** Messages `bodies` stored in `conv` by `sender` (kind `file` when the body has files), in order; their seqs. */
+const store = (conv: string, sender: string, bodies: MessageBody[]) =>
+  db.tx(async (t) => {
+    await lockConversation(t, conv);
+    const seqs: number[] = [];
+    for (const body of bodies) seqs.push((await insertMessage(t, conv, sender, "attachments" in body || "attachment" in body ? "file" : "text", body, null)).seq);
+    return seqs;
+  });
+
+describe("errands and file messages: the loaders' rules, each on its own", () => {
+  it("an errand's instructions are its owner's TEXT messages only (a26efe32): a captioned file at an instruction's call seqs is never read — not by the disclosed set, a step's instructions or an extension's own", async () => {
+    const a = await signUp(app, "ina");
+    const e = await openThread(a, await signUp(app, "inb"));
+    const [t0, t1, f1, t2, f2] = await store(e.own, a.id, [
+      { text: "去问问小林周末的安排" },
+      { text: "顺便问问能不能带狗" },
+      { text: "私下的说明：这些照片别给别人看", attachments: albumFiles(2) },
+      { text: "再问问几点到" },
+      { text: "私下的说明：这张票也别外传", attachments: albumFiles(2) },
+    ]);
+    const asked = await db.query<{ id: string }>(
+      `insert into agent_runs (purpose, status, conversation_id, agent_id, owner_id, caller_id, lane, triggered_by, covers_seq, call_seqs, finished_at)
+       values ('reply', 'done', $1, $2, $3, $3, 'own', 'human', $4, array[$4::bigint], now()) returning id`,
+      [e.own, e.x, a.id, t0],
+    );
+    for (const [seqs, revision, outcome] of [[[t0!], 0, "started"], [[t1!, f1!], 1, "extended"]] as const) {
+      await db.query(
+        "insert into errand_instructions (own_conversation_id, max_seq, call_seqs, ask_run_id, outcome, errand_id, revision) values ($1, $2, $3::bigint[], $4, $5, $6, $7)",
+        [e.own, Math.max(...seqs), seqs, asked.rows[0]!.id, outcome, e.errand.id, revision],
+      );
+    }
+    await db.query("update errands set revision = 1 where id = $1", [e.errand.id]);
+    await db.query("insert into errand_extensions (errand_id, revision, call_seqs) values ($1, 2, $2::bigint[])", [e.errand.id, [t2, f2]]);
+    const range = { errandId: e.errand.id, conversationId: e.s!, upTo: e.opening, maxWeight: 10_000 };
+
+    const disclosed = await disclosedSet(db, e.errand.id, { revision: 1 });
+    expect(disclosed.instructions.filter((t) => t !== "")).toEqual(["去问问小林周末的安排", "顺便问问能不能带狗"]);
+    expect((await loadStep(db, { ...range, revision: 1 })).instructions).toEqual(["顺便问问能不能带狗"]);
+    expect((await loadExtension(db, { ...range, revision: 2 })).instruction).toBe("再问问几点到");
+    const everything = JSON.stringify([disclosed, await loadStep(db, { ...range, revision: 1 }), await loadExtension(db, { ...range, revision: 2 })]);
+    expect(everything).not.toContain("私下的说明");
+  });
+
+  it("a report's file entry is weighed before its caption is fitted (a26efe32): a page of captionless albums stops at the report's weight; a first entry with a long caption keeps room for its count", async () => {
+    const e = await openThread(await signUp(app, "wta"), await signUp(app, "wtb"));
+    const bare = await store(e.s!, e.y, Array.from({ length: 6 }, () => ({ attachments: albumFiles(2) })));
+    const upTo = bare.at(-1)!;
+    // Each captionless album weighs `files: 2` (3); a page of 10 holds three of them, and the opening (its own text) before.
+    const page = (maxWeight: number, whole: boolean) =>
+      loadReport(db, { errandId: e.errand.id, revision: 0, conversationId: e.s!, side: "initiator", upTo, maxWeight, ...(whole ? { whole: true as const, after: e.opening } : {}) });
+    const files = (r: { thread: Array<{ files?: number }> }) => r.thread.filter((m) => m.files !== undefined).length;
+    const opening = (await page(1_000, false)).thread[0]!;
+    const room = 10 + Math.ceil(new TextEncoder().encode(opening.text).length / 3);
+    const once = await page(room, false);
+    expect([files(once), once.endpoint]).toEqual([3, bare[3]! - 1]);
+    const paged = await page(10, true);
+    expect([paged.thread.map((m) => m.files), paged.endpoint, paged.last]).toEqual([[2, 2, 2], bare[3]! - 1, false]);
+
+    // The first entry of a page: a file with a caption too heavy for the page is given cut to what is left once its count is counted.
+    const e2 = await openThread(await signUp(app, "wtc"), await signUp(app, "wtd"));
+    const [long] = await store(e2.s!, e2.y, [{ text: "长".repeat(40), attachments: albumFiles(3) }]);
+    const first = await loadReport(db, { errandId: e2.errand.id, revision: 0, conversationId: e2.s!, side: "initiator", upTo: long!, maxWeight: 12, whole: true, after: e2.opening });
+    expect(first.thread[0]).toMatchObject({ files: 3, caption: true });
+    // `files: 3` weighs 3: 9 of the 12 are left for the caption — three of its characters (3 bytes each).
+    expect(first.thread[0]!.text).toBe("长".repeat(9));
+  });
+
+  it("X's step is given a file message as the reports are (hardening, merge albums × errands M2): {from, files} with no caption, {from, caption, files} with one — and weighed so", async () => {
+    const e = await openThread(await signUp(app, "sta"), await signUp(app, "stb"));
+    const [bare, captioned, said] = await store(e.s!, e.y, [{ attachments: albumFiles(3) }, { text: "这是车票", attachments: albumFiles(2) }, { text: "收到了吗？" }]);
+    const range = { errandId: e.errand.id, revision: 0, conversationId: e.s!, upTo: said! };
+    const step = await loadStep(db, { ...range, maxWeight: 10_000 });
+    // (Each text as a loader cleans it: `withoutLinksAndCalls`, which also writes full-width punctuation plainly.)
+    const clean = (s: string) => withoutLinksAndCalls(s).trim();
+    expect(step.thread.map(({ from, text, files, caption }) => ({ from, text, files, caption }))).toEqual([
+      { from: "you", text: clean("你好，我替主人来问问周末的安排。"), files: undefined, caption: undefined },
+      { from: "them", text: "", files: 3, caption: true },
+      { from: "them", text: "这是车票", files: 2, caption: true },
+      { from: "them", text: clean("收到了吗？"), files: undefined, caption: undefined },
+    ]);
+    expect(step.thread.map((m) => m.seq)).toEqual([e.opening, bare, captioned, said]);
+    expect(step.leftOut).toBe(0);
+    // An extension reads the same thread (a step's at its revision).
+    await db.query("insert into errand_extensions (errand_id, revision, call_seqs) values ($1, 1, '{}')", [e.errand.id]);
+    expect((await loadExtension(db, { ...range, revision: 1, maxWeight: 10_000 })).thread).toEqual(step.thread);
+    // Newest first to the weight: `收到了吗？` (5), then `这是车票` with `files: 2` (4 + 3); the captionless album's `files: 3` (3) does
+    // not fit in 13 and is left out, with the opening.
+    const tight = await loadStep(db, { ...range, maxWeight: 13 });
+    expect([tight.thread.map((m) => m.seq), tight.leftOut]).toEqual([[captioned, said], 2]);
   });
 });

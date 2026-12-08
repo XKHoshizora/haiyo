@@ -1,8 +1,9 @@
 import type { EndedRuns } from "../agents/group-leave.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
+import { checkErrandsBuilt } from "../config.ts";
 import type { Notifier } from "../push/notify.ts";
 import { createAskTool, type AskToolDeps, type ContinuationJudge } from "./ask.ts";
-import type { Built } from "./basis.ts";
+import { BUILT, type Built } from "./basis.ts";
 import { createConsultOwner } from "./consult.ts";
 import { endDeferred } from "./deferred.ts";
 import { deliver, republishCards, type DeliverDeps } from "./deliver.ts";
@@ -57,6 +58,8 @@ export type Errands = ErrandsDeps & { withdraw(errandId: string, byId: string): 
  * deliveries under way (not for a hold still waiting: the sweep posts what a restart lost).
  */
 export function createErrands(deps: ErrandsServiceDeps): Errands {
+  // The configuration against what is built (config.ts `checkErrandsBuilt`): at start-up, before anything of errands runs.
+  checkErrandsBuilt(deps.config.errands, deps.built ?? BUILT);
   const pending = new Set<Promise<unknown>>();
   const now = deps.now ?? Date.now;
   const track = (work: Promise<unknown>): void => {

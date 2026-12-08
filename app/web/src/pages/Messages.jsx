@@ -19,7 +19,6 @@ import { PictureLoader } from "../ui/AiImageLoader.jsx";
 import { useTapToOpen } from "../ui/tapOpen.js";
 import { useBubbleMenu } from "../ui/BubbleMenu.jsx";
 import { canReply, messageActions, replyTarget } from "./messageActions.js";
-import "../styles/album.css";
 import { GrowContext, useImageViewer } from "../ui/ImageViewer.jsx";
 import { LabLogo, labOfModel } from "../ui/LabLogo.jsx";
 import { AgentModelSwitch, everywhereNote, levelLabel } from "./ModelPicker.jsx";

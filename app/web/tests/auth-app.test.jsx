@@ -5,7 +5,9 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { ApiError, bumpSessionEpoch, request, setUnauthenticatedHandler } from "../src/api/http.js";
 import { deferred, fakeTimers, fakeTransport, settle, syncOf } from "./fixtures.js";
 import { AuthRoot, useSession } from "../src/auth/AuthRoot.jsx";
+import { titled } from "../src/brand.js";
 import { RETURN_KEY, clearResetToken, takeReturn } from "../src/auth/router.js";
+import { signInLockedText } from "../src/auth/errors.js";
 import { LEGAL_VERSIONS } from "../src/legal/versions.js";
 import { draftKeys, peekDraft, saveDraft } from "../src/data/drafts.js";
 import { StoreProvider, createDataLayer, emptyState } from "../src/data/store.jsx";
@@ -239,6 +241,8 @@ describe("sign-in", () => {
     ["invalid_email_or_password", 401, "邮箱或密码不对，请再试一次。"],
     ["email_not_verified", 403, "这个邮箱还没有验证。我们刚刚又发了一封验证邮件，请查收后再登录。"],
     ["rate_limited", 429, "操作太频繁了，请稍等一分钟再试。"],
+    // An account an operator disabled: the sign-in itself is refused (B34 review B9), with the sentence the form shows.
+    ["account_disabled", 401, "这个账号已被停用。如有疑问，请写信到 support@haiyo.org。"],
     ["network_error", 0, "连不上服务，请检查网络后重试。"],
   ])("%s is shown on the form", async (code, status, text) => {
     const api = signInApi({ signIn: vi.fn(async () => Promise.reject(new ApiError(status, code))) });
@@ -263,6 +267,20 @@ describe("sign-in", () => {
     expect(place()).toBe("/signin");
     expect(layers.some((l) => l.start.mock.calls.length > 0)).toBe(false);
   });
+
+  it("sign_in_locked says when to try again (on this clock) and that 忘记密码 gets in at once; the link is on the page", async () => {
+    const availableAt = new Date(Date.now() + 9 * 60_000).toISOString();
+    const api = signInApi({ signIn: vi.fn(async () => Promise.reject(new ApiError(429, "sign_in_locked", null, { availableAt }))) });
+    await signedOutAt(api);
+    typeInto("邮箱", "ann@x.com");
+    typeInto("密码", "right-or-wrong");
+    submit("登录");
+    const text = signInLockedText(availableAt);
+    expect(text).toMatch(/请在 \d\d:\d\d 以后再试；也可以点下面的「忘记密码」重设密码/);
+    await screen.findByText(text);
+    expect(screen.getByRole("link", { name: "忘记密码" }).getAttribute("href")).toBe("/forgot");
+    expect(place()).toBe("/signin");
+  });
 });
 
 describe("register", () => {
@@ -276,7 +294,9 @@ describe("register", () => {
     at("/register");
     mount(api);
     await screen.findByRole("button", { name: "注册" });
-    await act(async () => {}); // the site's answer (GET /api/site) is in
+    // The page asks the site (GET /api/site) in an effect after it is drawn: its answer — the terms required, so the two boxes — is waited
+    // for, not taken to be in after a turn (on a busy machine the effect had not run yet).
+    await screen.findByRole("checkbox", { name: ADULT_LABEL });
     return api;
   }
 
@@ -559,12 +579,16 @@ describe("an account asked to accept again (GET /api/me termsAccepted false)", (
 describe("verification landing", () => {
   it("/verify without an error is the success page with a sign-in button, and keeps the address clean", async () => {
     at("/verify");
+    document.title = "";
     mount(outApi());
     await screen.findByText("邮箱已验证，现在可以登录了。");
+    // The page cleans the address in an effect that runs a moment after it is drawn (on a busy machine React lets the test in between):
+    // a press before it would be undone by it — the address put back to /verify, the sign-in never shown. The tab's name is set by an
+    // effect of the same moment, so once it is there, so is the address's.
+    await waitFor(() => expect(document.title).toBe(titled("邮箱已验证")));
     expect(place()).toBe("/verify");
     fireEvent.click(screen.getByRole("link", { name: "去登录" }));
-    // (The sign-in screen loads lazily: on a busy machine longer than the default wait — seen in the cloud, 2026-12-07.)
-    await screen.findByRole("button", { name: "登录" }, { timeout: 5000 });
+    await screen.findByRole("button", { name: "登录" });
     expect(place()).toBe("/signin");
   });
 
@@ -641,8 +665,14 @@ describe("forgot and reset password", () => {
   it("on a site that sends no mail: sign-in's not-verified error, a bad verification link and the forgot form's lead promise no mail", async () => {
     const noMail = { getSite: vi.fn(async () => ({ mailDelivered: false })) };
     at("/signin");
-    mount(outApi({ ...noMail, signIn: vi.fn(async () => Promise.reject(new ApiError(403, "email_not_verified"))) }));
+    // The sign-in page asks the site in an effect after it is drawn, and words a refusal by what it knows when the refusal comes: the
+    // answer is given (and drawn) before the form is sent — sent first, on a busy machine, the refusal was the one of a site that mails.
+    const site = deferred();
+    const getSite = vi.fn(() => site.promise);
+    mount(outApi({ getSite, signIn: vi.fn(async () => Promise.reject(new ApiError(403, "email_not_verified"))) }));
     await screen.findByRole("button", { name: "登录" });
+    await waitFor(() => expect(getSite).toHaveBeenCalled());
+    await act(async () => site.resolve({ mailDelivered: false }));
     typeInto("邮箱", "ann@x.com");
     typeInto("密码", "0123456789");
     submit("登录");
@@ -882,7 +912,8 @@ describe("session lifecycle", () => {
     submit("同意并继续");
     await screen.findByTestId("app");
     expect(api.acceptTerms).toHaveBeenCalledWith(ACCEPTANCE);
-    expect(layers[0].start).toHaveBeenCalledTimes(2);
+    // (The layer starts in an effect, which may run a moment after the app is on screen: `closeWith4001`.)
+    await waitFor(() => expect(layers[0].start).toHaveBeenCalledTimes(2));
   });
 
   it("a 403 terms_required of a session that has already ended is not a question", async () => {
@@ -1119,16 +1150,17 @@ describe("session lifecycle", () => {
       await screen.findByTestId("app");
     };
 
+    // (A layer starts and stops in an effect, which may run a moment after the app is on screen: `closeWith4001`.)
     await signInAs(ANN);
     expect(layers).toHaveLength(1);
-    expect(layers[0].start).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(layers[0].start).toHaveBeenCalledTimes(2));
     expect(screen.getByTestId("app").dataset.key).toBe("0");
 
     await signInAs(BO);
     expect(layers.length).toBeGreaterThanOrEqual(2);
     expect(screen.getByTestId("app").dataset.key).toBe("1");
+    await waitFor(() => expect(layers[layers.length - 1].start).toHaveBeenCalledTimes(1));
     expect(layers[0].stop).toHaveBeenCalledTimes(2);
-    expect(layers[layers.length - 1].start).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1189,8 +1221,11 @@ describe("a share link opened signed out (find-agent D3): its page after the sig
   it("after registering: the verification mail's page, 去登录, then the link's page", async () => {
     await visitedSignedOut();
     at("/verify");
+    document.title = "";
     mount(signInApi());
     await screen.findByText("邮箱已验证，现在可以登录了。");
+    // (The page cleans the address in an effect after it is drawn, with the one that names the tab: a press before it is undone by it.)
+    await waitFor(() => expect(document.title).toBe(titled("邮箱已验证")));
     fireEvent.click(screen.getByRole("link", { name: "去登录" }));
     await screen.findByRole("button", { name: "登录" });
     await signIn();

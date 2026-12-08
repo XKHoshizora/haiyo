@@ -2,16 +2,19 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { MailPolicy } from "../auth/mailer.ts";
+import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { clientIp } from "../limits.ts";
-import { AUDIT_ID, CASE_REF, REASON_CATEGORIES, logSecurity, reconcile, witness, writeAudit, type AuditLog, type AuditRow, type FieldValue } from "./audit.ts";
+import { AUDIT_ID, CASE_REF, REASON_CATEGORIES, logSecurity, takeAuditId, witness, writeAudit, type AuditLog, type AuditRow, type FieldValue } from "./audit.ts";
 import type { OperatorAuth } from "./auth.ts";
+import { accountGrant, accountReverse, accountTakeBack, operatorConfirmLink, operatorLinkAccount } from "./commands/accounts.ts";
 import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
 import { disablePreview, personDisable, personRestore } from "./commands/people.ts";
 import { agentDisable, materialGrant, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
 import { LOOK_MIME, readLookFile } from "../agents/look-store.ts";
-import { bindOperation, inputHash, storeReceipt, type Receipt } from "./operations.ts";
+import { refusalMessage } from "./copy.ts";
+import { bindOperation, inputHash, proofHash, storeReceipt, type Receipt } from "./operations.ts";
 import { can, type Role } from "./permissions.ts";
 import { CommandRefused, type Command, type CommandContext, type CommandResult, type CommandServices, type Registry } from "./registry.ts";
 import { consumeProof, requireOperator, type OperatorSession } from "./sessions.ts";
@@ -28,7 +31,8 @@ export type { Command, CommandContext, CommandResult, Registry };
  *  2. ONE transaction: the session, its operator and the role read AGAIN (a session ended or a permission taken away since the request
  *     came in refuses here, before any receipt or effect); the operation id bound to operator + command + target + input hash (`bindOperation`) — a stored receipt is returned
  *     as it is (the permission was just rechecked), a mismatch refused —; for a `money` / `stops-someone` command the factor proof made for
- *     this operation id within 5 minutes, spent (`consumeProof`); the command's `run` on that transaction; its audit row; its receipt;
+ *     this operation id AND this command as asked (`proofHash`) within 5 minutes, spent (`consumeProof`); the command's `run` on that
+ *     transaction; its audit row; its receipt;
  *     its security-log row. The effect, the receipt and the audit row commit together, or not at all;
  *  3. after the commit: the audit row's log line (the witness), then the command's after-commit work.
  * A refusal at any step is an audit row with its code only (no target, no reason, no field) in a small transaction of its own, a
@@ -44,6 +48,11 @@ export const COMMANDS: Registry = {
   [agentDisable.name]: agentDisable,
   [reportDismiss.name]: reportDismiss,
   [reportMaterial.name]: reportMaterial,
+  [accountGrant.name]: accountGrant,
+  [accountTakeBack.name]: accountTakeBack,
+  [accountReverse.name]: accountReverse,
+  [operatorLinkAccount.name]: operatorLinkAccount,
+  [operatorConfirmLink.name]: operatorConfirmLink,
 };
 
 /** What every command request carries; nothing else (strict). */
@@ -58,6 +67,7 @@ export interface DispatchEnv {
   db: Db;
   log: AuditLog & { error(details: Record<string, unknown>, msg: string): void };
   mailPolicy: MailPolicy;
+  config: Config;
   /** The running app's, handed to every command (registry.ts `CommandServices`); absent when `dispatch` is driven alone. */
   services?: CommandServices;
 }
@@ -69,7 +79,7 @@ export interface DispatchMeta {
 
 export type DispatchOutcome =
   | { status: 200; body: { receipt: Receipt; replayed: boolean; once?: Record<string, string> } }
-  | { status: number; body: { error: string } };
+  | { status: number; body: { error: string; message?: string } & Record<string, string> };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -111,14 +121,16 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
 
   // The role the rows record: the session's as admitted, then the one read again inside the command's transaction.
   let role: Role = s.role;
-  const refuse = async (status: number, code: string): Promise<DispatchOutcome> => {
+  // The refusal's row holds its code only; the answer also carries the values its sentence names and the sentence (src/admin/copy.ts).
+  const refuse = async (status: number, code: string, values: Readonly<Record<string, string>> = {}): Promise<DispatchOutcome> => {
     const row = await env.db.tx(async (t) => {
       const r = await writeAudit(t, { operationId, actor: s.operatorId, role, command: command.name, outcome: code, targetIds: [], reasonCategory: null, caseRef: null, fields: {} });
       await logSecurity(t, { event: "command", code, operatorId: s.operatorId, auditId: r.id, ip: meta.ip, userAgent: meta.userAgent });
       return r;
     });
     witness(env.log, row);
-    return { status, body: { error: code } };
+    const message = refusalMessage(code, values);
+    return { status, body: { ...values, error: code, ...(message === undefined ? {} : { message }) } };
   };
 
   const envelope = ENVELOPE.safeParse(body);
@@ -153,6 +165,7 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
       if (!live || live.disabled) throw new CommandRefused(401, "unauthenticated");
       role = live.role;
       if (!can(role, command.permission)) throw new CommandRefused(403, "forbidden");
+      let auditId: string | null = null;
       const ctx: CommandContext = {
         operatorId: s.operatorId,
         role,
@@ -160,8 +173,10 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
         operationId: opId,
         reasonCategory,
         caseRef,
-        afterCommit: (fn) => void after.push(fn),
+        config: env.config,
         mailPolicy: env.mailPolicy,
+        auditId: async () => (auditId ??= await takeAuditId(t)),
+        afterCommit: (fn) => void after.push(fn),
         ...(env.services ? { services: env.services } : {}),
       };
       const bound = await bindOperation(t, { operationId: opId, operatorId: s.operatorId, command: command.name, target, inputHash: inputHash(input, reasonCategory, caseRef) });
@@ -171,17 +186,21 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
         await logSecurity(t, { event: "command", code: "replayed", operatorId: s.operatorId, auditId: row.id, ip: meta.ip, userAgent: meta.userAgent });
         return { row, receipt: bound.receipt, replayed: true };
       }
-      if (command.danger !== "normal" && !(await consumeProof(t, s.sessionId, opId))) throw new CommandRefused(403, "proof_required");
+      // The proof made for THIS command as asked (name, input, reason, case — as the request carries them, the dialog's own), not for the
+      // operation id alone: under the same id another amount, person or command finds no proof, before or after a refusal.
+      if (command.danger !== "normal" && !(await consumeProof(t, s.sessionId, opId, proofHash(command.name, envelope.data.input, reasonCategory, caseRef)))) {
+        throw new CommandRefused(403, "proof_required");
+      }
       const out = await command.run(t, ctx, input);
       checkResult(command, out);
-      const row = await writeAudit(t, { operationId: opId, actor: s.operatorId, role, command: command.name, outcome: "ok", targetIds: out.targetIds, reasonCategory, caseRef, fields: out.fields });
+      const row = await writeAudit(t, { operationId: opId, actor: s.operatorId, role, command: command.name, outcome: "ok", targetIds: out.targetIds, reasonCategory, caseRef, fields: out.fields }, auditId === null ? {} : { id: auditId });
       const receipt: Receipt = { operationId: opId, command: command.name, at: row.at.toISOString(), auditId: row.id, result: out.result };
       await storeReceipt(t, opId, row.id, receipt);
       await logSecurity(t, { event: "command", code: "ok", operatorId: s.operatorId, auditId: row.id, ip: meta.ip, userAgent: meta.userAgent });
       return { row, receipt, replayed: false, ...(out.once === undefined ? {} : { once: out.once }) };
     });
   } catch (err) {
-    if (err instanceof CommandRefused) return refuse(err.status, err.code);
+    if (err instanceof CommandRefused) return refuse(err.status, err.code, err.values);
     await refuse(500, "failed").catch(() => {});
     throw err;
   }
@@ -198,14 +217,14 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
 
 /**
  * `POST /api/admin/commands/:name` (the dispatcher, throttled to 10 a minute per operator account, scaled by RATE_LIMIT_SCALE like every
- * limit) and `GET /api/admin/reconciliation` (`audit.read`: the reconciliation on demand). Admin host only (`surface`).
+ * limit). Admin host only (`surface`). (The reconciliation on demand is a read: src/admin/reads/routes.ts.)
  */
 export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, surface: { surface: "admin" }): void {
   const db = app.deps.db;
   const { config, built, errands, sessions } = app.deps;
   // (The reply worker's port is decorated before the back office's routes are registered, app.ts.)
   const services: CommandServices = { config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, log: app.log };
-  const env: DispatchEnv = { db, log: app.log, mailPolicy: op.mailPolicy, services };
+  const env: DispatchEnv = { db, log: app.log, mailPolicy: op.mailPolicy, config, services };
   const per = (n: number) => Math.max(1, Math.round(n * app.deps.config.rateLimitScale));
   const operators = new WeakMap<FastifyRequest, string>();
   const perOperator = app.createRateLimit({ max: per(10), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op-command|${operators.get(req) ?? ""}` });
@@ -237,12 +256,6 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
       return reply.code(out.status).send(out.body);
     },
   );
-
-  typed.get("/api/admin/reconciliation", { config: surface, schema: { params: z.object({}), querystring: z.strictObject({}) } }, async (req) => {
-    const s = await requireOperator(op, db, req);
-    if (!can(s.role, "audit.read")) throw new AppError(403, "forbidden");
-    return reconcile(db);
-  });
 
   // 停用账号's confirmation, read before it is confirmed (`people.disable`, the command's own permission): what it would end now and
   // whether the person is disabled already. Numbers only; no audit row (it changes nothing and names nothing of the person).

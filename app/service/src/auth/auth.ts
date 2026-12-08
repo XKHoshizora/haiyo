@@ -11,7 +11,7 @@ import type { Config } from "../config.ts";
 import type { Db, Queryable, Tx } from "../db.ts";
 import { AppError, isBusy } from "../errors.ts";
 import { PRODUCT_NAME } from "../brand.ts";
-import { clientIp } from "../limits.ts";
+import { addressKey, failureLock } from "../limits.ts";
 import { lockAccountEmail } from "./accounts.ts";
 import { holdUntilFloor, startAnswerClock, type AnswerFloor } from "./answer-floor.ts";
 import { isVerified, pendingInviteOf, takeInviteUse } from "./invites.ts";
@@ -231,11 +231,12 @@ async function announceSessionEnded(
 
 // --- the Better Auth instance -------------------------------------------------------------
 
-export function createAuth(config: Config, db: Db, sessions: SessionEvents, log: Pick<FastifyBaseLogger, "error">) {
+export function createAuth(config: Config, db: Db, sessions: SessionEvents, log: Pick<FastifyBaseLogger, "error"> & Partial<Pick<FastifyBaseLogger, "warn">>) {
   // Mail caused by a registration commits with it (and cannot be written once that transaction is
-  // over); everything else writes straight to the pool.
+  // over); everything else writes straight to the pool. A mail the hourly cap leaves unwritten is a log line (with a `warn`).
   const mailDb = (): Queryable => currentDb(db);
-  const policy = mailPolicy(config);
+  const warn = log.warn?.bind(log);
+  const policy = mailPolicy(config, warn ? { warn: (details, msg) => warn(details, msg) } : undefined);
   const isHttps = new URL(config.appOrigin).protocol === "https:";
 
   return betterAuth({
@@ -266,7 +267,7 @@ export function createAuth(config: Config, db: Db, sessions: SessionEvents, log:
     rateLimit: { enabled: false },
     advanced: {
       // Better Auth reads no client address (it would trust X-Forwarded-For) and stores none on sessions;
-      // the limiters in front of it key on `clientIp` (src/limits.ts).
+      // the limiters in front of it key on `addressKey` (src/limits.ts).
       ipAddress: { disableIpTracking: true },
       // Stated, not inherited from a library default: no cross-site POST carries the session (CSRF is
       // also refused by the Origin check in app.ts), scripts cannot read it, and https deployments
@@ -347,18 +348,38 @@ const linkEmail = (req: FastifyRequest): string | undefined => {
 /**
  * Two counters per request: 10/min per client address + e-mail (so hammering one account never locks out
  * another), and a looser 60/min per address (so one address cannot spray many accounts). Both times `scale`.
- * A missing or malformed e-mail falls back to the address-only key. The address is `clientIp`'s: Better Auth
- * itself never sees one (`disableIpTracking`, its own limiter off). `emailOf` finds the request's e-mail.
+ * A missing or malformed e-mail falls back to the address-only key. The address is `addressKey`'s (an IPv6
+ * client's /64): Better Auth itself never sees one (`disableIpTracking`, its own limiter off). `emailOf` finds
+ * the request's e-mail. Resolves to whether either counter is over (both always count the request).
  */
-function accountAndIpLimiter(app: FastifyInstance, scale: number, emailOf: (req: FastifyRequest) => string | undefined = bodyEmail): Limiter {
+function accountAndIpCounters(app: FastifyInstance, scale: number, emailOf: (req: FastifyRequest) => string | undefined = bodyEmail) {
   const per = (n: number) => ({ max: Math.max(1, Math.round(n * scale)), timeWindow: "1 minute" });
-  const perAccount = app.createRateLimit({ ...per(10), keyGenerator: (req: FastifyRequest) => `${clientIp(req)}|${emailOf(req) ?? ""}` });
-  const perIp = app.createRateLimit({ ...per(60), keyGenerator: clientIp });
-  return async (req) => {
+  const perAccount = app.createRateLimit({ ...per(10), keyGenerator: (req: FastifyRequest) => `${addressKey(req)}|${emailOf(req) ?? ""}` });
+  const perIp = app.createRateLimit({ ...per(60), keyGenerator: addressKey });
+  return async (req: FastifyRequest): Promise<boolean> => {
     const results = [await perAccount(req), await perIp(req)];
-    if (results.some((r) => "isExceeded" in r && r.isExceeded)) throw new AppError(429, "rate_limited");
+    return results.some((r) => "isExceeded" in r && r.isExceeded);
   };
 }
+
+/** `accountAndIpCounters` as a limiter: 429 `rate_limited` when either is over. */
+function accountAndIpLimiter(app: FastifyInstance, scale: number, emailOf?: (req: FastifyRequest) => string | undefined): Limiter {
+  const over = accountAndIpCounters(app, scale, emailOf);
+  return async (req) => {
+    if (await over(req)) throw new AppError(429, "rate_limited");
+  };
+}
+
+/**
+ * Failed sign-ins one account may have, whatever addresses they come from: 10 in a window of 10 minutes that starts with the first
+ * failure (the count times `RATE_LIMIT_SCALE`). 10 is the back office's per-account number (admin/routes.ts) and Windows 11's default
+ * account lockout threshold; 10 minutes is Windows 11's default lockout duration and counter reset (Microsoft KB5020282). So one
+ * account can be guessed at most about 1 440 times a day however many addresses an attacker rotates through, and its owner, held up
+ * by someone else's guesses, waits at most 10 minutes — or resets the password, which works throughout and gives the account a rest
+ * (nothing counted until its next successful sign-in or 10 minutes), so the owner is in with the new password at once.
+ */
+export const SIGN_IN_FAILURES = 10;
+export const SIGN_IN_LOCK_MS = 10 * 60_000;
 
 /**
  * A Better Auth JSON body without any `token` field, at any depth. Sign-in returns the session token
@@ -444,6 +465,8 @@ interface Endpoint {
    * request on. Only an answer below 400 commits.
    */
   transaction?: (req: FastifyRequest) => Promise<TransactionWork | null>;
+  /** Once the reply is sent, whatever answered it (Better Auth, a limiter, a schema, an error): its status. */
+  settle?: (req: FastifyRequest, status: number) => void;
 }
 
 /** Better Auth's handling (`handle`) inside a transaction of ours, which its queries join. */
@@ -498,14 +521,14 @@ async function answerInTransaction(db: Db, fn: (t: Tx) => Promise<Response>): Pr
  * The user a reset link (Better Auth's `reset-password:<token>` verification row) belongs to, with that user's row
  * locked for the rest of the transaction; null for a link that does not exist.
  */
-async function lockResetLinkOwner(t: Tx, token: string): Promise<string | null> {
-  const { rows } = await t.query<{ userId: string }>(
-    `select u.id as "userId" from verification v join "user" u on u.id = v.value
+async function lockResetLinkOwner(t: Tx, token: string): Promise<{ userId: string; email: string } | null> {
+  const { rows } = await t.query<{ userId: string; email: string }>(
+    `select u.id as "userId", u.email from verification v join "user" u on u.id = v.value
       where v.identifier = $1
         for no key update of u`,
     [`reset-password:${token}`],
   );
-  return rows[0]?.userId ?? null;
+  return rows[0] ?? null;
 }
 
 /**
@@ -524,7 +547,30 @@ function verificationTokenEmail(token: string): string | null {
 
 /** Mounts Better Auth at `/api/auth/*` for `AUTH_ENDPOINTS` only (registration is POST /api/register). */
 export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number, answerFloor: AnswerFloor): void {
-  const signIn = accountAndIpLimiter(app, rateLimitScale);
+  // Sign-in: the address counters, and the account's failures (`SIGN_IN_FAILURES`). Every request counts toward the address
+  // counters; an attempt with an e-mail is counted as failed before Better Auth sees it and given back once its answer is anything
+  // but a wrong password (`settle`), so attempts sent at once cannot all pass before any has failed. The lock is the same for an
+  // e-mail nobody has (its attempts are counted alike), so it says nothing about which accounts exist; it is checked first, so a
+  // locked account hears when it may try again rather than "too often".
+  const signInCounters = accountAndIpCounters(app, rateLimitScale);
+  const failures = failureLock(Math.max(1, Math.round(SIGN_IN_FAILURES * rateLimitScale)), SIGN_IN_LOCK_MS);
+  const counted = new WeakMap<FastifyRequest, { email: string; forgive: () => void }>();
+  const signIn: Limiter = async (req) => {
+    const over = await signInCounters(req);
+    const email = bodyEmail(req);
+    const until = email === undefined ? null : failures.lockedUntil(email);
+    if (until !== null) throw new AppError(429, "sign_in_locked", { availableAt: new Date(until).toISOString() });
+    if (over) throw new AppError(429, "rate_limited");
+    if (email !== undefined) counted.set(req, { email, forgive: failures.count(email) });
+  };
+  const settleSignIn = (req: FastifyRequest, status: number) => {
+    const attempt = counted.get(req);
+    if (attempt === undefined || status === 401) return; // 401: a wrong e-mail or password, which stays counted
+    if (status < 400) failures.clear(attempt.email);
+    else attempt.forgive();
+  };
+  /** The account a successful reset link was for (its e-mail): the reset proves its owner is back, so its sign-in lock ends. */
+  const resetOwners = new WeakMap<FastifyRequest, string>();
   const resetRequest = accountAndIpLimiter(app, rateLimitScale);
   const verifyLink = accountAndIpLimiter(app, rateLimitScale, linkEmail);
   const redirect = appRedirect(app.deps.config.appOrigin);
@@ -538,6 +584,7 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
       limit: signIn,
       query: noQuery,
       body: z.object({ email: storableText(254), password, callbackURL: redirect.optional(), rememberMe: z.boolean().optional() }),
+      settle: settleSignIn,
     },
     "POST /sign-out": { limit: null, query: noQuery, body: noBody },
     "GET /verify-email": {
@@ -582,12 +629,20 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
       // that account too. One reset per account at a time (its user row is locked first), so of two links used at
       // once the second finds itself already gone.
       transaction: async (req) => async (t, handle) => {
-        const userId = await lockResetLinkOwner(t, (req.body as { token: string }).token);
+        const owner = await lockResetLinkOwner(t, (req.body as { token: string }).token);
         const response = await handle();
-        if (response.ok && userId !== null) {
-          await t.query(`delete from verification where value = $1 and identifier like 'reset-password:%'`, [userId]);
+        if (response.ok && owner !== null) {
+          await t.query(`delete from verification where value = $1 and identifier like 'reset-password:%'`, [owner.userId]);
+          resetOwners.set(req, owner.email);
         }
         return response;
+      },
+      // Once it has committed (the answer is a success): the account rests — its failed sign-ins are forgotten and none is counted
+      // until its next successful sign-in or `SIGN_IN_LOCK_MS`, whichever is first — so its owner signs in with the new password
+      // whatever someone else keeps sending meanwhile (review B1: a plain clear was refilled within a second by a polling guesser).
+      settle: (req, status) => {
+        const email = resetOwners.get(req);
+        if (status < 400 && email !== undefined) failures.rest(normalisedEmail(email) ?? email);
       },
     },
   };
@@ -647,16 +702,20 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
     if (!query.success || !body.success) throw new AppError(400, "invalid_request");
     req.body = body.data;
   };
+  // After the reply, however it was answered (a 503 or 500 thrown to the error handler included).
+  const onResponse = async (req: FastifyRequest, reply: FastifyReply) => {
+    exposed.get(endpointOf(req))?.settle?.(req, reply.statusCode);
+  };
   // The mount's own schemas only bound the shape; each endpoint's schemas above are checked in preHandler.
   const schema = {
     params: z.object({ "*": z.string() }),
     querystring: z.object({}).catchall(z.union([z.string(), z.array(z.string())])),
   };
   const typed = app.withTypeProvider<ZodTypeProvider>();
-  typed.get(`${AUTH_BASE_PATH}/*`, { schema, onRequest, preHandler }, handler);
+  typed.get(`${AUTH_BASE_PATH}/*`, { schema, onRequest, preHandler, onResponse }, handler);
   typed.post(
     `${AUTH_BASE_PATH}/*`,
-    { schema: { ...schema, body: z.record(z.string(), z.unknown()).nullish() }, onRequest, preHandler },
+    { schema: { ...schema, body: z.record(z.string(), z.unknown()).nullish() }, onRequest, preHandler, onResponse },
     handler,
   );
 }

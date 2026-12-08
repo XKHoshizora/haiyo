@@ -10,7 +10,7 @@
 // and the words are given once, plainly (`sr-only`), the component itself hidden: unannounced, it is a named image, and a reader would
 // hear "image" after the words, which the line never said. `after` (the seconds of 正在思考… N 秒, of a picture being drawn) follows the
 // words as plain text, outside the component, so a count changing every second neither rolls the words nor is announced.
-// Its colours are the page's (styles.css `.typing-indicator`); its theme the page's (index.html pins `light`).
+// Its colours are the page's (styles.css `.typing-indicator`); its theme the page's (the class `light` / `dark` on <html>, ui/theme.js).
 import React, { useLayoutEffect, useRef } from "react";
 import { AiTypingIndicator } from "../vendor/hoshizora-design/ai-typing-indicator.mjs";
 

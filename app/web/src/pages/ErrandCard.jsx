@@ -97,7 +97,7 @@ const ENDING_LINES = new Set([
   "unreachable",
   "declined_by_person",
   "no_reply",
-  // The back office (migration 113): an operator ended it.
+  // The back office (migration 118): an operator ended it.
   "ended_operator",
 ]);
 

@@ -28,6 +28,9 @@ import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { providerBody } from "./helpers/providers.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
+import type { Queryable } from "../src/db.ts";
+import { resolveModel } from "../src/models/resolve.ts";
+import { KeyUnreadableError } from "../src/providers/crypto.ts";
 
 /**
  * The provider store with several interfaces (docs/design/2026-12-04-provider-endpoints.md §2, §5, §6, §8): the main address,
@@ -276,7 +279,8 @@ describe("what is learned is per interface", () => {
       interfaces: ["openai_chat", "anthropic"],
       models: [model("gpt-6"), model("claude-sonnet-5-5"), model("said", { tools: true })],
     });
-    expect(await db.tx((t) => markToolsOff(t, owner.id, made.id, "gpt-6", "anthropic"))).toBe(true);
+    // (Learned on Anthropic, which gpt-6 does not go through now — Chat is its family's —: nobody is told; night of 12-08, T1 B5.)
+    expect(await db.tx((t) => markToolsOff(t, owner.id, made.id, "gpt-6", "anthropic"))).toBe(false);
     expect(await db.tx((t) => markToolsOff(t, owner.id, made.id, "gpt-6", "anthropic"))).toBe(false);
     expect(await db.tx((t) => markToolsOn(t, owner.id, made.id, "gpt-6", "openai_chat"))).toBe(true);
     expect(await db.tx((t) => markToolsOn(t, owner.id, made.id, "gpt-6", "openai_chat"))).toBe(false);
@@ -518,5 +522,68 @@ describe("fix round 1", () => {
     expect(await db.tx((t) => markToolsOff(t, owner.id, made.id, "said", "openai_chat"))).toBe(false);
     expect(await learnedOf(made.id, "said")).toEqual({ openai_chat: { tools: false } });
     expect(await db.tx((t) => markToolsOff(t, owner.id, made.id, "free", "openai_chat"))).toBe(true);
+  });
+});
+
+/** Parked findings of the T1 / T4 / T5 re-reviews, closed on the night of 12-08. */
+describe("parked findings (night of 12-08)", () => {
+  const main = { url: "https://relay.example.com", asTyped: false };
+  const CHAT = "https://relay.example.com/v1";
+  const learnedOf = async (id: string, name: string) =>
+    ((await stored(id)).models as Array<{ name: string; learned?: unknown }>).find((m) => m.name === name)?.learned;
+
+  it("T1 B5: a refusal found on an interface the model no longer goes through is learned there, but tells nobody (replies go elsewhere now)", async () => {
+    const owner = await signUp(app, "pe_nb5");
+    const made = await create(owner, { main, interfaces: ["openai_chat", "anthropic"], models: [model("gpt-6")] });
+    // gpt-6 goes through Chat (its family's); a reply begun on Anthropic before Chat was ticked finds it unable.
+    expect(modelRoute(model("gpt-6"), { baseUrl: main.url, baseAsTyped: false, endpoints: [{ protocol: "openai_chat", baseUrl: null }, { protocol: "anthropic", baseUrl: null }] })).toMatchObject({ via: "openai_chat" });
+    expect(await db.tx((t) => markToolsOff(t, owner.id, made.id, "gpt-6", "anthropic"))).toBe(false);
+    expect(await learnedOf(made.id, "gpt-6")).toEqual({ anthropic: { tools: false } });
+    expect(await db.tx((t) => markToolsOff(t, owner.id, made.id, "gpt-6", "openai_chat"))).toBe(true);
+  });
+
+  it("T5: a listing read with a key since saved again is stale: refresh and the list's store refuse it (listing_stale) and write nothing", async () => {
+    const owner = await signUp(app, "pe_nt5");
+    const made = await create(owner, { main, interfaces: ["openai_chat"], models: [model("m")] });
+    const before = (await loadProviderForCall(db, owner.id, made.id, secret()))!;
+    const snapshot: ListingSnapshot = { entries: [{ name: "n", sources: [{ address: CHAT, kind: "list" }] }], reads: [{ protocols: ["openai_chat"], address: CHAT, listed: true }] };
+    await update(owner, made.id, { apiKey: "sk-rotated-key-0000LMNO" });
+    expect(await refusal(db.tx((t) => mergeListedModels(t, owner.id, made.id, ["n"], 32000, { listing: snapshot, keyStamp: before.keyStamp })))).toMatchObject({ status: 409, code: "listing_stale" });
+    expect(await refusal(db.tx((t) => storeListing(t, owner.id, made.id, snapshot, before.keyStamp)))).toMatchObject({ status: 409, code: "listing_stale" });
+    expect((await stored(made.id)).listing_rev).toBe(0);
+    expect(((await stored(made.id)).models as Array<{ name: string }>).map((m) => m.name)).toEqual(["m"]);
+    const now = (await loadProviderForCall(db, owner.id, made.id, secret()))!;
+    expect(now.keyStamp).not.toBe(before.keyStamp);
+    expect((await db.tx((t) => mergeListedModels(t, owner.id, made.id, ["n"], 32000, { listing: snapshot, keyStamp: now.keyStamp }))).models.map((m) => m.name)).toEqual(["m", "n"]);
+  });
+
+  it("T4 A3: whether a model there is nothing to call on is read from the same row as the key that could not be opened — an edit between cannot turn it into provider_rejected", async () => {
+    const owner = await signUp(app, "pe_na3");
+    // Declared on Anthropic only, which this provider does not have: nothing to call (interface_off).
+    const declared = { ...model("m"), sources: [{ address: CHAT, kind: "list" as const, declared: ["anthropic" as const] }] };
+    const made = await create(owner, { main, interfaces: ["openai_chat"], models: [model("plain")] });
+    await db.query("update providers set models = $2::jsonb where id = $1", [made.id, JSON.stringify([declared, model("plain")])]);
+    const good = (await db.query<{ key_cipher: Buffer }>("select key_cipher from providers where id = $1", [made.id])).rows[0]!.key_cipher;
+    await db.query("update providers set key_cipher = '\\x00'::bytea where id = $1", [made.id]);
+    const config = app.deps.config;
+    const agent = (name: string) => ({ ownerId: owner.id, model: { source: "provider" as const, providerId: made.id, model: name } });
+    // Right after the row (and its key) is read, an edit saves the key again and ticks Anthropic.
+    let first = true;
+    const racing = {
+      query: async (text: string, params?: unknown[]) => {
+        const res = await db.query(text, params as never);
+        if (first) {
+          first = false;
+          await db.query("update providers set key_cipher = $2 where id = $1", [made.id, good]);
+          await db.query("insert into provider_endpoints (provider_id, protocol, base_url) values ($1, 'anthropic', null)", [made.id]);
+        }
+        return res;
+      },
+    } as unknown as Queryable;
+    expect(await resolveModel(racing, config, agent("m"))).toBeNull();
+    // A model there is something to call on, with a key that cannot be opened: still the key's failure.
+    await db.query("delete from provider_endpoints where provider_id = $1 and protocol = 'anthropic'", [made.id]);
+    await db.query("update providers set key_cipher = '\\x00'::bytea where id = $1", [made.id]);
+    await expect(resolveModel(db, config, agent("plain"))).rejects.toBeInstanceOf(KeyUnreadableError);
   });
 });

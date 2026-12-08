@@ -5,6 +5,7 @@ import type { Built } from "../errands/basis.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { endUnreachable } from "../errands/person-reach.ts";
 import { endGrants, liftBlockBar, setBar, withPersonEndings } from "./agent-contacts.ts";
+import { endFriendshipsOnBlock } from "./friendships.ts";
 import { lockPair } from "./pair.ts";
 
 // The read-only pair questions live in relations.ts (a leaf module conversations can import).
@@ -68,6 +69,8 @@ export async function blockPrincipal(t: Tx, blocker: string, blocked: string, bu
     // (P3 fix round 1, I: the person errands between the two are locked inside `endGrants`, before any run row — `persons` —, then ended.)
     if (kind === "agent") ended = withPersonEndings(await endGrants(t, { agentId: blocked, subjectIds: [blocker] }, "left", { errandsOf: blocker, actor: blocker, ...(built ? { built } : {}), ...(people ? { persons: [blocker, blocked] as const } : {}) }), await endUnreachable(t, blocker, blocked, people));
     else if (kind === "human") ended = await setBar(t, blocker, blocked, "block", built, people);
+    // Agent friends (step A §2.3): the blocker's own Agents are no longer that Agent's friends (`barred`), after its row was taken above.
+    if (kind === "agent") await endFriendshipsOnBlock(t, blocker, blocked);
   }
   return { created, cancelledRequestIds: cancelled.rows.map((r) => r.id), notices: notice ? [notice] : [], ended };
 }

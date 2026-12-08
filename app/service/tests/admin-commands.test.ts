@@ -38,31 +38,40 @@ const createBody = (over: Record<string, unknown> = {}) => ({ operationId: rando
 const AUDIT_COLUMNS = ["id", "at", "operation_id", "actor", "role", "command", "outcome", "target_ids", "reason_category", "case_ref", "fields", "hash"];
 
 describe("the registry: one entry per named command", () => {
+  /** A valid input of each command (the strictness check adds one unknown field to it). */
+  const SAMPLE: Record<string, Record<string, unknown>> = {
+    "invite.create": { uses: 1, ttlHours: 1 },
+    "invite.revoke": { prefix: "abcdef" },
+    // (B3: the person's disable and restore, tests/admin-person-disable.test.ts; B4: the report queue, tests/admin-reports.test.ts.)
+    "person.disable": { personId: randomUUID() },
+    "person.restore": { personId: randomUUID() },
+    "agent.disable": { reportId: randomUUID() },
+    "report.dismiss": { reportId: randomUUID() },
+    "report.material": { reportId: randomUUID() },
+    "account.grant": { principalId: randomUUID(), points: "5" },
+    "account.takeBack": { principalId: randomUUID(), points: "5" },
+    "account.reverse": { principalId: randomUUID(), entryId: "12" },
+    "operator.linkAccount": { principalId: randomUUID() },
+    "operator.confirmLink": { token: "x".repeat(43) },
+  };
   it("declares exactly its named commands, each with one known permission, a danger level, a strict schema and its audit fields", () => {
-    // (B3: the person's disable and restore, tests/admin-people.test.ts; B4: the report queue, tests/admin-reports.test.ts.)
-    expect(Object.keys(COMMANDS).sort()).toEqual(["agent.disable", "invite.create", "invite.revoke", "person.disable", "person.restore", "report.dismiss", "report.material"]);
-    const id = "00000000-0000-4000-8000-000000000001";
-    const valid: Record<string, Record<string, unknown>> = {
-      "invite.create": { uses: 1, ttlHours: 1 },
-      "invite.revoke": { prefix: "abcdef" },
-      "person.disable": { personId: id },
-      "person.restore": { personId: id },
-      "agent.disable": { reportId: id },
-      "report.dismiss": { reportId: id },
-      "report.material": { reportId: id },
-    };
+    expect(Object.keys(COMMANDS).sort()).toEqual(Object.keys(SAMPLE).sort());
     for (const [name, c] of Object.entries(COMMANDS)) {
       expect(c.name).toBe(name);
       expect(PERMISSIONS).toContain(c.permission);
       expect(["normal", "money", "stops-someone"]).toContain(c.danger);
       // Strict: an unknown field is refused.
-      expect(c.input.safeParse(valid[name]).success).toBe(true);
-      expect(c.input.safeParse({ ...valid[name], extra: 1 }).success).toBe(false);
+      expect(c.input.safeParse(SAMPLE[name]).success).toBe(true);
+      expect(c.input.safeParse({ ...SAMPLE[name], extra: 1 }).success).toBe(false);
       for (const kind of Object.values(c.audit)) expect(["int", "id", "micro", "day", "bool"]).toContain(kind);
       for (const r of c.reasons) expect(REASON_CATEGORIES).toContain(r);
     }
     expect(COMMANDS["invite.create"]).toMatchObject({ permission: "invites.manage", danger: "normal" });
     expect(COMMANDS["invite.revoke"]).toMatchObject({ permission: "invites.manage", danger: "normal" });
+    // Money (§2d): one permission per consequence, each needing a factor proof.
+    expect(COMMANDS["account.grant"]).toMatchObject({ permission: "points.grant", danger: "money" });
+    expect(COMMANDS["account.takeBack"]).toMatchObject({ permission: "points.takeBack", danger: "money" });
+    expect(COMMANDS["account.reverse"]).toMatchObject({ permission: "points.reverse", danger: "money" });
   });
 });
 
@@ -350,8 +359,26 @@ describe("a dangerous command needs a factor proof made for its operation id wit
         throw new CommandRefused(409, "test_refused");
       },
     },
+    // A money command that refuses above 5 (as a ceiling or the unreserved balance would): its refusal rolls back the binding and the spend.
+    "test.payCapped": {
+      name: "test.payCapped",
+      permission: "points.grant",
+      danger: "money",
+      input: z.strictObject({ n: z.number().int(), to: z.string().optional() }),
+      reasons: ["test"],
+      target: (input) => `test:${input.to ?? "a"}`,
+      audit: { n: "int" },
+      run: async (t, _ctx, input) => {
+        await t.query("select 1");
+        if (input.n > 5) throw new CommandRefused(409, "test_capped");
+        effects.push(`paid ${input.n} to ${input.to ?? "a"}`);
+        return { result: { n: input.n }, targetIds: [`test:${input.to ?? "a"}`], fields: { n: input.n } };
+      },
+    },
   };
-  const env = () => ({ db, log: app.log, mailPolicy: app.operatorAuth!.mailPolicy });
+  /** The proof the dialog makes for `body` of `command`. */
+  const proofFor = (command: string, body: { operationId: string; input: Record<string, unknown>; reasonCategory: string; caseRef?: string }) => ({ command, ...body });
+  const env = () => ({ db, log: app.log, mailPolicy: app.operatorAuth!.mailPolicy, config: app.deps.config });
   const sessionOf = (owner: Owner) => requireOperator(app.operatorAuth!, db, { headers: { cookie: owner.b.cookie } } as never);
   const meta = { ip: "203.0.113.9", userAgent: "haiyo-cli" };
 
@@ -385,10 +412,10 @@ describe("a dangerous command needs a factor proof made for its operation id wit
     expect(none).toMatchObject({ status: 403, body: { error: "proof_required" } });
     expect(effects).toEqual([]);
 
-    expect((await owner.prove(randomUUID())).status).toBe(200);
+    expect((await owner.prove(proofFor("test.pay", { ...body, operationId: randomUUID() }))).status).toBe(200);
     expect(await dispatch(env(), registry, await sessionOf(owner), "test.pay", body, meta)).toMatchObject({ status: 403, body: { error: "proof_required" } });
 
-    expect((await owner.prove(operationId)).status).toBe(200);
+    expect((await owner.prove(proofFor("test.pay", body))).status).toBe(200);
     const done = await dispatch(env(), registry, await sessionOf(owner), "test.pay", body, meta);
     expect(done).toMatchObject({ status: 200, body: { replayed: false, receipt: { result: { n: 5 } } } });
     expect(effects).toEqual(["paid 5"]);
@@ -397,13 +424,54 @@ describe("a dangerous command needs a factor proof made for its operation id wit
     expect(effects).toEqual(["paid 5"]);
     // A proof older than 5 minutes is no proof.
     const later = { ...body, operationId: randomUUID() };
-    expect((await owner.prove(later.operationId)).status).toBe(200);
+    expect((await owner.prove(proofFor("test.pay", later))).status).toBe(200);
     const s = await sessionOf(owner);
     await db.query("update operator_sessions set factor_at = now() - interval '5 minutes 1 second' where session_id = $1", [s.sessionId]);
     expect(await dispatch(env(), registry, s, "test.pay", later, meta)).toMatchObject({ status: 403, body: { error: "proof_required" } });
     expect(effects).toEqual(["paid 5"]);
     expect((await audit()).map((r) => r.outcome)).toEqual(["proof_required", "proof_required", "ok", "replayed", "proof_required"]);
     expect((await db.query("select ip, browser from security_log order by id limit 1")).rows).toEqual([{ ip: "203.0.113.9", browser: "cli" }]);
+  });
+
+  it("a proof is for ONE command as asked: the same operation id with another amount, another target or under another command is refused and pays nothing; its own input still runs with it", async () => {
+    effects.length = 0;
+    const owner = await enrolledOwner(app, db);
+    const body = { operationId: randomUUID(), input: { n: 3, to: "a" }, reasonCategory: "test" };
+    expect((await owner.prove(proofFor("test.payCapped", body))).status).toBe(200);
+    // Sent first, before the dialog's own request: another amount, another person, another command — each under the proof's operation id.
+    for (const [name, input] of [
+      ["test.payCapped", { n: 4, to: "a" }],
+      ["test.payCapped", { n: 3, to: "b" }],
+      ["test.pay", { n: 3 }],
+    ] as const) {
+      expect([name, input, await dispatch(env(), registry, await sessionOf(owner), name, { ...body, input }, meta)]).toMatchObject([name, input, { status: 403, body: { error: "proof_required" } }]);
+    }
+    expect(effects).toEqual([]);
+    // The reason or the case reference changed: refused too.
+    expect(await dispatch(env(), registry, await sessionOf(owner), "test.payCapped", { ...body, caseRef: "R-1" }, meta)).toMatchObject({ status: 403, body: { error: "proof_required" } });
+    // What the proof was made for: paid once.
+    expect(await dispatch(env(), registry, await sessionOf(owner), "test.payCapped", body, meta)).toMatchObject({ status: 200, body: { replayed: false } });
+    expect(effects).toEqual(["paid 3 to a"]);
+  });
+
+  it("a refusal rolls back the binding and leaves the proof unspent — still only for what it was made for: re-bound after the refusal to another amount or person, the operation id is refused", async () => {
+    effects.length = 0;
+    const owner = await enrolledOwner(app, db);
+    const asked = { operationId: randomUUID(), input: { n: 9, to: "a" }, reasonCategory: "test" };
+    expect((await owner.prove(proofFor("test.payCapped", asked))).status).toBe(200);
+    expect(await dispatch(env(), registry, await sessionOf(owner), "test.payCapped", asked, meta)).toMatchObject({ status: 409, body: { error: "test_capped" } });
+    expect((await db.query("select count(*)::int as n from admin_operations")).rows[0].n).toBe(0);
+    // The id is free again, the proof unspent: neither lets another amount or person through.
+    for (const input of [{ n: 5, to: "a" }, { n: 1, to: "b" }]) {
+      expect(await dispatch(env(), registry, await sessionOf(owner), "test.payCapped", { ...asked, input }, meta)).toMatchObject({ status: 403, body: { error: "proof_required" } });
+    }
+    expect(effects).toEqual([]);
+    // The same request again is refused by the command again (nothing paid), and a new proof for the corrected amount pays it once.
+    expect(await dispatch(env(), registry, await sessionOf(owner), "test.payCapped", asked, meta)).toMatchObject({ status: 409, body: { error: "test_capped" } });
+    const corrected = { ...asked, input: { n: 5, to: "a" } };
+    expect((await owner.prove(proofFor("test.payCapped", corrected))).status).toBe(200);
+    expect(await dispatch(env(), registry, await sessionOf(owner), "test.payCapped", corrected, meta)).toMatchObject({ status: 200, body: { replayed: false } });
+    expect(effects).toEqual(["paid 5 to a"]);
   });
 
   it("a refusal from the command itself rolls back its operation binding: the same id may run again", async () => {

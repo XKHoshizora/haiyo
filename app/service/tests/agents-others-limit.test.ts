@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { siteDayStart } from "../src/accounts/store.ts";
+import { nextSiteMidnight, siteDayStart } from "../src/accounts/store.ts";
 import { NOTHING, type RunEnd, type RunTicket } from "../src/agents/runtime/port.ts";
 import { triggerFromAgent } from "../src/agents/runs.ts";
 import { lockAgent } from "../src/agents/store.ts";
@@ -198,11 +198,14 @@ describe("the owner's one number for others' use", () => {
     expect(await readAs(w.third, w.g, refused.seq)).not.toHaveProperty("refused");
     expect(await readAs(w.owner, w.g, refused.seq)).not.toHaveProperty("refused");
     const told = await ownerSocket.next((x) => x.type === "message" && x.message.system?.event === EVENT);
-    expect(told.message).toMatchObject({ conversationId: anna.conversationId, senderId: null, system: { event: EVENT, agentId: anna.id, points: "2" } });
+    // (Task TZ, 7b: when replies for others work again — the end of the accounting day, an instant the web says in its viewer's clock; the
+    // stored words name no time and no 今天, which is not the accounting day for most of the world.)
+    const resetsAt = nextSiteMidnight(new Date(), app.deps.config.siteTimezone).toISOString();
+    expect(told.message).toMatchObject({ conversationId: anna.conversationId, senderId: null, system: { event: EVENT, agentId: anna.id, points: "2", resetsAt } });
     expect(await ownerNotices(w.owner)).toEqual([
       {
         conversation_id: anna.conversationId,
-        body: { event: EVENT, actorId: anna.id, agentId: anna.id, points: "2", text: "别人今天用你的 Agent 已经花到每天上限 2 点，今天不再回复别人；已经在回复的会照常回完。" },
+        body: { event: EVENT, actorId: anna.id, agentId: anna.id, points: "2", resetsAt, text: "别人用你的 Agent 已经花到每天上限 2 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。" },
       },
     ]);
     expect(await noticesIn(w.g)).toBe(0);

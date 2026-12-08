@@ -32,6 +32,7 @@ import { click, dialog, elapse, flush, installBrowser, mainText, openApp, push, 
 import { useWorkers } from "./markdown-worker.js";
 import { forgetRevealed, thinkingLine, thoughtFor, useThinkingSeconds } from "../src/pages/AgentChatBits.jsx";
 import { REPLY_POINTS_KEY, setShowReplyPoints } from "../src/data/prefs.js";
+import { dateTimeText } from "../src/data/errorTexts.js";
 import { REVEAL_FINISH_MS, REVEAL_MAX_LAG_MS, setRevealFrames } from "../src/ui/reveal.js";
 
 beforeEach(() => installBrowser());
@@ -113,10 +114,12 @@ const thinkingSummary = () => bubbleLi().querySelector("details > summary")?.tex
 
 describe("the owner's notice when others' use of my Agents reached my number today", () => {
   it("is a line in my Agent's own conversation with the number, and the entry to see and change it", async () => {
-    const reached = notice(A1, 3, "服务端句子", { event: "others_limit_reached", actorId: AG1, agentId: AG1, points: "300" });
+    const resetsAt = "2026-11-17T00:00:00.000Z";
+    const reached = notice(A1, 3, "服务端句子", { event: "others_limit_reached", actorId: AG1, agentId: AG1, points: "300", resetsAt });
     await openAgentChat({ messages: [...BASE, reached] });
     const line = storedLi(3);
-    expect(line.textContent).toContain("别人今天用你的 Agent 已经花到每天上限 300 点，今天不再回复别人；已经在回复的会照常回完。");
+    // (When it works again: the instant the notice carries, in this browser's clock — task TZ.)
+    expect(line.textContent).toContain(`别人用你的 Agent 已经花到每天上限 300 点，先不回复别人，${dateTimeText(resetsAt)} 恢复；已经在回复的会照常回完。`);
     await click(within(line).getByRole("link", { name: "查看和修改" }));
     expect(window.location.pathname).toBe("/settings/others");
   });

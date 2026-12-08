@@ -335,6 +335,41 @@ export class Hub {
   }
 
   /**
+   * Tells each connected person who was served the look of one of `agentIds` (all of them when none is named) while connected
+   * (`noteLookOpened`) the revision of it they may see now — 0: none for them, so an open viewer closes. For what changed without a
+   * look push of its own: the look changed by another process while the service was not listening (review LOOK-10, the listener's
+   * `onRelisten`), or who may see it changed with the look as it was (the Agent disabled or enabled, its discovery changed: review
+   * LOOK-9). Each of them was served the look, so its revision tells them nothing they did not know; nobody else is told anything.
+   * One query. Never throws: a client that missed it learns the revision at its next sync.
+   */
+  async pushLookToOpeners(agentIds?: readonly string[]): Promise<void> {
+    if (this.stopped || this.lookOpened.size === 0) return;
+    const named = agentIds === undefined ? null : new Set(agentIds.map((id) => id.toLowerCase()));
+    const viewers: string[] = [];
+    const agents: string[] = [];
+    for (const [viewer, opened] of this.lookOpened) {
+      for (const agent of opened) {
+        if (named !== null && !named.has(agent)) continue;
+        viewers.push(viewer);
+        agents.push(agent);
+      }
+    }
+    if (viewers.length === 0) return;
+    try {
+      const { rows } = await this.deps.db.query<{ recipient: string; agent: string; version: number; handle: string; look: number }>(
+        `select v.viewer as recipient, p.id as agent, p.avatar_version as version, ${handleOf("p")} as handle,
+                ${lookRevisionSql({ agent: "p.id", viewer: "v.viewer", socialOn: socialOnSql(this.deps.config) })} as look
+           from unnest($1::uuid[], $2::uuid[]) as v (viewer, agent)
+           join principals p on p.id = v.agent and p.kind = 'agent'`,
+        [viewers, agents],
+      );
+      for (const r of rows) this.push(r.recipient, { type: "principal", id: r.agent.toLowerCase(), avatarVersion: r.version, handle: r.handle, lookRevision: r.look });
+    } catch (err) {
+      this.deps.log.error({ code: (err as { code?: string } | null)?.code ?? null }, "look announcement to its openers failed");
+    }
+  }
+
+  /**
    * Tells the run's owner — the one its row names, read at delivery — how a reply of their Agent stands, and in a group
    * every other current member what they may know of it (`announceRun`). Through the conversation's queue, so it
    * reaches them in order with that conversation's messages (`running` after the message it answers, `done` after the

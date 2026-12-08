@@ -4,11 +4,13 @@ import type pg from "pg";
 import { z } from "zod";
 import { sendMail } from "../auth/mailer.ts";
 import { AppError } from "../errors.ts";
-import { clientIp } from "../limits.ts";
+import { addressKey, clientIp } from "../limits.ts";
 import { logSecurity } from "./audit.ts";
 import { ADMIN_AUTH_BASE_PATH, OPERATOR_COOKIE_PREFIX, OPERATOR_SESSION_SECONDS, type OperatorAuth } from "./auth.ts";
 import { registerCommandRoutes } from "./commands.ts";
 import { operatorNoticeMail } from "./mail.ts";
+import { PROOF_FOR, proofHash, type ProofFor } from "./operations.ts";
+import { registerReadRoutes } from "./reads/routes.ts";
 import { voidFactors } from "./operators.ts";
 import { ROLE_PERMISSIONS } from "./permissions.ts";
 import { IDLE_SECONDS, betterAuthSession, endSession, recordSession, requireOperator } from "./sessions.ts";
@@ -57,8 +59,9 @@ const BODIES: Record<Endpoint, z.ZodType> = {
   "POST /sign-out": z.object({}).nullish(),
   "POST /reset-password": z.object({ token: storable(512), newPassword: password }),
   "POST /two-factor/enable": z.object({ password }),
-  // `operationId`: the command a proof is for (A3's dialog names it); kept on the new session, never sent to Better Auth.
-  "POST /two-factor/verify-totp": z.object({ code: storable(16), operationId: z.uuid().optional() }),
+  // `proof`: the one command this proof is for, as the dialog will send it (its operation id, name, input, reason, case); kept on the new
+  // session as the operation id and `proofHash`, never sent to Better Auth. Without it the sign-in proves the factor and authorises nothing.
+  "POST /two-factor/verify-totp": z.object({ code: storable(16), proof: PROOF_FOR.optional() }),
   "POST /two-factor/verify-backup-code": z.object({ code: storable(32) }),
 };
 
@@ -182,8 +185,9 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
   // alone, for passwords and codes, so that changing address does not help. Scaled by RATE_LIMIT_SCALE like every limit.
   const per = (n: number) => Math.max(1, Math.round(n * config.rateLimitScale));
   const accounts = new WeakMap<FastifyRequest, string>();
-  const perAddressAccount = app.createRateLimit({ max: per(10), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op|${clientIp(req)}|${accounts.get(req) ?? ""}` });
-  const perAddress = app.createRateLimit({ max: per(60), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op|${clientIp(req)}` });
+  // (By `addressKey`: an IPv6 client's /64, as every address-keyed limit; the security log keeps the full address.)
+  const perAddressAccount = app.createRateLimit({ max: per(10), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op|${addressKey(req)}|${accounts.get(req) ?? ""}` });
+  const perAddress = app.createRateLimit({ max: per(60), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op|${addressKey(req)}` });
   const perAccount = app.createRateLimit({ max: per(10), timeWindow: "1 minute", keyGenerator: (req: FastifyRequest) => `op-account|${accounts.get(req) ?? ""}` });
   const throttle = async (req: FastifyRequest, account: string | null) => {
     if (account !== null) accounts.set(req, account);
@@ -318,7 +322,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
           const s = await operatorOfSession(t, token);
           if (!s) return new Refusal(401, "unauthenticated");
           if (valid !== null && valid.operatorId === s.operatorId) await endSession(t, valid.sessionId);
-          await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: null, factor: false, operationId: null });
+          await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: null, factor: false, proof: null });
           return response;
         }
         case "POST /two-factor/verify-totp": {
@@ -329,8 +333,9 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
           // is still good and the same operator's; the replaced one is void (a proof's, here; an enrolment's, Better Auth did).
           const same = valid !== null && valid.operatorId === s.operatorId && valid.sessionId !== s.sessionId ? valid : null;
           if (same) await endSession(t, same.sessionId);
-          const operationId = enrolling ? null : ((req.body as { operationId?: string }).operationId ?? null);
-          await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: same?.loginAt ?? null, factor: true, operationId });
+          const asked = enrolling ? undefined : (req.body as { proof?: ProofFor }).proof;
+          const proof = asked === undefined ? null : { operationId: asked.operationId.toLowerCase(), hash: proofHash(asked.command, asked.input, asked.reasonCategory, asked.caseRef ?? null) };
+          await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: same?.loginAt ?? null, factor: true, proof });
           return response;
         }
         case "POST /two-factor/verify-backup-code": {
@@ -342,7 +347,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
           const s = await operatorOfSession(t, token);
           if (!s) return new Refusal(401, "unauthenticated");
           await t.query(`delete from operator_auth.session where "userId" = $1 and id <> $2`, [s.loginId, s.sessionId]);
-          await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: null, factor: false, operationId: null });
+          await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: null, factor: false, proof: null });
           return response;
         }
         case "POST /reset-password": {
@@ -479,6 +484,7 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
     },
   );
 
-  // The dispatcher and the reconciliation on demand (A3, src/admin/commands.ts).
+  // The dispatcher (A3, src/admin/commands.ts) and the reads (B2, src/admin/reads/routes.ts: the person page, the reconciliation).
   registerCommandRoutes(app, op, ADMIN_ROUTE);
+  registerReadRoutes(app, op, ADMIN_ROUTE);
 }

@@ -40,7 +40,7 @@ export const LINE_CODES = Object.freeze([
   "no_reply",
   // One life (design 2026-12-08 §1, §4): a supplement not yet posted when the card closed was removed.
   "supplement_unsent",
-  // The back office (migration 113): an operator ended it — to both owners alike.
+  // The back office (migration 118): an operator ended it — to both owners alike.
   "ended_operator",
 ]);
 

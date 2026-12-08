@@ -560,13 +560,17 @@ describe("accounts", () => {
       payload: path.includes("sign-in") ? { email, password: "whatever password" } : { email },
     });
 
-  test("the 11th sign-in attempt for one account from one address is 429; other accounts and other addresses are unaffected", async () => {
+  test("the 11th sign-in attempt for one account from one address is 429, even when they succeed; other accounts and other addresses are unaffected", async () => {
     const strict = await appWith({ rateLimitScale: 1 });
     try {
       const a = await signUp(strict, "limit_a");
       const b = await signUp(strict, "limit_b");
-      for (let i = 0; i < 10; i++) expect((await attempt(strict, "10.0.0.1", a.email)).statusCode).toBe(401);
-      const blocked = await attempt(strict, "10.0.0.1", a.email);
+      // Right passwords: the per address + e-mail counter counts every attempt (the account's own lock counts failures only,
+      // tests/sign-in-lock.test.ts). (signUp's own sign-in came from the inject default address.)
+      const rightly = (remoteAddress: string, email: string) =>
+        strict.inject({ method: "POST", url: "/api/auth/sign-in/email", remoteAddress, payload: { email, password: email === a.email ? a.password : b.password } });
+      for (let i = 0; i < 10; i++) expect((await rightly("10.0.0.1", a.email)).statusCode).toBe(200);
+      const blocked = await rightly("10.0.0.1", a.email);
       expect(blocked.statusCode).toBe(429);
       expect(blocked.json()).toEqual({ error: "rate_limited" });
       // the e-mail is normalised, so case and spaces do not dodge the limit
@@ -581,13 +585,7 @@ describe("accounts", () => {
       });
       expect(spoofed.statusCode).toBe(429);
       // account B from the same address still signs in; account A from another address too
-      const ok = await strict.inject({
-        method: "POST",
-        url: "/api/auth/sign-in/email",
-        remoteAddress: "10.0.0.1",
-        payload: { email: b.email, password: b.password },
-      });
-      expect(ok.statusCode).toBe(200);
+      expect((await rightly("10.0.0.1", b.email)).statusCode).toBe(200);
       expect((await attempt(strict, "10.0.0.2", a.email)).statusCode).toBe(401);
     } finally {
       await strict.close();

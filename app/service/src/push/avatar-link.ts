@@ -232,8 +232,10 @@ export function registerAvatarLink(app: FastifyInstance): void {
       if (left <= 0) throw notFound();
       const key = await subjectKey(db, kind, id);
       if (key === null) throw notFound();
-      const given = Buffer.from(sig, "base64url");
-      const expected = digest(config.authSecret, kind, id, key, Number(exp));
+      // Compared as written, not as decoded: a 43-character base64url ends in a character with two unused bits, so four
+      // spellings decode to the same 32 bytes — only the one the site wrote is a link.
+      const given = Buffer.from(sig, "ascii");
+      const expected = Buffer.from(digest(config.authSecret, kind, id, key, Number(exp)).toString("base64url"), "ascii");
       if (given.length !== expected.length || !timingSafeEqual(given, expected)) throw notFound();
       const bytes = await pushPictures(blobs).jpeg(key);
       if (bytes === null) throw notFound();

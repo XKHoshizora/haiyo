@@ -71,9 +71,10 @@ const runOf = async (id: string) => (await db.query(`select status, error, inter
 const send = (b: Owner["b"], name: string, body: Record<string, unknown>) => b.call("POST", `/api/admin/commands/${name}`, body);
 const body = (input: Record<string, unknown>, operationId: string = randomUUID()) => ({ operationId, input, reasonCategory: "other", caseRef: "R-1208-2" });
 async function proven(owner: Owner, name: string, input: Record<string, unknown>) {
-  const operationId = randomUUID();
-  expect((await owner.prove(operationId)).status).toBe(200);
-  return send(owner.b, name, body(input, operationId));
+  // The proof for exactly this command as it is sent (the dispatcher's `proofHash`).
+  const b = body(input);
+  expect((await owner.prove({ command: name, ...b })).status).toBe(200);
+  return send(owner.b, name, b);
 }
 const audit = async () => (await db.query("select command, outcome, target_ids, fields from admin_audit where actor <> 'maintenance' order by id")).rows;
 const reportRow = async (id: string) => (await db.query("select handled_at is not null as handled, outcome from agent_reports where id = $1", [id])).rows[0];

@@ -1,14 +1,15 @@
 // A person's own model providers in a real browser. The provider that answers is the local model stub
-// (support/model-stub.mjs) at http://127.0.0.1, an address the form itself refuses (it asks for https, its own check
-// before any request, also when editing): the provider is added in the form at an https address, and the requests that
+// (support/model-stub.mjs) at http://127.0.0.1, an address the form itself refuses when it is typed (it asks for https, its own
+// check before any request): the provider is added in the form at an https address, and the requests that
 // detect its interfaces and add it go on with the stub's address in its place. The stub serves two interfaces, OpenAI Chat
 // Completions and Anthropic Messages (design 2026-12-04 §4, §11): one address, 检测接口 finds both and ticks them.
 // Everything else is done in the page — 同步模型 (which opens by itself for a provider added without models), 测试连接, an
 // Agent choosing its model and answering with it. The form's own handling of a typed key is then shown on providers at an
 // https address that is never called (their interface ticked by hand; the first save's detection is answered in the spec with
 // nothing present): a key typed in reaches the service once per request and stays nowhere in the page or the browser's storage.
-// Last, a provider of one interface as the migration left it (§1: its model pinned there; the page shown its address as https):
-// ticking Chat asks before the Agent on its GPT model moves (§6), and the next reply goes through Chat.
+// Last, a provider of one interface as the migration left it (§1: its model pinned there), at the stub's own http address (the form
+// checks an address only when it is typed): ticking Chat asks before the Agent on its GPT model moves (§6), and the next reply goes
+// through Chat.
 import { randomBytes } from "node:crypto";
 import { test, expect } from "./support/fixtures.mjs";
 import { uniq } from "./support/accounts.mjs";
@@ -391,14 +392,9 @@ test("a provider of one interface with a GPT model sent there, as the migration 
   expect(await pinAsMigrated(provider.id, "anthropic")).toBe(1);
   const agentName = `迁移${tag}`;
   await agentApi(ann, { name: agentName, model: { source: "provider", providerId: provider.id, model } });
-  // The page asks for https before any save, also of an address it does not send (see the header): the providers it reads show
-  // the stub's address as an https one. Ticking an interface sends only `interfaces`, so the stored address is never touched.
+  // The form checks an address when it is typed: the stub's stored http address, left as it is, is shown as stored and not checked,
+  // and ticking an interface sends only `interfaces` (nothing in the browser is rewritten).
   const stubOrigin = new URL(modelStub.baseUrl).origin;
-  await page.route("**/api/providers", async (route) => {
-    if (route.request().method() !== "GET") return route.continue();
-    const answer = await route.fetch();
-    await route.fulfill({ response: answer, body: (await answer.text()).replaceAll(stubOrigin, "https://stub.example.test") });
-  });
   await page.reload();
 
   // Before: the reply goes through Messages.
@@ -419,7 +415,7 @@ test("a provider of one interface with a GPT model sent there, as the migration 
   const form = editForm(page);
   const modelRow = form.getByRole("list", { name: "模型列表" }).getByRole("listitem").filter({ hasText: model });
   await expect(modelRow.locator(".model-route")).toHaveText("Anthropic Messages（原来的接口）");
-  await expect(form.getByLabel("地址", { exact: true })).toHaveValue("https://stub.example.test");
+  await expect(form.getByLabel("地址", { exact: true })).toHaveValue(stubOrigin);
   await tickByHand(form);
   await holdsWidths(page);
   await form.getByRole("button", { name: "保存", exact: true }).click();

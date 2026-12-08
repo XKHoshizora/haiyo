@@ -22,15 +22,20 @@ const EXPIRES_AFTER_SECONDS: Record<MailKind, number> = {
   account_disabled: 7 * 24 * 60 * 60,
 };
 
-/** What `sendMail` needs of the configuration: whether rows are to be delivered, and the hourly cap per address and kind. */
+/**
+ * What `sendMail` needs of the configuration: whether rows are to be delivered, and the hourly cap per address and kind; `log`, where
+ * a mail left unwritten by the cap is counted (`mail_capped`, its kind only), when the caller has a log.
+ */
 export interface MailPolicy {
   deliver: boolean;
   perAddressHour: number;
+  log?: { warn(details: Record<string, unknown>, msg: string): void };
 }
 
-export const mailPolicy = (config: Pick<Config, "mailMode" | "mailPerAddressHour">): MailPolicy => ({
+export const mailPolicy = (config: Pick<Config, "mailMode" | "mailPerAddressHour">, log?: MailPolicy["log"]): MailPolicy => ({
   deliver: config.mailMode === "resend",
   perAddressHour: config.mailPerAddressHour,
+  ...(log === undefined ? {} : { log }),
 });
 
 /**
@@ -38,10 +43,13 @@ export const mailPolicy = (config: Pick<Config, "mailMode" | "mailPerAddressHour
  * write through a transaction client so the mail commits or rolls back together with the work that caused it; given the pool
  * (a `Db`), the lock, the count and the insert run in one transaction of their own.
  *
- * The cap: when this address already has `perAddressHour` mails of this kind from the last hour (capped ones included), the row
- * is still written, by the same statements as any other, but with status `capped` and not to be delivered (`resend` mode; in
- * `outbox` mode nothing is delivered anyway and the row is as any other). Whoever asked sees no difference. Counting and writing
- * happen under one advisory lock per (address, kind), so a burst of requests at once cannot all see room.
+ * The cap (`resend` mode; in `outbox` mode nothing is delivered and every row is written): when this address already has
+ * `perAddressHour` mails of this kind from the last hour, nothing is written — no row, so a flood of requests for one address
+ * fills no table and keeps no copy of the address and the link — and one `mail_capped` line is logged (the kind, never the
+ * address). The rows that reached the cap are still within the hour, so it holds; once the oldest is an hour old, one more mail
+ * goes. Whoever asked sees no difference (the routes that answer alike for every address hold their answer to a floor). Counting
+ * and writing happen under one advisory lock per (address, kind), so a burst of requests at once cannot all see room.
+ * Resolves to whether the mail was written.
  */
 export async function sendMail(
   q: Queryable,
@@ -52,22 +60,62 @@ export async function sendMail(
   policy: MailPolicy,
   /** The HTML version, sent next to `body` (Resend's `html` beside `text`). Rows written before it existed have none and go out as text only. */
   html?: string,
-): Promise<void> {
-  const write = async (t: Queryable): Promise<void> => {
+): Promise<boolean> {
+  const write = async (t: Queryable): Promise<boolean> => {
     // After any lock of the registration path (the address's account lock is always taken first), never before.
     await t.query("select pg_advisory_xact_lock(hashtextextended($1, 0))", [`mail-cap:${recipient.toLowerCase()}:${kind}`]);
     const recent = await t.query<{ n: number }>(
       "select count(*)::int as n from mail_outbox where lower(recipient) = lower($1) and kind = $2 and created_at > now() - interval '1 hour'",
       [recipient, kind],
     );
-    const capped = policy.deliver && (recent.rows[0]?.n ?? 0) >= policy.perAddressHour;
+    if (policy.deliver && (recent.rows[0]?.n ?? 0) >= policy.perAddressHour) {
+      policy.log?.warn({ metric: "mail_capped", kind }, "a mail over the hourly cap for its address was not written");
+      return false;
+    }
     await t.query(
       `insert into mail_outbox (recipient, kind, subject, body, html, deliver, status, expires_at)
-       values ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8))`,
-      [recipient, kind, subject, body, html ?? null, policy.deliver && !capped, capped ? "capped" : "queued", EXPIRES_AFTER_SECONDS[kind]],
+       values ($1, $2, $3, $4, $5, $6, 'queued', now() + make_interval(secs => $7))`,
+      [recipient, kind, subject, body, html ?? null, policy.deliver, EXPIRES_AFTER_SECONDS[kind]],
     );
+    return true;
   };
   const pool = q as Partial<Db>;
-  if (typeof pool.tx === "function") await pool.tx(write);
-  else await write(q);
+  return typeof pool.tx === "function" ? pool.tx(write) : write(q);
+}
+
+/** How long mail rows are kept: 30 days from when they were queued. The privacy policy states no period ("现在一直保存"); this is the security review's (S1-2), the same as the security log's and the whispers'. */
+export const MAIL_KEEP_DAYS = 30;
+/** A run deletes at most `MAIL_SWEEP_BATCHES` batches of `MAIL_SWEEP_BATCH` rows of each table (the whispers' sweep's bounds, whispers/store.ts); the rest waits for the next run. */
+export const MAIL_SWEEP_BATCH = 500;
+export const MAIL_SWEEP_BATCHES = 20;
+
+/**
+ * One run of the mail's retention (on the changes' sweep, app.ts `changeSweep`): rows of `mail_outbox` queued `MAIL_KEEP_DAYS` days
+ * ago are deleted — every one but a mail still to be delivered (queued, to deliver, not past its expiry: none is, a mail's link
+ * lives a week at most, so this only waits for the sender to close it) —, and so are Better Auth's `verification` rows past their
+ * `expiresAt` (a reset link's, which nothing reads once it has expired: Better Auth refuses it). Bounded work, oldest first.
+ * Returns the counts (the caller logs them; nothing else).
+ */
+export async function sweepMail(q: Queryable, now: Date = new Date(), limits: { batch?: number; batches?: number } = {}): Promise<{ mails: number; links: number }> {
+  const batch = limits.batch ?? MAIL_SWEEP_BATCH;
+  const batches = limits.batches ?? MAIL_SWEEP_BATCHES;
+  const run = async (sql: string, params: unknown[]): Promise<number> => {
+    let gone = 0;
+    for (let i = 0; i < batches; i++) {
+      const n = (await q.query(sql, [...params, batch])).rowCount ?? 0;
+      gone += n;
+      if (n < batch) break;
+    }
+    return gone;
+  };
+  const mails = await run(
+    `delete from mail_outbox where id in (
+       select id from mail_outbox
+        where created_at < $1::timestamptz - $2::int * interval '1 day'
+          and not (status = 'queued' and deliver and expires_at > $1::timestamptz)
+        order by id limit $3)`,
+    [now, MAIL_KEEP_DAYS],
+  );
+  const links = await run(`delete from verification where id in (select id from verification where "expiresAt" < $1::timestamptz order by "expiresAt" limit $2)`, [now]);
+  return { mails, links };
 }

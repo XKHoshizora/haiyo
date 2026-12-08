@@ -434,6 +434,14 @@ describe("listEntries: no piece of the key in anything listed", () => {
     expect(holdsKeyPiece(JSON.stringify(entries), KEY)).toBe(false);
   });
 
+  it("a key piece in an endpoint type that maps to an interface drops that declaration (the type is checked before it is mapped)", async () => {
+    // A synthetic key with "respon" in it: "openai-response" holds a six-character run of it, "openai" and "anthropic" hold none.
+    const key = "zz-response-9999";
+    stub.answer(byPath({ "/v1/models": (res) => send(res, 200, { data: [{ id: "m", supported_endpoint_types: ["openai-response", "anthropic", "openai"] }] }) }));
+    const entries = await probeWith().listEntries({ ...target("/v1", "openai_chat"), apiKey: key });
+    expect(entries).toEqual([{ name: "m", sources: [{ address: `${origin(stub)}/v1`, kind: "list", declared: ["openai_chat", "anthropic"] }] }]);
+  });
+
   it("the raw id is checked before it is normalised: a piece that only Gemini's models/ prefix completes still drops the entry", async () => {
     const key = "xxs/qq-9876543210";
     stub.answer(byPath({ "/v1beta/models": (res) => send(res, 200, { models: [{ name: "models/qq-98" }, { name: "models/ok" }] }) }));

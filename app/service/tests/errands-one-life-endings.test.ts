@@ -161,7 +161,11 @@ describe("each close from each caller goes through closePerson", () => {
     await heldSupplement(id, "now() - interval '1 second'");
     await h.age(id, h.lifetimeMs() + 60_000);
     const before = (await h.xPosts(s)).length;
-    expect(await postHeldSupplement(h.postDeps(Date.now()), (await readErrand(db, id))!)).toBe("unavailable");
+    // One clock: the hold's deadline was written on PostgreSQL's, so the timer is given that deadline itself — due, never `early` by
+    // how far the database host's clock runs ahead of this process's — and the card, aged a minute past its lifetime on that same
+    // clock, is past it then too.
+    const due = (await db.query<{ at: Date }>("select hold_until as at from errand_extensions where errand_id = $1", [id])).rows[0]!.at.getTime();
+    expect(await postHeldSupplement(h.postDeps(due), (await readErrand(db, id))!)).toBe("unavailable");
     expect((await h.xPosts(s)).length).toBe(before);
     expect(await h.errandRow(id)).toMatchObject({ state: "ended", end_reason: "expired", end_cause: "no_reply" });
     expect((await h.linesOf(id)).sort()).toEqual(["no_reply", "supplement_unsent"]);

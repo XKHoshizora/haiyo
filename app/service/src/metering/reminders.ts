@@ -13,7 +13,8 @@ import type { Settled } from "./settle.ts";
  * - `empty`: it is used up and the balance is at or below zero, so no reply on a free-tier model starts before the site's
  *   midnight: `额度用完了，{when} 恢复。` — `{when}` the date and time it comes back, written as the web writes a date
  *   (`M月D日 HH:MM`, app/web/src/data/errorTexts.js `resetTimeText`) in the owner's own zone (task TZ), never `明天`: a whisper stays open
- *   for days. Nothing about topping up — points are only granted by the operator;
+ *   for days; the instant itself is kept as `detail.resetsAt`, which the web words in its viewer's clock (`reminderBody`). Nothing about
+ *   topping up — points are only granted by the operator;
  * - `balance`: the settlement took the balance from above zero to zero or below: `余额用完了。` — once per crossing, again
  *   after a grant has brought it above zero and a call takes it down again.
  * `warn` and `empty` are each said at most once per owner and site day, whatever paid it; an `empty` said marks `warn` said
@@ -44,15 +45,17 @@ export const REMINDER_METRIC: Record<Reminder, string> = { warn: "allowance_warn
 
 /**
  * What a reminder of the accounting day `day` (`YYYY-MM-DD`) says: `empty`'s time is the instant that day ends (the midnight after it in
- * `SITE_TIMEZONE`), written in the OWNER's clock (`ownerZone`, task TZ: what a person reads is their local time; UTC when not known).
+ * `SITE_TIMEZONE`), written in the OWNER's clock (`ownerZone`, task TZ: what a person reads is their local time; UTC when not known). That
+ * instant is kept with it too (`detail.resetsAt`, ISO): the stored words name the clock of the zone the owner was in when it was made, and a
+ * whisper stays for days, so the web words it from the instant in the clock of wherever its viewer is now (app/web/src/data/viewmodel.js
+ * `whisperText`); the words are what a client that does not read it shows.
  */
 export function reminderBody(reminder: Reminder, config: Pick<Config, "siteTimezone" | "allowance">, day: string, ownerZone: string = UNKNOWN_ZONE): WhisperBody {
-  const text =
-    reminder === "warn"
-      ? `这个周期的额度已经用了 ${Math.round(config.allowance.warnAt * 100)}%。`
-      : reminder === "empty"
-        ? `额度用完了，${dateWords(midnightAfter(day, config.siteTimezone), ownerZone)} 恢复。`
-        : "余额用完了。";
+  if (reminder === "empty") {
+    const resetsAt = midnightAfter(day, config.siteTimezone);
+    return { text: `额度用完了，${dateWords(resetsAt, ownerZone)} 恢复。`, actions: [], detail: { resetsAt: resetsAt.toISOString() } };
+  }
+  const text = reminder === "warn" ? `这个周期的额度已经用了 ${Math.round(config.allowance.warnAt * 100)}%。` : "余额用完了。";
   return { text, actions: [] };
 }
 

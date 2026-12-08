@@ -103,13 +103,12 @@ describe("the start rule, the lone reply and the rounds (v3 §3; attack V2-I2, V
     expect(start(pots(0, 0), [], { run: "f", cls: "AB", x: P(1) })).toEqual({ kind: "no_quota" });
   });
 
-  it("V2-I3 — a reply alone on its pots starts whatever its hold (promised what fits, the rest over); one beside another waits; a draft never waits", () => {
+  it("V2-I3 — a reply alone on its pots starts whatever its hold (promised what fits, the rest over); one beside another waits; a draft is held to the same rule (security S2, finding 2)", () => {
     const at = pots(2, 0);
     expect(start(at, [], { run: "f", cls: "AB", x: P(13) })).toEqual({ kind: "started", part: part("f", "AB", 2, 11) });
     const other = [part("g", "AB", 1)];
     expect(alone(at, other, "f", "AB")).toBe(false);
     expect(start(at, other, { run: "f", cls: "AB", x: P(13) })).toEqual({ kind: "waits" });
-    expect(start(at, other, { run: "d", cls: "AB", x: P(13), draft: true })).toEqual({ kind: "started", part: part("d", "AB", 1, 12) });
     // A paid reply is alone beside a legacy A row (no pot in common), not beside an AB one that needs the balance (5 > 2).
     expect(alone(at, [part("l", "A", 5)], "p", "B")).toBe(true);
     expect(alone(at, [part("g", "AB", 5)], "p", "B")).toBe(false);
@@ -375,14 +374,13 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
             runs.set(run, { kind, lane }); // a provider model's run holds nothing of its own; its tools hold through the pool
           } else {
             const x = 1n + n(20);
-            const draft = rand() < 0.1;
             const left = cls === "AB" ? at.A + pos(at.B) > 0n : at.B > 0n;
             const lone = aloneOn(at, parts, run, cls);
             const share = rand() < 0.3 ? SHARE_WHOLE / 2n : SHARE_WHOLE;
-            const started = start(at, parts, { run, cls, x, share, draft });
-            // Refused only with nothing left of its class; a lone reply or a draft always starts.
+            const started = start(at, parts, { run, cls, x, share });
+            // Refused only with nothing left of its class; a lone reply always starts.
             expect([where, started.kind === "no_quota"]).toEqual([where, !left]);
-            if (left && (lone || draft)) {
+            if (left && lone) {
               expect([where, started.kind]).toEqual([where, "started"]);
               seen.lonely++;
             }
@@ -397,9 +395,9 @@ describe("the invariants, over random sequences (third attack V3.3)", () => {
               if (cls === "B" && parts.some((p) => p.run !== run && p.promised + p.over > 0n)) seen.paidBeside++;
             }
             if (started.kind === "started") {
-              // Only a lone reply or a draft takes more than the pots cover.
+              // Only a lone reply takes more than the pots cover.
               if (started.part.over > 0n) {
-                expect([where, lone || draft]).toEqual([where, true]);
+                expect([where, lone]).toEqual([where, true]);
                 seen.overStarts++;
               }
               expectMostThatFits(where, at, parts, started.part, before);

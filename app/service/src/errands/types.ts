@@ -15,12 +15,16 @@ export type EndReason = "cancelled" | "withdrawn" | "private" | "expired" | "dec
 export type EndCause = "asker_share" | "asker_turns" | "others_limit" | "paused" | "deleted" | "model" | "money" | "lost" | "switch" | "judge" | "too_long"
   // An errand to a person (migration 086, build notes N9, N10): P no longer reachable (reason `unavailable`), P's 不回答, no reply in time.
   | "unreachable" | "declined" | "no_reply"
-  // An operator ended it (migration 113; the back office's 停用账号, later `errand.end`): `ended_by` null, the operator in the audit.
+  // An operator ended it (migration 118; the back office's 停用账号, later `errand.end`): `ended_by` null, the operator in the audit.
   | "operator";
 /** What an errand's target is (migration 086): another Agent, or one of the owner's friends — a person, whose target owner is itself. */
 export type TargetKind = "agent" | "person";
 export type StoredOutcome = "started" | "extended" | "not_named" | "ambiguous" | "whose" | "not_asked" | "in_thread" | "needs_approval" | "declined" | "limit";
-export type ToolState = StoredOutcome | "unavailable" | "too_often" | "busy" | "not_now";
+/**
+ * `with_files` (design 2026-12-01 §7.2): the asking run's calls hold the owner's messages with files and no text message — nothing is
+ * read, decided or stored; never a stored outcome.
+ */
+export type ToolState = StoredOutcome | "unavailable" | "too_often" | "busy" | "not_now" | "with_files";
 export type Owed = "opening" | "rewrite" | "extension" | "step" | "answer" | "interim" | "final" | "late";
 export type ErrandStep = "opening" | "extension" | "step" | "answer" | "report";
 export type ReportKind = "interim" | "final" | "late";
@@ -41,7 +45,7 @@ export type LineCode = "done" | "withdrawn" | "ended_self" | "ended_other" | "pr
   | "no_reply"
   // One life (migration 097, person-close.ts `closePerson`): a supplement of A's not yet posted when the card closed — removed, A told once.
   | "supplement_unsent"
-  // The back office (migration 113): an operator ended it (cause `operator`) — both owners read 「这次托办已被管理员结束。」.
+  // The back office (migration 118): an operator ended it (cause `operator`) — both owners read 「这次托办已被管理员结束。」.
   | "ended_operator";
 
 /** Why the far fuse stopped a thread (D3): its turns on either side, or its hours since it opened. */

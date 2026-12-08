@@ -6,7 +6,7 @@ import { makerFamily, modelHints, type ModelFamily } from "./hints.ts";
 import { derivedBaseUrl, effectiveBaseUrl, ENDPOINT_ORDER, familyOf, keyMaySend, mapEndpointTypes, protocolSet, type ListedEntry, type ModelSource } from "./interfaces.ts";
 import { siblingListingUrls, SIBLING_TABLE, type SiblingTable } from "./listing-siblings.ts";
 import { modelName } from "./store.ts";
-import { DETAIL_BODY_BYTES, holdsKeyPiece, readHead, upstreamDetail, type UpstreamDetail } from "./upstream-detail.ts";
+import { DETAIL_BODY_BYTES, keyPieceMatcher, readHead, upstreamDetail, type UpstreamDetail } from "./upstream-detail.ts";
 
 /**
  * Talking to a provider without generating anything: the connection test, the model list (as names, or as entries with
@@ -56,10 +56,11 @@ export interface DetectTarget {
   /** An interface's own address, where one is given (else it is derived from the main address). */
   overrides?: Partial<Record<Protocol, string>>;
   /**
-   * The origins the key may be sent to: on edit, the saved `key_origins`. Absent (before saving, with the typed key):
-   * the typed origins — the main address's and every effective address's.
+   * The origins the key may be sent to, always said: a saved key's, its saved `key_origins` (on edit); `"typed"`, a key typed now
+   * (before saving, or a new key on edit): the typed origins — the main address's and every effective address's. So a saved key
+   * is never sent to an origin only because it was typed.
    */
-  keyOrigins?: readonly string[];
+  keyOrigins: readonly string[] | "typed";
 }
 
 /** How `detect` is run. */
@@ -68,7 +69,8 @@ export interface DetectOptions {
   signal?: AbortSignal;
   /**
    * Called when the listing gave no list (and so no interface had a candidate): its failure — the code, the upstream's
-   * status when there was an answer, the owner-only `detail` — and the address it was read at (the derived Chat address).
+   * status when there was an answer, the owner-only `detail` — and the address it happened at (the derived Chat address, or
+   * the sibling listing that refused). What it throws is not the detection's: it is ignored.
    */
   onListingFailure?: (failure: ProviderCallError, address: string) => void;
 }
@@ -174,9 +176,10 @@ function namesIn(protocol: Protocol, json: unknown, apiKey: string): string[] {
   const field = protocol === "gemini" ? "models" : "data";
   const list = (json as Record<string, unknown> | null)?.[field];
   if (!Array.isArray(list)) return [];
+  const holdsKey = keyPieceMatcher(apiKey);
   return list.flatMap((entry) => {
     const value = (entry as Record<string, unknown> | null)?.[protocol === "gemini" ? "name" : "id"];
-    if (typeof value !== "string" || holdsKeyPiece(value, apiKey)) return [];
+    if (typeof value !== "string" || holdsKey(value)) return [];
     return [protocol === "gemini" ? value.replace(/^models\//, "") : value];
   });
 }
@@ -190,8 +193,8 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
  * characters (one fewer when that would split a pair), which names the same family (`makerFamily`: every maker name it
  * reads is far shorter, so a long owner is "other" either way). Else undefined.
  */
-function ownerOf(value: unknown, apiKey: string): string | undefined {
-  if (typeof value !== "string" || value === "" || value.includes("\u0000") || LONE_SURROGATE.test(value) || holdsKeyPiece(value, apiKey)) return undefined;
+function ownerOf(value: unknown, holdsKey: (text: string) => boolean): string | undefined {
+  if (typeof value !== "string" || value === "" || value.includes("\u0000") || LONE_SURROGATE.test(value) || holdsKey(value)) return undefined;
   if (value.length <= MAX_OWNED_BY_CHARS) return value;
   const cut = value.slice(0, MAX_OWNED_BY_CHARS);
   return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
@@ -225,16 +228,30 @@ const keyOriginsOf = (p: ProbeTarget): readonly string[] => p.keyOrigins ?? orig
 /** `signal` and the caller's, as one: whichever aborts first. */
 const either = (signal: AbortSignal, caller: AbortSignal | undefined): AbortSignal => (caller === undefined ? signal : AbortSignal.any([signal, caller]));
 
-/** Resolves after `ms`, or as soon as `signal` aborts. */
-function pause(ms: number, signal: AbortSignal): Promise<void> {
+/**
+ * A deadline `ms` from now: its signal aborts then (a `TimeoutError`, as `AbortSignal.timeout`'s), by a timer of its own that
+ * `done` clears — one clock for everything a detection does, which a test's fake clock moves as it moves `pause`.
+ */
+function deadline(ms: number): { signal: AbortSignal; done: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException("The detection's deadline passed", "TimeoutError")), ms);
+  return { signal: controller.signal, done: () => clearTimeout(timer) };
+}
+
+/** Resolves after `ms`, or as soon as `signal` aborts or `early` (when given) resolves. */
+function pause(ms: number, signal: AbortSignal, early: Promise<void> | null = null): Promise<void> {
   return new Promise((resolve) => {
+    let over = false;
     const done = () => {
+      if (over) return;
+      over = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", done);
       resolve();
     };
     const timer = setTimeout(done, ms);
     signal.addEventListener("abort", done, { once: true });
+    void early?.then(done);
   });
 }
 
@@ -259,16 +276,18 @@ function entriesOf(listing: Listing, apiKey: string): ListedEntry[] {
   const items = (listing.json as Record<string, unknown> | null)?.[gemini ? "models" : "data"];
   if (!Array.isArray(items)) return [];
   const byName = new Map<string, { declared: Set<Protocol>; ownedBy?: string }>();
+  // The key's pieces found once for the whole listing (an id, an owner and each endpoint type of up to a thousand items).
+  const holdsKey = keyPieceMatcher(apiKey);
   for (const item of items.slice(0, MAX_LISTING_ENTRIES)) {
     if (item === null || typeof item !== "object") continue;
     const fields = item as Record<string, unknown>;
     const raw = fields[gemini ? "name" : "id"];
-    if (typeof raw !== "string" || holdsKeyPiece(raw, apiKey)) continue;
+    if (typeof raw !== "string" || holdsKey(raw)) continue;
     const parsed = modelName.safeParse(gemini ? raw.replace(/^models\//, "") : raw);
-    if (!parsed.success || holdsKeyPiece(parsed.data, apiKey)) continue;
-    const ownedBy = ownerOf(fields.owned_by, apiKey);
+    if (!parsed.success || holdsKey(parsed.data)) continue;
+    const ownedBy = ownerOf(fields.owned_by, holdsKey);
     const types = fields.supported_endpoint_types;
-    const declared = mapEndpointTypes(Array.isArray(types) ? types.filter((value) => !(typeof value === "string" && holdsKeyPiece(value, apiKey))) : types);
+    const declared = mapEndpointTypes(Array.isArray(types) ? types.filter((value) => !(typeof value === "string" && holdsKey(value))) : types);
     const held = byName.get(parsed.data);
     if (held === undefined) {
       byName.set(parsed.data, { declared: new Set(declared), ...(ownedBy === undefined ? {} : { ownedBy }) });
@@ -287,9 +306,10 @@ function entriesOf(listing: Listing, apiKey: string): ListedEntry[] {
 /** The catalogue's models for `address`'s host as entries, each with one catalogue source at `address` (declaring nothing). */
 function catalogueEntries(names: readonly string[], address: string, apiKey: string): ListedEntry[] {
   const seen = new Set<string>();
+  const holdsKey = keyPieceMatcher(apiKey);
   for (const raw of names.slice(0, MAX_LISTING_ENTRIES)) {
     const parsed = modelName.safeParse(raw);
-    if (parsed.success && !holdsKeyPiece(parsed.data, apiKey)) seen.add(parsed.data);
+    if (parsed.success && !holdsKey(parsed.data)) seen.add(parsed.data);
   }
   return [...seen].map((name) => ({ name, sources: [{ address, kind: "catalogue" as const }] }));
 }
@@ -341,23 +361,38 @@ function familyOfEntry(entry: ListedEntry): ModelFamily | undefined {
 }
 
 /**
- * The model detection asks on `protocol` (§4): one that declares `protocol`, whatever its name says; else one whose
- * family's native interface it is, whatever else it declares, among those whose hints say they chat (an embedding model
- * is never asked to chat on a guess). Of those, the first whose hints say it chats and does not reason, else the first
- * that chats, else the first. None: undefined, and the interface gets no request.
+ * The model detection asks on `protocol` (§4):
+ * - one that declares `protocol`, whatever its name says — the provider's own word that it is served there, so what its name
+ *   says only orders them: the first that chats by its hints and does not reason, else the first that does not reason (the
+ *   probe's one or few output tokens suit a model that does not think first), else the first that chats, else the first;
+ * - else one whose family's native interface it is, whatever else it declares, among those that chat: by their hints, or
+ *   declared on some interface by the provider (a name the hints read as no chat model — an alias with "audio" in it — that
+ *   the provider serves for generating); an embedding model nobody declares is never asked to chat on a guess. The first that
+ *   chats by its hints and does not reason, else the first that chats by its hints, else the first.
+ * None: undefined, and the interface gets no request.
  */
 export function probeModel(entries: readonly ListedEntry[], protocol: Protocol): string | undefined {
-  const declaring = entries.filter((entry) => declaredBy(entry).includes(protocol));
-  const pool =
-    declaring.length > 0
-      ? declaring
-      : entries.filter((entry) => {
-          const family = familyOfEntry(entry);
-          return modelHints(entry.name).chat && family !== undefined && NATIVE[family].includes(protocol);
-        });
-  const hinted = pool.map((entry) => ({ name: entry.name, hints: modelHints(entry.name) }));
-  return (hinted.find(({ hints }) => hints.chat && !hints.reasoning) ?? hinted.find(({ hints }) => hints.chat) ?? hinted[0])?.name;
+  const hinted = (list: readonly ListedEntry[]) => list.map((entry) => ({ name: entry.name, hints: modelHints(entry.name) }));
+  const declaring = hinted(entries.filter((entry) => declaredBy(entry).includes(protocol)));
+  if (declaring.length > 0) {
+    return (
+      declaring.find(({ hints }) => hints.chat && !hints.reasoning) ??
+      declaring.find(({ hints }) => !hints.reasoning) ??
+      declaring.find(({ hints }) => hints.chat) ??
+      declaring[0]
+    )?.name;
+  }
+  const native = hinted(
+    entries.filter((entry) => {
+      const family = familyOfEntry(entry);
+      return family !== undefined && NATIVE[family].includes(protocol) && (modelHints(entry.name).chat || declaredBy(entry).length > 0);
+    }),
+  );
+  return (native.find(({ hints }) => hints.chat && !hints.reasoning) ?? native.find(({ hints }) => hints.chat) ?? native[0])?.name;
 }
+
+/** Where a listing's failure happened, when not at the address asked (a sibling listing): what `detect` hands its caller. */
+const failedAt = new WeakMap<ProviderCallError, string>();
 
 /**
  * The default probe: one authenticated `GET {baseUrl}/models` in the protocol's own headers, through `fetch`
@@ -402,11 +437,15 @@ export function createProviderProbe(
     return fetch(url, init);
   }
 
-  /** One authenticated GET of `url`: the parsed JSON of a 200, else a thrown `ProviderCallError`. */
-  async function get(p: ProbeTarget, url: string, headers: Record<string, string>, signal: AbortSignal): Promise<unknown> {
+  /**
+   * One authenticated GET of `url`: the parsed JSON of a 200, else a thrown `ProviderCallError`. With `wait` (detection), a moment
+   * with no free slot of the guard is waited out (`sendWhenFree`) within `signal`, as detection's other requests are.
+   */
+  async function get(p: ProbeTarget, url: string, headers: Record<string, string>, signal: AbortSignal, wait = false): Promise<unknown> {
     let res: Response;
     try {
-      res = await send(url, keyOriginsOf(p), { method: "GET", headers: { accept: "application/json", ...headers }, signal });
+      const init = { method: "GET", headers: { accept: "application/json", ...headers }, signal };
+      res = await (wait ? sendWhenFree(url, keyOriginsOf(p), init, signal) : send(url, keyOriginsOf(p), init));
     } catch (err) {
       throw toProviderCallError(err);
     }
@@ -424,7 +463,7 @@ export function createProviderProbe(
       throw failed(p, res.status, text.slice(0, DETAIL_BODY_BYTES));
     }
   }
-  const own = (p: ProbeTarget, signal = AbortSignal.timeout(deadlineMs)) => get(p, `${p.baseUrl}/models`, keyHeaders(p), signal);
+  const own = (p: ProbeTarget, signal = AbortSignal.timeout(deadlineMs), wait = false) => get(p, `${p.baseUrl}/models`, keyHeaders(p), signal, wait);
 
   /** The names of a listing (strings holding no piece of the key, as they came; Gemini's without `models/`). */
   const namesOf = (listing: Listing, apiKey: string): string[] => namesIn(listing.form, listing.json, apiKey);
@@ -434,11 +473,12 @@ export function createProviderProbe(
    * whose every name is dropped does not hide a later one); else the address's failure, thrown. With `strict`, a 200
    * with no list in it is that failure even without `discover` (`listEntries`: an address that gave no list is never
    * an empty one); without it, as `listModels` always answered, an empty list. A signal that aborted asks no further sibling.
+   * A sibling's refusal of the address (`address_not_allowed`) is thrown with where it happened (`failedAt`). `wait`: as `get`.
    */
-  async function listing(p: ProbeTarget, discover: boolean, signal: AbortSignal, strict = false): Promise<Listing> {
+  async function listing(p: ProbeTarget, discover: boolean, signal: AbortSignal, strict = false, wait = false): Promise<Listing> {
     let first: ProviderCallError;
     try {
-      const json = await own(p, signal);
+      const json = await own(p, signal, wait);
       if (hasList(p.protocol, json) || (!discover && !strict)) return { json, form: p.protocol, address: p.baseUrl, kind: "list" };
       // A 200 that is no list is "not offered" in every form (JSON without a list as HTML): the same failure, with its words.
       first = new NoListInAnswer("provider_unavailable", 200, upstreamDetail(200, JSON.stringify(json).slice(0, DETAIL_BODY_BYTES), p.apiKey));
@@ -450,11 +490,14 @@ export function createProviderProbe(
     for (const url of siblingListingUrls(p.baseUrl, siblings)) {
       if (signal.aborted) break;
       try {
-        const sibling: Listing = { json: await get(p, url, { authorization: `Bearer ${p.apiKey}` }, signal), form: "openai_chat", address: url, kind: "sibling" };
+        const sibling: Listing = { json: await get(p, url, { authorization: `Bearer ${p.apiKey}` }, signal, wait), form: "openai_chat", address: url, kind: "sibling" };
         if (entriesOf(sibling, p.apiKey).length > 0) return sibling;
       } catch (err) {
         const failure = toProviderCallError(err);
-        if (failure.code === "address_not_allowed") throw failure;
+        if (failure.code === "address_not_allowed") {
+          failedAt.set(failure, url);
+          throw failure;
+        }
         // A guessed path that refuses the key says nothing about the key: no more tries, and the answer stays the base's own.
         if (failure.code === "provider_rejected") break;
       }
@@ -462,13 +505,14 @@ export function createProviderProbe(
     throw first;
   }
 
-  async function listEntries(p: ProbeTarget, options: ListingOptions = {}): Promise<ListedEntry[]> {
+  /** `listEntries`; with `wait`, detection's listing, which waits out a moment with no free slot (`get`). */
+  async function entries(p: ProbeTarget, options: ListingOptions, wait: boolean): Promise<ListedEntry[]> {
     // Discovery is for the OpenAI form only (§5).
     const discover = options.discover === true && (p.protocol === "openai_chat" || p.protocol === "openai_responses");
     const signal = either(AbortSignal.timeout(deadlineMs), options.signal);
     let found: Listing;
     try {
-      found = await listing(p, discover, signal, true);
+      found = await listing(p, discover, signal, true, wait);
     } catch (err) {
       const failure = toProviderCallError(err);
       // Cancelled or out of time: no catalogue either.
@@ -479,10 +523,13 @@ export function createProviderProbe(
     }
     return entriesOf(found, p.apiKey);
   }
+  const listEntries = (p: ProbeTarget, options: ListingOptions = {}): Promise<ListedEntry[]> => entries(p, options, false);
 
   /**
    * `send`, waiting for a slot of the guard's calls in flight: while the guard gives up at once for want of one
-   * (`GuardGaveUp` `busy`: nothing was sent), it is asked again every `BUSY_RETRY_MS`, until `signal` ends it.
+   * (`GuardGaveUp` `busy`: nothing was sent), it is asked again as soon as a guard on the same count gives one back
+   * (`GuardGaveUp.freed`: no moment a slot is free is missed between two looks), and every `BUSY_RETRY_MS` besides, until
+   * `signal` ends it.
    */
   async function sendWhenFree(url: string, keyOrigins: readonly string[], init: RequestInit, signal: AbortSignal): Promise<Response> {
     for (;;) {
@@ -490,7 +537,7 @@ export function createProviderProbe(
         return await send(url, keyOrigins, init);
       } catch (err) {
         if (!(err instanceof GuardGaveUp && err.gaveUp === "busy") || signal.aborted) throw err;
-        await pause(BUSY_RETRY_MS, signal);
+        await pause(BUSY_RETRY_MS, signal, err.freed());
         if (signal.aborted) throw err;
       }
     }
@@ -530,6 +577,36 @@ export function createProviderProbe(
     return { protocol, result: present ? "present" : "not_detected", upstreamStatus };
   }
 
+  /** `detect` within `signal`: the one deadline from its start (and the caller's), for the listing and every probe alike. */
+  async function detectWithin(t: DetectTarget, options: DetectOptions, signal: AbortSignal): Promise<Detected[]> {
+    const addresses = ENDPOINT_ORDER.map((protocol) => [protocol, effectiveBaseUrl(t.baseUrl, t.baseAsTyped, protocol, t.overrides?.[protocol] ?? null)] as const);
+    const keyOrigins = t.keyOrigins === "typed" ? originsOf(t.baseUrl, ...addresses.map(([, address]) => address)) : t.keyOrigins;
+    const listedAt = derivedBaseUrl(t.baseUrl, t.baseAsTyped, "openai_chat");
+    let listed: ListedEntry[] = [];
+    try {
+      // Waiting for a free slot as the probes do: a moment's want of one is not "no list".
+      listed = await entries({ protocol: "openai_chat", baseUrl: listedAt, apiKey: t.apiKey, keyOrigins }, { discover: true, signal }, true);
+    } catch (err) {
+      // No list: no candidate anywhere, so no interface gets a request; the caller is told why, and where (a sibling's refusal at
+      // the sibling). Its callback cannot make the detection fail.
+      const failure = toProviderCallError(err);
+      try {
+        options.onListingFailure?.(failure, failedAt.get(failure) ?? listedAt);
+      } catch {
+        // the caller's own failure: the detection's answer stands
+      }
+    }
+    return Promise.all(
+      addresses.map(([protocol, address]): Promise<Detected> | Detected => {
+        // No candidate: no request, not_detected (§4) — whatever else is known of the address.
+        const model = probeModel(listed, protocol);
+        if (model === undefined) return { protocol, result: "not_detected" };
+        // A refused address (`keyMaySend`, the guard) is blocked there, before anything is sent.
+        return probe(protocol, address, model, t, keyOrigins, signal);
+      }),
+    );
+  }
+
   return {
     async test(p) {
       await own(p);
@@ -541,26 +618,12 @@ export function createProviderProbe(
     },
     listEntries,
     async detect(t, options = {}) {
-      const signal = either(AbortSignal.timeout(detectDeadlineMs), options.signal);
-      const addresses = ENDPOINT_ORDER.map((protocol) => [protocol, effectiveBaseUrl(t.baseUrl, t.baseAsTyped, protocol, t.overrides?.[protocol] ?? null)] as const);
-      const keyOrigins = t.keyOrigins ?? originsOf(t.baseUrl, ...addresses.map(([, address]) => address));
-      const listedAt = derivedBaseUrl(t.baseUrl, t.baseAsTyped, "openai_chat");
-      let entries: ListedEntry[] = [];
+      const limit = deadline(detectDeadlineMs);
       try {
-        entries = await listEntries({ protocol: "openai_chat", baseUrl: listedAt, apiKey: t.apiKey, keyOrigins }, { discover: true, signal });
-      } catch (err) {
-        // No list: no candidate anywhere, so no interface gets a request; the caller is told why.
-        options.onListingFailure?.(toProviderCallError(err), listedAt);
+        return await detectWithin(t, options, either(limit.signal, options.signal));
+      } finally {
+        limit.done();
       }
-      return Promise.all(
-        addresses.map(([protocol, address]): Promise<Detected> | Detected => {
-          // No candidate: no request, not_detected (§4) — whatever else is known of the address.
-          const model = probeModel(entries, protocol);
-          if (model === undefined) return { protocol, result: "not_detected" };
-          // A refused address (`keyMaySend`, the guard) is blocked there, before anything is sent.
-          return probe(protocol, address, model, t, keyOrigins, signal);
-        }),
-      );
     },
   };
 }

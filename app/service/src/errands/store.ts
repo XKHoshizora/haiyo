@@ -5,7 +5,7 @@ import { exactTs } from "../memory/write.ts";
 import { handleOf } from "../principals/store.ts";
 import { closedBySubject } from "../social/reach.ts";
 import { BUILT, clampParams, heldBackSql, type Built, type QueueClamp } from "./basis.ts";
-import { CLOSING, closeOpenedErrand, type TargetLineCode } from "./deliver.ts";
+import { CLOSING, closeOpenedErrand, summarySql, type TargetLineCode } from "./deliver.ts";
 // (A cycle, as deliver.ts is: `closePerson` is read only when `endErrand` is called, never while the modules load.)
 import { closePerson } from "./person-close.ts";
 import type {
@@ -660,7 +660,7 @@ export async function cardVersion(q: Queryable, errandId: string): Promise<numbe
 
 /** A's line for an ending (the plan's table, Task 0.2 `endErrand`). */
 function endLine(e: ErrandRow, reason: EndReason, o: { by?: string; cause?: EndCause; side?: Side }): LineCode {
-  // An operator ended it (migration 113): whatever the reason, one sentence, for an Agent's errand and a person's alike.
+  // An operator ended it (migration 118): whatever the reason, one sentence, for an Agent's errand and a person's alike.
   if (o.cause === "operator") return "ended_operator";
   if (isPerson(e)) return personEndLine(e, reason, o);
   switch (reason) {
@@ -780,7 +780,7 @@ export async function endErrand(
  * switch, an access taken away, an expiry → none (B's card says it).
  */
 export function targetLineOf(e: Pick<ErrandRow, "ownerId">, reason: EndReason, o: { by?: string; cause?: EndCause; side?: Side }): TargetLineCode | null {
-  // An operator ended it (migration 113): B reads A's sentence.
+  // An operator ended it (migration 118): B reads A's sentence.
   if (o.cause === "operator") return "ended_operator";
   if (reason === "cancelled") return o.by === e.ownerId ? "ended_b" : "ended_self";
   if (reason === "private") return "peer_stopped";
@@ -1124,17 +1124,15 @@ export async function lineFor(t: Tx, l: { errandId: string; ownerId: string; age
  * errand has no S, or that side's Agent has an active run in S (pressed again while it runs). The caller holds S's row (L3), as for
  * `takeOwed`. R2S: a refused final is DISCHARGED once its told line is in its owner's chat (migration 084) — no longer in `errand_owed`,
  * what is owed — so the press reads every obligation row (`errand_obligations`); only reports by obligation reach this (the route).
+ * I3 step 3 review: what may be pressed is what the card shows as the button — the one decision (deliver.ts `summarySql`, `refused`: that
+ * side's final refused and unwritten, no final of its Agent active, the thread's endpoint frozen), read here, never a second reading.
  */
 export async function queueSummary(t: Tx, errandId: string, side: Side): Promise<QueuedTurn | null> {
   const s = prefix(side);
   const e = await lockErrand(t, errandId);
   if (!e || e.conversationId === null) return null;
-  const owed = await t.query(
-    `select 1 from errand_obligations o where o.errand_id = $1 and o.side = $2 and o.kind = 'final' and o.refused_at is not null
-        and not exists (select 1 from errand_reports p where p.errand_id = o.errand_id and p.side = o.side and p.kind = 'final')`,
-    [e.id, s],
-  );
-  if ((owed.rowCount ?? 0) === 0) return null;
+  const shown = await t.query<{ summary: string | null }>(`select ${summarySql(s)} as summary from errands e where e.id = $1`, [e.id]);
+  if (shown.rows[0]?.summary !== "refused") return null;
   const agentId = s === "initiator" ? e.initiatorId : e.targetId;
   const ownerId = s === "initiator" ? e.ownerId : e.targetOwnerId;
   const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agentId, e.conversationId]);

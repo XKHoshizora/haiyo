@@ -7,7 +7,7 @@ import { blockedEitherWay } from "./relations.ts";
 //
 // THE rule (design §1.2; plan A1; D3; Controller ruling 2026-11-24 (attack, I8)). P is the subject when it is a person, else the
 // subject's owner; O is the Agent's owner. In order:
-//   1. the Agent is deleted (or is no Agent) -> gone; disabled, its owner's account disabled (the back office's 停用账号, migration 113), or
+//   1. the Agent is deleted (or is no Agent) -> gone; disabled, its owner's account disabled (the back office's 停用账号, migration 118), or
 //      (social and the switch off), with P not O -> gone;
 //   2. P is O -> ok;
 //   3. a block either way between P and O, P and the Agent, the subject and the Agent, or the subject and O -> blocked;
@@ -49,7 +49,7 @@ interface ReachSqlOptions {
 
 /**
  * SQL boolean over `agents` alias `a`: the Agent's owner is a person an operator disabled (停用账号, `principals.disabled_at`, migration
- * 113; design §3, boundary Visibility). To everyone but its owner such an Agent is not there, as a disabled Agent is (`reachSql` step 1,
+ * 118; design §3, boundary Visibility). To everyone but its owner such an Agent is not there, as a disabled Agent is (`reachSql` step 1,
  * `discoverableSql`, `lookSeenSql`). Written over the alias alone, so that every statement it is spliced into carries the same text.
  */
 export const ownerDisabledSql = (a: string): string =>

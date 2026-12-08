@@ -20,19 +20,16 @@ import { Avatar, Btn, Field, IconBtn, Modal, Notice, Reason, Tag, focusInvalid }
 import { refusalText, settled, useAction, useNow } from "./useAction.js";
 import { agentLevel, openModelChoice } from "./ModelPicker.jsx";
 import { RotateCw, Sparkles, Square, X } from "../icons.js";
+import { PERSONA_MAX, chars, profileProblems } from "./agentProfile.js";
 
 /** The pause notice of a paused Agent (as on its detail page). */
 export const AGENT_PAUSED_TEXT = "已暂停全部会话：不会有新回复。与「停止生成」不同，这不是只中断一次回复。恢复后，暂停期间收到的消息不会补上回复。";
 /** Under the composer when an image goes to an Agent whose model cannot see images. */
 export const IMAGE_HINT = "当前模型看不到图片，只会知道文件名";
 
-const PERSONA_MAX = 20000;
-const INTRO_MAX = 40;
-const FIELD_MAX = 20;
 /** A proposal's 称呼 (the form's 怎么称呼你) and each of its 关于你 items, as the service checks them. */
 const APPELLATION_MAX = 20;
 const ABOUT_ITEM_MAX = 100;
-const chars = (text) => [...text].length;
 
 /** Whether the Agent's model sees images: true or false, or null when that is not known here (no model, not loaded). */
 export function seesImages(state, model) {
@@ -41,8 +38,6 @@ export function seesImages(state, model) {
   return state.providers[model.providerId]?.models.find((m) => m.name === model.model)?.vision ?? null;
 }
 
-/** Whether a reply of the conversation's Agent is being written: queued or running, its message not here yet. */
-export const isReplying = (run) => Boolean(run) && (run.status === "queued" || run.status === "running") && !run.posted;
 
 export { AgentText, StreamingAgentText, loadMarkdown } from "../ui/AgentText.jsx";
 
@@ -542,9 +537,10 @@ export function useDecision() {
 export const greetingLine = (name) => `已创建。${name} 正在向你打招呼…`;
 
 /**
- * What a set-up greeting that could not be made adds to the failed-reply line (a greeting is never retried: `run.greets`): how to go on.
+ * What a set-up greeting that could not be made adds to the failed-reply line (a greeting is never retried: `run.greets`): how to go on,
+ * naming the Agent (never 「它」).
  */
-export const GREETING_FAILED_NEXT = "给它发一条消息，就会开始设定。";
+export const greetingFailedNext = (name) => `给 ${name} 发一条消息，就会开始设定。`;
 
 /** How a reply in a group ended that trying again cannot change: a member halted it, or its Agent was taken out. */
 const NOT_RETRIED = new Set(["halted", "agent_removed"]);
@@ -618,7 +614,7 @@ export function RunStatusLine({ conv, run, agentId = null }) {
         )}
         {/* (My external Agent's failure in its own words; the site's model words would be false for it — W1 carried K5.) */}
         {externalFailureText(state.agents[agent], run, conv) ?? runFailureText(run, now, source)}
-        {run.greets && <span className="notice-sub">{GREETING_FAILED_NEXT}</span>}
+        {run.greets && <span className="notice-sub">{greetingFailedNext(nameOf(state, agent))}</span>}
         {note && <span className="notice-sub">{note}</span>}
       </Notice>
     </li>
@@ -720,10 +716,12 @@ function ProposalEditor({ proposal, name, where, busy, onClose, onConfirm }) {
   if (hasCall && call.trim() !== proposal.appellation) edits.appellation = call.trim() === "" ? null : call.trim();
   const kept = about.map((item) => item.trim()).filter((item) => item !== "");
   if (kept.length !== proposedAbout.length || kept.some((item, i) => item !== proposedAbout[i])) edits.about = kept;
+  // (Only what was changed is checked: the rest is the proposal's own.)
+  const limits = profileProblems({ intro: edits.intro, field: edits.field, persona: edits.persona });
   const errors = {
-    persona: !("persona" in edits) ? "" : !body ? "人格文档不能为空" : chars(body) > PERSONA_MAX ? `人格文档不超过 ${PERSONA_MAX} 个字` : "",
-    intro: "intro" in edits && chars(edits.intro) > INTRO_MAX ? `简介不超过 ${INTRO_MAX} 个字` : "",
-    field: "field" in edits && chars(edits.field) > FIELD_MAX ? `擅长领域不超过 ${FIELD_MAX} 个字` : "",
+    persona: !("persona" in edits) ? "" : !body ? "人格文档不能为空" : limits.persona,
+    intro: limits.intro,
+    field: limits.field,
     call: typeof edits.appellation === "string" && chars(edits.appellation) > APPELLATION_MAX ? `称呼不超过 ${APPELLATION_MAX} 个字` : "",
     about: "about" in edits && kept.some((item) => chars(item) > ABOUT_ITEM_MAX) ? `每一条不超过 ${ABOUT_ITEM_MAX} 个字` : "",
   };

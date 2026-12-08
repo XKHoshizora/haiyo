@@ -7,12 +7,19 @@ import { lockConversation } from "./store.ts";
 
 const LISTED_NAMES = 10;
 
+/**
+ * When a friend share used up comes back, as the notice's stored sentence says it: the site's day begins again (a client that knows its
+ * reader's zone says the hour from the event's `resetsAt` instead).
+ */
+export const FRIEND_SHARE_RESETS = "明天";
+
 function idsIn(e: SystemEvent): string[] {
   const ids = [e.actorId];
   if ("principalId" in e) ids.push(e.principalId);
   if ("newCreatorId" in e && e.newCreatorId) ids.push(e.newCreatorId);
   if ("memberIds" in e) ids.push(...e.memberIds.slice(0, LISTED_NAMES));
   if ("agentId" in e) ids.push(e.agentId);
+  if ("friendId" in e) ids.push(e.friendId);
   if ("agentIds" in e) ids.push(...e.agentIds);
   if ("ownerIds" in e) ids.push(...e.ownerIds);
   return ids;
@@ -279,9 +286,11 @@ async function renderNoticeDetail(
       return { text: `Agent 已连续对话 ${e.limit} 条，已暂停互相接话，有人发言后继续。` };
     case "agent_budget_reached":
       return { text: `${n(e.agentId)} 已达到本次接话的点数上限，有人发言后继续。` };
-    // To the owner, in the Agent's own conversation: the number as it was then (decimal points), and that replies under way finish.
+    // To the owner, in the Agent's own conversation: the number as it was then (decimal points), and that replies under way finish. When
+    // they work again is the event's `resetsAt`, which the web says in its viewer's clock (task TZ); these words name no time and no 今天,
+    // which is not the accounting day for most of the world.
     case "others_limit_reached":
-      return { text: `别人今天用你的 Agent 已经花到每天上限 ${e.points} 点，今天不再回复别人；已经在回复的会照常回完。` };
+      return { text: `别人用你的 Agent 已经花到每天上限 ${e.points} 点，先不回复别人，下次重新算时恢复；已经在回复的会照常回完。` };
     case "agent_quieted":
       return { text: `「${n(e.agentId)}」暂时不主动发言，需要时可以 @ 一下` };
     // The disclosure of a social conversation (system UI text, in no Agent's voice): who watches it. Two owners: their names joined by 、.
@@ -292,6 +301,26 @@ async function renderNoticeDetail(
       const { lines, external } = on ? disclose(e.agentIds) : { lines: [] as string[], external: undefined };
       return { text: [sentence, ...lines].join(""), ...(external === undefined ? {} : { external }) };
     }
+    // Agent friends (step A): system wording, in no Agent's voice; an Agent is always named, never 「它」.
+    case "agents_befriended": {
+      const owners = e.ownerIds.map(n).join("和");
+      return { text: `${e.agentIds.map(n).join("和")}成了好友。${owners}都能看到这里，也可以插话。` };
+    }
+    case "friend_paused":
+      return { text: `${n(e.actorId)}让${n(e.agentId)}先停下了` };
+    case "friend_resumed":
+      return { text: `${n(e.actorId)}让${n(e.agentId)}继续聊了` };
+    case "friend_chat_fused": {
+      const both = e.agentIds.map(n).join("和");
+      return { text: `${both}已经聊了很久，先停在这里。你们谁说一句，${both}会接着聊。` };
+    }
+    case "friend_idle":
+      return { text: `${n(e.agentId)}暂时没法接着聊。` };
+    // To the owner alone, in the Agent's own conversation. No number: the friend share is internal (it is half of the one number).
+    case "friend_share_reached":
+      return { text: `今天${n(e.agentId)}和好友聊天的额度已经用完，${FRIEND_SHARE_RESETS}恢复。` };
+    case "friend_line_withheld":
+      return { text: `${n(e.agentId)}想对${n(e.friendId)}说的话里碰到了你没公开的事，这句没有发出去。` };
     // Only a title: the card's details travel in the event, to the owner's client alone (ring 1a).
     case "persona_fact":
       return { text: "人格里有句话可能被说给别人" };
@@ -353,7 +382,7 @@ export const ERRAND_LINES: Readonly<Record<string, string>> = {
   // One life (design 2026-12-08 §4; {X} the Agent, {Y} the person): the card closed while X's supplement was staged or held — it is
   // removed, never posted after the close.
   supplement_unsent: "{X} 还没发出的补充没有发给 {Y}。",
-  // The back office (migration 113): an operator ended it (a person's account disabled; later `errand.end`) — to both owners alike.
+  // The back office (migration 118): an operator ended it (a person's account disabled; later `errand.end`) — to both owners alike.
   ended_operator: "这次托办已被管理员结束。",
 };
 /** What a line whose code is not in `ERRAND_LINES` says. */

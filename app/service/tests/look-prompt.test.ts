@@ -223,6 +223,25 @@ describe("in a group", () => {
     expect(String(called.system)).not.toContain(LOOK_NO_TEXT);
   });
 
+  // Review LOOK-3 (2026-12-07): a group reply is read by every member. One the owner blocked (or who blocks the Agent) may not see the look
+  // — the picture is 404 to them — so the reply that answers another member is not told of it either; once they left, it is again.
+  it("a member who may not see the look reads the group: excluded, though a person called it; once that member left, included again", async () => {
+    const { mine, member, g } = await groupWorld();
+    for (const [blocker, blocked] of [["owner", "reader"], ["reader", "agent"]] as const) {
+      const reader = await signUp(app, `lpr${++n}`);
+      await db.query("insert into memberships (conversation_id, principal_id, role, joined_seq) select id, $2, 'speaker', seq from conversations where id = $1", [g, reader.id]);
+      const id = { owner: mine.owner.id, reader: reader.id, agent: mine.agent.id };
+      await db.query("insert into blocks (blocker_id, blocked_id) values ($1, $2)", [id[blocker], id[blocked]]);
+      await say(member, g, `@${mine.agent.handle} 你长什么样？`);
+      await answer("不方便说。");
+      expect([blocker, lastSystem().includes(MINE), lastSystem().includes(LOOK_BEFORE)]).toEqual([blocker, false, false]);
+      await db.query("update memberships set left_seq = (select seq from conversations where id = $1) where conversation_id = $1 and principal_id = $2", [g, reader.id]);
+    }
+    await say(member, g, `@${mine.agent.handle} 现在呢？`);
+    await answer("银色短发。");
+    expect(lastSystem()).toContain(`${PERSONA}\n\n${LOOK_BEFORE}\n${MINE}\n${LOOK_AFTER}`);
+  });
+
   it("a private look: not in the group, even for a person's call", async () => {
     const { mine, member, g } = await groupWorld();
     await look(mine.agent.id, MINE, "private");

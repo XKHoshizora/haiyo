@@ -1,5 +1,8 @@
+import { randomUUID } from "node:crypto";
+import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyInstance } from "fastify";
 import { describe, expect, it } from "vitest";
+import { AppError, registerErrorHandling } from "../../src/errors.ts";
 import type { ExternalProfile } from "../../src/agents/external/profile.ts";
 import { issueRunToken, parseLedger, type RunLedger } from "../../src/agents/external/tokens.ts";
 import { OVER_CAP, UNUSABLE } from "../../src/agents/runtime/loop.ts";
@@ -168,6 +171,36 @@ async function tool(s: FastifyInstance, token: string, name: string, args: Recor
 }
 
 const ledger = async (runId: string): Promise<RunLedger> => (await db.query<{ f: RunLedger }>("select fetched as f from agent_runs where id = $1", [runId])).rows[0]!.f;
+
+describe("the run token's MCP endpoint: its limits (security review of lane authsec, H1)", () => {
+  /** The endpoint behind the site's ceiling per address (`ceiling` a minute, by socket address here) with `perMinute` per verified token. */
+  async function limited(ceiling: number, perMinute: number): Promise<FastifyInstance> {
+    const s = Fastify();
+    registerErrorHandling(s);
+    await s.register(rateLimit, { global: true, max: ceiling, timeWindow: "1 minute", keyGenerator: (req) => req.ip, errorResponseBuilder: () => new AppError(429, "rate_limited") });
+    registerRunMcp(s, { db: app.deps.db, blobs: app.deps.blobs, log, perMinute });
+    await s.ready();
+    return s;
+  }
+  const call = (s: FastifyInstance, token: string, remoteAddress: string) =>
+    s.inject({ method: "POST", url: RUN_MCP_PATH, remoteAddress, headers: { "content-type": "application/json", authorization: `Bearer ${token}` }, payload: { jsonrpc: "2.0", id: 1, method: "ping" } });
+
+  it("a fresh made-up token each time is no fresh budget: every request counts toward the ceiling of its address", async () => {
+    const s = await limited(5, 3);
+    for (let i = 0; i < 5; i++) expect((await call(s, `hyr_${randomUUID()}.${randomUUID()}`, "10.8.0.1")).statusCode).toBe(401);
+    const over = await call(s, `hyr_${randomUUID()}.${randomUUID()}`, "10.8.0.1");
+    expect([over.statusCode, over.json()]).toEqual([429, { error: "rate_limited" }]);
+    expect((await call(s, `hyr_${randomUUID()}.${randomUUID()}`, "10.8.0.2")).statusCode).toBe(401);
+  });
+
+  it("a token that verified has its own budget a minute besides; another token's is its own", async () => {
+    const s = await limited(100, 3);
+    const [f, g] = [await fixture(), await fixture()];
+    for (let i = 0; i < 3; i++) expect((await call(s, f.token, "10.8.1.1")).statusCode).toBe(200);
+    expect((await call(s, f.token, "10.8.1.1")).json()).toEqual({ error: "rate_limited" });
+    expect((await call(s, g.token, "10.8.1.1")).statusCode).toBe(200);
+  });
+});
 
 describe("the run token's MCP endpoint: the wire", () => {
   it("initialize, ping and tools/list answer the run's token; ask_agent is listed only when mayAsk allowed it", async () => {

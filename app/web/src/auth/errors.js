@@ -28,8 +28,27 @@ const NO_MAIL_MESSAGES = {
   email_not_verified: "这个邮箱还没有验证。这个站点不发送邮件，请向管理员索取验证链接。",
 };
 
-/** `code` as a text; `noMail`: the site sends no mail (a text that would promise one says so instead). */
-export const messageFor = (code, noMail = false) => (noMail ? NO_MAIL_MESSAGES[code] : undefined) ?? MESSAGES[code] ?? FALLBACK_MESSAGE;
+/**
+ * A sign-in refused because the account had too many wrong passwords lately (429 `sign_in_locked`, `availableAt`: when it may try
+ * again, at most 10 minutes on): that time on the viewer's clock, and the way in that works right now — resetting the password, which
+ * ends the lock (the screen's 「忘记密码」 link). On a site that sends no mail the reset link comes from the administrator instead.
+ * `timeZone` is for tests.
+ */
+export function signInLockedText(availableAt, noMail = false, timeZone) {
+  const ms = typeof availableAt === "string" ? Date.parse(availableAt) : NaN;
+  const when = Number.isFinite(ms)
+    ? `请在 ${new Intl.DateTimeFormat("en-US", { ...(timeZone ? { timeZone } : {}), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms))} 以后再试`
+    : "请过几分钟再试";
+  const reset = noMail ? "也可以向管理员索取重置密码的链接，重设后马上就能登录。" : "也可以点下面的「忘记密码」重设密码，重设后马上就能登录。";
+  return `这个邮箱最近输错密码的次数太多，暂时不能登录。${when}；${reset}`;
+}
+
+/**
+ * `code` as a text; `noMail`: the site sends no mail (a text that would promise one says so instead). `error`: the ApiError, for the
+ * codes whose text carries one of its details (`sign_in_locked`: its `availableAt`).
+ */
+export const messageFor = (code, noMail = false, error = null) =>
+  code === "sign_in_locked" ? signInLockedText(error?.availableAt, noMail) : ((noMail ? NO_MAIL_MESSAGES[code] : undefined) ?? MESSAGES[code] ?? FALLBACK_MESSAGE);
 
 const FIELDS = {
   invalid_invite: "inviteCode",
