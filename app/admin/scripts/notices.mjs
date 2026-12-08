@@ -12,22 +12,61 @@ const installed = fs.existsSync("node_modules");
 const rows = [];
 const texts = [];
 const missing = [];
+
+/** A package's own license file, or null. */
+function licenseFile(folder) {
+  const file = fs.readdirSync(folder).find((f) => /^(licen[cs]e|copying)(?:[.-]|$)/i.test(f) && fs.statSync(path.join(folder, f)).isFile());
+  return file ? fs.readFileSync(path.join(folder, file), "utf8").trim() : null;
+}
+/** The license text a package states in its README's "License" section (some ship no license file), or null. */
+function readmeLicense(folder) {
+  const file = fs.readdirSync(folder).find((f) => /^readme(?:\.|$)/i.test(f));
+  if (!file) return null;
+  const m = /^#+\s*licen[cs]e\s*$([\s\S]*?)(?=^#+\s|(?![\s\S]))/im.exec(fs.readFileSync(path.join(folder, file), "utf8"));
+  const text = m?.[1].trim().replace(/&lt;/g, "<").replace(/&gt;/g, ">") ?? "";
+  return /permission is hereby granted/i.test(text) ? text : null;
+}
+/** `github.com/owner/repo` of a package's repository field, or null. */
+function repositoryOf(folder) {
+  const repo = JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8")).repository;
+  const url = typeof repo === "string" ? repo : repo?.url ?? "";
+  const m = /github\.com[/:]([^/]+)\/([^/#.]+)/i.exec(url);
+  return m ? `github.com/${m[1].toLowerCase()}/${m[2].toLowerCase()}` : null;
+}
+// A package that ships no text of its own may be one of several published from ONE repository (one LICENSE for all): its sibling's file.
+const byRepository = new Map();
+if (installed) {
+  for (const folder of Object.keys(lock.packages)) {
+    if (!folder.startsWith("node_modules/") || !fs.existsSync(folder)) continue;
+    const repo = repositoryOf(folder);
+    const text = repo && licenseFile(folder);
+    if (text && !byRepository.has(repo)) byRepository.set(repo, { text, from: folder.replace(/^node_modules\//, "") });
+  }
+}
+
 for (const [folder, entry] of Object.entries(lock.packages).sort(([a], [b]) => a.localeCompare(b))) {
   if (folder === "" || entry.dev || !folder.startsWith("node_modules/")) continue;
   const name = folder.slice(folder.lastIndexOf("node_modules/") + "node_modules/".length);
   const where = folder.replace(/^node_modules\//, "").replace(/\/node_modules\//g, " › ");
   let copyright = "";
   let text = "";
+  let note = "";
   if (installed && fs.existsSync(folder)) {
-    const file = fs.readdirSync(folder).find((f) => /^(licen[cs]e|copying)(?:[.-]|$)/i.test(f) && fs.statSync(path.join(folder, f)).isFile());
-    if (file) {
-      text = fs.readFileSync(path.join(folder, file), "utf8").trim();
-      copyright = text.split(/\r?\n/).find((l) => /copyright/i.test(l))?.trim() ?? "";
+    text = licenseFile(folder) ?? "";
+    if (text === "") {
+      text = readmeLicense(folder) ?? "";
+      if (text !== "") note = "（这个包没有单独的许可文件，取自它 README 的 License 一节）";
     }
+    const sibling = text === "" ? byRepository.get(repositoryOf(folder)) : undefined;
+    if (sibling) {
+      text = sibling.text;
+      note = `（这个包没有单独的许可文件；它和 \`${sibling.from}\` 出自同一个仓库，取那个包的 LICENSE）`;
+    }
+    copyright = text.split(/\r?\n/).find((l) => /copyright/i.test(l))?.trim() ?? "";
   }
   if (text === "") missing.push(where);
   rows.push({ where, name, version: entry.version, license: entry.license ?? "?", direct: Object.hasOwn(pkg.dependencies, name) && !where.includes("›"), copyright });
-  if (text !== "") texts.push(`### ${where} ${entry.version}\n\n\`\`\`\n${text}\n\`\`\``);
+  if (text !== "") texts.push(`### ${where} ${entry.version}\n\n${note === "" ? "" : `${note}\n\n`}\`\`\`\n${text}\n\`\`\``);
 }
 
 const out = [
