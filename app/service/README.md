@@ -755,10 +755,19 @@ So deploy it between 00:00 and 16:00 UTC, and run `node dist/cli.js accounting:f
 deletes the per-person counters of the current accounting day and later (`memory_usage`, `free_usage`, `memory_judge_usage`; days
 before it are left alone) and that day's allowance reminders (`warn`, `empty`: one not said yet would tell a refilled owner the
 allowance is used up), so everyone starts the new day with its whole allowance, and no range counter is stricter than before. An
-interruption leaves everything as it was, and running it again is the first run; it is meant to run once (a second run also forgives
-what was spent since the first). It leaves the site's own fuses (`judge_usage`, `web_search_days`) and `errand_judge_usage` — whose
+interruption leaves everything as it was, and running it again is the first run. It runs once an accounting date: its first step, in
+the same transaction, writes a mark keyed by that date (`accounting_fresh_days`, migration 113: the date, the zone it ran under, how
+many counter rows went), and a second run on that date finds it, changes nothing — so it never forgives what was spent since the
+first — and fails, saying when the first ran. It leaves the site's own fuses (`judge_usage`, `web_search_days`) and `errand_judge_usage` — whose
 sum is errands' share of the site's judgement budget, and what memory's share is told apart from — and the range counters, which read
 settled runs.
+
+**Migration 113 (the fresh accounting day's mark: `113_accounting_fresh_days.sql`).** It adds `accounting_fresh_days` (one row a
+run of `accounting:fresh-day`, keyed by the accounting date it started afresh, with the `SITE_TIMEZONE` it ran under, how many
+counter rows went and when; above) (`tests/migration-113-accounting-fresh-days.test.ts`). A new table that only the command reads:
+it needs no stop. Its Down drops it — which dates were started afresh is lost, so the command may run again on a date it already ran
+on: `node dist/cli.js migrate:down --name 113_accounting_fresh_days --i-understand-this-deletes-data --in-production`. It must be
+undone before the migration right under it in `migrations/`.
 
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
 operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and

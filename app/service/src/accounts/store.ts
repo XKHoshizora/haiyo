@@ -166,17 +166,28 @@ const PERSON_DAY_COUNTERS = ["memory_usage", "free_usage", "memory_judge_usage"]
  * for an allowance. The day's allowance reminders (`warn`, `empty`) start afresh with them: one recorded and not said yet would tell a
  * refilled owner the allowance is used up, and one said would keep the fresh day's from being said. Earlier dates are history and are
  * left. What was spent stays in `usage_records` and the ledger; only the day's counters go. ONE transaction: an interruption leaves
- * everything as it was, and running it again is the first run. Returns how many counter rows went.
+ * everything as it was, and running it again is the first run.
+ *
+ * Once an accounting date (migration 113, `accounting_fresh_days`): the run's mark — that date, the zone, how many rows went — is written
+ * first, in the same transaction, keyed by the date. A second run on that date (a second deploy, an operator's repeat) finds it and changes
+ * nothing, so it never forgives what was spent since the first; two at once, the second waits on the first's key and then finds it.
+ * Returns how many counter rows went, and `already`: when the first run of that date ran (null for the first run itself).
  */
-export async function freshAccountingDay(db: Pick<Db, "tx">, now: Date, timezone: string): Promise<{ rows: number }> {
+export async function freshAccountingDay(db: Pick<Db, "tx">, now: Date, timezone: string): Promise<{ rows: number; already: Date | null }> {
   const day = siteDay(now, timezone);
   return db.tx(async (t) => {
+    const marked = await t.query("insert into accounting_fresh_days (day, time_zone) values ($1::date, $2) on conflict (day) do nothing", [day, timezone]);
+    if (marked.rowCount === 0) {
+      const first = await t.query<{ ran_at: Date }>("select ran_at from accounting_fresh_days where day = $1::date", [day]);
+      return { rows: 0, already: first.rows[0]!.ran_at };
+    }
     let rows = 0;
     for (const table of PERSON_DAY_COUNTERS) rows += (await t.query(`delete from ${table} where day >= $1::date`, [day])).rowCount ?? 0;
     // The look writer's budget (agents/look-writer.ts): each owner's day is a person's counter; the site's own (`site`) is a fuse, left.
     rows += (await t.query("delete from look_days where day >= $1::date and scope <> 'site'", [day])).rowCount ?? 0;
     await t.query("delete from allowance_reminders where day >= $1::date and threshold in ('warn', 'empty')", [day]);
-    return { rows };
+    await t.query("update accounting_fresh_days set removed = $2 where day = $1::date", [day, rows]);
+    return { rows, already: null };
   });
 }
 
