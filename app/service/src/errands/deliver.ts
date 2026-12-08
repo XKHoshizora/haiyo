@@ -73,6 +73,8 @@ const ENDING: ReadonlySet<string> = new Set<LineCode>([
   "declined_by_person",
   // An errand to a person (P5, N10): no reply within the card's lifetime.
   "no_reply",
+  // An operator ended it (停用账号, migration 113): a closing line like the others, after its side's final or its refusal (B34 review B10).
+  "ended_operator",
 ]);
 
 /**
