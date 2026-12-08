@@ -21,7 +21,7 @@ import { externalWire } from "../messages/principals.ts";
 import { acknowledgementTxn, postingRun, receiptTargetsOfRun, type ReceiptTarget } from "../messages/read.ts";
 import { capture, lockStored, pictureRef } from "../images/records.ts";
 import type { PictureNote } from "./tools/image.ts";
-import { insertMessage, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
+import { FAILED_PICTURE, insertMessage, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
 import { MESSAGE_TEXT_MAX } from "../messages/send.ts";
 import { exactTs, lockRoom } from "../memory/write.ts";
 import { placeOf } from "../social/place.ts";
@@ -612,8 +612,10 @@ export async function postAsAgent(
   // In a group a reply with no visible text shows its members nothing, whatever it thought: nothing is posted. In its own
   // conversation a proposal is something to show (its card), with no text. A reply that carries a picture is posted whatever it says;
   // so is, in its own conversation (its owner its only reader), one with the owner's note of a picture not made — no words put in the
-  // Agent's mouth: the note alone, which the owner alone is sent.
-  const noted = own && !ack && claim === null && reply.pictureNote !== undefined;
+  // Agent's mouth: the note alone, which the owner alone is sent — and, in a group, one whose picture did not come (`FAILED_PICTURE`:
+  // its failed card is a fact for every reader, why stays the owner's: IMG-14g). A description held back or points short shows the
+  // members nothing (no card): nothing is posted there.
+  const noted = !ack && claim === null && reply.pictureNote !== undefined && (own || (!social && FAILED_PICTURE.has(reply.pictureNote.status)));
   if (!hasVisibleText(text) && proposalId === null && carried === null && !noted && (!own || automatic || !hasVisibleText(reasoning))) return null;
   // Milestone 2, R2 (D6): a lifted step posts only the very text its checks were run on (`turnText`, the same rules); any other → nothing
   // posted, marked as a moved basis (`notes_changed`: regenerated once, port-impl.ts `errandAfterEnd`).
