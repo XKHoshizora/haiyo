@@ -230,11 +230,12 @@ async function announceSessionEnded(
 
 // --- the Better Auth instance -------------------------------------------------------------
 
-export function createAuth(config: Config, db: Db, sessions: SessionEvents, log: Pick<FastifyBaseLogger, "error">) {
+export function createAuth(config: Config, db: Db, sessions: SessionEvents, log: Pick<FastifyBaseLogger, "error"> & Partial<Pick<FastifyBaseLogger, "warn">>) {
   // Mail caused by a registration commits with it (and cannot be written once that transaction is
-  // over); everything else writes straight to the pool.
+  // over); everything else writes straight to the pool. A mail the hourly cap leaves unwritten is a log line (with a `warn`).
   const mailDb = (): Queryable => currentDb(db);
-  const policy = mailPolicy(config);
+  const warn = log.warn?.bind(log);
+  const policy = mailPolicy(config, warn ? { warn: (details, msg) => warn(details, msg) } : undefined);
   const isHttps = new URL(config.appOrigin).protocol === "https:";
 
   return betterAuth({

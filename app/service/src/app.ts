@@ -99,7 +99,7 @@ import { createOperatorAuth, type OperatorAuth } from "./admin/auth.ts";
 import { registerHostSplit } from "./admin/host.ts";
 import { registerAdminRoutes } from "./admin/routes.ts";
 import { adminSweep } from "./admin/audit.ts";
-import { mailPolicy } from "./auth/mailer.ts";
+import { mailPolicy, sweepMail } from "./auth/mailer.ts";
 
 /** Everything the app needs from outside; tests override pieces (e.g. raised rate limits). */
 export interface Deps {
@@ -317,7 +317,9 @@ export interface BuildOptions {
  *   made, pushed and counted (metering/reminders.ts `deliverReminders`);
  * - the web search's counts of site days more than a week old are deleted (agents/tools/web/hold.ts `sweepSearchDays`);
  * - unverified accounts whose verification link has expired are removed with their invite note, at most 100 a run
- *   (auth/invites.ts `sweepExpiredSignups`; the count is logged, nothing else).
+ *   (auth/invites.ts `sweepExpiredSignups`; the count is logged, nothing else);
+ * - mail rows queued 30 days ago (but one still to be delivered) and Better Auth's expired `verification` rows (reset links) are
+ *   deleted (auth/mailer.ts `sweepMail`; the counts are logged, nothing else).
  * (The phones of expired sessions are swept on the push's own timer, src/push/notify.ts: not here, so that turning this one
  * off never keeps them.)
  * `hub` null: nobody to tell yet.
@@ -340,6 +342,11 @@ export async function changeSweep(deps: Pick<Deps, "db">, config: Config, log: F
     return 0;
   });
   if (signups > 0) log.info({ metric: "expired_signups_removed", count: signups }, "unverified sign-ups with an expired link were removed");
+  const mail = await sweepMail(deps.db).catch((err: unknown) => {
+    log.warn({ code: (err as { code?: string }).code }, "mail retention sweep failed; trying again next interval");
+    return { mails: 0, links: 0 };
+  });
+  if (mail.mails + mail.links > 0) log.info({ metric: "mail_rows_removed", mails: mail.mails, links: mail.links }, "mail rows past their 30 days and expired reset links were removed");
   // The back office's (only with ADMIN_ORIGIN): the security log's 30 days, and each closed UTC day's audit checkpoint mailed to the
   // owners with the day's reconciliation (src/admin/audit.ts `adminSweep`; it logs its own failures).
   if (config.admin) await adminSweep(deps.db, mailPolicy(config), log);
