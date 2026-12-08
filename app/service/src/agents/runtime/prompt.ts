@@ -65,6 +65,16 @@ export function siteDate(now: Date, timeZone: string): string {
 }
 
 /**
+ * Task TZ (6b): the date line of a person errand's opening, which X writes to the friend in the friend's zone (`timeZone`) and with no tool
+ * to look the time up (`NO_TOOLS`): the date AND the time there, said to be the friend's — "今天是2026年12月7日星期一，现在是12:00（对方那里的
+ * 时间）。" — so an owner's "tell her what time it is here / there" can be met. A step, a supplement and a report keep the date alone.
+ */
+export function recipientNow(now: Date, timeZone: string): string {
+  const time = new Intl.DateTimeFormat("en-US", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  return `今天是${siteDate(now, timeZone)}，现在是${time}（对方那里的时间）。`;
+}
+
+/**
  * That it has no tools, and must not claim what it cannot do: the same words in every conversation, for every reply that
  * is offered no tools (one that is offered some is not told this), on a line of its own.
  */
@@ -574,7 +584,8 @@ function personOpeningText(
   const answering = input.answering === undefined || input.answering === null ? "" : cleanText(input.answering);
   const preamble = [
     `你是「${agent.name}」，${owner.displayName} 在 ${PRODUCT_NAME} 里的个人 Agent。`,
-    `今天是${siteDate(now, timeZone)}。`,
+    // (Task TZ, 6b: the friend's date and clock — `timeZone` is the friend's here, port-impl.ts `hearerOf`.)
+    recipientNow(now, timeZone),
     ...PERSON_OPENING_TASK,
     ...(answering !== "" ? [OPENING_ANSWERING] : []),
     NO_TOOLS,
