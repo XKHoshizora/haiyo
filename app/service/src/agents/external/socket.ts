@@ -189,6 +189,8 @@ export interface ConnectorSocketDeps {
   accepts?: () => boolean;
   /** Upgrades a minute per client address (security S4-4); absent: `UPGRADES_PER_ADDRESS_PER_MINUTE`, scaled. Tests set a small one. */
   upgradesPerMinute?: number;
+  /** The clock of the frame budget's period (B4); absent: `Date.now`. A test whose connector runs on a manual clock passes that clock. */
+  now?: () => number;
 }
 
 /**
@@ -199,13 +201,23 @@ export interface ConnectorSocketDeps {
 export const PER_ADDRESS_PER_MINUTE = 60;
 export const UPGRADES_PER_ADDRESS_PER_MINUTE = PER_ADDRESS_PER_MINUTE;
 /**
- * SECURITY S4-4 — a socket's frames in a heartbeat's period (the connector's `CLIENT_TIMES.heartbeatMs`, §4.2's 15 s): what an honest
- * connector sends there at most — two heartbeats (its period's, and the one sent at once on `ready`) and, for each of its at most
- * `SLOTS.max` runs, four frames (`run.accept`, its `run.result` or `run.failed`, that answer once more on a later socket, and the cost a
- * killed run reports): 2 + 4 × 4. More is no connector of ours: closed 1008 (policy violation) and detached at once.
+ * SECURITY S4-4, review B4 — a socket's frame budget, derived from what the SITE causes, so a connector answering the site's own offers is
+ * never closed (app/connector/src/protocol/client.ts is what it sends):
+ * - Per offer the site sends on this socket (`run.offer`), `FRAMES_PER_OFFER` = 2 credits, spent by run frames: its `run.accept`, and ONE
+ *   answer — `run.result`, `run.failed`, or (a run the site stopped) the `run.failed cancelled` that reports its cost; `finished` sends one
+ *   of these per launch, and an answer is resent only on ANOTHER socket (`sentOn !== this.socket`). Offers come only as fast as the site
+ *   makes them, so a connector cannot raise its own credit: nine quick completions are 9 offers, 18 credits, 18 frames.
+ * - Per heartbeat period (`FRAME_WINDOW_MS`, the connector's `heartbeatMs`, §4.2's 15 s), `UNSOLICITED_PER_WINDOW` frames no offer on this
+ *   socket caused: its `auth` (1), its heartbeats — the one sent at once on `ready` and the period's own, each renewing every slot in one
+ *   frame (2) — and the margin for resends: one frame for each run an earlier socket carried here, at most `SLOTS.max` (a run's answer
+ *   resent once its heartbeat moved the run, or the cost of one killed meanwhile): 1 + 2 + 4 = 7. A run frame with no credit left, and
+ *   anything else, is counted here.
+ * More than that is no connector of ours: closed 1008 (policy violation) and detached at once.
  */
 export const FRAME_WINDOW_MS = 15_000;
-export const FRAMES_PER_WINDOW = 2 + SLOTS.max * 4;export const CLOSE_POLICY = 1008;
+export const FRAMES_PER_OFFER = 2;
+export const UNSOLICITED_PER_WINDOW = 1 + 2 + SLOTS.max;
+export const CLOSE_POLICY = 1008;
 
 /** The lowest connector version this site serves (`hello.minVersion`): the first one, haiyo-connect 1.2.0 (app/connector). */
 export const CONNECTOR_MIN_VERSION = "1.2.0";
@@ -221,8 +233,12 @@ type Socket = Pick<WebSocket, "send" | "close" | "terminate" | "on" | "protocol"
  */
 export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps, shared: SocketsShared = ALONE): void {
   const { db, hub, log } = deps;
+  /** (B4) Run frames the site's own offers on this socket still allow (`FRAMES_PER_OFFER` each). */
+  let credit = 0;
   const send = (frame: Record<string, unknown>): void => {
-    if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(frame));
+    if (socket.readyState !== socket.OPEN) return;
+    if (frame.type === "run.offer") credit += FRAMES_PER_OFFER;
+    socket.send(JSON.stringify(frame));
   };
   if (socket.protocol !== SUBPROTOCOL) return void socket.close(CONNECTOR_CLOSE.upgradeRequired, "subprotocol");
   const nonce = randomBytes(32).toString("base64url");
@@ -348,9 +364,28 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps,
     });
   }
 
-  /** One frame as received: authentication first (everything after it waits for it), then its lane. */
+  // SECURITY S4-4 / B4: the frame budget (`FRAMES_PER_OFFER`, `UNSOLICITED_PER_WINDOW`) — past it, closed 1008.
+  let windowFrom = 0;
+  let inWindow = 0;
+  let refused = false;
+  /** Whether one more frame is within the budget: a run frame spends a credit of the site's offers first, anything else the window's. */
+  function within(runFrame: boolean): boolean {
+    if (runFrame && credit > 0) {
+      credit -= 1;
+      return true;
+    }
+    const now = (deps.now ?? Date.now)();
+    if (now - windowFrom >= FRAME_WINDOW_MS) {
+      windowFrom = now;
+      inWindow = 0;
+    }
+    inWindow += 1;
+    return inWindow <= UNSOLICITED_PER_WINDOW;
+  }
+
+  /** One frame as received: counted, then authentication first (everything after it waits for it), then its lane. */
   function receive(data: Buffer, isBinary: boolean): void {
-    if (closed || shared.closing()) return;
+    if (refused || closed || shared.closing()) return;
     if (isBinary || data.length > MAX_CONNECTOR_FRAME) return void socket.close(1003, "frame");
     let raw: unknown;
     try {
@@ -358,39 +393,26 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps,
     } catch {
       return void socket.close(1007, "json");
     }
+    const f = authStarted ? parseInbound(raw) : null;
+    if (!within(f !== null && f.type !== "heartbeat")) {
+      refused = true;
+      log.warn({ metric: "connector_frame_budget" }, "connector socket: more frames than the site's offers cause; closed 1008");
+      if (session !== null) hub.detach(session);
+      return void socket.close(CLOSE_POLICY, "frames");
+    }
+    alive();
     if (!authStarted) {
       authStarted = true;
       gate = guarded(() => authenticate(raw));
       return track(gate);
     }
-    const f = parseInbound(raw);
     // Any other frame is dropped (§4.2: anything a fence does not match is dropped).
     if (f === null) return;
     if (f.type === "heartbeat") heartbeat(f.runs);
     else enqueue(f.offerId, () => runFrame(f));
   }
 
-  // SECURITY S4-4: within `FRAMES_PER_WINDOW` a heartbeat's period — past it, closed 1008.
-  let windowFrom = 0;
-  let inWindow = 0;
-  let refused = false;
-  socket.on("message", (data: Buffer, isBinary: boolean) => {
-    if (refused) return;
-    const now = Date.now();
-    if (now - windowFrom >= FRAME_WINDOW_MS) {
-      windowFrom = now;
-      inWindow = 0;
-    }
-    inWindow += 1;
-    if (inWindow > FRAMES_PER_WINDOW) {
-      refused = true;
-      log.warn({ metric: "connector_frame_budget" }, "connector socket: more frames than a connector sends; closed 1008");
-      if (session !== null) hub.detach(session);
-      return void socket.close(CLOSE_POLICY, "frames");
-    }
-    alive();
-    receive(data, isBinary);
-  });
+  socket.on("message", (data: Buffer, isBinary: boolean) => receive(data, isBinary));
   socket.on("close", () => {
     closed = true;
     clearTimeout(idle);

@@ -62,6 +62,9 @@ const CLIENTS: Array<[string, (o: ClientInit) => Client]> = [
   ["haiyo-connect (app/connector)", (o) => new E11Connector(o)],
 ];
 const stubs = new Set<Client>();
+/** The running scenario's clock: its client's manual clock once one is made (`stub`), real time before. */
+let scenarioNow: () => number = Date.now;
+afterEach(() => void (scenarioNow = Date.now));
 
 async function site(): Promise<Site> {
   const seam = createWaitingSeam(standingSql, { push: { waitingLeft: () => {} }, log: quiet as never, db: app.deps.db });
@@ -76,7 +79,8 @@ async function site(): Promise<Site> {
   const hub = new ExternalHub({ db: app.deps.db, config, port, log: quiet });
   const server: FastifyInstance = Fastify();
   await server.register(fastifyWebsocket, { options: { maxPayload: MAX_CONNECTOR_FRAME } });
-  registerConnectorSocket(server, { db: app.deps.db, hub, log: quiet, minVersion: "1.2.0" });
+  // The frame budget's 15 s period on the scenario's clock (B4): the client's heartbeats come by that clock, many to a real second.
+  registerConnectorSocket(server, { db: app.deps.db, hub, log: quiet, minVersion: "1.2.0", now: () => scenarioNow() });
   await server.listen({ port: 0, host: "127.0.0.1" });
   const s: Site = {
     hub,
@@ -233,6 +237,7 @@ const leaseLapsed = (id: string) =>
 describe.each(CLIENTS)("E11 against %s", (_client, make) => {
   function stub(p: Paired, url: string, o: { vendorMs?: number } = {}): { c: Client; clock: ReturnType<typeof manualClock>; events: StubEvent[] } {
     const clock = manualClock();
+    scenarioNow = clock.now;
     const events: StubEvent[] = [];
     const c = make({
       url,

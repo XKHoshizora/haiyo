@@ -10,10 +10,10 @@ import { standingSql } from "../../src/agents/external/kind.ts";
 import {
   authMessage,
   CONNECTOR_WS_PATH,
-  FRAMES_PER_WINDOW,
   MAX_CONNECTOR_FRAME,
   registerConnectorSocket,
   SUBPROTOCOL,
+  UNSOLICITED_PER_WINDOW,
   UPGRADES_PER_ADDRESS_PER_MINUTE,
 } from "../../src/agents/external/socket.ts";
 import { createWaitingSeam } from "../../src/agents/external/waiting.ts";
@@ -233,13 +233,47 @@ describe("the connector socket", () => {
     }
   });
 
-  it(`security S4-4: more frames than a connector sends in a heartbeat's period (${FRAMES_PER_WINDOW}) close the socket 1008; the hub forgets it`, async () => {
+  it(`security S4-4: more frames than the site's own offers can cause (${UNSOLICITED_PER_WINDOW} in a heartbeat's period with no offer, auth included) close the socket 1008; the hub forgets it`, async () => {
     const p = await paired();
     const s = await authed(p);
     await s.next((e) => e.type === "ready");
-    for (let i = 0; i <= FRAMES_PER_WINDOW; i += 1) s.send(JSON.stringify({ type: "heartbeat", runs: [] }));
+    for (let i = 0; i < UNSOLICITED_PER_WINDOW; i += 1) s.send(JSON.stringify({ type: "run.accept", offerId: "00000000-0000-4000-8000-0000000000d1" }));
     expect((await s.closed).code).toBe(1008);
     await vi.waitFor(() => expect(hub.online(p.connectionId)).toBe(false));
+  });
+
+  it("B4: a connector answering the site's own offers is never closed — nine quick completions on two slots plus heartbeats in one heartbeat's period", async () => {
+    const p = await paired();
+    const offers = Array.from({ length: 9 }, (_, i) => `00000000-0000-4000-8000-0000000000c${i}`);
+    const ready = hub.ready.bind(hub);
+    const readySpy = vi.spyOn(hub, "ready").mockImplementation(async (session) => {
+      await ready(session);
+      for (const offerId of offers) session.send({ type: "run.offer", offerId });
+    });
+    const accept = vi.spyOn(hub, "accept").mockImplementation(async (session, ref) => void session.send({ type: "run.accepted", offerId: ref.offerId }));
+    const result = vi.spyOn(hub, "result").mockImplementation(async (session, ref) => void session.send({ type: "run.done", offerId: ref.offerId }));
+    const s = await authed(p);
+    try {
+      await s.next((e) => e.type === "ready");
+      await vi.waitFor(() => expect(s.events.filter((e) => e.type === "run.offer")).toHaveLength(9), { timeout: 5_000 });
+      // The heartbeat sent at once on `ready`, then the period's one renewing both slots midway (the connector's 15 s).
+      s.send(JSON.stringify({ type: "heartbeat", runs: [] }));
+      offers.forEach((offerId, i) => {
+        s.send(JSON.stringify({ type: "run.accept", offerId }));
+        if (i === 4) s.send(JSON.stringify({ type: "heartbeat", runs: [{ offerId: offers[3] }, { offerId }] }));
+        s.send(JSON.stringify({ type: "run.result", offerId, text: "x" }));
+      });
+      await vi.waitFor(() => expect(s.isClosed || s.events.filter((e) => e.type === "run.done").length === 9).toBe(true), { timeout: 5_000 });
+      await new Promise((r) => setTimeout(r, 200));
+      expect(s.isClosed).toBe(false);
+      expect(s.events.filter((e) => e.type === "run.done")).toHaveLength(9);
+      expect(hub.online(p.connectionId)).toBe(true);
+    } finally {
+      readySpy.mockRestore();
+      accept.mockRestore();
+      result.mockRestore();
+      s.close();
+    }
   });
 
   it("security S4-4: the upgrade itself is held to a number a minute per client address (the pairing routes' own)", async () => {
