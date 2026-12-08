@@ -1034,13 +1034,15 @@ file's label and its whole caption must fit, or the run ends `context_too_small`
 
 All limits are per minute unless stated, multiplied by `RATE_LIMIT_SCALE`, counted in fixed windows that
 start with the first request, and count every request that reaches them (see Order of checks), including
-ones the route then refuses. Over a limit: 429 `rate_limited`. Only
+ones the route then refuses. Over a limit: 429 `rate_limited` — but a page navigation (`Sec-Fetch-Mode: navigate`, or a GET
+whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the same 429 as a small HTML page with one line,
+「访问太频繁了，请等一分钟再刷新。」, never the raw JSON. Only
 `POST /api/register` sends `x-ratelimit-limit` / `x-ratelimit-remaining` / `x-ratelimit-reset` headers and
 `retry-after` on its 429; elsewhere wait for the window (a minute; uploads an hour) to pass.
 
 | What | Limit | Counted per |
 |---|---|---|
-| Every route together, but `GET /api/ws`, the connector's socket, `POST /api/conversations/:id/attachments` and the routes below counted per client address instead (registration, the pairing routes, the push avatar link, the run tools' endpoint) | 1 200 (`GLOBAL_PER_ADDRESS_PER_MINUTE`, `src/app.ts`: ten times the largest budget of one person, so several people behind one address are never held; it keeps one client looping on a cheap route such as `GET /api/health` from holding the database pool). Counted first, before the shape, the session and the route's own limits (an onRequest hook) | client address (an IPv6 client's /64) |
+| Every route together, but `GET /api/ws`, the connector's socket, `POST /api/conversations/:id/attachments`, the web client's files, and the routes below counted per client address instead (registration, the pairing routes, the push avatar link) | 1 200 (`GLOBAL_PER_ADDRESS_PER_MINUTE`, `src/app.ts`: ten times the largest budget of one person, so several people behind one address are never held; it keeps one client looping on a cheap route such as `GET /api/health` from holding the database pool). Counted first, before the shape, the session and the route's own limits (an onRequest hook) | client address (an IPv6 client's /64) |
 | `POST /api/register` | 10 | client address |
 | `POST /api/auth/sign-in/email` | 10 per client address + e-mail, and 60 per client address; and 10 failed attempts (401) per e-mail in 10 minutes from any address (429 `sign_in_locked` `{"availableAt"}`; see the route) | address (+ e-mail, trimmed and lower-cased); e-mail |
 | `POST /api/auth/request-password-reset` | 10 per client address + e-mail, and 60 per client address (counters of its own) | address (+ e-mail) |

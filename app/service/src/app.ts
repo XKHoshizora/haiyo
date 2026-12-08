@@ -87,6 +87,7 @@ import { createSlots, type Slots } from "./slots.ts";
 import type { Hub } from "./sync/hub.ts";
 import { registerSync } from "./sync/routes.ts";
 import { WS_PATH } from "./sync/ws.ts";
+import { PRODUCT_NAME } from "./brand.ts";
 import { registerWebClient } from "./web.ts";
 import { registerAppLinks } from "./app-links.ts";
 import { createApnsClient, type ApnsClient } from "./push/apns.ts";
@@ -418,13 +419,31 @@ export function imageEngineOf(
  * The ceiling on requests one client address (an IPv6 client's /64) may make a minute over all routes together, times `RATE_LIMIT_SCALE`
  * (security review S1-3): so that no single client looping on a cheap route — `GET /api/health` runs a statement, anonymously — can hold
  * the pool's 10 connections (db.ts). 1 200 is ten times the largest budget one person has on any route (120 a minute: sends, the message
- * list, one-message reads, the own reads), so several people behind one address (a family, an office, a carrier's shared IPv4 address)
- * using the app at once are never held by it, while one client is held to 20 requests a second.
+ * list, one-message reads, the own reads), while one client is held to 20 requests a second.
+ * What it counts: the API — data calls, and one request per avatar and per picture shown (they are API routes and read the database).
+ * Not the web client's files (page, bundles, fonts: `config.webClient`, no database), so the app itself always loads and can say its
+ * own line. A cold start is then about 10 data calls plus one per avatar and picture on screen — some 20 to 80 — so 15 to 60 people
+ * behind one address (a campus, a carrier's shared IPv4 address) can open the app in the same minute. Reasoned, not measured.
  */
 export const GLOBAL_PER_ADDRESS_PER_MINUTE = 1200;
 
-/** Routes the ceiling does not count: the two sockets (one upgrade, then frames with their own bounds) and the uploads (their own hourly budget and slots per person). */
+/** Routes the ceiling does not count: the two sockets (one upgrade, then frames with their own bounds) and the uploads (their own hourly budget and slots per person). The web client's files are left out by their route's `config.webClient`. */
 const UNCOUNTED_ROUTES = new Set([WS_PATH, CONNECTOR_WS_PATH, "/api/conversations/:id/attachments"]);
+
+/**
+ * A page navigation (the browser opening a URL: a mail's link, a download opened in a tab, a reload) as opposed to the app's own
+ * requests: `Sec-Fetch-Mode: navigate`, or, from a browser that sends no Sec-Fetch headers, a GET whose Accept asks for HTML.
+ */
+const isNavigation = (req: FastifyRequest): boolean => {
+  const mode = req.headers["sec-fetch-mode"];
+  if (typeof mode === "string") return mode === "navigate";
+  return req.method === "GET" && /^text\/html\b/i.test(req.headers.accept ?? "");
+};
+
+/** What a page navigation refused as too often is shown instead of `{"error":"rate_limited"}`: one plain line, no script, nothing loaded. */
+const TOO_OFTEN_PAGE =
+  `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${PRODUCT_NAME}</title></head>` +
+  '<body style="font-family:system-ui,sans-serif;margin:4em auto;max-width:28em;padding:0 1em;line-height:1.6"><p>访问太频繁了，请等一分钟再刷新。</p></body></html>';
 
 export function redactQuery(url: string): string {
   const q = url.indexOf("?");
@@ -584,6 +603,18 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     if ((isApi || isJson) && reply.getHeader("cache-control") === undefined) void reply.header("cache-control", "no-store");
     return payload;
   });
+  // A page navigation refused as too often (the ceiling, or a route's own limit: a mail's link, a download opened in a tab) is shown a
+  // plain line in a page, never the raw `{"error":"rate_limited"}` a script gets (review H2).
+  app.addHook("onSend", async (req, reply, payload) => {
+    if (reply.statusCode !== 429 || typeof payload !== "string" || !isNavigation(req)) return payload;
+    try {
+      if ((JSON.parse(payload) as { error?: unknown }).error !== "rate_limited") return payload;
+    } catch {
+      return payload;
+    }
+    void reply.header("content-type", "text/html; charset=utf-8").header("cache-control", "no-store");
+    return TOO_OFTEN_PAGE;
+  });
   // A session extended by a request (requirePrincipal) re-sets its cookie on that request's reply.
   relaySessionCookies(app);
 
@@ -662,7 +693,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // The routes left out say so in their own config, set here before the plugin's onRoute hook reads it. (Not the plugin's `allowList`:
   // its global options are merged into every `createRateLimit` limiter too, so it would also switch off the uploads' own budget.)
   app.addHook("onRoute", (r) => {
-    if (UNCOUNTED_ROUTES.has(r.url)) r.config = { ...r.config, rateLimit: false };
+    if (UNCOUNTED_ROUTES.has(r.url) || r.config?.webClient === true) r.config = { ...r.config, rateLimit: false };
   });
   await app.register(rateLimit, {
     global: true,

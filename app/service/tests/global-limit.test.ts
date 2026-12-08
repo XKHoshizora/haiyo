@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
 import { GLOBAL_PER_ADDRESS_PER_MINUTE } from "../src/app.ts";
 import { useApp } from "./helpers/harness.ts";
 
@@ -9,8 +12,15 @@ import { useApp } from "./helpers/harness.ts";
  * its own per address (registration, the push avatar link …) counts toward that one instead.
  */
 
+// The web client's files (WEB_DIST), as the image serves them.
+const dist = mkdtempSync(path.join(tmpdir(), "af-ceiling-"));
+mkdirSync(path.join(dist, "assets"), { recursive: true });
+writeFileSync(path.join(dist, "index.html"), "<!doctype html><title>Haiyo</title>");
+writeFileSync(path.join(dist, "assets", "index-AbCdEfGh.js"), "console.log(1)");
+afterAll(() => rmSync(dist, { recursive: true, force: true }));
+
 // Scale 0.01: the ceiling is 12 a minute here (1 200 × 0.01).
-const { app } = useApp({ env: { RATE_LIMIT_SCALE: "0.01" } });
+const { app } = useApp({ env: { RATE_LIMIT_SCALE: "0.01", WEB_DIST: dist } });
 const CEILING = Math.round(GLOBAL_PER_ADDRESS_PER_MINUTE * 0.01);
 const get = (url: string, remoteAddress: string) => app.inject({ method: "GET", url, remoteAddress });
 
@@ -41,6 +51,27 @@ describe("one ceiling per client address over every route", () => {
       expect(upload.statusCode).not.toBe(429);
     }
     expect((await get("/api/health", "10.9.0.3")).statusCode).toBe(200);
+  });
+
+  it("review H2: does not count the web client's files (no database behind them), so the app always loads and can say its own line", async () => {
+    for (let i = 0; i < CEILING * 2; i++) {
+      for (const url of ["/", "/chats/a", "/assets/index-AbCdEfGh.js"]) expect((await get(url, "10.9.0.5")).statusCode).toBe(200);
+    }
+    expect((await get("/api/health", "10.9.0.5")).statusCode).toBe(200);
+  });
+
+  it("review H2: a page navigation over the ceiling gets a plain line in a page, never raw JSON; a script's request still gets JSON", async () => {
+    for (let i = 0; i < CEILING; i++) await get("/api/health", "10.9.0.6");
+    const nav = await app.inject({ method: "GET", url: "/api/site", remoteAddress: "10.9.0.6", headers: { "sec-fetch-mode": "navigate", accept: "text/html,application/xhtml+xml" } });
+    expect(nav.statusCode).toBe(429);
+    expect(nav.headers["content-type"]).toMatch(/^text\/html; charset=utf-8/);
+    expect(nav.body).toContain("访问太频繁了，请等一分钟再刷新。");
+    expect(nav.body).not.toContain("rate_limited");
+    // An older browser without Sec-Fetch headers: a GET that asks for a page.
+    const old = await app.inject({ method: "GET", url: "/api/site", remoteAddress: "10.9.0.6", headers: { accept: "text/html,*/*;q=0.8" } });
+    expect([old.statusCode, old.headers["content-type"]]).toEqual([429, expect.stringMatching(/^text\/html/)]);
+    const script = await app.inject({ method: "GET", url: "/api/site", remoteAddress: "10.9.0.6", headers: { accept: "application/json" } });
+    expect([script.statusCode, script.json()]).toEqual([429, { error: "rate_limited" }]);
   });
 
   it("sends no x-ratelimit headers; registration keeps its own budget and its headers", async () => {
