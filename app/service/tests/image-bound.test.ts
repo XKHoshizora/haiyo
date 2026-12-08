@@ -220,6 +220,36 @@ describe("a reply carrying a picture whose post fails (H4)", () => {
   });
 });
 
+describe("a picture call the reply leaves after the grace (H-A)", () => {
+  it("its owner's stop, the call never settling: the stopped reply shows the owner the failed card (not made, nothing charged)", async () => {
+    const { owner, agentId, conv, seq } = await asked("ib_left");
+    draw();
+    const pictures = app.deps.pictures!;
+    const real = pictures.engine;
+    let asking!: () => void;
+    const asked_ = new Promise<void>((r) => (asking = r));
+    // A vendor request that ignores its abort and never answers.
+    pictures.engine = { model: real.model, generate: () => (asking(), new Promise(() => {})) };
+    try {
+      const running = app.agentWorker.runOnce();
+      await within(asked_, 5000, "the vendor's request");
+      app.agentPort.stopAsked(await latestRunId(db, conv));
+      await within(running, SHUTDOWN_GRACE_MS + 3000, "the stopped reply");
+    } finally {
+      pictures.engine = real;
+    }
+    expect(await runOf(conv)).toEqual({ status: "stopped", error: null });
+    const said = await fromAgent(owner, conv, agentId);
+    expect(said.map((m) => [m.text, Boolean(m.attachment), m.stopped === true])).toEqual([
+      ["好的，我来画。", false, false],
+      ["", false, true],
+    ]);
+    expect(said[1]).toMatchObject({ pictureNote: { status: "not_made" }, pictureFailed: true, pictureFor: seq });
+    expect(await records(conv)).toEqual([{ n: 1, state: "unknown", charged: "0" }]);
+    expect(await pictureCharges(owner.id)).toBe("0");
+  });
+});
+
 describe("a reply whose picture's bytes go to a store that never answers (H1)", () => {
   it("its owner's stop reaches the write within the worker's grace: the run ends stopped with the failed card (not made, nothing charged), and 重新生成 draws it — charged once", async () => {
     const { owner, agentId, conv, seq } = await asked("ib_stop_stalled");

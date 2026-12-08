@@ -1118,6 +1118,8 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       const outcome = await settledBefore(late.settled, settleBy);
       if (outcome === UNSETTLED) {
         log.warn({ runId: run.id, tool: late.tool, metric: "tool_left_unsettled" }, "agent run: a picture call it abandoned had not settled within the grace; the reply ends without it");
+        // (Its picture is not made — the run's end closes its record —: the reply carries the owner's note of it, H-A.)
+        carry({ output: null, carries: "note" });
         break;
       }
       if (outcome !== null) carry(outcome);

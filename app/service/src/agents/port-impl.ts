@@ -719,6 +719,11 @@ interface RunFlags {
   /** Pictures in chat: what the owner alone is shown, with the reply, of a picture that was not made (tools/image.ts `PictureNote`). */
   pictureNote?: PictureNote;
   /**
+   * Pictures in chat (H-A): how many `generate_image` calls of the reply are running in this process now — one the worker abandoned
+   * included, until it settles. Absent: none ever ran.
+   */
+  drawing?: number;
+  /**
    * Agent friends (step A §3.1): the run is a turn of a friend chat — the friendship and the revision it was made for (its row's, read
    * once at `begin`), held to at both admissions and at its post (social/friend-chat.ts `friendSpeaks`). Absent for every other run.
    */
@@ -4107,15 +4112,19 @@ export class DbAgentPort implements AgentPort {
           if (flags.picture === undefined) flags.pictureNote = note;
         },
         noted: () => flags.pictureNote,
+        // (Another call of this reply than this one, still running: this one is counted from before it runs.)
+        drawing: () => (flags.drawing ?? 0) > 1,
         // (How far the vendor says it is, when it says: on the drawing's live signal only — never written.)
         progress: (value) => this.activity(run, "image", value),
       };
       const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, draw: drawScope };
+      flags.drawing = (flags.drawing ?? 0) + 1;
       // (Carried too, as `"note"`: the owner's note of a picture not made — a reply that then says nothing, or is stopped, still delivers
       // it to its owner; `postAsAgent` decides where it may go alone: their own conversation.)
-      return box.run(scope, call, signal).then((out) =>
-        flags.picture !== undefined ? { ...out, carries: true as const } : flags.pictureNote !== undefined ? { ...out, carries: "note" as const } : out,
-      );
+      return box
+        .run(scope, call, signal)
+        .finally(() => void (flags.drawing! -= 1))
+        .then((out) => (flags.picture !== undefined ? { ...out, carries: true as const } : flags.pictureNote !== undefined ? { ...out, carries: "note" as const } : out));
     }
     const { shown, ownerAsked, guard } = flags.tools;
     // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`) —
@@ -4659,7 +4668,10 @@ export class DbAgentPort implements AgentPort {
       // system text), replayed material only when it reached the model (`Reply.replayed`: not lowered, not the plain call).
       const { replayed, ...written } = said;
       const material = flags?.toldMaterial === true || (flags?.material === true && replayed !== false);
-      // (Pictures in chat: what the owner alone is shown of a picture that was not made goes with the reply, never with its acknowledgement.)
+      // (Pictures in chat: what the owner alone is shown of a picture that was not made goes with the reply, never with its acknowledgement.
+      // A picture call the worker left still running after its grace (H-A) has told nothing: the run's end closes its record, so the
+      // reply is posted as one whose picture was not made — the failed card, with 重新生成.)
+      if (as === "reply" && flags !== undefined && flags.picture === undefined && flags.pictureNote === undefined && (flags.drawing ?? 0) > 0) flags.pictureNote = { status: "not_made" };
       const noted = as === "reply" && flags?.pictureNote !== undefined && flags.picture === undefined ? { pictureNote: flags.pictureNote } : {};
       // (And which owner message it drew for: replies that are attempts at the same picture — the owner's 重新生成.)
       const drewFor = as === "reply" && flags?.tools?.draw && (flags.picture !== undefined || flags.pictureNote !== undefined) ? { pictureFor: flags.tools.draw.triggerSeq } : {};

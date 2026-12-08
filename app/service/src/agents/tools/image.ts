@@ -103,6 +103,11 @@ export interface DrawScope {
   note(note: PictureNote): void;
   /** What that note says now, if anything (`RunFlags.pictureNote`): what this reply was already told of its own record (H3). */
   noted?(): PictureNote | undefined;
+  /**
+   * Whether ANOTHER `generate_image` call of this reply is still running in this process (one it abandoned): what lets an open record of
+   * this run be answered "still being drawn" (H6) — never when the call that opened it threw (H-A). Absent: none is.
+   */
+  drawing?(): boolean;
   /** How far the vendor says the picture is (0..1, rising, never 1), for the page's live drawing signal (port-impl.ts `activity`). */
   progress?(progress: number): void;
 }
@@ -163,19 +168,20 @@ function fromRecord(scope: Scope, draw: DrawScope, record: PictureRecord): ToolO
       return error(IMAGE_UNAVAILABLE);
     default: {
       const open = (OPEN_STATES as readonly string[]).includes(record.state);
-      // This reply's own record, still open: the call that made it was abandoned (its tool timer) and is still running — its picture may
-      // yet be stored and shown, or not; how it ends sets the owner's note (H6). Not "not made": that is not known yet.
-      if (open && record.runId === scope.id) return { output: { note: IMAGE_STILL_DRAWING } };
+      // This reply's own record, still open, and a call of this reply still drawing: the call that made it was abandoned (its tool timer)
+      // and is still running — its picture may yet be stored and shown, or not; how it ends sets the owner's note (H6). Not "not made":
+      // that is not known yet. Open with NOBODY drawing (the call threw after its reservation, H-A): not made — the run's end closes it.
+      if (open && record.runId === scope.id && draw.drawing?.() === true) return { output: { note: IMAGE_STILL_DRAWING } };
       // This reply's own record, closed without a picture (`unknown`, `void`): the reason its first call was told stands — its owner's
       // note is not overwritten, and the call hears the same (H3: a fuse or breaker that closed between the reservation and the request
       // leaves a `void` its first call was told was 暂时用不了, never 没画成).
       const told = record.runId === scope.id ? draw.noted?.() : undefined;
       if (told?.status === "unavailable") return error(IMAGE_UNAVAILABLE);
       if (told?.status === "not_made") return error(IMAGE_NOT_MADE);
-      // `unknown`, `void`, `discarded` — and a record still open under another run: never asked for again by itself. (An open one may
-      // not be redrawn until it is closed: the 重新生成 button is not named for it.)
+      // `unknown`, `void`, `discarded` — and a record still open under another run: never asked for again by itself. (Another run's open
+      // one may not be redrawn until it is closed: the 重新生成 button is not named for it. This run's own is closed by its end, and may.)
       draw.note({ status: "not_made" });
-      return error(open ? IMAGE_NOT_MADE_ASK : IMAGE_NOT_MADE);
+      return error(open && record.runId !== scope.id ? IMAGE_NOT_MADE_ASK : IMAGE_NOT_MADE);
     }
   }
 }

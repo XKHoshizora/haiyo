@@ -621,7 +621,7 @@ describe("a later call of the same reply while its own record is still open (H6)
     const { owner, agent, conv } = await owned("it_still_drawing");
     const seq = await say(owner, conv, "画一只猫");
     const runId = await latestRunId(db, conv);
-    const call = async (id: string) => {
+    const call = async (id: string, drawing = true) => {
       const notes: unknown[] = [];
       const scope = {
         id,
@@ -630,7 +630,7 @@ describe("a later call of the same reply while its own record is still open (H6)
         conversationId: conv,
         place: "own" as const,
         refs: new RunRefs({}, false),
-        draw: { triggerSeq: seq, ownerText: "画一只猫", until: null, locked: () => Promise.reject(new Error("never reached")), stored: () => notes.push("stored"), note: (n: unknown) => notes.push(n), noted: () => undefined },
+        draw: { triggerSeq: seq, ownerText: "画一只猫", until: null, locked: () => Promise.reject(new Error("never reached")), stored: () => notes.push("stored"), note: (n: unknown) => notes.push(n), noted: () => undefined, drawing: () => drawing },
       };
       const out = await generateImageTool({ pictures: app.deps.pictures, db }, scope, { prompt: "另一只猫" }, new AbortController().signal);
       return { output: out.output, notes };
@@ -643,10 +643,33 @@ describe("a later call of the same reply while its own record is still open (H6)
         [owner.id, agent.id, conv, seq, runId, state],
       );
       expect(await call(runId), state).toEqual({ output: { note: IMAGE_STILL_DRAWING }, notes: [] });
+      // The same open record with no call of this reply drawing (the first one threw, H-A): not made, and the owner's note says so.
+      expect(await call(runId, false), state).toEqual({ output: { error: IMAGE_NOT_MADE }, notes: [{ status: "not_made" }] });
       // Another reply's open record: as before (not made; asking again is what works).
       expect(await call("00000000-0000-4000-8000-00000000cccc"), state).toEqual({ output: { error: IMAGE_NOT_MADE_ASK }, notes: [{ status: "not_made" }] });
     }
     expect(vendor.prompts).toEqual([]);
+  });
+
+  it("the first call threw after its reservation (nobody is drawing): a later call of the reply is told it was not made, and the owner sees the failed card (H-A)", async () => {
+    const { owner, agent, conv } = await owned("it_threw_first");
+    const seq = await say(owner, conv, "画一只猫");
+    const pictures = app.deps.pictures!;
+    const real = pictures.engine;
+    // An error of ours after the record is `dispatched` (as a database error there would be): the tool rejects, the reply goes on.
+    pictures.engine = { model: real.model, generate: () => Promise.reject(new Error("thrown by the test")) };
+    try {
+      gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: PROMPT } }]);
+      gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "再画一次" } }]);
+      gateway.reply("这次没画成。");
+      await app.agentWorker.runOnce();
+    } finally {
+      pictures.engine = real;
+    }
+    expect(resultOf(gateway.calls[2]!, 0)).toEqual({ error: IMAGE_NOT_MADE });
+    const [reply] = await fromAgent(owner, conv, agent.id);
+    expect(reply).toMatchObject({ text: "这次没画成。", pictureNote: { status: "not_made" }, pictureFor: seq });
+    expect((await records(conv)).map((r) => [r.state, r.charged])).toEqual([["unknown", "0"]]);
   });
 });
 

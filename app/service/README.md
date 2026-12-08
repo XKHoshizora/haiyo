@@ -7042,7 +7042,8 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   the reply ends, for at most `SHUTDOWN_GRACE_MS` (5 s) in all — its signal is aborted, so its request ends at once and a picture
   whose bytes are in hand (being re-encoded or written) is still stored if the store answers within half that grace (below), and is
   then carried as any (charged once); one still running after the grace is left
-  to the run's end, which closes its record (a storing step that comes later is refused, nothing charged; WARN `tool_left_unsettled`).
+  to the run's end, which closes its record (a storing step that comes later is refused, nothing charged; WARN `tool_left_unsettled`),
+  and the reply is posted with the owner's note that it was not made.
   **The writes are bounded** (`attachments/blob.ts`: a store call may be handed a signal; the file store stops its write, the S3
   store destroys its request): the picture's write is cut at the tool's own deadline — the worker's tool timer and the reply's
   deadline, which the request was cut `finalWordsMs` before so that the storing fits — and 2.5 s after the reply's abort
@@ -7084,7 +7085,8 @@ re-encodes it (`attachments/reencode.ts`: first frame only, upright, no metadata
   cannot see it; that the description held a locked note; that the owner's points do not cover it (in a group, nothing of the
   owner's money); the vendor's refusal with its category; that drawing is unavailable; that it was not made. A later call of the
   same reply hears what its first was told of the reply's own record — the same reason, the owner's note unchanged — and, while that
-  record is still open (its first call abandoned and still storing), that the picture is still being drawn. **What the owner
+  record is still open and its first call is really still running (abandoned, still storing), that the picture is still being drawn;
+  open with no call running (the first one threw), that it was not made, with the owner's note. **What the owner
   alone is shown** of a picture not made is the reply's `pictureNote` — in their own conversation also when the reply then says
   nothing or is stopped (a message with no text and the note, no words put in the Agent's mouth; the run ends `done` or `stopped`);
   a reply that then fails still fails, with its 重试. In a group a reply with no words posts only a picture that did not come

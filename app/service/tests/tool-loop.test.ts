@@ -1600,7 +1600,7 @@ describe("a picture call the reply abandoned is waited for before the reply ends
     expect(fake.finished.map((f) => f.end)).toEqual([{ status: "done" }]);
   });
 
-  it("a call that never settles, even abandoned (it ignores its abort), holds the reply's end no longer than SHUTDOWN_GRACE_MS (H1): the run ends as one whose call stored nothing", async () => {
+  it("a call that never settles, even abandoned (it ignores its abort), holds the reply's end no longer than SHUTDOWN_GRACE_MS (H1): the run ends as one whose picture was not made — the stopped reply posted for the owner's note (H-A)", async () => {
     const log = recordingLog();
     const fake = drawing(async (_call, _signal, f) => {
       f.stop();
@@ -1611,8 +1611,8 @@ describe("a picture call the reply abandoned is waited for before the reply ends
     const took = Date.now() - started;
     expect(took).toBeGreaterThanOrEqual(SHUTDOWN_GRACE_MS - 50);
     expect(took).toBeLessThan(SHUTDOWN_GRACE_MS + 3000);
-    expect(fake.order).toEqual(["ack", "tool"]);
-    expect(fake.posted).toEqual([]);
+    expect(fake.order).toEqual(["ack", "tool", "post"]);
+    expect(fake.posted).toEqual([expect.objectContaining({ text: "", stopped: true })]);
     expect(fake.finished.map((f) => f.end)).toEqual([{ status: "stopped" }]);
     // One line, a metric and the tool's name: nothing of its input.
     expect(log.lines.filter((l) => (l as { details: { metric?: string } }).details.metric === "tool_left_unsettled")).toEqual([
