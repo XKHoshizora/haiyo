@@ -8,7 +8,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { classOfCall } from "../metering/admit.ts";
 import { chainsCountSql, countsNominalSql, othersLimitOf, OWN_KEY_NOMINAL_MICRO } from "../metering/others.ts";
-import { room, type PayClass } from "../metering/pool.ts";
+import { room, somethingLeft, type PayClass } from "../metering/pool.ts";
 import { maxCostMicro } from "../metering/prices.ts";
 import { lockPots, readParts } from "../metering/wallet.ts";
 import { resolveModel, type Resolved } from "../models/resolve.ts";
@@ -189,6 +189,9 @@ export async function stepCovered(
   if (!stepsBuilt(o.built) || o.resolved.source === "provider") return "ok";
   const cls: PayClass = o.resolved.tier === "free" ? "AB" : "B";
   const { pots } = await lockPots(t, config, o.ownerId, o.now);
+  // (I3 steps 5–6 review #5: admission's own class rule first — nothing left of what the model's class may use is refused there,
+  // `no_quota`, whatever the step and the page cost: a zero-priced site model's cost nothing, so the room below would say ok.)
+  if (!somethingLeft(pots, cls)) return "points_self";
   const parts = await readParts(t, o.ownerId, o.runId, ledgerOn(config));
   const output = Math.min(o.resolved.call.maxOutputTokens, config.errands.reportOutputTokens);
   const input = pageInputTokens(config, o.stepHeldTokens, o.resolved.contextTokens, output);
