@@ -335,6 +335,10 @@ describe.each(CLIENTS)("E11 against %s", (_client, make) => {
       await c.start();
       await waitUntil(() => startsOf(c, run) === 1, "accepted");
       await elapse(clock, 15_000);
+      // The lid shuts once the 15 s heartbeat is acknowledged (the one at `ready`, then this one): what the scenario is — on wake the last
+      // ack is 20 s old. Its ack travels in real time; shut before it is read, the frozen client would wake 35 s after `ready`'s ack and
+      // rightly kill the vendor (> 30 s), which a busy machine made of this scenario now and then.
+      await waitUntil(() => c.count("heartbeat.ack") >= 2, "the 15 s heartbeat acknowledged before the lid shuts");
       c.freeze(20_000);
       await elapse(clock, 20_000);
       await waitUntil(() => c.count("heartbeat.ack") >= 3, "heartbeats acknowledged after wake");

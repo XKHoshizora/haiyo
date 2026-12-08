@@ -50,9 +50,28 @@ describe("killTree", () => {
   });
 
   it("POSIX: a group still there after the kill is killed again and probed until gone", async () => {
-    const { deps, signals } = posix(3);
+    // A group that outlives the first SIGKILL and goes with the second: told by the kills, not by a number of probes — how many probes
+    // fit in an attempt's wait is a matter of the clock (the first one alone, when a millisecond ticks between the wait's start and its
+    // first look), and a group living for a count of probes was sometimes still there after both attempts.
+    const signals: Array<[number, string | number]> = [];
+    let kills = 0;
+    const deps: Partial<KillDeps> = {
+      platform: "linux",
+      signal: (pid, sig) => {
+        signals.push([pid, sig]);
+        if (sig === "SIGKILL") kills += 1;
+        else if (kills >= 2) throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+      },
+      settleMs: 1,
+    };
     assert.equal(await killTree(child(), deps), true);
-    assert.ok(signals.filter(([, s]) => s === "SIGKILL").length >= 2);
+    const order = signals.map(([pid, sig]) => `${pid}:${sig}`);
+    const second = order.lastIndexOf("-4243:SIGKILL");
+    assert.equal(order[0], "-4243:SIGKILL");
+    assert.equal(order.filter((s) => s === "-4243:SIGKILL").length, 2);
+    // Probed after the first kill and found still there; probed after the second, until gone.
+    assert.ok(order.slice(1, second).length >= 1 && order.slice(1, second).every((s) => s === "-4243:0"), order.join(" "));
+    assert.ok(order.length > second + 1 && order.slice(second + 1).every((s) => s === "-4243:0"), order.join(" "));
   });
 
   it("POSIX: a group that never goes is reported (false), not assumed gone", async () => {

@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
+import { siteDay } from "../src/accounts/store.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import { RunNotRunning } from "../src/agents/runtime/port.ts";
 import type { BlobStore } from "../src/attachments/blob.ts";
@@ -160,9 +161,10 @@ describe("progress, for an engine that reports it", () => {
     const w = await world("ip_progress");
     let late: ((p: number) => void) | undefined;
     const bytes = await plainPng(16, 16);
-    // (A report every 300 ms: each is past the pause between two said.)
+    // (A report every 300 ms: each is past the pause between two said.) The pipeline's clock is the test's alone: the reports' times.
+    const start = Date.now();
     let offset = 0;
-    const now = () => new Date(Date.now() + offset);
+    const now = () => new Date(start + offset);
     const engine: ImageEngine = {
       model: "gpt-image-2.6-sunburst",
       async generate(_prompt, o) {
@@ -184,8 +186,12 @@ describe("progress, for an engine that reports it", () => {
   it("a chatty engine is heard at most every 250 ms and on a rise of 1 % or more: its pushes stay few (the last before the end need not be said)", async () => {
     const w = await world("ip_progress_chatty");
     const bytes = await plainPng(16, 16);
+    // One clock, the reports' own: the pipeline paces by it and the test measures the pauses by it. (With this process's clock added in,
+    // the real milliseconds a busy machine spends between two reports counted toward the pause, and a report 245 ms after the last said
+    // was said.)
+    const start = Date.now();
     let offset = 0;
-    const now = () => new Date(Date.now() + offset);
+    const now = () => new Date(start + offset);
     const engine: ImageEngine = {
       model: "gpt-image-2.6-sunburst",
       async generate(_prompt, o) {
@@ -321,7 +327,8 @@ describe("no picture: the record is closed, the reservation released, nothing le
 describe("nothing is reserved and the vendor is not asked", () => {
   it("when the owner's points do not cover the quote: the pots are said, no record is made (the message may be tried again)", async () => {
     const w = await world("ip_points");
-    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 5000000)", [w.owner.id]);
+    // (Today by the pipeline's clock, this process's — not the database host's, which runs ahead: a day apart around midnight.)
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, $2::date, 5000000)", [w.owner.id, siteDay(new Date(), app.deps.config.siteTimezone)]);
     const { engine, calls } = fakeEngine({ kind: "made", bytes: await plainPng(8, 8) });
     expect(await drawPicture(pictures(engine).p, request(w))).toEqual({ kind: "no_points", freeLeftMicro: 5_000_000n, balanceMicro: 0n });
     expect(calls).toHaveLength(0);
@@ -330,7 +337,7 @@ describe("nothing is reserved and the vendor is not asked", () => {
 
   it("when the site's money fuse is used up", async () => {
     const w = await world("ip_fuse");
-    await db.query("insert into image_days (day, dispatched, spent_micro_usd) values ((now() at time zone 'Asia/Shanghai')::date, 166, 996000)");
+    await db.query("insert into image_days (day, dispatched, spent_micro_usd) values ($1::date, 166, 996000)", [siteDay(new Date(), app.deps.config.siteTimezone)]);
     const { engine, calls } = fakeEngine({ kind: "made", bytes: await plainPng(8, 8) });
     expect(await drawPicture(pictures(engine).p, request(w))).toEqual({ kind: "unavailable" });
     expect(calls).toHaveLength(0);
