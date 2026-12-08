@@ -219,6 +219,17 @@ const ON_LINE = {
   stopped: "已停止，你的 Agent 现在不在线。",
   killFailed:
     "有一次回复用到的 Claude Code 进程没能确认全部结束。请打开任务管理器（Mac 上是活动监视器），结束名为 claude 的进程；之后 Agent 照常工作。",
+  /**
+   * (Security S4-3) The folder runs are made in could not be made this account's alone — another account of this computer made it first,
+   * or left an entry of its own on it: nothing is run there, and nothing is connected.
+   */
+  rootUnsafe: (root: string) =>
+    `回复要在这台电脑的文件夹 ${root} 里运行，但这个文件夹不是只有你的账户能用（可能是这台电脑上的其他账户先建了它），为了安全这次没有连接。请删除这个文件夹（删不掉就用管理员身份删除），再运行这一行。`,
+  /** The same found while the window runs (a run refused `run_root`): said once. */
+  rootLost: (root: string) =>
+    `回复要在这台电脑的文件夹 ${root} 里运行，但这个文件夹现在不是只有你的账户能用，为了安全没有在里面回复。请在这个窗口里按 Ctrl+C 停下，删除这个文件夹（删不掉就用管理员身份删除），再运行那一行。`,
+  /** The same folder inside a git work tree (never so for the default one): nothing is run there. */
+  rootInGit: (root: string) => `回复要在文件夹 ${root} 里运行，但它在一个 git 仓库里面，为了安全这次没有连接。请在 git 仓库以外的地方运行这一行。`,
   /** One of several connections of this window ended; the others go on (review #5: several Agents paired on this computer). */
   oneEnded: "这个窗口里有一个 Agent 的连接停止了（被另一个 haiyo-connect 窗口接管，或在网页上断开、重新连接过）。其他 Agent 照常在线；要再连接那个 Agent，请在 Haiyo 上重新点「连接 Agent」。",
 };
@@ -281,8 +292,14 @@ export function connectForReal(
     new Promise<number>((resolve) => {
       const u = new URL(site);
       const url = `${u.protocol === "https:" ? "wss:" : "ws:"}//${u.host}/api/connector/ws`;
-      // (R8, F7) An earlier window's leftovers, only under a root made safe first (this user's alone, outside any git work tree).
-      if (prepareRoot(root) === null) removeLeftovers(root, LEFTOVER_AFTER_MS);
+      // (Security S4-3) The run root this account's alone, outside any git work tree — or nothing is connected, said with what to do. Then
+      // (R8, F7) an earlier window's leftovers, only under it.
+      const rootNow = prepareRoot(root);
+      if (rootNow !== null) {
+        print(rootNow === "git" ? ON_LINE.rootInGit(root) : ON_LINE.rootUnsafe(root));
+        return resolve(1);
+      }
+      removeLeftovers(root, LEFTOVER_AFTER_MS);
       const product = new ClaudeProduct({ binary, root, site, model, apiKey });
       const keeper = keyKeeper({ site, apiKeys, key: apiKey, remember, print });
       const end = (code: number): void => {
@@ -290,6 +307,7 @@ export function connectForReal(
         resolve(code);
       };
       let everReady = false;
+      let rootSaid = false;
       let live = keys.length;
       const clients = keys.map((key) => {
         let wasReady = false;
@@ -315,6 +333,9 @@ export function connectForReal(
               print(ON_LINE.selfCheck);
             } else if (e.type === "run_failed" && e.code === "key_refused") {
               print(ON_LINE.keyRefused);
+            } else if (e.type === "run_failed" && e.code === "run_root" && !rootSaid) {
+              rootSaid = true;
+              print(ON_LINE.rootLost(root));
             } else if (e.type === "kill_failed") {
               print(ON_LINE.killFailed);
             } else if (e.type === "stopped") {
