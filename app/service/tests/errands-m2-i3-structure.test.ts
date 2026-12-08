@@ -31,3 +31,19 @@ describe("I3 step 7: one closing", () => {
   });
 
 });
+
+describe("flip review: the queue's clamp carries the configured lifetime", () => {
+  // `takeOwed` holds counted work past a thread's lifetime (store.ts `fuseBlockedSql`); a clamp without `lifetimeHours` reads 72 there,
+  // wrong once the operator changes `ERRANDS.lifetimeHours`. Every clamp these files build names it.
+  test.each(["errands/extension.ts", "errands/notes.ts", "errands/opening.ts"])("%s: every queueClamp(turns, built, lifetimeHours)", (file) => {
+    const calls = [...code(path.join(src, file)).matchAll(/\bqueueClamp\(([^()]*)\)/g)].map((m) => m[1]!.split(",").map((a) => a.trim()));
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter((args) => args.length !== 3 || !/lifetimeHours$/.test(args[2]!))).toEqual([]);
+  });
+
+  test("errands/deliver.ts: the clamp of a discharge's derivation and its queue names the configured lifetime", () => {
+    const lifted = code(path.join(src, "errands/deliver.ts")).split("\n").filter((l) => /\bconst liftedClamp = /.test(l));
+    expect(lifted).toHaveLength(1);
+    expect(lifted[0]).toMatch(/\blifetimeHours: late\.lifetimeHours\b/);
+  });
+});

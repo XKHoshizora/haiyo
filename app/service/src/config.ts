@@ -1648,6 +1648,35 @@ export function draftDeadlineMs(config: Pick<Config, "agentRunTimeoutMs" | "http
   return Math.min(config.agentRunTimeoutMs, config.httpConnectionTimeoutMs - DRAFT_SOCKET_MARGIN_MS);
 }
 
+/**
+ * A setting's value as a start-up error names it: `v`, followed by ", its default" when the JSON variable `raw` (already validated) does not
+ * set `key` — so an operator who set one side of a cross-check reads that the other side is a default they never wrote.
+ */
+function shownSetting(raw: string | undefined, key: string, v: unknown): string {
+  let given = false;
+  try {
+    const json: unknown = raw === undefined || raw === "" ? {} : JSON.parse(raw);
+    given = typeof json === "object" && json !== null && Object.hasOwn(json, key);
+  } catch {
+    given = false;
+  }
+  return given ? String(v) : `${String(v)}, its default`;
+}
+
+/**
+ * What errands need of `ERRANDS` once their steps are built (errands/built.ts `STEPS_BUILT`; the flip review): X's opening is the first of
+ * X's counted turns (its fuse), so with `turnsPerSide` 1 a thread meets its far fuse at the opening and Y never answers. Milestone 1's
+ * clamp (steps not built: one exchange, whatever `turnsPerSide` says) takes 1. Read where the configuration meets what is built — the
+ * errands' service at start-up (errands/service.ts `createErrands`): start-up fails, saying why.
+ */
+export function checkErrandsBuilt(errands: Pick<ErrandsConfig, "turnsPerSide">, built: { steps: boolean }): void {
+  if (built.steps && errands.turnsPerSide < 2) {
+    throw new Error(
+      `Invalid configuration: ERRANDS: turnsPerSide (${errands.turnsPerSide}) leaves the other Agent no answer — X's opening is the first of X's turns, so a thread would end at it; set at least 2`,
+    );
+  }
+}
+
 /** The delivery settings of `resend` mode (start-up fails naming the variable that is missing or unusable); none in `outbox` mode. */
 function mailSettings(e: { MAIL_MODE: string; RESEND_API_KEY?: string | undefined; MAIL_FROM?: string | undefined; MAIL_REPLY_TO?: string | undefined }): Config["mail"] {
   if (e.MAIL_MODE !== "resend") return undefined;
@@ -1724,9 +1753,11 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   if (e.ERRANDS.crossOwner && !e.ERRANDS.enabled) {
     throw new Error("Invalid configuration: ERRANDS: crossOwner is true while enabled is false");
   }
+  // (Flip review: an operator who set one side of a cross-check can meet the other's default — the error says which value is a default.)
+  const errandsValue = (key: string, v: unknown) => shownSetting(env.ERRANDS, key, v);
   if (e.MEMORY.judgeShare + e.ERRANDS.judgeShare > 1) {
     throw new Error(
-      `Invalid configuration: ERRANDS: judgeShare (${e.ERRANDS.judgeShare}) and MEMORY's judgeShare (${e.MEMORY.judgeShare}) together are more than 1`,
+      `Invalid configuration: ERRANDS: judgeShare (${errandsValue("judgeShare", e.ERRANDS.judgeShare)}) and MEMORY's judgeShare (${shownSetting(env.MEMORY, "judgeShare", e.MEMORY.judgeShare)}) together are more than 1`,
     );
   }
   if (e.FRIENDS.startShare > e.FRIENDS.judgeShare) {
@@ -1738,7 +1769,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   // D2: a confident `circles`, `owner` or `done` needs P(reply) ≤ routeReplyNoAt, a `reply` P(reply) ≥ routeReplyAt: strictly below, so
   // the two never both hold.
   if (e.ERRANDS.routeReplyNoAt !== null && e.ERRANDS.routeReplyAt !== null && e.ERRANDS.routeReplyNoAt >= e.ERRANDS.routeReplyAt) {
-    throw new Error(`Invalid configuration: ERRANDS: routeReplyNoAt (${e.ERRANDS.routeReplyNoAt}) is not below routeReplyAt (${e.ERRANDS.routeReplyAt})`);
+    throw new Error(
+      `Invalid configuration: ERRANDS: routeReplyNoAt (${errandsValue("routeReplyNoAt", e.ERRANDS.routeReplyNoAt)}) is not below routeReplyAt (${errandsValue("routeReplyAt", e.ERRANDS.routeReplyAt)})`,
+    );
   }
   // The per-upload deadlines govern uploads: the server-wide timeouts must never cut one off first.
   const httpRequestTimeoutMs = e.HTTP_REQUEST_TIMEOUT_MS ?? e.UPLOAD_TOTAL_TIMEOUT_MS + 60_000;

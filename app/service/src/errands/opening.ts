@@ -629,11 +629,11 @@ export async function answerVault(
           if (staged === "staged") {
             if (!(await passExtension(t, e.id, e.revision + 1))) throw UNANSWERED;
             await setNotesRevision(t, e.id, e.revision + 1);
-            queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, built));
+            queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, built, deps.config.errands.lifetimeHours));
           }
         } else if (kept === "restored") {
           // (The dead extension owed again above: its run queued.)
-          queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, built));
+          queued = await takeOwed(t, { agentId: e.initiatorId, conversationId: e.conversationId }, queueClamp(deps.config.errands.turnsPerSide, built, deps.config.errands.lifetimeHours));
         }
         extended = true;
       }
