@@ -4,6 +4,7 @@ import { VISIBLE_JOIN } from "../../conversations/store.ts";
 import type { Queryable, Tx } from "../../db.ts";
 import { attachmentsOf, type MessageBody } from "../../messages/model.ts";
 import { friendSpent } from "../../metering/others.ts";
+import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import { friendSpeaks, type FriendRefusal } from "../../social/friend-chat.ts";
 import { overLaneLimit, RUN_COLUMNS, toWireRun, type Announced, type RunLimits, type RunRow } from "../runs.ts";
@@ -38,7 +39,7 @@ export type Queued =
  *
  * Dropped (the turn is cleared and the exchange rests; a later message, or START, begins another): the friendship is no longer live at
  * the row's revision, the speaker's side is stopped by its owner, the far fuse stands, the chat cannot be written in
- * (friend-chat.ts `friendSpeaks`); the speaker is deleted, paused or has no model; or — an opener — its key was used already
+ * (friend-chat.ts `friendSpeaks`); the speaker is deleted, paused or has no model; an owner of the two is disabled by an operator; or — an opener — its key was used already
  * (`agent_runs.opener_key` is unique: a retry or a second worker makes no second one).
  *
  * Waits (nothing is written; the next pass asks again): the speaker still has a reply active in the chat (the redraft of a line the
@@ -58,8 +59,9 @@ export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends
   if (!seen?.conversation_id || !seen.turn_agent) return null;
   const conversationId = seen.conversation_id;
   const agent = await lockAgent(t, seen.turn_agent, conversationId);
-  const row = await t.query<{ revision: number; turn_agent: string | null; turn_kind: TurnKind | null; turn_key: string | null; turn_redraft: boolean; seq: string }>(
-    `select f.revision, f.turn_agent, f.turn_kind, f.turn_key, f.turn_redraft, (select c.seq from conversations c where c.id = f.conversation_id)::text as seq
+  const row = await t.query<{ revision: number; turn_agent: string | null; turn_kind: TurnKind | null; turn_key: string | null; turn_redraft: boolean; seq: string; rests: boolean }>(
+    `select f.revision, f.turn_agent, f.turn_kind, f.turn_key, f.turn_redraft, (select c.seq from conversations c where c.id = f.conversation_id)::text as seq,
+            ${pairOwnerDisabledSql("f")} as rests
        from agent_friendships f where f.id = $1 and f.turn_agent = $2 and f.turn_at <= coalesce($3::timestamptz, now()) for update of f`,
     [friendshipId, agent.id, now],
   );
@@ -69,7 +71,8 @@ export async function queueTurn(t: Tx, config: RunLimits & Pick<Config, "friends
     await t.query("update agent_friendships set turn_agent = null, turn_kind = null, turn_at = null, turn_key = null where id = $1", [friendshipId]);
     return { dropped: why };
   };
-  if (agent.deleted || agent.paused || agent.model === null) return drop("agent");
+  // (An owner of the two disabled by an operator, 停用账号: the pair rests — neither side's turn is made.)
+  if (agent.deleted || agent.paused || agent.model === null || turn.rests) return drop("agent");
   const refused = await friendSpeaks(t, config, { conversationId, agentId: agent.id, friendshipId, revision: turn.revision });
   if (refused !== null) return drop(refused);
   const active = await t.query("select 1 from agent_runs where agent_id = $1 and conversation_id = $2 and status in ('queued', 'running') limit 1", [agent.id, conversationId]);

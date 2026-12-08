@@ -4,6 +4,7 @@ import { lockConversation } from "../../conversations/store.ts";
 import type { Db } from "../../db.ts";
 import type { Judge, Question } from "../../judge/client.ts";
 import { friendSpent } from "../../metering/others.ts";
+import { pairOwnerDisabledSql } from "../../principals/active.ts";
 import { handleOf } from "../../principals/store.ts";
 import { labelName, labelSafe } from "../runtime/prompt.ts";
 import { chatTranscript, NOBODY, pickSpeaker, transcriptOf, type TranscriptLine } from "./continue.ts";
@@ -104,6 +105,7 @@ export async function leaseQuietPair(deps: StartDeps): Promise<StartLease | null
           and (c.start_lease_until is null or c.start_lease_until < now())
           and c.paused_lo is null and c.paused_hi is null and c.fused_at is null and c.turn_agent is null
           and not exists (select 1 from agent_runs r where r.conversation_id = c.conversation_id and r.status in ('queued', 'running'))
+          and not ${pairOwnerDisabledSql("c")}
         order by c.start_due_at, c.id
         limit 1
         for update of c skip locked)
