@@ -510,6 +510,15 @@ describe("a whisper that offers no button (a model turned to plain chat: tools_o
     expect(whisperLi("w1").textContent).not.toContain("已过期");
     expect(inWhisper("w1").queryAllByRole("button")).toEqual([]);
   });
+
+  it("why my Agent drew nothing in the group (kind picture, IMG-14g): the same plain line, its words as the service wrote them, live by its push", async () => {
+    const WHY = "小助手 没画这张图：要画的内容用到了保险箱里的笔记。可以在「记忆」里把那条笔记从保险箱取出来，或者换个不提它的说法再让 小助手 画。";
+    const { transport } = await openGroup({ whispers: [] });
+    await push(transport, { type: "whisper", whisper: whisper("w9", G1, 2, { kind: "picture", text: WHY, actions: [] }) });
+    expect(rows()).toEqual(["m1", "m2", "w:w9", "m3"]);
+    expect(whisperLi("w9").textContent).toBe(`只有你能看到${WHY}`);
+    expect(inWhisper("w9").queryAllByRole("button")).toEqual([]);
+  });
 });
 
 describe("the held whispers (model.js)", () => {
