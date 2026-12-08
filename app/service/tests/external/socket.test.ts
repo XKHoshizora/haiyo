@@ -168,25 +168,67 @@ describe("the connector socket", () => {
     second.close();
   });
 
-  it("security S4-4: a socket's frames are handled in order, one at a time — never one handler per frame at once", async () => {
+  it("security S4-4: a socket's heartbeats are handled one at a time, and those that queue meanwhile are answered once, by the newest", async () => {
     const p = await paired();
     const s = await authed(p);
     await s.next((e) => e.type === "ready");
     let inFlight = 0;
     let most = 0;
-    let handled = 0;
-    const spy = vi.spyOn(hub, "heartbeat").mockImplementation(async () => {
+    const seen: unknown[] = [];
+    const spy = vi.spyOn(hub, "heartbeat").mockImplementation(async (_s, refs) => {
       most = Math.max(most, ++inFlight);
-      await new Promise((r) => setTimeout(r, 20));
+      await new Promise((r) => setTimeout(r, 100));
       inFlight -= 1;
-      handled += 1;
+      seen.push(refs);
     });
     try {
-      for (let i = 0; i < 5; i += 1) s.send(JSON.stringify({ type: "heartbeat", runs: [] }));
-      await vi.waitFor(() => expect(handled).toBe(5), { timeout: 5_000 });
+      const offer = (i: number) => `00000000-0000-4000-8000-00000000000${i}`;
+      for (let i = 0; i < 5; i += 1) s.send(JSON.stringify({ type: "heartbeat", runs: [{ offerId: offer(i) }] }));
+      await vi.waitFor(() => expect(seen.at(-1)).toEqual([{ offerId: offer(4) }]), { timeout: 5_000 });
+      await new Promise((r) => setTimeout(r, 300));
       expect(most).toBe(1);
+      // The first may already be under way when the rest arrive; every one queued behind it is answered by the newest alone.
+      expect(seen.length).toBeLessThanOrEqual(2);
     } finally {
       spy.mockRestore();
+      s.close();
+    }
+  });
+
+  it("B1: a result held longer than the connector's patience never holds back a heartbeat or another run's frames; the same run's next frame waits for it", async () => {
+    const p = await paired();
+    const s = await authed(p);
+    await s.next((e) => e.type === "ready");
+    const A = "00000000-0000-4000-8000-0000000000a1";
+    const B = "00000000-0000-4000-8000-0000000000b1";
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const calls: string[] = [];
+    const result = vi.spyOn(hub, "result").mockImplementation(async (_s, ref) => {
+      calls.push(`result ${ref.offerId}`);
+      await held;
+      calls.push(`result ${ref.offerId} done`);
+    });
+    const failed = vi.spyOn(hub, "failed").mockImplementation(async (_s, ref) => void calls.push(`failed ${ref.offerId}`));
+    const accept = vi.spyOn(hub, "accept").mockImplementation(async (_s, ref) => void calls.push(`accept ${ref.offerId}`));
+    try {
+      s.send(JSON.stringify({ type: "run.result", offerId: A, text: "x" }));
+      await vi.waitFor(() => expect(calls).toEqual([`result ${A}`]));
+      const from = s.events.length;
+      s.send(JSON.stringify({ type: "heartbeat", runs: [] }));
+      s.send(JSON.stringify({ type: "run.failed", offerId: A, code: "cancelled" }));
+      s.send(JSON.stringify({ type: "run.accept", offerId: B }));
+      // The heartbeat is acknowledged and the other run's accept handled while A's result is still under way.
+      await s.next((e) => e.type === "heartbeat.ack", { from, timeoutMs: 3_000 });
+      await vi.waitFor(() => expect(calls).toContain(`accept ${B}`));
+      expect(calls).not.toContain(`failed ${A}`);
+      release();
+      await vi.waitFor(() => expect(calls.slice(-2)).toEqual([`result ${A} done`, `failed ${A}`]));
+    } finally {
+      release();
+      result.mockRestore();
+      failed.mockRestore();
+      accept.mockRestore();
       s.close();
     }
   });

@@ -131,6 +131,7 @@ export function readCostUsd(v: unknown): number | undefined {
 }
 
 type Inbound = z.infer<typeof inbound>;
+type RunRefIn = z.infer<typeof runRef>;
 type Costed<T> = Omit<T, "costUsd"> & { costUsd?: number };
 /** A run frame as the hub is handed it: a result's or a failure's cost read (`readCostUsd`). */
 export type InboundFrame = Exclude<Inbound, { type: "run.result" | "run.failed" }> | Costed<Extract<Inbound, { type: "run.result" }>> | Costed<Extract<Inbound, { type: "run.failed" }>>;
@@ -204,8 +205,7 @@ export const UPGRADES_PER_ADDRESS_PER_MINUTE = PER_ADDRESS_PER_MINUTE;
  * killed run reports): 2 + 4 × 4. More is no connector of ours: closed 1008 (policy violation) and detached at once.
  */
 export const FRAME_WINDOW_MS = 15_000;
-export const FRAMES_PER_WINDOW = 2 + SLOTS.max * 4;
-export const CLOSE_POLICY = 1008;
+export const FRAMES_PER_WINDOW = 2 + SLOTS.max * 4;export const CLOSE_POLICY = 1008;
 
 /** The lowest connector version this site serves (`hello.minVersion`): the first one, haiyo-connect 1.2.0 (app/connector). */
 export const CONNECTOR_MIN_VERSION = "1.2.0";
@@ -227,7 +227,6 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps,
   if (socket.protocol !== SUBPROTOCOL) return void socket.close(CONNECTOR_CLOSE.upgradeRequired, "subprotocol");
   const nonce = randomBytes(32).toString("base64url");
   let session: Session | null = null;
-  let authing = false;
   /** (EXT-27) The socket's close was seen: nothing more of it is raised, attached or handled. */
   let closed = false;
   let idle: NodeJS.Timeout | undefined;
@@ -284,38 +283,94 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps,
     await hub.ready(session);
   }
 
-  /** One frame, handled to its end (never throws: a failure closes the socket). A frame queued behind the socket's close is not handled. */
-  async function handle(data: Buffer, isBinary: boolean): Promise<void> {
+  /** One step of the socket's work, run to its end (never throws: a failure closes the socket). Nothing is handled once the socket closed. */
+  async function guarded(step: () => Promise<void>): Promise<void> {
     try {
       if (closed || shared.closing()) return;
-      if (isBinary || data.length > MAX_CONNECTOR_FRAME) return void socket.close(1003, "frame");
-      let raw: unknown;
-      try {
-        raw = JSON.parse(data.toString("utf8"));
-      } catch {
-        return void socket.close(1007, "json");
-      }
-      if (session === null) {
-        if (authing) return;
-        authing = true;
-        return await authenticate(raw);
-      }
-      const f = parseInbound(raw);
-      // Any other frame is dropped (§4.2: anything a fence does not match is dropped).
-      if (f === null) return;
-      if (f.type === "run.accept") await hub.accept(session, f);
-      else if (f.type === "heartbeat") await hub.heartbeat(session, f.runs);
-      else if (f.type === "run.result") await hub.result(session, f, f.text, f.truncated === true, { seen: f.seen, costUsd: f.costUsd });
-      else await hub.failed(session, f, f.code, { costUsd: f.costUsd });
+      await step();
     } catch {
       log.error({ code: "connector_frame" }, "connector socket: a frame could not be handled; the socket is closed");
       socket.close(1011, "internal");
     }
   }
 
-  // SECURITY S4-4: a socket's frames are handled IN ORDER, one at a time (one chain per socket: never a handler per frame at once, so one
-  // socket holds at most one of the pool's connections at a time), within `FRAMES_PER_WINDOW` a heartbeat's period — past it, closed 1008.
-  let chain: Promise<void> = Promise.resolve();
+  /** A run frame, handed to the hub once the socket is authenticated (any frame before that, or none it reads, is dropped: §4.2). */
+  async function runFrame(f: Exclude<InboundFrame, { type: "heartbeat" }>): Promise<void> {
+    if (session === null) return;
+    if (f.type === "run.accept") await hub.accept(session, f);
+    else if (f.type === "run.result") await hub.result(session, f, f.text, f.truncated === true, { seen: f.seen, costUsd: f.costUsd });
+    else await hub.failed(session, f, f.code, { costUsd: f.costUsd });
+  }
+
+  /**
+   * SECURITY S4-4 with B1 — the socket's work, in LANES that all start after its authentication (`gate`):
+   * - each run's frames (by `offerId`) in order, one at a time — an accept is handled before its result, a result before a later failure
+   *   of the same run;
+   * - heartbeats in a lane of their own, never behind a run: a result's post may take tens of seconds (an errand's judge, hub.ts
+   *   `arrived`), and a heartbeat waiting behind it would go unacknowledged past the connector's 30 s (`localCancelMs`) — which then kills
+   *   its other runs and drops the socket. One heartbeat is handled at a time; those that arrive meanwhile are answered once, by the newest
+   *   (it names every run the connector holds now);
+   * - at most `SLOTS.max` run lanes at once (an honest connector has no more runs than slots); a frame of any further run waits in one
+   *   shared lane — so a socket holds at most `SLOTS.max + 1` of the pool's connections, whatever offer ids it makes up.
+   */
+  let gate: Promise<void> = Promise.resolve();
+  let authStarted = false;
+  const lanes = new Map<string, Promise<void>>();
+  const laneOf = new Map<string, string>();
+  const OVERFLOW = "\u0000overflow";
+  const BEATS = "\u0000heartbeat";
+  let nextBeat: readonly RunRefIn[] | null = null;
+  function track(p: Promise<void>): void {
+    // (EXT-28) What this socket is handling is what a closing server waits for before the database goes.
+    shared.handling(p);
+  }
+  function enqueue(key: string, step: () => Promise<void>): void {
+    let lane = laneOf.get(key) ?? key;
+    if (!lanes.has(lane) && lane !== BEATS && [...lanes.keys()].filter((k) => k !== BEATS && k !== OVERFLOW).length >= SLOTS.max) lane = OVERFLOW;
+    laneOf.set(key, lane);
+    const tail = (lanes.get(lane) ?? gate).then(() => guarded(step));
+    lanes.set(lane, tail);
+    void tail.then(() => {
+      if (lanes.get(lane) !== tail) return;
+      lanes.delete(lane);
+      for (const [k, l] of laneOf) if (l === lane) laneOf.delete(k);
+    });
+    track(tail);
+  }
+  function heartbeat(runs: readonly RunRefIn[]): void {
+    const queued = nextBeat !== null;
+    nextBeat = runs;
+    if (queued) return;
+    enqueue(BEATS, async () => {
+      const refs = nextBeat ?? [];
+      nextBeat = null;
+      if (session !== null) await hub.heartbeat(session, refs);
+    });
+  }
+
+  /** One frame as received: authentication first (everything after it waits for it), then its lane. */
+  function receive(data: Buffer, isBinary: boolean): void {
+    if (closed || shared.closing()) return;
+    if (isBinary || data.length > MAX_CONNECTOR_FRAME) return void socket.close(1003, "frame");
+    let raw: unknown;
+    try {
+      raw = JSON.parse(data.toString("utf8"));
+    } catch {
+      return void socket.close(1007, "json");
+    }
+    if (!authStarted) {
+      authStarted = true;
+      gate = guarded(() => authenticate(raw));
+      return track(gate);
+    }
+    const f = parseInbound(raw);
+    // Any other frame is dropped (§4.2: anything a fence does not match is dropped).
+    if (f === null) return;
+    if (f.type === "heartbeat") heartbeat(f.runs);
+    else enqueue(f.offerId, () => runFrame(f));
+  }
+
+  // SECURITY S4-4: within `FRAMES_PER_WINDOW` a heartbeat's period — past it, closed 1008.
   let windowFrom = 0;
   let inWindow = 0;
   let refused = false;
@@ -334,9 +389,7 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps,
       return void socket.close(CLOSE_POLICY, "frames");
     }
     alive();
-    chain = chain.then(() => handle(data, isBinary));
-    // (EXT-28) What this socket is handling is what a closing server waits for before the database goes.
-    shared.handling(chain);
+    receive(data, isBinary);
   });
   socket.on("close", () => {
     closed = true;
