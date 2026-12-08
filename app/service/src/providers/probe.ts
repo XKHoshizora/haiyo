@@ -228,6 +228,16 @@ const keyOriginsOf = (p: ProbeTarget): readonly string[] => p.keyOrigins ?? orig
 /** `signal` and the caller's, as one: whichever aborts first. */
 const either = (signal: AbortSignal, caller: AbortSignal | undefined): AbortSignal => (caller === undefined ? signal : AbortSignal.any([signal, caller]));
 
+/**
+ * A deadline `ms` from now: its signal aborts then (a `TimeoutError`, as `AbortSignal.timeout`'s), by a timer of its own that
+ * `done` clears — one clock for everything a detection does, which a test's fake clock moves as it moves `pause`.
+ */
+function deadline(ms: number): { signal: AbortSignal; done: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new DOMException("The detection's deadline passed", "TimeoutError")), ms);
+  return { signal: controller.signal, done: () => clearTimeout(timer) };
+}
+
 /** Resolves after `ms`, or as soon as `signal` aborts or `early` (when given) resolves. */
 function pause(ms: number, signal: AbortSignal, early: Promise<void> | null = null): Promise<void> {
   return new Promise((resolve) => {
@@ -567,6 +577,36 @@ export function createProviderProbe(
     return { protocol, result: present ? "present" : "not_detected", upstreamStatus };
   }
 
+  /** `detect` within `signal`: the one deadline from its start (and the caller's), for the listing and every probe alike. */
+  async function detectWithin(t: DetectTarget, options: DetectOptions, signal: AbortSignal): Promise<Detected[]> {
+    const addresses = ENDPOINT_ORDER.map((protocol) => [protocol, effectiveBaseUrl(t.baseUrl, t.baseAsTyped, protocol, t.overrides?.[protocol] ?? null)] as const);
+    const keyOrigins = t.keyOrigins === "typed" ? originsOf(t.baseUrl, ...addresses.map(([, address]) => address)) : t.keyOrigins;
+    const listedAt = derivedBaseUrl(t.baseUrl, t.baseAsTyped, "openai_chat");
+    let listed: ListedEntry[] = [];
+    try {
+      // Waiting for a free slot as the probes do: a moment's want of one is not "no list".
+      listed = await entries({ protocol: "openai_chat", baseUrl: listedAt, apiKey: t.apiKey, keyOrigins }, { discover: true, signal }, true);
+    } catch (err) {
+      // No list: no candidate anywhere, so no interface gets a request; the caller is told why, and where (a sibling's refusal at
+      // the sibling). Its callback cannot make the detection fail.
+      const failure = toProviderCallError(err);
+      try {
+        options.onListingFailure?.(failure, failedAt.get(failure) ?? listedAt);
+      } catch {
+        // the caller's own failure: the detection's answer stands
+      }
+    }
+    return Promise.all(
+      addresses.map(([protocol, address]): Promise<Detected> | Detected => {
+        // No candidate: no request, not_detected (§4) — whatever else is known of the address.
+        const model = probeModel(listed, protocol);
+        if (model === undefined) return { protocol, result: "not_detected" };
+        // A refused address (`keyMaySend`, the guard) is blocked there, before anything is sent.
+        return probe(protocol, address, model, t, keyOrigins, signal);
+      }),
+    );
+  }
+
   return {
     async test(p) {
       await own(p);
@@ -578,33 +618,12 @@ export function createProviderProbe(
     },
     listEntries,
     async detect(t, options = {}) {
-      const signal = either(AbortSignal.timeout(detectDeadlineMs), options.signal);
-      const addresses = ENDPOINT_ORDER.map((protocol) => [protocol, effectiveBaseUrl(t.baseUrl, t.baseAsTyped, protocol, t.overrides?.[protocol] ?? null)] as const);
-      const keyOrigins = t.keyOrigins === "typed" ? originsOf(t.baseUrl, ...addresses.map(([, address]) => address)) : t.keyOrigins;
-      const listedAt = derivedBaseUrl(t.baseUrl, t.baseAsTyped, "openai_chat");
-      let listed: ListedEntry[] = [];
+      const limit = deadline(detectDeadlineMs);
       try {
-        // Waiting for a free slot as the probes do: a moment's want of one is not "no list".
-        listed = await entries({ protocol: "openai_chat", baseUrl: listedAt, apiKey: t.apiKey, keyOrigins }, { discover: true, signal }, true);
-      } catch (err) {
-        // No list: no candidate anywhere, so no interface gets a request; the caller is told why, and where (a sibling's refusal at
-        // the sibling). Its callback cannot make the detection fail.
-        const failure = toProviderCallError(err);
-        try {
-          options.onListingFailure?.(failure, failedAt.get(failure) ?? listedAt);
-        } catch {
-          // the caller's own failure: the detection's answer stands
-        }
+        return await detectWithin(t, options, either(limit.signal, options.signal));
+      } finally {
+        limit.done();
       }
-      return Promise.all(
-        addresses.map(([protocol, address]): Promise<Detected> | Detected => {
-          // No candidate: no request, not_detected (§4) — whatever else is known of the address.
-          const model = probeModel(listed, protocol);
-          if (model === undefined) return { protocol, result: "not_detected" };
-          // A refused address (`keyMaySend`, the guard) is blocked there, before anything is sent.
-          return probe(protocol, address, model, t, keyOrigins, signal);
-        }),
-      );
     },
   };
 }

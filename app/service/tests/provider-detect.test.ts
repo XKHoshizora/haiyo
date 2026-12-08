@@ -1,5 +1,5 @@
 import type http from "node:http";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { guardedFetch } from "../src/providers/guard.ts";
 import type { SiblingTable } from "../src/providers/listing-siblings.ts";
 import { modelHints } from "../src/providers/hints.ts";
@@ -15,6 +15,12 @@ import { protocolStub, type ProtocolStub, type StubHandler } from "./helpers/mod
  */
 
 const KEY = "sk-live-Q7f3K9pX2mZ8vB4n";
+/** A promise and its resolve, for steps that wait on each other instead of on the clock. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
 const send = (res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
   res.writeHead(status, { "content-type": "application/json", ...headers });
   res.end(typeof body === "string" ? body : JSON.stringify(body));
@@ -485,15 +491,22 @@ describe("detect: parked findings of the T3 re-review (night of 12-08)", () => {
   it("F6: a request waiting for a slot takes it as soon as another guarded call gives it back, not at its next look (a slot free only a moment is not missed)", async () => {
     // Another call holds the one slot until the stub answers it; a millisecond after it gives the slot back, the slot is taken
     // again for good (as a reply's call would take it). A detection waiting meanwhile must have taken it within that moment.
-    let answerHeld!: () => void;
+    // Each step waits for the one before it (no sleeps): the held call is at the stub, then the detection's listing has asked
+    // for a slot and found none, then the held call is answered.
+    const heldArrived = deferred<() => void>();
     stub.answer((req, res) => {
-      if (req.path === "/held") return void (answerHeld = () => send(res, 200, {}));
+      if (req.path === "/held") return void heldArrived.resolve(() => send(res, 200, {}));
       return allServed()(req, res);
     });
     const base = createSlots(1);
     let stealing = false;
+    const refused = deferred<void>();
     const calls = {
-      take: (p: string) => base.take(p),
+      take: (p: string) => {
+        const taken = base.take(p);
+        if (stealing && taken !== "taken") refused.resolve();
+        return taken;
+      },
       release: (p: string) => {
         base.release(p);
         if (stealing) setTimeout(() => base.take("site"), 1);
@@ -502,10 +515,11 @@ describe("detect: parked findings of the T3 re-review (night of 12-08)", () => {
     };
     const fetch = guardedFetch({ ...PROBE_GUARD, calls, allowInsecureLocal: true });
     const held = fetch(`${origin(stub)}/held`).then((res) => res.text());
-    await new Promise((r) => setTimeout(r, 50));
+    const answerHeld = await heldArrived.promise;
     stealing = true;
-    const detection = createProviderProbe(fetch, NO_SIBLINGS, undefined, 600).detect(at());
-    await new Promise((r) => setTimeout(r, 75));
+    // (A deadline far beyond the run: what is tested is who takes the slot, not how long anything takes.)
+    const detection = createProviderProbe(fetch, NO_SIBLINGS, undefined, 60_000).detect(at());
+    await refused.promise;
     answerHeld();
     await held;
     const detected = await detection;
@@ -560,15 +574,38 @@ describe("detect: parked findings of the T3 re-review (night of 12-08)", () => {
   });
 
   it("the probes get what is left of the one deadline after a listing that answered late, not a deadline of their own", async () => {
-    stub.answer((req, res) => {
-      if (req.path === "/v1/models") return void setTimeout(() => send(res, 200, THREE), 300);
-      // every probe never answers
-    });
-    const started = performance.now();
-    const detected = await probeWith(NO_SIBLINGS, 450).detect(at());
-    const took = performance.now() - started;
-    expect([took >= 430, took < 700]).toEqual([true, true]);
-    expect(detected.map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
-    expect(posts()).toHaveLength(4);
+    // A transport of the test's own and a fake clock: the listing answers when the test says, and the probes never answer.
+    const listingAnswer = deferred<Response>();
+    const posted: string[] = [];
+    const fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === "GET") return listingAnswer.promise;
+      posted.push(String(url));
+      return new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason), { once: true }));
+    }) as typeof globalThis.fetch;
+    // Lets the real I/O and promise jobs run without moving the fake clock (setImmediate is not faked).
+    const until = async (ok: () => boolean) => {
+      for (let i = 0; i < 1000 && !ok(); i++) await new Promise((r) => setImmediate(r));
+    };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      let settled = false;
+      const detection = createProviderProbe(fetch, NO_SIBLINGS, undefined, 450)
+        .detect(at())
+        .then((d) => ((settled = true), d));
+      await vi.advanceTimersByTimeAsync(300);
+      listingAnswer.resolve(new Response(JSON.stringify(THREE), { status: 200, headers: { "content-type": "application/json" } }));
+      await until(() => posted.length === 4);
+      expect(posted).toHaveLength(4);
+      // 450 from the start, not from the listing's answer (which would be 750).
+      await vi.advanceTimersByTimeAsync(149);
+      await until(() => settled);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await until(() => settled);
+      expect(settled).toBe(true);
+      expect((await detection).map((d) => d.result)).toEqual(["not_detected", "not_detected", "not_detected", "not_detected"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
