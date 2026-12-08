@@ -227,7 +227,7 @@ export const ON_LINE = {
    * (Review B7) The message is written at once (EXT-INITWAIT), before the check reads the product's `init`: when the check then fails, the
    * message HAD been handed over — what it produced is not used, and the product is stopped at once.
    */
-  selfCheck: "Claude Code 的启动检查没有通过。消息已经交给了 Claude Code，但它这次产生的回复没有用，Claude Code 已被立刻停止，这次没有回复。请确认 Claude Code 是正常安装的版本。",
+  selfCheck: "Claude Code 的启动检查没有通过，这次没有回复。这条消息在检查之前已经交给了 Claude Code；Claude Code 输出的内容一概没有采用，进程已经停止。请确认 Claude Code 是正常安装的版本。",
   /** A refused key (D6) this computer remembered — deleted now (EXTK-K2: only one that WAS the refused key; review B6: only when it really was). */
   keyRefused:
     "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的 key 已删除。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。",

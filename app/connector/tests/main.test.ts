@@ -418,8 +418,8 @@ describe("haiyo-connect", () => {
   it("review B7 — a failed startup check says what is true: the message had been handed to Claude Code, its reply was discarded and it was stopped at once", () => {
     assert.doesNotMatch(ON_LINE.selfCheck, /没有交给/);
     assert.match(ON_LINE.selfCheck, /已经交给了 Claude Code/);
-    assert.match(ON_LINE.selfCheck, /没有用/);
-    assert.match(ON_LINE.selfCheck, /立刻停止/);
+    assert.match(ON_LINE.selfCheck, /一概没有采用/);
+    assert.match(ON_LINE.selfCheck, /进程已经停止/);
     assert.match(ON_LINE.selfCheck, /请确认/);
   });
 
