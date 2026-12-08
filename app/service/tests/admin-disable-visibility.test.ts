@@ -82,4 +82,35 @@ describe("a disabled person is not there for new contact (B5)", () => {
     await disable(w.p.id);
     expect(await personReach(db, { ownerId: w.f.id, agentId: x.id, personId: w.p.id })).toBe("unreachable");
   });
+
+  it("their waiting request for contact with someone's Agent cannot be approved: answered as a request that is no longer there, nobody let in, no conversation made (re-review R2)", async () => {
+    const w = await world();
+    const y = (await mustCreateAgent(app, w.f, { handle: `vy${w.tag}` })) as { id: string };
+    expect((await api(app, w.f, "PUT", `/api/agents/${y.id}/contact-policy`, { policy: "ask", picked: false, picks: [] })).status).toBe(200);
+    const asked = await api(app, w.p, "POST", "/api/agent-contacts", { agentId: y.id });
+    expect(asked.json).toMatchObject({ state: "requested" });
+    await disable(w.p.id);
+    const approved = await api(app, w.f, "POST", `/api/agent-contacts/${y.id}/${w.p.id}/approve`);
+    expect([approved.status, approved.json]).toEqual([409, { error: "not_requested" }]);
+    expect((await db.query("select state from agent_contacts where agent_id = $1 and subject_id = $2", [y.id, w.p.id])).rows).toEqual([{ state: "requested" }]);
+    expect((await db.query("select 1 from social_pairs where $1::uuid in (a_id, b_id)", [w.p.id])).rowCount).toBe(0);
+    // Declining it is no contact: still possible.
+    expect((await api(app, w.f, "POST", `/api/agent-contacts/${y.id}/${w.p.id}/decline`)).status).toBe(200);
+  });
+
+  it("their Agent's waiting friend request to someone's Agent cannot be approved: answered as a request that is no longer there, no friendship and no pair chat (re-review R2)", async () => {
+    const w = await world();
+    const fast = { source: "site", id: "fast" } as const;
+    const x = (await mustCreateAgent(app, w.p, { handle: `vw${w.tag}`, model: fast })) as { id: string };
+    const y = (await mustCreateAgent(app, w.f, { handle: `vz${w.tag}`, model: fast })) as { id: string };
+    expect((await api(app, w.f, "PUT", `/api/agents/${y.id}/contact-policy`, { policy: "ask", picked: false, picks: [] })).status).toBe(200);
+    const asked = await api<{ id: string; state: string }>(app, w.p, "POST", "/api/agent-friends", { agentId: x.id, with: y.id });
+    expect(asked.json).toMatchObject({ state: "requested" });
+    await disable(w.p.id);
+    const approved = await api(app, w.f, "POST", `/api/agent-friends/${asked.json.id}/approve`);
+    expect([approved.status, approved.json]).toEqual([409, { error: "not_requested" }]);
+    expect((await db.query("select state, conversation_id from agent_friendships where id = $1", [asked.json.id])).rows).toEqual([{ state: "requested", conversation_id: null }]);
+    // Declining it is no contact: still possible.
+    expect((await api(app, w.f, "POST", `/api/agent-friends/${asked.json.id}/decline`)).status).toBe(200);
+  });
 });

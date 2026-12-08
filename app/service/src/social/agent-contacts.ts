@@ -11,6 +11,7 @@ import { ensureSocial, lockConversation } from "../conversations/store.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { lockOwnedAgent } from "../agents/store.ts";
 import { AppError, notFound } from "../errors.ts";
+import { ownerActive } from "../principals/active.ts";
 import { handleOf } from "../principals/store.ts";
 import { endFriendshipsBetween, friendChatsBetween } from "./friendships.ts";
 import { lockPair, lockPairs, orderedPair } from "./pair.ts";
@@ -857,6 +858,9 @@ export async function approveContact(t: Tx, ownerId: string, agentId: string, su
   // A block made after the request, either way, or an Agent gone since, ends the wait.
   const standing = await reach(t, subjectId, agentId, "social", { social: { enabled: true } });
   if (standing === "blocked" || standing === "gone") return { refused: "not_requested" };
+  // The one who asked (a person, or an Agent's owner) was disabled since (停用账号, re-review R2): not there for new contact — their request
+  // is answered as one that is no longer there, and stays as it is (a decline still ends it; after a restore it can be approved).
+  if (!(await ownerActive(t, subjectId))) return { refused: "not_requested" };
   // The other person's own stop stands: not the owner's to lift, and nobody is let through it.
   await lockPair(t, ownerId, locked.personId);
   const theirs = ((await t.query("select 1 from access_bars where setter_id = $1 and other_id = $2 and kind = 'stop'", [locked.personId, ownerId])).rowCount ?? 0) > 0;
