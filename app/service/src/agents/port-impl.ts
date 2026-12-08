@@ -7,7 +7,7 @@ import type { Config, Protocol } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { currentMembership, lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
-import { AppError } from "../errors.ts";
+import { AppError, isBusy } from "../errors.ts";
 import { admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
 import { placeOf, placeOfType, type Place } from "../social/place.ts";
 import type { ConversationType } from "../conversations/store.ts";
@@ -5447,6 +5447,30 @@ async function endClampedRun(t: Tx, config: Config, runId: string, built: Built 
 }
 
 /**
+ * A lost run's stored picture posted alone (`post`: `postPictureAlone`), in a savepoint of recovery's transaction (H4): a failure of its
+ * own — a statement the database refuses, a check of the capture — is rolled back to before it (no message, nothing charged) and answered
+ * `"failed"`, so that the run still ends (`BUSY`, the picture discarded by `closeOfRun`): a failure that repeats would otherwise fail every
+ * recovery of the run for good, leaving it running with its holds. A database that is busy (`isBusy`) or gone fails the whole recovery,
+ * as before, for the next one (the stale-run sweep's, the next start's) to try again: the picture is posted then, once.
+ */
+async function pictureAloneOrNot(t: Tx, runId: string, log: Pick<FastifyBaseLogger, "warn">, post: () => Promise<StoredMessage | null>): Promise<StoredMessage | null | "failed"> {
+  await t.query("savepoint picture_alone");
+  let posted: StoredMessage | null;
+  try {
+    posted = await post();
+  } catch (err) {
+    if (isBusy(err)) throw err;
+    // (A connection that is gone fails here too: the whole recovery fails, and the run is the next one's.)
+    await t.query("rollback to savepoint picture_alone");
+    await t.query("release savepoint picture_alone");
+    log.warn({ runId, metric: "picture_alone_failed", failure: err instanceof Error ? err.name : typeof err }, "agent run: its stored picture could not be posted by recovery; the run ends without it (nothing charged)");
+    return "failed";
+  }
+  await t.query("release savepoint picture_alone");
+  return posted;
+}
+
+/**
  * One run of `recoverRuns` (and of `sweepStaleRuns`, `releaseRun`): null when it was no longer running (or does not
  * exist), else what to tell its owner — the run as it ended and the reply queued for what waited behind it (or its automatic
  * retry), if any, both in the run's own conversation (a draft has no conversation: nothing) — and the notices deciding that reply
@@ -5487,13 +5511,20 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
         ).rows[0];
   // Pictures in chat (design 2026-12-07 §5, "Recovery resumes the record"): a run lost with its picture `stored` and no reply posted
   // posts the picture alone as its reply, captured in this transaction (`postPictureAlone`) — where the run's own post would still be
-  // allowed; where it would not (the Agent paused, deleted or removed, the run interrupted, its call no longer standing), and for
-  // every other record of the run still open, the record is closed and released (`closeOfRun`). Before the run is settled.
+  // allowed; where it would not (the Agent paused, deleted or removed, the run interrupted, its call no longer standing), where its post
+  // fails for a reason of its own (`pictureAloneOrNot`: the run then ends `busy`), and for every other record of the run still open, the
+  // record is closed and released (`closeOfRun`). Before the run is settled.
   let resumed: StoredMessage | null = null;
   let retire: string[] = [];
+  /** The picture's post alone failed for a reason of its own: the run ends `busy`, without it (H4). */
+  let lostPicture = false;
   if (pictures && reply !== null) {
     const stored = posted ? null : await storedOfRun(t, runId);
-    if (stored !== null) resumed = await postPictureAlone(t, reply.agent, reply.conversationId, { id: runId, interrupted: state.interrupted }, stored, config, clock);
+    if (stored !== null) {
+      const alone = await pictureAloneOrNot(t, runId, log, () => postPictureAlone(t, reply.agent, reply.conversationId, { id: runId, interrupted: state.interrupted }, stored, config, clock));
+      if (alone === "failed") lostPicture = true;
+      else resumed = alone;
+    }
     if (resumed !== null) posted = { stopped: false, seq: String(resumed.seq) };
     retire = await closeOfRun(t, runId);
   }
@@ -5506,7 +5537,9 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
       ? { status: "done" }
       : state.interrupted
         ? interruptionEnd(state)
-        : failedEnd("provider_unavailable", { kind: "lost", progress: state.progressed || progress });
+        : lostPicture
+          ? BUSY
+          : failedEnd("provider_unavailable", { kind: "lost", progress: state.progressed || progress });
   // A run settled already had its hold released with its record.
   const settled = (await t.query("select 1 from usage_records where run_id = $1", [runId])).rowCount !== 0;
   if (!settled) await settle(t, config, runId, null, NOTHING, end.status, new Date(), { forgiveAll: true, log });

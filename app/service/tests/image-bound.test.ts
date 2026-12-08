@@ -98,6 +98,63 @@ describe("the S3 store hands its request the call's signal (H1: the abort reache
   });
 });
 
+describe("a reply carrying a picture whose post fails (H4)", () => {
+  const freeUsed = async (ownerId: string) => (await db.query<{ used: string }>("select coalesce(sum(used_micro), 0)::text as used from free_usage where owner_id = $1", [ownerId])).rows[0]!.used;
+
+  it("for a reason that repeats in recovery too: the run ends busy (as the post's failure ended it before) — the picture discarded, nothing posted, nothing charged — and a later recovery changes nothing", async () => {
+    const { owner, agentId, conv } = await asked("ib_post_refused");
+    draw();
+    gateway.reply("画好了。");
+    // Every message of the Agent's that carries a file is refused by the database: the reply's post, and recovery's post of the picture alone.
+    await db.query("create or replace function ib_refuse_picture() returns trigger language plpgsql as $$ begin raise exception 'refused by the test'; end $$");
+    await db.query(`create trigger ib_refuse_picture before insert on messages for each row when (new.sender_id = '${agentId}'::uuid and new.body ? 'attachment') execute function ib_refuse_picture()`);
+    try {
+      await app.agentWorker.runOnce();
+    } finally {
+      await db.query("drop trigger if exists ib_refuse_picture on messages");
+      await db.query("drop function if exists ib_refuse_picture()");
+    }
+    expect(await runOf(conv)).toEqual({ status: "failed", error: "busy" });
+    expect(await records(conv)).toEqual([{ n: 1, state: "discarded", charged: "0" }]);
+    expect((await fromAgent(owner, conv, agentId)).map((m) => [m.text, Boolean(m.attachment)])).toEqual([["好的，我来画。", false]]);
+    expect(await pictureCharges(owner.id)).toBe("0");
+    // Nothing of the reply is charged either (our failure), and the discarded picture's file is gone.
+    expect(await freeUsed(owner.id)).toBe("0");
+    expect((await db.query("select count(*)::int as n from attachments where conversation_id = $1", [conv])).rows[0].n).toBe(0);
+    // A later recovery (the stale-run sweep's, the next start's) finds nothing to do.
+    expect(await app.agentPort.releaseRun(await latestRunId(db, conv))).toBe(false);
+    expect(await records(conv)).toEqual([{ n: 1, state: "discarded", charged: "0" }]);
+  });
+
+  it("for a passing reason that fails its release too: the run is left to the next recovery, which posts the picture alone — once, charged once", async () => {
+    const { owner, agentId, conv } = await asked("ib_release_retried");
+    draw();
+    gateway.reply("画好了。");
+    const port = app.agentPort;
+    const lost = () => Promise.reject(new Error("Connection terminated unexpectedly"));
+    port.post = lost;
+    port.release = lost;
+    try {
+      await app.agentWorker.runOnce();
+    } finally {
+      delete (port as { post?: unknown }).post;
+      delete (port as { release?: unknown }).release;
+    }
+    expect(await runOf(conv)).toEqual({ status: "running", error: null });
+    expect(await records(conv)).toEqual([{ n: 1, state: "stored", charged: "0" }]);
+    // The next recovery: the picture posted alone and captured; a second one finds the run ended and posts nothing more.
+    const runId = await latestRunId(db, conv);
+    expect(await port.releaseRun(runId)).toBe(true);
+    expect(await port.releaseRun(runId)).toBe(false);
+    expect(await runOf(conv)).toEqual({ status: "done", error: null });
+    expect(await records(conv)).toEqual([{ n: 1, state: "captured", charged: "6000000" }]);
+    expect(await pictureCharges(owner.id)).toBe("6000000");
+    expect(await withPicture(owner, conv, agentId)).toBe(1);
+    // The picture's 6 points and nothing of the reply's own words (recovery forgives them).
+    expect(await freeUsed(owner.id)).toBe("6000000");
+  });
+});
+
 describe("a reply whose picture's bytes go to a store that never answers (H1)", () => {
   it("its owner's stop reaches the write: the run ends stopped at once with the failed card (not made, nothing charged), and 重新生成 draws it — charged once", async () => {
     const { owner, agentId, conv, seq } = await asked("ib_stop_stalled");
