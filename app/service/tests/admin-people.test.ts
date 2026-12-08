@@ -149,15 +149,16 @@ describe("person.disable (release gate 5: disabling stops active work in every l
     ]);
     expect((await db.query("select disabled_at is not null as d from principals where id = $1", [w.p.id])).rows[0]).toEqual({ d: true });
 
-    // Session: P's session is gone; a sign-in with the right password makes one that its first use deletes, saying why.
+    // Session: P's session is gone; a sign-in with the right password makes none (B34 review B9) and says why — the sign-in's line.
     expect((await api(people, w.p, "GET", "/api/me")).status).toBe(401);
     expect((await api(people, w.p, "POST", "/api/ws-ticket")).status).toBe(401);
     const again = await signIn(people, w.p.email, w.p.password);
-    expect(again.statusCode).toBe(200);
-    const fresh = { cookie: cookieHeaderFrom(again.headers["set-cookie"]) };
-    expect(await api(people, fresh, "GET", "/api/me")).toMatchObject({ status: 401, json: { error: "account_disabled" } });
-    expect(await api(people, fresh, "POST", "/api/ws-ticket")).toMatchObject({ status: 401 });
+    expect(again.statusCode).toBe(401);
+    expect(again.json()).toEqual({ error: "account_disabled" });
+    expect(again.headers["set-cookie"] ?? []).toEqual([]);
     expect((await db.query(`select count(*)::int as n from "session" s join principals p on p.auth_user_id = s."userId" where p.id = $1`, [w.p.id])).rows[0].n).toBe(0);
+    // A wrong password still reads as one: the refusal tells nothing to someone without it.
+    expect((await signIn(people, w.p.email, `${w.p.password}x`)).json()).toEqual({ error: "invalid_email_or_password" });
 
     // Worker: every lane stopped — queued cancelled quietly, running marked as an ended access; the person's own call marked too.
     expect(await runOf(r.ownRunning)).toMatchObject({ status: "running", interrupted: "access_ended" });
@@ -292,10 +293,17 @@ describe("person.restore", () => {
     const queued = await makeRun({ conv: w.g, agent: w.x.id, owner: w.p.id, status: "queued", lane: "others", caller: w.v.id });
     expect((await proven(owner, "person.disable", { personId: w.p.id })).status).toBe(200);
     expect(await runOf(queued)).toMatchObject({ status: "cancelled" });
+    // A session row made while P was disabled (a sign-in that raced the disable's commit, B34 review B9) is no way back in after the restore.
+    const raced = randomUUID();
+    await db.query(
+      `insert into "session" (id, token, "userId", "expiresAt", "updatedAt") select $1, $2, auth_user_id, now() + interval '1 day', now() from principals where id = $3`,
+      [raced, `tok-${raced}`, w.p.id],
+    );
 
     const back = await send(owner.b, "person.restore", { operationId: randomUUID(), input: { personId: w.p.id }, reasonCategory: "other" });
     expect(back).toMatchObject({ status: 200, json: { receipt: { result: { personId: w.p.id, wasDisabled: true } } } });
     expect((await db.query("select disabled_at from principals where id = $1", [w.p.id])).rows[0].disabled_at).toBeNull();
+    expect((await db.query(`select count(*)::int as n from "session" where id = $1`, [raced])).rows[0].n).toBe(0);
     expect((await db.query("select disabled_at is not null as d from agents where principal_id = $1", [second.id])).rows[0]).toEqual({ d: true });
     expect(await runOf(queued)).toMatchObject({ status: "cancelled" });
     expect(await reach(db, w.v.id, w.x.id, "social", on)).toBe("ok");

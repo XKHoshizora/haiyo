@@ -124,7 +124,12 @@ export const personRestore: Command<PersonInput> = {
   async run(t, _ctx, input) {
     const person = await lockPerson(t, input.personId);
     // The person's disable only: no Agent's own (`agents.disabled_at`), nothing that was ended.
-    if (person.disabled) await t.query("update principals set disabled_at = null where id = $1", [person.id]);
+    if (person.disabled) {
+      await t.query("update principals set disabled_at = null where id = $1", [person.id]);
+      // A session made while they were disabled (a sign-in whose check ran just before the disable committed; auth.ts refuses every later
+      // one) is no way back in: the person signs in again (B34 review B9). None of theirs is legitimate now — the disable ended them all.
+      await endSessions(t, person.id);
+    }
     return {
       result: { personId: person.id, wasDisabled: person.disabled },
       targetIds: [`principal:${person.id}`],
