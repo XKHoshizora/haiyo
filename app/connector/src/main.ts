@@ -216,14 +216,18 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   return io.connect({ site, keys: [key], binary, model, apiKey: held.key, keyFrom: held.from });
 }
 
-const ON_LINE = {
+export const ON_LINE = {
   ready: "已连接。这个窗口开着时，你的 Agent 在线；关掉窗口，Agent 就不在线了。",
   lost: "和 Haiyo 的连接断了，正在重新连接…",
   back: "已重新连接。",
   replaced: "另一个 haiyo-connect 窗口接管了这台电脑的连接，这个窗口停止。",
   revoked: "这台电脑和 Haiyo 的连接已经失效（可能在网页上断开了，或连接到了别处）。要再连接，请在 Haiyo 上重新点「连接 Agent」。",
   tooOld: "这个 haiyo-connect 版本太旧了，请换成新版本再运行。",
-  selfCheck: "Claude Code 的启动检查没有通过，这次没有回复，消息也没有交给 Claude Code。请确认 Claude Code 是正常安装的版本。",
+  /**
+   * (Review B7) The message is written at once (EXT-INITWAIT), before the check reads the product's `init`: when the check then fails, the
+   * message HAD been handed over — what it produced is not used, and the product is stopped at once.
+   */
+  selfCheck: "Claude Code 的启动检查没有通过。消息已经交给了 Claude Code，但它这次产生的回复没有用，Claude Code 已被立刻停止，这次没有回复。请确认 Claude Code 是正常安装的版本。",
   /** A refused key (D6) this computer remembered — deleted now (EXTK-K2: only one that WAS the refused key; review B6: only when it really was). */
   keyRefused:
     "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的 key 已删除。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。",

@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { describe, it } from "node:test";
 import type { ApiKeyStore, ForgetOutcome } from "../src/apikey.ts";
-import { beginWindow, keyKeeper, main, type MainIo } from "../src/main.ts";
+import { beginWindow, keyKeeper, main, ON_LINE, type MainIo } from "../src/main.ts";
 import type { Hidden } from "../src/secret.ts";
 import { KeyNotPrivate, type KeyStore, type StoredKey } from "../src/protocol/key.ts";
 import { pairingCheck } from "../src/protocol/pairing.ts";
@@ -413,6 +413,14 @@ describe("haiyo-connect", () => {
     assert.doesNotMatch(said.at(-1)!, /已删除/);
     assert.match(said.at(-1)!, /没有保存/);
     assert.match(said.at(-1)!, /Ctrl\+C/);
+  });
+
+  it("review B7 — a failed startup check says what is true: the message had been handed to Claude Code, its reply was discarded and it was stopped at once", () => {
+    assert.doesNotMatch(ON_LINE.selfCheck, /没有交给/);
+    assert.match(ON_LINE.selfCheck, /已经交给了 Claude Code/);
+    assert.match(ON_LINE.selfCheck, /没有用/);
+    assert.match(ON_LINE.selfCheck, /立刻停止/);
+    assert.match(ON_LINE.selfCheck, /请确认/);
   });
 
   it("review B6 — --forget-key with nothing saved says so, never 「已删除」", async () => {
