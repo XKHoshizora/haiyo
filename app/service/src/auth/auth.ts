@@ -362,7 +362,8 @@ function accountAndIpLimiter(app: FastifyInstance, scale: number, emailOf?: (req
  * failure (the count times `RATE_LIMIT_SCALE`). 10 is the back office's per-account number (admin/routes.ts) and Windows 11's default
  * account lockout threshold; 10 minutes is Windows 11's default lockout duration and counter reset (Microsoft KB5020282). So one
  * account can be guessed at most about 1 440 times a day however many addresses an attacker rotates through, and its owner, held up
- * by someone else's guesses, waits at most 10 minutes — or resets the password, which works throughout and ends the lock.
+ * by someone else's guesses, waits at most 10 minutes — or resets the password, which works throughout and gives the account a rest
+ * (nothing counted until its next successful sign-in or 10 minutes), so the owner is in with the new password at once.
  */
 export const SIGN_IN_FAILURES = 10;
 export const SIGN_IN_LOCK_MS = 10 * 60_000;
@@ -623,11 +624,12 @@ export function registerAuthRoutes(app: FastifyInstance, rateLimitScale: number,
         }
         return response;
       },
-      // Once it has committed (the answer is a success): the account's failed sign-ins are forgotten, so its owner signs in at once
-      // with the new password even while someone else's guesses had it locked.
+      // Once it has committed (the answer is a success): the account rests — its failed sign-ins are forgotten and none is counted
+      // until its next successful sign-in or `SIGN_IN_LOCK_MS`, whichever is first — so its owner signs in with the new password
+      // whatever someone else keeps sending meanwhile (review B1: a plain clear was refilled within a second by a polling guesser).
       settle: (req, status) => {
         const email = resetOwners.get(req);
-        if (status < 400 && email !== undefined) failures.clear(normalisedEmail(email) ?? email);
+        if (status < 400 && email !== undefined) failures.rest(normalisedEmail(email) ?? email);
       },
     },
   };

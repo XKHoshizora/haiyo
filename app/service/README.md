@@ -3684,8 +3684,10 @@ session's sockets close within 30 s. (`tests/session-rolling.test.ts`.)
   right password too, are 429 `sign_in_locked` with `availableAt` (ISO instant: when that window ends), checked
   before the per-address counters' `rate_limited`. An attempt is counted before Better Auth sees it and given
   back when its answer is anything but 401 (so attempts sent at once cannot all pass); a successful sign-in
-  forgets the e-mail's failures, and so does a password reset through `POST /api/auth/reset-password`, which
-  works throughout. The same for an e-mail nobody has, so it reveals no account. Kept in the process (one
+  forgets the e-mail's failures. A password reset through `POST /api/auth/reset-password`, which works
+  throughout, gives the e-mail a rest: its failures are forgotten and none is counted until its next
+  successful sign-in or 10 minutes, whichever is first, so the owner signs in with the new password whatever
+  someone else keeps sending (the per-address counters still apply). The same for an e-mail nobody has, so it reveals no account. Kept in the process (one
   instance): a restart forgets it.
 
 #### `POST /api/auth/sign-out`

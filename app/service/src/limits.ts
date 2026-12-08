@@ -89,35 +89,47 @@ function ipv6Groups(address: string): number[] {
  * size an attacker could push the real key out of.
  *
  * An attempt is counted BEFORE it is made (`count`), so attempts sent at once cannot all pass before any has failed, and given back
- * (`forgive`) when it turns out not to have failed. A success, or a proof that the key's owner is back (a password reset), `clear`s it.
+ * (`forgive`) when it turns out not to have failed. A success `clear`s the key. A proof that the key's owner is back (a password
+ * reset: the mailbox) gives it a `rest`: until its next success or the window's length, whichever is first, nothing is counted and
+ * nothing locks — so whoever keeps failing cannot lock the owner out again between the reset and the owner's sign-in with the new
+ * password (the address counters still hold each guesser, and the password is minutes old).
  */
 export interface FailureLock {
   /** When `key` may try again (ms since the epoch), while it has `max` failures (or attempts under way) in its window; else null. */
   lockedUntil(key: string, now?: number): number | null;
   /** Counts one attempt of `key` as failed; the returned `forgive` takes it back (once; nothing if the window has ended since). */
   count(key: string, now?: number): () => void;
-  /** Forgets `key`'s failures. */
+  /** Forgets `key`'s failures, and ends its rest. */
   clear(key: string): void;
+  /** Forgets `key`'s failures and counts none until its next `clear` or `windowMs` from now, whichever is first. */
+  rest(key: string, now?: number): void;
 }
 
 export function failureLock(max: number, windowMs: number): FailureLock {
   // In insertion order, which is window-start order (a key is only ever added with the current time, after its old window was
-  // dropped), so the windows that are over are always the first ones.
+  // dropped), so the windows that are over are always the first ones. The same holds for the rests (each lasts `windowMs`).
   const windows = new Map<string, { startedAt: number; failures: number }>();
+  const rests = new Map<string, number>();
   const prune = (now: number) => {
     for (const [key, w] of windows) {
       if (w.startedAt + windowMs > now) break;
       windows.delete(key);
     }
+    for (const [key, until] of rests) {
+      if (until > now) break;
+      rests.delete(key);
+    }
   };
   return {
     lockedUntil(key, now = Date.now()) {
       prune(now);
+      if (rests.has(key)) return null;
       const w = windows.get(key);
       return w !== undefined && w.failures >= max ? w.startedAt + windowMs : null;
     },
     count(key, now = Date.now()) {
       prune(now);
+      if (rests.has(key)) return () => {};
       let w = windows.get(key);
       if (w === undefined) {
         w = { startedAt: now, failures: 0 };
@@ -135,6 +147,13 @@ export function failureLock(max: number, windowMs: number): FailureLock {
     },
     clear(key) {
       windows.delete(key);
+      rests.delete(key);
+    },
+    rest(key, now = Date.now()) {
+      prune(now);
+      windows.delete(key);
+      rests.delete(key); // re-inserted last: the order stays the order of the rests' ends
+      rests.set(key, now + windowMs);
     },
   };
 }

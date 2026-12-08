@@ -46,6 +46,28 @@ describe("failureLock", () => {
     expect(lock.lockedUntil("b", 1300)).toBe(2200);
   });
 
+  it("a rest (a successful reset) counts nothing and locks nothing until the key's next success or the window's length, whichever is first", () => {
+    const lock = failureLock(2, 1000);
+    lock.count("a", 0);
+    lock.count("a", 0);
+    expect(lock.lockedUntil("a", 1)).toBe(1000);
+    lock.rest("a", 100);
+    expect(lock.lockedUntil("a", 101)).toBeNull();
+    for (let i = 0; i < 5; i++) lock.count("a", 200)();
+    for (let i = 0; i < 5; i++) lock.count("a", 200);
+    expect(lock.lockedUntil("a", 300)).toBeNull();
+    // It ends with the window's length (100 + 1000) …
+    lock.count("a", 1100);
+    lock.count("a", 1100);
+    expect(lock.lockedUntil("a", 1101)).toBe(2100);
+    // … or with the key's next success, whichever is first.
+    lock.rest("b", 0);
+    lock.clear("b");
+    lock.count("b", 1);
+    lock.count("b", 1);
+    expect(lock.lockedUntil("b", 2)).toBe(1001);
+  });
+
   it("a key whose every attempt was given back is forgotten at once (an answer that was no failure keeps nothing for the window)", () => {
     const lock = failureLock(1, 1000);
     lock.count("a", 0)();
@@ -124,6 +146,23 @@ describe("sign-in: an account's failed attempts, from any address", () => {
     const newPassword = "a new password after the lock";
     expect((await api(app, null, "POST", "/api/auth/reset-password", { newPassword, token })).status).toBe(200);
     expect((await signInFrom(fresh(), a.email, newPassword)).statusCode).toBe(200);
+  });
+
+  it("review B1: an attacker who keeps failing while the owner resets cannot lock the account again before the owner signs in with the new password", async () => {
+    const a = await signUp(app, "lock_rest");
+    for (let i = 0; i < 10; i++) await signInFrom(fresh(), a.email, `wrong-password-${i}`);
+    expect((await signInFrom(fresh(), a.email, a.password)).json()).toMatchObject({ error: "sign_in_locked" });
+    expect((await api(app, null, "POST", "/api/auth/request-password-reset", { email: a.email })).status).toBe(200);
+    const token = new URLSearchParams((await mailLink(app, a.email, "reset_password")).split("?")[1]).get("token")!;
+    const newPassword = "the owner's new password";
+    expect((await api(app, null, "POST", "/api/auth/reset-password", { newPassword, token })).status).toBe(200);
+    // The attacker polls and refills at once: none of it counts while the account rests …
+    for (let i = 0; i < 12; i++) expect((await signInFrom(fresh(), a.email, `wrong-again-${i}`)).statusCode).toBe(401);
+    // … so the owner, typing the new password after all that, is in.
+    expect((await signInFrom(fresh(), a.email, newPassword)).statusCode).toBe(200);
+    // That success ends the rest: failures count again.
+    for (let i = 0; i < 10; i++) expect((await signInFrom(fresh(), a.email, `wrong-after-${i}`)).statusCode).toBe(401);
+    expect((await signInFrom(fresh(), a.email, newPassword)).json()).toMatchObject({ error: "sign_in_locked" });
   });
 
   it("only failures count: a success forgets them, a right password of an unverified account and a malformed body are not counted", async () => {
