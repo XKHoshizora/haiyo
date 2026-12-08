@@ -2464,8 +2464,10 @@ owner's own provider key admitted today (a reply and its automatic retries are o
 never charged, so that an Agent on the owner's own key is not unlimited. What running replies hold does not count. The owner has one
 number N: 300 points a site day (midnight in `SITE_TIMEZONE`; `OTHERS.pointsPerDay`) unless they set another (`PUT
 /api/me/others-limits`). A reply for others is admitted while others' use today is below N (`othersAdmissible`, under the owner's
-account lock); nothing is reserved against N, so the replies admitted last may carry the day past it by what they cost (each is held on
-the wallet for what it may cost, as the owner's own is). Triggers ask the same measure before queueing a run (`othersReached`, the early
+account lock) and, with the owner's other replies for others in flight, while others' use plus what those hold on the wallet is below N
+too; otherwise it waits behind them (held back, as a reply waits for the wallet: queued again, decided once one of them has settled —
+`othersAdmission`), so only the reply admitted last may carry the day past N, by what it costs (each is held on the wallet for what it may
+cost, as the owner's own is; an external Agent's run holds nothing there). Triggers ask the same measure before queueing a run (`othersReached`, the early
 check, without the lock); admission decides for good; and a web search of a reply others caused is refused (`lane_budget`) once the
 measure has reached N — the reply goes on without it. Raising N above today's use answers calls again at once; lowering it to today's
 use or below refuses at once. The owner's own calls, in groups and in the Agent's own conversation, never count and are never refused.

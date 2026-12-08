@@ -317,6 +317,13 @@ const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> 
     "",
     "friends-default review #3: the social write rule also returns whether two owners' Agents have no live grant between them",
   ],
+  [
+    shapeOf(
+      "select (select a.others_points_micro::text from accounts a where a.principal_id = $1) as points, array_agg(r.id order by r.id) as ids, coalesce(sum(r.hold_micro), 0)::text as held from agent_runs r where r.owner_id = $1 and r.status = 'running' and r.purpose = 'reply' and r.lane = any($2::text[]) and r.hold_micro > 0 and r.id is distinct from $3::uuid",
+    ),
+    "select others_points_micro::text as points from accounts where principal_id = $1",
+    "hardening (admission reserves nothing against N): the admission of a reply for others reads N together with what the owner's other replies for others hold in flight (metering/others.ts `othersAdmission`) — the same one statement, widened; no statement more, no lock more",
+  ],
 ];
 // Integration part 2, seam 7 (measured on the integrated tree, both lanes merged, 2026-11-29): the eight scenarios make exactly 070c83b's
 // statements, locks and shapes with no entry more — lane A's rewordings (A10's `notReport`, A13a's endings select, A13b's `mine`, fix round

@@ -6,7 +6,7 @@ import { maybeTrigger } from "../src/agents/runs.ts";
 import { lockForWrite } from "../src/conversations/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import { NOTHING, type RunEnd } from "../src/agents/runtime/port.ts";
-import { admit, admitRun } from "../src/metering/admit.ts";
+import { admit, admitRun, HeldBack } from "../src/metering/admit.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersByPerson, othersReplyCeilingMicro, othersUseToday, OthersLimit } from "../src/metering/others.ts";
 import { maxCostMicro } from "../src/metering/prices.ts";
 import { settle } from "../src/metering/settle.ts";
@@ -178,7 +178,9 @@ describe("admission", () => {
 });
 
 describe("admission across connections and days", () => {
-  it("two replies admitted at once on two connections while use is below N: both are, nothing being reserved; the day passes N by them alone", async () => {
+  // (Hardening 2026-12-07, "admission reserves nothing against N": what the owner's other replies for others hold in flight counts —
+  // tests/others-inflight.test.ts. Before, both were admitted and the day passed N by both.)
+  it("two replies admitted at once on two connections while use is below N: one is, the other waits behind it and is decided on what the first cost; the day passes N by one reply alone", async () => {
     const owner = await newOwner();
     await grant(db, owner.id, 10_000n * POINT);
     const [a, b] = await agentsOf(app, db, owner, 2, PAID_MODEL);
@@ -189,13 +191,16 @@ describe("admission across connections and days", () => {
       db.tx((t) => admitRun(t, config(), r1, owner.id, a!.resolved, 20_000, () => new Date())),
       db.tx((t) => admitRun(t, config(), r2, owner.id, b!.resolved, 20_000, () => new Date())),
     ]);
-    expect(admitBoth.map((r) => r.status)).toEqual(["fulfilled", "fulfilled"]);
-    // Settled, they pass N; the next reply for others is refused.
-    for (const id of [r1, r2]) {
-      await db.tx((t) => settle(t, config(), id, { inputTokens: 1000, outputTokens: 100 }, { inputChars: 0, outputChars: 0 }, "done", new Date(), { log: { warn: () => undefined } }));
-      await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [id]);
-    }
-    expect(await othersUseToday(db, config(), owner.id, new Date())).toBeGreaterThan(10n * POINT);
+    expect(admitBoth.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const [first, second, other] = admitBoth[0]!.status === "fulfilled" ? [r1, r2, b!] : [r2, r1, a!];
+    const waited = (admitBoth.find((r) => r.status === "rejected") as PromiseRejectedResult).reason;
+    expect(waited).toBeInstanceOf(HeldBack);
+    expect((waited as HeldBack).behind).toEqual([first]);
+    // Settled, the first passes N (9 + 4.5); the one that waited, and the next, are refused.
+    await db.tx((t) => settle(t, config(), first, { inputTokens: 1000, outputTokens: 100 }, { inputChars: 0, outputChars: 0 }, "done", new Date(), { log: { warn: () => undefined } }));
+    await db.query("update agent_runs set status = 'done', finished_at = now() where id = $1", [first]);
+    expect(await othersUseToday(db, config(), owner.id, new Date())).toBe(9n * POINT + 4_500_000n);
+    await expect(db.tx((t) => admitRun(t, config(), second, owner.id, other.resolved, 20_000, () => new Date()))).rejects.toBeInstanceOf(OthersLimit);
     const r3 = await seedRun(db, { ownerId: owner.id, agent: a!, lane: "others" });
     await expect(db.tx((t) => admitRun(t, config(), r3, owner.id, a!.resolved, 10, () => new Date()))).rejects.toBeInstanceOf(OthersLimit);
   });

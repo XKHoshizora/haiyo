@@ -4,7 +4,7 @@ import type { Config } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { routeOf, type Resolved } from "../models/resolve.ts";
-import { othersAdmissible, OthersLimit, type OthersLane } from "./others.ts";
+import { othersAdmission, OthersLimit, type OthersLane } from "./others.ts";
 import { extendRound, fitsAllowance, holders, start, type PayClass } from "./pool.ts";
 import { maxCostMicro } from "./prices.ts";
 import { classOf, lockPots, modelPartOf, poolColumns, readParts, rowOf, shareOf, type PoolColumns } from "./wallet.ts";
@@ -152,9 +152,10 @@ async function paidReplyWaits(t: Tx, runId: string): Promise<boolean> {
  * - nothing left of what it may use is 402 `no_quota` with `reason` `free_and_balance` (free-tier model; `resetsAt`: the
  *   next site midnight) or `balance` (paid-tier model);
  * - a reply somebody other than the owner caused (`others`: its lane, `others` or `proactive`) is first held to the owner's one number
- *   for others' use (metering/others.ts `othersAdmissible`, under the account lock): while others' use today is below it the reply is
- *   admitted, whatever it may cost — nothing is reserved against the number — else `OthersLimit`. A provider's model too: its reply
- *   counts toward the number though it costs nothing;
+ *   for others' use (metering/others.ts `othersAdmission`, under the account lock): at it or past it, `OthersLimit`; below it but with
+ *   what the owner's other replies for others hold in flight reaching it, `HeldBack` behind them (they are decided on what they cost
+ *   first); else admitted, whatever it may cost. A provider's model too: its reply counts toward the number though it
+ *   costs nothing;
  * - a reply (`purpose` `reply`) starts by the pool's start rule (pool.ts `start`: it fits, scaled by `HOLDS.maxOpenShare`;
  *   or it is alone on its pots) or throws `HeldBack` with the runs it waits behind (pool.ts `holders`) and its class. On
  *   `AB` a reply also holds `lastCallMicro` (a reply offered tools: room for its last call; `reserveMicro`), counted as its
@@ -176,8 +177,13 @@ export async function admit(
   runId: string | null = null,
   others: OthersLane | null = null,
 ): Promise<Admission> {
-  // Somebody other than the owner caused it: the owner's one number, decided once under the account lock before anything else.
-  if (purpose === "reply" && others !== null && !(await othersAdmissible(t, config, ownerId, now))) throw new OthersLimit();
+  // Somebody other than the owner caused it: the owner's one number, decided once under the account lock before anything else — and
+  // while only what the owner's other replies for others hold in flight stands in the way, it waits behind them (`othersAdmission`).
+  if (purpose === "reply" && others !== null) {
+    const n = await othersAdmission(t, config, ownerId, runId, now);
+    if (n === "limit") throw new OthersLimit();
+    if (n !== "ok") throw new HeldBack(n, "any");
+  }
   if (resolved.source === "provider") return { chargeTo: null, holdMicro: 0n };
   if (purpose === "memory") {
     // Memory is paid from its own allowance, whatever the model's tier: not the free allowance, not the balance.
@@ -270,7 +276,7 @@ export async function admitRun(
   if ((await t.query("select 1 from usage_records where run_id = $1", [runId])).rowCount !== 0) {
     throw new Error(`admitRun: ${runId} is already settled`);
   }
-  // A reply somebody other than the Agent's owner caused meets the owner's one number (`othersAdmissible`).
+  // A reply somebody other than the Agent's owner caused meets the owner's one number (`othersAdmission`).
   const others: OthersLane | null = run.lane !== "own" && run.agent_id !== null ? run.lane : null;
   const at = typeof now === "function" ? (await lockAccount(t, ownerId), now()) : now;
   if (hook) await hook(at);
