@@ -12,7 +12,7 @@ import { closeAllSockets } from "./helpers/ws.ts";
 /**
  * 用上了 (越用越懂你 T0.3; src/memory/used.ts, review.ts, ops.ts, pipeline.ts): a review of the owner's OWN conversation may say which
  * reply used which newly learned note; a mark is written only when the program proves that reply's run carried the note at that version;
- * one mark a note; never in a group; under "observe" (the default) nobody is sent anything.
+ * one mark a note; never in a group; under "observe" nobody is sent anything (the default is "off").
  */
 const gateway = scriptedGateway();
 const judge = scriptedJudge();
@@ -22,6 +22,7 @@ const learn = () => app.deps.config.memory.learn;
 
 let first = 0;
 beforeEach(async () => {
+  learn().used = "observe"; // the default is "off" until the review bench has run (review B1, 2026-12-09)
   clock.reset();
   first = gateway.calls.length;
   judge.calls.splice(0);

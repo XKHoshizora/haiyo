@@ -1120,7 +1120,7 @@ const memorySchema = z.preprocess(renamedReviewWeight, z.strictObject({
   // Ten minutes: a pair is summarised at most six times an hour, however much is posted. 0: no wait; at most a day.
   summaryMinIntervalMs: z.number().int().min(0).max(86_400_000).default(600_000),
   learn: defaulted({
-    used: z.enum(["off", "observe", "on"]).default("observe"),
+    used: z.enum(["off", "observe", "on"]).default("off"),
     // At most a year: a note is not "just learned" for longer than that.
     freshDays: positive(14, 366),
     digest: z.enum(["off", "testers", "on"]).default("testers"),
