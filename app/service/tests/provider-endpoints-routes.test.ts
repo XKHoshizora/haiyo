@@ -504,6 +504,29 @@ describe("listing and applying a sync (§5): one read per distinct address, carr
     expect(done.json.provider.models[0]).toMatchObject({ name: "o9-pro", via: "openai_responses" });
   });
 
+  it("T5 (parked, night of 12-08): a key saved again while refresh or the list read upstream: what the old key read is listing_stale, and nothing is written", async () => {
+    const owner = await signUp(app, "refk");
+    const p = await mustCreate(owner, { baseUrl: `${root()}/v1`, interfaces: ["openai_chat"] });
+    // While the list is read (with the key as it was), its owner saves the key again in another tab.
+    let rekey = true;
+    stub.answer(async (req, res) => {
+      if (rekey && req.method === "GET" && req.path === "/v1/models") {
+        rekey = false;
+        await api(app, owner, "PATCH", `/api/providers/${p.id}`, { apiKey: KEY });
+      }
+      aggregator(req, res);
+    });
+    expect(await api(app, owner, "POST", `/api/providers/${p.id}/models/refresh`)).toEqual({ status: 409, json: { error: "listing_stale" } });
+    expect((await stored(p.id)).models).toEqual([]);
+    expect((await stored(p.id)).listing_rev).toBe(0);
+    rekey = true;
+    expect(await list(owner, p.id)).toEqual({ status: 409, json: { error: "listing_stale" } });
+    expect((await stored(p.id)).listing_rev).toBe(0);
+    // Read with the key it has: taken.
+    expect((await api(app, owner, "POST", `/api/providers/${p.id}/models/refresh`)).status).toBe(200);
+    expect((await stored(p.id)).listing_rev).toBe(1);
+  });
+
   /** A 200 that is JSON without a list (an empty list, as refresh always read it), and one that is no JSON (a failure). */
   const NO_LIST = { object: "list" };
   const HTML = "<html><body>sign in</body></html>";

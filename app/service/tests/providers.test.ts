@@ -65,6 +65,8 @@ describe("creating and reading providers", () => {
       // Its one interface, following its main address, and where the key may go (design 2026-12-04 §2).
       interfaces: { baseUrl: "https://api.example.com", baseAsTyped: false, endpoints: [{ protocol: "openai_chat", baseUrl: null }] },
       keyOrigins: ["https://api.example.com"],
+      // Which saving of the key this is (a listing read with it is checked against it when it is stored): never the key.
+      keyStamp: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
     const other = await signUp(app, "otto");
     expect(await loadProviderForCall(db, other.id, res.json.id, secret())).toBeNull();
