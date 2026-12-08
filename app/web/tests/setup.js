@@ -29,6 +29,9 @@ afterEach(async () => {
 // The signed-in application is a lazy chunk (src/App.jsx). Tests that render <App> load it up front, so it is
 // ready the moment React asks for it and fake timers never wait on a module being read from disk.
 if (typeof document !== "undefined") await import("../src/AppShell.jsx");
+// The picture loader's script is a chunk of its own too (src/ui/AiImageLoader.jsx `loadImageLoader`, HZD-LAZY): loaded up front the same
+// way. What a card does before it has come is tested on fresh modules in tests/picture-loader-chunk.test.jsx.
+if (typeof document !== "undefined") await (await import("../src/ui/AiImageLoader.jsx")).loadImageLoader();
 
 // An Agent's text turns rich at an animation frame (src/ui/markdownView.jsx `inFrame`). In tests a frame is the next
 // microtask, so a text is rich as soon as its answer has arrived and nothing waits on a clock; the tests of the frames

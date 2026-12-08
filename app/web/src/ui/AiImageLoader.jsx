@@ -23,25 +23,54 @@
 // (`--ail-max-width` none).
 // The component itself keeps its frames to the screen: none while its card is off screen or the tab hidden, none once it has settled, a
 // still cloud under reduced motion (it reads the same media query as the page).
+// Its script is a chunk of its own (HZD-LAZY: about 17 kB gzip out of the signed-in application's first bundle), asked for the first time
+// a drawing's card is made, then kept (`loadImageLoader`). A card made before it has come is its box's empty frame and is built when it
+// comes, told then what the card was told meanwhile (its failure, its picture, how far the vendor said it is); a card gone by then is
+// never built. A chunk that cannot be loaded (a stale tab reloads itself: staleChunk.js) leaves the cards empty, and a picture that
+// arrives is simply shown (its arrival settles at once).
 import React, { useLayoutEffect, useRef } from "react";
-import { AiImageLoader } from "../vendor/hoshizora-design/ai-image-loader.mjs";
 
 /** What the page says where the component would say otherwise (above): only these; the rest is the component's own Chinese. */
 const LABELS = { failed: "没画成" };
 const ALT = "图片";
 
+/** The component's chunk once asked for: a promise that also says how it stands (`status`, and `value`: the component's class). */
+let chunk = null;
+
 /**
- * The loaders by drawing: `{ node, loader, task, owner, done, retry, failed, settled, progress, canRetry }` (`node`: the element the card
- * lives in, moved from box to box; `progress`: the last it was told, -1 for none; `canRetry`: made with the owner's 重新生成).
+ * Starts loading the component's chunk (once) and returns it. A chunk that could not be loaded is not asked for again. `load`: tests.
+ */
+export function loadImageLoader(load = () => import("../vendor/hoshizora-design/ai-image-loader.mjs")) {
+  if (!chunk) {
+    const loading = Object.assign(load(), { status: "pending", value: null });
+    // (Block bodies: a handler that returned `loading` itself would make the handled promise adopt its rejection, unhandled.)
+    loading.then(
+      (module) => {
+        Object.assign(loading, { status: "fulfilled", value: module.AiImageLoader });
+      },
+      () => {
+        Object.assign(loading, { status: "rejected" });
+      },
+    );
+    chunk = loading;
+  }
+  return chunk;
+}
+
+/**
+ * The loaders by drawing: `{ node, loader, task, owner, done, retry, failed, settled, progress, result, gone, canRetry }` (`node`: the
+ * element the card lives in, moved from box to box; `loader`, `task`: null until the chunk has come; `progress`: the last it was told, -1
+ * for none; `result`: the picture it was handed; `gone`: dropped; `canRetry`: made with the owner's 重新生成).
  */
 const held = new Map();
 
-function make(canRetry) {
-  const entry = { node: document.createElement("div"), loader: null, task: null, owner: null, done: null, retry: null, failed: false, settled: false, progress: -1, canRetry };
-  const settle = () => {
-    entry.settled = true;
-    entry.done?.();
-  };
+const settle = (entry) => {
+  entry.settled = true;
+  entry.done?.();
+};
+
+/** The component made for `entry` once its chunk has come, and told what the card was told meanwhile. */
+function build(entry, AiImageLoader) {
   entry.loader = new AiImageLoader(entry.node, {
     showHeader: false,
     showPill: true,
@@ -51,23 +80,68 @@ function make(canRetry) {
     locale: document.documentElement.lang || undefined,
     alt: ALT,
     labels: LABELS,
-    onComplete: settle,
+    onComplete: () => settle(entry),
     // (Its own failure is ours to tell — `failed`; any other is a picture it could not use: the picture is then simply shown.)
     onError: () => {
-      if (!entry.failed) settle();
+      if (!entry.failed) settle(entry);
     },
     // (Given only for the owner: the component then shows its 重新生成 and makes the card a button. Whether a press does anything now is
     // the page's: `retry`.)
-    ...(canRetry ? { onRetry: () => entry.retry?.() } : {}),
+    ...(entry.canRetry ? { onRetry: () => entry.retry?.() } : {}),
   });
   entry.task = entry.loader.start();
+  if (entry.failed) {
+    entry.task.fail();
+    return;
+  }
+  if (entry.progress >= 0) entry.task.setProgress(entry.progress);
+  if (entry.result) entry.task.resolve(entry.result);
+}
+
+/** The chunk could not be loaded: nothing to build; a picture handed over is simply shown. */
+function unbuildable(entry) {
+  entry.settled = true;
+  if (entry.result) entry.done?.();
+}
+
+function make(canRetry) {
+  const entry = {
+    node: document.createElement("div"),
+    loader: null,
+    task: null,
+    owner: null,
+    done: null,
+    retry: null,
+    failed: false,
+    settled: false,
+    progress: -1,
+    result: null,
+    gone: false,
+    canRetry,
+  };
+  const loading = loadImageLoader();
+  if (loading.status === "fulfilled") build(entry, loading.value);
+  else if (loading.status === "rejected") unbuildable(entry);
+  else
+    loading.then(
+      () => !entry.gone && build(entry, loading.value),
+      () => !entry.gone && unbuildable(entry),
+    );
   return entry;
 }
 
 function drop(drawKey, entry) {
-  entry.loader.destroy();
+  entry.gone = true;
+  entry.loader?.destroy();
   entry.node.remove();
   if (held.get(drawKey) === entry) held.delete(drawKey);
+}
+
+/** The picture handed to `entry`'s card: developed by its component — when the chunk comes, if it has not; shown at once if it cannot. */
+function hand(entry, img) {
+  entry.result = img;
+  if (entry.task) entry.task.resolve(img);
+  else if (chunk?.status === "rejected") entry.done?.();
 }
 
 /**
@@ -133,16 +207,18 @@ export function PictureLoader({ drawKey, aspect, result = null, failed = false, 
     const entry = holding.current;
     if (!entry || failed === entry.failed) return;
     entry.failed = failed;
+    // (Not built yet: kept, and told when it is.)
     if (failed) {
-      entry.task.fail();
+      entry.task?.fail();
       return;
     }
     // (Waiting again: a new task of the same card — from its failure into a new wait, the component's retry.)
     entry.progress = -1;
-    entry.task = entry.loader.start();
+    entry.result = null;
+    if (entry.loader) entry.task = entry.loader.start();
   }, [failed, drawKey]);
   useLayoutEffect(() => {
-    if (result) holding.current?.task.resolve(result);
+    if (result && holding.current) hand(holding.current, result);
   }, [result, drawKey]);
   useLayoutEffect(() => {
     const entry = holding.current;
@@ -150,7 +226,7 @@ export function PictureLoader({ drawKey, aspect, result = null, failed = false, 
     const p = Math.min(1, Math.max(0, progress));
     if (p <= entry.progress) return;
     entry.progress = p;
-    entry.task.setProgress(p);
+    entry.task?.setProgress(p);
   }, [progress, drawKey]);
   // (A card whose 重新生成 may not be pressed now shows none, and cannot be reached: the component made it a button.)
   const shut = canRetry && failed && !onRetry;
