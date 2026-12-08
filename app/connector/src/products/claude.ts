@@ -72,12 +72,22 @@ export function writeShimConfig(ctl: string, relayAddress: string, shim: string 
   return file;
 }
 
+/**
+ * SECURITY S4-1: Claude Code expands `@<path>` in a user prompt by itself — the harness reads the file and attaches it, with no tool call,
+ * so neither `--tools ""` nor the init assertion stands in the way. Every `@` the message carries where a path could start — before `/`,
+ * `~`, `.`, `\`, a quote, or a drive letter and `:` — is written as the full-width ＠ (U+FF20), which names no file; an ordinary @handle
+ * (`@代码助手`, `@helper`), an e-mail address and a lone `@` stay exactly as written.
+ */
+const PATH_MENTION = /@(?=["'~./\\]|[A-Za-z]:)/g;
+const unmentioned = (s: string): string => s.replace(PATH_MENTION, "＠");
+
 const partText = (p: RenderedPart): string =>
-  p.type === "text" ? p.text : p.kind === "image" ? `〔图片 ${p.ref}〕` : `〔文件 ${p.ref}：${p.name}〕`;
+  unmentioned(p.type === "text" ? p.text : p.kind === "image" ? `〔图片 ${p.ref}〕` : `〔文件 ${p.ref}：${p.name}〕`);
 
 /**
  * The message a run sends: the plan's history oldest first (the product's own earlier turns marked as its own), then the turns to answer
- * under the heading the system text names (view.ts `ASKED_ONLY`: 「要回答的消息」). Headings only — every word of a turn is the plan's.
+ * under the heading the system text names (view.ts `ASKED_ONLY`: 「要回答的消息」). Headings only — every word of a turn is the plan's,
+ * every path-like `@` in them written ＠ (S4-1, `unmentioned`).
  */
 export function composeMessage(e: Envelope): string {
   const lines: string[] = [];
