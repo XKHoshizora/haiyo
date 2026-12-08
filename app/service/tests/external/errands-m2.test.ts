@@ -165,9 +165,12 @@ const offersIn = (s: Fake) => s.frames.filter((f) => f.type === "run.offer");
 const ticket = (th: Thread) => ({ id: th.run, agentId: th.x, ownerId: th.a.id, conversationId: th.s });
 const standingOfX = { hosted: false, billing: "subscription", billingSeen: "subscription", form: "full", bound: true } as const;
 
-/** X's step as the hub runs it once accepted: its rows written by the offer (`authoriseRows` → `errandAsks`), running on `offerId`, leased. */
+/**
+ * X's step as a run its product holds: running on `offerId`, leased — by rows. (Slice B, the errands page D6: an external X takes ONE
+ * round, so no step of its is asked anything or offered — first case below; these cases keep the step as the TURN whose loss and whose
+ * owner's interjection the engine's rules are about, which is what slice C's multi-round step will run under.)
+ */
 async function running(th: Thread, offerId: string | null = null): Promise<void> {
-  expect(await db.tx((t) => errandAsks(t, th.run, standingOfX))).toBe(true);
   await db.query(
     `update agent_runs set status = 'running', producer = 'external', started_at = now(), accepted_at = now(), lease_until = now() + interval '45 seconds',
             offer_id = coalesce($2::uuid, offer_id), attempt = 1, offers = 1, generation = 1, offered_at = now()
@@ -177,12 +180,21 @@ async function running(th: Thread, offerId: string | null = null): Promise<void>
 }
 
 describe("an external X is a party to a milestone-2 errand: its step offered by the hub and answered", () => {
-  it("X's queued step is asked as its owner's errand when the offer decides it: `owner_errand`, signed by A, on its errand turn — written once", async () => {
+  it("slice B (the errands page D5, D6): X's queued STEP is asked NOTHING when the offer decides it — it would answer Y's words by itself, which its owner's act of starting the errand does not cover; no row is written, on a subscription or on a key", async () => {
     const th = await stepDue();
     expect(await asksOf(th.run)).toEqual([]);
+    // (Before slice B this wrote `owner_errand` at Y's answer's seq — a step launched on the owner's login by the other side's words.)
+    expect(await db.tx((t) => errandAsks(t, th.run, standingOfX))).toBe(false);
+    expect(await db.tx((t) => errandAsks(t, th.run, { ...standingOfX, billing: "key", billingSeen: "key" }))).toBe(false);
+    expect(await asksOf(th.run)).toEqual([]);
+    void th.answered;
+  });
+
+  it("X's FINAL report is asked as its owner's errand when the offer decides it: `owner_errand`, signed by A, on its errand turn — written once", async () => {
+    const th = await stepDue();
+    await db.query("update agent_runs set errand_step = 'report', errand_report = 'final', errand_turn = null where id = $1", [th.run]);
     expect(await db.tx((t) => errandAsks(t, th.run, standingOfX))).toBe(true);
-    // (What the step answers: Y's answer, the last message its turn covers.)
-    expect(await asksOf(th.run)).toEqual([{ seq: th.answered, kind: "owner_errand", by: th.a.id, errand: th.errand.id, step: "step" }]);
+    expect(await asksOf(th.run)).toEqual([{ seq: th.answered, kind: "owner_errand", by: th.a.id, errand: th.errand.id, step: "report" }]);
     // Decided once: the rows stand as written, never written again.
     expect(await db.tx((t) => errandAsks(t, th.run, standingOfX))).toBe(false);
     expect(await asksOf(th.run)).toHaveLength(1);
