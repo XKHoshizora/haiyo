@@ -283,6 +283,9 @@ describe("the picture's original, as the vendor made it", () => {
     expect(link.getAttribute("href")).toBe(`/api/pictures/${idOf(1)}/original`);
     expect(link.getAttribute("download")).toBe("图片原图.png");
     expect(link.getAttribute("title")).toBe("下载原图");
+    // The picture's name (always 图片.webp) names the dialog and is not shown.
+    expect(document.querySelector(".viewer .viewer-name")).toBeNull();
+    expect(document.querySelector(".viewer .viewer-meta .sr-only").textContent).toBe("图片.webp");
     fireEvent.keyDown(document.querySelector(".viewer"), { key: "ArrowRight" });
     await flush();
     expect(within(document.querySelector(".viewer")).queryByRole("link", { name: /^下载原图/ })).toBeNull();

@@ -49,7 +49,7 @@ export function viewerImages(messages) {
     // (with the vendor's original, when one is kept: 下载原图).
     if (m.kind === "text" && m.picture?.url) {
       const original = m.picture.original ? { original: m.picture.original } : {};
-      return [{ id: m.id, kind: "image", from: m.from, at: m.at, atTitle: m.atTitle, createdAt: m.createdAt, src: m.picture.url, text: m.picture.name, ...original }];
+      return [{ id: m.id, kind: "image", from: m.from, at: m.at, atTitle: m.atTitle, createdAt: m.createdAt, src: m.picture.url, text: m.picture.name, unnamed: true, ...original }];
     }
     if (m.kind !== "album") return [];
     return m.attachments
@@ -273,7 +273,8 @@ function Viewer({ images, index, opener, openedId, onShow, onClose, single = fal
               {msg.at}
             </time>
           )}
-          <span id={nameId} className="viewer-name">
+          {/* An Agent's picture is always 图片.webp: its name says nothing, so it is only the dialog's name, not shown (owner, 2026-12-08). */}
+          <span id={nameId} className={msg.unnamed ? "sr-only" : "viewer-name"}>
             {msg.text}
           </span>
         </div>
