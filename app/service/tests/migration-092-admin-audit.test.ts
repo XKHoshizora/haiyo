@@ -36,8 +36,7 @@ describe("092: the audit and the operations", () => {
     expect(await cols("admin_operations")).toEqual(["id", "operator_id", "command", "target", "input_hash", "created_at", "audit_id", "receipt"]);
     expect(await cols("security_log")).toEqual(["id", "at", "event", "code", "operator_id", "audit_id", "ip", "browser"]);
     expect(await cols("admin_checkpoints")).toEqual(["day", "row_count", "hash", "made_at"]);
-    // The ledger is not this migration's (B1): no audit id, no reversal.
-    expect((await db.query("select column_name from information_schema.columns where table_name = 'balance_ledger' and column_name in ('audit_id', 'reverses_id')")).rowCount).toBe(0);
+    // The ledger's audit id and reversal are not this migration's: 116's (tests/migration-116-admin-ledger.test.ts).
     const removes = DOWN_REMOVES[NAME] ?? "";
     expect(removes).toMatch(/admin_audit/);
     expect(removes).toMatch(/REFUSES/);

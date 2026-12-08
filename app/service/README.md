@@ -47,6 +47,7 @@ npm run models:list                                 # the site models: id, label
 npm run demo:seed -- --email <address> [--handle <h>] [--name <text>]   # the App Review account, made or put back; asks for its password (Demo account, below)
 npx tsx src/cli.ts operator:bootstrap --email <address> [--name <text>]   # the back office's first owner, once (only when no operator exists); mails a setup link (Back office, below)
 npx tsx src/cli.ts operator:recover --email <the owner's address>        # the sole owner who lost password, phone and backup codes: sessions end, factors and password void, a new setup link
+npx tsx src/cli.ts ceiling:set --role <role> --points <n> | --none        # the most points that back-office role may issue in a UTC day, from today on (--none: it cannot grant); audited (Back office, The ceiling)
 npm run catalog:update [-- <models.json> <api.json>] # downloads models.dev (or reads saved copies) into src/providers/model-catalog.json; commit it (CI does it daily once its trigger is on master: Model providers, The daily catalogue update)
 ```
 
@@ -63,7 +64,7 @@ npm run inbox:list:prod -- [--to <email>]
 npm run attachments:sweep:prod -- [--older-than <min>]
 npm run credits:grant:prod -- --handle <h> --points <n> [--note <text>]   # likewise credits:show:prod, tier:set:prod, models:list:prod
 npm run demo:seed:prod -- --email <address>      # asks for the password, not shown (Demo account, below)
-node dist/cli.js operator:bootstrap --email <address>   # likewise operator:recover (Back office); maintenance, with the database owner credential
+node dist/cli.js operator:bootstrap --email <address>   # likewise operator:recover and ceiling:set (Back office); maintenance, with the database owner credential
 ```
 
 Deploy `dist/`, `migrations/`, `package.json` and `package-lock.json` together: the build looks for
@@ -389,14 +390,19 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | --- | --- |
 | `POST /api/admin/auth/sign-in/email` `{email, password}` | Without an authenticator: an **enrolment-only** session. With one: `{twoFactorRedirect: true}` and a challenge cookie, no session |
 | `POST /api/admin/auth/two-factor/enable` `{password}` | Enrolment-only session only: `{totpURI, backupCodes}` — the 10 codes are shown this once, to be kept offline |
-| `POST /api/admin/auth/two-factor/verify-totp` `{code, operationId?}` | Finishes enrolment (the session is replaced, keeping its original login), or answers the sign-in's challenge with a new session; `operationId` binds this proof to one command (below) |
+| `POST /api/admin/auth/two-factor/verify-totp` `{code, proof?}` | Finishes enrolment (the session is replaced, keeping its original login), or answers the sign-in's challenge with a new session; `proof` `{operationId, command, input, reasonCategory, caseRef?}` binds this proof to that one command as it will be sent (below) |
 | `POST /api/admin/auth/two-factor/verify-backup-code` `{code}` | Lost phone: password + one backup code give an enrolment-only session and end every other session of the operator. The login still asks everyone for a code, so only this session can enrol the new authenticator; the old one and the other codes are void from that enrolment's start (`two-factor/enable`). Left unfinished, nothing has changed |
 | `POST /api/admin/auth/reset-password` `{token, newPassword}` | Uses a setup link (one hour, once): sets the password, ends every session, voids the authenticator and codes, and mails a notice |
 | `POST /api/admin/auth/sign-out` | Ends the session |
 | `GET /api/admin/session` | Any operator session, enrolment-only included: `{operatorId, name, role, enrolmentOnly, loginEndsAt, idleEndsAt}` |
 | `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
-| `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error}` |
-| `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below) |
+| `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
+| `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
+| `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle}]}`; audited with its count only |
+| `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
+| `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
+| `GET /api/admin/people/:id/usage` | `people.read`: 用量, the last 30 accounting days → `{since, days}` |
+| `GET /api/admin/people/:id/audit` `?before&limit` | `audit.read`: 操作记录, the audit rows naming the person, newest first, by pages → `{rows, next}` |
 
 `tests/admin-host.test.ts` keeps this table equal to what the app serves with `ADMIN_ORIGIN` set.
 
@@ -412,7 +418,10 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 - **Three clocks per session**, on the database's clock (`src/admin/sessions.ts`): the original login ends it after 12
   hours (kept across every replacement); 30 minutes without deliberate activity end it — a request with the header
   `x-admin-background` (the admin app's own refreshes) does not count; the last factor proof: a dangerous command needs a
-  password + code sign-in made for its operation id within 5 minutes, used once (`consumeProof`, for the dispatcher, A3).
+  password + code sign-in made for it within 5 minutes, used once (`consumeProof`, for the dispatcher, A3). A proof is
+  for ONE command as asked: its operation id and the SHA-256 of the command's name, input, reason and case as the
+  request carries them (`proofHash`, canonical JSON; migration 115's `proof_hash`). The same operation id with another
+  amount, person, reason or command finds no proof — also after a refusal rolled the operation's binding back.
   A proof is a fresh sign-in inside the dialog: it replaces the session and voids the old one.
 - **Recovery**: lost phone, above. The sole owner who lost everything: `operator:recover --email`, with the database owner
   credential — every session ends, the authenticator, backup codes and password are void, a new setup link and a notice
@@ -429,7 +438,8 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 of the registry `COMMANDS`, declared once: its one permission, a strict zod schema of its input (unknown fields refused), its
 danger (`normal`, `money`, `stops-someone`), the reason categories it takes, its target, its audit field list and
 `run(t, ctx, input)` on the dispatcher's transaction. Today: `invite.create` `{uses?, ttlHours?}` and `invite.revoke`
-`{prefix}` (permission `invites.manage`, `normal`; ordinary invites only). The admin app and the CLI both send
+`{prefix}` (permission `invites.manage`, `normal`; ordinary invites only); the money commands and the personal-account link
+(below). The admin app and the CLI both send
 `POST /api/admin/commands/<name>` with `{operationId (a UUID made when the dialog first submits, kept until a receipt is
 shown), input, reasonCategory (trial | compensation | test | other), caseRef? ([A-Za-z0-9-]{1,32})}`; the actor and role
 come from the session, never from the request.
@@ -458,15 +468,57 @@ come from the session, never from the request.
   hashes (`mail_outbox`, kind `admin_checkpoint`; a day without rows is mailed too), with the day's reconciliation. The
   checkpoint waits for every transaction that has written an audit row and not yet committed (one advisory lock, shared by
   writers and taken before a row's time is), so no row of a closed day commits behind it.
-- **Reconciliation** (with each checkpoint, and `GET /api/admin/reconciliation`): audit money events naming a ledger
-  entry that does not exist, accounts whose balance differs from their ledger, audit rows whose hash does not recompute,
-  receipts without their `ok` audit row. Manual ledger entries without an audit id are checked once the ledger has
-  `audit_id` (the money commands, B1): until then that finding is `null`.
+- **Reconciliation** (with each checkpoint, and `GET /api/admin/reconciliation`): manual ledger entries (grant, adjust,
+  reverse) after the cut-over (migration 116) that no `ok` audit row names (`ledgerWithoutAudit`: one made outside the
+  dispatcher — the old CLI's `credits:grant` until C1 — is listed), audit money events naming a ledger entry that does not
+  exist, accounts whose balance differs from their ledger, audit rows whose hash does not recompute, receipts without
+  their `ok` audit row.
 - **`security_log`**: each sign-in failure and command attempt with its code, the address and a coarse browser family
   (`chrome`, `edge`, `firefox`, `safari`, `cli`, `other`, `none`), kept 30 days (the sweep). Never an e-mail.
 - **The CLI** (`invite:create`, `invite:revoke`): signs in to `ADMIN_ORIGIN` as a named operator — e-mail, password and
   code typed and never echoed (read from stdin when it is not a terminal) — sends the command, and signs out; it needs no
   database credential. It speaks https only (plain http to this machine alone) and follows no redirect. The rest of the CLI moves in C1.
+
+**Money** (task B1, `src/admin/commands/accounts.ts`, `ceilings.ts`, `copy.ts`; `src/accounts/store.ts` `applyManualLedger`).
+Points move only through the ledger; a manual entry names the audit row of the command that made it (`audit_id`, its id
+taken before the row is written) and carries no note. Every money command is `money` (a proof for exactly it), needs the
+operator's confirmed personal-account link, and takes `{principalId, …}` of a person (an Agent: 409 `not_a_person`).
+- `account.grant` `{principalId, points}` (`points.grant`): `points` a decimal above 0 with at most 6 decimals (else 400
+  `invalid_points`); never to the operator's own linked account (403 `own_account`); charged to the role's ceiling of the
+  UTC day (409 `over_ceiling` `{left}`). The receipt's `result`: `{principalId, handle, points, balance, ledgerId, day,
+  message}` — `message` is §3's 「已发放 500 点 · @mika 现在有 1012 点 · 操作号 7f3a…」. Audit fields `{ledgerId,
+  amountMicro, balanceBeforeMicro, balanceAfterMicro, day}`.
+- `account.takeBack` `{principalId, points}` (`points.takeBack`): under the account's lock, refused beyond the
+  **unreserved** balance — the balance less what running replies and open pictures are promised of it (the pool's room for
+  a balance-only promise): 409 `over_unreserved` `{n}`. An `adjust` entry, negative.
+- `account.reverse` `{principalId, entryId}` (`points.reverse`, 撤销这笔): once per grant or take-back of the back office
+  (an audit id), for the same person (else 404 `not_found`; usage, an unaudited or a reversal entry: 409
+  `not_reversible`; again: 409 `already_reversed`). A grant's reversal takes back what is left of it within the unreserved
+  balance (the receipt names what stayed; nothing left — used or held by a running reply: 409 `grant_spent`); a take-back's gives it back whole, charged
+  to the ceiling. One `reverse` entry naming the reversed one (unique).
+- **The ceiling** (`role_day_ceilings`): one row per role and UTC day; every points-adding manual entry is charged to it in
+  the command's transaction; a reversal of a grant or a role change never refills it. Its number is set by maintenance
+  (`ceiling:set --role <role> --points <n> | --none` with the database owner credential, calling `setCeiling`, one audit row
+  `ceiling.set` printed as its witness: no role sets its own, §2d) and holds from that day on; none means the role cannot grant.
+- **The personal-account link**: `operator.linkAccount` `{principalId}` mails a one-time link (one hour, kind
+  `operator_setup`) to that person's verified address (`no_verified_address`, `already_linked`, `link_mail_not_queued`);
+  `operator.confirmLink` `{token}` — sent by the admin app's page at `/link-account?token=` in the operator's signed-in
+  browser — confirms it for that operator only (`link_invalid`). Without a confirmed link a money command is 403
+  `link_required`. Both `points.grant`, `normal`.
+- A refusal's answer is `{error, message?, …values}`: `message` is the sentence to show (§3's exact strings and the
+  others in `src/admin/copy.ts`); the audit row keeps the code alone.
+- Lock order, every command the same: the person's account, then the role's ceiling row (settlement takes the run row, then
+  the account, never the ceiling).
+
+**Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
+a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two
+slots (a third at once: 429 `rate_limited`): the pool keeps 8 connections for people. A lookup writes one audit row
+(`person.lookup`) with its count only; opening a person page one (`person.view`) with the person's id; a refusal of
+either a row with its code. The summary: `{id, handle, displayName, email, emailVerified, joinedAt, invite (hash prefix),
+tier, agents, balance, unreserved, held, free: {used, allowance}, ownAccount, grantLeft}` — the e-mail and the display
+name appear here alone. 点数流水's rows: `{id, at, points, reason, reasonCategory, caseRef, operator, reverses,
+reversedBy, reversible}`. 用量's days: `{day, runs, failed, free, balance, forgiven, memory}`. 操作记录's rows: `{id,
+at, command, outcome, operator, reasonCategory, caseRef, fields}`.
 
 ## Deployment
 
@@ -787,6 +839,19 @@ and the checkpoint mails first, then force it with `PGOPTIONS='-c app.admin_audi
 checkpoint, receipt and security-log row is then gone for good:
 `node dist/cli.js migrate:down --name 092_admin_audit --i-understand-this-deletes-data --in-production`. It must be undone
 before 091.
+
+**Migration 115 (the back office's money: `115_admin_money.sql`).** It adds `operator_sessions.proof_hash`: a factor proof
+names the one command it is for (whole with `proof_operation_id`, or both absent; a proof pending at the deploy is
+forgotten and made again). Its Down drops the column — proofs not yet used are forgotten; no person's row changes
+(`tests/migration-115-admin-money.test.ts`). It must be undone before 114.
+
+**Migration 116 (the back office's ledger: `116_admin_ledger.sql`).** The ledger's part of the design's "migration N+1":
+`balance_ledger.audit_id` (a manual entry's audit row; no foreign key — the reconciliation checks the pair) and `reverses_id` (unique: 撤销这笔 once), the
+reason `reverse`; `admin_ledger_cutover` (the last entry before it: where the reconciliation starts looking);
+`operator_link_requests` (pending personal-account links); and a GIN index on `admin_audit.target_ids` (the person page's
+操作记录). Its Down turns every reversal entry into an `adjust` of the same amount — no balance changes; which entry it
+reversed stays in its audit row — and drops the rest (`tests/migration-116-admin-ledger.test.ts`). It must be undone
+before 115.
 
 **Migration 097 (a person card has one life: `097_person_card_one_life.sql`; docs/design/2026-12-08-person-card-one-life.md
 §8).** It comes after 093–096 of the lanes that merge before it. **Deploy it with the instance and its workers stopped**: it
@@ -1186,7 +1251,8 @@ free-plus-balance figure (`via.points`, Wire shapes).
   the client shows each as its own line 联网搜索. Largest first.
 - `recentDebt` (present only when one is above 0; wallet v3, review M7): what of the same days took the balance down
   beyond what was reserved for it — `overruns`, what paid replies used past what was reserved for them (each its own
-  debt, `usage_records.debt_micro`), and `adjustments`, what the operator took back — so a minus on the balance can be
+  debt, `usage_records.debt_micro`), and `adjustments`, what the operator took back (a take-back, or 撤销这笔 of a grant: ledger reasons `adjust` and
+  `reverse`, below 0) — so a minus on the balance can be
   explained, also one a free-tier reply's charge landed on (Metering, The pool). A deploy's overlap, the third cause,
   leaves no mark of its own. The client does not show it yet.
 - Limit: 60 per minute.

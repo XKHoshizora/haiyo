@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import type { Tx } from "../db.ts";
-import { canonical } from "./audit.ts";
+import { CASE_REF, REASON_CATEGORIES, canonical } from "./audit.ts";
 
 /**
  * Operation ids and receipts (docs/design/2026-12-07-admin-foundation.md §2g), table `admin_operations` (migration 092). The admin app
@@ -25,6 +26,27 @@ export interface Binding {
 export function inputHash(input: unknown, reasonCategory: string, caseRef: string | null): string {
   return createHash("sha256").update(canonical({ input, reasonCategory, caseRef }), "utf8").digest("hex");
 }
+
+/**
+ * What a factor proof is for (§2d "a proof made for that operation"): the hash of the command's name and of its input, reason category and
+ * case reference exactly as the request carries them (canonical JSON: key order is not meaning). The dialog names them at its proof
+ * (`PROOF_FOR`, beside the code) and sends the same in the command; the dispatcher spends the proof only for the operation id AND this
+ * hash (src/admin/sessions.ts `consumeProof`). So a proof made for "500 points to @mika" pays that and nothing else — not another amount,
+ * person, reason or command under the same operation id, not even after a refusal rolled the operation's binding back.
+ */
+export function proofHash(command: string, input: unknown, reasonCategory: string, caseRef: string | null): string {
+  return createHash("sha256").update(canonical({ command, input, reasonCategory, caseRef }), "utf8").digest("hex");
+}
+
+/** A proof's binding as the dialog sends it at `verify-totp`: the command request it is for, whole (its envelope and the command's name). */
+export const PROOF_FOR = z.strictObject({
+  operationId: z.uuid(),
+  command: z.string().regex(/^[a-z][A-Za-z]*(\.[a-z][A-Za-z]*)+$/).max(64),
+  input: z.record(z.string(), z.unknown()),
+  reasonCategory: z.enum(REASON_CATEGORIES),
+  caseRef: z.string().regex(CASE_REF).optional(),
+});
+export type ProofFor = z.infer<typeof PROOF_FOR>;
 
 export interface Receipt {
   operationId: string;

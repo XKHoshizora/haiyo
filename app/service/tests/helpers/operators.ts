@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { expect } from "vitest";
 import { bootstrapOwner } from "../../src/admin/operators.ts";
@@ -64,12 +65,21 @@ async function setupToken(db: Pick<Db, "query">, email: string): Promise<string>
   return new URL(link).searchParams.get("token")!;
 }
 
+/** What a proof is made for (the dialog's command, as it will send it): the operation id, the command, its input, reason and case. */
+export interface ProofFor {
+  operationId: string;
+  command: string;
+  input: Record<string, unknown>;
+  reasonCategory: string;
+  caseRef?: string;
+}
+
 export interface Owner {
   operatorId: string;
   b: Browser;
   uri: string;
-  /** A new password + code sign-in in `b`, bound to `operationId` when given (the dialog's proof for a dangerous command). */
-  prove(operationId?: string): Promise<Answer>;
+  /** A new password + code sign-in in `b`, bound to one command when given (the dialog's proof for a dangerous command). */
+  prove(proof?: ProofFor): Promise<Answer>;
 }
 
 /** Bootstrap, setup link, password, enrolment: a fully enrolled owner, signed in. */
@@ -82,12 +92,33 @@ export async function enrolledOwner(app: FastifyInstance, db: Pick<Db, "query">,
   expect(enabled.status).toBe(200);
   const uri: string = enabled.json.totpURI;
   expect((await b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(uri) })).status).toBe(200);
-  const prove = async (operationId?: string) => {
+  const prove = async (proof?: ProofFor) => {
     const first = await b.call("POST", "/api/admin/auth/sign-in/email", { email: OWNER_EMAIL, password: OWNER_PASSWORD });
     expect(first.json).toMatchObject({ twoFactorRedirect: true });
-    return b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(uri), ...(operationId ? { operationId } : {}) });
+    return b.call("POST", "/api/admin/auth/two-factor/verify-totp", { code: totpCode(uri), ...(proof ? { proof } : {}) });
   };
   return { operatorId, b, uri, prove };
+}
+
+/** A person of the people's site, for the back office's tests: a verified login, a principal and an account. */
+export interface Person {
+  id: string;
+  handle: string;
+  email: string;
+}
+
+/**
+ * Makes a person directly in the database (with `ADMIN_ORIGIN` set this app answers the people's routes on the user host only, and the
+ * back office needs nothing of a person but these rows): `name` lower-cased is the handle and the address's local part.
+ */
+export async function makePerson(db: Pick<Db, "query">, name: string): Promise<Person> {
+  const handle = name.toLowerCase().replace(/[^a-z0-9_]/g, "_").slice(0, 24);
+  const email = `${handle}@example.test`;
+  const login = `login-${randomUUID()}`;
+  await db.query(`insert into public."user" (id, name, email, "emailVerified", "createdAt", "updatedAt") values ($1, $2, $3, true, now(), now())`, [login, name, email]);
+  const id = (await db.query<{ id: string }>("insert into principals (kind, handle, display_name, auth_user_id) values ('human', $1, $2, $3) returning id", [handle, name, login])).rows[0]!.id;
+  await db.query("insert into accounts (principal_id) values ($1)", [id]);
+  return { id, handle, email };
 }
 
 /** Empties the operators' tables (the harness's clean-up does not reach the schema operator_auth). */
