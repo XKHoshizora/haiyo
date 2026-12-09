@@ -224,6 +224,19 @@ export class ExternalHub implements HubControl {
     return false;
   }
 
+  /**
+   * An external Agent made on a connection (contracts.ts `HubControl.adopt`, after its creation committed): its live socket here serves it
+   * now — `online(agentId)` — as its `ready` would have listed it. Nothing without a socket of the connection here (the next `ready` lists
+   * it), nor for an Agent detached from that socket.
+   */
+  adopt(connectionId: string, agentId: string): void {
+    const s = this.sessions.get(connectionId);
+    if (!s || this.detached.get(s)?.has(agentId)) return;
+    const ids = this.agents.get(s) ?? new Set<string>();
+    ids.add(agentId);
+    this.agents.set(s, ids);
+  }
+
   /** An authenticated socket: the connection's socket now; an earlier one of the same key is closed (4409). */
   attach(s: Session): void {
     const before = this.sessions.get(s.connectionId);
@@ -261,7 +274,9 @@ export class ExternalHub implements HubControl {
     );
     const gone = this.detached.get(s);
     const live = rows.filter((r) => !gone?.has(r.agent_id));
-    if (this.sessions.get(s.connectionId) === s) this.agents.set(s, new Set(live.map((r) => r.agent_id)));
+    // Kept with them: an Agent `adopt`ed while this read was under way (made after it, so not in its rows) — `ready` comes once per socket,
+    // so whatever the set already holds was adopted on THIS socket; one detached since was taken out of it by `revoke`.
+    if (this.sessions.get(s.connectionId) === s) this.agents.set(s, new Set([...(this.agents.get(s) ?? []), ...live.map((r) => r.agent_id)]));
     s.send({ type: "ready", socketSeq: s.socketSeq, agents: live.map((r) => ({ agentId: r.agent_id, product: r.product })) });
     await this.deps.db.query(
       `update agent_runs r set offers = 0
