@@ -129,7 +129,8 @@ describe("the numbers the model is shown", () => {
     const offered = textsOf(gateway.calls.at(-1)!);
     // Numbered in the order the context shows them: the oldest first.
     expect(offered).toContain("[文件 〔f1〕：notes.txt]\n第一行笔记");
-    expect(offered).toContain("[图片 〔f2〕：photo.png]");
+    // (A picture of the turn being answered says so: lane picpick, 2026-12-09 — runtime/context.ts `attachmentLabel`.)
+    expect(offered).toContain("[这次发来的图片 〔f2〕：photo.png]");
 
     await say(owner, own, "再看看");
     gateway.reply("好。");
@@ -154,8 +155,12 @@ describe("the numbers the model is shown", () => {
     expect(await toolWorker().runOnce()).toBe(true);
     const after = gateway.calls.at(-1)!.messages;
     expect(textsOf(gateway.calls.at(-1)!)).toContain("[文件 〔f3〕：later.txt]\n后来的");
-    // Every message the first run was shown is shown to the second one the same, in the same place.
-    expect(after.slice(0, before.length)).toEqual(before);
+    // Every message the first run was shown is shown to the second one the same, in the same place: the same numbers, the same parts —
+    // but the one word that said a picture was of the turn THEN being answered (lane picpick, 2026-12-09: moved on purpose; the
+    // prefix a provider caches now ends before that picture's label, not after the turn).
+    const older = (messages: typeof before) => JSON.parse(JSON.stringify(messages).replaceAll("[这次发来的图片 〔", "[图片 〔"));
+    expect(JSON.stringify(before)).toContain("[这次发来的图片 〔f2〕：photo.png]");
+    expect(JSON.parse(JSON.stringify(after.slice(0, before.length)))).toEqual(older(before));
   });
 });
 

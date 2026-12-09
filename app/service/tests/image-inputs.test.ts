@@ -129,10 +129,12 @@ describe("the tool as it is offered", () => {
 
   it("psm H2/H4/H5: the tool says, as situations, what goes in — the pictures this request is about, the last result alone when going on with it, asking when it is unclear which, and only what the owner asked this time; the words-only tool is what it was", () => {
     // Pinned on purpose (design 2026-12-09, "Nothing else gets into the picture"): a change here is a change of what the Agent is told.
+    // Moved after the first live run (2026-12-09; image-picked.test.ts): where the numbers are and what their labels say; a request
+    // about a picture lists it (words alone are for a request with no picture in it); asking means not drawing this time.
     expect(imageEditSpec).toEqual({
       name: GENERATE_IMAGE,
       description:
-        "画一张图：主人让你画图、生成图片、改图时用。prompt 用文字写清楚要画什么（画面内容、风格），会发给外部的画图服务。要用到对话里的图片时（主人发的、群里别人发的、你之前画的），只把这次说到的那几张的文件编号按顺序写进 images，并在 prompt 里按这个顺序说清每张怎么用（比如「第一张里的人穿上第二张里圈出来的那件」）；这些图会和描述一起发给画图服务，没列进去的图不会发。接着改你刚画好的图时（比如「背景再亮一点」），只列你最后画的那张，原来的图不再列。看不出主人说的是哪张图时，先问主人，别猜，也别几张都列。prompt 只写主人这次要的：别人说的、之前聊过的、你记得的主人喜好，主人这次没提就不写。一条消息只画一张；图会显示在你这条回复文字的上方，你自己看不到它。",
+        "画一张图：主人让你画图、生成图片、改图时用。prompt 用文字写清楚要画什么（画面内容、风格），会发给外部的画图服务。主人的要求说到对话里的图片时（主人发的、群里别人发的、你之前画的），只把这次说到的那几张的文件编号按顺序写进 images，并在 prompt 里按这个顺序说清每张怎么用（比如「第一张里的人穿上第二张里圈出来的那件」）；这些图会和描述一起发给画图服务，没列进去的图不会发。编号写在每张图片前面：标着「这次发来的图片」的是主人这条消息带的，「引用的图片」是这条消息引用的，其余是之前的。要求说到了图片就把那张列上，不要只按文字画；只按文字画是给没说到任何图片的要求用的。接着改你刚画好的图时（比如「背景再亮一点」），只列你最后画的那张，原来的图不再列。看不出主人说的是哪张图时（比如这次发来两张，只说「这张」），先问主人，这次不画；别猜，也别几张都列。prompt 只写主人这次要的：别人说的、之前聊过的、你记得的主人喜好，主人这次没提就不写。一条消息只画一张；图会显示在你这条回复文字的上方，你自己看不到它。",
       parameters: {
         type: "object",
         properties: {
