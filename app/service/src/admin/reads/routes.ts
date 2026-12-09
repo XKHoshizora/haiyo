@@ -109,10 +109,12 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     return read(s, (t) => personAudit(t, id, { before: req.query.before === undefined ? null : String(req.query.before), limit: req.query.limit ?? DEFAULT_LIMIT }));
   });
 
-  // 外部服务 (docs/design/2026-12-09-admin-external-services.md): the outside services the configuration names — what each key is for,
-  // the name it goes by, and where it comes from now (the back office, the deployment variable, nowhere, or a stored value that cannot
-  // be opened), with the last four characters and the time of a stored one. NEVER a key. `site.secrets` (the owner's); the table is
-  // read again first, so the page shows what is stored now; no audit row (names of settings, nothing of a person).
+  // 外部服务 (docs/design/2026-12-09-admin-external-services.md, revision 3): one row per USE the configuration makes of an outside key
+  // — its slot, what it is for and which of that purpose's it is, where its key comes from now (the back office, the deployment
+  // variable, nowhere, or a stored value that cannot be opened), the last four characters and the time of a stored one, and — while
+  // its key is a deployment variable's — the other slots that now read that same variable (`sharedWith`: an explanation; a key stored
+  // on this use ends it). NEVER a key, and no variable's name. `site.secrets` (the owner's); the table is read again first, so the
+  // page shows what is stored now; no audit row (settings, nothing of a person).
   typed.get(
     "/api/admin/secrets",
     {
@@ -124,11 +126,13 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
           200: z.object({
             secrets: z.array(
               z.object({
+                slot: z.string(),
                 purpose: z.enum(SITE_KEY_PURPOSES),
-                name: z.string(),
+                ordinal: z.number().int(),
                 source: z.enum(["table", "variable", "none", "unreadable"]),
                 last4: z.string().nullable(),
                 updatedAt: z.string().nullable(),
+                sharedWith: z.array(z.string()),
               }),
             ),
           }),
@@ -140,7 +144,7 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
       const keys = app.deps.siteKeys;
       await withSlot(slots, s.operatorId, () => keys.reload());
       void reply.header("cache-control", "no-store");
-      return { secrets: keys.uses().map((u) => ({ purpose: u.purpose, name: u.name, ...keys.siteKeyState(u.name) })) };
+      return { secrets: keys.uses().map((u) => ({ slot: u.slot, purpose: u.purpose, ordinal: u.ordinal, ...keys.siteKeyState(u.slot), sharedWith: keys.sharedWith(u.slot) })) };
     },
   );
 

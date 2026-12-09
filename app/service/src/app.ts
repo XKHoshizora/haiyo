@@ -164,7 +164,7 @@ export interface Deps {
   imageEditEngine: ImageEngine | null;
   pictures: Pictures | null;
   /**
-   * The site's keys for outside services (src/site-keys.ts): the back office's table, else the deployment variable of the name. The
+   * The site's keys for outside services (src/site-keys.ts): for each use, the back office's key for it, else its deployment variable. The
    * same lookup is on the configuration (`config.siteKeys`), where the readers of a key find it; here for the back office's commands
    * and page, and for a test to have the table read again after its clean-up (`reload()`).
    */
@@ -427,7 +427,7 @@ export function webEngineOf(
     );
     return null;
   }
-  const apiKey = (): string | null => siteKey(config, web.apiKeyEnv);
+  const apiKey = (): string | null => siteKey(config, "web_search");
   if (keyNow(apiKey) === null) {
     log.warn({ metric: "web_search_off", apiKeyEnv: web.apiKeyEnv }, "web search: TOOLS.web.enabled is on but its key variable is not set; it is not offered");
     if (opts.keyless !== true) return null;
@@ -451,7 +451,7 @@ export function imageEditEngineOf(
   if (notReady(config.images) !== null) return null;
   const edit = editOf(config.images);
   if (edit === null) return null;
-  const apiKey = (): string | null => siteKey(config, edit.apiKeyEnv);
+  const apiKey = (): string | null => siteKey(config, "image_edit");
   if (keyNow(apiKey) === null) {
     log.warn({ metric: "images_edit_off", missing: "key", apiKeyEnv: edit.apiKeyEnv }, "pictures: IMAGES.edit names an engine but its key variable is not set; generate_image is offered without pictures");
     if (opts.keyless !== true) return null;
@@ -486,7 +486,7 @@ export function imageEngineOf(
   const { model } = config.images;
   if (model.baseUrl === null || model.apiKeyEnv === null) return null; // (`notReady` said so above.)
   const name = model.apiKeyEnv;
-  const apiKey = (): string | null => siteKey(config, name);
+  const apiKey = (): string | null => siteKey(config, "image");
   if (keyNow(apiKey) === null) {
     log.warn({ metric: "images_off", missing: "key", apiKeyEnv: name }, "pictures: IMAGES.enabled is on but its key variable is not set; no reply is offered the tool");
     if (opts.keyless !== true) return null;
@@ -669,8 +669,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // A site model's or the judgement model's key that is nowhere — not in the back office, not in its variable — no longer stops the
   // start (config.ts `checkKeyVariable`): said once here, by its name; such a model is not there to call until a key is set.
   for (const use of siteKeys.uses()) {
-    if ((use.purpose === "chat_models" || use.purpose === "judge") && siteKeys.siteKey(use.name) === null) {
-      app.log.warn({ metric: "site_key_missing", purpose: use.purpose, apiKeyEnv: use.name }, "an outside service's key is not set (neither in the back office nor in its variable); what needs it is unavailable until it is");
+    if ((use.purpose === "chat_models" || use.purpose === "judge") && siteKeys.siteKey(use.slot) === null) {
+      app.log.warn({ metric: "site_key_missing", purpose: use.purpose, slot: use.slot, apiKeyEnv: use.variable }, "an outside service's key is not set (neither in the back office nor in its variable); what needs it is unavailable until it is");
     }
   }
   // The web search's engine, unless a test gave one: only with the site switch on and its key there (else one line says so). The
@@ -678,17 +678,16 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // (`liveDep`): a key set in the back office offers the search from the next reply on, one cleared takes it away, with no restart.
   if (overrides.webEngine === undefined) {
     const engine = webEngineOf(config, app.log, { keyless: true });
-    const name = config.tools.web.apiKeyEnv;
-    liveDep(deps, "webEngine", () => (engine !== null && siteKeys.siteKey(name) !== null ? engine : null));
+    liveDep(deps, "webEngine", () => (engine !== null && siteKeys.siteKey("web_search") !== null ? engine : null));
   }
   // Pictures in chat: the image engine, unless a test gave one, and the pipeline — only with the site switch on, one picture priced
   // and its key there (else one line says what is missing). Live in the same way: the pipeline is there while the engine has a key,
   // and it has its engine that takes pictures while that one has a key (two pipelines over one breaker, one of them without it).
-  const hasKey = (name: string | null | undefined): boolean => name != null && siteKeys.siteKey(name) !== null;
+  const hasKey = (slot: "image" | "image_edit"): boolean => siteKeys.siteKey(slot) !== null;
   const imageBuilt = overrides.imageEngine !== undefined ? overrides.imageEngine : imageEngineOf(config, app.log, { keyless: true });
   const editBuilt = overrides.imageEditEngine !== undefined ? overrides.imageEditEngine : imageEditEngineOf(config, app.log, { keyless: true });
-  if (overrides.imageEngine === undefined) liveDep(deps, "imageEngine", () => (imageBuilt !== null && hasKey(config.images.model.apiKeyEnv) ? imageBuilt : null));
-  if (overrides.imageEditEngine === undefined) liveDep(deps, "imageEditEngine", () => (editBuilt !== null && hasKey(config.images.edit.apiKeyEnv) ? editBuilt : null));
+  if (overrides.imageEngine === undefined) liveDep(deps, "imageEngine", () => (imageBuilt !== null && hasKey("image") ? imageBuilt : null));
+  if (overrides.imageEditEngine === undefined) liveDep(deps, "imageEditEngine", () => (editBuilt !== null && hasKey("image_edit") ? editBuilt : null));
   const plain = imageBuilt === null ? null : picturesOf(config, { db: deps.db, blobs: deps.blobs, engine: imageBuilt, edit: null, log: app.log });
   const withEdit = plain === null || imageBuilt === null || editBuilt === null ? plain : picturesOf(config, { db: deps.db, blobs: deps.blobs, engine: imageBuilt, edit: editBuilt, log: app.log, breaker: plain.breaker });
   liveDep(deps, "pictures", () => (deps.imageEngine === null ? null : deps.imageEditEngine === null ? plain : withEdit));

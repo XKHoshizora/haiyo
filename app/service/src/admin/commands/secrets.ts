@@ -1,114 +1,118 @@
 import { z } from "zod";
-import { clearSiteKey, isServiceSecret, siteKeyUses, SITE_KEY_NAME_MAX, storeSiteKey, variableSiteKey } from "../../site-keys.ts";
+import { clearSiteKey, siteKeyUses, SITE_KEY_SLOT, storeSiteKey, variableSiteKey } from "../../site-keys.ts";
 import { REASON_CATEGORIES } from "../audit.ts";
 import { CommandRefused, type Command, type CommandContext } from "../registry.ts";
 
 /**
- * 外部服务 (docs/design/2026-12-09-admin-external-services.md, with its revision 2): the site's keys for outside services, kept in the
- * back office. Three commands, the owner's alone (`site.secrets`), all on the dispatcher's transaction:
- * - `secret.set {name, value}` stores the key under the name the configuration uses for it (`site_secrets`, sealed);
- * - `secret.clear {name}` removes the stored one — the deployment variable of that name, if any, is used again at once;
- * - `secret.test {name}` makes one cheap call with the key as it would be used now and says works / refused / unreachable. It stores
- *   nothing (it leaves an audit row, as every command does).
- * Set and clear change what the whole site calls an outside service with: they need a fresh factor proof (`site-key`).
+ * 外部服务 (docs/design/2026-12-09-admin-external-services.md, with its revisions 2 and 3): the site's keys for outside services, kept
+ * in the back office — each for ONE use (a slot: `chat_models:<n>`, `judge:<n>`, `image`, `image_edit`, `web_search`; src/site-keys.ts),
+ * never for a variable's name. Three commands, the owner's alone (`site.secrets`), all on the dispatcher's transaction:
+ * - `secret.set {slot, value}` stores the key of that use (`site_secrets`, sealed for the slot);
+ * - `secret.clear {slot}` removes the stored one — the deployment variable that use's configuration names, if set, is used again at once;
+ * - `secret.test {slot}` makes one cheap call for that use with the key as it would be called now and says works / refused /
+ *   unreachable. It stores nothing (it leaves an audit row, as every command does).
+ * Set and clear change what the site calls an outside service with: they need a fresh factor proof (`site-key`).
  *
- * THE VALUE is in the request alone. It is never in the receipt (name, source, last four characters of a key of 12 or more, time), the
- * audit row (the name only: a token of letters, digits and `_`, at most 64), a log line or an error (a refusal is a fixed code; nothing
- * here throws with it), and no stored fingerprint covers it (`digest`: the operation's and the proof's hash the name alone) — so the
- * same operation id with the same name is the same operation whatever was typed, and its stored receipt is what a retry gets.
+ * THE VALUE is in the request alone. It is never in the receipt (slot, source, last four characters of a key of 12 or more, time), the
+ * audit row (the slot only), a log line or an error (a refusal is a fixed code; nothing here throws with it), and no stored fingerprint
+ * covers it (`digest`: the operation's and the proof's hash the slot alone) — so the same operation id with the same slot is the same
+ * operation whatever was typed, and its stored receipt is what a retry gets.
  *
- * The names accepted are exactly those the running configuration refers to, minus the service's own secrets: nothing free-form.
+ * The slots accepted are exactly those the running configuration has: nothing free-form, and no variable is named by a request.
  */
 
-/** A key's name: a variable's, at most 64 characters (config.ts `keyVariable`; the table's check). */
-const name = z
-  .string()
-  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
-  .max(SITE_KEY_NAME_MAX);
+/** A use's slot, by its shape; whether the configuration has it is `mustBeAllowed`'s. */
+const slot = z.string().regex(SITE_KEY_SLOT);
 /** A key as a person's own is taken (providers/routes.ts): printable ASCII without spaces, 8 to 1000 characters, the white space around it dropped. */
 const value = z
   .string()
   .trim()
   .regex(/^[\x21-\x7e]{8,1000}$/);
 
-/** Refuses a name that may not be kept or tested: one of the service's own secrets, or one the running configuration does not use. */
-function mustBeAllowed(ctx: CommandContext, n: string): void {
+/** The deployment variable `s` falls back to in `ctx`'s configuration, where there is no lookup to ask (a dispatcher driven alone). */
+const variableOf = (ctx: CommandContext, s: string): string | null => {
+  const use = siteKeyUses(ctx.config).find((u) => u.slot === s);
+  return use ? variableSiteKey(use.variable) : null;
+};
+
+/** Refuses a slot that may not be kept or tested: one the running configuration does not have. */
+function mustBeAllowed(ctx: CommandContext, s: string): void {
   const keys = ctx.services?.siteKeys;
-  const allowed = keys ? keys.allowed(n) : !isServiceSecret(n) && siteKeyUses(ctx.config).some((u) => u.name === n);
-  if (!allowed) throw new CommandRefused(400, "secret_name_refused");
+  const allowed = keys ? keys.allowed(s) : siteKeyUses(ctx.config).some((u) => u.slot === s);
+  if (!allowed) throw new CommandRefused(400, "secret_slot_refused");
 }
 
-const nameOnly = (input: Record<string, unknown>): Record<string, unknown> => ({ name: input.name });
+const slotOnly = (input: Record<string, unknown>): Record<string, unknown> => ({ slot: input.slot });
 
-export const secretSet: Command<{ name: string; value: string }> = {
+export const secretSet: Command<{ slot: string; value: string }> = {
   name: "secret.set",
   permission: "site.secrets",
   danger: "site-key",
-  input: z.strictObject({ name, value }),
+  input: z.strictObject({ slot, value }),
   reasons: REASON_CATEGORIES,
-  target: (input) => input.name,
-  digest: nameOnly,
-  audit: { name: "id" },
+  target: (input) => input.slot,
+  digest: slotOnly,
+  audit: { slot: "id" },
   async run(t, ctx, input) {
-    mustBeAllowed(ctx, input.name);
-    const row = await storeSiteKey(t, ctx.config.providerKeySecret, { name: input.name, value: input.value, auditId: await ctx.auditId() });
+    mustBeAllowed(ctx, input.slot);
+    const row = await storeSiteKey(t, ctx.config.providerKeySecret, { slot: input.slot, value: input.value, auditId: await ctx.auditId() });
     // Live for the next call once committed (one replica: this process's hold is the only one).
     ctx.afterCommit(async () => {
       ctx.services?.siteKeys?.stored(row);
       await ctx.services?.siteKeys?.settle();
     });
     return {
-      result: { name: input.name, source: "table", last4: row.last4, updatedAt: row.updatedAt.toISOString() },
+      result: { slot: input.slot, source: "table", last4: row.last4, updatedAt: row.updatedAt.toISOString() },
       targetIds: [],
-      fields: { name: input.name },
+      fields: { slot: input.slot },
     };
   },
 };
 
-export const secretClear: Command<{ name: string }> = {
+export const secretClear: Command<{ slot: string }> = {
   name: "secret.clear",
   permission: "site.secrets",
   danger: "site-key",
-  input: z.strictObject({ name }),
+  input: z.strictObject({ slot }),
   reasons: REASON_CATEGORIES,
-  target: (input) => input.name,
-  audit: { name: "id", wasSet: "bool" },
+  target: (input) => input.slot,
+  audit: { slot: "id", wasSet: "bool" },
   async run(t, ctx, input) {
-    mustBeAllowed(ctx, input.name);
-    const wasSet = await clearSiteKey(t, input.name);
+    mustBeAllowed(ctx, input.slot);
+    const wasSet = await clearSiteKey(t, input.slot);
     const keys = ctx.services?.siteKeys;
     ctx.afterCommit(async () => {
-      keys?.cleared(input.name);
+      keys?.cleared(input.slot);
       await keys?.settle();
     });
-    // What answers from now on: the deployment variable of that name (live at once), or nothing.
-    const source = (keys ? keys.variableSet(input.name) : variableSiteKey(input.name) !== null) ? "variable" : "none";
+    // What answers from now on: the deployment variable this use's configuration names (live at once), or nothing.
+    const source = (keys ? keys.variableSet(input.slot) : variableOf(ctx, input.slot) !== null) ? "variable" : "none";
     return {
-      result: { name: input.name, wasSet, source, last4: null, updatedAt: null },
+      result: { slot: input.slot, wasSet, source, last4: null, updatedAt: null },
       targetIds: [],
-      fields: { name: input.name, wasSet },
+      fields: { slot: input.slot, wasSet },
     };
   },
 };
 
-export const secretTest: Command<{ name: string }> = {
+export const secretTest: Command<{ slot: string }> = {
   name: "secret.test",
   permission: "site.secrets",
   danger: "normal",
-  input: z.strictObject({ name }),
+  input: z.strictObject({ slot }),
   reasons: REASON_CATEGORIES,
-  target: (input) => input.name,
-  audit: { name: "id" },
+  target: (input) => input.slot,
+  audit: { slot: "id" },
   async run(_t, ctx, input) {
-    mustBeAllowed(ctx, input.name);
+    mustBeAllowed(ctx, input.slot);
     const test = ctx.services?.testSiteKey;
-    // Words only: nothing an upstream said, and never the key.
-    const checks = test ? await test(input.name) : siteKeyUses(ctx.config).filter((u) => u.name === input.name).map((u) => ({ purpose: u.purpose, outcome: "cannot_test" as const }));
-    const source = ctx.services?.siteKeys?.siteKeyState(input.name).source ?? (variableSiteKey(input.name) !== null ? "variable" : "none");
+    // One word for that one use: nothing an upstream said, and never the key.
+    const outcome = test ? await test(input.slot) : ("cannot_test" as const);
+    const source = ctx.services?.siteKeys?.siteKeyState(input.slot).source ?? (variableOf(ctx, input.slot) !== null ? "variable" : "none");
     return {
-      result: { name: input.name, source, checks },
+      result: { slot: input.slot, source, outcome },
       targetIds: [],
-      fields: { name: input.name },
+      fields: { slot: input.slot },
     };
   },
 };

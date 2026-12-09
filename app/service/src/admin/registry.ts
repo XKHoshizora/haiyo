@@ -29,9 +29,9 @@ export interface CommandServices {
   sessions: SessionEvents;
   log: Pick<FastifyBaseLogger, "error">;
   /**
-   * The site's keys for outside services (src/site-keys.ts): which names may be kept, where each comes from now, and the hold a
-   * committed `secret.set` / `secret.clear` replaces so the next call has the change. And `secret.test`'s one cheap call per use of a
-   * name (src/site-key-test.ts). Absent — `dispatch` driven alone —, the commands decide the names from the configuration, tell no
+   * The site's keys for outside services (src/site-keys.ts): which uses (slots) may be given a key, where each one's comes from now,
+   * and the hold a committed `secret.set` / `secret.clear` replaces so the next call has the change. And `secret.test`'s one cheap call
+   * for one use (src/site-key-test.ts). Absent — `dispatch` driven alone —, the commands decide the slots from the configuration, tell no
    * hold, and `secret.test` answers `cannot_test`.
    */
   siteKeys?: SiteKeys;
