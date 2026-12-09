@@ -65,3 +65,12 @@ through the transaction's own reader on the re-read; `senderNamed` matches a 备
 Hardening list, said plainly: a 备注名 I type is a word of mine like any other — it can appear in an errand's opening if my Agent
 repeats my phrasing, and in a memory note written from my own conversation. Watch on the acceptance site; if openings do repeat it,
 give errand runs the recipient's span as their real name (one stored outward wording per accepted instruction).
+
+### Slice 2, revision 3 (2026-12-10) — the recipient's own 备注名 is read as their name
+
+Seen on the acceptance site: 「帮我问问实测备注这周末有没有空」 found the right person, and the opening sent to them said
+「实测备注这周末有空吗」 — my private name for them, said to them. So one narrow rewrite is back, at the root: the instruction an
+errand's runs are GIVEN (opening, steps, extension, report) has the 备注名 I gave THAT errand's recipient read as the recipient's own
+name (`saidToRecipient`, in the statements that read the instruction). Only the recipient's — no other 备注名 is touched, so no wrong
+person can be put in; my message itself is unchanged. Still on the hardening list: a third person's 备注名 in the same instruction, and
+the same word in the earlier messages an opening is shown.

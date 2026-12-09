@@ -529,8 +529,10 @@ describe("the passage: whom the 备注名 the owner just used mean", () => {
     await ended(t.runId);
     const errand = (await db.query<{ id: string }>("select id from errands where owner_id = $1 and target_id = $2", [a.id, zhou.id])).rows[0]!.id;
     const opening = await runWith("小周你好，我是阿丽的 Agent 小助，阿丽想约你这周末一起去爬山，你方便吗？");
-    // (The owner's own words reach the opening as typed — by design; what never does is whom the word means.)
-    expect(sent(opening)).toContain("帮我问问小孩这周末要不要一起去爬山");
+    // The owner's instruction reaches the errand's runs with the recipient's 备注名 read as the recipient's own name
+    // (remarks.ts `saidToRecipient`): the word is the owner's private name for the very one the opening is written to.
+    expect(sent(opening)).toContain("帮我问问小周这周末要不要一起去爬山");
+    expect(sent(opening)).not.toContain("小孩");
     expect(String(opening.system)).toContain("小周");
     expect(sent(opening)).not.toContain(HEADER);
     expect(sent(opening)).not.toContain("「小孩」是");
@@ -542,6 +544,6 @@ describe("the passage: whom the 备注名 the owner just used mean", () => {
     const step = await runWith("早上八点在山脚见，可以吗？");
     expect(sent(step)).toContain("几点出发");
     expect(sent(step)).not.toContain(HEADER);
-    expect(sent(step)).not.toContain("「小孩」是");
+    expect(sent(step)).not.toContain("小孩");
   });
 });

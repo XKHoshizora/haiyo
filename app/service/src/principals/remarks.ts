@@ -66,6 +66,16 @@ export const remarksSaidSql = (): string => `(select coalesce(jsonb_agg(jsonb_bu
                                     order by sm.seq desc limit ${SAID_IN_LATEST}) said
                      where position(cr.remark in said.text) > 0))`;
 
+/**
+ * Slice 2, SQL: an owner's instruction text (`text`: a SQL expression) as an errand's runs are given it — the 备注名 the errand's owner
+ * gave its recipient, wherever the owner typed it, read as the recipient's own name (`e`: an `errands` alias). The word is the owner's
+ * private name for the very one the run is about to talk to: left as typed, an opening says it to them (seen on the acceptance site,
+ * 2026-12-10). Only the recipient's: the owner's message is untouched, and nothing is told of what any 备注名 means. With none, `text`.
+ */
+export const saidToRecipient = (e: string, text: string): string =>
+  `coalesce(replace(${text}, (select cr.remark from contact_remarks cr where cr.owner_id = ${e}.owner_id and cr.target_id = ${e}.target_id),
+                    (select rp.display_name from principals rp where rp.id = ${e}.target_id)), ${text})`;
+
 /** SQL: the 备注名 `viewer` (a SQL expression: an id with its cast) gave principal `p` (a `principals` alias), or null. */
 export const remarkSql = (p: string, viewer: string): string =>
   `(select cr.remark from contact_remarks cr where cr.owner_id = ${viewer} and cr.target_id = ${p}.id)`;
