@@ -1,9 +1,9 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { BLOB_READ_TIMEOUT_MS } from "../src/agents/context.ts";
-import { KNOWN_GOOD_TEXT, readingLauncher, startReading, type ReadingStart } from "../src/attachments/reading/gate.ts";
+import { KNOWN_GOOD_TEXT, notStarted, readingLauncher, startReading, type ReadingStart } from "../src/attachments/reading/gate.ts";
 import {
   CHILD_DEADLINE_MS,
   CHILD_MEMORY_BYTES,
@@ -21,10 +21,10 @@ import {
 } from "../src/attachments/reading/launch.ts";
 
 /**
- * The reading child and the start-up check (design 2026-12-09 §3, T1). The OS limit itself (`ulimit -v` under `sh` in the production
- * image) cannot run on the machine these tests run on (Windows): the check's three steps are tested here with injected answers,
- * the launcher's command line as data, and everything else — the empty environment, the deadline, abort, the output cap, a script
- * that does not exist, the real child's start — with real child processes.
+ * The reading child and the start-up check (design 2026-12-09 §3, T1). The OS limit itself (`ulimit -d` under `sh` in the production
+ * image) cannot run on the machine these tests usually run on (Windows): the check's three steps are tested here with injected
+ * answers, the launcher's command line as data, and everything else — the empty environment, the deadline, abort, the output cap, a
+ * script that does not exist, the real child's start — with real child processes. On Linux the whole check also runs for real.
  */
 
 const dir = mkdtempSync(path.join(tmpdir(), "af-reading-launch-"));
@@ -41,8 +41,12 @@ const unbounded = (s: string): Launcher => ({ limited: false, script: s });
 const never = () => new AbortController().signal;
 
 describe("the launcher", () => {
-  it("under the limit: sh sets address space, CPU time and no file writes, then becomes node with its heap ceiling and permission flags", () => {
-    expect(LIMIT_LINE).toBe(`ulimit -v ${1024 * 1024} && ulimit -t 20 && ulimit -f 0 && exec "$0" "$@"`);
+  it("under the limit: sh sets writable memory, CPU time and no file writes, then becomes node with its heap ceiling and permission flags", () => {
+    // RLIMIT_DATA, not RLIMIT_AS: node reserves near 1 GiB of address space before the child's first line, so under `ulimit -v`
+    // at 1 GiB it does not start (the acceptance site's "the child failed to start"). A limit the shell cannot set
+    // exits 125, which Node never uses, so the start-up check can tell it apart.
+    expect(LIMIT_LINE).toBe(`ulimit -d ${1024 * 1024} && ulimit -t 20 && ulimit -f 0 || exit 125; exec "$0" "$@"`);
+    expect(LIMIT_LINE).not.toMatch(/ulimit -v/);
     expect(CHILD_MEMORY_BYTES).toBe(1024 * 1024 * 1024);
     const s = childScript();
     const limited = childCommand({ limited: true, script: s }, "linux");
@@ -106,14 +110,28 @@ describe("the launcher", () => {
     expect(childrenStarted()).toBe(before);
   });
 
-  it("output past 64 KB, no header, a header that is not an object, or no script: died", async () => {
+  it("output past 64 KB, no header, a header that is not an object, or no script: died, and how it ended is said", async () => {
     const loud = script("loud.mjs", 'process.stdout.write(JSON.stringify({ ok: true, end: true }) + "\\n" + "x".repeat(100_000), () => process.exit(0));');
-    expect(await runChild(unbounded(loud), { kind: "limits" }, Buffer.alloc(0), never())).toEqual({ how: "died" });
+    expect(await runChild(unbounded(loud), { kind: "limits" }, Buffer.alloc(0), never())).toEqual({ how: "died", why: "too much output" });
     const mute = script("mute.mjs", "process.exit(3);");
-    expect(await runChild(unbounded(mute), { kind: "limits" }, Buffer.alloc(0), never())).toEqual({ how: "died" });
+    expect(await runChild(unbounded(mute), { kind: "limits" }, Buffer.alloc(0), never())).toEqual({ how: "died", why: "exit 3" });
+    const quiet = script("quiet.mjs", "process.exit(0);");
+    expect(await runChild(unbounded(quiet), { kind: "limits" }, Buffer.alloc(0), never())).toEqual({ how: "died", why: "no header" });
     const list = script("list.mjs", 'process.stdout.write("[1]\\nx", () => process.exit(0));');
-    expect(await runChild(unbounded(list), { kind: "limits" }, Buffer.alloc(0), never())).toEqual({ how: "died" });
-    expect(await runChild(unbounded(path.join(dir, "a", "b", "missing.mjs")), { kind: "limits" }, Buffer.alloc(64 * 1024), never())).toEqual({ how: "died" });
+    expect(await runChild(unbounded(list), { kind: "limits" }, Buffer.alloc(0), never())).toEqual({ how: "died", why: "a header that is not an object" });
+    const prose = script("prose.mjs", 'process.stdout.write("hello\\n", () => process.exit(0));');
+    expect(await runChild(unbounded(prose), { kind: "limits" }, Buffer.alloc(0), never())).toEqual({ how: "died", why: "a header that is not JSON" });
+    // A script that is not there: node's own "cannot find module" exit.
+    expect(await runChild(unbounded(path.join(dir, "a", "b", "missing.mjs")), { kind: "limits" }, Buffer.alloc(64 * 1024), never())).toEqual({ how: "died", why: "exit 1" });
+  });
+
+  it("the real child, when its readers do not load, answers 'load' with the error's code alone", async () => {
+    // child.ts alone, without the modules beside it: its readers cannot be found.
+    const lone = script("lone-child.ts", readFileSync(childScript(), "utf8"));
+    const got = await runChild(unbounded(lone), { kind: "limits" }, Buffer.alloc(0), never());
+    expect(got.how).toBe("answered");
+    const header = (got as { header: Record<string, unknown> }).header;
+    expect({ ok: header.ok, code: header.code, error: header.error }).toEqual({ ok: false, code: "load", error: "ERR_MODULE_NOT_FOUND" });
   });
 });
 
@@ -197,7 +215,7 @@ describe("the start-up check", () => {
     };
     const cases: Array<ReadingStart["run"]> = [
       // Killed — by the limit, or by the container's OOM killer (its SIGKILL is any other death): no evidence of which.
-      child({ alloc: { how: "died" } }).run,
+      child({ alloc: { how: "died", why: "signal SIGKILL" } }).run,
       // The child for step three could not be started at all.
       throwing("alloc"),
       // The limits file could not be read (the child reports none), or the step's child could not be started.
@@ -212,22 +230,52 @@ describe("the start-up check", () => {
     }
   });
 
-  it("a child that does not start is 'failed to start', not 'limit works': off, and no later step runs", async () => {
-    for (const office of [{ how: "died" } as const, { how: "timeout" } as const, answered({ ok: true, end: true }, "something else"), answered({ ok: false, code: "damaged" })]) {
+  it("a child that does not start is 'failed to start', not 'limit works' — and the log says which part failed: off, no later step runs", async () => {
+    const cases: Array<[ChildOutcome, string]> = [
+      [{ how: "died", why: "spawn ENOENT" }, "sh could not be started (ENOENT)"],
+      [{ how: "died", why: "exit 125" }, "sh could not set the limits (exit 125)"],
+      [{ how: "died", why: "exit 127" }, "sh could not run node (exit 127)"],
+      [{ how: "died", why: "exit 9" }, "node refused its flags (exit 9)"],
+      // V8 aborts when it cannot reserve its memory (what `ulimit -v` at 1 GiB did); a kill from outside is a signal too.
+      [{ how: "died", why: "signal SIGABRT" }, "node ended on SIGABRT before it answered"],
+      [{ how: "died", why: "exit 1" }, "it ended before it answered (exit 1)"],
+      [answered({ ok: false, code: "load", error: "ERR_ACCESS_DENIED" }), "its code did not load (ERR_ACCESS_DENIED)"],
+      [answered({ ok: false, code: "load", error: "/app/x is not allowed" }), "its code did not load (error)"],
+      [{ how: "timeout" }, "it did not answer in time"],
+      [answered({ ok: true, end: true }, "something else"), "it answered, but not the known-good file's text"],
+      [answered({ ok: false, code: "damaged" }), "it answered, but not the known-good file's text"],
+    ];
+    for (const [office, why] of cases) {
       const { log, lines } = logged();
       const { run, asked } = child({ office });
       expect(await startReading({ ...linux, log, run })).toBe(false);
       expect(asked.map((j) => j.kind)).toEqual(["office"]);
-      expect(lines).toEqual([{ level: "warn", reason: "the child failed to start" }]);
+      expect(lines).toEqual([{ level: "warn", reason: `the child failed to start: ${why}` }]);
       expect(readingLauncher()).toBeNull();
     }
+    // Not limited (READING_UNBOUNDED), the program that could not start is node itself, and 125–127 are only statuses.
+    expect(notStarted({ how: "died", why: "spawn EACCES" }, false)).toBe("node could not be started (EACCES)");
+    expect(notStarted({ how: "died", why: "exit 125" }, false)).toBe("it ended before it answered (exit 125)");
   });
+
+  it.skipIf(process.platform === "linux")("with the real launcher where there is no /bin/sh: 'sh could not be started (ENOENT)'", async () => {
+    const { log, lines } = logged();
+    expect(await startReading({ platform: "linux", env: {}, log })).toBe(false);
+    expect(lines).toEqual([{ level: "warn", reason: "the child failed to start: sh could not be started (ENOENT)" }]);
+  });
+
+  it.runIf(process.platform === "linux")("on Linux, the real check passes: the child starts under the data limit, reports it, and is refused memory past it", async () => {
+    const { log, lines } = logged();
+    expect(await startReading({ platform: "linux", env: {}, log })).toBe(true);
+    expect(lines).toEqual([expect.objectContaining({ level: "info" })]);
+    expect(readingLauncher()).toEqual({ limited: true, script: childScript() });
+  }, 60_000);
 
   it("a limit not in force, or memory past it not refused: 'the limit does not work', off", async () => {
     for (const change of [
       { limits: answered({ ok: true, limit: null }) },
       { limits: answered({ ok: true, limit: CHILD_MEMORY_BYTES * 2 }) },
-      { limits: { how: "died" } as const },
+      { limits: { how: "died", why: "exit 1" } as const },
       { alloc: answered({ ok: true, reached: true }) },
       { alloc: { how: "timeout" } as const },
     ]) {
@@ -261,10 +309,12 @@ describe("the start-up check", () => {
     expect(readingLauncher()).toEqual({ limited: false, script: childScript() });
   });
 
-  it("with the real launcher, a wrong script path is 'failed to start'", async () => {
+  it("with the real launcher, a wrong script path is 'failed to start', named by the entry's file name alone (no child)", async () => {
     const { log, lines } = logged();
+    const before = childrenStarted();
     expect(await startReading({ env: { READING_UNBOUNDED: "1" }, script: path.join(dir, "a", "b", "nowhere.mjs"), log })).toBe(false);
-    expect(lines).toEqual([{ level: "warn", reason: "the child failed to start" }]);
+    expect(childrenStarted()).toBe(before);
+    expect(lines).toEqual([{ level: "warn", reason: "the child failed to start: its entry file is not there (nowhere.mjs)" }]);
     expect(readingLauncher()).toBeNull();
   });
 });

@@ -1,10 +1,6 @@
 import { readFileSync } from "node:fs";
-import { DOCX_MAIN, readDocx } from "./docx.ts";
-import { PPTX_MAIN, readPptx } from "./pptx.ts";
-import { Emitter, ReadError, Stop } from "./scan.ts";
-import { readText } from "./text.ts";
-import { XLSX_MAIN, readXlsx } from "./xlsx.ts";
-import { readZip, type Zip } from "./zip.ts";
+import type { Emitter } from "./scan.ts";
+import type { Zip } from "./zip.ts";
 
 /**
  * The reading child (design 2026-12-09 §3): a process of its own per call, started by launch.ts. It reads one job line and the
@@ -14,16 +10,50 @@ import { readZip, type Zip } from "./zip.ts";
  * Jobs: `office` reads a .docx, .xlsx or .pptx — which one is decided by the part the zip holds, never by a name or type — and
  * answers `{ ok, end }` and the characters `[from, chars)` of its text (`end`: the text ended there), or `{ ok: false, code }`
  * (zip.ts `ReadCode`). `text` reads the bytes (the file's first 4 MB at most; `complete` when that is all of it) as one of the old
- * encodings text.ts knows, the same way. `limits` reports the process's address-space limit as /proc/self/limits gives it (null where there is
+ * encodings text.ts knows, the same way. `limits` reports the process's data limit (`RLIMIT_DATA`, launch.ts) as /proc/self/limits gives it (null where there is
  * none); `alloc` takes memory in 64 MiB steps up to `upTo` and says whether it got there (the start-up check, gate.ts, expects it
  * not to). Every header carries the process's peak resident memory in KiB (`rss`), which the service does not log.
+ *
+ * The readers are loaded after the job is read, not imported at the top: a module that does not load (a path the permission flags
+ * do not grant, a package not installed) is answered `{ ok: false, code: "load", error }` with the error's code alone, so the
+ * start-up check can say so rather than see a child that ended without a word.
  */
 
-const FORMATS: ReadonlyArray<readonly [string, (zip: Zip, out: Emitter) => Promise<void>]> = [
-  [DOCX_MAIN, readDocx],
-  [XLSX_MAIN, readXlsx],
-  [PPTX_MAIN, readPptx],
-];
+/** The reading modules, loaded by `load`. */
+interface Readers {
+  formats: ReadonlyArray<readonly [string, (zip: Zip, out: Emitter) => Promise<void>]>;
+  scan: typeof import("./scan.ts");
+  readText: (typeof import("./text.ts"))["readText"];
+  readZip: (typeof import("./zip.ts"))["readZip"];
+}
+
+async function load(): Promise<Readers> {
+  const [docx, pptx, scan, text, xlsx, zip] = await Promise.all([
+    import("./docx.ts"),
+    import("./pptx.ts"),
+    import("./scan.ts"),
+    import("./text.ts"),
+    import("./xlsx.ts"),
+    import("./zip.ts"),
+  ]);
+  return {
+    formats: [
+      [docx.DOCX_MAIN, docx.readDocx],
+      [xlsx.XLSX_MAIN, xlsx.readXlsx],
+      [pptx.PPTX_MAIN, pptx.readPptx],
+    ],
+    scan,
+    readText: text.readText,
+    readZip: zip.readZip,
+  };
+}
+
+/** An error's code or name when it is a plain identifier (as launch.ts `errorCode`); never its message, which may hold a path. */
+function codeOf(err: unknown): string {
+  const e = err as { code?: unknown; name?: unknown } | null;
+  for (const v of [e?.code, e?.name]) if (typeof v === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(v)) return v;
+  return "error";
+}
 
 /** The longest job line read. */
 const JOB_LINE_MAX = 4096;
@@ -80,35 +110,35 @@ function page(job: Job): { from: number; chars: number } {
  * Runs `read` into a page: its text and whether the text ended there — not when it went on (`Stop`), nor when the bytes read were
  * only the file's beginning (`complete` false).
  */
-async function paged(job: Job, read: (out: Emitter) => Promise<void> | void, complete = true): Promise<void> {
+async function paged(r: Readers, job: Job, read: (out: Emitter) => Promise<void> | void, complete = true): Promise<void> {
   const { from, chars } = page(job);
-  const out = new Emitter(from, chars);
+  const out = new r.scan.Emitter(from, chars);
   let end = complete;
   try {
     await read(out);
   } catch (err) {
-    if (!(err instanceof Stop)) throw err;
+    if (!(err instanceof r.scan.Stop)) throw err;
     end = false;
   }
   answer({ ok: true, end }, out.page);
 }
 
 /** The office reader the zip calls for: exactly one of the three main parts. */
-function officeReader(zip: Zip): (zip: Zip, out: Emitter) => Promise<void> {
-  const present = FORMATS.filter(([main]) => zip.entries.has(main));
-  if (present.length !== 1) throw new ReadError("not_document", "none of the three formats, or more than one");
+function officeReader(r: Readers, zip: Zip): (zip: Zip, out: Emitter) => Promise<void> {
+  const present = r.formats.filter(([main]) => zip.entries.has(main));
+  if (present.length !== 1) throw new r.scan.ReadError("not_document", "none of the three formats, or more than one");
   return present[0]![1];
 }
 
-/** The soft address-space limit from /proc/self/limits, in bytes; null where there is no such file or no limit. */
-function addressSpaceLimit(): number | null {
+/** The soft data limit (`RLIMIT_DATA`) from /proc/self/limits, in bytes; null where there is no such file or no limit. */
+function dataLimit(): number | null {
   let table: string;
   try {
     table = readFileSync("/proc/self/limits", "utf8");
   } catch {
     return null;
   }
-  const soft = /^Max address space\s+(\S+)/m.exec(table)?.[1];
+  const soft = /^Max data size\s+(\S+)/m.exec(table)?.[1];
   return soft === undefined || !/^[0-9]+$/.test(soft) ? null : Number(soft);
 }
 
@@ -129,20 +159,20 @@ function allocate(upTo: number): boolean {
   return held.length * STEP >= upTo;
 }
 
-async function main(): Promise<void> {
+async function run(r: Readers): Promise<void> {
   const { job, bytes } = await input();
   switch (job.kind) {
     case "office": {
-      const zip = readZip(bytes);
-      const read = officeReader(zip);
-      return paged(job, (out) => read(zip, out));
+      const zip = r.readZip(bytes);
+      const read = officeReader(r, zip);
+      return paged(r, job, (out) => read(zip, out));
     }
     case "text": {
       const complete = job.complete === true;
-      return paged(job, (out) => readText(bytes, complete, out), complete);
+      return paged(r, job, (out) => r.readText(bytes, complete, out), complete);
     }
     case "limits":
-      return answer({ ok: true, limit: addressSpaceLimit() });
+      return answer({ ok: true, limit: dataLimit() });
     case "alloc": {
       const upTo = typeof job.upTo === "number" ? job.upTo : 0;
       return allocate(upTo) ? answer({ ok: true, reached: true }) : answer({ ok: false, code: "memory" });
@@ -152,6 +182,21 @@ async function main(): Promise<void> {
   }
 }
 
-// A file refused for a reason of its own is answered so; anything else ends the child without a header (the service: "could
-// not be read right now"). No message is written anywhere.
-main().catch((err: unknown) => (err instanceof ReadError ? answer({ ok: false, code: err.code }) : process.exit(1)));
+async function main(): Promise<void> {
+  let r: Readers;
+  try {
+    r = await load();
+  } catch (err) {
+    return answer({ ok: false, code: "load", error: codeOf(err) });
+  }
+  try {
+    await run(r);
+  } catch (err) {
+    // A file refused for a reason of its own is answered so; anything else ends the child without a header (the service: "could
+    // not be read right now"). No message is written anywhere.
+    if (err instanceof r.scan.ReadError) return answer({ ok: false, code: err.code });
+    process.exit(1);
+  }
+}
+
+main().catch(() => process.exit(1));
