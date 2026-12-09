@@ -4,9 +4,13 @@
 // as deep as the tree, which is at most TREE_DEPTH — with the app's own parts:
 //   - every link opens a new tab, with rel="noopener noreferrer nofollow", its real address as its tooltip, and its real
 //     host after its text (always: also when the text is that address), both isolated from the text around them;
-//   - a code block has 复制, a table scrolls sideways inside the bubble.
-import React, { createElement, memo, useContext, useEffect, useRef, useState } from "react";
+//   - a code block has 复制, a table scrolls sideways inside the bubble;
+//   - a closed `mermaid` or `svg` fence is the picture it describes, with 看代码 (ui/DiagramBlock.jsx).
+import React, { createElement, memo, useContext } from "react";
 import { Cite, CitesContext } from "./cites.jsx";
+import { CodeBlock } from "./CodeBlock.jsx";
+import { DiagramBlock } from "./DiagramBlock.jsx";
+import { diagramKind } from "./diagramSource.js";
 import { linkTextShown, safeHref, withoutBidiControls } from "./markdownRules.js";
 import { mentionParts, withoutMarks } from "./mentionMarks.js";
 import { MentionTag } from "./MentionText.jsx";
@@ -55,35 +59,20 @@ function Table({ children }) {
   );
 }
 
-/** A code block: scrolls sideways inside the bubble, with 复制 (a refused clipboard fails quietly). */
-function CodeBlock({ children }) {
-  const pre = useRef(null);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return undefined;
-    const timer = setTimeout(() => setCopied(false), 1500);
-    return () => clearTimeout(timer);
-  }, [copied]);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(pre.current?.textContent ?? "");
-      setCopied(true);
-    } catch {
-      /* no clipboard here, or refused: nothing to say */
-    }
-  };
-  return (
-    <div className="md-code">
-      <pre ref={pre}>{children}</pre>
-      <button type="button" className="btn btn-sm md-copy" onClick={copy}>
-        {copied ? "已复制" : "复制"}
-      </button>
-    </div>
-  );
-}
-
 /** A link's text: its one child (anything else the check has refused; shown as nothing here). */
 const linkText = (node) => (node.children?.length === 1 && typeof node.children[0] === "string" ? node.children[0] : "");
+
+/**
+ * A code block's source as a diagram's: the text of its `code`, without the marks of mentionMarks.js (inside code a mention is plain
+ * text). Only closed fences keep their language (markdownPipeline.js `closed`): a block still being written has none, so it is code.
+ */
+function diagramOf(pre) {
+  const code = pre.children?.length === 1 && typeof pre.children[0] === "object" && pre.children[0].tag === "code" ? pre.children[0] : null;
+  const kind = code ? diagramKind(code.props?.className) : null;
+  if (!kind) return null;
+  const text = (node) => (node.children ?? []).map((child) => (typeof child === "string" ? child : text(child))).join("");
+  return { kind, source: withoutMarks(text(code)) };
+}
 const isKatexRoot = (node) => node.tag === "span" && (node.props?.className ?? []).some((name) => name === "katex" || name === "katex-display" || name === "katex-error");
 
 /**
@@ -111,6 +100,9 @@ function toElement(node, katex, ids, code = false, cites = null, plainLinks = fa
   const inCode = code || node.tag === "code" || node.tag === "pre";
   const { className, align, ...rest } = node.props ?? {};
   if (!inKatex && node.tag === "a") return createElement(Link, { href: rest.href, text: linkText(node), plain: plainLinks });
+  // A closed `mermaid` or `svg` fence: the picture it describes (ui/DiagramBlock.jsx — an <img> of a blob, never markup in the page).
+  const diagram = !inKatex && node.tag === "pre" ? diagramOf(node) : null;
+  if (diagram) return createElement(DiagramBlock, diagram);
   const children = (node.children ?? []).flatMap((child, i) =>
     typeof child === "string" ? texts(child, inKatex || inCode, ids, cites, `c${i}`) : [toElement(child, inKatex, ids, inCode, cites, plainLinks)],
   );
