@@ -258,7 +258,7 @@ describe("PowerPoint", () => {
 describe("pages", () => {
   it("pages read one after another join into the whole text, in each format; only the last says the text ended", async () => {
     // One child per page: kept to a few dozen pages in all.
-    const long = Array.from({ length: 12 }, (_, k) => `第 ${k} 段 😀 mixed‮ text ${"字".repeat(k % 7)}`);
+    const long = Array.from({ length: 12 }, (_, k) => `第 ${k} 段 😀 mixed\u202E text ${"字".repeat(k % 7)}`);
     const files = [
       docx(long.map((t) => para(run(t))).join("")),
       xlsx({ sheets: [{ name: "长", xml: `<sheetData>${long.map((t, k) => `<row r="${k + 1}"><c r="A${k + 1}" t="inlineStr"><is><t>${esc(t)}</t></is></c></row>`).join("")}</sheetData>` }] }),
@@ -267,7 +267,7 @@ describe("pages", () => {
     for (const file of files) {
       const whole = await read(file);
       expect(whole.end).toBe(true);
-      expect(whole.text).not.toContain("‮");
+      expect(whole.text).not.toContain("\u202E");
       for (const size of [37, 101]) {
         const { text, ends } = await paged(file, size);
         expect(text).toBe(whole.text);

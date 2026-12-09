@@ -140,7 +140,7 @@ describe("the page's characters", () => {
   it("[from, chars) of the text, counted in code points after what message text may not hold is taken out; one more past chars stops", () => {
     const out = new Emitter(2, 6);
     out.emit("ab");
-    out.emit("c‮d😀"); // the bidi override is taken out before counting
+    out.emit("c\u202Ed😀"); // the bidi override is taken out before counting
     expect(() => out.emit("ef")).toThrow(Stop);
     expect([out.page, out.count]).toEqual(["cd😀e", 6]);
     // Exactly chars: no stop; anything after: stop.
