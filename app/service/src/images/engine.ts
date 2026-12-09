@@ -26,6 +26,12 @@ export type ImageOutcome =
   | { kind: "failed"; reason: "account" | "busy" | "status" | "bad_json" | "no_image" | "too_large"; http?: number }
   | { kind: "unknown"; reason: "timeout" | "aborted" | "network" };
 
+/** One picture handed to an engine with the prompt (design 2026-12-09, docs/design/2026-12-09-pictures-see-pictures.md): its bytes and its type. */
+export interface ImageInput {
+  bytes: Buffer;
+  mime: string;
+}
+
 export interface ImageEngine {
   /** The site model's id (`IMAGES.model.id`): the one thing of a request its log line names. */
   readonly model: string;
@@ -34,9 +40,11 @@ export interface ImageEngine {
    * stop, the service closing, the worker's tool timer). `safetyId`: an opaque hash standing for the human who asked (never an id of
    * ours, never a name), which the vendor's abuse handling may read. `onProgress`: how far the vendor says it is (0..1), for an engine
    * whose vendor reports it — called as it reports, never after the call settles; an engine that hears nothing never calls it (the
-   * OpenAI adapter: its answer carries no progress, measured 2026-12-08, so it asks for none).
+   * OpenAI adapter: its answer carries no progress, measured 2026-12-08, so it asks for none). `inputs`: the pictures the prompt is
+   * about, in the order the Agent listed them (the prompt refers to them in that order) — only ever handed to the engine that takes
+   * pictures (`Pictures.edit`); absent, the request is the one it always was.
    */
-  generate(prompt: string, o: { signal: AbortSignal; timeoutMs: number; safetyId: string; onProgress?: (progress: number) => void }): Promise<ImageOutcome>;
+  generate(prompt: string, o: { signal: AbortSignal; timeoutMs: number; safetyId: string; onProgress?: (progress: number) => void; inputs?: readonly ImageInput[] }): Promise<ImageOutcome>;
 }
 
 /** Where an engine says how a call went: counts, classes and status codes only. */

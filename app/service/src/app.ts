@@ -153,6 +153,11 @@ export interface Deps {
    * and nothing shows it.
    */
   imageEngine: ImageEngine | null;
+  /**
+   * The engine that takes pictures with the prompt (design 2026-12-09, docs/design/2026-12-09-pictures-see-pictures.md): null (the
+   * default) while there is none — `generate_image` is then offered without `images`, as before. Tests inject a fake.
+   */
+  imageEditEngine: ImageEngine | null;
   pictures: Pictures | null;
   /**
    * The APNs sender (src/push/apns.ts): built when `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `APNS_KEY_ID` and `APNS_KEY_P8` are
@@ -546,6 +551,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     webEngine: overrides.webEngine ?? null,
     // Built once the app's log is there, below.
     imageEngine: overrides.imageEngine ?? null,
+    imageEditEngine: overrides.imageEditEngine ?? null,
     pictures: null,
     apns: overrides.apns !== undefined ? overrides.apns : config.apple.push ? createApnsClient(config.apple.push) : null,
     errands: overrides.errands ?? errandsNotBuilt,
@@ -589,7 +595,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // Pictures in chat: the image engine, unless a test gave one, and the pipeline — only with the site switch on, one picture priced
   // and its key there (else one line says what is missing).
   if (overrides.imageEngine === undefined) deps.imageEngine = imageEngineOf(config, app.log);
-  deps.pictures = deps.imageEngine === null ? null : picturesOf(config, { db: deps.db, blobs: deps.blobs, engine: deps.imageEngine, log: app.log });
+  deps.pictures = deps.imageEngine === null ? null : picturesOf(config, { db: deps.db, blobs: deps.blobs, engine: deps.imageEngine, edit: deps.imageEditEngine, log: app.log });
 
   // Before any route: an onRoute hook only sees routes registered after it.
   const routeList: RouteEntry[] = [];

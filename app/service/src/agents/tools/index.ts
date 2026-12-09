@@ -19,7 +19,7 @@ import { SEARCH_WEB, searchWebTool, webSpec } from "./web/tool.ts";
 import type { ErrandsDeps } from "../../errands/seams.ts";
 import { ASK_AGENT, askAgentTool, askSpec } from "./ask.ts";
 import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
-import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageSpec, type DrawScope } from "./image.ts";
+import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageEditSpec, imageSpec, type DrawScope } from "./image.ts";
 import type { Pictures } from "../../images/pipeline.ts";
 
 export { ASK_AGENT } from "./ask.ts";
@@ -238,7 +238,7 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
     case CONSULT_OWNER:
       return consultOwnerTool(deps.errands, scope, input);
     case GENERATE_IMAGE:
-      return generateImageTool({ pictures: deps.pictures, db: deps.db }, scope, input as { prompt?: unknown }, signal);
+      return generateImageTool({ pictures: deps.pictures, db: deps.db }, scope, input as { prompt?: unknown; images?: unknown }, signal);
     case SEARCH_WEB:
       if (!deps.webEngine || !webSlots) return { output: { error: UNUSABLE } };
       return searchWebTool(
@@ -314,11 +314,12 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       };
       const asking = ask ? { ask: true as const } : {};
       // Pictures in chat: `generate_image`, last, where `begin` found the reply answers a message its owner wrote (`where.draw`) and the
-      // site can draw (`deps.pictures`) — never in an errand's answer. Its repeats are its own to answer (`repeatsToTool`).
+      // site can draw (`deps.pictures`) — never in an errand's answer. Its repeats are its own to answer (`repeatsToTool`). With an
+      // engine that takes pictures (`pictures.edit`, design 2026-12-09) it is offered with `images`; without, exactly as it was.
       const drawing = where.draw === true && deps.pictures != null && where.errand === undefined;
       const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(offer: T) =>
         drawing
-          ? { ...offer, tools: [...offer.tools, imageSpec], perTool: { ...offer.perTool, [GENERATE_IMAGE]: IMAGE_PER_REPLY }, kinds: { ...offer.kinds, [GENERATE_IMAGE]: "image" as const }, draw: true as const, repeatsToTool: [GENERATE_IMAGE] }
+          ? { ...offer, tools: [...offer.tools, deps.pictures?.edit != null ? imageEditSpec : imageSpec], perTool: { ...offer.perTool, [GENERATE_IMAGE]: IMAGE_PER_REPLY }, kinds: { ...offer.kinds, [GENERATE_IMAGE]: "image" as const }, draw: true as const, repeatsToTool: [GENERATE_IMAGE] }
           : offer;
       if (web === null) return withDraw({ tools: withConsult(toolSpecs({ place: where.place, ask, ...file })), perTool, kinds: kinds(), ...asking });
       const offered = where.web === true;

@@ -65,6 +65,11 @@ export interface Pictures {
   db: Db;
   blobs: BlobStore;
   engine: ImageEngine;
+  /**
+   * The engine that takes pictures with the prompt (design 2026-12-09: `IMAGES.edit.engine`), or null while there is none — then
+   * `generate_image` is offered without `images`, exactly as before. Drawing from words never goes through it.
+   */
+  edit: ImageEngine | null;
   breaker: Breaker;
   quote: Quote;
   /** The site's money fuse a day, in micro-USD. */
@@ -80,7 +85,7 @@ export interface Pictures {
  */
 export function picturesOf(
   config: Pictures["config"],
-  deps: { db: Db; blobs: BlobStore; engine: ImageEngine; log: PictureLog; now?: () => Date; breaker?: Breaker },
+  deps: { db: Db; blobs: BlobStore; engine: ImageEngine; edit?: ImageEngine | null; log: PictureLog; now?: () => Date; breaker?: Breaker },
 ): Pictures | null {
   const quote = quoteOf(config.images);
   const fuse = fuseMicroUsd(config.images);
@@ -89,6 +94,7 @@ export function picturesOf(
     db: deps.db,
     blobs: deps.blobs,
     engine: deps.engine,
+    edit: deps.edit ?? null,
     breaker: deps.breaker ?? createBreaker(config.images.breaker),
     quote,
     fuseMicroUsd: fuse,
@@ -113,6 +119,12 @@ export interface DrawRequest {
   subject: string;
   /** What is sent to the vendor: already checked against the owner's vault (the tool's guard). Never stored, never logged. */
   prompt: string;
+  /**
+   * The pictures the prompt is about, in the order the Agent listed them (design 2026-12-09): each already checked and read by the tool.
+   * With any, the request goes to the engine that takes pictures (`Pictures.edit`, which the tool saw is there); with none, to the
+   * engine of words, as before. Their bytes are never stored again and never logged.
+   */
+  inputs?: ReadonlyArray<{ attachmentId: string; bytes: Buffer; mime: string }>;
   /** When the reply's tools must be done (epoch ms: the worker's deadline); null: not known — only the configured limits apply. */
   until: number | null;
   /** The reply's own abort: its owner's stop, the service closing, the worker's tool timer. */
@@ -212,6 +224,10 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   /** The time the tool has left at `now`: to its own deadline, less the final words' margin. */
   const timeLeft = (now = Date.now()) => deadlineIn(now) - images.finalWordsMs;
   if (req.signal.aborted) return { kind: "not_made" };
+  // With pictures the request is the edit engine's; with none, the engine of words — untouched (design 2026-12-09).
+  const inputs = req.inputs ?? [];
+  const engine = inputs.length > 0 ? p.edit : p.engine;
+  if (engine === null) return { kind: "unavailable" };
   // The message's record, read first without a lock (the common repeat: a second call in the same reply): its answer stands.
   const key = { agentId: req.run.agentId, conversationId: req.run.conversationId, triggerSeq: req.triggerSeq };
   const known = await recordFor(p.db, key);
@@ -237,7 +253,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       const meanwhile = await recordFor(t, key);
       if (meanwhile !== null && (!again || meanwhile.id !== known!.id)) return { exists: meanwhile };
       const n = again ? known!.n + 1 : 1;
-      return reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, n, subject: req.subject, quote: p.quote, fuseMicroUsd: p.fuseMicroUsd }, p.now());
+      return reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, n, subject: req.subject, quote: { ...p.quote, model: engine.model }, fuseMicroUsd: p.fuseMicroUsd }, p.now());
     });
   } catch (err) {
     if (err instanceof RunNotRunning) return { kind: "not_made" };
@@ -253,7 +269,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   /** Closes the record and says how it ended (one line: the outcome class). */
   const end = async (to: ClosedState, said: Drawn, o: { refusalClass?: string } = {}): Promise<Drawn> => {
     await closeRecord(p.db, record.id, to, o);
-    p.log.info({ metric: "image_generation", model: p.quote.model, outcome: to }, "pictures: a generation ended without a picture");
+    p.log.info({ metric: "image_generation", model: engine.model, outcome: to }, "pictures: a generation ended without a picture");
     return said;
   };
 
@@ -273,7 +289,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   if (sent.at80) p.log.warn({ metric: "image_fuse_80", siteUsdPerDay: images.siteUsdPerDay }, "pictures: the site's daily money for pictures has reached 80 % of IMAGES.siteUsdPerDay");
   const started = Date.now();
   const reports = progressOf(req, p.now);
-  const outcome = await p.engine.generate(req.prompt, { signal: req.signal, timeoutMs: limit, safetyId: safetyIdOf(p.config.authSecret, req.run.ownerId), ...reports.options }).finally(reports.settle);
+  const outcome = await engine.generate(req.prompt, { signal: req.signal, timeoutMs: limit, safetyId: safetyIdOf(p.config.authSecret, req.run.ownerId), ...reports.options, ...(inputs.length > 0 ? { inputs: inputs.map((i) => ({ bytes: i.bytes, mime: i.mime })) } : {}) }).finally(reports.settle);
   /** The breaker hears how the vendor did (never of the reply's own abort): a picture as made only once it decoded (IMG-11). */
   const heard = (how: "ok" | "refused" | "error"): void => {
     if (p.breaker.record(how)) p.log.warn({ metric: "image_breaker_open", openMs: images.breaker.openMs }, "pictures: the site breaker opened (the vendor is refusing or failing); drawing is off for everyone for a while");
@@ -409,7 +425,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   // The picture is stored. Its original is waited for no longer than the tool has left (`timeLeft`, the remaining time the request
   // was cut at, read again now), nor past the reply's abort; then named on the row in a transaction of its own.
   const originalBytes = await keepOriginal(attachment.id);
-  p.log.info({ metric: "image_generation", model: p.quote.model, outcome: "stored", ms: Date.now() - started, bytes: still.data.length, width: still.width, height: still.height, originalBytes }, "pictures: a picture was made and stored");
+  p.log.info({ metric: "image_generation", model: engine.model, outcome: "stored", ms: Date.now() - started, bytes: still.data.length, width: still.width, height: still.height, originalBytes }, "pictures: a picture was made and stored");
   return { kind: "made", recordId: record.id, attachment };
 
   /** The original's size when the row names it, else 0 (its file discarded, or left held for the sweep). Never throws. */
