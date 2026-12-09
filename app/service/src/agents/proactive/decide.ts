@@ -318,15 +318,22 @@ async function lockOptions(t: Tx, conversationId: string, seq: number, ids: read
  * number for others' use is reached today (metering/others.ts `othersReached`, the measure admission decides by), read without a lock,
  * so that decide opens no transaction before the judge. A candidate that fails spends no judgement and leaves no run. It is asked again
  * under the locks where the pick is acted on (`whyNot`, `othersAdmissible`), which only refuses.
+ * The owners are read in one statement and each owner's number asked once, however many of their Agents are options: a group of
+ * `MAX_AGENT_OPTIONS` Agents asked it once per Agent — three statements each, 759 one after another before every judgement.
  */
 async function affordable(db: Db, options: Option[], config: DecideDeps["config"], now: Date): Promise<Option[]> {
-  const kept: Option[] = [];
-  for (const option of options) {
-    const owner = await db.query<{ owner_id: string }>("select owner_id from principals where id = $1", [option.agentId]);
-    // One that cannot be read now is left to the locked check where the pick is acted on.
-    if (!owner.rows[0] || !(await othersReached(db, config, owner.rows[0].owner_id, now))) kept.push(option);
-  }
-  return kept;
+  if (options.length === 0) return [];
+  const { rows } = await db.query<{ id: string; owner_id: string }>("select id, owner_id from principals where id = any($1::uuid[])", [
+    options.map((o) => o.agentId),
+  ]);
+  const ownerOf = new Map(rows.map((r) => [r.id, r.owner_id]));
+  const reached = new Map<string, boolean>();
+  for (const ownerId of new Set(ownerOf.values())) reached.set(ownerId, await othersReached(db, config, ownerId, now));
+  // One that cannot be read now is left to the locked check where the pick is acted on.
+  return options.filter((o) => {
+    const ownerId = ownerOf.get(o.agentId);
+    return ownerId === undefined || !reached.get(ownerId);
+  });
 }
 
 /**
