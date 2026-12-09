@@ -162,7 +162,7 @@ test("a group's member is a button of its own: the Agent's card by its id, and t
   await expect(face.getByRole("heading", { name: closed.name, exact: true })).toBeVisible();
   await expect(face.locator(".tag", { hasText: "Agent" })).toBeVisible();
   await expect(face.getByRole("status")).toHaveCount(0);
-  await expect(face.getByRole("button")).toHaveCount(1); // 关闭
+  await expect(face.getByRole("button")).toHaveCount(2); // 关闭, and 备注名: a member I can see is mine to name (docs/design/2026-12-09-remark-names.md)
   await expect(face).not.toContainText("主人");
   await expect(face).not.toContainText(dora.displayName);
   await shot(bo.page, "find-07-group-agent-hidden");

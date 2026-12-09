@@ -28,7 +28,7 @@ const last = async () => (await db.query<{ name: string }>("select name from pgm
 const there = async () => (await db.query("select 1 from information_schema.tables where table_schema = 'public' and table_name = 'contact_remarks'")).rowCount === 1;
 const put = (owner: string, target: string, remark: string | null) =>
   db.query("insert into contact_remarks (owner_id, target_id, remark) values ($1, $2, $3)", [owner, target, remark]);
-const rows = async () => (await db.query<{ remark: string; fresh: boolean }>("select remark, updated_at > now() - interval '1 minute' as fresh from contact_remarks order by remark")).rows;
+const rows = async () => (await db.query<{ remark: string; fresh: boolean }>(`select remark, updated_at > now() - interval '1 minute' as fresh from contact_remarks order by remark collate "C"`)).rows; // (byte order: the same on every machine, whatever its locale)
 
 /** A bare person (no membership, no session): what a deleted account's principal row is. */
 let bare = 0;
