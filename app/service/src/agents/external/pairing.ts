@@ -468,6 +468,9 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
       );
       return made;
     });
+    // Committed: the connection's socket here serves it from now on (online at once — an Agent made after the connector's `ready` was
+    // otherwise offline until it connected again, and every errand to it was `unavailable`; the live run of 2026-12-09).
+    o.hub?.adopt?.(b.connectionId, agent.id);
     app.deps.conversations.publish(change, req.log);
     return reply.code(201).send({
       id: agent.id,

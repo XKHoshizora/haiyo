@@ -233,6 +233,12 @@ export interface HubControl {
   /** A run was queued: offered now on the live sockets (X2), not at the next sweep. Never throws; without a socket, nothing. */
   wake(): void;
   /**
+   * External Agent `agentId` was made on connection `connectionId` (its creation committed): served by the connection's live socket here
+   * from now on, as if its `ready` had listed it — online at once, not only after the connector connects again (the live run of
+   * 2026-12-09). Without a socket of the connection here, nothing: its next `ready` lists it. (Optional: a test's double need not.)
+   */
+  adopt?(connectionId: string, agentId: string): void;
+  /**
    * 停用账号 (B34 review B1), after the disable committed: the person's running external replies told to stop and ended, and every socket
    * of theirs here closed 1013 (the client keeps its key; its auth is refused while they are disabled). (Optional: the hub has it; a
    * test's double of the other members need not.)
