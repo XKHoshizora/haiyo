@@ -19,7 +19,9 @@ describe("replay.ts's tables, whatever is loaded first", () => {
     // Errands B11 (v2 §3.5): `ask_agent` joins the tools whose calls return. It counts against none of the step-1 caps (one a reply);
     // its name comes from tools/ask.ts, a leaf (types and runtime/loop.ts only). A refused call of it (no errands built, its cap, a
     // repeat) keeps `UNUSABLE`, 「这个请求无法执行。」, and replays as that with `REFUSAL_NOTE`: no sentence of its own is kept.
-    expect(REPLAY_TOOLS).toEqual([SEARCH_WEB, SEARCH_MESSAGES, "current_time", ASK_AGENT]);
+    // An Agent can hand over a file (design 2026-12-10): `send_file` joins them too, so a reply that wrote a file keeps the replay of
+    // its other calls; its name comes from tools/send-file-words.ts, a leaf (it imports nothing).
+    expect(REPLAY_TOOLS).toEqual([SEARCH_WEB, SEARCH_MESSAGES, "current_time", ASK_AGENT, "send_file"]);
     expect(ASK_AGENT).toBe("ask_agent");
     expect(REPLAY_TOOLS.every((name) => typeof name === "string")).toBe(true);
     expect([...REFUSAL_SENTENCES].every((s) => typeof s === "string" && s !== "")).toBe(true);
