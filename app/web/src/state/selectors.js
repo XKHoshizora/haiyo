@@ -5,6 +5,7 @@ import { drawnText } from "../ui/drawnText.js";
 import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
 import { agentContactsOf, errandBanner, friendChatOf, iBlocked, incomingRequests, isObserved, socialEnds } from "./social.js";
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
+import { shownName } from "../data/remarks.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
 
 export const entity = (state, id) => state.people[id] || state.agents[id] || null;
@@ -39,6 +40,11 @@ export function lookRevisionFor(state, agentId, said = 0) {
 }
 
 export const nameOf = (state, id) => entity(state, id)?.name || "未知";
+/**
+ * The name I am shown for `p` — a card or a row the service answered ({id, displayName, remark?}) — as this page knows it now: its entry's
+ * `name` when the page holds it (it follows my 备注名 as it changes), else the answer's own (data/remarks.js `shownName`).
+ */
+export const shownNameOf = (state, p) => (p ? entity(state, p.id)?.name || shownName(p) : "");
 // A message's sender (or a quote's) whom nobody has named here: they left before this client saw them.
 export const senderName = (state, id) => entity(state, id)?.name || "已退出的成员";
 export const TYPE_LABEL = { human: "私聊", agent: "私聊", group: "群聊", social: "Agent 对话" };

@@ -5,6 +5,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ME } from "../data/identities.js";
+import { shownName } from "../data/remarks.js";
 import { useStore } from "../data/store.jsx";
 import { isAgent, nameOf, ownerOf } from "../state/selectors.js";
 import { Avatar, Tag } from "./primitives.jsx";
@@ -35,7 +36,7 @@ function Who({ id }) {
       </span>
       <span className="mention-card-body">
         <span className="mention-card-name">
-          <strong>{who.displayName || who.name}</strong>
+          <strong>{shownName(who)}</strong>
           {agent && <Tag>Agent</Tag>}
         </span>
         <span className="mention-card-handle">{who.handle}</span>

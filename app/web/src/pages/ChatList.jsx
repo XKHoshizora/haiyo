@@ -60,11 +60,14 @@ export function Pills({ options, value, onChange, label }) {
   );
 }
 
-/** Local filter: the conversation's name, a direct chat's account name (@handle), the last message, or 私聊/群聊. */
+/**
+ * Local filter: the conversation's name, a direct chat's other name (their own when the title is my 备注名 for them) and account name
+ * (@handle), the last message, or 私聊/群聊.
+ */
 function matches(state, conv, q) {
   if (!q) return true;
-  const handle = conv.type === "human" ? entity(state, otherMember(conv))?.handle ?? "" : "";
-  return [convTitle(state, conv), handle, lastPreview(state, conv), TYPE_LABEL[conv.type] ?? ""].some((text) => text.toLowerCase().includes(q));
+  const peer = conv.type === "human" ? entity(state, otherMember(conv)) : null;
+  return [convTitle(state, conv), peer?.displayName ?? "", peer?.handle ?? "", lastPreview(state, conv), TYPE_LABEL[conv.type] ?? ""].some((text) => text.toLowerCase().includes(q));
 }
 
 export function ChatList() {

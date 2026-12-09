@@ -500,6 +500,38 @@ export function setPrincipalHandle(state, principalId, handle) {
 }
 
 /**
+ * My 备注名 for principal `principalId` as it is now (`remark`; null: removed) — the answer to my own change (`PUT …/remark`), or a
+ * `remark` push of it (another device of mine): set wherever this page holds that principal — its entry, and every entry of the last
+ * `/api/social` that names it. A principal held nowhere: no change (the next read that names it carries it). Anything else: no change.
+ */
+export function applyRemark(state, principalId, remark) {
+  if (typeof principalId !== "string" || !(remark === null || typeof remark === "string")) return state;
+  const id = principalId.toLowerCase();
+  const kept = typeof remark === "string" && remark !== "" ? remark : null;
+  const withRemark = (p) => {
+    if (!p || p.id !== id || (p.remark ?? null) === kept) return p;
+    return kept !== null ? { ...p, remark: kept } : without(p, "remark");
+  };
+  let next = state;
+  const entry = next.principals[id];
+  if (entry && withRemark(entry) !== entry) next = { ...next, principals: { ...next.principals, [id]: withRemark(entry) } };
+  const social = next.social;
+  if (social) {
+    const list = (people) => (Array.isArray(people) && people.some((p) => withRemark(p) !== p) ? people.map(withRemark) : people);
+    const requests = (rows) => (Array.isArray(rows) && rows.some((r) => withRemark(r?.principal) !== r?.principal) ? rows.map((r) => ({ ...r, principal: withRemark(r.principal) })) : rows);
+    const changed = {
+      friends: list(social.friends),
+      blocked: list(social.blocked),
+      blockedBy: list(social.blockedBy),
+      incoming: requests(social.incoming),
+      outgoing: requests(social.outgoing),
+    };
+    if (Object.entries(changed).some(([key, value]) => value !== social[key])) next = { ...next, social: { ...social, ...changed } };
+  }
+  return next;
+}
+
+/**
  * My handle, changed (`PATCH /api/me`): me, my entry, and my Agents' full handles (`<my handle>.<name part>`), at once —
  * the pushes that follow say the same.
  */

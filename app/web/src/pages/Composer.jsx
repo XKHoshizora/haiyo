@@ -154,10 +154,11 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const length = [...body].length;
   const tooLong = length > TEXT_LIMIT;
   const invisible = text.trim() !== "" && !hasVisibleText(body);
-  // @ suggestions: the conversation's current members, nobody else — none once the message holds as many as it may.
+  // @ suggestions: the conversation's current members, nobody else — none once the message holds as many as it may. Each listed by the
+  // name I am shown (my 备注名 for them when I gave one), found by that, by their own name or by their account name.
   const people = conv.members.filter(id => id !== ME);
   const full = tags.length >= MENTION_LIMIT;
-  const matches = mention && !full ? people.filter(id => `${nameOf(state,id)} ${entity(state,id)?.handle || ""}`.toLowerCase().includes(mention.query.toLowerCase())) : [];
+  const matches = mention && !full ? people.filter(id => `${nameOf(state,id)} ${entity(state,id)?.displayName || ""} ${entity(state,id)?.handle || ""}`.toLowerCase().includes(mention.query.toLowerCase())) : [];
   const selected = Math.min(active, Math.max(0, matches.length - 1));
   const maxHeight = () => Math.max(64, Math.min(360, Math.floor(window.innerHeight * 0.42)));
   const clampHeight = value => Math.max(56, Math.min(maxHeight(), value));
@@ -377,7 +378,9 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   };
   const chooseMention = id => {
     if (disabled || !mention || full) return;
-    const name = nameOf(state, id);
+    // The text says their own name, never my 备注名 for them: the text is what everyone else reads (and an Agent, and the search). Who it
+    // means is the tag's id; my own copy draws it as my 备注名 once it is sent (ui/MentionText.jsx).
+    const name = entity(state, id)?.displayName || nameOf(state, id);
     picking.current = { id, start: mention.start, length: name.length + 1, text: `@${name}` };
     replace(`@${name} `, mention);
   };
