@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { ALL_PERMISSIONS, OWNER, fakeServer, signedInRoutes } from "./fake-server.js";
 import { click, renderApp, type } from "./render.jsx";
@@ -83,6 +83,103 @@ describe("sign-in", () => {
   });
 });
 
+describe("the address remembered on this device", () => {
+  const REMEMBERED = "haiyo-admin.email";
+
+  /** Signs in with the password and the code, on the screen as it is. */
+  async function signIn() {
+    type("密码", "owner-password-0001");
+    click("下一步");
+    expect(await screen.findByLabelText("验证码")).toBeTruthy();
+    type("验证码", "123456");
+    click("登录");
+    expect(await screen.findByRole("button", { name: "退出登录" })).toBeTruthy();
+  }
+
+  it("is the address alone: written once the password is accepted, kept at sign-out, filled in next time with the focus on the password; no password or code is written to any storage", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      const { server } = authServer();
+      renderApp(server);
+      await screen.findByText("Haiyo 运营后台 · 登录");
+      expect(screen.queryByRole("button", { name: "换一个邮箱" })).toBeNull();
+      type("邮箱", " owner@example.test ");
+      await signIn();
+      expect(window.localStorage.getItem(REMEMBERED)).toBe("owner@example.test");
+
+      // Signing out keeps it; the sign-in screen starts with it.
+      fireEvent.click(screen.getByRole("button", { name: "退出登录" }));
+      expect(await screen.findByText("Haiyo 运营后台 · 登录")).toBeTruthy();
+      expect(window.localStorage.getItem(REMEMBERED)).toBe("owner@example.test");
+      expect(screen.getByLabelText("邮箱").value).toBe("owner@example.test");
+      expect(document.activeElement).toBe(screen.getByLabelText("密码"));
+      await signIn();
+
+      // Nothing but the address was ever written, to either storage.
+      const written = setItem.mock.calls.map(([key, value]) => `${key}=${value}`);
+      expect(written.every((w) => w === `${REMEMBERED}=owner@example.test`)).toBe(true);
+      expect(written.length).toBeGreaterThan(0);
+      const everything = [window.sessionStorage, window.localStorage].flatMap((s) => Array.from({ length: s.length }, (_, i) => `${s.key(i)}=${s.getItem(s.key(i))}`)).join("\n");
+      for (const secret of ["owner-password-0001", "123456"]) {
+        expect(written.join("\n")).not.toContain(secret);
+        expect(everything).not.toContain(secret);
+      }
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  it("a fresh page starts with it; 「换一个邮箱」 empties the field and forgets it", async () => {
+    window.localStorage.setItem(REMEMBERED, "owner@example.test");
+    const { server } = authServer();
+    renderApp(server);
+    await screen.findByText("Haiyo 运营后台 · 登录");
+    expect(screen.getByLabelText("邮箱").value).toBe("owner@example.test");
+    expect(document.activeElement).toBe(screen.getByLabelText("密码"));
+    click("换一个邮箱");
+    expect(screen.getByLabelText("邮箱").value).toBe("");
+    expect(document.activeElement).toBe(screen.getByLabelText("邮箱"));
+    expect(window.localStorage.getItem(REMEMBERED)).toBeNull();
+    expect(screen.queryByRole("button", { name: "换一个邮箱" })).toBeNull();
+  });
+
+  it("a refused password remembers nothing", async () => {
+    const { server } = authServer();
+    renderApp(server);
+    await screen.findByText("Haiyo 运营后台 · 登录");
+    type("邮箱", "someone@example.test");
+    type("密码", "wrong-password-0000");
+    click("下一步");
+    expect(await screen.findByText("邮箱或密码不对")).toBeTruthy();
+    expect(window.localStorage.getItem(REMEMBERED)).toBeNull();
+  });
+});
+
+describe("the shell", () => {
+  it("fills the window and does not scroll itself: the side menu and the top bar stay, only the page's area scrolls; another screen starts at its top", async () => {
+    const { server, set } = authServer();
+    set("signedIn");
+    renderApp(server, "/invites");
+    expect(await screen.findByRole("heading", { name: "邀请码" })).toBeTruthy();
+    const shell = screen.getByTestId("shell");
+    const page = screen.getByTestId("page");
+    expect(shell.style.height).toBe("100dvh");
+    expect(shell.style.overflow).toBe("hidden");
+    expect(page.style.overflow).toBe("auto");
+    // The menu and the top bar are outside the scrolling area; the screen is inside it.
+    const sider = document.querySelector(".ant-layout-sider");
+    expect(sider).toBeTruthy();
+    expect(page.contains(sider)).toBe(false);
+    expect(page.contains(screen.getByRole("button", { name: "退出登录" }))).toBe(false);
+    expect(page.contains(screen.getByRole("heading", { name: "邀请码" }))).toBe(true);
+
+    Object.defineProperty(page, "scrollTop", { value: 480, writable: true, configurable: true });
+    fireEvent.click(screen.getByRole("menuitem", { name: "找人" }));
+    expect(await screen.findByPlaceholderText("完整的邮箱、用户名或 ID")).toBeTruthy();
+    expect(page.scrollTop).toBe(0);
+  });
+});
+
 describe("on a phone's width", () => {
   it("the menu is behind a 「菜单」 button (a drawer), not a side column beside the page; choosing a screen closes it", async () => {
     window.innerWidth = 390;
@@ -162,7 +259,27 @@ describe("a setup link", () => {
     expect(server.to("POST", "/api/admin/auth/reset-password")[0].body).toEqual({ token: "synthetic-token-123", newPassword: "a-new-password-01" });
   });
 
-  it("says which address to sign in with — the one that received the mail — when the password is set and again on the sign-in screen", async () => {
+  it("the service names the account's address: the sign-in screen that follows has it filled in, says 「用这个邮箱登录：…」, and the password field has the focus", async () => {
+    const server = fakeServer({
+      "GET /api/admin/session": () => ({ status: 401, json: { error: "unauthenticated" } }),
+      "POST /api/admin/auth/reset-password": () => ({ json: { status: true, email: "owner@example.test" } }),
+    });
+    renderApp(server, "/setup-password?token=synthetic-token-123");
+    type("新密码", "a-new-password-01");
+    type("再输入一次", "a-new-password-01");
+    click("设置密码");
+    expect(await screen.findByText("密码已设置")).toBeTruthy();
+    expect(screen.getByText("用这个邮箱登录：owner@example.test")).toBeTruthy();
+    click("去登录");
+    expect(await screen.findByText("Haiyo 运营后台 · 登录")).toBeTruthy();
+    expect(window.location.pathname).toBe("/");
+    expect(screen.getByText("用这个邮箱登录：owner@example.test")).toBeTruthy();
+    expect(screen.getByLabelText("邮箱").value).toBe("owner@example.test");
+    expect(document.activeElement).toBe(screen.getByLabelText("密码"));
+    expect(screen.queryByText(SETUP_EMAIL_HINT)).toBeNull();
+  });
+
+  it("from a service that does not name it yet: the line that it is the address that received the mail, there and on the sign-in screen", async () => {
     const server = fakeServer({
       "GET /api/admin/session": () => ({ status: 401, json: { error: "unauthenticated" } }),
       "POST /api/admin/auth/reset-password": () => ({ json: { status: true } }),
@@ -177,13 +294,15 @@ describe("a setup link", () => {
     expect(await screen.findByText("Haiyo 运营后台 · 登录")).toBeTruthy();
     expect(window.location.pathname).toBe("/");
     expect(screen.getByText(SETUP_EMAIL_HINT)).toBeTruthy();
+    expect(screen.getByLabelText("邮箱").value).toBe("");
   });
 
-  it("an ordinary sign-in screen does not say it", async () => {
+  it("an ordinary sign-in screen says neither", async () => {
     const { server } = authServer();
     renderApp(server);
     expect(await screen.findByText("Haiyo 运营后台 · 登录")).toBeTruthy();
     expect(screen.queryByText(SETUP_EMAIL_HINT)).toBeNull();
+    expect(screen.queryByText(/^用这个邮箱登录/)).toBeNull();
   });
 
   it("an expired link is refused with what to do next", async () => {

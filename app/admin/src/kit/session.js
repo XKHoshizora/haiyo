@@ -46,6 +46,35 @@ export function useCan() {
   return (permission) => (s.permissions ?? []).includes(permission);
 }
 
+/**
+ * The sign-in address remembered on this device, so the next sign-in starts with it filled in: ONLY the address (never a password, a
+ * code or anything the session holds), in `localStorage`, written once a password step is accepted. Signing out keeps it; 「换一个邮箱」
+ * forgets it. Storage refused (a private window): nothing is remembered and nothing breaks.
+ */
+const REMEMBERED_EMAIL = "haiyo-admin.email";
+export function rememberedEmail() {
+  try {
+    const v = window.localStorage.getItem(REMEMBERED_EMAIL);
+    return v !== null && v.includes("@") ? v : null;
+  } catch {
+    return null;
+  }
+}
+export function rememberEmail(email) {
+  try {
+    window.localStorage.setItem(REMEMBERED_EMAIL, email);
+  } catch {
+    // not remembered
+  }
+}
+export function forgetEmail() {
+  try {
+    window.localStorage.removeItem(REMEMBERED_EMAIL);
+  } catch {
+    // nothing kept
+  }
+}
+
 /** Signs in with e-mail and password: `{twoFactor: true}` when a code is asked next, else an enrolment-only session was made. */
 export async function signInPassword(api, { email, password }) {
   const r = await api.post(`${AUTH}/sign-in/email`, { email, password });
@@ -66,8 +95,11 @@ export function startEnrolment(api, { password }) {
   return api.post(`${AUTH}/two-factor/enable`, { password });
 }
 
-export function setPassword(api, { token, newPassword }) {
-  return api.post(`${AUTH}/reset-password`, { token, newPassword });
+/** Sets the password of a setup link: the account's address when the service names it (`{status, email}`), else null (an older service). */
+export async function setPassword(api, { token, newPassword }) {
+  const r = await api.post(`${AUTH}/reset-password`, { token, newPassword });
+  const email = typeof r?.email === "string" ? r.email.trim() : "";
+  return { email: email.includes("@") ? email : null };
 }
 
 /**
