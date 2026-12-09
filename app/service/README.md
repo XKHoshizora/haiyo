@@ -220,7 +220,14 @@ offered `generate_image`, and no statement, prompt or wire differs from before t
 default —, `model` (default `gpt-image-2.6-sunburst`), `size`, `quality`, `safetyIdentifier` (default false), and what ONE picture
 costs — `pointsMicro` for its owner, `costMicroUsd` for the site's fuse — both UNSET by default, with `priceVersion`),
 `timeoutMs` (default 100 000), `finalWordsMs` (15 000), `minTimeMs` (30 000), `siteUsdPerDay` (the daily money fuse, unset by
-default) and `breaker`; while the address, the key variable, the price, the cost or the fuse is unset the tool is not offered),
+default) and `breaker`; while the address, the key variable, the price, the cost or the fuse is unset the tool is not offered;
+and `edit` (the engine that takes PICTURES with the prompt, `docs/design/2026-12-09-pictures-see-pictures.md`: `engine` —
+`gemini` (`generateContent`) or `openai` (`/images/edits`), called directly at its vendor, never through the gateway above —,
+`apiKeyEnv` (the NAME of the variable holding that vendor's key), `baseUrl` and `model` (each the engine's own when unset:
+Gemini's `gemini-nano-banana-3`, OpenAI's the site image model), and what EACH picture sent adds to a drawing — `inputPointsMicro`
+for its owner, `inputCostMicroUsd` for the fuse, from the vendor's measured tokens per input picture at list price; all unset by
+default, and until the engine, its key and both amounts are set `generate_image` is offered without `images` and drawing from
+words is exactly what it was)),
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply's tool rounds may spend before it must answer — its first round is bounded by
