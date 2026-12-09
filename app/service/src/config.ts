@@ -1366,6 +1366,12 @@ const envSchema = z.object({
   BLOB_DIR: z.string().min(1).default("./data/blobs"),
   /** Directory with the built web client (index.html and /assets); unset: the service serves no web files. */
   WEB_DIST: optionalString,
+  /**
+   * Directory with the built admin app (`app/admin`'s index.html and /assets), served on the admin host only (src/admin/files.ts). Read
+   * only with ADMIN_ORIGIN. Unset, or set to a directory without index.html: the admin host serves the API alone (one start-up line says
+   * so in the second case). The image sets it to /app/admin.
+   */
+  ADMIN_DIST: optionalString,
   /** Unset or empty: 3000 (an empty value is not port 0). */
   PORT: optionalString
     .transform((v) => v ?? "3000")
@@ -1657,6 +1663,8 @@ export interface Config {
   blobDir: string;
   /** Absolute path of the built web client to serve, or undefined to serve none. */
   webDist: string | undefined;
+  /** Absolute path of the built admin app to serve on the admin host (only with `admin`), or undefined to serve none. */
+  adminDist: string | undefined;
   port: number;
   /** The address `server.ts` listens on. */
   host: string;
@@ -1919,6 +1927,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     legal: e.LEGAL,
     blobDir: e.BLOB_DIR,
     webDist: e.WEB_DIST === undefined ? undefined : path.resolve(e.WEB_DIST),
+    adminDist: e.ADMIN_DIST === undefined ? undefined : path.resolve(e.ADMIN_DIST),
     port: e.PORT,
     host: e.HOST,
     ...(anyS3

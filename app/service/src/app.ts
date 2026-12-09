@@ -107,6 +107,7 @@ import { createOperatorAuth, type OperatorAuth } from "./admin/auth.ts";
 import { registerHostSplit } from "./admin/host.ts";
 import { registerAdminRoutes } from "./admin/routes.ts";
 import { adminSweep } from "./admin/audit.ts";
+import { registerAdminClient } from "./admin/files.ts";
 import { mailPolicy, sweepMail } from "./auth/mailer.ts";
 
 /** Everything the app needs from outside; tests override pieces (e.g. raised rate limits). */
@@ -1281,6 +1282,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   registerAppLinks(app);
   // Last: the wildcard must never get ahead of an API route (a more specific route always wins, but be explicit).
   await registerWebClient(app);
+  // The admin app's files (src/admin/files.ts): only with `ADMIN_ORIGIN` and a build in `ADMIN_DIST`, on the admin host only.
+  await registerAdminClient(app);
 
   return app;
 }
