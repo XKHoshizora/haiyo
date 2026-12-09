@@ -147,7 +147,10 @@ the provider refused, and the log says why, until its owner saves the key again 
 credentials, a plain host name or address, and no query or fragment, else start-up fails naming the model; used as a
 provider's is stored: lower-case host, no default port, no trailing slash; its address is checked at every call),
 `apiKeyEnv` (the name of another variable that holds the upstream key, so the JSON carries
-no secret; start-up fails naming it if unset, and naming the model if it is one of the service's own `DATABASE_URL`,
+no secret — a name of at most 64 characters; the key itself is read at each call from the back office's 外部服务 when one is
+kept there under that name, else from the variable (Back office, Outside services), so an unset variable no longer stops the
+start: one line says a key is nowhere, and the model is not there to call until one is set; start-up fails naming the model if
+the name is one of the service's own `DATABASE_URL`,
 `AUTH_SECRET`, `PROVIDER_KEY_SECRET`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, `APNS_KEY_P8` — case ignored —, or a web
 search engine's key toward another host than that engine's (`WEB_SEARCH_API_KEY` never, as Exa is no model vendor;
 `WEB_SEARCH_DEEPSEEK_API_KEY` only for a model on `api.deepseek.com`, so one DeepSeek account can share its key; a
@@ -405,6 +408,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
+| `GET /api/admin/secrets` | `site.secrets`: the outside services the configuration names (Outside services, below) → `{secrets: [{purpose, name, source, last4, updatedAt}]}`; never a key |
 | `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle}]}`; audited with its count only |
 | `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
@@ -556,6 +560,36 @@ operator's confirmed personal-account link, and takes `{principalId, …}` of a 
   others in `src/admin/copy.ts`); the audit row keeps the code alone.
 - Lock order, every command the same: the person's account, then the role's ceiling row (settlement takes the run row, then
   the account, never the ceiling).
+
+**Outside services** (外部服务; `docs/design/2026-12-09-admin-external-services.md` with its revision 2; `src/site-keys.ts`,
+`src/admin/commands/secrets.ts`, `src/site-key-test.ts`). The keys the site calls outside services with — the chat models'
+gateway, the judgement model, the picture engine, the engine that takes pictures, web search — may be kept in the back
+office instead of deployment variables. One lookup serves every reader: the value stored under the name the configuration
+uses (`apiKeyEnv`; table `site_secrets`, migration 122, sealed under `PROVIDER_KEY_SECRET` with a derivation of its own and
+the row's name bound in), else the deployment variable of that name. It is read at each call, so a change is live for the
+next one with no restart (a reply keeps the key it started with through its own tool rounds); web search and pictures are
+offered only while their key is there, asked each time. A stored value that cannot be opened reads as no key (the variable
+is not used in its place) until it is set again or cleared. The service's own secrets (`DATABASE_URL`, the two login
+secrets, `PROVIDER_KEY_SECRET`, the file store's, mail's and push's) and any name the configuration does not use are
+refused everywhere: at start-up for every `apiKeyEnv` (the picture engines' included), by the lookup, and by the commands
+(400 `secret_name_refused`). Mail and push keys stay deployment variables.
+- `GET /api/admin/secrets` (`site.secrets`): one row per (purpose, name) — `purpose` `chat_models` | `judge` | `image` |
+  `image_edit` | `web_search` (web search only while `TOOLS.web.enabled`), `source` `table` | `variable` | `none` |
+  `unreadable`, and of a stored key its `last4` (only for a key of 12 characters or more) and `updatedAt`; a deployment
+  variable shows neither. Never a key.
+- `secret.set` `{name, value}` (`site.secrets`, `site-key`: a proof for exactly it): `value` 8–1000 printable characters,
+  the white space around it dropped. The receipt's `result`: `{name, source: "table", last4, updatedAt}`; audit field
+  `{name}`. The value is in the request alone: not in the receipt, the audit row, a log line or an error, and in no stored
+  hash — the operation's fingerprint and the proof's cover the name, not the value, so the same operation id with the same
+  name answers its stored receipt whatever was typed (the dialog names `{name}` alone, or the whole input, at its proof).
+- `secret.clear` `{name}` (`site.secrets`, `site-key`): removes the stored key; the deployment variable of that name, if
+  set, is used again at once. `result`: `{name, wasSet, source: "variable" | "none", last4: null, updatedAt: null}`.
+- `secret.test` `{name}` (`site.secrets`, `normal`): one cheap call with the key as it would be used now, for each use
+  of the name → `result`: `{name, source, checks: [{purpose, outcome}]}`, `outcome` `works` | `refused` | `unreachable` |
+  `not_set` | `cannot_test`. A model gateway and both picture engines: the provider probe's authenticated model listing
+  (nothing is generated); the judgement model: one smallest question; web search: DeepSeek's model listing, and
+  `cannot_test` for Exa, which has no call that costs nothing. It stores nothing but its audit row. The command holds its
+  transaction for the call, at most 20 seconds.
 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
 a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two
@@ -7343,8 +7377,10 @@ In a group), and an Agent's message is never answered unasked (Agents do not tal
   it points at every call). It is the endpoint itself, not a base URL: kept exactly as given, its path and a trailing
   slash included.
   `apiKeyEnv`: the name of another variable that holds the channel's key, so the JSON carries no secret; start-up fails
-  naming it when it is unset or empty, or when it is one of the service's own (`DATABASE_URL`, `AUTH_SECRET`,
-  `PROVIDER_KEY_SECRET`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, case ignored). The key is read at each call.
+  naming it when it is one of the service's own (`DATABASE_URL`, `AUTH_SECRET`,
+  `PROVIDER_KEY_SECRET`, `S3_SECRET_ACCESS_KEY`, `S3_ACCESS_KEY_ID`, `RESEND_API_KEY`, case ignored). The key is read at each
+  call — the one kept in the back office's 外部服务 under that name, else the variable (Back office, Outside services); with
+  neither, the channel gives no answer (`key_unset`) and one line at start says so.
 - `timeoutMs` (500–30 000, default 4 000): how long one channel may take; a decision waits for the judgement at most this
   times the number of channels.
 - `dailyLimit` (1–10 000 000, default 40 000; 20 000 before errands' milestone 2): judgements the site asks for in a site day (`judge_usage`, below).

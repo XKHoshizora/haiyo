@@ -87,6 +87,7 @@ import { MAX_CONCURRENT_SEARCHES, MAX_SEARCHES_IN_FLIGHT } from "./messages/sear
 import { addressKey, clientIp, perPrincipalLimit } from "./limits.ts";
 import { appOriginCheck } from "./origin.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
+import { createSiteKeyTester, type SiteKeyTester } from "./site-key-test.ts";
 import { createSiteKeys, keyNow, siteKey, type SiteKeys, type WithSiteKeys } from "./site-keys.ts";
 import { createSlots, type Slots } from "./slots.ts";
 import type { Hub } from "./sync/hub.ts";
@@ -167,6 +168,8 @@ export interface Deps {
    * and page, and for a test to have the table read again after its clean-up (`reload()`).
    */
   siteKeys: SiteKeys;
+  /** `secret.test` of the back office: one cheap call per use of a key's name (src/site-key-test.ts). Tests may give their own. */
+  testSiteKey: SiteKeyTester;
   /**
    * The APNs sender (src/push/apns.ts): built when `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `APNS_KEY_ID` and `APNS_KEY_P8` are
    * all set; null otherwise — then nothing is pushed and one line at start names what is missing. Tests inject one pointed
@@ -600,6 +603,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   const insecureLocal = options.allowInsecureLocal === true ? { allowInsecureLocal: true } : {};
   // One count of the calls to providers and site models in flight, for every guard the app builds.
   const providerCalls = createSlots(config.providerMaxConcurrentCalls);
+  const providerProbe = overrides.providerProbe ?? createProviderProbe(guardedFetch({ ...PROBE_GUARD, ...insecureLocal, calls: providerCalls }));
   const deps: Deps = {
     config,
     db,
@@ -610,9 +614,10 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     sessions: overrides.sessions ?? createSessionEvents(),
     uploads: overrides.uploads ?? createUploadSlots(),
     searches: overrides.searches ?? createSlots(MAX_CONCURRENT_SEARCHES, MAX_SEARCHES_IN_FLIGHT),
-    providerProbe: overrides.providerProbe ?? createProviderProbe(guardedFetch({ ...PROBE_GUARD, ...insecureLocal, calls: providerCalls })),
+    providerProbe,
     models: overrides.models ?? createModelGateway({ ...insecureLocal, calls: providerCalls, ceilingMs: gatewayCeilingMs(config) }),
     siteKeys,
+    testSiteKey: overrides.testSiteKey ?? createSiteKeyTester({ config, keys: siteKeys, probe: providerProbe, ...insecureLocal }),
     judge: overrides.judge !== undefined ? overrides.judge : config.judge ? createJudge(config.judge, { ...insecureLocal, keys: siteKeys }) : null,
     // Built with the reply worker's port, below.
     proactive: null,

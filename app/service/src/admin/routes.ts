@@ -7,7 +7,7 @@ import { AppError } from "../errors.ts";
 import { addressKey, clientIp } from "../limits.ts";
 import { logSecurity } from "./audit.ts";
 import { ADMIN_AUTH_BASE_PATH, OPERATOR_COOKIE_PREFIX, OPERATOR_SESSION_SECONDS, type OperatorAuth } from "./auth.ts";
-import { registerCommandRoutes } from "./commands.ts";
+import { COMMANDS, digested, registerCommandRoutes } from "./commands.ts";
 import { operatorNoticeMail } from "./mail.ts";
 import { PROOF_FOR, proofHash, type ProofFor } from "./operations.ts";
 import { registerReadRoutes } from "./reads/routes.ts";
@@ -334,7 +334,10 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
           const same = valid !== null && valid.operatorId === s.operatorId && valid.sessionId !== s.sessionId ? valid : null;
           if (same) await endSession(t, same.sessionId);
           const asked = enrolling ? undefined : (req.body as { proof?: ProofFor }).proof;
-          const proof = asked === undefined ? null : { operationId: asked.operationId.toLowerCase(), hash: proofHash(asked.command, asked.input, asked.reasonCategory, asked.caseRef ?? null) };
+          // (What the proof's hash covers of the input is the command's to say — `digested`: a key typed into `secret.set` is in no stored
+          // hash, whether or not the dialog sent it here.)
+          const named = asked !== undefined && Object.hasOwn(COMMANDS, asked.command) ? COMMANDS[asked.command] : undefined;
+          const proof = asked === undefined ? null : { operationId: asked.operationId.toLowerCase(), hash: proofHash(asked.command, digested(named, asked.input), asked.reasonCategory, asked.caseRef ?? null) };
           await recordSession(t, { sessionId: s.sessionId, operatorId: s.operatorId, loginAt: same?.loginAt ?? null, factor: true, proof });
           return response;
         }

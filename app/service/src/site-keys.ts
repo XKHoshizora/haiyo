@@ -91,6 +91,8 @@ export interface SiteKeys {
   uses(): readonly SiteKeyUse[];
   /** Whether `name` may be looked up and stored: one the configuration names, and none of the service's own secrets. */
   allowed(name: string): boolean;
+  /** Whether the deployment variable of an allowed `name` holds a key: what answers once a stored one is cleared. */
+  variableSet(name: string): boolean;
   /** Reads the table again now (start-up, the page's read, a test after its clean-up). A table that is not there yet reads as empty. */
   reload(): Promise<void>;
   /** A committed `secret.set`: the row as written. Live for the next lookup. */
@@ -214,14 +216,19 @@ export function createSiteKeys(deps: SiteKeysDeps): SiteKeys {
     },
     uses: () => uses,
     allowed: (name) => names.has(name),
+    variableSet: (name) => names.has(name) && variableOf(env, name) !== null,
     reload,
+    // (After either, the hold counts as old: the next lookup has the table read again, so two writes of one name whose after-commit
+    // work ran in the other order than their commits still end at what the table holds.)
     stored(row) {
       writes += 1;
       held.set(row.name, row);
+      heldAt = 0;
     },
     cleared(name) {
       writes += 1;
       held.delete(name);
+      heldAt = 0;
     },
   };
 }
@@ -233,13 +240,21 @@ export function createSiteKeys(deps: SiteKeysDeps): SiteKeys {
 export async function storeSiteKey(t: Queryable, secret: string, o: { name: string; value: string; auditId: string }): Promise<SiteSecretRow> {
   const sealed = sealSiteKey(o.value, secret, o.name);
   const last4 = last4Of(o.value);
-  const { rows } = await t.query<{ updated_at: Date }>(
-    `insert into site_secrets (name, sealed, last4, updated_at, audit_id) values ($1, $2, $3, now(), $4)
-     on conflict (name) do update set sealed = excluded.sealed, last4 = excluded.last4, updated_at = excluded.updated_at, audit_id = excluded.audit_id
-     returning updated_at`,
-    [o.name, sealed, last4, o.auditId],
-  );
-  return { name: o.name, sealed, last4, updatedAt: rows[0]!.updated_at };
+  let updatedAt: Date;
+  try {
+    const { rows } = await t.query<{ updated_at: Date }>(
+      `insert into site_secrets (name, sealed, last4, updated_at, audit_id) values ($1, $2, $3, now(), $4)
+       on conflict (name) do update set sealed = excluded.sealed, last4 = excluded.last4, updated_at = excluded.updated_at, audit_id = excluded.audit_id
+       returning updated_at`,
+      [o.name, sealed, last4, o.auditId],
+    );
+    updatedAt = rows[0]!.updated_at;
+  } catch (err) {
+    // The database's own error may quote the row it refused (its sealed value, its last four characters) and is logged whole by
+    // whoever catches it: only its code goes on.
+    throw new Error(`the site key could not be stored (database error ${(err as { code?: string }).code ?? "unknown"})`);
+  }
+  return { name: o.name, sealed, last4, updatedAt };
 }
 
 /** Removes the stored key of `name` on `t`; whether there was one. */

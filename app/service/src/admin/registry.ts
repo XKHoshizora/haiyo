@@ -7,6 +7,8 @@ import type { Config } from "../config.ts";
 import type { Tx } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
 import type { ErrandsDeps } from "../errands/seams.ts";
+import type { SiteKeyTester } from "../site-key-test.ts";
+import type { SiteKeys } from "../site-keys.ts";
 import type { FieldValue, ReasonCategory } from "./audit.ts";
 import type { Permission, Role } from "./permissions.ts";
 
@@ -26,6 +28,14 @@ export interface CommandServices {
   /** "A session ended": its socket tickets revoked and its sockets closed (sync/routes.ts). */
   sessions: SessionEvents;
   log: Pick<FastifyBaseLogger, "error">;
+  /**
+   * The site's keys for outside services (src/site-keys.ts): which names may be kept, where each comes from now, and the hold a
+   * committed `secret.set` / `secret.clear` replaces so the next call has the change. And `secret.test`'s one cheap call per use of a
+   * name (src/site-key-test.ts). Absent — `dispatch` driven alone —, the commands decide the names from the configuration, tell no
+   * hold, and `secret.test` answers `cannot_test`.
+   */
+  siteKeys?: SiteKeys;
+  testSiteKey?: SiteKeyTester;
 }
 
 /**
@@ -34,8 +44,11 @@ export interface CommandServices {
  * reason categories it takes, its target, its audit field list, and `run(t, ctx, input)` on the dispatcher's transaction.
  */
 
-/** `money` and `stops-someone` need a factor proof made for the operation id within 5 minutes (src/admin/sessions.ts `consumeProof`). */
-export type Danger = "normal" | "money" | "stops-someone";
+/**
+ * `money`, `stops-someone` and `site-key` (a key the whole site calls an outside service with is set or cleared: 外部服务) need a factor
+ * proof made for the operation id within 5 minutes (src/admin/sessions.ts `consumeProof`).
+ */
+export type Danger = "normal" | "money" | "stops-someone" | "site-key";
 
 /** The kinds of value an audit field may hold (§2e): a whole number, an id/token, an amount in micro-points (a digit string), a UTC day, a flag. */
 export type AuditFieldKind = "int" | "id" | "micro" | "day" | "bool";
@@ -79,6 +92,13 @@ export interface Command<I = any> {
   reasons: readonly ReasonCategory[];
   /** What the operation id is bound to besides the input (an id token), or null (something new). */
   target(input: I): string | null;
+  /**
+   * What of the input the stored fingerprints cover — the operation's (`admin_operations.input_hash`) and a factor proof's
+   * (`operator_sessions.proof_hash`), both unkeyed SHA-256 — when not all of it: `secret.set` leaves its `value` out, so that no stored
+   * hash can be used to check a guess of a key (docs/design/2026-12-09-admin-external-services.md, revision 2 §5). Given the input as
+   * the request carries it (a proof is made before the schema reads it), it must only pick fields. Absent: the whole input.
+   */
+  digest?(input: Record<string, unknown>): Record<string, unknown>;
   audit: Readonly<Record<string, AuditFieldKind>>;
   run(t: Tx, ctx: CommandContext, input: I): Promise<CommandResult>;
 }

@@ -12,6 +12,7 @@ import { accountGrant, accountReverse, accountTakeBack, operatorConfirmLink, ope
 import { inviteCreate, inviteRevoke } from "./commands/invites.ts";
 import { disablePreview, personDisable, personRestore } from "./commands/people.ts";
 import { agentDisable, materialGrant, reportDismiss, reportMaterial, reportMaterialOf } from "./commands/reports.ts";
+import { secretClear, secretSet, secretTest } from "./commands/secrets.ts";
 import { LOOK_MIME, readLookFile } from "../agents/look-store.ts";
 import { refusalMessage } from "./copy.ts";
 import { bindOperation, inputHash, proofHash, storeReceipt, type Receipt } from "./operations.ts";
@@ -53,7 +54,19 @@ export const COMMANDS: Registry = {
   [accountReverse.name]: accountReverse,
   [operatorLinkAccount.name]: operatorLinkAccount,
   [operatorConfirmLink.name]: operatorConfirmLink,
+  [secretSet.name]: secretSet,
+  [secretClear.name]: secretClear,
+  [secretTest.name]: secretTest,
 };
+
+/**
+ * What of `input` a stored fingerprint of `command` covers (registry.ts `Command.digest`): all of it, unless the command leaves a field
+ * out — `secret.set` its `value`. One function for the operation's hash, the proof's as the dispatcher spends it, and the proof's as
+ * the sign-in records it (src/admin/routes.ts, by the command's name), so the three always agree.
+ */
+export function digested(command: Pick<Command, "digest"> | undefined, input: unknown): unknown {
+  return command?.digest !== undefined && typeof input === "object" && input !== null && !Array.isArray(input) ? command.digest(input as Record<string, unknown>) : input;
+}
 
 /** What every command request carries; nothing else (strict). */
 const ENVELOPE = z.strictObject({
@@ -179,7 +192,8 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
         afterCommit: (fn) => void after.push(fn),
         ...(env.services ? { services: env.services } : {}),
       };
-      const bound = await bindOperation(t, { operationId: opId, operatorId: s.operatorId, command: command.name, target, inputHash: inputHash(input, reasonCategory, caseRef) });
+      // (The fingerprint covers what the command says it may — `digest`: never a key typed into `secret.set`.)
+      const bound = await bindOperation(t, { operationId: opId, operatorId: s.operatorId, command: command.name, target, inputHash: inputHash(digested(command, input), reasonCategory, caseRef) });
       if (bound.kind === "mismatch") throw new CommandRefused(409, "operation_mismatch");
       if (bound.kind === "replay") {
         const row = await writeAudit(t, { operationId: opId, actor: s.operatorId, role, command: command.name, outcome: "replayed", targetIds: [], reasonCategory: null, caseRef: null, fields: {} });
@@ -188,7 +202,7 @@ export async function dispatch(env: DispatchEnv, registry: Registry, s: Operator
       }
       // The proof made for THIS command as asked (name, input, reason, case — as the request carries them, the dialog's own), not for the
       // operation id alone: under the same id another amount, person or command finds no proof, before or after a refusal.
-      if (command.danger !== "normal" && !(await consumeProof(t, s.sessionId, opId, proofHash(command.name, envelope.data.input, reasonCategory, caseRef)))) {
+      if (command.danger !== "normal" && !(await consumeProof(t, s.sessionId, opId, proofHash(command.name, digested(command, envelope.data.input), reasonCategory, caseRef)))) {
         throw new CommandRefused(403, "proof_required");
       }
       const out = await command.run(t, ctx, input);
@@ -223,7 +237,9 @@ export function registerCommandRoutes(app: FastifyInstance, op: OperatorAuth, su
   const db = app.deps.db;
   const { config, built, errands, sessions } = app.deps;
   // (The reply worker's port is decorated before the back office's routes are registered, app.ts.)
-  const services: CommandServices = { config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, log: app.log };
+  // (外部服务: the app's key lookup, and `secret.test`'s one cheap call per use of a name.)
+  const { siteKeys, testSiteKey } = app.deps;
+  const services: CommandServices = { config, ...(built ? { built } : {}), runs: app.agentPort ?? null, errands, sessions, log: app.log, siteKeys, testSiteKey };
   const env: DispatchEnv = { db, log: app.log, mailPolicy: op.mailPolicy, config, services };
   const per = (n: number) => Math.max(1, Math.round(n * app.deps.config.rateLimitScale));
   const operators = new WeakMap<FastifyRequest, string>();
