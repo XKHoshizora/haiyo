@@ -2,7 +2,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { siteDay } from "../src/accounts/store.ts";
 import { mentionsAtSend } from "../src/agents/mentions.ts";
-import { MAX_AGENT_OPTIONS, optionsFor, requestFor } from "../src/agents/proactive/candidates.ts";
+import { MAX_AGENT_OPTIONS, mayAnswerUnasked, optionsFor, requestFor } from "../src/agents/proactive/candidates.ts";
 import { decideProactive } from "../src/agents/proactive/decide.ts";
 import { listenersFor } from "../src/agents/proactive/listeners.ts";
 import { actOnTriggered, noneTriggered, triggerFromAgent, type Caller, type Triggered } from "../src/agents/runs.ts";
@@ -653,6 +653,47 @@ describe.each([false, true])("what the judgement model is asked (memory %s)", (m
     expect(second).toContain(`${nameOfId.get(latest)}：；擅长：`);
     expect(second).toContain(`${nameOfId.get(nextLatest)}：；擅长：`);
     expect(second).toHaveLength(MAX_CHOICE_OPTIONS);
+  });
+
+  it("what each option's owner may still spend on others is read once per owner, not once per Agent (a group of many Agents stays quick)", async () => {
+    const w = await world();
+    for (const h of ["ann1", "ann2", "ann3", "ann4"]) await agentOf(w.owner, h, w.g);
+    for (const h of ["tess1", "tess2"]) await agentOf(w.third, h, w.g);
+    judge.answer(byName({ nobody: 0.9 }));
+    const asked = await say(w.member, w.g, "有人在吗");
+    const texts: string[] = [];
+    const counted = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop === "query") return (text: unknown, ...rest: unknown[]) => (texts.push(String(text)), (db.query as (...a: unknown[]) => unknown)(text, ...rest));
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    await decideProactive({ db: counted, judge, config: app.deps.config, log }, w.g, asked);
+    expect(offered().sort()).toEqual(["ann1", "ann2", "ann3", "ann4", "nobody", "tess1", "tess2"]);
+    // Two owners: each one's own number (`accounts`) read once, and not one owner lookup per Agent.
+    expect(texts.filter((t) => /from accounts where principal_id/.test(t))).toHaveLength(2);
+    expect(texts.filter((t) => /^select owner_id from principals where id = \$1$/.test(t.trim()))).toEqual([]);
+  });
+
+  it("whether an option's owner is disabled is read off that one owner's row, never by a filter over every person's (a group of many Agents stays quick)", async () => {
+    const w = await world();
+    await agentOf(w.owner, "anna", w.g);
+    const asked = await say(w.member, w.g, "有人在吗");
+    // The options' statement (`optionsFor`), as the planner would run it. Its owner-disabled read (social/reach.ts `ownerDisabledSql`) once
+    // was a condition the planner applied to a scan of `principals`: `to_jsonb` of every person's row, for every candidate Agent.
+    const { rows } = await db.query<{ "QUERY PLAN": unknown }>(
+      `explain (format json) select p.id from memberships m join principals p on p.id = m.principal_id join agents a on a.principal_id = p.id
+        where m.conversation_id = $1 and ${mayAnswerUnasked("$3", "$2::uuid")}`,
+      [w.g, w.member.id, asked],
+    );
+    const filtersOnPeople: string[] = [];
+    const walk = (node: Record<string, unknown>): void => {
+      if (node["Relation Name"] === "principals") filtersOnPeople.push(String(node["Filter"] ?? ""));
+      for (const child of (node["Plans"] as Array<Record<string, unknown>> | undefined) ?? []) walk(child);
+    };
+    walk((rows[0]!["QUERY PLAN"] as Array<{ Plan: Record<string, unknown> }>)[0]!.Plan);
+    expect(filtersOnPeople.length).toBeGreaterThan(0);
+    expect(filtersOnPeople.filter((f) => f.includes("to_jsonb"))).toEqual([]);
   });
 });
 

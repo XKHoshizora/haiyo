@@ -52,9 +52,13 @@ interface ReachSqlOptions {
  * SQL boolean over `agents` alias `a`: the Agent's owner is a person an operator disabled (停用账号, `principals.disabled_at`, migration
  * 118; design §3, boundary Visibility). To everyone but its owner such an Agent is not there, as a disabled Agent is (`reachSql` step 1,
  * `discoverableSql`, `lookSeenSql`). Written over the alias alone, so that every statement it is spliced into carries the same text.
+ * The owner's row is found by its key first and only that row's disable read, in the select list: as a condition (`exists (… where …
+ * to_jsonb(owner) …)`) the planner applied it to a scan of every person's row, once per Agent the statement looks at — a group of 255
+ * proactive Agents' options read `to_jsonb` of each person 255 times (measured: that statement 235 ms instead of 27, and growing with the
+ * number of people). An Agent with no owner row reads not disabled, as the `exists` did.
  */
 export const ownerDisabledSql = (a: string): string =>
-  `exists (select 1 from principals ${a}q join principals ${a}w on ${a}w.id = ${a}q.owner_id where ${a}q.id = ${a}.principal_id and ${principalDisabledSql(`${a}w`)})`;
+  `coalesce((select ${principalDisabledSql(`${a}w`)} from principals ${a}q join principals ${a}w on ${a}w.id = ${a}q.owner_id where ${a}q.id = ${a}.principal_id), false)`;
 
 /**
  * SQL (`access_bars <alias> where …`, to follow `from`): the bars that stand between persons `p` and `o` (SQL expressions): a row
