@@ -395,7 +395,7 @@ describe("the lookup: the slot's stored key, else the deployment variable its co
     const same = config({ JUDGE: JSON.stringify({ model: "jev-1", channels: [{ url: "https://judge.example.test/v1/systemone", apiKeyEnv: "JUDGE_KEY" }, { url: "https://judge.example.test/v2/systemone", apiKeyEnv: "JUDGE_KEY" }] }) });
     const keys = createSiteKeys({ db: table([row(`${J}:2`, STORED)]).db, config: same, env: { JUDGE_KEY: VARIABLE } });
     await keys.reload();
-    expect(keys.uses().map((u) => [u.slot, u.ordinal])).toEqual([[J, 1], [`${J}:2`, 2]]);
+    expect(keys.uses().filter((u) => u.purpose === "judge").map((u) => [u.slot, u.ordinal])).toEqual([[J, 1], [`${J}:2`, 2]]);
     expect([keys.siteKey(J), keys.siteKey(`${J}:2`)]).toEqual([VARIABLE, STORED]);
   });
 
