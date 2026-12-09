@@ -92,10 +92,12 @@ export function ImageViewerProvider({ messages, children }) {
 }
 
 /**
- * One picture in the viewer, outside any conversation's list (an Agent's look, design 2026-12-07 §3): nothing to step through, nothing to
- * download or open elsewhere, and a layer with its own history entry (Back closes it, as a dialog's does). `image`: `{id, src, text (its
- * name, said by the bar and as the dialog's), who}` — a new `id` starts it afresh (fit, loading). `extra`: what the bar carries before its
- * close button (举报这张形象). `opener`: where the focus goes back to.
+ * One picture in the viewer, outside any conversation's list (an Agent's look, design 2026-12-07 §3; a picture made from source,
+ * ui/DiagramBlock.jsx): nothing to step through, nothing to download or open elsewhere, and a layer with its own history entry (Back
+ * closes it, as a dialog's does). `image`: `{id, src, text (its name, said by the bar and as the dialog's), who}`, and `surface` for a
+ * picture drawn for a page's ground (a diagram: shown on the page's surface, not on the dark backdrop) — a new `id` starts it afresh
+ * (fit, loading). `extra`: what the bar carries before its close button (举报这张形象, a diagram's 下载). `opener`: where the focus goes
+ * back to.
  */
 export function SingleImageViewer({ image, opener = null, extra = null, onClose }) {
   return createPortal(<Viewer images={[image]} index={0} opener={opener} openedId={image.id} onShow={() => {}} onClose={onClose} single extra={extra} />, document.body);
@@ -324,6 +326,7 @@ function Viewer({ images, index, opener, openedId, onShow, onClose, single = fal
             draggable={false}
             data-phase={phase}
             data-scale={view.scale}
+            data-surface={msg.surface ? "" : undefined}
             style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
             onLoad={() => setPhase("loaded")}
             onError={() => setPhase("error")}

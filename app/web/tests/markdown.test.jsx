@@ -238,7 +238,8 @@ describe("what an Agent's Markdown renders to", () => {
     expect(bubble.querySelector("pre > code span[class^='hljs-']"), lang).not.toBeNull();
   });
 
-  it.each(["mermaid", "plantuml", "kotlin", "markdown", "md", "html", "xml", "svg", "xhtml", ""])(
+  // (A `mermaid` or `svg` fence is a picture: tests/diagrams.test.jsx.)
+  it.each(["plantuml", "kotlin", "markdown", "md", "html", "xml", "xhtml", ""])(
     "renders a %s fence (unknown, a diagram, Markdown, HTML/XML, or none) as plain code",
     async (lang) => {
       const source = "graph TD\n  A-->B <script>x</script>";

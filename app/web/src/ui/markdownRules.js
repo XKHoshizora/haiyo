@@ -141,5 +141,6 @@ export const APP_CLASSES = new Set(
   auth-legal check-field legal-page legal-top legal-brand legal-lang legal-doc legal-version legal-todo legal-nav
   album album-grid album-cell album-files msg-coverage
   picture-wait picture-frame picture-loader picture-stage picture-sources typing-status typing-host typing-indicator typing-wave ati-root typing-after ail ail-frame ail-fail ail-retry
-  staging-chips staging-chip staging-thumb staging-icon staging-text staging-name staging-state staging-progress staging-retry staging-remove`.split(/\s+/),
+  staging-chips staging-chip staging-thumb staging-icon staging-text staging-name staging-state staging-progress staging-retry staging-remove
+  diagram diagram-open diagram-tools diagram-name diagram-note diagram-stage`.split(/\s+/),
 );

@@ -279,12 +279,12 @@ html[data-layer-open] body { overflow: hidden; }
    cover the whole window, so a wheel lands on them (checked in Chromium by an e2e), and the locked document does not scroll; a layer opened on a page whose document
    itself scrolls (none today: the public pages open none) would shift that page by its scrollbar's width. */
 @media (hover: none) and (pointer: coarse) {
-  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
+  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .diagram pre, .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
   /* (Design 3, `?kbd=3`: the composer's footer and the emoji picker scroll too.) */
   html[data-kbd="3"] body > [inert] :is(.composer, .emoji-picker) { overflow: hidden; }
 }
 @supports (-webkit-touch-callout: none) {
-  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
+  body > [inert] :is(.pills, .rows, .model-list, .select-list, .messages, .whisper.whisper-open .whisper-hits, .md, .md pre, .diagram pre, .md-table, .md .katex-display, .composer textarea, textarea, .staging-chips, .emoji-grid, .mention-picker, .page-body, .side-body, .modal-body, .auth-page, .social-checklist, .bubble-menu) { overflow: hidden; }
   html[data-kbd="3"] body > [inert] :is(.composer, .emoji-picker) { overflow: hidden; }
 }
 /* The only gesture the browser starts inside a layer is scrolling the layer's own scroller: its hosts and the parts that do not scroll take none (a drag there
@@ -990,7 +990,7 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
    it renders reaches outside the bubble: wide content scrolls sideways, and anything maths moved above or below it is
    cut off (the padding and the negative margin leave room for focus outlines). */
 .md { white-space: normal; overflow-wrap: break-word; overflow-x: auto; overflow-y: hidden; padding: 4px; margin: -4px; }
-.md :is(p, ul, ol, blockquote, .md-code, .md-table, .katex-display, hr) { margin: 0 0 8px; }
+.md :is(p, ul, ol, blockquote, .md-code, .md-table, .katex-display, hr, .diagram) { margin: 0 0 8px; }
 .md :is(h1, h2, h3, h4, h5, h6) { margin: 12px 0 6px; font-weight: 700; line-height: 1.4; }
 .md :is(h1, h2) { font-size: 18px; }
 .md h3 { font-size: 17px; }
@@ -1016,11 +1016,12 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .md-host { color: var(--ink-3); font-size: 0.875em; overflow-wrap: anywhere; }
 .md code { font-family: Consolas, monospace; font-size: 0.875em; padding: 1px 5px; border-radius: 5px; background: rgba(var(--mist-rgb), 0.12); }
 .md-code { position: relative; }
-.md pre {
+.md pre, .diagram pre {
   margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre; tab-size: 4; font-size: 13.5px; line-height: 1.5;
   border-radius: 8px; border: 1px solid var(--line); background: rgba(var(--mist-rgb), 0.07);
 }
 .md pre code { padding: 0; border-radius: 0; background: none; font-size: inherit; }
+.diagram pre code { font-family: Consolas, monospace; }
 .md-copy { position: absolute; top: 6px; right: 6px; height: 26px; background: rgba(var(--glass-rgb), 0.9); opacity: 0; }
 .md-code:focus-within .md-copy { opacity: 1; }
 @media (hover: hover) { .md-code:hover .md-copy { opacity: 1; } }
@@ -1050,6 +1051,21 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 .md :is(.hljs-addition, .hljs-deletion) { display: inline-block; width: 100%; }
 .md .hljs-emphasis { font-style: italic; }
 .md .hljs-strong { font-weight: 700; }
+
+/* A picture made from source in a message (ui/DiagramBlock.jsx): a Mermaid or SVG fence, an .svg file. The picture in its own shape, never
+   cut, in a box held before it is drawn (its width and shape set from its size, ui/diagramSource.js `diagramBox`) and as wide as the bubble
+   at most; on the bubble's own ground (a diagram is not recoloured). Under it 看代码 and 复制; a source that is not drawn is its code and
+   one quiet line. */
+.diagram { margin: 6px 0; white-space: normal; }
+.diagram .md-code { margin: 0; }
+.diagram-open { position: relative; display: block; max-width: 100%; padding: 0; border: 0; border-radius: 8px; background: none; cursor: zoom-in; }
+.diagram-open[data-waiting] { background: rgba(var(--mist-rgb), 0.07); cursor: default; }
+.diagram-open img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; }
+.diagram-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.diagram-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--ink-2); }
+.diagram-note { margin: 6px 0 0; font-size: 12.5px; color: var(--ink-3); }
+/* Where Mermaid measures and draws, off-screen and hidden, while a diagram is being drawn (ui/mermaidRender.js); nothing is shown from it. */
+.diagram-stage { position: fixed; top: 0; left: -10000px; width: 800px; visibility: hidden; pointer-events: none; }
 
 /* A picture in a bubble: the picture alone, rounded; pressing it opens the viewer. */
 .attachment-image { width: 200px; max-width: 100%; border-radius: 12px; overflow: hidden; background: var(--surface-solid); }
@@ -1732,6 +1748,8 @@ form.page-body.agent-form > .notice, .agent-form > .form-bar { max-width: calc(v
 .viewer-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; padding: 8px calc(16px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); touch-action: none; user-select: none; }
 .viewer-img { display: block; min-width: 0; min-height: 0; margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; transform-origin: center; will-change: transform; }
 .viewer-img[data-phase="loading"] { opacity: 0; }
+/* A picture made from source (ui/DiagramBlock.jsx) is drawn for the page's ground, not for the dark backdrop: on the page's surface. */
+.viewer-img[data-surface] { background: var(--surface-solid); }
 .viewer-img[data-scale]:not([data-scale="1"]) { cursor: grab; }
 .viewer-state { position: absolute; inset: 0; margin: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; pointer-events: none; color: var(--viewer-ink-2); }
 .viewer-state .btn { pointer-events: auto; color: var(--ink); }
