@@ -4,6 +4,7 @@ import type { BlobStore } from "../../attachments/blob.ts";
 import type { Config } from "../../config.ts";
 import type { Place } from "../../social/place.ts";
 import type { Db } from "../../db.ts";
+import type { Judge } from "../../judge/client.ts";
 import type { ToolCall, ToolSpec } from "../../models/gateway.ts";
 import { createSlots, type Slots } from "../../slots.ts";
 import type { Toolbox } from "../port-impl.ts";
@@ -124,6 +125,8 @@ export interface ToolDeps {
    * or told differs from before.
    */
   pictures?: Pictures | null;
+  /** The judgement model, when the site has one: what `generate_image` asks whether the owner's words tell which picture (tools/image.ts). */
+  judge?: Judge | null;
 }
 
 /** What a search was asked, as it ran: the words (cleaned) and the filters (null: none). */
@@ -238,7 +241,7 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
     case CONSULT_OWNER:
       return consultOwnerTool(deps.errands, scope, input);
     case GENERATE_IMAGE:
-      return generateImageTool({ pictures: deps.pictures, db: deps.db }, scope, input as { prompt?: unknown; images?: unknown }, signal);
+      return generateImageTool({ pictures: deps.pictures, db: deps.db, judge: deps.judge }, scope, input as { prompt?: unknown; images?: unknown }, signal);
     case SEARCH_WEB:
       if (!deps.webEngine || !webSlots) return { output: { error: UNUSABLE } };
       return searchWebTool(

@@ -124,3 +124,12 @@ turn-back matters (a blunter one made the model ask even when the owner had said
 
 It costs one extra model step, and only for a message with several pictures that asks for a drawing. One picture, a quoted picture,
 no picture, a redraw: untouched.
+
+### The check is a yes/no to the judgement model; the turn-back is its fallback (same day)
+
+The turn-back alone was not enough live: with earlier picture turns in the conversation (bench case P3H) it asked 16 of 20, and one
+of two live runs drew a guess. So the question is put to the judgement model instead of the chat model: "do these words tell which
+picture(s) are meant?", about the owner's words and how many pictures came. They do — drawn as asked, with no extra step; they do
+not — nothing drawn or charged, the Agent asks. Calibrated on 35 new synthetic sentences in three languages
+(`scripts/dev/bench/picture-which.mjs`): those that do not tell answered 0.08–0.16, those that do 0.34–0.97; the line is 0.25.
+With no judgement model, or no answer from it, the turn-back above is used.

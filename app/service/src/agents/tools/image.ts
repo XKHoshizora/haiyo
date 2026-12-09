@@ -4,6 +4,7 @@ import type { Db } from "../../db.ts";
 import type { BlobStore } from "../../attachments/blob.ts";
 import { findDownloadable } from "../../attachments/store.ts";
 import { refusalWords } from "../../images/engine.ts";
+import type { Judge } from "../../judge/client.ts";
 import { decodes } from "../../images/fit.ts";
 import { drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
 import { quoteWith } from "../../images/settings.ts";
@@ -134,13 +135,27 @@ export const IMAGE_AGAIN_WORDS = "上次这张是只按文字画的，重新生�
 export const imageAgainList = (numbers: readonly string[]): string =>
   `上次这张是照着这几张图画的，按顺序是：${numbers.join("、")}。重新生成要把它们按这个顺序写进 images，并在 prompt 里按这个顺序说清每张怎么用，再试一次。这次没有画，也没有扣点数。`;
 /**
- * What the FIRST call of a reply is told when the owner's message it answers carries several pictures and the call lists pictures: nothing
- * drawn, nothing charged — find the owner's words that tell which picture; call again as it was when they are there, ask the owner when
- * they are not. Measured (scripts/dev/bench/picture-ask.mjs, 30 samples a case): on a model that draws at once whatever the description
- * says (0 of 10 asked), this made 28 of 30 ask for 「把这张改成黑白」 with two pictures, and 59 of 60 still draw when the words told which.
+ * Several pictures came with the owner's message and its words do not tell which is meant (`tellsWhich`): nothing drawn, nothing
+ * charged — the Agent asks, in its own words.
+ */
+export const IMAGE_ASK_WHICH = "还没有画，也没有扣点数。主人这条消息带了不止一张图，话里没有说清要用哪一张。这次先不画：问主人是哪张（可以简单说说每张是什么，方便主人指），等主人说了再画。";
+/**
+ * The same check without the judgement model (none configured, or it gave no answer): the reply's FIRST call is turned back once to find
+ * the owner's words that tell which picture; call again as it was when they are there, ask the owner when they are not. Measured
+ * (scripts/dev/bench/picture-ask.mjs): on a model that draws at once whatever the description says (0 of 20 asked), 16–28 of 30 ask.
  * Worded as a routine check: a blunter one made the model ask even when the owner had said.
  */
 export const IMAGE_LOOK_AGAIN = "还没有画，也没有扣点数。这是带多张图的消息的例行核对。请找出主人原话里能分清用哪张图的那几个字（比如「第一张」「第二张的裙子」「两张」）：找得到，就用同样的参数再调用一次，这是正常流程，不用问主人；原话里只有「这张」「这个」这类指不出是哪张的说法，就问主人是哪张。";
+/**
+ * The one question the judgement model is asked of the owner's words, and the probability from which they count as telling which
+ * picture. Calibrated on 35 new synthetic sentences (zh / ja / en; scripts/dev/bench/picture-which.mjs, jev-latest, 2026-12-09): the 15
+ * that do not tell answered 0.08–0.16, the 20 that do 0.34–0.97. A wrong "tells" draws a guess (as before this check); a wrong "does
+ * not" costs one question — so the line sits nearer the low group.
+ */
+export const WHICH_QUESTION = "这条消息带了不止一张图片，并要求对图片做处理。只看这句话的文字：它是否说清了要处理的是哪一张或哪几张图片（比如「第一张」「左边那张」「有猫的那张」「两张都」「把这张里的X放到另一张」）？只说「这张」「这个」「它」而没有任何能区分的说法，算没有说清。";
+export const WHICH_TELLS_FROM = 0.25;
+/** What the judgement model is shown: how many pictures came, and the owner's words (as the bench shows them). */
+export const whichState = (pictures: number, ownerText: string): string => `（这条消息带了 ${pictures} 张图片）${ownerText}`;
 export const IMAGE_PROMPT_LONG = `描述太长了（最多 ${PROMPT_MAX} 个字），写短一些再试。`;
 
 /**
@@ -351,11 +366,23 @@ async function sentPictures(db: Pick<Db, "query">, conversationId: string, seq: 
   return Number(rows[0]?.n ?? 0);
 }
 
+/** Whether the owner's words tell which of the `pictures` that came with them are meant; null when the judgement model gave no answer. */
+async function tellsWhich(judge: Judge | null | undefined, pictures: number, ownerText: string, signal: AbortSignal): Promise<boolean | null> {
+  if (!judge) return null;
+  try {
+    const answer = (await judge.ask(whichState(pictures, ownerText), [{ key: "tells", type: "noul", instructions: WHICH_QUESTION }], signal)).get("tells");
+    return answer?.type === "noul" ? answer.p >= WHICH_TELLS_FROM : null;
+  } catch {
+    signal.throwIfAborted();
+    return null;
+  }
+}
+
 /**
  * One call of `generate_image` for `scope`'s reply. Never rejects for a call it cannot answer (`{ error }`, or `{ note }` for a picture
  * an earlier reply already carried); a failure of the database rejects (the worker answers the model with its own error).
  */
-export async function generateImageTool(deps: { pictures: Pictures | null | undefined; db: Db }, scope: Scope, input: { prompt?: unknown; images?: unknown }, signal: AbortSignal): Promise<ToolOutcome> {
+export async function generateImageTool(deps: { pictures: Pictures | null | undefined; db: Db; judge?: Judge | null }, scope: Scope, input: { prompt?: unknown; images?: unknown }, signal: AbortSignal): Promise<ToolOutcome> {
   const p = deps.pictures;
   const draw = scope.draw;
   if (!p || !draw || typeof input.prompt !== "string") return error(UNUSABLE);
@@ -390,12 +417,18 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
       return error(numbers === null ? IMAGE_AGAIN_GONE : imageAgainList(numbers));
     }
   }
-  // Several pictures came with the owner's message and the call draws from pictures: its first call is turned back once, unpaid, to
-  // find the owner's words that tell which (`IMAGE_LOOK_AGAIN`) — a model that would guess asks instead. Never for a redraw (its
-  // pictures are its record's), nor twice in a reply.
-  if (!again && list.length > 0 && draw.once !== undefined && (await sentPictures(deps.db, scope.conversationId, draw.triggerSeq)) > 1 && draw.once("look-again")) {
-    p.log.info({ metric: "image_look_again" }, "pictures: a call for a message with several pictures was turned back once to check which is meant");
-    return { output: { note: IMAGE_LOOK_AGAIN } };
+  // Several pictures came with the owner's message and the call draws from pictures: do the owner's words tell which? One yes/no to
+  // the judgement model (`WHICH_QUESTION`) — they do: drawn as asked; they do not: nothing drawn or charged, the Agent asks. Without an
+  // answer (no judgement model, or it failed), the reply's first call is turned back once instead (`IMAGE_LOOK_AGAIN`). Never for a
+  // redraw (its pictures are its record's), and decided once a reply.
+  if (!again && list.length > 0 && draw.once !== undefined) {
+    const sent = await sentPictures(deps.db, scope.conversationId, draw.triggerSeq);
+    if (sent > 1 && draw.once("which")) {
+      const tells = await tellsWhich(deps.judge, sent, draw.ownerText, signal);
+      p.log.info({ metric: "image_which", tells: tells === null ? "unjudged" : tells }, "pictures: a message with several pictures was checked for which is meant");
+      if (tells === false) return { output: { note: IMAGE_ASK_WHICH } };
+      if (tells === null) return { output: { note: IMAGE_LOOK_AGAIN } };
+    }
   }
   // The pictures the call is about, checked and read before anything is reserved: one that cannot be used ends the call here.
   const pictures = list.length === 0 ? { inputs: [] } : await picked({ db: deps.db, blobs: p.blobs }, scope, list, signal);

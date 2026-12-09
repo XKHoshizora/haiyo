@@ -897,6 +897,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             // In a group, a search that found nothing there: not here, but elsewhere (Task 8).
             elsewhere: createElsewhere({ db: deps.db, config, realtime: app.realtime, log: app.log }),
             webEngine: deps.webEngine,
+            judge: deps.judge,
             errands: deps.errands,
             pictures: deps.pictures,
           }),

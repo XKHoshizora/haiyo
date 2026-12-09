@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_AGAIN_NO_EDIT, IMAGE_AGAIN_WORDS, IMAGE_LOOK_AGAIN, IMAGE_MADE, imageAgainList, imageUnreadable, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
+import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_AGAIN_NO_EDIT, IMAGE_AGAIN_WORDS, IMAGE_ASK_WHICH, IMAGE_LOOK_AGAIN, IMAGE_MADE, imageAgainList, imageUnreadable, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -8,6 +8,7 @@ import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
+import { scriptedJudge } from "./helpers/judge.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 
@@ -43,7 +44,8 @@ const editEngine: ImageEngine = {
 };
 const gateway = scriptedGateway();
 const lines: string[] = [];
-const { app, db } = useApp({ env: { ...ENV, ATTACHMENTS_PER_MESSAGE: "10" }, models: gateway, agentWorker: false, tools: true, imageEngine: engine, imageEditEngine: editEngine, logStream: { write: (line) => void lines.push(line) } });
+const judge = scriptedJudge();
+const { app, db } = useApp({ judge, env: { ...ENV, ATTACHMENTS_PER_MESSAGE: "10" }, models: gateway, agentWorker: false, tools: true, imageEngine: engine, imageEditEngine: editEngine, logStream: { write: (line) => void lines.push(line) } });
 
 afterEach(() => {
   expect(gateway.pending()).toBe(0);
@@ -210,6 +212,30 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     expect(await app.agentWorker.runOnce()).toBe(true);
     expect(edits.calls).toHaveLength(1);
     expect(await records(v.conv)).toEqual([]);
+    // With the judgement model. The words tell which: drawn at the first call, nothing turned back.
+    try {
+      judge.answer(() => ({ tells: 0.9 }));
+      const y = await owned("ii_which_yes");
+      await album(y, "把第一张改成黑白");
+      gateway.callTools([{ name: GENERATE_IMAGE, input }]).reply("好了。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      expect(resultOf(gateway.calls.at(-1)!)).toMatchObject({ note: IMAGE_MADE });
+      expect(edits.calls).toHaveLength(2);
+      expect(judge.calls.at(-1)!.state).toBe("（这条消息带了 2 张图片）把第一张改成黑白");
+      // They do not: nothing drawn or charged, at the first call and at a second one of the same reply.
+      judge.answer(() => ({ tells: 0.1 }));
+      const n = await owned("ii_which_no");
+      await album(n, "把这张改成黑白");
+      gateway.callTools([{ name: GENERATE_IMAGE, input }]).reply("你说的是哪一张？");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      expect(resultOf(gateway.calls.at(-1)!)).toEqual({ note: IMAGE_ASK_WHICH });
+      expect(edits.calls).toHaveLength(2);
+      expect(await records(n.conv)).toEqual([]);
+      // Nothing of the owner's words is logged.
+      expect(lines.join("\n")).not.toMatch(/改成黑白/);
+    } finally {
+      judge.answer(() => ({}));
+    }
   });
 
   it("the other order is the other order; a number written as a token (〔f2〕) is the same number", async () => {
