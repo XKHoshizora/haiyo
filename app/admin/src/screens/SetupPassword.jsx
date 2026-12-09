@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Alert, Button, Card, Form, Input, Result } from "antd";
 import { useApi } from "../kit/api.js";
-import { SETUP_EMAIL_HINT } from "../kit/copy.js";
+import { SETUP_EMAIL_HINT, signInAs } from "../kit/copy.js";
 import { navigate } from "../kit/router.js";
 import { setPassword } from "../kit/session.js";
 
@@ -10,12 +10,13 @@ import { setPassword } from "../kit/session.js";
  * recovery's or a reset's. The token was taken out of the address bar at start (kit/router.js) and lives in memory only. Setting a
  * password ends every session of the operator and voids the old authenticator; the next sign-in binds a new one.
  *
- * Which address to sign in with: the service's answer to the link does not say (Better Auth's `{status: true}`), so the page says the
- * one that received the mail — here, and on the sign-in screen that follows (`onDone`).
+ * Which address to sign in with: the service's answer names the account's (`{status: true, email}`), and the sign-in screen that
+ * follows has it filled in (`onDone(email)`); from a service that does not name it yet, the page says it is the one that received the mail.
  */
 export function SetupPasswordScreen({ token, onDone = () => {} }) {
   const api = useApi();
-  const [done, setDone] = useState(false);
+  // Set: `{email}` (null when the service did not name it).
+  const [done, setDone] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -30,7 +31,7 @@ export function SetupPasswordScreen({ token, onDone = () => {} }) {
         subTitle={
           <>
             <div>请用新密码登录，然后绑定验证器。</div>
-            <div>{SETUP_EMAIL_HINT}</div>
+            <div>{done.email ? signInAs(done.email) : SETUP_EMAIL_HINT}</div>
           </>
         }
         extra={<Button type="primary" onClick={() => navigate("/", { replace: true })}>去登录</Button>}
@@ -42,9 +43,9 @@ export function SetupPasswordScreen({ token, onDone = () => {} }) {
     setError(null);
     setBusy(true);
     try {
-      await setPassword(api, { token, newPassword: password });
-      setDone(true);
-      onDone();
+      const { email } = await setPassword(api, { token, newPassword: password });
+      setDone({ email });
+      onDone(email);
     } catch (err) {
       setError(err?.line ?? String(err));
     } finally {

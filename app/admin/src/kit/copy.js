@@ -72,10 +72,11 @@ export const KEY_TEST_UNFINISHED = "没有测完";
 export const JUDGE_TEST_COST = "测试判断模型用的密钥时，会真的问它一个很短的问题，花一点点费用。";
 
 /**
- * After a setup link: the sign-in address is not known to the page (the service's answer to the link does not carry it), so the
- * operator is told which one it is.
+ * After a setup link, which address to sign in with: the one the service's answer names (`signInAs`), or — from a service that does not
+ * name it yet — the one that received the mail.
  */
 export const SETUP_EMAIL_HINT = "登录邮箱是收到这封设置邮件的那个地址。";
+export const signInAs = (email) => `用这个邮箱登录：${email}`;
 
 /** Codes the service answers without a sentence of its own (`error`), and what the operator does next. */
 const LINES = {
