@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { imageEditEngineOf } from "../src/app.ts";
 import { DEFAULT_IMAGES, loadConfig } from "../src/config.ts";
-import { fuseMicroUsd, ledgerOn, MIN_WEB_BUILD_PICTURES, notReady, quoteOf } from "../src/images/settings.ts";
+import { editOf, inputQuoteOf, quoteWith, fuseMicroUsd, ledgerOn, MIN_WEB_BUILD_PICTURES, notReady, quoteOf } from "../src/images/settings.ts";
 import { useApp } from "./helpers/harness.ts";
 
 /**
@@ -50,6 +51,73 @@ describe("IMAGES", () => {
       images({ model: { apiKeyEnv: "sk-live-SECRETSECRET" } });
     } catch (err) {
       expect(String(err)).not.toContain("SECRETSECRET");
+    }
+  });
+});
+
+describe("IMAGES.edit: the engine that takes pictures (design 2026-12-09)", () => {
+  const READY = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 5 };
+  const log = () => {
+    const lines: Array<Record<string, unknown>> = [];
+    return { lines, info: (d: Record<string, unknown>) => void lines.push(d), warn: (d: Record<string, unknown>) => void lines.push(d) };
+  };
+
+  it("unset: no engine, no key variable — off; an engine with its key variable: Gemini at its own address and model, OpenAI at its own address with the site's image model", () => {
+    expect(loadConfig(base).images.edit).toEqual({ engine: null, baseUrl: null, apiKeyEnv: null, model: null, inputPointsMicro: null, inputCostMicroUsd: null });
+    expect(editOf(images(READY))).toBeNull();
+    expect(editOf(images({ ...READY, edit: { engine: "gemini" } }))).toBeNull();
+    expect(editOf(images({ ...READY, edit: { apiKeyEnv: "PSM_EDIT_KEY" } }))).toBeNull();
+    expect(editOf(images({ ...READY, edit: { engine: "gemini", apiKeyEnv: "PSM_EDIT_KEY" } }))).toEqual({ engine: "gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", apiKeyEnv: "PSM_EDIT_KEY", model: "gemini-nano-banana-3" });
+    expect(editOf(images({ ...READY, edit: { engine: "openai", apiKeyEnv: "PSM_EDIT_KEY" } }))).toEqual({ engine: "openai", baseUrl: "https://api.openai.com/v1", apiKeyEnv: "PSM_EDIT_KEY", model: "gpt-image-2.6-sunburst" });
+    expect(editOf(images({ ...READY, edit: { engine: "openai", apiKeyEnv: "PSM_EDIT_KEY", baseUrl: "https://elsewhere.example.test/v1", model: "other" } }))).toMatchObject({ baseUrl: "https://elsewhere.example.test/v1", model: "other" });
+    // Drawing from words is ready or not by what it always was.
+    expect(notReady(images({ ...READY, edit: { engine: "gemini", apiKeyEnv: "PSM_EDIT_KEY" } }))).toBeNull();
+  });
+
+  it("what one picture sent costs: unset until the operator sets both amounts — and until then there is no engine for pictures; set, the quote of a drawing made from N pictures is one picture's plus N of them", () => {
+    const priced = { engine: "gemini", apiKeyEnv: "PSM_EDIT_KEY", inputPointsMicro: 1_000_000, inputCostMicroUsd: 1000 };
+    expect(inputQuoteOf(images({ ...READY, edit: { engine: "gemini", apiKeyEnv: "PSM_EDIT_KEY" } }))).toBeNull();
+    expect(inputQuoteOf(images({ ...READY, edit: { ...priced, inputCostMicroUsd: null } }))).toBeNull();
+    const c = images({ ...READY, edit: priced });
+    expect(inputQuoteOf(c)).toEqual({ pointsMicro: 1_000_000n, costMicroUsd: 1000n });
+    const quote = quoteOf(c)!;
+    expect(quoteWith(quote, inputQuoteOf(c), 0)).toEqual(quote);
+    expect(quoteWith(quote, inputQuoteOf(c), 3)).toEqual({ ...quote, pointsMicro: 9_000_000n, costMicroUsd: 9000n });
+    for (const bad of [{ edit: { inputPointsMicro: -1 } }, { edit: { inputCostMicroUsd: 1.5 } }]) expect(() => images(bad), JSON.stringify(bad)).toThrow(/IMAGES/);
+    process.env.PSM_EDIT_KEY = "not-a-real-key";
+    try {
+      const unpriced = log();
+      expect(imageEditEngineOf(loadConfig({ ...base, IMAGES: JSON.stringify({ ...READY, edit: { engine: "gemini", apiKeyEnv: "PSM_EDIT_KEY" } }) }), unpriced)).toBeNull();
+      expect(unpriced.lines).toMatchObject([{ metric: "images_edit_off", missing: "input_price" }]);
+    } finally {
+      delete process.env.PSM_EDIT_KEY;
+    }
+  });
+
+  it("is strict: an engine it does not know, a plain-http address, a key pasted where the variable's name goes", () => {
+    for (const bad of [{ edit: { engine: "relay" } }, { edit: { baseUrl: "http://x.example.test/v1" } }, { edit: { apiKeyEnv: "not a variable" } }, { edit: { maxPictures: 4 } }]) {
+      expect(() => images(bad), JSON.stringify(bad)).toThrow(/IMAGES/);
+    }
+  });
+
+  it("the engine is built only once its key is there: off without a line when nothing is set, one line naming the variable when the key is missing", () => {
+    const config = (edit: unknown) => loadConfig({ ...base, IMAGES: JSON.stringify({ ...READY, edit }) });
+    const quiet = log();
+    expect(imageEditEngineOf(config({}), quiet)).toBeNull();
+    expect(quiet.lines).toEqual([]);
+    delete process.env.PSM_EDIT_KEY;
+    const missing = log();
+    expect(imageEditEngineOf(config({ engine: "gemini", apiKeyEnv: "PSM_EDIT_KEY" }), missing)).toBeNull();
+    expect(missing.lines).toMatchObject([{ metric: "images_edit_off", missing: "key", apiKeyEnv: "PSM_EDIT_KEY" }]);
+    process.env.PSM_EDIT_KEY = "not-a-real-key";
+    try {
+      const price = { inputPointsMicro: 1_000_000, inputCostMicroUsd: 1000 };
+      expect(imageEditEngineOf(config({ engine: "gemini", apiKeyEnv: "PSM_EDIT_KEY", ...price }), log())?.model).toBe("gemini-nano-banana-3");
+      expect(imageEditEngineOf(config({ engine: "openai", apiKeyEnv: "PSM_EDIT_KEY", ...price }), log())?.model).toBe("gpt-image-2.6-sunburst");
+      // While the site does not draw at all, there is none either.
+      expect(imageEditEngineOf(loadConfig({ ...base, IMAGES: JSON.stringify({ edit: { engine: "gemini", apiKeyEnv: "PSM_EDIT_KEY" } }) }), log())).toBeNull();
+    } finally {
+      delete process.env.PSM_EDIT_KEY;
     }
   });
 });

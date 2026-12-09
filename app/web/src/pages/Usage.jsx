@@ -195,6 +195,9 @@ export function UsagePage({ back }) {
           <p className="muted">
             {`画图：站点的 ${state.pictureModel ?? "画图模型"}${state.picturePoints ? ` · 每张约 ${state.picturePoints} 点` : ""}，单独列出。`}
             {state.pictureVendor ? `画图描述会发给 ${state.pictureVendor}。` : ""}
+            {state.pictureEditVendor
+              ? `照着图片画时，描述和选中的图片会发给 ${state.pictureEditVendor}${state.pictureInputPoints ? `，每发一张图片另加约 ${state.pictureInputPoints} 点` : ""}。`
+              : ""}
           </p>
         )}
         {recent.length === 0 && recentWeb.length === 0 && recentPictures.length === 0 ? (

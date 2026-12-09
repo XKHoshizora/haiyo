@@ -314,4 +314,16 @@ describe("pictures", () => {
     await openUsage();
     expect(mainText()).not.toContain("画图");
   });
+
+  it("psm B5: with an engine that takes pictures, says who the description and the chosen pictures go to, and what each picture sent adds — as the site configures it", async () => {
+    await openUsage({ models: { ...DRAWS, pictureEditVendor: "Google", pictureInputPoints: "1" } });
+    expect(mainText()).toContain("画图描述会发给 OpenAI");
+    expect(mainText()).toContain("照着图片画时，描述和选中的图片会发给 Google，每发一张图片另加约 1 点");
+    cleanup();
+    await openUsage({ models: { ...DRAWS, pictureEditVendor: "OpenAI", pictureInputPoints: "0.8" } });
+    expect(mainText()).toContain("照着图片画时，描述和选中的图片会发给 OpenAI，每发一张图片另加约 0.8 点");
+    cleanup();
+    await openUsage({ models: DRAWS });
+    expect(mainText()).not.toContain("照着图片画");
+  });
 });

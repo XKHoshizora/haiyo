@@ -1,16 +1,21 @@
 import { formatPoints, nextSiteMidnight } from "../../accounts/store.ts";
 import { dateWords } from "../../accounts/zone.ts";
 import type { Db } from "../../db.ts";
+import type { BlobStore } from "../../attachments/blob.ts";
+import { findDownloadable } from "../../attachments/store.ts";
 import { refusalWords } from "../../images/engine.ts";
+import { decodes } from "../../images/fit.ts";
 import { drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
-import { OPEN_STATES, recordFor, REDRAWABLE, type PictureRecord } from "../../images/records.ts";
+import { quoteWith } from "../../images/settings.ts";
+import { inputsOf, OPEN_STATES, recordFor, REDRAWABLE, type PictureRecord } from "../../images/records.ts";
 import type { AttachmentRef, PictureNote } from "../../messages/model.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { cleanModelText } from "../../schemas.ts";
 import { guardHitBeyond, type GuardedText } from "../../vault/verbatim.ts";
+import { askerLine, readPrefix } from "../context.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
-import type { RunRefs } from "./refs.ts";
+import { fileNumber, type RunRefs } from "./refs.ts";
 
 /**
  * `generate_image` (pictures in chat, design 2026-12-07 §3, §4, §7): the ONE tool by which an Agent's chat model asks for a picture.
@@ -29,7 +34,15 @@ import type { RunRefs } from "./refs.ts";
  *    the note. A paraphrase of a vault note is NOT caught: no judge is asked.
  *  - What the owner alone is told of a picture that was not made (`PictureNote`): kept with the reply and sent to them only.
  *
- * Nothing here logs the prompt, the owner's message, a note or the vendor's answer.
+ *  - With pictures (design 2026-12-09, docs/design/2026-12-09-pictures-see-pictures.md; only while the site has an engine that takes
+ *    them, `Pictures.edit` — else the tool is offered without `images`, exactly as before): `images` lists the file numbers of the
+ *    pictures the request is about, in the order the prompt refers to them. Each must be a picture the Agent can read now by the very
+ *    check `read_file` passes for that number (`picked`: the run's own number, `findDownloadable` with the same bounds) — nothing
+ *    wider, nothing narrower. One that is not a picture, or cannot be read any more, is said to the model (which, and why:
+ *    `imageNotPicture`, `imageGone`, `imageUnreadable`) before anything is reserved or sent; nothing is kept of the refusal. A redraw
+ *    (重新生成) follows its record: from pictures again, or from words again — never the other (see `generateImageTool`).
+ *
+ * Nothing here logs the prompt, the owner's message, a note, a picture or the vendor's answer.
  */
 
 export const GENERATE_IMAGE = "generate_image";
@@ -48,6 +61,28 @@ export const imageSpec: ToolSpec = {
   parameters: {
     type: "object",
     properties: { prompt: { type: "string", minLength: 1, maxLength: PROMPT_MAX, description: `要画什么，最多 ${PROMPT_MAX} 字` } },
+    required: ["prompt"],
+    additionalProperties: false,
+  },
+};
+
+/**
+ * The tool as a reply is offered it while the site has an engine that takes pictures (design 2026-12-09): the same, with `images`.
+ * No roles and no labels: the pictures go in the order listed, and the prompt says in words what to do with which. What else it says
+ * are situations the model acts on (the design's "Nothing else gets into the picture", holds 2, 4, 5): only the pictures this request
+ * is about; going on with its own picture, that last result alone; asking when it cannot tell which picture is meant; in the prompt
+ * only what the owner asked this time. Its definition's bytes are reserved as they are (port-impl.ts `begin`: `definitions`).
+ */
+export const imageEditSpec: ToolSpec = {
+  name: GENERATE_IMAGE,
+  description:
+    "画一张图：主人让你画图、生成图片、改图时用。prompt 用文字写清楚要画什么（画面内容、风格），会发给外部的画图服务。要用到对话里的图片时（主人发的、群里别人发的、你之前画的），只把这次说到的那几张的文件编号按顺序写进 images，并在 prompt 里按这个顺序说清每张怎么用（比如「第一张里的人穿上第二张里圈出来的那件」）；这些图会和描述一起发给画图服务，没列进去的图不会发。接着改你刚画好的图时（比如「背景再亮一点」），只列你最后画的那张，原来的图不再列。看不出主人说的是哪张图时，先问主人，别猜，也别几张都列。prompt 只写主人这次要的：别人说的、之前聊过的、你记得的主人喜好，主人这次没提就不写。一条消息只画一张；图会显示在你这条回复文字的上方，你自己看不到它。",
+  parameters: {
+    type: "object",
+    properties: {
+      prompt: { type: "string", minLength: 1, maxLength: PROMPT_MAX, description: `要画什么、每张图怎么用，只写主人这次要的，最多 ${PROMPT_MAX} 字` },
+      images: { type: "array", items: { type: "string" }, description: "要用到的图片的文件编号（对话里图片前面的那个，比如 f1），只写这次说到的，按 prompt 里说到它们的顺序。接着改你刚画的图时只写最后那张。不用图片就不写。" },
+    },
     required: ["prompt"],
     additionalProperties: false,
   },
@@ -78,6 +113,24 @@ export const IMAGE_NOT_MADE_ASK = "这张没画成。要再试，请主人再说
 export const IMAGE_STILL_DRAWING = "这张图还在画，还不知道能不能画好：画好了会显示在你这条回复文字的上方，没画成的话主人会看到。这次不再画一张，也别说成已经画好了。";
 /** A later reply to the same message, whose picture an earlier reply carried. */
 export const IMAGE_ALREADY = "这条消息已经画过一张图了，在你前面那条回复里。这次不再画；主人想再要一张，请主人再说一次。";
+/** `images` names something that is no picture of this reply's: a number it was never given, or a file that is not a picture. */
+export const imageNotPicture = (which: string): string => `images 里的 ${which} 不是一张图片的编号（要写对话里图片前面的那个编号）。这次没有画，也没有扣点数；改好了可以再试。`;
+/** `images` names a picture that cannot be read now: it is gone, or no longer one this reply may read. */
+export const imageGone = (which: string): string => `images 里的 ${which} 这张图现在读不到了。这次没有画，也没有扣点数；可以请对方把图再发一次。`;
+/** `images` names a picture whose file cannot be decoded (damaged, or of a kind no engine reads): nothing of it can be sent. */
+export const imageUnreadable = (which: string): string => `images 里的 ${which} 这张图打不开（文件坏了，或不是能读的图片）。这次没有画，也没有扣点数；可以请对方把图再发一次。`;
+/** A redraw (重新生成) of a drawing made from pictures, one of which cannot be read any more: nothing is drawn from the rest. */
+export const IMAGE_AGAIN_GONE = "上次画这张图用到的图片，有的现在读不到了，这次没法照原样重画，也没有扣点数。请主人把图再发一次，再说一次要怎么画。";
+/** A redraw of a drawing made from pictures while the site has no engine that takes pictures: nothing is drawn from words alone. */
+export const IMAGE_AGAIN_NO_EDIT = "上次这张是照着图片画的，现在画图服务收不了图片，这次没法照原样重画，也没有扣点数。";
+/** A redraw of a drawing made from words alone, whose call lists pictures: a redraw is the same kind of drawing as the attempt before. */
+export const IMAGE_AGAIN_WORDS = "上次这张是只按文字画的，重新生成也只按文字画：images 不写，再试一次。这次没有画，也没有扣点数。";
+/**
+ * A redraw of a drawing made from pictures whose call lists none: the pictures that attempt was made from, by their numbers in its order
+ * — for the model to list them and write its prompt in that order (the prompt is never stored, so the two are written together again).
+ */
+export const imageAgainList = (numbers: readonly string[]): string =>
+  `上次这张是照着这几张图画的，按顺序是：${numbers.join("、")}。重新生成要把它们按这个顺序写进 images，并在 prompt 里按这个顺序说清每张怎么用，再试一次。这次没有画，也没有扣点数。`;
 export const IMAGE_PROMPT_LONG = `描述太长了（最多 ${PROMPT_MAX} 个字），写短一些再试。`;
 
 /**
@@ -137,6 +190,8 @@ interface Scope {
   conversationId: string;
   place: "own" | "group" | "social";
   refs: RunRefs;
+  /** How far the run's conversation had come when it began (index.ts `RunScope.heardTo`): what `read_file` reads up to in a group. Absent: nothing there. */
+  heardTo?: number;
   draw?: DrawScope;
 }
 
@@ -209,17 +264,85 @@ function made(scope: Scope, attachmentId: string): ToolOutcome {
   return { output: { ...(ref === null ? {} : { picture: ref }), note: IMAGE_MADE } };
 }
 
+/** One picture a call picked, read: what the pipeline hands the engine, and which attachment it is. */
+type Picked = { attachmentId: string; bytes: Buffer; mime: string };
+
+/**
+ * The pictures `list` names for `scope`'s reply, in its order, each read — or which one cannot be used and why, as the model is told.
+ * A number is the run's own (`refs.fileOf`, as `read_file` takes it); the picture must be one `read_file`'s own statement finds for
+ * that number (file.ts: `findDownloadable` with the Agent as reader — in a group this group, after the reply's asker's line and no
+ * later than what it had heard; in its own conversation anything it may read outside a social one), a picture (`inline`: how the
+ * service alone tells a picture from a document), and its file still in the store. `which`: the number as the model wrote it when it
+ * is one (`f3`), else its place in the list.
+ */
+async function picked(deps: { db: Db; blobs: BlobStore }, scope: Scope, list: readonly unknown[], signal: AbortSignal): Promise<{ inputs: Picked[] } | { error: string }> {
+  const within = await withinOf(deps.db, scope);
+  const inputs: Picked[] = [];
+  for (const [i, raw] of list.entries()) {
+    const number = typeof raw === "string" ? fileNumber(raw) : "";
+    const which = /^f[0-9]{1,6}$/.test(number) ? number : `第 ${i + 1} 个`;
+    const attachmentId = typeof raw === "string" ? scope.refs.fileOf(raw) : null;
+    if (attachmentId === null) return { error: imageNotPicture(which) };
+    const read = await readPicture(deps, scope, within, attachmentId, signal);
+    if (read === "gone") return { error: imageGone(which) };
+    if (read === "not_picture") return { error: imageNotPicture(which) };
+    if (read === "unreadable") return { error: imageUnreadable(which) };
+    inputs.push(read);
+  }
+  return { inputs };
+}
+
+/** What `read_file` may read for `scope`'s reply (file.ts): the bounds its one statement is asked with. */
+const withinOf = async (db: Db, scope: Scope) =>
+  scope.place === "own" ? null : { conversationId: scope.conversationId, after: scope.place === "group" ? await askerLine(db, scope.id) : 0, upTo: scope.heardTo ?? 0 };
+
+/**
+ * One picture by its attachment, checked as `picked` says and read; or why not. `unreadable`: its file is there and `sharp` cannot decode
+ * it (images/fit.ts `decodes`) — every picture that leaves is first made upright and clean by `sharp` (fit.ts `fitInput`), so one it
+ * cannot decode could never be sent: said now, before anything is reserved.
+ */
+async function readPicture(deps: { db: Db; blobs: BlobStore }, scope: Scope, within: Awaited<ReturnType<typeof withinOf>>, attachmentId: string, signal: AbortSignal): Promise<Picked | "gone" | "not_picture" | "unreadable"> {
+  const found = await findDownloadable(deps.db, scope.agentId, attachmentId, within, true);
+  if (found === null) return "gone";
+  if (!found.inline) return "not_picture";
+  const got = await readPrefix(deps.blobs, found.blobKey, found.size, { signal });
+  if (got === null || !got.complete || got.data.length === 0) return "gone";
+  if (!(await decodes(got.data))) return "unreadable";
+  return { attachmentId, bytes: got.data, mime: found.mime };
+}
+
+/**
+ * The numbers of the pictures the attempt before a redraw was made from (`before`, in its order), each still one the Agent can read now
+ * and its number in this run (`refs.file`, at the message that carries it) — or null when any is gone (deleted, no longer visible, its
+ * file lost or unreadable). What a redraw whose call lists no pictures is told (`imageAgainList`): nothing of them is sent by itself.
+ */
+async function numbersAgain(deps: { db: Db; blobs: BlobStore }, scope: Scope, before: ReadonlyArray<string | null>, signal: AbortSignal): Promise<string[] | null> {
+  const within = await withinOf(deps.db, scope);
+  const numbers: string[] = [];
+  for (const attachmentId of before) {
+    if (attachmentId === null || typeof (await readPicture(deps, scope, within, attachmentId, signal)) === "string") return null;
+    const at = await deps.db.query<{ conversation_id: string; seq: string }>("select a.conversation_id, m.seq::text as seq from attachments a join messages m on m.id = a.message_id where a.id = $1", [attachmentId]);
+    const row = at.rows[0];
+    const token = row ? scope.refs.file(attachmentId, { conversationId: row.conversation_id, seq: Number(row.seq) }) : null;
+    if (token === null) return null;
+    numbers.push(fileNumber(token));
+  }
+  return numbers;
+}
+
 /**
  * One call of `generate_image` for `scope`'s reply. Never rejects for a call it cannot answer (`{ error }`, or `{ note }` for a picture
  * an earlier reply already carried); a failure of the database rejects (the worker answers the model with its own error).
  */
-export async function generateImageTool(deps: { pictures: Pictures | null | undefined; db: Db }, scope: Scope, input: { prompt?: unknown }, signal: AbortSignal): Promise<ToolOutcome> {
+export async function generateImageTool(deps: { pictures: Pictures | null | undefined; db: Db }, scope: Scope, input: { prompt?: unknown; images?: unknown }, signal: AbortSignal): Promise<ToolOutcome> {
   const p = deps.pictures;
   const draw = scope.draw;
   if (!p || !draw || typeof input.prompt !== "string") return error(UNUSABLE);
   const prompt = cleanModelText(input.prompt);
   if (prompt === "") return error(UNUSABLE);
-  const quotePoints = formatPoints(p.quote.pointsMicro);
+  // `images`: a list (none and an empty one are the same: words only) — and only where the site has an engine that takes pictures.
+  const list = input.images === undefined || input.images === null ? [] : input.images;
+  if (!Array.isArray(list) || (list.length > 0 && p.edit === null)) return error(UNUSABLE);
   // One picture per owner message: a message that has its record is answered from it, whatever is asked now — but for the owner's
   // 重新生成 (`redraw`) after an attempt that may be tried again (another run's: this run's own record answers its own second call).
   const known = await recordFor(deps.db, { agentId: scope.agentId, conversationId: scope.conversationId, triggerSeq: draw.triggerSeq });
@@ -232,12 +355,30 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
     draw.note({ status: "vault" });
     return error(IMAGE_VAULT);
   }
+  // A redraw follows its record (read whatever the site's engines are now): an attempt from words alone is redrawn from words alone —
+  // never gaining pictures or their price; one made from pictures is redrawn with pictures, never from words alone. Its call's own
+  // `images` and `prompt` go together; a call that lists none is told the recorded pictures' numbers in their order, so that the model
+  // writes both again (no prompt is stored: the recorded pictures are never sent beside a prompt written without them). Each of these
+  // answers draws nothing and charges nothing. (A failure before any record: `again` is false — a first attempt.)
+  if (again) {
+    const before = await inputsOf(deps.db, known.id);
+    if (before.length === 0 && list.length > 0) return error(IMAGE_AGAIN_WORDS);
+    if (before.length > 0 && p.edit === null) return error(IMAGE_AGAIN_NO_EDIT);
+    if (before.length > 0 && list.length === 0) {
+      const numbers = await numbersAgain({ db: deps.db, blobs: p.blobs }, scope, before, signal);
+      return error(numbers === null ? IMAGE_AGAIN_GONE : imageAgainList(numbers));
+    }
+  }
+  // The pictures the call is about, checked and read before anything is reserved: one that cannot be used ends the call here.
+  const pictures = list.length === 0 ? { inputs: [] } : await picked({ db: deps.db, blobs: p.blobs }, scope, list, signal);
+  if ("error" in pictures) return error(pictures.error);
   const out = await drawPicture(p, {
     run: { id: scope.id, ownerId: scope.ownerId, agentId: scope.agentId, conversationId: scope.conversationId },
     triggerSeq: draw.triggerSeq,
     ...(draw.redraw ? { redraw: true } : {}),
     subject: Array.from(cleanModelText(draw.ownerText).replace(/\s+/g, " ")).slice(0, 30).join(""),
     prompt,
+    ...(pictures.inputs.length > 0 ? { inputs: pictures.inputs } : {}),
     until: draw.until,
     signal,
     locked: draw.locked,
@@ -251,6 +392,8 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
       return fromRecord(scope, draw, out.record);
     case "no_points": {
       const now = p.now();
+      // (The quote of THIS drawing: one picture's, plus each picture sent.)
+      const quotePoints = formatPoints(quoteWith(p.quote, p.inputQuote, pictures.inputs.length).pointsMicro);
       draw.note({
         status: "no_points",
         quote: quotePoints,

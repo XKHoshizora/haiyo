@@ -2370,6 +2370,10 @@ export function applyModels(state, answer) {
     picturePoints,
     pictureModel: named(answer.pictureModel),
     pictureVendor: named(answer.pictureVendor),
+    // With an engine that takes pictures (`pictureEditVendor`): who a drawing made from pictures sends its description and the chosen
+    // pictures to, and about what each picture sent adds (points, one decimal at most); null while the site has none.
+    pictureEditVendor: named(answer.pictureEditVendor),
+    pictureInputPoints: picturesAvailable && typeof answer.pictureInputPoints === "string" && /^\d{1,9}(\.\d)?$/.test(answer.pictureInputPoints) ? answer.pictureInputPoints : null,
     pictureSize,
   };
 }

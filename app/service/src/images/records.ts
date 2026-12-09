@@ -212,6 +212,22 @@ export async function reserve(
   return { record: toRecord(rows[0]!) };
 }
 
+/**
+ * The pictures record `id` is made from (design 2026-12-09; migration 121 `image_generation_inputs`), in the order the Agent listed
+ * them: written in the transaction that reserved the record. Written only while the site has an engine that takes pictures; read by a
+ * redraw whatever the engines are now (tools/image.ts: a redraw follows its record).
+ */
+export async function recordInputs(t: Tx, id: string, attachmentIds: readonly string[]): Promise<void> {
+  if (attachmentIds.length === 0) return;
+  await t.query("insert into image_generation_inputs (generation_id, position, attachment_id) select $1, o.position, o.id from unnest($2::uuid[]) with ordinality as o (id, position)", [id, [...attachmentIds]]);
+}
+
+/** The pictures record `id` was made from, in order; null for one that has since been deleted. None: it was drawn from words. */
+export async function inputsOf(q: Queryable, id: string): Promise<Array<string | null>> {
+  const { rows } = await q.query<{ attachment_id: string | null }>("select attachment_id from image_generation_inputs where generation_id = $1 order by position", [id]);
+  return rows.map((r) => r.attachment_id);
+}
+
 /** `reserved` → `dispatched` (the state's step alone; the pipeline's is `dispatch`). False: it is no longer `reserved` (send nothing). */
 export async function markDispatched(q: Queryable, id: string): Promise<boolean> {
   const res = await q.query("update image_generations set state = 'dispatched', dispatched_at = now() where id = $1 and state = 'reserved'", [id]);
@@ -450,6 +466,36 @@ export async function picturesByAttachment(
   for (const r of rows) {
     const picture = { ownerId: r.owner_id, pointsMicro: BigInt(r.points), subject: r.subject, triggerSeq: Number(r.trigger_seq) };
     out.set(r.attachment_id, o.originals ? { ...picture, original: r.original_size != null && r.original_mime ? { size: Number(r.original_size), type: r.original_mime } : null } : picture);
+  }
+  return out;
+}
+
+/**
+ * The pictures each reply picture among attachments `ids` was made from (migration 121), for each of `readers`: only those the reader
+ * can see now — the picture's message visible to them by the rule every message is read by (`visible`: conversations/store.ts
+ * `visibleJoin("r.reader_id")`, the caller's) — in the order the Agent listed them. Keyed `reader|picture attachment` (lower case).
+ * One statement; asked only while the site names an engine that takes pictures (messages/read.ts).
+ */
+export async function inputsSeenBy(q: Queryable, readers: readonly string[], ids: readonly string[], visible: string): Promise<Map<string, Array<{ id: string; name: string }>>> {
+  const out = new Map<string, Array<{ id: string; name: string }>>();
+  if (ids.length === 0 || readers.length === 0) return out;
+  const { rows } = await q.query<{ reader_id: string; picture: string; id: string; name: string }>(
+    `select r.reader_id, g.attachment_id as picture, a.id, a.name
+       from unnest($1::uuid[]) as r (reader_id)
+       cross join image_generations g
+       join image_generation_inputs i on i.generation_id = g.id
+       join attachments a on a.id = i.attachment_id and a.inline
+       join messages m on m.id = a.message_id and m.conversation_id = a.conversation_id
+       ${visible}
+      where g.attachment_id = any($2::uuid[]) and g.state = 'captured'
+      order by i.position`,
+    [[...readers], [...ids]],
+  );
+  for (const r of rows) {
+    const key = `${r.reader_id.toLowerCase()}|${r.picture.toLowerCase()}`;
+    const list = out.get(key);
+    if (list) list.push({ id: r.id, name: r.name });
+    else out.set(key, [{ id: r.id, name: r.name }]);
   }
   return out;
 }

@@ -54,5 +54,37 @@ export function quoteOf(images: ImagesConfig): Quote | null {
   return { pointsMicro: BigInt(images.model.pointsMicro!), costMicroUsd: BigInt(images.model.costMicroUsd!), model: images.model.id, priceVersion: images.model.priceVersion };
 }
 
+/**
+ * Where each engine that takes pictures is called when `IMAGES.edit` names no address, its model when it names none, and who that
+ * engine's vendor is — named to owners on the usage page (models/routes.ts `pictureEditVendor`): the prompt and the chosen pictures go there.
+ */
+export const EDIT_DEFAULTS = {
+  gemini: { baseUrl: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-nano-banana-3", vendor: "Google" },
+  openai: { baseUrl: "https://api.openai.com/v1", model: null, vendor: "OpenAI" },
+} as const;
+
+/** The engine that takes pictures as `images` sets it (design 2026-12-09), or null while it is off: no engine named, or no key variable. */
+export function editOf(images: ImagesConfig): { engine: "gemini" | "openai"; baseUrl: string; apiKeyEnv: string; model: string } | null {
+  const { engine, baseUrl, apiKeyEnv, model } = images.edit;
+  if (engine === null || apiKeyEnv === null) return null;
+  // (OpenAI's own default is the site's image model: the same model, called directly.)
+  return { engine, baseUrl: baseUrl ?? EDIT_DEFAULTS[engine].baseUrl, apiKeyEnv, model: model ?? EDIT_DEFAULTS[engine].model ?? images.model.model };
+}
+
+/** What each picture sent with a prompt adds to a drawing's quote (`IMAGES.edit.inputPointsMicro`, `inputCostMicroUsd`); null while either is not set. */
+export function inputQuoteOf(images: ImagesConfig): { pointsMicro: bigint; costMicroUsd: bigint } | null {
+  const { inputPointsMicro, inputCostMicroUsd } = images.edit;
+  return inputPointsMicro === null || inputCostMicroUsd === null ? null : { pointsMicro: BigInt(inputPointsMicro), costMicroUsd: BigInt(inputCostMicroUsd) };
+}
+
+/**
+ * The quote of ONE drawing made from `n` pictures (design 2026-12-09, Money): one picture's, as before, plus the per-picture amount
+ * for each sent. With none it is `quote` itself. Reserved, charged and counted on the paths a drawing from words takes — no new counter.
+ */
+export function quoteWith(quote: Quote, input: { pointsMicro: bigint; costMicroUsd: bigint } | null, n: number): Quote {
+  if (n === 0 || input === null) return quote;
+  return { ...quote, pointsMicro: quote.pointsMicro + BigInt(n) * input.pointsMicro, costMicroUsd: quote.costMicroUsd + BigInt(n) * input.costMicroUsd };
+}
+
 /** `Config` as these helpers read it. */
 export type ImagesOf = Pick<Config, "images">;

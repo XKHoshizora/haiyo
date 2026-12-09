@@ -220,7 +220,14 @@ offered `generate_image`, and no statement, prompt or wire differs from before t
 default —, `model` (default `gpt-image-2.6-sunburst`), `size`, `quality`, `safetyIdentifier` (default false), and what ONE picture
 costs — `pointsMicro` for its owner, `costMicroUsd` for the site's fuse — both UNSET by default, with `priceVersion`),
 `timeoutMs` (default 100 000), `finalWordsMs` (15 000), `minTimeMs` (30 000), `siteUsdPerDay` (the daily money fuse, unset by
-default) and `breaker`; while the address, the key variable, the price, the cost or the fuse is unset the tool is not offered),
+default) and `breaker`; while the address, the key variable, the price, the cost or the fuse is unset the tool is not offered;
+and `edit` (the engine that takes PICTURES with the prompt, `docs/design/2026-12-09-pictures-see-pictures.md`: `engine` —
+`gemini` (`generateContent`) or `openai` (`/images/edits`), called directly at its vendor, never through the gateway above —,
+`apiKeyEnv` (the NAME of the variable holding that vendor's key), `baseUrl` and `model` (each the engine's own when unset:
+Gemini's `gemini-nano-banana-3`, OpenAI's the site image model), and what EACH picture sent adds to a drawing — `inputPointsMicro`
+for its owner, `inputCostMicroUsd` for the fuse, from the vendor's measured tokens per input picture at list price; all unset by
+default, and until the engine, its key and both amounts are set `generate_image` is offered without `images` and drawing from
+words is exactly what it was)),
 `TOOLS` (what bounds a reply's tools, JSON, every field optional; Agents and runs, Tools in a reply: `enabled` (default
 true; false: no reply is offered any tool), `maxRounds` (rounds of one reply that may call tools, 1–50, default 8),
 `maxPoints` (whole points one reply's tool rounds may spend before it must answer — its first round is bounded by
@@ -876,6 +883,15 @@ asked in a group drew nothing, told to its owner alone (Whispers; IMG-14g) (`tes
 check changes: it needs no stop. Its Down deletes every `picture` whisper and puts the check back without the kind:
 `node dist/cli.js migrate:down --name 120_picture_whisper --i-understand-this-deletes-data --in-production`. It must be undone
 before 117.
+
+**Migration 121 (the pictures a drawing was made from: `121_image_generation_inputs.sql`).** It creates
+`image_generation_inputs (generation_id, position, attachment_id)` — the pictures an Agent listed in `generate_image`'s `images`,
+in order: what a 重新生成 follows (a drawing made from pictures is redrawn with pictures — the Agent is told their numbers in order
+when its call lists none — and one from words with words) and what the picture's card shows small (Pictures;
+`docs/design/2026-12-09-pictures-see-pictures.md`) (`tests/migration-121-image-generation-inputs.test.ts`). A new table, read by
+a 重新生成 and, while `IMAGES.edit` has an engine, by the card: it needs no stop. Its Down drops it — which pictures each drawing was made from is lost:
+`node dist/cli.js migrate:down --name 121_image_generation_inputs --i-understand-this-deletes-data --in-production`. It must be
+undone before 120.
 
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
 operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and
@@ -3737,7 +3753,10 @@ gets. → 200 `{"siteModels": [{"id", "label", "tier": "free" | "paid", "vision"
 - `picturesAvailable`: present (`true`) only while the site draws pictures (`IMAGES.enabled`, one picture priced, the fuse set and the
   key there; Agents and runs, Pictures in chat), with `picturePoints` (about what one picture costs, as `webSearchPoints` is
   written), `pictureModel` (the image model's label) and `pictureVendor` (who a picture's description is sent to): what 用量 says
-  of drawing. Absent otherwise: the answer is exactly as before.
+  of drawing. While the site also has an engine that takes pictures (`IMAGES.edit`), `pictureEditVendor` (who a drawing made from
+  pictures sends its description and the chosen pictures to: that engine's vendor, Google for `gemini`, OpenAI for `openai`) and
+  `pictureInputPoints` (about what each picture sent adds, `IMAGES.edit.inputPointsMicro` written as `picturePoints` is). Absent
+  otherwise: the answer is exactly as before.
 - `webSearchPoints`: with it, about what one search costs in points — `TOOLS.web.pointsMicroPerSearch` rounded half up to one decimal at most, no trailing zero, never `"0"` for a price above 0 (770 350 micro-points: `"0.8"`; Exa's default: `"13"`) — what the form says under 联网搜索 (每次约 n 点).
 - `memoryCatchUp`: how far back turning an Agent's memory on again with `catchUp` may look in its groups (An Agent's
   memory): at most the last `days` days (`MEMORY.catchUpDays`), at most the latest `lines` lines of each group

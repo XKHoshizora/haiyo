@@ -8,7 +8,7 @@ import type { Built } from "../errands/basis.ts";
 import { toPersonBuilt } from "../errands/built.ts";
 import type { ErrandWire } from "../errands/deliver.ts";
 import type { StoredOp } from "../memory/apply.ts";
-import { picturesByAttachment } from "../images/records.ts";
+import { inputsSeenBy, picturesByAttachment } from "../images/records.ts";
 import { dreamLines, linesOf } from "../memory/lines.ts";
 import { digestCardsOf } from "../memory/digest-read.ts";
 import { usedNotesOf, type UsedNote } from "../memory/used.ts";
@@ -44,7 +44,7 @@ import { externalWire, principalsOf, PRODUCT_NAMES, type SyncPrincipal } from ".
  * `errands`, `social` (optional; every caller passes the app's whole config): whether an errand's card offers anything to do (with
  * `ERRANDS.enabled` false a card is history only) and whether the Agent an errand's card names may still be found (`SOCIAL.enabled`).
  */
-export type ReadConfig = Pick<Config, "siteModels"> & Partial<Pick<Config, "errands" | "social" | "memory">>;
+export type ReadConfig = Pick<Config, "siteModels"> & Partial<Pick<Config, "errands" | "social" | "memory" | "images">>;
 
 export const QUOTE_MAX_CHARS = 200;
 
@@ -650,6 +650,11 @@ export async function toWireForReaders(
       if (via) viaFor.set(key, { ...via, picture: { points: formatPoints(cost.pointsMicro) } });
     }
   }
+  // The pictures a reply's picture was made from (design 2026-12-09; migration 121), to whoever can see those pictures: one more
+  // query, only when a message here carries a picture AND the site names an engine that takes pictures (else the queries are the
+  // ones they were, on a schema with or without the table).
+  const madeFrom = pictured.length > 0 && config.images != null && config.images.edit.engine !== null ? await inputsSeenBy(q, readers, pictured.map((p) => p.attachmentId), visibleJoin("r.reader_id")) : null;
+  const pictureOfMessage = new Map(pictured.map((p) => [p.id, p.attachmentId]));
   /** reader|message → what the run that posted a social reply could refer to, for the owner of the Agent that sent it. */
   const notesFor = await shownNotesOf(q, shown.rows, new Map(msgs.map((m) => [m.id, m.senderId])));
   /**
@@ -816,6 +821,9 @@ export async function toWireForReaders(
       // A reply's picture that has its original kept: its size and type, to whoever is shown the reply.
       const kept = originalOf.get(m.id);
       if (kept && wire.attachment) wire.attachment = { ...wire.attachment, original: kept };
+      // A reply's picture made from pictures: those of them this reader can see.
+      const from = madeFrom?.get(`${reader.toLowerCase()}|${pictureOfMessage.get(m.id)?.toLowerCase()}`);
+      if (from && wire.attachment) wire.attachment = { ...wire.attachment, from };
       if (quote !== null && quotedReport !== undefined && wire.replyTo?.visible === true) {
         // Its words plain: no mention of the quoted report travels with it (a report is stored with none).
         const { mentions: _m, ...marked } = wire.replyTo;

@@ -292,6 +292,33 @@ export interface ImagesConfig {
    * `refusalsWithinMs`. The defaults are the design's own example (20 % of 50; 10 refusals in 10 minutes; 30 minutes), to be retuned.
    */
   breaker: { window: number; share: number; refusals: number; refusalsWithinMs: number; openMs: number };
+  /** The engine that takes pictures with the prompt (design 2026-12-09). */
+  edit: ImageEditConfig;
+}
+
+/**
+ * `IMAGES.edit` (design 2026-12-09, docs/design/2026-12-09-pictures-see-pictures.md, Engine): which engine a drawing made FROM
+ * pictures goes to, called directly at its vendor (never through the relay `IMAGES.model` names: it drops all but one picture). Off
+ * until `engine` and `apiKeyEnv` are set and that variable holds a key — `generate_image` is then offered without `images`, and
+ * drawing from words is untouched either way.
+ */
+export interface ImageEditConfig {
+  /** `gemini` (`generateContent`, src/images/gemini.ts) or `openai` (`/images/edits`, src/images/engine.ts); null (the default): none. */
+  engine: "gemini" | "openai" | null;
+  /** The vendor's API address with its version segment (https); null: the engine's own (src/images/settings.ts `EDIT_DEFAULTS`). */
+  baseUrl: string | null;
+  /** The NAME of the environment variable holding the vendor's key; null (the default): not set. */
+  apiKeyEnv: string | null;
+  /** The upstream model name, and the model named in a record; null: the engine's own default. */
+  model: string | null;
+  /**
+   * What EACH picture sent with a prompt adds to the drawing's price, in micro-points, and to its estimated cost, in micro-USD (the
+   * fuse's count) — set from the vendor's measured tokens per input picture at its list price (design 2026-12-09, Money). Both null by
+   * default: NOT SET, and until both are set there is no engine for pictures (as one picture's own price: `model.pointsMicro`). 0 is
+   * a price: pictures sent then add nothing. Change `model.priceVersion` whenever either changes.
+   */
+  inputPointsMicro: number | null;
+  inputCostMicroUsd: number | null;
 }
 
 /** The site image model (`IMAGES.model`): what is called, and what one picture costs. */
@@ -507,6 +534,19 @@ const imagesSchema = z.strictObject({
     refusals: positive(10, 10_000),
     refusalsWithinMs: z.number().int().min(1000).max(86_400_000).default(600_000),
     openMs: z.number().int().min(1000).max(86_400_000).default(1_800_000),
+  }),
+  edit: defaulted({
+    engine: z.enum(["gemini", "openai"]).nullable().default(null),
+    baseUrl: z
+      .url()
+      .refine((u) => u.startsWith("https://"), "must be an https address")
+      .nullable()
+      .default(null),
+    apiKeyEnv: keyVariable.nullable().default(null),
+    model: z.string().min(1).max(200).nullable().default(null),
+    // (The same ranges as one picture's own price and cost, from 0.)
+    inputPointsMicro: z.number().int().min(0).max(1_000_000_000_000).nullable().default(null),
+    inputCostMicroUsd: z.number().int().min(0).max(1_000_000_000).nullable().default(null),
   }),
 });
 

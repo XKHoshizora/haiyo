@@ -1,7 +1,8 @@
 import { ledgerRead, reconcile as reconcilePictures } from "./images/records.ts";
 import { openaiImages, type ImageEngine } from "./images/engine.ts";
+import { geminiImages } from "./images/gemini.ts";
 import { picturesOf, type Pictures } from "./images/pipeline.ts";
-import { ledgerOn, MIN_WEB_BUILD_PICTURES, notReady } from "./images/settings.ts";
+import { editOf, inputQuoteOf, ledgerOn, MIN_WEB_BUILD_PICTURES, notReady } from "./images/settings.ts";
 import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyRequest, type FastifySchema } from "fastify";
 import {
@@ -153,6 +154,11 @@ export interface Deps {
    * and nothing shows it.
    */
   imageEngine: ImageEngine | null;
+  /**
+   * The engine that takes pictures with the prompt (design 2026-12-09, docs/design/2026-12-09-pictures-see-pictures.md): null (the
+   * default) while there is none — `generate_image` is then offered without `images`, as before. Tests inject a fake.
+   */
+  imageEditEngine: ImageEngine | null;
   pictures: Pictures | null;
   /**
    * The APNs sender (src/push/apns.ts): built when `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `APNS_KEY_ID` and `APNS_KEY_P8` are
@@ -399,6 +405,33 @@ export function webEngineOf(
 }
 
 /**
+ * The engine that takes pictures with the prompt, for `config` (design 2026-12-09; `IMAGES.edit`): none while the site does not draw
+ * at all (`notReady`), while `IMAGES.edit` names no engine or no key variable (nothing is logged: it is simply off), or while that
+ * variable holds no key (one line says so, by the variable's name) — `generate_image` is then offered without `images`. The key is read
+ * once, here. Drawing from words never goes through it.
+ */
+export function imageEditEngineOf(
+  config: Config,
+  log: { info(details: Record<string, unknown>, msg: string): void; warn(details: Record<string, unknown>, msg: string): void },
+): ImageEngine | null {
+  if (notReady(config.images) !== null) return null;
+  const edit = editOf(config.images);
+  if (edit === null) return null;
+  const apiKey = process.env[edit.apiKeyEnv];
+  if (apiKey === undefined || apiKey.trim() === "") {
+    log.warn({ metric: "images_edit_off", missing: "key", apiKeyEnv: edit.apiKeyEnv }, "pictures: IMAGES.edit names an engine but its key variable is not set; generate_image is offered without pictures");
+    return null;
+  }
+  if (inputQuoteOf(config.images) === null) {
+    log.warn({ metric: "images_edit_off", missing: "input_price" }, "pictures: IMAGES.edit names an engine but what one picture sent costs is not set (inputPointsMicro, inputCostMicroUsd); generate_image is offered without pictures");
+    return null;
+  }
+  if (edit.engine === "gemini") return geminiImages({ baseUrl: edit.baseUrl, apiKey: apiKey.trim(), model: edit.model, log });
+  const { model } = config.images;
+  return openaiImages({ baseUrl: edit.baseUrl, apiKey: apiKey.trim(), model: edit.model, size: model.size, quality: model.quality, safetyIdentifier: model.safetyIdentifier, log });
+}
+
+/**
  * The image engine for `config` (src/images/engine.ts; pictures in chat): none while `IMAGES.enabled` is false (the default: nothing
  * is logged). With it on, none either — and ONE line at start says which setting is missing, by its name, never a value — while the
  * price of one picture (`IMAGES.model.pointsMicro`), its estimated cost (`costMicroUsd`) or the fuse (`siteUsdPerDay`) is not set, the
@@ -546,6 +579,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     webEngine: overrides.webEngine ?? null,
     // Built once the app's log is there, below.
     imageEngine: overrides.imageEngine ?? null,
+    imageEditEngine: overrides.imageEditEngine ?? null,
     pictures: null,
     apns: overrides.apns !== undefined ? overrides.apns : config.apple.push ? createApnsClient(config.apple.push) : null,
     errands: overrides.errands ?? errandsNotBuilt,
@@ -589,7 +623,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // Pictures in chat: the image engine, unless a test gave one, and the pipeline — only with the site switch on, one picture priced
   // and its key there (else one line says what is missing).
   if (overrides.imageEngine === undefined) deps.imageEngine = imageEngineOf(config, app.log);
-  deps.pictures = deps.imageEngine === null ? null : picturesOf(config, { db: deps.db, blobs: deps.blobs, engine: deps.imageEngine, log: app.log });
+  if (overrides.imageEditEngine === undefined) deps.imageEditEngine = imageEditEngineOf(config, app.log);
+  deps.pictures = deps.imageEngine === null ? null : picturesOf(config, { db: deps.db, blobs: deps.blobs, engine: deps.imageEngine, edit: deps.imageEditEngine, log: app.log });
 
   // Before any route: an onRoute hook only sees routes registered after it.
   const routeList: RouteEntry[] = [];

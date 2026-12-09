@@ -146,8 +146,19 @@ function readFiles(m) {
 const pictureOf = (m) => {
   if (!(m.kind === "text" && m.attachments === undefined && isFile(m.attachment) && m.attachment.inline)) return null;
   const original = originalOf(m.attachment);
-  return original ? { ...attachmentView(m.attachment), original } : attachmentView(m.attachment);
+  const from = madeFromOf(m.attachment);
+  return { ...attachmentView(m.attachment), ...(original ? { original } : {}), ...(from ? { from } : {}) };
 };
+
+/**
+ * The pictures a reply's picture was made from (the wire's `attachment.from`: those this reader can see, in the order the Agent used
+ * them): `[{id, name, url}]` for the card's small thumbnails; null for none or anything else.
+ */
+function madeFromOf(a) {
+  if (!Array.isArray(a.from)) return null;
+  const list = a.from.filter((p) => p && typeof p === "object" && typeof p.id === "string" && p.id !== "" && typeof p.name === "string").map((p) => ({ id: p.id, name: p.name, url: attachmentUrl(p.id) }));
+  return list.length > 0 ? list : null;
+}
 
 /** The types an original may be (the service's wire), and the name it is saved under — the service's own, 图片原图 and its extension. */
 const ORIGINAL_NAMES = { "image/png": "图片原图.png", "image/jpeg": "图片原图.jpg", "image/webp": "图片原图.webp", "image/gif": "图片原图.gif" };
@@ -1787,6 +1798,9 @@ export function toView(model, { now = Date.now(), offersAt = now } = {}) {
     picturePoints: typeof model.picturePoints === "string" ? model.picturePoints : null,
     pictureModel: typeof model.pictureModel === "string" ? model.pictureModel : null,
     pictureVendor: typeof model.pictureVendor === "string" ? model.pictureVendor : null,
+    // With an engine that takes pictures: who the description and the chosen pictures go to, and what each picture sent adds; null: none.
+    pictureEditVendor: typeof model.pictureEditVendor === "string" ? model.pictureEditVendor : null,
+    pictureInputPoints: typeof model.pictureInputPoints === "string" ? model.pictureInputPoints : null,
     // The size every picture is asked for (`GET /api/models` `pictureSize`), the shape of a picture's waiting box; null: not said.
     pictureSize: model.pictureSize ?? null,
     // What one reply to someone else on my own key counts toward my one number (`GET /api/models` `othersOwnKeyPoints`); null: not said.
