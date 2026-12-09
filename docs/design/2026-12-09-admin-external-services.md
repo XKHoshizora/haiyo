@@ -99,3 +99,25 @@ Also said plainly on the page: 清除 means "use the deployment variable again" 
 leaves an audit row like any command and may cost what one smallest call to that service costs.
 
 Not taken: nothing — the review asked for no new table, limit or rule beyond these.
+
+## Revision 3 (2026-12-10) — a key belongs to a USE, not to a variable name
+
+The owner, on being shown "one row per key" (three uses sharing one key shown as one row): "不对吧？那我以后要是每个功能都单独用一个
+密钥呢？". He is right, and the fault is in the model, not in the page: revision 1 keyed a stored key by the deployment variable's
+name, so two uses that happened to read the same variable could never be given different keys from the page — the page could only
+show that coincidence (three rows that move together, or one merged row). Which variable a use reads is deployment wiring; what the
+owner thinks in is uses.
+
+- **A stored key is kept per use.** The uses (slots): each chat-model key the configuration names (`chat_models:<n>`, in the
+  configuration's order), the judgement model's channels (`judge:1` the main one, `judge:2` the spare), `image`, `image_edit`,
+  `web_search`. `site_secrets.name` holds the slot.
+- **The lookup** for a use: that use's own stored key if it has one, else the deployment variable its configuration names — exactly
+  as today when nothing is stored. So with nothing stored three uses may share one variable; storing a key on 画图 changes 画图
+  alone, and the other two go on as they were.
+- **The page is one row per use**, always. 更换 / 测试 / 清除 act on that use only: one click, one spinner, one result, in that row.
+  A row whose key comes from a variable that other rows also use says so in small words (「和 聊天模型、判断模型（备用） 共用」) — an
+  explanation, not a coupling: giving this row its own key ends the sharing for it.
+- `secret.set / clear / test` take the slot; a test checks that one use. The refusals of revision 2 stand (the service's own
+  secrets, names outside the configuration — now: slots outside the configuration), and so do sealing (bound to the slot), the
+  browser-storage rule, and what is recorded (the slot, never the value).
+- Nothing stored yet on any site, so no data moves; the table keeps its shape.

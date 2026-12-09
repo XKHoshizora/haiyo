@@ -41,6 +41,7 @@ for (const level of ["error", "warn"]) {
 afterEach(() => {
   cleanup();
   window.sessionStorage.clear();
+  window.localStorage.clear();
   window.history.replaceState(null, "", "/");
   window.innerWidth = DESKTOP_WIDTH;
   const lines = [...new Set(said.splice(0))];

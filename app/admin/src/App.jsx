@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Drawer, Grid, Layout, Menu, Result, Space, Spin, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { createApi, useApi } from "./kit/api.js";
@@ -38,19 +38,20 @@ function Shell({ linkToken }) {
   const session = useOperatorSession();
   // The operator's sign-in address, in memory only: the step-up proof needs it again (the session read does not carry it).
   const [email, setEmail] = useState(null);
-  // A password was just set from a setup link in this tab: the sign-in screen says which address to use (in memory only).
-  const [fromSetup, setFromSetup] = useState(false);
+  // A password was just set from a setup link in this tab: `{email}` — the account's address when the service's answer named it, else
+  // null — so the sign-in screen can fill it in, or say which address to use (in memory only).
+  const [setup, setSetup] = useState(null);
   const data = session.data;
   const context = useMemo(() => ({ ...(data ?? { state: "signedOut" }), permissions: data?.permissions ?? [], email, setEmail }), [data, email]);
 
-  if (path === "/setup-password") return <SetupPasswordScreen token={linkToken} onDone={() => setFromSetup(true)} />;
+  if (path === "/setup-password") return <SetupPasswordScreen token={linkToken} onDone={(address) => setSetup({ email: address })} />;
   if (session.isPending) return <Spin fullscreen description="正在打开后台……" />;
   if (session.isError) {
     return <Result status="warning" title={session.error?.line ?? "打不开后台，请稍后再试"} extra={<Button onClick={() => session.refetch()}>重试</Button>} />;
   }
   return (
     <SessionContext.Provider value={context}>
-      {data.state === "signedOut" ? <SignInScreen fromSetup={fromSetup} /> : data.state === "enrolment" ? <EnrolScreen /> : <SignedIn path={path} linkToken={linkToken} />}
+      {data.state === "signedOut" ? <SignInScreen setup={setup} /> : data.state === "enrolment" ? <EnrolScreen /> : <SignedIn path={path} linkToken={linkToken} />}
     </SessionContext.Provider>
   );
 }
@@ -91,23 +92,31 @@ function SignedIn({ path, linkToken }) {
     />
   );
   const gutter = narrow ? 16 : 24;
+  // The shell fills the viewport and never scrolls itself: the side menu and the top bar stay where they are, and only the page's own
+  // area scrolls (`overflow: auto`). Another screen starts at its top.
+  const page = useRef(null);
+  useEffect(() => {
+    if (page.current) page.current.scrollTop = 0;
+  }, [path]);
   return (
-    <Layout style={{ minHeight: "100vh" }}>
+    <Layout data-testid="shell" style={{ height: "100dvh", overflow: "hidden" }}>
       {narrow ? null : (
-        <Layout.Sider theme="light">
+        <Layout.Sider theme="light" style={{ overflow: "auto" }}>
           <Typography.Title level={5} style={{ padding: "16px 24px", margin: 0 }}>Haiyo 运营后台</Typography.Title>
           {menu}
         </Layout.Sider>
       )}
-      <Layout>
-        <Layout.Header style={{ background: "transparent", display: "flex", justifyContent: "space-between", alignItems: "center", paddingInline: gutter }}>
+      <Layout style={{ minWidth: 0, minHeight: 0 }}>
+        <Layout.Header style={{ background: "transparent", display: "flex", justifyContent: "space-between", alignItems: "center", paddingInline: gutter, flex: "none" }}>
           {narrow && items.length > 0 ? <Button onClick={() => setMenuOpen(true)}>菜单</Button> : <span />}
           <Space>
             <Typography.Text>{session.name}</Typography.Text>
             <Button onClick={() => signOut(api, queryClient)}>退出登录</Button>
           </Space>
         </Layout.Header>
-        <Layout.Content style={{ padding: `0 ${gutter}px ${gutter}px` }}>{screen}</Layout.Content>
+        <Layout.Content ref={page} data-testid="page" style={{ padding: `0 ${gutter}px ${gutter}px`, overflow: "auto", minHeight: 0 }}>
+          {screen}
+        </Layout.Content>
       </Layout>
       {narrow ? (
         <Drawer title="Haiyo 运营后台" placement="left" size={240} open={menuOpen} onClose={() => setMenuOpen(false)} styles={{ body: { padding: 0 } }}>
