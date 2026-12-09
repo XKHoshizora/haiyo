@@ -39,11 +39,21 @@ export const RETYPE_SECRET = "上次提交后没有收到服务器的回答，�
 
 /**
  * 外部服务 (docs/design/2026-12-09-admin-external-services.md): the site's keys for outside services. Plain words for the owner, who is
- * not an engineer: what each key is for, where it comes from now, and what a test found.
+ * not an engineer: what each key is for, where it comes from now, and what a test found. A key is never named by its variable.
  */
 /** What a key is for (app/service/src/site-keys.ts SITE_KEY_PURPOSES). */
 const KEY_PURPOSES = { chat_models: "聊天模型", judge: "判断模型", image: "画图", image_edit: "照图改图", web_search: "联网搜索" };
 export const keyPurpose = (purpose) => KEY_PURPOSES[purpose] ?? purpose;
+/**
+ * One use of a key when the same use has several keys, by their order in the configuration (`index` from 0 of `count`): the judgement
+ * model's channels are 判断模型（主）, 判断模型（备用）, 判断模型（备用 2）…; any other use is numbered, 聊天模型（1）, 聊天模型（2）….
+ */
+export function keyUseLabel(purpose, index, count) {
+  const base = keyPurpose(purpose);
+  if (count < 2) return base;
+  if (purpose === "judge") return `${base}（${index === 0 ? "主" : index === 1 ? "备用" : `备用 ${index}`}）`;
+  return `${base}（${index + 1}）`;
+}
 /** Where a key comes from now (app/service/src/site-keys.ts SiteKeySource). */
 const KEY_SOURCES = { table: "后台", variable: "部署变量", none: "未设置", unreadable: "需要重新填写" };
 export const keySource = (source) => KEY_SOURCES[source] ?? source;
@@ -53,11 +63,13 @@ export const SERVICES_LINE = "更换后立即生效，不用重启。密钥填�
 export const CLEAR_CONSEQUENCE = "清除后将改用部署变量里的密钥（如果有），立即生效。";
 /** What 更换 / 填写 does, said in its dialog. */
 export const SET_CONSEQUENCE = "保存后立即生效。密钥保存后不会再显示，也不会留在这个浏览器里。";
-/** A test's outcome (app/service/src/site-key-test.ts KeyTestOutcome). */
-const KEY_TEST_OUTCOMES = { works: "能正常调用", refused: "密钥被拒绝", unreachable: "连不上", cannot_test: "这个服务没有免费的测试方法", not_set: "还没有密钥" };
+/** A test's outcome in a few words, beside the use it is for (app/service/src/site-key-test.ts KeyTestOutcome). */
+const KEY_TEST_OUTCOMES = { works: "能正常调用", refused: "密钥被拒绝", unreachable: "连不上", cannot_test: "没有免费的测试方法", not_set: "还没有密钥" };
 export const keyTestOutcome = (outcome) => KEY_TEST_OUTCOMES[outcome] ?? outcome;
+/** A test that got no answer, in the same few words (the reason is in its tooltip). */
+export const KEY_TEST_UNFINISHED = "没有测完";
 /** The judgement model has no free call: its test asks one very short question (app/service/src/site-key-test.ts). */
-export const JUDGE_TEST_COST = "测试时真的问了它一个很短的问题，会花一点点费用。";
+export const JUDGE_TEST_COST = "测试判断模型用的密钥时，会真的问它一个很短的问题，花一点点费用。";
 
 /**
  * After a setup link: the sign-in address is not known to the page (the service's answer to the link does not carry it), so the
