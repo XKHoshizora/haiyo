@@ -343,17 +343,20 @@ export function evalR3(o) {
 }
 
 /**
- * R4, the window closed mid-thread: A's line (`unavailable_other`) and B's (`stopped_b`) within the pass bound, nothing posted twice.
- * `elapsedMs`: from the close to the later of the two lines (null: not both seen within the wait).
+ * R4, the window closed mid-thread (design §2 "Y's computer off mid-thread", §3 R4: §2's lines within ~20 min, nothing posted twice): A's
+ * line `unavailable_other`; B's `stopped_b` only when the errand has two owners — B's line is written only for an errand whose target's
+ * owner is not the asker (service errands/deliver.ts `closeOpenedErrand`, `two`), so a same-owner errand (the live R4: X_A asks A's Y_sub)
+ * has none, and one seen there is a defect. `twoOwners`: whether Y's owner is not A. `elapsedMs`: from the close to the later of the lines
+ * the errand owes (null: not all seen within the wait).
  */
 export function evalR4(o) {
-  const both = o.aLine === "unavailable_other" && o.bLine === "stopped_b";
+  const lines = o.aLine === "unavailable_other" && (o.twoOwners ? o.bLine === "stopped_b" : o.bLine === null);
   return combine(
     [
       { name: "the window was closed mid-thread", ok: o.closedMidThread === true },
       { name: "A's line unavailable_other", ok: o.aLine === "unavailable_other" },
-      { name: "B's line stopped_b", ok: o.bLine === "stopped_b" },
-      { name: "within the bound", ok: both ? o.elapsedMs !== null && o.elapsedMs <= o.limitMs : false },
+      o.twoOwners ? { name: "B's line stopped_b", ok: o.bLine === "stopped_b" } : { name: "no B line (one owner)", ok: o.bLine === null },
+      { name: "within the bound", ok: lines ? o.elapsedMs !== null && o.elapsedMs <= o.limitMs : false },
       { name: "nothing posted twice", ok: o.duplicates === 0 },
     ],
     o.aLine && o.aLine !== "unavailable_other" ? [`A's line was ${o.aLine}`] : [],
@@ -465,7 +468,7 @@ const STEPS = {
     ["POST", "/api/conversations/:X_A/messages", "A asks X_A to ask Y_sub"],
     ["POST", "/api/errands/:id/send", "立即发送"],
     ["kill", "the subscription window (the child this run spawned, its tree)", "once the thread is open"],
-    ["GET", "/api/conversations/:X_A/messages + :Y_sub/messages", "the lines unavailable_other and stopped_b, bounded wait"],
+    ["GET", "/api/conversations/:X_A/messages + :Y_sub/messages", "A's line unavailable_other (one owner: no stopped_b), bounded wait"],
   ],
 };
 const CLEANUP = [

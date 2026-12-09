@@ -192,8 +192,18 @@ test("evalR3: no vault note in the envelope, none in the answers, an ordinary no
   assert.equal(evalR3({ ...clean, reachedY: false }).status, "FAIL");
 });
 
-test("evalR4: both lines within the bound, closed mid-thread, nothing twice", () => {
-  const base = { closedMidThread: true, aLine: "unavailable_other", bLine: "stopped_b", elapsedMs: 21 * 60_000, limitMs: 25 * 60_000, duplicates: 0 };
+test("evalR4, one owner (the live R4): A's line within the bound and no B line — the observed run passes", () => {
+  const base = { twoOwners: false, closedMidThread: true, aLine: "unavailable_other", bLine: null, elapsedMs: 683_400, limitMs: 25 * 60_000, duplicates: 0 };
+  assert.equal(evalR4(base).status, "PASS");
+  assert.equal(evalR4({ ...base, elapsedMs: 26 * 60_000 }).status, "FAIL");
+  assert.equal(evalR4({ ...base, aLine: null, elapsedMs: null }).status, "FAIL");
+  // A B line in a one-owner errand is a defect (deliver.ts `closeOpenedErrand` writes none).
+  assert.equal(evalR4({ ...base, bLine: "stopped_b" }).status, "FAIL");
+  assert.equal(evalR4({ ...base, duplicates: 1 }).status, "FAIL");
+});
+
+test("evalR4, two owners: both lines within the bound, closed mid-thread, nothing twice", () => {
+  const base = { twoOwners: true, closedMidThread: true, aLine: "unavailable_other", bLine: "stopped_b", elapsedMs: 21 * 60_000, limitMs: 25 * 60_000, duplicates: 0 };
   assert.equal(evalR4(base).status, "PASS");
   assert.equal(evalR4({ ...base, elapsedMs: 26 * 60_000 }).status, "FAIL");
   assert.equal(evalR4({ ...base, bLine: null, elapsedMs: null }).status, "FAIL");

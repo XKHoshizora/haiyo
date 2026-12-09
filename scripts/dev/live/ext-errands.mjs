@@ -746,6 +746,9 @@ const SCENARIO = {
     await sub.child.stop();
     const closedAt = Date.now();
     say(`  the window closed with the thread ${open?.state ?? "not posted"} (child stopped: ${!sub.child.alive})`);
+    // One owner (A asks A's own Y_sub): the errand owes no B line (evalR4), so the wait ends at A's line; a B line, if one were written,
+    // is written in the same transaction as the ending, so it is seen by then.
+    const twoOwners = false;
     const o = await watchThread({
       s: A,
       X: X_A,
@@ -754,13 +757,14 @@ const SCENARIO = {
       errandId: e.errandId,
       S,
       ms: opts.r4WaitMin * 60_000,
-      stop: (x) => x.aLine !== null && x.bLine !== null,
+      stop: (x) => x.aLine !== null && (!twoOwners || x.bLine !== null),
     });
     describe("R4", e.errandId, o);
     await endIfOpen(A, e.errandId, o);
-    const elapsedMs = o.aLineAt !== null && o.bLineAt !== null ? Math.max(o.aLineAt, o.bLineAt) - closedAt : null;
+    const lastAt = twoOwners ? (o.aLineAt !== null && o.bLineAt !== null ? Math.max(o.aLineAt, o.bLineAt) : null) : o.aLineAt;
+    const elapsedMs = lastAt === null ? null : lastAt - closedAt;
     say(`  lines seen ${secs(elapsedMs)} after the close (A ${secs(o.aLineAt === null ? null : o.aLineAt - closedAt)}, B ${secs(o.bLineAt === null ? null : o.bLineAt - closedAt)}; polled every ${opts.pollS} s)`);
-    return evalR4({ closedMidThread, aLine: o.aLine, bLine: o.bLine, elapsedMs, limitMs: opts.r4PassMin * 60_000, duplicates: o.duplicates });
+    return evalR4({ twoOwners, closedMidThread, aLine: o.aLine, bLine: o.bLine, elapsedMs, limitMs: opts.r4PassMin * 60_000, duplicates: o.duplicates });
   },
 };
 
