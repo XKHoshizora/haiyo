@@ -8,13 +8,20 @@ import type { ReadCode } from "./zip.ts";
 /**
  * The reading child, from the service's side (design 2026-12-09 §3): one fresh `node` process per call, started with an empty
  * environment, a V8 heap ceiling, Node's permission flags (it may read its own code and nothing else) and — where the start-up
- * check (gate.ts) showed the OS limit works — `ulimit` on its address space, CPU time and file writes. It is given one job and the
+ * check (gate.ts) showed the OS limit works — `ulimit` on its writable memory, CPU time and file writes. It is given one job and the
  * file's bytes on stdin and answers one header line and at most a page of text on stdout; its stderr goes nowhere, so a parser's
  * warning that quotes the document is never seen. It is killed at a deadline or when the tool call aborts. One runs at a time per
  * service process, a few calls wait, and nothing the child says is trusted beyond the header's shape (extract).
  */
 
-/** The child's address-space ceiling (`ulimit -v`): the design's target, until the run in the production image fixes the figure (T1). */
+/**
+ * The child's memory ceiling, the design's 1 GiB target, as `RLIMIT_DATA` (`ulimit -d`): the private writable memory it may map —
+ * what can become resident beside the `node` binary's own code. Not `RLIMIT_AS` (`ulimit -v`), the design's first choice: address
+ * space counts what Node only reserves (V8's code range, glibc's 64 MiB arena per thread that mallocs, every thread's stack), near
+ * 1 GiB before the first line of the child runs — under a 1 GiB `-v` node does not start, the likeliest reason the acceptance site
+ * logged "the child failed to start". The kernel (Linux ≥ 4.7) refuses an `mmap`, `brk` or `mprotect` that would
+ * take the data mappings past this, so an allocation past it fails in the child — which the start-up check's third step shows.
+ */
 export const CHILD_MEMORY_BYTES = 1024 * 1024 * 1024;
 /** The child's V8 heap in MiB: only the earlier, cleaner failure — buffers live outside it. */
 export const CHILD_HEAP_MB = 256;
@@ -38,8 +45,12 @@ export type ChildJob =
 export type ChildOutcome =
   /** It wrote a header line that is a JSON object, then `body`, and exited. */
   | { how: "answered"; header: Record<string, unknown>; body: Buffer }
-  /** It ended without a header that parses, was killed by anything but our deadline, or wrote more than `CHILD_OUTPUT_MAX_BYTES`. */
-  | { how: "died" }
+  /**
+   * It ended without a header that parses, was killed by anything but our deadline, or wrote more than `CHILD_OUTPUT_MAX_BYTES`.
+   * `why`, for the log only (never the child's words): `spawn <code>` (the program could not be started), `signal <name>`,
+   * `exit <n>`, `too much output`, `no header`, `a header that is not JSON`, `a header that is not an object`.
+   */
+  | { how: "died"; why: string }
   /** Killed at the deadline. */
   | { how: "timeout" };
 
@@ -96,8 +107,14 @@ function realpathOr(p: string): string {
   }
 }
 
+/**
+ * The exit status of the shell when it could not set a limit: 125, the status wrappers such as `env` and `timeout` give for their own
+ * failure — Node never exits with it, so the start-up check can tell it from the child's end. (An `exec` that fails is 126 or 127.)
+ */
+export const LIMIT_REFUSED_EXIT = 125;
+
 /** The shell line that sets the limits and then becomes the child (`exec`): `$0` and `$@` are its arguments, never interpolated. */
-export const LIMIT_LINE = `ulimit -v ${CHILD_MEMORY_BYTES / 1024} && ulimit -t ${CHILD_CPU_SECONDS} && ulimit -f 0 && exec "$0" "$@"`;
+export const LIMIT_LINE = `ulimit -d ${CHILD_MEMORY_BYTES / 1024} && ulimit -t ${CHILD_CPU_SECONDS} && ulimit -f 0 || exit ${LIMIT_REFUSED_EXIT}; exec "$0" "$@"`;
 
 /** The program and arguments that start a child: `node` with its flags, through `sh` and `LIMIT_LINE` when `limited`. */
 export function childCommand(launcher: Launcher, platform: NodeJS.Platform = process.platform): { file: string; args: string[] } {
@@ -148,30 +165,41 @@ export function runChild(launcher: Launcher, job: ChildJob, bytes: Uint8Array, s
     });
     // A child that is gone before it read its input: the write fails, and how it ended says the rest.
     child.stdin.on("error", () => {});
-    let failedToSpawn = false;
-    child.on("error", () => {
-      failedToSpawn = true;
+    let spawnError: string | null = null;
+    child.on("error", (err: NodeJS.ErrnoException) => {
+      spawnError ??= errorCode(err);
     });
-    child.on("close", () => {
+    child.on("close", (code: number | null, killedBy: NodeJS.Signals | null) => {
       clearTimeout(timer);
       signal.removeEventListener("abort", onAbort);
       if (ending === "aborted") return reject(signal.reason);
       if (ending === "timeout") return resolve({ how: "timeout" });
-      if (ending === "overflow" || failedToSpawn) return resolve({ how: "died" });
+      const died = (why: string) => resolve({ how: "died", why });
+      if (ending === "overflow") return died("too much output");
+      if (spawnError !== null) return died(`spawn ${spawnError}`);
+      // How it ended says more than a header it never finished: a start that failed ends on a signal or a status of its own.
+      const ended = killedBy !== null ? `signal ${killedBy}` : code !== 0 && code !== null ? `exit ${code}` : null;
       const out = Buffer.concat(chunks);
       const line = out.indexOf(0x0a);
-      if (line < 0) return resolve({ how: "died" });
+      if (line < 0) return died(ended ?? "no header");
       let header: unknown;
       try {
         header = JSON.parse(out.subarray(0, line).toString("utf8"));
       } catch {
-        return resolve({ how: "died" });
+        return died(ended ?? "a header that is not JSON");
       }
-      if (typeof header !== "object" || header === null || Array.isArray(header)) return resolve({ how: "died" });
+      if (typeof header !== "object" || header === null || Array.isArray(header)) return died(ended ?? "a header that is not an object");
       resolve({ how: "answered", header: header as Record<string, unknown>, body: out.subarray(line + 1) });
     });
     child.stdin.end(Buffer.concat([Buffer.from(`${JSON.stringify({ ...job, bytes: bytes.length })}\n`), bytes]));
   });
+}
+
+/** An error's code (`ENOENT`, `ERR_ACCESS_DENIED`) or else its name, when it is a plain identifier; else `error`. Never its message. */
+export function errorCode(err: unknown): string {
+  const e = err as { code?: unknown; name?: unknown } | null;
+  for (const v of [e?.code, e?.name]) if (typeof v === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(v)) return v;
+  return "error";
 }
 
 /** Why a file was not read: the child's own reasons (zip.ts `ReadCode`), the deadline, or a failure of ours. */
