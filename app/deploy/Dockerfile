@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 #
-# Agent Family: one image with the service and the web client it serves (same origin).
+# Agent Family: one image with the service, the web client it serves (same origin) and the admin app it serves on the
+# admin host (ADMIN_ORIGIN).
 # Build context: the REPOSITORY ROOT (the paths below are relative to it):
 #   docker build -f app/deploy/Dockerfile -t agent-family .
 # What enters the context is decided by app/deploy/Dockerfile.dockerignore (a whitelist).
@@ -13,6 +14,14 @@ RUN npm ci
 COPY app/web/ ./
 RUN npm run build
 
+# --- 1b. the admin app: app/admin -> static files (served on ADMIN_ORIGIN's host only) ----
+FROM node:24-slim AS admin
+WORKDIR /build/app/admin
+COPY app/admin/package.json app/admin/package-lock.json ./
+RUN npm ci
+COPY app/admin/ ./
+RUN npm run build
+
 # --- 2. the service: app/service (TypeScript) -> dist/ ------------------------------------
 FROM node:24-slim AS service
 WORKDIR /build/app/service
@@ -22,11 +31,13 @@ COPY app/service/tsconfig.json app/service/tsconfig.build.json ./
 COPY app/service/src ./src
 RUN npm run build
 
-# --- 3. what runs: production dependencies, the build, migrations, the web files ---------
+# --- 3. what runs: production dependencies, the build, migrations, both apps' files -------
 FROM node:24-slim
+# ADMIN_DIST is read only with ADMIN_ORIGIN set: without it the admin files sit in the image unserved.
 ENV NODE_ENV=production \
     PORT=3000 \
     WEB_DIST=/app/web \
+    ADMIN_DIST=/app/admin \
     BLOB_DIR=/data/blobs
 WORKDIR /app/service
 COPY app/service/package.json app/service/package-lock.json ./
@@ -34,6 +45,7 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=service /build/app/service/dist ./dist
 COPY app/service/migrations ./migrations
 COPY --from=web /build/app/web/dist /app/web
+COPY --from=admin /build/app/admin/dist /app/admin
 # The unprivileged user ships with the official Node image. Local blob storage (when S3_* is not set)
 # lives in /data/blobs: mount a volume there, or use S3.
 RUN mkdir -p /data/blobs && chown -R node:node /data
