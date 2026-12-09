@@ -70,8 +70,13 @@ function fakeEngine(answer: (query: string, signal: AbortSignal) => Promise<{ re
  * The app's configuration with the web search on (and `web`, `tools` over it): its default engine (Exa, faked here), at
  * this file's price (0.77035 points, the first version's, which the meter models' 3 free points a day fit) and estimate.
  */
+const withoutSiteKeys = (c: Config): Config => {
+  const { siteKeys: _lookup, ...rest } = c as Config & { siteKeys?: unknown };
+  return rest as Config;
+};
 const webConfig = (web: Partial<WebSearchConfig> = {}, tools: Partial<Config["tools"]> = {}): Config => ({
-  ...app.deps.config,
+  // (Its own configuration, so not the app's key lookup, which serves the names the APP's configuration uses: the variable is read.)
+  ...withoutSiteKeys(app.deps.config),
   tools: { ...app.deps.config.tools, ...tools, web: { ...app.deps.config.tools.web, enabled: true, pointsMicroPerSearch: Number(PRICE), costMicroUsdPerSearch: COST, ...web } },
 });
 

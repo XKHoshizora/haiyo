@@ -1,4 +1,5 @@
 import { webUrlOf } from "../../../messages/lookups.ts";
+import { keyNow, type KeySource } from "../../../site-keys.ts";
 import { cleanSnippet, cleanTitle } from "./text.ts";
 
 /**
@@ -111,10 +112,13 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 /** An age the vendor gave, when it is one: a string of at most 40 characters that parses as a date. */
 const ageOf = (v: unknown): string | undefined => (typeof v === "string" && v.length <= 40 && !Number.isNaN(Date.parse(v)) ? v : undefined);
 
-/** What both adapters are built with (app.ts, from `TOOLS.web` and the key its `apiKeyEnv` names). */
+/**
+ * What both adapters are built with (app.ts, from `TOOLS.web`). `apiKey`: where the key its `apiKeyEnv` names is read at each call
+ * (src/site-keys.ts: the back office's value, else the deployment variable — a changed key is used by the next search), or the key itself.
+ */
 interface EngineOptions {
   baseUrl: string;
-  apiKey: string;
+  apiKey: KeySource;
   timeoutMs: number;
   maxResults: number;
   log: EngineLog;
@@ -133,9 +137,15 @@ async function postSearch(
   name: string,
   o: EngineOptions,
   warnRefused: (status: number) => void,
-  call: { url: string; headers: Record<string, string>; body: unknown; signal: AbortSignal; read: (body: unknown) => WebSearchAnswer },
+  call: { url: string; headers: (key: string) => Record<string, string>; body: unknown; signal: AbortSignal; read: (body: unknown) => WebSearchAnswer },
 ): Promise<WebSearchAnswer> {
   const fetch = o.fetch ?? globalThis.fetch;
+  // The key as it is now. None (it was cleared since the reply was offered the search): nothing is sent, and the line says so.
+  const key = keyNow(o.apiKey);
+  if (key === null) {
+    o.log.info({ metric: "web_search", engine: name, status: "no_key", ms: 0, results: 0 }, "web search: the engine has no key now; nothing was sent");
+    return { error: "unavailable" };
+  }
   const started = performance.now();
   const timeout = AbortSignal.timeout(o.timeoutMs);
   let status = "network";
@@ -143,7 +153,7 @@ async function postSearch(
   try {
     const res = await fetch(call.url, {
       method: "POST",
-      headers: { "content-type": "application/json", ...call.headers },
+      headers: { "content-type": "application/json", ...call.headers(key) },
       body: JSON.stringify(call.body),
       signal: AbortSignal.any([call.signal, timeout]),
       redirect: "error",
@@ -236,7 +246,7 @@ export function deepseekEngine(o: DeepseekOptions): WebEngine {
     searchWeb: (query, { signal, timeZone }) =>
       postSearch(name, o, warnRefused, {
         url,
-        headers: { "x-api-key": o.apiKey, "anthropic-version": "2023-06-01" },
+        headers: (key) => ({ "x-api-key": key, "anthropic-version": "2023-06-01" }),
         body: {
           model: o.model,
           max_tokens: 1,
@@ -326,7 +336,7 @@ export function exaEngine(o: ExaOptions): WebEngine {
     searchWeb: (query, { signal }) =>
       postSearch(name, o, warnRefused, {
         url,
-        headers: { "x-api-key": o.apiKey },
+        headers: (key) => ({ "x-api-key": key }),
         body: { query, type: o.type, numResults: o.maxResults, contents: { highlights: { maxCharacters: EXA_HIGHLIGHT_CHARS } }, moderation: true },
         signal,
         read: (body) => exaResults(body, o.maxResults),

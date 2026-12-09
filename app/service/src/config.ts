@@ -53,8 +53,11 @@ export type ThinkingLevel = Exclude<ReasoningLevel, "none">;
 export type ReasoningAllowance = Readonly<Record<ThinkingLevel, number>>;
 export const DEFAULT_REASONING_ALLOWANCE: ReasoningAllowance = { low: 2000, medium: 6000, high: 12000, xhigh: 24000, max: 48000 };
 
-/** The service's own secrets: a site model's `apiKeyEnv` may not name one (its value would be sent upstream as a key). */
-export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8", "ADMIN_AUTH_SECRET"] as const;
+/**
+ * The service's own secrets: a site model's `apiKeyEnv` may not name one (its value would be sent upstream as a key). `PGPASSWORD` is
+ * the database's when `DATABASE_URL` carries no password (the driver reads it).
+ */
+export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8", "ADMIN_AUTH_SECRET", "PGPASSWORD"] as const;
 
 /** A model the site itself offers. `apiKeyEnv` names the environment variable holding the upstream key. */
 export interface SiteModel {
@@ -86,8 +89,14 @@ export interface SiteModel {
   tools: boolean;
 }
 
-/** What names the environment variable holding an upstream's key (`apiKeyEnv`). */
-const keyVariable = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be an environment variable name");
+/**
+ * What names an upstream's key (`apiKeyEnv`): the environment variable holding it, and the name it is kept under in the back office
+ * (src/site-keys.ts; `site_secrets.name`). At most 64 characters: what that table and an audit row's token hold.
+ */
+const keyVariable = z
+  .string()
+  .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be an environment variable name")
+  .max(64, "must be an environment variable name of at most 64 characters");
 
 const siteModelSchema = z.strictObject({
   id: z.string().min(1).max(64),
@@ -1190,12 +1199,14 @@ const reasoningAllowanceSchema = z
   );
 
 /**
- * The variable `apiKeyEnv` that `what` (a site model, a judgement channel, at `host`) reads its upstream key from: it is
- * sent upstream as a key, so never one of the service's own secrets, and a web search engine's key only toward that
- * engine's own host (compared ignoring case, as Windows does for variable names); and it must be set. Start-up refuses
- * otherwise, naming `what` and the variable.
+ * The name `apiKeyEnv` that `what` (a site model, a judgement channel, a picture engine, at `host`; null: no address set yet) reads its
+ * upstream key under: it is sent upstream as a key, so never one of the service's own secrets, and a web search engine's key only
+ * toward that engine's own host (compared ignoring case, as Windows does for variable names). Start-up refuses otherwise, naming
+ * `what` and the variable. Whether a key IS there is not asked here (docs/design/2026-12-09-admin-external-services.md, revision 2
+ * §2): it may be kept in the back office (src/site-keys.ts), which is read once the database is; a name with no key anywhere is found
+ * when it is needed (the model is not there to call, the judge answers `key_unset`, the tool is not offered) and said once at start.
  */
-function checkKeyVariable(what: string, apiKeyEnv: string, host: string, env: Record<string, string | undefined>): void {
+function checkKeyVariable(what: string, apiKeyEnv: string, host: string | null): void {
   if ((SERVICE_SECRET_VARIABLES as readonly string[]).includes(apiKeyEnv.toUpperCase())) {
     throw new Error(`Invalid configuration: ${what} names ${apiKeyEnv} as its apiKeyEnv, one of the service's own variables; put its key in a variable of its own`);
   }
@@ -1209,8 +1220,6 @@ function checkKeyVariable(what: string, apiKeyEnv: string, host: string, env: Re
       );
     }
   }
-  const key = env[apiKeyEnv];
-  if (key === undefined || key === "") throw new Error(`Invalid configuration: ${what} needs the environment variable ${apiKeyEnv} (its apiKeyEnv), which is not set`);
 }
 
 /** Parses a JSON-valued variable; on failure adds one issue (the variable's name comes from the schema key). */
@@ -1808,13 +1817,22 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       );
     }
   }
-  for (const m of e.SITE_MODELS) checkKeyVariable(`SITE_MODELS: model "${m.id}"`, m.apiKeyEnv, new URL(m.baseUrl).hostname, env);
+  for (const m of e.SITE_MODELS) checkKeyVariable(`SITE_MODELS: model "${m.id}"`, m.apiKeyEnv, new URL(m.baseUrl).hostname);
+  // The picture engines' key names, by the same rule (revision 2 §4: they could name any variable — one of the service's own secrets
+  // would have been sent to the picture vendor as its key). With no address named — none yet, or the vendor's own for the engine that
+  // takes pictures (images/settings.ts `EDIT_DEFAULTS`: never a web search engine's host) — a web search engine's key is refused too.
+  if (e.IMAGES.model.apiKeyEnv !== null) {
+    checkKeyVariable("IMAGES: model", e.IMAGES.model.apiKeyEnv, e.IMAGES.model.baseUrl === null ? null : new URL(e.IMAGES.model.baseUrl).hostname);
+  }
+  if (e.IMAGES.edit.apiKeyEnv !== null) {
+    checkKeyVariable("IMAGES: edit", e.IMAGES.edit.apiKeyEnv, e.IMAGES.edit.baseUrl === null ? null : new URL(e.IMAGES.edit.baseUrl).hostname);
+  }
   for (const channel of e.JUDGE?.channels ?? []) {
     // A site model's address rule. The URL is the endpoint itself, not a base URL: kept exactly as given, its path too.
     if (/[?#]/.test(channel.url) || normaliseBaseUrl(channel.url, false) === null) {
       throw new Error("Invalid configuration: JUDGE: a channel has a url that is not an https URL (no credentials, query or fragment)");
     }
-    checkKeyVariable("JUDGE: a channel", channel.apiKeyEnv, new URL(channel.url).hostname, env);
+    checkKeyVariable("JUDGE: a channel", channel.apiKeyEnv, new URL(channel.url).hostname);
   }
   // The writer a site names must be a site model that sees images (strict, as every setting: an operator who named one must not believe
   // descriptions are written when none could be).

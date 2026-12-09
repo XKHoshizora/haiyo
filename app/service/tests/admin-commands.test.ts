@@ -53,13 +53,17 @@ describe("the registry: one entry per named command", () => {
     "account.reverse": { principalId: randomUUID(), entryId: "12" },
     "operator.linkAccount": { principalId: randomUUID() },
     "operator.confirmLink": { token: "x".repeat(43) },
+    // (外部服务: the site's keys for outside services, tests/admin-secrets.test.ts.)
+    "secret.set": { name: "SITE_KEY", value: "not-a-real-key" },
+    "secret.clear": { name: "SITE_KEY" },
+    "secret.test": { name: "SITE_KEY" },
   };
   it("declares exactly its named commands, each with one known permission, a danger level, a strict schema and its audit fields", () => {
     expect(Object.keys(COMMANDS).sort()).toEqual(Object.keys(SAMPLE).sort());
     for (const [name, c] of Object.entries(COMMANDS)) {
       expect(c.name).toBe(name);
       expect(PERMISSIONS).toContain(c.permission);
-      expect(["normal", "money", "stops-someone"]).toContain(c.danger);
+      expect(["normal", "money", "stops-someone", "site-key"]).toContain(c.danger);
       // Strict: an unknown field is refused.
       expect(c.input.safeParse(SAMPLE[name]).success).toBe(true);
       expect(c.input.safeParse({ ...SAMPLE[name], extra: 1 }).success).toBe(false);

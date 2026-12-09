@@ -4,6 +4,7 @@ import type { Queryable } from "../db.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis, type RoutableModel } from "../providers/interfaces.ts";
 import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, toolsOf } from "../providers/store.ts";
+import { siteKey, type WithSiteKeys } from "../site-keys.ts";
 import type { ModelCall } from "./gateway.ts";
 
 /** An Agent's model, ready to call: where and how, what it can take, and (site models) what it costs. */
@@ -45,13 +46,14 @@ export interface Resolved {
 }
 
 /**
- * The site model `id` as it can be called: configured, with the variable its `apiKeyEnv` names set (read now), and that
- * key; null when it cannot be. The one statement of a site model's being there (`resolveModel`, `modelsUsable`).
+ * The site model `id` as it can be called: configured, with a key under the name its `apiKeyEnv` gives — the one kept in the back
+ * office, else the deployment variable of that name (src/site-keys.ts `siteKey`, read now) —, and that key; null when it cannot be.
+ * The one statement of a site model's being there (`resolveModel`, `modelsUsable`).
  */
-function siteCallable(config: Pick<Config, "siteModels">, id: string): { site: SiteModel; apiKey: string } | null {
+function siteCallable(config: Pick<Config, "siteModels"> & WithSiteKeys, id: string): { site: SiteModel; apiKey: string } | null {
   const site = config.siteModels.find((m) => m.id === id);
-  const apiKey = site ? process.env[site.apiKeyEnv] : undefined;
-  return site && apiKey !== undefined && apiKey !== "" ? { site, apiKey } : null;
+  const apiKey = site ? siteKey(config, site.apiKeyEnv) : null;
+  return site && apiKey !== null ? { site, apiKey } : null;
 }
 
 /** The model `name` on a provider's list, or undefined: the one statement of a provider model's being there (as above). */
@@ -96,12 +98,12 @@ export class KeyOriginError extends KeyUnreadableError {
  * usable, and its replies fail `provider_rejected` until the key is saved again. One read of the owner's providers when
  * any model is a provider's.
  */
-export async function modelsUsable(q: Queryable, config: Pick<Config, "siteModels">, ownerId: string, models: ReadonlyArray<AgentRow["model"]>): Promise<boolean[]> {
+export async function modelsUsable(q: Queryable, config: Pick<Config, "siteModels"> & WithSiteKeys, ownerId: string, models: ReadonlyArray<AgentRow["model"]>): Promise<boolean[]> {
   return (await modelRoutes(q, config, ownerId, models)).map((route) => route !== null);
 }
 
 /** `modelsUsable` of one Agent's model. */
-export async function modelUsable(q: Queryable, config: Pick<Config, "siteModels">, agent: Pick<AgentRow, "model" | "ownerId">): Promise<boolean> {
+export async function modelUsable(q: Queryable, config: Pick<Config, "siteModels"> & WithSiteKeys, agent: Pick<AgentRow, "model" | "ownerId">): Promise<boolean> {
   return (await modelsUsable(q, config, agent.ownerId, [agent.model]))[0]!;
 }
 
@@ -122,7 +124,7 @@ export const routeOf = (call: Pick<ModelCall, "upstreamId" | "protocol" | "model
  * Each of `models`' route as `resolveModel` would call it (`routeOf`), read as `modelsUsable` reads it — without opening any key;
  * null for one that is not there to call (`modelsUsable` false). One read of the owner's providers when any model is a provider's.
  */
-export async function modelRoutes(q: Queryable, config: Pick<Config, "siteModels">, ownerId: string, models: ReadonlyArray<AgentRow["model"]>): Promise<Array<string | null>> {
+export async function modelRoutes(q: Queryable, config: Pick<Config, "siteModels"> & WithSiteKeys, ownerId: string, models: ReadonlyArray<AgentRow["model"]>): Promise<Array<string | null>> {
   const providers = models.some((m) => m?.source === "provider") ? await listProviders(q, ownerId) : [];
   return models.map((m) => {
     if (m === null) return null;
@@ -138,7 +140,7 @@ export async function modelRoutes(q: Queryable, config: Pick<Config, "siteModels
 }
 
 /** `modelRoutes` of one Agent's model. */
-export async function modelRouteOf(q: Queryable, config: Pick<Config, "siteModels">, agent: Pick<AgentRow, "model" | "ownerId">): Promise<string | null> {
+export async function modelRouteOf(q: Queryable, config: Pick<Config, "siteModels"> & WithSiteKeys, agent: Pick<AgentRow, "model" | "ownerId">): Promise<string | null> {
   return (await modelRoutes(q, config, agent.ownerId, [agent.model]))[0]!;
 }
 
@@ -189,8 +191,9 @@ export function outputLimit(replyLimit: number, contextTokens: number, level: Re
  * no longer configured or whose key variable is unset, a provider that is not (or no longer) the owner's, or a model
  * no longer on its list or that no interface of its provider can call (`providerRoute`: unavailable). A provider model is
  * called through the interface `providerRoute` gives it (`via`), at that interface's effective address, and its levels
- * are those `via` sends. A site model's upstream key is read from `process.env[apiKeyEnv]` now (configuration never
- * holds it); a provider's key is opened from the database (`loadProviderForCall`, which throws `KeyUnreadableError`
+ * are those `via` sends. A site model's upstream key is read now, under the name `apiKeyEnv` gives (`siteKey`: the back
+ * office's, else the deployment variable; configuration never holds it — a reply keeps the key it started with through its own tool
+ * rounds, the next reply has a changed one); a provider's key is opened from the database (`loadProviderForCall`, which throws `KeyUnreadableError`
  * when `PROVIDER_KEY_SECRET` changed — null instead when the model is not there to call anyway, `modelsUsable`: unavailable
  * decides first), and goes only to an origin it was entered for (`KeyOriginError` otherwise).
  * Site and provider models share everything after this.
@@ -203,7 +206,7 @@ export function outputLimit(replyLimit: number, contextTokens: number, level: Re
  */
 export async function resolveModel(
   q: Queryable,
-  config: Pick<Config, "siteModels" | "providerKeySecret" | "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens">,
+  config: Pick<Config, "siteModels" | "providerKeySecret" | "providerDefaultMaxOutputTokens" | "reasoningAllowanceTokens"> & WithSiteKeys,
   agent: Pick<AgentRow, "model" | "ownerId"> & { reasoning?: ReasoningLevel },
 ): Promise<Resolved | null> {
   const choice = agent.model;

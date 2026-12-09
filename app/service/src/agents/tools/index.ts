@@ -273,12 +273,15 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
  */
 export function createToolbox(deps: ToolDeps): Toolbox {
   const { searchPerReply, filePerReply, timePerReply } = deps.config.tools;
-  const web = deps.webEngine ? deps.config.tools.web : null;
+  // Whether there is an engine is asked at each offer and each call, never kept: the app's is there only while it has a key, which the
+  // back office may set or clear while the service runs (app.ts `liveDep`).
+  const webNow = () => (deps.webEngine ? deps.config.tools.web : null);
   // The engine calls in the whole service at once (`TOOLS.web.maxAtOnce`): one more is refused at once.
-  const slots = web ? createSlots(web.maxAtOnce, web.maxAtOnce) : null;
+  const slots = createSlots(deps.config.tools.web.maxAtOnce, deps.config.tools.web.maxAtOnce);
   const run = (scope: RunScope, call: ToolCall, signal: AbortSignal) => runTool(deps, scope, call, signal, slots);
   return {
     offer: (_run, where) => {
+      const web = webNow();
       // An errand's opening (errands B4b): `search_own_words` alone, at most `ERRANDS.ownWordSearches` times, with no activity kind
       // (nothing of the opening is shown to its owner); none at all when that number is 0.
       if (where.errand === "opening") {

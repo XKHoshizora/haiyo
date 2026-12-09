@@ -18,6 +18,8 @@ export const PERMISSIONS = [
   "audit.read",
   "site.incident",
   "operators.manage",
+  // 外部服务 (docs/design/2026-12-09-admin-external-services.md): the site's keys for outside services — set, clear, test, and the page's list.
+  "site.secrets",
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];

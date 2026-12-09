@@ -100,6 +100,20 @@ describe("IMAGES.edit: the engine that takes pictures (design 2026-12-09)", () =
     }
   });
 
+  it("a picture engine's apiKeyEnv may not name one of the service's own variables, nor a web search engine's key (外部服务, revision 2 §4): start-up refuses, naming which engine — its value would be sent to the vendor as a key", () => {
+    for (const own of ["AUTH_SECRET", "auth_secret", "DATABASE_URL", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "RESEND_API_KEY", "ADMIN_AUTH_SECRET"]) {
+      expect(() => images({ ...READY, model: { ...READY.model, apiKeyEnv: own } }), own).toThrow(new RegExp(`IMAGES: model names ${own} as its apiKeyEnv, one of the service's own variables`));
+      expect(() => images({ ...READY, edit: { engine: "gemini", apiKeyEnv: own } }), own).toThrow(new RegExp(`IMAGES: edit names ${own} as its apiKeyEnv, one of the service's own variables`));
+      // Named while drawing is off, too: the name is refused whenever it is written.
+      expect(() => images({ model: { apiKeyEnv: own } }), own).toThrow(/IMAGES: model names/);
+    }
+    expect(() => images({ ...READY, model: { ...READY.model, apiKeyEnv: "WEB_SEARCH_API_KEY" } })).toThrow(/IMAGES: model names WEB_SEARCH_API_KEY, the web search's/);
+    expect(() => images({ ...READY, edit: { engine: "openai", apiKeyEnv: "WEB_SEARCH_DEEPSEEK_API_KEY" } })).toThrow(/IMAGES: edit names WEB_SEARCH_DEEPSEEK_API_KEY, the web search's/);
+    // A name of its own, set or not, starts: whether a key is there is found when a picture is asked for.
+    expect(images({ ...READY, edit: { engine: "gemini", apiKeyEnv: "PSM_EDIT_KEY" } }).edit.apiKeyEnv).toBe("PSM_EDIT_KEY");
+    expect(() => images({ ...READY, model: { ...READY.model, apiKeyEnv: "K".repeat(65) } })).toThrow(/IMAGES/);
+  });
+
   it("the engine is built only once its key is there: off without a line when nothing is set, one line naming the variable when the key is missing", () => {
     const config = (edit: unknown) => loadConfig({ ...base, IMAGES: JSON.stringify({ ...READY, edit }) });
     const quiet = log();

@@ -1,6 +1,7 @@
 import type { Config } from "../config.ts";
 import { guardedFetch, GuardGaveUp } from "../providers/guard.ts";
 import { keyRefused } from "../providers/probe.ts";
+import { variableSiteKey, type SiteKeys } from "../site-keys.ts";
 import { createSlots } from "../slots.ts";
 
 /**
@@ -112,9 +113,13 @@ function parse(text: string, questions: readonly Question[]): Map<string, Answer
 
 export function createJudge(
   config: NonNullable<Config["judge"]>,
-  opts: { allowInsecureLocal?: boolean; env?: NodeJS.ProcessEnv } = {},
+  /**
+   * `keys`: the site's key lookup (src/site-keys.ts: the back office's value, else the deployment variable), which the app gives.
+   * Without it a channel's key is the variable of its name in `env` (default the process's), never one of the service's own secrets.
+   */
+  opts: { allowInsecureLocal?: boolean; env?: NodeJS.ProcessEnv; keys?: Pick<SiteKeys, "siteKey"> } = {},
 ): Judge {
-  const env = opts.env ?? process.env;
+  const keyOf = (name: string): string | null => (opts.keys ? opts.keys.siteKey(name) : variableSiteKey(name, opts.env ?? process.env));
   const fetch = guardedFetch({
     maxResponseBytes: MAX_RESPONSE_BYTES,
     timeoutMs: config.timeoutMs,
@@ -129,9 +134,9 @@ export function createJudge(
     questions: readonly Question[],
     signal?: AbortSignal,
   ): Promise<Map<string, Answer> | JudgeFailure> {
-    // The key is read now, as a site model's is, and never kept.
-    const key = env[channel.apiKeyEnv];
-    if (key === undefined || key === "") return "key_unset";
+    // The key is read now, at each attempt, as a site model's is, and never kept: one changed in the back office is used by the next.
+    const key = keyOf(channel.apiKeyEnv);
+    if (key === null) return "key_unset";
     const bound = AbortSignal.timeout(config.timeoutMs);
     try {
       const res = await fetch(channel.url, {

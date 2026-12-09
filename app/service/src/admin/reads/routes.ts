@@ -5,6 +5,7 @@ import type { Tx } from "../../db.ts";
 import { AppError } from "../../errors.ts";
 import { inSearchBudget } from "../../messages/search.ts";
 import { positiveIntString } from "../../schemas.ts";
+import { SITE_KEY_PURPOSES } from "../../site-keys.ts";
 import { createSlots, withSlot } from "../../slots.ts";
 import { reconcile, witness, writeAudit, type FieldValue } from "../audit.ts";
 import type { OperatorAuth } from "../auth.ts";
@@ -107,6 +108,41 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
     const id = req.params.id.toLowerCase();
     return read(s, (t) => personAudit(t, id, { before: req.query.before === undefined ? null : String(req.query.before), limit: req.query.limit ?? DEFAULT_LIMIT }));
   });
+
+  // 外部服务 (docs/design/2026-12-09-admin-external-services.md): the outside services the configuration names — what each key is for,
+  // the name it goes by, and where it comes from now (the back office, the deployment variable, nowhere, or a stored value that cannot
+  // be opened), with the last four characters and the time of a stored one. NEVER a key. `site.secrets` (the owner's); the table is
+  // read again first, so the page shows what is stored now; no audit row (names of settings, nothing of a person).
+  typed.get(
+    "/api/admin/secrets",
+    {
+      config: surface,
+      schema: {
+        params: z.object({}),
+        querystring: z.strictObject({}),
+        response: {
+          200: z.object({
+            secrets: z.array(
+              z.object({
+                purpose: z.enum(SITE_KEY_PURPOSES),
+                name: z.string(),
+                source: z.enum(["table", "variable", "none", "unreadable"]),
+                last4: z.string().nullable(),
+                updatedAt: z.string().nullable(),
+              }),
+            ),
+          }),
+        },
+      },
+    },
+    async (req, reply) => {
+      const s = await allowed(req, "site.secrets");
+      const keys = app.deps.siteKeys;
+      await withSlot(slots, s.operatorId, () => keys.reload());
+      void reply.header("cache-control", "no-store");
+      return { secrets: keys.uses().map((u) => ({ purpose: u.purpose, name: u.name, ...keys.siteKeyState(u.name) })) };
+    },
+  );
 
   // The reconciliation on demand (`audit.read`), under the same bound.
   typed.get("/api/admin/reconciliation", { config: surface, schema: { params: z.object({}), querystring: z.strictObject({}) } }, async (req) => {
