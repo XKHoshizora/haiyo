@@ -232,6 +232,8 @@ describe("OpenAI: the request with pictures", () => {
     const form = calls[0]!.init.body as FormData;
     expect(form).toBeInstanceOf(FormData);
     expect([form.get("model"), form.get("prompt"), form.get("size"), form.get("quality"), form.get("n")]).toEqual(["gpt-image-2.6-sunburst", PROMPT, "1024x1024", "low", "1"]);
+    // psm H1: nothing else is in the form — no persona, no memory, no conversation.
+    expect([...new Set(form.keys())].sort()).toEqual(["image[]", "model", "n", "prompt", "quality", "size"]);
     const files = form.getAll("image[]") as File[];
     expect(files.map((f) => [f.type, f.name])).toEqual([["image/png", "image-1.png"], ["image/webp", "image-2.webp"]]);
     expect(await same(Buffer.from(await files[0]!.arrayBuffer()), a)).toBe(true);

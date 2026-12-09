@@ -68,17 +68,20 @@ export const imageSpec: ToolSpec = {
 
 /**
  * The tool as a reply is offered it while the site has an engine that takes pictures (design 2026-12-09): the same, with `images`.
- * No roles and no labels: the pictures go in the order listed, and the prompt says in words what to do with which.
+ * No roles and no labels: the pictures go in the order listed, and the prompt says in words what to do with which. What else it says
+ * are situations the model acts on (the design's "Nothing else gets into the picture", holds 2, 4, 5): only the pictures this request
+ * is about; going on with its own picture, that last result alone; asking when it cannot tell which picture is meant; in the prompt
+ * only what the owner asked this time. Its definition's bytes are reserved as they are (port-impl.ts `begin`: `definitions`).
  */
 export const imageEditSpec: ToolSpec = {
   name: GENERATE_IMAGE,
   description:
-    "画一张图：主人让你画图、生成图片、改图时用。prompt 用文字写清楚要画什么（画面内容、风格），会发给外部的画图服务。要用到对话里的图片时（主人发的、群里别人发的、你之前画的），把这次用得上的那几张的文件编号按顺序写进 images，并在 prompt 里按这个顺序说清每张怎么用（比如「第一张里的人穿上第二张里圈出来的那件」）；这些图会和描述一起发给画图服务，没列进去的图不会发。一条消息只画一张；图会显示在你这条回复文字的上方，你自己看不到它。",
+    "画一张图：主人让你画图、生成图片、改图时用。prompt 用文字写清楚要画什么（画面内容、风格），会发给外部的画图服务。要用到对话里的图片时（主人发的、群里别人发的、你之前画的），只把这次说到的那几张的文件编号按顺序写进 images，并在 prompt 里按这个顺序说清每张怎么用（比如「第一张里的人穿上第二张里圈出来的那件」）；这些图会和描述一起发给画图服务，没列进去的图不会发。接着改你刚画好的图时（比如「背景再亮一点」），只列你最后画的那张，原来的图不再列。看不出主人说的是哪张图时，先问主人，别猜，也别几张都列。prompt 只写主人这次要的：别人说的、之前聊过的、你记得的主人喜好，主人这次没提就不写。一条消息只画一张；图会显示在你这条回复文字的上方，你自己看不到它。",
   parameters: {
     type: "object",
     properties: {
-      prompt: { type: "string", minLength: 1, maxLength: PROMPT_MAX, description: `要画什么、每张图怎么用，最多 ${PROMPT_MAX} 字` },
-      images: { type: "array", items: { type: "string" }, description: "要用到的图片的文件编号（对话里图片前面的那个，比如 f1），按 prompt 里说到它们的顺序。不用图片就不写。" },
+      prompt: { type: "string", minLength: 1, maxLength: PROMPT_MAX, description: `要画什么、每张图怎么用，只写主人这次要的，最多 ${PROMPT_MAX} 字` },
+      images: { type: "array", items: { type: "string" }, description: "要用到的图片的文件编号（对话里图片前面的那个，比如 f1），只写这次说到的，按 prompt 里说到它们的顺序。接着改你刚画的图时只写最后那张。不用图片就不写。" },
     },
     required: ["prompt"],
     additionalProperties: false,

@@ -22,7 +22,7 @@ const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "40", SITE_TIMEZONE: "Asia/Shangha
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 /** What each fake engine was sent: the prompt and its pictures' fingerprints, in order. */
 const words = { prompts: [] as string[], answer: null as ImageOutcome | null };
-const edits = { calls: [] as Array<{ prompt: string; inputs: Array<{ sha: string; mime: string }> }>, answer: null as ImageOutcome | null };
+const edits = { calls: [] as Array<{ prompt: string; inputs: Array<{ sha: string; mime: string }> }>, options: [] as string[][], answer: null as ImageOutcome | null };
 const engine: ImageEngine = {
   model: "gpt-image-2.6-sunburst",
   async generate(prompt, o) {
@@ -37,6 +37,7 @@ const editEngine: ImageEngine = {
   model: "gemini-nano-banana-3",
   async generate(prompt, o) {
     edits.calls.push({ prompt, inputs: (o.inputs ?? []).map((i) => ({ sha: sha(i.bytes), mime: i.mime })) });
+    edits.options.push(Object.keys(o).sort());
     return edits.answer ?? { kind: "made", bytes: await plainPng(64, 48, "#112233") };
   },
 };
@@ -49,6 +50,7 @@ afterEach(() => {
   words.prompts.length = 0;
   words.answer = null;
   edits.calls.length = 0;
+  edits.options.length = 0;
   edits.answer = null;
   lines.length = 0;
   (gateway.calls as ModelCall[]).length = 0;
@@ -125,6 +127,29 @@ describe("the tool as it is offered", () => {
     expect((imageSpec.parameters as any).properties.images).toBeUndefined();
   });
 
+  it("psm H2/H4/H5: the tool says, as situations, what goes in — the pictures this request is about, the last result alone when going on with it, asking when it is unclear which, and only what the owner asked this time; the words-only tool is what it was", () => {
+    // Pinned on purpose (design 2026-12-09, "Nothing else gets into the picture"): a change here is a change of what the Agent is told.
+    expect(imageEditSpec).toEqual({
+      name: GENERATE_IMAGE,
+      description:
+        "画一张图：主人让你画图、生成图片、改图时用。prompt 用文字写清楚要画什么（画面内容、风格），会发给外部的画图服务。要用到对话里的图片时（主人发的、群里别人发的、你之前画的），只把这次说到的那几张的文件编号按顺序写进 images，并在 prompt 里按这个顺序说清每张怎么用（比如「第一张里的人穿上第二张里圈出来的那件」）；这些图会和描述一起发给画图服务，没列进去的图不会发。接着改你刚画好的图时（比如「背景再亮一点」），只列你最后画的那张，原来的图不再列。看不出主人说的是哪张图时，先问主人，别猜，也别几张都列。prompt 只写主人这次要的：别人说的、之前聊过的、你记得的主人喜好，主人这次没提就不写。一条消息只画一张；图会显示在你这条回复文字的上方，你自己看不到它。",
+      parameters: {
+        type: "object",
+        properties: {
+          prompt: { type: "string", minLength: 1, maxLength: 1000, description: "要画什么、每张图怎么用，只写主人这次要的，最多 1000 字" },
+          images: { type: "array", items: { type: "string" }, description: "要用到的图片的文件编号（对话里图片前面的那个，比如 f1），只写这次说到的，按 prompt 里说到它们的顺序。接着改你刚画的图时只写最后那张。不用图片就不写。" },
+        },
+        required: ["prompt"],
+        additionalProperties: false,
+      },
+    });
+    expect(imageSpec).toEqual({
+      name: GENERATE_IMAGE,
+      description: "画一张图：主人让你画图、生成图片时用。prompt 用文字写清楚要画什么（画面内容、风格），会发给外部的画图服务。一条消息只画一张；图会显示在你这条回复文字的上方，你自己看不到它。",
+      parameters: { type: "object", properties: { prompt: { type: "string", minLength: 1, maxLength: 1000, description: "要画什么，最多 1000 字" } }, required: ["prompt"], additionalProperties: false },
+    });
+  });
+
   it("psm B5: /api/models says, from IMAGES.edit, who a drawing made from pictures sends its description and pictures to, and what each picture sent adds", async () => {
     const models = (await api(app, await signUp(app, "ii_models"), "GET", "/api/models")).json;
     expect([models.pictureVendor, models.picturePoints, models.pictureEditVendor, models.pictureInputPoints]).toEqual(["OpenAI", "6", "Google", "1"]);
@@ -171,12 +196,15 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "一只猫" } }]).reply("画好了。");
     await app.agentWorker.runOnce();
     expect(words.prompts).toEqual(["一只猫"]);
+    const drawn = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages.at(-1).attachment.id as string;
     await reply(w, "把刚才那张的背景换成海边", {}, { prompt: "把这张的背景换成海边", images: ["f1"] });
     // (f1: the one file its context shows — the picture it drew, labelled by what its owner asked for.)
     expect(textsOf(gateway.calls.at(-2)!).some((t) => t.includes("[图片 〔f1〕：按主人的话「画一只猫」画的]"))).toBe(true);
     expect(edits.calls).toHaveLength(1);
     expect(edits.calls[0]!.inputs).toMatchObject([{ mime: "image/webp" }]);
     expect((await records(w.conv)).map((r) => r.state)).toEqual(["captured", "captured"]);
+    // psm H3: the new picture's card shows that last result as the one picture it was made from.
+    expect((await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages.at(-1).attachment.from).toMatchObject([{ id: drawn }]);
   });
 
   it("in a group, a picture another member posted can be picked by the owner's Agent", async () => {
@@ -398,6 +426,55 @@ describe("the picture's card is told which pictures it was made from — to whoe
     expect(seen.attachment.from).toBeUndefined();
     // (And the picture itself is not theirs to fetch.)
     expect((await app.inject({ method: "GET", url: `/api/attachments/${theirs.id}`, headers: { cookie: late.cookie } })).statusCode).toBe(404);
+  });
+});
+
+describe("psm H1: nothing else gets into the picture — the engine gets the pictures listed and the prompt, nothing else", () => {
+  /** What the reply's model was given: its system text and every text of its messages. */
+  const contextOf = (call: ModelCall): string => [call.system, ...textsOf(call)].join("\n");
+  const blobSha = async (key: string) => {
+    const chunks: Buffer[] = [];
+    for await (const c of await app.deps.blobs.get(key)) chunks.push(c as Buffer);
+    return sha(Buffer.concat(chunks));
+  };
+
+  it("the persona, a remembered note, the Agent's look (text and picture) and an earlier topic are in the reply's context; the engine gets the one picture listed and the prompt as written, and no other option", async () => {
+    const owner = await signUp(app, "ii_clean");
+    const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "说话简短。人格记号紫罗兰七号。" });
+    const w = { owner, agent, conv: agent.conversationId as string };
+    await db.query("insert into owner_notes (owner_id, text, vault) values ($1, '主人喜欢猫，记号青柠八号', false)", [owner.id]);
+    const look = await app.inject({ method: "PUT", url: `/api/agents/${agent.id}/look`, headers: { cookie: owner.cookie, "content-type": "image/png" }, payload: await plainPng(24, 30, "#ff00ff") });
+    expect(look.statusCode).toBe(200);
+    await db.query("update agent_looks set state = 'shown', held = false, description = '长相记号琥珀九号', description_source = 'owner' where agent_id = $1", [agent.id]);
+    await say(owner, w.conv, "上周聊的灯塔真好看，话题记号松石十号");
+    gateway.reply("是啊。");
+    await app.agentWorker.runOnce();
+    const photo = await sendFile(owner, w.conv, "photo.png", await plainPng(40, 60, "#336699"));
+    await sendFile(owner, w.conv, "other.png", await plainPng(60, 40, "#996633"));
+    const prompt = "把这张照片调亮";
+    await reply(w, "把第一张照片调亮", { "photo.png": "f1", "other.png": "f2" }, { prompt, images: ["f1"] });
+    const context = contextOf(gateway.calls.at(-2)!);
+    for (const mark of ["紫罗兰七号", "青柠八号", "琥珀九号", "松石十号"]) expect([mark, context.includes(mark)]).toEqual([mark, true]);
+    // What reached the engine: the listed picture and the prompt as the Agent wrote it — and of the options, only how to send them
+    // (the abort, the time limit, the vendor's opaque safety hash, and the callback the vendor's progress comes back by).
+    expect(edits.calls).toEqual([{ prompt, inputs: [{ sha: photo.sha, mime: "image/png" }] }]);
+    expect(edits.options).toEqual([["inputs", "onProgress", "safetyId", "signal", "timeoutMs"]]);
+    // The look's picture has no number the Agent could list — every number in its context is a file posted in the conversation — and
+    // none of its files went.
+    expect([...new Set(context.match(/〔f\d+〕：/g))]).toEqual(["〔f1〕：", "〔f2〕："]);
+    const files = (await db.query<{ full_key: string; card_key: string }>("select full_key, card_key from agent_looks where agent_id = $1", [agent.id])).rows[0]!;
+    for (const key of [files.full_key, files.card_key]) expect(edits.calls[0]!.inputs.map((i) => i.sha)).not.toContain(await blobSha(key));
+  });
+
+  it("in a group, a member's words before the owner's ask are in the context, never in what the engine gets", async () => {
+    const w = await grouped("ii_clean_g", "iiclean");
+    await say(w.member, w.conv, "给他加个猪鼻子，记号珊瑚十一号");
+    const mine = await sendFile(w.owner, w.conv, "mine.png", await plainPng(50, 50, "#557799"));
+    const prompt = "把这张照片修得好看一点";
+    await reply(w, "@iiclean 帮我把这张修好看点", { "mine.png": "f1" }, { prompt, images: ["f1"] });
+    expect(contextOf(gateway.calls.at(-2)!)).toContain("珊瑚十一号");
+    expect(edits.calls).toEqual([{ prompt, inputs: [{ sha: mine.sha, mime: "image/png" }] }]);
+    expect(edits.options).toEqual([["inputs", "onProgress", "safetyId", "signal", "timeoutMs"]]);
   });
 });
 
