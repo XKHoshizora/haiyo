@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { READ_FILE } from "../src/agents/tools/file.ts";
 import { SEARCH_MESSAGES } from "../src/agents/tools/search.ts";
 import { toolSpecs, withAlbumWording } from "../src/agents/tools/index.ts";
+import { sendFileSpec } from "../src/agents/tools/send-file.ts";
 import type { ToolSpec } from "../src/models/gateway.ts";
 import { estimateTokens } from "../src/metering/tokens.ts";
 import { api, group, signUp } from "./helpers/actors.ts";
@@ -17,7 +18,9 @@ import { scriptedGateway } from "./helpers/models.ts";
  *
  * Every literal below is copied VERBATIM from `git show de3c6525:app/service/src/agents/tools/{search,clock,file}.ts`
  * (`searchSpec`, `clockSpec`, `fileSpec`), but for the two descriptions changed on purpose since, each in the same bytes (`BASE_CLOCK`,
- * `BASE_FILE`). `toolSpecs`' order and `withoutFileTool` are unchanged since de3c6525 (index.ts).
+ * `BASE_FILE`). `toolSpecs`' order and `withoutFileTool` are unchanged since de3c6525 (index.ts). What a reply's request is sent is
+ * those three, then what its toolbox offers after them on purpose since: `send_file` (an Agent can hand over a file, design
+ * 2026-12-10; tools/send-file.ts), its own bytes (`sentTools`) — the three before it still de3c6525's.
  */
 
 /** verbatim from de3c6525:app/service/src/agents/tools/search.ts `searchSpec` (description, per place). */
@@ -73,6 +76,8 @@ const BASE_FILE = {
 const BASE_FILE_POINTER = "，可以用 read_file 读";
 /** de3c6525's `toolSpecs({place})`, as JSON: [search, clock, file]. */
 const baseTools = (place: keyof typeof BASE_SEARCH) => [{ name: "search_messages", description: BASE_SEARCH[place], parameters: BASE_SEARCH_PARAMETERS }, BASE_CLOCK, BASE_FILE];
+/** What a reply's request is sent (no web search, no pictures on this site): de3c6525's three, then `send_file` (index.ts `createToolbox`). */
+const sentTools = (place: keyof typeof BASE_SEARCH) => [...baseTools(place), sendFileSpec];
 const bytes = (s: string) => Buffer.byteLength(s, "utf8");
 
 describe("the tools as de3c6525 offered them (no album shown)", () => {
@@ -145,8 +150,8 @@ async function toolsSent(persona: number): Promise<ToolSpec[]> {
 }
 
 describe("a text-only conversation, sent to the model", () => {
-  it("in the Agent's own conversation and in a group: the tools are de3c6525's, byte for byte", async () => {
-    expect(JSON.stringify(await toolsSent(10))).toBe(JSON.stringify(baseTools("own")));
+  it("in the Agent's own conversation and in a group: the tools are de3c6525's, byte for byte (then send_file)", async () => {
+    expect(JSON.stringify(await toolsSent(10))).toBe(JSON.stringify(sentTools("own")));
     const [v, m, o] = [await signUp(app, "wdgv"), await signUp(app, "wdgm"), await signUp(app, "wdgo")];
     const g = await group(app, v, "措辞群", [m, o]);
     const agent = await mustCreateAgent(app, v, { handle: "wdg_bot", model: { source: "site", id: "edge" }, persona: "简短。", memory: false });
@@ -155,11 +160,11 @@ describe("a text-only conversation, sent to the model", () => {
     const before = gateway.calls.length;
     gateway.reply("你好。");
     expect(await app.agentWorker.runOnce()).toBe(true);
-    expect(JSON.stringify(gateway.calls[before]!.tools)).toBe(JSON.stringify(baseTools("group")));
+    expect(JSON.stringify(gateway.calls[before]!.tools)).toBe(JSON.stringify(sentTools("group")));
   });
 
   // The boundary: the longest persona at which a text-only reply is still offered tools is where the definitions' reservation decides.
-  // There, and one character later (none), the request is what de3c6525 sent: the tools byte for byte, or none.
+  // There, and one character later (none), the request is what de3c6525 sent: the tools byte for byte (then send_file), or none.
   it("at the context limit keeps its tools exactly as before the feature", async () => {
     let lo = 1;
     expect((await toolsSent(lo)).length).toBeGreaterThan(0);
@@ -173,7 +178,7 @@ describe("a text-only conversation, sent to the model", () => {
       if ((await toolsSent(mid)).length > 0) lo = mid;
       else hi = mid;
     }
-    expect(JSON.stringify(await toolsSent(lo))).toBe(JSON.stringify(baseTools("own")));
+    expect(JSON.stringify(await toolsSent(lo))).toBe(JSON.stringify(sentTools("own")));
     expect(await toolsSent(lo + 1)).toEqual([]);
   });
 });
