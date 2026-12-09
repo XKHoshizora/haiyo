@@ -38,15 +38,16 @@ export const INVALID_POINTS = "点数要大于 0，最多 6 位小数";
 export const RETYPE_SECRET = "上次提交后没有收到服务器的回答，不确定有没有生效。填写的密钥不会留在浏览器里，请重新填写一次再提交。";
 
 /**
- * 外部服务 (docs/design/2026-12-09-admin-external-services.md): the site's keys for outside services. Plain words for the owner, who is
- * not an engineer: what each key is for, where it comes from now, and what a test found. A key is never named by its variable.
+ * 外部服务 (docs/design/2026-12-09-admin-external-services.md, revision 3): the site's keys for outside services, one per USE. Plain
+ * words for the owner, who is not an engineer: what each use is, where its key comes from now, and what a test found. No variable is
+ * ever named.
  */
 /** What a key is for (app/service/src/site-keys.ts SITE_KEY_PURPOSES). */
 const KEY_PURPOSES = { chat_models: "聊天模型", judge: "判断模型", image: "画图", image_edit: "照图改图", web_search: "联网搜索" };
 export const keyPurpose = (purpose) => KEY_PURPOSES[purpose] ?? purpose;
 /**
- * One use of a key when the same use has several keys, by their order in the configuration (`index` from 0 of `count`): the judgement
- * model's channels are 判断模型（主）, 判断模型（备用）, 判断模型（备用 2）…; any other use is numbered, 聊天模型（1）, 聊天模型（2）….
+ * One use when the same purpose has several (`index` from 0 of `count`, the configuration's order): the judgement model's channels are
+ * 判断模型（主）, 判断模型（备用）, 判断模型（备用 2）…; any other purpose is numbered, 聊天模型（1）, 聊天模型（2）…. One alone: its name.
  */
 export function keyUseLabel(purpose, index, count) {
   const base = keyPurpose(purpose);
@@ -54,15 +55,19 @@ export function keyUseLabel(purpose, index, count) {
   if (purpose === "judge") return `${base}（${index === 0 ? "主" : index === 1 ? "备用" : `备用 ${index}`}）`;
   return `${base}（${index + 1}）`;
 }
-/** Where a key comes from now (app/service/src/site-keys.ts SiteKeySource). */
+/** Where a use's key comes from now (app/service/src/site-keys.ts SiteKeySource). */
 const KEY_SOURCES = { table: "后台", variable: "部署变量", none: "未设置", unreadable: "需要重新填写" };
 export const keySource = (source) => KEY_SOURCES[source] ?? source;
+/** The other uses that read the same deployment key as this one, for now (an explanation: each row still acts on its own use alone). */
+export const sharedWithLine = (labels) => `和 ${labels.join("、")} 共用`;
 /** The page's one line above the list. */
 export const SERVICES_LINE = "更换后立即生效，不用重启。密钥填入后不会再显示。";
-/** What 清除 does, said in its dialog. */
-export const CLEAR_CONSEQUENCE = "清除后将改用部署变量里的密钥（如果有），立即生效。";
+/** What 清除 does to one use, said in its dialog. */
+export const clearConsequence = (label) => `清除后，${label} 改用部署变量里的密钥（如果有），立即生效。`;
 /** What 更换 / 填写 does, said in its dialog. */
 export const SET_CONSEQUENCE = "保存后立即生效。密钥保存后不会再显示，也不会留在这个浏览器里。";
+/** 更换 on a use that shares its deployment key: only this use changes. */
+export const onlyThisUse = (label) => `只更换 ${label} 的密钥，其他功能不变。`;
 /** A test's outcome in a few words, beside the use it is for (app/service/src/site-key-test.ts KeyTestOutcome). */
 const KEY_TEST_OUTCOMES = { works: "能正常调用", refused: "密钥被拒绝", unreachable: "连不上", cannot_test: "没有免费的测试方法", not_set: "还没有密钥" };
 export const keyTestOutcome = (outcome) => KEY_TEST_OUTCOMES[outcome] ?? outcome;
