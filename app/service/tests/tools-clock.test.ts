@@ -4,7 +4,7 @@ import { createAgentPort } from "../src/agents/port-impl.ts";
 import { CITE_HOW, groupSystemText, HOW_TOLD, NO_NOTES, NO_TOOLS, REPLY_LANGUAGE, systemText, toolsPassage } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, CURRENT_TIME, READ_FILE, SEARCH_MESSAGES, toolSpecs, type ToolDeps } from "../src/agents/tools/index.ts";
-import { SEND_FILE, SEND_FILE_CALLS_PER_REPLY, sendFileSpec } from "../src/agents/tools/send-file.ts";
+import { SEND_FILE, sendFileSpec } from "../src/agents/tools/send-file.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -88,8 +88,8 @@ describe("the three tools a reply is offered", () => {
     const run = { id: "r", agentId: "a", ownerId: "o", conversationId: "c" };
     const offer = createToolbox(deps()).offer(run, { place: "own" });
     const { searchPerReply, filePerReply, timePerReply } = app.deps.config.tools;
-    // And, after the three, the file it may write (tools/send-file.ts): its own count, no kind of work of its own.
-    expect(offer.perTool).toEqual({ [SEARCH_MESSAGES]: searchPerReply, [READ_FILE]: filePerReply, [CURRENT_TIME]: timePerReply, [SEND_FILE]: SEND_FILE_CALLS_PER_REPLY });
+    // And, after the three, the file it may write (tools/send-file.ts): no count of its own, no kind of work of its own.
+    expect(offer.perTool).toEqual({ [SEARCH_MESSAGES]: searchPerReply, [READ_FILE]: filePerReply, [CURRENT_TIME]: timePerReply });
     expect(offer.kinds).toEqual({ [SEARCH_MESSAGES]: "search", [READ_FILE]: "file", [CURRENT_TIME]: "time" });
     expect(offer.tools).toEqual([...toolSpecs({ place: "own" }), sendFileSpec]);
     expect(createToolbox(deps()).offer(run, { place: "group" }).tools).toEqual([...toolSpecs({ place: "group" }), sendFileSpec]);

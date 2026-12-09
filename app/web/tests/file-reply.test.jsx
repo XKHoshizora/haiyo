@@ -68,7 +68,7 @@ describe("the views built from the wire", () => {
   const model = (messages) =>
     M.applyAgents(M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 3, readSeq: 3 })], messages, [...PRINCIPALS, agentPrincipal()])), [agentOf(AG1)]);
 
-  it("a reply with files stays kind `text` with `files` (downloads only, four at most); a reply without any has no such key", () => {
+  it("a reply with files stays kind `text` with `files` (downloads only, as many as a message carries: no count of their own); a reply without any has no such key", () => {
     const many = [1, 2, 3, 4, 5].map((n) => file(n, `第${n}份.txt`, "text/plain"));
     const view = toView(model([wire(A1, 1, AG1, "写好了", { files: [file(1, "周报.md", "text/markdown"), still(2), { id: 7 }] }), wire(A1, 2, AG1, "只有字"), wire(A1, 3, AG1, "很多", { files: many })]), { now: Date.now() });
     const [a, b, c] = view.convs[A1].messages;
@@ -76,6 +76,6 @@ describe("the views built from the wire", () => {
     expect(a.files).toEqual([{ id: idOf(1), name: "周报.md", size: 1200, inline: false, url: `/api/attachments/${idOf(1)}`, mime: "text/markdown" }]);
     expect("picture" in a).toBe(false);
     expect("files" in b).toBe(false);
-    expect(c.files.map((f) => f.name)).toEqual(["第1份.txt", "第2份.txt", "第3份.txt", "第4份.txt"]);
+    expect(c.files.map((f) => f.name)).toEqual(["第1份.txt", "第2份.txt", "第3份.txt", "第4份.txt", "第5份.txt"]);
   });
 });

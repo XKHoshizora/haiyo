@@ -4,7 +4,7 @@ import { discardBlob, holdBlob } from "../../attachments/pending.ts";
 import { storeGenerated } from "../../attachments/store.ts";
 import type { Db, Tx } from "../../db.ts";
 import { AppError } from "../../errors.ts";
-import { REPLY_FILES_MAX, type AttachmentRef } from "../../messages/model.ts";
+import type { AttachmentRef } from "../../messages/model.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { guardHit } from "../../vault/verbatim.ts";
 import { UNUSABLE } from "../runtime/loop.ts";
@@ -12,6 +12,7 @@ import { RunNotRunning, type ToolOutcome } from "../runtime/port.ts";
 import { withoutMark } from "../runtime/prompt.ts";
 import { vaultItems } from "./image.ts";
 import type { RunRefs } from "./refs.ts";
+import { SEND_FILE } from "./send-file-words.ts";
 
 /**
  * `send_file` (an Agent can hand over a file, design 2026-12-10, docs/design/2026-12-10-agent-sends-files.md): the Agent writes a TEXT
@@ -26,9 +27,11 @@ import type { RunRefs } from "./refs.ts";
  *    headers every attachment is (attachments/routes.ts), and markup a browser could render or run is recorded as the opaque type an
  *    uploaded one gets (`mimeOf`).
  *  - The name is cleaned as an upload's is (attachments/names.ts `sanitizeFileName`: no path, no control or bidi character).
- *  - At most `SEND_FILE_MAX_BYTES` of UTF-8 a file, `SEND_FILES_PER_REPLY` files a reply, and as many attachments as one message may
- *    carry on this site (`SendScope.perMessage`: 1, or an album's 10 — a picture the reply drew counts): over any, said plainly,
- *    nothing stored.
+ *  - No limit of its own (design "No limits of its own"). How long a file is: what the model can write in one reply — its own output
+ *    limit — and, as for any file the Agent holds, its uploader's quota (`SendScope.quotaBytes`). How many a reply carries: what ONE
+ *    message can carry on this site (`SendScope.perMessage`: 1, or an album's 10 — a picture the reply drew counts): past it, said
+ *    plainly as that, nothing stored. Nor a count of calls: a call past the message's room is refused before anything is written, and
+ *    the reply's rounds are bounded as every reply's are (runtime/loop.ts `LoopGuard`).
  *  - What may go into a file is what may go into the reply's words there. In the Agent's own conversation: anything (its owner is its
  *    only reader). In a group or a social conversation the reply is never shown a vault note, so nothing checks its words for one —
  *    but a file is not a way around that: its name and content are held to the verbatim guard (vault/verbatim.ts `guardHit`) over the
@@ -38,16 +41,7 @@ import type { RunRefs } from "./refs.ts";
  * Nothing here logs the name or a character of the content: counts and outcome classes only.
  */
 
-export const SEND_FILE = "send_file";
-/** The longest file, in bytes of UTF-8 (design: 512 KiB). */
-export const SEND_FILE_MAX_BYTES = 512 * 1024;
-/** How many files one reply may carry (design: 4; what a message holds of them, messages/model.ts `REPLY_FILES_MAX`). */
-export const SEND_FILES_PER_REPLY = REPLY_FILES_MAX;
-/**
- * How many calls of the tool one reply may make before the loop answers for it: the files it may carry, and as many again for calls
- * that were refused (too large, a kind not supported) and written again.
- */
-export const SEND_FILE_CALLS_PER_REPLY = 2 * SEND_FILES_PER_REPLY;
+export { SEND_FILE };
 /** The longest `name` the schema takes, in characters (the cleaning cuts it to an upload's 120). */
 const NAME_MAX = 200;
 
@@ -132,11 +126,11 @@ export const sendFileSpec: ToolSpec = {
 // What the tool tells the model: situations, never sentences to repeat.
 /** Stored: with the file's number in the run (`file`). */
 export const FILE_ATTACHED = "文件已经附在你这条回复上，会和这条回复一起显示成一张可以下载的文件卡片。回复里简单说一句它是什么就行，不要把文件内容再贴一遍。";
-export const FILE_TOO_LARGE = `文件太大了（最多 ${SEND_FILE_MAX_BYTES / 1024} KB），没有发。写短一些，或者拆成几个文件分开发。`;
 export const FILE_EMPTY = "content 是空的，没有发。把文件的完整内容写进 content 再试。";
 export const FILE_BAD_NAME = "这个文件名用不了，没有发。写成「名字.扩展名」，比如 报告.md。";
 export const fileBadKind = (): string => `这种文件发不了。能发的是文本类文件，扩展名是这些之一：${SEND_FILE_EXTENSIONS.map((e) => `.${e}`).join("、")}。换一个再试；Word、Excel、PPT、PDF、压缩包和图片现在发不了。`;
-export const FILE_TOO_MANY = `这条回复已经带了 ${SEND_FILES_PER_REPLY} 个文件，一条回复最多 ${SEND_FILES_PER_REPLY} 个，这个没有发。`;
+/** The message is full: it carries as many attachments as one message may (`perMessage`, the album's size) — nothing else is the rule. */
+export const fileMessageFull = (perMessage: number): string => `一条消息最多带 ${perMessage} 个附件，这条回复已经带满了，这个没有发。可以下一条回复再发。`;
 /** The site's switch is at one attachment a message (`ATTACHMENTS_PER_MESSAGE` 1): the reply already carries its one. */
 export const FILE_ONE_ONLY = "这里一条回复只能带一个附件，这条回复已经带了一个，这个没有发。可以把内容合在一个文件里，或者下一条回复再发。";
 /** The name or the content holds something that may not be sent in this place (a vault note's words): nothing stored. */
@@ -193,7 +187,7 @@ const error = (text: string): ToolOutcome => ({ output: { error: text } });
 
 /**
  * One call of `send_file` for `scope`'s reply. Every check comes before anything is written, in this order: the name's kind, the
- * content (not empty, within the size), the reply's room for one more, the place's guard. Then the bytes (held in the pending-blob
+ * content (not empty), the message's room for one more, the place's guard. Then the bytes (held in the pending-blob
  * journal first) and — under the run's locks, the run still running and not interrupted — the unlinked row. Never rejects for a call
  * it cannot answer (`{ error }`); a failure of the database it cannot place rejects (the worker answers the model with its own error),
  * the bytes left to the journal's sweep.
@@ -214,11 +208,11 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: { name?: unk
   if (mime === null) return refused("kind", fileBadKind());
   const content = withoutMark(input.content, mark);
   if (content.trim() === "") return refused("empty", FILE_EMPTY);
+  // (No length of its own to hold it to: the model's output is its bound, and the uploader's quota below.)
   const bytes = Buffer.from(content, "utf8");
-  if (bytes.length > SEND_FILE_MAX_BYTES) return refused("size", FILE_TOO_LARGE);
-  /** Why the reply has no room for one more file now, or null. */
-  const full = (): string | null =>
-    send.held() >= SEND_FILES_PER_REPLY ? FILE_TOO_MANY : send.held() + (send.pictured() ? 1 : 0) >= send.perMessage ? (send.perMessage <= 1 ? FILE_ONE_ONLY : FILE_TOO_MANY) : null;
+  const fullText = send.perMessage <= 1 ? FILE_ONE_ONLY : fileMessageFull(send.perMessage);
+  /** Why the reply's message has no room for one more attachment now, or null. */
+  const full = (): string | null => (send.held() + (send.pictured() ? 1 : 0) >= send.perMessage ? fullText : null);
   const noRoom = full();
   if (noRoom !== null) return refused("count", noRoom);
   // What may not be said here may not be sent as a file here: the owner's vault notes and this Agent's, word for word.
@@ -252,7 +246,7 @@ export async function sendFileTool(deps: Deps, scope: Scope, input: { name?: unk
     return quota ? refused("quota", FILE_NO_ROOM) : error(UNUSABLE);
   }
   // (Another call of the same round may have taken the reply's last place meanwhile: this file is then not carried, and said so.)
-  if (!send.stored(file)) return refused("count", full() ?? FILE_TOO_MANY);
+  if (!send.stored(file)) return refused("count", fullText);
   deps.log.info({ metric: "file_sent", bytes: bytes.length }, "send_file: a file was stored for its reply");
   // Its number in the run (no message holds it yet, so the number cites nothing), as a picture's.
   const ref = scope.refs.file(file.id, { conversationId: scope.conversationId, seq: 0 });

@@ -228,14 +228,13 @@ export function replyPictureOf(body: MessageBody): AttachmentRef | null {
 /**
  * The files an Agent's text reply carries that it WROTE (`send_file`, design 2026-12-10; agents/tools/send-file.ts), in the order it
  * wrote them: the well-formed files of a text body that are not shown inline — its `attachment`, or those of its `attachments` after
- * its picture (`postAsAgent` writes the picture first). None for a reply that carries a picture alone, or nothing. Written by
- * `postAsAgent` alone; read by every reader through messages/read.ts (`files` on the wire).
+ * its picture (`postAsAgent` writes the picture first). None for a reply that carries a picture alone, or nothing. As many as the
+ * message holds: no count of their own (what one message carries is their only bound, `ATTACHMENTS_MAX`). Written by `postAsAgent`
+ * alone; read by every reader through messages/read.ts (`files` on the wire).
  */
 export function replyFilesOf(body: MessageBody): AttachmentRef[] {
-  return attachmentsOf(body).filter((f) => !f.inline).slice(0, REPLY_FILES_MAX);
+  return attachmentsOf(body).filter((f) => !f.inline);
 }
-/** The most files of its own writing one reply carries (the design's limit; agents/tools/send-file.ts `SEND_FILES_PER_REPLY`). */
-export const REPLY_FILES_MAX = 4;
 
 /**
  * Whether a body is an album: it has `attachments`, holding `ALBUM_MIN` to `ATTACHMENTS_MAX` files (by `attachmentsOf`). A one-file
@@ -646,7 +645,7 @@ const wireShape = {
    * the order it wrote them — each a download, fetched as any attachment (`GET /api/attachments/:id`), never inline. Beside `attachment`
    * (its picture, when it drew one), never in it; absent when it wrote none. A reader from before it shows such a reply's words only.
    */
-  files: z.array(wireAttachmentSchema).min(1).max(REPLY_FILES_MAX).optional(),
+  files: z.array(wireAttachmentSchema).min(1).max(ATTACHMENTS_MAX).optional(),
   /** An Agent's reply that proposed a persona (agents/persona.ts): shown to the Agent's owner only. */
   proposal: z
     .object({

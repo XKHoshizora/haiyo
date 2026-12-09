@@ -24,7 +24,7 @@ import { acknowledgementTxn, postingRun, receiptTargetsOfRun, type ReceiptTarget
 import { capture, lockStored, pictureRef } from "../images/records.ts";
 import type { PictureNote } from "./tools/image.ts";
 import { claimAttachments, linkAttachments } from "../attachments/store.ts";
-import { FAILED_PICTURE, insertMessage, isAlbumFiles, MESSAGE_COLUMNS, REPLY_FILES_MAX, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
+import { ATTACHMENTS_MAX, FAILED_PICTURE, insertMessage, isAlbumFiles, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
 import { MESSAGE_TEXT_MAX } from "../messages/send.ts";
 import { exactTs, lockRoom } from "../memory/write.ts";
 import { placeOf } from "../social/place.ts";
@@ -631,9 +631,9 @@ export async function postAsAgent(
   // The files the reply wrote (`send_file`, design 2026-12-10): its own unlinked rows in this conversation, claimed as a person's send
   // claims its uploads (attachments/store.ts `claimAttachments`: row-locked to the commit, in the order it wrote them) — one that is no
   // longer there (retired meanwhile) is simply not carried. As many as fit beside its picture in what one message may carry here
-  // (`perMessage`: 1, or an album's 10), and never more than the design's four. Never on an acknowledgement, an errand's turn or a
-  // friend chat's line (each posts only the text its guard read; none is offered the tool).
-  const room = reply.files === undefined || ack || claim !== null || friend !== undefined ? 0 : Math.min(REPLY_FILES_MAX, reply.files.perMessage - (carried !== null ? 1 : 0));
+  // (`perMessage`: 1, or an album's 10 — what a message of anyone's holds, `ATTACHMENTS_MAX`): no count of their own. Never on an
+  // acknowledgement, an errand's turn or a friend chat's line (each posts only the text its guard read; none is offered the tool).
+  const room = reply.files === undefined || ack || claim !== null || friend !== undefined ? 0 : Math.min(ATTACHMENTS_MAX, reply.files.perMessage) - (carried !== null ? 1 : 0);
   const sent = room <= 0 || reply.files === undefined || reply.files.list.length === 0 ? [] : (await claimAttachments(t, reply.files.list.map((f) => f.id), conversationId, agentId)).filter((f) => !f.inline).slice(0, room);
   // In a group a reply with no visible text shows its members nothing, whatever it thought: nothing is posted. In its own
   // conversation a proposal is something to show (its card), with no text. A reply that carries a picture is posted whatever it says;

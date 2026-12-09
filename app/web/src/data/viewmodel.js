@@ -150,14 +150,13 @@ const pictureOf = (m) => {
   return { ...attachmentView(m.attachment), ...(original ? { original } : {}), ...(from ? { from } : {}) };
 };
 
-/** How many files an Agent's reply may carry (the service's REPLY_FILES_MAX). */
-const REPLY_FILES_MAX = 4;
 /**
  * The files an Agent's TEXT reply wrote and sent with it (`send_file`, design 2026-12-10: the wire's `files` on a `text` message — the
- * service sends it for an Agent's reply alone), each as a file's view: downloads, never a picture. Empty for every other message.
+ * service sends it for an Agent's reply alone), each as a file's view: downloads, never a picture. As many as one message carries
+ * (`ALBUM_MAX`: no count of their own). Empty for every other message.
  */
 const replyFilesOf = (m) =>
-  m.kind === "text" && Array.isArray(m.files) ? m.files.filter((a) => isFile(a) && !a.inline).slice(0, REPLY_FILES_MAX).map(attachmentView) : [];
+  m.kind === "text" && Array.isArray(m.files) ? m.files.filter((a) => isFile(a) && !a.inline).slice(0, ALBUM_MAX).map(attachmentView) : [];
 
 /**
  * The pictures a reply's picture was made from (the wire's `attachment.from`: those this reader can see, in the order the Agent used

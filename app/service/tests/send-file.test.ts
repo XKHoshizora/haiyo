@@ -1,21 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { READ_FILE } from "../src/agents/tools/index.ts";
-import {
-  FILE_ATTACHED,
-  FILE_BAD_NAME,
-  FILE_EMPTY,
-  FILE_NOT_HERE,
-  FILE_ONE_ONLY,
-  FILE_TOO_LARGE,
-  FILE_TOO_MANY,
-  fileBadKind,
-  mimeOf,
-  SEND_FILE,
-  SEND_FILE_EXTENSIONS,
-  SEND_FILE_MAX_BYTES,
-  SEND_FILES_PER_REPLY,
-  sendFileSpec,
-} from "../src/agents/tools/send-file.ts";
+import { createToolbox, CURRENT_TIME, READ_FILE, SEARCH_MESSAGES } from "../src/agents/tools/index.ts";
+import { contentPlaceholder } from "../src/agents/tools/send-file-words.ts";
+import { FILE_ATTACHED, FILE_BAD_NAME, FILE_EMPTY, FILE_NOT_HERE, FILE_ONE_ONLY, fileBadKind, fileMessageFull, mimeOf, SEND_FILE, SEND_FILE_EXTENSIONS, sendFileSpec } from "../src/agents/tools/send-file.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -130,8 +116,21 @@ describe("the tool as it is offered", () => {
     expect([mimeOf("md"), mimeOf("CSV"), mimeOf("json"), mimeOf("txt"), mimeOf("py")]).toEqual(["text/markdown", "text/csv", "application/json", "text/plain", "text/plain"]);
     expect([mimeOf("html"), mimeOf("svg"), mimeOf("js")]).toEqual(["application/octet-stream", "application/octet-stream", "application/octet-stream"]);
     expect([mimeOf("docx"), mimeOf("constructor"), mimeOf("")]).toEqual([null, null, null]);
-    expect(SEND_FILES_PER_REPLY).toBe(4);
-    expect(SEND_FILE_MAX_BYTES).toBe(512 * 1024);
+  });
+
+  it("with no limit of its own (design \"No limits of its own\"): no count of calls in the offer, and nothing the model is told names a size or a number of files", () => {
+    const run = { id: "r", agentId: "a", ownerId: "o", conversationId: "c" };
+    const { db: pool, blobs, config, searches } = app.deps;
+    const offer = createToolbox({ db: pool, blobs, searches, config, log: app.log }).offer(run, { place: "own" });
+    expect(offer.tools.map((t) => t.name)).toContain(SEND_FILE);
+    expect(Object.hasOwn(offer.perTool, SEND_FILE)).toBe(false);
+    for (const said of [sendFileSpec.description, JSON.stringify(sendFileSpec.parameters), FILE_ATTACHED, FILE_EMPTY, FILE_BAD_NAME, fileBadKind(), FILE_NOT_HERE, FILE_ONE_ONLY]) {
+      expect(said).not.toMatch(/KB|MB|字节|太大|太长|最多 \d/);
+    }
+    // The one number it ever says: how many attachments ONE message carries — the album's size, whoever sends it.
+    expect(fileMessageFull(10)).toBe("一条消息最多带 10 个附件，这条回复已经带满了，这个没有发。可以下一条回复再发。");
+    expect(sendFileSpec.parameters).toMatchObject({ properties: { content: { type: "string", minLength: 1 } } });
+    expect((sendFileSpec.parameters as any).properties.content.maxLength).toBeUndefined();
   });
 });
 
@@ -155,6 +154,8 @@ describe("a reply that writes a file carries it", () => {
     expect(stored.body.text).toBe("周报写好了，见附件。");
     expect(stored.body.attachment).toMatchObject({ id: file!.id, name: "周报.md", inline: false, mime: "text/markdown" });
     expect(JSON.stringify(stored.body)).not.toContain("本周完成了三件事");
+    // Its call is kept for its later replies here, the content's length standing where the content was.
+    expect(stored.body.toolCalls).toEqual([{ name: SEND_FILE, round: 1, outcome: "ok", input: { name: "周报.md", content: contentPlaceholder(Buffer.byteLength(REPORT)) } }]);
 
     // The wire: `files`, beside the words; `attachment` stays a reply's picture.
     const wire = await lastWire(w.owner, w.conv);
@@ -203,15 +204,39 @@ describe("a reply that writes a file carries it", () => {
     expect(mine.rowCount).toBe(1);
   });
 
-  it(`at most ${SEND_FILES_PER_REPLY} a reply: the next is refused, said plainly, and not stored`, async () => {
-    const w = await owned("sf_five");
-    await say(w.owner, w.conv, "发五个文件");
-    for (let i = 1; i <= SEND_FILES_PER_REPLY + 1; i++) gateway.callTools([send(`第${i}份.txt`, `内容 ${i}\n`)]);
-    gateway.reply("发了四个。");
+  it("as many as ONE message carries — an album's ten, no count of its own: the eleventh is refused as a full message, and not stored", async () => {
+    const w = await owned("sf_album");
+    await say(w.owner, w.conv, "把十一份都发我");
+    const names = Array.from({ length: 10 }, (_, i) => `第${i + 1}份.txt`);
+    const batch = (from: number, to: number) => names.slice(from, to).map((n) => send(n, `内容 ${n}\n`));
+    // (Several calls a round: a reply's rounds are bounded, its calls of this tool are not.)
+    gateway.callTools(batch(0, 4)).callTools(batch(4, 8)).callTools(batch(8, 10)).callTools([send("第11份.txt", "内容 11\n")]).reply("发了十个，第十一个下一条发。");
     expect(await app.agentWorker.runOnce()).toBe(true);
-    expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ error: FILE_TOO_MANY }]);
-    expect((await filesOf(w.agent.id, w.conv)).map((f) => [f.name, f.linked])).toEqual([1, 2, 3, 4].map((i) => [`第${i}份.txt`, true]));
-    expect((await lastWire(w.owner, w.conv)).files).toHaveLength(SEND_FILES_PER_REPLY);
+    expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ error: fileMessageFull(10) }]);
+    for (const call of gateway.calls.slice(1, 4)) for (const r of resultsOf(call)) expect(r).toMatchObject({ note: FILE_ATTACHED });
+    const files = await filesOf(w.agent.id, w.conv);
+    expect(files.map((f) => f.name).sort()).toEqual([...names].sort());
+    expect(files.every((f) => f.linked)).toBe(true);
+    const stored = await lastBody(w.conv);
+    expect((stored.body.attachments as unknown[]).length).toBe(10);
+    expect(((await lastWire(w.owner, w.conv)).files as Array<{ name: string }>).map((f) => f.name).sort()).toEqual([...names].sort());
+    const mine = await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [w.conv, w.agent.id]);
+    expect(mine.rowCount).toBe(1);
+  });
+
+  it("a long file is sent whole: nothing here cuts or refuses it for its length", async () => {
+    const w = await owned("sf_long");
+    await say(w.owner, w.conv, "把整本手册发我");
+    // (About as long as this model can write in one reply — its `maxOutputTokens`, the real bound — and no longer: the reply's next
+    // request carries the call, so a scripted file far past that would end the reply for its context, not for anything of the tool's.)
+    const manual = `${"第一章 很长的一段说明文字。\n".repeat(300)}完。\n`;
+    expect(Buffer.byteLength(manual)).toBeGreaterThan(12 * 1024);
+    gateway.callTools([send("手册.md", manual)]).reply("手册在附件里。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ file: expect.any(String), note: FILE_ATTACHED }]);
+    const [file] = await filesOf(w.agent.id, w.conv);
+    expect(file).toMatchObject({ name: "手册.md", size: String(Buffer.byteLength(manual)), linked: true });
+    expect((await bytesOf(file!.blob_key)).equals(Buffer.from(manual, "utf8"))).toBe(true);
   });
 
   it("where a message carries one attachment: the first file rides on the reply, the second is refused and the tool says a reply here carries one", async () => {
@@ -231,13 +256,10 @@ describe("a reply that writes a file carries it", () => {
 });
 
 describe("what is refused, and what is cleaned", () => {
-  it("too large, a kind not sent, no extension, empty content: each said plainly with what to change, nothing stored, and the reply goes on", async () => {
+  it("a kind not sent, no extension, empty content: each said plainly with what to change, nothing stored, and the reply goes on", async () => {
     const w = await owned("sf_refused");
     await say(w.owner, w.conv, "发我文件");
-    const big = "字".repeat(Math.floor(SEND_FILE_MAX_BYTES / 3) + 1);
-    expect(Buffer.byteLength(big)).toBeGreaterThan(SEND_FILE_MAX_BYTES);
     gateway
-      .callTools([send("大文件.txt", big)])
       .callTools([send("报告.docx", "不是真的 Word")])
       .callTools([send("没有扩展名", "内容")])
       .callTools([send(".md", "内容")])
@@ -245,20 +267,13 @@ describe("what is refused, and what is cleaned", () => {
       .reply("这些都发不了。");
     expect(await app.agentWorker.runOnce()).toBe(true);
     const answered = gateway.calls.slice(1).map((c) => resultsOf(c)[0]);
-    expect(answered).toEqual([{ error: FILE_TOO_LARGE }, { error: fileBadKind() }, { error: fileBadKind() }, { error: FILE_BAD_NAME }, { error: FILE_EMPTY }]);
-    // What to change is in the words: shorter or split; which kinds are sent.
-    expect(FILE_TOO_LARGE).toMatch(/写短一些.*拆成几个文件/);
+    expect(answered).toEqual([{ error: fileBadKind() }, { error: fileBadKind() }, { error: FILE_BAD_NAME }, { error: FILE_EMPTY }]);
+    // What to change is in the words: which kinds are sent.
     for (const e of ["md", "csv", "json", "html", "txt"]) expect(fileBadKind()).toContain(`.${e}`);
     expect(await filesOf(w.agent.id, w.conv)).toEqual([]);
     const wire = await lastWire(w.owner, w.conv);
     expect(wire.text).toBe("这些都发不了。");
     expect(wire).not.toHaveProperty("files");
-    // Exactly the limit is sent.
-    await say(w.owner, w.conv, "那发个刚好的");
-    const most = "a".repeat(SEND_FILE_MAX_BYTES);
-    gateway.callTools([send("刚好.txt", most)]).reply("好了。");
-    expect(await app.agentWorker.runOnce()).toBe(true);
-    expect(await filesOf(w.agent.id, w.conv)).toMatchObject([{ name: "刚好.txt", size: String(SEND_FILE_MAX_BYTES), linked: true }]);
   });
 
   it("a name with a path keeps its last part; bidi and invisible characters are taken out; the kind is read from the cleaned name", async () => {
@@ -313,6 +328,55 @@ describe("a later reply reads what it sent", () => {
     // (A run's numbers are its own: checked, so the call names what the test says it names.)
     expect(numberOf(gateway.calls.at(-2)!, "周报.md")).toBe("f1");
     expect(resultsOf(gateway.calls.at(-1)!)[0]).toMatchObject({ name: "周报.md", from: 0, next: null, text: REPORT });
+  });
+});
+
+describe("a reply that wrote a file keeps the replay of its other calls", () => {
+  it("its search and its look at the time are kept exactly as a reply without a file keeps them; the file's call beside them, its content replaced; a later reply is shown all three again, and never the content", async () => {
+    // The same two lookups, without a file: what such a reply has always kept.
+    const plain = await owned("sf_replay_plain");
+    await say(plain.owner, plain.conv, "上周的周报里写了什么？");
+    gateway.callTools([{ name: SEARCH_MESSAGES, input: { query: "上周周报" } }, { name: CURRENT_TIME, input: {} }]).reply("没找到。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const kept = (await lastBody(plain.conv)).body.toolCalls as unknown[];
+    expect(kept).toHaveLength(2);
+
+    const w = await owned("sf_replay");
+    await say(w.owner, w.conv, "上周的周报里写了什么？整理成文件发我");
+    gateway
+      .callTools([{ name: SEARCH_MESSAGES, input: { query: "上周周报" } }, { name: CURRENT_TIME, input: {} }])
+      .callTools([send("周报.md", REPORT)])
+      .reply("整理好了，见附件。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const body = (await lastBody(w.conv)).body;
+    expect(body.toolCalls).toEqual([...kept, { name: SEND_FILE, round: 2, outcome: "ok", input: { name: "周报.md", content: contentPlaceholder(Buffer.byteLength(REPORT)) } }]);
+    expect(JSON.stringify(body)).not.toContain("本周完成了三件事");
+    // `toolCalls` is the context's alone: never on the wire.
+    expect(await lastWire(w.owner, w.conv)).not.toHaveProperty("toolCalls");
+
+    // The next reply there: its history holds that reply's three calls again — the search with its query, the clock, the file's call
+    // with the placeholder — and nothing of what the file said.
+    await say(w.owner, w.conv, "谢谢");
+    gateway.reply("不客气。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const shown = JSON.stringify(gateway.calls.at(-1)!.messages);
+    for (const part of ["上周周报", SEARCH_MESSAGES, CURRENT_TIME, SEND_FILE, contentPlaceholder(Buffer.byteLength(REPORT))]) expect([part, shown.includes(part)]).toEqual([part, true]);
+    expect(shown).not.toContain("本周完成了三件事");
+    // Nor is the placeholder or the name in any log line.
+    expect(lines.join("\n")).not.toMatch(/周报|内容不在这里/);
+  });
+
+  it("a refused call of it keeps no name and no word of what it wrote, and the other calls stay", async () => {
+    const w = await owned("sf_replay_refused");
+    await say(w.owner, w.conv, "现在几点？顺便发我一份 Word");
+    gateway.callTools([{ name: CURRENT_TIME, input: {} }, send("绝密计划.docx", "不该留下的字")]).reply("Word 发不了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const body = (await lastBody(w.conv)).body;
+    expect(body.toolCalls).toEqual([
+      { name: CURRENT_TIME, round: 1, outcome: "ok", input: {} },
+      { name: SEND_FILE, round: 1, outcome: "refused", error: "这个请求无法执行。" },
+    ]);
+    expect(JSON.stringify(body)).not.toMatch(/绝密计划|不该留下的字/);
   });
 });
 

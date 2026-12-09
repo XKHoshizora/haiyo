@@ -71,7 +71,7 @@ import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
 import { GENERATE_IMAGE, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
 import { ledgerOn } from "../images/settings.ts";
 import { ALBUM_MIN, albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type StoredMessage } from "../messages/model.ts";
-import { IMAGE_AFTER_FILE, SEND_FILE, SEND_FILES_PER_REPLY, type SendScope } from "./tools/send-file.ts";
+import { IMAGE_AFTER_FILE, SEND_FILE, type SendScope } from "./tools/send-file.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, writtenSince, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
 import { citedFields, openingText, postAsAgent, postPictureAlone, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
@@ -4156,7 +4156,7 @@ export class DbAgentPort implements AgentPort {
           }),
         stored: (file) => {
           const held = flags.files?.length ?? 0;
-          const fits = held < SEND_FILES_PER_REPLY && held + (flags.picture !== undefined ? 1 : 0) < attachmentsPerMessage;
+          const fits = held + (flags.picture !== undefined ? 1 : 0) < attachmentsPerMessage;
           if (fits) (flags.files ??= []).push(file);
           else (flags.spareFiles ??= []).push(file);
           return fits;

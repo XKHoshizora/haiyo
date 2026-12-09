@@ -22,7 +22,7 @@ import { ASK_AGENT, askAgentTool, askSpec } from "./ask.ts";
 import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageEditSpec, imageSpec, type DrawScope } from "./image.ts";
 import type { Pictures } from "../../images/pipeline.ts";
-import { SEND_FILE, SEND_FILE_CALLS_PER_REPLY, sendFileSpec, sendFileTool, type SendScope } from "./send-file.ts";
+import { SEND_FILE, sendFileSpec, sendFileTool, type SendScope } from "./send-file.ts";
 
 export { ASK_AGENT } from "./ask.ts";
 export { CURRENT_TIME } from "./clock.ts";
@@ -335,11 +335,11 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       const drawing = where.draw === true && deps.pictures != null && where.errand === undefined;
       // An Agent can hand over a file (design 2026-12-10): `send_file`, after the reply's other tools and before the picture, to every
       // reply that gets here — its own conversation, a group, a social conversation — but an errand's answer (`where.errand`): an
-      // errand's turn posts only the text its checks read, never an attachment (conversation.ts `postAsAgent`). Its count is its own; it
-      // has no activity kind (nothing is looked up, nothing shown while it runs).
+      // errand's turn posts only the text its checks read, never an attachment (conversation.ts `postAsAgent`). It has no count of
+      // its own (`perTool`: a tool with none has the reply's round cap alone — what one message can carry is the tool's to say, and a
+      // call past it writes nothing) and no activity kind (nothing is looked up, nothing shown while it runs).
       const sending = where.errand === undefined;
-      const withSend = <T extends { tools: ToolSpec[]; perTool: Record<string, number> }>(offer: T): T =>
-        sending ? { ...offer, tools: [...offer.tools, sendFileSpec], perTool: { ...offer.perTool, [SEND_FILE]: SEND_FILE_CALLS_PER_REPLY } } : offer;
+      const withSend = <T extends { tools: ToolSpec[] }>(offer: T): T => (sending ? { ...offer, tools: [...offer.tools, sendFileSpec] } : offer);
       const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(plain: T) => {
         const offer = withSend(plain);
         return drawing
