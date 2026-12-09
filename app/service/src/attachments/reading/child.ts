@@ -1,0 +1,97 @@
+import { readFileSync } from "node:fs";
+
+/**
+ * The reading child (design 2026-12-09 §3): a process of its own per call, started by launch.ts. It reads one job line and the
+ * file's bytes from stdin, writes one header line (JSON) and the page's text to stdout, and exits. Erasable TypeScript only (in
+ * tests Node runs this file by stripping its types), and nothing of the service is imported but what reading needs.
+ *
+ * Jobs: `limits` reports the process's address-space limit as /proc/self/limits gives it (null where there is none); `alloc`
+ * takes memory in 64 MiB steps up to `upTo` and says whether it got there (the start-up check, gate.ts, expects it not to).
+ */
+
+/** The longest job line read. */
+const JOB_LINE_MAX = 4096;
+const STEP = 64 * 1024 * 1024;
+
+type Job = Record<string, unknown> & { kind: string };
+
+/** The job line and the `bytes` bytes after it, read from stdin; more than that is refused. */
+async function input(): Promise<{ job: Job; bytes: Buffer }> {
+  let head = Buffer.alloc(0);
+  let job: Job | null = null;
+  let bytes = Buffer.alloc(0);
+  let filled = 0;
+  for await (const chunk of process.stdin as AsyncIterable<Buffer>) {
+    let piece = chunk;
+    if (job === null) {
+      head = Buffer.concat([head, piece]);
+      const line = head.indexOf(0x0a);
+      if (line < 0) {
+        if (head.length > JOB_LINE_MAX) throw new Error("the job line is too long");
+        continue;
+      }
+      const parsed: unknown = JSON.parse(head.subarray(0, line).toString("utf8"));
+      if (typeof parsed !== "object" || parsed === null || typeof (parsed as Job).kind !== "string") throw new Error("not a job");
+      job = parsed as Job;
+      const size = job.bytes;
+      if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) throw new Error("no byte count");
+      bytes = Buffer.alloc(size);
+      piece = head.subarray(line + 1);
+    }
+    if (filled + piece.length > bytes.length) throw new Error("more bytes than the job said");
+    piece.copy(bytes, filled);
+    filled += piece.length;
+  }
+  if (job === null || filled !== bytes.length) throw new Error("the input ended early");
+  return { job, bytes };
+}
+
+/** Writes the header line and `text`, then exits once they are written. */
+function answer(header: Record<string, unknown>, text = ""): void {
+  process.stdout.write(`${JSON.stringify(header)}\n${text}`, () => process.exit(0));
+}
+
+/** The soft address-space limit from /proc/self/limits, in bytes; null where there is no such file or no limit. */
+function addressSpaceLimit(): number | null {
+  let table: string;
+  try {
+    table = readFileSync("/proc/self/limits", "utf8");
+  } catch {
+    return null;
+  }
+  const soft = /^Max address space\s+(\S+)/m.exec(table)?.[1];
+  return soft === undefined || !/^[0-9]+$/.test(soft) ? null : Number(soft);
+}
+
+/** Takes memory outside V8's heap, touched, in `STEP`s up to `upTo` bytes: true when it got there. */
+function allocate(upTo: number): boolean {
+  const held: Buffer[] = [];
+  let total = 0;
+  try {
+    while (total < upTo) {
+      const b = Buffer.allocUnsafeSlow(STEP);
+      b.fill(1);
+      held.push(b);
+      total += b.length;
+    }
+  } catch {
+    return false;
+  }
+  return held.length * STEP >= upTo;
+}
+
+async function main(): Promise<void> {
+  const { job } = await input();
+  switch (job.kind) {
+    case "limits":
+      return answer({ ok: true, limit: addressSpaceLimit() });
+    case "alloc": {
+      const upTo = typeof job.upTo === "number" ? job.upTo : 0;
+      return allocate(upTo) ? answer({ ok: true, reached: true }) : answer({ ok: false, code: "memory" });
+    }
+    default:
+      throw new Error("an unknown job");
+  }
+}
+
+main().catch(() => process.exit(1));
