@@ -31,6 +31,7 @@ final class ShellViewController: UIViewController, BridgeHost {
     /// WebKit only knows the last full load, and the reload should return to the same chat.
     private var lastPageURL: URL?
     private var urlObservation: NSKeyValueObservation?
+    private var themeColorObservation: NSKeyValueObservation?
     /// Between a crash and its reload the URL WebKit reports is stale; `lastPageURL` is kept as it was.
     private var crashReloadPending = false
     private let pathMonitor = NWPathMonitor()
@@ -50,7 +51,11 @@ final class ShellViewController: UIViewController, BridgeHost {
 
     deinit { pathMonitor.cancel() }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .darkContent }
+    /// The page's own colour (`PageStatusBar`); the cannot-connect screen follows the phone's appearance.
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        guard isViewLoaded, offline.isHidden else { return .default }
+        return PageStatusBar.style(themeColor: webView.themeColor)
+    }
 
     override func loadView() {
         let background = UIColor(named: "LaunchBackground") ?? .systemBackground
@@ -80,6 +85,7 @@ final class ShellViewController: UIViewController, BridgeHost {
         cover.backgroundColor = background
         offline.isHidden = true
         offline.onRetry = { [weak self] in self?.retry() }
+        offline.onVisibilityChange = { [weak self] in self?.setNeedsStatusBarAppearanceUpdate() }
 
         layoutObserver.onChange = { [weak self] sample in self?.layoutChanged(sample) }
 
@@ -124,6 +130,9 @@ final class ShellViewController: UIViewController, BridgeHost {
         urlObservation = webView.observe(\.url, options: [.new]) { [weak self] webView, _ in
             guard let self, !self.crashReloadPending, let url = webView.url, self.config.isOwnOrigin(url) else { return }
             self.lastPageURL = url
+        }
+        themeColorObservation = webView.observe(\.themeColor, options: [.new]) { [weak self] _, _ in
+            self?.setNeedsStatusBarAppearanceUpdate()
         }
         #if DEBUG
         DebugProbe.applyBeforeFirstLoad(to: webView)

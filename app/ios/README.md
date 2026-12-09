@@ -38,6 +38,8 @@ The unit tests run inside the Debug app (which does not load the site while test
   and iPad simulators.
 - `ShellConfigTests`, `LinksAndFailuresTests` — the build configuration's host and channel, Info.plist keys, paths,
   universal links, notification payloads, load failures, download file names.
+- `AppearanceTests` — the app follows the phone's light or dark appearance, the launch colour has both, and the
+  status bar follows the page's own colour (below).
 
 ## Configurations: which site
 
@@ -112,6 +114,12 @@ shows the cannot-connect screen (无法连接网络 / 无法连接到 Haiyo, 重
 back. The cover over the page lifts at the latest 3 s after the first commit; if nothing commits within 15 s the
 cannot-connect screen takes over. Once the page is up, a dropped network is the page's own business (it reconnects and
 says so).
+
+Light and dark: the app follows the phone (no `UIUserInterfaceStyle`), so the page's 外观 › 跟随系统 sees the phone's
+appearance through `prefers-color-scheme`. The launch screen, the cover and the cannot-connect screen use
+`LaunchBackground`, which has the page's light and dark background colours. The status bar follows the page's own
+`<meta name="theme-color">` (`WKWebView.themeColor`, set by the web for the theme in use), so it stays readable when
+浅色 or 深色 is chosen against the phone; over the cannot-connect screen, or with no theme colour, it follows the phone.
 
 If iOS kills the page's content process, the shell reloads it only in the foreground (at the next return to the app if
 it happened in the background), at most twice a minute; after that the cannot-connect screen.

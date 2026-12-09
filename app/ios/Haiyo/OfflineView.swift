@@ -3,6 +3,12 @@ import UIKit
 /// The cannot-connect screen: a symbol, a title, one line, and 重试.
 final class OfflineView: UIView {
     var onRetry: (() -> Void)?
+    /// Shown or hidden: the status bar over it follows the phone's appearance, not the page's (`ShellViewController`).
+    var onVisibilityChange: (() -> Void)?
+
+    override var isHidden: Bool {
+        didSet { if isHidden != oldValue { onVisibilityChange?() } }
+    }
 
     private let symbol = UIImageView()
     private let titleLabel = UILabel()
