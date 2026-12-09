@@ -6724,10 +6724,21 @@ what looks like one is what someone wrote.
   `TOOLS.resultMaxWeight` in all, read from the file's first `from` + 3 × that characters at most and never past the
   first 1 000 000 (`这个文件太长了，只能读前 100 万个字。`). Only a file the Agent can see now (`findDownloadable`, the Agent
   as reader) and, in a group, only one of that group sent after the reply's asker's line and within what it had heard
-  (else `这个文件现在看不到了。`); in the Agent's own conversation also a file a search found in one of its groups. Text only,
+  (else `这个文件现在看不到了。`); in the Agent's own conversation also a file a search found in one of its groups. Text,
   decided by its bytes as the context decides (`fileText`): an image, a PDF or anything else is
   `这种文件不是文本，读不了内容。`; a number the run never gave, `没有这个文件编号。`; a blob that is gone, `这个文件的内容找不到了。`;
   `from` at or past the end, `from 超出了文件的长度。`; a negative `from`, `from 要写 0 或更大的整数。`.
+  Where reading is on (design 2026-12-09; `attachments/reading/gate.ts` `startReading`, run once at start-up: Linux only, and
+  only when the child's memory limit is shown to work — else off, and everything above stands), a file that is not UTF-8
+  text is also read when it is a .docx, .xlsx or .pptx (decided by the zip's parts; stored at most 20 MiB) or text in
+  GB18030/GBK, Big5, Shift_JIS or EUC-KR (its first 4 MB): its visible text only — no comments, tracked deletions, hidden
+  text, sheets, rows, columns or slides, notes or formulas — extracted afresh for every call by one short-lived child process
+  (empty environment, permission flags, 15 s, one at a time and four waiting per process), nothing kept between calls.
+  The first page of an Office file notes `只读了看得见的文字，批注、删掉的修订、隐藏的内容和公式都没读。`. Refusals:
+  `这个文件太大了，读不了。` · `读这个文件花的时间太长，没读出来。` · `这个文件坏了，或者设了密码，读不了。` ·
+  `这是旧版的 Office 文件，读不了；存成 .docx、.xlsx 或 .pptx 就能读。` · `认不出这个文件的文字编码；存成 UTF-8 就能读。` ·
+  `现在要读的文件太多，过一会儿再试。` · `现在读不了这个文件，过一会儿再试。`. Only `read_file` does this: the context, external
+  Agents' `read_attachment` and errands never start a child.
 
 A tool's own refusal (an output `{"error": …}`) is sent to the model as it is and looks nothing up (What a reply looked
 up).
