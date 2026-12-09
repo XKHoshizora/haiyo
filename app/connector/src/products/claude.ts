@@ -17,7 +17,9 @@ import { ANSWER_MAX_CHARS, type FailCode, type KillWhy, type Product, type RunEn
  *    (EXT-INITWAIT: Claude Code reads its whole stdin before it shows its init, so waiting for the init first was paid on every reply for
  *    nothing); whatever the order, a passing init must come before any answer or tool call is used (review #10). After init, a tool call
  *    outside the site's tools is killed the same way;
- *  - the message (the envelope's history and the turns to answer, `composeMessage`) on stdin, never in argv;
+ *  - the message (the envelope's history and the turns to answer, `composeMessage`) on stdin, never in argv — with EVERY `@` followed by a
+ *    non-space character written ＠ (S4-1: measured 2026-12-09 on Claude Code 2.1.339, an absolute `@path` and a bare relative `@name` in
+ *    a `-p` prompt are both read into the prompt with no tool call; ＠ is not);
  *  - the answer: the `result` event's text, at most 8 000 characters — longer is cut THERE and said (`truncated`), never silently;
  *  - THE KILL of the whole tree (proc.ts) on the reply time (300 s after acceptance, sweep.ts `DEADLINES.replySeconds`: the site's own),
  *    on the site's `run.cancel` / `run.stale`, on a lost lease; then the run's directory, files and relay are gone.
@@ -74,11 +76,13 @@ export function writeShimConfig(ctl: string, relayAddress: string, shim: string 
 
 /**
  * SECURITY S4-1: Claude Code expands `@<path>` in a user prompt by itself — the harness reads the file and attaches it, with no tool call,
- * so neither `--tools ""` nor the init assertion stands in the way. Every `@` the message carries where a path could start — before `/`,
- * `~`, `.`, `\`, a quote, or a drive letter and `:` — is written as the full-width ＠ (U+FF20), which names no file; an ordinary @handle
- * (`@代码助手`, `@helper`), an e-mail address and a lone `@` stay exactly as written.
+ * so neither `--tools ""` nor the init assertion stands in the way. MEASURED 2026-12-09 on Claude Code 2.1.339 (haiku, no tools): an
+ * absolute `@path` AND a bare relative `@name` in the run's folder are both read and quoted; the full-width ＠ (U+FF20) is not; an
+ * `@path` inside the system prompt file is not expanded. So EVERY `@` that starts a word is written ＠ — a handle too (`@helper` reads
+ * `＠helper`: a name of a file in the run's folder looks exactly like a handle, and the folder holds the run's own files). Only an `@`
+ * followed by white space or the end stays.
  */
-const PATH_MENTION = /@(?=["'~./\\]|[A-Za-z]:)/g;
+const PATH_MENTION = /@(?=\S)/g;
 const unmentioned = (s: string): string => s.replace(PATH_MENTION, "＠");
 
 const partText = (p: RenderedPart): string =>
@@ -87,7 +91,7 @@ const partText = (p: RenderedPart): string =>
 /**
  * The message a run sends: the plan's history oldest first (the product's own earlier turns marked as its own), then the turns to answer
  * under the heading the system text names (view.ts `ASKED_ONLY`: 「要回答的消息」). Headings only — every word of a turn is the plan's,
- * every path-like `@` in them written ＠ (S4-1, `unmentioned`).
+ * every `@` followed by a non-space character in them written ＠ (S4-1, `unmentioned`).
  */
 export function composeMessage(e: Envelope): string {
   const lines: string[] = [];
