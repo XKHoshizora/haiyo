@@ -9,7 +9,8 @@ import { storedZip } from "./zip.ts";
  *
  *   1. a known-good job (a tiny .docx built here) returns its expected text — the child starts and its modules load under the limit;
  *   2. the child reports its address-space limit from /proc/self/limits and it equals what was asked — the limit is in force;
- *   3. a job taking memory up to the limit and 128 MiB more is refused or killed — bounded by the limit step 2 verified.
+ *   3. a job taking memory up to the limit and 128 MiB more answers that an allocation was refused — bounded by the limit step 2
+ *      verified. Anything else fails closed: a child that did not start, died (a container's OOM kill among them) or got the memory.
  *
  * Anywhere else (Windows, where development runs; macOS) there is no such limit: off. Tests may opt in with `READING_UNBOUNDED=1`
  * — step 1 only, no limit — which `NODE_ENV=production` refuses.
@@ -86,9 +87,11 @@ export async function startReading(start: ReadingStart): Promise<boolean> {
   if (!(await knownGood(launcher))) return off("the child failed to start");
   const limits = await attempt(launcher, { kind: "limits" });
   if (limits.how !== "answered" || limits.header.ok !== true || limits.header.limit !== CHILD_MEMORY_BYTES) return off("the limit does not work: the child is not under it");
+  // Only the child's own word that an allocation was refused shows the limit stopped it. A child that died says nothing of why: it
+  // may not have started, or been killed for the container's memory (an OOM killer's SIGKILL looks like any other) — reading stays off.
   const alloc = await attempt(launcher, { kind: "alloc", upTo: CHILD_MEMORY_BYTES + PAST_THE_LIMIT });
-  const stopped = alloc.how === "died" || (alloc.how === "answered" && alloc.header.ok === false && alloc.header.code === "memory");
-  if (!stopped) return off("the limit does not work: memory past it was not refused");
+  const refused = alloc.how === "answered" && alloc.header.ok === false && alloc.header.code === "memory";
+  if (!refused) return off(`the limit does not work: memory past it was not refused by the limit (the child ${alloc.how === "answered" ? "got it" : alloc.how})`);
   current = launcher;
   start.log.info({ limitBytes: CHILD_MEMORY_BYTES }, "reading what people send is on");
   return true;

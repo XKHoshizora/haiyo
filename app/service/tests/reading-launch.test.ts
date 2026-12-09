@@ -185,8 +185,31 @@ describe("the start-up check", () => {
     expect(asked[2]).toEqual({ kind: "alloc", upTo: CHILD_MEMORY_BYTES + 128 * 1024 * 1024 });
     expect(readingLauncher()).toEqual({ limited: true, script: childScript() });
     expect(lines.at(-1)!.level).toBe("info");
-    // Killed instead of refused: as good.
-    expect(await startReading({ ...linux, log, run: child({ alloc: { how: "died" } }).run })).toBe(true);
+  });
+
+  it("B5: only the child's answer that the memory was refused turns reading on; a death of any kind, a spawn failure or no limits file fails closed", async () => {
+    const throwing = (kind: ChildJob["kind"]) => {
+      const { run } = child();
+      return async (l: Launcher, job: ChildJob) => {
+        if (job.kind === kind) throw Object.assign(new Error("spawn /bin/sh ENOENT"), { code: "ENOENT" });
+        return run(l, job);
+      };
+    };
+    const cases: Array<ReadingStart["run"]> = [
+      // Killed — by the limit, or by the container's OOM killer (its SIGKILL is any other death): no evidence of which.
+      child({ alloc: { how: "died" } }).run,
+      // The child for step three could not be started at all.
+      throwing("alloc"),
+      // The limits file could not be read (the child reports none), or the step's child could not be started.
+      child({ limits: answered({ ok: true, limit: null }) }).run,
+      throwing("limits"),
+    ];
+    for (const run of cases) {
+      const { log, lines } = logged();
+      expect(await startReading({ ...linux, log, run })).toBe(false);
+      expect(lines).toEqual([{ level: "warn", reason: expect.stringMatching(/^the limit does not work/) }]);
+      expect(readingLauncher()).toBeNull();
+    }
   });
 
   it("a child that does not start is 'failed to start', not 'limit works': off, and no later step runs", async () => {
