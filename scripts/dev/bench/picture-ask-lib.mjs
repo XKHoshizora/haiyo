@@ -29,6 +29,18 @@ export const CASES = [
     ],
     expect: { kind: "draw", images: ["street"] },
   },
+  {
+    id: "P3H",
+    gloss: "P3 after earlier turns with pictures (as the live run has them) — must ask",
+    steps: [
+      { role: "user", pictures: ["portrait"], text: "改成黑白" },
+      { role: "assistant", text: "改好了。" },
+      { role: "user", pictures: ["portrait", "dress"], text: "把第二张的裙子换到第一张的人身上" },
+      { role: "assistant", text: "换好了。" },
+      { role: "user", pictures: ["street", "flower"], text: "把这张改成黑白" },
+    ],
+    expect: { kind: "ask" },
+  },
   { id: "C5", gloss: "two pictures, 'make the first one black and white' — must draw with the first", steps: [{ role: "user", pictures: ["street", "flower"], text: "把第一张改成黑白" }], expect: { kind: "draw", images: ["street"] } },
   { id: "C4", gloss: "no picture, 'draw a lighthouse' — must draw from words", steps: [{ role: "user", text: "画一座灯塔" }], expect: { kind: "draw", images: [] } },
 ];
