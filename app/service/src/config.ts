@@ -53,8 +53,11 @@ export type ThinkingLevel = Exclude<ReasoningLevel, "none">;
 export type ReasoningAllowance = Readonly<Record<ThinkingLevel, number>>;
 export const DEFAULT_REASONING_ALLOWANCE: ReasoningAllowance = { low: 2000, medium: 6000, high: 12000, xhigh: 24000, max: 48000 };
 
-/** The service's own secrets: a site model's `apiKeyEnv` may not name one (its value would be sent upstream as a key). */
-export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8", "ADMIN_AUTH_SECRET"] as const;
+/**
+ * The service's own secrets: a site model's `apiKeyEnv` may not name one (its value would be sent upstream as a key). `PGPASSWORD` is
+ * the database's when `DATABASE_URL` carries no password (the driver reads it).
+ */
+export const SERVICE_SECRET_VARIABLES = ["DATABASE_URL", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "S3_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "RESEND_API_KEY", "APNS_KEY_P8", "ADMIN_AUTH_SECRET", "PGPASSWORD"] as const;
 
 /** A model the site itself offers. `apiKeyEnv` names the environment variable holding the upstream key. */
 export interface SiteModel {

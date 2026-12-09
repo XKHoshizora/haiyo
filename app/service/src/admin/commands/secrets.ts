@@ -53,7 +53,10 @@ export const secretSet: Command<{ name: string; value: string }> = {
     mustBeAllowed(ctx, input.name);
     const row = await storeSiteKey(t, ctx.config.providerKeySecret, { name: input.name, value: input.value, auditId: await ctx.auditId() });
     // Live for the next call once committed (one replica: this process's hold is the only one).
-    ctx.afterCommit(() => ctx.services?.siteKeys?.stored(row));
+    ctx.afterCommit(async () => {
+      ctx.services?.siteKeys?.stored(row);
+      await ctx.services?.siteKeys?.settle();
+    });
     return {
       result: { name: input.name, source: "table", last4: row.last4, updatedAt: row.updatedAt.toISOString() },
       targetIds: [],
@@ -74,7 +77,10 @@ export const secretClear: Command<{ name: string }> = {
     mustBeAllowed(ctx, input.name);
     const wasSet = await clearSiteKey(t, input.name);
     const keys = ctx.services?.siteKeys;
-    ctx.afterCommit(() => keys?.cleared(input.name));
+    ctx.afterCommit(async () => {
+      keys?.cleared(input.name);
+      await keys?.settle();
+    });
     // What answers from now on: the deployment variable of that name (live at once), or nothing.
     const source = (keys ? keys.variableSet(input.name) : variableSiteKey(input.name) !== null) ? "variable" : "none";
     return {

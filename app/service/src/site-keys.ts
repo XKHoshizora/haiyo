@@ -99,12 +99,15 @@ export interface SiteKeys {
   stored(row: SiteSecretRow): void;
   /** A committed `secret.clear`: the deployment variable answers again. */
   cleared(name: string): void;
+  /** After `stored` or `cleared`: the hold made to agree with the table as it is now (see `createSiteKeys`). */
+  settle(): Promise<void>;
 }
 
 /** A variable's value as a key: null when it is unset or empty. */
 const variableOf = (env: Record<string, string | undefined>, name: string): string | null => {
+  // (White space alone is no key: the engines trim what they are given and would refuse the call, so nothing is offered for it either.)
   const v = env[name];
-  return v === undefined || v === "" ? null : v;
+  return v === undefined || v.trim() === "" ? null : v;
 };
 
 /**
@@ -218,6 +221,13 @@ export function createSiteKeys(deps: SiteKeysDeps): SiteKeys {
     allowed: (name) => names.has(name),
     variableSet: (name) => names.has(name) && variableOf(env, name) !== null,
     reload,
+    // What a committed write awaits before its command answers: any read already on its way is let finish (it may have begun before the
+    // write and is then thrown away), and the table is read once more — so two writes of one name whose after-commit work ran in the
+    // other order than their commits both end at what the table holds, and the next call has the key that was committed last.
+    async settle() {
+      await reading?.catch(() => {});
+      await reload();
+    },
     // (After either, the hold counts as old: the next lookup has the table read again, so two writes of one name whose after-commit
     // work ran in the other order than their commits still end at what the table holds.)
     stored(row) {

@@ -280,3 +280,12 @@ describe("storing a key", () => {
     expect(JSON.stringify(err, Object.getOwnPropertyNames(err))).not.toContain("AbCd");
   });
 });
+
+describe("review fixes (extsvc-code-review-codex.md)", () => {
+  it("the database password's variable is one of the service's own, and a variable of white space alone is no key", () => {
+    expect(variableSiteKey("PGPASSWORD", { PGPASSWORD: "database-password" })).toBeNull();
+    expect(variableSiteKey("pgpassword", { pgpassword: "database-password" })).toBeNull();
+    expect(variableSiteKey("SOME_VENDOR_KEY", { SOME_VENDOR_KEY: "   " })).toBeNull();
+    expect(variableSiteKey("SOME_VENDOR_KEY", { SOME_VENDOR_KEY: "k-live" })).toBe("k-live");
+  });
+});
