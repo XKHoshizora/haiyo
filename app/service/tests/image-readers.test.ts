@@ -161,7 +161,7 @@ describe("the same projection for quote, search and push", () => {
 });
 
 describe("the web's list line agrees with the push's", () => {
-  it("lastPreview of a reply with a picture is the service's messageLine", async () => {
+  it("lastPreview of a reply with a picture, or with files it wrote, is the service's messageLine", async () => {
     type WebSelectors = { lastPreview(state: unknown, conv: unknown): string };
     const w = (await import(/* @vite-ignore */ new URL("../../web/src/state/selectors.js", import.meta.url).href)) as WebSelectors;
     const state = { people: {}, agents: { a1: { name: "小橘" } }, account: { id: "me" } };
@@ -170,6 +170,10 @@ describe("the web's list line agrees with the push's", () => {
     for (const text of ["画好了，**一只**橘猫", ""]) {
       expect(w.lastPreview(state, conv({ text, picture: { id: "x", name: "图片.webp", inline: true, url: "/x" } }))).toBe(messageLine({ kind: "text", text, attachment: { inline: true } }, o).text);
     }
+    // A reply that carries the files it wrote (send_file): its words, or 「[文件]」 alone — the same on both.
+    const files = [{ id: "f", name: "周报.md", size: 9, inline: false, url: "/f" }];
+    for (const text of ["周报在这里", ""]) expect(w.lastPreview(state, conv({ text, files }))).toBe(messageLine({ kind: "text", text, files }, o).text);
+    expect(messageLine({ kind: "text", text: "", files }, o).text).toBe("[文件]");
   });
 });
 

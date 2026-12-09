@@ -64,6 +64,11 @@ describe("the port agrees with the web's own list line", () => {
     expect(messageLine({ kind: "text", text: "**你好**" }, o)).toEqual({ text: "**你好**", cut: false });
     expect(messageLine({ kind: "text", text: "**你好**" }, { ...o, fromAgent: true })).toEqual({ text: "你好", cut: false });
     expect(messageLine({ kind: "text", text: "", proposal: { id: "p" } }, { ...o, fromAgent: true })).toEqual({ text: "[设定提议]", cut: false });
+    // An Agent's reply that is only the files it wrote (send_file): 「[文件]」; with words, its words; with its picture too, the picture's line.
+    const files = [{ id: "f", name: "周报.md", size: 9, inline: false }];
+    expect(messageLine({ kind: "text", text: "", files }, { ...o, fromAgent: true })).toEqual({ text: "[文件]", cut: false });
+    expect(messageLine({ kind: "text", text: "周报在这里", files }, { ...o, fromAgent: true })).toEqual({ text: "周报在这里", cut: false });
+    expect(messageLine({ kind: "text", text: "", attachment: { inline: true }, files }, { ...o, fromAgent: true })).toEqual({ text: "[图片]", cut: false });
     expect(messageLine({ kind: "text", text: "长".repeat(700) }, { ...o, fromAgent: true }).cut).toBe(true);
   });
 });

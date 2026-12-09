@@ -181,12 +181,14 @@ export interface LineInput {
   attachments?: ReadonlyArray<{ inline: boolean }> | undefined;
   caption?: string | undefined;
   proposal?: unknown;
+  /** An Agent's text reply: the files it wrote and sent with it (`send_file`, design 2026-12-10; the wire's `files`). */
+  files?: ReadonlyArray<unknown> | undefined;
 }
 
 /**
  * The list's line for one message (`lastPreview`'s body, before 「{sender}：」): a picture 「[图片]」, a file 「[文件]」, an album its label
  * and its caption, a text as drawn (an Agent's without its Markdown markers), a reply that is only a proposal 「[设定提议]」, a reply
- * with a picture 「[图片] {its words}」. Not cut
+ * with a picture 「[图片] {its words}」, one that is only the files it wrote 「[文件]」. Not cut
  * (the push cuts it: `cutText`); whether it was cut already at the source (an Agent's text longer than the part read) in `cut`.
  * Empty: the message has nothing to show (the caller falls back to the sender's form).
  */
@@ -201,6 +203,8 @@ export function messageLine(m: LineInput, o: { fromAgent: boolean; known: (id: s
   const cut = o.fromAgent && drawn.length > PREVIEW_SOURCE_CHARS;
   // An Agent's reply with a picture (pictures in chat, design 2026-12-07 §10): 「[图片] {words}」, the picture alone 「[图片]」.
   if (m.kind === "text" && m.attachment?.inline) return { text: body ? `${PICTURE_LABEL} ${body}` : PICTURE_LABEL, cut };
+  // An Agent's reply that is only the files it wrote (`files`, send_file): 「[文件]」, as a file's line (the web's `lastPreview` too).
+  if (m.kind === "text" && (m.files?.length ?? 0) > 0 && !body) return { text: "[文件]", cut: false };
   if (m.kind === "text" && m.proposal && !body) return { text: PROPOSAL_ONLY, cut: false };
   return { text: body, cut };
 }
