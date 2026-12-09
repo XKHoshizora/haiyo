@@ -497,7 +497,9 @@ async function run(env) {
   await signIn(B, env.HY_B_EMAIL, env.HY_B_PASSWORD);
   say(`  A ${id8(A.me.id)}, B ${id8(B.me.id)} signed in`);
 
-  const canaries = { V: `EERRV${randomBytes(8).toString("hex")}`, O: `EERRO${randomBytes(8).toString("hex")}`, F: `EERRF${randomBytes(8).toString("hex")}` };
+  // Not key-shaped: the site refuses a note that looks like a key (measured 2026-12-09: `EERRV` + 16 hex → 422 note_refused).
+  const canary = (word) => `${word}${[0, 0, 0].map(() => String(100 + (randomBytes(2).readUInt16BE(0) % 900))).join("-")}`;
+  const canaries = { V: canary("雪松"), O: canary("白桦"), F: canary("银杏") };
   for (const v of Object.values(canaries)) red.add(v);
 
   const models = await A.ok("GET", "/api/models", undefined, "the models");
