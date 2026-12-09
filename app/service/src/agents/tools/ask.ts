@@ -169,7 +169,7 @@ export const ASK_WHO =
 export type WhoOf = () => Promise<{ you: string; your_owner: string } | null>;
 
 /** Who an answer is about (P1; errands/ask.ts `Named`). */
-type Named = { name: string; handle: string; type: "好友" | "Agent"; owner?: string };
+type Named = { name: string; handle: string; type: "好友" | "Agent"; owner?: string; remark?: string };
 
 /**
  * One call of `ask_agent` for `scope`'s reply: `not_now` without asking the service when an earlier round of the reply had a tool
@@ -221,7 +221,7 @@ function shown(answer: { state: AskState; handles?: string[]; peer?: string; nam
     // (The service's `reason` is read only to choose the note — `several` — and never shown.)
     note: noteOf(answer, hasHandles || hasNamed),
     ...(hasHandles ? { handles: [...answer.handles!] } : {}),
-    ...(hasNamed ? { named: answer.named!.map((n) => ({ name: n.name, handle: n.handle, type: n.type, ...(n.owner !== undefined ? { owner: n.owner } : {}) })) } : {}),
+    ...(hasNamed ? { named: answer.named!.map((n) => ({ name: n.name, handle: n.handle, type: n.type, ...(n.owner !== undefined ? { owner: n.owner } : {}), ...(n.remark !== undefined ? { remark: n.remark } : {}) })) } : {}),
     ...(answer.peer !== undefined ? { peer: answer.peer } : {}),
   };
 }

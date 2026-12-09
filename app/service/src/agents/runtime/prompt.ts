@@ -479,6 +479,16 @@ export function systemText(
   return composed(`${preamble}\n\n${NORMAL}\n${OWNER_NO_PRONOUN}\n\n${format}\n\n${after}`, passage);
 }
 
+/**
+ * 备注名, slice 2 (docs/design/2026-12-09-remark-names.md): whom the names the owner gave people mean, for the ones that occur in what the
+ * owner wrote lately (principals/remarks.ts `remarksSaid`) — a passage of the Agent's OWN conversation alone, after everything else of
+ * its system text; "" for none (the text is then exactly what it was). Names as labels (`labelSafe`).
+ */
+export function remarksPassage(said: ReadonlyArray<{ remark: string; name: string; handle: string }>): string {
+  const lines = said.map((r) => `- 「${labelSafe(r.remark)}」是 ${labelSafe(r.name)}（@${r.handle}）`);
+  return lines.length === 0 ? "" : `主人私下给一些人起了备注名，只有主人自己看得到。主人最近的话里出现的：\n${lines.join("\n")}`;
+}
+
 /** The system text of a reply in the Agent's own conversation (`systemText`'s `text`). */
 export const systemPrompt = (...args: Parameters<typeof systemText>): string => systemText(...args).text;
 

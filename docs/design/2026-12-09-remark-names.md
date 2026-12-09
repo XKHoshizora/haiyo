@@ -35,3 +35,33 @@ A row 「备注名」 near the top of the card (under the name), showing the cur
 - What it does for me that reaches others (an errand, a message it sends on my behalf) names the person by their own name: the 备注名
   is resolved to the person before anything leaves my private chat.
 - A 备注名 is words I typed about someone: it is treated as my other private notes are (never quoted to others).
+
+### Slice 2, revision 1 (2026-12-10) — how it is actually given
+
+Reading the code changed one premise above: in my own conversation my Agent is given NO list of my friends or group members to put a
+备注名 "beside". Whom 「帮我问问小孩」 means is not decided by the chat model at all: an errand's recipient is found by matching the
+words I typed against the names and handles of the people and Agents I can reach (errands/resolve.ts keys), and a search's `from` by
+matching a name (messages/search.ts `senderNamed`). So the 备注名 goes where names are matched, plus one short passage:
+
+1. **Errand recipient.** Each candidate row I have a 备注名 for gets it as one more name key, beside its own name (`keysOf`). Nothing
+   else in the resolver changes: the same occurrence rules, the same judged question (its state is my words and the typed span — it
+   never held names), the same ask-back when two candidates fit. An ask-back's choices, shown to my Agent in my own conversation, say
+   the 备注名 beside the real name (`named[].remark`), so it can ask me in my words.
+2. **Search.** In my own conversation, `search_messages`' `from` also matches a 备注名 of mine.
+3. **What my Agent reads.** In my own conversation only, when a 备注名 of mine occurs in the messages the reply is reading (its page
+   of history and the message it answers), one passage says whom each of those means: 备注名, their own name, their handle. Only the
+   ones that occur — no list of everyone, no count. Absent when none occurs, so every existing prompt is unchanged byte for byte.
+4. **Outside my own conversation nothing is told what a 备注名 means.** No run but my own conversation's reply is given the passage
+   of (3), a row's 备注名, or `named[].remark`; cards, reports and stored choices carry real names only. (Revision 2, after review:
+   the first draft also rewrote my instruction before an errand read it. Dropped. The word I typed is my own word, and my words
+   already reach an errand's runs, its history, its searches and the site's judgement questions as I typed them — rewriting them in
+   every such place is a rule per path, and it can put the wrong person's name in when two people share a 备注名. What is private is
+   the MAPPING, and that is given in one place only. An errand's run knows whom it is talking to by their real name, as today.)
+
+Taken from the review: when a row's own name and its 备注名 both occur, they are weighed together for that row, not first-found
+(`decide`); an ask-back stores the 备注名 it showed with its choices, so my answer in those words is recognised; remark rows are read
+through the transaction's own reader on the re-read; `senderNamed` matches a 备注名 only for an own-conversation search.
+
+Hardening list, said plainly: a 备注名 I type is a word of mine like any other — it can appear in an errand's opening if my Agent
+repeats my phrasing, and in a memory note written from my own conversation. Watch on the acceptance site; if openings do repeat it,
+give errand runs the recipient's span as their real name (one stored outward wording per accepted instruction).

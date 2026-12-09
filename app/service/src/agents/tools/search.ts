@@ -8,6 +8,7 @@ import { askerLine } from "../context.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import { cleanText, labelName, NO_GROUP_TITLE, oneLine, speakerRole, TOOL_MATERIAL, withoutMark } from "../runtime/prompt.ts";
 import { groupPlaceSql, type Place } from "../../social/place.ts";
+import { handleByRemark } from "../../principals/remarks.ts";
 import { siteDateTime, siteWeekday, zoneOf } from "./clock.ts";
 import type { ElsewhereAsk, RunScope, ToolDeps } from "./index.ts";
 import { BAD_DATE, QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_MESSAGES, SEARCH_TIMEOUT } from "./search-words.ts";
@@ -294,6 +295,9 @@ async function look(t: Tx, deps: ToolDeps, scope: RunScope, o: { term: string; f
     // In its own conversation, nothing after what the reply covers either (`heardTo`: what it is shown ends there; a message written
     // since waits for a reply of its own — T2 fix 1, F2b); its groups are other conversations, searched as before.
     window = { conversationId: scope.conversationId, after: 0, upTo: scope.heardTo };
+    // 备注名, slice 2: here — the owner's own conversation, and nowhere else — a `from` that is the name the owner gave someone means
+    // that one (their handle is what the statement matches).
+    if (o.from !== null) o = { ...o, from: (await handleByRemark(t, scope.ownerId, o.from)) ?? o.from };
   }
   // Never what this run answers and is shown (in a group its calls and the latest message it covers; in its own
   // conversation the owner's messages its call shows, from `shownFrom`): its model has them already, and a question would

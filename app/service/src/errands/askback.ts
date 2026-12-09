@@ -94,7 +94,8 @@ const isRowKeys = (k: unknown): boolean => {
   const r = k as Record<string, unknown> | null;
   return (
     typeof r === "object" && r !== null && (r.name === null || typeof r.name === "string") && typeof r.handle === "string" &&
-    (r.ownerName === null || typeof r.ownerName === "string") && typeof r.ownerHandle === "string"
+    (r.ownerName === null || typeof r.ownerName === "string") && typeof r.ownerHandle === "string" &&
+    (r.remark === undefined || r.remark === null || typeof r.remark === "string")
   );
 };
 const isAgents = (xs: unknown): xs is AskedAgent[] => Array.isArray(xs) && xs.every((a) => typeof a?.id === "string" && isRowKeys(a.keys));

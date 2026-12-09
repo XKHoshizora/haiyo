@@ -1,13 +1,13 @@
 import type { Config } from "../config.ts";
 import type { Queryable, Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
-import { agentSeenSql } from "./store.ts";
+import { agentSeenSql, handleOf } from "./store.ts";
 
 // 备注名 (docs/design/2026-12-09-remark-names.md; migration 123, `contact_remarks`): a private name a person gives someone else — another
 // person, or another person's Agent — shown to that person alone wherever the other's name is shown to them. Every read that names a
 // principal to a viewer adds ONE optional field, `remark`, the viewer's own for that principal (absent: none), beside `displayName`, which
 // stays the principal's own name: so a client shows `remark ?? displayName` and still has the real one, and nobody else's answer carries
-// it. No model is told it (an Agent does not know its owner's 备注名 in this slice): only the readers' routes read it. Its text is never
+// it. Slice 2: in the owner's OWN conversation with their Agent it is also a name the errand's recipient is read by, a name a search's `from` matches, and a short passage of the reply (`remarksGiven`); no other run is given it. Its text is never
 // logged.
 
 /**
@@ -18,6 +18,59 @@ import { agentSeenSql } from "./store.ts";
 export async function remarksThere(q: Queryable): Promise<boolean> {
   const { rows } = await q.query<{ there: boolean }>("select to_regclass('contact_remarks') is not null as there");
   return rows[0]?.there === true;
+}
+
+/**
+ * Slice 2: the 备注名 `ownerId` gave each of `ids`, by id (those with none are absent) — for what `ownerId`'s own conversation with their
+ * Agent reads (errands/ask.ts candidates, the reply's passage). Empty before migration 123.
+ */
+export async function remarksGiven(q: Queryable, ownerId: string, ids: readonly string[]): Promise<Map<string, string>> {
+  if (ids.length === 0 || !(await remarksThere(q))) return new Map();
+  const { rows } = await q.query<{ target_id: string; remark: string }>(
+    "select target_id, remark from contact_remarks where owner_id = $1 and target_id = any($2::uuid[])",
+    [ownerId, ids],
+  );
+  return new Map(rows.map((r) => [r.target_id, r.remark]));
+}
+
+/**
+ * Slice 2: the handle (as everyone is shown it) of the ONE principal `ownerId` calls `remark`, exactly as typed — null when nobody or
+ * more than one is called so. For a search's `from` in `ownerId`'s own conversation with their Agent (agents/tools/search.ts).
+ */
+export async function handleByRemark(q: Queryable, ownerId: string, remark: string): Promise<string | null> {
+  if (!(await remarksThere(q))) return null;
+  const { rows } = await q.query<{ handle: string }>(
+    `select ${handleOf("p")} as handle from contact_remarks cr join principals p on p.id = cr.target_id
+      where cr.owner_id = $1 and cr.remark = $2 limit 2`,
+    [ownerId, remark],
+  );
+  return rows.length === 1 ? rows[0]!.handle : null;
+}
+
+/** How many of the owner's latest text messages `remarksSaid` reads (about what a reply's context holds of them). */
+const SAID_IN_LATEST = 20;
+
+/**
+ * Slice 2: of the names `ownerId` gave people and Agents, those that occur in what `ownerId` wrote lately in `conversationId` (their
+ * own conversation with their Agent), up to message `upTo` — each with whom it means: the real name and the handle as everyone is shown
+ * it. Only the ones that occur: a reply is told whom a word of its owner's means, never the owner's whole list. Ordered by the 备注名
+ * (bytes: the same on every machine). Empty before migration 123.
+ */
+export async function remarksSaid(q: Queryable, ownerId: string, conversationId: string, upTo: number): Promise<Array<{ remark: string; name: string; handle: string }>> {
+  if (!(await remarksThere(q))) return [];
+  const { rows } = await q.query<{ remark: string; name: string; handle: string }>(
+    `with said as (
+       select m.body ->> 'text' as text from messages m
+        where m.conversation_id = $2 and m.sender_id = $1 and m.kind = 'text' and m.seq <= $3
+        order by m.seq desc limit ${SAID_IN_LATEST}
+     )
+     select cr.remark, p.display_name as name, ${handleOf("p")} as handle
+       from contact_remarks cr join principals p on p.id = cr.target_id
+      where cr.owner_id = $1 and exists (select 1 from said s where position(cr.remark in s.text) > 0)
+      order by cr.remark collate "C", p.id`,
+    [ownerId, conversationId, upTo],
+  );
+  return rows;
 }
 
 /** SQL: the 备注名 `viewer` (a SQL expression: an id with its cast) gave principal `p` (a `principals` alias), or null. */

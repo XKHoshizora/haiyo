@@ -14,6 +14,7 @@ import type { SocialEvents } from "../social/events.ts";
 import { orderedPair, lockPairs } from "../social/pair.ts";
 import type { Judge } from "../judge/client.ts";
 import { handleOf } from "../principals/store.ts";
+import { remarksGiven } from "../principals/remarks.ts";
 import { closedBySubject, discoverable, discoverableSql, reach } from "../social/reach.ts";
 import { type AskedAgent, type AskRecord, type KeyVerdict, readRecord, saidSha256, storeRecord } from "./askback.ts";
 import { intentScored, reserveContinues, reserveIntent } from "./judge.ts";
@@ -558,6 +559,8 @@ export interface Named {
   type: "好友" | "Agent";
   /** P1 fix round 1, F: an Agent of another owner — that owner's display name (who it is: "{owner}'s Agent"). Absent: a person, or A's own Agent. */
   owner?: string;
+  /** 备注名, slice 2: the name A gave them (shown to A's Agent in A's own conversation, so it can ask in A's words). Absent: none. */
+  remark?: string;
 }
 type ToolAnswer = Omit<Awaited<ReturnType<AskTool>>, "state"> & { state: AskState; reason?: string; named?: Named[] };
 type Run = Parameters<AskTool>[0];
@@ -737,11 +740,13 @@ async function choicesOf(deps: AskDeps, ownerId: string, ids: readonly string[])
     [ids, ownerId, peopleNow(deps)],
   );
   const byId = new Map(rows.map((r) => [r.id, r]));
+  const remarks = await remarksGiven(deps.db, ownerId, rows.map((r) => r.id));
   return ids
     .flatMap((id): Named[] => {
       const r = byId.get(id);
       if (!r) return [];
-      return [{ name: r.name, handle: `@${r.handle}`, type: r.kind === "human" ? "好友" : "Agent", ...(r.owner !== null ? { owner: r.owner } : {}) }];
+      const remark = remarks.has(id) ? { remark: remarks.get(id)! } : {};
+      return [{ name: r.name, handle: `@${r.handle}`, type: r.kind === "human" ? "好友" : "Agent", ...(r.owner !== null ? { owner: r.owner } : {}), ...remark }];
     })
     .slice(0, SHOWN_MAX);
 }
@@ -1000,7 +1005,11 @@ async function decideReserved(deps: AskToolDeps, run: Run, seqs: number[]): Prom
   const people = toPerson && config.errands.crossOwner;
   const circle = async (q: Queryable, text: string, stored?: ReadonlyMap<string, RowKeys>) => {
     const agents = await circleOf(q, config, { ownerId: run.ownerId, agentId: run.agentId, text, ...(stored ? { stored } : {}) });
-    return people ? [...agents, ...(await friendRows(q, run.ownerId, stored))] : agents;
+    const rows = people ? [...agents, ...(await friendRows(q, run.ownerId, stored))] : agents;
+    // 备注名, slice 2: the names A gave these candidates are names of theirs here — this is A's own conversation (the tool is offered
+    // nowhere else). Read through the same reader as the rows (`redecide`'s transaction sees an edit made meanwhile).
+    const remarks = await remarksGiven(q, run.ownerId, rows.map((r) => r.id));
+    return remarks.size === 0 ? rows : rows.map((r) => (remarks.has(r.id) ? { ...r, remark: remarks.get(r.id)! } : r));
   };
   const back = await askBackFor(deps, run, seqs);
   if (back === "unreadable") {

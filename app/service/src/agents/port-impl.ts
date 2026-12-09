@@ -98,7 +98,8 @@ import {
   type Usage,
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
-import { TEST_TURN } from "./runtime/prompt.ts";
+import { TEST_TURN, remarksPassage } from "./runtime/prompt.ts";
+import { remarksSaid } from "../principals/remarks.ts";
 import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, lookPassage, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
@@ -2247,7 +2248,16 @@ export class DbAgentPort implements AgentPort {
       // The Agent's look (task L3): its passage after the persona, for a human-facing reply alone (`lookHere`); else nothing — the text
       // byte-identical to what it was.
       const look = lookHere(state, place, told !== null, socialScene?.other.kind ?? null) ? lookPassage(state.look ?? null) : "";
+      // 备注名, slice 2: in the Agent's own conversation with its owner — an ordinary reply there, never an errand's run (those returned
+      // above) — whom the names its owner gave people mean, for the ones its owner's latest messages hold; last in its system text.
+      const remarked = place === "own" ? remarksPassage(await remarksSaid(t, agent.ownerId, run.conversationId, covers)) : "";
       const system =
+        (offered: boolean) =>
+        (mark: string, speakers: readonly Speaker[]): SystemText => {
+          const s = systemPlain(offered)(mark, speakers);
+          return remarked === "" ? s : { text: `${s.text}\n\n${remarked}`, rest: `${s.rest}\n\n${remarked}`, passage: s.passage };
+        };
+      const systemPlain =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {
           const plain: ToolsPrompt = offered && asking ? { ...(web !== undefined ? { web } : {}), ask: true } : offered && web !== undefined ? { web } : offered;

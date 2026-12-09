@@ -294,6 +294,11 @@ export interface Row extends Flags {
   self: boolean;
   circle: boolean;
   /**
+   * 备注名, slice 2 (docs/design/2026-12-09-remark-names.md): the name A gave this candidate, read for A's own conversation alone (ask.ts
+   * `circle`). One more name key of the row, beside its own name (`keysOf`); absent or null: none.
+   */
+  remark?: string | null;
+  /**
    * An errand to a person, P1 (docs/design/2026-12-04-errand-to-person.md, R2-4): the row is one of the owner's current human friends, read
    * as a candidate (`personRow`). Its keys are its display name and `@handle`; it has no owner keys (`ownerName` null, `ownerHandle` ""),
    * no eligibility and no strength — the friendship and the blocks are its eligibility, re-read under locks at the post (P2). A key of a
@@ -316,6 +321,8 @@ export interface RowKeys {
   handle: string;
   ownerName: string | null;
   ownerHandle: string;
+  /** A's 备注名 for the row as a name key (null under `KEY_MIN`); absent: none, or keys stored before there was one. */
+  remark?: string | null;
 }
 
 const nameKey = (s: string): string | null => {
@@ -324,14 +331,17 @@ const nameKey = (s: string): string | null => {
 };
 
 /** A row's keys now (or as stored, R-f). */
-export function keysOf(r: Pick<Row, "name" | "handle" | "ownerName" | "ownerHandle" | "stored" | "person">): RowKeys {
+export function keysOf(r: Pick<Row, "name" | "handle" | "ownerName" | "ownerHandle" | "stored" | "person" | "remark">): RowKeys {
   if (r.stored) return r.stored;
-  if (r.person) return { name: nameKey(r.name), handle: `@${r.handle.toLowerCase()}`, ownerName: null, ownerHandle: "" };
+  // (Only a row that has one carries the field: a row without is keyed exactly as before.)
+  const remark = typeof r.remark === "string" ? { remark: nameKey(r.remark) } : {};
+  if (r.person) return { name: nameKey(r.name), handle: `@${r.handle.toLowerCase()}`, ownerName: null, ownerHandle: "", ...remark };
   return {
     name: nameKey(r.name),
     handle: `@${r.handle.toLowerCase()}`,
     ownerName: nameKey(r.ownerName),
     ownerHandle: `@${r.ownerHandle.toLowerCase()}`,
+    ...remark,
   };
 }
 
@@ -412,6 +422,8 @@ export function read(input: string | readonly string[], rows: readonly Row[]): R
     keysById.set(r.id, k);
     add("handle", k.handle, r.id, r.stored !== undefined);
     if (r.circle && k.name !== null) add("name", k.name, r.id, r.stored !== undefined);
+    // 备注名: A's own name for the row is a name of it too — the same kind of key, under every rule a name key is under.
+    if (r.circle && typeof k.remark === "string") add("name", k.remark, r.id, r.stored !== undefined);
   }
   const occCache = new Map<string, Occurrence[]>();
   const occ = (key: string): Occurrence[] => {
@@ -480,7 +492,9 @@ export function answersAskBack(r: Reading, c: Clarify): boolean {
  */
 export function namedByStoredKeys(r: Pick<Reading, "folded">, replyAt: number, agents: ReadonlyArray<{ id: string; keys: RowKeys }>): string[] {
   const inReply = (key: string | null): boolean => key !== null && occurrences(r.folded, key).some((o) => o.at >= replyAt);
-  return agents.filter((a) => inReply(a.keys.name) || inReply(a.keys.handle) || inReply(a.keys.ownerName) || inReply(a.keys.ownerHandle)).map((a) => a.id);
+  return agents
+    .filter((a) => inReply(a.keys.name) || inReply(a.keys.remark ?? null) || inReply(a.keys.handle) || inReply(a.keys.ownerName) || inReply(a.keys.ownerHandle))
+    .map((a) => a.id);
 }
 
 /**
@@ -713,7 +727,11 @@ export function decide(r: Reading, verdicts: ReadonlyMap<string, Verdict>, c?: C
   const handleKey = keys.find((k) => k.kind === "handle" && k.key === yKeys.handle && k.ids.includes(id));
   if (handleKey !== undefined && verdict(handleKey) === "fail") return { outcome: "whose", asked: [id], reason: "handle_failed" };
   const by: Kind = handleKey !== undefined && verdict(handleKey) === "pass" ? "handle" : "name";
-  const key = by === "handle" ? handleKey! : passed.find((k) => k.kind === "name" && denoted.get(keyId(k))!.has(id))!;
+  // (A row may be named twice — its own name and A's 备注名 for it: of its passing names the one read is the best placed, typed clean
+  // before tainted, its alone before shared, then the first; with one name this is that name.)
+  const names = passed.filter((k) => k.kind === "name" && denoted.get(keyId(k))!.has(id));
+  const placed = (k: KeyRead): number => (k.occ.some((o) => !o.tainted) ? 2 : 0) + (k.ids.length === 1 ? 1 : 0);
+  const key = by === "handle" ? handleKey! : names.reduce((best, k) => (placed(k) > placed(best) ? k : best), names[0]!);
   const selection: Selection = {
     id,
     by,
