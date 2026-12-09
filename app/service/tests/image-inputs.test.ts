@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_MADE, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
+import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_AGAIN_NO_EDIT, IMAGE_AGAIN_WORDS, IMAGE_MADE, imageAgainList, imageUnreadable, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -21,14 +21,16 @@ const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "40", SITE_TIMEZONE: "Asia/Shangha
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 /** What each fake engine was sent: the prompt and its pictures' fingerprints, in order. */
-const words = { prompts: [] as string[] };
+const words = { prompts: [] as string[], answer: null as ImageOutcome | null };
 const edits = { calls: [] as Array<{ prompt: string; inputs: Array<{ sha: string; mime: string }> }>, answer: null as ImageOutcome | null };
 const engine: ImageEngine = {
   model: "gpt-image-2.6-sunburst",
   async generate(prompt, o) {
     expect(o.inputs).toBeUndefined();
     words.prompts.push(prompt);
-    return { kind: "made", bytes: await plainPng(64, 48) };
+    const answer = words.answer;
+    words.answer = null;
+    return answer ?? { kind: "made", bytes: await plainPng(64, 48) };
   },
 };
 const editEngine: ImageEngine = {
@@ -45,6 +47,7 @@ const { app, db } = useApp({ env: ENV, models: gateway, agentWorker: false, tool
 afterEach(() => {
   expect(gateway.pending()).toBe(0);
   words.prompts.length = 0;
+  words.answer = null;
   edits.calls.length = 0;
   edits.answer = null;
   lines.length = 0;
@@ -120,6 +123,21 @@ describe("the tool as it is offered", () => {
     expect((spec.parameters as any).properties.images).toMatchObject({ type: "array", items: { type: "string" } });
     expect((spec.parameters as any).required).toEqual(["prompt"]);
     expect((imageSpec.parameters as any).properties.images).toBeUndefined();
+  });
+
+  it("psm B5: /api/models says, from IMAGES.edit, who a drawing made from pictures sends its description and pictures to, and what each picture sent adds", async () => {
+    const models = (await api(app, await signUp(app, "ii_models"), "GET", "/api/models")).json;
+    expect([models.pictureVendor, models.picturePoints, models.pictureEditVendor, models.pictureInputPoints]).toEqual(["OpenAI", "6", "Google", "1"]);
+    const p = app.deps.pictures!;
+    const kept = { edit: p.edit, inputQuote: p.inputQuote };
+    try {
+      p.edit = null;
+      p.inputQuote = null;
+      const off = (await api(app, await signUp(app, "ii_models_off"), "GET", "/api/models")).json;
+      expect([off.pictureEditVendor, off.pictureInputPoints]).toEqual([undefined, undefined]);
+    } finally {
+      Object.assign(p, kept);
+    }
   });
 });
 
@@ -247,31 +265,110 @@ describe("which pictures a drawing was made from is kept with its record, and a 
     expect(await inputsOfConv(w.conv)).toHaveLength(3);
   });
 
-  it("a redraw sends the pictures the failed attempt was made from, in its order — whatever the new call lists — and keeps them with the new attempt", async () => {
+  it("psm B4: a redraw whose call lists pictures sends ITS pictures with ITS prompt, together — never the recorded order beside a new prompt — and keeps them with the new attempt", async () => {
     const w = await failedOnce("ii_again");
     expect((await redraw(w.owner, w.conv, w.failed.seq)).status).toBe(201);
-    gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "第一张的衣服换给第二张的人", images: ["f1"] } }]).reply("这次画好了。");
+    gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "第一张的人穿上第二张的衣服", images: ["f1", "f2"] } }]).reply("这次画好了。");
     await app.agentWorker.runOnce();
     expect(resultOf(gateway.calls.at(-1)!)).toMatchObject({ note: IMAGE_MADE });
-    expect(edits.calls.map((c) => c.inputs.map((i) => i.sha))).toEqual([[w.b.sha, w.a.sha], [w.b.sha, w.a.sha]]);
+    expect(edits.calls.slice(1)).toEqual([{ prompt: "第一张的人穿上第二张的衣服", inputs: [{ sha: w.a.sha, mime: "image/png" }, { sha: w.b.sha, mime: "image/png" }] }]);
     expect(await inputsOfConv(w.conv)).toEqual([
       { n: 1, position: 1, attachment_id: w.b.id },
       { n: 1, position: 2, attachment_id: w.a.id },
-      { n: 2, position: 1, attachment_id: w.b.id },
-      { n: 2, position: 2, attachment_id: w.a.id },
+      { n: 2, position: 1, attachment_id: w.a.id },
+      { n: 2, position: 2, attachment_id: w.b.id },
     ]);
+    expect((await records(w.conv)).map((r) => [r.state, r.charged])).toEqual([["unknown", "0"], ["captured", "8000000"]]);
+  });
+
+  it("psm B4: a redraw whose call lists none is told the recorded pictures' numbers in their order — nothing drawn, nothing reserved; its next call, listing them, is drawn", async () => {
+    const w = await failedOnce("ii_again_none");
+    expect((await redraw(w.owner, w.conv, w.failed.seq)).status).toBe(201);
+    gateway
+      .callTools([{ name: GENERATE_IMAGE, input: { prompt: "换衣服" } }])
+      .callTools([{ name: GENERATE_IMAGE, input: { prompt: "第一张的衣服换给第二张的人", images: ["f2", "f1"] } }])
+      .reply("这次画好了。");
+    await app.agentWorker.runOnce();
+    const calls = gateway.calls.slice(-3);
+    expect(resultOf(calls[1]!)).toEqual({ error: imageAgainList(["f2", "f1"]) });
+    expect(resultOf(calls[2]!)).toMatchObject({ note: IMAGE_MADE });
+    // Nothing went with the words-only prompt; the drawing that went is the call's own pictures with its own prompt.
+    expect(words.prompts).toEqual([]);
+    expect(edits.calls.slice(1)).toEqual([{ prompt: "第一张的衣服换给第二张的人", inputs: [{ sha: w.b.sha, mime: "image/png" }, { sha: w.a.sha, mime: "image/png" }] }]);
     expect((await records(w.conv)).map((r) => r.state)).toEqual(["unknown", "captured"]);
   });
 
-  it("a redraw after one of them is gone: the owner's Agent is told they are gone; nothing is sent, nothing reserved, and the card can be pressed again", async () => {
+  it("a redraw after one of them is gone, its call listing none: the owner's Agent is told they are gone; nothing is sent, nothing reserved, and the card can be pressed again", async () => {
     const w = await failedOnce("ii_again_gone");
     await app.deps.blobs.delete(w.a.key);
     expect((await redraw(w.owner, w.conv, w.failed.seq)).status).toBe(201);
-    gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "第一张的衣服换给第二张的人", images: ["f2", "f1"] } }]).reply("有一张图读不到了，请再发一次。");
+    gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "第一张的衣服换给第二张的人" } }]).reply("有一张图读不到了，请再发一次。");
     await app.agentWorker.runOnce();
     expect(resultOf(gateway.calls.at(-1)!)).toEqual({ error: IMAGE_AGAIN_GONE });
     expect(edits.calls).toHaveLength(1);
+    expect(words.prompts).toEqual([]);
     expect((await records(w.conv)).map((r) => r.state)).toEqual(["unknown"]);
+  });
+
+  it("psm B3: a redraw of a drawing made from pictures while no engine takes pictures: told so — nothing drawn from words alone, nothing reserved or charged", async () => {
+    const w = await failedOnce("ii_again_noedit");
+    const p = app.deps.pictures!;
+    const kept = { edit: p.edit, inputQuote: p.inputQuote };
+    try {
+      p.edit = null;
+      p.inputQuote = null;
+      expect((await redraw(w.owner, w.conv, w.failed.seq)).status).toBe(201);
+      gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "第一张的衣服换给第二张的人" } }]).reply("现在没法照原样重画。");
+      await app.agentWorker.runOnce();
+      expect(resultOf(gateway.calls.at(-1)!)).toEqual({ error: IMAGE_AGAIN_NO_EDIT });
+    } finally {
+      Object.assign(p, kept);
+    }
+    expect(words.prompts).toEqual([]);
+    expect(edits.calls).toHaveLength(1);
+    expect((await records(w.conv)).map((r) => [r.state, r.charged])).toEqual([["unknown", "0"]]);
+  });
+
+  it("psm B3: a redraw of a drawing made from words never gains pictures or their price — a call listing some is told so; from words it is drawn at one picture's price", async () => {
+    const w = await owned("ii_again_words");
+    await sendFile(w.owner, w.conv, "a.png", await plainPng(40, 60, "#101010"));
+    words.answer ={ kind: "unknown", reason: "timeout" };
+    await reply(w, "画一只猫", { "a.png": "f1" }, { prompt: "一只猫" });
+    const failed = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages.filter((m: any) => m.senderId === w.agent.id && !m.ack).at(-1);
+    expect(failed).toMatchObject({ pictureFailed: true });
+    expect((await redraw(w.owner, w.conv, failed.seq)).status).toBe(201);
+    gateway
+      .callTools([{ name: GENERATE_IMAGE, input: { prompt: "照这张画一只猫", images: ["f1"] } }])
+      .callTools([{ name: GENERATE_IMAGE, input: { prompt: "一只猫" } }])
+      .reply("画好了。");
+    await app.agentWorker.runOnce();
+    expect(resultOf(gateway.calls.at(-2)!)).toEqual({ error: IMAGE_AGAIN_WORDS });
+    expect(edits.calls).toEqual([]);
+    expect(words.prompts).toEqual(["一只猫", "一只猫"]);
+    expect((await records(w.conv)).map((r) => [r.state, r.charged])).toEqual([["unknown", "0"], ["captured", "6000000"]]);
+    expect(await inputsOfConv(w.conv)).toEqual([]);
+  });
+
+  it("psm B3: a failure before any record (the breaker open) redraws as a first attempt — with the call's own pictures", async () => {
+    const w = await owned("ii_again_first");
+    const a = await sendFile(w.owner, w.conv, "a.png", await plainPng(40, 60, "#101010"));
+    const p = app.deps.pictures!;
+    const breaker = p.breaker;
+    p.breaker = { allows: () => false, record: () => false };
+    try {
+      await reply(w, "这张改成黑白", { "a.png": "f1" }, { prompt: "改成黑白", images: ["f1"] });
+    } finally {
+      p.breaker = breaker;
+    }
+    expect(await records(w.conv)).toEqual([]);
+    const failed = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages.filter((m: any) => m.senderId === w.agent.id && !m.ack).at(-1);
+    expect(failed).toMatchObject({ pictureFailed: true });
+    expect((await redraw(w.owner, w.conv, failed.seq)).status).toBe(201);
+    gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "改成黑白", images: ["f1"] } }]).reply("画好了。");
+    await app.agentWorker.runOnce();
+    expect(edits.calls.map((c) => c.inputs.map((i) => i.sha))).toEqual([[a.sha]]);
+    expect(await inputsOfConv(w.conv)).toEqual([{ n: 1, position: 1, attachment_id: a.id }]);
+    expect((await records(w.conv)).map((r) => [r.state, r.charged])).toEqual([["captured", "7000000"]]);
   });
 });
 
@@ -337,6 +434,20 @@ describe("a number that cannot be used: the model is told which and why; nothing
     expect(resultOf(gateway.calls[1]!)).toEqual({ error: imageGone("f1") });
     expect(edits.calls).toEqual([]);
     expect(await records(w.conv)).toEqual([]);
+  });
+
+  it("psm B1: a picture whose stored file sharp cannot decode: told which, before anything is reserved — no record, no request, the site's fuse untouched", async () => {
+    const w = await owned("ii_broken");
+    const pic = await sendFile(w.owner, w.conv, "broken.png", await plainPng(40, 40, "#654321"));
+    // (What a damaged upload stored verbatim would be: the same length, bytes no decoder reads.)
+    const size = (await db.query<{ size: string }>("select size::text as size from attachments where id = $1", [pic.id])).rows[0]!.size;
+    await app.deps.blobs.put(pic.key, Buffer.alloc(Number(size), 7));
+    const fuse = (await db.query("select coalesce(sum(spent_micro_usd), 0)::text as spent from image_days")).rows[0]!.spent;
+    await reply(w, "把这张改成黑白", { "broken.png": "f1" }, { prompt: "改成黑白", images: ["f1"] });
+    expect(resultOf(gateway.calls[1]!)).toEqual({ error: imageUnreadable("f1") });
+    expect(edits.calls).toEqual([]);
+    expect(await records(w.conv)).toEqual([]);
+    expect((await db.query("select coalesce(sum(spent_micro_usd), 0)::text as spent from image_days")).rows[0]!.spent).toBe(fuse);
   });
 
   it("a number that names a picture the Agent cannot see (read_file's own check, nothing wider): told so, nothing sent", async () => {

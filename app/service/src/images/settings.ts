@@ -54,10 +54,13 @@ export function quoteOf(images: ImagesConfig): Quote | null {
   return { pointsMicro: BigInt(images.model.pointsMicro!), costMicroUsd: BigInt(images.model.costMicroUsd!), model: images.model.id, priceVersion: images.model.priceVersion };
 }
 
-/** Where each engine that takes pictures is called when `IMAGES.edit` names no address, and its model when it names none. */
+/**
+ * Where each engine that takes pictures is called when `IMAGES.edit` names no address, its model when it names none, and who that
+ * engine's vendor is — named to owners on the usage page (models/routes.ts `pictureEditVendor`): the prompt and the chosen pictures go there.
+ */
 export const EDIT_DEFAULTS = {
-  gemini: { baseUrl: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-nano-banana-3" },
-  openai: { baseUrl: "https://api.openai.com/v1", model: null },
+  gemini: { baseUrl: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-nano-banana-3", vendor: "Google" },
+  openai: { baseUrl: "https://api.openai.com/v1", model: null, vendor: "OpenAI" },
 } as const;
 
 /** The engine that takes pictures as `images` sets it (design 2026-12-09), or null while it is off: no engine named, or no key variable. */

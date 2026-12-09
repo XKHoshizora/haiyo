@@ -214,7 +214,8 @@ export async function reserve(
 
 /**
  * The pictures record `id` is made from (design 2026-12-09; migration 121 `image_generation_inputs`), in the order the Agent listed
- * them: written in the transaction that reserved the record. Read and written only while the site has an engine that takes pictures.
+ * them: written in the transaction that reserved the record. Written only while the site has an engine that takes pictures; read by a
+ * redraw whatever the engines are now (tools/image.ts: a redraw follows its record).
  */
 export async function recordInputs(t: Tx, id: string, attachmentIds: readonly string[]): Promise<void> {
   if (attachmentIds.length === 0) return;

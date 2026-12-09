@@ -4,6 +4,7 @@ import type { Db } from "../../db.ts";
 import type { BlobStore } from "../../attachments/blob.ts";
 import { findDownloadable } from "../../attachments/store.ts";
 import { refusalWords } from "../../images/engine.ts";
+import { decodes } from "../../images/fit.ts";
 import { drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
 import { quoteWith } from "../../images/settings.ts";
 import { inputsOf, OPEN_STATES, recordFor, REDRAWABLE, type PictureRecord } from "../../images/records.ts";
@@ -38,7 +39,8 @@ import { fileNumber, type RunRefs } from "./refs.ts";
  *    pictures the request is about, in the order the prompt refers to them. Each must be a picture the Agent can read now by the very
  *    check `read_file` passes for that number (`picked`: the run's own number, `findDownloadable` with the same bounds) — nothing
  *    wider, nothing narrower. One that is not a picture, or cannot be read any more, is said to the model (which, and why:
- *    `imageNotPicture`, `imageGone`) before anything is reserved or sent; nothing is kept of the refusal.
+ *    `imageNotPicture`, `imageGone`, `imageUnreadable`) before anything is reserved or sent; nothing is kept of the refusal. A redraw
+ *    (重新生成) follows its record: from pictures again, or from words again — never the other (see `generateImageTool`).
  *
  * Nothing here logs the prompt, the owner's message, a note, a picture or the vendor's answer.
  */
@@ -112,8 +114,20 @@ export const IMAGE_ALREADY = "这条消息已经画过一张图了，在你前�
 export const imageNotPicture = (which: string): string => `images 里的 ${which} 不是一张图片的编号（要写对话里图片前面的那个编号）。这次没有画，也没有扣点数；改好了可以再试。`;
 /** `images` names a picture that cannot be read now: it is gone, or no longer one this reply may read. */
 export const imageGone = (which: string): string => `images 里的 ${which} 这张图现在读不到了。这次没有画，也没有扣点数；可以请对方把图再发一次。`;
+/** `images` names a picture whose file cannot be decoded (damaged, or of a kind no engine reads): nothing of it can be sent. */
+export const imageUnreadable = (which: string): string => `images 里的 ${which} 这张图打不开（文件坏了，或不是能读的图片）。这次没有画，也没有扣点数；可以请对方把图再发一次。`;
 /** A redraw (重新生成) of a drawing made from pictures, one of which cannot be read any more: nothing is drawn from the rest. */
 export const IMAGE_AGAIN_GONE = "上次画这张图用到的图片，有的现在读不到了，这次没法照原样重画，也没有扣点数。请主人把图再发一次，再说一次要怎么画。";
+/** A redraw of a drawing made from pictures while the site has no engine that takes pictures: nothing is drawn from words alone. */
+export const IMAGE_AGAIN_NO_EDIT = "上次这张是照着图片画的，现在画图服务收不了图片，这次没法照原样重画，也没有扣点数。";
+/** A redraw of a drawing made from words alone, whose call lists pictures: a redraw is the same kind of drawing as the attempt before. */
+export const IMAGE_AGAIN_WORDS = "上次这张是只按文字画的，重新生成也只按文字画：images 不写，再试一次。这次没有画，也没有扣点数。";
+/**
+ * A redraw of a drawing made from pictures whose call lists none: the pictures that attempt was made from, by their numbers in its order
+ * — for the model to list them and write its prompt in that order (the prompt is never stored, so the two are written together again).
+ */
+export const imageAgainList = (numbers: readonly string[]): string =>
+  `上次这张是照着这几张图画的，按顺序是：${numbers.join("、")}。重新生成要把它们按这个顺序写进 images，并在 prompt 里按这个顺序说清每张怎么用，再试一次。这次没有画，也没有扣点数。`;
 export const IMAGE_PROMPT_LONG = `描述太长了（最多 ${PROMPT_MAX} 个字），写短一些再试。`;
 
 /**
@@ -269,6 +283,7 @@ async function picked(deps: { db: Db; blobs: BlobStore }, scope: Scope, list: re
     const read = await readPicture(deps, scope, within, attachmentId, signal);
     if (read === "gone") return { error: imageGone(which) };
     if (read === "not_picture") return { error: imageNotPicture(which) };
+    if (read === "unreadable") return { error: imageUnreadable(which) };
     inputs.push(read);
   }
   return { inputs };
@@ -278,29 +293,38 @@ async function picked(deps: { db: Db; blobs: BlobStore }, scope: Scope, list: re
 const withinOf = async (db: Db, scope: Scope) =>
   scope.place === "own" ? null : { conversationId: scope.conversationId, after: scope.place === "group" ? await askerLine(db, scope.id) : 0, upTo: scope.heardTo ?? 0 };
 
-/** One picture by its attachment, checked as `picked` says and read; or why not. */
-async function readPicture(deps: { db: Db; blobs: BlobStore }, scope: Scope, within: Awaited<ReturnType<typeof withinOf>>, attachmentId: string, signal: AbortSignal): Promise<Picked | "gone" | "not_picture"> {
+/**
+ * One picture by its attachment, checked as `picked` says and read; or why not. `unreadable`: its file is there and `sharp` cannot decode
+ * it (images/fit.ts `decodes`) — every picture that leaves is first made upright and clean by `sharp` (fit.ts `fitInput`), so one it
+ * cannot decode could never be sent: said now, before anything is reserved.
+ */
+async function readPicture(deps: { db: Db; blobs: BlobStore }, scope: Scope, within: Awaited<ReturnType<typeof withinOf>>, attachmentId: string, signal: AbortSignal): Promise<Picked | "gone" | "not_picture" | "unreadable"> {
   const found = await findDownloadable(deps.db, scope.agentId, attachmentId, within, true);
   if (found === null) return "gone";
   if (!found.inline) return "not_picture";
   const got = await readPrefix(deps.blobs, found.blobKey, found.size, { signal });
   if (got === null || !got.complete || got.data.length === 0) return "gone";
+  if (!(await decodes(got.data))) return "unreadable";
   return { attachmentId, bytes: got.data, mime: found.mime };
 }
 
 /**
- * The pictures a redraw sends (重新生成: "the same pictures if they still exist"): those the attempt before it was made from
- * (`before`, in order), each still one the Agent can read now — or null when any is gone (deleted, no longer visible, its file lost).
+ * The numbers of the pictures the attempt before a redraw was made from (`before`, in its order), each still one the Agent can read now
+ * and its number in this run (`refs.file`, at the message that carries it) — or null when any is gone (deleted, no longer visible, its
+ * file lost or unreadable). What a redraw whose call lists no pictures is told (`imageAgainList`): nothing of them is sent by itself.
  */
-async function pickedAgain(deps: { db: Db; blobs: BlobStore }, scope: Scope, before: ReadonlyArray<string | null>, signal: AbortSignal): Promise<Picked[] | null> {
+async function numbersAgain(deps: { db: Db; blobs: BlobStore }, scope: Scope, before: ReadonlyArray<string | null>, signal: AbortSignal): Promise<string[] | null> {
   const within = await withinOf(deps.db, scope);
-  const inputs: Picked[] = [];
+  const numbers: string[] = [];
   for (const attachmentId of before) {
-    const read = attachmentId === null ? "gone" : await readPicture(deps, scope, within, attachmentId, signal);
-    if (typeof read === "string") return null;
-    inputs.push(read);
+    if (attachmentId === null || typeof (await readPicture(deps, scope, within, attachmentId, signal)) === "string") return null;
+    const at = await deps.db.query<{ conversation_id: string; seq: string }>("select a.conversation_id, m.seq::text as seq from attachments a join messages m on m.id = a.message_id where a.id = $1", [attachmentId]);
+    const row = at.rows[0];
+    const token = row ? scope.refs.file(attachmentId, { conversationId: row.conversation_id, seq: Number(row.seq) }) : null;
+    if (token === null) return null;
+    numbers.push(fileNumber(token));
   }
-  return inputs;
+  return numbers;
 }
 
 /**
@@ -328,14 +352,22 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
     draw.note({ status: "vault" });
     return error(IMAGE_VAULT);
   }
+  // A redraw follows its record (read whatever the site's engines are now): an attempt from words alone is redrawn from words alone —
+  // never gaining pictures or their price; one made from pictures is redrawn with pictures, never from words alone. Its call's own
+  // `images` and `prompt` go together; a call that lists none is told the recorded pictures' numbers in their order, so that the model
+  // writes both again (no prompt is stored: the recorded pictures are never sent beside a prompt written without them). Each of these
+  // answers draws nothing and charges nothing. (A failure before any record: `again` is false — a first attempt.)
+  if (again) {
+    const before = await inputsOf(deps.db, known.id);
+    if (before.length === 0 && list.length > 0) return error(IMAGE_AGAIN_WORDS);
+    if (before.length > 0 && p.edit === null) return error(IMAGE_AGAIN_NO_EDIT);
+    if (before.length > 0 && list.length === 0) {
+      const numbers = await numbersAgain({ db: deps.db, blobs: p.blobs }, scope, before, signal);
+      return error(numbers === null ? IMAGE_AGAIN_GONE : imageAgainList(numbers));
+    }
+  }
   // The pictures the call is about, checked and read before anything is reserved: one that cannot be used ends the call here.
-  // A redraw of a drawing made from pictures sends those same pictures, whatever this call lists; one of them gone, nothing is drawn.
-  const before = again && p.edit !== null ? await inputsOf(deps.db, known.id) : [];
-  let pictures: { inputs: Picked[] } | { error: string };
-  if (before.length > 0) {
-    const same = await pickedAgain({ db: deps.db, blobs: p.blobs }, scope, before, signal);
-    pictures = same === null ? { error: IMAGE_AGAIN_GONE } : { inputs: same };
-  } else pictures = list.length === 0 ? { inputs: [] } : await picked({ db: deps.db, blobs: p.blobs }, scope, list, signal);
+  const pictures = list.length === 0 ? { inputs: [] } : await picked({ db: deps.db, blobs: p.blobs }, scope, list, signal);
   if ("error" in pictures) return error(pictures.error);
   const out = await drawPicture(p, {
     run: { id: scope.id, ownerId: scope.ownerId, agentId: scope.agentId, conversationId: scope.conversationId },

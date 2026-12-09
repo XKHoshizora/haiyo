@@ -7,6 +7,7 @@ import { PRODUCTS } from "../agents/external/kind.ts";
 import { externalOffersOf } from "../agents/external/profile.ts";
 import { siteOffersWebSearch } from "../agents/tools/web/engine.ts";
 import { REASONING_LEVELS, type Config } from "../config.ts";
+import { EDIT_DEFAULTS } from "../images/settings.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { OWN_KEY_NOMINAL_MICRO, othersReplyCeilingMicro } from "../metering/others.ts";
 import { abilitiesOf, abilitiesView, modelHints, type Abilities } from "../providers/hints.ts";
@@ -53,6 +54,13 @@ const modelsResponse = z.object({
    * from its first frame. An engine may answer with another size (the page eases the box to the picture's own once it has it).
    */
   pictureSize: z.object({ width: z.number(), height: z.number() }).optional(),
+  /**
+   * With it, and only while the site has an engine that takes pictures (`IMAGES.edit`, `deps.pictures.edit`): who a drawing made from
+   * pictures sends its description AND the chosen pictures to (that engine's vendor, images/settings.ts `EDIT_DEFAULTS`), and about
+   * what each picture sent adds to the price, in points (`IMAGES.edit.inputPointsMicro`).
+   */
+  pictureEditVendor: z.string().optional(),
+  pictureInputPoints: z.string().optional(),
   memoryCatchUp: z.object({ days: z.number(), lines: z.number() }),
   /** External Agents (wiring 2026-12-08): present (`true`) only while the site accepts new ones (`EXTERNAL.enabled`) — the entry 接入 shows by it. */
   external: z.literal(true).optional(),
@@ -136,6 +144,9 @@ export function registerModelRoutes(app: FastifyInstance): void {
               pictureModel: config.images.model.label,
               pictureVendor: config.images.model.vendor,
               pictureSize: pictureSizeOf(config.images.model.size),
+              ...(app.deps.pictures.edit !== null && app.deps.pictures.inputQuote !== null && config.images.edit.engine !== null
+                ? { pictureEditVendor: EDIT_DEFAULTS[config.images.edit.engine].vendor, pictureInputPoints: aboutPoints(app.deps.pictures.inputQuote.pointsMicro) }
+                : {}),
             }
           : {}),
         // How far back turning an Agent's memory on again may look (memory/catchup.ts): what its question says.

@@ -1,9 +1,9 @@
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { openaiImages, type ImageInput, type ImageOutcome } from "../src/images/engine.ts";
-import { fitInput } from "../src/images/fit.ts";
+import { decodes, fitInput } from "../src/images/fit.ts";
 import { GEMINI_REQUEST_MAX_BYTES, geminiImages } from "../src/images/gemini.ts";
-import { plainPng } from "./helpers/images.ts";
+import { exifWithGps, GPS_MARK, jpegWithGps, meanColour, plainPng } from "./helpers/images.ts";
 
 /**
  * The picture engine sees the pictures (docs/design/2026-12-09-pictures-see-pictures.md), task 2 — the two adapters that take pictures
@@ -41,6 +41,24 @@ function gemini(answer: Answer, over: Partial<Parameters<typeof geminiImages>[0]
     engine.generate(PROMPT, { timeoutMs: 5000, signal: new AbortController().signal, safetyId: "abc123", inputs, ...o });
   return { engine, draw, calls: v.calls, lines };
 }
+/** Whether `sent` is the picture `original` (re-encoded, never the very bytes: every picture goes through sharp) — its size and colour. */
+async function same(sent: Buffer, original: Buffer): Promise<boolean> {
+  const [a, b] = [await sharp(sent).metadata(), await sharp(original).metadata()];
+  const [x, y] = [await meanColour(sent), await meanColour(original)];
+  // (A lossy type moves a colour by a step or two.)
+  return a.width === b.width && a.height === b.height && x.every((c, i) => Math.abs(c - y[i]!) <= 3);
+}
+/** A phone photo nothing compresses: `width` × `height` of noise as a JPEG stored sideways (orientation 6), with the GPS EXIF. */
+async function noisyPhone(width: number, height: number): Promise<Buffer> {
+  const raw = Buffer.alloc(width * height * 3);
+  for (let i = 0; i < raw.length; i++) raw[i] = (i * 2654435761) >>> 24;
+  const plain = await sharp(raw, { raw: { width, height, channels: 3 } }).jpeg({ quality: 95 }).toBuffer();
+  const payload = Buffer.concat([Buffer.from("Exif\0\0", "latin1"), exifWithGps()]);
+  const app1 = Buffer.alloc(4);
+  app1.writeUInt16BE(0xffe1, 0);
+  app1.writeUInt16BE(payload.length + 2, 2);
+  return Buffer.concat([plain.subarray(0, 2), app1, payload, plain.subarray(2)]);
+}
 /** A picture nothing compresses: `side` × `side` of noise, as a PNG. */
 const noise = (side: number): Promise<Buffer> => {
   const raw = Buffer.alloc(side * side * 3);
@@ -58,10 +76,13 @@ describe("Gemini: the request", () => {
     expect(calls[0]!.init.method).toBe("POST");
     expect(calls[0]!.init.redirect).toBe("error");
     expect(calls[0]!.init.headers).toEqual({ "content-type": "application/json", "x-goog-api-key": "g-test-KEY-zq7" });
-    expect(JSON.parse(calls[0]!.init.body as string)).toEqual({
-      contents: [{ role: "user", parts: [{ text: PROMPT }, { inlineData: { mimeType: "image/png", data: a.toString("base64") } }, { inlineData: { mimeType: "image/png", data: b.toString("base64") } }] }],
+    const body = JSON.parse(calls[0]!.init.body as string);
+    expect(body).toEqual({
+      contents: [{ role: "user", parts: [{ text: PROMPT }, { inlineData: { mimeType: "image/png", data: expect.any(String) } }, { inlineData: { mimeType: "image/png", data: expect.any(String) } }] }],
       generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
     });
+    expect(await same(Buffer.from(body.contents[0].parts[1].inlineData.data, "base64"), a)).toBe(true);
+    expect(await same(Buffer.from(body.contents[0].parts[2].inlineData.data, "base64"), b)).toBe(true);
     expect(out).toMatchObject({ kind: "made", usage: { inputTokens: 2260, outputTokens: 1120, totalTokens: 3380 } });
     if (out.kind !== "made") throw new Error("not made");
     expect(out.bytes.equals(OUT)).toBe(true);
@@ -113,10 +134,12 @@ describe("Gemini: what the vendor answers", () => {
 });
 
 describe("a picture larger than the engine accepts is scaled down before it is sent — never more than needed", () => {
-  it("fitInput: under the limit and of a type the engine takes, the very bytes; over it, the same picture smaller, its shape kept, as large as fits", async () => {
+  it("fitInput: under the limit and of a type the engine takes, the same picture at its own size and type; over it, the same picture smaller, its shape kept, as large as fits", async () => {
     const small = await plainPng(40, 60);
     const types = new Set(["image/png", "image/jpeg", "image/webp"]);
-    expect((await fitInput({ bytes: small, mime: "image/png" }, { maxBytes: small.length, mimes: types })).bytes).toBe(small);
+    const kept = await fitInput({ bytes: small, mime: "image/png" }, { maxBytes: small.length * 2, mimes: types });
+    expect(kept.mime).toBe("image/png");
+    expect(await same(kept.bytes, small)).toBe(true);
     const big = await noise(256);
     const max = Math.floor(big.length / 3);
     const fitted = await fitInput({ bytes: big, mime: "image/png" }, { maxBytes: max, mimes: types });
@@ -127,6 +150,33 @@ describe("a picture larger than the engine accepts is scaled down before it is s
     expect(meta.width!).toBeLessThanOrEqual(256);
     // Not more than needed: its side is brought down by about what the limit asks (bytes go with pixels: the root of the ratio), no further.
     expect(meta.width!).toBeGreaterThanOrEqual(Math.floor(256 * Math.sqrt(max / big.length) * 0.9));
+  });
+
+  it("fitInput (psm B1, B6): EVERY picture goes through sharp — upright from its orientation tag and without metadata, whether or not it needed scaling", async () => {
+    const types = new Set(["image/png", "image/jpeg", "image/webp"]);
+    // 160 × 80 stored sideways (orientation 6), a GPS block in its EXIF: upright it is 80 × 160.
+    const phone = await noisyPhone(160, 80);
+    expect(phone.includes(GPS_MARK, 0, "latin1")).toBe(true);
+    for (const maxBytes of [phone.length * 10, Math.floor(phone.length / 2)]) {
+      const fitted = await fitInput({ bytes: phone, mime: "image/jpeg" }, { maxBytes, mimes: types });
+      expect(fitted.bytes.length).toBeLessThanOrEqual(maxBytes);
+      expect(fitted.bytes.includes(GPS_MARK, 0, "latin1")).toBe(false);
+      const meta = await sharp(fitted.bytes).metadata();
+      expect(meta.exif).toBeUndefined();
+      expect(meta.orientation ?? 1).toBe(1);
+      // Its shape upright, kept: twice as tall as wide (scaled or not).
+      expect(Math.abs(meta.height! - 2 * meta.width!)).toBeLessThanOrEqual(1);
+      if (maxBytes > phone.length) expect([meta.width, meta.height]).toEqual([80, 160]);
+      else expect(meta.width!).toBeLessThan(80);
+    }
+  });
+
+  it("decodes (psm B1): what the tool asks before anything is reserved — a picture sharp reads whole is one, a damaged one is not", async () => {
+    expect(await decodes(await jpegWithGps(40, 20))).toBe(true);
+    expect(await decodes(Buffer.alloc(8192, 7))).toBe(false);
+    // A PNG whose header is whole and whose pixels are not.
+    const png = await plainPng(64, 64);
+    expect(await decodes(png.subarray(0, Math.floor(png.length / 2)))).toBe(false);
   });
 
   it("fitInput: a type the engine does not take (a GIF) goes as a still PNG of the same size", async () => {
@@ -146,8 +196,8 @@ describe("a picture larger than the engine accepts is scaled down before it is s
     const body = calls[0]!.init.body as string;
     expect(Buffer.byteLength(body)).toBeLessThanOrEqual(big.length);
     const parts = JSON.parse(body).contents[0].parts as Array<{ inlineData?: { mimeType: string; data: string } }>;
-    // The small one went as it was; the large one smaller, still a picture.
-    expect(parts[2]!.inlineData!.data).toBe(small.toString("base64"));
+    // The small one went at its own size; the large one smaller, still a picture.
+    expect(await same(Buffer.from(parts[2]!.inlineData!.data, "base64"), small)).toBe(true);
     const sent = Buffer.from(parts[1]!.inlineData!.data, "base64");
     expect(sent.length).toBeLessThan(big.length);
     expect((await sharp(sent).metadata()).width).toBeLessThanOrEqual(256);
@@ -184,10 +234,25 @@ describe("OpenAI: the request with pictures", () => {
     expect([form.get("model"), form.get("prompt"), form.get("size"), form.get("quality"), form.get("n")]).toEqual(["gpt-image-2.6-sunburst", PROMPT, "1024x1024", "low", "1"]);
     const files = form.getAll("image[]") as File[];
     expect(files.map((f) => [f.type, f.name])).toEqual([["image/png", "image-1.png"], ["image/webp", "image-2.webp"]]);
-    expect(Buffer.from(await files[0]!.arrayBuffer()).equals(a)).toBe(true);
-    expect(Buffer.from(await files[1]!.arrayBuffer()).equals(b)).toBe(true);
+    expect(await same(Buffer.from(await files[0]!.arrayBuffer()), a)).toBe(true);
+    expect(await same(Buffer.from(await files[1]!.arrayBuffer()), b)).toBe(true);
     expect(lines[0]).toMatchObject({ metric: "image_request", outcome: "made", inputs: 2 });
     expect(JSON.stringify(lines)).not.toMatch(/zq7/);
+  });
+
+  it("psm B1, B6: a phone photo well under every limit leaves neither adapter with its GPS, and leaves upright", async () => {
+    const phone = await jpegWithGps(40, 20);
+    const one = [{ bytes: phone, mime: "image/jpeg" }];
+    const o = openai(() => b64());
+    await o.engine.generate(PROMPT, { timeoutMs: 5000, signal: new AbortController().signal, safetyId: "abc123", inputs: one });
+    const file = Buffer.from(await ((o.calls[0]!.init.body as FormData).get("image[]") as File).arrayBuffer());
+    expect(file.includes(GPS_MARK, 0, "latin1")).toBe(false);
+    expect(await sharp(file).metadata()).toMatchObject({ width: 20, height: 40 });
+    const g = gemini(() => made());
+    await g.draw(one);
+    const sent = Buffer.from(JSON.parse(g.calls[0]!.init.body as string).contents[0].parts[1].inlineData.data, "base64");
+    expect(sent.includes(GPS_MARK, 0, "latin1")).toBe(false);
+    expect(await sharp(sent).metadata()).toMatchObject({ width: 20, height: 40 });
   });
 
   it("a picture over what the vendor documents for one (50 MB; lowered here) is scaled down first; without pictures the request is the one it was", async () => {
