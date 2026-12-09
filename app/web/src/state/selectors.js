@@ -5,7 +5,7 @@ import { drawnText } from "../ui/drawnText.js";
 import { PROPOSAL_ONLY, withPictureLabel } from "../data/viewmodel.js";
 import { agentContactsOf, errandBanner, friendChatOf, iBlocked, incomingRequests, isObserved, socialEnds } from "./social.js";
 import { notFriendsText, READD_HINT } from "../data/friendCopy.js";
-import { shownName } from "../data/remarks.js";
+import { remarkOf } from "../data/remarks.js";
 import { QUESTION_ENDED } from "../data/errandCopy.js";
 
 export const entity = (state, id) => state.people[id] || state.agents[id] || null;
@@ -41,10 +41,15 @@ export function lookRevisionFor(state, agentId, said = 0) {
 
 export const nameOf = (state, id) => entity(state, id)?.name || "未知";
 /**
- * The name I am shown for `p` — a card or a row the service answered ({id, displayName, remark?}) — as this page knows it now: its entry's
- * `name` when the page holds it (it follows my 备注名 as it changes), else the answer's own (data/remarks.js `shownName`).
+ * The name I am shown for `p` — a card or a row the service answered ({id, displayName, remark?}), the freshest word on their own name:
+ * my 备注名 for them — as the page holds it when it holds them (it follows my changes, and my other devices'), else the answer's own —,
+ * else the answer's `displayName`. Never a held entry's own name over the answer's: a rename since the page last heard of them shows.
  */
-export const shownNameOf = (state, p) => (p ? entity(state, p.id)?.name || shownName(p) : "");
+export const shownNameOf = (state, p) => {
+  if (!p) return "";
+  const held = entity(state, p.id);
+  return (held ? remarkOf(held) : remarkOf(p)) ?? (p.displayName || held?.name || "");
+};
 // A message's sender (or a quote's) whom nobody has named here: they left before this client saw them.
 export const senderName = (state, id) => entity(state, id)?.name || "已退出的成员";
 export const TYPE_LABEL = { human: "私聊", agent: "私聊", group: "群聊", social: "Agent 对话" };
@@ -101,11 +106,29 @@ const knownByWire = (state) => (id) => entity(state, id === state.account?.id ? 
 
 /**
  * A message's words in the form they are drawn (ui/drawnText.js): the one function of the quote under a reply, the reply chip, the chat
- * list's line, the copied text and a whisper's hit. `msg`: `{text, mentions, from}` (a quote's own `from` is the sender too); a text
- * that is not a message (a hit, what a model found) has no `from` and sets `agentText: true` to be drawn as an Agent's is.
+ * list's line and a whisper's hit — what is drawn on MY screen, a mention by my 备注名 for them. `msg`: `{text, mentions, from}` (a quote's
+ * own `from` is the sender too); a text that is not a message (a hit, what a model found) has no `from` and sets `agentText: true` to be
+ * drawn as an Agent's is.
  */
 export const drawnTextOf = (state, msg) =>
   drawnText({ text: msg.text, mentions: msg.mentions, fromAgent: msg.agentText === true || (msg.from !== ME && isAgent(state, msg.from)), known: knownByWire(state) });
+
+/**
+ * A message's words as they leave my screen (复制: they may be pasted where others read them): `drawnTextOf`, but a mention by the name
+ * everyone else reads — their own (`displayName`), never my 备注名 for them.
+ */
+export const copiedTextOf = (state, msg) => {
+  const known = knownByWire(state);
+  return drawnText({
+    text: msg.text,
+    mentions: msg.mentions,
+    fromAgent: msg.agentText === true || (msg.from !== ME && isAgent(state, msg.from)),
+    known: (id) => {
+      const who = known(id);
+      return who ? { displayName: who.displayName, name: who.name } : null;
+    },
+  });
+};
 
 /** An album's label in a one-line preview: 「[3 张图片]」 (all pictures), 「[3 个文件]」 (none), 「[3 个附件]」 (both). */
 export function albumLabel(files) {

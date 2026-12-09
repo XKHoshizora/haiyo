@@ -1217,6 +1217,10 @@ html[data-kbd="3"] .composer { flex-shrink: 1; min-height: 0; overflow-y: auto; 
 .mention-card-handle { color: var(--ink-3); overflow-wrap: anywhere; }
 .mention-card .owner { font-size: 13px; }
 .mention .sr-only { user-select: none; }
+/* A mention drawn as my 备注名 (ui/MentionCard.jsx `MentionChip`): a selection skips the name drawn and takes their own instead, which is
+   drawn nowhere — copied or dragged text never carries a 备注名. */
+.mention .mention-shown { -webkit-user-select: none; user-select: none; }
+.mention .mention-copied { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .btn.send { height: 48px; min-width: 86px; font-size: 17px; border-radius: 12px; }
 .composer-hint { margin-top: 4px; font-size: 12px; color: var(--ink-2); }
 .emoji-picker, .mention-picker { position: absolute; z-index: 45; bottom: calc(100% + 8px); left: 0; background: var(--picker-bg); border: 1px solid var(--line-strong); box-shadow: var(--shadow-picker); border-radius: 14px; padding: 10px; }

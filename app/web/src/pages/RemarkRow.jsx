@@ -17,15 +17,18 @@ import { useAction } from "./useAction.js";
 export const remarkable = (state, id) => typeof id === "string" && id !== ME && id !== state.account?.id && !isMyAgent(state, id);
 
 /**
- * Mine for `id` and their own name, as this page knows them: from their entry when the page holds them (it follows every change, mine and
- * my other devices'), else from `profile` — the card or row the service answered (a search's, a share link's), with what I saved here since
- * (`useSavedProfile`).
+ * Mine for `id` and their own name, as this page knows them. Mine from their entry when the page holds them (it follows every change, mine
+ * and my other devices'), else from `profile` — the card or row the service answered (a search's, a share link's), with what I saved here
+ * since (`useSavedProfile`). Their own name from `profile` when there is one — the freshest word: a rename since the page last heard of
+ * them shows —, else from their entry.
  */
 function useNames(id, profile) {
   const { state } = useStore();
   const held = entity(state, id);
-  if (held) return { remark: remarkOf(held), own: held.displayName || held.name || "" };
-  return { remark: remarkOf(profile), own: profile?.displayName ?? "" };
+  return {
+    remark: held ? remarkOf(held) : remarkOf(profile),
+    own: profile?.displayName || held?.displayName || held?.name || "",
+  };
 }
 
 /**

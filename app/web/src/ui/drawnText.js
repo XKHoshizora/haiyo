@@ -1,5 +1,6 @@
 // A message's text in the form it is drawn, as plain text: the ONE function behind everything that shows or copies a message's words
-// outside its bubble (the quote under a reply, the reply chip over the composer, the chat list's line, the copied text).
+// outside its bubble (the quote under a reply, the reply chip over the composer, the chat list's line, the copied text — the copy with a
+// `known` that gives no 备注名: state/selectors.js `copiedTextOf`).
 import { mentionSegments } from "../data/mentions.js";
 import { shownName } from "../data/remarks.js";
 import { withoutBidiControls } from "./markdownRules.js";

@@ -6,12 +6,15 @@
 // else reads). The card has the row 「备注名」 and its one-field editor.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { remarkName } from "../src/auth/validation.js";
 import { applyRemark, applySocial, applySync, initial } from "../src/data/model.js";
 import { realNameLine, shownName } from "../src/data/remarks.js";
 import { toView } from "../src/data/viewmodel.js";
 import { matchesPerson } from "../src/state/social.js";
+import { copiedText, plainText } from "../src/pages/messageActions.js";
+import { HOLD_MS } from "../src/ui/BubbleMenu.jsx";
+import { parseCss, read, rulesFor } from "./css-rules.js";
 import { ANN, BO, D1, G1, ME_ID, PRINCIPALS, direct, emptySocial, group, principal, syncOf, wire } from "./fixtures.js";
 import { PEOPLE, button, click, dialog, flush, goChats, goContacts, inMain, installBrowser, openApp, push, rowNames, toastText } from "./harness.jsx";
 
@@ -247,5 +250,118 @@ describe("wherever a name is drawn", () => {
     await push(transport, { type: "remark", id: ANN, remark: null });
     await flush();
     expect(rowNames().sort()).toEqual(["周末小组", "小安"].sort());
+  });
+});
+
+describe("what leaves my screen never carries my 备注名", () => {
+  const sync = () =>
+    syncOf(
+      [group(G1, { lastSeq: 1, readSeq: 1 })],
+      [wire(G1, 1, BO, "@小安 你看", { mentions: [{ id: ANN, start: 0, length: 3 }] })],
+      annAs("阿安"),
+    );
+
+  it("复制 puts the message as everyone reads it on the clipboard — a mention by her own name — while the bubble, its quote chip and the chat list draw my 备注名", async () => {
+    await openApp({ sync });
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const preview = screen.getByText("周末小组", { selector: ".list-col .row-name" }).closest("button").querySelector(".row-preview").textContent;
+    expect(preview).toBe("阿波：@阿安 你看");
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    const bubble = document.querySelector('li[data-msg="m1"] .bubble');
+    expect(bubble.querySelector(".mention-shown").textContent).toBe("@阿安");
+    fireEvent.pointerDown(bubble, { pointerId: 1, pointerType: "touch", clientX: 5, clientY: 5, isPrimary: true });
+    await act(async () => vi.advanceTimersByTimeAsync(HOLD_MS));
+    fireEvent.click(screen.getByRole("menuitem", { name: "复制" }));
+    await flush();
+    expect(writeText).toHaveBeenCalledWith("@小安 你看");
+    // 回复's chip is drawn on my screen (what is sent is only the message's seq): my 备注名.
+    fireEvent.pointerDown(bubble, { pointerId: 1, pointerType: "touch", clientX: 5, clientY: 5, isPrimary: true });
+    await act(async () => vi.advanceTimersByTimeAsync(HOLD_MS));
+    fireEvent.click(screen.getByRole("menuitem", { name: "回复" }));
+    await flush();
+    expect(document.querySelector(".reply-chip").textContent).toContain("@阿安 你看");
+  });
+
+  it("the two texts of one message: drawn (mine) and copied (everyone's); without a 备注名 they are the same", () => {
+    const msg = { text: "@小安 你看", mentions: [{ id: ANN, start: 0, length: 3 }], from: BO };
+    const entry = (fields) => ({ id: ANN, kind: "person", handle: "@ann", ...fields });
+    const state = (ann) => ({ account: { id: ME_ID }, people: { [ANN]: ann }, agents: {} });
+    const remarked = state(entry({ name: "阿安", displayName: "小安", remark: "阿安" }));
+    expect([plainText(remarked, msg), copiedText(remarked, msg)]).toEqual(["@阿安 你看", "@小安 你看"]);
+    const plain = state(entry({ name: "小安", displayName: "小安" }));
+    expect([plainText(plain, msg), copiedText(plain, msg)]).toEqual(["@小安 你看", "@小安 你看"]);
+  });
+
+  it("a selection of the bubble (copied or dragged out) takes her own name: the 备注名 drawn is left out of it, her name drawn nowhere is taken instead", async () => {
+    await openApp({ sync });
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    const tag = document.querySelector('li[data-msg="m1"] .mention');
+    expect(tag.querySelector(".mention-shown").textContent).toBe("@阿安");
+    expect(tag.querySelector(".mention-copied").textContent).toBe("@小安");
+    expect(tag.querySelector(".sr-only").textContent).toBe("提到 阿安");
+    const rules = parseCss(read("src/styles.css"));
+    expect(rulesFor(rules, ".mention .mention-shown", null)[0].decl["user-select"]).toBe("none");
+    expect(rulesFor(rules, ".mention .mention-shown", null)[0].decl["-webkit-user-select"]).toBe("none");
+    const copied = rulesFor(rules, ".mention .mention-copied", null)[0].decl;
+    expect([copied.position, copied.clip, copied["user-select"]]).toEqual(["absolute", "rect(0 0 0 0)", undefined]);
+    // Without a 备注名 the tag is as it always was: one name, drawn and selected alike.
+    cleanup();
+    await openApp({ sync: () => syncOf([group(G1, { lastSeq: 1, readSeq: 1 })], [wire(G1, 1, BO, "@小安 你看", { mentions: [{ id: ANN, start: 0, length: 3 }] })]) });
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    const plain = document.querySelector('li[data-msg="m1"] .mention');
+    expect([plain.querySelector(".mention-shown"), plain.querySelector(".mention-copied")]).toEqual([null, null]);
+    expect(plain.querySelector('[aria-hidden="true"]').textContent).toBe("@小安");
+  });
+
+  it("the @ list never writes a 备注名 into the text: one held without its own name goes by its account name", async () => {
+    const { api } = await openApp({ sync: () => syncOf([group(G1)], [], [principal(ME_ID, "me_one", "Mei"), { id: ANN, handle: "ann", displayName: "", kind: "human", remark: "阿安" }, principal(BO, "bo", "阿波")]) });
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    const input = screen.getByLabelText("消息内容");
+    fireEvent.change(input, { target: { value: "@", selectionStart: 1, selectionEnd: 1 } });
+    fireEvent.click(screen.getAllByRole("option").find((o) => o.querySelector("strong").textContent === "阿安"));
+    await flush();
+    expect(input.value).toBe("@ann ");
+    fireEvent.keyDown(input, { key: "Enter" });
+    await flush();
+    expect(api.sendMessage.mock.calls.at(-1)?.[1]).toEqual({ clientTxn: "tx-1", text: "@ann", mentions: [{ id: ANN, start: 0, length: 4 }] });
+  });
+});
+
+describe("a card answered now shows the names it says now", () => {
+  const AGG = "00000000-0000-4000-8000-0000000000b4";
+  const held = (fields = {}) => ({ id: AGG, handle: "bo.cook", displayName: "厨师", kind: "agent", avatarVersion: 0, ownerId: BO, ...fields });
+  const answer = { id: AGG, handle: "bo.cook", displayName: "大厨", avatarVersion: 0, kind: "agent", ownerId: BO, ownerName: "波波", intro: "", field: "" };
+  const memberCard = async (principals) => {
+    const agentCard = vi.fn(async () => answer);
+    const conv = group(G1, { members: [...group(G1).members, { id: AGG, role: "speaker", isCreator: false }] });
+    await openApp({ sync: () => ({ ...syncOf([conv], [], principals), social: { enabled: true } }), api: { agentCard }, handlers: { agentContacts: () => ({ mine: [], waiting: [] }) } });
+    await click(screen.getByText("周末小组", { selector: ".list-col .row-name" }));
+    await click(button("会话资料"));
+    const row = [...document.querySelectorAll(".side-col .side-list li")].find((li) => li.querySelector(`[data-agent], .identity-line`)?.textContent.includes(principals.find((p) => p.id === AGG).remark ?? "厨师"));
+    await click(row.querySelector("button"));
+    expect(agentCard).toHaveBeenCalledWith(AGG);
+    return within([...document.querySelectorAll('[role="dialog"]')].at(-1));
+  };
+
+  it("renamed since the page last heard of them, nobody named by me: the Agent's and its owner's new names — the title, the card, 添加, 主人 and who reads the chat", async () => {
+    const top = await memberCard([...PRINCIPALS, held()]);
+    expect(top.getByRole("heading").textContent).toBe("大厨");
+    expect(top.getByText("大厨", { selector: "strong" })).toBeTruthy();
+    expect(top.getByRole("button", { name: "添加大厨" })).toBeTruthy();
+    expect(top.getByText("主人：波波")).toBeTruthy();
+    expect(top.getByTestId("social-disclosure").textContent).toContain("波波");
+    expect(top.queryByText(/^昵称：/)).toBeNull();
+    expect(top.getByRole("button", { name: /^备注名/ }).textContent).toBe("备注名未设置");
+  });
+
+  it("named by me: my 备注名 for each, with the Agent's new name under it", async () => {
+    const principals = [principal(ME_ID, "me_one", "Mei"), principal(ANN, "ann", "小安"), { ...principal(BO, "bo", "阿波"), remark: "老波" }, held({ remark: "做饭的" })];
+    const top = await memberCard(principals);
+    expect(top.getByRole("heading").textContent).toBe("做饭的");
+    expect(top.getByText("做饭的", { selector: "strong" })).toBeTruthy();
+    expect(top.getByText("昵称：大厨")).toBeTruthy();
+    expect(top.getByText("主人：老波")).toBeTruthy();
+    expect(top.getByRole("button", { name: /^备注名/ }).textContent).toBe("备注名做饭的");
   });
 });

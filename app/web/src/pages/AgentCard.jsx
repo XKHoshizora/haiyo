@@ -15,6 +15,7 @@ import { FriendOffer } from "./AgentFriends.jsx";
 import { daysLeft } from "./untilText.js";
 import { AgentLook } from "./LookPicture.jsx";
 import { RealNameLine, RemarkRow, useSavedProfile } from "./RemarkRow.jsx";
+import { remarkOf } from "../data/remarks.js";
 
 /**
  * An Agent's `external` as a card shows it (data/viewmodel.js `externalView`): the card answer's own (`external {product}`, its public
@@ -23,10 +24,10 @@ import { RealNameLine, RemarkRow, useSavedProfile } from "./RemarkRow.jsx";
 const externalOfCard = (state, agent) => externalOf(state, agent.id, agent.external);
 
 /**
- * An Agent's owner as I am shown them: their entry's name when the page holds them (my 备注名 for them, when I gave one), else the name the
- * card answer says; null when neither says one.
+ * An Agent's owner as I am shown them: my 备注名 for them (as the page holds them), else their own name as the card answer says it — the
+ * freshest word (a rename since the page last heard of them shows) —, else as the page holds it; null when nothing says one.
  */
-const ownerNameOf = (state, agent) => state.people[agent.ownerId]?.name || agent.ownerName || null;
+const ownerNameOf = (state, agent) => remarkOf(state.people[agent.ownerId]) ?? (agent.ownerName || state.people[agent.ownerId]?.name || null);
 
 /** What stops me from adding this Agent, or "" when I can (the service decides the rest and says so). */
 export function whyNotAgent(state, agent) {

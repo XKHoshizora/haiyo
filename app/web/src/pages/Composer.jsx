@@ -379,8 +379,11 @@ export function Composer({ conv, block, stageFiles: stageThrough = null, said = 
   const chooseMention = id => {
     if (disabled || !mention || full) return;
     // The text says their own name, never my 备注名 for them: the text is what everyone else reads (and an Agent, and the search). Who it
-    // means is the tag's id; my own copy draws it as my 备注名 once it is sent (ui/MentionText.jsx).
-    const name = entity(state, id)?.displayName || nameOf(state, id);
+    // means is the tag's id; my own copy draws it as my 备注名 once it is sent (ui/MentionText.jsx). One held without its own name: by its
+    // account name (never `name`, which may be my 备注名); one with neither is not picked.
+    const who = entity(state, id);
+    const name = who?.displayName || String(who?.handle ?? "").replace(/^@/, "");
+    if (!name) return;
     picking.current = { id, start: mention.start, length: name.length + 1, text: `@${name}` };
     replace(`@${name} `, mention);
   };

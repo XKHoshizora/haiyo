@@ -28,7 +28,8 @@ export function MentionTag({ text, id }) {
       </span>
     );
   }
-  return <MentionChip id={id} spoken={`提到 ${known.name}`} shown={`@${shownName(known)}`} agent={isAgent(state, id)} />;
+  // (A selection of it — copied or dragged out — carries their own name, what everyone else reads: never my 备注名.)
+  return <MentionChip id={id} spoken={`提到 ${known.name}`} shown={`@${shownName(known)}`} copied={`@${known.displayName || known.name}`} agent={isAgent(state, id)} />;
 }
 
 /**
