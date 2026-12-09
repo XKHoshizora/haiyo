@@ -51,27 +51,20 @@ export async function handleByRemark(q: Queryable, ownerId: string, remark: stri
 const SAID_IN_LATEST = 20;
 
 /**
- * Slice 2: of the names `ownerId` gave people and Agents, those that occur in what `ownerId` wrote lately in `conversationId` (their
- * own conversation with their Agent), up to message `upTo` — each with whom it means: the real name and the handle as everyone is shown
- * it. Only the ones that occur: a reply is told whom a word of its owner's means, never the owner's whole list. Ordered by the 备注名
- * (bytes: the same on every machine). Empty before migration 123.
+ * Slice 2, SQL: a jsonb array — of the names owner `$1` gave people and Agents, those that occur in what `$1` wrote lately in conversation
+ * `$2` (their own conversation with their Agent), up to message `$3` — each `{remark, name, handle}`: whom it means, by the real name and
+ * the handle as everyone is shown it. Only the ones that occur: a reply is told whom a word of its owner's means, never the owner's whole
+ * list. Ordered by the 备注名 (bytes: the same on every machine). A COLUMN of the statement that already reads the owner's name
+ * (agents/port-impl.ts `begin`): an ordinary reply makes no statement more for it (tests/errands-b-quiet.test.ts). Names a table of
+ * migration 123: only where `remarksThere` was true (the port's `remarksOn`, asked once when the app is ready).
  */
-export async function remarksSaid(q: Queryable, ownerId: string, conversationId: string, upTo: number): Promise<Array<{ remark: string; name: string; handle: string }>> {
-  if (!(await remarksThere(q))) return [];
-  const { rows } = await q.query<{ remark: string; name: string; handle: string }>(
-    `with said as (
-       select m.body ->> 'text' as text from messages m
-        where m.conversation_id = $2 and m.sender_id = $1 and m.kind = 'text' and m.seq <= $3
-        order by m.seq desc limit ${SAID_IN_LATEST}
-     )
-     select cr.remark, p.display_name as name, ${handleOf("p")} as handle
-       from contact_remarks cr join principals p on p.id = cr.target_id
-      where cr.owner_id = $1 and exists (select 1 from said s where position(cr.remark in s.text) > 0)
-      order by cr.remark collate "C", p.id`,
-    [ownerId, conversationId, upTo],
-  );
-  return rows;
-}
+export const REMARKS_SAID = `(select coalesce(jsonb_agg(jsonb_build_object('remark', cr.remark, 'name', rp.display_name, 'handle', ${handleOf("rp")}) order by cr.remark collate "C", rp.id), '[]'::jsonb)
+       from contact_remarks cr join principals rp on rp.id = cr.target_id
+      where cr.owner_id = $1
+        and exists (select 1 from (select sm.body ->> 'text' as text from messages sm
+                                    where sm.conversation_id = $2::uuid and sm.sender_id = $1 and sm.kind = 'text' and sm.seq <= $3::bigint
+                                    order by sm.seq desc limit ${SAID_IN_LATEST}) said
+                     where position(cr.remark in said.text) > 0))`;
 
 /** SQL: the 备注名 `viewer` (a SQL expression: an id with its cast) gave principal `p` (a `principals` alias), or null. */
 export const remarkSql = (p: string, viewer: string): string =>

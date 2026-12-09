@@ -99,7 +99,7 @@ import {
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
 import { TEST_TURN, remarksPassage } from "./runtime/prompt.ts";
-import { remarksSaid } from "../principals/remarks.ts";
+import { REMARKS_SAID } from "../principals/remarks.ts";
 import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, lookPassage, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
@@ -1472,6 +1472,11 @@ export class DbAgentPort implements AgentPort {
    */
   private readonly flags = new Map<string, RunFlags>();
   /**
+   * 备注名, slice 2: whether `contact_remarks` is there (principals/remarks.ts `remarksThere`), asked ONCE when the app is ready
+   * (app.ts) — so that no reply asks. False until then, and on a schema before migration 123: a reply is then told no 备注名.
+   */
+  remarksOn = false;
+  /**
    * (S1 fix round 2, I3) This port's identity as a PREPARER of external runs (`agent_runs.prepared_by`), when its caller names none: a run
    * it admitted is its own to serve, retry or end; another port's is `taken`.
    */
@@ -2182,7 +2187,16 @@ export class DbAgentPort implements AgentPort {
       // What its assignment covers: its last call. Nothing after it is shown, nor reached by its tools — a call meanwhile waits for
       // a reply of its own (a greeting's and a told reply's too: they answer no call).
       const covers = Number(state.covers_seq ?? 0);
-      const owner = await t.query<{ display_name: string }>("select display_name from principals where id = $1", [agent.ownerId]);
+      // 备注名, slice 2: in the Agent's own conversation the same statement also reads whom the names its owner gave people mean, for
+      // the ones its owner's latest messages hold (`REMARKS_SAID`) — a column, never a statement more; elsewhere, and on a schema
+      // without the table (`remarksOn`), the statement is what it was.
+      const owner =
+        this.remarksOn && place === "own"
+          ? await t.query<{ display_name: string; remarked: Array<{ remark: string; name: string; handle: string }> }>(
+              `select display_name, ${REMARKS_SAID} as remarked from principals where id = $1`,
+              [agent.ownerId, run.conversationId, covers],
+            )
+          : await t.query<{ display_name: string; remarked?: undefined }>("select display_name from principals where id = $1", [agent.ownerId]);
       const displayName = owner.rows[0]!.display_name;
       // What its Agent may be shown of its memory here (`notesFor`'s rules), read once with the rest, under the same locks.
       // An onboarding run (its own conversation, no persona yet) is shown none (`systemPrompt`), so none is read.
@@ -2250,7 +2264,7 @@ export class DbAgentPort implements AgentPort {
       const look = lookHere(state, place, told !== null, socialScene?.other.kind ?? null) ? lookPassage(state.look ?? null) : "";
       // 备注名, slice 2: in the Agent's own conversation with its owner — an ordinary reply there, never an errand's run (those returned
       // above) — whom the names its owner gave people mean, for the ones its owner's latest messages hold; last in its system text.
-      const remarked = place === "own" ? remarksPassage(await remarksSaid(t, agent.ownerId, run.conversationId, covers)) : "";
+      const remarked = remarksPassage(owner.rows[0]!.remarked ?? []);
       const system =
         (offered: boolean) =>
         (mark: string, speakers: readonly Speaker[]): SystemText => {

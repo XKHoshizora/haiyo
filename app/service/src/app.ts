@@ -43,6 +43,7 @@ import { runReview } from "./memory/pipeline.ts";
 import { setModelEntryMax } from "./memory/clean.ts";
 import { createReviewer, realTimer, type Reviewer, type SetTimer } from "./memory/reviewer.ts";
 import { createAgentPort, recoverRuns, startStaleRunSweep, sweepStaleRuns, type DbAgentPort } from "./agents/port-impl.ts";
+import { remarksThere } from "./principals/remarks.ts";
 import { createElsewhere } from "./agents/tools/elsewhere.ts";
 import { createToolbox } from "./agents/tools/index.ts";
 import { deepseekEngine, exaEngine, type WebEngine } from "./agents/tools/web/engine.ts";
@@ -1107,6 +1108,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     await deps.errands.idle();
   });
   let staleTimer: { stop(): Promise<void> } | undefined;
+  // 备注名, slice 2: whether the table is there, asked once (agents/port-impl.ts `remarksOn`).
+  app.addHook("onReady", async () => void (agentPort.remarksOn = await remarksThere(db)));
   app.addHook("onReady", async () => {
     // (Errands milestone 2, S0b: recovery queues under the same `built` as the port and the sweep — the constants.)
     // Pictures in chat (design 2026-12-07 §5, §10): the picture ledger is read while `IMAGES.enabled` — and by a start that finds
