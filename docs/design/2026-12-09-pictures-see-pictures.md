@@ -108,3 +108,19 @@ Group:
 - G5 the owner quotes a member's landscape and sends a selfie, "把我放到这个风景里" → those two.
 
 A scenario that fails changes the tool's description (situations, not rules) and is run again; the feature is not called done before all pass.
+
+## When several pictures come in one message: one look before drawing (measured, 2026-12-09)
+
+Scenario P3 (two pictures, 「把这张改成黑白」) must end in a question, not a guess. On the chat model the acceptance site uses
+(`gpt-6-luna`), words in the tool's description do not get there: `scripts/dev/bench/picture-ask.mjs`, ten samples a wording — the
+shipped wording 0 of 10 asked, five other wordings 0–3, a required "how do you know which" field 0–3. (The model before it,
+`gpt-5.6-luna`, asked 10 of 10 with the shipped wording.) The highest reasoning level got 8 of 10, at a price every reply would pay.
+
+What works is structural and small: when the owner's message carries more than one picture and the reply calls `generate_image`
+with pictures, the tool turns the reply's FIRST call back once — nothing drawn, nothing charged — and asks it to find the owner's
+words that tell which picture; found, the same call again draws; not found, the Agent asks, in its own words. Thirty samples a case:
+P3 asked 28 of 30; 「第二张的裙子换到第一张的人身上」 drew 30 of 30; 「把第一张改成黑白」 drew 29 of 30. The wording of the
+turn-back matters (a blunter one made the model ask even when the owner had said which), so it is changed only with the bench.
+
+It costs one extra model step, and only for a message with several pictures that asks for a drawing. One picture, a quoted picture,
+no picture, a redraw: untouched.

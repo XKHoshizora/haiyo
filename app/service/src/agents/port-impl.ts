@@ -720,6 +720,8 @@ interface RunFlags {
   picture?: { recordId: string; attachment: AttachmentRef };
   /** Pictures in chat: what the owner alone is shown, with the reply, of a picture that was not made (tools/image.ts `PictureNote`). */
   pictureNote?: PictureNote;
+  /** What this reply's picture tool has already done once (tools/image.ts `DrawScope.once`). */
+  pictureOnce?: Set<string>;
   /**
    * Pictures in chat (H-A): how many `generate_image` calls of the reply are running in this process now — one the worker abandoned
    * included, until it settles. Absent: none ever ran.
@@ -4145,6 +4147,12 @@ export class DbAgentPort implements AgentPort {
           if (flags.picture === undefined) flags.pictureNote = note;
         },
         noted: () => flags.pictureNote,
+        once: (key) => {
+          const seen = (flags.pictureOnce ??= new Set<string>());
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        },
         // (Another call of this reply than this one, still running: this one is counted from before it runs.)
         drawing: () => (flags.drawing ?? 0) > 1,
         // (How far the vendor says it is, when it says: on the drawing's live signal only — never written.)

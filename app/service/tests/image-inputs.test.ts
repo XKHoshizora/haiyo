@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_AGAIN_NO_EDIT, IMAGE_AGAIN_WORDS, IMAGE_MADE, imageAgainList, imageUnreadable, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
+import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_AGAIN_NO_EDIT, IMAGE_AGAIN_WORDS, IMAGE_LOOK_AGAIN, IMAGE_MADE, imageAgainList, imageUnreadable, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -43,7 +43,7 @@ const editEngine: ImageEngine = {
 };
 const gateway = scriptedGateway();
 const lines: string[] = [];
-const { app, db } = useApp({ env: ENV, models: gateway, agentWorker: false, tools: true, imageEngine: engine, imageEditEngine: editEngine, logStream: { write: (line) => void lines.push(line) } });
+const { app, db } = useApp({ env: { ...ENV, ATTACHMENTS_PER_MESSAGE: "10" }, models: gateway, agentWorker: false, tools: true, imageEngine: engine, imageEditEngine: editEngine, logStream: { write: (line) => void lines.push(line) } });
 
 afterEach(() => {
   expect(gateway.pending()).toBe(0);
@@ -182,6 +182,34 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     expect(await records(w.conv)).toMatchObject([{ state: "captured", model: "gemini-nano-banana-3" }]);
     // Nothing of the prompt or a picture's name is logged.
     expect(lines.join("\n")).not.toMatch(/圈出来|person|rack/);
+  });
+
+  it("several pictures in the owner's own message: the reply's first call is turned back once, unpaid, to check which is meant — the same call again draws; a reply that asks instead draws nothing", async () => {
+    const upload = async (w: { owner: Actor; conv: string }, filename: string, colour: string) => {
+      const up = await app.inject({ method: "POST", url: `/api/conversations/${w.conv}/attachments`, headers: { cookie: w.owner.cookie, "content-type": MULTIPART }, payload: multipart([{ name: "file", filename, type: "image/png", data: await plainPng(40, 40, colour) }]) });
+      expect(up.statusCode).toBe(201);
+      return up.json().id as string;
+    };
+    const album = async (x: { owner: Actor; conv: string }, text: string) =>
+      expect((await api(app, x.owner, "POST", `/api/conversations/${x.conv}/albums`, { text, clientTxn: `ii${++txn}`, attachmentIds: [await upload(x, "a.png", "#aa0000"), await upload(x, "b.png", "#0000aa")] })).status).toBe(201);
+    // Said which: turned back once, then the same call draws — one picture, one charge.
+    const w = await owned("ii_look");
+    await album(w, "把第一张改成黑白");
+    const input = { prompt: "把这张改成黑白", images: ["f1"] };
+    gateway.callTools([{ name: GENERATE_IMAGE, input }]).callTools([{ name: GENERATE_IMAGE, input }]).reply("好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    const outputs = (gateway.calls.at(-1)!.steps ?? []).flatMap((st) => st.results.map((r) => r.output as Record<string, string>));
+    expect(outputs.filter((o) => o.note === IMAGE_LOOK_AGAIN)).toHaveLength(1);
+    expect(outputs.map((o) => o.note)).toEqual([IMAGE_LOOK_AGAIN, IMAGE_MADE]);
+    expect(edits.calls).toHaveLength(1);
+    expect(await records(w.conv)).toMatchObject([{ state: "captured" }]);
+    // Did not say which: turned back, the Agent asks — nothing drawn, no record, nothing charged.
+    const v = await owned("ii_look_ask");
+    await album(v, "把这张改成黑白");
+    gateway.callTools([{ name: GENERATE_IMAGE, input }]).reply("你说的是哪一张？");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(edits.calls).toHaveLength(1);
+    expect(await records(v.conv)).toEqual([]);
   });
 
   it("the other order is the other order; a number written as a token (〔f2〕) is the same number", async () => {

@@ -133,6 +133,14 @@ export const IMAGE_AGAIN_WORDS = "上次这张是只按文字画的，重新生�
  */
 export const imageAgainList = (numbers: readonly string[]): string =>
   `上次这张是照着这几张图画的，按顺序是：${numbers.join("、")}。重新生成要把它们按这个顺序写进 images，并在 prompt 里按这个顺序说清每张怎么用，再试一次。这次没有画，也没有扣点数。`;
+/**
+ * What the FIRST call of a reply is told when the owner's message it answers carries several pictures and the call lists pictures: nothing
+ * drawn, nothing charged — find the owner's words that tell which picture; call again as it was when they are there, ask the owner when
+ * they are not. Measured (scripts/dev/bench/picture-ask.mjs, 30 samples a case): on a model that draws at once whatever the description
+ * says (0 of 10 asked), this made 28 of 30 ask for 「把这张改成黑白」 with two pictures, and 59 of 60 still draw when the words told which.
+ * Worded as a routine check: a blunter one made the model ask even when the owner had said.
+ */
+export const IMAGE_LOOK_AGAIN = "还没有画，也没有扣点数。这是带多张图的消息的例行核对。请找出主人原话里能分清用哪张图的那几个字（比如「第一张」「第二张的裙子」「两张」）：找得到，就用同样的参数再调用一次，这是正常流程，不用问主人；原话里只有「这张」「这个」这类指不出是哪张的说法，就问主人是哪张。";
 export const IMAGE_PROMPT_LONG = `描述太长了（最多 ${PROMPT_MAX} 个字），写短一些再试。`;
 
 /**
@@ -180,6 +188,11 @@ export interface DrawScope {
    * this run be answered "still being drawn" (H6) — never when the call that opened it threw (H-A). Absent: none is.
    */
   drawing?(): boolean;
+  /**
+   * True the first time this reply asks for `key`, false after (the run's own memory): what lets a check be made once a reply
+   * (`IMAGE_LOOK_AGAIN`). Absent: no such check is made.
+   */
+  once?(key: string): boolean;
   /** How far the vendor says the picture is (0..1, rising, never 1), for the page's live drawing signal (port-impl.ts `activity`). */
   progress?(progress: number): void;
 }
@@ -332,6 +345,12 @@ async function numbersAgain(deps: { db: Db; blobs: BlobStore }, scope: Scope, be
   return numbers;
 }
 
+/** How many pictures the message at `seq` of the conversation carries (`attachments.inline`: how the service tells a picture). */
+async function sentPictures(db: Pick<Db, "query">, conversationId: string, seq: number): Promise<number> {
+  const { rows } = await db.query<{ n: string }>("select count(*)::text as n from attachments a join messages m on m.id = a.message_id where m.conversation_id = $1 and m.seq = $2 and a.inline", [conversationId, seq]);
+  return Number(rows[0]?.n ?? 0);
+}
+
 /**
  * One call of `generate_image` for `scope`'s reply. Never rejects for a call it cannot answer (`{ error }`, or `{ note }` for a picture
  * an earlier reply already carried); a failure of the database rejects (the worker answers the model with its own error).
@@ -370,6 +389,13 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
       const numbers = await numbersAgain({ db: deps.db, blobs: p.blobs }, scope, before, signal);
       return error(numbers === null ? IMAGE_AGAIN_GONE : imageAgainList(numbers));
     }
+  }
+  // Several pictures came with the owner's message and the call draws from pictures: its first call is turned back once, unpaid, to
+  // find the owner's words that tell which (`IMAGE_LOOK_AGAIN`) — a model that would guess asks instead. Never for a redraw (its
+  // pictures are its record's), nor twice in a reply.
+  if (!again && list.length > 0 && draw.once !== undefined && (await sentPictures(deps.db, scope.conversationId, draw.triggerSeq)) > 1 && draw.once("look-again")) {
+    p.log.info({ metric: "image_look_again" }, "pictures: a call for a message with several pictures was turned back once to check which is meant");
+    return { output: { note: IMAGE_LOOK_AGAIN } };
   }
   // The pictures the call is about, checked and read before anything is reserved: one that cannot be used ends the call here.
   const pictures = list.length === 0 ? { inputs: [] } : await picked({ db: deps.db, blobs: p.blobs }, scope, list, signal);
