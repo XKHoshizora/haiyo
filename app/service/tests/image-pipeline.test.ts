@@ -4,9 +4,11 @@ import { siteDay } from "../src/accounts/store.ts";
 import { lockAgent } from "../src/agents/store.ts";
 import { RunNotRunning } from "../src/agents/runtime/port.ts";
 import type { BlobStore } from "../src/attachments/blob.ts";
+import { sweepPendingBlobs } from "../src/attachments/pending.ts";
 import { createBreaker } from "../src/images/breaker.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
-import { drawPicture, picturesOf, PICTURE_NAME, type DrawRequest, type Pictures } from "../src/images/pipeline.ts";
+import { SHUTDOWN_GRACE_MS } from "../src/agents/runtime/worker.ts";
+import { drawPicture, picturesOf, PICTURE_NAME, STORE_AFTER_ABORT_MS, type DrawRequest, type Pictures } from "../src/images/pipeline.ts";
 import { capture, recordFor } from "../src/images/records.ts";
 import { insertMessage, type MessageBody } from "../src/messages/model.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -321,6 +323,114 @@ describe("no picture: the record is closed, the reservation released, nothing le
       expect(await pending()).toBe(0);
       expect(out).toEqual({ kind: "made", recordId: record!.id, attachment: { id: rows[0].id, name: PICTURE_NAME, size: rows[0].size, inline: true, mime: "image/webp" } });
     }
+  });
+});
+
+describe("a blob store that does not answer holds the call no longer than its own deadline or the reply's abort (H1)", () => {
+  /** A store whose writes never answer and ignore what they are handed (a half-open connection): the signal each write was given. */
+  function stalled(): { blobs: BlobStore; signals: AbortSignal[] } {
+    const signals: AbortSignal[] = [];
+    const blobs: BlobStore = {
+      put: (_key, _body, call) => {
+        if (call?.signal) signals.push(call.signal);
+        return new Promise(() => {});
+      },
+      get: app.deps.blobs.get.bind(app.deps.blobs),
+      delete: app.deps.blobs.delete.bind(app.deps.blobs),
+    };
+    return { blobs, signals };
+  }
+  /** A reply with `ms` left (and a margin of 500 ms for its final words): the tool's own deadline is `until`. */
+  const short = (p: Pictures): Pictures => ({ ...p, config: { ...p.config, images: { ...p.config.images, finalWordsMs: 500, minTimeMs: 1000 } } });
+
+  it("nobody aborts: at the tool's deadline the write is given up — the record `unknown`, nothing stored or charged, the writes' holds left to the sweep — and the deadline reached the store", async () => {
+    const w = await world("ip_stall_deadline");
+    const { blobs, signals } = stalled();
+    const { p, lines } = pictures(fakeEngine({ kind: "made", bytes: await plainPng(64, 64) }).engine);
+    const started = Date.now();
+    const out = await drawPicture({ ...short(p), blobs }, request(w, { until: Date.now() + 2500 }));
+    const took = Date.now() - started;
+    expect(out).toEqual({ kind: "not_made" });
+    expect(took).toBeGreaterThanOrEqual(2000);
+    expect(took).toBeLessThan(5000);
+    // The picture's write and its original's were each handed the step's signal, and both were cut by it.
+    expect(signals).toHaveLength(2);
+    expect(signals.every((s) => s.aborted)).toBe(true);
+    expect(await recordOf(w)).toMatchObject({ state: "unknown", attachmentId: null });
+    expect(await attachmentsOf(w)).toEqual([]);
+    expect((await db.query("select 1 from free_usage where owner_id = $1", [w.owner.id])).rowCount).toBe(0);
+    expect(lines.filter((l) => l.metric === "image_store_late")).toEqual([expect.objectContaining({ by: "deadline" })]);
+    // The write's outcome is not known (it may still land): nothing is deleted under it — the pending-blob sweep takes both keys.
+    expect(await pending()).toBe(2);
+    expect(await sweepPendingBlobs({ db, blobs: app.deps.blobs }, 0, { error: () => {} })).toBe(2);
+    expect(await pending()).toBe(0);
+    expect(JSON.stringify(lines)).not.toMatch(/zq7|橘猫/);
+  });
+
+  it("after the reply's abort (its owner's stop, the service closing) a write that does not answer is given STORE_AFTER_ABORT_MS more, then cut: `unknown`, nothing stored or charged", async () => {
+    const w = await world("ip_stall_abort");
+    const { blobs, signals } = stalled();
+    const stop = new AbortController();
+    const { p, lines } = pictures(fakeEngine({ kind: "made", bytes: await plainPng(64, 64) }).engine);
+    let abortedAt = 0;
+    const watched: BlobStore = { ...blobs, put: (key, body, call) => (setTimeout(() => ((abortedAt = Date.now()), stop.abort(new Error("agent tool interrupted: stop"))), 50), blobs.put(key, body, call)) };
+    const out = await drawPicture({ ...p, blobs: watched }, request(w, { signal: stop.signal }));
+    expect(out).toEqual({ kind: "not_made" });
+    const after = Date.now() - abortedAt;
+    expect(after).toBeGreaterThanOrEqual(STORE_AFTER_ABORT_MS - 50);
+    // Settled, its note included, inside the worker's wait for a call it abandoned.
+    expect(after).toBeLessThan(SHUTDOWN_GRACE_MS);
+    expect(signals.every((s) => s.aborted)).toBe(true);
+    expect(await recordOf(w)).toMatchObject({ state: "unknown", attachmentId: null });
+    expect(await attachmentsOf(w)).toEqual([]);
+    expect((await db.query("select 1 from free_usage where owner_id = $1", [w.owner.id])).rowCount).toBe(0);
+    expect(lines.filter((l) => l.metric === "image_store_late")).toEqual([expect.objectContaining({ by: "abort" })]);
+  });
+
+  it("an abort that lands while the picture's bytes are being written does not cut a store that answers within the bound: the picture is stored (IMG-2)", async () => {
+    const w = await world("ip_abort_in_write");
+    const stop = new AbortController();
+    const { p } = pictures(fakeEngine({ kind: "made", bytes: await plainPng(64, 64) }).engine);
+    const real = app.deps.blobs;
+    // The reply is aborted 50 ms into the picture's write, which answers 400 ms in, ignoring what it was handed.
+    const slow: BlobStore = {
+      put: async (key, body) => {
+        setTimeout(() => stop.abort(new Error("agent tool interrupted: stop")), 50);
+        await new Promise((r) => setTimeout(r, 400));
+        return real.put(key, body);
+      },
+      get: real.get.bind(real),
+      delete: real.delete.bind(real),
+    };
+    const out = await drawPicture({ ...p, blobs: slow }, request(w, { signal: stop.signal }));
+    expect(out.kind).toBe("made");
+    expect(await recordOf(w)).toMatchObject({ state: "stored" });
+    expect(await attachmentsOf(w)).toHaveLength(1);
+  });
+
+  it("an abort that lands while the picture is being re-encoded does not throw its bytes away: the picture is stored (IMG-2)", async () => {
+    const w = await world("ip_abort_in_reencode");
+    const stop = new AbortController();
+    const bytes = await jpegWithGps(3000, 1500);
+    // The abort is a macrotask queued as the vendor answers: it lands once the answer is taken, while the re-encode (off the thread) works.
+    const { p } = pictures(fakeEngine(() => (setTimeout(() => stop.abort(new Error("agent tool interrupted: stop")), 0), { kind: "made", bytes })).engine);
+    const out = await drawPicture(p, request(w, { signal: stop.signal }));
+    expect(stop.signal.aborted).toBe(true);
+    expect(out.kind).toBe("made");
+    expect(await recordOf(w)).toMatchObject({ state: "stored" });
+  });
+
+  it("an abort that lands once the picture's bytes are in the store, while its storing transaction runs, still stores it (a picture is a reply by itself)", async () => {
+    const w = await world("ip_abort_in_tx");
+    const stop = new AbortController();
+    const { p } = pictures(fakeEngine({ kind: "made", bytes: await plainPng(64, 64) }).engine);
+    const base = request(w, { signal: stop.signal });
+    let calls = 0;
+    // The second locked transaction is the store: the reply is aborted inside it.
+    const locked: DrawRequest["locked"] = (fn) => base.locked((t, state) => (++calls === 2 && stop.abort(new Error("agent tool interrupted: stop")), fn(t, state)));
+    const out = await drawPicture(p, { ...base, locked });
+    expect(out.kind).toBe("made");
+    expect(await recordOf(w)).toMatchObject({ state: "stored" });
   });
 });
 

@@ -339,6 +339,35 @@ describe("the original never costs the picture (any failure on its side: the pic
   });
 });
 
+describe("a reply aborted before its original is waited for (H2)", () => {
+  it("the picture stored after its reply's stop is answered at once: its original is not waited for, whatever its write does", async () => {
+    const w = await ownWorld("io_abort_first");
+    const vendor = await plainPng(96, 64, "#669933");
+    // The original's write never answers and ignores what it is handed; the picture's goes through.
+    const silent: BlobStore = {
+      ...app.deps.blobs,
+      put: (key, body, call) => (Buffer.isBuffer(body) && body.equals(vendor) ? new Promise(() => {}) : app.deps.blobs.put(key, body, call)),
+      get: app.deps.blobs.get.bind(app.deps.blobs),
+      delete: app.deps.blobs.delete.bind(app.deps.blobs),
+    };
+    const { p, lines } = pictures(vendor, silent);
+    const stop = new AbortController();
+    const base = request(w);
+    let calls = 0;
+    // The stop lands while the picture's storing transaction runs (the second locked one): the picture is stored, the reply aborted.
+    const locked: DrawRequest["locked"] = (fn) => base.locked((t, state) => (++calls === 2 && stop.abort(new Error("agent tool interrupted: stop")), fn(t, state)));
+    const started = Date.now();
+    const out = await Promise.race([drawPicture(p, { ...base, signal: stop.signal, locked }), new Promise<"held back">((r) => setTimeout(() => r("held back"), 3000))]);
+    if (out === "held back" || out.kind !== "made") throw new Error(`the stopped reply waited on its original: ${out === "held back" ? out : out.kind}`);
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(await recordFor(db, { agentId: w.agentId, conversationId: w.conv, triggerSeq: w.seq })).toMatchObject({ state: "stored", attachmentId: out.attachment.id });
+    expect((await rowOf(out.attachment.id))?.original_key).toBeNull();
+    expect(dropped(lines)).toEqual([expect.objectContaining({ step: "late" })]);
+    // Its write never answered: its hold is the pending-blob sweep's.
+    expect(await pending()).toBe(1);
+  });
+});
+
 describe("the wire and the download", () => {
   it("the owner's reply carries `original: {size, type}`; the download is byte-identical, an attachment with the type's extension, nosniff, no-store; HEAD the same without a body; ranges as the neighbouring route", async () => {
     const w = await ownWorld("io_wire");

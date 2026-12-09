@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { LoopGuard } from "../src/agents/runtime/loop.ts";
 import type { Activity, AgentPort, Delta, Estimated, FileCredit, Prepared, Reply, RunEnd, RunTicket, ToolOutcome, ToolRun, Usage } from "../src/agents/runtime/port.ts";
-import { createAgentWorker, type ToolLimits, type WorkerLog } from "../src/agents/runtime/worker.ts";
+import { createAgentWorker, SHUTDOWN_GRACE_MS, type ToolLimits, type WorkerLog } from "../src/agents/runtime/worker.ts";
 import { partText } from "../src/agents/runtime/context.ts";
 import { CONTEXT_HEADROOM, estimateTokens, holdTokens, TOOL_PREAMBLE_TOKENS, TOOL_TEXT_FACTOR, weight } from "../src/metering/tokens.ts";
 import type { ModelCall, ModelEvent, ModelGateway, ToolCall, ToolSpec } from "../src/models/gateway.ts";
@@ -1599,6 +1599,48 @@ describe("a picture call the reply abandoned is waited for before the reply ends
     expect(fake.posted).toHaveLength(1);
     expect(fake.finished.map((f) => f.end)).toEqual([{ status: "done" }]);
   });
+
+  it("a call that never settles, even abandoned (it ignores its abort), holds the reply's end no longer than SHUTDOWN_GRACE_MS (H1): the run ends as one whose picture was not made — the stopped reply posted for the owner's note (H-A)", async () => {
+    const log = recordingLog();
+    const fake = drawing(async (_call, _signal, f) => {
+      f.stop();
+      return new Promise<ToolOutcome>(() => {});
+    });
+    const started = Date.now();
+    await runOn(fake, draw(), { log });
+    const took = Date.now() - started;
+    expect(took).toBeGreaterThanOrEqual(SHUTDOWN_GRACE_MS - 50);
+    expect(took).toBeLessThan(SHUTDOWN_GRACE_MS + 3000);
+    expect(fake.order).toEqual(["ack", "tool", "post"]);
+    expect(fake.posted).toEqual([expect.objectContaining({ text: "", stopped: true })]);
+    expect(fake.finished.map((f) => f.end)).toEqual([{ status: "stopped" }]);
+    // One line, a metric and the tool's name: nothing of its input.
+    expect(log.lines.filter((l) => (l as { details: { metric?: string } }).details.metric === "tool_left_unsettled")).toEqual([
+      { level: "warn", details: { runId: "run-1", tool: "generate_image", metric: "tool_left_unsettled" }, msg: expect.any(String) },
+    ]);
+  }, 15_000);
+
+  it("a call left unsettled at the grace does not stop the calls behind it being asked: one that settled with a picture is still carried (H-D)", async () => {
+    let n = 0;
+    const failing = async (): Promise<"posted"> => Promise.reject(new Error("Connection terminated unexpectedly"));
+    const fake = drawing(
+      async () => {
+        // The first never settles; the second stores its picture after its timer abandoned it.
+        if (++n === 1) return new Promise<ToolOutcome>(() => {});
+        await new Promise((r) => setTimeout(r, 500));
+        return stored;
+      },
+      { post: failing },
+    );
+    const gateway = scriptedGateway()
+      .callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }])
+      .callTools([{ name: "generate_image", input: { prompt: "一只淋雨的橘猫" } }])
+      .reply("画好了。");
+    await runOn(fake, gateway, { runTimeoutMs: 300 });
+    // Carried: its failed post is ended as recovery ends a run, never finished `busy`.
+    expect(fake.releasedWith).toEqual([true]);
+    expect(fake.finished).toEqual([]);
+  }, 15_000);
 
   it("a reply that carries a picture and whose post FAILS is ended as recovery ends a run (`release`: the picture posted alone, charged once) — never finished `busy`, which discards it; one that carries none is finished `busy` as ever", async () => {
     const failing = async (): Promise<"posted"> => Promise.reject(new Error("Connection terminated unexpectedly"));

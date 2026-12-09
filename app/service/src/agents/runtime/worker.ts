@@ -214,6 +214,22 @@ class Meter {
   }
 }
 
+/** What `settledBefore` answers for a promise that had not settled in time. */
+const UNSETTLED: unique symbol = Symbol("unsettled");
+
+/** `promise`'s value if it settles before `at` (epoch ms), else `UNSETTLED` (it is not stopped). It never rejects: `promise` must not. */
+async function settledBefore<T>(promise: Promise<T>, at: number): Promise<T | typeof UNSETTLED> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<typeof UNSETTLED>((resolve) => {
+    timer = setTimeout(() => resolve(UNSETTLED), Math.max(0, at - Date.now()));
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** `promise`, or `signal`'s reason as soon as it aborts (a rejection of `promise` after that is nobody's). */
 function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   promise.catch(() => {});
@@ -827,10 +843,11 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
     };
     /**
      * Picture calls this reply abandoned (its owner's stop, its time, the call's own timer, the service closing: IMG-2), each settling
-     * by itself — its signal aborted, its vendor request cut at once — and each waited for before the reply ends, so that a picture
-     * whose storing step was already under way is carried by the reply (`carry`), never left to the run's end to discard.
+     * by itself — its signal aborted, its vendor request cut at once, a write of bytes in hand within half the grace — and each waited for before the reply ends (within
+     * SHUTDOWN_GRACE_MS, H1), so that a picture whose storing transaction was already under way is carried by the reply (`carry`), never
+     * left to the run's end to discard.
      */
-    const abandoned: Array<Promise<ToolOutcome | null>> = [];
+    const abandoned: Array<{ tool: string; settled: Promise<ToolOutcome | null> }> = [];
     /** What the tools that ran looked up, for the reply's message. */
     const looked = new LookedUp();
     /**
@@ -1000,7 +1017,7 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
               port.activity(run, kind);
             }
             const ran = await runTool(run, toolCall, shutdown, patient ? Math.min(deadline, ceiling) : deadline, kind === "image");
-            if (ran.abandoned) abandoned.push(ran.abandoned);
+            if (ran.abandoned) abandoned.push({ tool: toolCall.name, settled: ran.abandoned });
             if (ran.interrupted !== null) {
               cut = ran.interrupted;
               break;
@@ -1089,10 +1106,23 @@ export function createAgentWorker(opts: WorkerOptions): AgentWorker {
       final = next === "final" || guard.exhausted() || guard.mustEnd() || unusable || stepsTokens >= room || bounds.callsCap !== undefined;
     }
 
-    // The picture calls it abandoned, settled before anything of its end (no timer of their own: each one's signal is aborted, so its
-    // vendor request ends at once, and what is left is its storing step under the run's lock).
+    // The picture calls it abandoned, settled before anything of its end: each one's signal is aborted, so its vendor request ends at
+    // once and the write of bytes already in hand within half this grace (images/pipeline.ts STORE_AFTER_ABORT_MS: kept if the store
+    // answers by then, IMG-2), and what is left is its storing transaction under the run's lock — waited for no longer
+    // than SHUTDOWN_GRACE_MS in all (H1), the grace this worker gives any work it abandoned (its stop gives its runs as much). Neither
+    // the reply's remaining time nor the call's own timer can be that bound: at a timeout, or at the call's timer, neither has any left,
+    // and a picture a few milliseconds from stored would be left behind. One still running then is left: the run's end closes its record
+    // under the run's lock, so a storing step that comes later is refused and its file discarded — nothing is charged without the picture.
+    const settleBy = Date.now() + SHUTDOWN_GRACE_MS;
     for (const late of abandoned) {
-      const outcome = await late;
+      const outcome = await settledBefore(late.settled, settleBy);
+      if (outcome === UNSETTLED) {
+        log.warn({ runId: run.id, tool: late.tool, metric: "tool_left_unsettled" }, "agent run: a picture call it abandoned had not settled within the grace; the reply ends without it");
+        // (Its picture is not made — the run's end closes its record —: the reply carries the owner's note of it, H-A.)
+        carry({ output: null, carries: "note" });
+        // (The calls behind it are still asked: one that has settled answers at once, `settleBy` being shared — H-D.)
+        continue;
+      }
       if (outcome !== null) carry(outcome);
     }
     quiet();

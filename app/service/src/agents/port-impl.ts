@@ -7,7 +7,7 @@ import type { Config, Protocol } from "../config.ts";
 import type { ConversationEvents } from "../conversations/events.ts";
 import { currentMembership, lockConversation } from "../conversations/store.ts";
 import type { Db, Tx } from "../db.ts";
-import { AppError } from "../errors.ts";
+import { AppError, isBusy } from "../errors.ts";
 import { AccountDisabled, admitRun, classSql, HeldBack, olderMarkSql, raiseHold, type ChargeTo } from "../metering/admit.ts";
 import { runPartyDisabledSql } from "../principals/active.ts";
 import { placeOf, placeOfType, type Place } from "../social/place.ts";
@@ -720,6 +720,11 @@ interface RunFlags {
   picture?: { recordId: string; attachment: AttachmentRef };
   /** Pictures in chat: what the owner alone is shown, with the reply, of a picture that was not made (tools/image.ts `PictureNote`). */
   pictureNote?: PictureNote;
+  /**
+   * Pictures in chat (H-A): how many `generate_image` calls of the reply are running in this process now — one the worker abandoned
+   * included, until it settles. Absent: none ever ran.
+   */
+  drawing?: number;
   /**
    * Agent friends (step A §3.1): the run is a turn of a friend chat — the friendship and the revision it was made for (its row's, read
    * once at `begin`), held to at both admissions and at its post (social/friend-chat.ts `friendSpeaks`). Absent for every other run.
@@ -4139,15 +4144,20 @@ export class DbAgentPort implements AgentPort {
         note: (note) => {
           if (flags.picture === undefined) flags.pictureNote = note;
         },
+        noted: () => flags.pictureNote,
+        // (Another call of this reply than this one, still running: this one is counted from before it runs.)
+        drawing: () => (flags.drawing ?? 0) > 1,
         // (How far the vendor says it is, when it says: on the drawing's live signal only — never written.)
         progress: (value) => this.activity(run, "image", value),
       };
       const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, draw: drawScope };
+      flags.drawing = (flags.drawing ?? 0) + 1;
       // (Carried too, as `"note"`: the owner's note of a picture not made — a reply that then says nothing, or is stopped, still delivers
       // it to its owner; `postAsAgent` decides where it may go alone: their own conversation.)
-      return box.run(scope, call, signal).then((out) =>
-        flags.picture !== undefined ? { ...out, carries: true as const } : flags.pictureNote !== undefined ? { ...out, carries: "note" as const } : out,
-      );
+      return box
+        .run(scope, call, signal)
+        .finally(() => void (flags.drawing! -= 1))
+        .then((out) => (flags.picture !== undefined ? { ...out, carries: true as const } : flags.pictureNote !== undefined ? { ...out, carries: "note" as const } : out));
     }
     const { shown, ownerAsked, guard } = flags.tools;
     // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`) —
@@ -4729,7 +4739,10 @@ export class DbAgentPort implements AgentPort {
       // system text), replayed material only when it reached the model (`Reply.replayed`: not lowered, not the plain call).
       const { replayed, ...written } = said;
       const material = flags?.toldMaterial === true || (flags?.material === true && replayed !== false);
-      // (Pictures in chat: what the owner alone is shown of a picture that was not made goes with the reply, never with its acknowledgement.)
+      // (Pictures in chat: what the owner alone is shown of a picture that was not made goes with the reply, never with its acknowledgement.
+      // A picture call the worker left still running after its grace (H-A) has told nothing: the run's end closes its record, so the
+      // reply is posted as one whose picture was not made — the failed card, with 重新生成.)
+      if (as === "reply" && flags !== undefined && flags.picture === undefined && flags.pictureNote === undefined && (flags.drawing ?? 0) > 0) flags.pictureNote = { status: "not_made" };
       const noted = as === "reply" && flags?.pictureNote !== undefined && flags.picture === undefined ? { pictureNote: flags.pictureNote } : {};
       // (And which owner message it drew for: replies that are attempts at the same picture — the owner's 重新生成.)
       const drewFor = as === "reply" && flags?.tools?.draw && (flags.picture !== undefined || flags.pictureNote !== undefined) ? { pictureFor: flags.tools.draw.triggerSeq } : {};
@@ -5525,6 +5538,37 @@ async function endClampedRun(t: Tx, config: Config, runId: string, built: Built 
 }
 
 /**
+ * A lost run's stored picture posted alone (`post`: `postPictureAlone`), in a savepoint of recovery's transaction (H4): a failure of its
+ * own — a statement the database refuses, a check of the capture — is rolled back to before it (no message, nothing charged) and answered
+ * `"failed"`, so that the run still ends (`BUSY`, the picture discarded by `closeOfRun`): a failure that repeats would otherwise fail every
+ * recovery of the run for good, leaving it running with its holds. A database that is busy (`isBusy`) or gone fails the whole recovery,
+ * as before, for the next one (the stale-run sweep's, the next start's) to try again: the picture is posted then, once. A deadlock or a
+ * serialization failure (H-C) passes in a moment and is never rethrown — that would leave the run `running`, its holds standing, until
+ * the stale-run sweep —: the post is tried once more in place, after the rollback to the savepoint, and only then given up.
+ */
+async function pictureAloneOrNot(t: Tx, runId: string, log: Pick<FastifyBaseLogger, "warn">, post: () => Promise<StoredMessage | null>): Promise<StoredMessage | null | "failed"> {
+  for (let attempt = 1; ; attempt++) {
+    await t.query("savepoint picture_alone");
+    let posted: StoredMessage | null;
+    try {
+      posted = await post();
+    } catch (err) {
+      if (isBusy(err)) throw err;
+      // (A connection that is gone fails here too: the whole recovery fails, and the run is the next one's.)
+      await t.query("rollback to savepoint picture_alone");
+      await t.query("release savepoint picture_alone");
+      if (attempt === 1 && PASSING.has((err as { code?: unknown }).code as string)) continue;
+      log.warn({ runId, metric: "picture_alone_failed", failure: err instanceof Error ? err.name : typeof err }, "agent run: its stored picture could not be posted by recovery; the run ends without it (nothing charged)");
+      return "failed";
+    }
+    await t.query("release savepoint picture_alone");
+    return posted;
+  }
+}
+/** A deadlock (`40P01`) or a serialization failure (`40001`): a statement's failure that passes once it is tried again. */
+const PASSING = new Set(["40P01", "40001"]);
+
+/**
  * One run of `recoverRuns` (and of `sweepStaleRuns`, `releaseRun`): null when it was no longer running (or does not
  * exist), else what to tell its owner — the run as it ended and the reply queued for what waited behind it (or its automatic
  * retry), if any, both in the run's own conversation (a draft has no conversation: nothing) — and the notices deciding that reply
@@ -5565,13 +5609,20 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
         ).rows[0];
   // Pictures in chat (design 2026-12-07 §5, "Recovery resumes the record"): a run lost with its picture `stored` and no reply posted
   // posts the picture alone as its reply, captured in this transaction (`postPictureAlone`) — where the run's own post would still be
-  // allowed; where it would not (the Agent paused, deleted or removed, the run interrupted, its call no longer standing), and for
-  // every other record of the run still open, the record is closed and released (`closeOfRun`). Before the run is settled.
+  // allowed; where it would not (the Agent paused, deleted or removed, the run interrupted, its call no longer standing), where its post
+  // fails for a reason of its own (`pictureAloneOrNot`: the run then ends `busy`), and for every other record of the run still open, the
+  // record is closed and released (`closeOfRun`). Before the run is settled.
   let resumed: StoredMessage | null = null;
   let retire: string[] = [];
+  /** The picture's post alone failed for a reason of its own: the run ends `busy`, without it (H4). */
+  let lostPicture = false;
   if (pictures && reply !== null) {
     const stored = posted ? null : await storedOfRun(t, runId);
-    if (stored !== null) resumed = await postPictureAlone(t, reply.agent, reply.conversationId, { id: runId, interrupted: state.interrupted }, stored, config, clock);
+    if (stored !== null) {
+      const alone = await pictureAloneOrNot(t, runId, log, () => postPictureAlone(t, reply.agent, reply.conversationId, { id: runId, interrupted: state.interrupted }, stored, config, clock));
+      if (alone === "failed") lostPicture = true;
+      else resumed = alone;
+    }
     if (resumed !== null) posted = { stopped: false, seq: String(resumed.seq) };
     retire = await closeOfRun(t, runId);
   }
@@ -5584,7 +5635,9 @@ async function recoverRun(t: Tx, config: Config, runId: string, log: Pick<Fastif
       ? { status: "done" }
       : state.interrupted
         ? interruptionEnd(state)
-        : failedEnd("provider_unavailable", { kind: "lost", progress: state.progressed || progress });
+        : lostPicture
+          ? BUSY
+          : failedEnd("provider_unavailable", { kind: "lost", progress: state.progressed || progress });
   // A run settled already had its hold released with its record.
   const settled = (await t.query("select 1 from usage_records where run_id = $1", [runId])).rowCount !== 0;
   if (!settled) await settle(t, config, runId, null, NOTHING, end.status, new Date(), { forgiveAll: true, log });
