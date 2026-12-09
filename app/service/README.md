@@ -292,6 +292,8 @@ Replies, Automatic retry: `autoRetryDelaysMs` (the waits before each automatic r
 most 2, each 0–600 000; default `[20000, 120000]`; `[]` turns automatic retries off)),
 `HOST` (the address to listen on: an IPv4/IPv6 address or `localhost`, default `0.0.0.0`, every interface; `127.0.0.1` for local-only),
 `WEB_DIST` (optional: directory of the built web client to serve, see Deployment; unset serves none),
+`ADMIN_DIST` (optional, read only with `ADMIN_ORIGIN`: directory of the built admin app, served on the admin host only, see
+Back office; unset, or without `index.html`, serves none),
 the iOS app's four, all optional and set only in the deployment's environment: `APPLE_TEAM_ID` (the Team ID, 10 capitals
 and digits) and `APPLE_BUNDLE_ID` (the bundle id, e.g. `org.haiyo.app`) — both set, the universal-links file is served
 (Deployment, Universal links) and they are the push token's issuer and topic —, `APNS_KEY_ID` (the APNs key's Key ID, 10
@@ -383,8 +385,18 @@ part of the people's HTTP API below, and its routes are listed here, not there.
 exactly `ADMIN_ORIGIN`'s host answers `/api/admin/*` (with the operators' login under `/api/admin/auth/*`); `GET` / `HEAD
 /api/health` answers on any host (the image's HEALTHCHECK calls `127.0.0.1`); anything else — another host, Railway's
 `*.up.railway.app` alias, a route on the wrong host — is a 404 `not_found`. A write on the admin host needs `Origin`
-exactly `ADMIN_ORIGIN`; a missing one is refused there (403), unlike on the user host. CORS is off everywhere. The admin
-app's own files (`app/admin`, task A4) are not served yet: `src/admin/host.ts` names the seam.
+exactly `ADMIN_ORIGIN`; a missing one is refused there (403), unlike on the user host. CORS is off everywhere.
+
+**The admin app's files** (`app/admin`, task A4, `src/admin/files.ts`). With `ADMIN_DIST` naming its build (the image:
+`/app/admin`), the admin host serves it as the user host serves the web client: the files, `index.html` for any other
+extensionless `GET` / `HEAD` outside `/api/` and `/assets/`, a JSON 404 for a missing file; hashed bundles
+`public, max-age=31536000, immutable`, everything else `no-cache`. Its pages' Content-Security-Policy is stricter than the
+people's: `connect-src 'self'` alone, `worker-src 'none'`, `base-uri 'none'`, no inline script, `frame-ancestors 'none'`
+(`style-src` keeps `'unsafe-inline'`: Ant Design writes its styles at run time). It is one `GET /*` wildcard that the router
+matches only for exactly `ADMIN_ORIGIN`'s host and that is tagged `admin` for the host check, so nothing of `app/admin` is
+reachable on the user host and nothing of `app/web` on the admin host. `ADMIN_DIST` unset, or a directory without
+`index.html` (one start-up warning `admin_app_missing`; the service starts anyway): the admin host answers the API alone,
+pages 404. Without `ADMIN_ORIGIN`, `ADMIN_DIST` is not read.
 
 **The operators' login** (task A2, `src/admin/auth.ts`). A second Better Auth instance in the schema `operator_auth`
 (migration 091) on a pool of its own (`search_path=operator_auth`, 2 connections), with its own secret, base path

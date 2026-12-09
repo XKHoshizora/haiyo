@@ -24,16 +24,16 @@ const CSP = [
   "frame-ancestors 'none'",
 ].join("; ");
 
-/** Vite writes its bundles, and copies everything from `public/assets/`, into this directory. */
-const ASSETS_DIR = "assets";
+/** Vite writes its bundles, and copies everything from `public/assets/`, into this directory. (Also the admin app's: src/admin/files.ts.) */
+export const ASSETS_DIR = "assets";
 /**
  * What Vite 8 adds to a bundle's name: `-` and 8 base64url characters (`index-CdhHuwFq.js`). A hand-named
  * file can look the same (`brand-v2-notes.md`), so the 8 characters must also contain a capital letter,
  * which real names do not; the ~1.5% of hashes without one are merely revalidated (safe, never wrong).
  */
-const CONTENT_HASH = /-(?=[a-z0-9_-]{0,7}[A-Z])[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
+export const CONTENT_HASH = /-(?=[a-z0-9_-]{0,7}[A-Z])[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$/;
 /** A last path segment with an extension: a request for a file, never for a client page. */
-const HAS_EXTENSION = /\.[^./]+$/;
+export const HAS_EXTENSION = /\.[^./]+$/;
 
 function pageHeaders(appOrigin: string): Record<string, string> {
   const origin = new URL(appOrigin);
@@ -54,7 +54,7 @@ function pageHeaders(appOrigin: string): Record<string, string> {
  * and null for anything that could leave the root or reach a dotfile (`..`, a name starting with `.`, a
  * backslash, a NUL). Null and "no such file" are answered alike.
  */
-function segmentsOf(wildcard: string): string[] | null {
+export function segmentsOf(wildcard: string): string[] | null {
   const segments: string[] = [];
   for (const s of wildcard.split("/")) {
     if (s === "" || s === ".") continue;

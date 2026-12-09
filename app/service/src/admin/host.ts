@@ -9,15 +9,16 @@ import { notFound } from "../errors.ts";
  * browser sent it (lower-cased; never `X-Forwarded-Host`: Railway and Cloudflare pass the client's `Host` through):
  * - exactly `APP_ORIGIN`'s host: the people's routes only — the API, the people's auth mount, the WebSocket upgrade (`/api/ws`), the web
  *   client's files and its wildcard (src/web.ts), Apple's file — and the router's own 404 for anything unknown, as before;
- * - exactly `ADMIN_ORIGIN`'s host: the routes tagged `surface: "admin"` only (src/admin/routes.ts: `/api/admin/*` and the operators' mount);
+ * - exactly `ADMIN_ORIGIN`'s host: the routes tagged `surface: "admin"` only (src/admin/routes.ts: `/api/admin/*` and the operators' mount;
+ *   src/admin/files.ts: the admin app's files and its wildcard);
  * - `GET` / `HEAD /api/health` on any host (the image's HEALTHCHECK calls 127.0.0.1);
  * - anything else — another host (Railway's `*.up.railway.app` alias), a route of the other host, an unknown path on the admin host, HEAD /
  *   OPTIONS included — 404 `not_found`, before any handler, body parser or upgrade.
  * It decides by the ROUTE the router matched (its pattern and tag), never by the raw URL, which the router decodes (`/%61pi/…`).
  *
- * Seam for task A4 (the admin app, `app/admin`): its built files are served by a wildcard tagged `surface: "admin"` registered on this
- * service (as src/web.ts does for `app/web`), with the admin CSP — the people's plus `worker-src 'none'` — and the image's allow-list
- * gaining `app/admin` (app/deploy/*). Until then the admin host serves the API alone; no file of either app is reachable there.
+ * The admin app (`app/admin`, task A4) is served by src/admin/files.ts: a `GET /*` wildcard tagged `surface: "admin"` and constrained by
+ * the router to the admin host, with the admin CSP. This hook is what keeps it there and the people's wildcard (src/web.ts) off the admin
+ * host, as for every other route. Without a build in `ADMIN_DIST` the admin host serves the API alone.
  */
 export function registerHostSplit(app: FastifyInstance, config: Config): void {
   if (config.admin === null) return;

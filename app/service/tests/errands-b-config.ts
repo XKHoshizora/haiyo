@@ -6,7 +6,7 @@ import { loadConfig, type Config } from "../src/config.ts";
  * whatever that file enables (the web search and its key, a free allowance, the switches, the limits) would otherwise reach a test.
  * `hermetic(env, over)` is that same configuration loaded from `env` ALONE (the harness's fixed values, then the file's own `env`) and
  * passed whole as the harness's `config` override — every group at its default unless the file's `env` or `over` says otherwise. Only
- * where the process keeps its files and its database (`databaseUrl`, `blobDir`, `webDist`, `port`, `host`, `s3`, the mail settings) is
+ * where the process keeps its files and its database (`databaseUrl`, `blobDir`, `webDist`, `adminDist`, `port`, `host`, `s3`, the mail settings) is
  * left to the harness. The harness's own two test rules are kept: no automatic retry, no memory-change sweep timer.
  * `over` merges into the groups it names (`{ social: { enabled: true } }` is the social group with its switch on).
  */
@@ -22,7 +22,7 @@ export function hermetic(env: Readonly<Record<string, string>>, over: { [K in ke
     LEGAL: JSON.stringify({ required: true }),
     ...env,
   });
-  const { databaseUrl: _d, blobDir: _b, webDist: _w, port: _p, host: _h, s3: _s, mail: _m, mailMode: _mm, ...rest } = base;
+  const { databaseUrl: _d, blobDir: _b, webDist: _w, adminDist: _a, port: _p, host: _h, s3: _s, mail: _m, mailMode: _mm, ...rest } = base;
   const config: Record<string, unknown> = {
     ...rest,
     agents: { ...rest.agents, autoRetryDelaysMs: [] },
