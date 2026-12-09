@@ -1,4 +1,5 @@
 import type { Queryable } from "../../db.ts";
+import { principalDisabledSql } from "../../principals/active.ts";
 import { socialPlaceSql } from "../../social/place.ts";
 import { labelName } from "../runtime/prompt.ts";
 
@@ -59,7 +60,7 @@ export async function listenersFor(q: Queryable, conversationId: string, seq: nu
               array_agg(p.id order by p.id) as agent_ids, max(m.joined_seq)::text as joined_seq,
               (array_agg(p.id order by p.id) filter (where a.shared_notes))[1] as reviewer_id,
               array_agg(greatest(coalesce(s.heard_from_seq, 0), coalesce(cu.to_seq, 0))::text order by p.id) as heard_from,
-              bool_or(o.disabled_at is not null) as disabled
+              bool_or(${principalDisabledSql("o")}) as disabled
          from memberships m
          join principals p on p.id = m.principal_id
          join agents a on a.principal_id = p.id
@@ -74,7 +75,8 @@ export async function listenersFor(q: Queryable, conversationId: string, seq: nu
         limit $3) x
       -- (停用账号, B34 review B4: a disabled owner's Agents hear nothing — no question asked, no flag written, no catch-up window. Read off
       -- the owner's row joined already, and kept out here, past the limit: a condition inside changes the join's plan for the worse
-      -- (measured: a 255-Agent group's judgement 4 s → over 15 s). A disabled owner can take one of MAX_LISTENERS places meanwhile.)
+      -- (measured: a 255-Agent group's judgement 4 s → over 15 s). A disabled owner can take one of MAX_LISTENERS places meanwhile. Read
+      -- through THE tolerant read (principals/active.ts), in the aggregate, never as a condition: on 118's Down schema it reads null.)
       where not x.disabled
       order by x.owner_id`,
     [conversationId, seq, MAX_LISTENERS, only.ownerId ?? null],

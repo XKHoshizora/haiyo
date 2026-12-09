@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { listenersFor } from "../src/agents/proactive/listeners.ts";
 import { DOWN_REMOVES, runMigrations, undoMigration } from "../src/migrate.ts";
 import { signUp } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -114,6 +115,9 @@ describe("118: a disabled person, the incident switches, the erasure list, an op
       expect(await column("principals", "disabled_at")).toBe(false);
       expect([await table("site_switches"), await table("erasures"), await index("usage_records_created_at")]).toEqual([false, false, false]);
       await expect(endedErrand(down, "operator")).rejects.toThrow(/errands_end_cause_check/);
+      // Today's code on that schema still answers: the group's listeners read an owner's disable tolerantly (principals/active.ts).
+      // (The owner's own conversation with their Agent: that Agent listens for them, the owner not disabled.)
+      expect(await listenersFor(db, down.own, 1)).toEqual([expect.objectContaining({ ownerId: down.owner })]);
 
       await runMigrations(url, { quiet: true });
       expect(await last()).toBe(lastMigration());
