@@ -498,6 +498,12 @@ interface Loaded {
    * budget's, as a message left out is, never a claim about who joined. Recorded apart from what the model is shown. Null otherwise.
    */
   hidden: { senderId: string; files: AttachmentRef[]; reason: "not_visible" | "budget" } | null;
+  /**
+   * The names of the quoted message's files that `build` labels only once numbers are known (a quoted message with words, an album:
+   * `loadPage`) — not in `entry` as loaded, and still what someone wrote: read with it for a typed number and for the mark
+   * (`loadContext`, `shows`). Absent: none.
+   */
+  quotedNames?: readonly string[];
 }
 
 interface MessageRow {
@@ -574,12 +580,18 @@ const ownFilesSql = (m: string): string => `(select coalesce(array_agg(fa.id::te
  * id of one the Agent may read elsewhere, an id that is no uuid) gives no tool a way to it. Without (null: the rolling summary's
  * job, agents/summary/job.ts), no number.
  */
-export const toAttachment = (a: AttachmentRef, seq: number, conversationId: string, refs: RunRefs | null, own: ReadonlySet<string> | null = null): ContextAttachment => ({
-  id: a.id,
-  name: a.name,
-  image: a.inline === true,
-  ...withRef(refs !== null && own !== null && isUuid(a.id) && own.has(a.id.toLowerCase()) ? refs.file(a.id, { conversationId, seq }) : null),
-});
+export const toAttachment = (
+  a: AttachmentRef,
+  seq: number,
+  conversationId: string,
+  refs: RunRefs | null,
+  own: ReadonlySet<string> | null = null,
+  of?: ContextAttachment["of"],
+): ContextAttachment => {
+  const ref = withRef(refs !== null && own !== null && isUuid(a.id) && own.has(a.id.toLowerCase()) ? refs.file(a.id, { conversationId, seq }) : null);
+  // `of` (a picture of the message being answered, or of a quoted one): said only by a label that carries a number (`attachmentLabel`).
+  return { id: a.id, name: a.name, image: a.inline === true, ...ref, ...(of !== undefined && ref.ref !== undefined && a.inline === true ? { of } : {}) };
+};
 
 /** `text` with `ALBUM_NOTE` after it when `albums`, else exactly as it was (`withAlbumNote`). */
 export const albumNoted = (text: string, albums: boolean): string => (albums ? `${text}\n\n${ALBUM_NOTE}` : text);
@@ -799,10 +811,13 @@ async function loadPage(
     );
     for (const r of quoted.rows) {
       if (r.text) quotes.set(Number(r.seq), r.text);
-      else if (r.attachments.length > 0) quotedFiles.set(Number(r.seq), r.attachments);
+      if (r.attachments.length > 0) quotedFiles.set(Number(r.seq), r.attachments);
       if (r.own_files !== null) quotedOwn.set(Number(r.seq), new Set(r.own_files));
     }
   }
+  // The messages the reply answers: in a group the calls of its assignment, in its own conversation the calls it accepted. A picture of
+  // one of them is labelled as this request's (`ContextAttachment.of`), apart from every older picture in the conversation.
+  const answered = new Set(run.answersNoCall === true ? [] : (run.group?.calls ?? run.addressed ?? [run.coversSeq]));
   // Fix round 3, ruling 6: only a request offered `ask_agent` reads what its asks did. One not offered it (errands off, `onlyOwners`) shows
   // an asking reply as its text alone (replay.ts `replayOf`: a call to a tool not offered) and pays nothing for it.
   const asks = run.replay === undefined || !run.replay.tools.has(ASK_AGENT) ? new Map<string, AskRow>() : await askFacts(q, run, rows);
@@ -837,14 +852,22 @@ async function loadPage(
     const own = r.own_files === null ? null : new Set(r.own_files);
     const build = (refs: RunRefs | null, real = false, asked = false): ContextEntry => {
       // A quoted file (one) is labelled, numbered with `refs`, before the message's own; a quoted album is named by its first file.
+      // With numbers (a reply offered tools), every file of the quoted message that gets one is labelled with it, a picture as the
+      // quoted message's (`of`) — also after the quoted message's words, and each file of an album: a picture someone quotes is one the
+      // model may list, so it reads its number in the quote (pictures-see-pictures, 2026-12-09). Without numbers, as before.
+      const quotedLabels =
+        refs === null || quotedFile === undefined || replyTo === null
+          ? []
+          : quotedFile.map((a) => toAttachment(a, replyTo, run.conversationId, refs, quotedOwn.get(replyTo) ?? null, "quoted"));
+      const numbered = quotedLabels.length > 0 && quotedLabels.every((a) => a.ref !== undefined);
       const quote =
         quotedText ??
-        (quotedFile === undefined || replyTo === null
+        (quotedFile === undefined || replyTo === null || numbered
           ? null
           : quotedFile.length > 1
             ? quotedAlbumLabel(quotedFile)
-            : attachmentLabel(toAttachment(quotedFile[0]!, replyTo, run.conversationId, refs, quotedOwn.get(replyTo) ?? null)));
-      const said = entryText(r.text ?? "", quote);
+            : attachmentLabel(quotedLabels[0] ?? toAttachment(quotedFile[0]!, replyTo, run.conversationId, null)));
+      const said = entryText(r.text ?? "", quote, numbered ? quotedLabels.map(attachmentLabel) : []);
       // Its own earlier picture: the label first (numbered with `refs` in a reply offered tools), then what it said.
       const drawn = picture === undefined ? "" : pictureLabel(refs?.file(picture.id, { conversationId: run.conversationId, seq }) ?? null, subjectOf(picture.id));
       const text = drawn === "" ? said : said === "" ? drawn : `${drawn}\n${said}`;
@@ -852,7 +875,7 @@ async function loadPage(
         role,
         text: block === null ? text : text === "" ? block : `${text}\n\n${block}`,
         // Its files in the sender's order, numbered with `refs` in that order; with its seq and sender for the run's record.
-        attachments: files.map((a) => toAttachment(a, seq, run.conversationId, refs, own)),
+        attachments: files.map((a) => toAttachment(a, seq, run.conversationId, refs, own, role === "user" && answered.has(seq) ? "answered" : undefined)),
         ...(files.length > 0 ? { source: { seq, senderId: r.sender_id } } : {}),
         ...(ack ? { ack: true as const } : {}),
       };
@@ -875,7 +898,8 @@ async function loadPage(
             called: calls?.has(seq) ?? false,
           }
         : null;
-    const loadedOne: Loaded = { entry: build(null), build, excerpt, real: false, ask, asked: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden };
+    const quotedNames = quotedFile === undefined ? [] : quotedFile.map((a) => a.name);
+    const loadedOne: Loaded = { entry: build(null), build, excerpt, real: false, ask, asked: false, seq, answers: r.answers === null ? seq : Number(r.answers), reply: r.answers !== null, placed: r.placed, speaker, hidden, ...(quotedNames.length > 0 ? { quotedNames } : {}) };
     if (!r.greeting || role !== "assistant") return [loadedOne];
     // A new Agent's greeting (fix round, review #6): what it said is shown to every later call of the first topic, paired with the turn
     // its own call was shown (`GREETING_TURN`, what is so, in the system's voice: a call never starts with the Agent's turn) — both
@@ -946,7 +970,7 @@ const shown = (l: Loaded, mark: string | null): ContextEntry => labelledEntry(l.
 
 /** Whether `mark` occurs in anything of a loaded message the model is shown: its text, its files' names, who said it. */
 const shows = (l: Loaded, mark: string): boolean =>
-  [l.entry.text, ...filesOf(l.entry).map((a) => a.name), l.speaker === null ? "" : labelName(l.speaker.name, l.speaker.handle)].some((s) => s.includes(mark));
+  [l.entry.text, ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker === null ? "" : labelName(l.speaker.name, l.speaker.handle)].some((s) => s.includes(mark));
 
 /**
  * Who said what is loaded and is in the group now (`Loaded.speaker.present`), the latest to speak first, each once: the
@@ -1105,7 +1129,7 @@ export async function loadContext(
     // order they are shown, the oldest first, so that a later file leaves every label before it as it was, wherever the
     // reading stopped. (The plan is made again with the labels as they are now: they are a little longer.)
     run.refs.plant(text.text);
-    for (const l of kept) for (const said of [l.entry.text, ...filesOf(l.entry).map((a) => a.name), l.speaker?.name ?? "", l.speaker?.handle ?? ""]) run.refs.plant(said);
+    for (const l of kept) for (const said of [l.entry.text, ...filesOf(l.entry).map((a) => a.name), ...(l.quotedNames ?? []), l.speaker?.name ?? "", l.speaker?.handle ?? ""]) run.refs.plant(said);
     // An earlier reply's replayed calls and results too: their inputs and sentences are text it is shown (R2-m3).
     for (const l of kept) for (const round of l.entry.replay ?? []) for (const p of [...round.calls, ...round.results]) run.refs.plant(partText(p)!);
     for (const at of could.shownAt()) ordered[at]!.entry = ordered[at]!.build(run.refs, ordered[at]!.real, ordered[at]!.asked);

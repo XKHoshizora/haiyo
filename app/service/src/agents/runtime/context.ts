@@ -53,6 +53,13 @@ export interface ContextAttachment {
   name: string;
   image: boolean;
   ref?: string;
+  /**
+   * A numbered picture's place in what the reply answers (agents/context.ts `toAttachment`; pictures-see-pictures, 2026-12-09): one OF
+   * THE MESSAGE BEING ANSWERED (`answered`), or one of a message someone quoted (`quoted`). Its label says so (`attachmentLabel`), so
+   * that the model reads which numbers this request brought, apart from every older picture's. Absent: any other file, and every
+   * label without a number.
+   */
+  of?: "answered" | "quoted";
 }
 
 /**
@@ -113,12 +120,16 @@ export type AttachmentContent =
   | { type: "pdf"; data: Uint8Array }
   | { type: "text"; text: string; chars: number; cut?: boolean };
 
+/** What a numbered picture's label calls it, by its place in what the reply answers (`ContextAttachment.of`). */
+const PICTURE_OF = { answered: "这次发来的图片", quoted: "引用的图片" } as const;
+
 /**
  * `[图片：name]` or `[文件：name]`: an attachment shown by its name; with its number in a reply offered tools,
- * `[图片 f2：name]` or `[文件 f1：name]` (what the file tool is called with).
+ * `[图片 〔f2〕：name]` or `[文件 〔f1〕：name]` (what the file tool and `generate_image` are called with). A numbered picture of the
+ * message being answered reads `[这次发来的图片 〔f2〕：name]`, one of a quoted message `[引用的图片 〔f1〕：name]` (`ContextAttachment.of`).
  */
-export const attachmentLabel = (a: Pick<ContextAttachment, "name" | "image" | "ref">): string =>
-  `[${a.image ? "图片" : "文件"}${a.ref === undefined ? "" : ` ${a.ref}`}：${a.name}]`;
+export const attachmentLabel = (a: Pick<ContextAttachment, "name" | "image" | "ref" | "of">): string =>
+  `[${a.image ? (a.of !== undefined && a.ref !== undefined ? PICTURE_OF[a.of] : "图片") : "文件"}${a.ref === undefined ? "" : ` ${a.ref}`}：${a.name}]`;
 
 /** An entry's files (`ContextEntry.attachments`, else its one `attachment`), in the sender's order. */
 export const filesOf = (e: Pick<ContextEntry, "attachments" | "attachment">): readonly ContextAttachment[] => e.attachments ?? (e.attachment ? [e.attachment] : []);
@@ -193,10 +204,14 @@ export function quoteLines(quoted: string): string {
     .join("\n");
 }
 
-/** A message's text as shown: what it quotes (`quoteLines`), if anything, then its own text. */
-export function entryText(own: string, quoted: string | null): string {
-  if (quoted === null) return own;
-  return own === "" ? quoteLines(quoted) : `${quoteLines(quoted)}\n${own}`;
+/**
+ * A message's text as shown: what it quotes (`quoteLines`), if anything, then its own text. `files`: the labels of the quoted message's
+ * numbered files shown after its text (agents/context.ts `loadPage`), each a quote line of its own, never cut — a number is whole or absent.
+ */
+export function entryText(own: string, quoted: string | null, files: readonly string[] = []): string {
+  const quote = [...(quoted === null ? [] : [quoteLines(quoted)]), ...files.map((label) => `> ${label}`)].join("\n");
+  if (quote === "") return own;
+  return own === "" ? quote : `${quote}\n${own}`;
 }
 
 /**
@@ -252,6 +267,17 @@ function attachmentPart(a: ContextAttachment, content: AttachmentContent | null)
     case "text":
       return { type: "text", text: `${attachmentLabel(a)}\n${content.text}` };
   }
+}
+
+/**
+ * A message's one file as it is shown: its content (`attachmentPart`) — and, a picture sent as image content in a reply offered tools,
+ * its numbered label in a text part right before it: an image part carries no number, and a picture the model may list
+ * (`generate_image`'s `images`) is listed by the number it reads where the picture is shown (pictures-see-pictures, 2026-12-09: a
+ * picture without one was picked by guessing a number). Without a number, exactly as before: the content alone.
+ */
+function fileParts(a: ContextAttachment, content: AttachmentContent | null): Part[] {
+  const part = attachmentPart(a, content);
+  return content?.type === "image" && a.ref !== undefined ? [{ type: "text", text: attachmentLabel(a) }, part] : [part];
 }
 
 /**
@@ -429,7 +455,7 @@ interface Kept {
 /**
  * One entry as `ContextPlan.build` wrote it — the plan's own account of what it showed, which nothing else may derive again (external
  * Agents, wiring 2026-12-08 EI-1: the external view renders from these, never from a part's position or look). `parts` are the very
- * part objects of the built turns, in order. `files`: each file of the entry the turns name (a pinned album's dropped files are not
+ * part objects of the built turns, in order (a numbered picture's label before its image is one of them, and no file's content). `files`: each file of the entry the turns name (a pinned album's dropped files are not
  * there), with the part that carries its CONTENT (`content`; `labelled`: that part starts with the file's label and a line break — a
  * message's one text file — else it is the content alone) or null when the plan shows only its name (and, an album's, why not).
  */
@@ -627,7 +653,7 @@ export class ContextPlan {
   /** Tokens `content` takes shown for file `index` of `e`: an album's with its label before it (`albumFileParts`). */
   private contentTokens(e: ContextEntry, index: number, content: AttachmentContent): number {
     const a = filesOf(e)[index]!;
-    const parts = isAlbumEntry(e) ? albumFileParts(a, content, null) : [attachmentPart(a, content)];
+    const parts = isAlbumEntry(e) ? albumFileParts(a, content, null) : fileParts(a, content);
     return parts.reduce((n, p) => n + partTokens(p, this.ratio), 0);
   }
 
@@ -811,9 +837,10 @@ export class ContextPlan {
       } else {
         if (entry.text !== "") parts.push({ type: "text", text: entry.text });
         if (files[0]) {
-          const made = attachmentPart(files[0], contents[0] ?? null);
-          parts.push(made);
-          shown.push({ index: 0, attachment: files[0], content: contents[0] ? made : null, labelled: contents[0]?.type === "text" });
+          // (A numbered picture shown as image content: its label, then the image — `fileParts`.)
+          const made = fileParts(files[0], contents[0] ?? null);
+          parts.push(...made);
+          shown.push({ index: 0, attachment: files[0], content: contents[0] ? made.at(-1)! : null, labelled: contents[0]?.type === "text" });
         }
       }
       stamps.push({ at: entryAt, role: entry.role, parts, cut: cut === true, files: shown });
