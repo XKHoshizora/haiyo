@@ -1,4 +1,30 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { KNOWN_GOOD_TEXT, startReading } from "../src/attachments/reading/gate.ts";
+import { callsWaiting, childrenStarted, takeSlot, type Slot } from "../src/attachments/reading/launch.ts";
+import { CALL_ATTACHMENT_MAX_BYTES } from "../src/agents/runtime/context.ts";
+import {
+  BUSY,
+  CANNOT_READ,
+  DAMAGED,
+  ENCRYPTED_OFFICE,
+  FILE_NOT_SEEN,
+  FILE_READ_MAX_CHARS,
+  NOT_NOW,
+  OFFICE_OFF,
+  OLD_OFFICE,
+  READ_ON,
+  TOO_BIG,
+  TOO_SLOW,
+  UNKNOWN_ENCODING,
+  VISIBLE_ONLY,
+} from "../src/agents/tools/file.ts";
+import { docx, encode, esc, oleFile, pptx, shape, xlsx, zip } from "./fixtures/reading/make.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, READ_FILE, runTool, type ToolDeps } from "../src/agents/tools/index.ts";
@@ -21,7 +47,7 @@ import { MULTIPART, multipart } from "./helpers/multipart.ts";
  */
 
 const gateway = scriptedGateway();
-const { blobs } = useProbeBlobs("af-tools-file-");
+const { blobs, probe } = useProbeBlobs("af-tools-file-");
 /** The site's models, and one with a small context (`SMALL`): one whose plan leaves older messages out for room. */
 const SITE = JSON.parse(SITE_ENV.SITE_MODELS) as Array<Record<string, unknown>>;
 const ENV = { ...SITE_ENV, SITE_MODELS: JSON.stringify([...SITE, { ...SITE[0], id: "small", label: "Small", model: "small-1", contextTokens: 9000, maxOutputTokens: 300 }]) };
@@ -316,5 +342,337 @@ describe("reading a file", () => {
     const heardNow = Number((await db.query<{ seq: string }>("select seq::text from conversations where id = $1", [g])).rows[0]!.seq);
     const read = await runTool(deps(), { ...scope, heardTo: heardNow }, { id: "c2", name: READ_FILE, input: { file: after } }, new AbortController().signal);
     expect(read.output).toEqual({ about: TOOL_MATERIAL, name: "later.txt", from: 0, next: null, text: "后来的文件内容" });
+  });
+});
+
+// --- Word, Excel, PowerPoint and old encodings (design 2026-12-09, T6) ---------------------------------------------------
+
+const para = (t: string) => `<w:p><w:r><w:t xml:space="preserve">${esc(t)}</w:t></w:r></w:p>`;
+const REPORT = docx(para("季度报告") + para("收入增长了百分之十二。"));
+/** One read of `file` by `input`, in `own`, with the tool called directly (as tools-scope.test.ts does): its outcome. */
+async function readDirect(agentId: string, ownerId: string, own: string, id: string, seq: number, input: Record<string, unknown> = {}, d: ToolDeps = deps(), extra: Record<string, unknown> = {}) {
+  const refs = new RunRefs();
+  const ref = refs.file(id, { conversationId: own, seq });
+  const scope = { id: randomUUID(), agentId, ownerId, conversationId: own, place: "own" as const, refs, heardTo: await lastSeq(own), mark: null, ...extra };
+  return runTool(d, scope, { id: "c", name: READ_FILE, input: { file: ref, ...input } }, new AbortController().signal);
+}
+
+describe("reading off (no start-up check has passed in this process)", () => {
+  it("B6: a .docx or an old Office file is said plainly not to be readable here (the description names Word); anything else not text as before; no child starts", async () => {
+    const { owner, own, agent } = await owned("offa");
+    const doc = await sendFile(owner, own, "报告.docx", REPORT);
+    const old = await sendFile(owner, own, "旧.doc", oleFile([]));
+    const binary = await sendFile(owner, own, "blob.bin", Buffer.from([7, 0, 0, 0, 9, 0xff, 0xfe, 0, 1, 2]));
+    const before = childrenStarted();
+    expect(await readOnce(owner, own, "读报告", { file: "f1" })).toEqual({ error: OFFICE_OFF });
+    const read = async (f: { id: string; seq: number }) => (await readDirect(agent.id as string, owner.id, own, f.id, f.seq)).output;
+    expect(await read(old)).toEqual({ error: OFFICE_OFF });
+    expect(await read(binary)).toEqual({ error: CANNOT_READ });
+    expect(await read(doc)).toEqual({ error: OFFICE_OFF });
+    expect(childrenStarted()).toBe(before);
+  });
+});
+
+describe("reading on (READING_UNBOUNDED, as tests may)", () => {
+  const scratch = mkdtempSync(path.join(tmpdir(), "af-tools-file-reading-"));
+  afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+  /** Reading on with the real child — or with `script` in its place, the start-up check answered for it. */
+  const turnOn = async (script?: string) =>
+    expect(
+      await startReading({
+        env: { READING_UNBOUNDED: "1" },
+        log: app.log,
+        ...(script === undefined ? {} : { script, run: async () => ({ how: "answered" as const, header: { ok: true, end: true }, body: Buffer.from(KNOWN_GOOD_TEXT) }) }),
+      }),
+    ).toBe(true);
+  const fake = (name: string, code: string) => {
+    const folder = path.join(scratch, "a", "b");
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(path.join(folder, name), code);
+    return path.join(folder, name);
+  };
+  beforeAll(() => turnOn());
+
+  it("a .docx by its number: its visible text in pages; the first page says only visible text was read; the pages join into the whole", async () => {
+    const { owner, own } = await owned("rdpages");
+    const lines = Array.from({ length: 40 }, (_, i) => `第${i}段：一些内容。`);
+    await sendFile(owner, own, "长报告.docx", docx(lines.map(para).join("")));
+    const small = deps({ config: { ...app.deps.config, tools: { ...app.deps.config.tools, resultMaxWeight: 200 } } });
+    let from = 0;
+    let read = "";
+    for (let page = 0; page < 30; page++) {
+      const out = await readOnce(owner, own, `第${page}页`, page === 0 ? { file: "f1" } : { file: "f1", from }, small);
+      expect(Object.keys(out)).toEqual(out.next === null && page > 0 ? ["about", "name", "from", "next", "text"] : ["about", "name", "from", "next", "note", "text"]);
+      expect(weight(JSON.stringify(out))).toBeLessThanOrEqual(200);
+      expect(out.name).toBe("长报告.docx");
+      if (page === 0) expect(out.note).toBe(VISIBLE_ONLY + READ_ON);
+      else if (out.next !== null) expect(out.note).toBe(READ_ON);
+      read += out.text;
+      if (out.next === null) break;
+      from = out.next;
+    }
+    expect(read).toBe(lines.map((l) => `${l}\n`).join(""));
+    // A short one: one page, its note only that it is the visible text.
+    const { owner: o2, own: own2 } = await owned("rdshort");
+    await sendFile(o2, own2, "报告.docx", REPORT);
+    expect(await readOnce(o2, own2, "读", { file: "f1" })).toEqual({ about: TOOL_MATERIAL, name: "报告.docx", from: 0, next: null, note: VISIBLE_ONLY, text: "季度报告\n收入增长了百分之十二。\n" });
+  });
+
+  it("an .xlsx and a .pptx by their numbers", async () => {
+    const { owner, own } = await owned("rdxp");
+    await sendFile(owner, own, "表.xlsx", xlsx({ shared: ["名称", "数量"], sheets: [{ name: "表一", xml: '<sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row><row r="2"><c r="B2"><v>3</v></c></row></sheetData>' }] }));
+    await sendFile(owner, own, "片.pptx", pptx([shape(["标题", "要点"])]));
+    expect((await readOnce(owner, own, "读表", { file: "f1" })).text).toBe("## 表一\n1\t名称\t数量\n2\t\t3\n");
+    expect((await readOnce(owner, own, "读片", { file: "f2" })).text).toBe("## 第 1 页\n标题\n要点\n");
+  });
+
+  it("a UTF-8 file starts no child; GBK text is read through one; ASCII then GBK keeps its positions where read_file switches to the child", async () => {
+    const { owner, own } = await owned("rdenc");
+    await sendFile(owner, own, "notes.txt", "第一行\nsecond line\n");
+    const gbk = "春节期间，很多人会回家和家人团聚。这个问题我们下周再讨论，先把方案写清楚。图书馆周末开放时间延长到晚上九点。";
+    await sendFile(owner, own, "旧.txt", encode(gbk, "gb18030"));
+    const head = "Report 2026. ".repeat(4000);
+    await sendFile(owner, own, "混合.txt", Buffer.concat([Buffer.from(head, "utf8"), encode(gbk.repeat(3), "gb18030")]));
+    const before = childrenStarted();
+    expect((await readOnce(owner, own, "读笔记", { file: "f1" })).text).toBe("第一行\nsecond line\n");
+    expect(childrenStarted()).toBe(before);
+    expect((await readOnce(owner, own, "读旧的", { file: "f2" })).text).toBe(gbk);
+    expect(childrenStarted()).toBe(before + 1);
+    // Its start, all ASCII within what the first page reads, is read as UTF-8 by read_file itself; a page that reaches the GBK bytes
+    // goes through the child, and its characters are where they were.
+    const first = await readOnce(owner, own, "读混合", { file: "f3" });
+    expect(childrenStarted()).toBe(before + 1);
+    expect(first.text).toBe(head.slice(0, first.next));
+    const whole = [...(head + gbk.repeat(3))];
+    const at = head.length - 10;
+    const later = await readOnce(owner, own, "接着读", { file: "f3", from: at });
+    expect(childrenStarted()).toBe(before + 2);
+    expect(later.text).toBe(whole.slice(at, later.next ?? whole.length).join(""));
+    expect(later.next).toBeNull();
+  });
+
+  it("each refusal is one plain fact, the same sentence every time; the ones the stored bytes decide start no child", async () => {
+    const { owner, own, agent } = await owned("rdfacts");
+    const big = await sendFile(owner, own, "大.docx", REPORT);
+    await db.query("update attachments set size = $2 where id = $1", [big.id, CALL_ATTACHMENT_MAX_BYTES + 1]);
+    const old = await sendFile(owner, own, "旧.doc", Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(600, 1)]));
+    const broken = await sendFile(owner, own, "坏.docx", Buffer.concat([Buffer.from("PK\u0003\u0004"), Buffer.alloc(600, 7)]));
+    const locked = await sendFile(owner, own, "锁.docx", zip([{ name: "word/document.xml", data: "<w:document/>", encrypted: true }]));
+    const latin = await sendFile(owner, own, "法文.txt", Buffer.from("Café crème brûlée à la française, naïve façade. ".repeat(20), "latin1"));
+    const archive = await sendFile(owner, own, "包.zip", zip([{ name: "readme.txt", data: "hello" }]));
+    const binary = await sendFile(owner, own, "blob.bin", Buffer.from([7, 0, 0, 0, 9, 0xff, 0xfe, 0, 1, 2]));
+    const read = async (f: { id: string; seq: number }) => (await readDirect(agent.id as string, owner.id, own, f.id, f.seq)).output;
+
+    let before = childrenStarted();
+    const gets = (key: string) => probe.gets.filter((k) => k === key).length;
+    const bigKey = (await db.query<{ k: string }>("select blob_key as k from attachments where id = $1", [big.id])).rows[0]!.k;
+    expect(await read(big)).toEqual({ error: TOO_BIG });
+    expect(gets(bigKey)).toBe(1); // the first bytes, read as today; not opened again
+    expect(await read(old)).toEqual({ error: OLD_OFFICE });
+    expect(childrenStarted()).toBe(before);
+    expect(await read(broken)).toEqual({ error: DAMAGED });
+    expect(await read(locked)).toEqual({ error: DAMAGED });
+    expect(await read(latin)).toEqual({ error: UNKNOWN_ENCODING });
+    expect(await read(archive)).toEqual({ error: CANNOT_READ });
+    expect(await read(binary)).toEqual({ error: CANNOT_READ });
+    expect(childrenStarted()).toBe(before + 5);
+
+    // Busy: one child running and four calls waiting — the next is answered at once, with no child.
+    const doc = await sendFile(owner, own, "报告.docx", REPORT);
+    const held: Slot[] = [(await takeSlot(new AbortController().signal))!];
+    const waiting = [1, 2, 3, 4].map(() => takeSlot(new AbortController().signal));
+    before = childrenStarted();
+    expect(await read(doc)).toEqual({ error: BUSY });
+    expect(childrenStarted()).toBe(before);
+    held[0]!.release();
+    for (const w of waiting) (await w)!.release();
+
+    // Could not be read right now: the blob store failing on the second read (the whole file), or a child that dies.
+    const docKey = (await db.query<{ k: string }>("select blob_key as k from attachments where id = $1", [doc.id])).rows[0]!.k;
+    let seen = 0;
+    probe.beforeGet = (key) => {
+      if (key === docKey && ++seen === 2) throw Object.assign(new Error("simulated outage"), { code: "EIO" });
+    };
+    expect(await read(doc)).toEqual({ error: NOT_NOW });
+    probe.beforeGet = undefined;
+    await turnOn(fake("dies.mjs", "process.exit(3);"));
+    expect(await read(doc)).toEqual({ error: NOT_NOW });
+    // A child that says what no child of ours says: not trusted.
+    await turnOn(fake("odd.mjs", 'process.stdout.write(JSON.stringify({ ok: false, code: "elsewhere" }) + "\\n", () => process.exit(0));'));
+    expect(await read(doc)).toEqual({ error: NOT_NOW });
+    await turnOn(fake("bidi.mjs", 'process.stdout.write(JSON.stringify({ ok: true, end: true }) + "\\n" + "a\\u202eb", () => process.exit(0));'));
+    expect(await read(doc)).toEqual({ error: NOT_NOW });
+    await turnOn();
+    // And the next call reads it: nothing was kept of the failures.
+    expect((await read(doc)) as { text: string }).toMatchObject({ text: "季度报告\n收入增长了百分之十二。\n" });
+  }, 60_000);
+
+  it("a 1 GiB text file (T3): only its first 4 MB are read, whatever page is asked", async () => {
+    const { owner, own, agent } = await owned("rdhuge");
+    const sentence = encode("春节期间，很多人会回家和家人团聚。这个问题我们下周再讨论，先把方案写清楚。", "gb18030");
+    const f = await sendFile(owner, own, "大.txt", sentence);
+    await db.query("update attachments set size = $2 where id = $1", [f.id, 1024 * 1024 * 1024]);
+    // A store that makes the 1 GiB up as it is read, counting what was read.
+    let pulled = 0;
+    const huge: typeof blobs = {
+      ...blobs,
+      get: async () =>
+        Readable.from(
+          (function* () {
+            const block = Buffer.concat(Array.from({ length: Math.ceil(65_536 / sentence.length) }, () => sentence)).subarray(0, 65_536 - (65_536 % sentence.length));
+            for (let sent = 0; sent < 1024 * 1024 * 1024; sent += block.length) {
+              pulled += block.length;
+              yield block;
+            }
+          })(),
+          { highWaterMark: 1 },
+        ),
+    };
+    for (const from of [0, 900_000]) {
+      pulled = 0;
+      const out = (await readDirect(agent.id as string, owner.id, own, f.id, f.seq, { from }, deps({ blobs: huge }))).output as { text: string; next: number };
+      if (from === 0) expect(out.text.startsWith("春节期间")).toBe(true);
+      expect(out.text.length).toBeGreaterThan(0);
+      expect(out.next).toBeGreaterThan(from);
+      // Today's read (its first chunk: not UTF-8) and the text job's 4 MB, each stopped a chunk or two past what it asked.
+      expect(pulled).toBeLessThanOrEqual(FILE_READ_MAX_CHARS * 4 + 5 * 65_536);
+    }
+  }, 60_000);
+
+  it("a child that does not finish in 15 s: took too long", async () => {
+    const { owner, own, agent } = await owned("rdslow");
+    const doc = await sendFile(owner, own, "报告.docx", REPORT);
+    await turnOn(fake("hang.mjs", "process.stdin.resume(); setInterval(() => {}, 1000);"));
+    try {
+      const t0 = Date.now();
+      expect((await readDirect(agent.id as string, owner.id, own, doc.id, doc.seq)).output).toEqual({ error: TOO_SLOW });
+      expect(Date.now() - t0).toBeLessThan(20_000);
+    } finally {
+      await turnOn();
+    }
+  }, 40_000);
+
+  it("access lost while the call waited for the child: FILE_NOT_SEEN, and no child starts", async () => {
+    const { owner, own, agent } = await owned("rdlost");
+    const doc = await sendFile(owner, own, "报告.docx", REPORT);
+    const held = (await takeSlot(new AbortController().signal))!;
+    const before = childrenStarted();
+    const call = readDirect(agent.id as string, owner.id, own, doc.id, doc.seq);
+    for (let k = 0; k < 200 && callsWaiting() === 0; k++) await new Promise((r) => setTimeout(r, 25));
+    expect(callsWaiting()).toBe(1);
+    // The file's message goes (as a recall takes it away): the Agent cannot see the file any more.
+    await db.query("update attachments set message_id = null where id = $1", [doc.id]);
+    held.release();
+    expect((await call).output).toEqual({ error: FILE_NOT_SEEN });
+    expect(childrenStarted()).toBe(before);
+  });
+
+  it("B1: an asker who left and joined again while the call waited for the child: the line is read afresh — FILE_NOT_SEEN, and no child starts", async () => {
+    const [owner, mia] = [await signUp(app, "owb1"), await signUp(app, "mib1")];
+    const agent = await mustCreateAgent(app, owner, { handle: "owb1_bot", name: "小助手", model: FAST, persona: "简短地回答。" });
+    const sam = await signUp(app, "sab1");
+    await befriend(app, owner, sam);
+    const g = await group(app, owner, "饭搭子", [mia, sam]);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    const doc = await sendFile(mia, g, "报告.docx", REPORT);
+    await say(sam, g, "@owb1_bot 那个报告写了什么？");
+    const run = (await db.query<{ id: string }>("select id from agent_runs where agent_id = $1 and conversation_id = $2", [agent.id, g])).rows[0]!.id;
+    const refs = new RunRefs();
+    const ref = refs.file(doc.id, { conversationId: g, seq: doc.seq });
+    const scope = { id: run, agentId: agent.id, ownerId: owner.id, conversationId: g, place: "group" as const, refs, heardTo: await lastSeq(g), mark: null };
+    const held = (await takeSlot(new AbortController().signal))!;
+    const before = childrenStarted();
+    const call = runTool(deps(), scope, { id: "c", name: READ_FILE, input: { file: ref } }, new AbortController().signal);
+    for (let k = 0; k < 200 && callsWaiting() === 0; k++) await new Promise((r) => setTimeout(r, 25));
+    expect(callsWaiting()).toBe(1);
+    // While it waits, the asker leaves and is added back: their membership now begins after the file.
+    expect((await api(app, sam, "DELETE", `/api/conversations/${g}/members/${sam.id}`)).status).toBe(200);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: sam.id })).status).toBe(201);
+    held.release();
+    expect((await call).output).toEqual({ error: FILE_NOT_SEEN });
+    expect(childrenStarted()).toBe(before);
+  });
+
+  it("B7: an encrypted Word, Excel or PowerPoint file (the old container holding an EncryptedPackage, or under a modern name) is said to be encrypted; an old one is old", async () => {
+    const { owner, own, agent } = await owned("rdlock");
+    const read = async (name: string, data: Buffer) => {
+      const f = await sendFile(owner, own, name, data);
+      return (await readDirect(agent.id as string, owner.id, own, f.id, f.seq)).output;
+    };
+    const before = childrenStarted();
+    expect(await read("合同", oleFile(["EncryptionInfo", "EncryptedPackage"]))).toEqual({ error: ENCRYPTED_OFFICE });
+    expect(await read("合同.docx", oleFile(["EncryptionInfo", "EncryptedPackage"]))).toEqual({ error: ENCRYPTED_OFFICE });
+    expect(await read("表.xlsx", oleFile([]))).toEqual({ error: ENCRYPTED_OFFICE });
+    expect(await read("旧.doc", oleFile(["WordDocument", "1Table"]))).toEqual({ error: OLD_OFFICE });
+    expect(childrenStarted()).toBe(before);
+  });
+
+  it("a page the 1,000,000-character bound stopped credits total: null; a page at the text's end credits the whole", async () => {
+    const { owner, own, agent } = await owned("rdcredit");
+    const long = await sendFile(owner, own, "很长.docx", docx(Array.from({ length: 1001 }, (_, i) => para(`${i}`.padEnd(1000, "a"))).join("")));
+    const out = await readDirect(agent.id as string, owner.id, own, long.id, long.seq, { from: FILE_READ_MAX_CHARS - 50 }, deps(), { creditsFiles: true });
+    expect(out.output).toMatchObject({ from: FILE_READ_MAX_CHARS - 50, next: FILE_READ_MAX_CHARS, note: READ_ON });
+    expect(out.credit).toEqual({ id: long.id, from: FILE_READ_MAX_CHARS - 50, to: FILE_READ_MAX_CHARS, total: null });
+    const short = await sendFile(owner, own, "报告.docx", REPORT);
+    const whole = await readDirect(agent.id as string, owner.id, own, short.id, short.seq, {}, deps(), { creditsFiles: true });
+    expect(whole.credit).toEqual({ id: short.id, from: 0, to: 17, total: 17 });
+  }, 60_000);
+
+  it("a .docx in the context is labelled as before, its text not shown, and no child starts for it", async () => {
+    const { owner, own } = await owned("rdctx");
+    await sendFile(owner, own, "报告.docx", REPORT);
+    await say(owner, own, "看看");
+    const before = childrenStarted();
+    gateway.reply("好。");
+    expect(await toolWorker().runOnce()).toBe(true);
+    const shown = textsOf(gateway.calls.at(-1)!);
+    expect(shown).toContain("[文件 〔f1〕：报告.docx]");
+    expect(shown.join("\n")).not.toContain("季度报告");
+    expect(childrenStarted()).toBe(before);
+  });
+
+  it("no hidden canary in a log line or a row; the file's text in no log line", async () => {
+    const { owner, own, agent } = await owned("rdcanary");
+    const file = docx(
+      para("看得见的句子") +
+        '<w:p><w:del w:id="1" w:author="x"><w:r><w:delText>CANARY_DELETED</w:delText></w:r></w:del><w:r><w:rPr><w:vanish/></w:rPr><w:t>CANARY_HIDDEN</w:t></w:r></w:p>',
+      [{ name: "word/comments.xml", data: `<w:comments><w:comment w:id="0">${para("CANARY_COMMENT")}</w:comment></w:comments>` }],
+    );
+    const doc = await sendFile(owner, own, "报告.docx", file);
+    const lines: string[] = [];
+    const record = (...a: unknown[]) => void lines.push(JSON.stringify(a));
+    const quiet = deps({ log: { info: record, warn: record, error: record } as never });
+    const out = await readDirect(agent.id as string, owner.id, own, doc.id, doc.seq, {}, quiet);
+    expect((out.output as { text: string }).text).toBe("看得见的句子\n\n");
+    expect(lines.length).toBeGreaterThan(0); // one line per child: its attachment, code and time
+    expect(lines.join("\n")).not.toMatch(/CANARY|看得见/);
+    // Then a whole reply reading it through the worker, whose rows are what the service keeps.
+    await say(owner, own, "读一下报告");
+    gateway.callTools([{ name: READ_FILE, input: { file: "f1" } }]).reply("读完了。");
+    expect(await toolWorker(quiet).runOnce()).toBe(true);
+    const { rows: tables } = await db.query<{ t: string }>("select table_name as t from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'");
+    for (const { t } of tables) {
+      const { rows } = await db.query<{ n: string }>(`select count(*) as n from "${t}" r where r::text like '%CANARY%'`);
+      expect([t, Number(rows[0]!.n)]).toEqual([t, 0]);
+    }
+    expect(lines.join("\n")).not.toMatch(/CANARY|看得见/);
+  });
+});
+
+describe("only read_file reaches the reading child", () => {
+  it("no module of the service but agents/tools/file.ts imports attachments/reading — not the context passes, the MCP server or the errands — and the entry point only starts the check, once", () => {
+    const src = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
+    const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
+    const importers = files(src)
+      .filter((f) => f.endsWith(".ts") && !f.includes(`${path.sep}attachments${path.sep}reading${path.sep}`))
+      .filter((f) => /from "[^"]*attachments\/reading\//.test(readFileSync(f, "utf8")))
+      .map((f) => path.relative(src, f).split(path.sep).join("/"));
+    expect(importers.sort()).toEqual(["agents/tools/file.ts", "server.ts"]);
+    // B6: the shipped entry point (package.json `start`: dist/server.js) runs the start-up check once, and imports nothing else of reading.
+    const server = readFileSync(path.join(src, "server.ts"), "utf8");
+    expect(server.match(/from "[^"]*attachments\/reading\/[^"]*"/g)).toEqual(['from "./attachments/reading/gate.ts"']);
+    expect(server).toMatch(/import \{ startReading \} from "\.\/attachments\/reading\/gate\.ts";/);
+    expect(server.match(/startReading\(/g)).toEqual(["startReading("]);
+    expect(server).toMatch(/startReading\(\{ log: app\.log \}\)/);
   });
 });

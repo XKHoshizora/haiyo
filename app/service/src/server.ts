@@ -1,5 +1,6 @@
 import { config as loadDotenv } from "dotenv";
 import { buildApp } from "./app.ts";
+import { startReading } from "./attachments/reading/gate.ts";
 import { loadConfig } from "./config.ts";
 
 loadDotenv({ quiet: true });
@@ -14,3 +15,6 @@ process.on("SIGINT", shutdown);
 process.on("SIGTERM", shutdown);
 
 await app.listen({ port: config.port, host: config.host });
+// Reading Word, Excel, PowerPoint and old encodings turns on only if the start-up check passes (attachments/reading/gate.ts); not
+// awaited — the service answers meanwhile, with reading off.
+void startReading({ log: app.log });

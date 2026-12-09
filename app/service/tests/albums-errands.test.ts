@@ -5,6 +5,8 @@ import { REPORT_DATA } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker } from "../src/agents/runtime/worker.ts";
 import { ASK_MATERIAL, ASK_NOTES, askAgentTool } from "../src/agents/tools/ask.ts";
 import type { RunScope } from "../src/agents/tools/index.ts";
+import { startReading } from "../src/attachments/reading/gate.ts";
+import { childrenStarted } from "../src/attachments/reading/launch.ts";
 import type { Config } from "../src/config.ts";
 import { lockConversation } from "../src/conversations/store.ts";
 import { createAskTool } from "../src/errands/ask.ts";
@@ -324,6 +326,19 @@ describe("errands and file messages: the loaders' rules, each on its own", () =>
     expect(first.thread[0]).toMatchObject({ files: 3, caption: true });
     // `files: 3` weighs 3: 9 of the 12 are left for the caption — three of its characters (3 bytes each).
     expect(first.thread[0]!.text).toBe("长".repeat(9));
+  });
+
+  it("with reading on (design 2026-12-09: not for errands), a step, a report and an extension over a thread with file messages start no reading child", async () => {
+    expect(await startReading({ env: { READING_UNBOUNDED: "1" }, log })).toBe(true);
+    const e = await openThread(await signUp(app, "rda"), await signUp(app, "rdb"));
+    const [, , said] = await store(e.s!, e.y, [{ attachments: albumFiles(2) }, { text: "这是报告", attachments: albumFiles(2) }, { text: "收到了吗？" }]);
+    const range = { errandId: e.errand.id, revision: 0, conversationId: e.s!, upTo: said! };
+    const before = childrenStarted();
+    await loadStep(db, { ...range, maxWeight: 10_000 });
+    await loadReport(db, { ...range, side: "initiator", maxWeight: 10_000 });
+    await db.query("insert into errand_extensions (errand_id, revision, call_seqs) values ($1, 1, '{}')", [e.errand.id]);
+    await loadExtension(db, { ...range, revision: 1, maxWeight: 10_000 });
+    expect(childrenStarted()).toBe(before);
   });
 
   it("X's step is given a file message as the reports are (hardening, merge albums × errands M2): {from, files} with no caption, {from, caption, files} with one — and weighed so", async () => {

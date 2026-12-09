@@ -10,6 +10,9 @@ import { CALL_ATTACHMENT_MAX_BYTES, CALL_FILE_MAX_CHARS, FILE_MAX_CHARS, IMAGES_
 import type { BlobStore } from "../../src/attachments/blob.ts";
 import { ASK_NOTES, ASK_NOTES_TO_PERSON } from "../../src/agents/tools/ask.ts";
 import { CANNOT_READ, FILE_NOT_SEEN, NO_SUCH_FILE } from "../../src/agents/tools/file.ts";
+import { startReading } from "../../src/attachments/reading/gate.ts";
+import { childrenStarted } from "../../src/attachments/reading/launch.ts";
+import { docx } from "../fixtures/reading/make.ts";
 import {
   ALLOWANCE_SPENT,
   FILE_LIMIT,
@@ -534,6 +537,15 @@ describe("fix round 1 (task review of M1)", () => {
     expect(got.isError).toBe(false);
     expect(got.out).toMatchObject({ text: "开", next: 1 });
     expect(await ledger(f.runId)).toMatchObject({ bytes: CALL_ATTACHMENT_MAX_BYTES - 2, chars: 1, refused: 0 });
+  });
+
+  it("a .docx is answered as before (not text), and no reading child starts, even with reading on (design 2026-12-09: not for external Agents)", async () => {
+    expect(await startReading({ env: { READING_UNBOUNDED: "1" }, log: { info: () => {}, warn: () => {} } as never })).toBe(true);
+    const s = await server();
+    const f = await fixture({ big: docx("<w:p><w:r><w:t>文档里的字</w:t></w:r></w:p>") });
+    const before = childrenStarted();
+    expect((await tool(s, f.token, READ_ATTACHMENT, { ref: "f6" })).out).toEqual({ error: CANNOT_READ });
+    expect(childrenStarted()).toBe(before);
   });
 
   it("B8: a file one character past the per-file limit says it was cut there (FILE_LIMIT), with no next", async () => {

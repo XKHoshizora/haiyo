@@ -1,0 +1,258 @@
+import { spawn } from "node:child_process";
+import { existsSync, realpathSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { BLOB_READ_TIMEOUT_MS } from "../../agents/context.ts";
+import type { ReadCode } from "./zip.ts";
+
+/**
+ * The reading child, from the service's side (design 2026-12-09 §3): one fresh `node` process per call, started with an empty
+ * environment, a V8 heap ceiling, Node's permission flags (it may read its own code and nothing else) and — where the start-up
+ * check (gate.ts) showed the OS limit works — `ulimit` on its address space, CPU time and file writes. It is given one job and the
+ * file's bytes on stdin and answers one header line and at most a page of text on stdout; its stderr goes nowhere, so a parser's
+ * warning that quotes the document is never seen. It is killed at a deadline or when the tool call aborts. One runs at a time per
+ * service process, a few calls wait, and nothing the child says is trusted beyond the header's shape (extract).
+ */
+
+/** The child's address-space ceiling (`ulimit -v`): the design's target, until the run in the production image fixes the figure (T1). */
+export const CHILD_MEMORY_BYTES = 1024 * 1024 * 1024;
+/** The child's V8 heap in MiB: only the earlier, cleaner failure — buffers live outside it. */
+export const CHILD_HEAP_MB = 256;
+/** CPU seconds the child may use (`ulimit -t`). */
+export const CHILD_CPU_SECONDS = 20;
+/** A child is killed this long after it was started: the figure the context gives a blob (agents/context.ts). */
+export const CHILD_DEADLINE_MS = BLOB_READ_TIMEOUT_MS;
+/** Calls that may wait for the one child at a time; one more is answered busy at once. */
+export const WAITING_MAX = 4;
+/** What the parent reads of a child's stdout at most, from byte zero: a page is about 36 KB at most. */
+export const CHILD_OUTPUT_MAX_BYTES = 64 * 1024;
+
+/** One job for the child; `bytes`, the length of what follows the job's line on stdin, is added when it is sent. */
+export type ChildJob =
+  | { kind: "office"; from: number; chars: number }
+  | { kind: "text"; from: number; chars: number; complete: boolean }
+  | { kind: "limits" }
+  | { kind: "alloc"; upTo: number };
+
+/** How a child ended, as the parent saw it. */
+export type ChildOutcome =
+  /** It wrote a header line that is a JSON object, then `body`, and exited. */
+  | { how: "answered"; header: Record<string, unknown>; body: Buffer }
+  /** It ended without a header that parses, was killed by anything but our deadline, or wrote more than `CHILD_OUTPUT_MAX_BYTES`. */
+  | { how: "died" }
+  /** Killed at the deadline. */
+  | { how: "timeout" };
+
+/** How children are started: under the OS limit (`limited`) or not (tests only, gate.ts), and which script. */
+export interface Launcher {
+  limited: boolean;
+  script: string;
+}
+
+/**
+ * The child's entry beside this module: `child.js` in the build (dist/attachments/reading), `child.ts` when the service runs from
+ * its sources (tests: Node strips the types).
+ */
+export function childScript(): string {
+  const here = fileURLToPath(import.meta.url);
+  return path.join(path.dirname(here), `child${path.extname(here)}`);
+}
+
+/** The packages the child loads (its parsers' and `stripUnsafeText`'s): the folders they come from are what it may read beside its code. */
+export const CHILD_PACKAGES = ["chardet", "zod"] as const;
+
+/**
+ * What the child may read (Node's `--allow-fs-read`): the tree of the script's code (`dist`, or `src` in tests — two levels up from
+ * attachments/reading), the service's package.json (its module type), and the `node_modules` folders Node's resolver looks in for
+ * the child's packages — each folder from the service's up to the one that holds the package, since a look into a folder it may not
+ * read fails rather than moves on — each also as its real path (a linked folder is read through its target). On Linux also
+ * `/proc/self/limits`, which the start-up check asks the child to report. In the image: `/app/service/dist`,
+ * `/app/service/package.json`, `/app/service/node_modules`.
+ */
+export function readablePaths(script: string, platform: NodeJS.Platform = process.platform): string[] {
+  const code = path.resolve(path.dirname(script), "..", "..");
+  const service = path.dirname(code);
+  const out = new Set<string>([code, path.join(service, "package.json")]);
+  for (const name of CHILD_PACKAGES) {
+    for (let dir = service; ; ) {
+      const folder = path.join(dir, "node_modules");
+      out.add(folder);
+      if (existsSync(path.join(folder, name, "package.json"))) break;
+      const up = path.dirname(dir);
+      if (up === dir) break; // not installed: the child fails to start, which the start-up check reports
+      dir = up;
+    }
+  }
+  for (const p of [...out]) out.add(realpathOr(p));
+  if (platform === "linux") out.add("/proc/self/limits");
+  return [...out];
+}
+
+function realpathOr(p: string): string {
+  try {
+    return realpathSync(p);
+  } catch {
+    return p;
+  }
+}
+
+/** The shell line that sets the limits and then becomes the child (`exec`): `$0` and `$@` are its arguments, never interpolated. */
+export const LIMIT_LINE = `ulimit -v ${CHILD_MEMORY_BYTES / 1024} && ulimit -t ${CHILD_CPU_SECONDS} && ulimit -f 0 && exec "$0" "$@"`;
+
+/** The program and arguments that start a child: `node` with its flags, through `sh` and `LIMIT_LINE` when `limited`. */
+export function childCommand(launcher: Launcher, platform: NodeJS.Platform = process.platform): { file: string; args: string[] } {
+  const node = [
+    `--max-old-space-size=${CHILD_HEAP_MB}`,
+    "--permission",
+    ...readablePaths(launcher.script, platform).map((p) => `--allow-fs-read=${p}`),
+    launcher.script,
+  ];
+  return launcher.limited ? { file: "/bin/sh", args: ["-c", LIMIT_LINE, process.execPath, ...node] } : { file: process.execPath, args: node };
+}
+
+/** The child's environment and place: nothing of the service's (no database address, key or blob store), at the file system's root. */
+export function childOptions(): { env: Record<string, string>; cwd: string; stdio: ["pipe", "pipe", "ignore"]; windowsHide: true } {
+  return { env: {}, cwd: path.parse(process.execPath).root, stdio: ["pipe", "pipe", "ignore"], windowsHide: true };
+}
+
+let started = 0;
+/** Children started by this process so far: for tests (a path that must start none). */
+export const childrenStarted = (): number => started;
+
+/**
+ * Runs `job` in a fresh child with `bytes` on stdin and waits until it is gone. Killed at `deadlineMs` after it was started
+ * (`timeout`) or when `signal` aborts (then this rejects with the signal's reason, once the child is gone). Its output is read up
+ * to `CHILD_OUTPUT_MAX_BYTES`; more is `died`.
+ */
+export function runChild(launcher: Launcher, job: ChildJob, bytes: Uint8Array, signal: AbortSignal, deadlineMs: number = CHILD_DEADLINE_MS): Promise<ChildOutcome> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  const { file, args } = childCommand(launcher);
+  return new Promise<ChildOutcome>((resolve, reject) => {
+    started++;
+    const child = spawn(file, args, childOptions());
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let ending: "timeout" | "aborted" | "overflow" | null = null;
+    const kill = (why: "timeout" | "aborted" | "overflow") => {
+      ending ??= why;
+      child.kill("SIGKILL");
+    };
+    const timer = setTimeout(() => kill("timeout"), deadlineMs);
+    const onAbort = () => kill("aborted");
+    signal.addEventListener("abort", onAbort, { once: true });
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (ending !== null) return;
+      size += chunk.length;
+      if (size > CHILD_OUTPUT_MAX_BYTES) return kill("overflow");
+      chunks.push(chunk);
+    });
+    // A child that is gone before it read its input: the write fails, and how it ended says the rest.
+    child.stdin.on("error", () => {});
+    let failedToSpawn = false;
+    child.on("error", () => {
+      failedToSpawn = true;
+    });
+    child.on("close", () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      if (ending === "aborted") return reject(signal.reason);
+      if (ending === "timeout") return resolve({ how: "timeout" });
+      if (ending === "overflow" || failedToSpawn) return resolve({ how: "died" });
+      const out = Buffer.concat(chunks);
+      const line = out.indexOf(0x0a);
+      if (line < 0) return resolve({ how: "died" });
+      let header: unknown;
+      try {
+        header = JSON.parse(out.subarray(0, line).toString("utf8"));
+      } catch {
+        return resolve({ how: "died" });
+      }
+      if (typeof header !== "object" || header === null || Array.isArray(header)) return resolve({ how: "died" });
+      resolve({ how: "answered", header: header as Record<string, unknown>, body: out.subarray(line + 1) });
+    });
+    child.stdin.end(Buffer.concat([Buffer.from(`${JSON.stringify({ ...job, bytes: bytes.length })}\n`), bytes]));
+  });
+}
+
+/** Why a file was not read: the child's own reasons (zip.ts `ReadCode`), the deadline, or a failure of ours. */
+export type ReadFailure = ReadCode | "timeout" | "failed";
+export type Extracted = { ok: true; text: string; end: boolean } | { ok: false; code: ReadFailure };
+
+const CHILD_CODES: ReadonlySet<string> = new Set<ReadCode>(["too_big", "damaged", "not_document", "encoding"]);
+
+/**
+ * Runs `job` in a child and reads its answer, trusting nothing beyond its shape: a header `{ ok: true, end }` and UTF-8 text, or
+ * `{ ok: false, code }` with a code the child has; anything else — and a child that died or wrote too much — is `failed` (a failure of
+ * ours: nothing is kept, so the next call tries again). Killed at the deadline: `timeout`. Rejects with the signal's reason when the
+ * call aborts, once the child is gone.
+ */
+export async function extract(launcher: Launcher, job: ChildJob, bytes: Uint8Array, signal: AbortSignal): Promise<Extracted> {
+  const got = await runChild(launcher, job, bytes, signal);
+  if (got.how === "timeout") return { ok: false, code: "timeout" };
+  const failed = { ok: false, code: "failed" } as const;
+  if (got.how === "died") return failed;
+  const { header, body } = got;
+  if (header.ok === false) return typeof header.code === "string" && CHILD_CODES.has(header.code) ? { ok: false, code: header.code as ReadCode } : failed;
+  if (header.ok !== true || typeof header.end !== "boolean") return failed;
+  try {
+    return { ok: true, text: new TextDecoder("utf-8", { fatal: true }).decode(body), end: header.end };
+  } catch {
+    return failed;
+  }
+}
+
+// --- the one child at a time -------------------------------------------------------------------------------------------
+
+/** The child slot a call holds: `waited` when it queued for it. Released exactly once (more calls do nothing). */
+export interface Slot {
+  waited: boolean;
+  release(): void;
+}
+
+let running = false;
+const queue: Array<{ hand: (slot: Slot) => void }> = [];
+/** Calls waiting for the child slot now: for tests and diagnostics. */
+export const callsWaiting = (): number => queue.length;
+
+function slot(waited: boolean): Slot {
+  let held = true;
+  return {
+    waited,
+    release() {
+      if (!held) return;
+      held = false;
+      const next = queue.shift();
+      if (next) next.hand(slot(true));
+      else running = false;
+    },
+  };
+}
+
+/**
+ * Takes the child slot of this process: at once when it is free; after the calls before it when one runs and fewer than
+ * `WAITING_MAX` wait; null (busy) when `WAITING_MAX` already wait. A call that aborts while it waits leaves the queue, and this
+ * rejects with the signal's reason.
+ */
+export function takeSlot(signal: AbortSignal): Promise<Slot | null> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  if (!running) {
+    running = true;
+    return Promise.resolve(slot(false));
+  }
+  if (queue.length >= WAITING_MAX) return Promise.resolve(null);
+  return new Promise<Slot | null>((resolve, reject) => {
+    const entry = {
+      hand: (s: Slot) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(s);
+      },
+    };
+    const onAbort = () => {
+      const at = queue.indexOf(entry);
+      if (at >= 0) queue.splice(at, 1);
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    queue.push(entry);
+  });
+}
