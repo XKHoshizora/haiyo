@@ -12,9 +12,11 @@ import {
   BUSY,
   CANNOT_READ,
   DAMAGED,
+  ENCRYPTED_OFFICE,
   FILE_NOT_SEEN,
   FILE_READ_MAX_CHARS,
   NOT_NOW,
+  OFFICE_OFF,
   OLD_OFFICE,
   READ_ON,
   TOO_BIG,
@@ -22,7 +24,7 @@ import {
   UNKNOWN_ENCODING,
   VISIBLE_ONLY,
 } from "../src/agents/tools/file.ts";
-import { docx, encode, esc, pptx, shape, xlsx, zip } from "./fixtures/reading/make.ts";
+import { docx, encode, esc, oleFile, pptx, shape, xlsx, zip } from "./fixtures/reading/make.ts";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, READ_FILE, runTool, type ToolDeps } from "../src/agents/tools/index.ts";
@@ -356,11 +358,17 @@ async function readDirect(agentId: string, ownerId: string, own: string, id: str
 }
 
 describe("reading off (no start-up check has passed in this process)", () => {
-  it("a .docx is answered as before, and no child starts", async () => {
-    const { owner, own } = await owned("offa");
-    await sendFile(owner, own, "报告.docx", REPORT);
+  it("B6: a .docx or an old Office file is said plainly not to be readable here (the description names Word); anything else not text as before; no child starts", async () => {
+    const { owner, own, agent } = await owned("offa");
+    const doc = await sendFile(owner, own, "报告.docx", REPORT);
+    const old = await sendFile(owner, own, "旧.doc", oleFile([]));
+    const binary = await sendFile(owner, own, "blob.bin", Buffer.from([7, 0, 0, 0, 9, 0xff, 0xfe, 0, 1, 2]));
     const before = childrenStarted();
-    expect(await readOnce(owner, own, "读报告", { file: "f1" })).toEqual({ error: CANNOT_READ });
+    expect(await readOnce(owner, own, "读报告", { file: "f1" })).toEqual({ error: OFFICE_OFF });
+    const read = async (f: { id: string; seq: number }) => (await readDirect(agent.id as string, owner.id, own, f.id, f.seq)).output;
+    expect(await read(old)).toEqual({ error: OFFICE_OFF });
+    expect(await read(binary)).toEqual({ error: CANNOT_READ });
+    expect(await read(doc)).toEqual({ error: OFFICE_OFF });
     expect(childrenStarted()).toBe(before);
   });
 });
@@ -559,6 +567,46 @@ describe("reading on (READING_UNBOUNDED, as tests may)", () => {
     expect(childrenStarted()).toBe(before);
   });
 
+  it("B1: an asker who left and joined again while the call waited for the child: the line is read afresh — FILE_NOT_SEEN, and no child starts", async () => {
+    const [owner, mia] = [await signUp(app, "owb1"), await signUp(app, "mib1")];
+    const agent = await mustCreateAgent(app, owner, { handle: "owb1_bot", name: "小助手", model: FAST, persona: "简短地回答。" });
+    const sam = await signUp(app, "sab1");
+    await befriend(app, owner, sam);
+    const g = await group(app, owner, "饭搭子", [mia, sam]);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: agent.id })).status).toBe(201);
+    const doc = await sendFile(mia, g, "报告.docx", REPORT);
+    await say(sam, g, "@owb1_bot 那个报告写了什么？");
+    const run = (await db.query<{ id: string }>("select id from agent_runs where agent_id = $1 and conversation_id = $2", [agent.id, g])).rows[0]!.id;
+    const refs = new RunRefs();
+    const ref = refs.file(doc.id, { conversationId: g, seq: doc.seq });
+    const scope = { id: run, agentId: agent.id, ownerId: owner.id, conversationId: g, place: "group" as const, refs, heardTo: await lastSeq(g), mark: null };
+    const held = (await takeSlot(new AbortController().signal))!;
+    const before = childrenStarted();
+    const call = runTool(deps(), scope, { id: "c", name: READ_FILE, input: { file: ref } }, new AbortController().signal);
+    for (let k = 0; k < 200 && callsWaiting() === 0; k++) await new Promise((r) => setTimeout(r, 25));
+    expect(callsWaiting()).toBe(1);
+    // While it waits, the asker leaves and is added back: their membership now begins after the file.
+    expect((await api(app, sam, "DELETE", `/api/conversations/${g}/members/${sam.id}`)).status).toBe(200);
+    expect((await api(app, owner, "POST", `/api/conversations/${g}/members`, { principalId: sam.id })).status).toBe(201);
+    held.release();
+    expect((await call).output).toEqual({ error: FILE_NOT_SEEN });
+    expect(childrenStarted()).toBe(before);
+  });
+
+  it("B7: an encrypted Word, Excel or PowerPoint file (the old container holding an EncryptedPackage, or under a modern name) is said to be encrypted; an old one is old", async () => {
+    const { owner, own, agent } = await owned("rdlock");
+    const read = async (name: string, data: Buffer) => {
+      const f = await sendFile(owner, own, name, data);
+      return (await readDirect(agent.id as string, owner.id, own, f.id, f.seq)).output;
+    };
+    const before = childrenStarted();
+    expect(await read("合同", oleFile(["EncryptionInfo", "EncryptedPackage"]))).toEqual({ error: ENCRYPTED_OFFICE });
+    expect(await read("合同.docx", oleFile(["EncryptionInfo", "EncryptedPackage"]))).toEqual({ error: ENCRYPTED_OFFICE });
+    expect(await read("表.xlsx", oleFile([]))).toEqual({ error: ENCRYPTED_OFFICE });
+    expect(await read("旧.doc", oleFile(["WordDocument", "1Table"]))).toEqual({ error: OLD_OFFICE });
+    expect(childrenStarted()).toBe(before);
+  });
+
   it("a page the 1,000,000-character bound stopped credits total: null; a page at the text's end credits the whole", async () => {
     const { owner, own, agent } = await owned("rdcredit");
     const long = await sendFile(owner, own, "很长.docx", docx(Array.from({ length: 1001 }, (_, i) => para(`${i}`.padEnd(1000, "a"))).join("")));
@@ -612,13 +660,19 @@ describe("reading on (READING_UNBOUNDED, as tests may)", () => {
 });
 
 describe("only read_file reaches the reading child", () => {
-  it("no module of the service but agents/tools/file.ts imports attachments/reading: not the context passes, the MCP server or the errands", () => {
+  it("no module of the service but agents/tools/file.ts imports attachments/reading — not the context passes, the MCP server or the errands — and the entry point only starts the check, once", () => {
     const src = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "src");
     const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
     const importers = files(src)
       .filter((f) => f.endsWith(".ts") && !f.includes(`${path.sep}attachments${path.sep}reading${path.sep}`))
       .filter((f) => /from "[^"]*attachments\/reading\//.test(readFileSync(f, "utf8")))
       .map((f) => path.relative(src, f).split(path.sep).join("/"));
-    expect(importers).toEqual(["agents/tools/file.ts"]);
+    expect(importers.sort()).toEqual(["agents/tools/file.ts", "server.ts"]);
+    // B6: the shipped entry point (package.json `start`: dist/server.js) runs the start-up check once, and imports nothing else of reading.
+    const server = readFileSync(path.join(src, "server.ts"), "utf8");
+    expect(server.match(/from "[^"]*attachments\/reading\/[^"]*"/g)).toEqual(['from "./attachments/reading/gate.ts"']);
+    expect(server).toMatch(/import \{ startReading \} from "\.\/attachments\/reading\/gate\.ts";/);
+    expect(server.match(/startReading\(/g)).toEqual(["startReading("]);
+    expect(server).toMatch(/startReading\(\{ log: app\.log \}\)/);
   });
 });

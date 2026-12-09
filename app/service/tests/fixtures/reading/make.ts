@@ -155,6 +155,27 @@ export function esc(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
+/**
+ * An old Office container (compound file) whose first directory sector — the one after the 512-byte header — names `streams` after
+ * its root entry (each a stream), then `pad` bytes: what an encrypted modern Office file looks like (`EncryptionInfo`,
+ * `EncryptedPackage`) to a reader of its directory, and only that.
+ */
+export function oleFile(streams: string[], pad = 600): Buffer {
+  const header = Buffer.alloc(512);
+  Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(header);
+  header.writeUInt16LE(9, 0x1e); // 512-byte sectors
+  const entry = (name: string, type: number) => {
+    const e = Buffer.alloc(128);
+    const n = Buffer.from(`${name}\0`, "utf16le");
+    n.copy(e);
+    e.writeUInt16LE(n.length, 64);
+    e[66] = type;
+    return e;
+  };
+  const dir = Buffer.concat([entry("Root Entry", 5), ...streams.map((s) => entry(s, 2))]);
+  return Buffer.concat([header, dir, Buffer.alloc(512 - (dir.length % 512)), Buffer.alloc(pad, 1)]);
+}
+
 // --- bombs (T3) -------------------------------------------------------------------------------------------------------
 
 const MiB = 1024 * 1024;

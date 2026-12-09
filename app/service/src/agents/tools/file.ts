@@ -43,6 +43,10 @@ export const TOO_BIG = "这个文件太大了，读不了。";
 export const TOO_SLOW = "读这个文件花的时间太长，没读出来。";
 export const DAMAGED = "这个文件坏了，或者设了密码，读不了。";
 export const OLD_OFFICE = "这是旧版的 Office 文件，读不了；存成 .docx、.xlsx 或 .pptx 就能读。";
+/** A Word, Excel or PowerPoint file encrypted with a password: Office keeps it in the old container, so saving it again does not help. */
+export const ENCRYPTED_OFFICE = "这个 Office 文件设了打开密码，内容是加密的，读不了；要发它的人去掉密码再发一次。";
+/** Reading is off here (gate.ts): a zip or an old Office container, whatever it holds, is not read. */
+export const OFFICE_OFF = "这里现在读不了 Word、Excel 和 PPT 文件，只能读文本文件。";
 export const UNKNOWN_ENCODING = "认不出这个文件的文字编码；存成 UTF-8 就能读。";
 export const BUSY = "现在要读的文件太多，过一会儿再试。";
 export const NOT_NOW = "现在读不了这个文件，过一会儿再试。";
@@ -61,6 +65,24 @@ const FAILED_AS: Readonly<Record<ReadFailure, string>> = {
 const ZIP_START = [0x50, 0x4b, 0x03, 0x04];
 const OLE_START = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const startsWith = (bytes: Uint8Array, start: readonly number[]) => start.every((b, i) => bytes[i] === b);
+
+/** The stream an encrypted Word, Excel or PowerPoint file keeps its package in (MS-OFFCRYPTO), as an old container's directory names it. */
+const ENCRYPTED_PACKAGE = Buffer.from("EncryptedPackage\0", "utf16le");
+/** The names of a modern Office file: one in the old container is, as Office writes them, encrypted. */
+const MODERN_OFFICE_NAME = /\.(docx|docm|xlsx|xlsm|pptx|pptm)$/i;
+
+/**
+ * Whether an old Office container (`OLE_START`) is an encrypted modern Office file: a directory entry of the bytes read so far — 128
+ * bytes each, from the first sector (byte 512) on — names the stream `EncryptedPackage` (its name's length in bytes after it, a stream
+ * by type); or else its name is a modern Office file's.
+ */
+function encryptedOffice(head: Uint8Array, name: string): boolean {
+  const bytes = Buffer.from(head.buffer, head.byteOffset, head.byteLength);
+  for (let at = 512; at + 128 <= bytes.length; at += 128) {
+    if (bytes.readUInt16LE(at + 64) === ENCRYPTED_PACKAGE.length && bytes[at + 66] === 2 && bytes.subarray(at, at + ENCRYPTED_PACKAGE.length).equals(ENCRYPTED_PACKAGE)) return true;
+  }
+  return MODERN_OFFICE_NAME.test(name);
+}
 
 /**
  * `read_file` as every request is offered it: since design 2026-12-09 it names Word, Excel and PPT, in the 288 bytes of its text
@@ -127,8 +149,13 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   // A group: this group, after its asker's line; a social conversation: this conversation, all it can see; the own conversation: any
   // file its Agent may read in a conversation that is not a social one. One statement decides it (attachments/store.ts
   // `findDownloadable`, `notSocial`): the own conversation's `read_file` cannot be made to read a stranger's file by any number it is handed.
-  const within = scope.place === "own" ? null : { conversationId: scope.conversationId, after: scope.place === "group" ? await askerLine(deps.db, scope.id) : 0, upTo: scope.heardTo };
-  const found = await findDownloadable(deps.db, scope.agentId, attachmentId, within, true);
+  // Asked again, as it is then, when a call waited for the reading child (`readOther`): the asker's line is read afresh, so one who left
+  // and joined again while the call waited is not shown a file from before their new joining.
+  const visible = async (): Promise<Downloadable | null> => {
+    const within = scope.place === "own" ? null : { conversationId: scope.conversationId, after: scope.place === "group" ? await askerLine(deps.db, scope.id) : 0, upTo: scope.heardTo };
+    return findDownloadable(deps.db, scope.agentId, attachmentId, within, true);
+  };
+  const found = await visible();
   if (found === null) return { output: { error: FILE_NOT_SEEN } };
   if (found.inline || found.mime === "application/pdf") return { output: { error: CANNOT_READ } };
 
@@ -139,8 +166,9 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   const text = fileText(got.data, got.complete, chars);
   if (text === null) {
     const launcher = readingLauncher();
-    if (launcher === null) return { output: { error: CANNOT_READ } };
-    const read = { attachmentId, found, head: got.data, from, chars, recheck: () => findDownloadable(deps.db, scope.agentId, attachmentId, within, true) };
+    // Off (the start-up check has not passed here): what the description promises of Word, Excel and PowerPoint is said not to hold.
+    if (launcher === null) return { output: { error: startsWith(got.data, ZIP_START) || startsWith(got.data, OLE_START) ? OFFICE_OFF : CANNOT_READ } };
+    const read = { attachmentId, found, head: got.data, from, chars, recheck: visible };
     const other = await readOther(deps, launcher, read, signal);
     if ("error" in other) return { output: { error: other.error } };
     return paged(deps, scope, read, Array.from(other.text), !other.end, other.visibleOnly);
@@ -202,21 +230,21 @@ interface OtherRead {
   from: number;
   /** The characters `[from, chars)` are what the page may show. */
   chars: number;
-  /** `findDownloadable` again, as the call first asked it. */
+  /** `findDownloadable` again, as the call first asked it — the asker's line read again too. */
   recheck: () => Promise<Downloadable | null>;
 }
 
 /**
  * A file that is not UTF-8 text, read in a child (design 2026-12-09 §1 steps 3–6): the bytes already read decide — a zip is a Word,
  * Excel or PowerPoint job if it is stored at no more than `CALL_ATTACHMENT_MAX_BYTES` (larger: too big, and the blob is not opened
- * again), an old Office file is refused as such, anything else is a text job on the file's first `FILE_READ_MAX_CHARS` ×
+ * again), an old Office file is refused as such (an encrypted modern one as encrypted: `encryptedOffice`), anything else is a text job on the file's first `FILE_READ_MAX_CHARS` ×
  * `UTF8_MAX_BYTES_PER_CHAR` bytes whatever its size. Then the one child slot; a call that waited for it asks again whether the Agent
  * may see the file. The text the child gives must be what `fileText` keeps, and no longer than the page asked: anything else is a
  * failure of ours. One log line per child: the attachment, how it went, how long it took — never a word of the file.
  */
 async function readOther(deps: ToolDeps, launcher: Launcher, read: OtherRead, signal: AbortSignal): Promise<{ error: string } | { text: string; end: boolean; visibleOnly: boolean }> {
   const { attachmentId, found, head, from, chars } = read;
-  if (startsWith(head, OLE_START)) return { error: OLD_OFFICE };
+  if (startsWith(head, OLE_START)) return { error: encryptedOffice(head, found.name) ? ENCRYPTED_OFFICE : OLD_OFFICE };
   const office = startsWith(head, ZIP_START);
   if (office && found.size > CALL_ATTACHMENT_MAX_BYTES) return { error: TOO_BIG };
   const slot = await takeSlot(signal);
