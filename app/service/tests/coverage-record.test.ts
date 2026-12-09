@@ -86,6 +86,12 @@ async function sendAlbum(who: Actor, conv: string, files: Array<[string, Buffer 
   await db.query("update attachments set message_id = (select id from messages where conversation_id = $1 and seq = $2) where id = any($3::uuid[])", [conv, seq, ids]);
   return { ids, seq };
 }
+/**
+ * read_file's description as a request about no album is sent it: since design 2026-12-09 it names Word, Excel and PPT, in exactly the
+ * 288 bytes of 40fd7def's (`BEFORE_ALBUMS`), so what a request reserves and holds for its tools has not moved.
+ */
+const PLAIN_WORDING =
+  "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。Word、Excel 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。";
 /** read_file's description at 40fd7def, before albums. */
 const BEFORE_ALBUMS =
   "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。";
@@ -600,8 +606,8 @@ describe("the coverage record", () => {
   });
 
   // T2 rereview 3, item B (fixed at T4 part 2): what was READ is not what is sent. An older album the budget drops leaves the request
-  // as it was before albums: no sentence in either system text, read_file's 40fd7def wording.
-  it("an older album the plan drops (behind a reply longer than the budget): the request is sent no album sentence and read_file as 40fd7def had it", async () => {
+  // as it was before albums: no sentence in either system text, read_file's wording for no album (`PLAIN_WORDING`).
+  it("an older album the plan drops (behind a reply longer than the budget): the request is sent no album sentence and read_file's wording for no album", async () => {
     const { owner, conv } = await owned("recdropped", "tiny");
     await sendAlbum(owner, conv, [["旧甲.txt", "甲"], ["旧乙.txt", "乙"]], "旧的两个");
     // The Agent's reply to it: longer than the tiny model's whole context (7000 characters of 3 bytes, 7000 tokens; 6000 tokens).
@@ -615,26 +621,33 @@ describe("the coverage record", () => {
     // The album was on the page read (one page holds all three), but the plan renders only the newest message.
     const shown = JSON.stringify(call.messages);
     expect([shown.includes("你好"), shown.includes("旧甲.txt"), shown.includes("长长长")]).toEqual([true, false, false]);
-    // Tools were offered (else nothing below is asked): read_file in its 40fd7def text; neither system text has the sentence.
+    // Tools were offered (else nothing below is asked): read_file in its wording for no album; neither system text has the sentence.
     expect(call.tools?.length ?? 0).toBeGreaterThan(0);
-    expect(call.tools!.find((t) => t.name === READ_FILE)!.description).toBe(BEFORE_ALBUMS);
+    expect(call.tools!.find((t) => t.name === READ_FILE)!.description).toBe(PLAIN_WORDING);
     expect(call.system).not.toContain(ALBUM_NOTE);
     expect(call.systemWithoutTools).toBeDefined();
     expect(call.systemWithoutTools).not.toContain(ALBUM_NOTE);
   });
 
-  it("read_file's description is 40fd7def's text, character for character; an album's wording (files[].ref) takes exactly its bytes", () => {
-    expect(fileSpec.description).toBe(BEFORE_ALBUMS);
+  it("read_file's description names Word, Excel and PPT (design 2026-12-09) in 40fd7def's 288 bytes; an album's wording (files[].ref) takes exactly its bytes", () => {
+    expect(fileSpec.description).toBe(PLAIN_WORDING);
+    expect(fileSpec.description).toContain("Word、Excel 和 PPT 能读");
+    expect(Buffer.byteLength(PLAIN_WORDING, "utf8")).toBe(288);
     expect(Buffer.byteLength(BEFORE_ALBUMS, "utf8")).toBe(288);
     expect(albumFileSpec.description).toContain("file 或 files 的 ref");
-    expect({ ...albumFileSpec, description: BEFORE_ALBUMS }).toEqual(fileSpec);
+    expect(albumFileSpec.description).toContain("Word、Excel 和 PPT 能读");
+    expect({ ...albumFileSpec, description: PLAIN_WORDING }).toEqual(fileSpec);
     // The same bytes: a request reserves (its weight, ceil(bytes / 3), at the plan's ratio, decided before the context is read) and holds
-    // (its bytes) exactly what it did before albums, whichever wording it is sent.
+    // (its bytes) exactly what it did before albums and before the Office wording, whichever wording it is sent.
     expect(Buffer.byteLength(albumFileSpec.description, "utf8")).toBe(288);
-    for (const ratio of [1, 1.2, 1.5, 2.37]) expect(estimateTokens(JSON.stringify(albumFileSpec), ratio)).toBe(estimateTokens(JSON.stringify(fileSpec), ratio));
+    const then = { ...fileSpec, description: BEFORE_ALBUMS };
+    for (const ratio of [1, 1.2, 1.5, 2.37]) {
+      expect(estimateTokens(JSON.stringify(albumFileSpec), ratio)).toBe(estimateTokens(JSON.stringify(fileSpec), ratio));
+      expect(estimateTokens(JSON.stringify(fileSpec), ratio)).toBe(estimateTokens(JSON.stringify(then), ratio));
+    }
   });
 
-  it("a reply about no album is sent read_file's description as 40fd7def had it, text for text; one about an album its wording, at the same reservation", async () => {
+  it("a reply about no album is sent read_file's wording for no album, text for text; one about an album its wording, at the same reservation", async () => {
     const sentTools = async (name: string, send: (owner: Actor, conv: string) => Promise<unknown>) => {
       const { owner, conv } = await owned(name);
       await send(owner, conv);
@@ -647,7 +660,7 @@ describe("the coverage record", () => {
       expect((await api(app, owner, "POST", `/api/conversations/${conv}/messages`, { text: "你好", clientTxn: `cr${++txn}` })).status).toBe(201),
     );
     const read = plain.find((t) => t.name === READ_FILE)!;
-    expect(read.description).toBe(BEFORE_ALBUMS);
+    expect(read.description).toBe(PLAIN_WORDING);
     const album = await sentTools("recreservealbum", (owner, conv) => sendAlbum(owner, conv, [["a.txt", "甲"], ["b.txt", "乙"]], "看看"));
     expect(album.find((t) => t.name === READ_FILE)!.description).toBe(albumFileSpec.description);
     // And the search names an album's files only then (T4 part 3, item 1): a request about no album is sent de3c6525's text.
