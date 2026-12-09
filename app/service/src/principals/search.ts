@@ -3,6 +3,7 @@ import type { Queryable } from "../db.ts";
 import { externalCardColumn } from "../messages/principals.ts";
 import { principalDisabledSql } from "./active.ts";
 import { discoverableSql, lookRevisionSql } from "../social/reach.ts";
+import { remarkColumn, remarkOf, remarksThere } from "./remarks.ts";
 import {
   agentCardColumnsFor,
   AGENT_HANDLE_PATTERN,
@@ -46,8 +47,9 @@ const CARD_FROM = "principals ag join principals o on o.id = ag.owner_id join ag
  * is no id: the same one statement as a missing id, F5).
  */
 export async function findAgentCard(q: Queryable, agentId: string | null, viewerId: string, config: Pick<Config, "social">): Promise<AgentCard | null> {
+  const remarks = await remarksThere(q);
   const { rows } = await q.query<AgentCardRow>(
-    `select ${agentCardColumnsFor("$2::uuid", socialOn(config))} from ${CARD_FROM}
+    `select ${agentCardColumnsFor("$2::uuid", socialOn(config), remarks)} from ${CARD_FROM}
       where ag.id = $1::uuid and ag.kind = 'agent' and ${discoverableSql({ agent: "ag.id", viewer: "$2::uuid", socialOn: socialOn(config) })}`,
     [agentId, viewerId],
   );
@@ -64,8 +66,9 @@ export const personAgentsMax = (config: Pick<Config, "agentTiers">): number => M
 
 /** Person `ownerId`'s Agents that are discoverable to `viewerId`, by name: filtered in the statement, before its order and its limit. */
 async function personAgents(q: Queryable, ownerId: string, viewerId: string, config: Pick<Config, "social" | "agentTiers">): Promise<AgentCard[]> {
+  const remarks = await remarksThere(q);
   const { rows } = await q.query<AgentCardRow>(
-    `select ${agentCardColumnsFor("$2::uuid", socialOn(config))} from ${CARD_FROM}
+    `select ${agentCardColumnsFor("$2::uuid", socialOn(config), remarks)} from ${CARD_FROM}
       where ag.owner_id = $1 and ag.kind = 'agent' and ${discoverableSql({ agent: "ag.id", viewer: "$2::uuid", socialOn: socialOn(config) })}
       order by ag.display_name, ag.id
       limit $3`,
@@ -83,7 +86,7 @@ async function personAgents(q: Queryable, ownerId: string, viewerId: string, con
 export async function exactMatch(q: Queryable, viewerId: string, term: string, config: Pick<Config, "social" | "agentTiers">): Promise<ExactMatch> {
   const handle = term.toLowerCase();
   if (HANDLE_PATTERN.test(handle)) {
-    const person = await findByHandle(q, handle);
+    const person = await findByHandle(q, handle, viewerId);
     return person ? { person, agents: await personAgents(q, person.id, viewerId, config) } : null;
   }
   if (!AGENT_HANDLE_PATTERN.test(handle)) return null;
@@ -97,7 +100,8 @@ export async function exactMatch(q: Queryable, viewerId: string, term: string, c
  * owner's display name. Its sources, exactly: their current friends — people only: a friendship row is the schema's to hold
  * between any two principals, and one that names an Agent makes no friend of it (F2) —; the Agents of those friends; the Agents
  * that are current members of a GROUP the caller is a current member of (no social conversation, no past member); the Agents with
- * a row whose subject is the caller. A friend an operator disabled (停用账号) is not there, nor through them their Agents (B34 review
+ * a row whose subject is the caller. Anyone the caller gave a 备注名 (principals/remarks.ts) is matched by it too, comes with it
+ * (`remark`) and is ordered by it, the name the caller is shown. A friend an operator disabled (停用账号) is not there, nor through them their Agents (B34 review
  * B5; their Agents are undiscoverable anyway, social/reach.ts). One statement: the relationship rows first (each through its index), their ids deduplicated
  * (each keeps its first source), then each one's name matched and each Agent's discoverability asked (in whichever order the
  * planner picks), and only then the order — people, friends' Agents, group Agents, contacts, each by name — and the cut at
@@ -105,6 +109,7 @@ export async function exactMatch(q: Queryable, viewerId: string, term: string, c
  * groups, about 30 ms).
  */
 export async function circleOf(q: Queryable, viewerId: string, term: string, config: Pick<Config, "social">): Promise<CircleEntry[]> {
+  const remarks = await remarksThere(q);
   const { rows } = await q.query<Omit<AgentCardRow, "owner_id" | "owner_name" | "intro" | "field"> & {
     rank: number;
     owner_id: string | null;
@@ -137,7 +142,7 @@ export async function circleOf(q: Queryable, viewerId: string, term: string, con
        group by src.id
      ),
      named as (
-       select c.id, c.rank, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.owner_id, o.display_name as owner_name, a.intro, a.field${externalCardColumn("a")}
+       select c.id, c.rank, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.owner_id, o.display_name as owner_name, a.intro, a.field${externalCardColumn("a")}${remarkColumn(remarks, "p", "$1::uuid")}
          from candidates c
          join principals p on p.id = c.id
          left join principals o on o.id = p.owner_id
@@ -146,14 +151,14 @@ export async function circleOf(q: Queryable, viewerId: string, term: string, con
      select n.*, (case when n.rank = 0 then 0 else ${lookRevisionSql({ agent: "n.id", viewer: "$1::uuid", socialOn: socialOn(config) })} end) as look_revision
        from named n
       where (strpos(lower(n.display_name), lower($2::text)) > 0 or strpos(lower(n.handle), lower($2::text)) > 0
-             or strpos(lower(coalesce(n.owner_name, '')), lower($2::text)) > 0)
+             or strpos(lower(coalesce(n.owner_name, '')), lower($2::text)) > 0${remarks ? "\n             or strpos(lower(coalesce(n.remark, '')), lower($2::text)) > 0" : ""})
         and (n.rank = 0 or ${discoverableSql({ agent: "n.id", viewer: "$1::uuid", socialOn: socialOn(config) })})
-      order by n.rank, n.display_name, n.id
+      order by n.rank, ${remarks ? "coalesce(n.remark, n.display_name)" : "n.display_name"}, n.id
       limit ${CIRCLE_MAX}`,
     [viewerId, term],
   );
   return rows.map((r): CircleEntry => {
-    if (r.rank === 0) return { id: r.id, handle: r.handle, displayName: r.display_name, avatarVersion: r.avatar_version };
+    if (r.rank === 0) return { id: r.id, handle: r.handle, displayName: r.display_name, avatarVersion: r.avatar_version, ...remarkOf(r) };
     return { ...agentCardOf({ ...r, owner_id: r.owner_id!, owner_name: r.owner_name!, intro: r.intro!, field: r.field! }), via: VIA[r.rank]! };
   });
 }

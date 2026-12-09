@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { Product } from "../agents/external/kind.ts";
 import type { Config } from "../config.ts";
 import type { Queryable } from "../db.ts";
+import { remarkColumn, remarkOf, remarksThere } from "../principals/remarks.ts";
 import { handleOf } from "../principals/store.ts";
 import { lookRevisionSql, socialOnSql } from "../social/reach.ts";
 import type { WireMessage } from "./model.ts";
@@ -150,7 +151,12 @@ export interface SyncPrincipal extends Partial<AgentProfile> {
   displayName: string;
   avatarVersion: number;
   kind: "human" | "agent";
+  /** The reader's own 备注名 for it (principals/remarks.ts), only when they gave one; `displayName` stays its own name. */
+  remark?: string;
 }
+
+/** `remark` in a response schema: present only when the reader gave one (principals/remarks.ts). */
+export const remarkShape = { remark: z.string().optional() };
 
 export const syncPrincipalSchema = z.object({
   id: z.string(),
@@ -159,6 +165,7 @@ export const syncPrincipalSchema = z.object({
   avatarVersion: z.number(),
   kind: z.enum(["human", "agent"]),
   ...agentProfileShape,
+  ...remarkShape,
 });
 
 /** `principals` of a message read: every principal its messages name, by id. */
@@ -183,11 +190,13 @@ export function mentionedIn(m: WireMessage): string[] {
  * The principals with these ids (unknown ids are skipped), by handle: the one reader behind `/api/sync` and message reads.
  * It decides nothing about who may be seen: callers pass only ids their reader already sees (members of the reader's
  * conversations, and whoever the messages rendered for that reader name). An Agent comes with its `AgentProfile`, its `lookRevision`
- * decided for `reader` (the id of the person the answer is for).
+ * decided for `reader` (the id of the person the answer is for), and anyone with the reader's own 备注名 for them (`remark`,
+ * principals/remarks.ts) — the reader's, never anyone else's.
  */
 export async function readPrincipals(q: Queryable, ids: Iterable<string>, reader: { id: string; config: Partial<Pick<Config, "social">> }): Promise<SyncPrincipal[]> {
-  const { rows } = await q.query<{ id: string; handle: string; display_name: string; avatar_version: number } & AgentProfileRow>(
-    `select p.id, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.kind, ${agentProfileColumnsFor({ id: "$2::uuid", config: reader.config })}
+  const remarks = await remarksThere(q);
+  const { rows } = await q.query<{ id: string; handle: string; display_name: string; avatar_version: number; remark?: string | null } & AgentProfileRow>(
+    `select p.id, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.kind, ${agentProfileColumnsFor({ id: "$2::uuid", config: reader.config })}${remarkColumn(remarks, "p", "$2::uuid")}
        from principals p ${AGENT_PROFILE_JOIN}
       where p.id = any($1::uuid[]) order by handle`,
     [[...ids], reader.id],
@@ -199,6 +208,7 @@ export async function readPrincipals(q: Queryable, ids: Iterable<string>, reader
     avatarVersion: p.avatar_version,
     kind: p.kind,
     ...agentProfile(p),
+    ...remarkOf(p),
   }));
 }
 
