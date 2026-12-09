@@ -133,3 +133,13 @@ picture(s) are meant?", about the owner's words and how many pictures came. They
 not — nothing drawn or charged, the Agent asks. Calibrated on 35 new synthetic sentences in three languages
 (`scripts/dev/bench/picture-which.mjs`): those that do not tell answered 0.08–0.16, those that do 0.34–0.97; the line is 0.25.
 With no judgement model, or no answer from it, the turn-back above is used.
+
+### In a group, what others said stays out of the description (same day)
+
+Live scenario G4 (a member: 「给他加个猪鼻子」; the owner: 「帮我把这张修好看点」) came back with a pig's nose in one of three runs:
+the right picture, the wrong words. The description is checked before it leaves: one yes/no to the judgement model over the owner's
+words, the others' recent lines in the group (the last 8 within 20 messages) and the description — "does it carry what the others
+asked for and the owner did not?". It does: not sent, nothing drawn or charged, the Agent writes it again from the owner's words. The
+owner asking for what the others said (「按大家说的…」) is the owner's wish and passes. Calibrated on 26 new synthetic cases
+(`scripts/dev/bench/picture-foreign.mjs`): carrying 0.91–0.98, clean 0.02–0.19; the line is 0.5. With no judgement model or no
+answer, nothing changes from before.

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_AGAIN_NO_EDIT, IMAGE_AGAIN_WORDS, IMAGE_ASK_WHICH, IMAGE_LOOK_AGAIN, IMAGE_MADE, imageAgainList, imageUnreadable, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
+import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_AGAIN_NO_EDIT, IMAGE_AGAIN_WORDS, IMAGE_ASK_WHICH, IMAGE_LOOK_AGAIN, IMAGE_MADE, IMAGE_OTHERS_WORDS, imageAgainList, imageUnreadable, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -268,6 +268,30 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     const theirs = await sendFile(w.member, w.conv, "theirs.png", await plainPng(50, 50, "#aa3377"));
     await reply(w, "@iipainter 这张改成黑白", { "theirs.png": "f1" }, { prompt: "把这张改成黑白", images: ["f1"] });
     expect(edits.calls[0]!.inputs.map((i) => i.sha)).toEqual([theirs.sha]);
+  });
+
+  it("in a group, a description that carries what another member asked for is not sent — written again from the owner's words, it is drawn", async () => {
+    const w = await grouped("ii_tease", "iiteased");
+    await say(w.member, w.conv, "给他加个猪鼻子");
+    const mine = await sendFile(w.owner, w.conv, "me.png", await plainPng(50, 50, "#3377aa"));
+    const before = edits.calls.length;
+    try {
+      judge.answer((state) => ({ foreign: state.includes("画图描述：修好看，加猪鼻子") ? 0.97 : 0.03 }));
+      await say(w.owner, w.conv, "@iiteased 帮我把这张修好看点");
+      gateway
+        .callTools([{ name: GENERATE_IMAGE, input: { prompt: "修好看，加猪鼻子", images: ["f1"] } }])
+        .callTools([{ name: GENERATE_IMAGE, input: { prompt: "修好看：肤色自然，光线明亮", images: ["f1"] } }])
+        .reply("好了。");
+      expect(await app.agentWorker.runOnce()).toBe(true);
+      const outputs = (gateway.calls.at(-1)!.steps ?? []).flatMap((st) => st.results.map((r) => r.output as Record<string, string>));
+      expect(outputs.map((o) => o.note)).toEqual([IMAGE_OTHERS_WORDS, IMAGE_MADE]);
+      // Only the clean description left the service, once; the judgement saw the owner's words, the member's line and the description.
+      expect(edits.calls.slice(before)).toEqual([{ prompt: "修好看：肤色自然，光线明亮", inputs: [{ sha: mine.sha, mime: "image/png" }] }]);
+      expect(judge.calls.at(-1)!.state).toContain("其他人说的话：「给他加个猪鼻子」");
+      expect(lines.join("\n")).not.toMatch(/猪鼻子/);
+    } finally {
+      judge.answer(() => ({}));
+    }
   });
 
   it("without `images`, or with an empty list, everything is as before: the words go to the engine of words", async () => {
