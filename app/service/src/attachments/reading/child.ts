@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { DOCX_MAIN, readDocx } from "./docx.ts";
 import { PPTX_MAIN, readPptx } from "./pptx.ts";
 import { Emitter, ReadError, Stop } from "./scan.ts";
+import { readText } from "./text.ts";
 import { XLSX_MAIN, readXlsx } from "./xlsx.ts";
 import { readZip, type Zip } from "./zip.ts";
 
@@ -12,7 +13,8 @@ import { readZip, type Zip } from "./zip.ts";
  *
  * Jobs: `office` reads a .docx, .xlsx or .pptx — which one is decided by the part the zip holds, never by a name or type — and
  * answers `{ ok, end }` and the characters `[from, chars)` of its text (`end`: the text ended there), or `{ ok: false, code }`
- * (zip.ts `ReadCode`). `limits` reports the process's address-space limit as /proc/self/limits gives it (null where there is
+ * (zip.ts `ReadCode`). `text` reads the bytes (the file's first 4 MB at most; `complete` when that is all of it) as one of the old
+ * encodings text.ts knows, the same way. `limits` reports the process's address-space limit as /proc/self/limits gives it (null where there is
  * none); `alloc` takes memory in 64 MiB steps up to `upTo` and says whether it got there (the start-up check, gate.ts, expects it
  * not to). Every header carries the process's peak resident memory in KiB (`rss`), which the service does not log.
  */
@@ -74,11 +76,14 @@ function page(job: Job): { from: number; chars: number } {
   return { from, chars };
 }
 
-/** Runs `read` into a page: its text and whether the text ended there (`Stop`: it went on). */
-async function paged(job: Job, read: (out: Emitter) => Promise<void> | void): Promise<void> {
+/**
+ * Runs `read` into a page: its text and whether the text ended there — not when it went on (`Stop`), nor when the bytes read were
+ * only the file's beginning (`complete` false).
+ */
+async function paged(job: Job, read: (out: Emitter) => Promise<void> | void, complete = true): Promise<void> {
   const { from, chars } = page(job);
   const out = new Emitter(from, chars);
-  let end = true;
+  let end = complete;
   try {
     await read(out);
   } catch (err) {
@@ -131,6 +136,10 @@ async function main(): Promise<void> {
       const zip = readZip(bytes);
       const read = officeReader(zip);
       return paged(job, (out) => read(zip, out));
+    }
+    case "text": {
+      const complete = job.complete === true;
+      return paged(job, (out) => readText(bytes, complete, out), complete);
     }
     case "limits":
       return answer({ ok: true, limit: addressSpaceLimit() });

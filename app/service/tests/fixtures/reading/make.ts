@@ -231,7 +231,10 @@ export function encode(text: string, label: "gb18030" | "big5" | "shift_jis" | "
     table = new Map();
     const dec = new TextDecoder(label, { fatal: true });
     for (let b = 0; b < 0x80; b++) table.set(String.fromCharCode(b), Buffer.from([b]));
-    for (let lead = 0x81; lead <= 0xfe; lead++) {
+    // Big5's own rows first: Hong Kong's additions below 0xA1 repeat some of its characters.
+    const leads = Array.from({ length: 0xfe - 0x80 }, (_, k) => 0x81 + k);
+    if (label === "big5") leads.sort((a, b) => Number(a < 0xa1) - Number(b < 0xa1) || a - b);
+    for (const lead of leads) {
       for (let trail = 0x40; trail <= 0xfe; trail++) {
         const bytes = Buffer.from([lead, trail]);
         try {
