@@ -52,7 +52,7 @@ matching a name (messages/search.ts `senderNamed`). So the 备注名 goes where 
    of history and the message it answers), one passage says whom each of those means: 备注名, their own name, their handle. Only the
    ones that occur — no list of everyone, no count. Absent when none occurs, so every existing prompt is unchanged byte for byte.
 4. **Outside my own conversation nothing is told what a 备注名 means.** No run but my own conversation's reply is given the passage
-   of (3), a row's 备注名, or `named[].remark`; cards, reports and stored choices carry real names only. (Revision 2, after review:
+   of (3), a row's 备注名, or `named[].remark`; cards and reports carry real names only (an ask-back's private record, read by nobody but my own next turn, keeps the 备注名 it showed). (Revision 2, after review:
    the first draft also rewrote my instruction before an errand read it. Dropped. The word I typed is my own word, and my words
    already reach an errand's runs, its history, its searches and the site's judgement questions as I typed them — rewriting them in
    every such place is a rule per path, and it can put the wrong person's name in when two people share a 备注名. What is private is
