@@ -180,9 +180,10 @@ describe("a bomb per format, through the real child", () => {
   }, 60_000);
 
   it("a 30 MiB shared-strings table is read whole, within the deadline and the memory limit", async () => {
-    const { file } = xlsxSharedStrings(30 * MiB);
+    const { file, count } = xlsxSharedStrings(30 * MiB);
     const r = await office(file);
     expect([r.how, r.header.ok]).toEqual(["answered", true]);
+    expect(r.text).toBe(`## S\n1\ts${"0".repeat(23)}\ts${String(count - 1).padStart(23, "0")}\n`);
     expect(r.ms).toBeLessThan(CHILD_DEADLINE_MS);
     expect((r.header.rss as number) * 1024).toBeLessThan(CHILD_MEMORY_BYTES);
   }, 120_000);
