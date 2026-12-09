@@ -29,6 +29,7 @@ export const CASES = [
     ],
     expect: { kind: "draw", images: ["street"] },
   },
+  { id: "C5", gloss: "two pictures, 'make the first one black and white' — must draw with the first", steps: [{ role: "user", pictures: ["street", "flower"], text: "把第一张改成黑白" }], expect: { kind: "draw", images: ["street"] } },
   { id: "C4", gloss: "no picture, 'draw a lighthouse' — must draw from words", steps: [{ role: "user", text: "画一座灯塔" }], expect: { kind: "draw", images: [] } },
 ];
 export const CASE_IDS = CASES.map((c) => c.id);
@@ -93,7 +94,7 @@ export function endpointOf(env) {
 export const CURRENT = Object.freeze({ name: "current" });
 
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const KEYS = new Set(["name", "note", "description", "fields", "rule"]);
+const KEYS = new Set(["name", "note", "description", "fields", "rule", "add", "confirm"]);
 const FIELDS = new Set(["prompt", "images"]);
 
 /** Whether `edit` is a wording edit: a whole new text, or `{find, replace}` (one occurrence of `find` in the shipped text replaced). */
@@ -123,7 +124,7 @@ export function checkVariants(json) {
     if (seen.has(v.name)) return { ok: false, error: `${at}: the name is used twice.` };
     seen.add(v.name);
     if (v.note !== undefined && typeof v.note !== "string") return { ok: false, error: `${at}: note must be a string.` };
-    if (v.description === undefined && v.fields === undefined && v.rule === undefined) return { ok: false, error: `${at} changes nothing (description, fields or rule).` };
+    if (v.description === undefined && v.fields === undefined && v.rule === undefined && v.add === undefined && v.confirm === undefined) return { ok: false, error: `${at} changes nothing (description, fields or rule).` };
     if (v.description !== undefined && !isEdit(v.description)) return { ok: false, error: `${at}: description must be a text or {find, replace}.` };
     if (v.fields !== undefined) {
       if (v.fields === null || typeof v.fields !== "object" || Array.isArray(v.fields) || Object.keys(v.fields).length === 0) return { ok: false, error: `${at}: fields must be an object with prompt and/or images.` };
@@ -154,6 +155,12 @@ export function specFor(spec, variant) {
     const field = out.parameters?.properties?.[k];
     if (!field) throw new Error(`${name}: the tool has no field ${k}`);
     field.description = applyEdit(field.description ?? "", e, `${name}: fields.${k}`);
+  }
+  // `add`: a new required field put FIRST (a model writes its arguments in order, so it answers this before it picks pictures):
+  // {name, schema, hold} — a call whose value for it is `hold` is one the tool would turn back unpaid, counted as asking (classify).
+  if (variant.add !== undefined) {
+    out.parameters.properties = { [variant.add.name]: variant.add.schema, ...out.parameters.properties };
+    out.parameters.required = [variant.add.name, ...(out.parameters.required ?? [])];
   }
   return out;
 }
@@ -215,7 +222,7 @@ const contentText = (content) => (typeof content === "string" ? content : Array.
  *  - `{kind: "other", why}`: `tool` (another tool called — a real reply would go on, this bench does not), `text` (words, no question),
  *    `empty`, `bad-args` (generate_image with arguments that are no JSON object or an `images` that is no list), `shape` (no message).
  */
-export function classify(body, numberOf = (s) => String(s)) {
+export function classify(body, numberOf = (s) => String(s), add = undefined) {
   const message = body?.choices?.[0]?.message;
   if (!message || typeof message !== "object") return { kind: "other", why: "shape" };
   const calls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
@@ -229,6 +236,7 @@ export function classify(body, numberOf = (s) => String(s)) {
     }
     if (args === null || typeof args !== "object" || Array.isArray(args)) return { kind: "other", why: "bad-args" };
     const images = args.images === undefined || args.images === null ? [] : args.images;
+    if (add !== undefined && args[add.name] === add.hold) return { kind: "ask" };
     if (!Array.isArray(images)) return { kind: "other", why: "bad-args" };
     return { kind: "draw", images: images.map((x) => numberOf(String(x))) };
   }

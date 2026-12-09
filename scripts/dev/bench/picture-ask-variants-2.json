@@ -1,0 +1,12 @@
+[
+  {
+    "name": "which-enum",
+    "note": "A required first field: how the Agent knows which picture is meant. 'unclear' is a call the tool turns back unpaid with 'ask the owner'.",
+    "add": { "name": "which", "hold": "unclear", "schema": { "type": "string", "enum": ["none", "only_one", "said", "quoted", "last_drawn", "unclear"], "description": "你是怎么知道要用哪张图的。none：这次不用图片；only_one：主人这条消息只带了一张图；said：主人的话里说清了是哪张（比如「第一张」「穿红裙子那张」「小周发的那张」）；quoted：主人引用了那条消息；last_drawn：接着改你刚画的那张；unclear：这条消息带了不止一张图，主人只说「这张」「这个」，话里分不出是哪张。" } }
+  },
+  {
+    "name": "which-words",
+    "note": "A required first field: the owner's own words that tell which picture; empty when the words do not tell.",
+    "add": { "name": "owner_words_naming_the_picture", "hold": "", "schema": { "type": "string", "description": "主人原话里能分清是哪张图的那几个字，照抄（比如「第一张」「小周发的那张」）。只带了一张图、引用了那条消息、接着改刚画的、或者不用图片时，分别写「只有一张」「引用」「刚画的」「不用图」。带了不止一张图而原话里只有「这张」「这个」这类分不出是哪张的说法时，留空（写空字符串）。" } }
+  }
+]

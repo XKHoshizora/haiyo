@@ -78,30 +78,41 @@ if (opts.dry) {
   process.exit(0);
 }
 
-/** One request → the classified reply, or an error by kind (an HTTP status, `timeout`, `network`, `json`): never a word of the body. */
-async function sample(body) {
+/** One request → the reply's JSON, or `{error}` by kind (an HTTP status, `timeout`, `network`, `json`): never a word of the body. */
+async function post(body) {
   let res;
   try {
-    res = await fetch(endpoint.url, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${endpoint.key}` },
-      body,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    res = await fetch(endpoint.url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${endpoint.key}` }, body, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   } catch (e) {
-    return { kind: "error", why: e instanceof Error && e.name === "TimeoutError" ? "timeout" : "network" };
+    return { error: e instanceof Error && e.name === "TimeoutError" ? "timeout" : "network" };
   }
   if (!res.ok) {
     await res.body?.cancel();
-    return { kind: "error", why: String(res.status) };
+    return { error: String(res.status) };
   }
-  let json;
   try {
-    json = await res.json();
+    return { json: await res.json() };
   } catch {
-    return { kind: "error", why: "json" };
+    return { error: "json" };
   }
-  return classify(json, numberOf);
+}
+
+/**
+ * One sample: the classified reply. Under a variant with `confirm` (`{text}`), a first call of generate_image in a case whose answered
+ * message carries several pictures is turned back once with `text` as the tool's result (as the tool would, unpaid), and what the model
+ * does NEXT is the sample: drew again, or asked.
+ */
+async function sample(bodyObj, v, several) {
+  const first = await post(JSON.stringify(bodyObj));
+  if (first.error) return { kind: "error", why: first.error };
+  const outcome = classify(first.json, numberOf, v.add);
+  if (v.confirm === undefined || !several || outcome.kind !== "draw") return outcome;
+  const message = first.json.choices[0].message;
+  const call = message.tool_calls.find((c) => c.function.name === "generate_image");
+  const next = { ...bodyObj, messages: [...bodyObj.messages, { role: "assistant", content: message.content ?? null, tool_calls: [call] }, { role: "tool", tool_call_id: call.id, content: v.confirm.text }] };
+  const second = await post(JSON.stringify(next));
+  if (second.error) return { kind: "error", why: second.error };
+  return classify(second.json, numberOf, v.add);
 }
 
 const tallies = {};
@@ -109,11 +120,13 @@ for (const v of variants) {
   tallies[v.name] = {};
   for (const id of opts.cases) {
     const req = requests.get(`${v.name}|${id}`);
-    const body = JSON.stringify(requestBody(req, endpoint.model));
+    // BENCH_REASONING (optional): a reasoning level sent with every request, to measure whether thinking first changes the answer.
+    const body = { ...requestBody(req, endpoint.model), ...(process.env.BENCH_REASONING ? { reasoning_effort: process.env.BENCH_REASONING } : {}) };
+    const several = (caseOf(id).steps.at(-1).pictures ?? []).length > 1;
     const tally = (tallies[v.name][id] = emptyTally());
     process.stderr.write(`${v.name} × ${id} `);
     for (let i = 0; i < opts.n; i++) {
-      const outcome = await sample(body);
+      const outcome = await sample(body, v, several);
       addSample(tally, outcome, outcome.kind !== "error" && passes(caseOf(id).expect, outcome, req.numbers));
       process.stderr.write(outcome.kind === "error" ? "E" : outcome.kind === "draw" ? "D" : outcome.kind === "ask" ? "A" : "O");
     }
