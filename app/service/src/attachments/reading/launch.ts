@@ -3,6 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BLOB_READ_TIMEOUT_MS } from "../../agents/context.ts";
+import type { ReadCode } from "./zip.ts";
 
 /**
  * The reading child, from the service's side (design 2026-12-09 §3): one fresh `node` process per call, started with an empty
@@ -173,6 +174,33 @@ export function runChild(launcher: Launcher, job: ChildJob, bytes: Uint8Array, s
   });
 }
 
+/** Why a file was not read: the child's own reasons (zip.ts `ReadCode`), the deadline, or a failure of ours. */
+export type ReadFailure = ReadCode | "timeout" | "failed";
+export type Extracted = { ok: true; text: string; end: boolean } | { ok: false; code: ReadFailure };
+
+const CHILD_CODES: ReadonlySet<string> = new Set<ReadCode>(["too_big", "damaged", "not_document", "encoding"]);
+
+/**
+ * Runs `job` in a child and reads its answer, trusting nothing beyond its shape: a header `{ ok: true, end }` and UTF-8 text, or
+ * `{ ok: false, code }` with a code the child has; anything else — and a child that died or wrote too much — is `failed` (a failure of
+ * ours: nothing is kept, so the next call tries again). Killed at the deadline: `timeout`. Rejects with the signal's reason when the
+ * call aborts, once the child is gone.
+ */
+export async function extract(launcher: Launcher, job: ChildJob, bytes: Uint8Array, signal: AbortSignal): Promise<Extracted> {
+  const got = await runChild(launcher, job, bytes, signal);
+  if (got.how === "timeout") return { ok: false, code: "timeout" };
+  const failed = { ok: false, code: "failed" } as const;
+  if (got.how === "died") return failed;
+  const { header, body } = got;
+  if (header.ok === false) return typeof header.code === "string" && CHILD_CODES.has(header.code) ? { ok: false, code: header.code as ReadCode } : failed;
+  if (header.ok !== true || typeof header.end !== "boolean") return failed;
+  try {
+    return { ok: true, text: new TextDecoder("utf-8", { fatal: true }).decode(body), end: header.end };
+  } catch {
+    return failed;
+  }
+}
+
 // --- the one child at a time -------------------------------------------------------------------------------------------
 
 /** The child slot a call holds: `waited` when it queued for it. Released exactly once (more calls do nothing). */
@@ -183,6 +211,8 @@ export interface Slot {
 
 let running = false;
 const queue: Array<{ hand: (slot: Slot) => void }> = [];
+/** Calls waiting for the child slot now: for tests and diagnostics. */
+export const callsWaiting = (): number => queue.length;
 
 function slot(waited: boolean): Slot {
   let held = true;

@@ -5,6 +5,8 @@ import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worke
 import { createToolbox, READ_FILE, runTool, SEARCH_MESSAGES, toolSpecs, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import { TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
+import { startReading } from "../src/attachments/reading/gate.ts";
+import { childrenStarted } from "../src/attachments/reading/launch.ts";
 import type { Db } from "../src/db.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
@@ -14,6 +16,7 @@ import { useApp } from "./helpers/harness.ts";
 import { scriptedGateway } from "./helpers/models.ts";
 import { MULTIPART, multipart } from "./helpers/multipart.ts";
 import { SOCIAL_ON, seedSocial } from "./helpers/social.ts";
+import { docx } from "./fixtures/reading/make.ts";
 
 /**
  * Lane B, B7b: tools in a social conversation are scoped to THAT conversation only, enforced by the query (a call can only name this
@@ -74,7 +77,7 @@ const say = async (who: Actor, conv: string, text: string): Promise<number> => {
   if (sent.status !== 201) throw new Error(`say: ${sent.status} ${JSON.stringify(sent.json)}`);
   return sent.json.message.seq as number;
 };
-async function sendFile(who: Actor, conv: string, filename: string, data: string): Promise<{ id: string; seq: number }> {
+async function sendFile(who: Actor, conv: string, filename: string, data: string | Buffer): Promise<{ id: string; seq: number }> {
   const uploaded = await app.inject({
     method: "POST",
     url: `/api/conversations/${conv}/attachments`,
@@ -173,6 +176,24 @@ describe("a tool call in a social run names only that conversation", () => {
     expect((await ask(refs.file(mine.id, { conversationId: x.s1, seq: mine.seq })))?.output).toEqual({ about: TOOL_MATERIAL, name: "访客的.txt", from: 0, next: null, text: "访客文件内容" });
     expect((await ask(refs.file(theirs.id, { conversationId: x.s2, seq: theirs.seq })))?.output).toEqual({ error: "这个文件现在看不到了。" });
     expect((await ask(refs.file(groupFile.id, { conversationId: x.g, seq: groupFile.seq })))?.output).toEqual({ error: "这个文件现在看不到了。" });
+  });
+
+  it("with reading on (design 2026-12-09), the same for a .docx: this conversation's is read; another's or the group's is not seen, and no child starts for it", async () => {
+    expect(await startReading({ env: { READING_UNBOUNDED: "1" }, log: app.log })).toBe(true);
+    const x = await world();
+    const doc = (t: string) => docx(`<w:p><w:r><w:t>${t}</w:t></w:r></w:p>`);
+    const mine = await sendFile(x.v, x.s1, "访客的.docx", doc("访客文档内容"));
+    const theirs = await sendFile(x.w, x.s2, "别人的.docx", doc("TAIL-OTHER 别人文档"));
+    const groupFile = await sendFile(x.owner, x.g, "群里的.docx", doc("TAIL-GROUP 群文档"));
+    const refs = new RunRefs();
+    const scope: RunScope = { id: randomUUID(), agentId: x.agent.id, ownerId: x.owner.id, conversationId: x.s1, place: "social", refs, heardTo: await seqOf(x.s1), mark: null };
+    const ask = (ref: string | null) => runTool(deps(), scope, { id: "c", name: READ_FILE, input: { file: ref } }, new AbortController().signal);
+    const before = childrenStarted();
+    expect((await ask(refs.file(theirs.id, { conversationId: x.s2, seq: theirs.seq })))?.output).toEqual({ error: "这个文件现在看不到了。" });
+    expect((await ask(refs.file(groupFile.id, { conversationId: x.g, seq: groupFile.seq })))?.output).toEqual({ error: "这个文件现在看不到了。" });
+    expect(childrenStarted()).toBe(before);
+    expect((await ask(refs.file(mine.id, { conversationId: x.s1, seq: mine.seq })))?.output).toMatchObject({ name: "访客的.docx", text: "访客文档内容\n" });
+    expect(childrenStarted()).toBe(before + 1);
   });
 });
 

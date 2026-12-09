@@ -1,8 +1,10 @@
-import { findDownloadable } from "../../attachments/store.ts";
+import { readingLauncher } from "../../attachments/reading/gate.ts";
+import { extract, takeSlot, type Launcher, type ReadFailure } from "../../attachments/reading/launch.ts";
+import { findDownloadable, type Downloadable } from "../../attachments/store.ts";
 import { weight } from "../../metering/tokens.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { askerLine, readPrefix } from "../context.ts";
-import { fileText, startsLikeText, UTF8_MAX_BYTES_PER_CHAR } from "../runtime/context.ts";
+import { CALL_ATTACHMENT_MAX_BYTES, fileText, startsLikeText, UTF8_MAX_BYTES_PER_CHAR } from "../runtime/context.ts";
 import type { ToolOutcome } from "../runtime/port.ts";
 import { TOOL_MATERIAL, withoutMark } from "../runtime/prompt.ts";
 import type { RunScope, ToolDeps } from "./index.ts";
@@ -13,8 +15,13 @@ import type { RunScope, ToolDeps } from "./index.ts";
  * (`findDownloadable`, the Agent as reader) and, in a group, only one of that group sent after the reply's asker's line
  * and no later than what it had heard when it began (the calls it answers at or before the line are shown as their text
  * only: their files are not read either); in the Agent's own conversation also a file a search found in one of its groups.
- * Text only, decided by the bytes (runtime/context.ts `fileText`); an image, a PDF or anything else is refused. A
- * negative `from` is refused as such (`BAD_FROM`).
+ * Text, decided by the bytes (runtime/context.ts `fileText`); an image or a PDF is refused. A negative `from` is refused as
+ * such (`BAD_FROM`).
+ *
+ * Where reading is on (attachments/reading/gate.ts; design 2026-12-09), a file that is not UTF-8 text is also read when it is
+ * a Word, Excel or PowerPoint file or text in an old encoding: its visible text, extracted afresh by a child process for every
+ * call (attachments/reading), nothing kept between calls. Only this tool does so — the context, external Agents' MCP tools
+ * and errands never start a child. Each refusal is one plain fact for the model.
  */
 
 export const READ_FILE = "read_file";
@@ -31,15 +38,39 @@ export const FROM_PAST_END = "from 超出了文件的长度。";
 export const BAD_FROM = "from 要写 0 或更大的整数。";
 export const FROM_TOO_FAR = "这个文件太长了，只能读前 100 万个字。";
 export const READ_ON = "只读了一部分，可以用 from 接着读。";
+// Reading Word, Excel, PowerPoint and old encodings (design 2026-12-09 §6): one fact each. Busy and not-now say nothing about the file.
+export const TOO_BIG = "这个文件太大了，读不了。";
+export const TOO_SLOW = "读这个文件花的时间太长，没读出来。";
+export const DAMAGED = "这个文件坏了，或者设了密码，读不了。";
+export const OLD_OFFICE = "这是旧版的 Office 文件，读不了；存成 .docx、.xlsx 或 .pptx 就能读。";
+export const UNKNOWN_ENCODING = "认不出这个文件的文字编码；存成 UTF-8 就能读。";
+export const BUSY = "现在要读的文件太多，过一会儿再试。";
+export const NOT_NOW = "现在读不了这个文件，过一会儿再试。";
+/** The first page of a Word, Excel or PowerPoint file, whether or not anything was left out. */
+export const VISIBLE_ONLY = "只读了看得见的文字，批注、删掉的修订、隐藏的内容和公式都没读。";
+/** What each failure of a reading child tells the model; `not_document` is what any file that is not text was always told. */
+const FAILED_AS: Readonly<Record<ReadFailure, string>> = {
+  too_big: TOO_BIG,
+  damaged: DAMAGED,
+  not_document: CANNOT_READ,
+  encoding: UNKNOWN_ENCODING,
+  timeout: TOO_SLOW,
+  failed: NOT_NOW,
+};
+/** A zip's first bytes (every .docx, .xlsx and .pptx), and an old Office file's (.doc, .xls, .ppt). */
+const ZIP_START = [0x50, 0x4b, 0x03, 0x04];
+const OLE_START = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+const startsWith = (bytes: Uint8Array, start: readonly number[]) => start.every((b, i) => bytes[i] === b);
 
 /**
- * `read_file` as every request is offered it: its text as before albums (40fd7def), character for character. A request whose rendered
- * context shows an album is sent `albumFileSpec` instead (index.ts `withAlbumWording`, port-impl.ts `begin`).
+ * `read_file` as every request is offered it: since design 2026-12-09 it names Word, Excel and PPT, in the 288 bytes of its text
+ * before albums (40fd7def), so no request reserves or holds more for it. A request whose rendered context shows an album is sent
+ * `albumFileSpec` instead (index.ts `withAlbumWording`, port-impl.ts `begin`).
  */
 export const fileSpec: ToolSpec = {
   name: READ_FILE,
   description:
-    "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
+    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 的 ref，原样照抄；只写 f1 这样的编号也行）。Word、Excel 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
   parameters: {
     type: "object",
     properties: {
@@ -59,7 +90,7 @@ export const fileSpec: ToolSpec = {
 export const albumFileSpec: ToolSpec = {
   ...fileSpec,
   description:
-    "读对话里一个文本文件的内容，用文件编号（对话里文件名前面的那个，或查找结果里 file 或 files 的 ref，原样照抄；只写 f1、f2 也行）。图片和 PDF 读不了。一次读一部分：还有没读的时候会给出 next，用 from 接着读。",
+    "读对话里一个文件的文字，用文件编号（文件名前的那个，或查找结果里 file 或 files 的 ref，原样照抄；只写 f1、f2 也行）。Word、Excel 和 PPT 能读，图片和 PDF 读不了。一次读一部分：没读完会给出 next，用 from 接着读。",
 };
 
 interface FileInput {
@@ -106,20 +137,43 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   const got = await readPrefix(deps.blobs, found.blobKey, Math.min(found.size, chars * UTF8_MAX_BYTES_PER_CHAR), { probe: startsLikeText, signal });
   if (got === null) return { output: { error: FILE_MISSING } };
   const text = fileText(got.data, got.complete, chars);
-  if (text === null) return { output: { error: CANNOT_READ } };
+  if (text === null) {
+    const launcher = readingLauncher();
+    if (launcher === null) return { output: { error: CANNOT_READ } };
+    const read = { attachmentId, found, head: got.data, from, chars, recheck: () => findDownloadable(deps.db, scope.agentId, attachmentId, within, true) };
+    const other = await readOther(deps, launcher, read, signal);
+    if ("error" in other) return { output: { error: other.error } };
+    return paged(deps, scope, read, Array.from(other.text), !other.end, other.visibleOnly);
+  }
   const shown = Array.from(text.text);
   // `fileText` marks a text it cut (or whose bytes were cut) after the characters of the file it shows.
-  const more = shown.length > text.chars;
-  const rest = shown.slice(0, text.chars).slice(from);
-  if (rest.length === 0) return { output: { error: FROM_PAST_END } };
+  return paged(deps, scope, { attachmentId, found, from }, shown.slice(0, text.chars).slice(from), shown.length > text.chars, false);
+}
 
+/**
+ * The page of `rest` — the file's characters from `from` on, as far as they were read, with `more` when the file goes on past them —
+ * that fits `TOOLS.resultMaxWeight`. A Word, Excel or PowerPoint file's first page (`visibleOnly`) says only its visible text was read,
+ * and is given even when that text is empty.
+ */
+function paged(
+  deps: ToolDeps,
+  scope: RunScope,
+  { attachmentId, found, from }: { attachmentId: string; found: Downloadable; from: number },
+  rest: string[],
+  more: boolean,
+  visibleOnly: boolean,
+): ToolOutcome {
+  const first = visibleOnly && from === 0;
+  if (rest.length === 0 && !first) return { output: { error: FROM_PAST_END } };
+  const max = deps.config.tools.resultMaxWeight;
   // In a group the run's mark is taken out; the rest is shown as it is (what looks like a citation in it is what someone
   // wrote). `from` and `next` count the file's own characters.
   const clean = (s: string): string => withoutMark(s, scope.place !== "own" ? scope.mark : null);
   const name = clean(found.name);
   const page = (n: number): Page => {
     const next = n < rest.length || more ? from + n : null;
-    return { about: TOOL_MATERIAL, name, from, next, ...(next === null ? {} : { note: READ_ON }), text: clean(rest.slice(0, n).join("")) };
+    const note = (first ? VISIBLE_ONLY : "") + (next === null ? "" : READ_ON);
+    return { about: TOOL_MATERIAL, name, from, next, ...(note === "" ? {} : { note }), text: clean(rest.slice(0, n).join("")) };
   };
   // The most characters whose page fits (JSON escapes count): found by halving.
   let [low, high] = [0, rest.length];
@@ -138,4 +192,55 @@ export async function readFile(deps: ToolDeps, scope: RunScope, input: FileInput
   // was delivered, runtime/context.ts `withReads`). A page that holds no character credits nothing (T4 part 4, item A).
   const credit = scope.creditsFiles && low > 0 ? { credit: { id: attachmentId, from, to: from + low, total: shownPage.next === null ? from + low : null } } : {};
   return { output: shownPage, ...credit };
+}
+
+interface OtherRead {
+  attachmentId: string;
+  found: Downloadable;
+  /** The bytes today's read got (at least its first bytes). */
+  head: Uint8Array;
+  from: number;
+  /** The characters `[from, chars)` are what the page may show. */
+  chars: number;
+  /** `findDownloadable` again, as the call first asked it. */
+  recheck: () => Promise<Downloadable | null>;
+}
+
+/**
+ * A file that is not UTF-8 text, read in a child (design 2026-12-09 §1 steps 3–6): the bytes already read decide — a zip is a Word,
+ * Excel or PowerPoint job if it is stored at no more than `CALL_ATTACHMENT_MAX_BYTES` (larger: too big, and the blob is not opened
+ * again), an old Office file is refused as such, anything else is a text job on the file's first `FILE_READ_MAX_CHARS` ×
+ * `UTF8_MAX_BYTES_PER_CHAR` bytes whatever its size. Then the one child slot; a call that waited for it asks again whether the Agent
+ * may see the file. The text the child gives must be what `fileText` keeps, and no longer than the page asked: anything else is a
+ * failure of ours. One log line per child: the attachment, how it went, how long it took — never a word of the file.
+ */
+async function readOther(deps: ToolDeps, launcher: Launcher, read: OtherRead, signal: AbortSignal): Promise<{ error: string } | { text: string; end: boolean; visibleOnly: boolean }> {
+  const { attachmentId, found, head, from, chars } = read;
+  if (startsWith(head, OLE_START)) return { error: OLD_OFFICE };
+  const office = startsWith(head, ZIP_START);
+  if (office && found.size > CALL_ATTACHMENT_MAX_BYTES) return { error: TOO_BIG };
+  const slot = await takeSlot(signal);
+  if (slot === null) return { error: BUSY };
+  try {
+    if (slot.waited && (await read.recheck()) === null) return { error: FILE_NOT_SEEN };
+    let bytes: { data: Buffer; complete: boolean } | null;
+    try {
+      bytes = await readPrefix(deps.blobs, found.blobKey, office ? found.size : Math.min(found.size, FILE_READ_MAX_CHARS * UTF8_MAX_BYTES_PER_CHAR), { signal });
+    } catch (err) {
+      if (signal.aborted) throw err;
+      return { error: NOT_NOW };
+    }
+    if (bytes === null) return { error: FILE_MISSING };
+    // A stored Office file longer than its record says is none of the file's doing.
+    if (office && !bytes.complete) return { error: NOT_NOW };
+    const started = Date.now();
+    const out = await extract(launcher, office ? { kind: "office", from, chars } : { kind: "text", from, chars, complete: bytes.complete }, bytes.data, signal);
+    const trusted = out.ok && (out.text === "" || fileText(Buffer.from(out.text, "utf8"), true, Number.MAX_SAFE_INTEGER)?.text === out.text) && Array.from(out.text).length <= chars - from;
+    deps.log.info({ attachmentId, code: !out.ok ? out.code : trusted ? "ok" : "untrusted", ms: Date.now() - started }, "read_file: a reading child");
+    if (!out.ok) return { error: FAILED_AS[out.code] };
+    if (!trusted) return { error: NOT_NOW };
+    return { text: out.text, end: out.end, visibleOnly: office };
+  } finally {
+    slot.release();
+  }
 }
