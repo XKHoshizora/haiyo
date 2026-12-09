@@ -7,6 +7,7 @@ import { dateTimeText, resetTimeText } from "./errorTexts.js";
 import { ME } from "./identities.js";
 import { mentionsIn } from "./mentions.js";
 import { isPersonThread, openingOf, replyOfMessage } from "./personErrand.js";
+import { remarkOf, shownName } from "./remarks.js";
 import { LINE_CODES } from "./errandCopy.js";
 import { albumOffers, composerEmpty, ownsAgent, stagedFileOffers } from "./model.js";
 import { attachmentsPerMessage } from "./sync.js";
@@ -1196,13 +1197,19 @@ function holdOf(conv, social, people) {
   };
 }
 
+/**
+ * Someone else, a person: `name` the one I am shown (my 备注名 for them when I gave one: data/remarks.js `shownName`), `displayName`
+ * their own (the card's 「昵称：…」, and whatever goes out to anyone else), `remark` mine for them (only when given).
+ */
 function personView(p, version) {
+  const remark = remarkOf(p);
   return {
     id: p.id,
     kind: "person",
-    name: p.displayName,
+    name: shownName(p),
     handle: `@${p.handle}`,
     displayName: p.displayName,
+    ...(remark ? { remark } : {}),
     avatar: avatarUrl(p.id, version),
   };
 }
@@ -1539,14 +1546,17 @@ function agentView(a, version, loaded) {
 /**
  * Someone else's Agent (a co-member of a group): what its principal entry tells a co-member — name, account name,
  * avatar, intro, field and its owner (`ownerId`: their real id, null when not said) — and nothing else. What only its
- * owner knows (persona, model, paused, its conversation…) is absent, not defaulted.
+ * owner knows (persona, model, paused, its conversation…) is absent, not defaulted. Its name as a person's is (`personView`): `name`
+ * the one I am shown, `displayName` its own, `remark` mine for it.
  */
 function othersAgentView(p, version, ownerId) {
+  const remark = remarkOf(p);
   return {
     id: p.id,
     kind: "agent",
-    name: p.displayName,
+    name: shownName(p),
     displayName: p.displayName,
+    ...(remark ? { remark } : {}),
     handle: `@${p.handle}`,
     intro: typeof p.intro === "string" ? p.intro : "",
     field: typeof p.field === "string" ? p.field : "",

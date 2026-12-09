@@ -9,6 +9,7 @@ import type { Tx } from "../db.ts";
 import { AppError } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import type { StoredMessage } from "../messages/model.ts";
+import { remarkShape } from "../messages/principals.ts";
 import { agentSeenSql, findByHandle, HANDLE_PATTERN } from "../principals/store.ts";
 import { requirePrincipal } from "../session.ts";
 import { blockChanged, blockPrincipal, unblockPrincipal, type BlockResult } from "./blocks.ts";
@@ -37,7 +38,8 @@ export function onSocialChanged(app: FastifyInstance, fn: SocialListener): () =>
   return app.deps.social.on(fn);
 }
 
-const publicPrincipal = z.object({ id: z.string(), handle: z.string(), displayName: z.string(), avatarVersion: z.number() });
+// (`remark`: the caller's own 备注名 for them, only when they gave one — principals/remarks.ts.)
+const publicPrincipal = z.object({ id: z.string(), handle: z.string(), displayName: z.string(), avatarVersion: z.number(), ...remarkShape });
 const requestEntry = z.object({
   id: z.string(),
   principal: publicPrincipal,

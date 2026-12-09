@@ -6,7 +6,7 @@ import { discardBlob } from "../attachments/pending.ts";
 import { AVATAR_HEADERS, avatarBudget, dropAvatar, readStoredAvatar, registerAvatarPut, storeAvatar } from "../principals/avatar-upload.ts";
 import { notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
-import { agentProfileShape } from "../messages/principals.ts";
+import { agentProfileShape, remarkShape } from "../messages/principals.ts";
 import { groupTitle, uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import type { Change } from "./events.ts";
@@ -143,6 +143,7 @@ export function registerConversationRoutes(app: FastifyInstance): void {
                 role: z.enum(["speaker", "observer"]),
                 isCreator: z.boolean(),
                 ...agentProfileShape,
+                ...remarkShape,
               }),
             ),
           }),

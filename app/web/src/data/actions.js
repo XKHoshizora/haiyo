@@ -46,6 +46,7 @@ import {
   applyMessageUpdate,
   applyPrincipals,
   applyProvider,
+  applyRemark,
   applyProviders,
   applyRun,
   applyUsage,
@@ -1900,6 +1901,16 @@ export function createActions({ getModel, setModel, api = routes, uuid, now, epo
     removeFriend: (principalId) => call(() => api.removeFriend(realId(principalId)), socialChanged(realId(principalId)), staleSocial),
     blockPrincipal: (principalId) => call(() => api.blockPrincipal(realId(principalId)), socialChanged(realId(principalId)), staleSocial),
     unblockPrincipal: (principalId) => call(() => api.unblockPrincipal(realId(principalId)), socialChanged(realId(principalId)), staleSocial),
+    /**
+     * My 备注名 for someone (a person, or someone else's Agent): `remark` as typed, "" to remove it; the service cleans it and answers what
+     * it keeps ({id, remark}), set at once wherever they are held (`applyRemark`; my other devices hear of it from the service). A refusal's
+     * text is `friendErrorText("remark")`'s.
+     */
+    setRemark: (principalId, remark) =>
+      call(
+        () => api.setRemark(realId(principalId), remark),
+        (res) => setModel(applyRemark(getModel(), realId(principalId), res && "remark" in res ? res.remark : null)),
+      ),
     // Agent social (lane A, lane B): thin on purpose: the route's answer, or its error as it came (a 401 signs out). What a page
     // keeps of it is the page's: nothing is held here, and none is called while the site's switch is off (state.social.enabled).
     listAgentContacts: () => call(() => api.listAgentContacts()),
