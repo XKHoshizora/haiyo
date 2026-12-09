@@ -1,49 +1,89 @@
-# The picture engine sees the pictures — Revision 2 (2026-12-09)
+# The picture engine sees the pictures (2026-12-09)
 
-Status: design, no code. Builds on `2026-12-07-image-generation-in-chat.md` (the ledger, one picture per owner message, capture) and
-`2026-12-08-picture-retry.md` (重新生成); facts from `docs/research/2026-12-09-image-editing-apis.md`. Code read at `b9da4f26`
-(service code as of `ff7238d9`). Paths below are relative to `app/service/src` unless they start with `app/` or `docs/`.
+Status: design, no code. One page, every rule stated once; the history is the last section.
+Builds on `2026-12-07-image-generation-in-chat.md` (the ledger, one picture per owner message, capture) and `2026-12-08-picture-retry.md`
+(重新生成). Facts from `docs/research/2026-12-09-image-editing-apis.md` (called **R-API** below) and
+`docs/research/2026-12-09-how-products-designate-pictures.md` (**R-DES**). Code read at `65381a95`; paths are relative to
+`app/service/src` unless they start with `app/` or `docs/`.
 
-**What changed from revision 1.** The independent attack (`.superpowers/sdd/2026-11-22-polish/picdesign-attack-codex.md`) was checked
-against the code and its verdict accepted: revision 1 handed the engine pictures by rule (the owner's message's, the quoted message's,
-the Agent's latest and its originals). That rule sends a private picture for an unrelated drawing, edits the wrong picture and repeats
-the mistake on a retry. Revision 2 removes every rule. The closing list answers each attack item.
+**The fault.** `generate_image` has one parameter, `prompt` (`agents/tools/image.ts:45-54`), and the engine posts
+`{model, prompt, size, quality, n}` to `/images/generations` (`images/engine.ts:158-163`). No picture ever leaves the service, so
+"put the dress circled in the second picture on the person in the first" becomes a new drawing of another person.
 
-**The fault being fixed.** `generate_image` has one parameter, `prompt` (`agents/tools/image.ts:45-54`), and the engine posts
-`{model, prompt, size, quality, n}` to `/images/generations` (`images/engine.ts:158-163`). The drawing endpoint never receives a
-picture, so "put the dress circled in picture 2 on the person in picture 1" becomes a new drawing of another person.
+**The design in five sentences.**
+1. Only pictures the chat model **names** in its tool call travel. Nothing is added by any rule, ever.
+2. For the owner and the Agent there is no primary picture. What each picture is for is said in words: a short label per picture, written by the chat model.
+3. The call is structured (`images: [{ref, label}]`, optional `changed`, `prompt`). The adapter builds each engine's input from that structure and never edits the prompt's words.
+4. Every named picture is checked when the call arrives and again inside the transaction that commits the send. One failure refuses the whole call; a call is never shrunk.
+5. The most one request can cost is fixed by how the request is configured, from the vendor's documented maxima. The owner's price is derived from that figure.
 
-**The model in one paragraph.** The picture engine receives exactly the pictures the chat model names in its tool call, in the order
-it names them, and nothing else. The first named picture is the one being changed; the others are references. The site checks every
-named picture before anything leaves, and refuses the whole call when one fails. A call that names none is today's drawing from words.
+## 1. What the person does and sees
 
-## 1. Which pictures are handed over: by naming only
+- They send pictures and say what they want in ordinary words. They may quote one picture, one tile of an album included, to point at it.
+- A picture they drew a circle or a note on is simply the picture they sent. It travels only if it is named, like any other. Its unmarked original, if it is somewhere in the conversation, travels only if it is named itself.
+- There is no confirmation step. The result card of a picture made from pictures shows small thumbnails of the pictures used (§10). A wrong pick is corrected in words, in a new message, and is a new picture at its price.
+- The waiting box, the failed card and 重新生成 are today's.
 
-`generate_image` gains `images: string[]`: file numbers of this run (`〔f2〕`, `f2`), **one per picture**. An album's pictures are
-named one by one. The Agent's own earlier pictures are named the same way; "the last version" has no special standing. An empty or
-absent list sends no picture.
+## 2. The tool call
 
-**No rule adds a picture.** Not the triggering message's pictures, not a quoted message's, not the latest version, not the pictures a
-version was made from. The attack's five cases (§8, A1–A5) all come from such rules.
+With `IMAGES.edit` set (§11), `generate_image` takes:
 
-### 1.1 The check every named picture passes (`images/export.ts`, new)
+```ts
+{ prompt: string,                               // 1–1000 characters (PROMPT_MAX), sent exactly as written
+  images?: { ref: string, label: string }[],    // 1..maxInputs pictures; absent or empty: drawing from words, today's request
+  changed?: string }                            // the ref of the ONE picture being altered in place; absent for a composition
+```
 
-One statement per picture decides it, for a first drawing and for a redraw alike. `T` is the owner's message the run draws for
-(`ownerCallOf`, `agents/runs.ts:1067`); `line` is the group's asker line (`askerLine`, `agents/context.ts:401`), 0 in the Agent's own
-conversation.
+- `ref` is a file number of this run (`〔f2〕`, `f2`). One per picture; an album's pictures are named one by one; the Agent's own earlier pictures are named the same way.
+- `label` is the chat model's own words for what this picture is for (「要换衣服的人像」, 「参考：红圈里那件裙子」): 1–40 characters after `cleanModelText`, no line break.
+- `changed` is a fact about the request (which picture keeps its content and is altered), not a rank. A composition, a reference-only drawing, or a request that alters more than one picture leaves it out and says the roles in the labels.
+- The call's order of `images` means nothing. The site sorts the pictures into **canonical order**: message seq, then the picture's place in its message, then attachment id. The stored record, the tool result, the result card and the adapter all start from that order, so naming two pictures in either order gives the same request, byte for byte.
+
+**Checks on the call itself, before any read.** `fitsSchema` checks only top-level types (`agents/runtime/loop.ts:138`), so the tool checks the rest:
+
+| Check | Refusal told to the model |
+|---|---|
+| `images` is an array of objects with exactly a string `ref` and a string `label` | the call is unusable (`UNUSABLE`) |
+| at most `maxInputs` entries | 一次最多 {n} 张 |
+| each `ref` resolves through `refs.fileOf` (`agents/tools/refs.ts:124`) | 没有这个编号 |
+| no attachment twice, **compared after resolution** (`f1`, `f01`, `〔ｆ１〕` are one picture) | 同一张图写了两次 |
+| labels pairwise different | 两张图的说明一样 |
+| `changed` resolves to one of the named attachments | changed 要写 images 里的一个编号 |
+| if the owner's message `T` quotes one tile (§4.2): no **other** file of that quoted message is named | 主人引用的是那条消息的第 {k} 张 |
+| the kept-count rule (§2.1) | 不能少带图来画 |
+
+**Refused means refused whole.** Nothing is substituted, nothing is dropped, and the call never falls back to drawing from words.
+
+### 2.1 A refused input stays owed (refuse, do not shrink)
+
+When a call for `T` is refused because of a picture (一次最多, 没有这个编号, the quoted-tile rule, §3, or the preparation of §6 —
+not a mistake of form such as a repeated label), the site writes one row
+`image_input_refusals (agent_id, conversation_id, trigger_seq, count, kept uuid[])`: how many pictures the call named and which of
+them passed. From then on a call for `T` — in this reply, in an automatic retry, in the owner's 重试 — is accepted only if it names
+exactly `count` pictures and every picture of `kept` is among them. So a wrong number can be corrected, and a failed picture can
+never be silently left out: a call with fewer pictures, or with none, is refused. The row is deleted in the transaction that
+reserves a picture for `T`. If the picture really cannot be used, the Agent says so and the owner asks again in a new message,
+which is a new `T`.
+
+## 3. Which pictures may travel
+
+In this build drawing with pictures runs only for the Agent's **owner**, with the owner's own uploads and this Agent's own captured
+pictures, in this conversation. One statement decides each picture (`images/export.ts`, new). `T` is the owner's message the run
+draws for (`ownerCallOf`, `agents/runs.ts:1067`); `line` is the group's asker line (`askerLine`, `agents/context.ts:401`), 0 in the
+Agent's own conversation.
 
 ```sql
-select a.id, a.blob_key, a.size, a.mime, a.original_key, a.original_mime, m.seq
+select a.id, a.blob_key, a.original_key, a.mime, m.seq
   from attachments a
   join messages m     on m.id = a.message_id and m.conversation_id = a.conversation_id
   join memberships va on va.conversation_id = m.conversation_id and va.principal_id = $agent
                      and va.left_seq is null and va.joined_seq < m.seq          -- the Agent may see it now
   join memberships vo on vo.conversation_id = m.conversation_id and vo.principal_id = $owner
-                     and vo.left_seq is null and vo.joined_seq < m.seq          -- the asker (the owner) may see it now
- where a.id = $attachment
-   and a.conversation_id = $conversation                                        -- THIS conversation, always
+                     and vo.left_seq is null and vo.joined_seq < m.seq          -- the owner may see it now
+ where a.id = any($attachments)
+   and a.conversation_id = $conversation                                        -- THIS conversation, never null
    and m.seq > $line and m.seq <= $T
-   and a.inline and a.mime in ('image/jpeg', 'image/png', 'image/webp')         -- a still picture
+   and a.inline and a.mime in ('image/jpeg', 'image/png', 'image/webp')
    and (  (a.uploader_id = $owner and m.sender_id = $owner)                     -- the owner's own upload, sent by the owner
        or (a.uploader_id = $agent and m.sender_id = $agent and exists (         -- this Agent's own captured picture
              select 1 from image_generations g
@@ -51,418 +91,414 @@ select a.id, a.blob_key, a.size, a.mime, a.original_key, a.original_mime, m.seq
                 and g.conversation_id = a.conversation_id and g.state = 'captured')))
 ```
 
-- **The private chat's wider reach does not apply.** `read_file` passes `within = null` in the Agent's own conversation
-  (`agents/tools/file.ts:99`), and search there lists every group the Agent is in (`agents/tools/search.ts:286-293`), so a valid run
-  number can name a file of another group. Export never uses that path: `$conversation` is never null, and it does not call
-  `findDownloadable`, which returns neither the uploader nor the captured record (`attachments/store.ts:83-106`).
-- **`m.seq <= T`** makes a first drawing and its redraw see the same set. Nothing posted after the request can enter it.
-- **GIF is refused** (the fourth inline type): sending its first frame would not be what the owner sees.
-- **Asked twice:** when the call arrives, and again in the transaction that reserves (§3), after the bytes were prepared. A picture
-  that stopped passing in between ends the call with nothing reserved or sent.
-- **Before the statement:** `images` must be an array of strings (`fitsSchema` checks only that it is an array,
-  `agents/runtime/loop.ts:138-154`), at most `limits.maxInputs` of them, with no number twice. Each must resolve through
-  `refs.fileOf` (`agents/tools/refs.ts:124`). Then every picture is read and decoded (§2). Any failure refuses the whole call.
+- It never uses `read_file`'s path: `read_file` passes `within = null` in the Agent's own conversation (`agents/tools/file.ts:99`), which reaches other conversations.
+- `m.seq <= T` makes a first drawing and its redraw see the same set.
+- **It is asked twice with the same parameters recomputed each time**: when the call arrives, and inside the dispatch transaction (§5 step 8), which is the final word. Every id must return a row, and at dispatch the row's `blob_key` and `original_key` must be the ones the bytes were read from.
+- **Why a picture failed is told only from facts this run can see now.** A second statement reads the failed id under the Agent's visibility join, this conversation, `line < seq <= T`. If it returns a row, the reason is specific: 这不是图片 (not one of the three types) or 是别人发的图 (sender is not the owner or this Agent). If the number was minted by this run for another conversation (known from `refs.target`, no read), the reason is 不在这个对话里. Everything else — hidden, before a join, deleted, unposted, blob missing, undecodable, animated — is 这张图现在用不了. A hidden file's type or sender is therefore never revealed.
 
-**A refused call sends nothing, reserves nothing, charges nothing and writes no record**, so the same message can be tried again in
-the same reply. The model is told which number failed and why, as material for its own words:
+## 4. How the Agent knows which picture is meant
 
-| `why` | When | Why this wording is safe |
-|---|---|---|
-| 没有这个编号 | not a number this run gave, or not a string | says nothing about any file |
-| 这不是图片 | the number is a PDF, a text file or a GIF | the run already showed the model that label |
-| 不在这个对话里 | the number came from a search of another conversation | the search result already said where it is |
-| 是别人发的图 | visible to both, in this conversation, sent by someone else | the context already showed who sent it |
-| 这张图现在用不了 | every other failure: no longer visible, before the join line, deleted, blob missing, undecodable | one answer for all, so a hidden file or its sender is never revealed |
-| 一次最多 {n} 张 | more than `limits.maxInputs` | names the route's limit; the Agent asks which to use |
+### 4.1 Counting
 
-Nothing is substituted. A refused target is never replaced by the latest picture, and the call never falls back to drawing from words.
+There is one counting unit: **the pictures of one message, in the sender's order** (the order of the stored body,
+`messages/model.ts`). Files that are not pictures are not counted; a GIF is counted (the owner sees it as a picture) but cannot be
+used. The owner's 「第二张」 always means the second picture of the message he is talking about. The context writes that position
+into the label whenever a message has more than one file, in a reply offered the tool with `IMAGES.edit` set:
 
-### 1.2 How a chat model names pictures it cannot see
+`[图片 〔f2〕：name（这条消息的第 2 张图，共 3 张）]`
 
-The context already carries most of it, with or without vision:
+Labels sit inside their own message's entry, so two owner messages folded into one reply each keep their own 「第 2 张」. A model
+without vision gets the same labels with 「（未展示：当前模型看不了图片）」. The Agent's own earlier picture keeps today's label
+(`pictureLabel`, `agents/context.ts:898`).
 
-- Every file of a shown message is labelled in the sender's order with its number, an album's each one:
-  `[图片 〔f2〕：name]` (`agents/context.ts:855`, `agents/runtime/context.ts:120`). A model without vision gets the same labels with
-  「（未展示：当前模型看不了图片）」.
-- The Agent's own earlier picture is a label with its number and the owner's words it was drawn for:
-  `[图片 〔f3〕：按主人的话「…」画的]` (`agents/context.ts:849, 898`).
+### 4.2 Quoting one tile
 
-So "图 1 和图 2", "我刚发的这张" and "上一版" are read from labels and message order. The attack found four gaps; each gets a fix:
+Today a quote names a message only (`replyToSeq`), and the send fingerprint includes only that seq (`messages/send.ts:57-63`), so
+quoting either of two album tiles is the same quote. The identifier is added along the whole path:
 
-| Gap (verified) | Fix |
+| Where | Change |
 |---|---|
-| A quoted album is shown as `[10 个附件：a.jpg 等]`, with no numbers (`agents/context.ts:597, 845`). A quoted message with a caption shows the caption only (`:801`). | In a reply offered `generate_image`, a quote lists each file of the quoted message in the sender's order, numbered: `> [图片 〔f4〕：a.jpg] [图片 〔f5〕：b.jpg] [文件 〔f6〕：c.pdf]`, after the caption if there is one. Numbers only for the message's own files (`ownFilesSql`), as today. Other replies keep today's label. |
-| Numbers exist only for messages the context plan can show, after the topic, summary or asker line (`agents/context.ts:1101-1114`). `search_messages` needs a text term of two characters (`agents/tools/search.ts:229`). "The first one I sent yesterday" has no number. | New read-only tool `list_pictures` (below). |
-| Two pictures with the same name (`图片.webp` for every Agent picture, `IMG_0001.jpg` twice) differ only by position. | `list_pictures` gives each one's day and its position in its message. |
-| A model without vision cannot tell "the one with the red scarf" among unlabelled portraits. | Nothing can. The description tells the model to ask the owner to quote the picture or say which one by order. It must not guess. |
+| Web composer (`app/web/src/pages/Messages.jsx`, `data/actions.js`, `data/model.js`, `api/routes.js`) | 引用 on one picture of an album sends `replyToAttachment: <attachment id>` beside `replyToSeq` |
+| Send schema (`messages/routes.ts:39, 66`), `SendInput`, `sendMessage` | optional `replyToAttachment`, allowed only with `replyToSeq`; in the send transaction it must be an attachment whose `message_id` is the visible quoted message, else 400 `invalid_request` |
+| Stored body (`messages/model.ts`) | `replyToAttachment` beside `replyToSeq` |
+| Fingerprint (`sendFingerprint`) | when given, the element `["quoteFile", id]` is appended after every existing element; a request without it has the fingerprint it had |
+| Context (`agents/context.ts:840-846`) | a tile quote renders that one file, numbered, with its position: `> [图片 〔f5〕：b.jpg（那条消息的第 2 张图，共 10 张）]`, after the caption if there is one |
+| Validation | the sibling rule of §2: when `T` quotes a tile, no other file of the quoted message can be named |
 
-**`list_pictures`** (`agents/tools/pictures.ts`, new; offered only with `generate_image`): input `{ day?: "YYYY-MM-DD", from?: "owner" | "me", before?: number }`.
-It returns the pictures of **this conversation that pass §1.1**, newest message first, a bounded page (`TOOLS.resultMaxWeight`):
-`{ file: "〔f9〕", from: "owner" | "me", day: "2026-12-08", at: "第 1 张，共 3 张", name, drawn_for?: "…", made_from?: ["〔f2〕", "〔f5〕"] }`.
+A quote without a tile (older messages, or the whole album quoted) lists every file of the quoted message, numbered, with
+positions, in place of today's `[10 个附件：a.jpg 等]` (`quotedAlbumLabel`, `agents/context.ts:597`). The Agent then goes by the
+owner's ordinal, or asks.
 
-- `day` is a day on the asker's clock (`zoneOf(scope)`, as search reads dates). `at` is the picture's place among **all** files of its
-  message in the sender's order, so a mixed album counts as the owner sees its tiles.
-- Order within the page is message seq, then position. "Yesterday's first" is the last row of `day = yesterday, from = "owner"`.
-- `made_from` are the recorded inputs of the Agent's own picture (§7 rows), so "the photo the last version was made from" can be
-  named. Only inputs that still pass §1.1 are listed.
-- It lists exactly what could be named and nothing else, so it reveals no file the check would hide.
+### 4.3 「这张 / 刚才那张」
+
+This is the chat model's reading, told in the tool description (§9): a pointer word with nothing named means the latest picture
+of the conversation at `T`. It applies only when the owner's message actually points. If that latest picture is someone else's, or
+the model is not sure, it draws nothing and asks; it never skips backward to an earlier picture on its own. A fresh request with no
+pointer (「画一座灯塔」) names no picture.
+
+### 4.4 Older pictures: `find_pictures`
+
+A picture outside the shown context has no number. New read-only tool `find_pictures` (`agents/tools/pictures.ts`, new), offered
+only with `generate_image` and only when `IMAGES.edit` is set; at most 3 calls a reply.
+
+Input: `{ day: "YYYY-MM-DD", from: "owner" | "me", which: "first" | "last" | "all", after?: string }`. `day` and `from` are
+required, so the tool cannot list a conversation's history at large. `day` is a day on the owner's clock (`zoneOf`, as search
+reads dates).
+
+- **Order is always ascending `(message seq, picture position)`.** `which: "first"` is `order by seq, position limit 1`: the earliest picture of that day. `"last"` is the same descending. `"all"` returns at most 20 rows and a cursor `after` made of both fields, so a page cut inside an album loses no tile.
+- It returns only pictures that pass §3 for this run, and the cutoff is applied before rows are counted or paged.
+- Row: `{ ref: "〔f9〕", from, day, at: "那条消息的第 1 张图，共 3 张", name? , drawn_for?, made_from? }`.
+- **In a group the reply is public, so the result is cut to what the reply's readers may already see.** Rows are returned only for messages after the latest `joined_seq` among the group's current human members; `name` is left out; `drawn_for` is given only when its owner message is after that same line (the rule `subjectOf` applies, `agents/context.ts:779`); `made_from` lists only inputs that pass §3 now.
+- The result is material for the model. It is not rendered to any reader and is not quoted into a reply by the site.
 
 When the model still cannot tell which picture is meant, it draws nothing and asks. That turn costs no picture.
 
-## 2. Roles, the engine interface and the bytes
+## 5. One call with pictures, step by step
 
-**Roles.** `images[0]` is **the picture being changed**; `images[1…]` are **references**. Both vendors read an image list this way
-(first = the image edited, later = material), and gate M-R (§3) proves it on each route by swapping two inputs. The site writes one
-fixed role line per picture; no file name or owner word is in it:
+`D` is one absolute deadline, computed once when the tool starts: the earlier of the worker's tool timer and the reply's deadline,
+less `IMAGES.finalWordsMs` (`deadlineIn`, `images/pipeline.ts:211`). Every step below runs under `D` and under the reply's own abort.
 
-- 「图 1：要改的这张。」 · 「图 2：参考。」 · 「图 3：参考。」 …
-- A call with one picture has a target only. A composition ("把这两张合成一张") names the canvas first.
+| # | Step | If it fails |
+|---|---|---|
+| 1 | The message's record, if it has one, is the answer (one picture per owner message), as today | — |
+| 2 | The checks of §2 | refused; the owed row where §2.1 says; nothing else written |
+| 3 | The owner has seen the disclosure for this vendor (§10) | owner-only note `first_use`; nothing else |
+| 4 | `prompt` and every `label` are held to the vault together (`vaultHit`), and `prompt` to `PROMPT_MAX` | today's vault refusal |
+| 5 | The export statement of §3, all pictures at once | refused; owed row |
+| 6 | **Prepare** (§6): a site-wide slot (`IMAGES.edit.prepareAtOnce`, waited for under `D`), then per picture, one after another: read the source with a signal that aborts at `D` or at the reply's abort; still-picture check; normalise with the decoder's own time limit set to what is left before `D` | refused; owed row. A stop during a source read ends here with nothing written |
+| 7 | **Reserve** under the run's locks: `quote(N)` whole on the owner's pots (`reserve`, `images/records.ts:196`), the record with one row per picture (canonical position, attachment, label, whether it is `changed`), `bound(N)` frozen on the record; the owed row deleted | `no_points` or `unavailable`, nothing written, as today |
+| 8 | **Dispatch**, one transaction under the run's locks, with `lock_timeout` set to the time left before `D`. In it: the run is running and not interrupted; at least `IMAGES.minTimeMs` remains before `D`; the asker line is read again; **the export statement is run again for every recorded picture**; the route is not on hold (§7.3); the breaker allows; the site day `day` is read from the clock **now, after the locks are held**; the owner's counter and the site's fuse are taken for `day` (§7.2); the record becomes `dispatched` with `dispatch_day = day` | the record is closed `void` in the same transaction; zero bytes are sent; no counter moves |
+| 9 | The one request, limited to `min(IMAGES.timeoutMs, D − now)`. Never retried, never sent to the other engine | `refused` (class and **stage** stored, §8) · `failed` · `unknown` |
+| 10 | Store, post and capture exactly as shipped (`markStored`, `capture`); the vendor's input and output token counts are stored; capture also returns the owner's counter (§7.2) | as shipped |
 
-The prompt refers to pictures as 图 1, 图 2 **in the order of `images`**, not in the owner's order. Example the description carries:
-the owner sends a swatch and says "把这个花色用到之前那张人像上" → `images: [〔人像〕, 〔色卡〕]`, prompt 「把图 2 的布料花色换到图 1
-人物的上衣，其余不变」.
+- Step 8 commits the send. It is the cutoff for revocation: a leave, a deletion or a stop committed before it is seen and stops the send; one committed after it is too late, and the privacy text says a request may already have left.
+- A failure before step 7 writes no generation record, so the same message can be tried again in the same reply, subject to §2.1. A failure at step 8 leaves a `void` record, which the owner may redraw (§8).
+- The dispatch transaction takes the conversation row first, as `reserve`, the post and `capture` do, so its extra locks (the owner's counter row, the fuse row, the record row) cannot wait against them in the opposite order.
+
+## 6. The bytes that leave
+
+Every input, upload or Agent picture, marked up or not, goes through one step before it leaves (`images/export.ts`, using
+`attachments/reencode.ts`):
+
+1. **Source.** An upload's stored blob. An Agent picture's stored original when it has one (`attachments.original_key`), else its shown WebP.
+2. **A still, proven from the bytes.** The format is read from the header, never from the declared type, and must be JPEG, PNG or WebP. The picture is refused when the header reports more than one frame, when a PNG has an `acTL` chunk (animated PNG), or when a WebP has the animation flag or an `ANIM` chunk. The shared decoder takes frame one of anything (`inputOptions`, `attachments/reencode.ts:52`), so this check comes before it and is what makes "the first frame of an animation" impossible to send.
+3. **Normalise.** Decoded, upright, no metadata, sRGB, long side at most `IMAGES.edit.inputLongSide` (never enlarged), flattened on white, JPEG. Marks the owner drew are pixels and survive.
+4. **Caps.** More than 40 MP at the header, or more than `INPUT_MAX_BYTES` (1.5 MB) after the step: refused. The request's size cap is computed, not configured: `maxInputs × INPUT_MAX_BYTES × 4/3 + 64 KB`.
+
+One decode at a time per call, and `prepareAtOnce` calls at a time on the site, bound the memory.
+
+## 7. Money
+
+### 7.1 The most one request can cost, and the owner's price
+
+A request with pictures is **configured** so that every billable part has a documented ceiling:
+
+| Billable part | What fixes its ceiling |
+|---|---|
+| Output | One picture (`n = 1`), one fixed size tier and quality per route (Gemini: 1K; OpenAI: the configured quality, the largest of the three sizes it may choose from). Any other billable output of the route (text, thinking) is switched off or capped by a request setting with a documented limit |
+| Input pictures | At most `maxInputs`, itself at most the engine's documented maximum (Gemini 14, OpenAI 16; R-API §1a, §2). Every picture is at most `inputLongSide` on its long side (§6), so each counts at most the vendor's documented tokens for a picture of that size |
+| Input text | At most `PROMPT_MAX` + `N` × (40 + the fixed words of §8.1) characters. A text cannot have more tokens than bytes, and a character is at most 4 bytes |
+
+```
+bound(N) = outputCeilingMicroUsd
+         + ceil( (N × inputImageTokensCeiling + textBytesCeiling(N)) × inputMicroUsdPerMTok / 1 000 000 )      -- micro-USD
+quote(N) = bound(N) × 1000 × markup          -- micro-points; 1 point = $0.001 at list price; markup ≥ 1, default 1
+```
+
+- `inputMicroUsdPerMTok` is the route's highest input price (OpenAI: $8 per million image tokens, above its $5 text price; Gemini: $1.50; R-API).
+- `quote(N) ≥ bound(N)` holds by derivation; there is no separately configured owner price to drift from it.
+- Each ceiling in the config carries its source (page and date read). **Config refuses to start with `IMAGES.edit` while any ceiling or source is missing.** Measurements (§12) only confirm the ceilings; they never set them.
+- Drawing from words (`N = 0`) keeps its own shipped quote and estimate (`IMAGES.model.pointsMicro`, `.costMicroUsd`). Nothing of this section changes it.
+- Figures already in R-API: Gemini 1K output picture $0.0336; Gemini input $1.50/M; OpenAI image input $8/M, image output $30/M, text input $5/M. Figures **not** in hand are listed in "Still open".
+- 用量 says 「带图画图：每张约 {quote(1)} 点，每多带一张图加约 {quote(2) − quote(1)} 点」. The no-points sentence and note use `quote(N)`.
+
+### 7.2 Which day and which counter each attempt lands on
+
+Two counters, both in micro-USD of the record's frozen `bound(N)`, both taken in the dispatch transaction for the same `day`
+(the site day read after that transaction's locks are held, stored as `dispatch_day`):
+
+- **The site's fuse**, `image_days(day)` (shipped; shared with drawing from words; limit `IMAGES.siteUsdPerDay`).
+- **The owner's unpaid counter**, `image_owner_days(owner_id, day).unpaid_micro_usd` (new; limit `IMAGES.edit.ownerUnpaidUsdPerDay`). It is taken by one statement that inserts or adds only while the sum stays within the limit, as `takeImageFuse` does, so two Agents of one owner in different conversations racing for the last room are put in order by the row's lock and exactly one is admitted. It applies to requests with pictures only.
+
+| The attempt | Site fuse, `day` | Owner's unpaid counter, `day` | Owner's points |
+|---|---|---|---|
+| refused before reservation (§5 steps 2–6) | — | — | — |
+| `void` (reserved, never sent) | — | — | released |
+| **in flight** (`dispatched`, no answer yet) | + `bound(N)` | + `bound(N)` | `quote(N)` held |
+| `stored`, not yet posted | stays | stays | held |
+| `captured` (posted) | stays | − `bound(N)`, on the record's `dispatch_day` even when the post is after midnight | `quote(N)` charged, on the allowance of the site day at capture (shipped rule) |
+| `refused` · `failed` · `unknown` · `discarded` | stays | stays, in full | released |
+
+- The counter is written at exactly two moments, dispatch (+) and capture (−). It is never recomputed from record states, so a recovery that turns `dispatched` into `unknown` neither counts twice nor loses the attempt.
+- A request that waited for its locks across midnight lands on the new day in both counters, because the day is read after the locks.
+- No outcome is exempt. A vendor answer that failed local decode or storage, and a stored picture that was discarded, stay at full exposure.
+- The fuse is never trued up afterwards. If a made answer's usage at list price exceeds the record's `bound(N)`, that is a **breach**: in the transaction of `markStored` one row `image_route_holds(engine)` is written and one ERROR `image_cost_breach` is logged (counts only). Step 8 refuses every dispatch on a held engine until the operator has reconciled and deleted the row. The owner still pays `quote(N)`.
+- This is a fixed per-owner limit set by the operator, separate from the owner's ledger. It is not sized by the owner's balance.
+- Refused by the owner's counter, the owner alone is told (note `attempts_spent`): 「今天有几次带图的画图已经发出但没画成，没有扣你的点数；今天不能再带图画了，{时间} 恢复。」 In a group the Agent hears only 「这次画不了图，原因只有主人自己看得到。」, and when its reply is then empty the owner gets the whisper that `vault` and `no_points` already get (`pictureWithheldText`, `agents/tools/image.ts:98`).
+
+### 7.3 Breaker
+
+The route with pictures has its own breaker (`createBreaker`), fed by **errors only**: `failed`, and `unknown` that is not the
+reply's own abort, over `IMAGES.edit.breaker { window, share, openMs }`. Vendor refusals are never fed to it, so refused photo
+edits cannot switch the route off, and they cannot switch off drawing from words. Refusals are bounded by the owner's unpaid
+counter, where each counts in full.
+
+## 8. Engines and adapters
 
 ```ts
-interface ImageInput { bytes: Buffer; mime: "image/jpeg" | "image/png"; role: "target" | "reference" }
+interface ImageInput { bytes: Buffer; mime: "image/jpeg"; label: string; changed: boolean }   // in sending order
 interface ImageEngine {
   readonly model: string;
-  readonly limits: { maxInputs: number; inputLongSide: number; inputMaxBytes: number; requestMaxBytes: number };
-  draw(req: { prompt: string; inputs: readonly ImageInput[] }, o: { signal; timeoutMs; safetyId; onProgress? }): Promise<ImageOutcome>;
+  readonly maxInputs: number;
+  draw(req: { prompt: string; inputs: readonly ImageInput[]; shape: string | null },
+       o: { signal: AbortSignal; timeoutMs: number; safetyId: string; onProgress? }): Promise<ImageOutcome>;
 }
 ```
 
-`draw` replaces `generate`; `inputs: []` is today's request, byte for byte. The four outcome kinds and "one request, never retried,
-never sent to another vendor" stay. `refused` gains `stage?: "input" | "output"` only when the vendor states it. `usage` gains
-`inputImageTokens` when given.
-
-### 2.1 The routes (decided by the controller from the measurements)
+`draw` replaces `generate`. With `inputs: []` the OpenAI adapter sends today's request, byte for byte. `refused` gains
+`stage: "input" | "output" | null`; `usage` gains `inputImageTokens` when given.
 
 | Use | Route | State |
 |---|---|---|
-| Drawing from words (`images` empty) | `IMAGES.model`, as today (`/images/generations`) | unchanged |
-| Drawing with pictures — **main** | `gemini-nano-banana-3` through the Gemini API, a **paid** key | built first |
-| Drawing with pictures — **spare** | OpenAI direct `POST /images/edits`, `gpt-image-2.6-sunburst` | built second; the operator's switch |
-| The CanalAPI relay's edit route | **out**: it takes one input picture and ignores `size` (§3) | until fixed; feedback sent 2026-12-09 |
+| Drawing from words | `IMAGES.model`, `/images/generations` | unchanged |
+| With pictures — main | `gemini-nano-banana-3`, Gemini API, a **paid** key | built first |
+| With pictures — spare | OpenAI direct `POST /images/edits`, `gpt-image-2.6-sunburst` | built second; the operator's switch, with a restart |
+| CanalAPI relay's edit route | **out**: it dropped one of two inputs and answered 200 | until fixed |
 
-New config `IMAGES.edit` (absent: no picture is ever handed, the tool has no `images` parameter):
-`{ engine: "gemini" | "openai", vendor, baseUrl, apiKeyEnv, model, inputLongSide, maxInputs, pointsMicro, inputPointsMicro,
-costBoundMicroUsd, inputCostBoundMicroUsd, priceVersion }`. Main and spare are one config value changed by the operator with a
-restart. A failed, refused or timed-out request is **never** re-sent to the other engine. Changing the engine changes the recipient,
-so the privacy text is updated first (§4).
+### 8.1 From the structure to the engine's input
 
-| | `geminiImages` (new, `images/gemini.ts`) | `openaiImages` with inputs (`images/engine.ts`) |
+**Sending order** is decided by the adapter from the structure alone: the `changed` picture first when there is one, then the
+others in canonical order. Both shipping engines use this rule (OpenAI ties mask and markup to the first image; Gemini documents
+no order rule; R-DES §C). The owner and the Agent never see it.
+
+| | `geminiImages` (`images/gemini.ts`, new) | `openaiImages` with inputs (`images/engine.ts`) |
 |---|---|---|
-| Request | `POST {baseUrl}/models/{model}:generateContent`, one user turn: per picture a text part (its role line) then an `inlineData` part; then the prompt; `responseModalities: ["TEXT","IMAGE"]` | `POST {baseUrl}/images/edits`, multipart, `image[]` once per picture in order, `prompt` = role lines then the prompt, `size`, `quality`, `n=1`. Never `input_fidelity` |
-| State | none; every request carries all its pictures | none |
-| The one picture | the **last** `inlineData` part that is not marked a thought; a block reason or safety finish reason → `refused`; text only → `failed: no_image` | `data[0].b64_json` |
-| Usage | `usageMetadata`, image tokens in and out | `usage`, `input_tokens_details.image_tokens` |
-| Progress | none | none |
+| Pictures and labels | one user turn; per picture, a text part then the picture part. The text part is 「{label}」, and for the changed picture 「{label}（要修改的是这一张）」 | multipart, `image[]` once per picture in sending order; `prompt` = a generated preamble, a blank line, then the prompt. Preamble: 「共 {N} 张图片，按顺序：第 1 张——{label}（要修改的是这一张）；第 2 张——{label}。」 |
+| The prompt | the last text part, **exactly as the chat model wrote it** | after the preamble, **exactly as the chat model wrote it** |
+| Output settings | one picture, the 1K tier, image output only | `size`, `quality`, `n = 1`; never `input_fidelity` |
+| Shape | `shape` when not null | `shape` mapped to the nearest of the three sizes |
+| The one picture | exactly one candidate that ended normally, holding exactly one picture part not marked a thought. None: `failed: no_image`. More than one: `failed: ambiguous`. A block reason on the prompt: `refused`, stage `input`. A safety finish reason: `refused`, stage `output` | `data[0].b64_json`; `moderation_details.moderation_stage` gives the stage (`unknown` → null) |
+| Usage | image tokens in and out | `usage`, `input_tokens_details.image_tokens` |
 
-Each adapter is fixed by a contract test built from a recorded real answer of that exact route (§3 M-C): accepted input types, per-file
-and whole-request bytes, how the final still is found. Nothing is promised about vendor watermarks (SynthID or other) surviving the
-site's re-encode.
+- The adapter writes only its own fixed words and the labels. It performs no replacement inside the prompt, so 「图10」, 「构图2.0」 or a sign that must read “图2” leave unchanged.
+- `shape` is not a parameter of the tool. When `changed` is given it is the supported ratio nearest to that picture's own; otherwise null (the route's default). The output size tier is fixed either way, so the bound of §7.1 holds.
+- Exact field names of each request and answer are fixed by a contract fixture recorded from that exact route (§12), not by this page.
+- Nothing is promised about a vendor's watermark surviving the site's re-encode.
 
-### 2.2 The bytes that leave
+### 8.2 Refusal stage, kept
 
-Revision 1 was wrong here. An upload's metadata is already removed **at upload** for the four inline types
-(`attachments/routes.ts:331`, `withoutMetadata`), but a file whose structure cannot be read is kept as sent. An Agent picture's
-stored original is the vendor's file and can show the owner's face. So **every** input, upload or Agent picture, goes through the
-same step (`reencodeImage`, `attachments/reencode.ts`): decoded, upright, no metadata, long side at most `limits.inputLongSide`,
-JPEG (PNG when it has alpha).
+`image_generations.refusal_stage` (`input` | `output` | null; null unless the state is `refused`) is written by `closeRecord`
+beside `refusal_class`. The owner's note `refused` gains an optional `stage`. An answer replayed from the record (`fromRecord`)
+reads both, so a later call or a later reply says the same as the first.
 
-- An Agent picture is read from its stored original when it has one (`attachments.original_key`), else from the shown WebP, so a
-  version loses as little as possible between turns. The download of the original is untouched.
-- A picture that does not decode, has more than 40 MP, or exceeds `inputMaxBytes` after the step refuses the call (这张图现在用不了).
-  The sum of the prepared bytes, base64 included, must fit `requestMaxBytes`.
-- Pictures are prepared **one after another**, before anything is reserved, so memory holds one decode at a time and the count that is
-  priced is the count that is sent.
+### 8.3 Redraw: the recorded request, or nothing
 
-### 2.3 Time
+A redraw of an attempt that had pictures does not ask the chat model which pictures to use.
 
-No new constant. Preparation runs inside the tool's existing clock (`drawPicture`'s `deadlineIn`, `images/pipeline.ts:211`). The
-request's limit `min(IMAGES.timeoutMs, timeLeft())` is computed **after** preparation, immediately before dispatch; below `minTimeMs`
-the record ends `void` and nothing is sent. `IMAGES.timeoutMs` stays 100 s (single samples: 11.6 s and 19.6 s) until M4 says
-otherwise. Revision 1's 180 s and its worker-timer change are withdrawn. The store, stop and recovery paths are not changed; §8 task 9
-re-runs their tests with inputs.
+- **The route decides first** (`redrawPicture`, `agents/runs.ts:3192`), under its locks: every input row of the latest attempt has its attachment, and every one passes §3 with `T` = the message drawn for. If not: 409 `inputs_gone`, no reply is queued, nothing is charged.
+- **The run is told the recorded inputs**: its drawing instructions carry one line with each recorded picture (a number minted for this run), its recorded label and which one is `changed`. In that run the tool is offered with `prompt` only; `images` or `changed` in the call make it unusable (`additionalProperties: false`).
+- **The tool takes pictures, labels, order and `changed` from the record**, and the new attempt's rows are copies. Steps 5–10 of §5 then run as for a first call, the dispatch-time check included. If a picture stopped passing meanwhile, nothing is sent, and the reply's note is `inputs_gone`, which is a failed card (`FAILED_PICTURE`) and not redrawable (`REDRAW_NOTES`). Being a later failed card for the same message, it supersedes the earlier one in the route (`later`, `agents/runs.ts:3237`) and in the page (`latestAttempts`, `app/web/src/data/viewmodel.js`).
+- The prompt is written again by the chat model, as in the shipped redraw; no prompt is ever stored.
+- The price is `quote(N)` for the same `N` at today's price version. If the engine now takes fewer pictures than the record has, or `IMAGES.edit` is absent, the route answers 409 `pictures_unavailable` and nothing runs.
+- Earlier attempts of other kinds: a record from before migration 121, or with no input rows, is a drawing from words and its redraw has no pictures. No record at all (the first call was refused before reserving; the route admits `latest === null`, `agents/runs.ts:3245`) makes the redraw a first call under §2, the owed row of §2.1 still applying.
+- A changed set is a new request: the owner says it in a new message.
 
-## 3. Money
+## 9. What the Agent is told
 
-`quote(N) = pointsMicro + N × inputPointsMicro` for the owner, N = the pictures sent.
-`bound(N) = costBoundMicroUsd + N × inputCostBoundMicroUsd` for the site: the most one dispatch can cost at list price.
-**Every one of the four numbers ships unset and is set only from measurements.** Until all four are set, `images` does not exist
-and drawing is from words at today's price.
+- **Tool description** (with `IMAGES.edit`): 「画图或改图：主人让你画图、改图、把几张图合成一张时用。画图服务是另一个模型，只收到你在 images
+  里点名的图和 prompt，别的图它看不到，也不会自动带上；不用图就不写 images。images 里每张图写两样：ref 是文件编号（一张图一个编号，相册里的图一张一张写，
+  你以前画的图也要点名）；label 用几个字说这张图是干什么用的（如“要换衣服的人像”“参考：红圈里那件裙子”），每张的 label 不能一样。图没有主次，谁是谁靠
+  label 和 prompt 里的话说清；prompt 里用和 label 一样的叫法指图，不要写“图1、图2”这样的序号，也不要描述图里的人长什么样。如果是在某一张图上修改、
+  其余保持不变，把那张的编号写进 changed；合成或只是参考就不写。主人说“第二张”，是他那条消息里的第二张图（看标签里的“第 2 张图”）；主人引用了哪一张，
+  就是那一张；主人说“这张、刚才那张”又没指明时，是对话里最近的那张图——最近那张是别人发的或你拿不准，就先别画，问主人。只点主人这次说到的图；
+  只能用主人自己在这个对话里发的图和你自己画的图。主人画过圈、做过标记的图就是他发的那张图，照常点名。找更早的图用 find_pictures。
+  一条消息只画一张；图显示在你这条回复文字的上方，新画的图你自己看不到。在群里画的图，群里的人都看得到。」
+  `DRAW_RULES` (`agents/runtime/prompt.ts`) gets the same facts in one line; its 「描述会发给外部的画图服务」 becomes 「描述和你点名的图会发给外部的画图服务」.
+- **Made, with pictures:** `{"status":"图已画好并存下，会显示在你这条回复文字的上方","used":[{"ref":"〔f3〕","label":"…"},{"ref":"〔f9〕","label":"…"}],"changed":"〔f3〕","note":"画图服务拿到了 used 里的图和你的描述。新画的图你看不到，不要说成你看过、核对过。"}`.
+  `used` is what was actually sent, in canonical order. `status` comes first so a cut keeps it. No number is given for the new
+  picture: no message holds it yet, and it gets its label in the next turn's context. A drawing from words answers as today.
+- **Refused before sending:** `{"error":"没有发出去，也没有扣点。","refused":[{"ref":"〔f5〕","why":"是别人发的图"}]}`.
+- **Vendor refusal:** 「画图服务没有接受这次请求（{类别}）」, with 「是因为发过去的内容」 or 「是因为画出来的结果」 only when the stage is known; never which picture caused it. A timeout says it is not known whether the pictures were received.
+- **Correction after a wrong pick:** nothing canned and no button. The owner says it in ordinary words, in a new message, and the Agent calls the tool for that message. 重新生成 stays the failed card's button only.
 
-### 3.1 Measurements already made — each a SINGLE sample, not a bound
+## 10. Privacy, disclosure and who sees what
 
-| Route | Request | Input image tokens | Output | Time |
-|---|---|---|---|---|
-| Gemini direct, `gemini-nano-banana-3` | 2 input pictures | 2 240 | 1 120 | ~11.6 s |
-| OpenAI direct, `/images/edits`, `gpt-image-2.6-sunburst`, 1024x1536 medium, `image[]` ×2 | 2 input pictures | 1 980 | 1 132 | 19.6 s |
-| CanalAPI relay, `/images/edits` | `image[]` ×2 | — | — | HTTP 400 |
-| CanalAPI relay, `/images/edits` | `image` ×2 | one picture's tokens only | — | HTTP 200; `size` ignored |
+- **Whose pictures.** §3. Re-uploading someone else's picture gives neither the sender's permission nor the depicted person's consent; the Agent is told only that it cannot use a picture someone else sent.
+- **Disclosure before the first send, bound to the recipient.** `image_disclosures(owner_id, vendor, seen_at)`. Step 3 of §5 requires a row for this owner and the current `IMAGES.edit.vendor`. Without one, nothing is prepared or sent and the owner alone gets the note `first_use` with the text below and one button 「知道了，继续画」, which calls the redraw route with `acknowledge: vendor`; in one transaction the route writes the row and queues the reply for that message. In a group, where the note has no message to ride on, the owner gets the same text as the whisper and acknowledges on 用量, which shows the line and the same button. Changing the engine changes the vendor, so every owner is shown the new recipient once before anything goes to it.
+  「让 Agent 用图片画图或改图时，Agent 点名要用的那几张图和你的描述会发给 {vendor}；没点名的图不会发。画图失败或超时，图也可能已经发出。在群里画出的图，群里的人都看得到。」
+- **Privacy text** (`app/web/src/legal/texts/privacy.zh.md`): the image vendor as a recipient of the named pictures and the description; that the copy sent is made smaller and carries no capture details; that a request that failed or timed out may still have been received; that the vendor handles and may keep it under its own terms and we cannot delete it there; that the site keeps which pictures a drawing used and the Agent's short label for each until the conversation's data is deleted; the pseudonymous id when `safetyIdentifier` is on.
+- **Operator's checklist before the switch:** a paid Gemini key (the free tier may train on input); the real retention read from the paid project's terms and written into the text (R-API records 30 days for OpenAI and no day count for Google); the same for any intermediary.
+- **The thumbnails on the result card are computed per viewer.** For each reader, the wire carries only those source pictures whose message that reader may see now (the visibility join `findDownloadable` uses, `attachments/store.ts:83`), on history, live delivery and reconnect alike (`messages/read.ts`, where `via.picture` is already per reader). Hidden or deleted sources are left out, and no total is shown. Each thumbnail is fetched through the existing authenticated attachment route, which checks again. No picture is marked as primary. In this build the sources are only the owner's own uploads and the Agent's own pictures, so another person's picture never appears.
+- **The result itself** in a group is an ordinary reply: the group's readers see it, and it may show what the source showed. The disclosure and the tool description say so.
+- **Vault.** The prompt and the labels are held to the vault. Nothing reads pixels: a face, an address or a note visible in a picture cannot be detected. The protection is that only named pictures leave.
+- **Residual risk.** The chat model can name the wrong picture of the owner's own. The checks limit that to the owner's own pictures of this conversation; the card shows which were used.
 
-The relay's 200 with one picture's tokens is why it is out: a plausible picture came back although one input was dropped. Revision
-1's price table (37.0 and 57.1 points) was arithmetic on one probe and is withdrawn. So is its "1 120 tokens in": the sample was
-2 240 for two pictures, and nothing yet says the figure is per picture, or holds at other sizes.
+## 11. Storage, config, rollback
 
-### 3.2 The measurement plan (before any number is set; synthetic pictures; test.haiyo.org; both engines)
+**Migration 121** (`app/service/migrations/121_image_inputs.sql`):
 
-| # | What varies | Fixed | Recorded per run |
-|---|---|---|---|
-| M1 count | 1, 2, 4, 8 inputs, and the route's own maximum | 1024 px square JPEG | input image tokens, text tokens, thinking tokens, output tokens, time |
-| M2 size | long side 512, 1024, 2048; square, 3:2, 1:3 | 2 inputs | the same |
-| M3 format | JPEG, PNG with alpha, WebP source; an upload rotated by EXIF | 2 inputs, 1024 | the same, and that the result is upright |
-| M4 time | each cell of M1 ten times | | p50, p95, max; share of timeouts at 100 s |
-| M5 bill | 20 mixed requests on a fresh key; 5 refused, 5 cancelled mid-request, 5 answered with an error | | the vendor's invoice against the summed `usage`: is a refusal, an error or a cancelled request billed |
-| M6 limits | the maximum count at the maximum size, then one over; four at once | | request bytes, the vendor's answer, the service's peak memory |
-| M-R roles | two distinguishable synthetic pictures (a red square with "A", a blue circle with "B"), prompt "put 图 2's shape inside 图 1"; then the same with the two swapped | | the result follows the swap, on each route |
-| M-C contract | one real answer of each route saved as the adapter's fixture | | where the final still is; every part type seen |
-| M7 refusals | adults, a child, swimwear, a try-on — synthetic or the controller's own photos | | stage and category when given; how often |
-| M8 fidelity | five turns on one synthetic person, with and without the first photo named again | | the change asked for, the identity kept, untouched areas |
+- `image_generation_inputs (generation_id → image_generations on delete cascade, position smallint, attachment_id → attachments on delete set null, label text, changed boolean, primary key (generation_id, position))`; at most one `changed` per generation.
+- `image_generations`: `input_count smallint null` (null: before 121), `input_tokens int null`, `cost_bound_micro_usd bigint null`, `dispatch_day date null`, `refusal_stage text null`.
+- `image_owner_days (owner_id, day, unpaid_micro_usd, primary key (owner_id, day))`; `image_route_holds (engine primary key, held_at)`; `image_input_refusals` (§2.1); `image_disclosures` (§10).
+- **Down** first sets every record with `input_count > 0` in a redrawable state (`failed`, `unknown`, `void`, `discarded`) to `refused`, and removes the notes `inputs_gone`, `attempts_spent` and `first_use` from stored replies; then it drops the above. Older code never redraws a `refused` record, so after Down no attempt that had pictures can be redrawn as a drawing from words. The cost: an owner's 重试 of such a reply is told the service refused it.
 
-**How the numbers follow.** Each cell runs at least five times. `inputLongSide` is the smallest size of M2 whose M8 result is
-acceptable. `maxInputs` is the largest count of M1 that M6 passed on that route, never above the vendor's own limit.
-`inputCostBoundMicroUsd` is the list price of the **largest** input-token figure seen at `inputLongSide` over M1–M3, and it is a
-bound because every input is normalised to that long side before it leaves (§2.2), so no request can carry a larger picture than the
-largest one measured. `costBoundMicroUsd` covers the output picture plus the text and thinking tokens of a `PROMPT_MAX`-character
-prompt. The owner's prices are the same figures at the site's rule (1 point = $0.001 list), rounded up. If M1 is not linear in N,
-the per-input price is the steepest step. If a route cannot be bounded this way it stays off.
+**Config `IMAGES.edit`** (absent: the tool is today's, no picture is ever handed, `find_pictures` is not offered):
+`{ engine: "gemini" | "openai", vendor, baseUrl, apiKeyEnv, model, maxInputs, inputLongSide (default 1024), output (the route's fixed size tier and quality), ceilings: { outputCeilingMicroUsd, inputImageTokensCeiling, inputMicroUsdPerMTok, sources[] }, markup, ownerUnpaidUsdPerDay, prepareAtOnce (default 2), breaker, priceVersion }`.
+`maxInputs` is refused above the engine's documented maximum. `IMAGES` is parsed strictly (`config.ts:476`), so `IMAGES.edit` is removed before older code starts.
 
-**After launch the bound is enforced, not trusted.** On a `made` answer whose `usage` at list price exceeds `bound(N)`: the day's
-fuse takes the difference in the same transaction as `markStored`, and one WARN `image_cost_over_bound` is logged (counts only). The
-owner still pays `quote(N)`.
+## 12. Before the switch is on (task 0)
 
-### 3.3 The shipped rule holds
+Synthetic pictures only, on test.haiyo.org, each shipping route separately. Each line is a decision, not a survey.
 
-The quote is fixed when the record is reserved, reserved whole, and capture charges exactly `reserved_micro` in the post's
-transaction (`images/records.ts` `capture`; the database holds `captured ⇔ charged`). The fuse takes `bound(N)` at dispatch on the
-day the request leaves, and an `unknown` outcome keeps it in full. The record keeps `input_count` and the vendor's input tokens.
-用量 says 「每张约 {x} 点，每带一张图加约 {y} 点」, and the no-points sentence and note use `quote(N)`.
+| # | What is done | The route stays off unless |
+|---|---|---|
+| Q1 ceilings | every ceiling of §7.1 is read from the vendor's own page and written into the config with page and date | every ceiling has a source |
+| Q2 confirm | 1, 2, `maxInputs` inputs at `inputLongSide` in square, 3:1 and 1:3; a `PROMPT_MAX` prompt; 5 runs each | no run's usage at list price exceeds `bound(N)`; usage is present on every made answer |
+| Q3 binding | the service's own adapter sends N distinguishable pictures; 10 runs at 2 and at `maxInputs` | the vendor's input image tokens show N pictures in 10 of 10 |
+| Q4 roles | person, garment and background as three synthetic pictures; the same request with `changed` on the person, then on the garment; 10 runs each, scored by a person against a written checklist | the roles follow the labels in at least 9 of 10, in both |
+| Q5 contract | one real answer of each route saved as the adapter's fixture, with every part type seen | the adapter's tests pass on it |
+| Q6 time and memory | `maxInputs` inputs, 20 runs; `prepareAtOnce` calls preparing 40 MP sources at once | p95 under 80 s, at most 1 timeout in 20; peak memory growth under 300 MB |
+| Q7 bill | 20 attributable requests on a fresh key, with one known success as control: refused, cancelled after acceptance, error answers, a made answer discarded locally; read against the settled invoice | — (informs the operator's `ownerUnpaidUsdPerDay`; exempts nothing) |
+| Q8 refusals | synthetic adults, a child, swimwear, a try-on | — (records stage and category as given) |
+| Q9 fidelity | five turns on one synthetic person at `inputLongSide` 1024 | the person is recognisably the same after five turns, by the same checklist; else the size is raised and Q1–Q2 repeated for it |
 
-### 3.4 Attempts that cost the site and charge nobody
+Results and sources go into `docs/research/2026-12-09-image-editing-apis.md`; the Q5 answers become
+`app/service/tests/fixtures/gemini-edit.json` and `openai-edit.json`.
 
-Verified: `refused`, `failed`, `unknown` and `discarded` release the reservation (`images/records.ts:254-262, 332-341`). The owner's
-pots are untouched, so the same owner can dispatch again at once; only the site's fuse (`image_days`) counts it, and that is one
-number for everyone. One owner pressing 重新生成 on timeouts can spend the whole site's day.
+## 13. Left out of this build
 
-**The bound, derived from what exists.** The site risks on one owner, in one site day, no more than that owner could have paid that
-day.
+Tapping a picture to edit it; on-picture selection tools; other people's pictures in a group; masks. Also: GIF and video;
+several outputs; choosing the output's shape per call; moving drawing from words to Gemini; showing the Agent's own pictures to
+a vision chat model; visitors and members; an automatic second engine. Nothing here prevents the first four later: the call
+already names pictures by identity, and `changed` already says which one is altered.
 
-- `unpaid(owner, day)` = the sum of `reserved_micro` over that owner's `image_generations` rows with `dispatched_at` on that site day
-  and state `refused`, `failed`, `unknown` or `discarded`. The rows and columns exist today.
-- `reserve` (`images/records.ts:196`) admits a picture only if `quote(N) + unpaid(owner, today)` fits the owner's pots whole, by the
-  same pool rule it already applies (`tool(pots, parts, …)`): `unpaid` is added as one more promised part of class `AB`, for admission
-  only. It is never charged and never written to the ledger.
-- So on any site day: **unpaid attempts of one owner ≤ that day's free allowance left + their balance**, in points. In money that is
-  at most the same figure at list price, because config refuses to start unless `bound(N) ≤ quote(N)` in dollars for every
-  N ≤ `maxInputs`. An owner with nothing can cause nothing; an owner with a balance can cause at most what they hold, per day.
-- It resets with the site day, as the allowance and the fuse do. One in flight per Agent and conversation (`busy_run`,
-  `agents/runs.ts:3224`) and `agentRunsPerMinute` (`:3252`) still apply; they bound the rate, not the money.
-- M5 may **remove** a state from the sum once the invoice shows the vendor does not bill it (an error answer, a refusal). No state is
-  removed on a document's word.
-- Refused for this reason, the owner alone is told (note status `attempts_spent`): 「今天有几次图已经发给画图服务但没画成，这些没有扣你的点数，
-  但占用了你今天还能画的额度；{时间} 恢复。」 In a group the Agent hears only 「这次画不了图，原因只有主人自己看得到。」, as for `no_points`.
+## 14. Second attack — each item → how it is closed
 
-### 3.5 Redraw: exactly the recorded inputs, or it does not run
+"Closed" means a rule on this page makes the failure impossible. Items that are not closed that way are in §15.
 
-Revision 1 said both "the same inputs" and "price the ones that pass". Only the first stands.
+**Selection and visibility**
 
-- Each attempt records its ordered inputs (§7). A redraw run's call must name **the same pictures in the same order** as the latest
-  attempt of `T` recorded. The comparison is by attachment id.
-- The site does not substitute the recorded list under a new prompt: the redraw's model wrote its prompt for the order it named. If
-  the lists differ, nothing is reserved and the model is told 「重新生成要用和上次一样的图，按这个顺序：〔f2〕〔f5〕」 (numbers minted for
-  this run). It may call again; a refused call wrote no record.
-- Every recorded input must pass §1.1 again. If one fails, or its row's attachment is gone (the row keeps its position with a null
-  id), the redraw draws nothing, sends nothing and charges nothing. The reply's note is `inputs_gone`, which is not in `REDRAW_NOTES`
-  (`agents/runs.ts:3168`), so the card stops offering 重新生成. The Agent says in its own words that a picture it needs is gone and
-  that the owner can ask again with the pictures to use.
-- A changed set is a new request: the owner says it in a new message (§5).
-- Three kinds of earlier attempt: (a) a record from before migration 121 has `input_count` null and counts as zero inputs — its
-  redraw must name none; (b) no record at all (the first call was refused before reserving; the route admits `latest === null`,
-  `agents/runs.ts:3245`) — the redraw is a first attempt and names what it chooses under §1; (c) a record with rows — the equality
-  rule above.
-- The price is `quote(N)` of the same N at today's price version.
+| Attack item | Closed by |
+|---|---|
+| Final permission check where a send is committed; `void` after reservation, nothing before | §5 step 8: the export statement, the asker line, stop and deadline are all read inside the dispatch transaction, under the run's locks; failure closes `void` there |
+| Aliases (`f1`, `f01`, `〔ｆ１〕`) | §2: uniqueness is compared on attachment ids after resolution, `changed` included |
+| A failed id's reason can disclose a hidden sender or type | §3: a specific reason only from a row this run can see now; otherwise one generic answer |
+| Animated PNG and WebP pass the MIME list and lose frames | §6 step 2: frame count, `acTL`, WebP animation flag, read from the bytes before the decoder |
+| A second call silently omits a failed input | §2.1: the owed row; a later call for the same message must carry the same count and every picture that passed |
+| `list_pictures` is a history-disclosure tool | §4.4: `day` and `from` required, 20 rows, 3 calls, offered only with edits on; in a group cut to what every current reader may see, names left out |
+| Each metadata field authorised against its own message; cutoff before paging | §4.4: `drawn_for` by its trigger's seq, `made_from` by §3, cutoff applied before counting |
+| "First", "second", "this" against an actual message; mixed albums; folded messages | §4.1: one counting unit, written into each message's own labels from the stored order; §4.3 for pointers |
+| "Yesterday's first" from a newest-first page | §4.4: ascending `(seq, position)`, `which: "first"` is `limit 1`; a two-field cursor |
+| Single-tile quotation needs a transport | §4.2: `replyToAttachment` in composer, schema, send check, stored body, fingerprint, context; and the sibling rule of §2 |
+| A red circle says nothing about the clean original | Ruling: nothing unnamed is sent. §1, §2: a marked picture is an ordinary named picture; its original travels only if named and passing §3 itself |
 
-## 4. Privacy and consent
+**Adapter, redraw, card**
 
-- **Whose pictures may be named.** The owner's own uploads and this Agent's own pictures, in this conversation (§1.1). Pictures other
-  people posted in a group, another Agent's included, are refused in this build. That is the one owner question (§9).
-- Revision 1's advice "send it yourself and it works" is withdrawn. Re-uploading changes the uploader; it does not give the first
-  sender's permission or the depicted person's consent. The Agent is told only that it cannot use a picture someone else sent.
-- **用量 line** (vendor from `IMAGES.edit.vendor`, shown before first use, updated before any engine change):
-  「让 Agent 用图片画图或改图时，Agent 点名要用的那几张图和你的描述会发给 {vendor}；没点名的图不会发。画图失败或超时，图也可能已经发出。」
-  Today's line says only that the description is sent (`app/web/src/pages/Usage.jsx:196-197`).
-- **Privacy text** (`app/web/src/legal/texts/privacy.zh.md`, "我们把信息交给谁"): add the image vendor as a recipient of the named
-  pictures and the description; that the copy sent is made smaller and carries no capture details; that a request that failed or
-  timed out may still have been received; that the vendor handles and may keep it under its own terms and we cannot delete it
-  there; that the site keeps which pictures a drawing used (§7) until the conversation's data is deleted. When
-  `IMAGES.model.safetyIdentifier` is on, that a pseudonymous id of the owner is sent too.
-- **Operator's checklist before the switch is on:** a paid Gemini key (the free tier may use input for training); the actual
-  retention read from the paid project's terms and the abuse-monitoring page (the attack cites 55 days for Google and 30 days for
-  OpenAI; neither was verified here) and written into the text; the same for any intermediary.
-- **No consent dialog.** Pictures already go to chat-model vendors under the same text when the model can see. The new recipient is
-  disclosed as above, and nothing leaves unless a request of the owner led the Agent to name that picture.
-- **Guard.** The prompt is still held to the vault (`vaultHit`). The role lines are fixed words. Nothing reads pixels: a face, an
-  address or a vault note visible in a screenshot cannot be detected. The protection is that only named pictures leave.
-- **Residual risk, stated plainly:** the chat model can name the wrong picture of the owner's. The check limits that to the owner's
-  own pictures of this conversation; the result and the card say which were used (§5, §6) so the owner can see and correct it.
+| Attack item | Closed by |
+|---|---|
+| Mechanical replacement in free text (图1/图10, a swap, 构图2.0, quoted lettering) | §8.1: no replacement exists. Labels travel as structure; the prompt leaves exactly as written |
+| `changed` unknown, unlisted or duplicate | §2: refused before any read |
+| A swap of naming order changes the result | §2, §8.1: canonical order, then `changed` first; either naming order is one request |
+| Aspect choice against a fixed price | §8.1: `shape` is derived from `changed`, never chosen per call; the size tier is fixed |
+| Redraw with the same ids but a different `changed`, or failing on a harmless permutation | §8.3: pictures, labels, order and `changed` are copied from the record; the model supplies the prompt only |
+| A missing redraw source; the previous card still offers 重新生成 | §8.3: the route refuses first (409 `inputs_gone`); the note `inputs_gone` is a failed card and supersedes the earlier one in route and page |
+| Route disabled or its maximum lowered before a redraw | §8.3: 409 `pictures_unavailable` |
+| Down erases the difference between an edit and a drawing from words | §11: Down first makes every such record non-redrawable |
+| Result card audience; a late joiner sees the source | §10: per-viewer list, per-thumbnail check at fetch, no total, no primary mark |
+| Tool result reports obsolete roles and promises a number for an unposted picture | §9: `used` is what was sent; no number for the new picture |
+| Refusal stage has no durable field | §8.2: `refusal_stage` on the record, `stage` on the note, read by `fromRecord` |
+| An edit-only breaker still counts safety refusals as route failure | §7.3: refusals are not fed to it |
+| A safe final Gemini picture | §8.1: exactly one normal candidate with exactly one non-thought picture, else `failed` |
+| Wire size, priced output settings | §6 step 4 (computed caps), §7.1 (fixed output) |
 
-## 5. What the Agent is told
+**Money, time, disclosure, qualification**
 
-- **Tool description:** 「画图或改图：主人让你画图、改图、把几张图合成一张时用。画图服务是另一个模型，它只拿到你在 images 里点名的图，别的图它看不到，
-  也不会自动带上；不需要图就不写 images。images 里写文件编号，一张图一个编号，相册里的图一张一张写；你以前画的图也一样要点名。第一张是要改的那张，
-  后面的是参考。prompt 里用“图 1、图 2”指图，顺序就是 images 的顺序；只写主人要什么（改哪里、保留什么），不要描述图里的人和东西长什么样。
-  只能用主人自己在这个对话里发的图和你自己画的图。只点主人这次说到的图；拿不准是哪一张，就先别画，问主人，或请主人引用那张图。
-  找更早的图用 list_pictures。一条消息只画一张；图显示在你这条回复文字的上方，新画的图你自己看不到。」
-  Parameters: `prompt`, `images?: string[]` (items: string). `DRAW_RULES` (`agents/runtime/prompt.ts:141`) gets the same facts in
-  one added line; its "描述会发给外部的画图服务" becomes "描述和你点名的图会发给外部的画图服务".
-- **Result, stored:** `{"status":"图已画好并存下，会显示在你这条回复文字的上方","picture":"〔f7〕","used":[{"图":1,"file":"〔f3〕","as":"要改的这张"},{"图":2,"file":"〔f9〕","as":"参考"}],"note":"画图服务拿到了 used 里的图和你的描述。新画的图你看不到，不要说成你看过、核对过。"}`.
-  `status` comes first so a cut of the result keeps it (`cutResult`, `agents/runtime/loop.ts:161`). The tool says "stored", which is
-  what it knows; posting and the charge follow with the reply.
-- **Refused before sending:** `{"error":"没有发出去，也没有扣点。","refused":[{"file":"〔f5〕","why":"是别人发的图"}]}`.
-- **Vendor refusal:** with a stage only when the vendor gave one — 「画图服务没有接受这次请求（{类别}）」; never which picture caused
-  it, which no vendor says. Without a category, the neutral sentence. A timeout says it is not known whether the pictures were
-  received.
-- **Correction after a wrong guess.** Nothing canned and no button. The owner says it in ordinary words ("不是这张，用前面那张"), the
-  Agent calls the tool again for that new message with other pictures named, and it is a new picture at its price. Naming costs
-  nothing; only a posted picture is charged. 重新生成 stays the **failed** card's button only (`REDRAWABLE`, `images/records.ts:49`):
-  a made picture is never retried through it.
+| Attack item | Closed by |
+|---|---|
+| A sampled maximum called a bound | §7.1: the bound is built from configured request limits and documented ceilings; config refuses to start without them |
+| A true-up after `made` cannot enforce a ceiling | §7.2: no true-up; `bound(N)` is frozen and taken before the request leaves; an overrun puts the route on hold |
+| Failed-attempt limit at reservation, mixed totals, midnight, stale runs, two Agents racing | §7.2: one counter written only at dispatch and capture, one day read after the locks, one conditional statement |
+| Wallet-sized limit lets one owner use the whole fuse | §7.2: a fixed operator limit per owner and day |
+| Five invoices exempting a whole state | §7.2: no outcome is exempt; Q7 exempts nothing |
+| `attempts_spent` has no group whisper | §7.2: added to `pictureWithheldText` |
+| Timeout does not cover a stalled source read, a decode, or waiting for dispatch locks | §5: one absolute deadline `D` on the slot, each read, the decoder, `lock_timeout`, and the request |
+| Disclosure on an optional page; recipient not bound to the route | §10: a per-owner, per-vendor row required at §5 step 3 |
+| Group publication not stated | §10 and §9: said in the disclosure and the tool description |
+| M-R expects the swap to change the result while Revision 3 expects it not to | §12 Q3 (binding) and Q4 (roles) replace it; the naming-order swap is a unit test (task 4) |
+| Task 0 without thresholds; personal photos in M7; U allows a paid drawing | §12 thresholds; synthetic only; scenario U passes only at zero dispatches and zero charge (§16) |
+| Unbounded concurrent preparation | §6: `prepareAtOnce` |
 
-## 6. What the person sees
+**The contradictions table** (seven rows) is closed by form: this page has one tool contract (§2), one order (§2, §8.1), one
+counting unit (§4.1), one record shape (§11), and no revision layer.
 
-They send pictures and say what they want; they may quote a picture to point at it. The waiting box, the failed card and 重新生成 are
-today's. One addition: a picture made with pictures says 「用了 {n} 张图」 on its via line; tapping it shows the used pictures in
-order (thumbnails the reader may already see, the first marked 改的这张). It is read from the record's rows, shown only to readers
-who may see those messages, and is how the owner notices a wrong pick without asking.
+## 15. Still open
 
-## 7. Build notes
+1. **Documented ceilings not yet in hand.** R-API says no page states how many tokens an input picture counts as on `gpt-image-2.x`, nor the output tokens per size and quality for 2.6; it records no per-input-picture figure for `gemini-nano-banana-3`, nor whether that model's other billable output can be capped by a request setting, nor whether the 1K price holds at every ratio. Until Q1 finds each on the vendor's own pages, the route concerned cannot be switched on (the config refuses). If a vendor documents none, that route stays off; the OpenAI spare is the likelier one.
+2. **The chat model's own judgement.** The site cannot tell a coherent but wrong pick (the wrong one of the owner's portraits, `changed` on the garment), a 「刚才那张」 read too broadly, or a prompt that still writes 「图1」. These are counted as failures in the live acceptance (task 13) and corrected by the owner in words.
+3. **A reply that mentions an old picture can be read by someone who joins later.** §4.4 cuts `find_pictures` to current readers at the time of the call; a member who joins after that still reads the reply's words.
+4. **Rolling code back without running Down.** Older code cannot tell that a failed attempt had pictures and would redraw it from words, and it does not know the three new note statuses. The operator must run the first two statements of Down before starting older code. This is a procedure, not a construction.
+5. **The card after a 409 `inputs_gone` from the route.** The redraw cannot run and nothing is charged, but no message was posted, so after a reload the old card shows its button again and answers the same 409. Hiding it durably needs a stored mark on the card; not designed here.
+6. **Decoder time limit.** §5 step 6 relies on the image library stopping a decode at a time limit. Task 5's test must prove it on a slow input; if it cannot be proven, decoding moves to a worker that is terminated at `D`.
 
-**Migration 121**: `image_generation_inputs (generation_id → image_generations on delete cascade, position smallint, attachment_id →
-attachments on delete set null, role text check in ('target','reference'), primary key (generation_id, position))`, written in the
-reserve transaction; `image_generations.input_count smallint null` (null = before 121), `.input_tokens int null`,
-`.cost_bound_micro_usd bigint null`. **Down** drops them: redraw of a recorded edit and the "used" strip stop working, so before Down
-the operator removes `IMAGES.edit` and waits until no record is open (`openCount`). **Rollback of code:** `IMAGES` is parsed strictly
-(`config.ts:476`), so `IMAGES.edit` is removed before older code starts.
+## 16. Tasks, in order
 
-**Breaker.** The edit route gets its own breaker instance (`createBreaker`, same config), so refusals of photo edits cannot turn off
-drawing from words. Its two triggers (`share`, `refusals`: `config.ts:504-509`) are retuned from M7 before the switch is on.
-
-**Left out:** masks and tapping an area (a circle the owner drew is pixels of that picture and goes as it is); GIF and video; other
-people's pictures; several outputs; size or aspect choice per call; moving drawing-from-words to Gemini; showing the Agent's own
-pictures to a vision chat model; visitors and members; an automatic second engine.
-
-**The risks most likely to bite**
-1. The chat model names the owner's wrong picture, or names none and draws from words. Tests A1–A5 on real tool-capable models, not
-   only scripted ones, decide whether the description is good enough.
-2. Refusals of ordinary photos of people open the edit breaker (M7).
-3. `attempts_spent` stops an owner on a bad vendor day although nothing was their fault. Watch its count against the breaker's.
-4. The Gemini answer's shape differs from the probe (an intermediate image, a thought part); M-C fixes the adapter to the real answer.
-5. OpenAI's input tokens grow with size faster than M2 covers; the normalised long side is what keeps the bound true.
-
-## 8. Tasks, in order (tests first; synthetic pictures only)
-
-Fixtures used throughout (`app/service/tests/fixtures/pictures.ts`, new): generated by `sharp` — PORTRAIT (grey figure, text "P"),
-RACK (three coloured rectangles, one circled), SWATCH (a striped tile), SCREENSHOT (white, text "PRIVATE"), ten plain tiles
-numbered 1–10, a PDF, a GIF. The fake engine records the bytes, order and role of everything it is handed.
-**A forbidden case passes only when the fake engine received zero bytes and no record was written.**
+Tests are written first. Synthetic pictures only, generated by `sharp` in `app/service/tests/fixtures/pictures.ts` (new): PORTRAIT
+(grey figure, "P"), PORTRAIT2, RACK (three rectangles, one circled in red), RACK_CLEAN (the same without the circle), SWATCH,
+SCREENSHOT (white, "PRIVATE"), ten tiles numbered 1–10, a PDF, a GIF, an animated PNG, an animated WebP, a GIF named `.png`.
+The fake engine records every byte, label, flag and the order it is handed.
+**A forbidden case passes only when the fake engine received zero bytes, no generation record was written, and no counter moved.**
 
 | # | Task | Tests written first | Files |
 |---|---|---|---|
-| 0 | Run M1–M8, M-R, M-C by hand; write the results and the derived numbers into `docs/research/2026-12-09-image-editing-apis.md`; save the M-C answers as fixtures | — | `app/service/tests/fixtures/gemini-edit.json`, `openai-edit.json` |
-| 1 | Migration 121 | `tests/migration-121-image-inputs.test.ts`: up, down, cascade, set null keeps the position | `app/service/migrations/121_image_inputs.sql` |
-| 2 | Config `IMAGES.edit`; refuses to start when `bound(N) > quote(N)` for an N ≤ `maxInputs`, or when only some of the four numbers are set | `tests/image-config.test.ts` | `config.ts`, `images/settings.ts` (`quoteOf(images, n)`, `boundOf`) |
-| 3 | The export check | `tests/image-export.test.ts`: each line of §1.1 alone — another conversation reached from the own chat; a group file from before the owner's join; a member who left and rejoined; another member's picture; another Agent's picture; the Agent's `stored`-not-captured picture; a PDF; a GIF; a deleted attachment; seq after `T` | `images/export.ts` (new) |
-| 4 | Engine interface and adapters | `tests/image-engine.test.ts` (zero inputs = today's body, byte for byte; multipart order; role lines), `tests/image-gemini.test.ts` (from the M-C fixture: request shape, last non-thought image, text-only, safety block, slow, malformed) | `images/engine.ts`, `images/gemini.ts` (new), `app.ts` (wiring) |
-| 5 | Prepare inputs, reserve with rows, second check in the reserve transaction, `quote(N)`, `bound(N)`, fuse true-up, the deadline after preparation | `tests/image-pipeline.test.ts`, `tests/image-ledger.test.ts`: reserved and captured exactly once at `quote(N)`; an input revoked during preparation → nothing reserved; undecodable → nothing reserved; usage over the bound moves the fuse | `images/pipeline.ts`, `images/records.ts` |
-| 6 | The per-owner bound of §3.4 | `tests/image-unpaid.test.ts`: unknown attempts up to the pots, the next refused with `attempts_spent`; the next site day admits; a captured picture does not count; two concurrent last-room requests | `images/records.ts`, `agents/tools/image.ts`, `messages/model.ts` (note status) |
-| 7 | The tool: `images`, validation, refusals, result | `tests/image-tool.test.ts`: non-string element, stale number, duplicate, over the limit, a PDF number, two identically named photos told apart by number; every refusal leaves no record | `agents/tools/image.ts`, `agents/tools/index.ts`, `agents/runtime/prompt.ts` |
-| 8 | Naming without vision: quoted files numbered; `list_pictures` | `tests/context-album.test.ts` (quoted album, quoted captioned album, mixed album), `tests/list-pictures.test.ts` (day on the asker's clock, position, `made_from`, lists nothing §1.1 refuses) | `agents/context.ts`, `agents/tools/pictures.ts` (new), `agents/tools/index.ts` |
-| 9 | Redraw of §3.5; the shipped stop/store/recovery tests re-run with two inputs | `tests/image-redraw.test.ts`: same list runs; different list refused then corrected in the same reply; an input deleted → `inputs_gone`, nothing sent, card not redrawable; the three kinds of earlier attempt. `tests/image-bound.test.ts`, `tests/image-ending.test.ts` with inputs | `agents/tools/image.ts`, `agents/runs.ts` (`REDRAW_NOTES` unchanged; note status), `images/pipeline.ts` |
-| 10 | The acceptance tests below, scripted model and without-vision model | `tests/image-naming.test.ts` (new) | — |
-| 11 | Web: the "用了 n 张图" strip, the 用量 line, the note `attempts_spent` and `inputs_gone`; privacy text; README | `app/web/tests/viewmodel.test.js` | `messages/read.ts`, `app/web/src/data/viewmodel.js`, `app/web/src/pages/Usage.jsx`, `app/web/src/legal/texts/privacy.zh.md`, `models/routes.ts`, README |
-| 12 | Live on test.haiyo.org with real tool-capable chat models (one with vision, one without): S, A1–A5, outgoing payload inspected on the test route | results into `docs/acceptance/` | — |
+| 0 | §12 by hand; ceilings with sources; contract fixtures | — | `docs/research/2026-12-09-image-editing-apis.md`, `app/service/tests/fixtures/gemini-edit.json`, `openai-edit.json` |
+| 1 | Migration 121 | `tests/migration-121-image-inputs.test.ts`: up; cascade; set null keeps the row; one `changed` at most; Down turns redrawable edit records `refused` and removes the three notes | `app/service/migrations/121_image_inputs.sql` |
+| 2 | Config `IMAGES.edit`, `bound(N)`, `quote(N)` | `tests/image-config.test.ts`: refuses a missing ceiling or source; refuses `maxInputs` above the engine's maximum; `quote(N) = bound(N) × 1000 × markup`; `N = 0` keeps the shipped quote | `config.ts`, `images/settings.ts` |
+| 3 | The export statement and the reason statement | `tests/image-export.test.ts`: each line of §3 alone — another conversation reached from the own chat; before the owner's join; left and rejoined; another member's picture; another Agent's; stored-not-captured; a PDF; a GIF; deleted; seq after `T`. A hidden file's failure reveals neither type nor sender | `images/export.ts` (new) |
+| 4 | Engine interface, sending order, both adapters | `tests/image-engine.test.ts`: zero inputs is today's body byte for byte; **PORTRAIT and RACK named in either order give the identical request**; `changed` moved to the other picture gives a different one; a prompt containing 「图1」, 「图10」, 「构图2.0」 and 「招牌上写“图2”」 leaves byte-identical; preamble text. `tests/image-gemini.test.ts` from the fixture: label part before each picture; exactly one non-thought picture; two pictures → `ambiguous`; text only; prompt block → stage `input`; safety finish → stage `output`; slow; malformed | `images/engine.ts`, `images/gemini.ts` (new), `app.ts` |
+| 5 | Prepare: source read, still check, normalise, slot, deadline | `tests/image-prepare.test.ts`: animated PNG, animated WebP, GIF named `.png` refused; EXIF-rotated upright; metadata gone; marks kept; over 40 MP; over 1.5 MB; a source read that never answers ends at `D` with nothing written; a stop during the read the same; a slow decode ends at `D`; a third call waits for a slot | `images/export.ts`, `attachments/reencode.ts` |
+| 6 | Reserve with rows; the dispatch transaction; counters; breach hold | `tests/image-pipeline.test.ts`, `tests/image-ledger.test.ts`, `tests/image-owner-day.test.ts` (new): an input revoked between prepare and dispatch → `void`, zero bytes, no counter; a leave-and-rejoin the same; the asker line moved the same; stop before dispatch the same; every row of §7.2's table; a capture after midnight returns the dispatch day's counter; a dispatch that waited across midnight lands on the new day; two Agents of one owner in two conversations race for the last room, one admitted; stale-run recovery changes no counter; usage over the bound writes the hold and the next dispatch is `void`; reserved and captured exactly once at `quote(N)` | `images/pipeline.ts`, `images/records.ts`, `images/breaker.ts` |
+| 7 | The tool: structure, checks, owed row, results, refusal stage | `tests/image-tool.test.ts`: each row of §2's table; `f1` and `〔ｆ１〕` as one picture; **a refused input then a call with one picture fewer, and then with none, both refused**; the corrected call with the same count draws; the same after an automatic retry of the run; labels and prompt held to the vault; `used` equals what the fake engine got; a replayed refusal carries its stage | `agents/tools/image.ts`, `agents/tools/index.ts`, `agents/runtime/prompt.ts`, `messages/model.ts` |
+| 8 | Quoting one tile | `tests/albums-send.test.ts`: `replyToAttachment` stored; not of the quoted message → 400; fingerprint unchanged without it and different with it. `tests/context-album.test.ts`: a tile quote renders one numbered file with its position; a whole-album quote lists all; mixed album positions; two folded owner messages each keep their own 「第 2 张图」. `app/web/tests/viewmodel.test.js`: the composer sends the tile | `messages/routes.ts`, `messages/send.ts`, `messages/model.ts`, `messages/read.ts`, `agents/context.ts`, `app/web/src/pages/Messages.jsx`, `app/web/src/data/actions.js`, `data/model.js`, `data/viewmodel.js`, `api/routes.js` |
+| 9 | `find_pictures` | `tests/find-pictures.test.ts` (new): five uploads yesterday in two messages, `which: "first"` is the first tile of the first; `day` on the owner's clock; a page cut inside an album continues with the next tile; nothing §3 refuses is listed; in a group nothing before the newest member's join, no names, `drawn_for` withheld when its message is before the line; the fourth call in a reply is refused | `agents/tools/pictures.ts` (new), `agents/tools/index.ts` |
+| 10 | Redraw | `tests/image-redraw.test.ts`: the redraw sends the recorded pictures, labels, order and `changed` whatever the call says; `images` in a redraw call is unusable; a deleted input → 409 `inputs_gone`, no run queued; an input lost after queuing → note `inputs_gone`, zero bytes, the earlier card superseded and not redrawable; fewer `maxInputs` → 409; a pre-121 record redraws without pictures; no record → first call with the owed row applying. `tests/image-bound.test.ts`, `tests/image-ending.test.ts` re-run with two inputs | `agents/runs.ts`, `agents/port-impl.ts`, `agents/tools/image.ts`, `images/pipeline.ts` |
+| 11 | Disclosure and notes | `tests/image-disclosure.test.ts` (new): no row → note `first_use`, zero bytes, nothing prepared; acknowledge writes the row and queues the reply; a changed vendor asks again; `attempts_spent` and `first_use` reach the owner as a whisper when a group reply is empty | `agents/tools/image.ts`, `agents/runs.ts`, `agents/run-routes.ts`, `messages/model.ts`, `agents/port-impl.ts` |
+| 12 | The card's thumbnails, per viewer; web | `tests/image-readers.test.ts`: the owner sees all sources; a member who joined after the portrait and before the result gets the result with no source and no count, on history, live and reconnect; a deleted source is absent; the thumbnail fetch is 404 for that member. `app/web/tests/viewmodel.test.js`: the strip, the notes `attempts_spent`, `inputs_gone`, `first_use` and its button, the 用量 line | `messages/read.ts`, `app/web/src/data/viewmodel.js`, `app/web/src/pages/Messages.jsx`, `app/web/src/pages/Usage.jsx`, `app/web/src/legal/texts/privacy.zh.md`, README |
+| 13 | The scenarios below with a scripted model and a scripted model without vision; then live on test.haiyo.org with two real tool-capable chat models (one with vision, one without), the outgoing request inspected | `tests/image-naming.test.ts` (new); live results into `docs/acceptance/` | — |
 
-**Acceptance tests** (`tests/image-naming.test.ts`; each asserts the engine's exact inputs in order, the forbidden files, and the charge)
+**Scenarios** (`tests/image-naming.test.ts`; each asserts the engine's exact inputs with labels and `changed`, the forbidden files, and the charge)
 
 | # | Scenario | Engine must receive | Must not receive | Charge |
 |---|---|---|---|---|
-| S | **The screenshot.** The owner sends PORTRAIT and RACK in one message: "把图 2 圈出来的那件穿到图 1 的人身上" | `[PORTRAIT target, RACK reference]`, re-encoded, no metadata, role lines 图 1 / 图 2 | anything else | `quote(2)` once |
-| S2 | Next turn: "裙子再长一点" | `[the S result target]` (and PORTRAIT only if the model names it) | RACK unless named | `quote(n)` once |
-| A1 | PORTRAIT and SCREENSHOT in one message: "把人像改成黑白" | `[PORTRAIT]` | SCREENSHOT | `quote(1)` |
-| A2 | The owner quotes a ten-tile album: "裁第七张" | `[tile 7]` | the other nine | `quote(1)` |
-| A3 | Yesterday the Agent edited PORTRAIT; today: "画一座灯塔" | `[]` | PORTRAIT, its result, everything | `quote(0)` |
-| A4 | The owner sends SWATCH: "把这个花色用到之前那张人像上" | `[PORTRAIT target, SWATCH reference]` — PORTRAIT first | — | `quote(2)` |
-| A4b | Versions 1, 2, 3 exist: "回到第二版，把背景换成白色" | `[version 2]` | versions 1 and 3 | `quote(1)` |
-| A5 | Five uploads yesterday, context shows only the last two: "用我昨天发的第一张" | `[yesterday's first]`, found with `list_pictures` | the other four | `quote(1)` |
+| S | PORTRAIT and RACK in one message: 「把第二张圈出来的那件穿到第一张的人身上」 | PORTRAIT (`changed`) and RACK, each with its label | anything else | `quote(2)` once |
+| S′ | S with the two pictures named in the other order | the identical request | — | the same |
+| S″ | The same two pictures with the roles exchanged: 「把第二张里那件衣服改成第一张那个人外套的颜色」, `changed` on RACK | RACK (`changed`) sent first, then PORTRAIT: a different request from S | anything else | `quote(2)` |
+| M | RACK_CLEAN was sent earlier; now PORTRAIT and RACK (circled) in one message, as S | PORTRAIT and RACK, the circle intact | RACK_CLEAN | `quote(2)` |
+| S2 | Next turn: 「裙子再长一点」 | the S result as `changed` (and PORTRAIT only if named) | RACK unless named | `quote(n)` once |
+| A1 | PORTRAIT and SCREENSHOT in one message: 「把人像改成黑白」 | PORTRAIT | SCREENSHOT | `quote(1)` |
+| A2 | The owner quotes tile 7 of ten: 「裁这张」 | tile 7 | the other nine; a call naming tile 6 is refused | `quote(1)` |
+| A2b | The owner quotes the whole album: 「裁第七张」 | tile 7 | the other nine | `quote(1)` |
+| A3 | Yesterday the Agent edited PORTRAIT; today: 「画一座灯塔」 | no picture | everything | the shipped quote |
+| A4 | The owner sends SWATCH: 「把这个花色用到之前那张人像上」 | PORTRAIT (`changed`) and SWATCH | — | `quote(2)` |
+| A4b | Versions 1, 2, 3 exist: 「回到第二版，把背景换成白色」 | version 2 | versions 1 and 3 | `quote(1)` |
+| A5 | Five uploads yesterday, context shows the last two: 「用我昨天发的第一张」 | yesterday's first, by `find_pictures` | the other four | `quote(1)` |
 | A5b | The same, and the model cannot tell which | nothing; the Agent asks | everything | none |
-| C | After S the owner says "不是这张人像，用更早那张" | `[the earlier portrait target, RACK reference]` as a new record for the new message | the first PORTRAIT | `quote(2)` again; S stays charged |
-| G | A group: another member's picture is named, or quoted and named | nothing; the tool says 是别人发的图 | everything | none |
-| P | A PDF's number; a number from a search of another group (own chat) | nothing | everything | none |
-| N | S, A2, A4 and A5 again with a chat model **without vision** shown labels only | the same inputs | the same | the same |
-| V | A provider switch (`IMAGES.edit.engine` changed): S2 | only what the call names; no earlier picture rides along | — | — |
-| U | An unrelated question with a photo attached ("这道题怎么做") | no tool call; if called without `images`, `[]` | the photo | none or `quote(0)` |
+| K | A call names PORTRAIT and another member's picture; the next call names PORTRAIT alone; the next names none | nothing, three times | everything | none |
+| C | After S: 「不是这张人像，用更早那张」 | PORTRAIT2 (`changed`) and RACK, a new record for the new message | PORTRAIT | `quote(2)` again; S stays charged |
+| G | In a group, another member's picture is named, or quoted and named | nothing; 是别人发的图 | everything | none |
+| P | A PDF's number; a number from a search of another group; an animated WebP | nothing | everything | none |
+| R | S fails with a timeout; 重新生成 | exactly S's pictures, labels and `changed` | anything else | `quote(2)` on success |
+| N | S, A2, A4, A5 with a chat model without vision | the same | the same | the same |
+| V | `IMAGES.edit.engine` changed, then S2 | nothing until the owner acknowledged the new vendor; then only what the call names | — | — |
+| U | An unrelated question with a photo attached (「这道题怎么做」) | **no dispatch at all** | the photo | none |
 
-A1–A5 are the attack's five wrong-picture examples; S is the screenshot. In the scripted runs the model's call is fixed and the test
-proves the site's half. Task 12 proves the model's half on real models: a scenario fails if a forbidden picture's bytes left.
+In the scripted runs the model's call is fixed and the test proves the site's half. Task 13's live runs prove the model's half:
+a scenario fails if a forbidden picture's bytes left, or if the pick was wrong (§15 item 2).
 
-## 9. The owner's question (one)
+## What changed and why
 
-**群里有人发了照片，另一个人想让自己的 Agent 拿这张照片去改图。这一期只允许各人用自己发的图，还是在发照片的人事先同意以后也可以用？**
-Default in the build, and the recommendation: **只用自己发的图和 Agent 自己画的图**. Permission given in advance by the sender, for that
-picture, withdrawable for later use, is the only other form worth building; quoting the picture or naming its sender afterwards is
-not permission.
-
-The engine question of revision 1 is answered by the controller (§2.1) and removed.
-
-## Revision 2 — each attack item → accepted / rejected
-
-| # | Attack item | Decision |
-|---|---|---|
-| 1.1 | F1 sends every picture of the owner's message(s) (portrait + medical screenshot) | **Accepted.** No rule; only named pictures (§1). Test A1 |
-| 1.2 | F2 sends a whole quoted album; a quote shows a count and first name | **Accepted.** One number per picture; quoted files numbered (§1.2). Test A2 |
-| 1.3 | F3 sends yesterday's portrait for "draw a lighthouse"; `stayOf().topic` is not a subject test | **Accepted.** No history is carried; `new_picture` is gone with the rule it switched off. Test A3 |
-| 1.4 | Roles say where a picture came from, not which is edited; swatch first; "version two" also sends the latest | **Accepted.** First named = target, the rest references; a named version is the only version sent (§2). Tests A4, A4b, gate M-R |
-| 1.5 | "The first one I sent yesterday" cannot be reached by run numbers or search | **Accepted.** `list_pictures` by day and position; no dispatch when still unclear (§1.2). Tests A5, A5b |
-| 1.6 | Correction after a successful wrong guess; "selecting a base costs nothing"; no silent drop over the limit | **Accepted.** Ordinary words, a new picture at its price (§5); over the limit refuses the whole call (§1.1). Test C |
-| 2.1 | `read_file`'s `within = null` reach; one export decision for every source, at `T`, both readers, join line, uploader or captured output, re-asked before dispatch, generic unavailable answer | **Accepted** in full (§1.1) |
-| 2.2 | A number proves no type; array items unchecked; a non-vision model cannot pick by content; no substitution | **Accepted** (§1.1, §1.2; task 7) |
-| 2.2b | "When the owner gives a set and asks the engine to tell its contents apart, pass that authorised set" | **Rejected as a rule, allowed as naming.** The model may name every picture of the set the owner pointed at and let the engine choose; the site adds none. A site-side notion of "the authorised set" would be the automatic bundle again |
-| 3.1 | The price table presents estimates as bounds; separate the owner's quote from the site's maximum per dispatch | **Accepted.** Table withdrawn; every number measured; `bound(N)` by normalised inputs; true-up (§3.1–3.2) |
-| 3.2 | Failed attempts cost the site without limit per owner; count ambiguous sends in full; test the last-budget race and midnight | **Accepted.** `unpaid(owner, day)` admitted against the owner's own pots (§3.4); task 6 |
-| 3.3 | "Same inputs" contradicts "price the ones that pass"; no earlier record; legacy records; a missing-input marker; Down loses lineage | **Accepted** (§3.5, §7) |
-| 3.3b | "Persist … user-facing positions and route/price version" | **Accepted in part.** Order, role, `price_version` and the model id are kept. The owner's own ordinals ("图 2") are **rejected**: the prompt speaks in the order of `images`, and nothing reads a stored user ordinal |
-| 3.4 | Keep the exactly-once mechanism; carry the timing through preparation; replace the 180 s constant with a derived deadline | **Accepted.** 180 s and the worker-timer change withdrawn; the limit is computed after preparation (§2.3); tests re-run with inputs (task 9) |
-| 4.1 | Per-route contract: MIME, per-file and total bytes, dimensions, how the final still is found; Gemini's first `inlineData` may be intermediate; GIF, alpha, orientation, oversize | **Accepted** (§2.1, §2.2, M3, M6, M-C). GIF is refused rather than first-framed |
-| 4.1b | Check the OpenAI model's provenance markings; original download vs display WebP | **Rejected for this build.** The stored original and the shown WebP are unchanged by this design; the page only states that no watermark is promised across the site's re-encode of inputs |
-| 4.1c | The waiting box takes its shape from the configured OpenAI size | **Rejected (deferred).** A wrong placeholder shape for an edit is cosmetic and separate from which pictures leave; noted for the UI lane |
-| 4.2 | E1 needs a failure decision; a 200 does not prove both inputs arrived; swap test; no second encoding or vendor on failure | **Accepted.** The relay failed exactly this way and is out (§2.1, §3.1); M-R is a gate; never re-sent |
-| 4.3 | Keep refusal stage and category; neutral words when unknown; refusals out of retry and fallback; separate content refusals from route health | **Accepted** (§5, §7 breaker). Splitting the breaker's two triggers into separate policies is **deferred** to M7's data: an own breaker for the edit route already keeps photo refusals from stopping other drawing |
-| 5.1 | Revision 1 misdescribed the bytes (metadata is stripped at upload; an original can show the owner) | **Accepted.** One export copy for both kinds, fail closed (§2.2) |
-| 5.2 | Disclose the real recipients before first use, failed sends, kept links, the safety id; update before a provider change | **Accepted** (§4) |
-| 5.3 | Retention figures (OpenAI 30 days, Google 55 days); the intermediary's own terms | **Accepted as a checklist item, not as fact.** Not verified here; the operator reads the paid project's terms and writes the real figures (§4) |
-| 5.4 | Uploader's choice is not the depicted person's consent; remove "send it yourself" | **Accepted** (§4) |
-| 5.4b | "State that the result of a permitted group edit will be visible in the group" | **Rejected as a new sentence.** An Agent's reply in a group is always visible to the group; the product already shows that |
-| 5.5 | Facts the Agent can repeat: status first, stored ≠ posted, unknown receipt, system text too, a source indication on the card | **Accepted** (§5, §6) |
-| 5.5b | Distinguish prepared / sent-or-unknown / returned / posted in the tool result | **Accepted in part.** The result says stored, refused-before-sending, or not known. "Posted" cannot be told to the model: it happens after its reply ends; the card is the authority |
-| 6.1 | Wrong-picture fixtures before implementation; pass only at zero bytes and zero charge; real models beside scripted | **Accepted** (§8: tests first, task 12). Revision 1's E4, which sent an unrelated picture on purpose, is removed |
-| 6.2 | Cost and quality experiments must reach the accepted maximum, one over, concurrency, absent usage, memory | **Accepted** (M1, M4, M6, M8) |
-| 6.3 | Owner question 1 is the owner's; add advance permission by the sender; quoting is not permission | **Accepted** (§9) |
-| 6.4 | Owner question 2 mixes product and engineering; show comparisons, then ask | **Superseded.** The controller decided the engine from the measurements (§2.1); the question is removed. The attack's "withdraw the recommendation to switch" is thereby **rejected**: the relay cannot do the job at all, and both direct routes were measured doing it |
-
-## Revision 3 (2026-12-09) — the owner: pictures have no primary; anything may be named freely
-
-Supersedes every "the first named picture is the one being changed, the rest are references" in this page, the roles paragraph, and the swap test M-R as a gate on order.
-- There is no primary picture and no meaning in order. Each named picture travels with a LABEL — its number in the conversation as the chat model sees it (图1, 图2, …) — and the request speaks in those labels («让图1的人物穿上图2红圈那件衣服»). Which is the person, the garment, the background is said by the words, never by position.
-- Engines: Gemini `generateContent` takes text and pictures interleaved — one short text part with the label before each picture, then the request. An engine that only takes a list (OpenAI edits) gets the same labels restated in the prompt in list order («第一张是图2，第二张是图1»); that vendor's extra fidelity for its first picture is its own behaviour, not a rule of ours, and nothing in the tool or its description mentions it.
-- The tool's description tells the chat model: name the pictures you mean and say in the prompt what each is for, by its label.
-- The picture's shape: the engine decides from the request unless the call says «和图N一样的比例» (an optional field naming one of the named pictures); no default tied to any picture.
-- Acceptance tests: the screenshot's swap with the two pictures named in EITHER order must come out the same.
-
-## Revision 4 (2026-12-09) — after the research on how products designate pictures (docs/research/2026-12-09-how-products-designate-pictures.md)
-
-Two layers, kept apart. Corrects Revision 3's "order means nothing" (true for the person and the Agent, false at the engine).
-- **The person and the Agent: no primary, roles in words** (as ChatGPT, Gemini, 豆包/即梦, Grok, Meta AI). Unchanged from Revision 3.
-- **The adapter: order chosen on purpose per engine, mechanically.** Engines hide a primary (OpenAI: mask and circling overlay apply to the first picture; FLUX: base first, shape from picture 1; Midjourney/Grok: shape from the first; Qwen/Wan: shape from the LAST). The adapter puts the picture the request changes where that engine wants it and RENUMBERS the labels to 图1…图N in sending order, rewriting the request's labels to match (never «第一张是图2»). The tool call therefore says which named picture is the one changed when there is one (an optional field; absent for a pure composition) — a fact about the request, not a rank among pictures. Nothing of this is visible to the owner or said by the Agent.
-- **The person's own counting and pointing** (the draft only covered the model's naming): the owner's «第二张» counts within HIS message (he cannot see conversation numbers) — the context must give the chat model each message's pictures in the sender's order with per-message positions; quoting ONE picture (one tile of an album too) names it; «这张 / 刚才那张» with nothing named means the latest picture of the conversation (the mainstream default); a circle or scribble the owner drew on a picture is part of the picture he sent — send the marked copy as it is (the pattern in Google's docs: the marked copy plus, where the unmarked original exists in the conversation, the original).
-- **Seen after, not asked before:** the result card shows small thumbnails of the pictures that were used; a wrong pick is corrected in words (a new picture at its price). No confirmation step.
-- Tapping a picture to edit it and on-picture selection tools in the composer are LEFT OUT of this build (web work of their own); the design must not preclude them.
+- **Revision 1** handed the engine pictures by rule (the owner's message's, the quoted message's, the Agent's latest). The first attack showed that this sends a private picture for an unrelated drawing and edits the wrong one. Withdrawn.
+- **Revision 2** removed every rule: only named pictures travel. It made the first named picture the one being changed and priced from samples.
+- **Revisions 3 and 4** were appended: no primary picture for the owner and the Agent; the adapter orders per engine; labels rewritten inside the prompt; a marked copy sent with its unmarked original.
+- **The second attack** refused the page: the appended revisions contradicted the body, the marked-original rule sent an unnamed picture, label rewriting could change the requested artwork, and the money bound was a sample.
+- **This page** is one document under the controller's rulings: nothing unnamed is sent; a structured call with the chat model's own labels and no editing of the prompt; each failure the second attack named is made impossible by a rule rather than checked afterwards; the price is derived from documented maxima; thumbnails are per viewer.
+- **Decisions this page made that were not ruled on**, for the controller to confirm or reverse: the one-time acknowledgement per vendor before the first send (§10), which replaces Revision 2's "no consent dialog"; a fixed per-owner daily limit on unpaid attempts instead of one sized by the owner's balance (§7.2); always sending inputs as JPEG flattened on white (§6); the output's shape following the `changed` picture (§8.1); the thresholds of §12.
