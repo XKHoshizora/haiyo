@@ -1,0 +1,34 @@
+# An Agent can hand over a file (simple version: text files)
+
+Status: decided (owner, 2026-12-10: "做简单版"). Word / Excel / PowerPoint are a later slice (each needs its own writer).
+
+## What it is
+Asked for something that is better as a file than as a wall of chat — a table, a document, a page, a script — the Agent writes it
+and its reply carries the file as an ordinary attachment: the same file card people's files have, downloadable, readable by
+`read_file` later (so 「把刚才那个表格再加一列」 works).
+
+## How
+- One new tool, `send_file {name, content}`: `name` with an extension from a short list of text kinds (md, txt, csv, tsv, json,
+  html, xml, yaml, svg-as-text, and common code extensions); `content` is the file's text, written whole.
+- The file is stored as an attachment and rides on the Agent's reply, exactly as a drawn picture does (the run keeps it and its post
+  carries it). Several files in one reply are an album, as people's are.
+- The tool's answer tells the Agent the file is attached to this reply and where it shows, so it says a short line about it instead
+  of pasting the content again.
+- Offered wherever the Agent replies with tools. What may go into a file is what may go into its words there: the same checks its
+  reply's text passes in that place (vault notes in a group, an errand's guard) apply to the file's content — a file is not a way
+  around them.
+
+## Limits (few, and said plainly when hit)
+- A file is at most 512 KiB of text and a reply carries at most 4 files; over either, the tool says so and nothing is stored.
+- No extra price: the file's text is the model's own output, already paid for as output tokens.
+- Files it makes count toward the owner's storage as the Agent's pictures do.
+
+## Safety
+- Stored and served as every uploaded file is: HTML, SVG and the like are downloads, never rendered on the site's origin.
+- The name is cleaned as an uploaded file's name is (no path, no control or bidi characters); the extension decides nothing about
+  how it is served.
+- Nothing of the content is logged.
+
+## Not in this slice
+- Office files (docx, xlsx, pptx), PDFs, zip archives, images other than through `generate_image`.
+- Editing a file in place (the Agent reads the old one and sends a new one).
