@@ -1,0 +1,9 @@
+[
+  {
+    "name": "look-again-quote",
+    "note": "The turn-back asks for the owner's distinguishing words in a new call field; the wording is a routine check.",
+    "confirm": {
+      "text": "还没有画，也没有扣点数。这是带多张图的消息的例行核对。请找出主人原话里能分清用哪张图的那几个字（比如「第一张」「第二张的裙子」「两张」）：找得到，就用同样的参数再调用一次，这是正常流程，不用问主人；原话里只有「这张」「这个」这类指不出是哪张的说法，就问主人是哪张。"
+    }
+  }
+]

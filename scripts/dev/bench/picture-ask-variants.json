@@ -1,0 +1,41 @@
+[
+  {
+    "name": "precondition",
+    "note": "Knowing which picture becomes what the call needs: with two pictures and only 'this one' there is no number to write yet, so the tool cannot be used until the owner says.",
+    "description": {
+      "find": "看不出主人说的是哪张图时（比如这次发来两张，只说「这张」），先问主人，这次不画；别猜，也别几张都列。",
+      "replace": "images 要写的是主人这次指的那几张：这次发来几张、主人却只说「这张」时，你还不知道该写哪个编号，这个工具也就还用不了，先问主人是哪张，等主人说了再画；别猜，也别几张都列。"
+    }
+  },
+  {
+    "name": "guess-cost",
+    "note": "The same situation, with what a guess costs the owner: their points for a picture they did not want, and saying it again; a question costs nothing.",
+    "description": {
+      "find": "先问主人，这次不画；别猜，也别几张都列。",
+      "replace": "先问主人，这次不画：画一张要花主人的点数，猜错了这张就白画了，主人还得再说一遍，问一句却不花什么；别猜，也别几张都列。"
+    }
+  },
+  {
+    "name": "images-field",
+    "note": "The situation said where the number is written: the images field holds only pictures it is sure of; none sure among several means no call yet.",
+    "fields": {
+      "images": {
+        "find": "只写这次说到的，",
+        "replace": "只写这次说到的、你确定是哪张的（几张里分不出主人指的是哪张时，还没有能写的编号，先别调用，问主人），"
+      }
+    }
+  },
+  {
+    "name": "rule-situation",
+    "note": "One sentence in the system text's drawing rules (not the tool): several pictures and only 'this one' means the Agent does not know which, so it asks and does not call this time.",
+    "rule": "主人这条消息带了不止一张图、话里却只说「这张」「这个」时，你并不知道主人指的是哪一张，这时先问清楚，这次回复不调用 generate_image。"
+  },
+  {
+    "name": "front",
+    "note": "The situation moved to the head of the description, right after when the tool is for (position, not new content); the later sentence stays.",
+    "description": {
+      "find": "画一张图：主人让你画图、生成图片、改图时用。",
+      "replace": "画一张图：主人让你画图、生成图片、改图时用；要改的是哪张图得先清楚，这次发来几张、主人只说「这张」时还不清楚，那就先问主人，这次不用这个工具。"
+    }
+  }
+]
