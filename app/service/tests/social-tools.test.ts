@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createAgentPort } from "../src/agents/port-impl.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, READ_FILE, runTool, SEARCH_MESSAGES, toolSpecs, type RunScope, type ToolDeps } from "../src/agents/tools/index.ts";
+import { sendFileSpec } from "../src/agents/tools/send-file.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import { TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
 import { startReading } from "../src/attachments/reading/gate.ts";
@@ -157,8 +158,8 @@ describe("a tool call in a social run names only that conversation", () => {
     gateway.reply("好。");
     expect(await toolWorker().runOnce()).toBe(true);
     const call = gateway.calls.at(-1)!;
-    expect(call.tools?.map((t) => t.name)).toEqual(["search_messages", "current_time", "read_file"]);
-    expect(call.tools).toEqual(toolSpecs({ place: "social" }));
+    expect(call.tools?.map((t) => t.name)).toEqual(["search_messages", "current_time", "read_file", "send_file"]);
+    expect(call.tools).toEqual([...toolSpecs({ place: "social" }), sendFileSpec]);
     expect(JSON.stringify(call.tools)).not.toContain("群");
     expect(call.system).toContain("这段对话");
     expect(call.system).not.toContain("先用一句很短的话说一声");

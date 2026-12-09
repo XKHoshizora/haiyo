@@ -507,6 +507,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
         "search_messages",
         "current_time",
         "read_file",
+        "send_file",
       ],
     },
     "tool": {
