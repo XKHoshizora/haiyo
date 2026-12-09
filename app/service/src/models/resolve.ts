@@ -4,7 +4,7 @@ import type { Queryable } from "../db.ts";
 import { KeyUnreadableError } from "../providers/crypto.ts";
 import { effectiveBaseUrl, keyMaySend, modelRoute, type ProviderInterfaces, type RouteBasis, type RoutableModel } from "../providers/interfaces.ts";
 import { listProviders, loadProviderForCall, ProviderKeyUnreadable, providerInterfaces, toolsOf } from "../providers/store.ts";
-import { siteKey, type WithSiteKeys } from "../site-keys.ts";
+import { chatModelSlot, siteKey, type WithSiteKeys } from "../site-keys.ts";
 import type { ModelCall } from "./gateway.ts";
 
 /** An Agent's model, ready to call: where and how, what it can take, and (site models) what it costs. */
@@ -46,13 +46,14 @@ export interface Resolved {
 }
 
 /**
- * The site model `id` as it can be called: configured, with a key under the name its `apiKeyEnv` gives — the one kept in the back
- * office, else the deployment variable of that name (src/site-keys.ts `siteKey`, read now) —, and that key; null when it cannot be.
+ * The site model `id` as it can be called: configured, with a key for its use — the one kept in the back office for the slot of its
+ * `apiKeyEnv`, else the deployment variable of that name (src/site-keys.ts `siteKey`, read now) —, and that key; null when it cannot be.
  * The one statement of a site model's being there (`resolveModel`, `modelsUsable`).
  */
 function siteCallable(config: Pick<Config, "siteModels"> & WithSiteKeys, id: string): { site: SiteModel; apiKey: string } | null {
   const site = config.siteModels.find((m) => m.id === id);
-  const apiKey = site ? siteKey(config, site.apiKeyEnv) : null;
+  // (Its key's use: the slot of ITS variable — models that name one variable share the slot, and so the key.)
+  const apiKey = site ? siteKey(config, chatModelSlot(site.apiKeyEnv)) : null;
   return site && apiKey !== null ? { site, apiKey } : null;
 }
 
@@ -191,7 +192,7 @@ export function outputLimit(replyLimit: number, contextTokens: number, level: Re
  * no longer configured or whose key variable is unset, a provider that is not (or no longer) the owner's, or a model
  * no longer on its list or that no interface of its provider can call (`providerRoute`: unavailable). A provider model is
  * called through the interface `providerRoute` gives it (`via`), at that interface's effective address, and its levels
- * are those `via` sends. A site model's upstream key is read now, under the name `apiKeyEnv` gives (`siteKey`: the back
+ * are those `via` sends. A site model's upstream key is read now, for the use its `apiKeyEnv` is (`siteKey`: the back
  * office's, else the deployment variable; configuration never holds it — a reply keeps the key it started with through its own tool
  * rounds, the next reply has a changed one); a provider's key is opened from the database (`loadProviderForCall`, which throws `KeyUnreadableError`
  * when `PROVIDER_KEY_SECRET` changed — null instead when the model is not there to call anyway, `modelsUsable`: unavailable

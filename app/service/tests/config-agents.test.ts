@@ -209,7 +209,9 @@ describe("agent and metering configuration", () => {
     expect(loadConfig(withModels([model], { TEST_UPSTREAM_KEY: "" })).siteModels).toHaveLength(1);
     // The name's shape and length (what the table and an audit row hold), with or without a value.
     expect(() => loadConfig(withModels([{ ...model, apiKeyEnv: "K".repeat(65) }], {}))).toThrow(/SITE_MODELS/);
-    expect(loadConfig(withModels([{ ...model, apiKeyEnv: "K".repeat(64) }], {})).siteModels).toHaveLength(1);
+    // A site model's is part of its key's slot id, `chat_models:<it>` (revision 3b), which must fit those 64: 52 at most for the name.
+    expect(() => loadConfig(withModels([{ ...model, apiKeyEnv: "K".repeat(53) }], {}))).toThrow(/SITE_MODELS: model "fast" has an apiKeyEnv of 53 characters.*at most 52/);
+    expect(loadConfig(withModels([{ ...model, apiKeyEnv: "K".repeat(52) }], {})).siteModels).toHaveLength(1);
     expect(() => loadConfig(withModels([{ ...model, apiKeyEnv: "AUTH_SECRET" }], {}))).toThrow(/SITE_MODELS: model "fast".*AUTH_SECRET/);
   });
 

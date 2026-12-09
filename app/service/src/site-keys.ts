@@ -2,16 +2,25 @@ import { SERVICE_SECRET_VARIABLES, type Config } from "./config.ts";
 import type { Queryable } from "./db.ts";
 import { editOf } from "./images/settings.ts";
 import { openSiteKey, sealSiteKey } from "./providers/crypto.ts";
+import { chatModelSlot, judgeSlots } from "./site-key-slots.ts";
+
+export { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
 
 /**
- * The site's keys for outside services (docs/design/2026-12-09-admin-external-services.md, with its revision 2): the chat models'
- * gateway, the judgement model, the picture engines, web search. ONE lookup, `siteKey(name)`, for every place that needs such a key:
- * the value the owner put in the back office (table `site_secrets`, migration 122) when there is one, else the deployment variable of
- * that name — so a key set the old way keeps working, and an empty table changes nothing. `name` is what the configuration already
- * calls the key (`apiKeyEnv`).
+ * The site's keys for outside services (docs/design/2026-12-09-admin-external-services.md, with its revisions 2 and 3): the chat models'
+ * gateway, the judgement model, the picture engines, web search.
  *
- * What it refuses, whichever source would answer (revision 2 §4): one of the service's own secrets (`SERVICE_SECRET_VARIABLES`: its
- * value would be sent to a vendor as a key) and a name the running configuration does not use — both read as "no key".
+ * A key belongs to a USE — a SLOT (revision 3) —, not to a variable's name: each chat-model key the configuration names
+ * (`chat_models:<its variable>`, one per distinct variable), each of the judgement model's channels (`judge:<its host>`), `image`,
+ * `image_edit`, `web_search`. A slot's id is stable — it does not depend on where the use stands in the configuration
+ * (src/site-key-slots.ts). ONE lookup, `siteKey(config, slot)`, for every place that needs such a key: the value
+ * the owner put in the back office for THAT use (table `site_secrets`, migration 122; its `name` holds the slot) when there is one, else
+ * the deployment variable the configuration names for it (`apiKeyEnv`) — so a key set the old way keeps working, an empty table changes
+ * nothing, and uses that read one variable share it only until one of them is given a key of its own.
+ *
+ * What it refuses, whichever source would answer (revision 2 §4): a slot the running configuration does not have reads as "no key",
+ * and a variable that is one of the service's own secrets (`SERVICE_SECRET_VARIABLES`: its value would be sent to a vendor as a key)
+ * is never read.
  *
  * What is held in the process: the table's rows as they are stored — SEALED, never a key in plaintext; a key is opened when it is asked
  * for and handed to its one call. The hold is replaced when a command writes (`stored`, `cleared`: the service is one replica, so a
@@ -27,14 +36,18 @@ import { openSiteKey, sealSiteKey } from "./providers/crypto.ts";
 export const SITE_KEY_PURPOSES = ["chat_models", "judge", "image", "image_edit", "web_search"] as const;
 export type SiteKeyPurpose = (typeof SITE_KEY_PURPOSES)[number];
 
-/** One use the configuration makes of an outside key: what for, and under which name. */
+/**
+ * One use the configuration makes of an outside key: its slot (what a stored key is kept under: a stable id), what it is for, which of
+ * that purpose's it is by its place in the configuration (from 1; 1 for the purposes that have one — for the page's labels only: the
+ * slot does not follow it), and the deployment variable it falls back to.
+ */
 export interface SiteKeyUse {
+  slot: string;
   purpose: SiteKeyPurpose;
-  name: string;
+  ordinal: number;
+  variable: string;
 }
 
-/** The longest name a key may have: an audit row's token, and the table's check (migration 122). */
-export const SITE_KEY_NAME_MAX = 64;
 /** A key shows its last four characters only when it has at least this many (revision 2 §5: four of a short key say too much of it). */
 export const LAST4_MIN_LENGTH = 12;
 /** How old the hold may grow before a lookup has it read again, in the background. */
@@ -46,25 +59,33 @@ export const isServiceSecret = (name: string): boolean => (SERVICE_SECRET_VARIAB
 type KeyConfig = Pick<Config, "siteModels" | "judge" | "images" | "tools">;
 
 /**
- * Every outside key the configuration names, in the page's order, each (purpose, name) once: the site models' (one row per variable,
- * however many models share it), the judgement model's channels', the picture engine's and the engine's that takes pictures (once
- * each is named), and the web search's while it is switched on (its name is fixed by its engine, so it always has one).
+ * Every use the configuration makes of an outside key, in the page's order: the site models' (one per distinct variable, however many
+ * models share it), the judgement model's channels (each its own, even when two name one variable), the picture engine's and the
+ * engine's that takes pictures (once each names a variable), and the web search's while it is switched on (its variable is fixed by
+ * its engine, so it always has one). Of a configuration given in part (a function driven alone, with the fields it reads), the uses of
+ * the parts it has.
  */
-export function siteKeyUses(config: KeyConfig): SiteKeyUse[] {
+export function siteKeyUses(config: Partial<KeyConfig>): SiteKeyUse[] {
   const uses: SiteKeyUse[] = [];
-  const add = (purpose: SiteKeyPurpose, name: string | null | undefined): void => {
-    if (name == null || uses.some((u) => u.purpose === purpose && u.name === name)) return;
-    uses.push({ purpose, name });
+  const one = (purpose: "image" | "image_edit" | "web_search", variable: string | null | undefined): void => {
+    if (variable != null) uses.push({ slot: purpose, purpose, ordinal: 1, variable });
   };
-  for (const m of config.siteModels) add("chat_models", m.apiKeyEnv);
-  for (const channel of config.judge?.channels ?? []) add("judge", channel.apiKeyEnv);
-  add("image", config.images.model.apiKeyEnv);
-  add("image_edit", editOf(config.images)?.apiKeyEnv);
-  if (config.tools.web.enabled) add("web_search", config.tools.web.apiKeyEnv);
+  for (const [i, variable] of [...new Set((config.siteModels ?? []).map((m) => m.apiKeyEnv))].entries()) {
+    uses.push({ slot: chatModelSlot(variable), purpose: "chat_models", ordinal: i + 1, variable });
+  }
+  const channels = config.judge?.channels ?? [];
+  const slots = judgeSlots(channels);
+  for (const [i, channel] of channels.entries()) uses.push({ slot: slots[i]!, purpose: "judge", ordinal: i + 1, variable: channel.apiKeyEnv });
+  if (config.images) {
+    one("image", config.images.model.apiKeyEnv);
+    one("image_edit", editOf(config.images)?.apiKeyEnv);
+  }
+  const web = config.tools?.web as Config["tools"]["web"] | undefined; // (A test's configuration may carry `tools` without its web part.)
+  if (web?.enabled) one("web_search", web.apiKeyEnv);
   return uses;
 }
 
-/** Where a name's key comes from now: the back office's table, the deployment variable, nowhere, or a stored value that cannot be opened. */
+/** Where a slot's key comes from now: the back office's table, the deployment variable, nowhere, or a stored value that cannot be opened. */
 export type SiteKeySource = "table" | "variable" | "none" | "unreadable";
 
 /** What the page is told of a key: never the key. `last4` and `updatedAt` are the table's (a deployment variable shows neither). */
@@ -74,7 +95,7 @@ export interface SiteKeyState {
   updatedAt: string | null;
 }
 
-/** A row of `site_secrets` as it is held. */
+/** A row of `site_secrets` as it is held: `name` is the slot. */
 export interface SiteSecretRow {
   name: string;
   sealed: Buffer;
@@ -83,22 +104,27 @@ export interface SiteSecretRow {
 }
 
 export interface SiteKeys {
-  /** The key stored or set under `name` (see the head); null when there is none, or `name` is refused. */
-  siteKey(name: string): string | null;
-  /** What the page shows of `name` (a refused name: `none`). */
-  siteKeyState(name: string): SiteKeyState;
-  /** The outside keys the running configuration names (`siteKeyUses`). */
+  /** The key of the use `slot` (see the head); null when there is none, or the configuration has no such slot. */
+  siteKey(slot: string): string | null;
+  /** What the page shows of `slot` (one the configuration does not have: `none`). */
+  siteKeyState(slot: string): SiteKeyState;
+  /** The uses the running configuration makes of outside keys (`siteKeyUses`). */
   uses(): readonly SiteKeyUse[];
-  /** Whether `name` may be looked up and stored: one the configuration names, and none of the service's own secrets. */
-  allowed(name: string): boolean;
-  /** Whether the deployment variable of an allowed `name` holds a key: what answers once a stored one is cleared. */
-  variableSet(name: string): boolean;
+  /** Whether `slot` may be looked up and stored: one the running configuration has. */
+  allowed(slot: string): boolean;
+  /** Whether the deployment variable of `slot` holds a key: what answers once a stored one is cleared. */
+  variableSet(slot: string): boolean;
+  /**
+   * The OTHER slots whose key comes, now, from the same deployment variable as `slot`'s — while `slot`'s own comes from it (source
+   * `variable`); empty otherwise. An explanation for the page, not a coupling: a key stored on one of them ends the sharing for it.
+   */
+  sharedWith(slot: string): string[];
   /** Reads the table again now (start-up, the page's read, a test after its clean-up). A table that is not there yet reads as empty. */
   reload(): Promise<void>;
   /** A committed `secret.set`: the row as written. Live for the next lookup. */
   stored(row: SiteSecretRow): void;
   /** A committed `secret.clear`: the deployment variable answers again. */
-  cleared(name: string): void;
+  cleared(slot: string): void;
   /** After `stored` or `cleared`: the hold made to agree with the table as it is now (see `createSiteKeys`). */
   settle(): Promise<void>;
 }
@@ -111,8 +137,8 @@ const variableOf = (env: Record<string, string | undefined>, name: string): stri
 };
 
 /**
- * The lookup where there is no table to read (a function driven alone with a bare configuration, as tests drive `resolveModel`): the
- * deployment variable of that name, with the same refusal of the service's own secrets. The caller took `name` from its configuration.
+ * A deployment variable as an outside key: null when it is unset or blank, and ALWAYS for one of the service's own secrets. The caller
+ * took `name` from its configuration.
  */
 export function variableSiteKey(name: string, env: Record<string, string | undefined> = process.env): string | null {
   return isServiceSecret(name) ? null : variableOf(env, name);
@@ -126,9 +152,17 @@ export interface WithSiteKeys {
   siteKeys?: Pick<SiteKeys, "siteKey">;
 }
 
-/** THE lookup for a reader that has a configuration: the app's (`config.siteKeys`), else the deployment variable (`variableSiteKey`). */
-export function siteKey(config: WithSiteKeys, name: string): string | null {
-  return config.siteKeys ? config.siteKeys.siteKey(name) : variableSiteKey(name);
+/**
+ * THE lookup for a reader that has a configuration: the app's (`config.siteKeys`: the slot's stored key, else its variable). Where
+ * there is no table to read (a function driven alone with a bare configuration, as tests drive `resolveModel`), the deployment variable
+ * that configuration names for the slot — null for a slot it does not have.
+ */
+export function siteKey(config: WithSiteKeys & Partial<KeyConfig>, slot: string): string | null {
+  if (config.siteKeys) return config.siteKeys.siteKey(slot);
+  // (Only the part of the configuration the slot is of is looked at: such a configuration may be a few fields, or hold some in part.)
+  const part: Partial<KeyConfig> = slot.startsWith("chat_models:") ? { siteModels: config.siteModels } : slot.startsWith("judge:") ? { judge: config.judge } : config;
+  const use = siteKeyUses(part).find((u) => u.slot === slot);
+  return use ? variableSiteKey(use.variable) : null;
 }
 
 /**
@@ -160,7 +194,9 @@ export function createSiteKeys(deps: SiteKeysDeps): SiteKeys {
   const env = deps.env ?? process.env;
   const now = deps.now ?? Date.now;
   const uses = siteKeyUses(deps.config);
-  const names = new Set(uses.map((u) => u.name).filter((n) => !isServiceSecret(n) && n.length <= SITE_KEY_NAME_MAX));
+  const bySlot = new Map(uses.map((u) => [u.slot, u]));
+  /** The key in the deployment variable of a use (never one of the service's own secrets). */
+  const fromVariable = (use: SiteKeyUse): string | null => variableSiteKey(use.variable, env);
   let held = new Map<string, SiteSecretRow>();
   let heldAt = 0;
   // Counts the writes applied to the hold: a background read that began before one must not put the older rows back over it.
@@ -203,23 +239,35 @@ export function createSiteKeys(deps: SiteKeysDeps): SiteKeys {
     }
   };
 
+  const stateOf = (slot: string): SiteKeyState => {
+    const use = bySlot.get(slot);
+    if (!use) return { source: "none", last4: null, updatedAt: null };
+    const row = held.get(slot);
+    if (!row) return { source: fromVariable(use) === null ? "none" : "variable", last4: null, updatedAt: null };
+    const updatedAt = row.updatedAt.toISOString();
+    return opened(row) === null ? { source: "unreadable", last4: null, updatedAt } : { source: "table", last4: row.last4, updatedAt };
+  };
+
   return {
-    siteKey(name) {
-      if (!names.has(name)) return null;
+    siteKey(slot) {
+      const use = bySlot.get(slot);
+      if (!use) return null;
       refreshIfOld();
-      const row = held.get(name);
-      return row ? opened(row) : variableOf(env, name);
+      const row = held.get(slot);
+      return row ? opened(row) : fromVariable(use);
     },
-    siteKeyState(name) {
-      if (!names.has(name)) return { source: "none", last4: null, updatedAt: null };
-      const row = held.get(name);
-      if (!row) return { source: variableOf(env, name) === null ? "none" : "variable", last4: null, updatedAt: null };
-      const updatedAt = row.updatedAt.toISOString();
-      return opened(row) === null ? { source: "unreadable", last4: null, updatedAt } : { source: "table", last4: row.last4, updatedAt };
-    },
+    siteKeyState: stateOf,
     uses: () => uses,
-    allowed: (name) => names.has(name),
-    variableSet: (name) => names.has(name) && variableOf(env, name) !== null,
+    allowed: (slot) => bySlot.has(slot),
+    variableSet: (slot) => {
+      const use = bySlot.get(slot);
+      return use !== undefined && fromVariable(use) !== null;
+    },
+    sharedWith(slot) {
+      const use = bySlot.get(slot);
+      if (!use || stateOf(slot).source !== "variable") return [];
+      return uses.filter((u) => u.slot !== slot && u.variable === use.variable && stateOf(u.slot).source === "variable").map((u) => u.slot);
+    },
     reload,
     // What a committed write awaits before its command answers: any read already on its way is let finish (it may have begun before the
     // write and is then thrown away), and the table is read once more — so two writes of one name whose after-commit work ran in the
@@ -235,20 +283,21 @@ export function createSiteKeys(deps: SiteKeysDeps): SiteKeys {
       held.set(row.name, row);
       heldAt = 0;
     },
-    cleared(name) {
+    cleared(slot) {
       writes += 1;
-      held.delete(name);
+      held.delete(slot);
       heldAt = 0;
     },
   };
 }
 
 /**
- * Writes the key `value` under `name` on `t` (the command's transaction) and returns the row as stored: sealed for that name, with its
- * last four characters when it is long enough to show any, and the audit row that wrote it. The caller checked the name.
+ * Writes the key `value` for the use `slot` on `t` (the command's transaction) and returns the row as stored (`name`: the slot): sealed
+ * for that slot, with its last four characters when it is long enough to show any, and the audit row that wrote it. The caller checked
+ * the slot.
  */
-export async function storeSiteKey(t: Queryable, secret: string, o: { name: string; value: string; auditId: string }): Promise<SiteSecretRow> {
-  const sealed = sealSiteKey(o.value, secret, o.name);
+export async function storeSiteKey(t: Queryable, secret: string, o: { slot: string; value: string; auditId: string }): Promise<SiteSecretRow> {
+  const sealed = sealSiteKey(o.value, secret, o.slot);
   const last4 = last4Of(o.value);
   let updatedAt: Date;
   try {
@@ -256,7 +305,7 @@ export async function storeSiteKey(t: Queryable, secret: string, o: { name: stri
       `insert into site_secrets (name, sealed, last4, updated_at, audit_id) values ($1, $2, $3, now(), $4)
        on conflict (name) do update set sealed = excluded.sealed, last4 = excluded.last4, updated_at = excluded.updated_at, audit_id = excluded.audit_id
        returning updated_at`,
-      [o.name, sealed, last4, o.auditId],
+      [o.slot, sealed, last4, o.auditId],
     );
     updatedAt = rows[0]!.updated_at;
   } catch (err) {
@@ -264,10 +313,10 @@ export async function storeSiteKey(t: Queryable, secret: string, o: { name: stri
     // whoever catches it: only its code goes on.
     throw new Error(`the site key could not be stored (database error ${(err as { code?: string }).code ?? "unknown"})`);
   }
-  return { name: o.name, sealed, last4, updatedAt };
+  return { name: o.slot, sealed, last4, updatedAt };
 }
 
-/** Removes the stored key of `name` on `t`; whether there was one. */
-export async function clearSiteKey(t: Queryable, name: string): Promise<boolean> {
-  return ((await t.query("delete from site_secrets where name = $1", [name])).rowCount ?? 0) > 0;
+/** Removes the stored key of the use `slot` on `t`; whether there was one. */
+export async function clearSiteKey(t: Queryable, slot: string): Promise<boolean> {
+  return ((await t.query("delete from site_secrets where name = $1", [slot])).rowCount ?? 0) > 0;
 }

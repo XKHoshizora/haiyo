@@ -6,9 +6,14 @@ import { lastMigration, migrationBefore, undoAfter } from "./helpers/migrations.
 
 /**
  * Migration 122 (the site's keys for outside services, docs/design/2026-12-09-admin-external-services.md): ONE table,
- * `site_secrets (name, sealed, last4, updated_at, audit_id)` — a key the owner put in the back office, under the name the
- * configuration uses for it. Its Down drops it. Through the real runner on this database; whatever happens the last step puts every
- * migration back. The running app meanwhile reads no key from a table that is gone and answers as before (src/site-keys.ts).
+ * `site_secrets (name, sealed, last4, updated_at, audit_id)` — a key the owner put in the back office. Its Down drops it. Through the
+ * real runner on this database; whatever happens the last step puts every migration back. The running app meanwhile reads no key from
+ * a table that is gone and answers as before (src/site-keys.ts).
+ *
+ * What `name` holds is the application's (the design's revision 3: the SLOT of the use the key is for — `chat_models:<variable>`, `judge:<host>`,
+ * `image` — where revision 1 kept a variable's name). No migration followed: the column and its check of 1 to 64 characters fit a
+ * slot as they are, and nothing was stored anywhere yet. The names put here (`M122_KEY_A`, 64 `K`s) are any text of the column's
+ * shape — the table knows nothing of slots —, and the app, whose configuration has no such slot, reads `none` for them.
  */
 const { app, db } = useApp({ agentWorker: false });
 const url = testDatabaseUrl();

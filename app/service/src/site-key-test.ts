@@ -2,11 +2,11 @@ import type { Config } from "./config.ts";
 import { editOf } from "./images/settings.ts";
 import { createJudge, JudgeError } from "./judge/client.ts";
 import { ProviderCallError, type ProbeTarget, type ProviderProbe } from "./providers/probe.ts";
-import type { SiteKeyPurpose, SiteKeys } from "./site-keys.ts";
+import type { SiteKeys, SiteKeyUse } from "./site-keys.ts";
 
 /**
- * `secret.test` of the back office (docs/design/2026-12-09-admin-external-services.md): one cheap real call with the key as it would be
- * used now (`siteKey`: the back office's value, else the deployment variable), for each use the configuration makes of the name, saying
+ * `secret.test` of the back office (docs/design/2026-12-09-admin-external-services.md, revision 3): one cheap real call for ONE use (a
+ * slot) with the key as that use would be called now (`siteKey`: the back office's value for it, else its deployment variable), saying
  * only works / refused / unreachable. It stores nothing and draws nothing:
  * - a chat model gateway, the picture engine (an OpenAI-compatible gateway) and the engine that takes pictures (Gemini's or OpenAI's
  *   API): the provider probe people's own providers are tested with (providers/probe.ts `test`: one authenticated `GET …/models`,
@@ -20,18 +20,13 @@ import type { SiteKeyPurpose, SiteKeys } from "./site-keys.ts";
 /** `not_set`: there is no key to test. `cannot_test`: the service has no call that proves a key without spending. */
 export type KeyTestOutcome = "works" | "refused" | "unreachable" | "not_set" | "cannot_test";
 
-export interface KeyCheck {
-  purpose: SiteKeyPurpose;
-  outcome: KeyTestOutcome;
-}
-
-/** Tests the key under `name` for every use the configuration makes of it (none: an empty list). Never throws. */
-export type SiteKeyTester = (name: string) => Promise<KeyCheck[]>;
+/** Tests the key of the use `slot` (one the configuration does not have: `cannot_test`). Never throws. */
+export type SiteKeyTester = (slot: string) => Promise<KeyTestOutcome>;
 
 /** The whole test ends within this long, whatever the upstreams do: the command holds its transaction meanwhile. */
 export const KEY_TEST_DEADLINE_MS = 20_000;
 
-/** The outcome of several calls for one use (a variable shared by models at two gateways): the worst of them. */
+/** The outcome of several calls for one use (a chat-model key whose models are at two gateways): the worst of them. */
 const worst = (outcomes: KeyTestOutcome[]): KeyTestOutcome =>
   (["refused", "unreachable", "cannot_test", "works"] as const).find((o) => outcomes.includes(o)) ?? "cannot_test";
 
@@ -55,29 +50,24 @@ export function createSiteKeyTester(deps: {
     }
   };
 
-  const check = async (purpose: SiteKeyPurpose, name: string, apiKey: string): Promise<KeyTestOutcome> => {
-    switch (purpose) {
+  const check = async (use: SiteKeyUse, apiKey: string): Promise<KeyTestOutcome> => {
+    switch (use.purpose) {
       case "chat_models": {
-        // Each gateway that is called with this key, once (several models of one account share an address).
-        const gateways = new Map(config.siteModels.filter((m) => m.apiKeyEnv === name).map((m) => [`${m.protocol} ${m.baseUrl}`, m]));
+        // Each gateway that is called with this use's key, once: the models that name its variable (several of one account share an address).
+        const gateways = new Map(config.siteModels.filter((m) => m.apiKeyEnv === use.variable).map((m) => [`${m.protocol} ${m.baseUrl}`, m]));
         return worst(await Promise.all([...gateways.values()].map((m) => probed({ protocol: m.protocol, baseUrl: m.baseUrl, apiKey }))));
       }
       case "judge": {
-        const channels = (config.judge?.channels ?? []).filter((c) => c.apiKeyEnv === name);
-        return worst(
-          await Promise.all(
-            channels.map(async (channel): Promise<KeyTestOutcome> => {
-              // One channel alone, with this key: no fallback answers in its place.
-              const judge = createJudge({ ...config.judge!, channels: [channel] }, { ...(deps.allowInsecureLocal === true ? { allowInsecureLocal: true } : {}), keys: { siteKey: () => apiKey } });
-              try {
-                await judge.ask("ok", [{ key: "test", type: "noul", instructions: "Is this text the word ok?" }]);
-                return "works";
-              } catch (err) {
-                return err instanceof JudgeError && err.reason === "auth" ? "refused" : "unreachable";
-              }
-            }),
-          ),
-        );
+        // That one channel alone, with this key: no other channel answers in its place.
+        const channel = config.judge?.channels[use.ordinal - 1];
+        if (channel === undefined) return "cannot_test";
+        const judge = createJudge({ ...config.judge!, channels: [channel] }, { ...(deps.allowInsecureLocal === true ? { allowInsecureLocal: true } : {}), keys: { siteKey: () => apiKey } });
+        try {
+          await judge.ask("ok", [{ key: "test", type: "noul", instructions: "Is this text the word ok?" }]);
+          return "works";
+        } catch (err) {
+          return err instanceof JudgeError && err.reason === "auth" ? "refused" : "unreachable";
+        }
       }
       case "image":
         // (`siteKeyUses` lists it only once it is named; without an address there is nothing to call yet.)
@@ -91,16 +81,13 @@ export function createSiteKeyTester(deps: {
     }
   };
 
-  return async (name) => {
-    const uses = deps.keys.uses().filter((u) => u.name === name);
-    const apiKey = deps.keys.siteKey(name)?.trim() ?? "";
-    if (apiKey === "") return uses.map((u) => ({ purpose: u.purpose, outcome: "not_set" as const }));
+  return async (slot) => {
+    const use = deps.keys.uses().find((u) => u.slot === slot);
+    if (use === undefined) return "cannot_test";
+    const apiKey = deps.keys.siteKey(slot)?.trim() ?? "";
+    if (apiKey === "") return "not_set";
     const late = new Promise<"late">((resolve) => setTimeout(() => resolve("late"), deps.deadlineMs ?? KEY_TEST_DEADLINE_MS).unref());
-    return Promise.all(
-      uses.map(async (u): Promise<KeyCheck> => {
-        const outcome = await Promise.race([check(u.purpose, name, apiKey).catch((): KeyTestOutcome => "unreachable"), late]);
-        return { purpose: u.purpose, outcome: outcome === "late" ? "unreachable" : outcome };
-      }),
-    );
+    const outcome = await Promise.race([check(use, apiKey).catch((): KeyTestOutcome => "unreachable"), late]);
+    return outcome === "late" ? "unreachable" : outcome;
   };
 }

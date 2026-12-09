@@ -1,7 +1,7 @@
 import type { Config } from "../config.ts";
 import { guardedFetch, GuardGaveUp } from "../providers/guard.ts";
 import { keyRefused } from "../providers/probe.ts";
-import { variableSiteKey, type SiteKeys } from "../site-keys.ts";
+import { judgeSlots, variableSiteKey, type SiteKeys } from "../site-keys.ts";
 import { createSlots } from "../slots.ts";
 
 /**
@@ -114,12 +114,16 @@ function parse(text: string, questions: readonly Question[]): Map<string, Answer
 export function createJudge(
   config: NonNullable<Config["judge"]>,
   /**
-   * `keys`: the site's key lookup (src/site-keys.ts: the back office's value, else the deployment variable), which the app gives.
+   * `keys`: the site's key lookup (src/site-keys.ts), which the app gives: each channel has its own use — the slot of its address's
+   * host (`judgeSlots`: stable when the channels swap places) —, whose key is the back office's for that slot, else the channel's
+   * deployment variable.
    * Without it a channel's key is the variable of its name in `env` (default the process's), never one of the service's own secrets.
    */
   opts: { allowInsecureLocal?: boolean; env?: NodeJS.ProcessEnv; keys?: Pick<SiteKeys, "siteKey"> } = {},
 ): Judge {
-  const keyOf = (name: string): string | null => (opts.keys ? opts.keys.siteKey(name) : variableSiteKey(name, opts.env ?? process.env));
+  const slots = judgeSlots(config.channels);
+  const keyOf = (channel: { url: string; apiKeyEnv: string }): string | null =>
+    opts.keys ? opts.keys.siteKey(slots[config.channels.indexOf(channel)] ?? "") : variableSiteKey(channel.apiKeyEnv, opts.env ?? process.env);
   const fetch = guardedFetch({
     maxResponseBytes: MAX_RESPONSE_BYTES,
     timeoutMs: config.timeoutMs,
@@ -135,7 +139,7 @@ export function createJudge(
     signal?: AbortSignal,
   ): Promise<Map<string, Answer> | JudgeFailure> {
     // The key is read now, at each attempt, as a site model's is, and never kept: one changed in the back office is used by the next.
-    const key = keyOf(channel.apiKeyEnv);
+    const key = keyOf(channel);
     if (key === null) return "key_unset";
     const bound = AbortSignal.timeout(config.timeoutMs);
     try {

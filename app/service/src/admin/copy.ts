@@ -67,8 +67,8 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
     case "grant_spent":
       return "这笔点数已经用掉或正在被使用，没有剩下可以收回的；要收回其他点数，请用“收回点数”";
     // 外部服务 (docs/design/2026-12-09-admin-external-services.md), in the same voice.
-    case "secret_name_refused":
-      return "这个名称不是本站配置里用到的外部服务密钥，不能在这里保存";
+    case "secret_slot_refused":
+      return "本站的配置里没有这一项外部服务，不能在这里保存或测试它的密钥";
     default:
       return undefined;
   }

@@ -80,8 +80,9 @@ export function openKey(cipher: Buffer, secret: string, row: KeyRow): string {
 /**
  * The site's own keys for outside services (`site_secrets.sealed`, migration 122; docs/design/2026-12-09-admin-external-services.md,
  * revision 2 §6): the same root secret and cipher as a person's provider key, under a key of their OWN derivation (`SITE_INFO`) and
- * with the namespace, the layout version and the row's exact name as additional authenticated data. So a sealed value moved to
- * another row of the table does not open there, and a person's sealed provider key put in this table does not open at all (another
+ * with the namespace, the layout version and the row's exact name — the slot of the use the key is for (revision 3: `image`,
+ * `judge:<host>`) — as additional authenticated data. So a sealed value moved to another row of the table, another use's, does not open
+ * there, and a person's sealed provider key put in this table does not open at all (another
  * derived key, another layout version) — nor a site key put in a provider's row.
  */
 const SITE_VERSION = 1;
