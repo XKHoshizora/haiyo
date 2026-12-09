@@ -1,13 +1,27 @@
 import { readFileSync } from "node:fs";
+import { DOCX_MAIN, readDocx } from "./docx.ts";
+import { PPTX_MAIN, readPptx } from "./pptx.ts";
+import { Emitter, ReadError, Stop } from "./scan.ts";
+import { XLSX_MAIN, readXlsx } from "./xlsx.ts";
+import { readZip, type Zip } from "./zip.ts";
 
 /**
  * The reading child (design 2026-12-09 §3): a process of its own per call, started by launch.ts. It reads one job line and the
  * file's bytes from stdin, writes one header line (JSON) and the page's text to stdout, and exits. Erasable TypeScript only (in
  * tests Node runs this file by stripping its types), and nothing of the service is imported but what reading needs.
  *
- * Jobs: `limits` reports the process's address-space limit as /proc/self/limits gives it (null where there is none); `alloc`
- * takes memory in 64 MiB steps up to `upTo` and says whether it got there (the start-up check, gate.ts, expects it not to).
+ * Jobs: `office` reads a .docx, .xlsx or .pptx — which one is decided by the part the zip holds, never by a name or type — and
+ * answers `{ ok, end }` and the characters `[from, chars)` of its text (`end`: the text ended there), or `{ ok: false, code }`
+ * (zip.ts `ReadCode`). `limits` reports the process's address-space limit as /proc/self/limits gives it (null where there is
+ * none); `alloc` takes memory in 64 MiB steps up to `upTo` and says whether it got there (the start-up check, gate.ts, expects it
+ * not to). Every header carries the process's peak resident memory in KiB (`rss`), which the service does not log.
  */
+
+const FORMATS: ReadonlyArray<readonly [string, (zip: Zip, out: Emitter) => Promise<void>]> = [
+  [DOCX_MAIN, readDocx],
+  [XLSX_MAIN, readXlsx],
+  [PPTX_MAIN, readPptx],
+];
 
 /** The longest job line read. */
 const JOB_LINE_MAX = 4096;
@@ -46,9 +60,39 @@ async function input(): Promise<{ job: Job; bytes: Buffer }> {
   return { job, bytes };
 }
 
-/** Writes the header line and `text`, then exits once they are written. */
+/** Writes the header line (with the peak memory) and `text`, then exits once they are written. */
 function answer(header: Record<string, unknown>, text = ""): void {
-  process.stdout.write(`${JSON.stringify(header)}\n${text}`, () => process.exit(0));
+  process.stdout.write(`${JSON.stringify({ ...header, rss: process.resourceUsage().maxRSS })}\n${text}`, () => process.exit(0));
+}
+
+/** A page's bounds from the job: whole numbers, `from` below `chars`. */
+function page(job: Job): { from: number; chars: number } {
+  const { from, chars } = job;
+  if (typeof from !== "number" || typeof chars !== "number" || !Number.isSafeInteger(from) || !Number.isSafeInteger(chars) || from < 0 || chars <= from) {
+    throw new Error("a page without its bounds");
+  }
+  return { from, chars };
+}
+
+/** Runs `read` into a page: its text and whether the text ended there (`Stop`: it went on). */
+async function paged(job: Job, read: (out: Emitter) => Promise<void> | void): Promise<void> {
+  const { from, chars } = page(job);
+  const out = new Emitter(from, chars);
+  let end = true;
+  try {
+    await read(out);
+  } catch (err) {
+    if (!(err instanceof Stop)) throw err;
+    end = false;
+  }
+  answer({ ok: true, end }, out.page);
+}
+
+/** The office reader the zip calls for: exactly one of the three main parts. */
+function officeReader(zip: Zip): (zip: Zip, out: Emitter) => Promise<void> {
+  const present = FORMATS.filter(([main]) => zip.entries.has(main));
+  if (present.length !== 1) throw new ReadError("not_document", "none of the three formats, or more than one");
+  return present[0]![1];
 }
 
 /** The soft address-space limit from /proc/self/limits, in bytes; null where there is no such file or no limit. */
@@ -81,8 +125,13 @@ function allocate(upTo: number): boolean {
 }
 
 async function main(): Promise<void> {
-  const { job } = await input();
+  const { job, bytes } = await input();
   switch (job.kind) {
+    case "office": {
+      const zip = readZip(bytes);
+      const read = officeReader(zip);
+      return paged(job, (out) => read(zip, out));
+    }
     case "limits":
       return answer({ ok: true, limit: addressSpaceLimit() });
     case "alloc": {
@@ -94,4 +143,6 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch(() => process.exit(1));
+// A file refused for a reason of its own is answered so; anything else ends the child without a header (the service: "could
+// not be read right now"). No message is written anywhere.
+main().catch((err: unknown) => (err instanceof ReadError ? answer({ ok: false, code: err.code }) : process.exit(1)));

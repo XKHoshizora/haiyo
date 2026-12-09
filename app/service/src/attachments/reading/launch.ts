@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { createRequire } from "node:module";
+import { existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BLOB_READ_TIMEOUT_MS } from "../../agents/context.ts";
@@ -58,34 +57,29 @@ export function childScript(): string {
   return path.join(path.dirname(here), `child${path.extname(here)}`);
 }
 
-/** The `node_modules` folder a path lies in (the last one on it), or null. */
-function modulesFolder(file: string): string | null {
-  const parts = file.split(path.sep);
-  const at = parts.lastIndexOf("node_modules");
-  return at < 0 ? null : parts.slice(0, at + 1).join(path.sep);
-}
-
 /** The packages the child loads (its parsers' and `stripUnsafeText`'s): the folders they come from are what it may read beside its code. */
 export const CHILD_PACKAGES = ["chardet", "zod"] as const;
 
 /**
  * What the child may read (Node's `--allow-fs-read`): the tree of the script's code (`dist`, or `src` in tests — two levels up from
- * attachments/reading) and the `node_modules` folders its packages resolve from, each also as its real path (a linked folder is
- * read through its target). On Linux also `/proc/self/limits`, which the start-up check asks the child to report.
+ * attachments/reading), the service's package.json (its module type), and the `node_modules` folders Node's resolver looks in for
+ * the child's packages — each folder from the service's up to the one that holds the package, since a look into a folder it may not
+ * read fails rather than moves on — each also as its real path (a linked folder is read through its target). On Linux also
+ * `/proc/self/limits`, which the start-up check asks the child to report. In the image: `/app/service/dist`,
+ * `/app/service/package.json`, `/app/service/node_modules`.
  */
 export function readablePaths(script: string, platform: NodeJS.Platform = process.platform): string[] {
-  const out = new Set<string>([path.resolve(path.dirname(script), "..", "..")]);
-  const require = createRequire(script);
+  const code = path.resolve(path.dirname(script), "..", "..");
+  const service = path.dirname(code);
+  const out = new Set<string>([code, path.join(service, "package.json")]);
   for (const name of CHILD_PACKAGES) {
-    let resolved: string;
-    try {
-      resolved = require.resolve(name);
-    } catch {
-      continue; // not installed: the child fails to start, which the start-up check reports
-    }
-    for (const file of [resolved, realpathOr(resolved)]) {
-      const folder = modulesFolder(file);
-      if (folder !== null) out.add(folder);
+    for (let dir = service; ; ) {
+      const folder = path.join(dir, "node_modules");
+      out.add(folder);
+      if (existsSync(path.join(folder, name, "package.json"))) break;
+      const up = path.dirname(dir);
+      if (up === dir) break; // not installed: the child fails to start, which the start-up check reports
+      dir = up;
     }
   }
   for (const p of [...out]) out.add(realpathOr(p));

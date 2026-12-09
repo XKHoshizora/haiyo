@@ -51,10 +51,14 @@ describe("the launcher", () => {
     expect(limited.args[4]).toBe("--permission");
     expect(limited.args.at(-1)).toBe(s);
     const reads = limited.args.filter((a) => a.startsWith("--allow-fs-read="));
-    // Its own code's tree (src here, dist in the build), its packages' folder, and its own limits; nothing else is granted.
-    expect(reads).toContain(`--allow-fs-read=${path.resolve(path.dirname(s), "..", "..")}`);
+    // Its own code's tree (src here, dist in the build), the service's package.json, the node_modules folders its packages are
+    // looked for in, and its own limits; nothing else is granted.
+    const code = path.resolve(path.dirname(s), "..", "..");
+    expect(reads).toContain(`--allow-fs-read=${code}`);
+    expect(reads).toContain(`--allow-fs-read=${path.join(path.dirname(code), "package.json")}`);
+    expect(reads).toContain(`--allow-fs-read=${path.join(path.dirname(code), "node_modules")}`);
     expect(reads).toContain("--allow-fs-read=/proc/self/limits");
-    expect(reads.every((a) => /node_modules$|[\\/]src$|^--allow-fs-read=\/proc\/self\/limits$/.test(a))).toBe(true);
+    expect(reads.every((a) => /node_modules$|[\\/]src$|[\\/]package\.json$|^--allow-fs-read=\/proc\/self\/limits$/.test(a))).toBe(true);
     expect(limited.args.some((a) => /^--allow-(fs-write|child-process|worker|addons|wasi)/.test(a))).toBe(false);
     // Not limited (tests only): the same node and flags, no shell.
     const plain = childCommand({ limited: false, script: s }, "linux");
