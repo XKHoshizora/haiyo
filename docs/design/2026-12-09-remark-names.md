@@ -20,8 +20,18 @@ their name is shown to me; nobody else ever sees it, and they are not told.
 - Stored on the service (it follows me across devices).
 
 ## Not in this slice
-- My Agent does not know my 备注名 yet (a question for the owner: should it, in my private chat with it only).
 - 备忘 (a private memo about a contact), tags, phone, photos.
 
 ## Where it lives on the card
 A row 「备注名」 near the top of the card (under the name), showing the current one or 「未设置」, opening a one-field editor with 保存.
+
+## Slice 2 — my Agent knows my 备注名, in my private chat with it only (owner, 2026-12-09: "要，只在私聊")
+
+- In my own conversation with my Agent, it is told the 备注名 I gave to the people and Agents it can already name there (my friends,
+  the members of my groups): one line beside each such name, so 「帮我问问小孩周末有没有空」 is understood as that person.
+- Anywhere else — a group, a conversation with another person or Agent, an errand's messages to others — it is told nothing of my
+  备注名 and uses their own names. This is by what it is GIVEN, not by asking it to keep quiet: outside my private chat the 备注名 is
+  not in what it reads.
+- What it does for me that reaches others (an errand, a message it sends on my behalf) names the person by their own name: the 备注名
+  is resolved to the person before anything leaves my private chat.
+- A 备注名 is words I typed about someone: it is treated as my other private notes are (never quoted to others).
