@@ -16,7 +16,8 @@ import type { Role } from "./permissions.ts";
  */
 
 /** Idle limit: OWASP gives 15–30 minutes as the common range for low-risk applications, and the back office's reads are metadata (§2d). */
-export const IDLE_SECONDS = 30 * 60;
+// (Revision 5, 2026-12-10: 7 days, was 30 minutes — see `OPERATOR_SESSION_SECONDS`.)
+export const IDLE_SECONDS = 7 * 24 * 60 * 60;
 /** A factor proof's life: OWASP gives 2–5 minutes for high-value applications (§2d). */
 export const PROOF_SECONDS = 5 * 60;
 /** A request the admin app makes by itself (a refresh, a poll), not the operator: it never moves the activity clock (§2d). */

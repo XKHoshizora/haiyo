@@ -130,7 +130,8 @@ describe("bootstrap: one-time and atomic", () => {
 
     const token = await setupToken();
     const b = new Browser();
-    expect((await b.call("POST", "/api/admin/auth/reset-password", { token, newPassword: PASSWORD })).status).toBe(200);
+    // The answer names the account's address (the page fills the sign-in field with it), and nothing else of the account.
+    expect(await b.call("POST", "/api/admin/auth/reset-password", { token, newPassword: PASSWORD })).toMatchObject({ status: 200, json: { status: true, email: EMAIL } });
     expect((await b.call("POST", "/api/admin/auth/reset-password", { token, newPassword: "another-password-1" })).status).toBe(400);
     expect((await db.query("select count(*)::int as n from mail_outbox where recipient = $1 and kind = 'operator_notice'", [EMAIL])).rows[0].n).toBe(1);
   });
@@ -286,7 +287,7 @@ describe("the proof for a dangerous command", () => {
 });
 
 describe("the three clocks", () => {
-  it("the original login ends a session after 12 hours whatever happens; 30 minutes without deliberate activity end it; background requests do not count", async () => {
+  it("the original login ends a session after 30 days whatever happens; 7 days without deliberate activity end it; background requests do not count", async () => {
     const { b } = await enrolledOwner();
     const r = await row(b.cookie);
     await db.query("update operator_sessions set activity_at = now() - interval '10 minutes' where session_id = $1", [r.session_id]);
@@ -298,15 +299,18 @@ describe("the three clocks", () => {
     expect((await b.call("GET", "/api/admin/me")).status).toBe(200);
     expect(Date.now() - (await row(b.cookie)).activity_at.getTime()).toBeLessThan(60_000);
 
-    await db.query("update operator_sessions set activity_at = now() - interval '30 minutes 1 second' where session_id = $1", [r.session_id]);
+    // Just inside the idle clock (revision 5: 7 days), a day-old login is still good.
+    await db.query("update operator_sessions set activity_at = now() - interval '6 days 23 hours' where session_id = $1", [r.session_id]);
+    expect((await b.call("GET", "/api/admin/me")).status).toBe(200);
+    await db.query("update operator_sessions set activity_at = now() - interval '7 days 1 second' where session_id = $1", [r.session_id]);
     expect(await b.call("GET", "/api/admin/me")).toMatchObject({ status: 401, json: { error: "session_expired" } });
     expect((await db.query("select count(*)::int as n from operator_auth.session where id = $1", [r.session_id])).rows[0].n).toBe(0);
   });
 
-  it("12 hours after the original login, even with activity just now, the session is over", async () => {
+  it("30 days after the original login, even with activity just now, the session is over", async () => {
     const { b } = await enrolledOwner();
     const r = await row(b.cookie);
-    await db.query("update operator_sessions set login_at = now() - interval '12 hours 1 second', activity_at = now() where session_id = $1", [r.session_id]);
+    await db.query("update operator_sessions set login_at = now() - interval '30 days 1 second', activity_at = now() where session_id = $1", [r.session_id]);
     expect(await b.call("GET", "/api/admin/session")).toMatchObject({ status: 401, json: { error: "session_expired" } });
   });
 });

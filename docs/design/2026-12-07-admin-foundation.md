@@ -283,3 +283,15 @@ The owner asked for a proper comparison (`docs/research/2026-12-08-admin-ui-fram
 - The back office's address is **admin.haiyo.org**.
 - Erasing an account: the person's messages in other people's chats are KEPT, and their sender is shown as **the last display name the person had before the erasure, followed by a mark 「已注销」** (not a bare 「已注销用户」). So the tombstone keeps exactly one thing of the person besides ids: that last display name (no handle, no avatar, no e-mail); the export/erasure procedure (task C2) says so plainly, and everything else of theirs — Agents, memory, files — is deleted.
 - During the trial the owner is the only operator; disabling an account sends its owner a mail (disabled + a contact address, no reason); a moderator may open a report's note and the reported look picture through the audited 「查看举报材料」 action.
+
+## Revision 5 (2026-12-10) — staying signed in
+
+The owner, after his first day in the back office: "最好还能够持久化登录". The two long clocks change: the original login lasts
+**30 days** (was 12 hours) and the idle clock **7 days** (was 30 minutes). The third clock does not: a `money`, `stops-someone` or
+`site-key` command still needs a proof made for that very operation within 5 minutes of a fresh password + code.
+
+Why the first two existed: a browser left signed in is an open door (OWASP's absolute and idle timeouts). What still stands behind
+that door after this change: everything that moves points, stops a person or an Agent, or changes a key asks for the password and
+the code again; what a signed-in browser alone can do is read (metadata, never conversations) and the `normal` commands (creating
+and revoking invites, resending a person's own mail). During the trial the owner is the only operator. Before a second operator is
+added, look at this again together with passkeys (§4.4).

@@ -360,7 +360,12 @@ export function registerAdminRoutes(app: FastifyInstance, op: OperatorAuth): voi
             await t.query(`delete from operator_auth.verification where value = $1 and identifier like 'reset-password:%'`, [resetOwner]);
             const email = (await t.query<{ email: string }>(`select email from operator_auth."user" where id = $1`, [resetOwner])).rows[0]?.email;
             const notice = operatorNoticeMail("password_set");
-            if (email !== undefined) await sendMail(t, "operator_notice", email, notice.subject, notice.body, op.mailPolicy);
+            if (email !== undefined) {
+              await sendMail(t, "operator_notice", email, notice.subject, notice.body, op.mailPolicy);
+              // The answer names the account's address, so the page can fill the sign-in field with it (the owner set a password from
+              // the link and then typed another address at the sign-in). It tells the link's holder nothing new: the link was mailed there.
+              return new Response(JSON.stringify({ status: true, email }), { status: 200, headers: { "content-type": "application/json" } });
+            }
           }
           return response;
         }
