@@ -93,7 +93,7 @@ describe("重新生成 after a later reply that carries a file", () => {
     expect(short.pictureFailed).toBeUndefined();
     const body = await bodyOf(conv, short.seq);
     expect(body.attachment).toMatchObject({ name: "说明.md", inline: false });
-    expect(body.pictureNote).toEqual({ status: "no_points" });
+    expect(body.pictureNote).toMatchObject({ status: "no_points", quote: "6" });
     expect(await records(conv)).toEqual([{ n: 1, state: "unknown" }]);
     // The reply with the file has no card to press; the failed card is still the latest attempt, and its press is taken.
     expect((await redraw(owner, conv, short.seq)).json.error).toBe("invalid_request");
