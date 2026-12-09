@@ -386,15 +386,22 @@ describe("what may not be said in a place may not be sent as a file there", () =
   it("in a group: content holding a vault note's words is refused — said so, nothing stored; without them it is sent", async () => {
     const w = await grouped("sf_vault", "sfvault");
     await db.query("insert into owner_notes (owner_id, text, vault) values ($1, $2, true)", [w.owner.id, SECRET]);
+    // (A member's call is a reply for others: one real tool call, in one tool round — `OTHERS.toolCalls`, worker.ts `callsCap` — so
+    // the refused file and the one sent are two replies, each asked for.)
     await say(w.member, w.conv, "@sfvault 把你知道的整理成文件发我");
-    gateway
-      .callTools([send("备忘.md", `# 备忘\n\n${SECRET}\n`)])
-      .callTools([send("备忘.md", "# 备忘\n\n周五聚餐。\n")])
-      .reply("整理好了。");
+    gateway.callTools([send("备忘.md", `# 备忘\n\n${SECRET}\n`)]).reply("这个不能发。");
     expect(await app.agentWorker.runOnce()).toBe(true);
-    const answered = gateway.calls.slice(-2).map((c) => resultsOf(c)[0]);
-    expect(answered).toEqual([{ error: FILE_NOT_HERE }, { file: expect.any(String), note: FILE_ATTACHED }]);
+    expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ error: FILE_NOT_HERE }]);
     expect(FILE_NOT_HERE).toContain("这里不能发");
+    expect(await filesOf(w.agent.id, w.conv)).toEqual([]);
+    const refused = await lastWire(w.member, w.conv);
+    expect(refused).toMatchObject({ senderId: w.agent.id, text: "这个不能发。" });
+    expect(refused).not.toHaveProperty("files");
+
+    await say(w.member, w.conv, "@sfvault 那就只写周五聚餐");
+    gateway.callTools([send("备忘.md", "# 备忘\n\n周五聚餐。\n")]).reply("整理好了。");
+    expect(await app.agentWorker.runOnce()).toBe(true);
+    expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ file: expect.any(String), note: FILE_ATTACHED }]);
     const files = await filesOf(w.agent.id, w.conv);
     expect(files).toMatchObject([{ name: "备忘.md", linked: true }]);
     expect((await bytesOf(files[0]!.blob_key)).toString("utf8")).toBe("# 备忘\n\n周五聚餐。\n");
@@ -424,12 +431,17 @@ describe("a reply that does not post leaves no file behind", () => {
     await say(w.owner, w.conv, "给我一份周报");
     gateway.callTools([send("周报.md", REPORT)]).fail("provider_unavailable");
     expect(await app.agentWorker.runOnce()).toBe(true);
+    // It was stored (the tool said so) and the failed reply's end retired it: its row gone, its tombstone left as any retired upload's.
+    expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ file: expect.any(String), note: FILE_ATTACHED }]);
     expect(await filesOf(w.agent.id, w.conv)).toEqual([]);
+    const retired = await db.query("select 1 from attachment_expiries where uploader_id = $1 and conversation_id = $2", [w.agent.id, w.conv]);
+    expect(retired.rowCount).toBe(1);
     const mine = await db.query("select 1 from messages where conversation_id = $1 and sender_id = $2", [w.conv, w.agent.id]);
     expect(mine.rowCount).toBe(0);
+    expect((await db.query("select status, error from agent_runs where agent_id = $1 and conversation_id = $2", [w.agent.id, w.conv])).rows).toEqual([{ status: "failed", error: "provider_unavailable" }]);
   });
 
-  it("stopped after the file was stored: whatever the stop posts, no file is left that no message carries, and one never posted cannot be fetched", async () => {
+  it("stopped after the file was stored: nobody could fetch it while the reply wrote; the stopped reply carries it, as a stopped reply carries the picture it drew — no row is left that no message carries", async () => {
     const w = await owned("sf_stopped");
     await say(w.owner, w.conv, "给我一份周报");
     gateway.callTools([send("周报.md", REPORT)]);
@@ -444,11 +456,10 @@ describe("a reply that does not post leaves no file behind", () => {
 
     expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/runs/${run.id}/stop`)).status).toBe(200);
     expect(await working).toBe(true);
-    // Either the stopped reply carries it (as a stopped reply carries the picture it drew) or it was retired: never a row no message carries.
-    const after = await filesOf(w.agent.id, w.conv);
-    expect(after.filter((f) => !f.linked)).toEqual([]);
-    const wire = await lastWire(w.owner, w.conv);
-    if (after.length > 0) expect(wire).toMatchObject({ senderId: w.agent.id, stopped: true, files: [{ id: held!.id }] });
-    else expect((await app.inject({ method: "GET", url: `/api/attachments/${held!.id}`, headers: { cookie: w.owner.cookie } })).statusCode).toBe(404);
+    // The stop posts what it had said, with the file it holds (worker.ts: a stopped reply is posted; the file rides on its post).
+    expect(await filesOf(w.agent.id, w.conv)).toMatchObject([{ id: held!.id, name: "周报.md", linked: true }]);
+    expect(await lastWire(w.owner, w.conv)).toMatchObject({ senderId: w.agent.id, text: "写好了", stopped: true, files: [{ id: held!.id, name: "周报.md" }] });
+    expect((await app.inject({ method: "GET", url: `/api/attachments/${held!.id}`, headers: { cookie: w.owner.cookie } })).statusCode).toBe(200);
+    expect((await db.query("select status from agent_runs where id = $1", [run.id])).rows).toEqual([{ status: "stopped" }]);
   });
 });
