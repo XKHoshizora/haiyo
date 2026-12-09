@@ -71,3 +71,31 @@ stays outside, everything else moves in.
 2. The three commands with their tests.
 3. The page in `app/admin`.
 4. On the acceptance site: move the picture engine's key in from the page, draw a picture, then clear it and see the variable used again.
+
+## Revision 2 — after the independent review (Codex, 2026-12-09; `extsvc-review-codex.md`)
+
+Six things the first page had wrong or left open, each checked against the code and accepted:
+
+1. **The admin page's command dialog keeps a command's whole input in the browser's session storage** until its answer comes
+   (`CommandDialog.jsx`), so a typed key would sit there across a reload. For `secret.set` only the operation's id is kept; an
+   uncertain answer asks for the key to be typed again.
+2. **The service refuses to start unless every model's and the judgement model's key variable is set** (`config.ts`). With keys in
+   the table that check would stop a site that has moved them. Start-up keeps checking the *names* (shape, not one of the service's
+   own secrets, allowed destination) and no longer that a value is present; whether a key is there is found when it is needed, as
+   the picture engines already do.
+3. **Web search and both picture engines take their key once at start-up** (`app.ts`). They read through `siteKey` at each call
+   instead. (A chat reply keeps the key it started with through its own tool rounds; the next reply has the new one. Said, not changed.)
+4. **A picture engine's `apiKeyEnv` may today name any variable — including one of the service's own secrets**, whose value would
+   then be sent to the picture vendor. Independent of this feature, and fixed with it: the same refusal the models' names have is
+   applied to every `apiKeyEnv`, at start-up and again inside `siteKey`, whichever source answers.
+5. **What is written down about a key**: the audit row holds the name only (names are capped at 64 characters, as the audit column
+   is). The last four characters are kept in `site_secrets` for the page, and only for keys of 12 characters or more — a short key
+   shows no characters at all; for a key that comes from a deployment variable the page shows none either (just 部署变量). The
+   operation's fingerprint, kept for retry-safety, covers the name and the operation id, never the value.
+6. **Sealing**: the same root secret and cipher as people's keys, with its own derivation label and with the row's name bound in as
+   associated data, so a sealed value moved to another row, or a person's sealed key put in this table, does not open.
+
+Also said plainly on the page: 清除 means "use the deployment variable again" (if one is set, it is live at once); `secret.test`
+leaves an audit row like any command and may cost what one smallest call to that service costs.
+
+Not taken: nothing — the review asked for no new table, limit or rule beyond these.
