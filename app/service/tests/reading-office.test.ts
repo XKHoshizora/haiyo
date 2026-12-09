@@ -81,6 +81,49 @@ describe("Word", () => {
     expect(got.text).not.toMatch(CANARY);
     expect(got.text).toBe("可见一\n可见二\n可见三\n42\n\n文本框\n\n");
   });
+
+  it("B2: no canary in a row or a cell deleted as a tracked change, a hidden row, or text hidden by a style (paragraph, character, based-on, default, table, document defaults)", async () => {
+    const row = (...cells: string[]) => `<w:tr>${cells.join("")}</w:tr>`;
+    const style = (type: string, id: string, inner: string, extra = "") => `<w:style w:type="${type}" w:styleId="${id}"${extra}>${inner}</w:style>`;
+    const styles =
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+      style("paragraph", "Normal", "<w:name w:val=\"Normal\"/>", ' w:default="1"') +
+      style("paragraph", "Secret", "<w:rPr><w:vanish/></w:rPr>") +
+      style("paragraph", "SecretChild", '<w:basedOn w:val="Secret"/>') +
+      style("paragraph", "ShownChild", '<w:basedOn w:val="Secret"/><w:rPr><w:vanish w:val="0"/></w:rPr>') +
+      style("character", "SecretChar", "<w:rPr><w:b/><w:vanish/></w:rPr>") +
+      style("table", "SecretTable", "<w:rPr><w:vanish/></w:rPr>") +
+      "</w:styles>";
+    const pStyled = (id: string, ...runs: string[]) => `<w:p><w:pPr><w:pStyle w:val="${id}"/></w:pPr>${runs.join("")}</w:p>`;
+    const body =
+      `<w:tbl><w:tblPr/>` +
+      row(cell(para(run("留下的行")))) +
+      row('<w:trPr><w:del w:id="5" w:author="x" w:date="2026-12-01T00:00:00Z"/></w:trPr>', cell(para(run("CANARY_DELETED_ROW"))), cell(para(run("CANARY_DELETED_ROW_TOO")))) +
+      row("<w:trPr><w:hidden/></w:trPr>", cell(para(run("CANARY_HIDDEN_ROW")))) +
+      row(cell(para(run("左"))), `<w:tc><w:tcPr><w:cellDel w:id="6" w:author="x"/></w:tcPr>${para(run("CANARY_DELETED_CELL"))}</w:tc>`) +
+      "</w:tbl>" +
+      pStyled("Secret", run("CANARY_PARAGRAPH_STYLE")) +
+      pStyled("SecretChild", run("CANARY_BASED_ON")) +
+      pStyled("Secret", run("直接显示", '<w:vanish w:val="0"/>')) +
+      pStyled("ShownChild", run("子样式显示")) +
+      para(run("CANARY_CHARACTER_STYLE", '<w:rStyle w:val="SecretChar"/>'), run("可见")) +
+      `<w:tbl><w:tblPr><w:tblStyle w:val="SecretTable"/></w:tblPr>${row(cell(para(run("CANARY_TABLE_STYLE"))))}</w:tbl>`;
+    const rels =
+      '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>';
+    const got = await read(docx(body, [{ name: "word/_rels/document.xml.rels", data: rels }, { name: "word/styles.xml", data: styles }]));
+    expect(got.ok).toBe(true);
+    expect(got.text).not.toMatch(CANARY);
+    expect(got.text).toBe("留下的行\n左\t\n\n\n直接显示\n子样式显示\n可见\n\n");
+
+    // The default paragraph style, and the document's defaults, hide what has no style of its own.
+    const hiddenBy = (inner: string) =>
+      `<?xml version="1.0" encoding="UTF-8"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">${inner}</w:styles>`;
+    for (const s of [style("paragraph", "Normal", "<w:rPr><w:vanish/></w:rPr>", ' w:default="1"'), "<w:docDefaults><w:rPrDefault><w:rPr><w:vanish/></w:rPr></w:rPrDefault></w:docDefaults>"]) {
+      const quiet = await read(docx(para(run("CANARY_DEFAULT")), [{ name: "word/styles.xml", data: hiddenBy(s) }]));
+      expect([quiet.ok, quiet.text]).toEqual([true, "\n"]);
+    }
+  });
 });
 
 describe("Excel", () => {
