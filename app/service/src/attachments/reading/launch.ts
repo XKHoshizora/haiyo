@@ -66,7 +66,7 @@ function modulesFolder(file: string): string | null {
 }
 
 /** The packages the child loads (its parsers' and `stripUnsafeText`'s): the folders they come from are what it may read beside its code. */
-const CHILD_PACKAGES = ["chardet", "zod"] as const;
+export const CHILD_PACKAGES = ["chardet", "zod"] as const;
 
 /**
  * What the child may read (Node's `--allow-fs-read`): the tree of the script's code (`dist`, or `src` in tests — two levels up from
