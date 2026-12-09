@@ -311,6 +311,14 @@ export interface ImageEditConfig {
   apiKeyEnv: string | null;
   /** The upstream model name, and the model named in a record; null: the engine's own default. */
   model: string | null;
+  /**
+   * What EACH picture sent with a prompt adds to the drawing's price, in micro-points, and to its estimated cost, in micro-USD (the
+   * fuse's count) — set from the vendor's measured tokens per input picture at its list price (design 2026-12-09, Money). Both null by
+   * default: NOT SET, and until both are set there is no engine for pictures (as one picture's own price: `model.pointsMicro`). 0 is
+   * a price: pictures sent then add nothing. Change `model.priceVersion` whenever either changes.
+   */
+  inputPointsMicro: number | null;
+  inputCostMicroUsd: number | null;
 }
 
 /** The site image model (`IMAGES.model`): what is called, and what one picture costs. */
@@ -536,6 +544,9 @@ const imagesSchema = z.strictObject({
       .default(null),
     apiKeyEnv: keyVariable.nullable().default(null),
     model: z.string().min(1).max(200).nullable().default(null),
+    // (The same ranges as one picture's own price and cost, from 0.)
+    inputPointsMicro: z.number().int().min(0).max(1_000_000_000_000).nullable().default(null),
+    inputCostMicroUsd: z.number().int().min(0).max(1_000_000_000).nullable().default(null),
   }),
 });
 

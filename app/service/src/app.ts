@@ -2,7 +2,7 @@ import { ledgerRead, reconcile as reconcilePictures } from "./images/records.ts"
 import { openaiImages, type ImageEngine } from "./images/engine.ts";
 import { geminiImages } from "./images/gemini.ts";
 import { picturesOf, type Pictures } from "./images/pipeline.ts";
-import { editOf, ledgerOn, MIN_WEB_BUILD_PICTURES, notReady } from "./images/settings.ts";
+import { editOf, inputQuoteOf, ledgerOn, MIN_WEB_BUILD_PICTURES, notReady } from "./images/settings.ts";
 import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyBaseLogger, type FastifyInstance, type FastifyRequest, type FastifySchema } from "fastify";
 import {
@@ -420,6 +420,10 @@ export function imageEditEngineOf(
   const apiKey = process.env[edit.apiKeyEnv];
   if (apiKey === undefined || apiKey.trim() === "") {
     log.warn({ metric: "images_edit_off", missing: "key", apiKeyEnv: edit.apiKeyEnv }, "pictures: IMAGES.edit names an engine but its key variable is not set; generate_image is offered without pictures");
+    return null;
+  }
+  if (inputQuoteOf(config.images) === null) {
+    log.warn({ metric: "images_edit_off", missing: "input_price" }, "pictures: IMAGES.edit names an engine but what one picture sent costs is not set (inputPointsMicro, inputCostMicroUsd); generate_image is offered without pictures");
     return null;
   }
   if (edit.engine === "gemini") return geminiImages({ baseUrl: edit.baseUrl, apiKey: apiKey.trim(), model: edit.model, log });

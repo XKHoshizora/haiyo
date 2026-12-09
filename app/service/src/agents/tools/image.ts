@@ -5,6 +5,7 @@ import type { BlobStore } from "../../attachments/blob.ts";
 import { findDownloadable } from "../../attachments/store.ts";
 import { refusalWords } from "../../images/engine.ts";
 import { drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
+import { quoteWith } from "../../images/settings.ts";
 import { inputsOf, OPEN_STATES, recordFor, REDRAWABLE, type PictureRecord } from "../../images/records.ts";
 import type { AttachmentRef, PictureNote } from "../../messages/model.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
@@ -315,7 +316,6 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
   // `images`: a list (none and an empty one are the same: words only) — and only where the site has an engine that takes pictures.
   const list = input.images === undefined || input.images === null ? [] : input.images;
   if (!Array.isArray(list) || (list.length > 0 && p.edit === null)) return error(UNUSABLE);
-  const quotePoints = formatPoints(p.quote.pointsMicro);
   // One picture per owner message: a message that has its record is answered from it, whatever is asked now — but for the owner's
   // 重新生成 (`redraw`) after an attempt that may be tried again (another run's: this run's own record answers its own second call).
   const known = await recordFor(deps.db, { agentId: scope.agentId, conversationId: scope.conversationId, triggerSeq: draw.triggerSeq });
@@ -357,6 +357,8 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
       return fromRecord(scope, draw, out.record);
     case "no_points": {
       const now = p.now();
+      // (The quote of THIS drawing: one picture's, plus each picture sent.)
+      const quotePoints = formatPoints(quoteWith(p.quote, p.inputQuote, pictures.inputs.length).pointsMicro);
       draw.note({
         status: "no_points",
         quote: quotePoints,

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_MADE, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
+import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_MADE, imageNoPoints, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -16,7 +16,7 @@ import { MULTIPART, multipart } from "./helpers/multipart.ts";
  * real port, toolbox, worker and database, with the scripted chat model and FAKE engines (no vendor is called). Every picture is made
  * here, a plain colour, and told from the others by its bytes.
  */
-const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
+const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1, edit: { inputPointsMicro: 1_000_000, inputCostMicroUsd: 1000 } };
 const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "40", SITE_TIMEZONE: "Asia/Shanghai", IMAGES: JSON.stringify(IMAGES) };
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
@@ -175,6 +175,43 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     expect(words.prompts).toEqual(["一只狗"]);
     expect(edits.calls).toEqual([]);
     expect(await records(w.conv)).toMatchObject([{ state: "captured", model: "gpt-image-2.6-sunburst", charged: "6000000" }]);
+  });
+});
+
+describe("the price: one picture's, as before, plus an amount per picture sent — on the paths that were there", () => {
+  const spent = async () => (await db.query<{ spent: string }>("select coalesce(sum(spent_micro_usd), 0)::text as spent from image_days")).rows[0]!.spent;
+
+  it("two pictures sent: 6 + 2 × 1 points reserved and charged once, and the site's fuse counts the request at its cost with them; from words, 6 as before", async () => {
+    const w = await owned("ii_price");
+    await sendFile(w.owner, w.conv, "a.png", await plainPng(40, 60, "#101010"));
+    await sendFile(w.owner, w.conv, "b.png", await plainPng(60, 40, "#f0f0f0"));
+    const fuse = BigInt(await spent());
+    await reply(w, "合成一张", { "a.png": "f1", "b.png": "f2" }, { prompt: "把两张合成一张", images: ["f1", "f2"] });
+    expect(await records(w.conv)).toMatchObject([{ state: "captured", charged: "8000000" }]);
+    expect(BigInt(await spent()) - fuse).toBe(8000n);
+    const last = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages.at(-1);
+    expect(last.via).toMatchObject({ picture: { points: "8" } });
+    await reply(w, "再画一只猫", {}, { prompt: "一只猫" });
+    expect((await records(w.conv)).map((r) => r.charged)).toEqual(["8000000", "6000000"]);
+    expect(BigInt(await spent()) - fuse).toBe(14000n);
+  });
+
+  it("points that cover one picture but not the pictures sent with it: the quote said is the whole one, nothing is reserved or sent; a failed attempt is not charged", async () => {
+    const w = await owned("ii_short");
+    await sendFile(w.owner, w.conv, "a.png", await plainPng(40, 60, "#101010"));
+    await sendFile(w.owner, w.conv, "b.png", await plainPng(60, 40, "#f0f0f0"));
+    // Of the day's 40 points, 32.2 are used: what is left (under 8, the replies' own holds aside) covers one picture and one sent, not two sent.
+    await db.query("insert into free_usage (owner_id, day, used_micro) values ($1, (now() at time zone 'Asia/Shanghai')::date, 32200000)", [w.owner.id]);
+    await reply(w, "合成一张", { "a.png": "f1", "b.png": "f2" }, { prompt: "把两张合成一张", images: ["f1", "f2"] });
+    expect(resultOf(gateway.calls.at(-1)!)).toEqual({ error: imageNoPoints("8") });
+    expect(edits.calls).toEqual([]);
+    expect(await records(w.conv)).toEqual([]);
+    const note = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages.at(-1).pictureNote;
+    expect(note).toMatchObject({ status: "no_points", quote: "8" });
+    // One picture fits; the vendor fails: nothing is charged.
+    edits.answer = { kind: "failed", reason: "status", http: 500 };
+    await reply(w, "那只用第一张，改成黑白", {}, { prompt: "改成黑白", images: ["f1"] });
+    expect(await records(w.conv)).toMatchObject([{ state: "failed", charged: "0" }]);
   });
 });
 

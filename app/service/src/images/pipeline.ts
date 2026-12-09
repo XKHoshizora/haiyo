@@ -12,7 +12,7 @@ import type { AttachmentRef } from "../messages/model.ts";
 import { createBreaker, type Breaker } from "./breaker.ts";
 import type { ImageEngine } from "./engine.ts";
 import { closeRecord, dispatch, markStored, recordFor, recordInputs, REDRAWABLE, reserve, storeGenerated, type ClosedState, type PictureRecord } from "./records.ts";
-import { fuseMicroUsd, quoteOf, type Quote } from "./settings.ts";
+import { fuseMicroUsd, inputQuoteOf, quoteOf, quoteWith, type Quote } from "./settings.ts";
 
 /**
  * The picture pipeline (pictures in chat, design 2026-12-07 §5, §8, §9): from a prompt to a `stored` picture, for one owner message.
@@ -70,6 +70,8 @@ export interface Pictures {
    * `generate_image` is offered without `images`, exactly as before. Drawing from words never goes through it.
    */
   edit: ImageEngine | null;
+  /** What each picture sent adds to a drawing's quote (settings.ts `inputQuoteOf`): set whenever `edit` is. */
+  inputQuote: { pointsMicro: bigint; costMicroUsd: bigint } | null;
   breaker: Breaker;
   quote: Quote;
   /** The site's money fuse a day, in micro-USD. */
@@ -94,7 +96,9 @@ export function picturesOf(
     db: deps.db,
     blobs: deps.blobs,
     engine: deps.engine,
-    edit: deps.edit ?? null,
+    // (No engine for pictures while what one sent costs is not set: nothing is ever sent unpriced.)
+    edit: inputQuoteOf(config.images) === null ? null : (deps.edit ?? null),
+    inputQuote: inputQuoteOf(config.images),
     breaker: deps.breaker ?? createBreaker(config.images.breaker),
     quote,
     fuseMicroUsd: fuse,
@@ -228,6 +232,9 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
   const inputs = req.inputs ?? [];
   const engine = inputs.length > 0 ? p.edit : p.engine;
   if (engine === null) return { kind: "unavailable" };
+  // What this drawing is quoted at: one picture's, plus each picture sent (settings.ts `quoteWith`) — reserved, counted on the fuse
+  // and charged exactly as a drawing from words is.
+  const quote = { ...quoteWith(p.quote, p.inputQuote, inputs.length), model: engine.model };
   // The message's record, read first without a lock (the common repeat: a second call in the same reply): its answer stands.
   const key = { agentId: req.run.agentId, conversationId: req.run.conversationId, triggerSeq: req.triggerSeq };
   const known = await recordFor(p.db, key);
@@ -253,7 +260,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       const meanwhile = await recordFor(t, key);
       if (meanwhile !== null && (!again || meanwhile.id !== known!.id)) return { exists: meanwhile };
       const n = again ? known!.n + 1 : 1;
-      const made = await reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, n, subject: req.subject, quote: { ...p.quote, model: engine.model }, fuseMicroUsd: p.fuseMicroUsd }, p.now());
+      const made = await reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, n, subject: req.subject, quote, fuseMicroUsd: p.fuseMicroUsd }, p.now());
       // The pictures it is made from, with the record (what a redraw sends again, what its card shows).
       if ("record" in made) await recordInputs(t, made.record.id, inputs.map((i) => i.attachmentId));
       return made;
@@ -283,7 +290,7 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
     return end("void", { kind: "unavailable" });
   }
   // `dispatched`, and the site's money fuse taken for this request on the day it leaves (IMG-7).
-  const sent = await dispatch(p.db, record.id, { day: siteDay(p.now(), p.config.siteTimezone), estimate: p.quote.costMicroUsd, fuse: p.fuseMicroUsd });
+  const sent = await dispatch(p.db, record.id, { day: siteDay(p.now(), p.config.siteTimezone), estimate: quote.costMicroUsd, fuse: p.fuseMicroUsd });
   if (sent === "gone") return end("void", { kind: "not_made" });
   if (sent === "fuse") {
     p.log.info({ metric: "image_refused", by: "site_fuse" }, "pictures: not drawn, the site's daily money for pictures is used up");
