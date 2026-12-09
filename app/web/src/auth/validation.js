@@ -57,6 +57,19 @@ export function displayName(value) {
   return "";
 }
 
+/**
+ * A 备注名 as the service counts it (its `remarkName`): the display-name rule with at most 30 code points — except that an empty box, or
+ * white space alone, is fine: it removes the 备注名.
+ */
+export function remarkName(value) {
+  const v = value.replace(STRIPPED_FORMAT, "").trim();
+  if (!v) return "";
+  if (LINE_BREAKING.test(v)) return "备注名只能是一行";
+  if (!VISIBLE_CHARACTER.test(v)) return "备注名需要包含看得见的文字";
+  if ([...v].length > 30) return "备注名最多 30 个字";
+  return "";
+}
+
 /** An Agent's name as the service counts it: the display-name rule with 1-20 code points. */
 export function agentName(value) {
   if (!value.trim()) return "请填写名称";

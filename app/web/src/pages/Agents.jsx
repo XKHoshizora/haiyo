@@ -12,7 +12,7 @@ import { ListHeader, Pills } from "./ChatList.jsx";
 import { AgentForm, CHAIN_BUDGET_DEFAULT, GROUP_MENTIONS, groupMentionsQuestion, openAgentChat } from "./AgentForm.jsx";
 import { agentLevel, agentThinks, levelLabel, levelPhrase, modelLab, modelLabel, openModelChoice } from "./ModelPicker.jsx";
 import { LabLogo } from "../ui/LabLogo.jsx";
-import { convTitle, groupCounts, isMyAgent, myAgents } from "../state/selectors.js";
+import { convTitle, groupCounts, isMyAgent, myAgents, shownNameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { refusalText, settled, useAction } from "./useAction.js";
 import { MemoryRoom, useMemoryRoom } from "./MemoryRoom.jsx";
@@ -491,7 +491,7 @@ export function WaitingList({ agent, routes = WAITING_ROUTES }) {
                   return (
                     <li key={key}>
                       <div className="member-body">
-                        <strong>{g.sender?.displayName ?? "某人"}</strong>{" "}
+                        <strong>{g.sender ? shownNameOf(state, g.sender) || "某人" : "某人"}</strong>{" "}
                         <span className="muted">
                           {waitingPlace(g)} · {formatAt(Date.parse(g.at), Date.now())}
                           {n > 1 ? ` · ${n} 条` : ""}

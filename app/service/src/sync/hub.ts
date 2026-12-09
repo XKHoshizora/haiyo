@@ -68,6 +68,8 @@ export type PushEvent =
   // `lookRevision`: the revision of an Agent's look this recipient may see. On an avatar or handle change only when > 0 (absent: 0);
   // on a look change (`pushLookChanged`) when what you may see changed, 0 included (none for you now: close any viewer).
   | { type: "principal"; id: string; avatarVersion: number; handle: string; lookRevision?: number }
+  // 备注名: the recipient's own private name for principal `id` changed (null: removed) — to its owner's sockets alone, never anyone else's.
+  | { type: "remark"; id: string; remark: string | null }
   // An Agent's own conversation: to its owner. `activity`: what its running reply's tool is doing (`pushActivity`).
   | { type: "run"; conversationId: string; run: WireRun; activity?: Activity | null; progress?: number }
   // A group: to the Agent's owner, and what every other current member is told of it.
@@ -224,6 +226,14 @@ export class Hub {
   /** Tells `principalId`'s sockets that Agent `agentId` changed (config, pause, delete, avatar): refetch it. */
   pushAgentChanged(principalId: string, agentId: string): void {
     this.push(principalId, { type: "agent", id: agentId });
+  }
+
+  /**
+   * After a committed change of `ownerId`'s 备注名 for `targetId` (principals/remarks.ts; null: removed): tells `ownerId`'s own sockets —
+   * their other devices, and the one that made it — what it is now. Nobody else is pushed anything of it, ever.
+   */
+  pushRemark(ownerId: string, targetId: string, remark: string | null): void {
+    this.push(ownerId, { type: "remark", id: targetId.toLowerCase(), remark });
   }
 
   /**

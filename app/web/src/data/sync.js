@@ -34,6 +34,7 @@ import {
   applyMessageUpdate,
   applyModels,
   applyPrincipals,
+  applyRemark,
   applyRun,
   applyAgentContacts,
   holdsGroupRuns,
@@ -709,6 +710,11 @@ export function start(
         // revision this reader may see now, 0 for none (an open viewer of it closes).
         if (typeof event.id === "string") order.word(lookKey(event.id));
         setModel(setLookRevision(setPrincipalHandle(setAvatarVersion(model, event.id, event.avatarVersion), event.id, event.handle), event.id, event.lookRevision));
+        return;
+      case "remark":
+        // My own 备注名 for someone, changed on another device of mine (or this one): as it is now, wherever they are held. Only my own
+        // sockets are ever told one (the service's `pushRemark`).
+        setModel(applyRemark(model, event.id, event.remark));
         return;
       case "run": {
         if (typeof event.conversationId !== "string") return;

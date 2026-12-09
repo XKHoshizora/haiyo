@@ -75,6 +75,8 @@ export const rejectFriendRequest = (id) => request("POST", `/api/friend-requests
 export const withdrawFriendRequest = (id) => request("POST", `/api/friend-requests/${seg(id)}/withdraw`);
 export const removeFriend = (principalId) => request("DELETE", `/api/friends/${seg(principalId)}`);
 export const blockPrincipal = (principalId) => request("PUT", `/api/blocks/${seg(principalId)}`);
+/** My 备注名 for a person or someone else's Agent (`remark`: "" removes it) → {id, remark: string | null}, what is kept now. */
+export const setRemark = (principalId, remark) => request("PUT", `/api/principals/${seg(principalId)}/remark`, { remark });
 export const unblockPrincipal = (principalId) => request("DELETE", `/api/blocks/${seg(principalId)}`);
 
 // ───────── conversations

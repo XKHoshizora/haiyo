@@ -3,6 +3,7 @@ import type { Queryable, Tx } from "../db.ts";
 import { AppError, notFound } from "../errors.ts";
 import type { PairEvent, StoredMessage } from "../messages/model.ts";
 import { AGENT_PROFILE_JOIN, agentProfile, agentProfileColumnsFor, type AgentProfile, type AgentProfileRow } from "../messages/principals.ts";
+import { remarkColumn, remarkOf, remarksThere } from "../principals/remarks.ts";
 import { handleOf } from "../principals/store.ts";
 import { friendChatsCanSend, lockFriendChatAgents } from "../social/friend-chat.ts";
 import { lockPair, orderedPair } from "../social/pair.ts";
@@ -444,15 +445,19 @@ export interface MemberView extends Partial<AgentProfile> {
   role: "speaker" | "observer";
   /** Only ever true in groups. */
   isCreator: boolean;
+  /** The reader's own 备注名 for them (principals/remarks.ts), only when they gave one. */
+  remark?: string;
 }
 
 /**
  * The current members, as `readerId` may see them: null unless the reader is a current member. One
  * statement, so the membership check and the list come from the same snapshot (a member removed
  * concurrently never receives the list as it is after their removal). An Agent comes with its `AgentProfile` (its owner,
- * intro and field, and the revision of its look the reader may see: `lookRevision`) and nothing else of it.
+ * intro and field, and the revision of its look the reader may see: `lookRevision`) and nothing else of it; anyone with the reader's
+ * own 备注名 for them (`remark`).
  */
 export async function listMembers(q: Queryable, readerId: string, conversationId: string, config: Partial<Pick<Config, "social">> = {}): Promise<MemberView[] | null> {
+  const remarks = await remarksThere(q);
   const { rows } = await q.query<
     {
       id: string;
@@ -461,10 +466,11 @@ export async function listMembers(q: Queryable, readerId: string, conversationId
       avatar_version: number;
       role: "speaker" | "observer";
       is_creator: boolean;
+      remark?: string | null;
     } & AgentProfileRow
   >(
     `select p.id, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.kind, ms.role,
-            (c.type = 'group' and c.creator_id = p.id) as is_creator, ${agentProfileColumnsFor({ id: "$2::uuid", config })}
+            (c.type = 'group' and c.creator_id = p.id) as is_creator, ${agentProfileColumnsFor({ id: "$2::uuid", config })}${remarkColumn(remarks, "p", "$2::uuid")}
        from memberships me
        join conversations c on c.id = me.conversation_id
        join memberships ms on ms.conversation_id = me.conversation_id and ms.left_seq is null
@@ -485,5 +491,6 @@ export async function listMembers(q: Queryable, readerId: string, conversationId
     role: r.role,
     isCreator: r.is_creator,
     ...agentProfile(r),
+    ...remarkOf(r),
   }));
 }

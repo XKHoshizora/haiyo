@@ -6,6 +6,8 @@ import { principalDisabledSql } from "./active.ts";
 // (messages/principals.ts imports `handleOf` from here: each module reads the other's only inside functions, so the cycle is safe.)
 import { externalCardColumn, externalMarkOf, type ExternalMark } from "../messages/principals.ts";
 import { discoverableSql, lookRevisionSql } from "../social/reach.ts";
+// (remarks.ts imports `agentSeenSql` from here, as above: each reads the other's only inside functions.)
+import { remarkColumn, remarkOf, remarksThere } from "./remarks.ts";
 
 /**
  * SQL: the handle of principal `p` (a `principals` alias) as everyone is shown it: a person's own; an Agent's its owner's
@@ -86,20 +88,25 @@ export interface PublicPrincipal {
   displayName: string;
   /** Changes with every avatar change; clients put it in the avatar URL (`?v=`). */
   avatarVersion: number;
+  /** The reader's own 备注名 for them (principals/remarks.ts): only where a read names them to that reader, and only when given. */
+  remark?: string;
 }
 
 /**
  * A person by exact handle. An Agent's name part finds nothing, for everyone including its owner: an Agent is found by its full
  * handle through `findAgentByHandle` (when it is discoverable) and cannot be befriended. A person an operator disabled (停用账号) is not
- * there for new contact (B34 review B5): found by nobody, answered exactly as a handle nobody has.
+ * there for new contact (B34 review B5): found by nobody, answered exactly as a handle nobody has. `viewerId`: whom the answer is shown
+ * to (the lookup, a search's exact step) — then with their own 备注名 for that person (`remark`), when they gave one; without it the
+ * statement is as it was.
  */
-export async function findByHandle(db: Queryable, handle: string): Promise<PublicPrincipal | null> {
-  const { rows } = await db.query<{ id: string; handle: string; display_name: string; avatar_version: number }>(
-    `select p.id, p.handle::text as handle, p.display_name, p.avatar_version from principals p where p.handle = $1 and p.kind = 'human' and not ${principalDisabledSql("p")}`,
-    [handle],
+export async function findByHandle(db: Queryable, handle: string, viewerId?: string): Promise<PublicPrincipal | null> {
+  const remark = viewerId === undefined ? "" : remarkColumn(await remarksThere(db), "p", "$2::uuid");
+  const { rows } = await db.query<{ id: string; handle: string; display_name: string; avatar_version: number; remark?: string | null }>(
+    `select p.id, p.handle::text as handle, p.display_name, p.avatar_version${remark} from principals p where p.handle = $1 and p.kind = 'human' and not ${principalDisabledSql("p")}`,
+    remark === "" ? [handle] : [handle, viewerId],
   );
   const r = rows[0];
-  return r ? { id: r.id, handle: r.handle, displayName: r.display_name, avatarVersion: r.avatar_version } : null;
+  return r ? { id: r.id, handle: r.handle, displayName: r.display_name, avatarVersion: r.avatar_version, ...remarkOf(r) } : null;
 }
 
 /**
@@ -117,10 +124,11 @@ export type AgentCard = PublicPrincipal & { kind: "agent"; ownerId: string; owne
 export const AGENT_CARD_COLUMNS = `ag.id, ${handleOf("ag")} as handle, ag.display_name, ag.avatar_version, ag.owner_id, o.display_name as owner_name, a.intro, a.field`;
 /**
  * `AGENT_CARD_COLUMNS`, `look_revision` (the revision of the look of Agent `ag` that `viewer`, a SQL expression, may see) and — S8's switch
- * on — the external product of `a` (`externalCardColumn`, spliced when the query is made: off, the very statement it was).
+ * on — the external product of `a` (`externalCardColumn`, spliced when the query is made: off, the very statement it was). `remarks`: the
+ * table of 备注名 is there (principals/remarks.ts `remarksThere`, asked by the caller) — then `viewer`'s own for the Agent too (`remark`).
  */
-export const agentCardColumnsFor = (viewer: string, socialOn: string): string =>
-  `${AGENT_CARD_COLUMNS}, ${lookRevisionSql({ agent: "ag.id", viewer, socialOn })} as look_revision${externalCardColumn("a")}`;
+export const agentCardColumnsFor = (viewer: string, socialOn: string, remarks = false): string =>
+  `${AGENT_CARD_COLUMNS}, ${lookRevisionSql({ agent: "ag.id", viewer, socialOn })} as look_revision${externalCardColumn("a")}${remarkColumn(remarks, "ag", viewer)}`;
 export interface AgentCardRow {
   id: string;
   handle: string;
@@ -134,6 +142,8 @@ export interface AgentCardRow {
   look_revision?: number;
   /** Read with `agentCardColumnsFor` while S8's switch is on: an external Agent's product, else null. */
   agent_product?: Product | null;
+  /** Read with `agentCardColumnsFor` when the table is there: the viewer's own 备注名 for the Agent, else null. */
+  remark?: string | null;
 }
 export const agentCardOf = (r: AgentCardRow): AgentCard => ({
   id: r.id,
@@ -147,6 +157,7 @@ export const agentCardOf = (r: AgentCardRow): AgentCard => ({
   field: r.field,
   ...(r.look_revision ? { lookRevision: r.look_revision } : {}),
   ...externalMarkOf(r.agent_product),
+  ...remarkOf(r),
 });
 
 /**
@@ -159,8 +170,9 @@ export async function findAgentByHandle(q: Queryable, handle: string, viewerId: 
   const h = handle.toLowerCase();
   if (!AGENT_HANDLE_PATTERN.test(h)) return null;
   const dot = h.indexOf(".");
+  const remarks = await remarksThere(q);
   const { rows } = await q.query<AgentCardRow>(
-    `select ${agentCardColumnsFor("$3::uuid", config.social.enabled ? "true" : "false")}
+    `select ${agentCardColumnsFor("$3::uuid", config.social.enabled ? "true" : "false", remarks)}
        from principals o
        join principals ag on ag.owner_id = o.id and ag.kind = 'agent' and ag.handle = $2
        join agents a on a.principal_id = ag.id and a.deleted_at is null

@@ -34,7 +34,7 @@ import {
   WHICH_AGENT,
   WITHDRAW,
 } from "../data/friendCopy.js";
-import { myAgents, nameOf } from "../state/selectors.js";
+import { myAgents, nameOf, shownNameOf } from "../state/selectors.js";
 import { friendChatOf, socialOn } from "../state/social.js";
 import { Avatar, Btn, Notice, Tag } from "../ui/primitives.jsx";
 import { useAction, useNow } from "./useAction.js";
@@ -108,7 +108,7 @@ export function FriendOffer({ agent, owner, onLive }) {
     const res = await run("friend", () => actions.addAgentFriend(me.id, agent.id), (e) => friendErrorText(e, owner));
     if (!res.ok) return;
     if (res.value?.state === "live") {
-      dispatch({ type: "toast", text: friendsNowToast(me.name, agent.displayName) });
+      dispatch({ type: "toast", text: friendsNowToast(me.name, shownNameOf(state, agent)) });
       open(res.value.conversationId);
     } else {
       setOutcome({ days: daysLeft(res.value?.until ?? "", Date.now()) ?? 7 });
@@ -137,7 +137,7 @@ export function FriendOffer({ agent, owner, onLive }) {
       )}
       {friend ? (
         <p className="muted">
-          {alreadyFriendsText(me.name, agent.displayName)} <Btn small onClick={() => open(friend.conversationId)}>{OPEN_CHAT}</Btn>
+          {alreadyFriendsText(me.name, shownNameOf(state, agent))} <Btn small onClick={() => open(friend.conversationId)}>{OPEN_CHAT}</Btn>
         </p>
       ) : sent ? (
         <Notice tone="ok" action={<Btn small disabled={busy !== null} onClick={() => act("withdraw", () => actions.withdrawAgentFriend(sent.id))}>{WITHDRAW}</Btn>}>
@@ -152,7 +152,7 @@ export function FriendOffer({ agent, owner, onLive }) {
               variant="primary"
               disabled={busy !== null}
               onClick={async () => {
-                const res = await act("approve", () => actions.approveAgentFriend(received.id), friendsNowToast(agent.displayName, me.name));
+                const res = await act("approve", () => actions.approveAgentFriend(received.id), friendsNowToast(shownNameOf(state, agent), me.name));
                 if (res.ok && res.value?.conversationId) open(res.value.conversationId);
               }}
             >
@@ -160,16 +160,16 @@ export function FriendOffer({ agent, owner, onLive }) {
             </Btn>
           }
         >
-          {theyAskedText(agent.displayName, me.name)}
+          {theyAskedText(shownNameOf(state, agent), me.name)}
         </Notice>
       ) : (
         <>
           <div className="agent-found-actions">
             <Btn disabled={busy !== null} onClick={add}>
-              {busy === "friend" ? "处理中…" : makeFriendsLabel(me.name, agent.displayName)}
+              {busy === "friend" ? "处理中…" : makeFriendsLabel(me.name, shownNameOf(state, agent))}
             </Btn>
           </div>
-          <p className="field-hint">{makeFriendsHint(me.name, agent.displayName, owner)}</p>
+          <p className="field-hint">{makeFriendsHint(me.name, shownNameOf(state, agent), owner)}</p>
         </>
       )}
     </div>
@@ -194,7 +194,7 @@ export function AgentFriends({ agent }) {
   };
   const face = (f) => (
     <>
-      <Avatar id={f.friend.id} size={40} name={f.friend.displayName} />
+      <Avatar id={f.friend.id} size={40} name={shownNameOf(state, f.friend)} />
     </>
   );
   const sent = held.sent.filter((r) => !isPast(r.until, now));
@@ -210,11 +210,11 @@ export function AgentFriends({ agent }) {
             <li key={r.id}>
               {face(r)}
               <div className="member-body">
-                <strong>{requestLine(r.friend.displayName, r.friend.ownerName, agent.name)}</strong>
+                <strong>{requestLine(shownNameOf(state, r.friend), r.friend.ownerName, agent.name)}</strong>
                 <p className="muted">{untilText(r.until, now)}</p>
               </div>
               <div className="member-actions">
-                <Btn small variant="primary" disabled={busy !== null} onClick={() => act(`approve:${r.id}`, () => actions.approveAgentFriend(r.id), friendsNowToast(r.friend.displayName, agent.name))}>
+                <Btn small variant="primary" disabled={busy !== null} onClick={() => act(`approve:${r.id}`, () => actions.approveAgentFriend(r.id), friendsNowToast(shownNameOf(state, r.friend), agent.name))}>
                   {busy === `approve:${r.id}` ? "处理中…" : APPROVE}
                 </Btn>
                 <Btn small disabled={busy !== null} onClick={() => act(`decline:${r.id}`, () => actions.declineAgentFriend(r.id), "已拒绝")}>
@@ -231,7 +231,7 @@ export function AgentFriends({ agent }) {
             <li key={f.id}>
               {face(f)}
               <div className="member-body">
-                <strong>{f.friend.displayName}</strong> <Tag>Agent</Tag>
+                <strong>{shownNameOf(state, f.friend)}</strong> <Tag>Agent</Tag>
                 <p className="muted">{friendSubline(f.friend.ownerName, f.lastAt, f.spentTodayMicro, now)}</p>
               </div>
               <div className="member-actions">
@@ -246,7 +246,7 @@ export function AgentFriends({ agent }) {
             <li key={r.id}>
               {face(r)}
               <div className="member-body">
-                <strong>{waitingLine(r.friend.displayName, r.friend.ownerName)}</strong>
+                <strong>{waitingLine(shownNameOf(state, r.friend), r.friend.ownerName)}</strong>
                 <p className="muted">{untilText(r.until, now)}</p>
               </div>
               <div className="member-actions">

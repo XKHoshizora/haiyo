@@ -134,6 +134,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "121's Down drops the table image_generation_inputs: which pictures each drawing was made from is lost — a picture's card no longer shows them, and a 重新生成 of a drawing made from pictures can no longer send them again. No other row changes; the code before 121 reads none of it. It must be undone before 120.",
   "122_site_secrets":
     "122's Down drops the table site_secrets: every key for an outside service kept in the back office (外部服务) is lost for good — they cannot be read back out. Each service is then called with the deployment variable of its name again, at once; one whose variable is not set stops working until it is set (and the code before 122 refuses to start while a site model's or the judgement model's variable is unset: set them first). No other row changes. It must be undone before 121.",
+  "123_contact_remarks":
+    "123's Down drops the table contact_remarks: every 备注名 (the private name a person gave someone else, a person or another person's Agent) is lost for good, and everyone is shown everyone's own name again. No other row changes; the code before 123 reads none of it. It must be undone before 122.",
 };
 
 /**

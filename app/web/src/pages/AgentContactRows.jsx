@@ -6,7 +6,7 @@ import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
 import { socialErrorText } from "../data/errorTexts.js";
 import { untilText } from "./untilText.js";
-import { entity, nameOf, convTitle } from "../state/selectors.js";
+import { entity, nameOf, convTitle, shownNameOf } from "../state/selectors.js";
 import { agentContactsOf, myAgentsAsks, myOwnAgentRows, socialOn } from "../state/social.js";
 import { CONTACTS_SENT_TITLE, WITHDRAW_REQUEST, contactRow } from "../data/errandCopy.js";
 import { Avatar, Btn, Tag } from "../ui/primitives.jsx";
@@ -104,7 +104,7 @@ export function AgentContactRows({ query }) {
   };
   const live = mine.filter((r) => r.state === "live" && matches(nameFor(r), query));
   const asked = mine.filter((r) => r.state === "requested" && matches(nameFor(r), query));
-  const incoming = waiting.filter((w) => matches(`${w.subject.displayName} ${w.subject.handle}`, query));
+  const incoming = waiting.filter((w) => matches(`${shownNameOf(state, w.subject)} ${w.subject.displayName} ${w.subject.handle}`, query));
 
   const go = async (key, work, done) => {
     const res = await run(key, work, (e) => socialErrorText(e));
@@ -159,7 +159,7 @@ export function AgentContactRows({ query }) {
           <Avatar id={w.subject.id} size={48} />
           <span className="row-body">
             <span className="row-top">
-              <span className="row-name">{w.subject.displayName}</span>
+              <span className="row-name">{shownNameOf(state, w.subject)}</span>
               {w.subject.kind === "agent" && <Tag>Agent</Tag>}
             </span>
             <span className="row-sub">

@@ -1,9 +1,11 @@
 // What a message's menu offers (ui/BubbleMenu.jsx): only what the app already does, plus copy. Each action is `{id, label, icon, run}`.
-import { drawnTextOf } from "../state/selectors.js";
+import { copiedTextOf, drawnTextOf } from "../state/selectors.js";
 import { Copy, Download, ImageDown, Reply } from "../icons.js";
 
 /** A message's text as drawn, as plain text (the one function: state/selectors.js `drawnTextOf`, ui/drawnText.js). */
 export const plainText = drawnTextOf;
+/** What 复制 puts on the clipboard: the text as drawn, but a mention by the name everyone else reads, never my 备注名 (`copiedTextOf`). */
+export const copiedText = copiedTextOf;
 
 /** Puts `text` on the clipboard (the async API, else a hidden field and `execCommand`); resolves with whether it worked. */
 export async function copyText(text) {
@@ -66,7 +68,7 @@ export function messageActions({ state, dispatch, msg, onReply }) {
       id: "copy",
       label: "复制",
       icon: Copy,
-      run: async () => dispatch({ type: "toast", text: (await copyText(plainText(state, msg))) ? "已复制" : "没能复制，请再试一次" }),
+      run: async () => dispatch({ type: "toast", text: (await copyText(copiedText(state, msg))) ? "已复制" : "没能复制，请再试一次" }),
     });
   }
   if (msg.kind === "image" && msg.src) out.push({ id: "save", label: "保存图片", icon: Download, run: () => save(msg.src, msg.text) });

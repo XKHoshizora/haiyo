@@ -5,12 +5,14 @@
 import React, { Fragment } from "react";
 import { Cite, textPieces } from "./cites.jsx";
 import { mentionName, mentionsIn } from "../data/mentions.js";
+import { shownName } from "../data/remarks.js";
 import { useStore } from "../data/store.jsx";
 import { entity, isAgent } from "../state/selectors.js";
 import { MentionChip } from "./MentionCard.jsx";
 
 /**
- * One mention: `@` and the current display name of the principal it means (`id`) — the reader herself is `mention-self`,
+ * One mention: `@` and the current name I am shown for the principal it means (`id`; my 备注名 for them when I gave one, data/remarks.js
+ * `shownName` — the message's text, what everyone else reads, keeps their own name) — the reader herself is `mention-self`,
  * on a stronger tint —, read as `提到` and that name. When that principal is not known (gone, no id, or outside the
  * app's store) it shows `text` as it was sent, muted (`mention-gone`), and nothing opens. The hidden words are not
  * selected or copied with the text (styles.css `.mention .sr-only`).
@@ -26,7 +28,8 @@ export function MentionTag({ text, id }) {
       </span>
     );
   }
-  return <MentionChip id={id} spoken={`提到 ${known.name}`} shown={`@${known.displayName || known.name}`} agent={isAgent(state, id)} />;
+  // (A selection of it — copied or dragged out — carries their own name, what everyone else reads: never my 备注名.)
+  return <MentionChip id={id} spoken={`提到 ${known.name}`} shown={`@${shownName(known)}`} copied={`@${known.displayName || known.name}`} agent={isAgent(state, id)} />;
 }
 
 /**

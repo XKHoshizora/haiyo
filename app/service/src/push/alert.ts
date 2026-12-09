@@ -1,6 +1,7 @@
 import { PRODUCT_NAME } from "../brand.ts";
 import type { Queryable } from "../db.ts";
 import { MESSAGE_COLUMNS, toStored, type MessageRow } from "../messages/model.ts";
+import { remarkColumn, remarkSql, remarksThere } from "../principals/remarks.ts";
 import { toWireForReaders, type ReadConfig } from "../messages/read.ts";
 import { blockedEitherWay } from "../social/relations.ts";
 import type { NotificationDetail } from "./detail.ts";
@@ -32,7 +33,7 @@ export interface NamedAlert extends Alert {
   mention: boolean;
 }
 
-type SenderRow = { display_name: string; handle: string; kind: string; owner_name: string | null };
+type SenderRow = { display_name: string; handle: string; kind: string; owner_name: string | null; remark?: string | null };
 
 /**
  * Letters of other scripts that look like Latin ones, by the Latin letter they are read as (and the digits 0 and 1, read as o and i): a
@@ -126,7 +127,8 @@ export function shownTitle(title: string): string {
  * theirs to read), when a block stands between them and its sender, or when it is a system card (no one's own message: never named, at
  * any setting — an errand's card B is pushed for included).
  *
- *  - who: the sender's display name, as the conversation list names them (the app has no remark of its own); an Agent's its name;
+ *  - who: the sender's name as the reader's conversation list names them — the reader's own 备注名 for them when they gave one
+ *    (principals/remarks.ts), else their display name; an Agent's its name (or the reader's 备注名 for it);
  *  - title: the group's name in a group, else who;
  *  - `sender`: 「发来一条消息」 (in a group 「{who}：发来一条消息」);
  *  - `full`: the list's line for the message (push/preview.ts: the web's `lastPreview`), one line (in a group 「{who}：{text}」), the whole
@@ -161,9 +163,11 @@ export async function namedMessage(q: Queryable, read: ReadConfig, readerId: str
   const wire = (await toWireForReaders(q, [reader], [message], read)).get(reader)?.[0];
   if (!wire) return null;
   // A block either way between the reader and the sender — an Agent's own, or its owner's (as agents/runs.ts and the push's targets
-  // read an Agent's) — read now: nothing of the sender then, as before this setting existed (today's payload).
+  // read an Agent's) — read now: nothing of the sender then, as before this setting existed (today's payload). The reader's own 备注名
+  // for the sender (`remark`) beside it, when the table is there.
+  const remarks = await remarksThere(q);
   const facts = await q.query<SenderRow & { type: string; title: string | null; blocked: boolean; sender_avatar: string | null; group_avatar: string | null; members: number | null }>(
-    `select c.type, c.title, p.display_name, p.handle, p.kind, o.display_name as owner_name,
+    `select c.type, c.title, p.display_name, p.handle, p.kind, o.display_name as owner_name${remarkColumn(remarks, "p", "$3::uuid")},
             ${blockedEitherWay("$3::uuid", "p.id, coalesce(p.owner_id, p.id)")} as blocked,
             case when exists (select 1 from agents da where da.principal_id = p.id and da.deleted_at is not null) then null else p.avatar_key end as sender_avatar,
             case when c.type = 'group' and c.closed_at is null
@@ -183,7 +187,7 @@ export async function namedMessage(q: Queryable, read: ReadConfig, readerId: str
   // The sender's name is ONE string — the title in a direct chat, the body's 「{who}：」 in a group and `from.name` — cut at 64 too (the
   // contract's bound for `from.name`; a name is cut at 40 already, so only a name with its handle added can reach it).
   const fromName = (name: string): string => cutText(name, PUSH_FROM_CHARS, false, PUSH_FROM_BYTES);
-  const who = fromName(shownName(f.display_name, f.handle));
+  const who = fromName(shownName(f.remark ?? f.display_name, f.handle));
   const groupName = f.type === "group" && f.title ? shownTitle(f.title) : "";
   const title = groupName || who;
   const prefix = groupName ? `${who}：` : "";
@@ -222,7 +226,7 @@ export async function namedMessage(q: Queryable, read: ReadConfig, readerId: str
 
   if (detail === "sender") return opening ? asking() : said(SENDER_BODY);
 
-  const names = inert ? new Map<string, string>() : await mentionedNames(q, conversationId, wire.mentions?.map((m) => m.id) ?? []);
+  const names = inert ? new Map<string, string>() : await mentionedNames(q, conversationId, readerId, remarks, wire.mentions?.map((m) => m.id) ?? []);
   const line = messageLine(inert ? { ...wire, mentions: [] } : wire, { fromAgent, known: (id) => names.get(id.toLowerCase()) ?? null });
   if (opening) {
     const keep = `${opening} 想问：`;
@@ -255,18 +259,19 @@ async function questionNames(q: Queryable, conversationId: string, readerId: str
 }
 
 /**
- * The names a message's mentions show (as the web draws a mention: `@` and the display name), by lower-case id: of the current members of
- * the conversation alone — whom its reader sees there. Anyone else is not looked up (the mention reads as written).
+ * The names a message's mentions show (as the web draws a mention: `@` and the name its reader is shown — their own 备注名 for that member
+ * when they gave one, else the display name), by lower-case id: of the current members of the conversation alone — whom its reader sees
+ * there. Anyone else is not looked up (the mention reads as written). `remarks`: the table of 备注名 is there (`remarksThere`).
  */
-async function mentionedNames(q: Queryable, conversationId: string, ids: string[]): Promise<Map<string, string>> {
+async function mentionedNames(q: Queryable, conversationId: string, readerId: string, remarks: boolean, ids: string[]): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map();
-  const { rows } = await q.query<{ id: string; display_name: string }>(
-    `select p.id, p.display_name from principals p
+  const { rows } = await q.query<{ id: string; name: string }>(
+    `select p.id, ${remarks ? `coalesce(${remarkSql("p", "$3::uuid")}, p.display_name)` : "p.display_name"} as name from principals p
        join memberships ms on ms.principal_id = p.id and ms.conversation_id = $1 and ms.left_seq is null
       where p.id = any($2::uuid[])`,
-    [conversationId, ids],
+    remarks ? [conversationId, ids, readerId] : [conversationId, ids],
   );
-  return new Map(rows.map((r) => [r.id.toLowerCase(), r.display_name]));
+  return new Map(rows.map((r) => [r.id.toLowerCase(), r.name]));
 }
 
 /** A request a push stands for (push/notify.ts `WaitingRequest`). */
@@ -281,13 +286,17 @@ export type AlertRequest = { friendRequestId: string } | { agentId: string; subj
  *    and 「想加你的{Agent}」): 「{name} 想加你的 {Agent}」.
  * Both name only what the reader's own list shows of that request. Null (today's sentence) when none still waits for them. Under the
  * product's own title, the asker's name that could be read as the product's says whose it is (`shownName`: 「Haiyo 官方（@lin） 想加你为好友」);
- * the reader's own Agent is named as they named it.
+ * the reader's own Agent is named as they named it. Whoever else is named, by the reader's own 备注名 for them when they gave one
+ * (principals/remarks.ts), as their lists show them.
  */
 export async function requestAlert(q: Queryable, readerId: string, requests: readonly AlertRequest[]): Promise<Alert | null> {
+  const remarks = await remarksThere(q);
+  /** SQL: principal `p`'s name as the reader (`reader`: their id's parameter in the statement) is shown it. */
+  const shown = (p: string, reader: string): string => (remarks ? `coalesce(${remarkSql(p, reader)}, ${p}.display_name)` : `${p}.display_name`);
   for (const r of [...requests].reverse()) {
     if ("friendRequestId" in r) {
       const { rows } = await q.query<{ name: string; handle: string }>(
-        `select f.display_name as name, f.handle::text as handle from friend_requests r join principals f on f.id = r.from_id
+        `select ${shown("f", "$2::uuid")} as name, f.handle::text as handle from friend_requests r join principals f on f.id = r.from_id
           where r.id = $1 and r.to_id = $2 and r.status = 'pending' and r.expires_at >= now() and not ${blockedEitherWay("r.to_id", "r.from_id")}`,
         [r.friendRequestId, readerId],
       );
@@ -296,7 +305,7 @@ export async function requestAlert(q: Queryable, readerId: string, requests: rea
     } else if ("friendshipId" in r) {
       // An Agent friendship asked of one of the reader's Agents (Agent friends, step A §6): whose Agent asks, and which of theirs.
       const { rows } = await q.query<{ owner: string; asker: string; asked: string }>(
-        `select ao.display_name as owner, a.display_name as asker, o.display_name as asked
+        `select ${shown("ao", "$2::uuid")} as owner, ${shown("a", "$2::uuid")} as asker, o.display_name as asked
            from agent_friendships f
            join principals a on a.id = f.asked_by join principals ao on ao.id = a.owner_id
            join principals o on o.id = case when f.asked_by = f.lo_id then f.hi_id else f.lo_id end and o.owner_id = $2
@@ -309,7 +318,7 @@ export async function requestAlert(q: Queryable, readerId: string, requests: rea
       if (owner && asker && asked) return { title: PRODUCT_NAME, body: `${owner}的${asker}想和你的${asked}做好友` };
     } else {
       const { rows } = await q.query<{ name: string; handle: string; agent: string }>(
-        `select s.display_name as name, s.handle::text as handle, a.display_name as agent
+        `select ${shown("s", "$3::uuid")} as name, s.handle::text as handle, a.display_name as agent
            from agent_contacts c
            join principals a on a.id = c.agent_id and a.owner_id = $3
            join agents ag on ag.principal_id = c.agent_id and ag.deleted_at is null

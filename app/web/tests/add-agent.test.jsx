@@ -96,9 +96,10 @@ describe("the add dialog", () => {
     const note = within(card).getByTestId("social-disclosure");
     expect(note.textContent).toBe("这是阿波的 Agent。阿波能看到你们的对话，也可能插话。");
     const add = within(card).getByRole("button", { name: "添加小帮手" });
-    // (Before the button in the page's order; and no button of the card comes earlier.)
-    expect(note.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(card).getAllByRole("button")).toEqual([add]);
+    // (Before the buttons in the page's order — 备注名's row, then the add —; and no button of the card comes earlier.)
+    const remark = within(card).getByRole("button", { name: /^备注名/ });
+    for (const button of [remark, add]) expect(note.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(card).getAllByRole("button")).toEqual([remark, add]);
   });
 
   it("switch on: a name that finds nothing is answered with what to type, not with the rule", async () => {
