@@ -44,7 +44,7 @@ let thisAccount: string | null = null;
  *
  * WINDOWS (security S4-3): every user may make a folder in `C:\`, so another account of the machine can make this one first, with entries
  * of its own — and `/inheritance:r /grant:r` removes inherited entries only. So the folder is made THIS account's (`/setowner` to its SID:
- * an owner keeps the right to change the access whatever it says) and its access narrowed to it by that SID, then READ BACK with the key
+ * an owner keeps the right to change the access whatever it says) AFTER its access is narrowed to it by that SID, then READ BACK with the key
  * store's own check (key.ts `ownerOnly`: protected, nobody but this account allowed). An entry of another account still there, or a step
  * refused: `unsafe` — no run is started there (the window says what to do: main.ts), never a folder "fixed" into looking private.
  */
@@ -58,8 +58,11 @@ export function prepareRoot(root: string, platform: NodeJS.Platform = process.pl
       const sid = run === runCommand ? (thisAccount ??= ownSid(run)) : ownSid(run);
       if (sid === null) return "unsafe";
       const icacls = systemTool("icacls.exe");
-      if (!run(icacls, [root, "/setowner", `*${sid}`]).ok) return "unsafe";
+      // The access FIRST, the owner second (measured on a real machine, 2026-12-09): a folder this account has just made in `C:\` inherits
+      // entries that do not carry the right to set an owner, so `/setowner` — even to the account that already owns it — is refused (5)
+      // until this account holds full control; the owner's own right to change the access needs no entry.
       if (!run(icacls, [root, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`]).ok) return "unsafe";
+      if (!run(icacls, [root, "/setowner", `*${sid}`]).ok) return "unsafe";
       // The reading goes to this account's own temporary folder, never beside the root (a folder another account may write in).
       if (!ownerOnly(root, sid, run, join(tmpdir(), `hy-acl-${randomBytes(6).toString("hex")}`))) return "unsafe";
     } else {

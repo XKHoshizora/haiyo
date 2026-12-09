@@ -43,12 +43,14 @@ const fresh = (): string => {
 };
 
 describe("the run root on Windows is this account's alone, read back (S4-3)", () => {
-  it("made: owner set to this account, access narrowed to it by its SID, then read back — protected, nobody else allowed", () => {
+  it("made: access narrowed to this account by its SID, THEN the owner set to it, then read back — protected, nobody else allowed", () => {
     const w = windows();
     assert.equal(prepareRoot(fresh(), "win32", w.run), null);
     const icacls = w.calls.filter((c) => /icacls/i.test(c[0]!));
-    assert.deepEqual(icacls[0]!.slice(2), ["/setowner", `*${ME}`]);
-    assert.deepEqual(icacls[1]!.slice(2), ["/inheritance:r", "/grant:r", `*${ME}:(OI)(CI)F`]);
+    // The access first: a folder just made in `C:\` inherits entries without the right to set an owner, and `/setowner` is refused there
+    // (measured on a real machine, 2026-12-09: status 5 even for the account that owns it) until this account holds full control.
+    assert.deepEqual(icacls[0]!.slice(2), ["/inheritance:r", "/grant:r", `*${ME}:(OI)(CI)F`]);
+    assert.deepEqual(icacls[1]!.slice(2), ["/setowner", `*${ME}`]);
     assert.equal(icacls[2]![2], "/save");
   });
 
@@ -63,6 +65,10 @@ describe("the run root on Windows is this account's alone, read back (S4-3)", ()
     ]) {
       assert.equal(prepareRoot(fresh(), "win32", windows(o).run), "unsafe", JSON.stringify(o));
     }
+  });
+
+  it("with Windows' real tools: a folder this account makes comes out ready", { skip: process.platform !== "win32" }, () => {
+    assert.equal(prepareRoot(fresh(), "win32"), null);
   });
 
   it("a deny entry of another account is harmless (it allows nothing)", () => {

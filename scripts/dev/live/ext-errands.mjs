@@ -188,7 +188,7 @@ class ConnectorChild {
   }
   start() {
     const env = { ...process.env };
-    for (const k of Object.keys(env)) if (k.startsWith("HY_") || k === "ANTHROPIC_API_KEY") delete env[k];
+    for (const k of Object.keys(env)) if (k.startsWith("HY_") || k === "EERR_EXIT_TAIL" || k === "ANTHROPIC_API_KEY") delete env[k];
     if (this.key) env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
     if (opts.tap) env.HY_TAP_CANARIES = JSON.stringify(this.canaries);
     const args = [...(opts.tap ? ["--import", TAP] : []), CONNECTOR_BIN, "--site", site, "--pair", "--model", opts.model, ...(this.key ? ["--key"] : [])];
@@ -233,6 +233,7 @@ class ConnectorChild {
     this.child.on("exit", (code, signal) => {
       this.exit = { code, signal, t: Date.now() };
       this.online = false;
+      if (code && process.env.EERR_EXIT_TAIL) say(`  [${this.label}] last output, digits masked: ${JSON.stringify(this.out.slice(-500).replace(/d/g, "#"))}`);
       say(`  [${this.label}] connector exited (code ${code ?? "-"}${signal ? `, ${signal}` : ""}; stderr ${this.errBytes} bytes)`);
       this.notify();
     });
