@@ -427,6 +427,10 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
               "type": "text",
             },
             {
+              "text": "[这次发来的图片 〔f1〕：照片.png]",
+              "type": "text",
+            },
+            {
               "data": "<bytes 67 00023965829ad187>",
               "mime": "image/png",
               "type": "image",
@@ -449,6 +453,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             },
             {
               "text": "> 看看这张
+> [引用的图片 〔f1〕：照片.png]
 这张是哪里？",
               "type": "text",
             },
@@ -517,6 +522,10 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
               "type": "text",
             },
             {
+              "text": "[图片 〔f1〕：照片.png]",
+              "type": "text",
+            },
+            {
               "data": "<bytes 67 00023965829ad187>",
               "mime": "image/png",
               "type": "image",
@@ -539,6 +548,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             },
             {
               "text": "> 看看这张
+> [引用的图片 〔f1〕：照片.png]
 这张是哪里？",
               "type": "text",
             },
@@ -976,7 +986,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00298",
+          "points": "0.003009",
           "reasoning": "none",
         },
       },
@@ -1013,7 +1023,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00618",
+          "points": "0.006228",
           "reasoning": "none",
         },
       },
@@ -1119,7 +1129,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00298",
+          "points": "0.003009",
           "reasoning": "none",
         },
       },
@@ -1176,7 +1186,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00618",
+          "points": "0.006228",
           "reasoning": "none",
         },
       },
@@ -1269,7 +1279,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00298",
+          "points": "0.003009",
           "reasoning": "none",
         },
       },
@@ -1306,7 +1316,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00618",
+          "points": "0.006228",
           "reasoning": "none",
         },
       },
@@ -1472,7 +1482,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00298",
+          "points": "0.003009",
           "reasoning": "none",
         },
       },
@@ -1509,7 +1519,7 @@ exports[`step 0 changes nothing that exists > every old shape, through every rea
             "label": "eyes",
             "source": "site",
           },
-          "points": "0.00618",
+          "points": "0.006228",
           "reasoning": "none",
         },
       },
