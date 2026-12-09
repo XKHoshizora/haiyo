@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Alert, Button, Card, Form, Input, Result } from "antd";
 import { useApi } from "../kit/api.js";
+import { SETUP_EMAIL_HINT } from "../kit/copy.js";
 import { navigate } from "../kit/router.js";
 import { setPassword } from "../kit/session.js";
 
@@ -8,8 +9,11 @@ import { setPassword } from "../kit/session.js";
  * 设置密码: where a setup link lands (`/setup-password?token=…`, app/service/src/admin/mail.ts SETUP_PATH) — the bootstrap's, a
  * recovery's or a reset's. The token was taken out of the address bar at start (kit/router.js) and lives in memory only. Setting a
  * password ends every session of the operator and voids the old authenticator; the next sign-in binds a new one.
+ *
+ * Which address to sign in with: the service's answer to the link does not say (Better Auth's `{status: true}`), so the page says the
+ * one that received the mail — here, and on the sign-in screen that follows (`onDone`).
  */
-export function SetupPasswordScreen({ token }) {
+export function SetupPasswordScreen({ token, onDone = () => {} }) {
   const api = useApi();
   const [done, setDone] = useState(false);
   const [error, setError] = useState(null);
@@ -19,7 +23,19 @@ export function SetupPasswordScreen({ token }) {
     return <Result status="warning" title="这个链接不完整" subTitle="请重新打开邮件里的链接；链接失效的话，请联系站点所有者重新发送。" />;
   }
   if (done) {
-    return <Result status="success" title="密码已设置" subTitle="请用新密码登录，然后绑定验证器。" extra={<Button type="primary" onClick={() => navigate("/", { replace: true })}>去登录</Button>} />;
+    return (
+      <Result
+        status="success"
+        title="密码已设置"
+        subTitle={
+          <>
+            <div>请用新密码登录，然后绑定验证器。</div>
+            <div>{SETUP_EMAIL_HINT}</div>
+          </>
+        }
+        extra={<Button type="primary" onClick={() => navigate("/", { replace: true })}>去登录</Button>}
+      />
+    );
   }
 
   const onFinish = async ({ password }) => {
@@ -28,6 +44,7 @@ export function SetupPasswordScreen({ token }) {
     try {
       await setPassword(api, { token, newPassword: password });
       setDone(true);
+      onDone();
     } catch (err) {
       setError(err?.line ?? String(err));
     } finally {

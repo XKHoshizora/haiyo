@@ -59,6 +59,12 @@ export const keyTestOutcome = (outcome) => KEY_TEST_OUTCOMES[outcome] ?? outcome
 /** The judgement model has no free call: its test asks one very short question (app/service/src/site-key-test.ts). */
 export const JUDGE_TEST_COST = "测试时真的问了它一个很短的问题，会花一点点费用。";
 
+/**
+ * After a setup link: the sign-in address is not known to the page (the service's answer to the link does not carry it), so the
+ * operator is told which one it is.
+ */
+export const SETUP_EMAIL_HINT = "登录邮箱是收到这封设置邮件的那个地址。";
+
 /** Codes the service answers without a sentence of its own (`error`), and what the operator does next. */
 const LINES = {
   network: "连不上服务器，请检查网络后再试",

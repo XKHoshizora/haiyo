@@ -5,6 +5,8 @@ import { click, renderApp, type } from "./render.jsx";
 
 /** The operator's session states (§2d): signed out → password → code → signed in; enrolment-only → bind an authenticator; a setup link. */
 
+const SETUP_EMAIL_HINT = "登录邮箱是收到这封设置邮件的那个地址。";
+
 const URI = "otpauth://totp/Haiyo%20%E8%BF%90%E8%90%A5%E5%90%8E%E5%8F%B0:owner%40example.test?secret=JBSWY3DPEHPK3PXP&issuer=Haiyo";
 const BACKUP = Array.from({ length: 10 }, (_, i) => `bk${i}-AAAA${i}`);
 
@@ -158,6 +160,30 @@ describe("a setup link", () => {
     click("设置密码");
     expect(await screen.findByText("密码已设置")).toBeTruthy();
     expect(server.to("POST", "/api/admin/auth/reset-password")[0].body).toEqual({ token: "synthetic-token-123", newPassword: "a-new-password-01" });
+  });
+
+  it("says which address to sign in with — the one that received the mail — when the password is set and again on the sign-in screen", async () => {
+    const server = fakeServer({
+      "GET /api/admin/session": () => ({ status: 401, json: { error: "unauthenticated" } }),
+      "POST /api/admin/auth/reset-password": () => ({ json: { status: true } }),
+    });
+    renderApp(server, "/setup-password?token=synthetic-token-123");
+    type("新密码", "a-new-password-01");
+    type("再输入一次", "a-new-password-01");
+    click("设置密码");
+    expect(await screen.findByText("密码已设置")).toBeTruthy();
+    expect(screen.getByText(SETUP_EMAIL_HINT)).toBeTruthy();
+    click("去登录");
+    expect(await screen.findByText("Haiyo 运营后台 · 登录")).toBeTruthy();
+    expect(window.location.pathname).toBe("/");
+    expect(screen.getByText(SETUP_EMAIL_HINT)).toBeTruthy();
+  });
+
+  it("an ordinary sign-in screen does not say it", async () => {
+    const { server } = authServer();
+    renderApp(server);
+    expect(await screen.findByText("Haiyo 运营后台 · 登录")).toBeTruthy();
+    expect(screen.queryByText(SETUP_EMAIL_HINT)).toBeNull();
   });
 
   it("an expired link is refused with what to do next", async () => {

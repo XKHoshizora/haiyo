@@ -1,14 +1,16 @@
 import { useState } from "react";
 import { Alert, Button, Card, Form, Input, Typography } from "antd";
 import { useApi } from "../kit/api.js";
+import { SETUP_EMAIL_HINT } from "../kit/copy.js";
 import { signInPassword, useRefreshSession, useSession, verifyBackupCode, verifyCode } from "../kit/session.js";
 
 /**
  * 登录 (§2d): e-mail and password, then the authenticator's 6-digit code. An operator who has no authenticator yet gets an
  * enrolment-only session from the password alone (the next screen binds one). Lost phone: password + one backup code give an
  * enrolment-only session, and the operator binds a new authenticator (the old one and the other codes stop working then).
+ * Straight after a setup link (`fromSetup`), it says which address the account has: the one that received the mail.
  */
-export function SignInScreen() {
+export function SignInScreen({ fromSetup = false }) {
   const api = useApi();
   const session = useSession();
   const refresh = useRefreshSession();
@@ -50,6 +52,7 @@ export function SignInScreen() {
       <Card title="Haiyo 运营后台 · 登录">
         {step === "password" ? (
           <Form layout="vertical" onFinish={onPassword} disabled={busy} requiredMark={false}>
+            {fromSetup ? <Alert style={{ marginBottom: 16 }} type="info" showIcon title={SETUP_EMAIL_HINT} /> : null}
             <Form.Item label="邮箱" name="email" rules={[{ required: true, message: "请输入邮箱" }]}>
               <Input autoComplete="username" />
             </Form.Item>

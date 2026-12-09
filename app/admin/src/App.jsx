@@ -38,17 +38,19 @@ function Shell({ linkToken }) {
   const session = useOperatorSession();
   // The operator's sign-in address, in memory only: the step-up proof needs it again (the session read does not carry it).
   const [email, setEmail] = useState(null);
+  // A password was just set from a setup link in this tab: the sign-in screen says which address to use (in memory only).
+  const [fromSetup, setFromSetup] = useState(false);
   const data = session.data;
   const context = useMemo(() => ({ ...(data ?? { state: "signedOut" }), permissions: data?.permissions ?? [], email, setEmail }), [data, email]);
 
-  if (path === "/setup-password") return <SetupPasswordScreen token={linkToken} />;
+  if (path === "/setup-password") return <SetupPasswordScreen token={linkToken} onDone={() => setFromSetup(true)} />;
   if (session.isPending) return <Spin fullscreen description="正在打开后台……" />;
   if (session.isError) {
     return <Result status="warning" title={session.error?.line ?? "打不开后台，请稍后再试"} extra={<Button onClick={() => session.refetch()}>重试</Button>} />;
   }
   return (
     <SessionContext.Provider value={context}>
-      {data.state === "signedOut" ? <SignInScreen /> : data.state === "enrolment" ? <EnrolScreen /> : <SignedIn path={path} linkToken={linkToken} />}
+      {data.state === "signedOut" ? <SignInScreen fromSetup={fromSetup} /> : data.state === "enrolment" ? <EnrolScreen /> : <SignedIn path={path} linkToken={linkToken} />}
     </SessionContext.Provider>
   );
 }
