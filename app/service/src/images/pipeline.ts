@@ -299,7 +299,8 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
     return end("refused", { kind: "refused", category: outcome.category }, { refusalClass: outcome.category });
   }
   if (outcome.kind === "failed") {
-    heard("error");
+    // (A picture of ours that could not be made to fit is not the vendor's failure: nothing was sent.)
+    if (outcome.reason !== "bad_input") heard("error");
     return end("failed", { kind: "unavailable" });
   }
   if (outcome.kind === "unknown") {

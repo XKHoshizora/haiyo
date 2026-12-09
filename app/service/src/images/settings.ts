@@ -54,5 +54,19 @@ export function quoteOf(images: ImagesConfig): Quote | null {
   return { pointsMicro: BigInt(images.model.pointsMicro!), costMicroUsd: BigInt(images.model.costMicroUsd!), model: images.model.id, priceVersion: images.model.priceVersion };
 }
 
+/** Where each engine that takes pictures is called when `IMAGES.edit` names no address, and its model when it names none. */
+export const EDIT_DEFAULTS = {
+  gemini: { baseUrl: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-nano-banana-3" },
+  openai: { baseUrl: "https://api.openai.com/v1", model: null },
+} as const;
+
+/** The engine that takes pictures as `images` sets it (design 2026-12-09), or null while it is off: no engine named, or no key variable. */
+export function editOf(images: ImagesConfig): { engine: "gemini" | "openai"; baseUrl: string; apiKeyEnv: string; model: string } | null {
+  const { engine, baseUrl, apiKeyEnv, model } = images.edit;
+  if (engine === null || apiKeyEnv === null) return null;
+  // (OpenAI's own default is the site's image model: the same model, called directly.)
+  return { engine, baseUrl: baseUrl ?? EDIT_DEFAULTS[engine].baseUrl, apiKeyEnv, model: model ?? EDIT_DEFAULTS[engine].model ?? images.model.model };
+}
+
 /** `Config` as these helpers read it. */
 export type ImagesOf = Pick<Config, "images">;

@@ -1,3 +1,5 @@
+import { fitInput, InputUnusable } from "./fit.ts";
+
 /**
  * The image engine (pictures in chat, design 2026-12-07 §2, §5): one interface, `generate`, behind which the site's ONE image model
  * is called — OpenAI's Image API (`POST {baseUrl}/images/generations`), a model that answers with image DATA (base64), priced by the
@@ -14,6 +16,10 @@
  *            was made (and billed) is not known, and it is never asked again.
  * Logged: one line a call — the model's id, the outcome class, a reason, the status, the time, the vendor's token counts and the size
  * of the picture. NEVER the prompt, the vendor's revised prompt, its error text, the key or any byte of the picture.
+ *
+ * With pictures (design 2026-12-09, docs/design/2026-12-09-pictures-see-pictures.md): `generate` may be handed `inputs`, and each
+ * adapter builds its own request of them — this one on OpenAI's edit route (`POST {baseUrl}/images/edits`, `image[]`), the Gemini one
+ * in gemini.ts. The site's engine for them is a second instance (`IMAGES.edit`), so drawing from words is the request it always was.
  */
 
 /** The most bytes a decoded picture may have (design §8): 20 MB. */
@@ -23,7 +29,8 @@ export type ImageOutcome =
   /** `usage`: the vendor's token counts, each only when it gave it (absent when it gave none). */
   | { kind: "made"; bytes: Buffer; usage?: { inputTokens?: number; outputTokens?: number; totalTokens?: number } }
   | { kind: "refused"; category: string }
-  | { kind: "failed"; reason: "account" | "busy" | "status" | "bad_json" | "no_image" | "too_large"; http?: number }
+  /** `bad_input`: a picture handed in could not be made to fit what the engine accepts — nothing was sent. */
+  | { kind: "failed"; reason: "account" | "busy" | "status" | "bad_json" | "no_image" | "too_large" | "bad_input"; http?: number }
   | { kind: "unknown"; reason: "timeout" | "aborted" | "network" };
 
 /** One picture handed to an engine with the prompt (design 2026-12-09, docs/design/2026-12-09-pictures-see-pictures.md): its bytes and its type. */
@@ -68,13 +75,21 @@ export interface OpenAiImagesOptions {
   fetch?: typeof globalThis.fetch;
   /** The decoded limit (default `DECODED_MAX_BYTES`). Tests lower it. */
   maxDecodedBytes?: number;
+  /** The most bytes one picture sent may have (default `OPENAI_INPUT_MAX_BYTES`). Tests lower it. */
+  maxInputBytes?: number;
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const count = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
+/** The most one picture sent to the edit route may be, as OpenAI documents it for its image models: 50 MB. */
+export const OPENAI_INPUT_MAX_BYTES = 50 * 1024 * 1024;
+/** The picture types the edit route documents. */
+const OPENAI_INPUT_MIMES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/webp"]);
+const EXTENSION: Readonly<Record<string, string>> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
+
+export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+export const count = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
 
 /** One of the vendor's moderation categories as kept: lower case, its letters, digits and `/ _ -` only, at most 30 characters; else dropped. */
-const cleanCategory = (v: unknown): string | null => {
+export const cleanCategory = (v: unknown): string | null => {
   if (typeof v !== "string") return null;
   const c = v.trim().toLowerCase();
   return /^[a-z0-9][a-z0-9/_-]{0,29}$/.test(c) ? c : null;
@@ -116,7 +131,7 @@ export function refusalWords(category: string | null): string {
 }
 
 /** `res`'s body as text, or null once more than `max` bytes have come (the rest is not read). */
-async function cappedText(res: Response, max: number): Promise<string | null> {
+export async function cappedText(res: Response, max: number): Promise<string | null> {
   if (!res.body) return "";
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -135,7 +150,7 @@ async function cappedText(res: Response, max: number): Promise<string | null> {
 }
 
 /** Strict base64 (the standard alphabet, padded or not): what a vendor's `b64_json` is. */
-const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+export const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /**
  * The adapter for OpenAI's Image API. The request, as documented for its image models:
@@ -147,6 +162,12 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
  * The answer, as that probe saw it: `{"created", "data": [{"b64_json": "…"}], "usage": {"input_tokens", "output_tokens",
  * "input_tokens_details"}}` (`total_tokens` is read when given); an error:
  * `{"error": {"code", "message", "moderation_details": {"categories": […]}}}` with an error status.
+ *
+ * With pictures (`inputs`), as documented for the same models' edit route — the answer is read the same:
+ *   POST {baseUrl}/images/edits     authorization: Bearer {key} · multipart/form-data
+ *   model, prompt, size, quality, n=1 (+ safety_identifier only when configured), and `image[]` once per picture, in the order handed
+ * The prompt goes exactly as written; a picture larger than the route documents for one (`OPENAI_INPUT_MAX_BYTES`) is scaled down to
+ * it first (fit.ts).
  */
 export function openaiImages(o: OpenAiImagesOptions): ImageEngine {
   const fetch = o.fetch ?? globalThis.fetch;
@@ -155,18 +176,38 @@ export function openaiImages(o: OpenAiImagesOptions): ImageEngine {
   const maxDecoded = o.maxDecodedBytes ?? DECODED_MAX_BYTES;
   // Base64 is 4 characters for 3 bytes; and room for the JSON around it (the revised prompt, the usage).
   const maxBody = Math.ceil((maxDecoded * 4) / 3) + 16_384;
+  const editUrl = `${o.baseUrl.replace(/\/+$/, "")}/images/edits`;
+  const maxInput = o.maxInputBytes ?? OPENAI_INPUT_MAX_BYTES;
+  const withPictures = async (prompt: string, inputs: readonly ImageInput[], safetyId: string): Promise<FormData> => {
+    const form = new FormData();
+    form.append("model", o.model);
+    form.append("prompt", prompt);
+    form.append("size", o.size);
+    form.append("quality", o.quality);
+    form.append("n", "1");
+    if (o.safetyIdentifier === true) form.append("safety_identifier", safetyId);
+    for (const [i, input] of inputs.entries()) {
+      const p = await fitInput(input, { maxBytes: maxInput, mimes: OPENAI_INPUT_MIMES });
+      form.append("image[]", new Blob([new Uint8Array(p.bytes)], { type: p.mime }), `image-${i + 1}.${EXTENSION[p.mime] ?? "png"}`);
+    }
+    return form;
+  };
   return {
     model: id,
-    async generate(prompt, { signal, timeoutMs, safetyId }) {
+    async generate(prompt, { signal, timeoutMs, safetyId, inputs = [] }) {
       const started = performance.now();
       const timeout = AbortSignal.timeout(timeoutMs);
       let out: ImageOutcome;
       let http: number | undefined;
       try {
-        const res = await fetch(url, {
+        const res = await fetch(inputs.length > 0 ? editUrl : url, {
           method: "POST",
-          headers: { "content-type": "application/json", authorization: `Bearer ${o.apiKey}` },
-          body: JSON.stringify({ model: o.model, prompt, size: o.size, quality: o.quality, n: 1, ...(o.safetyIdentifier === true ? { safety_identifier: safetyId } : {}) }),
+          ...(inputs.length > 0
+            ? { headers: { authorization: `Bearer ${o.apiKey}` }, body: await withPictures(prompt, inputs, safetyId) }
+            : {
+                headers: { "content-type": "application/json", authorization: `Bearer ${o.apiKey}` },
+                body: JSON.stringify({ model: o.model, prompt, size: o.size, quality: o.quality, n: 1, ...(o.safetyIdentifier === true ? { safety_identifier: safetyId } : {}) }),
+              }),
           signal: AbortSignal.any([signal, timeout]),
           redirect: "error",
         });
@@ -188,25 +229,36 @@ export function openaiImages(o: OpenAiImagesOptions): ImageEngine {
           if (text === null) out = { kind: "failed", reason: "too_large" };
           else out = read(text, maxDecoded);
         }
-      } catch {
-        out = timeout.aborted && !signal.aborted ? { kind: "unknown", reason: "timeout" } : signal.aborted ? { kind: "unknown", reason: "aborted" } : { kind: "unknown", reason: "network" };
+      } catch (err) {
+        out = thrownOutcome(err, timeout, signal);
       }
-      const ms = Math.round(performance.now() - started);
-      const details = {
-        metric: "image_request",
-        model: id,
-        outcome: out.kind,
-        ...("reason" in out ? { reason: out.reason } : {}),
-        ...(http === undefined ? {} : { http }),
-        ms,
-        ...(out.kind === "made" ? { bytes: out.bytes.length, ...(out.usage ?? {}) } : {}),
-      };
-      // The site's key or account refused is the operator's to mend: said at warn.
-      if (out.kind === "failed" && out.reason === "account") o.log.warn(details, "pictures: the vendor refused the site's key or account (check the key, the credits and the spending limit)");
-      else o.log.info(details, "pictures: the vendor was asked for one picture");
+      said(o.log, id, out, { http, ms: Math.round(performance.now() - started), inputs: inputs.length });
       return out;
     },
   };
+}
+
+/** How a request that threw ended: a picture that could not be made to fit (nothing left), else the time limit, the reply's own abort, or the network. */
+export function thrownOutcome(err: unknown, timeout: AbortSignal, signal: AbortSignal): ImageOutcome {
+  if (err instanceof InputUnusable) return { kind: "failed", reason: "bad_input" };
+  return timeout.aborted && !signal.aborted ? { kind: "unknown", reason: "timeout" } : signal.aborted ? { kind: "unknown", reason: "aborted" } : { kind: "unknown", reason: "network" };
+}
+
+/** The one line of a call: the model's id, the outcome class, counts and the time — never a prompt, an error text or a byte. */
+export function said(log: ImageEngineLog, model: string, out: ImageOutcome, o: { http: number | undefined; ms: number; inputs: number }): void {
+  const details = {
+    metric: "image_request",
+    model,
+    outcome: out.kind,
+    ...("reason" in out ? { reason: out.reason } : {}),
+    ...(o.http === undefined ? {} : { http: o.http }),
+    ms: o.ms,
+    ...(o.inputs > 0 ? { inputs: o.inputs } : {}),
+    ...(out.kind === "made" ? { bytes: out.bytes.length, ...(out.usage ?? {}) } : {}),
+  };
+  // The site's key or account refused is the operator's to mend: said at warn.
+  if (out.kind === "failed" && out.reason === "account") log.warn(details, "pictures: the vendor refused the site's key or account (check the key, the credits and the spending limit)");
+  else log.info(details, "pictures: the vendor was asked for one picture");
 }
 
 /** A 200's body: the first picture's bytes and the usage, or why there is none. */
