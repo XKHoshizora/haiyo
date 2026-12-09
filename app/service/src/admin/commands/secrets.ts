@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { clearSiteKey, siteKeyUses, SITE_KEY_SLOT, storeSiteKey, variableSiteKey } from "../../site-keys.ts";
+import { clearSiteKey, isSiteKeySlot, siteKeyUses, storeSiteKey, variableSiteKey } from "../../site-keys.ts";
 import { REASON_CATEGORIES } from "../audit.ts";
 import { CommandRefused, type Command, type CommandContext } from "../registry.ts";
 
 /**
  * 外部服务 (docs/design/2026-12-09-admin-external-services.md, with its revisions 2 and 3): the site's keys for outside services, kept
- * in the back office — each for ONE use (a slot: `chat_models:<n>`, `judge:<n>`, `image`, `image_edit`, `web_search`; src/site-keys.ts),
- * never for a variable's name. Three commands, the owner's alone (`site.secrets`), all on the dispatcher's transaction:
+ * in the back office — each for ONE use (a slot, by its stable id: `chat_models:<variable>`, `judge:<host>`, `image`, `image_edit`,
+ * `web_search`; src/site-key-slots.ts). Three commands, the owner's alone (`site.secrets`), all on the dispatcher's transaction:
  * - `secret.set {slot, value}` stores the key of that use (`site_secrets`, sealed for the slot);
  * - `secret.clear {slot}` removes the stored one — the deployment variable that use's configuration names, if set, is used again at once;
  * - `secret.test {slot}` makes one cheap call for that use with the key as it would be called now and says works / refused /
@@ -18,11 +18,12 @@ import { CommandRefused, type Command, type CommandContext } from "../registry.t
  * covers it (`digest`: the operation's and the proof's hash the slot alone) — so the same operation id with the same slot is the same
  * operation whatever was typed, and its stored receipt is what a retry gets.
  *
- * The slots accepted are exactly those the running configuration has: nothing free-form, and no variable is named by a request.
+ * The slots accepted are exactly those the running configuration has: nothing free-form — an id is the page's to send back as it
+ * was listed, opaque to it.
  */
 
 /** A use's slot, by its shape; whether the configuration has it is `mustBeAllowed`'s. */
-const slot = z.string().regex(SITE_KEY_SLOT);
+const slot = z.string().refine(isSiteKeySlot);
 /** A key as a person's own is taken (providers/routes.ts): printable ASCII without spaces, 8 to 1000 characters, the white space around it dropped. */
 const value = z
   .string()

@@ -1,7 +1,7 @@
 import type { Config } from "../config.ts";
 import { guardedFetch, GuardGaveUp } from "../providers/guard.ts";
 import { keyRefused } from "../providers/probe.ts";
-import { judgeSlot, variableSiteKey, type SiteKeys } from "../site-keys.ts";
+import { judgeSlots, variableSiteKey, type SiteKeys } from "../site-keys.ts";
 import { createSlots } from "../slots.ts";
 
 /**
@@ -114,14 +114,16 @@ function parse(text: string, questions: readonly Question[]): Map<string, Answer
 export function createJudge(
   config: NonNullable<Config["judge"]>,
   /**
-   * `keys`: the site's key lookup (src/site-keys.ts), which the app gives: each channel has its own use — the slot of its place in
-   * `config.channels` (`judge:1`, `judge:2`) —, whose key is the back office's for that slot, else the channel's deployment variable.
+   * `keys`: the site's key lookup (src/site-keys.ts), which the app gives: each channel has its own use — the slot of its address's
+   * host (`judgeSlots`: stable when the channels swap places) —, whose key is the back office's for that slot, else the channel's
+   * deployment variable.
    * Without it a channel's key is the variable of its name in `env` (default the process's), never one of the service's own secrets.
    */
   opts: { allowInsecureLocal?: boolean; env?: NodeJS.ProcessEnv; keys?: Pick<SiteKeys, "siteKey"> } = {},
 ): Judge {
+  const slots = judgeSlots(config.channels);
   const keyOf = (channel: { url: string; apiKeyEnv: string }): string | null =>
-    opts.keys ? opts.keys.siteKey(judgeSlot(config.channels.indexOf(channel))) : variableSiteKey(channel.apiKeyEnv, opts.env ?? process.env);
+    opts.keys ? opts.keys.siteKey(slots[config.channels.indexOf(channel)] ?? "") : variableSiteKey(channel.apiKeyEnv, opts.env ?? process.env);
   const fetch = guardedFetch({
     maxResponseBytes: MAX_RESPONSE_BYTES,
     timeoutMs: config.timeoutMs,

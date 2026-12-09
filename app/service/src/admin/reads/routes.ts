@@ -113,7 +113,7 @@ export function registerReadRoutes(app: FastifyInstance, op: OperatorAuth, surfa
   // — its slot, what it is for and which of that purpose's it is, where its key comes from now (the back office, the deployment
   // variable, nowhere, or a stored value that cannot be opened), the last four characters and the time of a stored one, and — while
   // its key is a deployment variable's — the other slots that now read that same variable (`sharedWith`: an explanation; a key stored
-  // on this use ends it). NEVER a key, and no variable's name. `site.secrets` (the owner's); the table is read again first, so the
+  // on this use ends it). NEVER a key, and no field for a variable's name (an id is opaque to the page). `site.secrets` (the owner's); the table is read again first, so the
   // page shows what is stored now; no audit row (settings, nothing of a person).
   typed.get(
     "/api/admin/secrets",

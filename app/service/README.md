@@ -420,7 +420,7 @@ disable, no session read; `trustDevice`, `rememberMe` and `callbackURL` are drop
 | `GET /api/admin/me` | A full session only (else 403 `enrolment_required`): `{operatorId, name, role, permissions}` (the role's preset, `src/admin/permissions.ts`) |
 | `POST /api/admin/commands/:name` | The dispatcher (below): `{operationId, input, reasonCategory, caseRef?}` → `{receipt, replayed, once?}` or `{error, message?, …}` |
 | `GET /api/admin/reconciliation` | `audit.read`: the reconciliation now (below), as a read (below) |
-| `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no variable's name |
+| `GET /api/admin/secrets` | `site.secrets`: one row per use the configuration makes of an outside key (Outside services, below) → `{secrets: [{slot, purpose, ordinal, source, last4, updatedAt, sharedWith}]}`; never a key, no field for a variable's name |
 | `GET /api/admin/people` `?email=` \| `?handle=` \| `?id=` | `people.read`: an exact lookup by exactly one of them (a person, never an Agent) → `{people: [{id, handle}]}`; audited with its count only |
 | `GET /api/admin/people/:id` | `people.read`: the person page's summary (below); opening it is audited with the person's id |
 | `GET /api/admin/people/:id/ledger` `?before&limit` | `people.read`: 点数流水, newest first, by pages (`limit` 50, at most 100) → `{rows, next}` |
@@ -577,9 +577,13 @@ operator's confirmed personal-account link, and takes `{principalId, …}` of a 
 `src/site-keys.ts`, `src/admin/commands/secrets.ts`, `src/site-key-test.ts`). The keys the site calls outside services with
 — the chat models' gateway, the judgement model, the picture engine, the engine that takes pictures, web search — may be
 kept in the back office instead of deployment variables. A stored key belongs to ONE use, a **slot**, never to a
-variable's name: `chat_models:<n>` (one per distinct key variable the site models name, in the configuration's order;
-models naming one variable share the slot), `judge:<n>` (the judgement model's channels in order: `judge:1` the main one,
-`judge:2` the spare), `image`, `image_edit`, `web_search`. One lookup serves every reader: the value stored for its slot
+variable's name alone. A slot's id is stable — it says what the use is wired to, not where it stands in the configuration,
+so reordering `SITE_MODELS` or swapping the judgement channels leaves every stored key with its service
+(`src/site-key-slots.ts`): `chat_models:<the key variable's name>` (one per distinct key variable the site models name;
+models naming one variable share the slot), `judge:<the channel address's host, lower-case>` (a later channel on a host an
+earlier one has is `judge:<host>:2`, `:3` in order — only such channels swap ids when they swap places), `image`,
+`image_edit`, `web_search`. An id is at most 64 characters, so a model's key variable may have at most 52 and a channel's
+host must be a name or IPv4 address of at most 55 (start-up refuses others). One lookup serves every reader: the value stored for its slot
 (table `site_secrets`, migration 122, whose `name` holds the slot; sealed under `PROVIDER_KEY_SECRET` with a derivation of
 its own and the slot bound in), else the deployment variable its configuration names (`apiKeyEnv`). So with nothing stored
 several uses may read one variable; a key stored on one of them changes that use alone. It is read at each call, so a
@@ -591,11 +595,11 @@ own secrets (`DATABASE_URL`, the two login secrets, `PROVIDER_KEY_SECRET`, the f
 read as a key, and start-up refuses every `apiKeyEnv` that names one (the picture engines' included). Mail and push keys
 stay deployment variables.
 - `GET /api/admin/secrets` (`site.secrets`): one row per slot — `slot`, `purpose` `chat_models` | `judge` | `image` |
-  `image_edit` | `web_search` (web search only while `TOOLS.web.enabled`), `ordinal` (which of that purpose's, from 1),
+  `image_edit` | `web_search` (web search only while `TOOLS.web.enabled`), `ordinal` (which of that purpose's by its place in the configuration, from 1: for labels — the id does not follow it),
   `source` `table` | `variable` | `none` | `unreadable`, of a stored key its `last4` (only for a key of 12 characters or
   more) and `updatedAt` (a deployment variable shows neither), and `sharedWith`: the other slots whose key now comes from
   the same deployment variable, while this one's does (`source: "variable"`; empty otherwise). Never a key, and no
-  variable's name.
+  field for a variable's name (a slot id is opaque to the page: a chat-model one happens to contain its variable's).
 - `secret.set` `{slot, value}` (`site.secrets`, `site-key`: a proof for exactly it): `value` 8–1000 printable characters,
   the white space around it dropped. The receipt's `result`: `{slot, source: "table", last4, updatedAt}`; audit field
   `{slot}`. The value is in the request alone: not in the receipt, the audit row, a log line or an error, and in no stored
@@ -949,7 +953,7 @@ undone before 120.
 
 **Migration 122 (the site's keys for outside services: `122_site_secrets.sql`).** It creates
 `site_secrets (name, sealed, last4, updated_at, audit_id)` — a key the owner put in the back office (外部服务) for one use: `name`
-holds that use's slot (`chat_models:1`, `judge:2`, `image`; the design's revision 3 — the column and its 64-character check are as
+holds that use's slot (`chat_models:SITE_MODEL_KEY`, `judge:judge.example.com`, `image`; the design's revision 3 — the column and its 64-character check are as
 they were), encrypted under `PROVIDER_KEY_SECRET` with a derivation of its own and the row's
 name bound in (`docs/design/2026-12-09-admin-external-services.md`) (`tests/migration-122-site-secrets.test.ts`). A use with no
 row reads the deployment variable its configuration names, as before, so an empty table changes nothing: it needs no stop. Its Down

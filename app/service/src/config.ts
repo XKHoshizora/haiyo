@@ -3,6 +3,7 @@ import { isIP } from "node:net";
 import path from "node:path";
 import { z } from "zod";
 import { normaliseBaseUrl } from "./providers/guard.ts";
+import { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
 
 /** Which X-Forwarded-For hops Fastify trusts: none, or those that come from these addresses / ranges. */
 export type TrustProxy = false | string[];
@@ -90,8 +91,9 @@ export interface SiteModel {
 }
 
 /**
- * What names an upstream's key (`apiKeyEnv`): the environment variable holding it, and the name it is kept under in the back office
- * (src/site-keys.ts; `site_secrets.name`). At most 64 characters: what that table and an audit row's token hold.
+ * What names an upstream's key (`apiKeyEnv`): the environment variable holding it. At most 64 characters. (A site model's is also
+ * part of the id its key is kept under in the back office — `chat_models:<it>`, src/site-key-slots.ts — and so shorter still: checked
+ * in `loadConfig`.)
  */
 const keyVariable = z
   .string()
@@ -1818,6 +1820,15 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     }
   }
   for (const m of e.SITE_MODELS) checkKeyVariable(`SITE_MODELS: model "${m.id}"`, m.apiKeyEnv, new URL(m.baseUrl).hostname);
+  // A chat-model key is kept in the back office under `chat_models:<its variable's name>` (src/site-key-slots.ts), which must fit the
+  // table's 64 characters and an audit row's token: a name that would not is refused here, by its length — never repeated.
+  for (const m of e.SITE_MODELS) {
+    if (!isSiteKeySlot(chatModelSlot(m.apiKeyEnv))) {
+      throw new Error(
+        `Invalid configuration: SITE_MODELS: model "${m.id}" has an apiKeyEnv of ${m.apiKeyEnv.length} characters; a model's key variable may have at most ${SITE_KEY_SLOT_MAX - chatModelSlot("").length} (its key is kept in the back office under that name)`,
+      );
+    }
+  }
   // The picture engines' key names, by the same rule (revision 2 §4: they could name any variable — one of the service's own secrets
   // would have been sent to the picture vendor as its key). With no address named — none yet, or the vendor's own for the engine that
   // takes pictures (images/settings.ts `EDIT_DEFAULTS`: never a web search engine's host) — a web search engine's key is refused too.
@@ -1833,6 +1844,15 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       throw new Error("Invalid configuration: JUDGE: a channel has a url that is not an https URL (no credentials, query or fragment)");
     }
     checkKeyVariable("JUDGE: a channel", channel.apiKeyEnv, new URL(channel.url).hostname);
+  }
+  // A channel's key is kept in the back office under `judge:<its host>` (src/site-key-slots.ts), which must fit the table's 64
+  // characters and an audit row's token (letters, digits, `.`, `-`, `_`: a bracketed IPv6 address does not).
+  for (const [i, slot] of judgeSlots(e.JUDGE?.channels ?? []).entries()) {
+    if (!isSiteKeySlot(slot)) {
+      throw new Error(
+        `Invalid configuration: JUDGE: channel ${i + 1} has a host its key cannot be kept under in the back office: a host name of letters, digits, ".", "-" and "_", at most ${SITE_KEY_SLOT_MAX - "judge:".length - 3} characters (no IPv6 address)`,
+      );
+    }
   }
   // The writer a site names must be a site model that sees images (strict, as every setting: an operator who named one must not believe
   // descriptions are written when none could be).

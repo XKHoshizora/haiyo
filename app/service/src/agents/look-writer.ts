@@ -55,7 +55,7 @@ export function lookWriterModel(config: Pick<Config, "siteModels" | "look">): Si
 /** Whether a description can be written now: a writer model that has a key (src/site-keys.ts `siteKey`, read now, as a call reads it). */
 export function lookWriterReady(config: Pick<Config, "siteModels" | "look"> & WithSiteKeys): boolean {
   const m = lookWriterModel(config);
-  return m !== null && siteKey(config, chatModelSlot(config.siteModels, m.apiKeyEnv)) !== null;
+  return m !== null && siteKey(config, chatModelSlot(m.apiKeyEnv)) !== null;
 }
 
 /**

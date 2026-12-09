@@ -53,7 +53,7 @@ export interface Resolved {
 function siteCallable(config: Pick<Config, "siteModels"> & WithSiteKeys, id: string): { site: SiteModel; apiKey: string } | null {
   const site = config.siteModels.find((m) => m.id === id);
   // (Its key's use: the slot of ITS variable — models that name one variable share the slot, and so the key.)
-  const apiKey = site ? siteKey(config, chatModelSlot(config.siteModels, site.apiKeyEnv)) : null;
+  const apiKey = site ? siteKey(config, chatModelSlot(site.apiKeyEnv)) : null;
   return site && apiKey !== null ? { site, apiKey } : null;
 }
 

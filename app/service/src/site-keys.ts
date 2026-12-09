@@ -2,14 +2,18 @@ import { SERVICE_SECRET_VARIABLES, type Config } from "./config.ts";
 import type { Queryable } from "./db.ts";
 import { editOf } from "./images/settings.ts";
 import { openSiteKey, sealSiteKey } from "./providers/crypto.ts";
+import { chatModelSlot, judgeSlots } from "./site-key-slots.ts";
+
+export { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
 
 /**
  * The site's keys for outside services (docs/design/2026-12-09-admin-external-services.md, with its revisions 2 and 3): the chat models'
  * gateway, the judgement model, the picture engines, web search.
  *
  * A key belongs to a USE — a SLOT (revision 3) —, not to a variable's name: each chat-model key the configuration names
- * (`chat_models:<n>`, one per distinct variable, in the configuration's order), each of the judgement model's channels (`judge:<n>`,
- * in order), `image`, `image_edit`, `web_search`. ONE lookup, `siteKey(config, slot)`, for every place that needs such a key: the value
+ * (`chat_models:<its variable>`, one per distinct variable), each of the judgement model's channels (`judge:<its host>`), `image`,
+ * `image_edit`, `web_search`. A slot's id is stable — it does not depend on where the use stands in the configuration
+ * (src/site-key-slots.ts). ONE lookup, `siteKey(config, slot)`, for every place that needs such a key: the value
  * the owner put in the back office for THAT use (table `site_secrets`, migration 122; its `name` holds the slot) when there is one, else
  * the deployment variable the configuration names for it (`apiKeyEnv`) — so a key set the old way keeps working, an empty table changes
  * nothing, and uses that read one variable share it only until one of them is given a key of its own.
@@ -33,8 +37,9 @@ export const SITE_KEY_PURPOSES = ["chat_models", "judge", "image", "image_edit",
 export type SiteKeyPurpose = (typeof SITE_KEY_PURPOSES)[number];
 
 /**
- * One use the configuration makes of an outside key: its slot (what a stored key is kept under), what it is for, which of that
- * purpose's it is (from 1; 1 for the purposes that have one), and the deployment variable it falls back to.
+ * One use the configuration makes of an outside key: its slot (what a stored key is kept under: a stable id), what it is for, which of
+ * that purpose's it is by its place in the configuration (from 1; 1 for the purposes that have one — for the page's labels only: the
+ * slot does not follow it), and the deployment variable it falls back to.
  */
 export interface SiteKeyUse {
   slot: string;
@@ -43,8 +48,6 @@ export interface SiteKeyUse {
   variable: string;
 }
 
-/** What a slot id looks like (the commands' input): never free text, and well inside the table's 64 characters and an audit row's token. */
-export const SITE_KEY_SLOT = /^(?:(?:chat_models|judge):[1-9][0-9]{0,2}|image|image_edit|web_search)$/;
 /** A key shows its last four characters only when it has at least this many (revision 2 §5: four of a short key say too much of it). */
 export const LAST4_MIN_LENGTH = 12;
 /** How old the hold may grow before a lookup has it read again, in the background. */
@@ -54,13 +57,6 @@ export const HOLD_MS = 30_000;
 export const isServiceSecret = (name: string): boolean => (SERVICE_SECRET_VARIABLES as readonly string[]).includes(name.toUpperCase());
 
 type KeyConfig = Pick<Config, "siteModels" | "judge" | "images" | "tools">;
-
-/** The slot of a site model's key: its variable's place among the distinct variables the models name, in the configuration's order. */
-export function chatModelSlot(siteModels: ReadonlyArray<{ apiKeyEnv: string }>, apiKeyEnv: string): string {
-  return `chat_models:${[...new Set(siteModels.map((m) => m.apiKeyEnv))].indexOf(apiKeyEnv) + 1}`;
-}
-/** The slot of the judgement model's channel at `index` (from 0) of its configuration: `judge:1` the main one, `judge:2` the spare. */
-export const judgeSlot = (index: number): string => `judge:${index + 1}`;
 
 /**
  * Every use the configuration makes of an outside key, in the page's order: the site models' (one per distinct variable, however many
@@ -75,9 +71,11 @@ export function siteKeyUses(config: Partial<KeyConfig>): SiteKeyUse[] {
     if (variable != null) uses.push({ slot: purpose, purpose, ordinal: 1, variable });
   };
   for (const [i, variable] of [...new Set((config.siteModels ?? []).map((m) => m.apiKeyEnv))].entries()) {
-    uses.push({ slot: `chat_models:${i + 1}`, purpose: "chat_models", ordinal: i + 1, variable });
+    uses.push({ slot: chatModelSlot(variable), purpose: "chat_models", ordinal: i + 1, variable });
   }
-  for (const [i, channel] of (config.judge?.channels ?? []).entries()) uses.push({ slot: judgeSlot(i), purpose: "judge", ordinal: i + 1, variable: channel.apiKeyEnv });
+  const channels = config.judge?.channels ?? [];
+  const slots = judgeSlots(channels);
+  for (const [i, channel] of channels.entries()) uses.push({ slot: slots[i]!, purpose: "judge", ordinal: i + 1, variable: channel.apiKeyEnv });
   if (config.images) {
     one("image", config.images.model.apiKeyEnv);
     one("image_edit", editOf(config.images)?.apiKeyEnv);
