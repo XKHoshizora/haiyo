@@ -4,6 +4,7 @@ import type { Queryable, Tx } from "../db.ts";
 import type { Built } from "../errands/basis.ts";
 import type { StoredMessage } from "../messages/model.ts";
 import { ownerActive } from "../principals/active.ts";
+import { remarkColumn, remarkOf, remarksThere } from "../principals/remarks.ts";
 import { handleOf, type PublicPrincipal } from "../principals/store.ts";
 import { endUnreachable } from "../errands/person-reach.ts";
 import { endGrants, withPersonEndings } from "./agent-contacts.ts";
@@ -218,10 +219,10 @@ export interface SocialView {
   blockedBy: PublicPrincipal[];
 }
 
-type PRow = { id: string; handle: string; display_name: string; avatar_version: number };
+type PRow = { id: string; handle: string; display_name: string; avatar_version: number; remark?: string | null };
 type RRow = PRow & { rid: string; created_at: Date; expires_at: Date };
 
-const pub = (r: PRow): PublicPrincipal => ({ id: r.id, handle: r.handle, displayName: r.display_name, avatarVersion: r.avatar_version });
+const pub = (r: PRow): PublicPrincipal => ({ id: r.id, handle: r.handle, displayName: r.display_name, avatarVersion: r.avatar_version, ...remarkOf(r) });
 const entry = (r: RRow): RequestEntry => ({
   id: r.rid,
   principal: pub(r),
@@ -229,17 +230,21 @@ const entry = (r: RRow): RequestEntry => ({
   expiresAt: r.expires_at.toISOString(),
 });
 
-/** The caller's own friends, live pending requests, and block lists; nothing about anyone else's. */
+/**
+ * The caller's own friends, live pending requests, and block lists; nothing about anyone else's. Everyone in them with the caller's own
+ * 备注名 for them (`remark`, principals/remarks.ts), when they gave one.
+ */
 export async function socialView(db: Queryable, me: string): Promise<SocialView> {
+  const remark = remarkColumn(await remarksThere(db), "p", "$1::uuid");
   const friends = await db.query<PRow>(
-    `select p.id, p.handle::text as handle, p.display_name, p.avatar_version
+    `select p.id, p.handle::text as handle, p.display_name, p.avatar_version${remark}
        from friendships f join principals p on p.id = case when f.a_id = $1 then f.b_id else f.a_id end
       where f.a_id = $1 or f.b_id = $1 order by p.handle`,
     [me],
   );
   const requests = (mine: "r.to_id" | "r.from_id", theirs: "r.from_id" | "r.to_id") =>
     db.query<RRow>(
-      `select r.id as rid, r.created_at, r.expires_at, p.id, p.handle::text as handle, p.display_name, p.avatar_version
+      `select r.id as rid, r.created_at, r.expires_at, p.id, p.handle::text as handle, p.display_name, p.avatar_version${remark}
          from friend_requests r join principals p on p.id = ${theirs}
         where ${mine} = $1 and r.status = 'pending' and r.expires_at >= now()
         order by r.created_at desc`,
@@ -249,12 +254,12 @@ export async function socialView(db: Queryable, me: string): Promise<SocialView>
   const outgoing = await requests("r.from_id", "r.to_id");
   // A deleted Agent is left out: its handle is free to name another Agent (048), and a row under it would point at the wrong one.
   const blocked = await db.query<PRow & { kind: "human" | "agent" }>(
-    `select p.id, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.kind from blocks b join principals p on p.id = b.blocked_id
+    `select p.id, ${handleOf("p")} as handle, p.display_name, p.avatar_version, p.kind${remark} from blocks b join principals p on p.id = b.blocked_id
       where b.blocker_id = $1 and not exists (select 1 from agents ag where ag.principal_id = p.id and ag.deleted_at is not null) order by p.handle`,
     [me],
   );
   const blockedBy = await db.query<PRow>(
-    `select p.id, p.handle::text as handle, p.display_name, p.avatar_version from blocks b join principals p on p.id = b.blocker_id
+    `select p.id, p.handle::text as handle, p.display_name, p.avatar_version${remark} from blocks b join principals p on p.id = b.blocker_id
       where b.blocked_id = $1 order by p.handle`,
     [me],
   );

@@ -5,7 +5,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { useStore } from "../data/store.jsx";
 import { commonErrorText, friendErrorText, socialErrorText } from "../data/errorTexts.js";
 import { searchedEntries } from "../data/model.js";
-import { isMyAgent, lookRevisionFor, nameOf } from "../state/selectors.js";
+import { isMyAgent, lookRevisionFor, nameOf, shownNameOf } from "../state/selectors.js";
 import { blockBetween, disclosureText, myOwnAgentRows, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Reason, Tag } from "../ui/primitives.jsx";
 import { EXTERNAL_COPY, externalOf } from "../data/viewmodel.js";
@@ -14,6 +14,8 @@ import { openAgentChat } from "./AgentForm.jsx";
 import { FriendOffer } from "./AgentFriends.jsx";
 import { daysLeft } from "./untilText.js";
 import { AgentLook } from "./LookPicture.jsx";
+import { RealNameLine, RemarkRow, useSavedProfile } from "./RemarkRow.jsx";
+import { remarkOf } from "../data/remarks.js";
 
 /**
  * An Agent's `external` as a card shows it (data/viewmodel.js `externalView`): the card answer's own (`external {product}`, its public
@@ -21,13 +23,19 @@ import { AgentLook } from "./LookPicture.jsx";
  */
 const externalOfCard = (state, agent) => externalOf(state, agent.id, agent.external);
 
+/**
+ * An Agent's owner as I am shown them: my 备注名 for them (as the page holds them), else their own name as the card answer says it — the
+ * freshest word (a rename since the page last heard of them shows) —, else as the page holds it; null when nothing says one.
+ */
+const ownerNameOf = (state, agent) => remarkOf(state.people[agent.ownerId]) ?? (agent.ownerName || state.people[agent.ownerId]?.name || null);
+
 /** What stops me from adding this Agent, or "" when I can (the service decides the rest and says so). */
 export function whyNotAgent(state, agent) {
   if (agent.ownerId === state.account?.id) return "你自己的 Agent 不用添加。";
   // My own row only: one of my Agents' (an errand's grant, its waiting request) is not my add (review #6 of lane friends-default).
   const row = myOwnAgentRows(state).find((r) => r.agentId === agent.id);
-  if (row?.state === "live") return `你已经添加过${agent.displayName}了。`;
-  if (row?.state === "requested") return `已经申请过了，在等${agent.ownerName || state.people[agent.ownerId]?.name || "主人"}同意。`;
+  if (row?.state === "live") return `你已经添加过${shownNameOf(state, agent)}了。`;
+  if (row?.state === "requested") return `已经申请过了，在等${ownerNameOf(state, agent) || "主人"}同意。`;
   return "";
 }
 
@@ -137,8 +145,10 @@ export function AgentFace({ id, name, mark = null, children }) {
  * then on, and the lists drop its row. `label`: its accessible name. A block the page knows of (G2), or the site's switch turned off (G5),
  * leaves the face only as well: nothing to add.
  */
-export function AgentCard({ agent, onLive, onBusy, label }) {
+export function AgentCard({ agent: answer, onLive, onBusy, label }) {
   const { state, actions, dispatch } = useStore();
+  // The answer with the 备注名 I saved here since (an Agent this page does not hold: the answer is from before).
+  const [agent, remarkSaved] = useSavedProfile(answer);
   const { busy, run } = useAction();
   const { cannot, drop } = useOfferedAgents();
   /** What adding came to: "requested" (waiting for its owner); a let-in one opens the chat and closes the dialog. */
@@ -168,38 +178,42 @@ export function AgentCard({ agent, onLive, onBusy, label }) {
   };
 
   const reason = outcome ? "" : whyNotAgent(state, agent);
-  const owner = agent.ownerName || state.people[agent.ownerId]?.name || "Agent 的主人";
+  const owner = ownerNameOf(state, agent) || "Agent 的主人";
   const external = externalOfCard(state, agent);
+  // The name I am shown (my 备注名 for it, when I gave one; its own then under it: `RealNameLine`).
+  const name = shownNameOf(state, agent);
   // Its look (形象, design 2026-12-07 §3): beside the rest, with 举报这张形象 (anyone but its owner sees a card); none: the card as before.
   const lookOf = (children) => (
-    <WithLook agentId={agent.id} name={agent.displayName} said={agent.lookRevision} mine={agent.ownerId === state.account?.id}>
+    <WithLook agentId={agent.id} name={name} said={agent.lookRevision} mine={agent.ownerId === state.account?.id}>
       {children}
     </WithLook>
   );
   if (cannot(agent) || !socialOn(state)) {
     return (
-      <section className="agent-found" aria-label={label ?? agent.displayName}>
-        {lookOf(<AgentFace id={agent.id} name={agent.displayName} mark={external?.mark} />)}
+      <section className="agent-found" aria-label={label ?? name}>
+        {lookOf(<AgentFace id={agent.id} name={name} mark={external?.mark} />)}
       </section>
     );
   }
   const card = (
     <>
-      <AgentFace id={agent.id} name={agent.displayName} mark={external?.mark}>
+      <AgentFace id={agent.id} name={name} mark={external?.mark}>
+        <RealNameLine id={agent.id} profile={agent} />
         <p className="muted">@{agent.handle}</p>
         <p className="muted">主人：{owner}</p>
         {/* An external Agent: who replies for it (§3.5, the card). */}
         {external && <p className="muted">{EXTERNAL_COPY.repliedBy(owner, external.productLabel)}</p>}
         {agent.intro ? <p className="agent-found-intro">{agent.intro}</p> : null}
       </AgentFace>
-      {/* The disclosure comes before any button (design §2: the request dialog says it). */}
+      {/* The disclosure comes before any button (design §2: the request dialog says it) — the 备注名 row's too. */}
       <p className="social-disclosure" data-testid="social-disclosure">
         {disclosureText([owner])}
       </p>
+      <RemarkRow id={agent.id} profile={agent} onSaved={remarkSaved} />
       {outcome && <Notice tone="ok">{`已发给${owner}，等对方同意。${outcome.days} 天没有回应会自动取消。`}</Notice>}
       <div className="agent-found-actions">
         <Btn variant="primary" disabled={Boolean(reason) || outcome !== null || busy !== null} reason={reason} onClick={add}>
-          {busy === "add" ? "处理中…" : `添加${agent.displayName}`}
+          {busy === "add" ? "处理中…" : `添加${name}`}
         </Btn>
       </div>
       <Reason>{reason}</Reason>
@@ -208,7 +222,7 @@ export function AgentCard({ agent, onLive, onBusy, label }) {
     </>
   );
   return (
-    <section className="agent-found" aria-label={label ?? agent.displayName}>
+    <section className="agent-found" aria-label={label ?? name}>
       {lookOf(card)}
     </section>
   );
@@ -218,17 +232,19 @@ export function AgentCard({ agent, onLive, onBusy, label }) {
 export function AgentRow({ agent, onOpen }) {
   const { state } = useStore();
   const mark = externalOfCard(state, agent)?.mark ?? null;
+  const name = shownNameOf(state, agent);
+  const owner = ownerNameOf(state, agent);
   return (
     <li>
       <button type="button" className="member-open" onClick={() => onOpen(agent)}>
-        <Avatar id={agent.id} size={40} name={agent.displayName} />
+        <Avatar id={agent.id} size={40} name={name} />
         <span className="member-body">
           <span className="identity-line">
-            <strong>{agent.displayName}</strong>
+            <strong>{name}</strong>
             <Tag>Agent</Tag>
             {mark && <Tag>{mark}</Tag>}
           </span>
-          {agent.ownerName ? <span className="muted">主人：{agent.ownerName}</span> : null}
+          {owner ? <span className="muted">主人：{owner}</span> : null}
         </span>
       </button>
     </li>
@@ -280,13 +296,19 @@ export function AgentSheet({ agentId, profile = null, name = "", onClose, onLive
   };
   return (
     <OfferedScope marks={marks}>
-      <Modal title={shown?.displayName ?? name} onClose={onClose} returnTo={returnTo} locked={adding}>
+      <Modal title={shown ? shownNameOf(state, shown) : name} onClose={onClose} returnTo={returnTo} locked={adding}>
         {shown ? (
           <AgentCard agent={shown} onLive={live} onBusy={onBusy} />
         ) : (
-          <WithLook agentId={agentId} name={name} mine={mine}>
-            <AgentFace id={agentId} name={name} mark={state.agents?.[agentId]?.external?.mark} />
-          </WithLook>
+          <>
+            <WithLook agentId={agentId} name={name} mine={mine}>
+              <AgentFace id={agentId} name={name} mark={state.agents?.[agentId]?.external?.mark}>
+                <RealNameLine id={agentId} />
+              </AgentFace>
+            </WithLook>
+            {/* (A member of mine to see, its card not to be found by me: still mine to name — the service lets me, as I see it there.) */}
+            {card !== null && <RemarkRow id={agentId} />}
+          </>
         )}
         {card === null && (
           <p className="muted" role="status">

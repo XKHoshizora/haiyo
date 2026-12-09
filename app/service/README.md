@@ -1286,6 +1286,7 @@ whose Accept asks for HTML: a mail's link, a download opened in a tab) gets the 
 | `POST /api/providers/:id/test` + `POST /api/providers/:id/models/list` + `POST /api/providers/:id/models/refresh` + `POST /api/providers/detect` + `POST /api/providers/:id/detect` (they call the provider; a test with a model calls that model once) | 10 together | principal |
 | `POST /api/friend-requests` | 20 | principal |
 | `PUT` + `DELETE /api/blocks/:principalId` | 20 together | principal |
+| `PUT /api/principals/:id/remark` | 30 | principal |
 | `POST /api/conversations` | 10 | principal |
 | `PATCH /api/conversations/:id`, `POST /api/conversations/:id/members`, `DELETE /api/conversations/:id/members/:principalId`, `PUT`, `DELETE /api/conversations/:id/avatar` | 20 together | principal |
 | `POST /api/conversations/:id/messages` + `POST /api/conversations/:id/albums` | 120 together (an album is one send, whatever its number of files) | principal |
@@ -4210,6 +4211,31 @@ string that is no id — any string is taken, also one over the router's 100-cha
 The same route for an id the router would not take as `:id` (over 100 characters, or with a `/`): the same checks and the same
 answer, 404 `not_found`.
 
+#### `PUT /api/principals/:id/remark`
+
+*Session: required.* Sets or removes your 备注名 for someone (docs/design/2026-12-09-remark-names.md; `src/principals/remarks.ts`,
+migration 123): a private name for a person or another person's Agent, shown to you alone wherever their name is shown to you.
+Nobody else is ever told it — not the one it names, not anyone you share a conversation with — and no Agent is (yours included).
+
+- Body: `{"remark": string | null}`. A string is cleaned as a display name is (`PATCH /api/me`: format characters removed but the
+  joiners and the emoji tag characters, trimmed, one line, a visible character, no lone surrogates) to 1–30 characters; an empty
+  string, white space alone (or what is left of nothing but format characters) and `null` remove it. Anything else 400
+  `invalid_request`. No uniqueness: two people may have the same 备注名.
+- Who: any person, and an Agent you see (whose avatar you may load: yours, one sharing a conversation with you now, one you
+  block, or one discoverable to you); never yourself nor one of your own Agents (400 `invalid_request`: an Agent of yours has the
+  name you gave it). Any other id — an Agent you do not see included — 404 `not_found`, as an id that is no principal. Removing
+  asks nothing of the id: it answers the same for any.
+- 200 `{"id", "remark": string | null}`, what is kept now. Setting the same name again, or removing none, changes nothing (no push).
+- It is yours, about them: it survives an unfriend and a block, and goes when either account is deleted.
+- Wherever a principal is named to you it carries `remark` beside its own `displayName` (only when you gave one; Wire shapes,
+  Principal): `/api/sync`, a conversation's messages, single message and searches (`principals`),
+  `GET /api/conversations/:id/members`, every list of `GET /api/social`, the lookup, the search (whose circle also matches it, and
+  is ordered by it) and the agent card; a push's words name them by it (Push notifications, What a push says). A client shows
+  `remark` where it would show the name, and `displayName` where their own name is meant (what everyone else reads: a mention it
+  writes into a message's text names them by `displayName`).
+- Pushes: `remark` to your own sockets alone (your other devices).
+- Limit: 30 per minute. Its text is never logged.
+
 ### Friends and blocks
 
 A friendship is mutual and made by a request the other side accepts. Accepting creates the pair's direct
@@ -5357,7 +5383,10 @@ requests that still wait (one that ran out, or whose other Agent is deleted, is 
 
 ## Wire shapes
 
-**Principal** (in `/api/sync`'s `principals`, and the `principals` of message reads and searches): `{"id", "handle", "displayName", "avatarVersion", "kind": "human" | "agent", "ownerId"?, "intro"?, "field"?}`.
+**Principal** (in `/api/sync`'s `principals`, and the `principals` of message reads and searches): `{"id", "handle", "displayName", "avatarVersion", "kind": "human" | "agent", "ownerId"?, "intro"?, "field"?, "remark"?}`.
+`remark`: YOUR 备注名 for that person or Agent (`PUT /api/principals/:id/remark`), only when you gave one — the answer for anyone
+else never carries it; `displayName` stays their own name. The member list, the `/api/social` lists, the lookup, the search and
+the agent card carry it the same way.
 An Agent's `handle` is its full one, `<owner's handle>.<name part>` (Handles), here and in every other shape.
 `ownerId`, `intro` and `field` are an Agent's, and every Agent entry has all three (a person's has none): `ownerId` is
 its owner's principal id, `intro` and `field` its public profile as its owner set it, strings, `""` when not set. They
@@ -5634,6 +5663,8 @@ Clients must ignore fields and events they do not know: later batches add more.
                                         // pushed the same way to whoever already knows the Agent (its owner, a co-member, a
                                         // blocker, whoever was served its look while connected), `lookRevision` always
                                         // present (0: none for you now)
+{ "type": "remark", "id": "…", "remark": "…" | null }   // your own 备注名 for principal `id` is now this (null: removed), set on
+                                        // one of your devices: show it where you show their name. To your sockets alone.
 { "type": "run", "conversationId": "…", "run": Run }   // your Agent's own conversation: a reply of it was queued,
                                         // started or ended (Replies)
 { "type": "run", "conversationId": "…", "agentId": "…", "run": Run }   // a group: the same, for a reply there of
@@ -5842,12 +5873,14 @@ recipients are read), in this process: the hub and the pushes are one instance (
 `accounts.notification_detail`, migration 088; per account, so it follows the person to every phone; read at each push, so a
 change takes effect at the next). The phone's own "hide previews" setting still applies on top:
 - `full` — 谁发的，和消息内容 (**the default**, for every account, as the mainstream messengers have it): title who wrote — the
-  sender's display name, an Agent's name (the conversation list names them so; the app has no remark of its own) — or, in a
+  sender's name as the reader's conversation list names them — the reader's own 备注名 for them when they gave one, else their
+  display name; an Agent's name likewise — or, in a
   group, the group's name; body the message as the conversation list's line shows it (`src/push/preview.ts`, a port of the
   web's `lastPreview` / `drawnText` / `previewOfMarkdown` held to them by `tests/push-preview.test.ts`: a mention as `@name`,
   an Agent's Markdown marks and the pipeline's marks taken out, 「[图片]」「[文件]」, an album's 「[n 张图片]」「[n 个文件]」
   「[n 个附件]」 and its caption, 「[设定提议]」), on one line without control characters; in a group 「{sender}：{text}」. A
-  mention reads as the reader's app draws it: `@` and the name of a current member of the conversation, else as written; in an
+  mention reads as the reader's app draws it: `@` and the name of a current member of the conversation (the reader's 备注名 for
+  them when they gave one), else as written; in an
   Agent's social conversation (an errand's thread) and in a report, always as written. A question card — what the reader's
   wire draws as one (an Agent's text in a social conversation carrying `errand: {id}`, never a report) —: title X's name,
   body 「{owner} 想问：{question}」, the names as the posted card says them (the errand's names as asked).
@@ -5913,7 +5946,7 @@ only `c` of a tapped notification, so a tap opens the app as it was. The body by
 「你有新的申请」, the payload of before byte for byte; `full` and `sender` (a request has no words of its own) — of the newest
 request it stands for that still waits for them, read when it is sent (`push/alert.ts` `requestAlert`), what their own list
 shows of it: a friend request 「{name} 想加你为好友」, an add of one of their Agents 「{name} 想加你的 {Agent}」 (the subject, a
-person or an Agent, by its display name). None still waiting: 「你有新的申请」.
+person or an Agent, by the reader's 备注名 for it when they gave one, else its display name). None still waiting: 「你有新的申请」.
 **The quiet window:** once APNs took a request push for a phone (`sent`; not when it was present, no longer wanted, failed
 or its token dead), no other request push goes to that phone for `REQUEST_QUIET_MS` (10 minutes), whoever asks and
 whatever is asked — counted `coalesced`; the requests are listed in the app all the same. Without it a stranger could ring

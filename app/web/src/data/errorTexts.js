@@ -50,6 +50,11 @@ const FRIENDS = {
     not_found: "找不到这个用户。",
   },
   unblock: {},
+  // 备注名 (PUT /api/principals/:id/remark).
+  remark: {
+    invalid_request: "备注名最多 30 个字，只能一行，要有看得见的文字。",
+    not_found: "现在找不到对方，备注名没有保存。",
+  },
 };
 
 const GROUPS = {
@@ -136,7 +141,7 @@ export function socialErrorText(error) {
   return SOCIAL_CODES[error?.code] ?? COMMON[error?.code] ?? GENERIC;
 }
 
-/** action: lookup | sendRequest | accept | reject | withdraw | unfriend | block | unblock */
+/** action: lookup | sendRequest | accept | reject | withdraw | unfriend | block | unblock | remark */
 export const friendErrorText = (action, error) => pick(FRIENDS, action, error);
 /** action: create | rename | avatar | add | remove | leave, and addAgent | removeAgent (the member is an Agent) */
 export const groupErrorText = (action, error) => pick(GROUPS, action, error);

@@ -6,7 +6,7 @@ import { useStore } from "../data/store.jsx";
 import { isPast } from "../data/deadline.js";
 import { socialErrorText } from "../data/errorTexts.js";
 import { untilText } from "./untilText.js";
-import { lastPreview, nameOf } from "../state/selectors.js";
+import { lastPreview, nameOf, shownNameOf } from "../state/selectors.js";
 import { friendIds, isObserved, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Notice, Tag } from "../ui/primitives.jsx";
 import { useAction, useNow } from "./useAction.js";
@@ -186,7 +186,7 @@ export function AgentOthersTab({ agent }) {
             <li key={r.subject.id}>
               <Avatar id={r.subject.id} size={40} />
               <div className="member-body">
-                <strong>{r.subject.displayName}</strong>
+                <strong>{shownNameOf(state, r.subject)}</strong>
                 <p className="muted">{r.subject.kind === "agent" ? (r.subject.ownerName ? `${r.subject.ownerName}的 Agent` : "Agent") : `@${r.subject.handle}`}</p>
               </div>
               <div className="member-actions">
@@ -208,7 +208,7 @@ export function AgentOthersTab({ agent }) {
             <li key={r.subject.id}>
               <Avatar id={r.subject.id} size={40} />
               <div className="member-body">
-                <strong>{r.subject.displayName}</strong>
+                <strong>{shownNameOf(state, r.subject)}</strong>
                 <p className="muted">{r.until ? untilText(r.until, now) : ""}</p>
               </div>
               {/* (One past its deadline is still held until the next load drops it: it reads 已过期 and has nothing to answer.) */}

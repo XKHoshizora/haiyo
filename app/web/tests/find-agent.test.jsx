@@ -562,7 +562,7 @@ describe("an Agent in a group (D1, D10)", () => {
     expect(top().getByRole("button", { name: "添加厨师" })).toBeTruthy();
   });
 
-  it("not to be found by me (404): only what the member list had — the name, the picture, the Agent tag — and no button, no owner, no reason", async () => {
+  it("not to be found by me (404): only what the member list had — the name, the picture, the Agent tag — and no button, no owner, no reason (but my own 备注名 row: a member I see is mine to name)", async () => {
     const api = routes();
     await open({ api, convs: [groupWith([AGG])], principals: GROUP_PRINCIPALS });
     await openMembers();
@@ -570,7 +570,7 @@ describe("an Agent in a group (D1, D10)", () => {
     expect(api.agentCard).toHaveBeenCalledWith(AGG);
     expect(top().getByText("厨师", { selector: "strong" })).toBeTruthy();
     expect(top().getByText("Agent")).toBeTruthy();
-    expect(top().getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["关闭"]);
+    expect(top().getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["关闭", "备注名未设置"]);
     expect(dialogs().at(-1).textContent).not.toMatch(/主人|阿波|没有找到|拉黑|不可用/);
     expect(top().queryByTestId("social-disclosure")).toBeNull();
   });
@@ -580,7 +580,7 @@ describe("an Agent in a group (D1, D10)", () => {
     await open({ api, convs: [groupWith([AGG])], principals: GROUP_PRINCIPALS });
     await openMembers();
     await click(within(memberRow("厨师")).getAllByRole("button")[0]);
-    expect(top().getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["关闭"]);
+    expect(top().getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["关闭", "备注名未设置"]);
     expect(dialogs().at(-1).querySelector('[role="alert"]')).toBeNull();
     expect(dialogs().at(-1).textContent).not.toMatch(/主人|频繁/);
     await click(top().getByRole("button", { name: "关闭" }));

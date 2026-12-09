@@ -41,10 +41,10 @@ export const directConvWith = (state, id) => Object.values(state.convs).find((c)
 export const eligibleFriends = (state, exclude = []) =>
   friendIds(state).filter((id) => state.people[id] && !blockBetween(state, id) && !exclude.includes(id));
 
-/** Local filter by name or account name (@handle). */
+/** Local filter by name — the one I am shown (my 备注名 for them) or their own — or account name (@handle). */
 export const matchesPerson = (person, query) => {
   const q = query.trim().toLowerCase().replace(/^@/, "");
-  return !q || person.name.toLowerCase().includes(q) || person.handle.toLowerCase().includes(q);
+  return !q || [person.name, person.displayName ?? "", person.handle].some((text) => text.toLowerCase().includes(q));
 };
 
 // ── Agent social (ring 1): every read below is of what the service said; none shows anything while the site's switch is off.

@@ -6,6 +6,7 @@ import { isPast } from "../data/deadline.js";
 import { expiryText } from "../data/viewmodel.js";
 import { ME } from "../data/identities.js";
 import { entity, isAgent, myAgents, nameOf } from "../state/selectors.js";
+import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
 import {
   agentContactsOf,
   blockedMe,
@@ -196,10 +197,13 @@ export function ContactCard() {
             {who.name} {blocked && <Tag tone="warn">已拉黑</Tag>}
             {blockedByThem && <Tag tone="warn">对方拉黑了你</Tag>}
           </h2>
+          {/* (`who.name` is my 备注名 for them when I gave one: their own name is then said here.) */}
+          <RealNameLine id={id} />
           <p className="muted">{who.handle}</p>
         </div>
       </header>
       <div className="page-body">
+        <RemarkRow id={id} />
         {/* (Only where there is a conversation with them: a person reached from the use page may be no friend at all.) */}
         {directConvWith(state, id) && (
           <KV

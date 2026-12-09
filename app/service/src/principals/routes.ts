@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { chosenModel } from "../models/choice.ts";
-import { displayName, userText, uuidParam } from "../schemas.ts";
+import { displayName, remarkName, userText, uuidParam } from "../schemas.ts";
 import { AppError, notFound } from "../errors.ts";
 import { perPrincipalLimit } from "../limits.ts";
 import { assertModelChoice } from "../agents/store.ts";
@@ -14,10 +14,13 @@ import { requirePrincipal } from "../session.ts";
 import { defaultAvatarSvg } from "./avatar.ts";
 import { AVATAR_HEADERS, avatarBudget, readStoredAvatar, registerAvatarPut, storeAvatar } from "./avatar-upload.ts";
 import { onSnapshot } from "../db.ts";
+import { remarkShape } from "../messages/principals.ts";
+import { setRemark } from "./remarks.ts";
 import { circleOf, exactMatch, findAgentCard } from "./search.ts";
 import { AGENT_HANDLE_PATTERN, changeHandle, findAgentByHandle, findAvatarSubject, findByHandle, HANDLE_PATTERN, swapAvatarKey, updateDisplayName } from "./store.ts";
 
-const publicPrincipal = z.object({ id: z.string(), handle: z.string(), displayName: z.string(), avatarVersion: z.number() });
+// (`remark`: the caller's own 备注名 for a person or an Agent found, only when they gave one — principals/remarks.ts.)
+const publicPrincipal = z.object({ id: z.string(), handle: z.string(), displayName: z.string(), avatarVersion: z.number(), ...remarkShape });
 /**
  * A discoverable Agent as anyone it is discoverable to is told of it (plan A2): its profile, its owner's name, its intro and its field.
  * The one card: the lookup, the search and the card by id all answer it (find-agent fix round 1, F4). First in a union: a person has
@@ -165,7 +168,7 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
       // answered exactly as a handle nobody has).
       const found = req.query.handle.includes(".")
         ? await findAgentByHandle(db, req.query.handle, me.id, app.deps.config)
-        : await findByHandle(db, req.query.handle);
+        : await findByHandle(db, req.query.handle, me.id);
       if (!found) throw new AppError(404, "not_found");
       return found;
     },
@@ -224,6 +227,33 @@ export function registerPrincipalRoutes(app: FastifyInstance): void {
   );
   api.get("/api/principals/agent-card/*", { preValidation: socialGate, schema: { params: z.object({ "*": z.string() }), ...cardSchema } }, (req) =>
     answerCard(req, req.params["*"]),
+  );
+
+  // 备注名 (docs/design/2026-12-09-remark-names.md): the caller's own private name for someone whose card they can open, a person or
+  // another person's Agent (principals/remarks.ts `setRemark` decides who). `remark` cleaned as a display name is (schemas.ts
+  // `remarkName`, 1–30 characters); "" (or white space alone) or null removes it. Answered with what is kept now. Nobody else is told
+  // anything: the caller's own sockets alone hear of it (their other devices), and every later read names it to them alone. Its text is
+  // never logged — not here, not in a refusal (`setRemark`).
+  const remarkLimit = perPrincipalLimit(app, 30);
+  api.put(
+    "/api/principals/:id/remark",
+    {
+      schema: {
+        params: z.object({ id: uuidParam }),
+        querystring: z.object({}),
+        body: z.object({ remark: remarkName.nullable() }),
+        response: { 200: z.object({ id: z.string(), remark: z.string().nullable() }) },
+      },
+    },
+    async (req) => {
+      const me = await requirePrincipal(req);
+      await remarkLimit(req, me.id);
+      const target = req.params.id;
+      const remark = req.body.remark;
+      const changed = await db.tx((t) => setRemark(t, me.id, target, remark, app.deps.config));
+      if (changed) app.realtime.pushRemark(me.id, target, remark);
+      return { id: target, remark };
+    },
   );
 
   const avatarSchema = { params: z.object({ id: uuidParam }), querystring: z.object({}) };

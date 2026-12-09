@@ -3,6 +3,7 @@ import { useStore } from "../data/store.jsx";
 import { friendErrorText } from "../data/errorTexts.js";
 import { HANDLE_PATTERN, NAME_PART_PATTERN } from "../auth/validation.js";
 import { Avatar, Btn, Field, Modal, Reason } from "../ui/primitives.jsx";
+import { shownNameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { useAction } from "./useAction.js";
 import { AgentCard, AgentRow, AgentSheet, OfferedScope, agentIdsOf, useOfferedAgents, usePendingAdds } from "./AgentCard.jsx";
@@ -60,7 +61,7 @@ function LookupModal({ onClose, returnTo }) {
           <li>
             <Avatar id={found.id} size={48} />
             <div className="member-body">
-              <strong>{state.people[found.id]?.name ?? found.displayName}</strong>
+              <strong>{shownNameOf(state, found)}</strong>
               <p className="muted">@{found.handle}</p>
             </div>
             <div className="member-actions">
@@ -242,7 +243,7 @@ function FindModal({ onClose, returnTo }) {
                 </PersonRow>
               </ul>
               <Reason>{whyNot(state, person)}</Reason>
-              <PersonAgents person={{ ...person, displayName: state.people[person.id]?.name ?? person.displayName }} agents={theirs} onLive={onClose} />
+              <PersonAgents person={{ ...person, displayName: shownNameOf(state, person) }} agents={theirs} onLive={onClose} />
             </>
           )}
           {agent && <AgentCard key={agent.id} agent={agent} label="查找结果" onLive={onClose} onBusy={onBusy} />}

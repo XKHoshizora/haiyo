@@ -12,6 +12,7 @@ import { NewTopicModal } from "./AgentChatBits.jsx";
 import { AgentModelSwitch, everywhereNote } from "./ModelPicker.jsx";
 import { MemberSheet } from "./PersonProfile.jsx";
 import { AgentLook, LookAvatarButton, lookAgentOf } from "./LookPicture.jsx";
+import { RealNameLine, RemarkRow } from "./RemarkRow.jsx";
 import { ME } from "../data/identities.js";
 import { X } from "../icons.js";
 
@@ -49,6 +50,9 @@ export function DetailsPanel({ conv }) {
   // The Agent this conversation's picture is of, and its look (形象, design 2026-12-07 §3): it takes the 64px avatar's place.
   const lookAgent = lookAgentOf(state, conv);
   const look = lookAgent ? lookRevisionFor(state, lookAgent) : 0;
+  // Whom this conversation's title names, when it is someone I may give a 备注名 (a direct chat's other person; the Agent I talk to in a
+  // social conversation): their 备注名 row under the title, and their own name under it while the title is mine for them.
+  const named = conv.type === "human" ? other : visitorOf;
 
   return (
     <div className="side">
@@ -64,8 +68,10 @@ export function DetailsPanel({ conv }) {
             <ConvAvatar conv={pictureConv(state, conv)} size={64} />
           )}
           <strong>{convTitle(state, conv)}</strong>
+          {named && <RealNameLine id={named} />}
           <Tag tone="solid">{TYPE_LABEL[conv.type]}</Tag>
         </div>
+        {named && <RemarkRow id={named} />}
 
         <h3>发言成员</h3>
         <ul className="side-list">
