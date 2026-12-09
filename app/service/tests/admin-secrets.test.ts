@@ -12,23 +12,36 @@ import { useApp } from "./helpers/harness.ts";
 import { ADMIN_ENV, clearOperators, enrolledOwner, parsedLines, type Answer, type Owner } from "./helpers/operators.ts";
 
 /**
- * 外部服务, service side (docs/design/2026-12-09-admin-external-services.md, with its revision 2): the site's keys for outside
- * services kept in the back office. `secret.set`, `secret.clear` and `secret.test` through the dispatcher, the page's read
- * (`GET /api/admin/secrets`), and every reader of such a key on a running app — a site model, the judgement model, web search, the
- * picture engine — taking a key set there at its NEXT call, with no restart, and the deployment variable again once it is cleared.
- * And where the typed value may be: in the sealed row, and nowhere else.
+ * 外部服务, service side (docs/design/2026-12-09-admin-external-services.md, with its revisions 2 and 3): the site's keys for outside
+ * services kept in the back office, each for ONE use (a slot). `secret.set`, `secret.clear` and `secret.test` through the dispatcher,
+ * the page's read (`GET /api/admin/secrets`), and every reader of such a key on a running app — a site model, a judgement channel, web
+ * search, the picture engine — taking the key set for ITS use at its NEXT call, with no restart, and the deployment variable again once
+ * it is cleared. Uses that read one variable share it only until one is given a key of its own. And where the typed value may be: in
+ * the sealed row, and nowhere else.
  *
- * The app starts with a model's key in its variable and the judgement model's, the picture engine's and the web search's set NOWHERE:
- * that it starts at all is revision 2 §2 (a key's variable need not be set any more).
+ * This file's configuration, by use:
+ *   chat_models:1  models "fast" and "deep"        variable EXTSVC_MODEL_KEY   (set)
+ *   chat_models:2  model "other"                   variable EXTSVC_SHARED_KEY  (set)   — three uses read this one variable
+ *   judge:1        the main channel                variable EXTSVC_JUDGE_KEY   (empty: that the app starts at all is revision 2 §2)
+ *   judge:2        the spare channel               variable EXTSVC_SHARED_KEY
+ *   image          the picture engine              variable EXTSVC_SHARED_KEY
+ *   web_search     Exa                             variable WEB_SEARCH_API_KEY (empty)
  */
 const MODEL_KEY = "EXTSVC_MODEL_KEY";
+const SHARED_KEY = "EXTSVC_SHARED_KEY";
 const JUDGE_KEY = "EXTSVC_JUDGE_KEY";
-const IMAGE_KEY = "EXTSVC_IMAGE_KEY";
 const WEB_KEY = "WEB_SEARCH_API_KEY";
-/** A name nothing in the configuration uses (its variable is set all the same). */
-const UNUSED_KEY = "EXTSVC_UNUSED_KEY";
+const VARIABLES = [MODEL_KEY, SHARED_KEY, JUDGE_KEY, WEB_KEY];
+
+const C1 = "chat_models:1";
+const C2 = "chat_models:2";
+const J1 = "judge:1";
+const J2 = "judge:2";
+const IMAGE = "image";
+const WEB = "web_search";
 
 const FROM_VARIABLE = "sk-variable-MODEL-0000-Vv11";
+const FROM_SHARED = "sk-variable-SHARED-0000-Ss22";
 /** What the owner types: recognisable, so that it can be looked for everywhere afterwards. */
 const TYPED = "sk-extsvc-TYPED-VALUE-q7Zm4T9x";
 
@@ -49,7 +62,7 @@ const SITE_MODEL = {
   reasoning: ["low", "high"],
 };
 
-/** What the provider probe was asked, and what it answers by address (default: the key is accepted). */
+/** What the provider probe was asked, and what it answers (default: the key is accepted). */
 const probed: ProbeTarget[] = [];
 let probeAnswer: (target: ProbeTarget) => void = () => {};
 const providerProbe: ProviderProbe = {
@@ -67,15 +80,26 @@ const { app, db } = useApp({
   logStream: { write: (l: string) => void lines.push(l) },
   env: {
     ...ADMIN_ENV,
-    SITE_MODELS: JSON.stringify([SITE_MODEL, { ...SITE_MODEL, id: "deep", model: "deep-1" }]),
-    JUDGE: JSON.stringify({ model: "jev-1", channels: [{ url: "https://judge.example.test/v1/systemone", apiKeyEnv: JUDGE_KEY }], timeoutMs: 2500, dailyLimit: 5000 }),
-    IMAGES: JSON.stringify({ enabled: true, model: { baseUrl: "https://pictures.example.test/v1", apiKeyEnv: IMAGE_KEY, pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 5 }),
+    SITE_MODELS: JSON.stringify([
+      SITE_MODEL,
+      { ...SITE_MODEL, id: "other", model: "other-1", baseUrl: "https://other-gateway.example.test/v1", apiKeyEnv: SHARED_KEY },
+      { ...SITE_MODEL, id: "deep", model: "deep-1" },
+    ]),
+    JUDGE: JSON.stringify({
+      model: "jev-1",
+      channels: [
+        { url: "https://judge.example.test/v1/systemone", apiKeyEnv: JUDGE_KEY },
+        { url: "https://judge-spare.example.test/v1/systemone", apiKeyEnv: SHARED_KEY },
+      ],
+      timeoutMs: 2500,
+      dailyLimit: 5000,
+    }),
+    IMAGES: JSON.stringify({ enabled: true, model: { baseUrl: "https://pictures.example.test/v1", apiKeyEnv: SHARED_KEY, pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 5 }),
     TOOLS: JSON.stringify({ web: { enabled: true } }),
     [MODEL_KEY]: FROM_VARIABLE,
+    [SHARED_KEY]: FROM_SHARED,
     [JUDGE_KEY]: "",
-    [IMAGE_KEY]: "",
     [WEB_KEY]: "",
-    [UNUSED_KEY]: "sk-variable-UNUSED-0000-Uu22",
   },
 });
 
@@ -117,18 +141,30 @@ async function send(o: Owner, command: string, b: Body): Promise<Answer> {
   answers.push(await o.prove({ command, ...b }));
   return post(o, command, b);
 }
-const set = (o: Owner, name: string, value: string) => send(o, "secret.set", body({ name, value }));
-const clear = (o: Owner, name: string) => send(o, "secret.clear", body({ name }));
+const set = (o: Owner, slot: string, value: string) => send(o, "secret.set", body({ slot, value }));
+const clear = (o: Owner, slot: string) => send(o, "secret.clear", body({ slot }));
 const page = async (o: Owner): Promise<Answer> => {
   const answer = await o.b.call("GET", "/api/admin/secrets");
   answers.push(answer);
   return answer;
 };
+interface Listed {
+  slot: string;
+  purpose: string;
+  ordinal: number;
+  source: string;
+  last4: string | null;
+  updatedAt: string | null;
+  sharedWith: string[];
+}
+/** The page's rows, by slot. */
+const listed = async (o: Owner): Promise<Record<string, Listed>> => Object.fromEntries(((await page(o)).json.secrets as Listed[]).map((s) => [s.slot, s]));
 
 const audit = async () =>
   (await db.query<{ command: string; outcome: string; role: string; target_ids: string[]; fields: Record<string, unknown> }>(
     "select command, outcome, role, target_ids, fields from admin_audit where actor <> 'maintenance' order by id",
   )).rows;
+/** The table's rows: `name` is the slot. */
 const stored = async () => (await db.query<{ name: string; sealed: Buffer; last4: string | null; audit_id: string }>("select name, sealed, last4, audit_id::text from site_secrets order by name")).rows;
 
 /** Every row of `table`, as text. */
@@ -171,17 +207,17 @@ async function pictureKey(): Promise<string | null> {
   return seen.length === 0 ? null : (seen[0]!.headers.authorization ?? "").replace(/^Bearer /, "");
 }
 
-/** A local judgement endpoint: what each request carried as its key. */
+/** A local judgement endpoint answering `status` (200: one answer): what each request carried as its key. */
 let servers: http.Server[] = [];
 const sockets = new Set<net.Socket>();
-async function judgeStub(): Promise<{ url: string; keys: string[] }> {
+async function judgeStub(status: number): Promise<{ url: string; keys: string[] }> {
   const keys: string[] = [];
   const server = http.createServer((req, res) => {
     req.resume();
     req.on("end", () => {
       keys.push(String(req.headers.authorization ?? "").replace(/^Bearer /, ""));
-      res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ answers: { ok: { noul: 0.9 } } }));
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(status === 200 ? { answers: { ok: { noul: 0.9 } } } : {}));
     });
   });
   server.on("connection", (s) => {
@@ -198,161 +234,216 @@ afterEach(async () => {
   servers = [];
 });
 /**
- * The judgement client as the app builds its own (`keys`: the app's lookup; the channel's name is the configuration's), pointed at the
- * local endpoint: one question, and the key the endpoint was sent — or why nothing was.
+ * One question through the judgement client as the app builds its own (`keys`: the app's lookup; two channels in the configuration's
+ * order, so the first is `judge:1` and the second `judge:2`), pointed at two local endpoints. The main one answers 503, so the spare is
+ * asked too: the key each channel sent, or null for a channel that sent nothing (it has no key).
  */
-async function judgeKey(stub: { url: string; keys: string[] }): Promise<string> {
-  const judge = createJudge({ ...app.deps.config.judge!, channels: [{ url: stub.url, apiKeyEnv: JUDGE_KEY }] }, { allowInsecureLocal: true, keys: app.deps.siteKeys });
-  const before = stub.keys.length;
-  try {
-    await judge.ask("state", [{ key: "ok", type: "noul", instructions: "Is this text the word ok?" }]);
-  } catch (err) {
-    return `failed: ${(err as { reason?: string }).reason ?? "?"}`;
-  }
-  return stub.keys[before] ?? "nothing sent";
+async function judgeKeys(): Promise<[string | null, string | null]> {
+  const main = await judgeStub(503);
+  const spare = await judgeStub(200);
+  const judge = createJudge(
+    { ...app.deps.config.judge!, channels: [{ url: main.url, apiKeyEnv: JUDGE_KEY }, { url: spare.url, apiKeyEnv: SHARED_KEY }] },
+    { allowInsecureLocal: true, keys: app.deps.siteKeys },
+  );
+  await judge.ask("state", [{ key: "ok", type: "noul", instructions: "Is this text the word ok?" }]).catch(() => {});
+  return [main.keys[0] ?? null, spare.keys[0] ?? null];
 }
 
 describe("the start (revision 2 §2)", () => {
-  it("an app whose outside keys are set nowhere starts, and says once which are missing — by name", () => {
-    // (This file's app is such a one: the judgement model's variable is empty, and it was built.)
+  it("an app with a use whose key is set nowhere starts, and says once which — by its slot and its variable's name", () => {
+    // (This file's app is such a one: the main judgement channel's variable is empty, and it was built.)
     const missing = parsedLines(lines.slice(0, mark)).filter((l) => l.metric === "site_key_missing");
-    expect(missing.map((l) => [l.purpose, l.apiKeyEnv])).toEqual([["judge", JUDGE_KEY]]);
+    expect(missing.map((l) => [l.purpose, l.slot, l.apiKeyEnv])).toEqual([["judge", J1, JUDGE_KEY]]);
   });
 });
 
 describe("with nothing stored: exactly as before the table", () => {
-  it("a model's key is its deployment variable; what has no variable is not there to call, search or draw with", async () => {
-    const stub = await judgeStub();
+  it("each use's key is its deployment variable; what has no variable is not there to call or search with", async () => {
     expect(await stored()).toEqual([]);
     expect(await modelKey()).toBe(FROM_VARIABLE);
     expect(await modelKey("deep")).toBe(FROM_VARIABLE);
+    expect(await modelKey("other")).toBe(FROM_SHARED);
     expect(await modelThere()).toBe(true);
-    expect(await judgeKey(stub)).toBe("failed: key_unset");
+    // The main channel has no key and is not asked; the spare's is the shared variable.
+    expect(await judgeKeys()).toEqual([null, FROM_SHARED]);
+    expect(await pictureKey()).toBe(FROM_SHARED);
     expect(await searchKey()).toBeNull();
-    expect(await pictureKey()).toBeNull();
-    // Nor is either offered to a reply.
+    // The search is not offered to a reply; pictures are.
     expect(app.deps.webEngine).toBeNull();
-    expect(app.deps.imageEngine).toBeNull();
-    expect(app.deps.pictures).toBeNull();
+    expect(app.deps.imageEngine).not.toBeNull();
+    expect(app.deps.pictures).not.toBeNull();
   });
 
-  it("the page lists what the configuration names — purpose, name, source — and no value", async () => {
+  it("the page is one row per use — slot, purpose, ordinal, source, and which other uses read the same variable — with no value and no variable's name", async () => {
     const o = await enrolledOwner(app, db);
     const r = await page(o);
     expect(r.status).toBe(200);
     expect(r.json).toEqual({
       secrets: [
-        { purpose: "chat_models", name: MODEL_KEY, source: "variable", last4: null, updatedAt: null },
-        { purpose: "judge", name: JUDGE_KEY, source: "none", last4: null, updatedAt: null },
-        { purpose: "image", name: IMAGE_KEY, source: "none", last4: null, updatedAt: null },
-        { purpose: "web_search", name: WEB_KEY, source: "none", last4: null, updatedAt: null },
+        { slot: C1, purpose: "chat_models", ordinal: 1, source: "variable", last4: null, updatedAt: null, sharedWith: [] },
+        { slot: C2, purpose: "chat_models", ordinal: 2, source: "variable", last4: null, updatedAt: null, sharedWith: [J2, IMAGE] },
+        { slot: J1, purpose: "judge", ordinal: 1, source: "none", last4: null, updatedAt: null, sharedWith: [] },
+        { slot: J2, purpose: "judge", ordinal: 2, source: "variable", last4: null, updatedAt: null, sharedWith: [C2, IMAGE] },
+        { slot: IMAGE, purpose: "image", ordinal: 1, source: "variable", last4: null, updatedAt: null, sharedWith: [C2, J2] },
+        { slot: WEB, purpose: "web_search", ordinal: 1, source: "none", last4: null, updatedAt: null, sharedWith: [] },
       ],
     });
-    expect(JSON.stringify(r.json)).not.toContain(FROM_VARIABLE);
+    for (const hidden of [FROM_VARIABLE, FROM_SHARED, ...VARIABLES]) expect([hidden, JSON.stringify(r.json).includes(hidden)]).toEqual([hidden, false]);
     // Reading the list leaves no audit row.
     expect(await audit()).toEqual([]);
   });
 });
 
-describe("secret.set, secret.clear: live for the next call", () => {
-  it("a key set in the back office is used by the next site-model call, judge call, web search and picture call, with no restart; cleared, the deployment variable answers again", async () => {
+describe("secret.set, secret.clear: live for the next call of that use", () => {
+  it("a key set for a use is carried by its next site-model call, judge call, web search and picture call, with no restart; cleared, the deployment variable answers again", async () => {
     const o = await enrolledOwner(app, db);
-    const stub = await judgeStub();
-    const typed = { [MODEL_KEY]: "sk-typed-MODEL-1111-Mm01", [JUDGE_KEY]: "sk-typed-JUDGE-2222-Jj02", [IMAGE_KEY]: "sk-typed-IMAGE-3333-Ii03", [WEB_KEY]: "sk-typed-WEBSEARCH-4444-Ww04" };
+    const typed = { [C1]: "sk-typed-MODEL-1111-Mm01", [J1]: "sk-typed-JUDGE-2222-Jj02", [IMAGE]: "sk-typed-IMAGE-3333-Ii03", [WEB]: "sk-typed-WEBSEARCH-4444-Ww04" };
 
-    for (const [name, value] of Object.entries(typed)) {
-      const r = await set(o, name, value);
-      expect([name, r.status]).toEqual([name, 200]);
-      expect(r.json).toMatchObject({ replayed: false, receipt: { command: "secret.set", result: { name, source: "table", last4: value.slice(-4), updatedAt: expect.any(String) } } });
-      expect(Object.keys(r.json.receipt.result).sort()).toEqual(["last4", "name", "source", "updatedAt"]);
+    for (const [slot, value] of Object.entries(typed)) {
+      const r = await set(o, slot, value);
+      expect([slot, r.status]).toEqual([slot, 200]);
+      expect(r.json).toMatchObject({ replayed: false, receipt: { command: "secret.set", result: { slot, source: "table", last4: value.slice(-4), updatedAt: expect.any(String) } } });
+      expect(Object.keys(r.json.receipt.result).sort()).toEqual(["last4", "slot", "source", "updatedAt"]);
     }
-    // The very next call of each reader carries the stored key — the same app, nothing restarted.
-    expect(await modelKey()).toBe(typed[MODEL_KEY]);
-    expect(await modelKey("deep")).toBe(typed[MODEL_KEY]);
-    expect(await judgeKey(stub)).toBe(typed[JUDGE_KEY]);
-    expect(await searchKey()).toBe(typed[WEB_KEY]);
-    expect(await pictureKey()).toBe(typed[IMAGE_KEY]);
+    // The very next call of each reader carries its use's stored key — the same app, nothing restarted.
+    expect(await modelKey()).toBe(typed[C1]);
+    expect(await modelKey("deep")).toBe(typed[C1]);
+    expect(await judgeKeys()).toEqual([typed[J1], FROM_SHARED]);
+    expect(await searchKey()).toBe(typed[WEB]);
+    expect(await pictureKey()).toBe(typed[IMAGE]);
+    // A use that was given none goes on as it was.
+    expect(await modelKey("other")).toBe(FROM_SHARED);
     // And what had no key is offered to replies from now on.
     expect(app.deps.webEngine).not.toBeNull();
-    expect(app.deps.imageEngine).not.toBeNull();
-    expect(app.deps.pictures).not.toBeNull();
 
-    const listed = (await page(o)).json.secrets as Array<{ name: string; source: string; last4: string | null; updatedAt: string | null }>;
-    expect(listed.map((s) => [s.name, s.source, s.last4])).toEqual(Object.entries(typed).map(([name, value]) => [name, "table", value.slice(-4)]));
-    for (const s of listed) expect(Number.isNaN(Date.parse(s.updatedAt!))).toBe(false);
+    const rows = await listed(o);
+    for (const [slot, value] of Object.entries(typed)) {
+      expect(rows[slot]).toMatchObject({ source: "table", last4: value.slice(-4), sharedWith: [] });
+      expect(Number.isNaN(Date.parse(rows[slot]!.updatedAt!))).toBe(false);
+    }
+    expect((await stored()).map((r) => r.name)).toEqual([C1, IMAGE, J1, WEB]);
 
     // Set again: the newer value, at once.
-    expect((await set(o, MODEL_KEY, "sk-typed-MODEL-5555-Mm05")).status).toBe(200);
+    expect((await set(o, C1, "sk-typed-MODEL-5555-Mm05")).status).toBe(200);
     expect(await modelKey()).toBe("sk-typed-MODEL-5555-Mm05");
     expect(await stored()).toHaveLength(4);
 
-    // Cleared: the deployment variable of the name again where there is one, nothing where there is none.
-    const cleared = await clear(o, MODEL_KEY);
-    expect(cleared.json).toMatchObject({ receipt: { command: "secret.clear", result: { name: MODEL_KEY, wasSet: true, source: "variable", last4: null, updatedAt: null } } });
+    // Cleared: the deployment variable the use's configuration names again where it is set, nothing where it is not.
+    const cleared = await clear(o, C1);
+    expect(cleared.json).toMatchObject({ receipt: { command: "secret.clear", result: { slot: C1, wasSet: true, source: "variable", last4: null, updatedAt: null } } });
+    expect(Object.keys(cleared.json.receipt.result).sort()).toEqual(["last4", "slot", "source", "updatedAt", "wasSet"]);
     expect(await modelKey()).toBe(FROM_VARIABLE);
-    for (const name of [JUDGE_KEY, IMAGE_KEY, WEB_KEY]) {
-      expect((await clear(o, name)).json).toMatchObject({ receipt: { result: { name, wasSet: true, source: "none" } } });
-    }
-    expect(await judgeKey(stub)).toBe("failed: key_unset");
+    expect((await clear(o, IMAGE)).json).toMatchObject({ receipt: { result: { slot: IMAGE, wasSet: true, source: "variable" } } });
+    for (const slot of [J1, WEB]) expect((await clear(o, slot)).json).toMatchObject({ receipt: { result: { slot, wasSet: true, source: "none" } } });
+    expect(await judgeKeys()).toEqual([null, FROM_SHARED]);
     expect(await searchKey()).toBeNull();
-    expect(await pictureKey()).toBeNull();
+    expect(await pictureKey()).toBe(FROM_SHARED);
     expect(app.deps.webEngine).toBeNull();
-    expect(app.deps.pictures).toBeNull();
     expect(await stored()).toEqual([]);
     // Clearing what is not stored is said so, and changes nothing.
-    expect((await clear(o, MODEL_KEY)).json).toMatchObject({ receipt: { result: { wasSet: false, source: "variable" } } });
+    expect((await clear(o, C1)).json).toMatchObject({ receipt: { result: { wasSet: false, source: "variable" } } });
     expect(await modelKey()).toBe(FROM_VARIABLE);
 
-    // Each is an audit row naming the key — its name, never more.
-    const rows = await audit();
-    expect(rows.map((r) => [r.command, r.outcome])).toEqual([...Array(5).fill(["secret.set", "ok"]), ...Array(5).fill(["secret.clear", "ok"])]);
-    expect(rows[0]).toMatchObject({ role: "owner", target_ids: [], fields: { name: MODEL_KEY } });
-    expect(rows.at(-1)).toMatchObject({ fields: { name: MODEL_KEY, wasSet: false } });
+    // Each is an audit row naming the use — its slot, never more.
+    const written = await audit();
+    expect(written.map((r) => [r.command, r.outcome])).toEqual([...Array(5).fill(["secret.set", "ok"]), ...Array(5).fill(["secret.clear", "ok"])]);
+    expect(written[0]).toMatchObject({ role: "owner", target_ids: [], fields: { slot: C1 } });
+    expect(written.at(-1)).toMatchObject({ fields: { slot: C1, wasSet: false } });
   });
 
-  it("a model whose variable is empty is there to call once its key is stored, and gone again once it is cleared", async () => {
+  it("three uses share one variable: a key stored on 画图 changes the picture engine's calls only — the chat model and the spare judgement channel still use the variable; cleared, it is the shared variable again; `sharedWith` says so before and after", async () => {
     const o = await enrolledOwner(app, db);
-    const before = process.env[MODEL_KEY];
-    process.env[MODEL_KEY] = "";
+    const shared = async () => {
+      const rows = await listed(o);
+      return [C2, J2, IMAGE].map((slot) => [slot, rows[slot]!.source, rows[slot]!.sharedWith]);
+    };
+    const calls = async () => ({ other: await modelKey("other"), spare: (await judgeKeys())[1], picture: await pictureKey() });
+
+    expect(await shared()).toEqual([[C2, "variable", [J2, IMAGE]], [J2, "variable", [C2, IMAGE]], [IMAGE, "variable", [C2, J2]]]);
+    expect(await calls()).toEqual({ other: FROM_SHARED, spare: FROM_SHARED, picture: FROM_SHARED });
+
+    expect((await set(o, IMAGE, TYPED)).status).toBe(200);
+    expect(await calls()).toEqual({ other: FROM_SHARED, spare: FROM_SHARED, picture: TYPED });
+    expect(await shared()).toEqual([[C2, "variable", [J2]], [J2, "variable", [C2]], [IMAGE, "table", []]]);
+    // One row, the picture engine's: no other use was written.
+    expect((await stored()).map((r) => [r.name, r.last4])).toEqual([[IMAGE, "4T9x"]]);
+
+    expect((await clear(o, IMAGE)).json).toMatchObject({ receipt: { result: { slot: IMAGE, wasSet: true, source: "variable" } } });
+    expect(await calls()).toEqual({ other: FROM_SHARED, spare: FROM_SHARED, picture: FROM_SHARED });
+    expect(await shared()).toEqual([[C2, "variable", [J2, IMAGE]], [J2, "variable", [C2, IMAGE]], [IMAGE, "variable", [C2, J2]]]);
+  });
+
+  it("the judgement model's two channels may hold different keys: each is called with its own, and clearing one leaves the other", async () => {
+    const o = await enrolledOwner(app, db);
+    const main = "sk-typed-JUDGE-main-AAAA-Ja01";
+    const spare = "sk-typed-JUDGE-spare-BBBB-Jb02";
+    expect((await set(o, J1, main)).status).toBe(200);
+    expect((await set(o, J2, spare)).status).toBe(200);
+    expect(await judgeKeys()).toEqual([main, spare]);
+    const rows = await listed(o);
+    expect([rows[J1]!.last4, rows[J2]!.last4, rows[J2]!.sharedWith]).toEqual(["Ja01", "Jb02", []]);
+    // The uses that shared the spare's variable still have it — and now share it without the spare.
+    expect([await modelKey("other"), await pictureKey()]).toEqual([FROM_SHARED, FROM_SHARED]);
+    expect(rows[IMAGE]!.sharedWith).toEqual([C2]);
+
+    expect((await clear(o, J2)).status).toBe(200);
+    expect(await judgeKeys()).toEqual([main, FROM_SHARED]);
+    expect((await clear(o, J1)).json).toMatchObject({ receipt: { result: { source: "none" } } });
+    expect(await judgeKeys()).toEqual([null, FROM_SHARED]);
+  });
+
+  it("a use whose variable is empty is there once its key is stored, and gone again once it is cleared — and the uses beside it on that variable stay without", async () => {
+    const o = await enrolledOwner(app, db);
+    const before = process.env[SHARED_KEY];
+    process.env[SHARED_KEY] = "";
     try {
-      expect(await modelThere()).toBe(false);
-      expect(await modelKey()).toBeNull();
-      expect((await set(o, MODEL_KEY, TYPED)).status).toBe(200);
-      expect(await modelThere()).toBe(true);
-      expect(await modelKey()).toBe(TYPED);
-      expect((await clear(o, MODEL_KEY)).json).toMatchObject({ receipt: { result: { wasSet: true, source: "none" } } });
-      expect(await modelThere()).toBe(false);
+      expect([await modelThere("other"), await modelKey("other"), app.deps.pictures]).toEqual([false, null, null]);
+      expect((await listed(o))[IMAGE]).toMatchObject({ source: "none", sharedWith: [] });
+      expect((await set(o, IMAGE, TYPED)).status).toBe(200);
+      expect(app.deps.pictures).not.toBeNull();
+      expect(await pictureKey()).toBe(TYPED);
+      expect(await modelThere("other")).toBe(false);
+      expect((await clear(o, IMAGE)).json).toMatchObject({ receipt: { result: { wasSet: true, source: "none" } } });
+      expect(app.deps.pictures).toBeNull();
+      // A chat model's the same way.
+      expect((await set(o, C2, TYPED)).status).toBe(200);
+      expect([await modelThere("other"), await modelKey("other")]).toEqual([true, TYPED]);
+      expect((await clear(o, C2)).status).toBe(200);
+      expect(await modelThere("other")).toBe(false);
     } finally {
-      process.env[MODEL_KEY] = before;
+      process.env[SHARED_KEY] = before;
     }
   });
 
   it("the white space around a pasted key is dropped; a key of under 12 characters shows none of itself", async () => {
     const o = await enrolledOwner(app, db);
-    expect((await set(o, MODEL_KEY, `  ${TYPED}\n`)).json).toMatchObject({ receipt: { result: { last4: "4T9x" } } });
+    expect((await set(o, C1, `  ${TYPED}\n`)).json).toMatchObject({ receipt: { result: { last4: "4T9x" } } });
     expect(await modelKey()).toBe(TYPED);
-    expect((await set(o, JUDGE_KEY, "shortkey-01")).json).toMatchObject({ receipt: { result: { source: "table", last4: null } } });
-    expect((await stored()).find((r) => r.name === JUDGE_KEY)).toMatchObject({ last4: null });
+    expect((await set(o, J1, "shortkey-01")).json).toMatchObject({ receipt: { result: { source: "table", last4: null } } });
+    expect((await stored()).find((r) => r.name === J1)).toMatchObject({ last4: null });
   });
 });
 
 describe("the typed value is in the sealed row and nowhere else", () => {
   it("no log line, audit row, operation row, security-log row, receipt or error holds it — set, set again with the same operation id, tested, refused, cleared", async () => {
     const o = await enrolledOwner(app, db);
-    const first = body({ name: MODEL_KEY, value: TYPED });
+    const first = body({ slot: C1, value: TYPED });
     expect((await send(o, "secret.set", first)).status).toBe(200);
     // The same operation, sent again (a lost answer): its stored receipt.
-    expect((await post(o, "secret.set", first)).json).toMatchObject({ replayed: true, receipt: { result: { name: MODEL_KEY, last4: "4T9x" } } });
-    expect((await post(o, "secret.test", body({ name: MODEL_KEY }))).status).toBe(200);
-    // Refusals that carry the value in their input: no proof; a name that may not be stored; a value the schema refuses; an unknown field.
-    expect((await post(o, "secret.set", body({ name: MODEL_KEY, value: TYPED }))).json).toMatchObject({ error: "proof_required" });
-    expect((await set(o, "AUTH_SECRET", TYPED)).json).toMatchObject({ error: "secret_name_refused" });
-    expect((await set(o, UNUSED_KEY, TYPED)).json).toMatchObject({ error: "secret_name_refused" });
-    expect((await set(o, MODEL_KEY, `${TYPED} with spaces`)).json).toMatchObject({ error: "invalid_input" });
-    expect((await send(o, "secret.set", body({ name: MODEL_KEY, value: TYPED, note: TYPED }))).json).toMatchObject({ error: "invalid_input" });
-    expect((await send(o, "secret.clear", body({ name: MODEL_KEY, value: TYPED }))).json).toMatchObject({ error: "invalid_input" });
+    expect((await post(o, "secret.set", first)).json).toMatchObject({ replayed: true, receipt: { result: { slot: C1, last4: "4T9x" } } });
+    expect((await post(o, "secret.test", body({ slot: C1 }))).status).toBe(200);
+    // Refusals that carry the value in their input: no proof; a slot the configuration does not have; a variable's name where the slot
+    // goes; a value the schema refuses; an unknown field.
+    expect((await post(o, "secret.set", body({ slot: C1, value: TYPED }))).json).toMatchObject({ error: "proof_required" });
+    expect((await set(o, "image_edit", TYPED)).json).toMatchObject({ error: "secret_slot_refused" });
+    expect((await set(o, "chat_models:3", TYPED)).json).toMatchObject({ error: "secret_slot_refused" });
+    expect((await set(o, "AUTH_SECRET", TYPED)).json).toMatchObject({ error: "invalid_input" });
+    expect((await set(o, C1, `${TYPED} with spaces`)).json).toMatchObject({ error: "invalid_input" });
+    expect((await send(o, "secret.set", body({ slot: C1, value: TYPED, note: TYPED }))).json).toMatchObject({ error: "invalid_input" });
+    expect((await send(o, "secret.set", body({ name: MODEL_KEY, value: TYPED }))).json).toMatchObject({ error: "invalid_input" });
+    expect((await send(o, "secret.clear", body({ slot: C1, value: TYPED }))).json).toMatchObject({ error: "invalid_input" });
     await db.query("update operators set role = 'support' where id = $1", [o.operatorId]);
-    expect((await post(o, "secret.set", body({ name: MODEL_KEY, value: TYPED }))).json).toMatchObject({ error: "forbidden" });
+    expect((await post(o, "secret.set", body({ slot: C1, value: TYPED }))).json).toMatchObject({ error: "forbidden" });
     await db.query("update operators set role = 'owner' where id = $1", [o.operatorId]);
     await page(o);
     expect(await modelKey()).toBe(TYPED);
@@ -367,69 +458,76 @@ describe("the typed value is in the sealed row and nowhere else", () => {
       audit: await everyRow("admin_audit"),
       operations: await everyRow("admin_operations"),
       security: await everyRow("security_log"),
-      // (Where a factor proof's hash is kept: it covers the name alone too.)
+      // (Where a factor proof's hash is kept: it covers the slot alone too.)
       sessions: await everyRow("operator_sessions"),
     };
-    expect(kept.audit).toContain(MODEL_KEY);
+    expect(kept.audit).toContain(C1);
     expect(kept.operations).toContain("secret.set");
     for (const [where, text] of Object.entries(kept)) for (const form of forms) expect([where, text.includes(form)]).toEqual([where, false]);
+    // Nor does any answer name a variable, or hold a deployment variable's value.
+    for (const hidden of [FROM_VARIABLE, FROM_SHARED, ...VARIABLES]) expect([hidden, kept.answers.includes(hidden)]).toEqual([hidden, false]);
     // No log line holds a sealed value either.
     const [row] = await stored();
-    expect(row).toMatchObject({ name: MODEL_KEY, last4: "4T9x" });
+    expect(row).toMatchObject({ name: C1, last4: "4T9x" });
     expect(row!.sealed.includes(Buffer.from(TYPED, "utf8"))).toBe(false);
     for (const form of [row!.sealed.toString("hex"), row!.sealed.toString("base64")]) expect(logged.includes(form) || kept.answers.includes(form) || kept.audit.includes(form) || kept.operations.includes(form)).toBe(false);
 
-    expect((await clear(o, MODEL_KEY)).status).toBe(200);
+    expect((await clear(o, C1)).status).toBe(200);
     expect(await everyRow("site_secrets")).toBe("");
     for (const form of forms) expect(lines.slice(mark).join("\n").includes(form) || JSON.stringify(answers).includes(form)).toBe(false);
   });
 
-  it("the operation's fingerprint covers the name alone: the same operation id with another value is the same operation — its receipt, and nothing stored anew", async () => {
+  it("the operation's fingerprint covers the slot alone: the same operation id with another value is the same operation — its receipt, and nothing stored anew", async () => {
     const o = await enrolledOwner(app, db);
-    const first = body({ name: MODEL_KEY, value: TYPED });
+    const first = body({ slot: C1, value: TYPED });
     expect((await send(o, "secret.set", first)).json).toMatchObject({ replayed: false });
-    const again = await post(o, "secret.set", { ...first, input: { name: MODEL_KEY, value: "sk-another-VALUE-0000-Aa99" } });
+    const again = await post(o, "secret.set", { ...first, input: { slot: C1, value: "sk-another-VALUE-0000-Aa99" } });
     expect(again.json).toMatchObject({ replayed: true, receipt: { result: { last4: "4T9x" } } });
     expect(await modelKey()).toBe(TYPED);
-    // Another name under that id is another operation: refused.
-    expect((await send(o, "secret.set", { ...first, input: { name: JUDGE_KEY, value: TYPED } })).json).toMatchObject({ error: "operation_mismatch" });
-    expect((await stored()).map((r) => r.name)).toEqual([MODEL_KEY]);
+    // Another slot under that id is another operation: refused.
+    expect((await send(o, "secret.set", { ...first, input: { slot: J1, value: TYPED } })).json).toMatchObject({ error: "operation_mismatch" });
+    expect((await stored()).map((r) => r.name)).toEqual([C1]);
   });
 });
 
 describe("what is refused", () => {
-  it("a service secret's name, a name the configuration does not use, and a name that is no variable's — for set, clear and test alike; nothing is stored", async () => {
+  it("a slot the running configuration does not have, and anything that is no slot (a variable's name, a service secret's) — for set, clear and test alike; nothing is stored", async () => {
     const o = await enrolledOwner(app, db);
-    for (const name of ["AUTH_SECRET", "PROVIDER_KEY_SECRET", "DATABASE_URL", "ADMIN_AUTH_SECRET", "auth_secret", UNUSED_KEY]) {
-      expect([name, (await set(o, name, TYPED)).json]).toMatchObject([name, { error: "secret_name_refused", message: expect.stringContaining("外部服务") }]);
-      expect([name, (await clear(o, name)).json.error]).toEqual([name, "secret_name_refused"]);
-      expect([name, (await post(o, "secret.test", body({ name }))).json.error]).toEqual([name, "secret_name_refused"]);
+    // Slots by their shape, but not this configuration's: no engine that takes pictures, two chat-model keys, two channels.
+    for (const slot of ["image_edit", "chat_models:3", "chat_models:10", "judge:3"]) {
+      expect([slot, (await set(o, slot, TYPED)).json]).toMatchObject([slot, { error: "secret_slot_refused", message: expect.stringContaining("外部服务") }]);
+      expect([slot, (await clear(o, slot)).json.error]).toEqual([slot, "secret_slot_refused"]);
+      expect([slot, (await post(o, "secret.test", body({ slot }))).json.error]).toEqual([slot, "secret_slot_refused"]);
     }
-    for (const name of ["", "not a variable", "9STARTS_WITH_A_DIGIT", "X".repeat(65), "DROP;TABLE"]) {
-      expect([name, (await set(o, name, TYPED)).json.error]).toEqual([name, "invalid_input"]);
+    // No slot at all: a request never names a variable.
+    for (const slot of ["", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "DATABASE_URL", MODEL_KEY, SHARED_KEY, "chat_models", "chat_models:0", "image:1", "IMAGE", "judge:1 ", "judge:1;judge:2", "x".repeat(65)]) {
+      expect([slot, (await set(o, slot, TYPED)).json.error]).toEqual([slot, "invalid_input"]);
+      expect([slot, (await clear(o, slot)).json.error]).toEqual([slot, "invalid_input"]);
+      expect([slot, (await post(o, "secret.test", body({ slot }))).json.error]).toEqual([slot, "invalid_input"]);
     }
     for (const value of ["", "short", "has a space in it", "x".repeat(1001), "line\nbreak-in-the-key"]) {
-      expect([value.slice(0, 20), (await set(o, MODEL_KEY, value)).json.error]).toEqual([value.slice(0, 20), "invalid_input"]);
+      expect([value.slice(0, 20), (await set(o, C1, value)).json.error]).toEqual([value.slice(0, 20), "invalid_input"]);
     }
     expect(await stored()).toEqual([]);
     expect(await modelKey()).toBe(FROM_VARIABLE);
+    expect(probed).toEqual([]);
     // Each refusal is a row with its code and nothing else.
     const rows = await audit();
     expect(rows.length).toBeGreaterThan(0);
     for (const r of rows) expect(r).toMatchObject({ target_ids: [], fields: {} });
-    expect(new Set(rows.map((r) => r.outcome))).toEqual(new Set(["secret_name_refused", "invalid_input"]));
+    expect(new Set(rows.map((r) => r.outcome))).toEqual(new Set(["secret_slot_refused", "invalid_input"]));
   });
 
   it("set and clear need a fresh proof made for that very command; test does not", async () => {
     const o = await enrolledOwner(app, db);
-    expect((await post(o, "secret.set", body({ name: MODEL_KEY, value: TYPED }))).json).toMatchObject({ error: "proof_required" });
-    expect((await post(o, "secret.clear", body({ name: MODEL_KEY }))).json).toMatchObject({ error: "proof_required" });
-    // A proof made for one name does not store under another.
-    const asked = body({ name: JUDGE_KEY, value: TYPED });
+    expect((await post(o, "secret.set", body({ slot: C1, value: TYPED }))).json).toMatchObject({ error: "proof_required" });
+    expect((await post(o, "secret.clear", body({ slot: C1 }))).json).toMatchObject({ error: "proof_required" });
+    // A proof made for one use does not store on another.
+    const asked = body({ slot: J1, value: TYPED });
     answers.push(await o.prove({ command: "secret.set", ...asked }));
-    expect((await post(o, "secret.set", { ...asked, input: { name: MODEL_KEY, value: TYPED } })).json).toMatchObject({ error: "proof_required" });
+    expect((await post(o, "secret.set", { ...asked, input: { slot: C1, value: TYPED } })).json).toMatchObject({ error: "proof_required" });
     expect(await stored()).toEqual([]);
-    expect((await post(o, "secret.test", body({ name: MODEL_KEY }))).status).toBe(200);
+    expect((await post(o, "secret.test", body({ slot: C1 }))).status).toBe(200);
   });
 
   it("every role but the owner: 403 forbidden for the three commands and the page, each command's refusal a row; nothing is stored", async () => {
@@ -437,9 +535,9 @@ describe("what is refused", () => {
     for (const role of ROLES.filter((r) => r !== "owner")) {
       await db.query("update operators set role = $2 where id = $1", [o.operatorId, role]);
       // (The permission is looked at before any proof: none is made here.)
-      expect([role, (await post(o, "secret.set", body({ name: MODEL_KEY, value: TYPED }))).status]).toEqual([role, 403]);
-      expect([role, (await post(o, "secret.clear", body({ name: MODEL_KEY }))).status]).toEqual([role, 403]);
-      expect([role, (await post(o, "secret.test", body({ name: MODEL_KEY }))).json]).toEqual([role, { error: "forbidden" }]);
+      expect([role, (await post(o, "secret.set", body({ slot: C1, value: TYPED }))).status]).toEqual([role, 403]);
+      expect([role, (await post(o, "secret.clear", body({ slot: C1 }))).status]).toEqual([role, 403]);
+      expect([role, (await post(o, "secret.test", body({ slot: C1 }))).json]).toEqual([role, { error: "forbidden" }]);
       expect([role, (await page(o)).status]).toEqual([role, 403]);
     }
     await db.query("update operators set role = 'owner' where id = $1", [o.operatorId]);
@@ -456,91 +554,120 @@ describe("what is refused", () => {
 });
 
 describe("a stored value that does not open", () => {
-  it("one moved from another row, one sealed under another secret, and a person's sealed provider key: no key, 'unreadable' on the page, and the variable is not used in its place", async () => {
+  it("one moved from another use's row, one sealed for the variable's name or under another secret, and a person's sealed provider key: no key, 'unreadable' on the page, and the variable is not used in its place", async () => {
     const o = await enrolledOwner(app, db);
-    expect((await set(o, JUDGE_KEY, TYPED)).status).toBe(200);
+    expect((await set(o, J1, TYPED)).status).toBe(200);
     const judgeRow = (await stored())[0]!;
     const secret = app.deps.config.providerKeySecret;
     const person = { ownerId: randomUUID(), providerId: randomUUID() };
     const put = async (sealed: Buffer) => {
       await db.query(
         "insert into site_secrets (name, sealed, last4, audit_id) values ($1, $2, 'T9x4', $3) on conflict (name) do update set sealed = excluded.sealed",
-        [MODEL_KEY, sealed, judgeRow.audit_id],
+        [C1, sealed, judgeRow.audit_id],
       );
       // (Written past the command: the app notices within its hold; the test has it read now.)
       await app.deps.siteKeys.reload();
     };
-    for (const sealed of [judgeRow.sealed, sealSiteKey(TYPED, "another-provider-key-secret-000000000", MODEL_KEY), sealKey(TYPED, secret, person), Buffer.from("garbage")]) {
+    const cases = [
+      // The main judgement channel's sealed value, put in the chat model's row.
+      judgeRow.sealed,
+      // Sealed for the other chat-model slot, and for the variable's name (as before revision 3).
+      sealSiteKey(TYPED, secret, C2),
+      sealSiteKey(TYPED, secret, MODEL_KEY),
+      sealSiteKey(TYPED, "another-provider-key-secret-000000000", C1),
+      sealKey(TYPED, secret, person),
+      Buffer.from("garbage"),
+    ];
+    for (const sealed of cases) {
       await put(sealed);
       expect(await modelKey()).toBeNull();
       expect(await modelThere()).toBe(false);
-      const listed = (await page(o)).json.secrets as Array<{ name: string; source: string; last4: string | null }>;
-      expect(listed.find((s) => s.name === MODEL_KEY)).toMatchObject({ source: "unreadable", last4: null });
+      const rows = await listed(o);
+      expect(rows[C1]).toMatchObject({ source: "unreadable", last4: null, sharedWith: [] });
       // The row it was sealed for still opens.
-      expect(listed.find((s) => s.name === JUDGE_KEY)).toMatchObject({ source: "table", last4: "4T9x" });
+      expect(rows[J1]).toMatchObject({ source: "table", last4: "4T9x" });
     }
     // Testing it says there is no key; nothing is called.
-    expect((await post(o, "secret.test", body({ name: MODEL_KEY }))).json).toMatchObject({ receipt: { result: { source: "unreadable", checks: [{ purpose: "chat_models", outcome: "not_set" }] } } });
+    expect((await post(o, "secret.test", body({ slot: C1 }))).json).toMatchObject({ receipt: { result: { slot: C1, source: "unreadable", outcome: "not_set" } } });
     expect(probed).toEqual([]);
     // Set again, or cleared, it is mended.
-    expect((await set(o, MODEL_KEY, "sk-typed-MODEL-6666-Mm06")).status).toBe(200);
+    expect((await set(o, C1, "sk-typed-MODEL-6666-Mm06")).status).toBe(200);
     expect(await modelKey()).toBe("sk-typed-MODEL-6666-Mm06");
     await put(judgeRow.sealed);
-    expect((await clear(o, MODEL_KEY)).json).toMatchObject({ receipt: { result: { wasSet: true, source: "variable" } } });
+    expect((await clear(o, C1)).json).toMatchObject({ receipt: { result: { wasSet: true, source: "variable" } } });
     expect(await modelKey()).toBe(FROM_VARIABLE);
   });
 });
 
-describe("secret.test: one cheap call with the key as it is now", () => {
-  it("says works, refused or unreachable for a model gateway — once per gateway, with the stored key before the variable — and stores nothing", async () => {
+describe("secret.test: one cheap call for ONE use, with its key as it is now", () => {
+  it("says works, refused or unreachable for a chat-model key — once per gateway of its models, with the stored key before the variable — in one word, and stores nothing", async () => {
     const o = await enrolledOwner(app, db);
-    const test = async () => (await post(o, "secret.test", body({ name: MODEL_KEY }))).json;
+    const test = async () => (await post(o, "secret.test", body({ slot: C1 }))).json;
 
-    expect(await test()).toMatchObject({ replayed: false, receipt: { command: "secret.test", result: { name: MODEL_KEY, source: "variable", checks: [{ purpose: "chat_models", outcome: "works" }] } } });
-    // Two models share the gateway and the key: one call.
+    expect(await test()).toMatchObject({ replayed: false, receipt: { command: "secret.test", result: { slot: C1, source: "variable", outcome: "works" } } });
+    // Two models of this use share the gateway and the key: one call — and none to the other chat-model key's gateway.
     expect(probed).toEqual([{ protocol: "openai_chat", baseUrl: app.deps.config.siteModels[0]!.baseUrl, apiKey: FROM_VARIABLE }]);
 
-    expect((await set(o, MODEL_KEY, TYPED)).status).toBe(200);
+    expect((await set(o, C1, TYPED)).status).toBe(200);
     probed.length = 0;
     probeAnswer = () => {
       throw new ProviderCallError("provider_rejected", 401);
     };
-    expect(await test()).toMatchObject({ receipt: { result: { source: "table", checks: [{ purpose: "chat_models", outcome: "refused" }] } } });
+    expect(await test()).toMatchObject({ receipt: { result: { source: "table", outcome: "refused" } } });
     expect(probed.map((p) => p.apiKey)).toEqual([TYPED]);
     probeAnswer = () => {
       throw new ProviderCallError("provider_unavailable", 503);
     };
-    expect(await test()).toMatchObject({ receipt: { result: { checks: [{ purpose: "chat_models", outcome: "unreachable" }] } } });
+    expect(await test()).toMatchObject({ receipt: { result: { outcome: "unreachable" } } });
     probeAnswer = () => {
       throw new Error(`upstream said something about ${TYPED}`);
     };
     const failed = await test();
-    expect(failed).toMatchObject({ receipt: { result: { checks: [{ purpose: "chat_models", outcome: "unreachable" }] } } });
-    // The answer is words only: nothing an upstream said, never the key.
-    expect(Object.keys(failed.receipt.result).sort()).toEqual(["checks", "name", "source"]);
+    expect(failed).toMatchObject({ receipt: { result: { outcome: "unreachable" } } });
+    // The answer is one word: no list of checks, nothing an upstream said, never the key.
+    expect(Object.keys(failed.receipt.result).sort()).toEqual(["outcome", "slot", "source"]);
     expect(JSON.stringify(answers)).not.toContain(TYPED);
     expect(lines.slice(mark).join("\n")).not.toContain(TYPED);
 
-    // A test stores nothing: the row is the set's, and each test is an audit row with the name.
-    expect((await stored()).map((r) => r.name)).toEqual([MODEL_KEY]);
-    expect((await audit()).filter((r) => r.command === "secret.test").map((r) => [r.outcome, r.fields])).toEqual(Array(4).fill(["ok", { name: MODEL_KEY }]));
+    // A test stores nothing: the row is the set's, and each test is an audit row with the slot.
+    expect((await stored()).map((r) => r.name)).toEqual([C1]);
+    expect((await audit()).filter((r) => r.command === "secret.test").map((r) => [r.outcome, r.fields])).toEqual(Array(4).fill(["ok", { slot: C1 }]));
   });
 
-  it("a key that is set nowhere is 'not_set' and nothing is called; Exa's search has no free call, so its key 'cannot_test'; the picture engine's is tested by its gateway's listing", async () => {
+  it("checks that one use and no other: of three that share a variable each is tested at its own address, and a key stored on one is the one its test carries", async () => {
     const o = await enrolledOwner(app, db);
-    const test = async (name: string) => (await post(o, "secret.test", body({ name }))).json.receipt.result;
+    const test = async (slot: string) => (await post(o, "secret.test", body({ slot }))).json.receipt.result;
+    const other = app.deps.config.siteModels.find((m) => m.id === "other")!.baseUrl;
+    const pictures = app.deps.config.images.model.baseUrl;
 
-    expect(await test(JUDGE_KEY)).toEqual({ name: JUDGE_KEY, source: "none", checks: [{ purpose: "judge", outcome: "not_set" }] });
-    expect(await test(IMAGE_KEY)).toEqual({ name: IMAGE_KEY, source: "none", checks: [{ purpose: "image", outcome: "not_set" }] });
-    expect(await test(WEB_KEY)).toEqual({ name: WEB_KEY, source: "none", checks: [{ purpose: "web_search", outcome: "not_set" }] });
+    expect(await test(IMAGE)).toEqual({ slot: IMAGE, source: "variable", outcome: "works" });
+    expect(probed).toEqual([{ protocol: "openai_chat", baseUrl: pictures, apiKey: FROM_SHARED }]);
+    probed.length = 0;
+    expect(await test(C2)).toEqual({ slot: C2, source: "variable", outcome: "works" });
+    expect(probed).toEqual([{ protocol: "openai_chat", baseUrl: other, apiKey: FROM_SHARED }]);
+
+    // 画图 gets its own key, which its gateway refuses: that is the picture engine's outcome alone.
+    expect((await set(o, IMAGE, "sk-typed-IMAGE-3333-Ii03")).status).toBe(200);
+    probed.length = 0;
+    probeAnswer = (target) => {
+      if (target.apiKey !== FROM_SHARED) throw new ProviderCallError("provider_rejected", 401);
+    };
+    expect(await test(IMAGE)).toEqual({ slot: IMAGE, source: "table", outcome: "refused" });
+    expect(await test(C2)).toEqual({ slot: C2, source: "variable", outcome: "works" });
+    expect(probed).toEqual([
+      { protocol: "openai_chat", baseUrl: pictures, apiKey: "sk-typed-IMAGE-3333-Ii03" },
+      { protocol: "openai_chat", baseUrl: other, apiKey: FROM_SHARED },
+    ]);
+  });
+
+  it("a use whose key is set nowhere is 'not_set' and nothing is called; Exa's search has no free call, so its key 'cannot_test'", async () => {
+    const o = await enrolledOwner(app, db);
+    const test = async (slot: string) => (await post(o, "secret.test", body({ slot }))).json.receipt.result;
+
+    expect(await test(J1)).toEqual({ slot: J1, source: "none", outcome: "not_set" });
+    expect(await test(WEB)).toEqual({ slot: WEB, source: "none", outcome: "not_set" });
+    expect((await set(o, WEB, "sk-typed-WEBSEARCH-4444-Ww04")).status).toBe(200);
+    expect(await test(WEB)).toEqual({ slot: WEB, source: "table", outcome: "cannot_test" });
     expect(probed).toEqual([]);
-
-    expect((await set(o, WEB_KEY, "sk-typed-WEBSEARCH-4444-Ww04")).status).toBe(200);
-    expect(await test(WEB_KEY)).toEqual({ name: WEB_KEY, source: "table", checks: [{ purpose: "web_search", outcome: "cannot_test" }] });
-    expect(probed).toEqual([]);
-
-    expect((await set(o, IMAGE_KEY, "sk-typed-IMAGE-3333-Ii03")).status).toBe(200);
-    expect(await test(IMAGE_KEY)).toEqual({ name: IMAGE_KEY, source: "table", checks: [{ purpose: "image", outcome: "works" }] });
-    expect(probed).toEqual([{ protocol: "openai_chat", baseUrl: app.deps.config.images.model.baseUrl, apiKey: "sk-typed-IMAGE-3333-Ii03" }]);
   });
 });
