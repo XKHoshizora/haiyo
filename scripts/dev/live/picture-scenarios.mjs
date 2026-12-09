@@ -313,7 +313,13 @@ async function run(env, A, B, verdicts) {
   if (todo.some((id) => scenarioOf(id).place === "group")) {
     const title = `图测群${RUN.slice(0, 4)}`;
     red.add(title);
-    made.group = (await A.ok("POST", "/api/conversations", { title, memberIds: [B.me.id, agent.id] }, "the group")).id;
+    // A group is made of people who are friends (two besides its maker); an Agent is added to it afterwards, as the web does.
+    if (!env.HY_C_EMAIL || !env.HY_C_PASSWORD) throw new Error("the group scenarios need a third friend: HY_C_EMAIL, HY_C_PASSWORD");
+    const C = new Session(A.site ?? env.HY_SITE.replace(/\/+$/, ""), "C");
+    await signIn(C, env.HY_C_EMAIL, env.HY_C_PASSWORD);
+    made.third = C.me.id;
+    made.group = (await A.ok("POST", "/api/conversations", { title, memberIds: [B.me.id, C.me.id] }, "the group")).id;
+    await A.ok("POST", `/api/conversations/${made.group}/members`, { principalId: agent.id }, "the Agent into the group");
     say(`  group ${id8(made.group)} of A, B and the Agent`);
   }
   if (todo.some((id) => scenarioOf(id).place === "own") && needsPrelude(todo)) {
@@ -382,6 +388,7 @@ async function cleanup(A, B) {
   }
   if (made.group) {
     // The site has no group deletion: B removed by A (its creator), then A leaves. Its messages stay with the group as it closes.
+    if (made.third) await A.req("DELETE", `/api/conversations/${made.group}/members/${made.third}`);
     const rb = await A.req("DELETE", `/api/conversations/${made.group}/members/${B.me.id}`);
     const ra = await A.req("DELETE", `/api/conversations/${made.group}/members/${A.me.id}`);
     say(`  group ${id8(made.group)}: B removed HTTP ${rb.status}, A left HTTP ${ra.status}`);
@@ -404,7 +411,7 @@ async function main() {
   const env = process.env;
   const missing = ["HY_SITE", "HY_A_EMAIL", "HY_A_PASSWORD", "HY_B_EMAIL", "HY_B_PASSWORD"].filter((k) => !env[k]);
   if (missing.length > 0) return say(`missing in the environment: ${missing.join(", ")}`), 2;
-  for (const k of ["HY_A_EMAIL", "HY_A_PASSWORD", "HY_B_EMAIL", "HY_B_PASSWORD", "HY_SITE"]) red.add(env[k]);
+  for (const k of ["HY_A_EMAIL", "HY_A_PASSWORD", "HY_B_EMAIL", "HY_B_PASSWORD", "HY_C_EMAIL", "HY_C_PASSWORD", "HY_SITE"]) if (env[k]) red.add(env[k]);
   try {
     site = new URL(env.HY_SITE).origin;
   } catch {
