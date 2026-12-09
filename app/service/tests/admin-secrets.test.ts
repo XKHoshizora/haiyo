@@ -19,24 +19,23 @@ import { ADMIN_ENV, clearOperators, enrolledOwner, parsedLines, type Answer, typ
  * it is cleared. Uses that read one variable share it only until one is given a key of its own. And where the typed value may be: in
  * the sealed row, and nowhere else.
  *
- * This file's configuration, by use:
- *   chat_models:1  models "fast" and "deep"        variable EXTSVC_MODEL_KEY   (set)
- *   chat_models:2  model "other"                   variable EXTSVC_SHARED_KEY  (set)   — three uses read this one variable
- *   judge:1        the main channel                variable EXTSVC_JUDGE_KEY   (empty: that the app starts at all is revision 2 §2)
- *   judge:2        the spare channel               variable EXTSVC_SHARED_KEY
- *   image          the picture engine              variable EXTSVC_SHARED_KEY
- *   web_search     Exa                             variable WEB_SEARCH_API_KEY (empty)
+ * This file's configuration, by use (the ids are stable — revision 3b: a chat-model key's is its variable's name, a channel's its host):
+ *   chat_models:EXTSVC_MODEL_KEY          models "fast" and "deep"   variable EXTSVC_MODEL_KEY   (set)
+ *   chat_models:EXTSVC_SHARED_KEY         model "other"              variable EXTSVC_SHARED_KEY  (set)   — three uses read this one variable
+ *   judge:judge.example.test              the main channel           variable EXTSVC_JUDGE_KEY   (empty: that the app starts at all is revision 2 §2)
+ *   judge:judge-spare.example.test        the spare channel          variable EXTSVC_SHARED_KEY
+ *   image                                 the picture engine         variable EXTSVC_SHARED_KEY
+ *   web_search                            Exa                        variable WEB_SEARCH_API_KEY (empty)
  */
 const MODEL_KEY = "EXTSVC_MODEL_KEY";
 const SHARED_KEY = "EXTSVC_SHARED_KEY";
 const JUDGE_KEY = "EXTSVC_JUDGE_KEY";
 const WEB_KEY = "WEB_SEARCH_API_KEY";
-const VARIABLES = [MODEL_KEY, SHARED_KEY, JUDGE_KEY, WEB_KEY];
 
-const C1 = "chat_models:1";
-const C2 = "chat_models:2";
-const J1 = "judge:1";
-const J2 = "judge:2";
+const C1 = `chat_models:${MODEL_KEY}`;
+const C2 = `chat_models:${SHARED_KEY}`;
+const J1 = "judge:judge.example.test";
+const J2 = "judge:judge-spare.example.test";
 const IMAGE = "image";
 const WEB = "web_search";
 
@@ -234,16 +233,21 @@ afterEach(async () => {
   servers = [];
 });
 /**
- * One question through the judgement client as the app builds its own (`keys`: the app's lookup; two channels in the configuration's
- * order, so the first is `judge:1` and the second `judge:2`), pointed at two local endpoints. The main one answers 503, so the spare is
- * asked too: the key each channel sent, or null for a channel that sent nothing (it has no key).
+ * One question through the judgement client as the app builds its own (`keys`: the app's lookup), its two channels pointed at two
+ * local endpoints. The main one answers 503, so the spare is asked too: the key each channel sent, or null for a channel that sent
+ * nothing (it has no key).
+ *
+ * A channel's slot is its HOST (revision 3b), and both stand-ins are on 127.0.0.1: the client asks for them as `judge:127.0.0.1` and
+ * `judge:127.0.0.1:2`. So the lookup handed to it answers those two with the app's own channels' keys — the stand-ins ARE those hosts
+ * here — and nothing else. (That the client asks with the id of each channel's own host: tests/site-keys.test.ts, `judgeSlots`.)
  */
 async function judgeKeys(): Promise<[string | null, string | null]> {
   const main = await judgeStub(503);
   const spare = await judgeStub(200);
+  const standIn: Record<string, string> = { "judge:127.0.0.1": J1, "judge:127.0.0.1:2": J2 };
   const judge = createJudge(
     { ...app.deps.config.judge!, channels: [{ url: main.url, apiKeyEnv: JUDGE_KEY }, { url: spare.url, apiKeyEnv: SHARED_KEY }] },
-    { allowInsecureLocal: true, keys: app.deps.siteKeys },
+    { allowInsecureLocal: true, keys: { siteKey: (slot) => (Object.hasOwn(standIn, slot) ? app.deps.siteKeys.siteKey(standIn[slot]!) : null) } },
   );
   await judge.ask("state", [{ key: "ok", type: "noul", instructions: "Is this text the word ok?" }]).catch(() => {});
   return [main.keys[0] ?? null, spare.keys[0] ?? null];
@@ -274,7 +278,7 @@ describe("with nothing stored: exactly as before the table", () => {
     expect(app.deps.pictures).not.toBeNull();
   });
 
-  it("the page is one row per use — slot, purpose, ordinal, source, and which other uses read the same variable — with no value and no variable's name", async () => {
+  it("the page is one row per use — slot, purpose, ordinal, source, and which other uses read the same variable — with no value and no field for a variable's name", async () => {
     const o = await enrolledOwner(app, db);
     const r = await page(o);
     expect(r.status).toBe(200);
@@ -288,7 +292,9 @@ describe("with nothing stored: exactly as before the table", () => {
         { slot: WEB, purpose: "web_search", ordinal: 1, source: "none", last4: null, updatedAt: null, sharedWith: [] },
       ],
     });
-    for (const hidden of [FROM_VARIABLE, FROM_SHARED, ...VARIABLES]) expect([hidden, JSON.stringify(r.json).includes(hidden)]).toEqual([hidden, false]);
+    // (Exactly those fields, above: none names a variable. A chat-model slot's id contains its variable's name — it is the id, opaque to
+    // the page; a channel's and web search's variables appear nowhere. And never a value.)
+    for (const hidden of [FROM_VARIABLE, FROM_SHARED, JUDGE_KEY, WEB_KEY]) expect([hidden, JSON.stringify(r.json).includes(hidden)]).toEqual([hidden, false]);
     // Reading the list leaves no audit row.
     expect(await audit()).toEqual([]);
   });
@@ -436,7 +442,7 @@ describe("the typed value is in the sealed row and nowhere else", () => {
     // goes; a value the schema refuses; an unknown field.
     expect((await post(o, "secret.set", body({ slot: C1, value: TYPED }))).json).toMatchObject({ error: "proof_required" });
     expect((await set(o, "image_edit", TYPED)).json).toMatchObject({ error: "secret_slot_refused" });
-    expect((await set(o, "chat_models:3", TYPED)).json).toMatchObject({ error: "secret_slot_refused" });
+    expect((await set(o, "chat_models:EXTSVC_UNUSED_KEY", TYPED)).json).toMatchObject({ error: "secret_slot_refused" });
     expect((await set(o, "AUTH_SECRET", TYPED)).json).toMatchObject({ error: "invalid_input" });
     expect((await set(o, C1, `${TYPED} with spaces`)).json).toMatchObject({ error: "invalid_input" });
     expect((await send(o, "secret.set", body({ slot: C1, value: TYPED, note: TYPED }))).json).toMatchObject({ error: "invalid_input" });
@@ -464,8 +470,8 @@ describe("the typed value is in the sealed row and nowhere else", () => {
     expect(kept.audit).toContain(C1);
     expect(kept.operations).toContain("secret.set");
     for (const [where, text] of Object.entries(kept)) for (const form of forms) expect([where, text.includes(form)]).toEqual([where, false]);
-    // Nor does any answer name a variable, or hold a deployment variable's value.
-    for (const hidden of [FROM_VARIABLE, FROM_SHARED, ...VARIABLES]) expect([hidden, kept.answers.includes(hidden)]).toEqual([hidden, false]);
+    // Nor does any answer hold a deployment variable's value, or name a variable that is no part of a slot's id.
+    for (const hidden of [FROM_VARIABLE, FROM_SHARED, JUDGE_KEY, WEB_KEY]) expect([hidden, kept.answers.includes(hidden)]).toEqual([hidden, false]);
     // No log line holds a sealed value either.
     const [row] = await stored();
     expect(row).toMatchObject({ name: C1, last4: "4T9x" });
@@ -493,14 +499,17 @@ describe("the typed value is in the sealed row and nowhere else", () => {
 describe("what is refused", () => {
   it("a slot the running configuration does not have, and anything that is no slot (a variable's name, a service secret's) — for set, clear and test alike; nothing is stored", async () => {
     const o = await enrolledOwner(app, db);
-    // Slots by their shape, but not this configuration's: no engine that takes pictures, two chat-model keys, two channels.
-    for (const slot of ["image_edit", "chat_models:3", "chat_models:10", "judge:3"]) {
+    // Slots by their shape, but not this configuration's: no engine that takes pictures; a variable no site model names (a service
+    // secret's among them — the id's shape says nothing of that; the configuration never has it); a host no channel is on, and a second
+    // channel on the main one's host.
+    for (const slot of ["image_edit", "chat_models:EXTSVC_UNUSED_KEY", "chat_models:AUTH_SECRET", "judge:elsewhere.example.test", `${J1}:2`]) {
       expect([slot, (await set(o, slot, TYPED)).json]).toMatchObject([slot, { error: "secret_slot_refused", message: expect.stringContaining("外部服务") }]);
       expect([slot, (await clear(o, slot)).json.error]).toEqual([slot, "secret_slot_refused"]);
       expect([slot, (await post(o, "secret.test", body({ slot }))).json.error]).toEqual([slot, "secret_slot_refused"]);
     }
-    // No slot at all: a request never names a variable.
-    for (const slot of ["", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "DATABASE_URL", MODEL_KEY, SHARED_KEY, "chat_models", "chat_models:0", "image:1", "IMAGE", "judge:1 ", "judge:1;judge:2", "x".repeat(65)]) {
+    // No slot at all: a variable's bare name, an id of revision 3's by position, an id of over 64 characters, anything bent.
+    const noSlot = ["", "AUTH_SECRET", "PROVIDER_KEY_SECRET", "DATABASE_URL", MODEL_KEY, SHARED_KEY, "chat_models", "chat_models:", "chat_models:1", `chat_models:${"K".repeat(53)}`, "image:1", "IMAGE", "judge:", "judge:Judge.example.test", `${J1} `, `${J1};${J2}`, `${J1}#2`, "x".repeat(65)];
+    for (const slot of noSlot) {
       expect([slot, (await set(o, slot, TYPED)).json.error]).toEqual([slot, "invalid_input"]);
       expect([slot, (await clear(o, slot)).json.error]).toEqual([slot, "invalid_input"]);
       expect([slot, (await post(o, "secret.test", body({ slot }))).json.error]).toEqual([slot, "invalid_input"]);

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { loadConfig, SERVICE_SECRET_VARIABLES } from "../src/config.ts";
 import type { Queryable } from "../src/db.ts";
 import { KeyUnreadableError, openKey, openSiteKey, sealKey, sealSiteKey } from "../src/providers/crypto.ts";
-import { chatModelSlot, createSiteKeys, HOLD_MS, isServiceSecret, judgeSlot, keyNow, last4Of, siteKey, SITE_KEY_SLOT, siteKeyUses, storeSiteKey, variableSiteKey } from "../src/site-keys.ts";
+import { chatModelSlot, createSiteKeys, HOLD_MS, isServiceSecret, isSiteKeySlot, judgeSlots, keyNow, last4Of, siteKey, siteKeyUses, storeSiteKey, variableSiteKey } from "../src/site-keys.ts";
 
 /**
  * The site's keys for outside services (docs/design/2026-12-09-admin-external-services.md, revisions 2 and 3), without a database: the
@@ -32,8 +32,11 @@ const model = {
 const JUDGE = { model: "jev-1", channels: [{ url: "https://judge.example.test/v1/systemone", apiKeyEnv: "JUDGE_KEY" }] };
 const config = (extra: Record<string, string> = {}) => loadConfig({ ...base, SITE_MODELS: JSON.stringify([model]), JUDGE: JSON.stringify(JUDGE), ...extra });
 /** The two uses of `config()`: the one chat-model key (variable MODEL_KEY) and the judgement model's one channel (variable JUDGE_KEY). */
-const M = "chat_models:1";
-const J = "judge:1";
+const M = "chat_models:MODEL_KEY";
+const J = "judge:judge.example.test";
+/** The channels of the configurations below that have two: a slot is its channel's HOST (revision 3b), wherever the channel stands. */
+const JA = "judge:judge-a.example.test";
+const JB = "judge:judge-b.example.test";
 
 const STORED = "sk-stored-0123456789-AbCd";
 const VARIABLE = "sk-variable-9876543210-WxYz";
@@ -65,10 +68,11 @@ describe("sealing a site key (revision 2 §6; revision 3: bound to the slot)", (
     const sealed = sealSiteKey(STORED, SECRET, "image");
     expect(openSiteKey(sealed, SECRET, "image")).toBe(STORED);
     // Moved to another use's row: the slot is bound in.
-    for (const other of ["image_edit", "web_search", "chat_models:1", "judge:1", "IMAGE", "image "]) expect(() => openSiteKey(sealed, SECRET, other), other).toThrow(KeyUnreadableError);
+    for (const other of ["image_edit", "web_search", M, J, "IMAGE", "image "]) expect(() => openSiteKey(sealed, SECRET, other), other).toThrow(KeyUnreadableError);
     // One channel's key does not open as the other's, nor one chat-model key as another.
-    expect(() => openSiteKey(sealSiteKey(STORED, SECRET, "judge:1"), SECRET, "judge:2")).toThrow(KeyUnreadableError);
-    expect(() => openSiteKey(sealSiteKey(STORED, SECRET, "chat_models:1"), SECRET, "chat_models:11")).toThrow(KeyUnreadableError);
+    expect(() => openSiteKey(sealSiteKey(STORED, SECRET, JA), SECRET, JB)).toThrow(KeyUnreadableError);
+    expect(() => openSiteKey(sealSiteKey(STORED, SECRET, J), SECRET, `${J}:2`)).toThrow(KeyUnreadableError);
+    expect(() => openSiteKey(sealSiteKey(STORED, SECRET, M), SECRET, `${M}_2`)).toThrow(KeyUnreadableError);
     expect(() => openSiteKey(sealed, "q".repeat(32), "image")).toThrow(KeyUnreadableError);
     expect(() => openSiteKey(sealed.subarray(0, sealed.length - 1), SECRET, "image")).toThrow(KeyUnreadableError);
     expect(() => openSiteKey(Buffer.alloc(0), SECRET, "image")).toThrow(KeyUnreadableError);
@@ -96,11 +100,11 @@ describe("sealing a site key (revision 2 §6; revision 3: bound to the slot)", (
   });
 });
 
-describe("which uses the configuration has (revision 3: slots)", () => {
-  it("one slot per distinct chat-model variable in the configuration's order, one per judgement channel, and image / image_edit / web_search once each is there", () => {
+describe("which uses the configuration has (revision 3: slots; 3b: their ids are stable)", () => {
+  it("one slot per distinct chat-model variable (its id the variable's name), one per judgement channel (its id the channel's host), and image / image_edit / web_search once each is there", () => {
     expect(siteKeyUses(config())).toEqual([
-      { slot: "chat_models:1", purpose: "chat_models", ordinal: 1, variable: "MODEL_KEY" },
-      { slot: "judge:1", purpose: "judge", ordinal: 1, variable: "JUDGE_KEY" },
+      { slot: M, purpose: "chat_models", ordinal: 1, variable: "MODEL_KEY" },
+      { slot: J, purpose: "judge", ordinal: 1, variable: "JUDGE_KEY" },
     ]);
     const models = [model, { ...model, id: "other", apiKeyEnv: "OTHER_KEY" }, { ...model, id: "deep", model: "deep-1" }];
     const full = config({
@@ -112,28 +116,134 @@ describe("which uses the configuration has (revision 3: slots)", () => {
       IMAGES: JSON.stringify({ enabled: true, model: { baseUrl: "https://pictures.example.test/v1", apiKeyEnv: "IMAGE_KEY" } }),
     });
     expect(siteKeyUses(full)).toEqual([
-      { slot: "chat_models:1", purpose: "chat_models", ordinal: 1, variable: "MODEL_KEY" },
-      { slot: "chat_models:2", purpose: "chat_models", ordinal: 2, variable: "OTHER_KEY" },
-      { slot: "judge:1", purpose: "judge", ordinal: 1, variable: "JUDGE_KEY" },
-      { slot: "judge:2", purpose: "judge", ordinal: 2, variable: "JUDGE_KEY" },
+      { slot: "chat_models:MODEL_KEY", purpose: "chat_models", ordinal: 1, variable: "MODEL_KEY" },
+      { slot: "chat_models:OTHER_KEY", purpose: "chat_models", ordinal: 2, variable: "OTHER_KEY" },
+      { slot: "judge:judge-a.example.test", purpose: "judge", ordinal: 1, variable: "JUDGE_KEY" },
+      { slot: "judge:judge-b.example.test", purpose: "judge", ordinal: 2, variable: "JUDGE_KEY" },
       { slot: "image", purpose: "image", ordinal: 1, variable: "IMAGE_KEY" },
       { slot: "web_search", purpose: "web_search", ordinal: 1, variable: "WEB_SEARCH_API_KEY" },
     ]);
-    // What a reader asks with: a model's slot is its VARIABLE's, a channel's is its place.
-    expect(models.map((m) => chatModelSlot(models, m.apiKeyEnv))).toEqual(["chat_models:1", "chat_models:2", "chat_models:1"]);
-    expect([judgeSlot(0), judgeSlot(1)]).toEqual(["judge:1", "judge:2"]);
-    for (const use of siteKeyUses(full)) expect([use.slot, SITE_KEY_SLOT.test(use.slot)]).toEqual([use.slot, true]);
+    // What a reader asks with: a model's slot is its VARIABLE's, a channel's is its host's.
+    expect(models.map((m) => chatModelSlot(m.apiKeyEnv))).toEqual(["chat_models:MODEL_KEY", "chat_models:OTHER_KEY", "chat_models:MODEL_KEY"]);
+    expect(judgeSlots(full.judge!.channels)).toEqual([JA, JB]);
+    for (const use of siteKeyUses(full)) expect([use.slot, isSiteKeySlot(use.slot)]).toEqual([use.slot, true]);
     expect(siteKeyUses(loadConfig(base))).toEqual([]);
     // Of a configuration given in part, the uses of the parts it has.
-    expect(siteKeyUses({ siteModels: full.siteModels }).map((u) => u.slot)).toEqual(["chat_models:1", "chat_models:2"]);
+    expect(siteKeyUses({ siteModels: full.siteModels }).map((u) => u.slot)).toEqual(["chat_models:MODEL_KEY", "chat_models:OTHER_KEY"]);
     expect(siteKeyUses({})).toEqual([]);
   });
 
-  it("a slot id is one of those shapes and nothing else", () => {
-    for (const ok of ["chat_models:1", "chat_models:12", "judge:1", "judge:2", "image", "image_edit", "web_search"]) expect([ok, SITE_KEY_SLOT.test(ok)]).toEqual([ok, true]);
-    for (const bad of ["", "chat_models", "chat_models:0", "chat_models:01", "chat_models:1000", "judge:", "judge:-1", "image:1", "web_search:1", "MODEL_KEY", "AUTH_SECRET", "image ", " image", "image\n", "IMAGE", "chat_models:1;x"]) {
-      expect([bad, SITE_KEY_SLOT.test(bad)]).toEqual([bad, false]);
-    }
+  it("a judgement channel's id is its host in lower case, whatever the rest of its address; a later channel on the same host is :2, :3 in order", () => {
+    const at = (...urls: string[]) => judgeSlots(urls.map((url) => ({ url })));
+    expect(at("https://Judge.Example.TEST:8443/v1/systemone?x=1")).toEqual(["judge:judge.example.test"]);
+    expect(at("https://one.example.test/a", "https://two.example.test/a", "https://one.example.test/b", "https://ONE.example.test/c")).toEqual([
+      "judge:one.example.test",
+      "judge:two.example.test",
+      "judge:one.example.test:2",
+      "judge:one.example.test:3",
+    ]);
+    expect(at("http://127.0.0.1:4010/j", "http://127.0.0.1:4011/j")).toEqual(["judge:127.0.0.1", "judge:127.0.0.1:2"]);
+    for (const slot of at("https://one.example.test/a", "https://one.example.test/b", "http://127.0.0.1:4010/j")) expect([slot, isSiteKeySlot(slot)]).toEqual([slot, true]);
+    // What cannot be an id: no address at all, and a bracketed IPv6 address (an audit row's token has no brackets). Start-up refuses both.
+    for (const slot of at("not an address", "https://[::1]:8443/j")) expect([slot, isSiteKeySlot(slot)]).toEqual([slot, false]);
+  });
+
+  it("a slot id is one of those shapes, at most 64 characters, and nothing else", () => {
+    const ok = ["chat_models:MODEL_KEY", "chat_models:_k", "chat_models:a1", `chat_models:${"K".repeat(52)}`, "judge:judge.example.test", "judge:127.0.0.1", "judge:a", "judge:judge.example.test:2", "judge:a:99", `judge:${"h".repeat(55)}:12`, "image", "image_edit", "web_search"];
+    for (const slot of ok) expect([slot, isSiteKeySlot(slot)]).toEqual([slot, true]);
+    const bad = [
+      "",
+      "chat_models",
+      "chat_models:",
+      // (The ids of revision 3, by position, are none now: a variable's name does not begin with a digit.)
+      "chat_models:1",
+      "chat_models:MODEL-KEY",
+      "chat_models:MODEL_KEY;x",
+      "chat_models:MODEL_KEY:2",
+      `chat_models:${"K".repeat(53)}`,
+      "judge",
+      "judge:",
+      "judge:Judge.example.test",
+      "judge:judge.example.test#2",
+      "judge:judge.example.test:0",
+      "judge:judge.example.test:02",
+      "judge:judge.example.test:100",
+      "judge:judge.example.test:",
+      "judge:[::1]",
+      "judge:a/b",
+      `judge:${"h".repeat(59)}`,
+      "image:1",
+      "web_search:1",
+      "MODEL_KEY",
+      "AUTH_SECRET",
+      "image ",
+      " image",
+      "image\n",
+      "IMAGE",
+    ];
+    for (const slot of bad) expect([slot, isSiteKeySlot(slot)]).toEqual([slot, false]);
+  });
+
+  it("start-up refuses a configuration whose slot id would not fit: a model's key variable of over 52 characters, a channel whose host cannot be an id", () => {
+    const named = (apiKeyEnv: string) => () => config({ SITE_MODELS: JSON.stringify([{ ...model, apiKeyEnv }]) });
+    expect(named("K".repeat(52))).not.toThrow();
+    expect(named("K".repeat(53))).toThrow(/SITE_MODELS: model "fast" has an apiKeyEnv of 53 characters; a model's key variable may have at most 52/);
+    const channel = (url: string) => () => config({ JUDGE: JSON.stringify({ model: "jev-1", channels: [{ url: "https://judge.example.test/v1/systemone", apiKeyEnv: "JUDGE_KEY" }, { url, apiKeyEnv: "JUDGE_KEY" }] }) });
+    expect(channel(`https://${"h".repeat(51)}.test/v1`)).not.toThrow();
+    // (A host name still, of 65 characters; `judge:` and it are 71.)
+    expect(channel(`https://${"h".repeat(60)}.test/v1`)).toThrow(/JUDGE: channel 2 has a host its key cannot be kept under in the back office/);
+    // Two channels on one host are two slots, and that is allowed.
+    expect(channel("https://judge.example.test/v2/systemone")).not.toThrow();
+  });
+
+  it("reordering the site models and swapping the two judgement channels leaves every stored key with the same service; only `ordinal` follows the position", async () => {
+    const other = { ...model, id: "other", apiKeyEnv: "OTHER_KEY", baseUrl: "https://other.example.test/v1" };
+    const a = { url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "JUDGE_KEY" };
+    const b = { url: "https://judge-b.example.test/v1/systemone", apiKeyEnv: "JUDGE_KEY" };
+    const before = config({ SITE_MODELS: JSON.stringify([model, other]), JUDGE: JSON.stringify({ model: "jev-1", channels: [a, b] }) });
+    const after = config({ SITE_MODELS: JSON.stringify([other, model]), JUDGE: JSON.stringify({ model: "jev-1", channels: [b, a] }) });
+    // One key typed for each service, each different, stored once: the table is the same before and after the configuration changes.
+    const typed = { fast: "sk-stored-for-FAST-gateway-0001", other: "sk-stored-for-OTHER-gateway-0002", a: "sk-stored-for-JUDGE-A-0003", b: "sk-stored-for-JUDGE-B-0004" };
+    const t = table([row("chat_models:MODEL_KEY", typed.fast), row("chat_models:OTHER_KEY", typed.other), row(JA, typed.a), row(JB, typed.b)]);
+    const env = { MODEL_KEY: VARIABLE, OTHER_KEY: VARIABLE, JUDGE_KEY: VARIABLE };
+
+    /** What each SERVICE is called with under `c`, asked as its readers ask: a model by its variable's slot, a channel by the slot `judgeSlots` gives its place (src/judge/client.ts). */
+    const called = async (c: ReturnType<typeof config>) => {
+      const keys = createSiteKeys({ db: t.db, config: c, env });
+      await keys.reload();
+      const channelSlots = judgeSlots(c.judge!.channels);
+      return {
+        models: Object.fromEntries(c.siteModels.map((m) => [m.baseUrl, keys.siteKey(chatModelSlot(m.apiKeyEnv))])),
+        channels: Object.fromEntries(c.judge!.channels.map((ch, i) => [ch.url, keys.siteKey(channelSlots[i]!)])),
+        uses: keys.uses().map((u) => [u.slot, u.purpose, u.ordinal]),
+      };
+    };
+    const expected = {
+      models: { "https://api.example.test/v1": typed.fast, "https://other.example.test/v1": typed.other },
+      channels: { [a.url]: typed.a, [b.url]: typed.b },
+    };
+    const first = await called(before);
+    const second = await called(after);
+    expect({ models: first.models, channels: first.channels }).toEqual(expected);
+    expect({ models: second.models, channels: second.channels }).toEqual(expected);
+    // The ids are the same four; what moved is each one's `ordinal` (the page's 主 / 备用, 1 / 2).
+    expect(first.uses).toEqual([
+      ["chat_models:MODEL_KEY", "chat_models", 1],
+      ["chat_models:OTHER_KEY", "chat_models", 2],
+      [JA, "judge", 1],
+      [JB, "judge", 2],
+    ]);
+    expect(second.uses).toEqual([
+      ["chat_models:OTHER_KEY", "chat_models", 1],
+      ["chat_models:MODEL_KEY", "chat_models", 2],
+      [JB, "judge", 1],
+      [JA, "judge", 2],
+    ]);
+    // A model added in front, or one dropped, moves no key either.
+    const grown = config({ SITE_MODELS: JSON.stringify([{ ...model, id: "new", apiKeyEnv: "NEW_KEY", baseUrl: "https://new.example.test/v1" }, model, other]), JUDGE: JSON.stringify({ model: "jev-1", channels: [b] }) });
+    const third = await called(grown);
+    expect(third.models).toEqual({ "https://new.example.test/v1": null, ...expected.models });
+    expect(third.channels).toEqual({ [b.url]: typed.b });
   });
 
   it("every one of the service's own secrets is refused as a variable, in any case", () => {
@@ -185,9 +295,9 @@ describe("the lookup: the slot's stored key, else the deployment variable its co
     process.env.SITE_KEYS_TEST_BARE_KEY = VARIABLE;
     try {
       const bare = { siteModels: [{ apiKeyEnv: "SITE_KEYS_TEST_UNSET_KEY" }, { apiKeyEnv: "SITE_KEYS_TEST_BARE_KEY" }] as never };
-      expect(siteKey(bare, "chat_models:2")).toBe(VARIABLE);
-      expect(siteKey(bare, "chat_models:1")).toBeNull();
-      expect(siteKey(bare, "chat_models:3")).toBeNull();
+      expect(siteKey(bare, "chat_models:SITE_KEYS_TEST_BARE_KEY")).toBe(VARIABLE);
+      expect(siteKey(bare, "chat_models:SITE_KEYS_TEST_UNSET_KEY")).toBeNull();
+      expect(siteKey(bare, "chat_models:SITE_KEYS_TEST_OTHER_KEY")).toBeNull();
       expect(siteKey(bare, "image")).toBeNull();
       // (A variable's name is not a slot: nothing is read by name.)
       expect(siteKey(bare, "SITE_KEYS_TEST_BARE_KEY")).toBeNull();
@@ -219,15 +329,16 @@ describe("the lookup: the slot's stored key, else the deployment variable its co
     const t = table([]);
     const keys = createSiteKeys({ db: t.db, config: shared, env: { SHARED_KEY: VARIABLE, JUDGE_KEY: "sk-variable-JUDGE-main-0001" } });
     await keys.reload();
-    const all = ["chat_models:1", "judge:1", "judge:2", "image"];
+    const C = "chat_models:SHARED_KEY";
+    const all = [C, JA, JB, "image"];
     expect(keys.uses().map((u) => u.slot)).toEqual(all);
     const now = () => all.map((slot) => [slot, keys.siteKey(slot), keys.siteKeyState(slot).source, keys.sharedWith(slot)]);
 
     expect(now()).toEqual([
-      ["chat_models:1", VARIABLE, "variable", ["judge:2", "image"]],
-      ["judge:1", "sk-variable-JUDGE-main-0001", "variable", []],
-      ["judge:2", VARIABLE, "variable", ["chat_models:1", "image"]],
-      ["image", VARIABLE, "variable", ["chat_models:1", "judge:2"]],
+      [C, VARIABLE, "variable", [JB, "image"]],
+      [JA, "sk-variable-JUDGE-main-0001", "variable", []],
+      [JB, VARIABLE, "variable", [C, "image"]],
+      ["image", VARIABLE, "variable", [C, JB]],
     ]);
 
     // 画图 is given its own key.
@@ -236,9 +347,9 @@ describe("the lookup: the slot's stored key, else the deployment variable its co
     t.state.rows = [written];
     await keys.settle();
     expect(now()).toEqual([
-      ["chat_models:1", VARIABLE, "variable", ["judge:2"]],
-      ["judge:1", "sk-variable-JUDGE-main-0001", "variable", []],
-      ["judge:2", VARIABLE, "variable", ["chat_models:1"]],
+      [C, VARIABLE, "variable", [JB]],
+      [JA, "sk-variable-JUDGE-main-0001", "variable", []],
+      [JB, VARIABLE, "variable", [C]],
       ["image", STORED, "table", []],
     ]);
 
@@ -246,8 +357,8 @@ describe("the lookup: the slot's stored key, else the deployment variable its co
     keys.cleared("image");
     t.state.rows = [];
     await keys.settle();
-    expect(now()[3]).toEqual(["image", VARIABLE, "variable", ["chat_models:1", "judge:2"]]);
-    expect(now()[0]).toEqual(["chat_models:1", VARIABLE, "variable", ["judge:2", "image"]]);
+    expect(now()[3]).toEqual(["image", VARIABLE, "variable", [C, JB]]);
+    expect(now()[0]).toEqual([C, VARIABLE, "variable", [JB, "image"]]);
   });
 
   it("sharing is said only of uses whose key IS the variable's now: not of one whose stored key cannot be opened, nor where the variable is unset", async () => {
@@ -255,42 +366,57 @@ describe("the lookup: the slot's stored key, else the deployment variable its co
       SITE_MODELS: JSON.stringify([{ ...model, apiKeyEnv: "SHARED_KEY" }]),
       JUDGE: JSON.stringify({ model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "SHARED_KEY" }] }),
     });
+    const C = "chat_models:SHARED_KEY";
     const unset = createSiteKeys({ db: table([]).db, config: shared, env: {} });
     await unset.reload();
-    expect([unset.siteKeyState(M).source, unset.sharedWith(M), unset.sharedWith(J)]).toEqual(["none", [], []]);
-    const broken = createSiteKeys({ db: table([row(J, STORED, { sealedFor: M })]).db, config: shared, env: { SHARED_KEY: VARIABLE } });
+    expect([unset.siteKeyState(C).source, unset.sharedWith(C), unset.sharedWith(JA)]).toEqual(["none", [], []]);
+    // (With the variable set and nothing stored, the two do share: what the next lines take away.)
+    const sharing = createSiteKeys({ db: table([]).db, config: shared, env: { SHARED_KEY: VARIABLE } });
+    await sharing.reload();
+    expect([sharing.sharedWith(C), sharing.sharedWith(JA)]).toEqual([[JA], [C]]);
+    const broken = createSiteKeys({ db: table([row(JA, STORED, { sealedFor: C })]).db, config: shared, env: { SHARED_KEY: VARIABLE } });
     await broken.reload();
-    expect([broken.siteKeyState(J).source, broken.sharedWith(J), broken.sharedWith(M)]).toEqual(["unreadable", [], []]);
+    expect([broken.siteKeyState(JA).source, broken.sharedWith(JA), broken.sharedWith(C)]).toEqual(["unreadable", [], []]);
     expect(broken.sharedWith("image")).toEqual([]);
   });
 
   it("two judgement channels with different stored keys: each channel's lookup has its own", async () => {
     const two = config({ JUDGE: JSON.stringify({ model: "jev-1", channels: [{ url: "https://judge-a.example.test/v1/systemone", apiKeyEnv: "JUDGE_KEY" }, { url: "https://judge-b.example.test/v1/systemone", apiKeyEnv: "JUDGE_KEY" }] }) });
-    const keys = createSiteKeys({ db: table([row("judge:1", "sk-stored-JUDGE-main-AAAA"), row("judge:2", "sk-stored-JUDGE-spare-BBBB")]).db, config: two, env: { JUDGE_KEY: VARIABLE } });
+    const keys = createSiteKeys({ db: table([row(JA, "sk-stored-JUDGE-main-AAAA"), row(JB, "sk-stored-JUDGE-spare-BBBB")]).db, config: two, env: { JUDGE_KEY: VARIABLE } });
     await keys.reload();
-    expect([keys.siteKey("judge:1"), keys.siteKey("judge:2")]).toEqual(["sk-stored-JUDGE-main-AAAA", "sk-stored-JUDGE-spare-BBBB"]);
-    expect([keys.siteKeyState("judge:1").last4, keys.siteKeyState("judge:2").last4]).toEqual(["AAAA", "BBBB"]);
+    expect([keys.siteKey(JA), keys.siteKey(JB)]).toEqual(["sk-stored-JUDGE-main-AAAA", "sk-stored-JUDGE-spare-BBBB"]);
+    expect([keys.siteKeyState(JA).last4, keys.siteKeyState(JB).last4]).toEqual(["AAAA", "BBBB"]);
     // One cleared: that channel alone is the variable again.
-    keys.cleared("judge:2");
-    expect([keys.siteKey("judge:1"), keys.siteKey("judge:2")]).toEqual(["sk-stored-JUDGE-main-AAAA", VARIABLE]);
+    keys.cleared(JB);
+    expect([keys.siteKey(JA), keys.siteKey(JB)]).toEqual(["sk-stored-JUDGE-main-AAAA", VARIABLE]);
+  });
+
+  it("two judgement channels on ONE host are two slots still (`:2` for the later one), each with its own key", async () => {
+    const same = config({ JUDGE: JSON.stringify({ model: "jev-1", channels: [{ url: "https://judge.example.test/v1/systemone", apiKeyEnv: "JUDGE_KEY" }, { url: "https://judge.example.test/v2/systemone", apiKeyEnv: "JUDGE_KEY" }] }) });
+    const keys = createSiteKeys({ db: table([row(`${J}:2`, STORED)]).db, config: same, env: { JUDGE_KEY: VARIABLE } });
+    await keys.reload();
+    expect(keys.uses().map((u) => [u.slot, u.ordinal])).toEqual([[J, 1], [`${J}:2`, 2]]);
+    expect([keys.siteKey(J), keys.siteKey(`${J}:2`)]).toEqual([VARIABLE, STORED]);
   });
 
   it("a slot the configuration does not have answers nothing — whatever the table or a variable holds — and a service secret's variable is never read", async () => {
     // A configuration made past `loadConfig` (which refuses it at start) that names AUTH_SECRET as a second model's key.
     const loaded = config();
     const bent = { ...loaded, siteModels: [...loaded.siteModels, { ...loaded.siteModels[0]!, id: "bent", apiKeyEnv: "AUTH_SECRET" }] };
-    const t = table([row("image", STORED), row("chat_models:3", STORED), row("MODEL_KEY", STORED), row("judge:2", STORED)]);
-    const keys = createSiteKeys({ db: t.db, config: bent, env: { AUTH_SECRET: "the-service-secret", MODEL_KEY: VARIABLE, IMAGE_KEY: VARIABLE, DATABASE_URL: "postgres://x/y" } });
+    const t = table([row("image", STORED), row("chat_models:OTHER_KEY", STORED), row("MODEL_KEY", STORED), row("chat_models:1", STORED), row(JB, STORED), row(`${J}:2`, STORED)]);
+    const keys = createSiteKeys({ db: t.db, config: bent, env: { AUTH_SECRET: "the-service-secret", MODEL_KEY: VARIABLE, OTHER_KEY: VARIABLE, IMAGE_KEY: VARIABLE, DATABASE_URL: "postgres://x/y" } });
     await keys.reload();
-    // Slots outside this configuration (no picture engine, one channel, two chat-model keys), and names that are no slot at all.
-    for (const slot of ["image", "image_edit", "web_search", "chat_models:3", "judge:2", "MODEL_KEY", "AUTH_SECRET", "DATABASE_URL", ""]) {
+    // Slots outside this configuration (no picture engine, one channel on one host, no model naming OTHER_KEY), and names that are no
+    // slot at all — a variable's bare name, an id of revision 3's by position.
+    for (const slot of ["image", "image_edit", "web_search", "chat_models:OTHER_KEY", JB, `${J}:2`, "MODEL_KEY", "chat_models:1", "judge:1", "AUTH_SECRET", "DATABASE_URL", ""]) {
       expect([slot, keys.siteKey(slot), keys.allowed(slot), keys.variableSet(slot), keys.sharedWith(slot)]).toEqual([slot, null, false, false, []]);
       expect(keys.siteKeyState(slot)).toEqual({ source: "none", last4: null, updatedAt: null });
     }
     expect(keys.allowed(M)).toBe(true);
     expect(keys.siteKey(M)).toBe(VARIABLE);
     // The slot whose variable is the service's own secret: that variable is not read, so it has no key.
-    expect([keys.siteKey("chat_models:2"), keys.siteKeyState("chat_models:2").source, keys.variableSet("chat_models:2")]).toEqual([null, "none", false]);
+    expect(keys.allowed("chat_models:AUTH_SECRET")).toBe(true);
+    expect([keys.siteKey("chat_models:AUTH_SECRET"), keys.siteKeyState("chat_models:AUTH_SECRET").source, keys.variableSet("chat_models:AUTH_SECRET")]).toEqual([null, "none", false]);
   });
 
   it("a stored value that cannot be opened reads as no key — the variable is NOT used in its place — and nothing throws", async () => {
@@ -390,11 +516,11 @@ describe("storing a key", () => {
         return { rows: [{ updated_at: new Date("2026-12-10T08:00:00.000Z") }], rowCount: 1 };
       },
     } as unknown as Queryable;
-    const stored = await storeSiteKey(t, SECRET, { slot: "judge:2", value: STORED, auditId: "7" });
-    expect(stored).toMatchObject({ name: "judge:2", last4: "AbCd", updatedAt: new Date("2026-12-10T08:00:00.000Z") });
-    expect([seen[0]![0], seen[0]![2], seen[0]![3]]).toEqual(["judge:2", "AbCd", "7"]);
-    expect(openSiteKey(stored.sealed, SECRET, "judge:2")).toBe(STORED);
-    expect(() => openSiteKey(stored.sealed, SECRET, "judge:1")).toThrow(KeyUnreadableError);
+    const stored = await storeSiteKey(t, SECRET, { slot: JB, value: STORED, auditId: "7" });
+    expect(stored).toMatchObject({ name: JB, last4: "AbCd", updatedAt: new Date("2026-12-10T08:00:00.000Z") });
+    expect([seen[0]![0], seen[0]![2], seen[0]![3]]).toEqual([JB, "AbCd", "7"]);
+    expect(openSiteKey(stored.sealed, SECRET, JB)).toBe(STORED);
+    expect(() => openSiteKey(stored.sealed, SECRET, JA)).toThrow(KeyUnreadableError);
   });
 
   it("a database error is passed on as its code alone: what the database quotes of the refused row goes no further", async () => {

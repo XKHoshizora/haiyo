@@ -54,8 +54,8 @@ describe("the registry: one entry per named command", () => {
     "operator.linkAccount": { principalId: randomUUID() },
     "operator.confirmLink": { token: "x".repeat(43) },
     // (外部服务: the site's keys for outside services, tests/admin-secrets.test.ts.)
-    "secret.set": { slot: "chat_models:1", value: "not-a-real-key" },
-    "secret.clear": { slot: "judge:2" },
+    "secret.set": { slot: "chat_models:SITE_MODEL_KEY", value: "not-a-real-key" },
+    "secret.clear": { slot: "judge:judge.example.test" },
     "secret.test": { slot: "image" },
   };
   it("declares exactly its named commands, each with one known permission, a danger level, a strict schema and its audit fields", () => {
