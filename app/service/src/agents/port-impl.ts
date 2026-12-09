@@ -99,7 +99,7 @@ import {
 } from "./runtime/port.ts";
 import { detectLanguage, type ReplyLanguage } from "./runtime/language.ts";
 import { TEST_TURN, remarksPassage } from "./runtime/prompt.ts";
-import { REMARKS_SAID } from "../principals/remarks.ts";
+import { remarksSaidSql } from "../principals/remarks.ts";
 import { cleanText, CONFIRMED_LINE, CONFIRMED_TURN, drawMark, endReportSystemText, EXTENSION_TURN, extensionSystemText, fitNotes, GREETING_LINE, GREETING_TURN, groupSystemText, helloLine, lookPassage, newMark, NO_NOTES, openingSystemText, OWN_WORDS_RULES, passageBudget, REPORT_TURN, reportSystemText, socialSystemText, STEP_TURN, stepSystemText, systemText, systemTokens, type PromptNotes, type DrawPrompt, type SystemText, type ToolsPrompt, type WebPrompt, FRIEND_REDRAFT_TURN, friendChatOpens, friendHelloTurn, friendStartTurn, friendSystemText, labelName, speakerLabel } from "./runtime/prompt.ts";
 import { errandSearch, holdSearch as preHoldSearch, SearchRefused, type HeldSearch, type RefusedBy } from "./tools/web/hold.ts";
 import { fuseLine, WEB_NO_MONEY, WEB_QUERY_PRIVATE, WEB_UNAVAILABLE, type ErrandGuard, type WebScope } from "./tools/web/tool.ts";
@@ -2188,12 +2188,12 @@ export class DbAgentPort implements AgentPort {
       // a reply of its own (a greeting's and a told reply's too: they answer no call).
       const covers = Number(state.covers_seq ?? 0);
       // 备注名, slice 2: in the Agent's own conversation the same statement also reads whom the names its owner gave people mean, for
-      // the ones its owner's latest messages hold (`REMARKS_SAID`) — a column, never a statement more; elsewhere, and on a schema
+      // the ones its owner's latest messages hold (`remarksSaidSql`) — a column, never a statement more; elsewhere, and on a schema
       // without the table (`remarksOn`), the statement is what it was.
       const owner =
         this.remarksOn && place === "own"
           ? await t.query<{ display_name: string; remarked: Array<{ remark: string; name: string; handle: string }> }>(
-              `select display_name, ${REMARKS_SAID} as remarked from principals where id = $1`,
+              `select display_name, ${remarksSaidSql()} as remarked from principals where id = $1`,
               [agent.ownerId, run.conversationId, covers],
             )
           : await t.query<{ display_name: string; remarked?: undefined }>("select display_name from principals where id = $1", [agent.ownerId]);

@@ -58,7 +58,7 @@ const SAID_IN_LATEST = 20;
  * (agents/port-impl.ts `begin`): an ordinary reply makes no statement more for it (tests/errands-b-quiet.test.ts). Names a table of
  * migration 123: only where `remarksThere` was true (the port's `remarksOn`, asked once when the app is ready).
  */
-export const REMARKS_SAID = `(select coalesce(jsonb_agg(jsonb_build_object('remark', cr.remark, 'name', rp.display_name, 'handle', ${handleOf("rp")}) order by cr.remark collate "C", rp.id), '[]'::jsonb)
+export const remarksSaidSql = (): string => `(select coalesce(jsonb_agg(jsonb_build_object('remark', cr.remark, 'name', rp.display_name, 'handle', ${handleOf("rp")}) order by cr.remark collate "C", rp.id), '[]'::jsonb)
        from contact_remarks cr join principals rp on rp.id = cr.target_id
       where cr.owner_id = $1
         and exists (select 1 from (select sm.body ->> 'text' as text from messages sm

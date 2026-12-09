@@ -11,11 +11,11 @@ import { errandsNotBuilt } from "../src/errands/seams.ts";
 import { takeOwed } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
-import { REMARKS_SAID } from "../src/principals/remarks.ts";
+import { remarksSaidSql } from "../src/principals/remarks.ts";
 
-/** What `REMARKS_SAID` reads for `ownerId` in `conversationId` up to `upTo` (the column, asked alone). */
+/** What `remarksSaidSql` reads for `ownerId` in `conversationId` up to `upTo` (the column, asked alone). */
 const remarksSaid = async (q: { query: (text: string, values: unknown[]) => Promise<{ rows: Array<{ said: unknown }> }> }, ownerId: string, conversationId: string, upTo: number) =>
-  (await q.query(`select ${REMARKS_SAID} as said`, [ownerId, conversationId, upTo])).rows[0]!.said;
+  (await q.query(`select ${remarksSaidSql()} as said`, [ownerId, conversationId, upTo])).rows[0]!.said;
 import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { hermetic } from "./errands-b-config.ts";
@@ -31,7 +31,7 @@ pinToPerson();
  * 备注名, slice 2 (docs/design/2026-12-09-remark-names.md, "Slice 2, revision 1"): in the owner's OWN conversation with their Agent a 备注名
  * is one more name key of an errand's candidate (resolve.ts `keysOf`, `read`, `decide`'s `placed`; ask.ts `circle`, `choicesOf`; askback.ts
  * `isRowKeys`), a `from` a search matches (tools/search.ts `look`, `handleByRemark`), and one passage of the reply's system text naming
- * whom the ones the owner just used mean (remarks.ts `REMARKS_SAID`, prompt.ts `remarksPassage`, port-impl.ts `remarked`). Nowhere else:
+ * whom the ones the owner just used mean (remarks.ts `remarksSaidSql`, prompt.ts `remarksPassage`, port-impl.ts `remarked`). Nowhere else:
  * not a group reply, not a social reply, not an errand's opening or step to the person — and never in the log. The pure resolver first,
  * then the real ask tool, the real search tool and the real port through the app's own worker. `BUILT.toPerson` pinned. Synthetic data.
  */

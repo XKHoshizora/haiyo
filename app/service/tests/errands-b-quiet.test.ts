@@ -8,7 +8,7 @@ import { lockAgent } from "../src/agents/store.ts";
 import { VISIBLE_JOIN, visibleJoin } from "../src/conversations/store.ts";
 import { attachmentsSql, notReport } from "../src/messages/model.ts";
 import { postingRun } from "../src/messages/read.ts";
-import { REMARKS_SAID } from "../src/principals/remarks.ts";
+import { remarksSaidSql } from "../src/principals/remarks.ts";
 import { lookSeenSql, ownerDisabledSql } from "../src/social/reach.ts";
 import { api, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
@@ -272,8 +272,8 @@ const DISABLE_KNOWN: ReadonlyArray<readonly [now: string, before: string, why: s
 ];
 const KNOWN: ReadonlyArray<readonly [now: string, before: string, why: string]> = [
   // 备注名, slice 2 (design 2026-12-09): in the Agent's own conversation the statement that reads its owner's name also returns whom the
-  // names its owner gave people mean (principals/remarks.ts `REMARKS_SAID`) — one column, no statement more, no lock.
-  [shapeOf(`select display_name, ${REMARKS_SAID} as remarked from principals where id = $1`), "select display_name from principals where id = $1", "备注名 slice 2: the owner's statement returns the remarks said"],
+  // names its owner gave people mean (principals/remarks.ts `remarksSaidSql`) — one column, no statement more, no lock.
+  [shapeOf(`select display_name, ${remarksSaidSql()} as remarked from principals where id = $1`), "select display_name from principals where id = $1", "备注名 slice 2: the owner's statement returns the remarks said"],
   // (First: written with today's text of the one counting rule's amount; the entries below turn the rest of that statement back.)
   [
     shapeOf("+ (select coalesce(sum(greatest($5::bigint, k.cost)), 0) from (select j.chain, coalesce(sum(j.cost), 0) as cost from (select coalesce(r.retry_of, r.id) as chain, r.external_cost_micro as cost from agent_runs r where"),
