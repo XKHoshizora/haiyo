@@ -1,4 +1,5 @@
 import { BASE64, cappedText, cleanCategory, count, DECODED_MAX_BYTES, isRecord, said, thrownOutcome, type ImageEngine, type ImageEngineLog, type ImageOutcome } from "./engine.ts";
+import { keyNow, type KeySource } from "../site-keys.ts";
 import { fitTogether } from "./fit.ts";
 
 /**
@@ -32,7 +33,8 @@ const PART_BYTES = 64;
 export interface GeminiImagesOptions {
   /** The API's address with its version segment (`…/v1beta`). */
   baseUrl: string;
-  apiKey: string;
+  /** Where the key is read at each request (src/site-keys.ts), or the key itself. */
+  apiKey: KeySource;
   /** The upstream model name, and the record's model. */
   model: string;
   log: ImageEngineLog;
@@ -60,6 +62,13 @@ export function geminiImages(o: GeminiImagesOptions): ImageEngine {
       const timeout = AbortSignal.timeout(timeoutMs);
       let out: ImageOutcome;
       let http: number | undefined;
+      // The key as it is now. None (it was cleared since the reply was offered the tool): nothing is sent — the site's account to mend.
+      const key = keyNow(o.apiKey);
+      if (key === null) {
+        out = { kind: "failed", reason: "account" };
+        said(o.log, o.model, out, { http, ms: 0, inputs: inputs.length });
+        return out;
+      }
       try {
         // What the pictures may be together: the request's limit less the prompt and the frame, as the bytes base64 makes four of three of.
         const room = maxRequest - FRAME_BYTES - Buffer.byteLength(JSON.stringify(prompt)) - PART_BYTES * inputs.length;
@@ -67,7 +76,7 @@ export function geminiImages(o: GeminiImagesOptions): ImageEngine {
         const parts = [{ text: prompt }, ...pictures.map((p) => ({ inlineData: { mimeType: p.mime, data: p.bytes.toString("base64") } }))];
         const res = await fetch(url, {
           method: "POST",
-          headers: { "content-type": "application/json", "x-goog-api-key": o.apiKey },
+          headers: { "content-type": "application/json", "x-goog-api-key": key },
           body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { responseModalities: ["TEXT", "IMAGE"] } }),
           signal: AbortSignal.any([signal, timeout]),
           redirect: "error",

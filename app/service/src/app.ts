@@ -87,6 +87,7 @@ import { MAX_CONCURRENT_SEARCHES, MAX_SEARCHES_IN_FLIGHT } from "./messages/sear
 import { addressKey, clientIp, perPrincipalLimit } from "./limits.ts";
 import { appOriginCheck } from "./origin.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
+import { createSiteKeys, keyNow, siteKey, type SiteKeys, type WithSiteKeys } from "./site-keys.ts";
 import { createSlots, type Slots } from "./slots.ts";
 import type { Hub } from "./sync/hub.ts";
 import { registerSync } from "./sync/routes.ts";
@@ -160,6 +161,12 @@ export interface Deps {
    */
   imageEditEngine: ImageEngine | null;
   pictures: Pictures | null;
+  /**
+   * The site's keys for outside services (src/site-keys.ts): the back office's table, else the deployment variable of the name. The
+   * same lookup is on the configuration (`config.siteKeys`), where the readers of a key find it; here for the back office's commands
+   * and page, and for a test to have the table read again after its clean-up (`reload()`).
+   */
+  siteKeys: SiteKeys;
   /**
    * The APNs sender (src/push/apns.ts): built when `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `APNS_KEY_ID` and `APNS_KEY_P8` are
    * all set; null otherwise — then nothing is pushed and one line at start names what is missing. Tests inject one pointed
@@ -373,14 +380,36 @@ export async function changeSweep(deps: Pick<Deps, "db">, config: Config, log: F
 }
 
 /**
+ * Makes `deps[field]` what `value()` says at EACH reading (docs/design/2026-12-09-admin-external-services.md, revision 2 §3): the web
+ * search's engine and the picture pipeline are there only while their key is, and a key set or cleared in the back office changes
+ * that for the next reply — nothing that reads `deps` needs to know. An assignment puts a plain value in its place (a test's fake).
+ */
+function liveDep<K extends keyof Deps>(deps: Deps, field: K, value: () => Deps[K]): void {
+  Object.defineProperty(deps, field, {
+    enumerable: true,
+    configurable: true,
+    get: value,
+    set(v: Deps[K]) {
+      Object.defineProperty(deps, field, { value: v, writable: true, enumerable: true, configurable: true });
+    },
+  });
+}
+
+/**
  * The web search's engine for `config` (src/agents/tools/web/engine.ts; `TOOLS.web.engine`, Exa by default): none while `TOOLS.web.enabled` is false (the
  * default: nothing is logged); with it on but no key in the variable its `apiKeyEnv` names, none either, and one line at
  * start says so (the variable's name, never a value) — the search is simply not offered; nor with a fuse
- * (`siteUsdPerDay`) below one search's estimate (`costMicroUsdPerSearch`; 0 among them), which would refuse every search. The key is read once, here.
+ * (`siteUsdPerDay`) below one search's estimate (`costMicroUsdPerSearch`; 0 among them), which would refuse every search.
+ *
+ * The key is NOT kept by the engine (docs/design/2026-12-09-admin-external-services.md, revision 2 §3): it reads it at each search
+ * (src/site-keys.ts `siteKey`: the back office's value, else the deployment variable), so a key changed there is used by the next one.
+ * `keyless` (the app's own, `buildApp`): the engine is built even while there is no key — the line is said all the same — because
+ * the app offers it only while there is one, asked each time (`liveDeps`): a key set later needs no restart.
  */
 export function webEngineOf(
-  config: Config,
+  config: Config & WithSiteKeys,
   log: { info(details: Record<string, unknown>, msg: string): void; warn(details: Record<string, unknown>, msg: string): void },
+  opts: { keyless?: boolean } = {},
 ): WebEngine | null {
   const web = config.tools.web;
   if (!web.enabled) return null;
@@ -394,12 +423,12 @@ export function webEngineOf(
     );
     return null;
   }
-  const apiKey = process.env[web.apiKeyEnv];
-  if (apiKey === undefined || apiKey.trim() === "") {
+  const apiKey = (): string | null => siteKey(config, web.apiKeyEnv);
+  if (keyNow(apiKey) === null) {
     log.warn({ metric: "web_search_off", apiKeyEnv: web.apiKeyEnv }, "web search: TOOLS.web.enabled is on but its key variable is not set; it is not offered");
-    return null;
+    if (opts.keyless !== true) return null;
   }
-  const common = { baseUrl: web.baseUrl, apiKey: apiKey.trim(), timeoutMs: web.timeoutMs, maxResults: web.maxResults, log };
+  const common = { baseUrl: web.baseUrl, apiKey, timeoutMs: web.timeoutMs, maxResults: web.maxResults, log };
   // `TOOLS.web.engine`: Exa's search (the default) or DeepSeek's.
   return web.engine === "exa_search" ? exaEngine({ ...common, type: web.exaType }) : deepseekEngine({ ...common, model: web.model });
 }
@@ -407,28 +436,29 @@ export function webEngineOf(
 /**
  * The engine that takes pictures with the prompt, for `config` (design 2026-12-09; `IMAGES.edit`): none while the site does not draw
  * at all (`notReady`), while `IMAGES.edit` names no engine or no key variable (nothing is logged: it is simply off), or while that
- * variable holds no key (one line says so, by the variable's name) — `generate_image` is then offered without `images`. The key is read
- * once, here. Drawing from words never goes through it.
+ * variable holds no key (one line says so, by the variable's name) — `generate_image` is then offered without `images`. The key is
+ * read at each request and `keyless` builds it without one, as the web search's (`webEngineOf`). Drawing from words never goes through it.
  */
 export function imageEditEngineOf(
-  config: Config,
+  config: Config & WithSiteKeys,
   log: { info(details: Record<string, unknown>, msg: string): void; warn(details: Record<string, unknown>, msg: string): void },
+  opts: { keyless?: boolean } = {},
 ): ImageEngine | null {
   if (notReady(config.images) !== null) return null;
   const edit = editOf(config.images);
   if (edit === null) return null;
-  const apiKey = process.env[edit.apiKeyEnv];
-  if (apiKey === undefined || apiKey.trim() === "") {
+  const apiKey = (): string | null => siteKey(config, edit.apiKeyEnv);
+  if (keyNow(apiKey) === null) {
     log.warn({ metric: "images_edit_off", missing: "key", apiKeyEnv: edit.apiKeyEnv }, "pictures: IMAGES.edit names an engine but its key variable is not set; generate_image is offered without pictures");
-    return null;
+    if (opts.keyless !== true) return null;
   }
   if (inputQuoteOf(config.images) === null) {
     log.warn({ metric: "images_edit_off", missing: "input_price" }, "pictures: IMAGES.edit names an engine but what one picture sent costs is not set (inputPointsMicro, inputCostMicroUsd); generate_image is offered without pictures");
     return null;
   }
-  if (edit.engine === "gemini") return geminiImages({ baseUrl: edit.baseUrl, apiKey: apiKey.trim(), model: edit.model, log });
+  if (edit.engine === "gemini") return geminiImages({ baseUrl: edit.baseUrl, apiKey, model: edit.model, log });
   const { model } = config.images;
-  return openaiImages({ baseUrl: edit.baseUrl, apiKey: apiKey.trim(), model: edit.model, size: model.size, quality: model.quality, safetyIdentifier: model.safetyIdentifier, log });
+  return openaiImages({ baseUrl: edit.baseUrl, apiKey, model: edit.model, size: model.size, quality: model.quality, safetyIdentifier: model.safetyIdentifier, log });
 }
 
 /**
@@ -436,11 +466,12 @@ export function imageEditEngineOf(
  * is logged). With it on, none either — and ONE line at start says which setting is missing, by its name, never a value — while the
  * price of one picture (`IMAGES.model.pointsMicro`), its estimated cost (`costMicroUsd`) or the fuse (`siteUsdPerDay`) is not set, the
  * fuse is below one picture's estimate, or the variable `apiKeyEnv` names holds no key: the feature refuses to draw (no reply is
- * offered the tool). The key is read once, here.
+ * offered the tool). The key is read at each request and `keyless` builds it without one, as the web search's (`webEngineOf`).
  */
 export function imageEngineOf(
-  config: Config,
+  config: Config & WithSiteKeys,
   log: { info(details: Record<string, unknown>, msg: string): void; warn(details: Record<string, unknown>, msg: string): void },
+  opts: { keyless?: boolean } = {},
 ): ImageEngine | null {
   const why = notReady(config.images);
   if (why === "off") return null;
@@ -450,12 +481,13 @@ export function imageEngineOf(
   }
   const { model } = config.images;
   if (model.baseUrl === null || model.apiKeyEnv === null) return null; // (`notReady` said so above.)
-  const apiKey = process.env[model.apiKeyEnv];
-  if (apiKey === undefined || apiKey.trim() === "") {
-    log.warn({ metric: "images_off", missing: "key", apiKeyEnv: model.apiKeyEnv }, "pictures: IMAGES.enabled is on but its key variable is not set; no reply is offered the tool");
-    return null;
+  const name = model.apiKeyEnv;
+  const apiKey = (): string | null => siteKey(config, name);
+  if (keyNow(apiKey) === null) {
+    log.warn({ metric: "images_off", missing: "key", apiKeyEnv: name }, "pictures: IMAGES.enabled is on but its key variable is not set; no reply is offered the tool");
+    if (opts.keyless !== true) return null;
   }
-  return openaiImages({ baseUrl: model.baseUrl, apiKey: apiKey.trim(), model: model.model, id: model.id, size: model.size, quality: model.quality, safetyIdentifier: model.safetyIdentifier, log });
+  return openaiImages({ baseUrl: model.baseUrl, apiKey, model: model.model, id: model.id, size: model.size, quality: model.quality, safetyIdentifier: model.safetyIdentifier, log });
 }
 
 /**
@@ -553,7 +585,16 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   }))
     ? buildExternal({ db })
     : null;
-  const config: Config & WithExternal = external ? { ...loaded, external: external.seam } : loaded;
+  // The site's keys for outside services (src/site-keys.ts): the table's rows are read once here — a schema without the table yet
+  // reads as empty —, and the lookup is on the configuration from here on (`config.siteKeys`), where every reader of such a key finds
+  // it. Always this app's own, built from ITS configuration and database: one a caller's configuration carries (a second app made
+  // from the first's) is replaced.
+  const siteKeys = createSiteKeys({ db, config: loaded, log: { warn: (details, msg) => app.log.warn(details, msg) } });
+  await siteKeys.reload().catch(async (err: unknown) => {
+    if (ownsDb) await db.close().catch(() => {});
+    throw err;
+  });
+  const config: Config & WithExternal & WithSiteKeys = { ...loaded, ...(external ? { external: external.seam } : {}), siteKeys };
   // The longest note a model may write is a number of the configuration that a pure function (`modelNote`) reads.
   setModelEntryMax(config.memory.modelEntryMax);
   const insecureLocal = options.allowInsecureLocal === true ? { allowInsecureLocal: true } : {};
@@ -571,7 +612,8 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     searches: overrides.searches ?? createSlots(MAX_CONCURRENT_SEARCHES, MAX_SEARCHES_IN_FLIGHT),
     providerProbe: overrides.providerProbe ?? createProviderProbe(guardedFetch({ ...PROBE_GUARD, ...insecureLocal, calls: providerCalls })),
     models: overrides.models ?? createModelGateway({ ...insecureLocal, calls: providerCalls, ceilingMs: gatewayCeilingMs(config) }),
-    judge: overrides.judge !== undefined ? overrides.judge : config.judge ? createJudge(config.judge, insecureLocal) : null,
+    siteKeys,
+    judge: overrides.judge !== undefined ? overrides.judge : config.judge ? createJudge(config.judge, { ...insecureLocal, keys: siteKeys }) : null,
     // Built with the reply worker's port, below.
     proactive: null,
     memory: null,
@@ -618,13 +660,32 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   registerErrorHandling(app);
-  // The web search's engine, unless a test gave one: only with the site switch on and its key there (else one line says so).
-  if (overrides.webEngine === undefined) deps.webEngine = webEngineOf(config, app.log);
+  // A site model's or the judgement model's key that is nowhere — not in the back office, not in its variable — no longer stops the
+  // start (config.ts `checkKeyVariable`): said once here, by its name; such a model is not there to call until a key is set.
+  for (const use of siteKeys.uses()) {
+    if ((use.purpose === "chat_models" || use.purpose === "judge") && siteKeys.siteKey(use.name) === null) {
+      app.log.warn({ metric: "site_key_missing", purpose: use.purpose, apiKeyEnv: use.name }, "an outside service's key is not set (neither in the back office nor in its variable); what needs it is unavailable until it is");
+    }
+  }
+  // The web search's engine, unless a test gave one: only with the site switch on and its key there (else one line says so). The
+  // app's own is built whatever its key (`keyless`) and is THERE only while it has one, asked at each reading of `deps.webEngine`
+  // (`liveDep`): a key set in the back office offers the search from the next reply on, one cleared takes it away, with no restart.
+  if (overrides.webEngine === undefined) {
+    const engine = webEngineOf(config, app.log, { keyless: true });
+    const name = config.tools.web.apiKeyEnv;
+    liveDep(deps, "webEngine", () => (engine !== null && siteKeys.siteKey(name) !== null ? engine : null));
+  }
   // Pictures in chat: the image engine, unless a test gave one, and the pipeline — only with the site switch on, one picture priced
-  // and its key there (else one line says what is missing).
-  if (overrides.imageEngine === undefined) deps.imageEngine = imageEngineOf(config, app.log);
-  if (overrides.imageEditEngine === undefined) deps.imageEditEngine = imageEditEngineOf(config, app.log);
-  deps.pictures = deps.imageEngine === null ? null : picturesOf(config, { db: deps.db, blobs: deps.blobs, engine: deps.imageEngine, edit: deps.imageEditEngine, log: app.log });
+  // and its key there (else one line says what is missing). Live in the same way: the pipeline is there while the engine has a key,
+  // and it has its engine that takes pictures while that one has a key (two pipelines over one breaker, one of them without it).
+  const hasKey = (name: string | null | undefined): boolean => name != null && siteKeys.siteKey(name) !== null;
+  const imageBuilt = overrides.imageEngine !== undefined ? overrides.imageEngine : imageEngineOf(config, app.log, { keyless: true });
+  const editBuilt = overrides.imageEditEngine !== undefined ? overrides.imageEditEngine : imageEditEngineOf(config, app.log, { keyless: true });
+  if (overrides.imageEngine === undefined) liveDep(deps, "imageEngine", () => (imageBuilt !== null && hasKey(config.images.model.apiKeyEnv) ? imageBuilt : null));
+  if (overrides.imageEditEngine === undefined) liveDep(deps, "imageEditEngine", () => (editBuilt !== null && hasKey(config.images.edit.apiKeyEnv) ? editBuilt : null));
+  const plain = imageBuilt === null ? null : picturesOf(config, { db: deps.db, blobs: deps.blobs, engine: imageBuilt, edit: null, log: app.log });
+  const withEdit = plain === null || imageBuilt === null || editBuilt === null ? plain : picturesOf(config, { db: deps.db, blobs: deps.blobs, engine: imageBuilt, edit: editBuilt, log: app.log, breaker: plain.breaker });
+  liveDep(deps, "pictures", () => (deps.imageEngine === null ? null : deps.imageEditEngine === null ? plain : withEdit));
 
   // Before any route: an onRoute hook only sees routes registered after it.
   const routeList: RouteEntry[] = [];
@@ -896,13 +957,20 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
             log: app.log,
             // In a group, a search that found nothing there: not here, but elsewhere (Task 8).
             elsewhere: createElsewhere({ db: deps.db, config, realtime: app.realtime, log: app.log }),
-            webEngine: deps.webEngine,
+            // (Read at each use, never kept: there only while their key is — `liveDep`.)
+            get webEngine() {
+              return deps.webEngine;
+            },
             judge: deps.judge,
             errands: deps.errands,
-            pictures: deps.pictures,
+            get pictures() {
+              return deps.pictures;
+            },
           }),
-    // (Pictures in chat: only with a toolbox to offer the tool.)
-    pictures: options.tools === false ? null : deps.pictures,
+    // (Pictures in chat: only with a toolbox to offer the tool. Read at each use, as the toolbox's.)
+    get pictures() {
+      return options.tools === false ? null : deps.pictures;
+    },
   });
   const agentWorker = createAgentWorker({
     port: agentPort,

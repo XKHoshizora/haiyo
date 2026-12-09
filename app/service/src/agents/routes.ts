@@ -367,7 +367,8 @@ export function registerAgentRoutes(
 ): { endDrafts(): Promise<void> } {
   const { db, config, conversations } = app.deps;
   // Whether the site offers web search now (tools/web/engine.ts `siteOffersWebSearch`): the view shows the Agent's switch only then.
-  const web = siteOffersWebSearch(config, app.deps.webEngine);
+  // Asked at each answer: the engine is there only while it has a key, which the back office may set or clear (app.ts `liveDep`).
+  const webNow = (): boolean => siteOffersWebSearch(config, app.deps.webEngine);
   const api = app.withTypeProvider<ZodTypeProvider>();
   /** The owner's view of a look, with whether the writer can draft its description now (read at each answer, as the draft route reads it). */
   const ownLook = (look: LookView | null | undefined): z.infer<typeof lookView> => (look ? { ...look, writer: lookWriterReady(config) } : null);
@@ -377,7 +378,7 @@ export function registerAgentRoutes(
       agent,
       (await appellationEntriesOf(db, [agent.id])).get(agent.id)!,
       (await modelsUsable(db, config, agent.ownerId, [agent.model]))[0]!,
-      web,
+      webNow(),
       ownLook((await lookViewsOf(db, [agent.id])).get(agent.id)),
       external,
     );
@@ -451,7 +452,7 @@ export function registerAgentRoutes(
       if (greets) app.agentPort.announce(greets);
       // A new Agent's owner has named nobody. Its greeting's run, queued, with it: the web shows it at once, never waiting for a push
       // that may come before the conversation is held, or for the run's own read.
-      const view = toView(agent, [], (await modelsUsable(db, config, me.id, [agent.model]))[0]!, web);
+      const view = toView(agent, [], (await modelsUsable(db, config, me.id, [agent.model]))[0]!, webNow());
       return reply.code(201).send(greets ? { ...view, greeting: greets.run } : view);
     },
   );
@@ -528,7 +529,7 @@ export function registerAgentRoutes(
           if (v !== undefined) extBy.set(r.id, v);
         }
       }
-      return { agents: agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, web, ownLook(looks.get(a.id)), extBy.get(a.id))) };
+      return { agents: agents.map((a, i) => toView(a, named.get(a.id)!, usable[i]!, webNow(), ownLook(looks.get(a.id)), extBy.get(a.id))) };
     },
   );
 

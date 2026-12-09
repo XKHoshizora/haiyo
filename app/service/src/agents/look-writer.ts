@@ -9,6 +9,7 @@ import { ModelError, type ModelCall, type ModelGateway } from "../models/gateway
 import { resolveModel } from "../models/resolve.ts";
 import { disabledSql } from "../principals/active.ts";
 import { hasVisibleText } from "../schemas.ts";
+import { siteKey, type WithSiteKeys } from "../site-keys.ts";
 import { LOOK_MIME, readLookFile } from "./look-store.ts";
 import { draftText } from "./persona.ts";
 
@@ -51,11 +52,10 @@ export function lookWriterModel(config: Pick<Config, "siteModels" | "look">): Si
   return cheapest;
 }
 
-/** Whether a description can be written now: a writer model whose key variable is set (read now, as a call reads it). */
-export function lookWriterReady(config: Pick<Config, "siteModels" | "look">): boolean {
+/** Whether a description can be written now: a writer model that has a key (src/site-keys.ts `siteKey`, read now, as a call reads it). */
+export function lookWriterReady(config: Pick<Config, "siteModels" | "look"> & WithSiteKeys): boolean {
   const m = lookWriterModel(config);
-  const key = m ? process.env[m.apiKeyEnv] : undefined;
-  return key !== undefined && key !== "";
+  return m !== null && siteKey(config, m.apiKeyEnv) !== null;
 }
 
 /**

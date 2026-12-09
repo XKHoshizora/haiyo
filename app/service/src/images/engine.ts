@@ -1,3 +1,4 @@
+import { keyNow, type KeySource } from "../site-keys.ts";
 import { fitInput, InputUnusable } from "./fit.ts";
 
 /**
@@ -62,7 +63,8 @@ export interface ImageEngineLog {
 
 export interface OpenAiImagesOptions {
   baseUrl: string;
-  apiKey: string;
+  /** Where the key is read at each request (src/site-keys.ts: a key changed in the back office draws the next picture), or the key itself. */
+  apiKey: KeySource;
   /** The upstream model name, and its id for the log (default the same). */
   model: string;
   id?: string;
@@ -199,13 +201,20 @@ export function openaiImages(o: OpenAiImagesOptions): ImageEngine {
       const timeout = AbortSignal.timeout(timeoutMs);
       let out: ImageOutcome;
       let http: number | undefined;
+      // The key as it is now. None (it was cleared since the reply was offered the tool): nothing is sent — the site's account to mend.
+      const key = keyNow(o.apiKey);
+      if (key === null) {
+        out = { kind: "failed", reason: "account" };
+        said(o.log, id, out, { http, ms: 0, inputs: inputs.length });
+        return out;
+      }
       try {
         const res = await fetch(inputs.length > 0 ? editUrl : url, {
           method: "POST",
           ...(inputs.length > 0
-            ? { headers: { authorization: `Bearer ${o.apiKey}` }, body: await withPictures(prompt, inputs, safetyId) }
+            ? { headers: { authorization: `Bearer ${key}` }, body: await withPictures(prompt, inputs, safetyId) }
             : {
-                headers: { "content-type": "application/json", authorization: `Bearer ${o.apiKey}` },
+                headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
                 body: JSON.stringify({ model: o.model, prompt, size: o.size, quality: o.quality, n: 1, ...(o.safetyIdentifier === true ? { safety_identifier: safetyId } : {}) }),
               }),
           signal: AbortSignal.any([signal, timeout]),

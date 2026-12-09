@@ -204,9 +204,13 @@ describe("agent and metering configuration", () => {
     expect(loadConfig(withModels([{ ...model, contextTokens: 2049 }])).siteModels[0]!.contextTokens).toBe(2049);
   });
 
-  test("SITE_MODELS: an apiKeyEnv that is unset (or empty) fails start-up naming it", () => {
-    expect(() => loadConfig(withModels([model], {}))).toThrow(/SITE_MODELS.*TEST_UPSTREAM_KEY/);
-    expect(() => loadConfig(withModels([model], { TEST_UPSTREAM_KEY: "" }))).toThrow(/TEST_UPSTREAM_KEY/);
+  test("SITE_MODELS: an apiKeyEnv whose variable is unset (or empty) starts all the same — its key may be kept in the back office (外部服务, revision 2 §2); its name is still checked", () => {
+    expect(loadConfig(withModels([model], {})).siteModels[0]!.apiKeyEnv).toBe("TEST_UPSTREAM_KEY");
+    expect(loadConfig(withModels([model], { TEST_UPSTREAM_KEY: "" })).siteModels).toHaveLength(1);
+    // The name's shape and length (what the table and an audit row hold), with or without a value.
+    expect(() => loadConfig(withModels([{ ...model, apiKeyEnv: "K".repeat(65) }], {}))).toThrow(/SITE_MODELS/);
+    expect(loadConfig(withModels([{ ...model, apiKeyEnv: "K".repeat(64) }], {})).siteModels).toHaveLength(1);
+    expect(() => loadConfig(withModels([{ ...model, apiKeyEnv: "AUTH_SECRET" }], {}))).toThrow(/SITE_MODELS: model "fast".*AUTH_SECRET/);
   });
 
   test("SITE_MODELS: an apiKeyEnv may not name one of the service's own variables: start-up fails naming the model", () => {
@@ -351,9 +355,10 @@ describe("the judgement model's configuration", () => {
     expect(loadConfig(withJudge(one)).judge).toEqual({ model: "m", channels: [judge.channels[0]], timeoutMs: 4000, dailyLimit: 40_000 });
   });
 
-  test("a key variable that is not set (or empty) refuses start-up, naming it", () => {
-    expect(() => loadConfig(withJudge(judge, { JUDGE_KEY_A: "key-a" }))).toThrow(/JUDGE_KEY_B/);
-    expect(() => loadConfig(withJudge(judge, { JUDGE_KEY_A: "key-a", JUDGE_KEY_B: "" }))).toThrow(/JUDGE_KEY_B/);
+  test("a key variable that is not set (or empty) starts all the same — its key may be kept in the back office (外部服务, revision 2 §2)", () => {
+    expect(loadConfig(withJudge(judge, { JUDGE_KEY_A: "key-a" })).judge).toEqual(judge);
+    expect(loadConfig(withJudge(judge, { JUDGE_KEY_A: "key-a", JUDGE_KEY_B: "" })).judge).toEqual(judge);
+    expect(loadConfig(withJudge(judge, {})).judge).toEqual(judge);
   });
 
   test("an http url, one with credentials, a query or a fragment, no channel and three channels refuse", () => {
