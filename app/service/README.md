@@ -7212,6 +7212,28 @@ conversation shows it replying and the Agent answers nothing more there (an Agen
 conversation at most), it occupies one of the owner's `AGENT_MAX_CONCURRENT_RUNS` slots, and, if it was admitted, its
 hold still counts against the owner's allowance, balance or (a memory call) memory allowance.
 
+**An Agent hands over a file** (`tools/send-file.ts`; `port-impl.ts` `RunFlags.files`; `conversation.ts` `postAsAgent`;
+`tests/send-file.test.ts`; design `docs/design/2026-12-10-agent-sends-files.md`). A reply offered tools is also offered
+`send_file {name, content}` — in the Agent's own conversation, a group and a social conversation; never an errand's run (its turn
+posts only the text its guards read), and a friend chat is offered no tool. The Agent writes a TEXT file: its kind is told by the
+name's extension, from a short list (`SEND_FILE_EXTENSIONS`: Markdown, plain text, CSV, JSON, YAML, HTML, code…; no Office file,
+PDF, archive or image); the name is cleaned as an upload's is (`attachments/names.ts`). It has **no limit of its own** (design "No
+limits of its own"): how long a file is, is how much the model can write in one reply (its output limit; the reply's next request
+carries the call, so its context window too) and, as for every file the Agent holds, its quota (`ATTACHMENT_QUOTA_BYTES`); how many
+a reply carries is what one message carries (below); and no count of calls (`perTool` holds none for it: a call past the message's
+room writes nothing, and the reply's rounds are bounded as every reply's are).
+Each is stored as the pictures an Agent draws are — an unlinked attachment, the Agent its uploader, under its quota, `inline` false
+(always a download; markup and script are recorded as `application/octet-stream`, as an upload of them is) — and linked by the
+reply's own post: the message stays kind `text`, its body `attachment` (one) or `attachments` (its picture first, then the files —
+only where `ATTACHMENTS_PER_MESSAGE` is 10, up to the album's ten in all; at 1 a reply carries one attachment and the tool says so of
+a second). On the wire the files are `files` beside the reply's words; `attachment` stays its picture. Outside its own conversation the name and the
+content are held to the verbatim guard over the owner's vault notes and the Agent's (`vault/verbatim.ts` `guardHit`): a hit is
+refused, nothing stored. A reply that fails or never posts shows nothing (no message carries the file, so nobody can fetch it); its
+rows are retired at the run's end, or by the attachment sweep. In its own conversation the reply keeps the call with its other calls
+(`toolCalls`, `replay.ts`) — its name and, in place of its content, only how long that was (`contentPlaceholder`) — so its searches
+and its look at the time return in later replies as ever; the content itself is never in a message body, and no
+log line holds a name or a character of the content (`file_sent` with a byte count, `file_refused` with a class).
+
 **Pictures in chat** (`src/images/`: `settings.ts`, `records.ts`, `engine.ts`, `breaker.ts`, `pipeline.ts`; `tools/image.ts`;
 `vault/verbatim.ts`; migration `093_image_generations.sql`; design `docs/design/2026-12-07-image-generation-in-chat.md`, revision 2).
 An Agent's chat model may be offered ONE more tool, `generate_image {prompt}`, **only in a reply to a message its owner wrote** —

@@ -36,6 +36,7 @@ import { TOOL_MATERIAL } from "../src/agents/runtime/prompt.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import { BAD_DATE, QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_MESSAGES, SEARCH_TIMEOUT } from "../src/agents/tools/search-words.ts";
 import { CURRENT_TIME } from "../src/agents/tools/clock.ts";
+import { CONTENT_PLACEHOLDER, contentPlaceholder, FILE_SENT_NOTE, NOT_SENT, SEND_FILE } from "../src/agents/tools/send-file-words.ts";
 import { SEARCH_WEB } from "../src/agents/tools/web/tool.ts";
 import * as WEB_WORDS from "../src/agents/tools/web/words.ts";
 import { estimateTokens, TOOL_TEXT_FACTOR, weight } from "../src/metering/tokens.ts";
@@ -160,6 +161,75 @@ describe("what a reply keeps of its calls (storedToolCalls)", () => {
       [{ name: SEARCH_WEB, round: 1, outcome: "ok", input: { query: "天".repeat(61) } }],
       [{ name: SEARCH_WEB, round: 2, outcome: "ok", input: { query: "a" } }, { name: SEARCH_WEB, round: 1, outcome: "ok", input: { query: "b" } }],
       [{ name: SEARCH_WEB, round: 1, outcome: "ok", input: { query: 3 } }],
+    ]) {
+      expect([bad, toolCallsOf(bad)]).toEqual([bad, null]);
+    }
+  });
+});
+
+describe("a reply that wrote a file (send_file) keeps its calls — never the file's content", () => {
+  const CONTENT = "# 周报\n\n- 本周完成了三件事\n";
+  const sent = (name: string, content: string, round = 1): ToolTrace => ({ name: SEND_FILE, round, outcome: "ok", input: { name, content } });
+  const facts = { messageId: "4711", day: DAY, webSources: sources(["news1.example.com"]), webCites: [] };
+
+  it("the call is kept with its name and, in place of its content, how long that was; a search and the clock of the same reply are kept as they always were", () => {
+    const search: ToolTrace = { name: SEARCH_MESSAGES, round: 1, outcome: "ok", input: { query: "周报" }, found: 3 };
+    const clock: ToolTrace = { name: CURRENT_TIME, round: 1, outcome: "ok", input: {} };
+    const stored = storedToolCalls([search, clock, sent("周报.md", CONTENT, 2)], null)!;
+    expect(stored).toEqual([
+      ...storedToolCalls([search, clock], null)!,
+      { name: SEND_FILE, round: 2, outcome: "ok", input: { name: "周报.md", content: contentPlaceholder(Buffer.byteLength(CONTENT)) } },
+    ]);
+    expect(JSON.stringify(stored)).not.toContain("本周完成");
+    expect(toolCallsOf(stored)).toEqual(stored);
+  });
+
+  it("however long the content, what is kept of the call is within the bound of any kept input; a long name is cut, the placeholder never", () => {
+    const huge = "字".repeat(2_000_000);
+    const [call] = storedToolCalls([sent(`${"很长的名字".repeat(40)}.md`, huge)], null)! as Array<{ input: Record<string, string> }>;
+    expect(weight(JSON.stringify(call!.input))).toBeLessThanOrEqual(INPUT_MAX_WEIGHT);
+    expect(call!.input.content).toBe(contentPlaceholder(6_000_000));
+    expect(call!.input.content).toMatch(CONTENT_PLACEHOLDER);
+    expect(call!.input.name!.startsWith("很长的名字")).toBe(true);
+  });
+
+  it("its calls count against no step-1 cap: as many files as a message carries beside a reply's full share of lookups", () => {
+    const lookups = Array.from({ length: CAP }, (_, i) => web(`查询 ${i}`, [], 1));
+    const files = Array.from({ length: 10 }, (_, i) => sent(`第${i + 1}份.txt`, `内容 ${i}`, 2));
+    expect(storedToolCalls([...lookups, ...files], null)).toHaveLength(CAP + 10);
+    expect(replayOf(storedToolCalls([...lookups, ...files], null), facts, ALL)).not.toBeNull();
+    // One lookup more than the caps is still no replay, files or not.
+    expect(storedToolCalls([...lookups, web("再一个", [], 1), ...files], null)).toBeNull();
+  });
+
+  it("a refused call keeps neither its name nor a word of what it wrote", () => {
+    const stored = storedToolCalls([{ name: SEND_FILE, round: 1, outcome: "refused", said: "内容里有这里不能发的东西，文件没有发，也没有保存。去掉那部分再试。", input: { name: "秘密.md", content: "保险箱密码 583921" } }], null);
+    expect(stored).toEqual([{ name: SEND_FILE, round: 1, outcome: "refused", error: UNUSABLE }]);
+    const [round] = replayOf(stored, facts, ALL)!;
+    expect(round!.calls[0]).toMatchObject({ name: SEND_FILE, input: { name: NOT_SENT, content: NOT_SENT } });
+    expect(round!.results[0]!.output).toEqual({ error: UNUSABLE, note: REFUSAL_NOTE, date: DAY });
+  });
+
+  it("returns as the call it was, the placeholder where the content stood, answered that the file went with that reply and is read with read_file", () => {
+    const stored = storedToolCalls([sent("周报.md", CONTENT)], null);
+    const id = replayId("4711", 0);
+    expect(replayOf(stored, facts, ALL)).toEqual([
+      {
+        calls: [{ type: "tool-call", id, name: SEND_FILE, input: { name: "周报.md", content: contentPlaceholder(Buffer.byteLength(CONTENT)) } }],
+        results: [{ type: "tool-result", id, name: SEND_FILE, output: { text_kept_here: false, note: FILE_SENT_NOTE, date: DAY } }],
+      },
+    ]);
+    expect(weight(JSON.stringify({ text_kept_here: false, note: FILE_SENT_NOTE, date: DAY }))).toBeLessThanOrEqual(RESULT_MAX_WEIGHT);
+    // A request that does not offer the tool (a reply offered none of them) shows the reply as its text alone.
+    expect(replayOf(stored, facts, new Set([SEARCH_MESSAGES, CURRENT_TIME]))).toBeNull();
+  });
+
+  it("a stored body whose content is anything but the placeholder is not one written here: no replay", () => {
+    for (const bad of [
+      [{ name: SEND_FILE, round: 1, outcome: "ok", input: { name: "a.md", content: "真正的内容" } }],
+      [{ name: SEND_FILE, round: 1, outcome: "ok", input: { name: "a.md" } }],
+      [{ name: SEND_FILE, round: 1, outcome: "ok", input: { content: contentPlaceholder(3) } }],
+      [{ name: SEND_FILE, round: 1, outcome: "ok", input: { name: "a.md", content: contentPlaceholder(3), query: "x" } }],
     ]) {
       expect([bad, toolCallsOf(bad)]).toEqual([bad, null]);
     }

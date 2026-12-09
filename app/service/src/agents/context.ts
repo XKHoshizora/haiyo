@@ -786,7 +786,8 @@ async function loadPage(
   // message the picture was drawn for: only a reader who may see that message is given it — in a group, one after the asker's line (the
   // membership cutoff, `group.after`; a reply of a run that also answered a later call can be shown past that line while its picture's
   // message is not). Any other reads the label without it (its number alone).
-  const drawnIds = rows.flatMap((r) => (r.sender_id === run.agentId ? (r.attachments ?? []).slice(0, 1).map((a) => a.id) : []));
+  // (Its picture: the inline one of its files — a reply may also carry files it wrote, `send_file`, which are never inline.)
+  const drawnIds = rows.flatMap((r) => (r.sender_id === run.agentId ? (r.attachments ?? []).filter((a) => a.inline === true).slice(0, 1).map((a) => a.id) : []));
   const drawnFor = drawnIds.length === 0 ? new Map<string, { subject: string; triggerSeq: number }>() : await picturesByAttachment(q, drawnIds);
   const subjectOf = (id: string): string => {
     const drawn = drawnFor.get(id);
@@ -842,11 +843,14 @@ async function loadPage(
     // only: its files are never the model's, only recorded (`hidden`) — as not visible only when the asker's line, the membership cutoff,
     // is why; else the budget's (T4 part 4, item C).
     const visible = seq > from;
-    // (The Agent's own picture is no file of the turn: its label, below.)
-    const picture = role === "assistant" ? (r.attachments ?? [])[0] : undefined;
-    const files = visible && picture === undefined ? (r.attachments ?? []) : [];
+    // (The Agent's own picture is no file of the turn: its label, below. Nor are the files it wrote and sent — `send_file`, design
+    // 2026-12-10: each is a label too, with its number in a reply offered tools, so that `read_file` reads it as any attachment.)
+    const mine = role === "assistant" ? (r.attachments ?? []) : [];
+    const picture = mine.find((a) => a.inline === true);
+    const wrote = mine.filter((a) => a.inline !== true);
+    const files = visible && mine.length === 0 ? (r.attachments ?? []) : [];
     const hidden =
-      !visible && picture === undefined && (r.attachments ?? []).length > 0
+      !visible && mine.length === 0 && (r.attachments ?? []).length > 0
         ? { senderId: r.sender_id, files: r.attachments!, reason: seq <= (run.group?.after ?? 0) ? ("not_visible" as const) : ("budget" as const) }
         : null;
     const own = r.own_files === null ? null : new Set(r.own_files);
@@ -870,7 +874,11 @@ async function loadPage(
       const said = entryText(r.text ?? "", quote, numbered ? quotedLabels.map(attachmentLabel) : []);
       // Its own earlier picture: the label first (numbered with `refs` in a reply offered tools), then what it said.
       const drawn = picture === undefined ? "" : pictureLabel(refs?.file(picture.id, { conversationId: run.conversationId, seq }) ?? null, subjectOf(picture.id));
-      const text = drawn === "" ? said : said === "" ? drawn : `${drawn}\n${said}`;
+      // The files it wrote, after its picture: each a label, numbered with `refs` (the body is `postAsAgent`'s own writing: its files
+      // are the message's).
+      const sent = wrote.map((a) => sentFileLabel(isUuid(a.id) ? (refs?.file(a.id, { conversationId: run.conversationId, seq }) ?? null) : null, a.name));
+      const labels = [...(drawn === "" ? [] : [drawn]), ...sent].join("\n");
+      const text = labels === "" ? said : said === "" ? labels : `${labels}\n${said}`;
       const plain: ContextEntry = {
         role,
         text: block === null ? text : text === "" ? block : `${text}\n\n${block}`,
@@ -921,6 +929,13 @@ async function loadPage(
  */
 export const pictureLabel = (ref: string | null, subject: string): string =>
   `[图片${ref === null ? "" : ` ${ref}`}：${subject === "" ? "你画的一张图" : `按主人的话「${subject}」画的`}]`;
+
+/**
+ * How a file the Agent itself wrote and sent (`send_file`, design 2026-12-10) reads in a later turn: a label, never its content —
+ * `[你发的文件 〔f3〕：报告.md]`: the run's file number when the reply is offered tools (`ref`; none otherwise), which `read_file` takes
+ * as any attachment's (「把刚才那个表格再加一列」: it reads the old one and sends a new one), and the file's name.
+ */
+export const sentFileLabel = (ref: string | null, name: string): string => `[你发的文件${ref === null ? "" : ` ${ref}`}：${name}]`;
 
 /**
  * SQL, the scalar `loadPage` reads on a full page's oldest row (`before`: its seq): the owner's (`$6`) file messages the Agent (`$1`)

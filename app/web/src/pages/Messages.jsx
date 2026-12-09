@@ -314,7 +314,25 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
       </>
     );
   else if (agent && msg.pictureFailed) picture = <FailedPicture msg={msg} conv={conv} arrives={arrives} redrawing={redrawing} />;
-  if (picture && !msg.text && !msg.quote) return picture;
+  // The files it wrote and sent with the reply (`msg.files`; `send_file`): a card each under its words, each downloading under its own
+  // name, as an album's files are — and no empty bubble for files alone.
+  const files =
+    agent && msg.files ? (
+      <ul className="album-files">
+        {msg.files.map((item) => (
+          <li key={item.id}>
+            <FileCard name={item.name} size={item.size} mime={item.mime} url={item.url} />
+          </li>
+        ))}
+      </ul>
+    ) : null;
+  if ((picture || files) && !msg.text && !msg.quote)
+    return (
+      <>
+        {picture}
+        {files}
+      </>
+    );
   // (A reply that was only its picture, which did not come and was drawn again since: its quiet line alone — no empty bubble.)
   if (!picture && msg.pictureRedrawn && !msg.text && !msg.quote) return null;
   return (
@@ -324,6 +342,7 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
         <Quote quote={msg.quote} />
         {agent ? <CitingAgentText msg={msg} onJump={onJump} /> : <TextWithDiagrams text={msg.text} mentions={msg.mentions} />}
       </div>
+      {files}
     </>
   );
 }
@@ -525,7 +544,7 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}
         {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. One that also carries a picture shows the
             picture (its owner paid for it; Body draws no empty bubble under a picture alone). */}
-        {!(ownChat && msg.proposal && !msg.text && !msg.quote && !msg.picture) && (
+        {!(ownChat && msg.proposal && !msg.text && !msg.quote && !msg.picture && !msg.files) && (
           <MessageFrom msg={msg}>
             <Body msg={msg} conv={conv} agent={agent} onJump={onJump} arrives={pictureArrives} redrawing={pictureRedrawing} />
           </MessageFrom>

@@ -10,6 +10,7 @@ import { ASK_AGENT } from "./tools/ask.ts";
 import { CURRENT_TIME } from "./tools/clock.ts";
 import { takeCites, type RunRefs } from "./tools/refs.ts";
 import { BAD_DATE, QUERY_TOO_LONG, QUERY_TOO_SHORT, SEARCH_BUSY, SEARCH_MESSAGES, SEARCH_TIMEOUT } from "./tools/search-words.ts";
+import { CONTENT_PLACEHOLDER, contentPlaceholder, FILE_SENT_NOTE, NOT_SENT, SEND_FILE } from "./tools/send-file-words.ts";
 import {
   SEARCH_WEB,
   WEB_BUSY,
@@ -53,8 +54,12 @@ export const EXCERPT_SNIPPET_MAX_WEIGHT = 40;
 /**
  * The tools whose calls return (step 1; errands B11: `ask_agent`, v2 §3.5): a reply that called any other returns as its text alone. An
  * `ask_agent` call is kept with no input (it takes none) and counted apart from the step-1 caps: at most one a reply (its own cap).
+ * A `send_file` call (an Agent can hand over a file, design 2026-12-10) returns too, so that a reply that wrote a file keeps the replay
+ * of its OTHER calls: kept with its file's name and, in place of its `content`, how long that was (`contentPlaceholder`) — never a
+ * character of the content — and counted apart from the step-1 caps as well (what one message carries bounds the files; `CALLS_MAX`
+ * the calls kept).
  */
-export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME, ASK_AGENT];
+export const REPLAY_TOOLS: readonly string[] = [SEARCH_WEB, SEARCH_MESSAGES, CURRENT_TIME, ASK_AGENT, SEND_FILE];
 
 /**
  * Errands (B11; v2 §3.5): what a replayed `ask_agent` result holds. Of the thread's latest call in the 2 newest replies that hold one
@@ -159,11 +164,34 @@ export const REFUSAL_SENTENCES: ReadonlySet<string> = new Set([
 ]);
 
 /** The input keys each tool's stored input keeps, in order (string values only). */
-const INPUT_KEYS: Readonly<Record<string, readonly string[]>> = { [SEARCH_WEB]: ["query"], [SEARCH_MESSAGES]: ["query", "from", "before", "after"], [CURRENT_TIME]: [], [ASK_AGENT]: [] };
+const INPUT_KEYS: Readonly<Record<string, readonly string[]>> = {
+  [SEARCH_WEB]: ["query"],
+  [SEARCH_MESSAGES]: ["query", "from", "before", "after"],
+  [CURRENT_TIME]: [],
+  [ASK_AGENT]: [],
+  [SEND_FILE]: ["name", "content"],
+};
 /** The tools whose calls take no input (a refused one replays as `{}`, not as a redacted query). */
 const NO_INPUT: ReadonlySet<string> = new Set([CURRENT_TIME, ASK_AGENT]);
 /** Of a list of calls, how many are `ask_agent`'s and how many count against the step-1 caps. */
 const asksIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === ASK_AGENT).length;
+/** Of a list of calls, how many are `send_file`'s: counted apart from the step-1 caps too. */
+const sendsIn = (calls: ReadonlyArray<{ name: string }>): number => calls.filter((c) => c.name === SEND_FILE).length;
+
+/**
+ * A `send_file` call's input as it is kept: its `name` cleaned and without token-shaped strings, as any kept input, and — in place of
+ * its `content` — only how long that was, in bytes of UTF-8 (`contentPlaceholder`). The name is cut until the two, as JSON text, weigh
+ * at most `INPUT_MAX_WEIGHT`. Nothing of the content is read but its length.
+ */
+function keptFile(input: unknown, refs: RunRefs | null): Record<string, string> {
+  const raw = isRecord(input) ? input : {};
+  const content = contentPlaceholder(typeof raw.content === "string" ? Buffer.byteLength(raw.content, "utf8") : 0);
+  const clean = cleanText(typeof raw.name === "string" ? raw.name : "");
+  const name = refs ? takeCites(clean, refs, { cite: false }).text : clean;
+  let fit = name;
+  while (fit !== "" && weight(JSON.stringify({ name: fit, content })) > INPUT_MAX_WEIGHT) fit = cutToWeight(fit, Math.max(0, weight(fit) - 1));
+  return { name: fit.trimEnd(), content };
+}
 const inputKeys = (name: string): readonly string[] => (Object.hasOwn(INPUT_KEYS, name) ? INPUT_KEYS[name]! : []);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -175,6 +203,7 @@ const isCount = (n: unknown, max: number): n is number => Number.isSafeInteger(n
  * `INPUT_MAX_WEIGHT` as JSON text — a messages search's `from` first to `FROM_MAX_WEIGHT`, then the query to what is left.
  */
 function keptInput(name: string, input: unknown, refs: RunRefs | null): Record<string, string> {
+  if (name === SEND_FILE) return keptFile(input, refs);
   const out: Record<string, string> = {};
   for (const key of inputKeys(name)) {
     const value = isRecord(input) ? input[key] : undefined;
@@ -209,7 +238,9 @@ function keptInput(name: string, input: unknown, refs: RunRefs | null): Record<s
  */
 export function storedToolCalls(trace: readonly ToolTrace[], refs: RunRefs | null, maxCalls: number): StoredToolCall[] | null {
   const asks = asksIn(trace);
-  if (trace.length === 0 || asks > 1 || trace.length - asks > Math.min(maxCalls, CALLS_MAX) || !trace.every((c) => REPLAY_TOOLS.includes(c.name))) return null;
+  // (`send_file` calls count against no step-1 cap; with them the calls kept are still at most `CALLS_MAX`.)
+  const capped = trace.length - asks - sendsIn(trace);
+  if (trace.length === 0 || asks > 1 || capped > Math.min(maxCalls, CALLS_MAX) || trace.length - asks > CALLS_MAX || !trace.every((c) => REPLAY_TOOLS.includes(c.name))) return null;
   if (!trace.every((c, i) => Number.isSafeInteger(c.round) && c.round >= 1 && c.round <= ROUNDS_MAX && (i === 0 || c.round >= trace[i - 1]!.round))) return null;
   return trace.map((c): StoredToolCall => {
     if (c.outcome !== "ok") return { name: c.name, round: c.round, outcome: "refused", error: c.said !== undefined && REFUSAL_SENTENCES.has(c.said) ? c.said : UNUSABLE };
@@ -236,7 +267,10 @@ function storedCall(v: unknown): StoredToolCall | null {
     if (!keys.includes(key) || typeof value !== "string") return null;
     input[key] = value;
   }
-  if ((!NO_INPUT.has(name) && typeof input.query !== "string") || weight(JSON.stringify(input)) > INPUT_MAX_WEIGHT) return null;
+  if (weight(JSON.stringify(input)) > INPUT_MAX_WEIGHT) return null;
+  // A file sent: its name and, for its content, the placeholder alone — a body that holds anything else there is not one written here.
+  if (name === SEND_FILE) return typeof input.name === "string" && typeof input.content === "string" && CONTENT_PLACEHOLDER.test(input.content) ? { name, round, outcome: "ok", input } : null;
+  if (!NO_INPUT.has(name) && typeof input.query !== "string") return null;
   if (name === SEARCH_MESSAGES) return isCount(v.found, FOUND_MAX) ? { name, round, outcome: "ok", input, found: v.found } : null;
   if (name === SEARCH_WEB) {
     const pages = v.pages ?? [];
@@ -369,6 +403,7 @@ function resultOf(c: StoredToolCall, facts: ReplayFacts, real: boolean): unknown
   }
   if (c.name === SEARCH_MESSAGES) return { messages_found_then: c.found ?? 0, text_kept_here: false, note: MESSAGES_NOTE, date: facts.day };
   if (c.name === ASK_AGENT) return askResultOf(facts.asked, facts.day);
+  if (c.name === SEND_FILE) return { text_kept_here: false, note: FILE_SENT_NOTE, date: facts.day };
   return { note: TIME_NOTE, date: facts.day };
 }
 
@@ -381,7 +416,7 @@ function resultOf(c: StoredToolCall, facts: ReplayFacts, real: boolean): unknown
  */
 export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: ReadonlySet<string>, maxCalls: number, real = false): ReplayRound[] | null {
   const calls = toolCallsOf(toolCalls);
-  if (calls === null || calls.length - asksIn(calls) > maxCalls || !calls.every((c) => offered.has(c.name))) return null;
+  if (calls === null || calls.length - asksIn(calls) - sendsIn(calls) > maxCalls || !calls.every((c) => offered.has(c.name))) return null;
   const rounds: ReplayRound[] = [];
   let round = 0;
   for (const [index, c] of calls.entries()) {
@@ -390,7 +425,8 @@ export function replayOf(toolCalls: unknown, facts: ReplayFacts, offered: Readon
       round = c.round;
     }
     const id = replayId(facts.messageId, index);
-    const input = c.outcome === "ok" ? c.input : NO_INPUT.has(c.name) ? {} : { query: "" };
+    // (A refused `send_file`: neither its name nor a word of what it wrote.)
+    const input = c.outcome === "ok" ? c.input : NO_INPUT.has(c.name) ? {} : c.name === SEND_FILE ? { name: NOT_SENT, content: NOT_SENT } : { query: "" };
     const call: ReplayCall = { type: "tool-call", id, name: c.name, input };
     const result: ReplayResult = { type: "tool-result", id, name: c.name, output: resultOf(c, facts, real) };
     rounds[rounds.length - 1]!.calls.push(call);

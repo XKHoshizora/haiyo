@@ -151,7 +151,9 @@ export interface AttachmentRef {
  * `proposalId` (the `persona_proposals` row it made), what its tools looked up (messages/lookups.ts: `lookups`,
  * `found`, and in its own conversation `queries` — never sent as stored: messages/read.ts) and its citations, beside its
  * text (`cites`, messages/lookups.ts `Cite`: its text holds none); its greeting `fixed: true`; and ONE picture, `attachment`, an inline
- * still (`replyPictureOf`; pictures in chat, design 2026-12-07 §10) — its `kind` stays `text`.
+ * still (`replyPictureOf`; pictures in chat, design 2026-12-07 §10) — its `kind` stays `text`. It may also carry files it
+ * WROTE (`replyFilesOf`; design 2026-12-10), never inline: alone as `attachment`, with its picture or each other as `attachments`
+ * (the picture first) — its `kind` still `text`.
  * Later kinds (task cards...) add fields, so readers must not assume more than this.
  */
 export type MessageBody = MessageBodyFields & (OneFileBody | AlbumBody);
@@ -213,16 +215,25 @@ export function attachmentsOf(body: MessageBody): AttachmentRef[] {
 }
 
 /**
- * The ONE picture an Agent's text reply carries (pictures in chat, design 2026-12-07 §10), or null: a text body's `attachment` when it
- * is a well-formed file AND an inline still (the server's own re-encoded picture: attachments/reencode.ts); never `attachments`, never
- * a file that is not shown inline. Written by `postAsAgent` alone — a person's send with a file is a `file` message (messages/send.ts)
+ * The ONE picture an Agent's text reply carries (pictures in chat, design 2026-12-07 §10), or null: of a text body's files (its
+ * `attachment`, or — when it also carries files it wrote, `replyFilesOf` — its `attachments`), the well-formed one that is an inline
+ * still (the server's own re-encoded picture: attachments/reencode.ts; a file the Agent wrote is never inline); never a file that is
+ * not shown inline. Written by `postAsAgent` alone — a person's send with a file is a `file` message (messages/send.ts)
  * — and read by every reader through messages/read.ts `filesOf`.
  */
 export function replyPictureOf(body: MessageBody): AttachmentRef | null {
-  const b: unknown = body;
-  if (typeof b !== "object" || b === null || Array.isArray(b)) return null;
-  const { attachments, attachment } = b as { attachments?: unknown; attachment?: unknown };
-  return attachments === undefined && isFile(attachment) && attachment.inline ? attachment : null;
+  return attachmentsOf(body).find((f) => f.inline) ?? null;
+}
+
+/**
+ * The files an Agent's text reply carries that it WROTE (`send_file`, design 2026-12-10; agents/tools/send-file.ts), in the order it
+ * wrote them: the well-formed files of a text body that are not shown inline — its `attachment`, or those of its `attachments` after
+ * its picture (`postAsAgent` writes the picture first). None for a reply that carries a picture alone, or nothing. As many as the
+ * message holds: no count of their own (what one message carries is their only bound, `ATTACHMENTS_MAX`). Written by `postAsAgent`
+ * alone; read by every reader through messages/read.ts (`files` on the wire).
+ */
+export function replyFilesOf(body: MessageBody): AttachmentRef[] {
+  return attachmentsOf(body).filter((f) => !f.inline);
 }
 
 /**
@@ -629,6 +640,12 @@ const wireShape = {
    * that are attempts at the same picture (the owner's 重新生成, docs/design/2026-12-08-picture-retry.md).
    */
   pictureFor: z.number().optional(),
+  /**
+   * An Agent's TEXT reply, to every reader: the files it wrote and sent with it (`send_file`, design 2026-12-10; `replyFilesOf`), in
+   * the order it wrote them — each a download, fetched as any attachment (`GET /api/attachments/:id`), never inline. Beside `attachment`
+   * (its picture, when it drew one), never in it; absent when it wrote none. A reader from before it shows such a reply's words only.
+   */
+  files: z.array(wireAttachmentSchema).min(1).max(ATTACHMENTS_MAX).optional(),
   /** An Agent's reply that proposed a persona (agents/persona.ts): shown to the Agent's owner only. */
   proposal: z
     .object({

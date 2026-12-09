@@ -166,6 +166,8 @@ export function lastPreview(state, conv) {
   if (last.kind === "album") body = `${albumLabel(last.attachments)}${last.caption ? drawnTextOf(state, { ...last, text: last.caption }) : ""}`;
   // An Agent's reply that carries a picture: 「[图片] {its words}」, the picture alone 「[图片]」 (the push's line says the same).
   if (last.kind === "text" && last.picture) body = withPictureLabel(body);
+  // An Agent's reply that is only the files it wrote (`files`) has no words of its own: 「[文件]」, as a file's line.
+  if (last.kind === "text" && last.files && !body) body = "[文件]";
   // A reply that is only a persona proposal has no text of its own.
   if (last.kind === "text" && last.proposal && !body) body = PROPOSAL_ONLY;
   const group = conv.type === "group" || conv.type === "social";

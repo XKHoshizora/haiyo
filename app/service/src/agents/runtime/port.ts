@@ -123,7 +123,9 @@ export interface ToolOutcome {
    * failed or cut — is still posted (`AgentPort.post` with what it said, maybe nothing) and ends `done` or `stopped`, never dropped.
    * `"note"`: what it carries is only the owner's note of a picture that was not made (image fix round, finding 14a) — posted alone
    * where the post may carry it (the owner's own conversation) when the reply ends with an answer that has no words or is stopped; a
-   * reply that FAILS (its last call failed, was cut off or ran out of time) still fails, and keeps its 重试.
+   * reply that FAILS (its last call failed, was cut off or ran out of time) still fails, and keeps its 重试. So, too, a reply that holds a
+   * file it wrote (`send_file`, design 2026-12-10): posted with the file when it ends with no words or is stopped; one that fails
+   * still fails, and the file is retired with it.
    */
   carries?: true | "note";
 }

@@ -152,6 +152,14 @@ const pictureOf = (m) => {
 };
 
 /**
+ * The files an Agent's TEXT reply wrote and sent with it (`send_file`, design 2026-12-10: the wire's `files` on a `text` message — the
+ * service sends it for an Agent's reply alone), each as a file's view: downloads, never a picture. As many as one message carries
+ * (`ALBUM_MAX`: no count of their own). Empty for every other message.
+ */
+const replyFilesOf = (m) =>
+  m.kind === "text" && Array.isArray(m.files) ? m.files.filter((a) => isFile(a) && !a.inline).slice(0, ALBUM_MAX).map(attachmentView) : [];
+
+/**
  * The pictures a reply's picture was made from (the wire's `attachment.from`: those this reader can see, in the order the Agent used
  * them): `[{id, name, url}]` for the card's small thumbnails; null for none or anything else.
  */
@@ -905,6 +913,10 @@ function messageView(wireMessage, { alias, meId, pair, peerReadSeq, now, nameOf,
   }
   // The owner message a reply that drew was for (`pictureFor`, every reader): which replies are attempts at the same picture.
   if (m.kind === "text" && drewFor(m) !== null) view.pictureFor = drewFor(m);
+  // The files an Agent's reply wrote (`files`): file cards under its words (pages/Messages.jsx). Never in an errand's thread; no key on
+  // any other message.
+  const wrote = view.relayed || view.report ? [] : replyFilesOf(m);
+  if (wrote.length > 0) view.files = wrote;
   return view;
 }
 

@@ -6,6 +6,7 @@ import { createAgentPort, type DbAgentPort } from "../src/agents/port-impl.ts";
 import { NO_TOOLS, NO_WEB_HERE, toolsPassage, WEB_RULES } from "../src/agents/runtime/prompt.ts";
 import { createAgentWorker, type AgentWorker } from "../src/agents/runtime/worker.ts";
 import { createToolbox, SEARCH_WEB, toolSpecs } from "../src/agents/tools/index.ts";
+import { sendFileSpec } from "../src/agents/tools/send-file.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { WebEngine, WebResult, WebSearchError } from "../src/agents/tools/web/engine.ts";
 import { holdSearch, SearchRefused, SITE_SCOPE, takeFuse } from "../src/agents/tools/web/hold.ts";
@@ -177,7 +178,7 @@ describe("switch off: nothing changes", () => {
     gateway.callTools([{ name: SEARCH_WEB, input: { query: QUERY } }]).reply("见〔w1〕。");
     expect(await worker.runOnce()).toBe(true);
     const [first, second] = gateway.calls;
-    expect(first!.tools).toEqual(toolSpecs({ place: "own" }));
+    expect(first!.tools).toEqual([...toolSpecs({ place: "own" }), sendFileSpec]);
     expect(first!.system).toContain(TODAY_OWN);
     expect(first!.system).not.toContain("search_web");
     expect(first!.system).not.toContain(NO_WEB_HERE);
@@ -236,7 +237,7 @@ describe("who is offered it", () => {
     const { owner, own } = await owned("alla");
     const out = await searchOnce(worker, gateway, owner, own, "北京今天天气怎么样？");
     const first = gateway.calls[0]!;
-    expect(names(first)).toEqual(["search_messages", "current_time", "read_file", "search_web"]);
+    expect(names(first)).toEqual(["search_messages", "current_time", "read_file", "search_web", "send_file"]);
     expect(first.system).toContain(toolsPassage("own", "offered"));
     for (const rule of WEB_RULES) expect(first.system).toContain(rule);
     expect(engine.queries).toEqual([QUERY]);
@@ -262,7 +263,7 @@ describe("who is offered it", () => {
     await say(owner, own, "你好");
     off.reply("你好。");
     await webWorker(off, null, app.deps.config).worker.runOnce();
-    expect(gateway.calls[0]!.tools).toEqual(toolSpecs({ place: "own" }));
+    expect(gateway.calls[0]!.tools).toEqual([...toolSpecs({ place: "own" }), sendFileSpec]);
     expect(gateway.calls[0]!.system).toBe(off.calls[0]!.system.replace(TODAY_OWN, `${TODAY_OWN}\n${NO_WEB_HERE}`));
     expect(engine.queries).toEqual([]);
   });

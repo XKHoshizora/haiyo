@@ -23,7 +23,8 @@ import { externalWire } from "../messages/principals.ts";
 import { acknowledgementTxn, postingRun, receiptTargetsOfRun, type ReceiptTarget } from "../messages/read.ts";
 import { capture, lockStored, pictureRef } from "../images/records.ts";
 import type { PictureNote } from "./tools/image.ts";
-import { FAILED_PICTURE, insertMessage, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
+import { claimAttachments, linkAttachments } from "../attachments/store.ts";
+import { ATTACHMENTS_MAX, FAILED_PICTURE, insertMessage, isAlbumFiles, MESSAGE_COLUMNS, toStored, type AttachmentRef, type MessageBody, type MessageRow, type StoredMessage } from "../messages/model.ts";
 import { MESSAGE_TEXT_MAX } from "../messages/send.ts";
 import { exactTs, lockRoom } from "../memory/write.ts";
 import { placeOf } from "../social/place.ts";
@@ -311,6 +312,13 @@ export interface AgentReply extends LookupFields {
    * are attempts at the same picture (the owner's 重新生成 asks again, runs.ts `redrawPicture`). Never on an acknowledgement.
    */
   pictureFor?: number;
+  /**
+   * An Agent can hand over a file (design 2026-12-10; tools/send-file.ts): the files the reply's `send_file` calls stored, unlinked, in
+   * the order it wrote them (port-impl.ts `RunFlags.files`), and how many attachments one message may carry on this site (`perMessage`:
+   * `Config.attachmentsPerMessage`). Its post claims and links those still there, after its picture, as many as fit (`postAsAgent`).
+   * Never on an acknowledgement.
+   */
+  files?: { list: readonly AttachmentRef[]; perMessage: number };
 }
 
 /**
@@ -620,6 +628,13 @@ export async function postAsAgent(
   // acknowledgement, an errand's turn or a social reply (the tool is offered to none of them). A record that is no longer stored
   // carries nothing: the reply is posted as one without a picture.
   const carried = picture !== undefined && !ack && claim === null && !social ? await lockStored(t, picture.recordId, picture.attachment.id) : null;
+  // The files the reply wrote (`send_file`, design 2026-12-10): its own unlinked rows in this conversation, claimed as a person's send
+  // claims its uploads (attachments/store.ts `claimAttachments`: row-locked to the commit, in the order it wrote them) — one that is no
+  // longer there (retired meanwhile) is simply not carried. As many as fit beside its picture in what one message may carry here
+  // (`perMessage`: 1, or an album's 10 — what a message of anyone's holds, `ATTACHMENTS_MAX`): no count of their own. Never on an
+  // acknowledgement, an errand's turn or a friend chat's line (each posts only the text its guard read; none is offered the tool).
+  const room = reply.files === undefined || ack || claim !== null || friend !== undefined ? 0 : Math.min(ATTACHMENTS_MAX, reply.files.perMessage) - (carried !== null ? 1 : 0);
+  const sent = room <= 0 || reply.files === undefined || reply.files.list.length === 0 ? [] : (await claimAttachments(t, reply.files.list.map((f) => f.id), conversationId, agentId)).filter((f) => !f.inline).slice(0, room);
   // In a group a reply with no visible text shows its members nothing, whatever it thought: nothing is posted. In its own
   // conversation a proposal is something to show (its card), with no text. A reply that carries a picture is posted whatever it says;
   // so is, in its own conversation (its owner its only reader), one with the owner's note of a picture not made — no words put in the
@@ -627,7 +642,8 @@ export async function postAsAgent(
   // its failed card is a fact for every reader, why stays the owner's: IMG-14g). A description held back or points short shows the
   // members nothing (no card): nothing is posted there.
   const noted = !ack && claim === null && reply.pictureNote !== undefined && (own || (!social && FAILED_PICTURE.has(reply.pictureNote.status)));
-  if (!hasVisibleText(text) && proposalId === null && carried === null && !noted && (!own || automatic || !hasVisibleText(reasoning))) return null;
+  // (A reply that carries a file it wrote is posted whatever it says, as one that carries a picture: the file is something to show.)
+  if (!hasVisibleText(text) && proposalId === null && carried === null && sent.length === 0 && !noted && (!own || automatic || !hasVisibleText(reasoning))) return null;
   // Agent friends (step A §3.2): a friend chat's turn posts only the very text the guard was run on (`turnText`, the same rules); any
   // other → nothing posted, the run marked as one whose access ended (never an unguarded line).
   if (friend?.text !== undefined && text !== friend.text) {
@@ -641,7 +657,14 @@ export async function postAsAgent(
     return { refused: "errand_ended" };
   }
 
-  const body: MessageBody = carried !== null && picture !== undefined ? { text, attachment: pictureRef(picture.attachment) } : { text };
+  // What it carries, as the message model holds files (messages/model.ts `MessageBody`): its picture first, then the files it wrote —
+  // one as `attachment`, two or more as an album's `attachments` (only where the site's switch allows an album: `room` above). Its
+  // `kind` stays `text`.
+  const carries: AttachmentRef[] = [
+    ...(carried !== null && picture !== undefined ? [pictureRef(picture.attachment)] : []),
+    ...sent.map((f): AttachmentRef => ({ id: f.id, name: f.name, size: f.size, inline: false, ...(f.mime ? { mime: f.mime } : {}) })),
+  ];
+  const body: MessageBody = carries.length === 1 ? { text, attachment: carries[0]! } : isAlbumFiles(carries) ? { text, attachments: carries } : { text };
   if (reasoning !== "") body.reasoning = reasoning;
   if (reply.stopped) body.stopped = true;
   if (truncated) body.truncated = true;
@@ -727,6 +750,9 @@ export async function postAsAgent(
   // (images/records.ts `capture`), on the site day the capture reads from the post's clock under its locks. Anything that fails from here
   // on rolls the message back with the charge.
   if (carried !== null && picture !== undefined) await capture(t, picture.config, carried.id, message.id, picture.now);
+  // The files it wrote, linked HERE too (as a send links an album's: attachments/store.ts `linkAttachments`): from this commit on they
+  // are the message's, fetched by whoever may read it. Their rows are held since the claim, so anything but all of them is a fault.
+  if (sent.length > 0 && (await linkAttachments(t, sent.map((f) => f.id), message.id)) !== sent.length) throw new Error("postAsAgent: a file the reply wrote could not be linked to its message");
   // (P4, N3: X's post on a person thread carries the errand's tag, as its opening did.)
   if (claim?.person === true) {
     await tagMessage(t, message.id, claim.errandId);
