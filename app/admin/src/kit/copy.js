@@ -31,6 +31,12 @@ export const PROOF_LINE = "为了安全，请再确认一次是你：";
 /** §3: a bad amount (the service's own sentence for `invalid_points`). */
 export const INVALID_POINTS = "点数要大于 0，最多 6 位小数";
 
+/**
+ * A request with a typed key whose answer never came, met again after the page was reloaded: the key was not kept in the browser
+ * (kit/CommandDialog.jsx `secretFields`), so it is typed again and sent as a new operation.
+ */
+export const RETYPE_SECRET = "上次提交后没有收到服务器的回答，不确定有没有生效。填写的密钥不会留在浏览器里，请重新填写一次再提交。";
+
 /** Codes the service answers without a sentence of its own (`error`), and what the operator does next. */
 const LINES = {
   network: "连不上服务器，请检查网络后再试",

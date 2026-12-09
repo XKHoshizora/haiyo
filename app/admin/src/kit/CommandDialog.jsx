@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Form, Input, Modal, Radio, Result, Space, Spin, Typography } from "antd";
 import { canonical, newOperationId, useApi } from "./api.js";
-import { CASE_REF, CASE_REF_HINT, CHECKING, PROOF_LINE, REASONS, UNCERTAIN, operationShort } from "./copy.js";
+import { CASE_REF, CASE_REF_HINT, CHECKING, PROOF_LINE, REASONS, RETYPE_SECRET, UNCERTAIN, operationShort } from "./copy.js";
 import { proveFor, useSession } from "./session.js";
 
 /**
@@ -18,6 +18,14 @@ import { proveFor, useSession } from "./session.js";
  *   the SAME request again — the same operation id and body, which the service answers with the stored receipt if the first one
  *   committed and runs once if it never arrived (§2g "A retry after a lost answer never pays twice"). Nothing is ever re-sent by itself,
  *   and never under a new operation id.
+ * - A field the operator types that must never be kept (`secretFields`: a key typed into `secret.set`, docs/design/2026-12-09-admin-
+ *   external-services.md revision 2 §1) is held in memory alone: the copy in `sessionStorage` is the request WITHOUT it, and so is the
+ *   proof's binding (the service's fingerprints leave the same fields out: the command's `digest`, app/service/src/admin/registry.ts —
+ *   the two lists must agree, or the proof does not match). A lost answer in this tab is checked as above, with the value still in
+ *   memory. After a reload the value is gone, so the request cannot be checked: the dialog asks for it again and sends it under a NEW
+ *   operation id — the service replays an operation by its id and the kept fields alone, so a value retyped under the old id would get
+ *   the first request's receipt while the first value (if it arrived) stays in place; a new id stores what was typed now, whatever
+ *   happened to the first. After a receipt the typed value is cleared from the form.
  */
 
 /** The service's proof lives 5 minutes (app/service/src/admin/sessions.ts PROOF_SECONDS); asked again a little before, not after. */
@@ -46,6 +54,12 @@ function clearStored(key) {
   } catch {
     // nothing kept
   }
+}
+
+/** `body` without the input fields that are never kept nor sent beside the command (`secretFields`). */
+function withoutSecrets(body, secretFields) {
+  if (secretFields.length === 0) return body;
+  return { ...body, input: Object.fromEntries(Object.entries(body.input).filter(([k]) => !secretFields.includes(k))) };
 }
 
 /** The command request a form makes: `{operationId, input, reasonCategory, caseRef?}`, or null while the input is not complete. */
@@ -77,6 +91,7 @@ export function CommandDialog({
   onReceipt = () => {},
   onClose,
   fixedReason = null,
+  secretFields = [],
 }) {
   const api = useApi();
   const session = useSession();
@@ -85,11 +100,14 @@ export function CommandDialog({
   // The form's first values, fixed for the dialog's life (a new dialog is a new operation).
   const [start] = useState(() => ({ reasonCategory: "trial", caseRef: "", ...initialValues }));
   const [values, setValues] = useState(start);
-  const [phase, setPhase] = useState(() => (readStored(key) ? "uncertain" : "form"));
-  const [pending, setPending] = useState(() => readStored(key));
+  // A request still awaiting its answer when the page was left. Without its secret fields it cannot be checked: typed again, sent anew.
+  const [kept] = useState(() => readStored(key));
+  const [retyping, setRetyping] = useState(() => kept !== null && secretFields.length > 0);
+  const [phase, setPhase] = useState(() => (kept !== null && !retyping ? "uncertain" : "form"));
+  const [pending, setPending] = useState(() => (retyping ? null : kept));
   const [refusal, setRefusal] = useState(null);
   const [answer, setAnswer] = useState(null);
-  const operationRef = useRef(readStored(key)?.operationId ?? null);
+  const operationRef = useRef(retyping ? null : (kept?.operationId ?? null));
   const provedRef = useRef(null);
   const [, setTick] = useState(0);
 
@@ -99,13 +117,17 @@ export function CommandDialog({
     return () => clearInterval(t);
   }, []);
 
-  const proofKey = (body) => canonical({ command, ...body });
+  // What a proof is bound to: the request without its secret fields, as the service hashes it.
+  const proofOf = (body) => ({ command, ...withoutSecrets(body, secretFields) });
+  const proofKey = (body) => canonical(proofOf(body));
   const current = requestOf(values, operationRef.current ?? "", toInput, fixedReason);
   const proofHeld = provedRef.current !== null && current !== null && provedRef.current.key === proofKey(current) && Date.now() - provedRef.current.at < PROOF_REUSE_MS;
   const needsProof = danger !== "normal" && !proofHeld;
 
   async function send(body, checking = false) {
-    writeStored(key, body);
+    // Kept for a reload: never a secret field (the whole request, secrets included, is in memory alone: `pending`).
+    writeStored(key, withoutSecrets(body, secretFields));
+    setRetyping(false);
     setPending(body);
     setRefusal(null);
     setPhase(checking ? "checking" : "pending");
@@ -113,6 +135,12 @@ export function CommandDialog({
       const r = await api.command(command, body);
       clearStored(key);
       setPending(null);
+      if (secretFields.length > 0) {
+        // Done: what was typed leaves the form too (it stays mounted, hidden, behind the receipt).
+        const blank = Object.fromEntries(secretFields.map((f) => [f, ""]));
+        form.setFieldsValue(blank);
+        setValues((v) => ({ ...v, ...blank }));
+      }
       setAnswer(r);
       setPhase("receipt");
       onReceipt(r);
@@ -139,7 +167,7 @@ export function CommandDialog({
       const email = session.email ?? String(all.email ?? "").trim();
       setPhase("proving");
       try {
-        await proveFor(api, { email, password: all.password ?? "", code: String(all.code ?? "").trim(), proof: { command, ...body } });
+        await proveFor(api, { email, password: all.password ?? "", code: String(all.code ?? "").trim(), proof: proofOf(body) });
       } catch (err) {
         form.setFieldsValue({ code: "" });
         setRefusal(err?.line ?? String(err));
@@ -185,6 +213,7 @@ export function CommandDialog({
       ) : null}
       {/* The form stays mounted (hidden while locked or done), so what the operator typed is still there after a check's refusal. */}
       <div style={phase === "receipt" || locked ? { display: "none" } : undefined}>
+        {retyping ? <Alert type="warning" showIcon title={RETYPE_SECRET} style={{ marginBottom: 16 }} /> : null}
         <Spin spinning={busy} description={phase === "proving" ? "正在确认是你……" : "正在提交……"}>
           <Form form={form} layout="vertical" initialValues={start} onValuesChange={(_, all) => setValues(all)} onFinish={submit} disabled={busy} requiredMark={false}>
             {fields}
