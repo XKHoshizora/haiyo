@@ -23,6 +23,7 @@ export const ALL_PERMISSIONS = [
   "audit.read",
   "site.incident",
   "operators.manage",
+  "site.secrets",
 ];
 
 export const signedInRoutes = (permissions = ALL_PERMISSIONS) => ({
