@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Drawer, Grid, Layout, Menu, Result, Space, Spin, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { createApi, useApi } from "./kit/api.js";
@@ -91,23 +91,31 @@ function SignedIn({ path, linkToken }) {
     />
   );
   const gutter = narrow ? 16 : 24;
+  // The shell fills the viewport and never scrolls itself: the side menu and the top bar stay where they are, and only the page's own
+  // area scrolls (`overflow: auto`). Another screen starts at its top.
+  const page = useRef(null);
+  useEffect(() => {
+    if (page.current) page.current.scrollTop = 0;
+  }, [path]);
   return (
-    <Layout style={{ minHeight: "100vh" }}>
+    <Layout data-testid="shell" style={{ height: "100dvh", overflow: "hidden" }}>
       {narrow ? null : (
-        <Layout.Sider theme="light">
+        <Layout.Sider theme="light" style={{ overflow: "auto" }}>
           <Typography.Title level={5} style={{ padding: "16px 24px", margin: 0 }}>Haiyo 运营后台</Typography.Title>
           {menu}
         </Layout.Sider>
       )}
-      <Layout>
-        <Layout.Header style={{ background: "transparent", display: "flex", justifyContent: "space-between", alignItems: "center", paddingInline: gutter }}>
+      <Layout style={{ minWidth: 0, minHeight: 0 }}>
+        <Layout.Header style={{ background: "transparent", display: "flex", justifyContent: "space-between", alignItems: "center", paddingInline: gutter, flex: "none" }}>
           {narrow && items.length > 0 ? <Button onClick={() => setMenuOpen(true)}>菜单</Button> : <span />}
           <Space>
             <Typography.Text>{session.name}</Typography.Text>
             <Button onClick={() => signOut(api, queryClient)}>退出登录</Button>
           </Space>
         </Layout.Header>
-        <Layout.Content style={{ padding: `0 ${gutter}px ${gutter}px` }}>{screen}</Layout.Content>
+        <Layout.Content ref={page} data-testid="page" style={{ padding: `0 ${gutter}px ${gutter}px`, overflow: "auto", minHeight: 0 }}>
+          {screen}
+        </Layout.Content>
       </Layout>
       {narrow ? (
         <Drawer title="Haiyo 运营后台" placement="left" size={240} open={menuOpen} onClose={() => setMenuOpen(false)} styles={{ body: { padding: 0 } }}>

@@ -83,6 +83,31 @@ describe("sign-in", () => {
   });
 });
 
+describe("the shell", () => {
+  it("fills the window and does not scroll itself: the side menu and the top bar stay, only the page's area scrolls; another screen starts at its top", async () => {
+    const { server, set } = authServer();
+    set("signedIn");
+    renderApp(server, "/invites");
+    expect(await screen.findByRole("heading", { name: "邀请码" })).toBeTruthy();
+    const shell = screen.getByTestId("shell");
+    const page = screen.getByTestId("page");
+    expect(shell.style.height).toBe("100dvh");
+    expect(shell.style.overflow).toBe("hidden");
+    expect(page.style.overflow).toBe("auto");
+    // The menu and the top bar are outside the scrolling area; the screen is inside it.
+    const sider = document.querySelector(".ant-layout-sider");
+    expect(sider).toBeTruthy();
+    expect(page.contains(sider)).toBe(false);
+    expect(page.contains(screen.getByRole("button", { name: "退出登录" }))).toBe(false);
+    expect(page.contains(screen.getByRole("heading", { name: "邀请码" }))).toBe(true);
+
+    Object.defineProperty(page, "scrollTop", { value: 480, writable: true, configurable: true });
+    fireEvent.click(screen.getByRole("menuitem", { name: "找人" }));
+    expect(await screen.findByPlaceholderText("完整的邮箱、用户名或 ID")).toBeTruthy();
+    expect(page.scrollTop).toBe(0);
+  });
+});
+
 describe("on a phone's width", () => {
   it("the menu is behind a 「菜单」 button (a drawer), not a side column beside the page; choosing a screen closes it", async () => {
     window.innerWidth = 390;
