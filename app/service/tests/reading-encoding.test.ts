@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CHILD_DEADLINE_MS, CHILD_MEMORY_BYTES, childScript, runChild } from "../src/attachments/reading/launch.ts";
 import { Emitter, ReadError, Stop } from "../src/attachments/reading/scan.ts";
-import { ENCODING_MARGIN, readText } from "../src/attachments/reading/text.ts";
+import { ENCODING_MARGIN, readText, SCORE_BYTES } from "../src/attachments/reading/text.ts";
 import { encode } from "./fixtures/reading/make.ts";
 
 /**
@@ -102,6 +102,15 @@ describe("the four encodings", () => {
     const got = decode(big5) as { text: string };
     expect([...got.text].filter((c) => c === "").length).toBe(2);
   });
+
+  it("large and repetitive: 4 MB of two GBK sentences over and over is read (chardet scores a 4 KiB sample: over the whole prefix a wrong encoding's score grows to within the margin)", () => {
+    const text = sized("春节期间，很多人会回家和家人团聚。这个问题我们下周再讨论，先把方案写清楚。", 2_000_000);
+    expect(decode(encode(text, "gb18030"))).toEqual({ text, end: true });
+    // An ASCII start longer than the sample does not hide what follows it.
+    const head = "x".repeat(SCORE_BYTES * 3);
+    const tail = sized(CORPORA.gb18030[1], 300);
+    expect(decode(Buffer.concat([Buffer.from(head), encode(tail, "gb18030")]))).toEqual({ text: head + tail, end: true });
+  }, 60_000);
 
   it("a short input valid under two encodings is refused, never guessed", () => {
     // 你好 in GBK is also two Big5 characters, two Korean ones, and katakana with a kanji in Shift_JIS.

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { KNOWN_GOOD_TEXT, startReading } from "../src/attachments/reading/gate.ts";
@@ -496,6 +497,38 @@ describe("reading on (READING_UNBOUNDED, as tests may)", () => {
     await turnOn();
     // And the next call reads it: nothing was kept of the failures.
     expect((await read(doc)) as { text: string }).toMatchObject({ text: "季度报告\n收入增长了百分之十二。\n" });
+  }, 60_000);
+
+  it("a 1 GiB text file (T3): only its first 4 MB are read, whatever page is asked", async () => {
+    const { owner, own, agent } = await owned("rdhuge");
+    const sentence = encode("春节期间，很多人会回家和家人团聚。这个问题我们下周再讨论，先把方案写清楚。", "gb18030");
+    const f = await sendFile(owner, own, "大.txt", sentence);
+    await db.query("update attachments set size = $2 where id = $1", [f.id, 1024 * 1024 * 1024]);
+    // A store that makes the 1 GiB up as it is read, counting what was read.
+    let pulled = 0;
+    const huge: typeof blobs = {
+      ...blobs,
+      get: async () =>
+        Readable.from(
+          (function* () {
+            const block = Buffer.concat(Array.from({ length: Math.ceil(65_536 / sentence.length) }, () => sentence)).subarray(0, 65_536 - (65_536 % sentence.length));
+            for (let sent = 0; sent < 1024 * 1024 * 1024; sent += block.length) {
+              pulled += block.length;
+              yield block;
+            }
+          })(),
+          { highWaterMark: 1 },
+        ),
+    };
+    for (const from of [0, 900_000]) {
+      pulled = 0;
+      const out = (await readDirect(agent.id as string, owner.id, own, f.id, f.seq, { from }, deps({ blobs: huge }))).output as { text: string; next: number };
+      if (from === 0) expect(out.text.startsWith("春节期间")).toBe(true);
+      expect(out.text.length).toBeGreaterThan(0);
+      expect(out.next).toBeGreaterThan(from);
+      // Today's read (its first chunk: not UTF-8) and the text job's 4 MB, each stopped a chunk or two past what it asked.
+      expect(pulled).toBeLessThanOrEqual(FILE_READ_MAX_CHARS * 4 + 5 * 65_536);
+    }
   }, 60_000);
 
   it("a child that does not finish in 15 s: took too long", async () => {

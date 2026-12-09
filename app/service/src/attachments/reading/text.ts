@@ -3,19 +3,27 @@ import { ReadError, type Emitter } from "./scan.ts";
 
 /**
  * Text in an old encoding, in the reading child (design 2026-12-09 §5): GB18030 (and GBK, which it contains), Big5, Shift_JIS or
- * EUC-KR. chardet scores the bytes — the same prefix whatever page is asked, so every page gets the same decoding. Only chardet's
- * own first choice can be taken, and only when it is one of the four, the whole prefix decodes with `TextDecoder(…, { fatal: true })`
- * (a character split at the cut is dropped, nothing else) and reads as text by `fileText`'s rule, and no other of the four that also
- * decodes — nor, when there is none, chardet's score for no evidence at all — comes within `ENCODING_MARGIN` of it. Otherwise the file
- * is refused, never guessed: a damaged file is not read as the next guess (chardet still ranks its own encoding first, and the
- * strict decode fails). Bytes with NUL are not a document; UTF-16 and UTF-32 are an encoding not recognised here.
+ * EUC-KR. chardet scores a sample of the prefix — `SCORE_BYTES` from its first byte that is not ASCII, the same whatever page is
+ * asked, so every page gets the same decoding. Only chardet's own first choice can be taken, and only when it is one of the four,
+ * the whole prefix decodes with `TextDecoder(…, { fatal: true })` (a character split at the cut is dropped, nothing else) and reads
+ * as text by `fileText`'s rule, and no other of the four that also decodes — nor, when there is none, chardet's score for no
+ * evidence at all — comes within `ENCODING_MARGIN` of it. Otherwise the file is refused, never guessed: a damaged file is not read
+ * as the next guess (chardet still ranks its own encoding first, and the strict decode fails). Bytes with NUL are not a document;
+ * UTF-16 and UTF-32 are an encoding not recognised here.
  */
 
 /** chardet's names for the four, and Node's labels. */
 const ENCODINGS: Readonly<Record<string, string>> = { GB18030: "gb18030", Big5: "big5", Shift_JIS: "shift_jis", "EUC-KR": "euc-kr" };
 /**
- * How far the best candidate must score above the next (tests/reading-encoding.test.ts, tuned on its corpus A): the right encoding
- * scores 100 from 16 characters on; the best wrong one that also decodes, up to 87 (EUC-KR, for 4 MB of GBK).
+ * What chardet scores: 4 KiB, the bytes read_file's probe looks at (agents/context.ts `PROBE_BYTES`). Not the whole prefix: chardet's
+ * score for a wrong multi-byte encoding grows with the input (EUC-KR for repeated GBK: 83 on 4 KB, 88 on 64 KB, 92 on 4 MB), so a
+ * margin only means something on samples of one size. It starts at the first byte that is not ASCII, so an English start does not
+ * hide what follows.
+ */
+export const SCORE_BYTES = 4096;
+/**
+ * How far the best candidate must score above the next (tests/reading-encoding.test.ts, tuned on its corpus A): on a sample the right
+ * encoding scores 100 from 16 characters on; the best wrong one that also decodes, up to 83.
  */
 export const ENCODING_MARGIN = 10;
 /** What chardet scores a multi-byte encoding it found no evidence for. */
@@ -51,7 +59,8 @@ export function readText(bytes: Uint8Array, complete: boolean, out: Emitter): vo
       return null;
     }
   };
-  const [first, ...rest] = analyse(bytes);
+  const start = Math.max(0, bytes.findIndex((b) => b >= 0x80));
+  const [first, ...rest] = analyse(bytes.subarray(start, start + SCORE_BYTES));
   const text = first === undefined ? null : as(first.name);
   if (first === undefined || text === null) throw new ReadError("encoding", "not one of the four, or not decoding as it");
   let next = NO_EVIDENCE;
