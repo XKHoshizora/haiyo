@@ -134,6 +134,12 @@ export interface AttachmentRef {
    * in bytes and its type (`GET /api/pictures/:id/original`). Absent on everything else, and on a picture made before it was kept.
    */
   original?: { size: number; type: string };
+  /**
+   * ON THE WIRE ONLY, never stored in a body: an Agent's reply picture made FROM pictures (design 2026-12-09; migration 121) — those
+   * pictures, in the order the Agent listed them, that THIS reader can see (each fetched as any attachment). Absent when it was drawn
+   * from words, and when the reader can see none of them.
+   */
+  from?: Array<{ id: string; name: string }>;
 }
 
 /**
@@ -514,6 +520,8 @@ const wireAttachmentSchema = z.object({
   mime: z.string().optional(),
   /** An Agent's reply picture whose original is kept (migration 094): its size and type; download `GET /api/pictures/:id/original`. */
   original: z.object({ size: z.number(), type: z.string() }).optional(),
+  /** An Agent's reply picture made from pictures: those of them this reader can see, in order (small on the picture's card). */
+  from: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
 });
 
 /** Two files are the same file: equal field by field (BY VALUE — the order their keys were written in does not matter). */

@@ -231,6 +231,30 @@ function CitingAgentText({ msg, onJump }) {
   );
 }
 
+/** What the row of small pictures under a drawing made from pictures is called. */
+export const PICTURE_SOURCES_LABEL = "用到的图片";
+
+/**
+ * The pictures a drawing was made from, small, under it (`msg.picture.from`: only those this reader can see). One that no longer
+ * loads leaves the row; nothing else is said of it.
+ */
+function PictureSources({ sources }) {
+  const [gone, setGone] = useState(() => new Set());
+  const shown = sources.filter((p, i) => !gone.has(i));
+  if (shown.length === 0) return null;
+  return (
+    <ul className="picture-sources" aria-label={PICTURE_SOURCES_LABEL}>
+      {sources.map((p, i) =>
+        gone.has(i) ? null : (
+          <li key={`${i}:${p.id}`}>
+            <img src={p.url} alt={p.name} loading="lazy" onError={() => setGone((was) => new Set(was).add(i))} />
+          </li>
+        ),
+      )}
+    </ul>
+  );
+}
+
 function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
   // An errand's report (托办, W3): the 转述 label, then the Agent's text drawn inert — never as the Agent's own words with live links.
   if (msg.report) return <ErrandReportBody msg={msg} conv={conv} />;
@@ -260,7 +284,13 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
   // empty bubble for a picture alone. One whose picture did not come (`msg.pictureFailed`): the failed card in its place, in the waiting
   // box's shape. (`arrives`: the drawing whose box was just watched, ChatView — its loader goes on here.)
   let picture = null;
-  if (agent && msg.picture) picture = <ImageBody msg={{ id: msg.id, src: msg.picture.url, text: msg.picture.name }} arrives={arrives} />;
+  if (agent && msg.picture)
+    picture = (
+      <>
+        <ImageBody msg={{ id: msg.id, src: msg.picture.url, text: msg.picture.name }} arrives={arrives} />
+        {msg.picture.from && <PictureSources sources={msg.picture.from} />}
+      </>
+    );
   else if (agent && msg.pictureFailed) picture = <FailedPicture msg={msg} conv={conv} arrives={arrives} redrawing={redrawing} />;
   if (picture && !msg.text && !msg.quote) return picture;
   // (A reply that was only its picture, which did not come and was drawn again since: its quiet line alone — no empty bubble.)

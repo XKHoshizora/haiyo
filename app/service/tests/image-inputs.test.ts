@@ -4,7 +4,7 @@ import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_MADE, imageN
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
-import { api, group, signUp, type Actor } from "./helpers/actors.ts";
+import { api, befriend, group, signUp, type Actor } from "./helpers/actors.ts";
 import { mustCreateAgent, SITE_ENV } from "./helpers/agents.ts";
 import { useApp } from "./helpers/harness.ts";
 import { plainPng } from "./helpers/images.ts";
@@ -16,7 +16,7 @@ import { MULTIPART, multipart } from "./helpers/multipart.ts";
  * real port, toolbox, worker and database, with the scripted chat model and FAKE engines (no vendor is called). Every picture is made
  * here, a plain colour, and told from the others by its bytes.
  */
-const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1, edit: { inputPointsMicro: 1_000_000, inputCostMicroUsd: 1000 } };
+const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1, edit: { engine: "gemini", inputPointsMicro: 1_000_000, inputCostMicroUsd: 1000 } };
 const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "40", SITE_TIMEZONE: "Asia/Shanghai", IMAGES: JSON.stringify(IMAGES) };
 
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
@@ -272,6 +272,35 @@ describe("which pictures a drawing was made from is kept with its record, and a 
     expect(resultOf(gateway.calls.at(-1)!)).toEqual({ error: IMAGE_AGAIN_GONE });
     expect(edits.calls).toHaveLength(1);
     expect((await records(w.conv)).map((r) => r.state)).toEqual(["unknown"]);
+  });
+});
+
+describe("the picture's card is told which pictures it was made from — to whoever can see those pictures", () => {
+  const lastOf = async (who: Actor, conv: string) => (await api(app, who, "GET", `/api/conversations/${conv}/messages`)).json.messages.at(-1);
+
+  it("the owner reads them on the reply's picture, in the order listed; a drawing from words has none", async () => {
+    const w = await owned("ii_from");
+    const a = await sendFile(w.owner, w.conv, "a.png", await plainPng(40, 60, "#101010"));
+    const b = await sendFile(w.owner, w.conv, "b.png", await plainPng(60, 40, "#f0f0f0"));
+    await reply(w, "合成一张", { "a.png": "f1", "b.png": "f2" }, { prompt: "把两张合成一张", images: ["f2", "f1"] });
+    expect((await lastOf(w.owner, w.conv)).attachment).toMatchObject({ inline: true, from: [{ id: b.id, name: "b.png" }, { id: a.id, name: "a.png" }] });
+    await reply(w, "再画一只猫", {}, { prompt: "一只猫" });
+    expect((await lastOf(w.owner, w.conv)).attachment.from).toBeUndefined();
+  });
+
+  it("in a group: the members who can see the picture used read it; one who joined after it was posted reads the reply's picture without it", async () => {
+    const w = await grouped("ii_from_g", "iifrom");
+    const theirs = await sendFile(w.member, w.conv, "theirs.png", await plainPng(50, 50, "#aa3377"));
+    const late = await signUp(app, "ii_from_late");
+    await befriend(app, w.owner, late);
+    expect((await api(app, w.owner, "POST", `/api/conversations/${w.conv}/members`, { principalId: late.id })).status).toBe(201);
+    await reply(w, "@iifrom 这张改成黑白", { "theirs.png": "f1" }, { prompt: "把这张改成黑白", images: ["f1"] });
+    for (const who of [w.owner, w.member]) expect((await lastOf(who, w.conv)).attachment.from).toEqual([{ id: theirs.id, name: "theirs.png" }]);
+    const seen = await lastOf(late, w.conv);
+    expect(seen.attachment).toMatchObject({ inline: true });
+    expect(seen.attachment.from).toBeUndefined();
+    // (And the picture itself is not theirs to fetch.)
+    expect((await app.inject({ method: "GET", url: `/api/attachments/${theirs.id}`, headers: { cookie: late.cookie } })).statusCode).toBe(404);
   });
 });
 

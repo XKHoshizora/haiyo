@@ -146,8 +146,19 @@ function readFiles(m) {
 const pictureOf = (m) => {
   if (!(m.kind === "text" && m.attachments === undefined && isFile(m.attachment) && m.attachment.inline)) return null;
   const original = originalOf(m.attachment);
-  return original ? { ...attachmentView(m.attachment), original } : attachmentView(m.attachment);
+  const from = madeFromOf(m.attachment);
+  return { ...attachmentView(m.attachment), ...(original ? { original } : {}), ...(from ? { from } : {}) };
 };
+
+/**
+ * The pictures a reply's picture was made from (the wire's `attachment.from`: those this reader can see, in the order the Agent used
+ * them): `[{id, name, url}]` for the card's small thumbnails; null for none or anything else.
+ */
+function madeFromOf(a) {
+  if (!Array.isArray(a.from)) return null;
+  const list = a.from.filter((p) => p && typeof p === "object" && typeof p.id === "string" && p.id !== "" && typeof p.name === "string").map((p) => ({ id: p.id, name: p.name, url: attachmentUrl(p.id) }));
+  return list.length > 0 ? list : null;
+}
 
 /** The types an original may be (the service's wire), and the name it is saved under — the service's own, 图片原图 and its extension. */
 const ORIGINAL_NAMES = { "image/png": "图片原图.png", "image/jpeg": "图片原图.jpg", "image/webp": "图片原图.webp", "image/gif": "图片原图.gif" };

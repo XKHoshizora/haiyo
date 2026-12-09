@@ -233,6 +233,47 @@ describe("the owner-facing lines", () => {
 
 import { G1, group } from "./fixtures.js";
 
+describe("the pictures a drawing was made from", () => {
+  const from = [{ id: idOf(21), name: "人.png" }, { id: idOf(22), name: "衣服.png" }];
+  const viewOf = (messages) => toView(M.applyAgents(M.applySync(M.initial(), syncOf([agentConv(A1, AG1, { lastSeq: 9, readSeq: 9 })], messages, [...PRINCIPALS, agentPrincipal()])), [agentOf(AG1)]), { now: Date.now() }).convs[A1].messages;
+
+  it("the view carries them in order, each with where it is fetched — only for a reply's picture that names some, and only well-formed ones", () => {
+    const [a, b, c] = viewOf([
+      wire(A1, 1, AG1, "换好了", { attachment: { ...still(1), from } }),
+      drawn(2, "从文字画的", 2),
+      wire(A1, 3, AG1, "换好了", { attachment: { ...still(3), from: [{ id: 5 }, null, { id: idOf(23), name: "只这张.png" }] } }),
+    ]);
+    expect(a.picture.from).toEqual([
+      { id: idOf(21), name: "人.png", url: `/api/attachments/${idOf(21)}` },
+      { id: idOf(22), name: "衣服.png", url: `/api/attachments/${idOf(22)}` },
+    ]);
+    expect("from" in b.picture).toBe(false);
+    expect(c.picture.from).toEqual([{ id: idOf(23), name: "只这张.png", url: `/api/attachments/${idOf(23)}` }]);
+    expect(viewOf([wire(A1, 1, AG1, "换好了", { attachment: { ...still(1), from: [] } })])[0].picture.from).toBeUndefined();
+  });
+
+  it("the card shows them small under the picture, in order; a drawing from words shows none; one that does not load leaves the row", async () => {
+    await openChat([wire(A1, 1, ME_ID, "把这件衣服换到她身上"), wire(A1, 2, AG1, "换好了。", { attachment: { ...still(1), from } }), wire(A1, 3, ME_ID, "再画一只猫"), drawn(4, "画好了。", 2)]);
+    const list = within(row(2)).getByRole("list", { name: "用到的图片" });
+    const thumbs = [...list.querySelectorAll("img")];
+    expect(thumbs.map((img) => [img.getAttribute("src"), img.getAttribute("alt")])).toEqual([
+      [`/api/attachments/${idOf(21)}`, "人.png"],
+      [`/api/attachments/${idOf(22)}`, "衣服.png"],
+    ]);
+    // Under the picture, before the words.
+    const picture = within(row(2)).getByRole("button", { name: "图片.webp" });
+    expect(picture.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(list.compareDocumentPosition(row(2).querySelector(".bubble")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(row(4).querySelector(".picture-sources")).toBeNull();
+    fireEvent.error(thumbs[0]);
+    await flush();
+    expect([...row(2).querySelectorAll(".picture-sources img")].map((img) => img.getAttribute("alt"))).toEqual(["衣服.png"]);
+    fireEvent.error(row(2).querySelector(".picture-sources img"));
+    await flush();
+    expect(row(2).querySelector(".picture-sources")).toBeNull();
+  });
+});
+
 describe("the picture's original, as the vendor made it", () => {
   const ORIGINAL = { size: 3_250_000, type: "image/png" };
   const withOriginal = (seq, n, original = ORIGINAL, conversationId = A1, sender = AG1) =>

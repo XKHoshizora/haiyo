@@ -469,5 +469,35 @@ export async function picturesByAttachment(
   return out;
 }
 
+/**
+ * The pictures each reply picture among attachments `ids` was made from (migration 121), for each of `readers`: only those the reader
+ * can see now — the picture's message visible to them by the rule every message is read by (`visible`: conversations/store.ts
+ * `visibleJoin("r.reader_id")`, the caller's) — in the order the Agent listed them. Keyed `reader|picture attachment` (lower case).
+ * One statement; asked only while the site names an engine that takes pictures (messages/read.ts).
+ */
+export async function inputsSeenBy(q: Queryable, readers: readonly string[], ids: readonly string[], visible: string): Promise<Map<string, Array<{ id: string; name: string }>>> {
+  const out = new Map<string, Array<{ id: string; name: string }>>();
+  if (ids.length === 0 || readers.length === 0) return out;
+  const { rows } = await q.query<{ reader_id: string; picture: string; id: string; name: string }>(
+    `select r.reader_id, g.attachment_id as picture, a.id, a.name
+       from unnest($1::uuid[]) as r (reader_id)
+       cross join image_generations g
+       join image_generation_inputs i on i.generation_id = g.id
+       join attachments a on a.id = i.attachment_id and a.inline
+       join messages m on m.id = a.message_id and m.conversation_id = a.conversation_id
+       ${visible}
+      where g.attachment_id = any($2::uuid[]) and g.state = 'captured'
+      order by i.position`,
+    [[...readers], [...ids]],
+  );
+  for (const r of rows) {
+    const key = `${r.reader_id.toLowerCase()}|${r.picture.toLowerCase()}`;
+    const list = out.get(key);
+    if (list) list.push({ id: r.id, name: r.name });
+    else out.set(key, [{ id: r.id, name: r.name }]);
+  }
+  return out;
+}
+
 /** A picture's file as a message body carries it (the wire's five fields). */
 export const pictureRef = (a: AttachmentRef): AttachmentRef => ({ id: a.id, name: a.name, size: a.size, inline: true, ...(a.mime ? { mime: a.mime } : {}) });
