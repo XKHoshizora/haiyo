@@ -8,9 +8,10 @@ import { REPORT_QUOTE } from "../data/errandCopy.js";
 import { useShowReplyPoints } from "../data/prefs.js";
 import { failureText, retryHopeless } from "../data/uploadErrors.js";
 import { Avatar, Btn, ExternalMark, Tag, TextLink } from "../ui/primitives.jsx";
-import { MentionText } from "../ui/MentionText.jsx";
 import { MediaBody } from "../ui/MediaBody.jsx";
 import { FileCard } from "../ui/FileCard.jsx";
+import { DiagramFrom, SvgFile, TextWithDiagrams } from "../ui/DiagramBlock.jsx";
+import { isSvgName } from "../ui/diagramSource.js";
 import { useGrowDuring, useGrowOnSize } from "../ui/useGrowOnSize.js";
 import { PICTURE_SETTLE_MS } from "../ui/pictureTiming.js";
 import { thumbMaxWidth, thumbSize } from "../ui/thumbSize.js";
@@ -58,15 +59,26 @@ function Quote({ quote }) {
   );
 }
 
-/** What a file message says besides the file: the caption (its mentions as tags), and the quote when it replies to something. */
+/**
+ * What a file message says besides the file: the caption (its mentions as tags, its diagram fences drawn), and the quote when it
+ * replies to something.
+ */
 function Caption({ msg }) {
   if (!msg.caption && !msg.quote) return null;
   return (
     <div className="bubble">
       <Quote quote={msg.quote} />
-      <MentionText text={msg.caption} mentions={msg.mentions} />
+      <TextWithDiagrams text={msg.caption} mentions={msg.mentions} />
     </div>
   );
+}
+
+/** Who sent the message and when, for the viewer's bar of a picture made from source in it (ui/DiagramBlock.jsx). */
+function MessageFrom({ msg, children }) {
+  const { state } = useStore();
+  const who = senderName(state, msg.from);
+  const value = useMemo(() => ({ who, at: msg.at, atTitle: msg.atTitle, createdAt: msg.createdAt }), [who, msg.at, msg.atTitle, msg.createdAt]);
+  return <DiagramFrom.Provider value={value}>{children}</DiagramFrom.Provider>;
 }
 
 /** A file that cannot be shown or fetched (no longer visible to me, removed): neutral, no reason given. */
@@ -189,8 +201,8 @@ function AlbumCell({ msg, item, place, of }) {
 /**
  * Several files in one message (design 2026-12-01 §7.3, styles/album.css): its pictures in a grid (2: two columns; 3: one wide over two;
  * 4: two by two; 5-10: three columns), each opening the viewer, which steps through them; its other files as cards under the grid,
- * each downloading under its own name — a video or a sound too (§7.3: the player is a one-file message's alone). The caption is drawn
- * under it (`Caption`).
+ * each downloading under its own name — a video or a sound too (§7.3: the player is a one-file message's alone) — except an SVG drawing,
+ * shown as the drawing (ui/DiagramBlock.jsx `SvgFile`). The caption is drawn under it (`Caption`).
  */
 function AlbumBody({ msg }) {
   const images = msg.attachments.filter((a) => a.inline);
@@ -208,7 +220,11 @@ function AlbumBody({ msg }) {
         <ul className="album-files">
           {files.map((item) => (
             <li key={item.index}>
-              <FileCard name={item.name} size={item.size} mime={item.mime} url={item.url} />
+              {isSvgName(item.name) ? (
+                <SvgFile name={item.name} size={item.size} mime={item.mime} url={item.url} />
+              ) : (
+                <FileCard name={item.name} size={item.size} mime={item.mime} url={item.url} />
+              )}
             </li>
           ))}
         </ul>
@@ -269,7 +285,13 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
   if (msg.kind === "image" || msg.kind === "file")
     return (
       <>
-        {msg.kind === "image" ? <ImageBody msg={msg} /> : <MediaBody msg={msg} />}
+        {msg.kind === "image" ? (
+          <ImageBody msg={msg} />
+        ) : isSvgName(msg.text) ? (
+          <SvgFile name={msg.text} size={msg.attachment.size} mime={msg.attachment.mime} url={msg.attachment.url} upload={msg.upload} />
+        ) : (
+          <MediaBody msg={msg} />
+        )}
         <Caption msg={msg} />
       </>
     );
@@ -300,7 +322,7 @@ function Body({ msg, conv, agent, onJump, arrives = null, redrawing = false }) {
       {picture}
       <div className="bubble">
         <Quote quote={msg.quote} />
-        {agent ? <CitingAgentText msg={msg} onJump={onJump} /> : <MentionText text={msg.text} mentions={msg.mentions} />}
+        {agent ? <CitingAgentText msg={msg} onJump={onJump} /> : <TextWithDiagrams text={msg.text} mentions={msg.mentions} />}
       </div>
     </>
   );
@@ -503,7 +525,11 @@ export function MessageItem({ msg, conv, onReply, onJump, flash = false, thinkin
         {thinking && <Thinking text={msg.reasoning} startOpen={thinkingOpen} />}
         {/* A reply that is only a persona proposal has no text: its card alone, no empty bubble. One that also carries a picture shows the
             picture (its owner paid for it; Body draws no empty bubble under a picture alone). */}
-        {!(ownChat && msg.proposal && !msg.text && !msg.quote && !msg.picture) && <Body msg={msg} conv={conv} agent={agent} onJump={onJump} arrives={pictureArrives} redrawing={pictureRedrawing} />}
+        {!(ownChat && msg.proposal && !msg.text && !msg.quote && !msg.picture) && (
+          <MessageFrom msg={msg}>
+            <Body msg={msg} conv={conv} agent={agent} onJump={onJump} arrives={pictureArrives} redrawing={pictureRedrawing} />
+          </MessageFrom>
+        )}
         {/* What the reply looked up with its tools: one quiet line, for whoever reads the reply (its own per conversation);
             the web pages it was handed open from it (folded until the reader opens them). */}
         {agent && !msg.relayed && <ReplyLookups key={`${conv.id}:${msg.id}`} msg={msg} conv={conv} onJump={onJump} />}
