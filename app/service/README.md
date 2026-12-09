@@ -893,6 +893,15 @@ a 重新生成 and, while `IMAGES.edit` has an engine, by the card: it needs no 
 `node dist/cli.js migrate:down --name 121_image_generation_inputs --i-understand-this-deletes-data --in-production`. It must be
 undone before 120.
 
+**Migration 122 (the site's keys for outside services: `122_site_secrets.sql`).** It creates
+`site_secrets (name, sealed, last4, updated_at, audit_id)` — a key the owner put in the back office (外部服务), under the name the
+configuration already uses for it (`apiKeyEnv`), encrypted under `PROVIDER_KEY_SECRET` with a derivation of its own and the row's
+name bound in (`docs/design/2026-12-09-admin-external-services.md`) (`tests/migration-122-site-secrets.test.ts`). A name with no
+row is read from the deployment variable of that name, as before, so an empty table changes nothing: it needs no stop. Its Down
+drops it — every key kept there is lost, and each service is called with its deployment variable again (set the variables first):
+`node dist/cli.js migrate:down --name 122_site_secrets --i-understand-this-deletes-data --in-production`. It must be undone
+before 121.
+
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
 operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and
 `user."twoFactorEnabled"`), reached only by the operators' instance (Back office, below) — and, in public, `operators` (a
