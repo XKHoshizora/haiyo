@@ -4,11 +4,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
 import { commonErrorText, friendErrorText } from "../data/errorTexts.js";
-import { isAgent, nameOf } from "../state/selectors.js";
+import { isAgent, nameOf, shownNameOf } from "../state/selectors.js";
 import { blockedMe, iBlocked, relationOf, socialOn } from "../state/social.js";
 import { Avatar, Btn, Modal, Reason } from "../ui/primitives.jsx";
 import { useAction } from "./useAction.js";
 import { AgentRow, AgentSheet, OfferedScope, agentIdsOf, useOfferedAgents } from "./AgentCard.jsx";
+import { RealNameLine, RemarkRow, useSavedProfile } from "./RemarkRow.jsx";
 
 /** What stops me from sending this person a request, or "" when I can. */
 export function whyNot(state, person) {
@@ -45,10 +46,10 @@ export function FriendRequestButton({ person, action }) {
 /** A person of a list (the add dialog's): picture, name and account name as one button that opens their profile; `children` sit beside it. */
 export function PersonRow({ person, onOpen, children }) {
   const { state } = useStore();
-  const name = state.people[person.id]?.name ?? person.displayName;
+  const name = shownNameOf(state, person);
   return (
     <li>
-      <button type="button" className="member-open" onClick={() => onOpen({ ...person, displayName: name })}>
+      <button type="button" className="member-open" onClick={() => onOpen(person)}>
         <Avatar id={person.id} size={40} name={name} />
         <span className="member-body">
           <strong>{name}</strong>
@@ -114,8 +115,10 @@ export function PersonAgents({ person, agents: given = null, onLive }) {
  * the @), displayName}; `agents`: their Agents when in hand. `onLive()`: an Agent of theirs let me in at once (this sheet closes first).
  * The site's switch turned off closes it (G5).
  */
-export function PersonProfile({ person, agents = null, onClose, onLive, returnTo = null }) {
+export function PersonProfile({ person: given, agents = null, onClose, onLive, returnTo = null }) {
   const { state } = useStore();
+  // The person with the 备注名 I saved here since (one this page does not hold: what was handed in is from before).
+  const [person, remarkSaved] = useSavedProfile(given);
   const on = socialOn(state);
   const closeNow = useRef(onClose);
   closeNow.current = onClose;
@@ -123,7 +126,8 @@ export function PersonProfile({ person, agents = null, onClose, onLive, returnTo
     if (!on) closeNow.current();
   }, [on]);
   if (!on) return null;
-  const name = state.people[person.id]?.name ?? person.displayName;
+  // The name I am shown (my 备注名 for them, when I gave one): the sheet's title; their own then under it (`RealNameLine`).
+  const name = shownNameOf(state, person);
   const live = () => {
     onClose();
     onLive?.();
@@ -135,6 +139,7 @@ export function PersonProfile({ person, agents = null, onClose, onLive, returnTo
           <li>
             <Avatar id={person.id} size={56} name={name} />
             <div className="member-body">
+              <RealNameLine id={person.id} profile={person} />
               <p className="muted">@{person.handle}</p>
             </div>
             <div className="member-actions">
@@ -143,6 +148,7 @@ export function PersonProfile({ person, agents = null, onClose, onLive, returnTo
           </li>
         </ul>
         <Reason>{whyNot(state, person)}</Reason>
+        <RemarkRow id={person.id} profile={person} onSaved={remarkSaved} />
         <PersonAgents person={{ ...person, displayName: name }} agents={agents} onLive={live} />
       </div>
     </Modal>
@@ -155,5 +161,5 @@ export function MemberSheet({ id, onClose }) {
   if (isAgent(state, id)) return <AgentSheet agentId={id} name={nameOf(state, id)} onClose={onClose} />;
   const who = state.people[id];
   if (!who) return null;
-  return <PersonProfile person={{ id, handle: String(who.handle ?? "").replace(/^@/, ""), displayName: who.name }} onClose={onClose} />;
+  return <PersonProfile person={{ id, handle: String(who.handle ?? "").replace(/^@/, ""), displayName: who.displayName ?? who.name }} onClose={onClose} />;
 }

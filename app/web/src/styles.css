@@ -900,6 +900,10 @@ mark { background: var(--purple-tint); color: inherit; border-radius: 3px; paddi
 }
 @media (hover: hover) { .cite > button:hover > span { text-decoration-style: solid; } }
 .lookup-rows { margin: 4px 0 0; padding: 0; list-style: none; border-left: 3px solid var(--line-strong); }
+/* 备注名 on a card (pages/RemarkRow.jsx): one settings-style row under the name, set off by the list's own lines; their own name under a
+   large 备注名 a little smaller than the name. */
+.remark-rows { width: 100%; margin: 4px 0 10px; padding: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.remark-real { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
 .lookup-rows > li.muted { padding: 6px 12px; }
 /* A web page a reply cites (`webCites`, pages/WebSources.jsx): the same superscript, a link that opens the page — its
    number alone, in a bordered box, which is all that tells it apart from a message's (both can read 2). The box is 16px

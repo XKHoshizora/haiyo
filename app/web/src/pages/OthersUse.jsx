@@ -5,6 +5,7 @@ import { formatPoints } from "../data/viewmodel.js";
 import { FRIEND_USE_HEADING, friendUseLine } from "../data/friendCopy.js";
 import { othersResetHint, othersStateOf, othersStateText, ownKeyText, reachedAt } from "../data/othersCopy.js";
 import { SETTINGS_PAGE_NAMES } from "../state/pageTitle.js";
+import { shownNameOf } from "../state/selectors.js";
 import { socialOn } from "../state/social.js";
 import { Avatar, Btn, Reason, TextLink } from "../ui/primitives.jsx";
 import { isEnter } from "../ui/keys.js";
@@ -131,16 +132,18 @@ export function sinceText(iso, now = new Date()) {
  * and its words). This page has no such control of its own.
  */
 function PersonLink({ person, linked }) {
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
+  // (The name I am shown: my 备注名 for them when I gave one.)
+  const name = shownNameOf(state, person);
   // With the site's Agent social switch off no NEW stop can be made: a person of today is a plain name, not a link to a profile that offers none.
-  if (!linked) return <>{person.displayName}</>;
+  if (!linked) return <>{name}</>;
   const open = (event) => {
     event.preventDefault();
     dispatch({ type: "nav", patch: { section: "contacts", contactId: person.id, pane: "main" } });
   };
   return (
     <TextLink href={`/contacts/${encodeURIComponent(person.id)}`} onClick={open}>
-      {person.displayName}
+      {name}
     </TextLink>
   );
 }
@@ -224,7 +227,7 @@ export function OthersUsePage({ back }) {
                 <li key={`${row.agent.id}:${row.friend.id}`}>
                   <Avatar id={row.friend.id} size={40} />
                   <div className="member-body">
-                    <strong>{friendUseLine(row.agent.displayName, row.friend.displayName, row.friend.ownerName)}</strong>
+                    <strong>{friendUseLine(shownNameOf(state, row.agent), shownNameOf(state, row.friend), row.friend.ownerName)}</strong>
                     <p className="muted">花了 {formatPoints(row.points)} 点</p>
                   </div>
                 </li>
