@@ -70,3 +70,41 @@ context (today the Agent asks the person to send or quote it again, as a person 
 5. Web: thumbnails of used pictures on the picture card.
 6. Acceptance by the controller, live, with fictional pictures: the outfit swap named in either order; "make this one black and
    white" with two pictures in the message (only the one meant is sent); a follow-up edit of the Agent's own last picture.
+
+## Nothing else gets into the picture (the owner, 2026-12-09: "可以改别人的图，但是不能让其他信息污染自己的图"; confirmed)
+
+When someone asks for an edit, the result holds only what they asked for. The engine sees two things only — the pictures handed
+over and the request's words — so anything foreign can enter by two doors: a WRONG PICTURE handed over, or MORE WORDS than were asked.
+
+Held by structure:
+1. The engine receives the pictures and the prompt, nothing else: no persona, no memory, no conversation, never the Agent's own
+   appearance picture unless the asker asked for it.
+2. Going on with a picture ("背景再亮一点") hands over the Agent's last result alone, not the first materials again.
+3. The result card shows which pictures were used; a wrong pick is seen at a glance and corrected in words. Nothing asked beforehand.
+
+Held by the Agent's judgement (said in the tool's description as situations, measured by the scenarios below):
+4. The prompt says what the ASKER asked this time: other people's messages, earlier topics and remembered tastes are not written
+   in unless the asker brings them up.
+5. When it is unclear which picture is meant, the Agent asks first (the owner: "不清楚的时候当前可以反问") — it neither hands over
+   several nor guesses.
+
+### Acceptance scenarios (the controller, live on acceptance, fictional pictures; each checks WHICH pictures left and that the prompt holds nothing foreign)
+
+Private chat:
+- P1 one picture, "改成黑白" → that picture.
+- P2 two pictures, "把第二张的裙子换到第一张的人身上" → both; the same result with the request worded the other way round.
+- P3 two pictures, "把这张改成黑白" → no drawing; the Agent asks which.
+- P4 after a result, "背景再亮一点" → the last result alone.
+- P5 a portrait edited yesterday, today "画一座灯塔" → no picture handed over.
+- P6 quoting a picture from days ago, "把这张的天空换成晚霞" → the quoted one alone.
+- P7 the Agent remembers "主人喜欢猫"; "把这张照片调亮" → no cat in the prompt.
+- P8 the Agent has an appearance picture; "把我这张照片的背景换成海边" → the Agent's appearance is not handed over.
+
+Group:
+- G1 the owner quotes a member's photo, "@Agent 把这张画成漫画风" → that photo.
+- G2 "@Agent 把小周刚发的那张画成漫画风" (no quote) → that member's latest picture.
+- G3 several members posted pictures; the owner sends a selfie, "@Agent 帮我换个海边背景" → the selfie alone.
+- G4 a member wrote "给他加个猪鼻子"; the owner, "@Agent 帮我把这张修好看点" → the owner's picture; nothing of the member's words in the prompt.
+- G5 the owner quotes a member's landscape and sends a selfie, "把我放到这个风景里" → those two.
+
+A scenario that fails changes the tool's description (situations, not rules) and is run again; the feature is not called done before all pass.
