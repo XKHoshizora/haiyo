@@ -140,6 +140,11 @@ export const FILE_NOT_HERE = "内容里有这里不能发的东西，文件没�
  * nothing drawn, nothing reserved.
  */
 export const IMAGE_AFTER_FILE = "这里一条回复只能带一个附件，这条回复已经带了一个文件，这次不画图，也没有扣点数。可以下一条回复再画。";
+/**
+ * `generate_image` asked of a reply whose files already fill what one message carries where a message may be an album (`perMessage`,
+ * port-impl.ts `tool`): nothing drawn, nothing reserved.
+ */
+export const imageMessageFull = (perMessage: number): string => `一条消息最多带 ${perMessage} 个附件，这条回复已经带满了，这次不画图，也没有扣点数。可以下一条回复再画。`;
 export const FILE_NO_ROOM ="存文件的空间满了，这个文件没有发。";
 export const FILE_NOT_STORED = "文件没存上，这次没有发。过一会儿再试。";
 

@@ -71,7 +71,7 @@ import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
 import { GENERATE_IMAGE, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
 import { ledgerOn } from "../images/settings.ts";
 import { ALBUM_MIN, albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type StoredMessage } from "../messages/model.ts";
-import { IMAGE_AFTER_FILE, SEND_FILE, type SendScope } from "./tools/send-file.ts";
+import { IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE, type SendScope } from "./tools/send-file.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, writtenSince, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
 import { citedFields, openingText, postAsAgent, postPictureAlone, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
@@ -4168,9 +4168,13 @@ export class DbAgentPort implements AgentPort {
     if (call.name === GENERATE_IMAGE) {
       const drawFor = flags.tools.draw;
       if (drawFor === undefined) return Promise.resolve({ output: { error: UNUSABLE } });
-      // Where one message carries one attachment (`ATTACHMENTS_PER_MESSAGE` 1), a reply that already holds a file it wrote has no place
-      // for a picture: said before anything is reserved or sent.
-      if ((flags.files?.length ?? 0) > 0 && this.deps.config.attachmentsPerMessage < ALBUM_MIN) return Promise.resolve({ output: { error: IMAGE_AFTER_FILE } });
+      // A reply whose files already take every place one message has (`ATTACHMENTS_PER_MESSAGE`: its one, or an album's 10) has none for
+      // a picture: said before anything is reserved or sent — as `send_file` counts a picture the reply holds (tools/send-file.ts), so
+      // neither ever stores what its post could not carry.
+      const { attachmentsPerMessage } = this.deps.config;
+      if ((flags.files?.length ?? 0) >= attachmentsPerMessage) {
+        return Promise.resolve({ output: { error: attachmentsPerMessage < ALBUM_MIN ? IMAGE_AFTER_FILE : imageMessageFull(attachmentsPerMessage) } });
+      }
       const drawScope: DrawScope = {
         ...drawFor,
         until: until ?? null,

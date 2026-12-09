@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { GENERATE_IMAGE, IMAGE_MADE } from "../src/agents/tools/image.ts";
-import { FILE_ATTACHED, SEND_FILE } from "../src/agents/tools/send-file.ts";
+import { FILE_ATTACHED, IMAGE_AFTER_FILE, imageMessageFull, SEND_FILE } from "../src/agents/tools/send-file.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
 import { api, signUp, type Actor } from "./helpers/actors.ts";
@@ -16,7 +16,8 @@ import { closeAllSockets } from "./helpers/ws.ts";
  * card. A file is not a picture: a later reply that drew nothing (points short) and wrote a file leaves the card the one to press,
  * exactly as the same reply without the file does; a later reply that drew its picture — with a file beside it or not — does not.
  * The setup is tests/image-redraw.test.ts's (real routes, port, worker and database; the scripted chat model; a FAKE image engine),
- * with the site's switch at an album's 10 so that a reply may carry a picture and a file.
+ * with the site's switch at an album's 10 so that a reply may carry a picture and a file. On the same setup (the one send_file test file
+ * with an image engine): a picture asked after the reply's files took every place its message has is refused before anything is drawn.
  */
 const IMAGES = { enabled: true, model: { baseUrl: "https://gateway.example.test/v1", apiKeyEnv: "UPSTREAM_TEST_KEY", pointsMicro: 6_000_000, costMicroUsd: 6000 }, siteUsdPerDay: 1 };
 const ENV = { ...SITE_ENV, FREE_DAILY_POINTS: "40", SITE_TIMEZONE: "Asia/Shanghai", IMAGES: JSON.stringify(IMAGES), ATTACHMENTS_PER_MESSAGE: "10" };
@@ -150,5 +151,37 @@ describe("重新生成 after a later reply that carries a file", () => {
       { n: 2, state: "captured" },
     ]);
     expect((await redraw(both.owner, both.conv, both.failed.seq)).json.error).toBe("nothing_to_retry");
+  });
+});
+
+describe("a picture asked after the reply's files took every place its message has", () => {
+  it("is refused before anything is drawn or reserved, and the files are carried — an album's ten, and, where a message carries one, one", async () => {
+    const owner = await signUp(app, "sr_full");
+    const agent = await mustCreateAgent(app, owner, { model: FAST, persona: "简短地回答。" });
+    const conv = agent.conversationId as string;
+    await say(owner, conv, "十份说明，再画一张图");
+    const ten = Array.from({ length: 10 }, (_, i) => ({ name: SEND_FILE, input: { name: `说明${i + 1}.md`, content: `第 ${i + 1} 份\n` } }));
+    gateway.callTools(ten.slice(0, 5)).callTools(ten.slice(5)).callTools([draw]).reply("十份都在，图下次画。");
+    await app.agentWorker.runOnce();
+    expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ error: imageMessageFull(10) }]);
+    const album = (await fromAgent(owner, conv, agent.id)).at(-1);
+    expect(album.files.map((f: { name: string }) => f.name).sort()).toEqual(ten.map((c) => c.input.name).sort());
+    expect(album).not.toHaveProperty("attachment");
+    expect(await records(conv)).toEqual([]);
+
+    const config = app.deps.config as { attachmentsPerMessage: 1 | 10 };
+    config.attachmentsPerMessage = 1;
+    try {
+      await say(owner, conv, "一份说明，再画一张图");
+      gateway.callTools([write]).callTools([draw]).reply("说明在这里，图下次画。");
+      await app.agentWorker.runOnce();
+      expect(resultsOf(gateway.calls.at(-1)!)).toEqual([{ error: IMAGE_AFTER_FILE }]);
+      const one = (await fromAgent(owner, conv, agent.id)).at(-1);
+      expect(one).toMatchObject({ text: "说明在这里，图下次画。", files: [{ name: "说明.md", inline: false }] });
+      expect(one).not.toHaveProperty("attachment");
+      expect(await records(conv)).toEqual([]);
+    } finally {
+      config.attachmentsPerMessage = 10;
+    }
   });
 });
