@@ -51,9 +51,10 @@ describe("122: the site's keys for outside services", () => {
   it("Down drops the table and nothing else, and the running app goes on (no key is read from a table that is gone); Up brings it back empty", async () => {
     await put("M122_KEY_A", "wxyz");
     const tables = async () => (await db.query<{ n: number }>("select count(*)::int as n from information_schema.tables where table_schema = 'public'")).rows[0]!.n;
-    const before = await tables();
     try {
       await undoAfter(url, NAME);
+      // (Counted once what was applied after 122 is taken back: its own tables are not 122's Down's.)
+      const before = await tables();
       await undoMigration(url, NAME, sure);
       expect(await last()).toBe(BEFORE);
       expect(await there()).toBe(false);
