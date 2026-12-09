@@ -151,7 +151,7 @@ export interface AttachmentRef {
  * `proposalId` (the `persona_proposals` row it made), what its tools looked up (messages/lookups.ts: `lookups`,
  * `found`, and in its own conversation `queries` — never sent as stored: messages/read.ts) and its citations, beside its
  * text (`cites`, messages/lookups.ts `Cite`: its text holds none); its greeting `fixed: true`; and ONE picture, `attachment`, an inline
- * still (`replyPictureOf`; pictures in chat, design 2026-12-07 §10) — its `kind` stays `text`. It may also carry up to four files it
+ * still (`replyPictureOf`; pictures in chat, design 2026-12-07 §10) — its `kind` stays `text`. It may also carry files it
  * WROTE (`replyFilesOf`; design 2026-12-10), never inline: alone as `attachment`, with its picture or each other as `attachments`
  * (the picture first) — its `kind` still `text`.
  * Later kinds (task cards...) add fields, so readers must not assume more than this.
