@@ -11,6 +11,7 @@ import { perPrincipalLimit } from "../limits.ts";
 import { uuidParam } from "../schemas.ts";
 import { requirePrincipal } from "../session.ts";
 import { isMissingBlob, newBlobKey, type BlobStore, type ByteRange } from "./blob.ts";
+import { FILE_NAME_MAX_CHARS, sanitizeFileName } from "./names.ts";
 import { sniff, type Sniffed } from "./sniff.ts";
 import { discardBlob, holdBlob } from "./pending.ts";
 import type { UploadSlots } from "./slots.ts";
@@ -23,7 +24,7 @@ import { withoutMetadata } from "./strip.ts";
  * not counted.
  */
 export const UPLOADS_PER_HOUR = 200;
-export const FILE_NAME_MAX_CHARS = 120;
+export { FILE_NAME_MAX_CHARS, sanitizeFileName };
 /** The one multipart part an upload consists of. */
 export const FILE_FIELD = "file";
 
@@ -66,19 +67,7 @@ const DOWNLOAD_HEADERS = {
 
 // --- names ------------------------------------------------------------------------------------
 
-/** Control, format (bidi overrides, zero-width...), lone surrogate and line/paragraph separator characters. */
-const UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
-
-/**
- * A client-supplied file name made fit for display (it is never used as a path): unsafe characters
- * removed, NFC, only the last path segment, trimmed, at most 120 characters; "file" when nothing is left.
- */
-export function sanitizeFileName(raw: string | undefined): string {
-  const clean = (raw ?? "").replace(UNSAFE_CHARS, "").normalize("NFC");
-  const last = clean.slice(Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\")) + 1).trim();
-  const capped = Array.from(last).slice(0, FILE_NAME_MAX_CHARS).join("").trimEnd();
-  return capped === "" || capped === "." || capped === ".." ? "file" : capped;
-}
+// (`sanitizeFileName`, `FILE_NAME_MAX_CHARS`: names.ts — the one cleaning of a file's name, an upload's and a file an Agent writes.)
 
 /**
  * `inline` or `attachment` with the name twice: a printable-ASCII fallback (anything else, quotes,

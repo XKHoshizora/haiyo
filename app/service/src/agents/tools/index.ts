@@ -22,6 +22,7 @@ import { ASK_AGENT, askAgentTool, askSpec } from "./ask.ts";
 import { ownWordsSpec, SEARCH_OWN_WORDS, searchOwnWords } from "./own-words.ts";
 import { GENERATE_IMAGE, generateImageTool, IMAGE_PER_REPLY, imageEditSpec, imageSpec, type DrawScope } from "./image.ts";
 import type { Pictures } from "../../images/pipeline.ts";
+import { SEND_FILE, SEND_FILE_CALLS_PER_REPLY, sendFileSpec, sendFileTool, type SendScope } from "./send-file.ts";
 
 export { ASK_AGENT } from "./ask.ts";
 export { CURRENT_TIME } from "./clock.ts";
@@ -29,6 +30,7 @@ export { READ_FILE } from "./file.ts";
 export { SEARCH_MESSAGES } from "./search.ts";
 export { SEARCH_WEB } from "./web/tool.ts";
 export { GENERATE_IMAGE } from "./image.ts";
+export { SEND_FILE } from "./send-file.ts";
 
 /**
  * The three tools a reply may be offered (README "Agents and runs", Tools in a reply; plan Task 6): `search_messages`
@@ -92,6 +94,11 @@ export interface RunScope extends RunTicket {
    * (port-impl.ts `tool`). Absent for every other run: a call of the tool is then unusable.
    */
   readonly draw?: DrawScope;
+  /**
+   * An Agent can hand over a file (send-file.ts `send_file`, design 2026-12-10): a run offered the tool — the site's limits and the
+   * run's hands (port-impl.ts `tool`). Absent for every other run: a call of the tool is then unusable.
+   */
+  readonly send?: SendScope;
 }
 
 export interface ToolDeps {
@@ -139,7 +146,8 @@ export interface ElsewhereAsk {
 
 /**
  * The tools a reply is offered: the search (in a group, of that group only), the clock, the file; the web search when it is (`web`);
- * and, last, `ask_agent` when it is (`ask`: errands, ask.ts).
+ * and, last, `ask_agent` when it is (`ask`: errands, ask.ts). (What the toolbox adds after them — `consult_owner`, `send_file`,
+ * `generate_image` — is its offer's: `createToolbox`.)
  */
 export function toolSpecs(where: { place: Place; web?: boolean; ask?: boolean; file?: false }): ToolSpec[] {
   const search = where.file === false ? withoutFileTool(searchSpec(where.place)) : searchSpec(where.place);
@@ -240,6 +248,8 @@ export async function runTool(deps: ToolDeps, scope: RunScope, call: ToolCall, s
       return searchOwnWords(deps, scope, input as { query: string }, signal);
     case CONSULT_OWNER:
       return consultOwnerTool(deps.errands, scope, input);
+    case SEND_FILE:
+      return sendFileTool({ db: deps.db, blobs: deps.blobs, log: deps.log }, scope, input as { name?: unknown; content?: unknown }, signal);
     case GENERATE_IMAGE:
       return generateImageTool({ pictures: deps.pictures, db: deps.db, judge: deps.judge }, scope, input as { prompt?: unknown; images?: unknown }, signal);
     case SEARCH_WEB:
@@ -323,10 +333,19 @@ export function createToolbox(deps: ToolDeps): Toolbox {
       // site can draw (`deps.pictures`) — never in an errand's answer. Its repeats are its own to answer (`repeatsToTool`). With an
       // engine that takes pictures (`pictures.edit`, design 2026-12-09) it is offered with `images`; without, exactly as it was.
       const drawing = where.draw === true && deps.pictures != null && where.errand === undefined;
-      const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(offer: T) =>
-        drawing
+      // An Agent can hand over a file (design 2026-12-10): `send_file`, after the reply's other tools and before the picture, to every
+      // reply that gets here — its own conversation, a group, a social conversation — but an errand's answer (`where.errand`): an
+      // errand's turn posts only the text its checks read, never an attachment (conversation.ts `postAsAgent`). Its count is its own; it
+      // has no activity kind (nothing is looked up, nothing shown while it runs).
+      const sending = where.errand === undefined;
+      const withSend = <T extends { tools: ToolSpec[]; perTool: Record<string, number> }>(offer: T): T =>
+        sending ? { ...offer, tools: [...offer.tools, sendFileSpec], perTool: { ...offer.perTool, [SEND_FILE]: SEND_FILE_CALLS_PER_REPLY } } : offer;
+      const withDraw = <T extends { tools: ToolSpec[]; perTool: Record<string, number>; kinds: Record<string, Activity> }>(plain: T) => {
+        const offer = withSend(plain);
+        return drawing
           ? { ...offer, tools: [...offer.tools, deps.pictures?.edit != null ? imageEditSpec : imageSpec], perTool: { ...offer.perTool, [GENERATE_IMAGE]: IMAGE_PER_REPLY }, kinds: { ...offer.kinds, [GENERATE_IMAGE]: "image" as const }, draw: true as const, repeatsToTool: [GENERATE_IMAGE] }
           : offer;
+      };
       if (web === null) return withDraw({ tools: withConsult(toolSpecs({ place: where.place, ask, ...file })), perTool, kinds: kinds(), ...asking });
       const offered = where.web === true;
       return withDraw({

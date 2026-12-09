@@ -24,6 +24,7 @@ import {
   isAlbumFiles,
   MESSAGE_COLUMNS,
   pictureNoteSchema,
+  replyFilesOf,
   replyPictureOf,
   toStored,
   type AlbumFiles,
@@ -479,6 +480,10 @@ function toWire(
     }
     // Which owner message a reply that drew was for, to every reader: replies that are attempts at the same picture (重新生成).
     if (typeof msg.body.pictureFor === "number" && Number.isSafeInteger(msg.body.pictureFor)) wire.pictureFor = msg.body.pictureFor;
+    // The files it wrote and sent with it (`send_file`, design 2026-12-10), to every reader of the reply: beside its picture, never in
+    // `attachment` (a reader from before them shows the reply's words, and its picture, exactly as it did).
+    const wrote = replyFilesOf(msg.body);
+    if (wrote.length > 0) wire.files = wrote.map(wireFile);
     if (msg.body.stopped === true) wire.stopped = true;
     if (msg.body.ack === true) wire.ack = true;
     if (msg.body.truncated === true) wire.truncated = true;

@@ -3234,10 +3234,12 @@ export async function redrawPicture(
   // The latest attempt only: a later reply that drew for the same message and shows a card (its picture, or its failed card) — or a record
   // that may not be drawn again — leaves nothing to do. A later one that drew nothing (a description held back, points short) does not:
   // the card is still the one to press (the page's rule too: data/viewmodel.js `latestAttempts`).
+  // (Its picture: a reply that says what it drew for and carries no note of a picture not made — `postAsAgent` writes `pictureFor` with
+  // a picture or with a note, never both. Not "has a file": a reply may carry a file it wrote, `send_file`, beside either.)
   const later = await t.query(
     `select 1 from messages
       where conversation_id = $1 and sender_id = $2 and seq > $3 and kind = 'text' and body -> 'pictureFor' = to_jsonb($4::bigint)
-        and (body ? 'attachment' or body #>> '{pictureNote,status}' = any($5::text[]))
+        and (not (body ? 'pictureNote') or body #>> '{pictureNote,status}' = any($5::text[]))
       limit 1`,
     [conversationId, agent.id, seq, drewFor, [...FAILED_PICTURE]],
   );

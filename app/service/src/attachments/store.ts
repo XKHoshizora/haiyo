@@ -297,17 +297,19 @@ export async function sweepOrphans(
  * is inserted, unlinked, an inline still, and the blob's pending record released in the same transaction. The caller discards the
  * blob if this throws. The picture's original is not named here (`nameOriginal`, in a transaction of its own afterwards): nothing
  * of the original can abort the picture's step.
+ * `inline` false: a text file the Agent wrote (`send_file`, agents/tools/send-file.ts; design 2026-12-10) — the same step, the same
+ * uploader and quota, a document instead of a still (a download, never shown in the page).
  */
-export async function storeGenerated(t: Tx, a: Omit<NewAttachment, "inline">, quotaBytes: number): Promise<AttachmentRef> {
+export async function storeGenerated(t: Tx, a: Omit<NewAttachment, "inline">, quotaBytes: number, inline = true): Promise<AttachmentRef> {
   await t.query("select pg_advisory_xact_lock($1::int, hashtext($2::text))", [QUOTA_LOCK_CLASS, a.uploaderId]);
   if ((await usedBytes(t, a.uploaderId)) + a.size > quotaBytes) throw quotaExceeded();
   await releaseBlob(t, a.blobKey);
   const { rows } = await t.query<{ id: string }>(
     `insert into attachments (conversation_id, uploader_id, blob_key, name, size, mime, inline)
-     values ($1, $2, $3, $4, $5, $6, true) returning id`,
-    [a.conversationId, a.uploaderId, a.blobKey, a.name, a.size, a.mime],
+     values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+    [a.conversationId, a.uploaderId, a.blobKey, a.name, a.size, a.mime, inline],
   );
-  return { id: rows[0]!.id, name: a.name, size: a.size, inline: true, mime: a.mime };
+  return { id: rows[0]!.id, name: a.name, size: a.size, inline, mime: a.mime };
 }
 
 /** `nameOriginal` found the original's journal record gone (the sweep took it after its deadline): the row must not name it. */

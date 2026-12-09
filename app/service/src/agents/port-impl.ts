@@ -70,7 +70,8 @@ import type { Pictures } from "../images/pipeline.ts";
 import { closeOfRun, retirePictures, storedOfRun } from "../images/records.ts";
 import { GENERATE_IMAGE, pictureWithheldText, type DrawScope, type PictureNote } from "./tools/image.ts";
 import { ledgerOn } from "../images/settings.ts";
-import { albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type StoredMessage } from "../messages/model.ts";
+import { ALBUM_MIN, albumCoverageSchema, type AttachmentCoverage, type AttachmentRef, type StoredMessage } from "../messages/model.ts";
+import { IMAGE_AFTER_FILE, SEND_FILE, SEND_FILES_PER_REPLY, type SendScope } from "./tools/send-file.ts";
 import { coveredSince, loadEndReport, loadExtension, loadOpening, loadReport, loadStep, pageBefore, writtenSince, type EndReportLoad, type OpeningLoad, type ReportLoad, type ReportRange } from "../errands/loaders.ts";
 import { FINAL_LINE, RESULT_FRAMING_BYTES, UNUSABLE } from "./runtime/loop.ts";
 import { citedFields, openingText, postAsAgent, postPictureAlone, routeBeforePost, standingAcknowledgement, turnPlaced, turnText, type AgentReply, type RoutedPost, type StepPost } from "./conversation.ts";
@@ -727,6 +728,14 @@ interface RunFlags {
    * included, until it settles. Absent: none ever ran.
    */
   drawing?: number;
+  /**
+   * An Agent can hand over a file (design 2026-12-10; tools/send-file.ts): the files the reply's `send_file` calls stored — unlinked
+   * attachments, in the order it wrote them — which its post carries and links (`posting` → `postAsAgent`). `spare`: those stored that
+   * the reply had no room for after all. Whatever of either no post linked is retired when the run ends (`retireFiles`). Absent: it
+   * wrote none. Only the files' wire fields: never a character of their content.
+   */
+  files?: AttachmentRef[];
+  spareFiles?: AttachmentRef[];
   /**
    * Agent friends (step A §3.1): the run is a turn of a friend chat — the friendship and the revision it was made for (its row's, read
    * once at `begin`), held to at both admissions and at its post (social/friend-chat.ts `friendSpeaks`). Absent for every other run.
@@ -4128,9 +4137,40 @@ export class DbAgentPort implements AgentPort {
     // Pictures in chat (tools/image.ts): `generate_image` for a reply offered it — the owner's message it draws for, the worker's
     // deadline, its transactions under the run's locks (`lockRun`), and where a stored picture and the owner's note are kept for the
     // post (`RunFlags.picture`, `pictureNote`). Its outcome says the reply now carries a picture or that note (`ToolOutcome.carries`).
+    // An Agent can hand over a file (tools/send-file.ts): `send_file` for any reply but an errand's or a friend chat's (neither is
+    // offered it: each posts only the text its guard read) — the site's limits, its transactions under the run's locks (`lockRun`), and
+    // where a stored file is kept for the post (`RunFlags.files`). A reply that holds one is posted when it ends with no words or is
+    // stopped (`ToolOutcome.carries` "note": a reply that FAILS still fails, and its files are retired with it).
+    if (call.name === SEND_FILE) {
+      if (flags.errand !== null || flags.friend !== undefined) return Promise.resolve({ output: { error: UNUSABLE } });
+      const { attachmentsPerMessage, attachmentQuotaBytes } = this.deps.config;
+      const send: SendScope = {
+        perMessage: attachmentsPerMessage,
+        quotaBytes: attachmentQuotaBytes,
+        held: () => flags.files?.length ?? 0,
+        pictured: () => flags.picture !== undefined || (flags.drawing ?? 0) > 0,
+        locked: (fn) =>
+          this.deps.db.tx(async (t) => {
+            const { state } = await this.lockRun(t, run);
+            return fn(t, { interrupted: state.interrupted });
+          }),
+        stored: (file) => {
+          const held = flags.files?.length ?? 0;
+          const fits = held < SEND_FILES_PER_REPLY && held + (flags.picture !== undefined ? 1 : 0) < attachmentsPerMessage;
+          if (fits) (flags.files ??= []).push(file);
+          else (flags.spareFiles ??= []).push(file);
+          return fits;
+        },
+      };
+      const scope: RunScope = { ...run, place: flags.place, refs: flags.tools.refs, heardTo: flags.tools.heardTo, timeZone: flags.tools.timeZone, mark: flags.mark, send };
+      return box.run(scope, call, signal).then((out) => (flags.picture !== undefined ? { ...out, carries: true as const } : (flags.files?.length ?? 0) > 0 ? { ...out, carries: "note" as const } : out));
+    }
     if (call.name === GENERATE_IMAGE) {
       const drawFor = flags.tools.draw;
       if (drawFor === undefined) return Promise.resolve({ output: { error: UNUSABLE } });
+      // Where one message carries one attachment (`ATTACHMENTS_PER_MESSAGE` 1), a reply that already holds a file it wrote has no place
+      // for a picture: said before anything is reserved or sent.
+      if ((flags.files?.length ?? 0) > 0 && this.deps.config.attachmentsPerMessage < ALBUM_MIN) return Promise.resolve({ output: { error: IMAGE_AFTER_FILE } });
       const drawScope: DrawScope = {
         ...drawFor,
         until: until ?? null,
@@ -4165,7 +4205,7 @@ export class DbAgentPort implements AgentPort {
       return box
         .run(scope, call, signal)
         .finally(() => void (flags.drawing! -= 1))
-        .then((out) => (flags.picture !== undefined ? { ...out, carries: true as const } : flags.pictureNote !== undefined ? { ...out, carries: "note" as const } : out));
+        .then((out) => (flags.picture !== undefined ? { ...out, carries: true as const } : flags.pictureNote !== undefined || (flags.files?.length ?? 0) > 0 ? { ...out, carries: "note" as const } : out));
     }
     const { shown, ownerAsked, guard } = flags.tools;
     // A reply offered the web search: what it was shown and whose call it answers (its query guard), its pre-hold (`holdSearch`) —
@@ -4754,7 +4794,10 @@ export class DbAgentPort implements AgentPort {
       const noted = as === "reply" && flags?.pictureNote !== undefined && flags.picture === undefined ? { pictureNote: flags.pictureNote } : {};
       // (And which owner message it drew for: replies that are attempts at the same picture — the owner's 重新生成.)
       const drewFor = as === "reply" && flags?.tools?.draw && (flags.picture !== undefined || flags.pictureNote !== undefined) ? { pictureFor: flags.tools.draw.triggerSeq } : {};
-      const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor };
+      // (An Agent can hand over a file: the files its `send_file` calls stored go with the reply, linked in its post's transaction — never
+      // with an acknowledgement.)
+      const wrote = as === "reply" && flags?.files !== undefined && flags.files.length > 0 ? { files: { list: flags.files, perMessage: this.deps.config.attachmentsPerMessage } } : {};
+      const reply: AgentReply = { ...written, refs: flags?.tools?.refs ?? null, ...(material ? { material: true } : {}), ...noted, ...drewFor, ...wrote };
       // Milestone 2, R2 (D6): a lifted step's text held to the guard and `reveals` HERE, outside any transaction, against the items of its
       // snapshot; the post re-validates the basis and re-runs the guard under basis.ts's order (`postAsAgent`'s `step`).
       const step = flags?.errand === "step" && flags.step !== undefined ? await this.stepChecks(run, reply, mark, flags.step) : undefined;
@@ -5003,12 +5046,27 @@ export class DbAgentPort implements AgentPort {
       const flags = this.flags.get(run.id);
       if (flags && result?.interrupted) flags.silenced = true;
       this.flags.delete(run.id);
+      // (The run is over, however this went: whatever file it wrote that no post took is retired — `retireFiles` never throws.)
+      await this.retireFiles(known);
     }
     // A friend chat's turn ended: its owner is free for another of theirs that waited (agents/friends/turns.ts: one of an owner's at a
     // time), so the friends' worker looks now. Nothing for any other run.
     if (friend) this.deps.friends?.wake();
     if (!result) return;
     await this.afterRecorded(run, result, { leftOut, social: known !== undefined ? known.place === "social" : result.social === true });
+  }
+
+  /**
+   * An Agent can hand over a file (design 2026-12-10): the files a run's `send_file` calls stored (`RunFlags.files`, `spareFiles`), at
+   * its end — each still unlinked (its reply was never posted: stopped before a post, failed, refused, or posted without it) is retired
+   * now through the blob journal, as a discarded picture is (images/records.ts `retirePictures` → attachments/store.ts `retireOrphan`,
+   * which passes over a row a message carries: a posted file is untouched). Until then, and if this process dies first, such a row is
+   * an ordinary unsent upload: nobody can fetch a file no message carries (`findDownloadable` joins its message; no listing shows an
+   * unlinked row), and the attachment sweep retires it (attachments/sweeper.ts). Never throws; logs an attachment's id at most.
+   */
+  private async retireFiles(flags: Pick<RunFlags, "files" | "spareFiles"> | undefined): Promise<void> {
+    const ids = [...(flags?.files ?? []), ...(flags?.spareFiles ?? [])].map((f) => f.id);
+    if (ids.length > 0) await retirePictures(this.deps, ids, this.deps.log);
   }
 
   /** What `finish` does once the run's end (`recordIn`) has committed: its pushes, the next reply's announcement, memory, a reminder. */
@@ -5280,11 +5338,14 @@ export class DbAgentPort implements AgentPort {
    */
   async releaseRun(runId: string, progress = false): Promise<boolean> {
     const { db, config, log } = this.deps;
+    const known = this.flags.get(runId);
     let recovered: Recovered | null;
     try {
       recovered = await db.tx((t) => recoverRun(t, config, runId, log, () => this.now(), progress, this.deps.built, this.ledger));
     } finally {
       this.flags.delete(runId);
+      // (As `finish`: the files it wrote that no post took are retired now.)
+      await this.retireFiles(known);
     }
     if (recovered === null) return false;
     // Pictures in chat: a stored picture was posted alone as the run's reply — published as any message of the Agent's; a discarded
