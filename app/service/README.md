@@ -877,6 +877,14 @@ check changes: it needs no stop. Its Down deletes every `picture` whisper and pu
 `node dist/cli.js migrate:down --name 120_picture_whisper --i-understand-this-deletes-data --in-production`. It must be undone
 before 117.
 
+**Migration 121 (the pictures a drawing was made from: `121_image_generation_inputs.sql`).** It creates
+`image_generation_inputs (generation_id, position, attachment_id)` — the pictures an Agent listed in `generate_image`'s `images`,
+in order: what a 重新生成 sends again and what the picture's card shows small (Pictures;
+`docs/design/2026-12-09-pictures-see-pictures.md`) (`tests/migration-121-image-generation-inputs.test.ts`). A new table read only
+while `IMAGES.edit` has an engine: it needs no stop. Its Down drops it — which pictures each drawing was made from is lost:
+`node dist/cli.js migrate:down --name 121_image_generation_inputs --i-understand-this-deletes-data --in-production`. It must be
+undone before 120.
+
 **Migration 091 (the back office's operators: `091_operators.sql`).** It creates the schema `operator_auth` — the
 operators' own Better Auth tables (the core four as 003 has them, plus the two-factor plugin's `twoFactor` table and
 `user."twoFactorEnabled"`), reached only by the operators' instance (Back office, below) — and, in public, `operators` (a

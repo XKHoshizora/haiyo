@@ -5,7 +5,7 @@ import type { BlobStore } from "../../attachments/blob.ts";
 import { findDownloadable } from "../../attachments/store.ts";
 import { refusalWords } from "../../images/engine.ts";
 import { drawPicture, type DrawRequest, type Pictures } from "../../images/pipeline.ts";
-import { OPEN_STATES, recordFor, REDRAWABLE, type PictureRecord } from "../../images/records.ts";
+import { inputsOf, OPEN_STATES, recordFor, REDRAWABLE, type PictureRecord } from "../../images/records.ts";
 import type { AttachmentRef, PictureNote } from "../../messages/model.ts";
 import type { ToolSpec } from "../../models/gateway.ts";
 import { cleanModelText } from "../../schemas.ts";
@@ -111,6 +111,8 @@ export const IMAGE_ALREADY = "这条消息已经画过一张图了，在你前�
 export const imageNotPicture = (which: string): string => `images 里的 ${which} 不是一张图片的编号（要写对话里图片前面的那个编号）。这次没有画，也没有扣点数；改好了可以再试。`;
 /** `images` names a picture that cannot be read now: it is gone, or no longer one this reply may read. */
 export const imageGone = (which: string): string => `images 里的 ${which} 这张图现在读不到了。这次没有画，也没有扣点数；可以请对方把图再发一次。`;
+/** A redraw (重新生成) of a drawing made from pictures, one of which cannot be read any more: nothing is drawn from the rest. */
+export const IMAGE_AGAIN_GONE = "上次画这张图用到的图片，有的现在读不到了，这次没法照原样重画，也没有扣点数。请主人把图再发一次，再说一次要怎么画。";
 export const IMAGE_PROMPT_LONG = `描述太长了（最多 ${PROMPT_MAX} 个字），写短一些再试。`;
 
 /**
@@ -256,21 +258,48 @@ type Picked = { attachmentId: string; bytes: Buffer; mime: string };
  * is one (`f3`), else its place in the list.
  */
 async function picked(deps: { db: Db; blobs: BlobStore }, scope: Scope, list: readonly unknown[], signal: AbortSignal): Promise<{ inputs: Picked[] } | { error: string }> {
-  const within = scope.place === "own" ? null : { conversationId: scope.conversationId, after: scope.place === "group" ? await askerLine(deps.db, scope.id) : 0, upTo: scope.heardTo ?? 0 };
+  const within = await withinOf(deps.db, scope);
   const inputs: Picked[] = [];
   for (const [i, raw] of list.entries()) {
     const number = typeof raw === "string" ? fileNumber(raw) : "";
     const which = /^f[0-9]{1,6}$/.test(number) ? number : `第 ${i + 1} 个`;
     const attachmentId = typeof raw === "string" ? scope.refs.fileOf(raw) : null;
     if (attachmentId === null) return { error: imageNotPicture(which) };
-    const found = await findDownloadable(deps.db, scope.agentId, attachmentId, within, true);
-    if (found === null) return { error: imageGone(which) };
-    if (!found.inline) return { error: imageNotPicture(which) };
-    const got = await readPrefix(deps.blobs, found.blobKey, found.size, { signal });
-    if (got === null || !got.complete || got.data.length === 0) return { error: imageGone(which) };
-    inputs.push({ attachmentId, bytes: got.data, mime: found.mime });
+    const read = await readPicture(deps, scope, within, attachmentId, signal);
+    if (read === "gone") return { error: imageGone(which) };
+    if (read === "not_picture") return { error: imageNotPicture(which) };
+    inputs.push(read);
   }
   return { inputs };
+}
+
+/** What `read_file` may read for `scope`'s reply (file.ts): the bounds its one statement is asked with. */
+const withinOf = async (db: Db, scope: Scope) =>
+  scope.place === "own" ? null : { conversationId: scope.conversationId, after: scope.place === "group" ? await askerLine(db, scope.id) : 0, upTo: scope.heardTo ?? 0 };
+
+/** One picture by its attachment, checked as `picked` says and read; or why not. */
+async function readPicture(deps: { db: Db; blobs: BlobStore }, scope: Scope, within: Awaited<ReturnType<typeof withinOf>>, attachmentId: string, signal: AbortSignal): Promise<Picked | "gone" | "not_picture"> {
+  const found = await findDownloadable(deps.db, scope.agentId, attachmentId, within, true);
+  if (found === null) return "gone";
+  if (!found.inline) return "not_picture";
+  const got = await readPrefix(deps.blobs, found.blobKey, found.size, { signal });
+  if (got === null || !got.complete || got.data.length === 0) return "gone";
+  return { attachmentId, bytes: got.data, mime: found.mime };
+}
+
+/**
+ * The pictures a redraw sends (重新生成: "the same pictures if they still exist"): those the attempt before it was made from
+ * (`before`, in order), each still one the Agent can read now — or null when any is gone (deleted, no longer visible, its file lost).
+ */
+async function pickedAgain(deps: { db: Db; blobs: BlobStore }, scope: Scope, before: ReadonlyArray<string | null>, signal: AbortSignal): Promise<Picked[] | null> {
+  const within = await withinOf(deps.db, scope);
+  const inputs: Picked[] = [];
+  for (const attachmentId of before) {
+    const read = attachmentId === null ? "gone" : await readPicture(deps, scope, within, attachmentId, signal);
+    if (typeof read === "string") return null;
+    inputs.push(read);
+  }
+  return inputs;
 }
 
 /**
@@ -300,7 +329,13 @@ export async function generateImageTool(deps: { pictures: Pictures | null | unde
     return error(IMAGE_VAULT);
   }
   // The pictures the call is about, checked and read before anything is reserved: one that cannot be used ends the call here.
-  const pictures = list.length === 0 ? { inputs: [] } : await picked({ db: deps.db, blobs: p.blobs }, scope, list, signal);
+  // A redraw of a drawing made from pictures sends those same pictures, whatever this call lists; one of them gone, nothing is drawn.
+  const before = again && p.edit !== null ? await inputsOf(deps.db, known.id) : [];
+  let pictures: { inputs: Picked[] } | { error: string };
+  if (before.length > 0) {
+    const same = await pickedAgain({ db: deps.db, blobs: p.blobs }, scope, before, signal);
+    pictures = same === null ? { error: IMAGE_AGAIN_GONE } : { inputs: same };
+  } else pictures = list.length === 0 ? { inputs: [] } : await picked({ db: deps.db, blobs: p.blobs }, scope, list, signal);
   if ("error" in pictures) return error(pictures.error);
   const out = await drawPicture(p, {
     run: { id: scope.id, ownerId: scope.ownerId, agentId: scope.agentId, conversationId: scope.conversationId },

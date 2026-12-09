@@ -212,6 +212,21 @@ export async function reserve(
   return { record: toRecord(rows[0]!) };
 }
 
+/**
+ * The pictures record `id` is made from (design 2026-12-09; migration 121 `image_generation_inputs`), in the order the Agent listed
+ * them: written in the transaction that reserved the record. Read and written only while the site has an engine that takes pictures.
+ */
+export async function recordInputs(t: Tx, id: string, attachmentIds: readonly string[]): Promise<void> {
+  if (attachmentIds.length === 0) return;
+  await t.query("insert into image_generation_inputs (generation_id, position, attachment_id) select $1, o.position, o.id from unnest($2::uuid[]) with ordinality as o (id, position)", [id, [...attachmentIds]]);
+}
+
+/** The pictures record `id` was made from, in order; null for one that has since been deleted. None: it was drawn from words. */
+export async function inputsOf(q: Queryable, id: string): Promise<Array<string | null>> {
+  const { rows } = await q.query<{ attachment_id: string | null }>("select attachment_id from image_generation_inputs where generation_id = $1 order by position", [id]);
+  return rows.map((r) => r.attachment_id);
+}
+
 /** `reserved` → `dispatched` (the state's step alone; the pipeline's is `dispatch`). False: it is no longer `reserved` (send nothing). */
 export async function markDispatched(q: Queryable, id: string): Promise<boolean> {
   const res = await q.query("update image_generations set state = 'dispatched', dispatched_at = now() where id = $1 and state = 'reserved'", [id]);

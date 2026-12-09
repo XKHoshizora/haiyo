@@ -11,7 +11,7 @@ import type { Db, Tx } from "../db.ts";
 import type { AttachmentRef } from "../messages/model.ts";
 import { createBreaker, type Breaker } from "./breaker.ts";
 import type { ImageEngine } from "./engine.ts";
-import { closeRecord, dispatch, markStored, recordFor, REDRAWABLE, reserve, storeGenerated, type ClosedState, type PictureRecord } from "./records.ts";
+import { closeRecord, dispatch, markStored, recordFor, recordInputs, REDRAWABLE, reserve, storeGenerated, type ClosedState, type PictureRecord } from "./records.ts";
 import { fuseMicroUsd, quoteOf, type Quote } from "./settings.ts";
 
 /**
@@ -253,7 +253,10 @@ export async function drawPicture(p: Pictures, req: DrawRequest): Promise<Drawn>
       const meanwhile = await recordFor(t, key);
       if (meanwhile !== null && (!again || meanwhile.id !== known!.id)) return { exists: meanwhile };
       const n = again ? known!.n + 1 : 1;
-      return reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, n, subject: req.subject, quote: { ...p.quote, model: engine.model }, fuseMicroUsd: p.fuseMicroUsd }, p.now());
+      const made = await reserve(t, p.config, { ownerId: req.run.ownerId, agentId: req.run.agentId, conversationId: req.run.conversationId, runId: req.run.id, triggerSeq: req.triggerSeq, n, subject: req.subject, quote: { ...p.quote, model: engine.model }, fuseMicroUsd: p.fuseMicroUsd }, p.now());
+      // The pictures it is made from, with the record (what a redraw sends again, what its card shows).
+      if ("record" in made) await recordInputs(t, made.record.id, inputs.map((i) => i.attachmentId));
+      return made;
     });
   } catch (err) {
     if (err instanceof RunNotRunning) return { kind: "not_made" };

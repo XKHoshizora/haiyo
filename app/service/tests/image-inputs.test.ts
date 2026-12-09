@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import { GENERATE_IMAGE, generateImageTool, IMAGE_MADE, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
+import { GENERATE_IMAGE, generateImageTool, IMAGE_AGAIN_GONE, IMAGE_MADE, imageEditSpec, imageGone, imageNotPicture, imageSpec } from "../src/agents/tools/image.ts";
 import { RunRefs } from "../src/agents/tools/refs.ts";
 import type { ImageEngine, ImageOutcome } from "../src/images/engine.ts";
 import type { ModelCall } from "../src/models/gateway.ts";
@@ -175,6 +175,66 @@ describe("the Agent passes the pictures it means, the engine gets them", () => {
     expect(words.prompts).toEqual(["一只狗"]);
     expect(edits.calls).toEqual([]);
     expect(await records(w.conv)).toMatchObject([{ state: "captured", model: "gpt-image-2.6-sunburst", charged: "6000000" }]);
+  });
+});
+
+describe("which pictures a drawing was made from is kept with its record, and a 重新生成 sends the same ones", () => {
+  const inputsOfConv = async (conv: string) =>
+    (
+      await db.query<{ n: number; position: number; attachment_id: string | null }>(
+        "select g.n, i.position, i.attachment_id from image_generation_inputs i join image_generations g on g.id = i.generation_id where g.conversation_id = $1 order by g.n, i.position",
+        [conv],
+      )
+    ).rows;
+  const redraw = (who: Actor, conv: string, seq: number) => api(app, who, "POST", `/api/conversations/${conv}/pictures/redraw`, { seq });
+  /** Two pictures, a request about both, and a first attempt the vendor never answered: the failed reply. */
+  async function failedOnce(name: string) {
+    const w = await owned(name);
+    const a = await sendFile(w.owner, w.conv, "a.png", await plainPng(40, 60, "#101010"));
+    const b = await sendFile(w.owner, w.conv, "b.png", await plainPng(60, 40, "#f0f0f0"));
+    edits.answer = { kind: "unknown", reason: "timeout" };
+    await reply(w, "把第二张的衣服换到第一张的人身上", { "a.png": "f1", "b.png": "f2" }, { prompt: "第一张的衣服换给第二张的人", images: ["f2", "f1"] });
+    edits.answer = null;
+    const failed = (await api(app, w.owner, "GET", `/api/conversations/${w.conv}/messages`)).json.messages.filter((m: any) => m.senderId === w.agent.id && !m.ack).at(-1);
+    expect(failed).toMatchObject({ pictureFailed: true });
+    return { ...w, a, b, failed };
+  }
+
+  it("the rows: one per picture, in the order listed; none for a drawing from words", async () => {
+    const w = await owned("ii_rows");
+    const a = await sendFile(w.owner, w.conv, "a.png", await plainPng(40, 60, "#101010"));
+    const b = await sendFile(w.owner, w.conv, "b.png", await plainPng(60, 40, "#f0f0f0"));
+    await reply(w, "合成一张", { "a.png": "f1", "b.png": "f2" }, { prompt: "把两张合成一张", images: ["f2", "f1", "f2"] });
+    expect(await inputsOfConv(w.conv)).toEqual([{ n: 1, position: 1, attachment_id: b.id }, { n: 1, position: 2, attachment_id: a.id }, { n: 1, position: 3, attachment_id: b.id }]);
+    await reply(w, "再画一只猫", {}, { prompt: "一只猫" });
+    expect(await inputsOfConv(w.conv)).toHaveLength(3);
+  });
+
+  it("a redraw sends the pictures the failed attempt was made from, in its order — whatever the new call lists — and keeps them with the new attempt", async () => {
+    const w = await failedOnce("ii_again");
+    expect((await redraw(w.owner, w.conv, w.failed.seq)).status).toBe(201);
+    gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "第一张的衣服换给第二张的人", images: ["f1"] } }]).reply("这次画好了。");
+    await app.agentWorker.runOnce();
+    expect(resultOf(gateway.calls.at(-1)!)).toMatchObject({ note: IMAGE_MADE });
+    expect(edits.calls.map((c) => c.inputs.map((i) => i.sha))).toEqual([[w.b.sha, w.a.sha], [w.b.sha, w.a.sha]]);
+    expect(await inputsOfConv(w.conv)).toEqual([
+      { n: 1, position: 1, attachment_id: w.b.id },
+      { n: 1, position: 2, attachment_id: w.a.id },
+      { n: 2, position: 1, attachment_id: w.b.id },
+      { n: 2, position: 2, attachment_id: w.a.id },
+    ]);
+    expect((await records(w.conv)).map((r) => r.state)).toEqual(["unknown", "captured"]);
+  });
+
+  it("a redraw after one of them is gone: the owner's Agent is told they are gone; nothing is sent, nothing reserved, and the card can be pressed again", async () => {
+    const w = await failedOnce("ii_again_gone");
+    await app.deps.blobs.delete(w.a.key);
+    expect((await redraw(w.owner, w.conv, w.failed.seq)).status).toBe(201);
+    gateway.callTools([{ name: GENERATE_IMAGE, input: { prompt: "第一张的衣服换给第二张的人", images: ["f2", "f1"] } }]).reply("有一张图读不到了，请再发一次。");
+    await app.agentWorker.runOnce();
+    expect(resultOf(gateway.calls.at(-1)!)).toEqual({ error: IMAGE_AGAIN_GONE });
+    expect(edits.calls).toHaveLength(1);
+    expect((await records(w.conv)).map((r) => r.state)).toEqual(["unknown"]);
   });
 });
 
