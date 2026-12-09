@@ -1,7 +1,8 @@
-# Deploying Agent Family (one container: service + web client)
+# Deploying Agent Family (one container: service + web client + admin app)
 
-The image holds the service (`app/service`) and the built web client (`app/web`), which the service serves
-from the same origin (`WEB_DIST`, see `app/service/README.md`, Deployment). Postgres is not part of it.
+The image holds the service (`app/service`), the built web client (`app/web`), which the service serves
+from the same origin (`WEB_DIST`, see `app/service/README.md`, Deployment), and the built admin app (`app/admin`),
+which it serves on the back office's own address only (`ADMIN_DIST`, below). Postgres is not part of it.
 
 ## Build
 
@@ -12,13 +13,36 @@ docker build -f app/deploy/Dockerfile -t agent-family .
 ```
 
 `app/deploy/Dockerfile.dockerignore` (BuildKit picks it up next to the Dockerfile and prefers it to the root
-`.dockerignore`, which belongs to the old app) lets only `app/web` and `app/service` into the context, minus
-`node_modules`, `.env*`, `dist`, `app/service/data` and the tests. `spikes/`, `prototype-v2/`, `.git`, `.claude`
+`.dockerignore`, which belongs to the old app) lets only `app/web`, `app/admin` and `app/service` into the context,
+minus `node_modules`, `.env*`, `dist`, `app/service/data` and the tests. `spikes/`, `prototype-v2/`, `.git`, `.claude`
 and `.superpowers` never enter.
 
-Stages: (1) `app/web`: `npm ci && npm run build`; (2) `app/service`: `npm ci && npm run build`; (3) the
-runtime image on `node:24-slim`: `npm ci --omit=dev` for the service, `dist/`, `migrations/`, and the web
-build at `/app/web` (`WEB_DIST=/app/web`). It runs as the unprivileged `node` user.
+Stages: (1) `app/web`: `npm ci && npm run build`; (1b) `app/admin`: `npm ci && npm run build`; (2) `app/service`:
+`npm ci && npm run build`; (3) the runtime image on `node:24-slim`: `npm ci --omit=dev` for the service, `dist/`,
+`migrations/`, the web build at `/app/web` (`WEB_DIST=/app/web`) and the admin build at `/app/admin`
+(`ADMIN_DIST=/app/admin`). It runs as the unprivileged `node` user.
+
+## Two addresses: the site and the back office
+
+One container answers two domains, decided by each request's `Host` (`app/service/README.md`, Back office):
+
+| Domain | Variable | What answers there |
+| --- | --- | --- |
+| the site, e.g. `haiyo.org` | `APP_ORIGIN` | the web client (`/app/web`), the people's API `/api/*`, the WebSocket `/api/ws` |
+| the back office, e.g. `admin.haiyo.org` | `ADMIN_ORIGIN` | the admin app (`/app/admin`), `/api/admin/*` and the operators' login `/api/admin/auth/*` |
+| any other (Railway's `*.up.railway.app` alias, an IP) | — | `GET /api/health` only; everything else is 404 |
+
+Nothing of one answers on the other: the people's pages, API and socket are 404 on the back office's domain, and the
+admin app and `/api/admin/*` are 404 on the site's. Without `ADMIN_ORIGIN` none of the back office exists and the site is
+exactly as before (the admin files stay in the image, unserved).
+
+To turn the back office on:
+1. Add the second domain to the same Railway service (a custom domain; Hobby allows 2 per service) and point its DNS at it.
+   Behind Cloudflare's proxy, SSL must be Full, and use a one-level name (`admin.haiyo.org`, `test-admin.haiyo.org`): deeper
+   names need a paid certificate.
+2. Set `ADMIN_ORIGIN` to that address and `ADMIN_AUTH_SECRET` to a new secret, then redeploy.
+3. Create the first operator: `docker exec <container> node dist/cli.js operator:bootstrap --email <owner's address>`
+   (`app/service/README.md`, Back office).
 
 ## Run
 
@@ -69,6 +93,9 @@ start-up with a message naming the variable. Values in the right column are for 
 | `HOST` | The address the server listens on (default `0.0.0.0`, every interface). | default |
 | `PORT` | Listening port. Image default `3000`. | what the platform routes to (often injected) |
 | `WEB_DIST` | Directory of the web build. Image default `/app/web`; leave it. Unset serves only the API. | `/app/web` |
+| `ADMIN_ORIGIN` | The back office's own address (Two addresses, above): an origin alone, `https://`, on another host name than `APP_ORIGIN` (another port of the same name is refused: cookies ignore the port). Set: the admin app, `/api/admin/*` and the operators' login answer there and only there, and every request is first checked by its `Host` (an unknown host gets 404). Unset (the default): no back office at all, the site exactly as before. Needs `ADMIN_AUTH_SECRET`; one without the other stops the start. | `https://test-admin.haiyo.org` |
+| `ADMIN_AUTH_SECRET` | A **secret**: signs the operators' login (its own Better Auth instance); at least 32 characters, never `AUTH_SECRET` itself; never logged, never named as a site model key. Keep it stable (changing it signs every operator out). | a long random string, other than `AUTH_SECRET` and `PROVIDER_KEY_SECRET` |
+| `ADMIN_DIST` | Directory of the admin app's build, served on `ADMIN_ORIGIN`'s host only. Image default `/app/admin`; leave it. Read only with `ADMIN_ORIGIN`. Unset, or a directory without `index.html` (one start-up warning `admin_app_missing`): the back office's address answers the API alone, its pages are 404. | `/app/admin` |
 | `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID` | The iOS app at Apple: the Team ID (10 capitals and digits) and the bundle id (e.g. `org.haiyo.app`). Both set: `/.well-known/apple-app-site-association` is served (universal links), and they are the push token's issuer and topic. Unset or malformed: that path is a JSON 404 (malformed: also a start-up WARN line naming it; the service starts anyway). See `app/service/README.md`, Deployment, Universal links. | the owner's Team ID and the app's bundle id, once the app exists |
 | `APNS_KEY_ID`, `APNS_KEY_P8` | Pushes to the iOS app (APNs): the key's Key ID, and a **secret**, the `.p8` key file's text. Create the key in the developer site's Keys as an APNs key for **Sandbox & Production** (team-scoped): a key limited to one environment is refused by the other host's APNs (`BadEnvironmentKeyIdInToken`), and pushes to that host pause with a warning saying so (paste it with its line breaks, or on one line with `\n`); never logged, never named as a site model key. With the two above, all four set: pushes are sent; any missing or malformed (a bad paste): none are, everything else works, and one start-up WARN line names the missing and malformed variables (never a value) — the service always starts. The owner sets these; nobody else sees the key. See `app/service/README.md`, Push notifications. | the owner's APNs key |
 | `CLIENT_IP_HEADER` | Header your proxy sets to the real client address, replacing any client value. Rate limits count per address; without it every request looks like the proxy. | `x-real-ip` |
@@ -117,7 +144,10 @@ start-up with a message naming the variable. Values in the right column are for 
   only through that proxy (otherwise a client could forge `CLIENT_IP_HEADER`). The proxy must pass WebSocket
   upgrades on `/api/ws`.
 - **Same origin.** Users reach both the pages and `/api` at `APP_ORIGIN`; the Content-Security-Policy of the
-  pages allows nothing else.
+  pages allows nothing else. Operators reach the admin app and `/api/admin` at `ADMIN_ORIGIN`; its pages' policy is
+  stricter still (nothing to connect to but that address, no workers, no framing).
+- **The `Host` header reaches the service as the browser sent it** (Railway and Cloudflare pass it through): with
+  `ADMIN_ORIGIN` set it decides which address a request is for, so a proxy must not rewrite it.
 - The server sweeps unsent uploads itself (`SWEEP_INTERVAL_MINUTES`); `attachments:sweep` is only for running it by hand. Back up the database (and the bucket), and keep `PROVIDER_KEY_SECRET` with the backups.
 
 ## Backup and restore
