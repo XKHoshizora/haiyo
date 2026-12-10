@@ -1,15 +1,18 @@
 import { useRef, useState } from "react";
-import { Badge, Button, Form, Input, Result, Space, Spin, Table, Tag, Typography } from "antd";
+import { Badge, Button, Form, Input, Result, Space, Spin, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { newOperationId, useApi } from "../kit/api.js";
 import { CommandDialog } from "../kit/CommandDialog.jsx";
+import { DataTable } from "../kit/DataTable.jsx";
 import {
   APPLE_NOTHING_YET,
   JUDGE_TEST_COST,
   KEY_TEST_UNFINISHED,
+  PUSH_KEY_ID_EXTRA,
   PUSH_KEY_ID_HINT,
   PUSH_KEY_ID_LABEL,
   PUSH_P8_CHOOSE,
+  PUSH_P8_EXTRA,
   PUSH_P8_HINT,
   PUSH_P8_LABEL,
   PUSH_ROTATION,
@@ -58,7 +61,7 @@ const KEY_SHAPE = /^[\x21-\x7e]{8,1000}$/;
 const PUSH_REREAD_MS = 15_000;
 const SOURCE_COLORS = { table: "green", variable: "blue", none: "default", unreadable: "red" };
 const OUTCOME_DOTS = { works: "success", refused: "error", unreachable: "warning", not_set: "default", cannot_test: "default", not_refused: "processing" };
-/** Fixed column widths (px): the layout never shifts with a spinner or a result. The table scrolls sideways when narrower (a phone). */
+/** Fixed column widths (px): the layout never shifts with a spinner or a result. The table scrolls inside itself when narrower. */
 const WIDTHS = { use: 150, source: 200, updatedAt: 150, outcome: 180, act: 210 };
 const TABLE_WIDTH = Object.values(WIDTHS).reduce((a, b) => a + b, 0);
 /** 测试 keeps one width whether it spins or not. */
@@ -77,8 +80,8 @@ export function rowsOf(secrets) {
   return labelled.map((r) => ({ ...r, sharedLabels: labelled.filter((o) => (r.sharedWith ?? []).includes(o.slot)).map((o) => o.label) }));
 }
 
-/** A row's test outcome: a dot and a few words, or nothing before a test. */
-function Outcome({ test }) {
+/** A row's test outcome: a dot and a few words, or nothing before a test (null: a phone's card leaves the line out). */
+function outcome(test) {
   if (!test || (!test.outcome && !test.line)) return null;
   if (test.line) {
     return (
@@ -184,10 +187,10 @@ export function ServicesScreen() {
         row.purpose === "push" ? (
           <>
             <AppleSaid apple={row.apple} />
-            <Outcome test={tests[row.slot]} />
+            {outcome(tests[row.slot])}
           </>
         ) : (
-          <Outcome test={tests[row.slot]} />
+          outcome(tests[row.slot])
         ),
     },
     {
@@ -223,7 +226,7 @@ export function ServicesScreen() {
           {JUDGE_TEST_COST}
         </Typography.Paragraph>
       ) : null}
-      <Table
+      <DataTable
         rowKey="slot"
         tableLayout="fixed"
         scroll={{ x: TABLE_WIDTH }}
@@ -351,10 +354,10 @@ function SetPushKeyDialog({ row, onReceipt, onClose }) {
       initialValues={{ keyId: "", p8: "" }}
       fields={
         <>
-          <Form.Item label={PUSH_KEY_ID_LABEL} name="keyId" rules={[{ required: true, whitespace: true, message: PUSH_KEY_ID_HINT }]}>
+          <Form.Item label={PUSH_KEY_ID_LABEL} name="keyId" extra={PUSH_KEY_ID_EXTRA} rules={[{ required: true, whitespace: true, message: PUSH_KEY_ID_HINT }]}>
             <Input autoComplete="off" spellCheck={false} maxLength={20} style={{ fontFamily: "monospace" }} />
           </Form.Item>
-          <Form.Item label={PUSH_P8_LABEL} name="p8" rules={[{ required: true, whitespace: true, message: PUSH_P8_HINT }]}>
+          <Form.Item label={PUSH_P8_LABEL} name="p8" extra={PUSH_P8_EXTRA} rules={[{ required: true, whitespace: true, message: PUSH_P8_HINT }]}>
             <P8Input />
           </Form.Item>
         </>

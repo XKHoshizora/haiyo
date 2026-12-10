@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Alert, Button, Form, Input, Select, Table, Typography } from "antd";
+import { Alert, Button, Form, Input, Select, Typography } from "antd";
 import { useApi } from "../kit/api.js";
-import { WIDE } from "../kit/format.js";
+import { DataTable } from "../kit/DataTable.jsx";
 import { navigate } from "../kit/router.js";
 
 /**
@@ -45,14 +45,17 @@ export function LookupScreen() {
   return (
     <div>
       <Typography.Title level={4} style={{ margin: "16px 0" }}>找人</Typography.Title>
-      <Form layout="inline" onFinish={onFinish} initialValues={{ by: "email" }} disabled={busy}>
+      {/* (An inline form wraps on a phone: `rowGap` keeps its rows apart as `margin` keeps its items apart side by side.) */}
+      <Form layout="inline" onFinish={onFinish} initialValues={{ by: "email" }} disabled={busy} style={{ rowGap: 8 }}>
         <Form.Item name="by">
           <Select options={BY} style={{ width: 100 }} aria-label="按什么找" />
         </Form.Item>
         <Form.Item name="value" rules={[{ required: true, whitespace: true, message: "请输入要找的内容" }]}>
           <Input placeholder="完整的邮箱、用户名或 ID" style={{ width: 320 }} autoComplete="off" />
         </Form.Item>
-        <Button type="primary" htmlType="submit" loading={busy}>查找</Button>
+        <Form.Item>
+          <Button type="primary" htmlType="submit" loading={busy}>查找</Button>
+        </Form.Item>
       </Form>
       <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>只按完整内容精确查找，不支持模糊搜索。每次查找都会记录（只记录找到几个人）。</Typography.Paragraph>
       {error ? <Alert type="error" showIcon title={error} /> : null}
@@ -60,9 +63,8 @@ export function LookupScreen() {
         found.length === 0 ? (
           <Alert type="info" showIcon title="没有找到这个人（Agent 不在这里找）" />
         ) : (
-          <Table
+          <DataTable
             rowKey="id"
-            scroll={WIDE}
             size="small"
             bordered
             dataSource={found}

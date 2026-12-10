@@ -99,7 +99,7 @@ export function SignInScreen({ setup = null }) {
           </Form>
         ) : step === "code" ? (
           <Form layout="vertical" onFinish={onCode} disabled={busy} requiredMark={false}>
-            <Typography.Paragraph>请打开验证器，输入上面显示的 6 位数字。</Typography.Paragraph>
+            <Typography.Paragraph>输入验证器 App 里显示的 6 位数字。</Typography.Paragraph>
             <Form.Item label="验证码" name="code" rules={[{ required: true, pattern: /^\s*[0-9]{6}\s*$/, message: "请输入验证器上的 6 位数字" }]}>
               <Input inputMode="numeric" autoComplete="one-time-code" maxLength={8} autoFocus />
             </Form.Item>

@@ -100,10 +100,13 @@ const APPLE_ANSWERS = { delivered: "最近一次送达成功", refused: "被苹�
 export const appleSaid = ({ env, answer }, ago) => `${PUSH_ENVS[env] ?? env}：${APPLE_ANSWERS[answer] ?? answer}${ago ? ` · ${ago}` : ""}`;
 /** No phone yet and no answer: nothing sent with this key. */
 export const APPLE_NOTHING_YET = APPLE_ANSWERS.none;
-export const PUSH_ROTATION = "在苹果后台新建密钥 → 这里更换 → 等上面出现送达成功 → 再去苹果后台吊销旧的";
-/** Push's 更换 dialog: the key's id and its file, as Apple's console names them. */
+/** (True whether the row's button reads 更换 or, with no key yet, 填写.) */
+export const PUSH_ROTATION = "在苹果后台新建密钥 → 在这里填入新的 → 等上面出现送达成功 → 再去苹果后台吊销旧的";
+/** Push's 更换 dialog: the key's id and its file, as Apple's console names them, each with one line of where to find it. */
 export const PUSH_KEY_ID_LABEL = "密钥编号（Key ID）";
+export const PUSH_KEY_ID_EXTRA = "苹果开发者后台 → Keys 里这把密钥的 Key ID，10 位字母和数字";
 export const PUSH_P8_LABEL = "密钥文件（.p8）";
+export const PUSH_P8_EXTRA = "创建密钥时下载的 .p8 文件，只能下载一次";
 export const PUSH_KEY_ID_HINT = "密钥编号应为 10 位大写字母或数字，在苹果后台这把密钥的详情里";
 export const PUSH_P8_HINT = "请粘贴 .p8 文件的全部内容，或选择这个文件";
 export const PUSH_P8_CHOOSE = "选择 .p8 文件";
@@ -138,9 +141,12 @@ export function modelFieldValue(field, value) {
   if (field === "inputMicroPerToken" || field === "outputMicroPerToken") return `${value} 点`;
   return String(value);
 }
-/** The same example for every model: one ordinary reply. */
+/**
+ * The same example for every model: one ordinary reply. Its numbers are written as every number of the back office is — digits alone,
+ * no grouping (「2000」, as the prices and the service's own receipts write theirs).
+ */
 export const ORDINARY_REPLY = { input: 2000, output: 500 };
-export const replyCostLine = (before, after) => `一条普通回复（输入 2 000 token、输出 500 token）：${before} 点 → ${after} 点`;
+export const replyCostLine = (before, after) => `一条普通回复（输入 ${ORDINARY_REPLY.input} token、输出 ${ORDINARY_REPLY.output} token）：${before} 点 → ${after} 点`;
 
 /**
  * After a setup link, which address to sign in with: the one the service's answer names (`signInAs`), or — from a service that does not

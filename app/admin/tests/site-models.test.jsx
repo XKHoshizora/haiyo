@@ -56,6 +56,21 @@ describe("站点模型: the list", () => {
     expect(server.to("GET", "/api/admin/site-models")).toHaveLength(1);
   });
 
+  it("at a phone's width: each model a card — its lines, then 编辑 (and 恢复 where the back office changed it) at the bottom — and 编辑 opens its dialog", async () => {
+    window.innerWidth = 390;
+    renderApp(modelsServer(), "/site-models");
+    await waitFor(() => expect(document.querySelector('.ant-card[data-row-key="vendor/deep"]')).toBeTruthy());
+    expect(document.querySelector(".ant-table")).toBeNull();
+    const card = (id) => document.querySelector(`.ant-card[data-row-key="${id}"]`);
+    const lines = (c) => [...c.querySelectorAll(".ant-descriptions-item")].map((i) => `${i.querySelector(".ant-descriptions-item-label").textContent}：${i.querySelector(".ant-descriptions-item-content").textContent}`);
+    expect(lines(card("vendor/fast"))).toEqual(["模型：Fastvendor/fast", "免费/付费：免费", "价格（每百万 token）：输入 1 点 · 输出 2 点", "上架/下架：上架", "来源：部署配置"]);
+    const footer = (id) => within(card(id).querySelector(".ant-card-actions")).getAllByRole("button").map((b) => b.textContent);
+    expect(footer("vendor/fast")).toEqual(["编辑"]);
+    expect(footer("vendor/deep")).toEqual(["编辑", "恢复"]);
+    fireEvent.click(within(card("vendor/deep")).getByRole("button", { name: "编辑" }));
+    expect(within(await screen.findByRole("dialog")).getByText("编辑模型：深度")).toBeTruthy();
+  });
+
   it("a role without site.models is not offered 站点模型, and the list is never read", async () => {
     const server = modelsServer({}, { permissions: ALL_PERMISSIONS.filter((p) => p !== "site.models") });
     renderApp(server, "/site-models");
@@ -65,7 +80,7 @@ describe("站点模型: the list", () => {
     expect(server.to("GET", "/api/admin/site-models")).toHaveLength(0);
   });
 
-  it("the sums: one ordinary reply is 2 000 tokens in and 500 out; only changed fields count; a raised price of a paid model, and only that, owes", () => {
+  it("the sums: one ordinary reply is 2000 tokens in and 500 out; only changed fields count; a raised price of a paid model, and only that, owes", () => {
     expect(replyCost(values("x", "free", 1, 2))).toBe("0.003");
     expect(replyCost(values("x", "paid", 3000, 15000))).toBe("13.5");
     expect(formValues({ label: "  A ", tier: "paid", inputMicroPerToken: " 4 ", outputMicroPerToken: "0", shelf: "on" })).toEqual(values("A", "paid", 4, 0));
@@ -113,7 +128,7 @@ describe("编辑", () => {
     const changes = within(dialog).getByTestId("changes");
     expect([...changes.children].map((d) => d.textContent)).toEqual([
       "输出价格（每百万 token）：6 点 → 12 点",
-      "一条普通回复（输入 2 000 token、输出 500 token）：0.063 点 → 0.066 点",
+      "一条普通回复（输入 2000 token、输出 500 token）：0.063 点 → 0.066 点",
       "余额不够的人会在回复后欠点数",
     ]);
     prove();
@@ -145,7 +160,7 @@ describe("编辑", () => {
       "名称：Fast → 快速",
       "输入价格（每百万 token）：1 点 → 5 点",
       "上架/下架：上架 → 下架",
-      "一条普通回复（输入 2 000 token、输出 500 token）：0.003 点 → 0.011 点",
+      "一条普通回复（输入 2000 token、输出 500 token）：0.003 点 → 0.011 点",
     ]);
     prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
@@ -224,7 +239,7 @@ describe("恢复", () => {
       "名称：深度 → Deep",
       "输入价格（每百万 token）：30 点 → 3 点",
       "上架/下架：下架 → 上架",
-      "一条普通回复（输入 2 000 token、输出 500 token）：0.063 点 → 0.009 点",
+      "一条普通回复（输入 2000 token、输出 500 token）：0.063 点 → 0.009 点",
     ]);
     prove();
     fireEvent.click(within(dialog).getByRole("button", { name: "恢复" }));

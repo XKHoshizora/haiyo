@@ -200,6 +200,27 @@ describe("外部服务: one row per use", () => {
     await test.release(tested({ input: { slot: "u-image" }, operationId: "x" }, "works"));
   });
 
+  it("at a phone's width: each use a card — its lines, then its buttons at the bottom — acting on that use: 测试's outcome in its card, 填写 its dialog", async () => {
+    window.innerWidth = 390;
+    renderApp(servicesServer({ "POST /api/admin/commands/secret.test": ({ body }) => tested(body, "works") }), "/services");
+    const card = async (slot) => {
+      await waitFor(() => expect(document.querySelector(`.ant-card[data-row-key="${slot}"]`)).toBeTruthy());
+      return document.querySelector(`.ant-card[data-row-key="${slot}"]`);
+    };
+    const chat = await card("u-chat");
+    expect(document.querySelector(".ant-table")).toBeNull();
+    expect([...document.querySelectorAll(".ant-card[data-row-key]")].map((c) => c.getAttribute("data-row-key"))).toEqual(ORDER);
+    const labels = (c) => [...c.querySelectorAll(".ant-descriptions-item-label")].map((l) => l.textContent);
+    // Nothing tested yet: no 测试结果 line.
+    expect(labels(chat)).toEqual(["用途", "密钥", "上次更换"]);
+    expect(within(chat.querySelector(".ant-card-actions")).getAllByRole("button").map((b) => b.textContent)).toEqual(["更换", "测试"]);
+    fireEvent.click(testButton(chat));
+    await waitFor(() => expect(labels(chat)).toEqual(["用途", "密钥", "上次更换", "测试结果"]));
+    expect(chat.textContent).toContain("能正常调用");
+    fireEvent.click(within((await card("u-edit")).querySelector(".ant-card-actions")).getByRole("button", { name: "填写" }));
+    expect(within(await screen.findByRole("dialog")).getByText("填写密钥：照图改图")).toBeTruthy();
+  });
+
   it("a role without site.secrets is not offered 外部服务, and the list is never read", async () => {
     const server = servicesServer({}, { permissions: ALL_PERMISSIONS.filter((p) => p !== "site.secrets") });
     renderApp(server, "/services");
@@ -428,7 +449,7 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
   const P8_BODY = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawSYNTHETICKEYSYNTHETICKEYSYNTHETICKEY01";
   const P8 = `-----BEGIN PRIVATE KEY-----\n${P8_BODY}\n-----END PRIVATE KEY-----\n`;
   const KEY_ID = "NEWKEY0001";
-  const ROTATION = "手机推送（iOS 通知）：在苹果后台新建密钥 → 这里更换 → 等上面出现送达成功 → 再去苹果后台吊销旧的";
+  const ROTATION = "手机推送（iOS 通知）：在苹果后台新建密钥 → 在这里填入新的 → 等上面出现送达成功 → 再去苹果后台吊销旧的";
   const minutesAgo = (n) => new Date(Date.now() - n * 60_000 - 5_000).toISOString();
   const PUSH = row("p1", "push", 1, "table", [], {
     last4: "EY01",
@@ -487,6 +508,10 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
     expect(within(dialog).getByText("更换密钥：手机推送（iOS 通知）")).toBeTruthy();
     expect(within(dialog).getByLabelText("密钥编号（Key ID）").getAttribute("autocomplete")).toBe("off");
     expect(within(dialog).getByLabelText("密钥文件（.p8）").tagName).toBe("TEXTAREA");
+    // One line under each field: where to find it.
+    const hintUnder = (label) => within(dialog).getByLabelText(label).closest(".ant-form-item").querySelector(".ant-form-item-extra").textContent;
+    expect(hintUnder("密钥编号（Key ID）")).toBe("苹果开发者后台 → Keys 里这把密钥的 Key ID，10 位字母和数字");
+    expect(hintUnder("密钥文件（.p8）")).toBe("创建密钥时下载的 .p8 文件，只能下载一次");
     type("密钥编号（Key ID）", ` ${KEY_ID} `);
     type("密钥文件（.p8）", P8);
     prove();
@@ -508,7 +533,10 @@ describe("手机推送: the key and its id, one value (revision 5)", () => {
     const setItem = vi.spyOn(Storage.prototype, "setItem");
     const server = servicesServer({ "POST /api/admin/commands/secret.set": ({ body }) => pushReceipt(body) }, { secrets: [{ ...PUSH, source: "none", last4: null, apple: [] }] });
     renderApp(server, "/services");
-    fireEvent.click(within(await rowOf("p1")).getByRole("button", { name: "填写" }));
+    // With no key yet the row's button reads 填写, and the rotation line is still true of it.
+    const push = await rowOf("p1");
+    expect(screen.getByText(ROTATION)).toBeTruthy();
+    fireEvent.click(within(push).getByRole("button", { name: "填写" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText("填写密钥：手机推送（iOS 通知）")).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "选择 .p8 文件" })).toBeTruthy();

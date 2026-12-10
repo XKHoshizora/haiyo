@@ -92,6 +92,41 @@ describe("找人", () => {
     expect(await screen.findByText("没有找到这个人（Agent 不在这里找）")).toBeTruthy();
   });
 
+  it("at a phone's width: the person found is a card with 打开 at its bottom; on their page each ledger entry is a card, 撤销这笔 at its bottom where it may be reversed", async () => {
+    window.innerWidth = 390;
+    const server = peopleServer({ "POST /api/admin/commands/account.reverse": ({ body }) => receipt(body, "account.reverse", { message: "已撤销" }) });
+    renderApp(server, "/people");
+    await lookFor("mika@example.test");
+    await waitFor(() => expect(document.querySelector(`.ant-card[data-row-key="${MIKA}"]`)).toBeTruthy());
+    expect(document.querySelector(".ant-table")).toBeNull();
+    const found = document.querySelector(`.ant-card[data-row-key="${MIKA}"]`);
+    expect([...found.querySelectorAll(".ant-descriptions-item-label")].map((l) => l.textContent)).toEqual(["用户名", "ID"]);
+    fireEvent.click(within(found.querySelector(".ant-card-actions")).getByRole("button", { name: "打开" }));
+    expect(await screen.findByText("512 点（可动用 498 点，14 点被正在进行的回复占用）")).toBeTruthy();
+
+    await waitFor(() => expect(document.querySelector('.ant-card[data-row-key="901"]')).toBeTruthy());
+    expect(document.querySelector(".ant-table")).toBeNull();
+    const grant = document.querySelector('.ant-card[data-row-key="901"]');
+    const usage = document.querySelector('.ant-card[data-row-key="900"]');
+    // An entry's empty fields (no case, no operator) are left out of its card.
+    expect([...grant.querySelectorAll(".ant-descriptions-item-label")].map((l) => l.textContent)).toEqual(["时间", "点数", "类型", "原因", "工单号", "操作人"]);
+    expect([...usage.querySelectorAll(".ant-descriptions-item-label")].map((l) => l.textContent)).toEqual(["时间", "点数", "类型"]);
+    expect(usage.querySelector(".ant-card-actions")).toBeNull();
+    fireEvent.click(within(grant.querySelector(".ant-card-actions")).getByRole("button", { name: "撤销这笔" }));
+    expect(within(await screen.findByRole("dialog")).getByText(/\+500 点 · 发放 · 试用补充 · R-1205-3 · 星空/)).toBeTruthy();
+  });
+
+  it("the link offer: on another person's page while the operator may grant; not on the operator's own linked account", async () => {
+    const OFFER = "这是我自己的账号？关联为我的个人账号";
+    const { unmount } = renderApp(peopleServer(), `/people/${MIKA}`);
+    expect(await screen.findByRole("button", { name: OFFER })).toBeTruthy();
+    unmount();
+    renderApp(peopleServer({ [`GET /api/admin/people/${MIKA}`]: () => ({ json: { ...SUMMARY, ownAccount: true } }) }), `/people/${MIKA}`);
+    expect(await screen.findByText("我的个人账号")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: OFFER })).toBeNull();
+    expect(screen.queryByRole("button", { name: "发放点数" })).toBeNull();
+  });
+
   it("without audit.read there is no 操作记录 tab, and nothing is asked of it", async () => {
     const server = peopleServer({}, ALL_PERMISSIONS.filter((p) => p !== "audit.read"));
     await openMika(server);

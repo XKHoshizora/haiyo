@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { Button, Form, Input, Radio, Result, Space, Spin, Table, Tag, Typography } from "antd";
+import { Button, Form, Input, Radio, Result, Space, Spin, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useApi } from "../kit/api.js";
 import { CommandDialog } from "../kit/CommandDialog.jsx";
+import { DataTable } from "../kit/DataTable.jsx";
 import {
   DEBT_LINE,
   MODEL_SOURCES,
@@ -28,7 +29,7 @@ import { formatPoints } from "../kit/points.js";
  *
  * 编辑 (`siteModel.set`) sends only the fields that change, with the entry as the page opened it (`expected`): if someone changed it since,
  * the service refuses with 「别人刚改过，请重新打开」 and the list is read again when the dialog closes. The dialog shows each changed field
- * old → new, what one ordinary reply (2 000 tokens in, 500 out) costs before and after, and under a raised price of a paid model that
+ * old → new, what one ordinary reply (2000 tokens in, 500 out) costs before and after, and under a raised price of a paid model that
  * people whose balance runs short owe the rest after their reply. 恢复 (`siteModel.clear`) puts the deployment's values back from now on.
  * Both are money commands: a fresh password + code. The owner's alone (`site.models`).
  */
@@ -200,7 +201,7 @@ export function SiteModelsScreen() {
         <Typography.Title level={4} style={{ margin: 0 }}>站点模型</Typography.Title>
       </Space>
       <Typography.Paragraph type="secondary">{SITE_MODELS_LINE}</Typography.Paragraph>
-      <Table rowKey="id" columns={columns} dataSource={list.data.models} pagination={false} scroll={{ x: "max-content" }} locale={{ emptyText: "本站的部署配置里还没有模型" }} />
+      <DataTable rowKey="id" columns={columns} dataSource={list.data.models} pagination={false} locale={{ emptyText: "本站的部署配置里还没有模型" }} />
 
       {dialog?.kind === "edit" ? <EditDialog row={dialog.row} onReceipt={reread} onClose={close} /> : null}
       {dialog?.kind === "restore" ? <RestoreDialog row={dialog.row} onReceipt={reread} onClose={close} /> : null}

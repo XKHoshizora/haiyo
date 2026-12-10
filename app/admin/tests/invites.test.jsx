@@ -42,6 +42,23 @@ describe("邀请码", () => {
     await waitFor(() => expect(within(screen.getByText("3fa9c2e1").closest("tr")).getByText("已作废")).toBeTruthy());
   });
 
+  it("at a phone's width the invite is a card — 编号, 可用次数, 有效期至, 状态, then 作废 at the bottom — and 作废 opens its dialog", async () => {
+    window.innerWidth = 390;
+    const server = fakeServer({ ...signedInRoutes(), "POST /api/admin/commands/invite.create": ({ body }) => created(body) });
+    renderApp(server, "/invites");
+    fireEvent.click(await screen.findByRole("button", { name: "生成邀请码" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "生成邀请码" }));
+    expect(await screen.findByTestId("invite-code")).toBeTruthy();
+    click("完成");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.querySelector(".ant-table")).toBeNull();
+    const card = document.querySelector('.ant-card[data-row-key="3fa9c2e1"]');
+    expect([...card.querySelectorAll(".ant-descriptions-item-label")].map((l) => l.textContent)).toEqual(["编号", "可用次数", "有效期至", "状态"]);
+    fireEvent.click(within(card.querySelector(".ant-card-actions")).getByRole("button", { name: "作废" }));
+    expect(await screen.findByText("作废后这个码不能再用于注册，已注册的账号不受影响。")).toBeTruthy();
+    expect(screen.getByLabelText("编号").value).toBe("3fa9c2e1");
+  });
+
   it("按编号作废: a refusal (two codes share the prefix) shows the plain line and changes nothing", async () => {
     const server = fakeServer({ ...signedInRoutes(), "POST /api/admin/commands/invite.revoke": () => ({ status: 409, json: { error: "ambiguous" } }) });
     renderApp(server, "/invites");

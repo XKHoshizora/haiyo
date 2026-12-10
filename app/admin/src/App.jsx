@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Button, Drawer, Grid, Layout, Menu, Result, Space, Spin, Typography } from "antd";
+import { Button, Drawer, Layout, Menu, Result, Space, Spin, Typography } from "antd";
 import { useQueryClient } from "@tanstack/react-query";
 import { createApi, useApi } from "./kit/api.js";
+import { useNarrow } from "./kit/narrow.js";
 import { AdminProviders, makeQueryClient } from "./kit/providers.jsx";
 import { navigate, personIdOf, takeLinkToken, usePath } from "./kit/router.js";
 import { SessionContext, signOut, signedOutLocally, useOperatorSession, useSession } from "./kit/session.js";
@@ -67,9 +68,9 @@ function SignedIn({ path, linkToken }) {
   const personId = personIdOf(path);
   const selected = personId ? "/people" : path;
 
-  // A phone's width (below antd's `md`): the menu opens as a drawer from a 「菜单」 button, so it never sits beside the page or over its
+  // A phone's width (kit/narrow.js): the menu opens as a drawer from a 「菜单」 button, so it never sits beside the page or over its
   // title; from `md` up it is the side column.
-  const narrow = Grid.useBreakpoint().md !== true;
+  const narrow = useNarrow();
   const [menuOpen, setMenuOpen] = useState(false);
 
   let screen;

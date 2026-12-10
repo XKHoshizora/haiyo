@@ -46,6 +46,8 @@ describe("sign-in", () => {
     type("密码", "owner-password-0001");
     click("下一步");
     expect(await screen.findByLabelText("验证码")).toBeTruthy();
+    // Nothing is shown above it: the code is the one the authenticator app shows.
+    expect(screen.getByText("输入验证器 App 里显示的 6 位数字。")).toBeTruthy();
     type("验证码", "123456");
     click("登录");
     expect(await screen.findByRole("menuitem", { name: "邀请码" })).toBeTruthy();
