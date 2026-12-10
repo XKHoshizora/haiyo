@@ -69,6 +69,13 @@ export function refusalMessage(code: string, v: Readonly<Record<string, string>>
     // 外部服务 (docs/design/2026-12-09-admin-external-services.md), in the same voice.
     case "secret_slot_refused":
       return "本站的配置里没有这一项外部服务，不能在这里保存或测试它的密钥";
+    // Push's pair (revision 5 §2): which of the two is wrong; nothing was saved.
+    case "push_pair_refused":
+      return v.wrong === "key_id"
+        ? "密钥编号不对：应为 10 位大写字母或数字（苹果后台这把密钥的 Key ID）。没有保存。"
+        : v.wrong === "p8"
+          ? "密钥文件不对：应为从苹果后台下载的 .p8 文件的全部内容。没有保存。"
+          : "密钥编号和密钥文件都不对：编号应为 10 位大写字母或数字，文件应为从苹果后台下载的 .p8 文件的全部内容。没有保存。";
     default:
       return undefined;
   }

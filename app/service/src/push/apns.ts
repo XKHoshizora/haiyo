@@ -1,5 +1,6 @@
 import { createPrivateKey, sign, type KeyObject } from "node:crypto";
 import http2 from "node:http2";
+import type { ApnsCredential } from "./credential.ts";
 import type { PushEnv } from "./devices.ts";
 
 /**
@@ -49,7 +50,7 @@ export const TOKEN_MIN_AGE_MS = 20 * 60_000;
  * | 403    | Forbidden                    | auth                         | the token      | unknown: no cause documented, so the token alone |
  * | 403    | InvalidProviderToken         | auth                         | the host       | a picked host: own |
  * | 403    | MissingProviderToken         | auth                         | the host       | no: always sent |
- * | 403    | UnrelatedKeyIdInToken        | retried, new connection      | nothing        | no: one key per process |
+ * | 403    | UnrelatedKeyIdInToken        | retried, new connection      | nothing        | no: one key per connection |
  * | 403    | BadEnvironmentKeyIdInToken   | key_env                      | the host       | a picked host: own (sandbox for a production-only key) |
  * | 404    | BadPath                      | rejected                     | nothing        | no: the path is built from a checked token |
  * | 405    | MethodNotAllowed             | rejected                     | nothing        | no: always POST |
@@ -65,6 +66,14 @@ export const TOKEN_MIN_AGE_MS = 20 * 60_000;
  * table is taken by its status: 410 gone, 403 auth (the token: nothing proves more), 429 retried, 5xx retried, any other
  * rejected. A host is paused only for a reason whose cause is the configuration alone (the key, the Team ID, the topic):
  * a refusal Apple gives no cause for could be the token's, and then a person's chosen token would pause everyone there.
+ *
+ * ONE CREDENTIAL AT A TIME, NUMBERED (docs/design/2026-12-09-admin-external-services.md, revision 5 §3): the signing key and its id
+ * are read at each send (`ApnsOptions.credential`: the back office's pair, else the deployment's) and compared, by id and key text,
+ * with the pair held — before the pause check and before the held token is reused. When the pair in effect changes (a 更换, a 清除),
+ * its number goes up: the token is dropped, both hosts' connections are retired (their streams finish; new sends open new
+ * connections), the hosts' pauses are cleared, and what Apple last said is forgotten. Every request carries its number; a refusal
+ * that comes back for an older number changes nothing (that push is tried once more, at once, with the pair in effect). An identical
+ * pair read again changes nothing.
  */
 /** How long a host's (or a token's) pushes pause after a refusal of the configuration (THE RULE OF A PAUSE, above). */
 export const CONFIGURATION_PAUSE_MS = 15 * 60_000;
@@ -81,9 +90,10 @@ const MAX_ANSWER_BYTES = 4096;
  * Why a push was not delivered (the counters' classes: README "Push notifications"). The configuration's refusals — `auth`
  * (403: the key, its id, the Team ID), `key_env` (a key that does not cover this host's environment), `topic` (the bundle
  * id, or a token of another app), `token_rate` (`TooManyProviderTokenUpdates`) — start a pause of the host or the token
- * (THE RULE OF A PAUSE), during which a push there is `paused` without being sent.
+ * (THE RULE OF A PAUSE), during which a push there is `paused` without being sent. `no_key`: there is no pair to sign with at
+ * the moment of the send (neither the back office's nor the deployment's) — nothing was sent.
  */
-export type ApnsFailure = "throttled" | "server" | "network" | "timeout" | "auth" | "key_env" | "topic" | "token_rate" | "rejected" | "overloaded" | "closed" | "paused";
+export type ApnsFailure = "throttled" | "server" | "network" | "timeout" | "auth" | "key_env" | "topic" | "token_rate" | "rejected" | "overloaded" | "closed" | "paused" | "no_key";
 
 /** The failures that are the configuration's, not a phone's: each is said once per host to the operator (src/push/notify.ts). */
 export const CONFIGURATION_FAILURES: ReadonlySet<ApnsFailure> = new Set(["auth", "key_env", "topic", "token_rate"]);
@@ -166,9 +176,24 @@ export interface ApnsNotification {
   payload: string | (() => Promise<string>);
 }
 
+/**
+ * What Apple last said of the pair in effect on one environment (revision 5 §5): a push delivered with it (`delivered`), or the key
+ * or its id refused there (`refused`: 403 `InvalidProviderToken` and the token's other refusals of a host, a key that does not cover
+ * that environment), with when — or null: nothing yet since the pair took effect. Nothing else Apple says changes it.
+ */
+export type ApnsLastAnswer = { answer: "delivered" | "refused"; at: string } | null;
+export type ApnsAnswers = Readonly<Record<PushEnv, ApnsLastAnswer>>;
+
 export interface ApnsClient {
   /** Never throws: the outcome after at most `retryDelaysMs.length` retries. */
   send(n: ApnsNotification): Promise<ApnsOutcome>;
+  /**
+   * Whether there is a pair to sign with now (and the client is not closed): without one nothing is read or sent for a push, as when
+   * push is not configured (src/push/notify.ts). Absent (a test's stand-in): yes.
+   */
+  hasKey?(): boolean;
+  /** What Apple last said of the pair in effect, per environment (`ApnsLastAnswer`; the pair read first, as a send does). In memory. */
+  lastAnswers?(): ApnsAnswers;
   /**
    * Ends every connection it opened — also one already closing gracefully (after a timeout or a 503) — gracefully, and
    * destroys what is still open after `graceMs` (default `CLOSE_GRACE_MS`); resolves by then at the latest. A push waiting
@@ -182,11 +207,17 @@ export const CLOSE_GRACE_MS = 2_000;
 
 export interface ApnsOptions {
   teamId: string;
-  keyId: string;
-  /** The `.p8` key's PEM (a P-256 private key; `loadConfig` checked it). */
-  keyPem: string;
   /** `apns-topic`: the app's bundle id. */
   topic: string;
+  /**
+   * The pair to sign with, read at each send (ONE CREDENTIAL AT A TIME, above): the app's reads slot `push` (src/site-keys.ts: the
+   * back office's pair, else the deployment's); null — none: nothing is sent (`no_key`). Without it, the fixed `keyId` and `keyPem`
+   * (a test's, a script's).
+   */
+  credential?: () => ApnsCredential | null;
+  keyId?: string;
+  /** The `.p8` key's PEM (a P-256 private key; `loadConfig` checked it). */
+  keyPem?: string;
   /** Tests only (no variable sets it): a local server instead of Apple's (`APNS_ORIGINS`). */
   origins?: Readonly<Record<PushEnv, string>>;
   /**
@@ -209,10 +240,26 @@ type Attempt = { status: number; reason: string | null } | { error: "network" | 
 
 const b64url = (data: string | Buffer): string => Buffer.from(data).toString("base64url");
 
+/** A provider token: an ES256 JWT naming the key by its id (`kid`), issued by the team (`iss`) at `at`. */
+function signedToken(teamId: string, keyId: string, key: KeyObject, at: number): string {
+  const head = b64url(JSON.stringify({ alg: "ES256", kid: keyId }));
+  const claims = b64url(JSON.stringify({ iss: teamId, iat: Math.floor(at / 1000) }));
+  const signature = sign("sha256", Buffer.from(`${head}.${claims}`), { key, dsaEncoding: "ieee-p1363" });
+  return `${head}.${claims}.${b64url(signature)}`;
+}
+
+/** The pair a client signs with, as held: its number, its id and key text (what is compared), and the key parsed once. */
+interface Held {
+  number: number;
+  keyId: string;
+  keyText: string;
+  key: KeyObject;
+}
+
 /**
  * The APNs sender: token-based (an ES256 JWT signed with `node:crypto`), over `node:http2`, one connection per APNs host kept
- * for as long as it lasts. It reads nothing and writes nothing of the database and logs nothing: the caller
- * (src/push/notify.ts) deletes a `gone` device and counts the outcomes.
+ * for as long as it lasts — and for as long as the pair it signs with (ONE CREDENTIAL AT A TIME, above). It reads nothing and
+ * writes nothing of the database and logs nothing: the caller (src/push/notify.ts) deletes a `gone` device and counts the outcomes.
  */
 export function createApnsClient(options: ApnsOptions): ApnsClient {
   const origins = options.origins ?? APNS_ORIGINS;
@@ -221,10 +268,17 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
   const now = options.now ?? Date.now;
   const maxInFlight = options.maxInFlight ?? 32;
   const maxQueued = options.maxQueued ?? 5_000;
-  const key: KeyObject = createPrivateKey(options.keyPem);
+  const fixed: ApnsCredential | null = options.keyId !== undefined && options.keyPem !== undefined ? { keyId: options.keyId, keyPem: options.keyPem } : null;
+  const readPair = options.credential ?? (() => fixed);
 
   let closed = false;
-  let current: { jwt: string; issuedAt: number } | null = null;
+  /** The pair in effect as last read, and the number the next change takes (0: none ever held). */
+  let held: Held | null = null;
+  let number = 0;
+  /** The token in use: made with the pair of `number`. */
+  let current: { jwt: string; issuedAt: number; number: number } | null = null;
+  /** What Apple last said of the pair in effect, per host (`ApnsLastAnswer`). */
+  const answers: Record<PushEnv, ApnsLastAnswer> = { production: null, sandbox: null };
   const sessions = new Map<PushEnv, http2.ClientHttp2Session>();
   /** Every connection opened and not yet closed — the current ones and those closing gracefully — for `close`. */
   const live = new Set<http2.ClientHttp2Session>();
@@ -259,15 +313,62 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
     if (pausedTokens.size > MAX_PAUSED_TOKENS) pausedTokens.delete(pausedTokens.keys().next().value!);
   }
 
-  /** The provider token: kept for `TOKEN_LIFETIME_MS`, or made anew now (`fresh`) when it is at least `TOKEN_MIN_AGE_MS` old. */
-  function providerToken(fresh = false): string {
+  /**
+   * The pair in effect from now on is `next` (null: none): its number goes up, the token is dropped, both hosts' connections are
+   * retired — closed gracefully: what is on them finishes, nothing new goes on them, the next send opens another —, the hosts' pauses
+   * are cleared, and what Apple said of the pair before is forgotten.
+   */
+  function changeTo(next: Omit<Held, "number"> | null): void {
+    number += 1;
+    held = next === null ? null : { ...next, number };
+    current = null;
+    for (const s of sessions.values()) if (!s.closed && !s.destroyed) s.close();
+    sessions.clear();
+    hostPausedUntil.sandbox = 0;
+    hostPausedUntil.production = 0;
+    answers.sandbox = null;
+    answers.production = null;
+  }
+
+  /**
+   * The pair in effect now (null: none to sign with): read (`readPair`) and compared with the one held by id and key text — the same
+   * pair is the one held, whatever it was read from; another is parsed once and takes the next number (`changeTo`). A pair whose key
+   * cannot be parsed is none.
+   */
+  function inEffect(): Held | null {
+    let pair: ApnsCredential | null;
+    try {
+      pair = readPair();
+    } catch {
+      pair = null;
+    }
+    if (pair !== null && held !== null && pair.keyId === held.keyId && pair.keyPem === held.keyText) return held;
+    let next: Omit<Held, "number"> | null = null;
+    if (pair !== null) {
+      try {
+        next = { keyId: pair.keyId, keyText: pair.keyPem, key: createPrivateKey(pair.keyPem) };
+      } catch {
+        next = null;
+      }
+    }
+    if (next !== null || held !== null) changeTo(next);
+    return held;
+  }
+
+  /** What Apple said of the pair `cred` on `env`, kept only while that pair is still the one in effect (an older one's says nothing now). */
+  function answered(cred: Held, env: PushEnv, answer: "delivered" | "refused"): void {
+    if (inEffect()?.number === cred.number) answers[env] = { answer, at: new Date(now()).toISOString() };
+  }
+
+  /**
+   * The provider token of `cred` (the pair in effect: read just before, with nothing awaited since): kept for `TOKEN_LIFETIME_MS`, or
+   * made anew now (`fresh`) when it is at least `TOKEN_MIN_AGE_MS` old — and always made anew for a pair that is not the token's.
+   */
+  function providerToken(cred: Held, fresh = false): string {
     const at = now();
-    const age = current === null ? Infinity : at - current.issuedAt;
-    if (current === null || age >= TOKEN_LIFETIME_MS || (fresh && age >= TOKEN_MIN_AGE_MS)) {
-      const head = b64url(JSON.stringify({ alg: "ES256", kid: options.keyId }));
-      const claims = b64url(JSON.stringify({ iss: options.teamId, iat: Math.floor(at / 1000) }));
-      const signature = sign("sha256", Buffer.from(`${head}.${claims}`), { key, dsaEncoding: "ieee-p1363" });
-      current = { jwt: `${head}.${claims}.${b64url(signature)}`, issuedAt: at };
+    const age = current === null || current.number !== cred.number ? Infinity : at - current.issuedAt;
+    if (current === null || current.number !== cred.number || age >= TOKEN_LIFETIME_MS || (fresh && age >= TOKEN_MIN_AGE_MS)) {
+      current = { jwt: signedToken(options.teamId, cred.keyId, cred.key, at), issuedAt: at, number: cred.number };
     }
     return current.jwt;
   }
@@ -380,9 +481,14 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
     else inFlight--;
   }
 
-  /** A refusal of the configuration: the host's (or the token's) pushes paused for `CONFIGURATION_PAUSE_MS`; nothing gone. */
-  function refused(n: ApnsNotification, why: Refusal, scope: "host" | "token"): ApnsOutcome {
+  /**
+   * A refusal of the configuration by the pair `cred`: the host's (or the token's) pushes paused for `CONFIGURATION_PAUSE_MS`, and a
+   * refusal of the key on a host is what Apple last said there (`answers`); nothing gone. The caller checked that `cred` is still the
+   * pair in effect.
+   */
+  function refused(n: ApnsNotification, cred: Held, why: Refusal, scope: "host" | "token"): ApnsOutcome {
     holdBack(n, scope);
+    if (scope === "host" && (why === "auth" || why === "key_env")) answered(cred, n.env, "refused");
     return { outcome: "failed", why };
   }
 
@@ -392,8 +498,11 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
    */
   async function deliver(n: ApnsNotification, waitOutside: (ms: number) => Promise<"ok" | "closed" | "overloaded">): Promise<ApnsOutcome> {
     let renewed = false;
+    let restaled = false;
     for (let tries = 0; ; tries++) {
       if (closed) return { outcome: "failed", why: "closed" };
+      // The pair first: a change clears the pauses it is the cause of.
+      if (inEffect() === null) return { outcome: "failed", why: "no_key" };
       if (paused(n)) return { outcome: "failed", why: "paused" };
       // What it says, made now: the place is held, and this attempt goes next.
       let payload: string;
@@ -403,8 +512,11 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
         return { outcome: "failed", why: "rejected" };
       }
       if (closed) return { outcome: "failed", why: "closed" };
+      // Read again (the payload may have been a while): the pair this attempt is signed with, and its number.
+      const cred = inEffect();
+      if (cred === null) return { outcome: "failed", why: "no_key" };
       let session: http2.ClientHttp2Session | null = null;
-      const jwt = providerToken();
+      const jwt = providerToken(cred);
       let a: Attempt;
       try {
         session = connection(n.env);
@@ -420,27 +532,39 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
         // one takes no new pushes (what is on it may still finish) and the retry opens another.
         if (a.error === "timeout") session?.close();
       } else if (a.status === 200) {
+        answered(cred, n.env, "delivered");
         return { outcome: "sent" };
       } else {
-        const verdict = verdictOf(a.status, a.reason);
+        let verdict = verdictOf(a.status, a.reason);
+        // A refusal for a pair no longer in effect (更换 or 清除 while it was out) says nothing of the one in effect: it pauses
+        // nothing and is not what Apple last said. That push goes once more, at once, with the pair in effect now; a second such
+        // refusal of the same push is retried as a broken connection is.
+        if ((verdict.kind === "refused" || verdict.kind === "renew") && inEffect()?.number !== cred.number) {
+          if (!restaled) {
+            restaled = true;
+            tries--;
+            continue;
+          }
+          verdict = retry("network");
+        }
         switch (verdict.kind) {
           case "gone":
             return { outcome: "gone" };
           case "rejected":
             return { outcome: "failed", why: "rejected" };
           case "refused":
-            return refused(n, verdict.why, verdict.scope);
+            return refused(n, cred, verdict.why, verdict.scope);
           case "renew":
             // Once: with the token another push has renewed since this attempt's, or with one made anew now if this one is
             // old enough; else the configuration's (a clock that is off), on this host.
             if (!renewed) {
               renewed = true;
-              if (current?.jwt !== jwt || providerToken(true) !== jwt) {
+              if (current?.jwt !== jwt || providerToken(cred, true) !== jwt) {
                 tries--;
                 continue;
               }
             }
-            return refused(n, "auth", "host");
+            return refused(n, cred, "auth", "host");
           case "retry":
             again = verdict.why;
             // A server going away (503), an idle timeout, an unrelated key on this connection: the retry takes a new one.
@@ -458,6 +582,8 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
   return {
     async send(n) {
       if (closed) return { outcome: "failed", why: "closed" };
+      // The pair in effect before the pause check (a pause of the pair before it is cleared by the change).
+      if (inEffect() === null) return { outcome: "failed", why: "no_key" };
       if (paused(n)) return { outcome: "failed", why: "paused" };
       if (!(await slot())) return { outcome: "failed", why: "overloaded" };
       let holding = true;
@@ -474,6 +600,11 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
       } finally {
         if (holding) release();
       }
+    },
+    hasKey: () => !closed && inEffect() !== null,
+    lastAnswers() {
+      if (!closed) inEffect();
+      return { production: answers.production, sandbox: answers.sandbox };
     },
     async close(graceMs = CLOSE_GRACE_MS) {
       closed = true;
@@ -510,4 +641,67 @@ export function createApnsClient(options: ApnsOptions): ApnsClient {
       live.clear();
     },
   };
+}
+
+/** The device token `apnsKeyTest` addresses: 32 zero bytes, which no phone is given. */
+const NO_DEVICE = "0".repeat(64);
+/** What `apnsKeyTest` sends: a background push with nothing in it, kept by nobody (`apns-expiration: 0`). */
+const TEST_PAYLOAD = JSON.stringify({ aps: { "content-available": 1 } });
+
+/**
+ * 测试 of push's pair (revision 5 §5): a token signed with it and ONE request to each host (`origins`, default Apple's) for a device
+ * token that cannot exist. A 403 — `InvalidProviderToken`, `ExpiredProviderToken`, or the token's other refusals — on either host is
+ * `refused`; no answer from a host (within `timeoutMs`) is `unreachable`; anything else on both is `not_refused`: Apple did not refuse
+ * this key — never "works" (a 400 for the device does not prove the key may send to this app; a push delivered with it does, and
+ * the row says so: `ApnsClient.lastAnswers`). A key that cannot be parsed is `refused`. Nothing is kept; nothing is logged.
+ */
+export async function apnsKeyTest(o: { teamId: string; topic: string; keyId: string; keyPem: string; origins?: Readonly<Record<PushEnv, string>>; timeoutMs?: number; now?: () => number }): Promise<"refused" | "unreachable" | "not_refused"> {
+  let key: KeyObject;
+  try {
+    key = createPrivateKey(o.keyPem);
+  } catch {
+    return "refused";
+  }
+  const jwt = signedToken(o.teamId, o.keyId, key, (o.now ?? Date.now)());
+  const origins = o.origins ?? APNS_ORIGINS;
+  const timeoutMs = o.timeoutMs ?? 10_000;
+  const ask = (origin: string): Promise<"refused" | "unreachable" | "not_refused"> =>
+    new Promise((resolve) => {
+      let session: http2.ClientHttp2Session | null = null;
+      let settled = false;
+      const done = (r: "refused" | "unreachable" | "not_refused") => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        session?.destroy();
+        resolve(r);
+      };
+      const timer = setTimeout(() => done("unreachable"), timeoutMs);
+      timer.unref();
+      try {
+        session = http2.connect(origin);
+        session.on("error", () => done("unreachable"));
+        const stream = session.request({
+          ":method": "POST",
+          ":path": `/3/device/${NO_DEVICE}`,
+          authorization: `bearer ${jwt}`,
+          "apns-topic": o.topic,
+          "apns-push-type": "background",
+          "apns-priority": "5",
+          "apns-expiration": "0",
+          "content-type": "application/json",
+        });
+        stream.on("response", (headers) => {
+          const status = Number(headers[":status"] ?? 0);
+          done(status === 403 ? "refused" : status > 0 ? "not_refused" : "unreachable");
+        });
+        stream.on("error", () => done("unreachable"));
+        stream.on("close", () => done("unreachable"));
+        stream.end(TEST_PAYLOAD);
+      } catch {
+        done("unreachable");
+      }
+    });
+  const outcomes = await Promise.all([ask(origins.production), ask(origins.sandbox)]);
+  return outcomes.includes("refused") ? "refused" : outcomes.includes("unreachable") ? "unreachable" : "not_refused";
 }

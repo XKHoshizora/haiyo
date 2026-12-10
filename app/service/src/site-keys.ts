@@ -2,17 +2,18 @@ import { SERVICE_SECRET_VARIABLES, type Config } from "./config.ts";
 import type { Queryable } from "./db.ts";
 import { editOf } from "./images/settings.ts";
 import { openSiteKey, sealSiteKey } from "./providers/crypto.ts";
+import { deploymentPushValue, PUSH_KEY_VARIABLE, PUSH_SLOT } from "./push/credential.ts";
 import { chatModelSlot, judgeSlots } from "./site-key-slots.ts";
 
 export { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./site-key-slots.ts";
 
 /**
- * The site's keys for outside services (docs/design/2026-12-09-admin-external-services.md, with its revisions 2 and 3): the chat models'
- * gateway, the judgement model, the picture engines, web search, the mail service.
+ * The site's keys for outside services (docs/design/2026-12-09-admin-external-services.md, with its revisions 2 to 5): the chat models'
+ * gateway, the judgement model, the picture engines, web search, the mail service, push.
  *
  * A key belongs to a USE — a SLOT (revision 3) —, not to a variable's name: each chat-model key the configuration names
  * (`chat_models:<its variable>`, one per distinct variable), each of the judgement model's channels (`judge:<its host>`), `image`,
- * `image_edit`, `web_search`, `mail`. A slot's id is stable — it does not depend on where the use stands in the configuration
+ * `image_edit`, `web_search`, `mail`, `push`. A slot's id is stable — it does not depend on where the use stands in the configuration
  * (src/site-key-slots.ts). ONE lookup, `siteKey(config, slot)`, for every place that needs such a key: the value
  * the owner put in the back office for THAT use (table `site_secrets`, migration 122; its `name` holds the slot) when there is one, else
  * the deployment variable the configuration names for it (`apiKeyEnv`) — so a key set the old way keeps working, an empty table changes
@@ -22,6 +23,8 @@ export { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./s
  * and a variable that is one of the service's own secrets (`SERVICE_SECRET_VARIABLES`: its value would be sent to a vendor as a key)
  * is never read for a use whose variable the configuration names. The mail's is the one use whose variable the code fixes
  * (`MAIL_KEY_VARIABLE`, itself one of those secrets so that no other use may name it): it is read for the mail alone (`useVariableKey`).
+ * Push's is a PAIR (revision 5): the value of slot `push` is the JSON `{"keyId","p8"}` (src/push/credential.ts), and what answers for it
+ * from the deployment is the pair start-up checked (`APNS_KEY_ID` with `APNS_KEY_P8`, config.ts `AppleConfig.push`), never one alone.
  *
  * What is held in the process: the table's rows as they are stored — SEALED, never a key in plaintext; a key is opened when it is asked
  * for and handed to its one call. The hold is replaced when a command writes (`stored`, `cleared`: the service is one replica, so a
@@ -33,8 +36,8 @@ export { chatModelSlot, isSiteKeySlot, judgeSlots, SITE_KEY_SLOT_MAX } from "./s
  * Nothing here logs a key, a sealed value or a name beside a value.
  */
 
-/** What an outside key is for; the page words each (聊天模型, 判断模型, 画图, 照图改图, 联网搜索, 发邮件). */
-export const SITE_KEY_PURPOSES = ["chat_models", "judge", "image", "image_edit", "web_search", "mail"] as const;
+/** What an outside key is for; the page words each (聊天模型, 判断模型, 画图, 照图改图, 联网搜索, 发邮件, 手机推送). */
+export const SITE_KEY_PURPOSES = ["chat_models", "judge", "image", "image_edit", "web_search", "mail", "push"] as const;
 export type SiteKeyPurpose = (typeof SITE_KEY_PURPOSES)[number];
 
 /**
@@ -64,19 +67,20 @@ export const isServiceSecret = (name: string): boolean => (SERVICE_SECRET_VARIAB
  */
 export const MAIL_KEY_VARIABLE = "RESEND_API_KEY";
 
-type KeyConfig = Pick<Config, "siteModels" | "judge" | "images" | "tools" | "mailMode">;
+type KeyConfig = Pick<Config, "siteModels" | "judge" | "images" | "tools" | "mailMode" | "apple">;
 
 /**
  * Every use the configuration makes of an outside key, in the page's order: the site models' (one per distinct variable, however many
  * models share it), the judgement model's channels (each its own, even when two name one variable), the picture engine's and the
  * engine's that takes pictures (once each names a variable), the web search's while it is switched on (its variable is fixed by
- * its engine, so it always has one), and the mail's while mail is delivered (`MAIL_MODE=resend`; its variable is `MAIL_KEY_VARIABLE`).
- * Of a configuration given in part (a function driven alone, with the fields it reads), the uses of
+ * its engine, so it always has one), the mail's while mail is delivered (`MAIL_MODE=resend`; its variable is `MAIL_KEY_VARIABLE`), and
+ * push's while the iOS app's Team ID and bundle id are set (`AppleConfig.app`; its variable is `PUSH_KEY_VARIABLE` — also when the
+ * deployment carries no key at all, so that a site's first pair can be entered on the page). Of a configuration given in part (a function driven alone, with the fields it reads), the uses of
  * the parts it has.
  */
 export function siteKeyUses(config: Partial<KeyConfig>): SiteKeyUse[] {
   const uses: SiteKeyUse[] = [];
-  const one = (purpose: "image" | "image_edit" | "web_search" | "mail", variable: string | null | undefined): void => {
+  const one = (purpose: "image" | "image_edit" | "web_search" | "mail" | "push", variable: string | null | undefined): void => {
     if (variable != null) uses.push({ slot: purpose, purpose, ordinal: 1, variable });
   };
   for (const [i, variable] of [...new Set((config.siteModels ?? []).map((m) => m.apiKeyEnv))].entries()) {
@@ -92,6 +96,7 @@ export function siteKeyUses(config: Partial<KeyConfig>): SiteKeyUse[] {
   const web = config.tools?.web as Config["tools"]["web"] | undefined; // (A test's configuration may carry `tools` without its web part.)
   if (web?.enabled) one("web_search", web.apiKeyEnv);
   if (config.mailMode === "resend") one("mail", MAIL_KEY_VARIABLE);
+  if (config.apple?.app) one(PUSH_SLOT, PUSH_KEY_VARIABLE);
   return uses;
 }
 
@@ -156,9 +161,11 @@ export function variableSiteKey(name: string, env: Record<string, string | undef
 
 /**
  * The deployment variable of `use` as its key: the mail's own (`MAIL_KEY_VARIABLE`) for the mail — its value goes to the one service it
- * is for —, else the variable the configuration names, never one of the service's own secrets (`variableSiteKey`).
+ * is for —; for push, the deployment's pair as start-up checked it (`apple`: `AppleConfig.push`, as slot `push`'s value), never its
+ * variables read apart; else the variable the configuration names, never one of the service's own secrets (`variableSiteKey`).
  */
-export function useVariableKey(use: Pick<SiteKeyUse, "purpose" | "variable">, env: Record<string, string | undefined> = process.env): string | null {
+export function useVariableKey(use: Pick<SiteKeyUse, "purpose" | "variable">, env: Record<string, string | undefined> = process.env, apple?: Pick<Config["apple"], "push">): string | null {
+  if (use.purpose === "push") return use.variable === PUSH_KEY_VARIABLE ? deploymentPushValue(apple?.push) : null;
   return use.purpose === "mail" && use.variable === MAIL_KEY_VARIABLE ? variableOf(env, use.variable) : variableSiteKey(use.variable, env);
 }
 
@@ -180,7 +187,7 @@ export function siteKey(config: WithSiteKeys & Partial<KeyConfig>, slot: string)
   // (Only the part of the configuration the slot is of is looked at: such a configuration may be a few fields, or hold some in part.)
   const part: Partial<KeyConfig> = slot.startsWith("chat_models:") ? { siteModels: config.siteModels } : slot.startsWith("judge:") ? { judge: config.judge } : config;
   const use = siteKeyUses(part).find((u) => u.slot === slot);
-  return use ? useVariableKey(use) : null;
+  return use ? useVariableKey(use, process.env, config.apple) : null;
 }
 
 /**
@@ -213,8 +220,8 @@ export function createSiteKeys(deps: SiteKeysDeps): SiteKeys {
   const now = deps.now ?? Date.now;
   const uses = siteKeyUses(deps.config);
   const bySlot = new Map(uses.map((u) => [u.slot, u]));
-  /** The key in the deployment variable of a use (never one of the service's own secrets, but the mail's own for the mail). */
-  const fromVariable = (use: SiteKeyUse): string | null => useVariableKey(use, env);
+  /** The key in the deployment variable of a use (never one of the service's own secrets, but the mail's own for the mail; push's pair). */
+  const fromVariable = (use: SiteKeyUse): string | null => useVariableKey(use, env, deps.config.apple);
   let held = new Map<string, SiteSecretRow>();
   let heldAt = 0;
   // Counts the writes applied to the hold: a background read that began before one must not put the older rows back over it.
@@ -311,12 +318,12 @@ export function createSiteKeys(deps: SiteKeysDeps): SiteKeys {
 
 /**
  * Writes the key `value` for the use `slot` on `t` (the command's transaction) and returns the row as stored (`name`: the slot): sealed
- * for that slot, with its last four characters when it is long enough to show any, and the audit row that wrote it. The caller checked
- * the slot.
+ * for that slot, with its last four characters when it is long enough to show any — or the `last4` given (push's: its key id's, what
+ * Apple's console shows) —, and the audit row that wrote it. The caller checked the slot.
  */
-export async function storeSiteKey(t: Queryable, secret: string, o: { slot: string; value: string; auditId: string }): Promise<SiteSecretRow> {
+export async function storeSiteKey(t: Queryable, secret: string, o: { slot: string; value: string; auditId: string; last4?: string | null }): Promise<SiteSecretRow> {
   const sealed = sealSiteKey(o.value, secret, o.slot);
-  const last4 = last4Of(o.value);
+  const last4 = o.last4 !== undefined ? o.last4 : last4Of(o.value);
   let updatedAt: Date;
   try {
     const { rows } = await t.query<{ updated_at: Date }>(

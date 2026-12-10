@@ -1,6 +1,6 @@
-import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { createPrivateKey, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest";
-import { CONFIGURATION_PAUSE_MS, createApnsClient, type ApnsClient, type ApnsOptions } from "../src/push/apns.ts";
+import { apnsKeyTest, CONFIGURATION_PAUSE_MS, createApnsClient, type ApnsClient, type ApnsOptions } from "../src/push/apns.ts";
 import { fakeApns, type FakeApns } from "./helpers/apns.ts";
 
 /**
@@ -12,6 +12,7 @@ import { fakeApns, type FakeApns } from "./helpers/apns.ts";
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const PEM = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 const PUBLIC = createPublicKey(privateKey);
+const privateKeyOf = (pem: string) => createPrivateKey(pem);
 const TOKEN = "ab".repeat(32);
 const CONV = "0b6c6d5e-0000-4000-8000-000000000001";
 const PAYLOAD = JSON.stringify({ aps: { alert: { title: "Haiyo", body: "你有新消息" } }, c: CONV });
@@ -333,6 +334,166 @@ describe("what APNs answers", () => {
       expect(await c.send(note())).toEqual({ outcome: "sent" });
       expect(production.requests).toHaveLength(2);
     }
+  });
+});
+
+/**
+ * ONE CREDENTIAL AT A TIME, NUMBERED (src/push/apns.ts; docs/design/2026-12-09-admin-external-services.md, revision 5 §3): the pair is
+ * read at each send (`credential`) and compared by id and key text; a change takes the next number, drops the token, retires both
+ * hosts' connections (their streams finish), clears the hosts' pauses and forgets what Apple said; a refusal for an older number
+ * changes nothing; the same pair read again changes nothing.
+ */
+describe("the pair in effect, read at each send", () => {
+  const SECOND = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
+  const SECOND_PEM = SECOND.export({ type: "pkcs8", format: "pem" }).toString().trim();
+  const FIRST_PAIR = { keyId: "KEY1234567", keyPem: PEM.trim() };
+  const SECOND_PAIR = { keyId: "NEWKEY0001", keyPem: SECOND_PEM };
+  /** A client reading `pair.now` at each send (a fresh object each time, as the app's reading of slot `push` gives). */
+  function reading(extra: Partial<ApnsOptions> = {}) {
+    const pair: { now: { keyId: string; keyPem: string } | null } = { now: FIRST_PAIR };
+    const c = client({ credential: () => (pair.now === null ? null : { ...pair.now }), ...extra });
+    return { c, pair };
+  }
+  /** A request's token, checked against `key`'s public half. */
+  const signedBy = (authorization: unknown, key: Parameters<typeof createPublicKey>[0]) => {
+    const jwt = String(authorization).replace(/^bearer /, "");
+    const [h, c, s] = jwt.split(".");
+    return { kid: JSON.parse(Buffer.from(h!, "base64url").toString()).kid as string, valid: verify("sha256", Buffer.from(`${h}.${c}`), { key: createPublicKey(key), dsaEncoding: "ieee-p1363" }, Buffer.from(s!, "base64url")) };
+  };
+
+  test("no pair: nothing is sent (no_key) and the client says it has none; a pair given then is used by the very next push", async () => {
+    const { c, pair } = reading();
+    pair.now = null;
+    expect(c.hasKey!()).toBe(false);
+    expect(await c.send(note())).toEqual({ outcome: "failed", why: "no_key" });
+    expect(production.requests).toHaveLength(0);
+    pair.now = SECOND_PAIR;
+    expect(c.hasKey!()).toBe(true);
+    expect(await c.send(note())).toEqual({ outcome: "sent" });
+    expect(signedBy(production.requests[0]!.headers.authorization, SECOND)).toEqual({ kid: "NEWKEY0001", valid: true });
+  });
+
+  test("a pair changed one minute after a token was issued: the next push is signed with the new id, with a new token, on a new connection — the old one retired", async () => {
+    const { c, pair } = reading();
+    await c.send(note());
+    clock += 60_000;
+    pair.now = SECOND_PAIR;
+    await c.send(note());
+    const [first, second] = production.requests;
+    expect(signedBy(first!.headers.authorization, privateKeyOf(PEM))).toEqual({ kid: "KEY1234567", valid: true });
+    expect(signedBy(second!.headers.authorization, SECOND)).toEqual({ kid: "NEWKEY0001", valid: true });
+    expect(token(second!.headers.authorization).claims.iat).toBe(Math.floor(clock / 1000));
+    expect([first!.connection, second!.connection]).toEqual([1, 2]);
+    for (let i = 0; i < 100 && production.openConnections() > 1; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(production.openConnections()).toBe(1);
+    // And back to the first (a 清除 to the deployment's pair): a change too, a new token again.
+    clock += 60_000;
+    pair.now = FIRST_PAIR;
+    await c.send(note());
+    expect(signedBy(production.requests[2]!.headers.authorization, privateKeyOf(PEM))).toEqual({ kid: "KEY1234567", valid: true });
+    expect(production.requests[2]!.connection).toBe(3);
+  });
+
+  test("the same pair read again — saved again unchanged — keeps the token and the connection", async () => {
+    const { c, pair } = reading();
+    await c.send(note());
+    clock += 60_000;
+    pair.now = { ...FIRST_PAIR };
+    await c.send(note());
+    pair.now = { keyId: "KEY1234567", keyPem: `${PEM.trim()}` };
+    await c.send(note("production"));
+    expect(new Set(production.requests.map((r) => r.headers.authorization)).size).toBe(1);
+    expect(production.connections()).toBe(1);
+  });
+
+  test("a refusal arriving late for the old pair pauses nothing: its push goes once more with the pair in effect, and the host stays open", async () => {
+    let release!: (a: { status: number; reason: string }) => void;
+    production.answer({ hold: new Promise((r) => (release = r)) });
+    const { c, pair } = reading();
+    const late = c.send(note());
+    await production.waitFor(1);
+    // 更换 while it is out: the next push goes with the new pair on a new connection; the old one's stream is let finish.
+    pair.now = SECOND_PAIR;
+    expect(await c.send({ ...note(), token: "cd".repeat(32) })).toEqual({ outcome: "sent" });
+    release({ status: 403, reason: "InvalidProviderToken" });
+    expect(await late).toEqual({ outcome: "sent" });
+    expect(production.requests.map((r) => [r.connection, signedBy(r.headers.authorization, r.connection === 1 ? privateKeyOf(PEM) : SECOND).kid])).toEqual([
+      [1, "KEY1234567"],
+      [2, "NEWKEY0001"],
+      [2, "NEWKEY0001"],
+    ]);
+    // Nothing paused, and what Apple last said is of the pair in effect: delivered.
+    expect(await c.send(note())).toEqual({ outcome: "sent" });
+    expect(c.lastAnswers!().production).toEqual({ answer: "delivered", at: new Date(clock).toISOString() });
+  });
+
+  test("a refusal for the pair in effect pauses its host as ever — and a change of pair clears that pause at once", async () => {
+    const { c, pair } = reading();
+    sandbox.answer({ status: 403, reason: "InvalidProviderToken" });
+    expect(await c.send(note("sandbox"))).toEqual({ outcome: "failed", why: "auth" });
+    expect(await c.send(note("sandbox"))).toEqual({ outcome: "failed", why: "paused" });
+    pair.now = SECOND_PAIR;
+    expect(await c.send(note("sandbox"))).toEqual({ outcome: "sent" });
+    expect(sandbox.requests).toHaveLength(2);
+  });
+
+  test("what Apple last said, per environment: delivered or the key refused, with when; nothing else changes it; a new pair starts with none", async () => {
+    const { c, pair } = reading();
+    expect(c.lastAnswers!()).toEqual({ production: null, sandbox: null });
+    await c.send(note("production"));
+    const deliveredAt = new Date(clock).toISOString();
+    expect(c.lastAnswers!()).toEqual({ production: { answer: "delivered", at: deliveredAt }, sandbox: null });
+    clock += 5 * 60_000;
+    sandbox.answer({ status: 403, reason: "BadEnvironmentKeyIdInToken" });
+    await c.send(note("sandbox"));
+    expect(c.lastAnswers!()).toEqual({ production: { answer: "delivered", at: deliveredAt }, sandbox: { answer: "refused", at: new Date(clock).toISOString() } });
+    // A dead phone, a refusal of the topic or of one token, a server error: nothing of the key.
+    production.answer({ status: 410, reason: "Unregistered" }, { status: 400, reason: "DeviceTokenNotForTopic" }, { status: 403, reason: "Forbidden" }, { status: 500 }, { status: 500 }, { status: 500 });
+    await c.send({ ...note("production"), token: "01".repeat(32) });
+    await c.send({ ...note("production"), token: "02".repeat(32) });
+    await c.send({ ...note("production"), token: "03".repeat(32) });
+    await c.send({ ...note("production"), token: "04".repeat(32) });
+    expect(c.lastAnswers!().production).toEqual({ answer: "delivered", at: deliveredAt });
+    // The pair changes: read when the answers are asked for, as a send reads it — nothing yet of the new one.
+    pair.now = SECOND_PAIR;
+    expect(c.lastAnswers!()).toEqual({ production: null, sandbox: null });
+  });
+});
+
+describe("测试 of a pair (apnsKeyTest)", () => {
+  const PAIR = { teamId: "ABCDE12345", topic: "org.haiyo.app", keyId: "KEY1234567", keyPem: PEM };
+  const origins = () => ({ production: production.url, sandbox: sandbox.url });
+
+  test("one request to each host, for a device that cannot exist, signed with the pair; a 400 for the device on both: Apple did not refuse it", async () => {
+    sandbox.answer({ status: 400, reason: "BadDeviceToken" });
+    production.answer({ status: 400, reason: "BadDeviceToken" });
+    expect(await apnsKeyTest({ ...PAIR, origins: origins(), now: () => clock })).toBe("not_refused");
+    for (const host of [production, sandbox]) {
+      expect(host.requests).toHaveLength(1);
+      const r = host.requests[0]!;
+      expect(r.path).toBe(`/3/device/${"0".repeat(64)}`);
+      expect([r.headers["apns-topic"], r.headers["apns-push-type"], r.headers["apns-priority"], r.headers["apns-expiration"]]).toEqual(["org.haiyo.app", "background", "5", "0"]);
+      expect(token(r.headers.authorization)).toEqual({ header: { alg: "ES256", kid: "KEY1234567" }, claims: { iss: "ABCDE12345", iat: Math.floor(clock / 1000) }, valid: true });
+    }
+  });
+
+  test("a 403 on either host — InvalidProviderToken, ExpiredProviderToken, any refusal of the token — is refused", async () => {
+    for (const [status, reason] of [[403, "InvalidProviderToken"], [403, "ExpiredProviderToken"], [403, "BadEnvironmentKeyIdInToken"], [403, "MissingProviderToken"]] as const) {
+      production.reset();
+      sandbox.reset();
+      sandbox.answer({ status, reason });
+      expect([reason, await apnsKeyTest({ ...PAIR, origins: origins() })]).toEqual([reason, "refused"]);
+    }
+  });
+
+  test("no answer from a host is unreachable (and a key that cannot be parsed is refused, nothing sent)", async () => {
+    production.answer("hang");
+    expect(await apnsKeyTest({ ...PAIR, origins: origins(), timeoutMs: 200 })).toBe("unreachable");
+    production.reset();
+    expect(await apnsKeyTest({ ...PAIR, origins: { production: "http://127.0.0.1:1", sandbox: sandbox.url }, timeoutMs: 2000 })).toBe("unreachable");
+    sandbox.reset();
+    expect(await apnsKeyTest({ ...PAIR, keyPem: "not-a-key", origins: origins() })).toBe("refused");
+    expect([production.requests.length, sandbox.requests.length]).toEqual([0, 0]);
   });
 });
 

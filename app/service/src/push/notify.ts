@@ -57,9 +57,9 @@ export const STOP_WAIT_MS = 5_000;
 /** What each configuration refusal tells the operator to check (said once per process, class and host). */
 const CONFIGURATION_ADVICE: Readonly<Record<string, (host: string) => string>> = {
   auth: (host) =>
-    `APNs (${host}) refused the provider token or the request: check APNS_KEY_ID, APNS_KEY_P8 and APPLE_TEAM_ID; the pushes it covers (that host, or for a refusal Apple gives no cause for that phone) pause and are tried again later`,
+    `APNs (${host}) refused the provider token or the request: check the push key and its id (外部服务 in the back office, else APNS_KEY_ID and APNS_KEY_P8) and APPLE_TEAM_ID; the pushes it covers (that host, or for a refusal Apple gives no cause for that phone) pause and are tried again later, or at once when the key is changed`,
   key_env: (host) =>
-    `APNs: this key does not cover the ${host} environment: create the APNs key as "Sandbox & Production" (team-scoped) and set APNS_KEY_ID and APNS_KEY_P8 to it; pushes to ${host} pause, the other environment is not affected`,
+    `APNs: this key does not cover the ${host} environment: create the APNs key as "Sandbox & Production" (team-scoped) and set it with its id (外部服务 in the back office, or APNS_KEY_ID and APNS_KEY_P8); pushes to ${host} pause, the other environment is not affected`,
   topic: (host) =>
     `APNs (${host}) refused the topic: check APPLE_BUNDLE_ID (the app's bundle id is the push topic), or a phone runs another build of the app; no phone was deleted`,
   token_rate: (host) => `APNs (${host}) says the provider token was renewed too often (restarts in a row?); pushes to ${host} pause and are tried again later`,
@@ -565,7 +565,16 @@ export function createNotifier(deps: NotifierDeps): Notifier {
         ? "push notifications are off: these Apple variables are missing or malformed (a malformed one is ignored; fix it and restart)"
         : "push notifications and universal links are off: these Apple variables are missing or malformed (a malformed one is ignored; fix it and restart)",
     );
+  } else if (apns !== null && (deps.malformed.length > 0 || deps.missing.length === 1)) {
+    // The sender is built on the Team and bundle ids (revision 5): the deployment's key pair is optional — the back office may keep
+    // one, and both variables unset is no fault. Half a pair, or a malformed one, is not used: said once, by name only.
+    log.warn(
+      { metric: "push_key_ignored", missing: deps.missing, malformed: deps.malformed },
+      "the deployment's APNs key pair is not used: these variables are missing or malformed (fix them and restart); a pair kept on the back office's 外部服务 is used whatever they say",
+    );
   }
+  /** Whether a push is to be made at all: a sender, not stopped, with a pair to sign with now (else nothing is read or sent, as without push). */
+  const ready = (): boolean => apns !== null && !closed && apns.hasKey?.() !== false;
 
   const count = (why: ApnsFailure, host: PushEnv) => {
     stats.failed[why] = (stats.failed[why] ?? 0) + 1;
@@ -776,7 +785,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
   }
 
   const off = deps.conversations.onMessages((messages) => {
-    if (apns === null || closed) return;
+    if (apns === null || !ready()) return;
     const counted = messages.filter(countsForPush);
     if (counted.length === 0) return;
     start(pushMessages(apns, () => messageTargets(db, counted)));
@@ -859,15 +868,15 @@ export function createNotifier(deps: NotifierDeps): Notifier {
       return quietUntil.size;
     },
     requestWaiting(request) {
-      if (apns === null || closed) return;
+      if (apns === null || !ready()) return;
       start(pushRequests(apns, () => requestTargets(db, request)));
     },
     errandReceived(r) {
-      if (apns === null || closed || deps.errandsEnabled === false) return;
+      if (apns === null || !ready() || deps.errandsEnabled === false) return;
       start(pushErrand(apns, r));
     },
     waitingLeft(n) {
-      if (apns === null || closed) return;
+      if (apns === null || !ready()) return;
       start(pushWaiting(apns, () => waitingTargets(db, n)));
     },
     close() {

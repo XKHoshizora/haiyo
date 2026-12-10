@@ -2,6 +2,9 @@ import type { Config } from "./config.ts";
 import { editOf } from "./images/settings.ts";
 import { createJudge, JudgeError } from "./judge/client.ts";
 import { ProviderCallError, type ProbeTarget, type ProviderProbe } from "./providers/probe.ts";
+import { apnsKeyTest } from "./push/apns.ts";
+import { pushPairOf } from "./push/credential.ts";
+import type { PushEnv } from "./push/devices.ts";
 import type { SiteKeys, SiteKeyUse } from "./site-keys.ts";
 
 /**
@@ -14,12 +17,18 @@ import type { SiteKeys, SiteKeyUse } from "./site-keys.ts";
  * - the judgement model: it has no listing — its address is the one endpoint — so one smallest question is asked (a few tokens);
  * - web search: DeepSeek's key is tested by its model listing (`GET {baseUrl}/models`, free); Exa has no call that costs nothing, so
  *   it answers `cannot_test` rather than pay for a search;
- * - mail: Resend's listing of the account's sending domains (`resendKeyTest`) — read, nothing sent.
- * Nothing an upstream says is kept or returned: an outcome is one of five words. Nothing here logs.
+ * - mail: Resend's listing of the account's sending domains (`resendKeyTest`) — read, nothing sent;
+ * - push (revision 5 §5): the pair signs a token, and each of Apple's two hosts is sent one request for a device that cannot exist
+ *   (push/apns.ts `apnsKeyTest`) — refused, unreachable, or `not_refused`: Apple did not refuse the key, which is NOT "works" (only a
+ *   push delivered with it proves that; the page's row shows Apple's last answer).
+ * Nothing an upstream says is kept or returned: an outcome is one of six words. Nothing here logs.
  */
 
-/** `not_set`: there is no key to test. `cannot_test`: the service has no call that proves a key without spending. */
-export type KeyTestOutcome = "works" | "refused" | "unreachable" | "not_set" | "cannot_test";
+/**
+ * `not_set`: there is no key to test. `cannot_test`: the service has no call that proves a key without spending. `not_refused`: push's
+ * alone — Apple did not refuse the key, and no call can say more without a phone.
+ */
+export type KeyTestOutcome = "works" | "refused" | "unreachable" | "not_set" | "cannot_test" | "not_refused";
 
 /** Tests the key of the use `slot` (one the configuration does not have: `cannot_test`). Never throws. */
 export type SiteKeyTester = (slot: string) => Promise<KeyTestOutcome>;
@@ -64,6 +73,11 @@ export function createSiteKeyTester(deps: {
   deadlineMs?: number;
   /** Where the mail is sent (Resend's send endpoint; a test's stand-in, app.ts `BuildOptions.mail.apiUrl`): its key's test is beside it. */
   mail: { sendUrl: string; fetch?: typeof fetch };
+  /**
+   * Push's (while the iOS app's Team ID and bundle id are set, config.ts `AppleConfig.app`): the token's issuer, the topic, and Apple's
+   * hosts (a test's stand-in, app.ts `BuildOptions.apnsOrigins`; default Apple's).
+   */
+  push?: { teamId: string; topic: string; origins?: Readonly<Record<PushEnv, string>> };
 }): SiteKeyTester {
   const { config } = deps;
 
@@ -107,6 +121,12 @@ export function createSiteKeyTester(deps: {
         return config.tools.web.engine === "deepseek_messages" ? probed({ protocol: "openai_chat", baseUrl: config.tools.web.baseUrl, apiKey }) : "cannot_test";
       case "mail":
         return resendKeyTest({ sendUrl: deps.mail.sendUrl, apiKey, ...(deps.mail.fetch ? { fetch: deps.mail.fetch } : {}), signal: AbortSignal.timeout(deps.deadlineMs ?? KEY_TEST_DEADLINE_MS) });
+      case "push": {
+        // The pair as the sender would read it (the value is the JSON {"keyId","p8"}: src/push/credential.ts).
+        const pair = pushPairOf(apiKey);
+        if (pair === null || deps.push === undefined) return "cannot_test";
+        return apnsKeyTest({ ...deps.push, ...pair, timeoutMs: deps.deadlineMs ?? KEY_TEST_DEADLINE_MS });
+      }
     }
   };
 

@@ -579,11 +579,12 @@ describe("the request never waits on the push", () => {
   });
 });
 
-describe("push not configured", () => {
+describe("push without a key", () => {
   const { app: plain } = useApp({ env: { ...SITE_ENV, APPLE_TEAM_ID: "ABCDE12345", APPLE_BUNDLE_ID: "org.haiyo.app" }, config: SOCIAL_ON, agentWorker: false });
 
   test("requests are made as ever; nothing is read for a push, nothing is sent", async () => {
-    expect(plain.deps.apns).toBeNull();
+    // (The Team and bundle ids build the sender — revision 5 —, but there is no key anywhere: nothing to sign with.)
+    expect(plain.deps.apns?.hasKey?.()).toBe(false);
     const a = await signUp(plain, "rqoff_a");
     const b = await signUp(plain, "rqoff_b");
     const agentId = ((await mustCreateAgent(plain, b, { handle: "rqoffbot" })) as { id: string }).id;

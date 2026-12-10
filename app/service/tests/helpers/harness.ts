@@ -257,7 +257,7 @@ export function useApp(
       errandsSweepTimer?: boolean;
     } = {},
 ): { app: FastifyInstance; db: Db; clock: TestClock } {
-  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, errandsBuilt, ...overrides } =
+  const { env, config: configured, logStream, sweepInitialDelayMs, answerFloor = NO_ANSWER_FLOOR, allowInsecureLocal, agentWorker, staleRunSweep = false, proactive = false, memory = false, tools = false, greeting = false, errandsSweepTimer = false, mail, errandsBuilt, apnsOrigins, ...overrides } =
     extra;
   const clock = testClock();
   const options: BuildOptions = {
@@ -290,6 +290,8 @@ export function useApp(
     ...(errandsSweepTimer ? {} : { errandsSweepTimer: false as const }),
     // What errands milestone 2 has built, when a file lifts it (default the constants).
     ...(errandsBuilt ? { errandsBuilt } : {}),
+    // The app's own push sender (and push's key test) pointed at local stand-ins for Apple, when a file gives them.
+    ...(apnsOrigins ? { apnsOrigins } : {}),
   };
   let instance: FastifyInstance | undefined;
   let database: Db | undefined;

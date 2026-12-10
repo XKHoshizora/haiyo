@@ -1490,8 +1490,10 @@ export interface AppleConfig {
   /** `APPLE_TEAM_ID` and `APPLE_BUNDLE_ID` both set: the app, and `/.well-known/apple-app-site-association` is served; else null. */
   app: { teamId: string; bundleId: string } | null;
   /**
-   * Token-based APNs (src/push/apns.ts) — the token's issuer, the topic (the bundle id), the key's id and its PEM — when all
-   * four variables are set; else null, and no push is sent (nothing else changes). `keyPem` is a secret: never print this.
+   * The deployment's APNs pair (src/push/apns.ts) — the token's issuer, the topic (the bundle id), the key's id and its PEM — when all
+   * four variables are set; else null. The push sender is built on `app` alone (docs/design/2026-12-09-admin-external-services.md,
+   * revision 5): this pair is what it signs with while the back office keeps none (slot `push`, src/site-keys.ts). `keyPem` is a
+   * secret: never print this.
    */
   push: { teamId: string; topic: string; keyId: string; keyPem: string } | null;
   /** Which of Apple's variables are unset when at least one of them is set (one line at start says so); empty when none is set. */
@@ -1500,12 +1502,16 @@ export interface AppleConfig {
   malformed: string[];
 }
 
+/** An APNs key's text as it is kept and compared: `\n` escapes (a key pasted on one line) made line breaks, CRLF made LF, trimmed. */
+export const apnsKeyText = (raw: string): string => raw.replace(/\\n/g, "\n").replace(/\r\n/g, "\n").trim();
+
 /**
- * `APNS_KEY_P8` as the PEM it holds — also when pasted on one line with `\n` escapes —, or null when it is no P-256 private
- * key (APNs signs with ES256 only). Nothing of a value that fails is kept or repeated.
+ * `APNS_KEY_P8` (or a `.p8` typed in the back office: src/admin/commands/secrets.ts) as the PEM it holds — also when pasted on one
+ * line with `\n` escapes —, or null when it is no P-256 private key (APNs signs with ES256 only). Nothing of a value that fails is
+ * kept or repeated.
  */
-function apnsKeyPem(raw: string): string | null {
-  const pem = raw.replace(/\\n/g, "\n").replace(/\r\n/g, "\n").trim();
+export function apnsKeyPem(raw: string): string | null {
+  const pem = apnsKeyText(raw);
   try {
     const key = createPrivateKey(pem);
     return key.asymmetricKeyType === "ec" && key.asymmetricKeyDetails?.namedCurve === "prime256v1" ? pem : null;
@@ -1520,6 +1526,9 @@ const APPLE_ID_SHAPES: Readonly<Record<"APPLE_TEAM_ID" | "APPLE_BUNDLE_ID" | "AP
   APPLE_BUNDLE_ID: /^(?=.{1,155}$)[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/,
   APNS_KEY_ID: /^[A-Z0-9]{10}$/,
 };
+
+/** Whether `v` has the shape of an APNs key's Key ID (ten capitals and digits), as start-up checks `APNS_KEY_ID`. */
+export const isApnsKeyId = (v: string): boolean => APPLE_ID_SHAPES.APNS_KEY_ID.test(v);
 
 /**
  * The app at Apple from its variables: both identifiers make the app (its universal links); those and the key's id and key

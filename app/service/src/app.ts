@@ -98,6 +98,8 @@ import { PRODUCT_NAME } from "./brand.ts";
 import { registerWebClient } from "./web.ts";
 import { registerAppLinks } from "./app-links.ts";
 import { createApnsClient, type ApnsClient } from "./push/apns.ts";
+import { PUSH_SLOT, pushPairOf } from "./push/credential.ts";
+import type { PushEnv } from "./push/devices.ts";
 import { createPushAvatars } from "./push/avatar-link.ts";
 import { createNotifier, type Notifier } from "./push/notify.ts";
 import { registerPushRoutes } from "./push/routes.ts";
@@ -173,9 +175,11 @@ export interface Deps {
   /** `secret.test` of the back office: one cheap call per use of a key's name (src/site-key-test.ts). Tests may give their own. */
   testSiteKey: SiteKeyTester;
   /**
-   * The APNs sender (src/push/apns.ts): built when `APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `APNS_KEY_ID` and `APNS_KEY_P8` are
-   * all set; null otherwise — then nothing is pushed and one line at start names what is missing. Tests inject one pointed
-   * at a local fake; none ever reaches Apple.
+   * The APNs sender (src/push/apns.ts): built when `APPLE_TEAM_ID` and `APPLE_BUNDLE_ID` are set (docs/design/2026-12-09-admin-
+   * external-services.md, revision 5), signing with the pair in effect at each send — the back office's (slot `push`), else the
+   * deployment's `APNS_KEY_ID` and `APNS_KEY_P8`, else none: nothing is pushed then. Null without the two ids — then nothing is pushed
+   * and one line at start names what is missing. Tests inject one pointed at a local fake (or point the app's own at one:
+   * `BuildOptions.apnsOrigins`); none ever reaches Apple.
    */
   apns: ApnsClient | null;
   /**
@@ -277,6 +281,11 @@ export interface BuildOptions {
    * timer off (`app.mailSender.runOnce()` delivers by hand), `{ intervalMs }` shortens it. Used only in `MAIL_MODE=resend`.
    */
   mail?: { apiUrl?: string; callTimeoutMs?: number; refusedPauseMs?: number; sender?: false | { intervalMs?: number } };
+  /**
+   * Tests only (no variable can set it): Apple's two push hosts replaced by local stand-ins, for the app's own sender and push's key
+   * test (`secret.test`), so that neither ever reaches Apple.
+   */
+  apnsOrigins?: Readonly<Record<PushEnv, string>>;
   /**
    * The tools replies may be offered (src/agents/tools/index.ts `createToolbox`; whether a reply is offered them is
    * `begin`'s: `TOOLS.enabled`, its model), built always. Tests: `false` builds none, so every reply is the one call it
@@ -619,7 +628,16 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     providerProbe,
     models: overrides.models ?? createModelGateway({ ...insecureLocal, calls: providerCalls, ceilingMs: gatewayCeilingMs(config) }),
     siteKeys,
-    testSiteKey: overrides.testSiteKey ?? createSiteKeyTester({ config, keys: siteKeys, probe: providerProbe, ...insecureLocal, mail: { sendUrl: options.mail?.apiUrl ?? RESEND_API_URL } }),
+    testSiteKey:
+      overrides.testSiteKey ??
+      createSiteKeyTester({
+        config,
+        keys: siteKeys,
+        probe: providerProbe,
+        ...insecureLocal,
+        mail: { sendUrl: options.mail?.apiUrl ?? RESEND_API_URL },
+        ...(config.apple.app ? { push: { teamId: config.apple.app.teamId, topic: config.apple.app.bundleId, ...(options.apnsOrigins ? { origins: options.apnsOrigins } : {}) } } : {}),
+      }),
     judge: overrides.judge !== undefined ? overrides.judge : config.judge ? createJudge(config.judge, { ...insecureLocal, keys: siteKeys }) : null,
     // Built with the reply worker's port, below.
     proactive: null,
@@ -630,7 +648,19 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
     imageEngine: overrides.imageEngine ?? null,
     imageEditEngine: overrides.imageEditEngine ?? null,
     pictures: null,
-    apns: overrides.apns !== undefined ? overrides.apns : config.apple.push ? createApnsClient(config.apple.push) : null,
+    // Built on the Team ID and the bundle id alone (revision 5 §1): the pair it signs with is read at each send — slot `push`, the
+    // back office's, else the deployment's — so a first pair entered on the page is used with no restart.
+    apns:
+      overrides.apns !== undefined
+        ? overrides.apns
+        : config.apple.app
+          ? createApnsClient({
+              teamId: config.apple.app.teamId,
+              topic: config.apple.app.bundleId,
+              credential: () => pushPairOf(siteKeys.siteKey(PUSH_SLOT)),
+              ...(options.apnsOrigins ? { origins: options.apnsOrigins } : {}),
+            })
+          : null,
     errands: overrides.errands ?? errandsNotBuilt,
     built: overrides.built ?? BUILT,
   };
@@ -667,11 +697,11 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
   registerErrorHandling(app);
-  // A site model's, the judgement model's or the mail's key that is nowhere — not in the back office, not in its variable — no longer
-  // stops the start (config.ts `checkKeyVariable`, `mailSettings`): said once here, by its name; such a model is not there to call, and
-  // mail waits in the outbox, until a key is set.
+  // A site model's, the judgement model's, the mail's or push's key that is nowhere — not in the back office, not in its variable — no
+  // longer stops the start (config.ts `checkKeyVariable`, `mailSettings`): said once here, by its name; such a model is not there to
+  // call, mail waits in the outbox, and nothing is pushed, until a key is set.
   for (const use of siteKeys.uses()) {
-    if ((use.purpose === "chat_models" || use.purpose === "judge" || use.purpose === "mail") && siteKeys.siteKey(use.slot) === null) {
+    if ((use.purpose === "chat_models" || use.purpose === "judge" || use.purpose === "mail" || use.purpose === "push") && siteKeys.siteKey(use.slot) === null) {
       app.log.warn({ metric: "site_key_missing", purpose: use.purpose, slot: use.slot, apiKeyEnv: use.variable }, "an outside service's key is not set (neither in the back office nor in its variable); what needs it is unavailable until it is");
     }
   }

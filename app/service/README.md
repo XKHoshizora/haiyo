@@ -299,13 +299,16 @@ most 2, each 0–600 000; default `[20000, 120000]`; `[]` turns automatic retrie
 Back office; unset, or without `index.html`, serves none),
 the iOS app's four, all optional and set only in the deployment's environment: `APPLE_TEAM_ID` (the Team ID, 10 capitals
 and digits) and `APPLE_BUNDLE_ID` (the bundle id, e.g. `org.haiyo.app`) — both set, the universal-links file is served
-(Deployment, Universal links) and they are the push token's issuer and topic —, `APNS_KEY_ID` (the APNs key's Key ID, 10
+(Deployment, Universal links) and they are the push token's issuer and topic: the push sender is built on them —, `APNS_KEY_ID` (the APNs key's Key ID, 10
 capitals and digits) and `APNS_KEY_P8` (a **secret**: the `.p8` key file's text, a P-256 private key in PEM; real line
-breaks or `\n` on one line; never logged, never in an error, never named as a site model key). All four set: pushes are
-sent (Push notifications); any of them missing **or malformed** (a key that is no P-256 private key, an id of the wrong
-shape): none are, everything else works as ever, and one WARN line at start names the missing and the malformed ones
-(`push_off`, names only, never a value) — never a refused start, unlike every other variable: a chat service must not fail
-to boot because of a push key (a malformed Team or bundle id also turns the universal-links file off),
+breaks or `\n` on one line; never logged, never in an error, never named as a site model key) — the deployment's key pair,
+optional: the pair can also be set, and changed with no restart, in the back office (外部服务, slot `push`; Back office),
+which comes before this one. With the Team and bundle ids, pushes are sent while there is a pair (Push notifications); a
+missing or malformed Team or bundle id (while any of the four is set): none are, everything else works as ever, and one
+WARN line at start names the missing and the malformed ones (`push_off`, names only, never a value; a malformed Team or
+bundle id also turns the universal-links file off); half a key pair, or a malformed one (a key that is no P-256 private
+key, an id of the wrong shape), is not used, and one WARN line says so (`push_key_ignored`, names only) — never a refused
+start, unlike every other variable: a chat service must not fail to boot because of a push key,
 `S3_*` (optional, all-or-none), `REGISTRATION_MODE` (`invite` | `open`, default `invite`),
 `MAIL_MODE` (`outbox` | `resend`, default `outbox`; `resend` needs `MAIL_FROM`, optional `MAIL_REPLY_TO`, and a key — the back office's 外部服务, else `RESEND_API_KEY`, a secret; `MAIL_PER_ADDRESS_HOUR`, default 5; see Mail delivery below), `RATE_LIMIT_SCALE` (multiplier for every rate limit, default 1),
 `CLIENT_IP_HEADER` / `TRUST_PROXY` (where the client's address comes from; see Deployment),
@@ -573,16 +576,16 @@ operator's confirmed personal-account link, and takes `{principalId, …}` of a 
 - Lock order, every command the same: the person's account, then the role's ceiling row (settlement takes the run row, then
   the account, never the ceiling).
 
-**Outside services** (外部服务; `docs/design/2026-12-09-admin-external-services.md` with its revisions 2 to 4;
+**Outside services** (外部服务; `docs/design/2026-12-09-admin-external-services.md` with its revisions 2 to 5;
 `src/site-keys.ts`, `src/admin/commands/secrets.ts`, `src/site-key-test.ts`). The keys the site calls outside services with
-— the chat models' gateway, the judgement model, the picture engine, the engine that takes pictures, web search, the mail service — may be
+— the chat models' gateway, the judgement model, the picture engine, the engine that takes pictures, web search, the mail service, push — may be
 kept in the back office instead of deployment variables. A stored key belongs to ONE use, a **slot**, never to a
 variable's name alone. A slot's id is stable — it says what the use is wired to, not where it stands in the configuration,
 so reordering `SITE_MODELS` or swapping the judgement channels leaves every stored key with its service
 (`src/site-key-slots.ts`): `chat_models:<the key variable's name>` (one per distinct key variable the site models name;
 models naming one variable share the slot), `judge:<the channel address's host, lower-case>` (a later channel on a host an
 earlier one has is `judge:<host>:2`, `:3` in order — only such channels swap ids when they swap places), `image`,
-`image_edit`, `web_search`, `mail`. An id is at most 64 characters, so a model's key variable may have at most 52 and a channel's
+`image_edit`, `web_search`, `mail`, `push`. An id is at most 64 characters, so a model's key variable may have at most 52 and a channel's
 host must be a name or IPv4 address of at most 55 (start-up refuses others). One lookup serves every reader: the value stored for its slot
 (table `site_secrets`, migration 122, whose `name` holds the slot; sealed under `PROVIDER_KEY_SECRET` with a derivation of
 its own and the slot bound in), else the deployment variable its configuration names (`apiKeyEnv`). So with nothing stored
@@ -596,16 +599,25 @@ read as a key, and start-up refuses every `apiKeyEnv` that names one (the pictur
 `RESEND_API_KEY`, for the slot `mail` alone: its variable is fixed by the code, not named by the configuration, and its value
 goes only to the mail service. The mail's key is read at each delivery (`MAIL_MODE=resend` no longer asks for it at start;
 one `site_key_missing` line says when it is nowhere, and mail then waits in the outbox, still expiring at its own time); a
-key changed while the sender is paused on a refusal is tried at once. Push's key (`APNS_KEY_P8`) stays a deployment
-variable: its Key ID (`APNS_KEY_ID`) is not secret but changes with every new key, and a slot holds one value (revision 4).
+key changed while the sender is paused on a refusal is tried at once. Push's (revision 5, `src/push/credential.ts`): the
+signing key and its Key ID belong together — changed apart, Apple refuses every push — so slot `push` holds ONE value, the
+JSON `{"keyId","p8"}`; the use is there whenever `APPLE_TEAM_ID` and `APPLE_BUNDLE_ID` are set, also with no key in the
+deployment, and what answers for it from the deployment is the pair `APNS_KEY_ID` + `APNS_KEY_P8` as start-up checked it
+(never one alone). There is no automatic fall-back to the deployment's pair: 清除 is the way back. The sender reads the pair
+at each send and holds one numbered credential at a time (Push notifications).
 - `GET /api/admin/secrets` (`site.secrets`): one row per slot — `slot`, `purpose` `chat_models` | `judge` | `image` |
-  `image_edit` | `web_search` | `mail` (web search only while `TOOLS.web.enabled`, mail only while `MAIL_MODE=resend`), `ordinal` (which of that purpose's by its place in the configuration, from 1: for labels — the id does not follow it),
+  `image_edit` | `web_search` | `mail` | `push` (web search only while `TOOLS.web.enabled`, mail only while `MAIL_MODE=resend`, push only while `APPLE_TEAM_ID` and `APPLE_BUNDLE_ID` are set), `ordinal` (which of that purpose's by its place in the configuration, from 1: for labels — the id does not follow it),
   `source` `table` | `variable` | `none` | `unreadable`, of a stored key its `last4` (only for a key of 12 characters or
-  more) and `updatedAt` (a deployment variable shows neither), and `sharedWith`: the other slots whose key now comes from
+  more; push's: its Key ID's) and `updatedAt` (a deployment variable shows neither), and `sharedWith`: the other slots whose key now comes from
   the same deployment variable, while this one's does (`source: "variable"`; empty otherwise). Never a key, and no
   field for a variable's name (a slot id is opaque to the page: a chat-model one happens to contain its variable's).
+  Push's row also has `apple`: what Apple last said of the pair in effect, `[{env: "production" | "sandbox", answer:
+  "delivered" | "refused" | "none", at}]`, for each environment the site has phones in or Apple has answered on (held in
+  memory by the sender: a restart, or a new pair, starts at `none`).
 - `secret.set` `{slot, value}` (`site.secrets`, `site-key`: a proof for exactly it): `value` 8–1000 printable characters,
-  the white space around it dropped. The receipt's `result`: `{slot, source: "table", last4, updatedAt}`; audit field
+  the white space around it dropped — for `push`, the JSON `{"keyId", "p8"}` (the two strings; at most 10 000 characters),
+  checked as start-up checks `APNS_KEY_ID` and `APNS_KEY_P8` and refused when it fails, 400 `push_pair_refused` with
+  `wrong` `key_id` | `p8` | `both` (nothing stored). The receipt's `result`: `{slot, source: "table", last4, updatedAt}`; audit field
   `{slot}`. The value is in the request alone: not in the receipt, the audit row, a log line or an error, and in no stored
   hash — the operation's fingerprint and the proof's cover the slot, not the value, so the same operation id with the same
   slot answers its stored receipt whatever was typed (the dialog names `{slot}` alone, or the whole input, at its proof).
@@ -613,12 +625,15 @@ variable: its Key ID (`APNS_KEY_ID`) is not secret but changes with every new ke
   configuration names, if set, is used again at once. `result`: `{slot, wasSet, source: "variable" | "none", last4: null,
   updatedAt: null}`.
 - `secret.test` `{slot}` (`site.secrets`, `normal`): one cheap call for that one use, with the key as it would be called
-  now → `result`: `{slot, source, outcome}`, `outcome` `works` | `refused` | `unreachable` | `not_set` | `cannot_test`. A
+  now → `result`: `{slot, source, outcome}`, `outcome` `works` | `refused` | `unreachable` | `not_set` | `cannot_test` |
+  `not_refused` (push's alone: Apple did not refuse the key — not "works"; a push delivered with it is the proof, shown on the row). A
   model gateway and both picture engines: the provider probe's authenticated model listing (nothing is generated; a
   chat-model slot whose models are at several gateways asks each, and says the worst); a judgement channel: one smallest
   question to that channel alone; web search: DeepSeek's model listing, and `cannot_test` for Exa, which has no call that
   costs nothing; mail: Resend's list of sending domains (`GET /domains`, nothing sent) — a key that may only send is
-  answered 401 `restricted_api_key` and counts as `works`, any other 400/401/403 as `refused`. It stores nothing but its audit row. The command holds its transaction for the call, at most 20 seconds.
+  answered 401 `restricted_api_key` and counts as `works`, any other 400/401/403 as `refused`; push: a token signed with the
+  pair and one request to each of Apple's hosts for a device token that cannot exist (a silent push, kept by nobody) — a
+  403 on either is `refused`, no answer `unreachable`, anything else `not_refused`. It stores nothing but its audit row. The command holds its transaction for the call, at most 20 seconds.
 
 **Reads** (task B2, `src/admin/reads/`): each read checks its one permission and runs as a function of declared columns in
 a read-only transaction under `SEARCH_STATEMENT_TIMEOUT_MS` (past it: 503 `busy`), holding one of the admin reads' two
@@ -1359,7 +1374,7 @@ for an operator to tune the numbers above (and the site's models) from (nothing 
   badly (or the form is built wrong), and the acceptance smoke test is to check it.
 
 Proactive replies write four more (`proactive_skipped`, `judge_failed`, `judge_partial`, `judge_daily_limit`): Proactive
-replies, Log. Pushes write theirs (`push`, `push_off`, `push_config_refused`, `push_devices_expired`, `push_targets_failed`,
+replies, Log. Pushes write theirs (`push`, `push_off`, `push_key_ignored`, `push_config_refused`, `push_devices_expired`, `push_targets_failed`,
 `push_failed`): Push notifications, Counters in the log.
 
 Agent social writes four in ring 1a (Agent social, Counters; each a count and an id or a reason, never a text):
@@ -5843,10 +5858,11 @@ buffered pushes by the rules above.
 ## Push notifications (`src/push/`)
 
 Pushes to the iOS app's phones through APNs (Apple's push service), for messages that arrive while the app is not in
-front, and for requests that newly wait for the person's answer (Requests, below). Configured by the four variables in
-Configuration (`APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`, `APNS_KEY_ID`, `APNS_KEY_P8`); without all of them nothing is pushed
-and nothing else changes. Phones are registered with Push devices (the HTTP API above), one row of `push_devices` per
-signed-in session of the app.
+front, and for requests that newly wait for the person's answer (Requests, below). Configured by the Team ID and the
+bundle id (`APPLE_TEAM_ID`, `APPLE_BUNDLE_ID`: the sender is built on them) and a signing key with its Key ID — the pair kept
+on the back office's 外部服务 (slot `push`), else the deployment's `APNS_KEY_ID` + `APNS_KEY_P8` (Configuration); without
+the two ids, or while there is no pair, nothing is pushed (nothing is read for a push either) and nothing else changes.
+Phones are registered with Push devices (the HTTP API above), one row of `push_devices` per signed-in session of the app.
 
 **Which messages.** Every stored message (`ConversationEvents.onMessages`, after commit — where the hub hears of it)
 that counts as unread does (`countsForPush`; the same rule as the sync's `unread` and the web client's
@@ -5973,7 +5989,16 @@ message pushes have none.
 **The sender** (`src/push/apns.ts`). `node:http2` to `api.push.apple.com` (a `sandbox` token to
 `api.sandbox.push.apple.com`), one connection per host, kept while it lasts (closed after an hour idle, opened again on
 the next push); a provider token (ES256 JWT signed with `node:crypto`: `kid` the Key ID, `iss` the Team ID, `iat`) used
-for 50 minutes and made anew after — never sooner than 20 minutes, Apple's bounds. Answers:
+for 50 minutes and made anew after — never sooner than 20 minutes, Apple's bounds. **One credential at a time, numbered**
+(revision 5 of `docs/design/2026-12-09-admin-external-services.md`): the pair is read at each send (slot `push`) and
+compared, by Key ID and key text, with the one held — before the pause check and before the token is reused. When the pair
+in effect changes (更换, 清除) its number goes up: the token is dropped, both hosts' connections are retired (what is on them
+finishes; new sends open new connections), the hosts' pauses are cleared and what Apple last said is forgotten. Every
+request carries its number: a refusal that comes back for an older number pauses nothing (that push is sent once more, at
+once, with the pair in effect). The same pair saved again changes nothing. No pair at the moment of a send: `no_key`,
+nothing sent. Per environment the sender keeps, in memory, what Apple last said of the pair in effect — a push delivered,
+or the key refused (403 of the key on that host, or a key that does not cover it) — with when: 外部服务's push row shows it.
+Rotation: create the new key at Apple → 更换 → wait for the row to show a delivery → revoke the old key at Apple. Answers:
 - 200: sent.
 - 410 (`Unregistered`, `ExpiredToken`) and 400 `BadDeviceToken`: the token is dead and its device row is deleted (unless
   the phone registered it again after the push was decided: Apple allows pushing a dead token again once the app
@@ -6018,11 +6043,14 @@ from their last use, so a phone whose app was not opened for 90 days gets no mor
 counted, and at the stop: pushes APNs took, devices deleted for a dead token, phones skipped as present, pushes not made
 because one was out (or, for requests, the phone's quiet window), pushes no longer wanted after a probe, and pushes given
 up by class (`throttled`, `server`, `network`, `timeout`, `auth`, `key_env`, `topic`, `token_rate`, `rejected`,
-`overloaded`, `closed`, `paused`); and, only when it happened, `"unreadDetail": n` — pushes that said `你有新消息` because what
+`overloaded`, `closed`, `paused`, `no_key` — the pair cleared while a push was on its way); and, only when it happened, `"unreadDetail": n` — pushes that said `你有新消息` because what
 they could say (the person's setting, the message, the names) could not be read. `{"metric": "push_off", "missing": [...], "malformed": [...], "links": "on" |
 "off"}` (WARN, variable names only) once at start when some of the four variables are
-set but not all, or one is malformed; `links: "off"` (and the message) when the universal-links file is off too (no valid
-Team and bundle id). `{"metric": "push_config_refused", "class": "auth" | "key_env" | "topic" | "token_rate", "host":
+set but the Team or bundle id is missing or malformed (no sender is built); `links: "off"` (and the message) when the
+universal-links file is off too (no valid Team and bundle id). `{"metric": "push_key_ignored", "missing": [...],
+"malformed": [...]}` (WARN, names only) once at start when the sender is built but the deployment's key pair is half set or
+malformed — it is not used (a pair on 外部服务 is); with neither key variable set and no pair on 外部服务, the start's
+`site_key_missing` line names slot `push` instead. `{"metric": "push_config_refused", "class": "auth" | "key_env" | "topic" | "token_rate", "host":
 "sandbox" | "production"}` (WARN) once per class, host and process, the first time that host refuses the configuration,
 with what to check. `{"metric": "push_devices_expired", "removed"}` from the sweep. `push_targets_failed` /
 `push_failed` with a database error's code only, when the recipients could not be read or a dead device not deleted.

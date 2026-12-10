@@ -423,6 +423,144 @@ describe("更换 / 填写", () => {
   });
 });
 
+describe("手机推送: the key and its id, one value (revision 5)", () => {
+  /** A synthetic `.p8` (the page only checks its shape; the service parses it): its middle line is looked for everywhere afterwards. */
+  const P8_BODY = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawSYNTHETICKEYSYNTHETICKEYSYNTHETICKEY01";
+  const P8 = `-----BEGIN PRIVATE KEY-----\n${P8_BODY}\n-----END PRIVATE KEY-----\n`;
+  const KEY_ID = "NEWKEY0001";
+  const ROTATION = "手机推送（iOS 通知）：在苹果后台新建密钥 → 这里更换 → 等上面出现送达成功 → 再去苹果后台吊销旧的";
+  const minutesAgo = (n) => new Date(Date.now() - n * 60_000 - 5_000).toISOString();
+  const PUSH = row("p1", "push", 1, "table", [], {
+    last4: "EY01",
+    updatedAt: "2026-12-10T01:02:03.000Z",
+    apple: [
+      { env: "production", answer: "delivered", at: minutesAgo(2) },
+      { env: "sandbox", answer: "refused", at: minutesAgo(5) },
+    ],
+  });
+  const pushReceipt = (body) => receipt(body, "secret.set", { slot: body.input.slot, source: "table", last4: "0001", updatedAt: "2026-12-10T01:02:03.000Z" });
+  /** Every text the page holds that could carry the key: inputs, text areas, the document. */
+  const onPage = () => [...document.querySelectorAll("input, textarea")].map((i) => i.value).join("\n") + document.body.innerHTML;
+
+  it("a row of its own, last, named 手机推送（iOS 通知）, the key id's last four; above its test's outcome what Apple last said per environment; the rotation in one line under the table", async () => {
+    renderApp(servicesServer({}, { secrets: [PUSH, row("c1", "chat_models", 1, "variable")] }), "/services");
+    const push = await rowOf("p1");
+    expect(bodyRows().map((r) => r.getAttribute("data-row-key"))).toEqual(["c1", "p1"]);
+    expect(labelOf(push)).toBe("手机推送（iOS 通知）");
+    expect(within(push).getByText("····EY01")).toBeTruthy();
+    expect(buttonsOf(push)).toEqual(["更换", "测试", "清除"]);
+    const said = [...push.querySelectorAll("[data-apple] > div")].map((d) => d.textContent);
+    expect(said).toEqual(["正式环境：最近一次送达成功 · 2 分钟前", "测试环境：被苹果拒绝（密钥或编号不对） · 5 分钟前"]);
+    expect(screen.getByText(ROTATION)).toBeTruthy();
+    expect(document.body.textContent).not.toContain("p1");
+  });
+
+  it("nothing said yet: 还没有发过 per environment with phones, or once with none; no push row, no rotation line", async () => {
+    const quiet = { ...PUSH, apple: [{ env: "production", answer: "none", at: null }] };
+    const { unmount } = renderApp(servicesServer({}, { secrets: [quiet] }), "/services");
+    expect([...(await rowOf("p1")).querySelectorAll("[data-apple] > div")].map((d) => d.textContent)).toEqual(["正式环境：还没有发过"]);
+    unmount();
+    const { unmount: again } = renderApp(servicesServer({}, { secrets: [{ ...PUSH, apple: [] }] }), "/services");
+    expect((await rowOf("p1")).querySelector("[data-apple]").textContent).toBe("还没有发过");
+    again();
+    renderApp(servicesServer({}, { secrets: [row("c1", "chat_models", 1, "variable")] }), "/services");
+    await rowOf("c1");
+    expect(screen.queryByText(ROTATION)).toBeNull();
+  });
+
+  it("测试 says only that Apple did not refuse the key — never that it works — under what Apple last said", async () => {
+    const server = servicesServer({ "POST /api/admin/commands/secret.test": ({ body }) => tested(body, "not_refused") }, { secrets: [PUSH] });
+    renderApp(server, "/services");
+    const push = await rowOf("p1");
+    fireEvent.click(testButton(push));
+    await waitFor(() => expect(outcomeOf(push)).toContain("苹果没有拒绝这把密钥；有通知送达后上面会显示成功"));
+    expect(outcomeOf(push).indexOf("正式环境")).toBeLessThan(outcomeOf(push).indexOf("苹果没有拒绝"));
+    expect(outcomeOf(push)).not.toContain("能正常调用");
+  });
+
+  it("更换 asks for the key id and the .p8 (pasted), sends them as ONE value in secret.set alone — not in storage, not in the proof — and clears both after the receipt", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    const server = servicesServer({ "POST /api/admin/commands/secret.set": ({ body }) => pushReceipt(body) }, { secrets: [PUSH] });
+    renderApp(server, "/services");
+    fireEvent.click(within(await rowOf("p1")).getByRole("button", { name: "更换" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("更换密钥：手机推送（iOS 通知）")).toBeTruthy();
+    expect(within(dialog).getByLabelText("密钥编号（Key ID）").getAttribute("autocomplete")).toBe("off");
+    expect(within(dialog).getByLabelText("密钥文件（.p8）").tagName).toBe("TEXTAREA");
+    type("密钥编号（Key ID）", ` ${KEY_ID} `);
+    type("密钥文件（.p8）", P8);
+    prove();
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(await screen.findByText(/^已换上新密钥 ····0001 · 操作号 /)).toBeTruthy();
+
+    const [sent] = server.to("POST", "/api/admin/commands/secret.set");
+    expect(sent.body).toEqual({ operationId: expect.stringMatching(UUID), input: { slot: "p1", value: JSON.stringify({ keyId: KEY_ID, p8: P8 }) }, reasonCategory: "other" });
+    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body).toEqual({ code: "123456", proof: { command: "secret.set", operationId: sent.body.operationId, input: { slot: "p1" }, reasonCategory: "other" } });
+    for (const secret of [P8_BODY, KEY_ID]) {
+      expect([secret, server.calls.filter((c) => JSON.stringify(c.body ?? null).includes(secret)).length]).toEqual([secret, 1]);
+      expect([secret, setItem.mock.calls.flat().join("\n").includes(secret)]).toEqual([secret, false]);
+      expect([secret, onPage().includes(secret)]).toEqual([secret, false]);
+    }
+    expect(storageText()).toBe("");
+  });
+
+  it("the .p8 chosen as a file is read here and sent the same way; nothing of the file stays in the chooser or the page afterwards", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    const server = servicesServer({ "POST /api/admin/commands/secret.set": ({ body }) => pushReceipt(body) }, { secrets: [{ ...PUSH, source: "none", last4: null, apple: [] }] });
+    renderApp(server, "/services");
+    fireEvent.click(within(await rowOf("p1")).getByRole("button", { name: "填写" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("填写密钥：手机推送（iOS 通知）")).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "选择 .p8 文件" })).toBeTruthy();
+    const chooser = within(dialog).getByTestId("p8-file");
+    expect(chooser.getAttribute("accept")).toBe(".p8");
+    fireEvent.change(chooser, { target: { files: [new File([P8], "AuthKey_NEWKEY0001.p8", { type: "application/octet-stream" })] } });
+    await waitFor(() => expect(within(dialog).getByLabelText("密钥文件（.p8）").value).toBe(P8));
+    type("密钥编号（Key ID）", KEY_ID);
+    prove();
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(await screen.findByText(/^已换上新密钥 ····0001 · 操作号 /)).toBeTruthy();
+    const [sent] = server.to("POST", "/api/admin/commands/secret.set");
+    expect(sent.body.input).toEqual({ slot: "p1", value: JSON.stringify({ keyId: KEY_ID, p8: P8 }) });
+    expect(server.to("POST", "/api/admin/auth/two-factor/verify-totp")[0].body.proof.input).toEqual({ slot: "p1" });
+    expect(setItem.mock.calls.flat().join("\n")).not.toContain(P8_BODY);
+    expect(storageText()).toBe("");
+    expect(onPage()).not.toContain(P8_BODY);
+    expect(onPage()).not.toContain(KEY_ID);
+  });
+
+  it("a key id or a file that is not one is stopped before anything is sent; the service's refusal names the one that is wrong and keeps what was typed", async () => {
+    let n = 0;
+    const server = servicesServer(
+      {
+        "POST /api/admin/commands/secret.set": ({ body }) =>
+          ++n === 1 ? { status: 400, json: { error: "push_pair_refused", wrong: "p8", message: "密钥文件不对：应为从苹果后台下载的 .p8 文件的全部内容。没有保存。" } } : pushReceipt(body),
+      },
+      { secrets: [PUSH] },
+    );
+    renderApp(server, "/services");
+    fireEvent.click(within(await rowOf("p1")).getByRole("button", { name: "更换" }));
+    const dialog = await screen.findByRole("dialog");
+    type("密钥编号（Key ID）", "newkey0001");
+    type("密钥文件（.p8）", "just some text");
+    prove();
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(await within(dialog).findByText("密钥编号应为 10 位大写字母或数字，在苹果后台这把密钥的详情里")).toBeTruthy();
+    expect(within(dialog).getByText("请粘贴 .p8 文件的全部内容，或选择这个文件")).toBeTruthy();
+    expect(server.to("POST", "/api/admin/auth/sign-in/email")).toHaveLength(0);
+    expect(server.to("POST", "/api/admin/commands/secret.set")).toHaveLength(0);
+
+    type("密钥编号（Key ID）", KEY_ID);
+    type("密钥文件（.p8）", P8);
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(await within(dialog).findByText("密钥文件不对：应为从苹果后台下载的 .p8 文件的全部内容。没有保存。")).toBeTruthy();
+    expect([within(dialog).getByLabelText("密钥编号（Key ID）").value, within(dialog).getByLabelText("密钥文件（.p8）").value]).toEqual([KEY_ID, P8]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "保存" }));
+    expect(await screen.findByText(/^已换上新密钥 ····0001 · 操作号 /)).toBeTruthy();
+    expect(storageText()).toBe("");
+  });
+});
+
 describe("清除", () => {
   it("names the one use and what happens to it, asks for the proof, sends secret.clear for that slot, and says what answers now", async () => {
     const server = servicesServer(
