@@ -1,5 +1,5 @@
 // What a message's menu offers (ui/BubbleMenu.jsx): only what the app already does, plus copy. Each action is `{id, label, icon, run}`.
-import { copiedTextOf, drawnTextOf } from "../state/selectors.js";
+import { agentDeleted, copiedTextOf, drawnTextOf } from "../state/selectors.js";
 import { Copy, Download, ImageDown, Reply, User } from "../icons.js";
 
 /** A message's text as drawn, as plain text (the one function: state/selectors.js `drawnTextOf`, ui/drawnText.js). */
@@ -67,8 +67,9 @@ export const lookSetText = (name) => `已设为${name}的形象`;
 export function lookFromMessageAgent(state, conv, msg) {
   if (conv?.type !== "agent" || !conv.agentId || msg.from !== conv.agentId) return null;
   if (msg.kind !== "text" || !msg.picture?.url || msg.seq === null || msg.seq === undefined) return null;
+  // (Review: the conversation can know of the deletion before the Agent's record does — the chat's own test, `agentDeleted`.)
   const agent = state.agents?.[conv.agentId];
-  return agent && !agent.deleted ? agent : null;
+  return agent && !agent.deleted && !agentDeleted(state, conv) ? agent : null;
 }
 
 /**

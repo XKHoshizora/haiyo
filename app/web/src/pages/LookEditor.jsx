@@ -241,7 +241,7 @@ export function LookField({ agent, disabled = false, onOwnChange }) {
       )}
       <p className={picker.error ? "field-msg" : "field-hint"}>{picker.error || LOOK_COPY.hint(agent.name)}</p>
       {/* Only where the site draws: the line names a thing the owner can do. */}
-      {!picture && state.picturesAvailable === true && <p className="field-hint">{LOOK_COPY.drawn(agent.name)}</p>}
+      {!picture && state.picturesAvailable === true && !agent.external && <p className="field-hint">{LOOK_COPY.drawn(agent.name)}</p>}
       {look?.held && <Notice tone="warn">{LOOK_COPY.held}</Notice>}
     </div>
   );
