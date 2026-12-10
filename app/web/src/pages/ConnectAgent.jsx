@@ -1,10 +1,12 @@
 // External Agents (design 2026-12-01 revision 4, §8.1; wiring 2026-12-08 §3 "For the owner", task W1): 创建 Agent → 「连接我自己的 Agent」.
 // The card against the service's routes (agents/external/contracts.ts — `OWNER_PAIRINGS_PATH`, `OwnerPairingView`, `ownerConfirm`,
-// `externalAgentCreate`, `TestTurn`; api/routes.js carries them): (1) the product — this pass offers Claude Code alone (`V1_PRODUCTS`), the
-// others and the hosted assistants are not listed; (2) a code, and the ONE line to run on the computer, with a copy button; (3) once a
-// connector claimed the code, the machine's name and the same six digits the computer shows — 确认 sends them (`check`) and only it binds;
-// then the profile, what the Agent may answer (`FORMS`), the owner's notice (§8.3) and 知道了, which makes the Agent; then the test turn:
-// 可回复, or why not and what to do. `PairingStep` is also the 连接 card's 重新连接 (Agents.jsx): an Agent that exists, paired again.
+// `externalAgentCreate`, `TestTurn`; api/routes.js carries them): (1) the product — what the site offers (`externalOffers`: its `FORMS`, the
+// one gate that opens a product; Claude Code alone today), the hosted assistants are not listed; (2) a code, and the ONE line to run on the
+// computer, with a copy button; (3) once a connector claimed the code, the machine's name and the same six digits the computer shows —
+// 确认 sends them (`check`) with the product chosen here (`product`: the site binds the connection to it, docs/design/2026-12-10-connector-
+// several-products.md §2) and only it binds; then the profile, what the Agent may answer (the form the site offers, worded from it), the
+// owner's notice (§8.3) and 知道了, which makes the Agent; then the test turn: 可回复, or why not and what to do. `PairingStep` is also the
+// 连接 card's 重新连接 (Agents.jsx): an Agent that exists, paired again.
 // The entry is drawn only where the site says external Agents are on (Agents.jsx: `/api/models` `external`).
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../data/store.jsx";
@@ -132,14 +134,25 @@ export const CONNECT_COPY = Object.freeze({
   keyHow: (agent, vendor) =>
     `${agent} 用你自己的 ${vendor} API key 回复。你找 ${agent}，别人找 ${agent}（在群里 @${agent}，或单独给 ${agent} 发消息），${agent} 都会直接回复，费用记在你的 key 上。别人每天最多能花你多少，按「别人怎么用我的 Agent」里的额度算。`,
   /**
+   * What 仅主人 means on the owner's own API key (connector-several-products §6: a product that cannot bound its key launch answers its
+   * owner alone there): never a promise of replies to others — their calls are 留言 it does not answer.
+   */
+  keyOwnerOnlyHow: (agent, vendor) =>
+    `${agent} 用你自己的 ${vendor} API key 回复，只有你能让 ${agent} 回复：在和 ${agent} 的会话里，或在群里 @${agent}。别人找 ${agent}，会变成给你的留言，${agent} 不会回复他们。`,
+  /**
    * §8.2's question, verbatim but for the Agent's name where it wrote 「它」 (review #32) and the key's label (key billing R4: the vendor's own
    * API key — relay credits are not supported).
    */
   billingQuestion: (agent) => `${agent} 用什么付费？`,
   billingSubscription: "我的订阅（Pro、Max、Plus 等）",
-  billingSubscriptionHow: (agent, vendor) => `只在你找 ${agent} 时回复。别人找 ${agent}，先给你留言，你同意后 ${agent} 再回。${vendor} 不允许把订阅给别人用，违反可能被封号。`,
+  /** Each billing's line, from the form the site offers on it (§9): an `owner_only` one never promises replies to others. */
+  billingSubscriptionHow: (agent, vendor, form = "full") =>
+    form === "full"
+      ? `只在你找 ${agent} 时回复。别人找 ${agent}，先给你留言，你同意后 ${agent} 再回。${vendor} 不允许把订阅给别人用，违反可能被封号。`
+      : `只在你找 ${agent} 时回复。别人找 ${agent}，会变成给你的留言，${agent} 不会回复他们。${vendor} 不允许把订阅给别人用，违反可能被封号。`,
   billingKey: (vendor) => `我自己的 ${vendor} API key`,
-  billingKeyHow: (agent) => `别人找 ${agent} 也会自动回复，费用记在你的 key 上。`,
+  billingKeyHow: (agent, form = "full") =>
+    form === "full" ? `别人找 ${agent} 也会自动回复，费用记在你的 key 上。` : `只在你找 ${agent} 时回复，费用记在你的 key 上。别人找 ${agent}，会变成给你的留言。`,
   billingNote: `${PRODUCT_NAME} 看不到你的 key，只按你选的来。`,
   /** The key chosen while the computer's window runs the line (D1): that window is stopped and started again, asking for the key. */
   keyRun: (vendor) => `要用 key：${STOP_WINDOW}，再在同一个文件夹里运行下面这一行。${keyAsked(vendor)}`,
@@ -308,7 +321,8 @@ export function PairingStep({ product, agentId = null, routes = CONNECT_ROUTES, 
     // Reported even if unmounted meanwhile, so a re-pair still updates the store.
     const paired = (connectionId) => onPaired({ connectionId, machine: claim.machine, os: claim.os });
     try {
-      const answer = await routes.confirm(code, { check: claim.check });
+      // (§2) The product chosen on this card goes with 确认: the site binds the connection to it (an Agent paired again: its own).
+      const answer = await routes.confirm(code, { check: claim.check, product });
       // The connection made: 确认's answer if it carries it, else the pairing as it stands now.
       const connectionId = typeof answer?.connectionId === "string" ? answer.connectionId : await confirmedAs();
       if (connectionId === null) {
@@ -649,7 +663,9 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
                   <input type="radio" name="billing" value={b} checked={picked === b} onChange={() => setPicked(b)} />
                   <span>
                     <strong>{b === "key" ? CONNECT_COPY.billingKey(chosen.vendor) : CONNECT_COPY.billingSubscription}</strong>
-                    <span className="muted">{b === "key" ? CONNECT_COPY.billingKeyHow(name) : CONNECT_COPY.billingSubscriptionHow(name, chosen.vendor)}</span>
+                    <span className="muted">
+                      {b === "key" ? CONNECT_COPY.billingKeyHow(name, chosen.forms[b]) : CONNECT_COPY.billingSubscriptionHow(name, chosen.vendor, chosen.forms[b])}
+                    </span>
                   </span>
                 </label>
               ))}
@@ -670,10 +686,11 @@ export function ConnectAgent({ routes = CONNECT_ROUTES, pollMs = 2000, onBack, o
             <p>
               <strong>{FORM_WORDS[form] ?? form}</strong>
             </p>
-            {form !== "full" && <Notice tone="info">{CONNECT_COPY.ownerOnlyLine(name)}</Notice>}
+            {form !== "full" && billing !== "key" && <Notice tone="info">{CONNECT_COPY.ownerOnlyLine(name)}</Notice>}
             {billing === "subscription" && form === "owner_only" && <p className="muted">{CONNECT_COPY.ownerOnlyHow(name, label, chosen.vendor)}</p>}
             {billing === "subscription" && form === "full" && <p className="muted">{CONNECT_COPY.fullHow(name, label, chosen.vendor)}</p>}
             {billing === "key" && form === "full" && <p className="muted">{CONNECT_COPY.keyHow(name, chosen.vendor)}</p>}
+            {billing === "key" && form === "owner_only" && <p className="muted">{CONNECT_COPY.keyOwnerOnlyHow(name, chosen.vendor)}</p>}
             <div className="form-actions">
               <Btn variant="primary" onClick={next}>
                 下一步

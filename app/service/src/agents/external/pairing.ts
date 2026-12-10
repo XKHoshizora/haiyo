@@ -35,8 +35,8 @@ import {
   type PairState,
   type TestTurn,
 } from "./contracts.ts";
-import { standingSql, type Product } from "./kind.ts";
-import { formOf } from "./profile.ts";
+import { PRODUCT_BEFORE_PRODUCTS, standingSql, type Product } from "./kind.ts";
+import { externalOffersOf, formOf } from "./profile.ts";
 import { PER_ADDRESS_PER_MINUTE, signedBy } from "./socket.ts";
 
 /**
@@ -53,9 +53,15 @@ import { PER_ADDRESS_PER_MINUTE, signedBy } from "./socket.ts";
  * signed with the claimed key (`pairingStatusMessage`, socket.ts `signedBy`), answered to that key alone. Every refusal on the connector's
  * side is the same 404 `not_found`; on the owner's every refusal of a code is the same 404 with one plain sentence (`COPY.codeGone`).
  *
+ * THE PRODUCT IS BOUND TO THE CONNECTION at that 确认 (docs/design/2026-12-10-connector-several-products.md §2; migration 125): the
+ * owner's choice on the card (`ownerConfirm.product`; an Agent paired again: its own product), which must be one the connector claimed it
+ * found and — for a new connection — one `FORMS` opens; refused otherwise, with what to do. It never changes (125's trigger), the
+ * connector is told it with `confirmed` and keeps it, and every socket's `ready` names it (hub.ts).
+ *
  * THE EXTERNAL AGENT is made by `createAgent` (the tier limit, the handle check) on a connection of the caller's that is not revoked:
  * no model, `web_search`, `proactive` and `whisper_elsewhere` off (§2.1), then `producer` external and its `external_agents` row with the
- * form `FORMS` gives (product, billing) — a pair it does not list is refused; what the connector reported decides nothing.
+ * form `FORMS` gives (product, billing, through `formOf`) — a pair it does not list is refused; so is a product other than the one the
+ * connection is bound to, read under the connection's lock (concurrent creates included); what the connector reported decides nothing.
  *
  * THE TEST TURN (§2.3, §8.1 step 8): a run in the Agent's own conversation, the owner's lane, answering no call (`call_seqs` empty), asked
  * by one row of the owner's act `owner_test` at seq 0 (it answers the connection, not a message; migration 107's check and trigger). The
@@ -92,6 +98,14 @@ export const PAIRING_COPY = {
   codeGone: "这个配对码已经不能用了（过期、已用过，或者被别的电脑占用了）。请在这里重新获取一个配对码，再在电脑上输入。",
   switchedOff: "连接自己的 Agent 还没有开放，开放后「添加 Agent」里会出现入口。",
   notOffered: (product: string) => `${product} 用这种付费方式暂时还不能连接，请选另一种付费方式。`,
+  /** (§2) The product chosen on the card is not one the computer said it has. */
+  productNotFound: (product: string) => `电脑上没有找到 ${product}。请先在这台电脑上装好 ${product}，再重新获取配对码。`,
+  /** (§9) A product `FORMS` does not open is never paired. */
+  productClosed: (product: string) => `${product} 暂时还不能连接。`,
+  /** (§2) An Agent paired again keeps its own product. */
+  productOwn: (product: string) => `这个 Agent 用的是 ${product}，重新连接时也要连接 ${product}。`,
+  /** (§2) The connection is bound to another product than the Agent asked for. */
+  productOther: (bound: string, product: string) => `这台电脑连接的是 ${bound}，不能用它连接 ${product}。请重新获取配对码，选 ${product} 再连接。`,
   notConnected: (agent: string) => `${agent} 还没有连接电脑。请先重新连接，再试一次。`,
   busy: (agent: string) => `${agent} 正在回复，等这次回复结束后再试一次。`,
   /** The owner's own replies this minute used up (the web's own words for a reply's `rate_limited`). */
@@ -183,8 +197,8 @@ async function detach(t: Tx, agentId: string, connectionId: string, to: string |
   if (target === null && shared) {
     // The Agent's own revoked copy of the connection (same machine and key, never live): unbound, its product, form and mark kept.
     const copy = await t.query<{ id: string }>(
-      `insert into external_connections (owner_id, kind, label, machine, public_key, oauth_client, generation, socket_seq, client_version, capabilities, revoked_at)
-       select owner_id, kind, label, machine, public_key, oauth_client, generation + 1, socket_seq, client_version, capabilities, now()
+      `insert into external_connections (owner_id, kind, label, machine, public_key, oauth_client, generation, socket_seq, client_version, capabilities, product, revoked_at)
+       select owner_id, kind, label, machine, public_key, oauth_client, generation + 1, socket_seq, client_version, capabilities, product, now()
          from external_connections where id = $1 returning id`,
       [connectionId],
     );
@@ -329,8 +343,17 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
         return null;
       }
       if (agent !== null && (agent.ownerId !== me.id || agent.deleted || agent.external === null || agent.external === undefined)) return null;
+      // (§2) THE PRODUCT this connection is bound to: the owner's choice on the card — an Agent paired again keeps its own; a page that names
+      // none: that Agent's, else the one product there was — one the connector said it found, and for a new connection one FORMS opens.
+      const own =
+        agent === null ? null : ((await t.query<{ product: Product }>("select product from external_agents where agent_id = $1", [agent.id])).rows[0]?.product ?? null);
+      const product: Product = req.body.product ?? own ?? PRODUCT_BEFORE_PRODUCTS;
+      const name = PRODUCT_NAMES[product];
+      if (own !== null && product !== own) throw new AppError(409, "product_own", { message: PAIRING_COPY.productOwn(PRODUCT_NAMES[own]) });
+      if (!(p.claimed_products ?? []).includes(product)) throw new AppError(409, "product_not_found", { message: PAIRING_COPY.productNotFound(name) });
+      if (own === null && externalOffersOf([product]).length === 0) throw new AppError(409, "not_offered", { message: PAIRING_COPY.productClosed(name) });
       // THE BINDING, one statement: the code confirmed only on its owner, its session, THE claim whose check was given, and while it is
-      // neither void nor confirmed nor expired — and the connection made from that claim in the same statement.
+      // neither void nor confirmed nor expired — and the connection made from that claim, bound to its product, in the same statement.
       const connectionId = randomUUID();
       const bound = await t.query<{ id: string }>(
         `with bound as (
@@ -338,9 +361,9 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
             where code = $1 and owner_id = $2 and session_id = $3 and claimed_key = $4
               and voided_at is null and confirmed_at is null and expires_at > now()
            returning owner_id, claimed_machine, claimed_key)
-         insert into external_connections (id, owner_id, kind, machine, public_key)
-         select $5, owner_id, 'connector', claimed_machine, claimed_key from bound returning id`,
-        [code, me.id, me.sessionId, p.claimed_key, connectionId],
+         insert into external_connections (id, owner_id, kind, machine, public_key, product)
+         select $5, owner_id, 'connector', claimed_machine, claimed_key, $6 from bound returning id`,
+        [code, me.id, me.sessionId, p.claimed_key, connectionId, product],
       );
       if (!bound.rows[0]) return null;
       let detached: Detached | null = null;
@@ -393,17 +416,23 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
   api.post(CONNECTOR_STATUS_PATH, { config: perAddress, schema: { querystring: empty, body: pairStatus } }, async (req): Promise<PairState> => {
     const { code } = req.body;
     if (!PAIRING_CODE.test(code)) throw notFound();
-    const { rows } = await db.query<PairingRow & { generation: string | null; revoked: boolean | null }>(
+    const { rows } = await db.query<PairingRow & { generation: string | null; revoked: boolean | null; product: Product | null }>(
       `select ${PAIRING_COLUMNS},
               (select xc.generation::text from external_connections xc where xc.id = connection_id) as generation,
-              (select xc.revoked_at is not null from external_connections xc where xc.id = connection_id) as revoked
+              (select xc.revoked_at is not null from external_connections xc where xc.id = connection_id) as revoked,
+              (select xc.product from external_connections xc where xc.id = connection_id) as product
          from external_pairings where code = $1`,
       [code],
     );
     const p = rows[0];
     // Answered to the claimed key alone: anything else is the 404 of a code that does not exist.
     if (!p || p.claimed_key === null || !signedBy(p.claimed_key, pairingStatusMessage(code, req.body.nonce), req.body.sig)) throw notFound();
-    if (p.confirmed) return p.connection_id !== null && p.revoked === false ? { state: "confirmed", connectionId: p.connection_id, generation: Number(p.generation) } : { state: "void" };
+    // (§2) Confirmed: the connection and the product it is bound to, which the connector keeps with the pairing.
+    if (p.confirmed) {
+      return p.connection_id !== null && p.revoked === false && p.product !== null
+        ? { state: "confirmed", connectionId: p.connection_id, generation: Number(p.generation), product: p.product }
+        : { state: "void" };
+    }
     if (p.voided) return { state: "void" };
     if (!p.live) return { state: "expired" };
     return { state: "waiting" };
@@ -426,9 +455,16 @@ export function registerPairingRoutes(app: FastifyInstance, o: PairingDeps): voi
     const form = formOf(b.product, b.billing);
     if (form === null) throw new AppError(409, "not_offered", { message: PAIRING_COPY.notOffered(PRODUCT_NAMES[b.product]) });
     const { agent, change } = await db.tx(async (t) => {
-      // The connection the caller's own and live (`for share`: a 断开 of it waits), before createAgent takes the account.
-      const c = await t.query("select 1 from external_connections where id = $1 and owner_id = $2 and kind = 'connector' and revoked_at is null for share", [b.connectionId, me.id]);
-      if ((c.rowCount ?? 0) === 0) throw notFound();
+      // The connection the caller's own and live (`for share`: a 断开 of it waits), before createAgent takes the account — and (§2) bound
+      // to THIS product: read under that lock, and a connection's product never changes (migration 125), so concurrent creates on one
+      // connection all meet the same one.
+      const c = await t.query<{ product: Product }>(
+        "select product from external_connections where id = $1 and owner_id = $2 and kind = 'connector' and revoked_at is null for share",
+        [b.connectionId, me.id],
+      );
+      const bound = c.rows[0]?.product;
+      if (bound === undefined) throw notFound();
+      if (bound !== b.product) throw new AppError(409, "product_mismatch", { message: PAIRING_COPY.productOther(PRODUCT_NAMES[bound], PRODUCT_NAMES[b.product]) });
       const made = await createAgent(
         t,
         me.id,

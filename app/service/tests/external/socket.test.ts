@@ -98,7 +98,7 @@ describe("the connector socket", () => {
       "select socket_seq::text as seq, client_version as version, capabilities as caps from external_connections where id = $1",
       [p.connectionId],
     );
-    expect(ready).toEqual({ type: "ready", socketSeq: Number(rows[0]!.seq), agents: [{ agentId: p.agentId, product: "claude_code" }] });
+    expect(ready).toEqual({ type: "ready", socketSeq: Number(rows[0]!.seq), product: "claude_code", agents: [{ agentId: p.agentId, product: "claude_code" }] });
     expect(rows[0]).toMatchObject({ seq: "1", version: "1.2.0", caps: { slots: 2 } });
     expect(s.events[0]).toMatchObject({ type: "hello", minVersion: "1.2.0" });
     s.close();
@@ -388,3 +388,38 @@ describe("the connector socket", () => {
   });
 });
 
+
+describe("a connection's product at the socket (docs/design/2026-12-10-connector-several-products.md §2, §3)", () => {
+  /** A paired computer whose connection (and its Agent) is bound to `product`. */
+  async function pairedFor(product: string) {
+    const p = await paired();
+    await db.query("update external_agents set product = $2 where agent_id = $1", [p.agentId, product]);
+    // (Its product never changes once bound — migration 125 — so the test binds it as pairing would: a new connection, the Agent moved onto it.)
+    const c = await db.query<{ id: string }>(
+      "insert into external_connections (owner_id, kind, machine, public_key, product) select owner_id, kind, machine, public_key, $2 from external_connections where id = $1 returning id",
+      [p.connectionId, product],
+    );
+    await db.query("update external_agents set connection_id = $2 where agent_id = $1", [p.agentId, c.rows[0]!.id]);
+    return { ...p, connectionId: c.rows[0]!.id };
+  }
+  const seqOf = async (c: string) => (await db.query<{ seq: string }>("select socket_seq::text as seq from external_connections where id = $1", [c])).rows[0]!.seq;
+
+  it("an OLD connector (no `products`) against this site: a Claude Code connection attaches as before — its `ready` names claude_code, which an old connector passes by", async () => {
+    const p = await paired();
+    const s = await authed(p, { version: "1.3.0", capabilities: { slots: 2, sessions: false, key: false } });
+    const ready = await s.next((e) => e.type === "ready");
+    expect(ready).toMatchObject({ type: "ready", product: "claude_code", agents: [{ agentId: p.agentId, product: "claude_code" }] });
+    s.close();
+  });
+
+  it("a connection bound to another product: an old connector is told 4426 (too old) and nothing is raised; one that says it understands products is ready, the product named", async () => {
+    const p = await pairedFor("codex");
+    expect((await (await authed(p, { version: "1.3.0", capabilities: { slots: 2, key: true } })).closed).code).toBe(4426);
+    expect(await seqOf(p.connectionId)).toBe("0");
+    const s = await authed(p, { version: "1.3.0", capabilities: { slots: 2, key: false, products: true } });
+    const ready = await s.next((e) => e.type === "ready");
+    expect(ready).toMatchObject({ type: "ready", product: "codex", agents: [{ agentId: p.agentId, product: "codex" }] });
+    expect((await db.query<{ caps: unknown }>("select capabilities as caps from external_connections where id = $1", [p.connectionId])).rows[0]!.caps).toEqual({ slots: 2, key: false, products: true });
+    s.close();
+  });
+});

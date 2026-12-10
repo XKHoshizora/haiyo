@@ -1,5 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import type { Binary } from "../products/product.ts";
 
 /**
  * THE LAUNCH BLOCK of Claude Code (wiring 2026-12-08 §3; E1 "Recommended launch", q5b), THE SAME ON EVERY RUN — there is no resume — and
@@ -143,11 +144,8 @@ export function readLoggedIn(stdout: string): boolean | null {
   }
 }
 
-/** How the product is started: a command and the arguments before the launch block (tests: node and the fake's script). */
-export interface Binary {
-  command: string;
-  args: string[];
-}
+/** How the product is started (products/product.ts `Binary`: a command and the arguments before the launch block). */
+export type { Binary };
 
 /**
  * Finds Claude Code on PATH: `claude.exe` on Windows (the native install; an npm `.cmd` shim would need a shell, which a launch never

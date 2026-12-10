@@ -184,7 +184,8 @@ describe("(3) the machine's name and the same six digits; 确认 sends them", ()
     expect(text()).not.toContain(CODE);
     expect(d.sent.some(([k]) => k === "confirm")).toBe(false);
     press("确认");
-    await until(() => expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213" }]));
+    // (Connector-several-products §2) With the product chosen on the card: the site binds the connection to it.
+    await until(() => expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213", product: "claude_code" }]));
   });
 
   it("a 确认 answered after 返回 moves nothing on: the card stays where 返回 took it, and the next pairing is its own (W12fin, last line)", async () => {
@@ -334,7 +335,7 @@ describe("pairing an Agent that exists again (重新连接)", () => {
     expect(d.sent[0]).toEqual(["pair", AG]);
     press("确认");
     await until(() => expect(onPaired).toHaveBeenCalledWith({ connectionId: CONN, machine: "Mei 的笔记本", os: "windows" }));
-    expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213" }]);
+    expect(d.sent.find(([k]) => k === "confirm")).toEqual(["confirm", CODE, { check: "048213", product: "claude_code" }]);
   });
 });
 
@@ -474,6 +475,37 @@ describe("what the card offers is the site's (key billing D8)", () => {
     expect(offeredFrom(WITH_KEY)).toEqual([{ product: "claude_code", forms: { subscription: "full", key: "full" }, vendor: "Anthropic", processor: "Anthropic" }]);
     expect(offeredFrom([{ product: "codex", forms: { key: "full" } }, { product: "claude_code", forms: { key: "unconfined", vendor: "full" } }, null])).toEqual([]);
     expect(offeredFrom(null)).toEqual([{ product: "claude_code", forms: { subscription: "full" }, vendor: "Anthropic", processor: "Anthropic" }]);
+  });
+});
+
+describe("the card's words come from the form the site offers (connector-several-products §6, §9)", () => {
+  /** What the site would offer a product that cannot bound its key launch: 仅主人 on the key (profile.ts `formOf`'s one rule). */
+  const OWNER_ONLY_KEY = [{ product: "claude_code", forms: { subscription: "full", key: "owner_only" } }];
+
+  it("with Claude Code alone, as the site offers it today: the card's lines are exactly as before", () => {
+    expect(CONNECT_COPY.billingKeyHow("代码助手")).toBe("别人找 代码助手 也会自动回复，费用记在你的 key 上。");
+    expect(CONNECT_COPY.billingKeyHow("代码助手", "full")).toBe(CONNECT_COPY.billingKeyHow("代码助手"));
+    expect(CONNECT_COPY.billingSubscriptionHow("代码助手", "Anthropic", "full")).toBe(
+      "只在你找 代码助手 时回复。别人找 代码助手，先给你留言，你同意后 代码助手 再回。Anthropic 不允许把订阅给别人用，违反可能被封号。",
+    );
+  });
+
+  it("an owner_only offer never promises replies to others: neither in the billing question nor in 能回复谁; the key's line names the vendor", async () => {
+    const d = openCard(double(), OWNER_ONLY_KEY);
+    await toPaired(d);
+    await fillProfile();
+    await until(() => expect(text()).toContain(CONNECT_COPY.billingQuestion("代码助手")));
+    expect(text()).toContain(CONNECT_COPY.billingKeyHow("代码助手", "owner_only"));
+    expect(text()).not.toContain(CONNECT_COPY.billingKeyHow("代码助手"));
+    expect(CONNECT_COPY.billingKeyHow("代码助手", "owner_only")).not.toMatch(/也会自动回复/);
+    expect(CONNECT_COPY.billingSubscriptionHow("代码助手", "Anthropic", "owner_only")).not.toMatch(/再回/);
+    fireEvent.click(within(page()).getByLabelText(/我自己的 Anthropic API key/));
+    press("下一步");
+    await until(() => expect(text()).toContain("能回复谁"));
+    expect(text()).toContain("仅主人");
+    expect(text()).toContain(CONNECT_COPY.keyOwnerOnlyHow("代码助手", "Anthropic"));
+    expect(text()).not.toContain(CONNECT_COPY.keyHow("代码助手", "Anthropic"));
+    expect(text()).not.toContain("都会直接回复");
   });
 });
 

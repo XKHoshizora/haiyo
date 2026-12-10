@@ -140,7 +140,8 @@ describe("the offer", () => {
     const s = await socketOf(connection);
     hub.attach(s);
     await hub.ready(s);
-    expect(s.frames[0]).toEqual({ type: "ready", socketSeq: s.socketSeq, agents: [{ agentId: run.agentId, product: "claude_code" }] });
+    // (Connector-several-products §2) With the product its connection is bound to, which the connector checks against its own.
+    expect(s.frames[0]).toEqual({ type: "ready", socketSeq: s.socketSeq, product: "claude_code", agents: [{ agentId: run.agentId, product: "claude_code" }] });
     const offer = offerIn(s);
     expect(offer).toMatchObject({ type: "run.offer", runId: run.id, attempt: 1, generation: 1 });
     expect(await rowOf(run.id)).toMatchObject({
@@ -505,7 +506,7 @@ describe("the hub's control (wiring H1): revoke, cancel's reasons, ready's Agent
     const s = await socketOf(connection);
     hub.attach(s);
     await hub.ready(s);
-    expect(s.frames[0]).toEqual({ type: "ready", socketSeq: s.socketSeq, agents: [{ agentId: run.agentId, product: "claude_code" }] });
+    expect(s.frames[0]).toEqual({ type: "ready", socketSeq: s.socketSeq, product: "claude_code", agents: [{ agentId: run.agentId, product: "claude_code" }] });
   });
 });
 

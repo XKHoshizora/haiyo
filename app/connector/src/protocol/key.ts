@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { systemTool } from "../proc.ts";
+import { PRODUCT_BEFORE_PRODUCTS } from "../products/ids.ts";
 
 /**
  * THE KEY (design §4.1; wiring §3): the Ed25519 key pair pairing binds, with what it is bound to (the site, the connection, its
@@ -18,6 +19,12 @@ export interface StoredKey {
   connectionId: string;
   generation: number;
   privateKey: KeyObject;
+  /**
+   * The product the site bound this connection to at pairing (docs/design/2026-12-10-connector-several-products.md §2): what `ready` must
+   * name before any offer is accepted. Every key `load` gives carries one — a key stored before products, in either earlier format, is
+   * `PRODUCT_BEFORE_PRODUCTS` (Claude Code) — and `save` writes it (absent: that one).
+   */
+  product?: string;
 }
 /**
  * Keys are kept per site AND connection (review #5): every pairing makes a new key for a new connection, and pairing a second Agent on
@@ -41,13 +48,25 @@ export const newKey = (): KeyObject => generateKeyPairSync("ed25519").privateKey
 /** The raw 32 bytes of the public key, base64 — as pairing sends it and the site stores it (`external_connections.public_key`). */
 export const publicKeyOf = (k: KeyObject): string => createPublicKey(k).export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
 
-type Entry = { connectionId: string; generation: number; key: string };
-/** A site's keys as stored: JSON of the site and each connection's binding and PKCS#8 key, base64 (one line: no quoting anywhere). */
+type Entry = { connectionId: string; generation: number; key: string; product?: string };
+/**
+ * A site's keys as stored: JSON of the site and each connection's binding, its product and its PKCS#8 key, base64 (one line: no quoting
+ * anywhere). A connector from before products reads the same entries and passes the product by.
+ */
 function encode(site: string, keys: readonly StoredKey[]): string {
-  const entries: Entry[] = keys.map((k) => ({ connectionId: k.connectionId, generation: k.generation, key: k.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64") }));
+  const entries: Entry[] = keys.map((k) => ({
+    connectionId: k.connectionId,
+    generation: k.generation,
+    key: k.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"),
+    product: k.product ?? PRODUCT_BEFORE_PRODUCTS,
+  }));
   return Buffer.from(JSON.stringify({ site, keys: entries }), "utf8").toString("base64");
 }
-/** The keys kept for `site` (an entry of the earlier one-key shape is read as one key); anything unreadable is no key. */
+/**
+ * The keys kept for `site` (an entry of the earlier one-key shape is read as one key); anything unreadable is no key. An entry without a
+ * product — both shapes kept before products — is Claude Code's (`PRODUCT_BEFORE_PRODUCTS`); a product that is not a string is no product
+ * this connector could name, kept as it reads so the program stops that connection (main.ts) rather than guess.
+ */
 function decode(text: string, site: string): StoredKey[] {
   try {
     const o = JSON.parse(Buffer.from(text.trim(), "base64").toString("utf8")) as { site: string; keys?: Entry[] } & Partial<Entry>;
@@ -55,7 +74,15 @@ function decode(text: string, site: string): StoredKey[] {
     const entries: Array<Partial<Entry>> = Array.isArray(o.keys) ? o.keys : [o];
     return entries.flatMap((e) =>
       typeof e.connectionId === "string" && Number.isSafeInteger(e.generation) && typeof e.key === "string"
-        ? [{ site, connectionId: e.connectionId, generation: e.generation!, privateKey: createPrivateKey({ key: Buffer.from(e.key, "base64"), format: "der", type: "pkcs8" }) }]
+        ? [
+            {
+              site,
+              connectionId: e.connectionId,
+              generation: e.generation!,
+              privateKey: createPrivateKey({ key: Buffer.from(e.key, "base64"), format: "der", type: "pkcs8" }),
+              product: e.product === undefined ? PRODUCT_BEFORE_PRODUCTS : typeof e.product === "string" ? e.product : "",
+            },
+          ]
         : [],
     );
   } catch {

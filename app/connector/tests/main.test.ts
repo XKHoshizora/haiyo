@@ -93,9 +93,11 @@ function io(o: { answers?: string[]; connect?: MainIo["connect"]; envKey?: strin
       asked.push(q);
       return answers.shift() ?? "";
     },
-    takeKey: () => {
+    takeKeys: () => {
       taken.n += 1;
-      return o.envKey ?? null;
+      const held: Record<string, string> = {};
+      if (o.envKey !== undefined && o.envKey !== null) held.anthropic = o.envKey;
+      return held;
     },
     askKey: async (q) => {
       keyAsked.push(q);
@@ -105,11 +107,11 @@ function io(o: { answers?: string[]; connect?: MainIo["connect"]; envKey?: strin
     store,
     apiKeys,
     platform: "win32",
-    findClaude: () => ({ command: "C:\\fake\\claude.exe", args: [] }),
+    find: () => ({ command: "C:\\fake\\claude.exe", args: [] }),
     connect:
       o.connect ??
       (async (c) => {
-        connects.push({ site: c.site, keys: c.keys, apiKey: c.apiKey, keyFrom: c.keyFrom });
+        connects.push({ site: c.site, keys: c.keys, apiKey: c.held.anthropic?.key ?? null, keyFrom: c.held.anthropic?.from ?? null });
         return 0;
       }),
     pollEveryMs: 1,
@@ -238,7 +240,7 @@ describe("haiyo-connect", () => {
     assert.match(t.printed.at(-1)!, /--model/);
     assert.ok(!t.printed.join("").includes("sonnet;rm"), "the value is not echoed");
     const models: string[] = [];
-    t.value.connect = async (c) => (models.push(c.model), 0);
+    t.value.connect = async (c) => (models.push(c.served[0]!.model), 0);
     assert.equal(await main(["--site", "https://haiyo.org", "--model", "opus"], t.value), 0);
     assert.equal(await main(["--site", "https://haiyo.org"], t.value), 0);
     assert.deepEqual(models, ["opus", "sonnet"]);
@@ -416,11 +418,12 @@ describe("haiyo-connect", () => {
   });
 
   it("review B7 — a failed startup check says what is true: the message had been handed to Claude Code, its reply was discarded and it was stopped at once", () => {
-    assert.doesNotMatch(ON_LINE.selfCheck, /没有交给/);
-    assert.match(ON_LINE.selfCheck, /已经交给了 Claude Code/);
-    assert.match(ON_LINE.selfCheck, /一概没有采用/);
-    assert.match(ON_LINE.selfCheck, /进程已经停止/);
-    assert.match(ON_LINE.selfCheck, /请确认/);
+    const selfCheck = ON_LINE.selfCheck("Claude Code");
+    assert.doesNotMatch(selfCheck, /没有交给/);
+    assert.match(selfCheck, /已经交给了 Claude Code/);
+    assert.match(selfCheck, /一概没有采用/);
+    assert.match(selfCheck, /进程已经停止/);
+    assert.match(selfCheck, /请确认/);
   });
 
   it("review B6 — --forget-key with nothing saved says so, never 「已删除」", async () => {
@@ -477,7 +480,7 @@ describe("haiyo-connect", () => {
 
   it("without Claude Code installed: says so plainly, pairs nothing", async () => {
     const t = io({ answers: ["ABCD2345", "pc"] });
-    t.value.findClaude = () => null;
+    t.value.find = () => null;
     assert.equal(await main(["--site", "https://haiyo.org", "--pair"], t.value), 1);
     assert.match(t.printed.at(-1)!, /Claude Code/);
     assert.equal(t.asked.length, 0);

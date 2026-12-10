@@ -22,6 +22,13 @@ export const PRODUCTS = ["claude_code", "codex", "opencode", "antigravity", "dee
 export type Product = (typeof PRODUCTS)[number];
 
 /**
+ * What a connector, a page or a connection from BEFORE products means (docs/design/2026-12-10-connector-several-products.md §3): Claude
+ * Code, the one product there was — the product of every connection migration 125 found, of a 确认 sent by a page that names none, and the
+ * one a connector that does not say it understands products may run (socket.ts: any other is refused it, 4426).
+ */
+export const PRODUCT_BEFORE_PRODUCTS = "claude_code" as const satisfies Product;
+
+/**
  * THE standing expression of the Agent whose principal id is the SQL expression `agentId` (`ExternalSeam.standingSql`): a `jsonb` object
  * of `ExternalStanding`'s fields — `hosted` (its family), `billing` (declared), `billingSeen` (the latest self-check's), `form`, and
  * `bound` (§2.2: its connection's generation is live — paired and not revoked) — or null for an Agent that is not external. One

@@ -138,6 +138,8 @@ export const DOWN_REMOVES: Readonly<Record<string, string>> = {
     "123's Down drops the table contact_remarks: every 备注名 (the private name a person gave someone else, a person or another person's Agent) is lost for good, and everyone is shown everyone's own name again. No other row changes; the code before 123 reads none of it. It must be undone before 122.",
   "124_site_settings":
     "124's Down drops the table site_settings: every change made on 站点模型 in the back office (a model's name, 免费/付费, its two prices, 下架) is lost, and the site uses the deployment's SITE_MODELS as they are again. It also drops agent_runs.input_micro_per_token and output_micro_per_token: a reply still running settles at the deployment's price when it ends. No other row changes. It must be undone before 123.",
+  "125_external_connection_product":
+    "125's Down drops external_connections.product (the product each paired computer's connection is bound to) and its trigger: every connection reads as Claude Code's again, as the code before 125 reads all of them. It REFUSES while a live connection is bound to any other product (a connector from before would be offered that product's runs): 断开 those Agents first. No other row changes. It must be undone before 124.",
 };
 
 /**

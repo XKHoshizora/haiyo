@@ -18,7 +18,7 @@ import type { Envelope, Rendered } from "./view.ts";
  * | `RunOfferFrame`, `RunCancelFrame`, `CancelReason` | here | H1 (hub), C1 |
  * | `RenderRun`, `IssueToken`, `HubControl` | here | H1 implements; X2 (`wire.ts`), P1 (revoke on 断开 / re-pair), E1 (`cancel {interjection}`) call |
  * | `EXTERNAL_MIGRATIONS` | here | H1 (106), P1 (107) |
- * | `FORMS` / `formOf` (profile.ts), `V1_PRODUCTS` | here | P1 (creation), W1 (what is listed) |
+ * | `FORMS` / `formOf` (profile.ts): the one gate for opening a product | here | P1 (creation, pairing), W1 (what is listed) |
  * | `Config.externalSwitch` (config.ts, variable `EXTERNAL`) | here | X2 (the boot rule), P1 (refuses new pairings while off) |
  *
  * Settled here (attack finding 11): 帮我起草 is `agents/persona.ts draftPersona`, a call of the Agent's OWN model ("needs … a model that
@@ -32,8 +32,6 @@ import type { Envelope, Rendered } from "./view.ts";
 export const PAIRING_CODE = /^[A-HJ-KM-NP-Z2-9]{8}$/;
 /** The operating systems a connector names itself as running on. */
 export const CONNECTOR_OS = ["windows", "macos", "linux"] as const;
-/** The products offered in this pass (wiring "Scope"): the web lists these, creation refuses any other. */
-export const V1_PRODUCTS = ["claude_code"] as const satisfies readonly Product[];
 
 /** A connection's public key as it travels and is stored (`external_connections.public_key`, socket.ts `signedBy`): the raw 32 bytes of an Ed25519 key, base64. */
 const publicKey = z
@@ -59,7 +57,10 @@ export const pairClaim = z.strictObject({
   /** The machine as its owner named it in the connector (shown on the card; never logged). */
   machine: z.string().trim().min(1).max(60),
   os: z.enum(CONNECTOR_OS),
-  /** The products the connector found installed (the card offers only those of `V1_PRODUCTS` among them). */
+  /**
+   * The products the connector found installed: the owner's choice on the card is checked against them at 确认, and the connection is
+   * bound to it (docs/design/2026-12-10-connector-several-products.md §2). A connector from before products claims Claude Code alone.
+   */
   products: z.array(z.enum(PRODUCTS)).max(PRODUCTS.length),
 });
 export type PairClaim = z.infer<typeof pairClaim>;
@@ -77,10 +78,11 @@ export const pairingStatusMessage = (code: string, nonce: string): Buffer => Buf
 export const pairStatus = z.strictObject({ code: z.string().max(64), nonce: z.string().min(16).max(64), sig: z.string().min(1).max(256) });
 export type PairStatus = z.infer<typeof pairStatus>;
 /**
- * Its answer: `waiting` (claimed, the owner has not confirmed), `confirmed` with the connection to authenticate sockets as, `void` (a
- * second claim, a wrong check, the owner cancelled) or `expired`. Anyone but the claimed key: 404 `not_found`.
+ * Its answer: `waiting` (claimed, the owner has not confirmed), `confirmed` with the connection to authenticate sockets as and the product
+ * it is bound to (§2: the connector keeps it with the pairing; a connector from before products passes it by), `void` (a second claim, a
+ * wrong check, the owner cancelled) or `expired`. Anyone but the claimed key: 404 `not_found`.
  */
-export type PairState = { state: "waiting" } | { state: "confirmed"; connectionId: string; generation: number } | { state: "void" } | { state: "expired" };
+export type PairState = { state: "waiting" } | { state: "confirmed"; connectionId: string; generation: number; product: Product } | { state: "void" } | { state: "expired" };
 
 /** The connector's two routes: constant paths, the code in each body (EXT-3). */
 export const CONNECTOR_PAIR_PATH = "/api/connector/pair";
@@ -100,12 +102,21 @@ export interface OwnerPairingView {
   /** Once confirmed: the connection made (what `ExternalAgentCreate` names). */
   connectionId: string | null;
 }
-/** `POST OWNER_PAIRINGS_PATH/:code/confirm`: binds only if `check` is the stored claim's, same session, in one statement. */
-export const ownerConfirm = z.strictObject({ check: z.string().regex(/^\d{6}$/), contextChoice: z.enum(["all", "owner_words"]).optional() });
-/** `POST /api/external/agents`: an external Agent on a confirmed connection of the caller's (through `createAgent`: tier limit, handle check). */
+/**
+ * `POST OWNER_PAIRINGS_PATH/:code/confirm`: binds only if `check` is the stored claim's, same session, in one statement — and binds the
+ * connection to `product`, the owner's choice on the card (§2), which must be one the connector claimed it found and, for a new connection,
+ * one `FORMS` opens; pairing an existing Agent again binds its own product. Absent (a page from before products): the Agent's product when
+ * one is paired again, else `PRODUCT_BEFORE_PRODUCTS` (kind.ts).
+ */
+export const ownerConfirm = z.strictObject({ check: z.string().regex(/^\d{6}$/), contextChoice: z.enum(["all", "owner_words"]).optional(), product: z.enum(PRODUCTS).optional() });
+/**
+ * `POST /api/external/agents`: an external Agent on a confirmed connection of the caller's (through `createAgent`: tier limit, handle check).
+ * `product`: any of the products (§9) — what is offered is `formOf`'s alone (profile.ts `FORMS`, the one gate), and it must be the product
+ * the connection is bound to (§2).
+ */
 export const externalAgentCreate = z.strictObject({
   connectionId: z.uuid(),
-  product: z.enum(V1_PRODUCTS),
+  product: z.enum(PRODUCTS),
   billing: z.enum(["subscription", "key"]),
   namePart: z.string(),
   name: z.string(),
@@ -269,6 +280,8 @@ export const EXTERNAL_MIGRATIONS = {
   checkFailed: "108_external_check_failed",
   /** Key billing K1: `check_failed` keeps `key_refused`; `agent_runs.external_cost_micro`. */
   keyBilling: "111_external_key_billing",
+  /** One connector, several products §2: `external_connections.product`, the product a connection is bound to at pairing. */
+  connectionProduct: "125_external_connection_product",
 } as const;
 
 /** A form as creation stores it (`external_agents.form`), from `formOf` — never from what a connector reports. */
