@@ -25,7 +25,8 @@
 //    the second factor (and the 撤销这笔 / 收回点数 dialogs), 外部服务 (the 手机推送 row and its dialog, empty), 站点模型 (a price
 //    changed in 编辑, SAVED with the second factor, the row afterwards with 后台改过 and 恢复), and signing in again with a code.
 //    Screenshots go to .work/admin-look/<nn>-<what>-<1280|390>.png. What shows a secret (the authenticator's QR code and key, the
-//    backup codes, an invite code) is masked in the picture; no password or code is ever typed before a screenshot is taken.
+//    backup codes, an invite code) is masked in the picture; no password or code is ever typed before a screenshot is taken. At 390 px
+//    the walk also checks that nothing of the page scrolls sideways, and stops if something does.
 // 6. Everything it started is stopped (its own child processes only, by their handles), the browser closed, the machine-wide
 //    Playwright lock (<OS temp>/haiyo-e2e-lock, held only while the browser runs) released, and its database dropped (unless --keep)
 //    — also when something fails.
@@ -445,8 +446,22 @@ function visibleTitle(page) {
   });
 }
 
+/** What scrolls sideways on the screen as it is: the document, or anything in it that scrolls and is wider than itself (a table too). */
+function sidewaysScrollers(page) {
+  return page.evaluate(() => {
+    const scrolls = (el) => ["auto", "scroll"].includes(getComputedStyle(el).overflowX);
+    const wider = (el) => el.scrollWidth > el.clientWidth + 1 && el.getClientRects().length > 0;
+    const named = (el) => el.getAttribute("data-testid") ?? (String(el.className).split(" ")[0] || el.tagName.toLowerCase());
+    const found = [...document.querySelectorAll("body *")].filter((el) => scrolls(el) && wider(el)).map(named);
+    return wider(document.scrollingElement) ? ["document", ...found] : found;
+  });
+}
+
 let shotNo = 0;
-/** The current screen at both sizes (`only`: one of them), masked where it shows a secret; one line per file, then its title. */
+/**
+ * The current screen at both sizes (`only`: one of them), masked where it shows a secret; one line per file, then its title. At a
+ * phone's width nothing of the page may scroll sideways (every list is cards there): the walk stops if something does.
+ */
 async function shoot(page, what, { mask = [], only = null } = {}) {
   shotNo += 1;
   const stem = `${String(shotNo).padStart(2, "0")}-${what}`;
@@ -458,6 +473,10 @@ async function shoot(page, what, { mask = [], only = null } = {}) {
     await page.screenshot({ path: file, animations: "disabled", caret: "hide", mask: mask.map((m) => m(page)) });
     say(`wrote ${rel(file)}`);
     if (title === "") title = await visibleTitle(page);
+    if (size.tag === "390") {
+      const sideways = await sidewaysScrollers(page);
+      if (sideways.length > 0) throw new Error(`${what} at ${size.width} px scrolls sideways: ${sideways.join(", ")}`);
+    }
   }
   say(`  ${what}: title «${title}»`);
   if (only !== "1280") {
