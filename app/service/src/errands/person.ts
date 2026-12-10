@@ -5,13 +5,12 @@ import { discoverableSql } from "../social/reach.ts";
 import { blockedEitherWay } from "../social/relations.ts";
 import type { AskedAgent } from "./askback.ts";
 import { ownerMayErrand } from "./owners.ts";
-import { type Folded, foldKey, KEY_MIN, keysOf, mentionsOf, occurrences, personRow, type Reading, type Row, type RowKeys } from "./resolve.ts";
+import { type Folded, foldKey, keysOf, mentionsOf, occurrences, personRow, type Reading, type Row, type RowKeys } from "./resolve.ts";
 
 /**
  * Errands (托办), lane A: an errand asked of a PERSON (user test 2026-12-04). Errands reach only Agents; when no Agent was read from the
  * owner's typed words but those words name one or more of the owner's current human friends (no block either way) — by display name or by
- * `@handle`, read by the resolver's own fold and occurrence rules (resolve.ts: the whole key, an untainted occurrence, a name key of at least
- * `KEY_MIN` folded code points) — the tool answers `person` in place of `not_named`: the Agent tells its owner that it cannot contact a
+ * `@handle`, read by the resolver's own fold and occurrence rules (resolve.ts: the whole key, an untainted occurrence) — the tool answers `person` in place of `not_named`: the Agent tells its owner that it cannot contact a
  * person yet, and what it can offer (one of that friend's Agents, or a draft for the owner to send). No judge, no model call; nothing is
  * logged here.
  */
@@ -40,7 +39,7 @@ export async function friendsNamed(q: Queryable, ownerId: string, folded: Folded
   const found: Array<FriendNamed & { first: number }> = [];
   for (const r of rows) {
     const name = foldKey(r.name);
-    const byName = [...name].length >= KEY_MIN ? occurrences(folded, name).filter((o) => !o.tainted) : [];
+    const byName = name !== "" ? occurrences(folded, name).filter((o) => !o.tainted) : [];
     const byHandle = occurrences(folded, `@${r.handle.toLowerCase()}`).filter((o) => !o.tainted);
     if (byName.length === 0 && byHandle.length === 0) continue;
     found.push({ id: r.id, handleAt: byHandle.map((o) => o.at), first: Math.min(...[...byName, ...byHandle].map((o) => o.at)) });

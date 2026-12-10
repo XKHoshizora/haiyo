@@ -129,9 +129,9 @@ function rKeysOf(r: Pick<RRow, "name" | "handle" | "ownerName" | "ownerHandle" |
   const name = rKey(r.name);
   const ownerName = rKey(r.ownerName);
   return {
-    name: [...name].length >= 2 ? name : null,
+    name: name !== "" ? name : null,
     handle: `@${r.handle.toLowerCase()}`,
-    ownerName: [...ownerName].length >= 2 ? ownerName : null,
+    ownerName: ownerName !== "" ? ownerName : null,
     ownerHandle: `@${r.ownerHandle.toLowerCase()}`,
   };
 }

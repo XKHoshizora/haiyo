@@ -86,3 +86,10 @@ recipient's when it is theirs, otherwise left as typed (a wrong name is worse th
 holds a 备注名, so it cannot say one. And my own card of the errand names the recipient as I am shown them everywhere else (the 备注名).
 Still on the hardening list: plain substring replacement (「妈妈」 with the 备注名 「妈」 reads the name twice), a real name that itself
 holds another 备注名, and the same words in the earlier messages an opening is shown.
+
+### Revision 5 (2026-12-10) — no name has a shortest length
+
+The owner, on revision 4's (2): a friend whose NAME is one character could then not be found by it — a contradiction. `KEY_MIN` is gone
+for every name key (names, owners' names, 备注名; errands/resolve.ts `nameKey`, errands/person.ts). Its reason does not hold: a reading is
+made only when the Agent asks to contact someone, and whether a word that occurs names the recipient is the judge's to say. Cost: one more
+judged key when such a character occurs in an errand's sentence (`JUDGED_MAX` reached sooner → an ask-back).

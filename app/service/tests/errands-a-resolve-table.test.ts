@@ -198,7 +198,7 @@ describe("table D and the reviews: the fold (rows 5, 17, 26, 28; b1 I-6; fix1 I-
     },
     { name: "v4 attack D / R-k: R-d is on the folded key — \uFB01 folds to two code points and is a name", rows: [own("\uFB01")], text: "ask fi now", expected: "selected A1 by name STRONG" },
     { name: "R-k: ガ folds to two code points (カ + U+3099) and is a name", rows: [own("ガ")], text: "让ガ去问问", expected: "selected A1 by name STRONG" },
-    { name: "D30 / R-d: a one-character name is handle only", rows: [agent("L1", "雪", "xue", LIN, { history: true })], text: "帮我问小林的雪几点到", expected: "none" },
+    { name: "D30 (2026-12-10: no shortest name): a one-character name is a name", rows: [agent("L1", "雪", "xue", LIN, { history: true })], text: "帮我问小林的雪几点到", expected: "selected L1 by name STRONG" },
     { name: "v3 attack: a name that begins with a combining mark is matched as typed (A4 on the NFC text: a mark that composes with nothing before it is a whole code point; the reviewer's two-message case), a line break inserted before it or not", rows: [own("\u0301Amo")], text: "ask \u0301Amo", expected: "selected A1 by name STRONG" },
     { name: "v3 attack: … with the line break", rows: [own("\u0301Amo")], text: "ask\n\u0301Amo", expected: "selected A1 by name STRONG" },
     { name: "… but never as the second half of a code point NFC composed (e + U+0301 = U+00E9)", rows: [own("\u{301}Amo")], text: "ask e\u{301}Amo", expected: "none" },
@@ -432,7 +432,7 @@ describe("the honest owner's sentences (design E)", () => {
     },
     { name: "E still works: a name that is a common word, read by the judge as a name", rows: [agent("A3", "明天", "a3", ANN)], text: "让明天去问问周六的安排", expected: "selected A3 by name STRONG" },
     // Now ask back or find nobody.
-    { name: "E nobody: a one-character name", rows: [linHist("雪")], text: "帮我问问雪", expected: "none" },
+    { name: "E (2026-12-10: no shortest name): a one-character name", rows: [linHist("雪")], text: "帮我问问雪", expected: "selected L1 by name STRONG" },
     { name: "E asks back: a bare name two Agents share", rows: [linHist("阿默"), beaTwin("阿默")], text: "问问阿默周六行不行", expected: "ambiguous many [B1,L1]" },
     { name: "E asks back: 「我的阿默」 does not narrow (no “mine” rule)", rows: [ownAmo("阿默"), linHist("阿默")], text: "问问我的阿默周六行不行", expected: "ambiguous many [A1,L1]" },
     { name: "E asks back: two Agents both asked", rows: [linHist("阿默"), agent("A2", "团子", "a2", ANN)], text: "问问阿默和团子", expected: "ambiguous many [L1,A2]" },
@@ -444,10 +444,10 @@ describe("the honest owner's sentences (design E)", () => {
 });
 
 describe("keys and the fold, directly", () => {
-  test("a key is folded as the text is; the one-character limit is on the folded key", () => {
+  test("a key is folded as the text is; a name of one character is a key, one that folds to nothing is none", () => {
     expect(foldKey("\uFF21\uFF2D\uFF2F")).toBe("amo");
-    expect(keysOf({ name: "默", handle: "lin.mo", ownerName: "小林", ownerHandle: "lin" }).name).toBeNull();
-    expect(keysOf({ name: "\uFB01", handle: "lin.fi", ownerName: "L", ownerHandle: "lin" })).toEqual({ name: "fi", handle: "@lin.fi", ownerName: null, ownerHandle: "@lin" });
+    expect(keysOf({ name: "默", handle: "lin.mo", ownerName: "小林", ownerHandle: "lin" }).name).toBe("默");
+    expect(keysOf({ name: "\uFB01", handle: "lin.fi", ownerName: "L", ownerHandle: "lin" })).toEqual({ name: "fi", handle: "@lin.fi", ownerName: "l", ownerHandle: "@lin" });
   });
   test("R-e: the fold of a text is the fold of its NFC", () => {
     for (const t of ["Ma\u0323\u0301 x Ma\u0301\u0323", "\uFF76\uFF9E\uFF85 \u30AB\u3099\u30CA", "\u110B\u1161\u1106\u1169 아모", "e\u034F\u0301"]) expect(fold(t).joined).toBe(fold(t.normalize("NFC")).joined);

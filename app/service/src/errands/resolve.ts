@@ -35,8 +35,6 @@
  *    in the reply, by the keys of W (the mapped Agents with their stored keys). The reply's keys first; `who` is a key's first occurrence.
  */
 
-/** The shortest name key, in folded code points (R-d, R-k: on the folded key). */
-export const KEY_MIN = 2;
 /** The most keys judged for one decision (A6; R-k: each judged kind once). More → `ambiguous`, nothing asked. */
 export const JUDGED_MAX = 4;
 /** The most handles an ask-back lists (A7). The whole set is stored. */
@@ -214,7 +212,6 @@ export function fold(input: string | readonly string[]): Folded {
 
 /** A key's folded form (R-e: NFC, then the per-code-point fold). */
 export const foldKey = (s: string): string => fold(s).joined;
-const length = (s: string): number => [...s].length;
 
 // ---------- occurrences
 
@@ -313,7 +310,7 @@ export interface Row extends Flags {
 }
 
 /**
- * An Agent's keys (A3): its name key (null under `KEY_MIN`), its handle key, and its owner's keys (name — null under `KEY_MIN` — and handle).
+ * An Agent's keys (A3): its name key (null when it folds to nothing), its handle key, and its owner's keys (name and handle).
  * A person's (P1): its name key, `@handle`, and no owner keys — `ownerName` null and `ownerHandle` "" (the empty key occurs nowhere).
  */
 export interface RowKeys {
@@ -327,16 +324,16 @@ export interface RowKeys {
 
 const nameKey = (s: string): string | null => {
   const k = foldKey(s);
-  return length(k) >= KEY_MIN ? k : null;
+  // No shortest length (2026-12-10): a friend whose name is one character is found by it as any other; whether a word that occurs names
+  // the recipient is the judge's to say, and a reading is made only when the Agent asks to contact someone.
+  return k === "" ? null : k;
 };
 
 /** A row's keys now (or as stored, R-f). */
 export function keysOf(r: Pick<Row, "name" | "handle" | "ownerName" | "ownerHandle" | "stored" | "person" | "remark">): RowKeys {
   if (r.stored) return r.stored;
   // (Only a row that has one carries the field: a row without is keyed exactly as before.)
-  // A 备注名 has no shortest length (`KEY_MIN` keeps a name its OWNER chose, one character long, from being read in every sentence A
-  // types; this one A chose, to call them by: 「妈」).
-  const remark = typeof r.remark === "string" ? { remark: foldKey(r.remark) || null } : {};
+  const remark = typeof r.remark === "string" ? { remark: nameKey(r.remark) } : {};
   if (r.person) return { name: nameKey(r.name), handle: `@${r.handle.toLowerCase()}`, ownerName: null, ownerHandle: "", ...remark };
   return {
     name: nameKey(r.name),

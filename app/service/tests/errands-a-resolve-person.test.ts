@@ -76,7 +76,7 @@ function clarified(earlier: string, reply: string, rows: Row[], asked: string[],
 describe("a person's keys", () => {
   test("a friend's keys: the display name (the name-key rules) and @handle; no owner keys", () => {
     expect(keysOf(P_ZHOU)).toEqual({ name: "小周", handle: "@zhou", ownerName: null, ownerHandle: "" });
-    expect(keysOf(personRow({ id: "P1", name: "周", handle: "zz9" })).name).toBeNull();
+    expect(keysOf(personRow({ id: "P1", name: "周", handle: "zz9" })).name).toBe("周");
     const r = read("帮我问问小周", [X, P_ZHOU]);
     expect(r.keys.map((k) => [k.kind, k.key, k.ids])).toEqual([["name", "小周", ["PZ"]]]);
     expect(r.ownerOcc("PZ")).toEqual([]);

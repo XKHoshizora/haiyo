@@ -6,7 +6,7 @@ import { lockConversation } from "../src/conversations/store.ts";
 import { readRecord } from "../src/errands/askback.ts";
 import { BUILT, queueClamp } from "../src/errands/basis.ts";
 import { CONTINUES_QUESTION, INTENT_QUESTION, ROUTE_QUESTION } from "../src/errands/judge.ts";
-import { type Clarify, type Decision, fold, keysOf, KEY_MIN, namedByStoredKeys, personRow, read, resolveText, type Row, type Verdict } from "../src/errands/resolve.ts";
+import { type Clarify, type Decision, fold, keysOf, namedByStoredKeys, personRow, read, resolveText, type Row, type Verdict } from "../src/errands/resolve.ts";
 import { errandsNotBuilt } from "../src/errands/seams.ts";
 import { takeOwed } from "../src/errands/store.ts";
 import { insertMessage } from "../src/messages/model.ts";
@@ -90,8 +90,7 @@ describe("the resolver: a 备注名 is one more name key of its row", () => {
     expect(summary(resolve("帮我问问小孩周末有没有空", [agentRow("L1", "阿默", "amo", LIN, { friend: true, remark: "小孩" })]).decision)).toBe("selected L1 by name WEAK");
   });
 
-  test("a 备注名 has no shortest length: one character selects, where a NAME of one character is no key (KEY_MIN)", () => {
-    expect(KEY_MIN).toBe(2);
+  test("no name has a shortest length: a 备注名 of one character selects, and so does a name of one character", () => {
     const short = named(P_ZHOU, "妈");
     expect(keysOf(short)).toStrictEqual({ name: "小周", handle: "@zhou", ownerName: null, ownerHandle: "", remark: "妈" });
     const got = resolve("帮我问问妈周末回不回来", [short, P_LI]);
@@ -99,7 +98,7 @@ describe("the resolver: a 备注名 is one more name key of its row", () => {
     expect(judgedKeys(got)).toEqual(["name:妈"]);
     // Not typed: nothing is judged for it.
     expect(resolve("帮我问问小李周末有没有空", [short]).asked).toEqual([]);
-    expect(keysOf(personRow({ id: "PX", name: "周", handle: "zx" })).name).toBeNull();
+    expect(summary(resolve("帮我问问周明天来不来", [personRow({ id: "PX", name: "周", handle: "zx" })]).decision)).toBe("person PX");
   });
 
   test("two rows sharing a 备注名 → ambiguous, both asked about (two people; a person and an Agent)", () => {
