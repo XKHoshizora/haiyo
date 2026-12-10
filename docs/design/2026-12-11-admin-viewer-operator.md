@@ -1,6 +1,7 @@
 # A viewer in the back office — a second operator who can look and do nothing
 
-Status: design for review (2026-12-11). Not built. The owner: build it (2026-12-11) — his development assistant must be able to
+Status: **NOT TO BE BUILT AS WRITTEN** (2026-12-11, after the independent security review — Codex: REWORK, nine findings, read
+against the code and true; see the end). First written as: design for review (2026-12-11). Not built. The owner: build it (2026-12-11) — his development assistant must be able to
 see the back office's pages on the acceptance site with its real data, and never signs in as him.
 
 ## What the foundation said, and how this stays inside it
@@ -46,3 +47,22 @@ runs the command there.
 registered command — the test walks the registry, so a command added later is covered; the invites list for a viewer carries no
 person; `operator:add` refuses every role but `readonly`, an existing address, and an over-cap mail (nothing changed); a removed
 viewer's session is dead at its next request; the admin app draws no action button for a viewer and no menu entry it cannot open.
+
+## After the review (2026-12-11) — why this page is parked
+
+1. **The foundation's gates protect the owner, not only against what a second operator may do** (review §1): a second login on the
+   admin host is a second way in to attack; the service's database credential is the owner's whatever the role says. "A viewer has no
+   permission" does not answer either. Those gates (passkeys or an access proxy; a runtime database role that is not the owner, with
+   migrations outside the service's start) are security rules and are not traded for convenience.
+2. Even with them, a viewer is not a small change (review §2–§9): proofs are issued without checking the role; a viewer could
+   replace its own factors, and a removed one keep a live setup link; adding one on an empty installation would block the owner's
+   bootstrap; opening the two settings pages publishes committed changes; the push row tells device activity; the invites page has
+   no list to show and its counts name a registration; two screens open for any signed-in operator.
+
+What the owner asked for — the assistant sees the pages itself — is met without a second operator: `scripts/dev/live/admin-look.mjs`
+walks the real back office on a throwaway local database and photographs every screen. What that cannot show is the acceptance
+site's own rows; that waits for the gates, which a second human operator needs anyway.
+
+Kept for the hardening list (true today, with one operator): proof issuance does not check the role or that the command exists
+(§2); an unused setup link survives disabling (§3); the two settings GETs publish (§5); an interrupted account-link confirmation
+leaves its token in the tab's storage (§8); `/people/:id` and `/link-account` mount for any signed-in operator (§9).
