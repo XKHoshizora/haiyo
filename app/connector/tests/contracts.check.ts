@@ -20,7 +20,13 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
 export type RunMcpIsTheContract = Assert<Same<RunMcp, SiteRunMcp>>;
 export type CancelReasonIsTheContract = Assert<Same<CancelReason, SiteCancelReason>>;
-export type PairStateIsTheContract = Assert<Same<PairState, SitePairState>>;
+/**
+ * Every state the site answers is one this connector reads (connector-several-products §2: `confirmed` names the product the site bound —
+ * one of the site's products; this connector reads any name, and reads a site that names none as Claude Code), and nothing else.
+ */
+export type PairStateReads = Assert<SitePairState extends PairState ? true : false>;
+export type PairStatesAreTheContract = Assert<Same<PairState["state"], SitePairState["state"]>>;
+export type ConfirmedNamesTheProduct = Assert<Extract<SitePairState, { state: "confirmed" }>["product"] extends NonNullable<Extract<PairState, { state: "confirmed" }>["product"]> ? true : false>;
 /** Every envelope the site renders is one this connector reads. */
 export type EnvelopeReads = Assert<SiteEnvelope extends Envelope ? true : false>;
 /** Every offer the hub sends (with its envelope and tools) is one this connector reads. */

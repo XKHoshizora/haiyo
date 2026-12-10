@@ -10,11 +10,13 @@ import {
   pairingCheck,
   pairingStatusMessage,
   pairStatus,
-  V1_PRODUCTS,
+  ownerConfirm,
+  externalAgentCreate,
 } from "../../src/agents/external/contracts.ts";
-import { EXTERNAL_FRIEND_CHAT, EXTERNAL_TAKES_ERRANDS, externalOffersOf, formOf, FORMS } from "../../src/agents/external/profile.ts";
+import * as contracts from "../../src/agents/external/contracts.ts";
+import { BOUNDS_KEY_LAUNCH, EXTERNAL_FRIEND_CHAT, EXTERNAL_TAKES_ERRANDS, externalOffersOf, formOf, FORMS } from "../../src/agents/external/profile.ts";
 import { parseInbound, readCostUsd, REPORTED_COST_CEILING_USD } from "../../src/agents/external/socket.ts";
-import { PRODUCTS } from "../../src/agents/external/kind.ts";
+import { PRODUCT_BEFORE_PRODUCTS, PRODUCTS } from "../../src/agents/external/kind.ts";
 import { loadConfig } from "../../src/config.ts";
 
 // External Agents, wiring page 2026-12-08 §2 (Pairing), task X0: the contracts P1 (the service's pairing routes), C1 (the connector) and W1
@@ -78,14 +80,43 @@ describe("forms come from the site, by (product, billing)", () => {
     expect(formOf("claude_code", "subscription")).toBe("full");
     expect(formOf("claude_code", "key")).toBe("full");
     for (const p of PRODUCTS) if (p !== "claude_code") for (const b of ["subscription", "key", "vendor"] as const) expect(formOf(p, b)).toBeNull();
-    expect(V1_PRODUCTS).toEqual(["claude_code"]);
     expect(Object.keys(FORMS)).toEqual(["claude_code"]);
   });
 
   it("what the connect card may offer is read from the same table (key billing D8): the key since the controller's flip", () => {
-    expect(externalOffersOf(V1_PRODUCTS)).toEqual([{ product: "claude_code", forms: { subscription: "full", key: "full" } }]);
+    expect(externalOffersOf(PRODUCTS)).toEqual([{ product: "claude_code", forms: { subscription: "full", key: "full" } }]);
     // A product FORMS lists nothing for is not offered at all.
     expect(externalOffersOf(["codex"])).toEqual([]);
+  });
+
+  it("FORMS is the one gate for opening a product (connector-several-products §9): no separate list of offered products is left; creation and the 确认 take every product, and what is offered is FORMS's", () => {
+    expect(Object.keys(contracts)).not.toContain("V1_PRODUCTS");
+    for (const p of PRODUCTS) {
+      expect(externalAgentCreate.shape.product.safeParse(p).success).toBe(true);
+      expect(ownerConfirm.safeParse({ check: "123456", product: p }).success).toBe(true);
+    }
+    expect(externalAgentCreate.shape.product.safeParse("word").success).toBe(false);
+    // A page from before products sends none: still a 确认.
+    expect(ownerConfirm.safeParse({ check: "123456" }).success).toBe(true);
+    expect(PRODUCT_BEFORE_PRODUCTS).toBe("claude_code");
+  });
+
+  it("(§6) THE rule, in formOf alone: a product that cannot bound and report a key launch is never `full` on a key — owner_only there; its subscription form and Claude Code's are as FORMS says", () => {
+    expect(BOUNDS_KEY_LAUNCH.claude_code).toBe(true);
+    for (const p of PRODUCTS) if (p !== "claude_code") expect(BOUNDS_KEY_LAUNCH[p]).toBe(false);
+    const forms = FORMS as Record<string, Record<string, string> | undefined>;
+    forms.codex = { subscription: "full", key: "full" };
+    try {
+      expect(formOf("codex", "key")).toBe("owner_only");
+      expect(formOf("codex", "subscription")).toBe("full");
+      expect(externalOffersOf(["codex"])).toEqual([{ product: "codex", forms: { subscription: "full", key: "owner_only" } }]);
+      // Claude Code bounds its key launch: full on a key.
+      expect(formOf("claude_code", "key")).toBe("full");
+      forms.codex = { key: "owner_only" };
+      expect(formOf("codex", "key")).toBe("owner_only");
+    } finally {
+      delete forms.codex;
+    }
   });
 
   it("external Agents take incoming errands as their standing lets them, since the owner's decision of 2026-12-10 (E-ERR R1–R5 passed 2026-12-09; key billing D9)", () => {
@@ -143,6 +174,7 @@ describe("the migrations this pass adds, and the switch", () => {
       pairing: "107_external_pairing_claims",
       checkFailed: "108_external_check_failed",
       keyBilling: "111_external_key_billing",
+      connectionProduct: "125_external_connection_product",
     });
   });
 

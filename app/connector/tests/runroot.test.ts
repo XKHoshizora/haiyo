@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { connectForReal } from "../src/main.ts";
+import { CLAUDE_CODE } from "../src/products/index.ts";
 import { systemTool } from "../src/proc.ts";
 import type { CommandRunner } from "../src/protocol/key.ts";
 import { prepareRoot } from "../src/runroot.ts";
@@ -96,7 +97,7 @@ describe("the run root on Windows is this account's alone, read back (S4-3)", ()
     mkdirSync(join(repo, ".git"));
     const printed: string[] = [];
     const connect = connectForReal((l) => printed.push(l), undefined, join(repo, "hy"));
-    const code = await connect({ site: "https://haiyo.test", keys: [], binary: { command: "x", args: [] }, model: "sonnet", apiKey: null, keyFrom: null });
+    const code = await connect({ site: "https://haiyo.test", keys: [], served: [{ record: CLAUDE_CODE, binary: { command: "x", args: [] }, model: "sonnet" }], held: {} });
     assert.equal(code, 1);
     assert.equal(printed.length, 1);
     assert.match(printed[0]!, /文件夹/);

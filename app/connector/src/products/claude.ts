@@ -6,7 +6,7 @@ import { DETACH, killTree } from "../proc.ts";
 import { MAX_FRAME, type Envelope, type LaunchBilling, type RenderedPart } from "../protocol/frames.ts";
 import { openRelay, type Relay } from "../relay.ts";
 import { makeRunDirs, prepareRoot, removeRunDirs, type RunDirs } from "../runroot.ts";
-import { ANSWER_MAX_CHARS, type FailCode, type KillWhy, type Product, type RunEnd, type RunHandle, type RunInput } from "./product.ts";
+import { ANSWER_MAX_CHARS, REPLY_MS, type FailCode, type KillWhy, type Product, type RunEnd, type RunHandle, type RunInput } from "./product.ts";
 
 /**
  * CLAUDE CODE AS A PRODUCT (wiring 2026-12-08 §3; design §4.5; review focus 1). One accepted run = one launch of the fixed block
@@ -63,8 +63,8 @@ export interface ClaudeOptions {
 /** How long the login question (`claude auth status --json`, no model call) is given before it counts as unanswered. */
 export const PROBE_MS = 20_000;
 
-/** sweep.ts `DEADLINES.replySeconds`: the site's reply time after acceptance. */
-export const REPLY_MS = 300_000;
+/** sweep.ts `DEADLINES.replySeconds`: the site's reply time after acceptance (every product's: products/product.ts). */
+export { REPLY_MS };
 const SHIM_SCRIPT = join(import.meta.dirname, "..", "mcp-shim.ts");
 
 /** Writes the MCP config naming only the shim (started by this node, with the relay's address: no secret). */

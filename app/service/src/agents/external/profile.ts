@@ -97,15 +97,44 @@ export const EXTERNAL_FRIEND_CHAT = false;
  * another owner's errand finds it unavailable (errands/ask.ts). Key mode (docs/design/2026-12-08-external-key-billing.md) is offered since 2026-12-07:
  * E1k passed on a funded key on Windows (`.superpowers/sdd/2026-11-22-polish/ext-exp-E1k0-claude.md`: the probe, then the built key block —
  * only the site's two tools under `--bare`, hostile prompts refused, planted settings / hooks / apiKeyHelper / CLAUDE.md inert, the key in
- * no argv, file, frame or request, the caps enforced). This table is the one gate (creation and the web's offered pairs,
- * `externalOffersOf`, both read it). macOS was not run: the per-launch `init` assertion guards it.
+ * no argv, file, frame or request, the caps enforced). This table is the one gate for OPENING a product (docs/design/2026-12-10-connector-
+ * several-products.md §9): creation and the web's offered pairs (`externalOffersOf`) both read it through `formOf`, the pairing of a new
+ * connection takes only a product it lists, and nothing else lists products — a product is opened by its row here. macOS was not run: the
+ * per-launch `init` assertion guards it.
  */
 export const FORMS: Readonly<Partial<Record<Product, Readonly<Partial<Record<ExternalStanding["billing"], Form>>>>>> = {
   claude_code: { subscription: "full", key: "full" },
 };
 
-/** The form of a new external Agent of `product` billed `billing`; null: not offered. */
-export const formOf = (product: Product, billing: ExternalStanding["billing"]): Form | null => FORMS[product]?.[billing] ?? null;
+/**
+ * Whether each product's connector launch on its owner's API key is BOUNDED and REPORTS ITS COST (docs/design/2026-12-10-connector-several-
+ * products.md §6; key billing D5): a cap on its turns, the run's budget handed to it, and what it spent said at its end — what lets the
+ * owner's one daily number for others hold on a key. Claude Code's does (`--max-turns`, `--max-budget-usd`, `total_cost_usd`); no other
+ * product's launch has been shown to (the two lanes' Codex, OpenCode, Antigravity and DeepSeek Harness among them — the last ignores the
+ * budget and reports no cost). A fact, read only by `formOf`.
+ */
+export const BOUNDS_KEY_LAUNCH: Readonly<Record<Product, boolean>> = {
+  claude_code: true,
+  codex: false,
+  opencode: false,
+  antigravity: false,
+  deepseek_harness: false,
+  hermes: false,
+  dots: false,
+  grok: false,
+  muse: false,
+};
+
+/**
+ * The form of a new external Agent of `product` billed `billing`; null: not offered. THE ONE CHECK every form goes through — creation and
+ * what the card is offered (`externalOffersOf`) — and the one place the rule of §6 lives: a product that cannot bound and report a key
+ * launch (`BOUNDS_KEY_LAUNCH`) is never `full` on a key, whatever `FORMS` says — it is `owner_only` there, answering its owner alone, every
+ * launch the owner's own act (others' calls wait as 留言, errands refuse it, friend chats are closed to it).
+ */
+export function formOf(product: Product, billing: ExternalStanding["billing"]): Form | null {
+  const form = FORMS[product]?.[billing] ?? null;
+  return billing === "key" && form === "full" && BOUNDS_KEY_LAUNCH[product] !== true ? "owner_only" : form;
+}
 
 /** What the connect card may offer (key billing D8): each product of `products` with the billings `FORMS` lists for it, and their forms. */
 export interface ExternalOffer {

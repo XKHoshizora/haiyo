@@ -186,7 +186,8 @@ describe("pairing", () => {
       [ok.json.connectionId],
     )).rows[0]!;
     expect(conn).toEqual({ owner_id: owner.id, kind: "connector", machine: MACHINE, public_key: key.publicKey, generation: "1", revoked_at: null });
-    expect(await status(s.post, made.json.code, key)).toEqual({ ok: true, state: "confirmed", connectionId: ok.json.connectionId, generation: 1 });
+    // (Connector-several-products §2) With the product the connection is bound to: the card named none, so the one product there was.
+    expect(await status(s.post, made.json.code, key)).toEqual({ ok: true, state: "confirmed", connectionId: ok.json.connectionId, generation: 1, product: "claude_code" });
     expect((await s.call(owner, "GET", `/api/external/pairings/${made.json.code}`)).json.connectionId).toBe(ok.json.connectionId);
   });
 
@@ -363,9 +364,11 @@ describe("an external Agent", () => {
     const theirs = await connection(s, stranger);
     expect((await s.call(owner, "POST", "/api/external/agents", agentBody(theirs.connectionId))).status).toBe(404);
     const mine = await connection(s, owner);
-    // (Both billings of Claude Code are offered since 2026-12-07: no pair the route's body can name is unlisted in v1. `formOf` answering
-    // null for an unlisted pair is held in contracts.test.ts; the route's 409 `not_offered` returns with the next product.)
-    expect((await s.call(owner, "POST", "/api/external/agents", agentBody(mine.connectionId, { product: "codex" }))).status).toBe(400);
+    // (Connector-several-products §9) Creation takes every product of §9 — FORMS alone says what is offered: a product it lists nothing
+    // for is the route's 409 `not_offered`, with a plain sentence (no separate list of v1's products is left to say 400).
+    const closed = await s.call(owner, "POST", "/api/external/agents", agentBody(mine.connectionId, { product: "codex" }));
+    expect([closed.status, closed.json.error]).toEqual([409, "not_offered"]);
+    expect(closed.json.message).toMatch(/Codex/);
     await db.query("update external_connections set revoked_at = now() where id = $1", [mine.connectionId]);
     expect((await s.call(owner, "POST", "/api/external/agents", agentBody(mine.connectionId))).status).toBe(404);
     expect(await db.query("select 1 from agents a join principals p on p.id = a.principal_id where p.owner_id = $1", [owner.id]).then((r) => r.rowCount)).toBe(0);
@@ -698,5 +701,106 @@ describe("what is logged", () => {
     expect(redactUrl(CONNECTOR_PAIR_PATH, CONNECTOR_PAIR_PATH)).toBe("/api/connector/pair");
     // An old connector's path with the code in it is no route (a 404, no route known): still never logged.
     expect(redactUrl("/api/connector/pair/ABCDEFGH/status", undefined)).not.toContain("ABCDEFGH");
+  });
+});
+
+describe("the product bound to the connection at pairing (docs/design/2026-12-10-connector-several-products.md §2, §9)", () => {
+  /** `fn` with Codex opened in FORMS on a subscription (a stand-in for the next product: tests only), taken back after. */
+  async function withCodexOpen<T>(fn: () => Promise<T>): Promise<T> {
+    const forms = FORMS as Record<string, Record<string, string> | undefined>;
+    forms.codex = { subscription: "full" };
+    try {
+      return await fn();
+    } finally {
+      delete forms.codex;
+    }
+  }
+  /** A code of `owner`'s claimed by a computer that found `products`. */
+  async function claimedWith(s: Served, owner: Actor, products: string[], o: { agentId?: string } = {}): Promise<{ code: string; key: StubPairKey; check: string }> {
+    const made = await s.call(owner, "POST", "/api/external/pairings", o.agentId ? { agentId: o.agentId } : {});
+    expect(made.status).toBe(201);
+    const key = makeKey();
+    const c = await claim(s.post, { code: made.json.code, key, machine: MACHINE, os: "windows", products });
+    if (!c.ok) throw new Error(`claim refused ${c.status}`);
+    return { code: made.json.code, key, check: c.check };
+  }
+  const productOf = async (connectionId: string) => (await db.query<{ product: string }>("select product from external_connections where id = $1", [connectionId])).rows[0]!.product;
+
+  it("the owner's choice on the card is bound with 确认 and told to the connector; a page that names none binds Claude Code", async () => {
+    const s = await serve();
+    const owner = await person();
+    const a = await claimedWith(s, owner, ["claude_code", "codex"]);
+    const ok = await s.call(owner, "POST", `/api/external/pairings/${a.code}/confirm`, { check: a.check, product: "claude_code" });
+    expect(ok.status).toBe(200);
+    expect(await productOf(ok.json.connectionId)).toBe("claude_code");
+    expect(await status(s.post, a.code, a.key)).toEqual({ ok: true, state: "confirmed", connectionId: ok.json.connectionId, generation: 1, product: "claude_code" });
+    const b = await claimedWith(s, owner, ["claude_code"]);
+    const before = await s.call(owner, "POST", `/api/external/pairings/${b.code}/confirm`, { check: b.check });
+    expect(await productOf(before.json.connectionId)).toBe("claude_code");
+  });
+
+  it("refused, with what to do, and nothing bound: a product the computer did not say it found; a product FORMS does not open — the code still good for the right one", async () => {
+    const s = await serve();
+    const owner = await person();
+    const a = await claimedWith(s, owner, ["claude_code"]);
+    const missing = await withCodexOpen(() => s.call(owner, "POST", `/api/external/pairings/${a.code}/confirm`, { check: a.check, product: "codex" }));
+    expect([missing.status, missing.json.error]).toEqual([409, "product_not_found"]);
+    expect(missing.json.message).toMatch(/没有找到 Codex/);
+    const closed = await s.call(owner, "POST", `/api/external/pairings/${a.code}/confirm`, { check: a.check, product: "codex" });
+    expect(closed.status).toBe(409);
+    expect(await db.query("select 1 from external_connections where owner_id = $1", [owner.id]).then((r) => r.rowCount)).toBe(0);
+    const c = await claimedWith(s, owner, ["claude_code", "codex"]);
+    const notOpen = await s.call(owner, "POST", `/api/external/pairings/${c.code}/confirm`, { check: c.check, product: "codex" });
+    expect([notOpen.status, notOpen.json.error]).toEqual([409, "not_offered"]);
+    expect(await db.query("select 1 from external_connections where owner_id = $1", [owner.id]).then((r) => r.rowCount)).toBe(0);
+    // The same code, the product it found: bound.
+    expect((await s.call(owner, "POST", `/api/external/pairings/${a.code}/confirm`, { check: a.check, product: "claude_code" })).status).toBe(200);
+  });
+
+  it("every Agent made on the connection is of its product — another refused, concurrent creates included; the product never changes; 断开 keeps it on the Agent's copy", async () => {
+    await withCodexOpen(async () => {
+      const s = await serve();
+      const owner = await person();
+      const a = await claimedWith(s, owner, ["codex", "claude_code"]);
+      const ok = await s.call(owner, "POST", `/api/external/pairings/${a.code}/confirm`, { check: a.check, product: "codex" });
+      expect(ok.status).toBe(200);
+      const c = ok.json.connectionId as string;
+      expect(await productOf(c)).toBe("codex");
+      expect(await status(s.post, a.code, a.key)).toMatchObject({ ok: true, state: "confirmed", product: "codex" });
+      const other = await s.call(owner, "POST", "/api/external/agents", agentBody(c, { product: "claude_code" }));
+      expect([other.status, other.json.error]).toEqual([409, "product_mismatch"]);
+      expect(other.json.message).toMatch(/Codex/);
+      const [x, y] = await Promise.all([
+        s.call(owner, "POST", "/api/external/agents", agentBody(c, { product: "claude_code" })),
+        s.call(owner, "POST", "/api/external/agents", agentBody(c, { product: "codex" })),
+      ]);
+      expect([x.status, y.status]).toEqual([409, 201]);
+      const made = await s.call(owner, "POST", "/api/external/agents", agentBody(c, { product: "codex" }));
+      expect(made.status).toBe(201);
+      expect((await db.query<{ product: string }>("select product from external_agents where connection_id = $1", [c])).rows.map((r) => r.product)).toEqual(["codex", "codex"]);
+      await expect(db.query("update external_connections set product = 'claude_code' where id = $1", [c])).rejects.toThrow(/product never changes/);
+      // 断开 one of the two: its revoked copy of the connection keeps the product.
+      expect((await s.call(owner, "POST", `/api/agents/${y.json.id}/external/disconnect`, {})).status).toBe(204);
+      const moved = (await db.query<{ connection_id: string }>("select connection_id from external_agents where agent_id = $1", [y.json.id])).rows[0]!.connection_id;
+      expect(moved).not.toBe(c);
+      expect(await productOf(moved)).toBe("codex");
+    });
+  });
+
+  it("pairing an Agent again binds its own product: the card naming another is refused; naming none binds the Agent's", async () => {
+    await withCodexOpen(async () => {
+      const s = await serve();
+      const owner = await person();
+      const a = await claimedWith(s, owner, ["codex"]);
+      const c = (await s.call(owner, "POST", `/api/external/pairings/${a.code}/confirm`, { check: a.check, product: "codex" })).json.connectionId as string;
+      const agentId = (await s.call(owner, "POST", "/api/external/agents", agentBody(c, { product: "codex" }))).json.id as string;
+      const again = await claimedWith(s, owner, ["codex", "claude_code"], { agentId });
+      const wrong = await s.call(owner, "POST", `/api/external/pairings/${again.code}/confirm`, { check: again.check, product: "claude_code" });
+      expect([wrong.status, wrong.json.error]).toEqual([409, "product_own"]);
+      const ok = await s.call(owner, "POST", `/api/external/pairings/${again.code}/confirm`, { check: again.check });
+      expect(ok.status).toBe(200);
+      expect(await productOf(ok.json.connectionId)).toBe("codex");
+      expect((await db.query("select connection_id from external_agents where agent_id = $1", [agentId])).rows[0]!.connection_id).toBe(ok.json.connectionId);
+    });
   });
 });

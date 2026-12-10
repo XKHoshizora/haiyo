@@ -12,7 +12,7 @@ import { microToUsd, othersBudgetMicro, usdToMicro } from "../../metering/others
 import { asksOf, incomingErrands, launchBillingOf, othersErrands, type WaitingNotice, type WithExternal } from "./authority.ts";
 import { CHECK_FAILURES, CLOSE_REVOKED, CLOSE_TRY_LATER, type CancelReason, type HubControl, type IssueToken, type LaunchReport, type RenderRun, type RunOfferFrame } from "./contracts.ts";
 import { profileOf, type ExternalProfile } from "./profile.ts";
-import { canReply, type Product } from "./kind.ts";
+import { canReply, PRODUCT_BEFORE_PRODUCTS, type Product } from "./kind.ts";
 import { AGENT_ERROR, CAPPED, DEADLINES, KEY_REFUSED, leaveAsWaiting, postSecondsOf, stampDeadlines, sweepExternal, SWEEP_EVERY_MS, type CancelRun } from "./sweep.ts";
 import { issueRunToken } from "./tokens.ts";
 import { runPartyDisabledSql } from "../../principals/active.ts";
@@ -259,13 +259,15 @@ export class ExternalHub implements HubControl {
   }
 
   /**
-   * `ready` (§4.2): the socket is told its fence and its Agents — only live, unpaused ones (wiring "断开"): not deleted, not paused, not
-   * detached from this socket —; their queued runs may be offered again (§2.4: at most 3 offers while online, then only the next `ready`),
-   * and are.
+   * `ready` (§4.2): the socket is told its fence, the product its connection is bound to (connector-several-products §2: the connector
+   * checks it against the one it stored at pairing before it accepts anything) and its Agents — only live, unpaused ones (wiring "断开"):
+   * not deleted, not paused, not detached from this socket —; their queued runs may be offered again (§2.4: at most 3 offers while online,
+   * then only the next `ready`), and are.
    */
   async ready(s: Session): Promise<void> {
     // (Key billing D4, F5: what pays a key-declared Agent's launches on this window was written with the socket's fence — socket.ts
     // `raiseSocket`, before this socket was attached — so every offer below is decided on this window's own word.)
+    const bound = await this.deps.db.query<{ product: string }>("select product from external_connections where id = $1", [s.connectionId]);
     const { rows } = await this.deps.db.query<{ agent_id: string; product: string }>(
       `select xa.agent_id, xa.product from external_agents xa join agents a on a.principal_id = xa.agent_id
         where xa.connection_id = $1 and a.producer = 'external' and a.deleted_at is null and not a.paused
@@ -277,7 +279,7 @@ export class ExternalHub implements HubControl {
     // Kept with them: an Agent `adopt`ed while this read was under way (made after it, so not in its rows) — `ready` comes once per socket,
     // so whatever the set already holds was adopted on THIS socket; one detached since was taken out of it by `revoke`.
     if (this.sessions.get(s.connectionId) === s) this.agents.set(s, new Set([...(this.agents.get(s) ?? []), ...live.map((r) => r.agent_id)]));
-    s.send({ type: "ready", socketSeq: s.socketSeq, agents: live.map((r) => ({ agentId: r.agent_id, product: r.product })) });
+    s.send({ type: "ready", socketSeq: s.socketSeq, product: bound.rows[0]?.product ?? PRODUCT_BEFORE_PRODUCTS, agents: live.map((r) => ({ agentId: r.agent_id, product: r.product })) });
     await this.deps.db.query(
       `update agent_runs r set offers = 0
         where r.producer = 'external' and r.status = 'queued' and r.offers > 0

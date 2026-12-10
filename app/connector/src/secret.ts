@@ -11,11 +11,13 @@
 const ENV_KEY = "ANTHROPIC_API_KEY";
 
 /**
- * Takes the key OUT of `env` (the process's own environment by default): whatever it held — set, empty or absent — the variable is gone
- * from it afterwards, so no child this process starts inherits it. The key, trimmed, or null.
+ * Takes the key in variable `name` (default Anthropic's, the one variable there was) OUT of `env` (the process's own environment by
+ * default): whatever it held — set, empty or absent, in any case of its name — the variable is gone from it afterwards, so no child this
+ * process starts inherits it. The key, trimmed, or null.
  */
-export function takeApiKey(env: NodeJS.ProcessEnv = process.env): string | null {
-  const names = Object.keys(env).filter((k) => k.toUpperCase() === ENV_KEY);
+export function takeApiKey(env: NodeJS.ProcessEnv = process.env, name: string = ENV_KEY): string | null {
+  const upper = name.toUpperCase();
+  const names = Object.keys(env).filter((k) => k.toUpperCase() === upper);
   let key: string | null = null;
   for (const name of names) {
     const v = env[name]?.trim() ?? "";
@@ -23,6 +25,19 @@ export function takeApiKey(env: NodeJS.ProcessEnv = process.env): string | null 
     delete env[name];
   }
   return key;
+}
+
+/**
+ * (docs/design/2026-12-10-connector-several-products.md §5) EVERY supported vendor's key variable taken out of `env` at once — before any
+ * helper or product is started: what each held, by vendor id (a vendor whose variable held nothing is absent).
+ */
+export function takeApiKeys(vendors: ReadonlyArray<{ id: string; envVar: string }>, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const v of vendors) {
+    const key = takeApiKey(env, v.envVar);
+    if (key !== null) out[v.id] = key;
+  }
+  return out;
 }
 
 /** Where a key may be remembered (K7: apikey.ts `ApiKeyStore.load` for the site). */

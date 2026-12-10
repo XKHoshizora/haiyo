@@ -1,4 +1,5 @@
 import { sign, type KeyObject } from "node:crypto";
+import { PRODUCT_BEFORE_PRODUCTS } from "../products/ids.ts";
 import type { Product, RunEnd, RunHandle, KillWhy } from "../products/product.ts";
 import { CLOSE, readOffer, type RunOffer } from "./frames.ts";
 import { openSocket as realOpen, type OpenSocket, type WsSocket } from "./ws.ts";
@@ -8,8 +9,9 @@ import { openSocket as realOpen, type OpenSocket, type WsSocket } from "./ws.ts"
  * app/service/src/agents/external/socket.ts and hub.ts):
  *
  *  - `hello {nonce}` → `auth {connectionId, generation, sig, version, capabilities}`, `sig` the paired key's Ed25519 signature of
- *    `authMessage` → `ready {socketSeq}`, then a heartbeat AT ONCE: it moves this process's running runs to the new socket before any answer
- *    is sent on it (a reconnect keeps a running run's lease).
+ *    `authMessage` → `ready {socketSeq, product}` — the product the connection was bound to at pairing, which must be the one this computer
+ *    stored before anything of the socket is accepted (connector-several-products §2) — then a heartbeat AT ONCE: it moves this process's
+ *    running runs to the new socket before any answer is sent on it (a reconnect keeps a running run's lease).
  *  - `run.offer` → (its fences checked: this key's generation, a deadline not past, an attempt newer than any seen of the run, the run not
  *    running here, a payer this window can launch on — never a key run without a key) `run.accept {offerId, runId, attempt}` → **the
  *    product is started only on `run.accepted`** → `run.result {text, truncated, seen?, costUsd?}` or `run.failed {code, costUsd?}`, each
@@ -52,6 +54,13 @@ export const CLIENT_TIMES = {
  */
 export const CAPABILITIES = { slots: 2, sessions: false, key: false } as const;
 
+/**
+ * (connector-several-products §3) What a connector that understands products declares beside them: the site attaches a connection bound
+ * to any product but Claude Code only for one that says so (an older connector gets the upgrade-required close, 4426) — so an old
+ * connector can never run Claude Code for another product's Agent.
+ */
+export const UNDERSTANDS_PRODUCTS = { products: true } as const;
+
 export interface Clock {
   now(): number;
   setTimeout(fn: () => void, ms: number): unknown;
@@ -74,6 +83,13 @@ export interface ClientOptions {
   url: string;
   key: ConnectorKey;
   product: Product;
+  /**
+   * The product this connection was bound to at pairing, as this computer stored it (connector-several-products §2): every `ready` must
+   * name the same one (a site that names none: `PRODUCT_BEFORE_PRODUCTS`) BEFORE any offer of that socket is accepted — an offer that
+   * comes before it waits for it — else the connection stops (`stopped`, `why: "product"`): nothing accepted, nothing launched. Absent:
+   * no such check (a client of the tests that knows no products).
+   */
+  pairedProduct?: string;
   version: string;
   capabilities?: Record<string, unknown>;
   clock?: Clock;
@@ -103,6 +119,11 @@ export class ConnectorClient {
 
   protected readonly key: ConnectorKey;
   protected readonly product: Product;
+  protected readonly pairedProduct: string | undefined;
+  /** This socket's `ready` named the paired product (always true without `pairedProduct`): offers are accepted only then. */
+  protected productHeld = false;
+  /** Offers of this socket that came before its `ready` (with `pairedProduct`): handled in order once it named the product, else dropped. */
+  protected early: Frame[] = [];
   protected readonly clock: Clock;
   protected readonly times: typeof CLIENT_TIMES;
   protected readonly open: OpenSocket;
@@ -130,6 +151,7 @@ export class ConnectorClient {
     this.url = o.url;
     this.key = o.key;
     this.product = o.product;
+    this.pairedProduct = o.pairedProduct;
     this.version = o.version;
     this.capabilities = o.capabilities ?? { ...CAPABILITIES };
     this.clock = o.clock ?? realClock;
@@ -172,6 +194,8 @@ export class ConnectorClient {
     if (this.stopped) return void s.drop();
     this.socket = s;
     this.ready = false;
+    this.productHeld = false;
+    this.early = [];
     // (EXT-27) The silence the local cancel measures starts here when nothing was acknowledged before (a first socket, or one after a socket
     // given up): a socket that never says `hello` or `ready` is given up after the same 30 s and replaced, never waited on for good.
     if (this.lastAck === null) this.lastAck = this.clock.now();
@@ -190,6 +214,8 @@ export class ConnectorClient {
     this.emit({ type: "socket_closed", code, clean });
     // Offers of this socket not yet accepted are forgotten: the site offers them again (60 s).
     this.pending.clear();
+    this.early = [];
+    this.productHeld = false;
     if (code === CLOSE.replaced || code === CLOSE.unauthenticated || code === CLOSE.upgradeRequired) {
       // 4409: another process of this key took over — reconnecting would close it in turn (two windows replacing each other forever).
       // 4401 / 4426: no retry can succeed. Every product is killed; the client stops.
@@ -237,6 +263,8 @@ export class ConnectorClient {
       case "ready":
         return this.onReady(f);
       case "run.offer":
+        // (§2) Not before this socket's `ready` named the paired product: an offer that comes first waits for it.
+        if (this.pairedProduct !== undefined && !this.productHeld) return void this.early.push(f);
         return this.onOffer(f);
       case "run.accepted":
         return this.onAccepted(f);
@@ -268,6 +296,14 @@ export class ConnectorClient {
   }
 
   protected onReady(f: Frame): void {
+    // (connector-several-products §2) THE PRODUCT CHECK, before anything of this socket is accepted: the site's authenticated `ready`
+    // names the product it bound this connection to (a site from before products names none: Claude Code) — another, or anything that is
+    // no name, stops this connection for good: no offer accepted, nothing launched, the key kept (the owner pairs again).
+    if (this.pairedProduct !== undefined) {
+      const named = f.product === undefined ? PRODUCT_BEFORE_PRODUCTS : f.product;
+      if (named !== this.pairedProduct) return this.stopForProduct();
+      this.productHeld = true;
+    }
     this.ready = true;
     this.socketSeq = typeof f.socketSeq === "number" ? f.socketSeq : null;
     this.lastAck = this.clock.now();
@@ -275,6 +311,21 @@ export class ConnectorClient {
     this.emit({ type: "ready", socketSeq: this.socketSeq });
     this.heartbeat();
     this.startHeartbeat();
+    // The offers that came before it, in their order (each through every fence, its deadline included).
+    for (const offer of this.early.splice(0)) this.onOffer(offer);
+  }
+
+  /** `ready` named another product: every product killed, the socket dropped, no reconnect — said once (`stopped`, `why: "product"`). */
+  protected stopForProduct(): void {
+    this.early = [];
+    this.killAll("stop");
+    this.stopped = true;
+    this.clearTimers();
+    const s = this.socket;
+    this.socket = null;
+    this.ready = false;
+    s?.drop();
+    this.emit({ type: "stopped", why: "product" });
   }
 
   /** THE CLIENT'S FENCES on an offer; an offer that passes is accepted. */
@@ -293,7 +344,7 @@ export class ConnectorClient {
             ? "attempt"
             : [...this.running.values()].some((r) => r.runId === o.runId)
               ? "running"
-              : this.product.canLaunch !== undefined && !this.product.canLaunch(o.billing)
+              : this.product.canLaunch !== undefined && !this.product.canLaunch(o.billing, o.budgetUsd)
                 ? "billing"
                 : null;
     if (why !== null) return void this.emit({ type: "offer_dropped", offerId: o.offerId, why });

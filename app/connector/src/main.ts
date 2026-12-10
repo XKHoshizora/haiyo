@@ -1,54 +1,83 @@
 import { createInterface } from "node:readline/promises";
-import { findClaude, type Binary } from "./cli/claude.ts";
-import { ClaudeProduct, REPLY_MS } from "./products/claude.ts";
-import { CAPABILITIES, ConnectorClient, type ClientEvent } from "./protocol/client.ts";
+import { PRODUCTS, VENDORS, VENDOR_BEFORE_VENDORS, vendorsOf } from "./products/index.ts";
+import { PRODUCT_BEFORE_PRODUCTS } from "./products/ids.ts";
+import { REPLY_MS, type Binary, type BuiltProduct, type ProductRecord, type RunEnd, type Vendor } from "./products/product.ts";
+import { CAPABILITIES, ConnectorClient, UNDERSTANDS_PRODUCTS, type ClientEvent } from "./protocol/client.ts";
 import { CLOSE } from "./protocol/frames.ts";
 import { KeyNotPrivate, keyStore, newKey, publicKeyOf, type KeyStore, type StoredKey } from "./protocol/key.ts";
 import { claimPairing, codeOf, osOf, waitForConfirmation } from "./protocol/pairing.ts";
+import type { OpenSocket } from "./protocol/ws.ts";
 import { defaultRoot, prepareRoot, removeLeftovers, removeRootIfEmpty } from "./runroot.ts";
 import { lazyApiKeys, type ApiKeyStore } from "./apikey.ts";
-import { readHidden, takeApiKey, windowKey, type Hidden } from "./secret.ts";
+import { readHidden, takeApiKeys, windowKey, type Hidden } from "./secret.ts";
 
 /**
  * `haiyo-connect --site <origin> --pair [--key]` (wiring 2026-12-08 §3 "For the owner"): pair this computer (the page's code asked at a
  * prompt, the machine named once, the six digits shown to compare with the site's, the owner's 确认 awaited), keep the key, then stay
  * connected while the window is open. THE CODE IS NEVER AN ARGUMENT (EXT-3): a command line is kept in the shell's history and shown in the
- * process list; typed at the prompt it is in neither. Without `--pair`: connect with the key kept for that site. `--key`
- * (docs/design/2026-12-08-external-key-billing.md D1): this window also
- * holds the owner's Anthropic API key — taken from `ANTHROPIC_API_KEY` when the window has it, else asked for, nothing of it shown — so
- * others' messages to a key Agent are answered on it. Everything it prints is a plain sentence with the next step — never the code, a key,
- * a token, the machine's name, or anything of a run.
+ * process list; typed at the prompt it is in neither. Without `--pair`: connect with the keys kept for that site. `--key`
+ * (docs/design/2026-12-08-external-key-billing.md D1): this window also holds the owner's API key of each vendor its products are paid by —
+ * taken from the vendor's variable when the window has it, else asked for, nothing of it shown — so others' messages to a key Agent are
+ * answered on it. Everything it prints is a plain sentence with the next step — never the code, a key, a token, the machine's name, or
+ * anything of a run.
+ *
+ * ONE CONNECTOR, SEVERAL PRODUCTS (docs/design/2026-12-10-connector-several-products.md): every product is a record of products/index.ts
+ * (`PRODUCTS`) — this file reads the list and names none. Pairing claims the products found here; the site binds the connection to the one
+ * the owner picked, and this computer keeps it with the pairing; each window serves its pairings, ONE instance of each of their products
+ * (§4), each built with its own vendor's key alone (§5). A product not on this computer: its connections' runs end `product_missing`, the
+ * others keep working.
  */
 export const VERSION = "1.3.0";
-/** `--model` unless given: an explicit alias, never the product's default (E1 residual risk 4: omitted, the largest model spends the owner's plan). */
-export const DEFAULT_MODEL = "sonnet";
-/** A `--model` value: an alias or a model's full name (`claude-…`, `…[1m]`), as the connector has always accepted it. */
-const MODEL = /^[A-Za-z0-9._\-[\]]{1,64}$/;
 /** contracts.ts `pairClaim.machine`: 1–60 characters (the site's own limit). */
 const MACHINE_MAX = 60;
+
+/** A product this window serves: its record, its binary here (null: not installed — its runs end `product_missing`), its model. */
+export interface Served {
+  record: ProductRecord;
+  binary: Binary | null;
+  model: string;
+}
+/** A vendor's key this window holds, and where it came from (`KeyFrom`). */
+export interface HeldKey {
+  key: string;
+  from: Exclude<KeyFrom, null>;
+}
+/** What a window connects (`MainIo.connect`): the site, its pairings (each key its own connection), the products they are of, the keys held by vendor id. */
+export interface WindowPlan {
+  site: string;
+  keys: StoredKey[];
+  served: readonly Served[];
+  held: Readonly<Record<string, HeldKey>>;
+}
 
 export interface MainIo {
   print(line: string): void;
   ask(question: string): Promise<string>;
-  /** `ANTHROPIC_API_KEY` of the window, TAKEN OUT of this process's environment (secret.ts `takeApiKey`): no child inherits it. */
-  takeKey(): string | null;
+  /**
+   * Every supported vendor's key the window's environment held, by vendor id — TAKEN OUT of this process's environment (secret.ts
+   * `takeApiKeys`) before anything else: no child inherits one.
+   */
+  takeKeys(): Readonly<Record<string, string>>;
   /** The owner's paste at `prompt`, nothing of it shown (secret.ts `readHidden`): typed, a terminal that cannot hide it, or Ctrl+C. */
   askKey(prompt: string): Promise<Hidden>;
   store: KeyStore;
-  /** Where this computer remembers the owner's API key (K7: the system's own protected store, or none). */
+  /** Where this computer remembers the owner's API keys (K7: the system's own protected store, or none). */
   apiKeys: ApiKeyStore;
   platform: NodeJS.Platform;
-  findClaude(): Binary | null;
+  /** The products this connector knows (absent: `PRODUCTS`). */
+  products?: readonly ProductRecord[];
+  /** Product `p`'s binary on this computer (null: not installed). */
+  find(p: ProductRecord): Binary | null;
   /**
-   * Stays connected (each key its own connection) until the window closes or every connection ends; the program's exit code. `apiKey`: the
-   * owner's Anthropic API key this window holds (null: none) — handed to the key launch alone; `keyFrom`: where it came from (`KeyFrom`) —
-   * a typed one is remembered once a launch on it is accepted, and a refused one forgets only what it was (`keyKeeper`).
+   * Stays connected (each key its own connection) until the window closes or every connection ends; the program's exit code. Each vendor's
+   * key held (`held`) is handed to its own products' key launches alone; where it came from (`KeyFrom`) — a typed one is remembered once a
+   * launch on it is accepted, and a refused one forgets only what it was (`keyKeeper`).
    */
-  connect(o: { site: string; keys: StoredKey[]; binary: Binary; model: string; apiKey: string | null; keyFrom: KeyFrom }): Promise<number>;
+  connect(o: WindowPlan): Promise<number>;
   pollEveryMs?: number;
 }
 
-/** Where the window's key came from (secret.ts `windowKey`): the window's environment, this computer's protected store, the owner's paste. */
+/** Where a window's key came from (secret.ts `windowKey`): the window's environment, this computer's protected store, the owner's paste. */
 export type KeyFrom = "env" | "remembered" | "typed" | null;
 
 const SAY = {
@@ -57,9 +86,9 @@ const SAY = {
   askCode: "请输入 Haiyo 网页上显示的配对码（8 位字母和数字）：",
   codeAgain: "配对码是 8 位字母和数字，请对照网页再输入一次：",
   codeRefused: "这个配对码不能用（可能输错了，或已经过期、被用过）。请对照网页上的配对码再输入一次（网页上的配对码过期了，就在网页上重新获取）：",
-  askKey: "请粘贴你的 Anthropic API key，然后按回车（输入时不显示）：",
+  askKey: (v: Vendor) => `请粘贴你的 ${v.name} API key，然后按回车（输入时不显示）：`,
   /** K7: what this computer remembered is used, where it is and how to remove it. */
-  keyRemembered: (where: string) => `使用这台电脑上保存的 Anthropic API key（${where}）。要删除它，把这一行里的 --key 换成 --forget-key 运行一次。`,
+  keyRemembered: (where: string, v: Vendor) => `使用这台电脑上保存的 ${v.name} API key（${where}）。要删除它，把这一行里的 --key 换成 --forget-key 运行一次。`,
   keySaved: (where: string) => `这个 API key 回复成功了，已经${where}。下次运行这一行不用再粘贴；要删除它，把这一行里的 --key 换成 --forget-key 运行一次。`,
   keyNotKept: "这台电脑上没有能加密保存 key 的地方，所以没有保存它；下次运行这一行还要再粘贴一次。",
   keyForgotten: "已删除这台电脑上为这个 Haiyo 保存的 API key。以后要用 key，运行带 --key 的那一行，再粘贴一次。",
@@ -69,13 +98,28 @@ const SAY = {
   keyNotForgotten: "没能删除这台电脑上为这个 Haiyo 保存的 API key（系统钥匙串可能锁着，或没有权限）。请解锁或处理好权限后，再运行一次这一行。",
   /** (EXTK-K3) A typed key that answered, after its site's key was deleted in another window since this one started: not saved. */
   keyForgottenElsewhere: "这个 API key 回复成功了，但你在别的窗口里删除过这台电脑上保存的 key，所以没有保存它；下次运行带 --key 的那一行还要再粘贴一次。",
-  keyFromEnv: "这个窗口里已经设置了 ANTHROPIC_API_KEY，就用它回复别人（不会保存）。",
+  keyFromEnv: (v: Vendor) => `这个窗口里已经设置了 ${v.envVar}，就用它回复别人（不会保存）。`,
   noKey: "没有输入 key：这个窗口不用 key，别人找你的 Agent 会先变成给你的留言。要用 key，关掉这个窗口，再运行那一行。",
-  cannotHide:
-    "这个终端没法在输入时隐藏 key，所以没有问 key，也没有连接。请在 PowerShell（Windows）或“终端”（Mac）里运行那一行；或者先在这个窗口里设置好 ANTHROPIC_API_KEY，再运行。",
+  cannotHide: (v: Vendor) =>
+    `这个终端没法在输入时隐藏 key，所以没有问 key，也没有连接。请在 PowerShell（Windows）或“终端”（Mac）里运行那一行；或者先在这个窗口里设置好 ${v.envVar}，再运行。`,
   badSite: "网址不对。请复制 Haiyo 网页上给出的那一行，原样运行。",
-  badModel: `--model 后面的模型名不对（只能是字母、数字和 . _ - [ ]，最多 64 个字，例如 sonnet）。请改正后再运行；不写 --model 就用 ${DEFAULT_MODEL}。`,
-  noClaude: "这台电脑上没有找到 Claude Code。请先安装 Claude Code 并登录，再运行这一行。",
+  /** An explicit `--model` the product's record refuses (never silently another, paid, model — review #33). */
+  badModel: (p: ProductRecord) => `--model 后面的模型名不对（${p.model.rule}）。请改正后再运行；不写 --model 就用 ${p.model.safe}。`,
+  /** The same, before it is known which product the window will serve: no product here takes that name. */
+  badModelAny: (products: readonly ProductRecord[]) =>
+    products.length === 1 ? SAY.badModel(products[0]!) : "--model 后面的模型名不是这台电脑上任何一个 AI 产品的模型名。请改正后再运行；不写 --model 就用每个产品自己的默认模型。",
+  /** (§8) `--model` names one product's model: a window serving pairings of several products cannot take it. */
+  modelMixed: (names: readonly string[]) =>
+    `这个窗口要连接的 Agent 用的不是同一个 AI 产品（${names.join("、")}），--model 只能用在只有一种产品的时候。请去掉 --model 再运行，每个产品会用它自己的默认模型。`,
+  /** No product this connector knows is on this computer: nothing is paired or connected. */
+  noProduct: (names: readonly string[]) =>
+    names.length === 1
+      ? `这台电脑上没有找到 ${names[0]}。请先安装 ${names[0]} 并登录，再运行这一行。`
+      : `这台电脑上没有找到 ${names.join("、")} 中的任何一个。请先安装其中一个并登录，再运行这一行。`,
+  /** (§2) A pairing kept here names a product this version does not know: that connection is not made, nothing of it read or run. */
+  unknownProduct: "这台电脑上有一个 Agent 的连接用的 AI 产品，这个版本的 haiyo-connect 不认识，所以没有连接它。请换成新版本的 haiyo-connect 再运行这一行。",
+  /** (§2) The site bound the connection to a product this computer did not say it has: nothing kept. */
+  pairedOther: "Haiyo 上选的 AI 产品不是这台电脑上找到的，为了安全这次没有连接。请在 Haiyo 上重新点「连接 Agent」，选这台电脑上装好的产品。",
   notPaired: "这台电脑还没有连接到这个 Haiyo。请在 Haiyo 上点「连接 Agent」，运行网页给出的那一行（带 --pair）。",
   askName: `给这台电脑起个名字（会显示在你的 Haiyo 上，最多 ${MACHINE_MAX} 个字）：`,
   nameAgain: `名字不能空着，也不能超过 ${MACHINE_MAX} 个字，请再输入一次。`,
@@ -136,52 +180,91 @@ async function askCode(io: MainIo, prompt: string): Promise<string> {
   return code;
 }
 
+/** The record of product `id` among `products`, or null (a product this connector does not know). */
+const recordOf = (products: readonly ProductRecord[], id: string | undefined): ProductRecord | null => products.find((p) => p.id === (id ?? PRODUCT_BEFORE_PRODUCTS)) ?? null;
+
 /**
- * The key this window will hold (key billing D1, F8, F9): the window's own `ANTHROPIC_API_KEY` (not asked; said so only with `--key`, the
- * line of a key Agent — never to the owner of a subscription Agent whose window happens to have one), else — `--key` — the owner's paste,
- * nothing of it shown; an empty paste is none (said so). A terminal that cannot hide what is typed: said, nothing connected (exit 1).
- * Ctrl+C at the prompt: the program stops (exit 130), never connected without the key it asked for. Never printed; with `--key` the key this
- * computer remembers is used without asking (K7), and a typed one goes to the window to be remembered once a launch on it is accepted.
+ * (§8) The model the window launches with: `--model` when the pairings it serves are of ONE product (several Agents of it included) and
+ * that product's record takes the name — refused before anything connects otherwise, with the reason; without the flag, undefined (each
+ * product its own safe default).
  */
-async function apiKeyOf(io: MainIo, site: string, fromEnv: string | null, wanted: boolean): Promise<{ key: string | null; from: KeyFrom } | { exit: number }> {
-  const got = await windowKey({ fromEnv, wanted, ask: () => io.askKey(SAY.askKey), source: { remembered: () => io.apiKeys.load(site) } });
+function modelFor(records: readonly ProductRecord[], model: string | undefined): { model: string | undefined } | { refused: string } {
+  if (model === undefined) return { model };
+  if (records.length > 1) return { refused: SAY.modelMixed(records.map((r) => r.name)) };
+  if (records.length === 1 && !records[0]!.model.check(model)) return { refused: SAY.badModel(records[0]!) };
+  return { model };
+}
+
+/**
+ * The key this window will hold for `vendor` (key billing D1, F8, F9): the window's own variable of that vendor (not asked; said so only with
+ * `--key`, the line of a key Agent — never to the owner of a subscription Agent whose window happens to have one), else — `--key` — the
+ * owner's paste, nothing of it shown; an empty paste is none (said so). A terminal that cannot hide what is typed: said, nothing connected
+ * (exit 1). Ctrl+C at the prompt: the program stops (exit 130), never connected without the key it asked for. Never printed; with `--key`
+ * the key this computer remembers for the vendor is used without asking (K7), and a typed one goes to the window to be remembered once a
+ * launch on it is accepted.
+ */
+async function apiKeyOf(io: MainIo, site: string, fromEnv: string | null, wanted: boolean, vendor: Vendor): Promise<{ key: string | null; from: KeyFrom } | { exit: number }> {
+  const got = await windowKey({ fromEnv, wanted, ask: () => io.askKey(SAY.askKey(vendor)), source: { remembered: () => io.apiKeys.load(site, vendor.id) } });
   if ("stop" in got) {
-    if (got.stop === "cannot_hide") return io.print(SAY.cannotHide), { exit: 1 };
+    if (got.stop === "cannot_hide") return io.print(SAY.cannotHide(vendor)), { exit: 1 };
     return io.print(ON_LINE.stopped), { exit: 130 };
   }
-  if (got.from === "env" && wanted) io.print(SAY.keyFromEnv);
-  else if (got.from === "remembered") io.print(SAY.keyRemembered(io.apiKeys.where ?? ""));
+  if (got.from === "env" && wanted) io.print(SAY.keyFromEnv(vendor));
+  else if (got.from === "remembered") io.print(SAY.keyRemembered(io.apiKeys.where ?? "", vendor));
   else if (wanted && got.key === null) io.print(SAY.noKey);
   return { key: got.key, from: got.from };
 }
 
+/** (§5) The keys this window holds: one per vendor of the products it serves, each asked (or found) as `apiKeyOf` says. */
+async function keysOf(io: MainIo, site: string, fromEnv: Readonly<Record<string, string>>, wanted: boolean, records: readonly ProductRecord[]): Promise<{ held: Record<string, HeldKey> } | { exit: number }> {
+  const held: Record<string, HeldKey> = {};
+  for (const vendor of vendorsOf(records)) {
+    const got = await apiKeyOf(io, site, fromEnv[vendor.id] ?? null, wanted, vendor);
+    if ("exit" in got) return got;
+    if (got.key !== null && got.from !== null) held[vendor.id] = { key: got.key, from: got.from };
+  }
+  return { held };
+}
+
 export async function main(argv: string[], io: MainIo): Promise<number> {
-  // First, before any child process is started (the keychain, icacls, the product): the window's key out of this process's environment.
-  const fromEnv = io.takeKey();
+  // First, before any child process is started (the keychain, icacls, a product): every vendor's key out of this process's environment.
+  const fromEnv = io.takeKeys();
+  const products = io.products ?? PRODUCTS;
   const args = parse(argv);
   if (args === null || args.site === undefined) return io.print(SAY.usage), 2;
   const site = siteOf(args.site);
   if (site === null) return io.print(SAY.badSite), 2;
-  // (K7) Forgetting the remembered key is all this line does.
+  // (K7) Forgetting the remembered keys — every vendor's this connector knows (§5) — is all this line does.
   if (args.forgetKey === true) {
     if (args.key === true || args.pair === true) return io.print(SAY.usage), 2;
-    // (EXTK-K3, review B6) Said as it went: 「已删除」 only for a key really deleted.
-    const done = io.apiKeys.forget(site);
-    return done === "failed" ? (io.print(SAY.keyNotForgotten), 1) : (io.print(done === "deleted" ? SAY.keyForgotten : SAY.keyNoneToForget), 0);
+    // (EXTK-K3, review B6) Said as it went: 「已删除」 only for a key really deleted; any delete the store could not do is said.
+    const done = vendorsOf(products).map((v) => io.apiKeys.forget(site, v.id));
+    if (done.includes("failed")) return io.print(SAY.keyNotForgotten), 1;
+    return io.print(done.includes("deleted") ? SAY.keyForgotten : SAY.keyNoneToForget), 0;
   }
-  // An explicit model that is not a model name is refused, never replaced: another model is another price (review #33).
-  if (args.model !== undefined && !MODEL.test(args.model)) return io.print(SAY.badModel), 2;
-  const model = args.model ?? DEFAULT_MODEL;
-  const binary = io.findClaude();
-  if (binary === null) return io.print(SAY.noClaude), 1;
+  // An explicit model that no product here takes is refused, never replaced: another model is another price (review #33).
+  if (args.model !== undefined && !products.some((p) => p.model.check(args.model!))) return io.print(SAY.badModelAny(products)), 2;
+  // Each product's binary, looked for once: the program starts when at least one product it knows is on this computer.
+  const found = new Map(products.map((p) => [p.id, io.find(p)] as const));
+  const installed = products.filter((p) => found.get(p.id) !== null);
+  if (installed.length === 0) return io.print(SAY.noProduct(products.map((p) => p.name))), 1;
+  const servedOf = (records: readonly ProductRecord[], model: string | undefined): Served[] =>
+    records.map((record) => ({ record, binary: found.get(record.id) ?? null, model: model ?? record.model.safe }));
 
   if (args.pair !== true) {
-    // Every Agent paired on this computer with this site (one key per connection — review #5): all of them come back online.
-    const keys = io.store.load(site);
-    if (keys.length === 0) return io.print(SAY.notPaired), 1;
-    const held = await apiKeyOf(io, site, fromEnv, args.key === true);
+    // Every Agent paired on this computer with this site (one key per connection — review #5): all of them come back online — but one of
+    // a product this version does not know (§2: nothing of it read or run).
+    const kept = io.store.load(site);
+    if (kept.length === 0) return io.print(SAY.notPaired), 1;
+    const keys = kept.filter((k) => recordOf(products, k.product) !== null);
+    if (keys.length < kept.length) io.print(SAY.unknownProduct);
+    if (keys.length === 0) return 1;
+    const records = [...new Set(keys.map((k) => recordOf(products, k.product)!))];
+    const model = modelFor(records, args.model);
+    if ("refused" in model) return io.print(model.refused), 2;
+    const held = await keysOf(io, site, fromEnv, args.key === true, records);
     if ("exit" in held) return held.exit;
-    return io.connect({ site, keys, binary, model, apiKey: held.key, keyFrom: held.from });
+    return io.connect({ site, keys, served: servedOf(records, model.model), held: held.held });
   }
 
   // Before anything is asked or claimed: a key this computer cannot keep private is never made (review #4).
@@ -190,7 +273,8 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   let machine = (await io.ask(SAY.askName)).trim();
   while (machine.length === 0 || machine.length > MACHINE_MAX) machine = (await io.ask(SAY.nameAgain)).trim();
   const privateKey = newKey();
-  const claim = () => claimPairing(site, { code, publicKey: publicKeyOf(privateKey), machine, os: osOf(io.platform), products: ["claude_code"] });
+  // (§2) The products found here: the owner's choice on the card is checked against them, and the site binds the connection to it.
+  const claim = () => claimPairing(site, { code, publicKey: publicKeyOf(privateKey), machine, os: osOf(io.platform), products: installed.map((p) => p.id) });
   let claimed = await claim();
   // A code the site refuses — typed wrong, or expired, or used — is asked again (the site answers them alike; a mistype is the likely one).
   while (!claimed.ok && claimed.why === "not_found") {
@@ -202,7 +286,11 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
   io.print(SAY.waiting);
   const state = await waitForConfirmation(site, code, privateKey, io.pollEveryMs === undefined ? {} : { everyMs: io.pollEveryMs });
   if (state.state !== "confirmed") return io.print(state.state === "void" ? SAY.void : SAY.expired), 1;
-  const key: StoredKey = { site, connectionId: state.connectionId, generation: state.generation, privateKey };
+  // (§2) The product the site bound the connection to — one this computer said it has (a site from before products names none: the one
+  // product there was) — kept with the pairing; anything else is kept nowhere.
+  const record = installed.find((p) => p.id === (state.product ?? PRODUCT_BEFORE_PRODUCTS)) ?? null;
+  if (record === null) return io.print(SAY.pairedOther), 1;
+  const key: StoredKey = { site, connectionId: state.connectionId, generation: state.generation, privateKey, product: record.id };
   try {
     io.store.save(key);
   } catch (e) {
@@ -210,10 +298,13 @@ export async function main(argv: string[], io: MainIo): Promise<number> {
     return io.print(SAY.notKept), 1;
   }
   io.print(SAY.confirmed);
+  // (§8) Paired and kept; a `--model` its product refuses is said, and this window does not connect (the line without it does).
+  const model = modelFor([record], args.model);
+  if ("refused" in model) return io.print(model.refused), 2;
   // Only the key just paired: an Agent paired earlier may be online in another window (connecting it here would take it over).
-  const held = await apiKeyOf(io, site, fromEnv, args.key === true);
+  const held = await keysOf(io, site, fromEnv, args.key === true, [record]);
   if ("exit" in held) return held.exit;
-  return io.connect({ site, keys: [key], binary, model, apiKey: held.key, keyFrom: held.from });
+  return io.connect({ site, keys: [key], served: servedOf([record], model.model), held: held.held });
 }
 
 export const ON_LINE = {
@@ -227,25 +318,26 @@ export const ON_LINE = {
    * (Review B7) The message is written at once (EXT-INITWAIT), before the check reads the product's `init`: when the check then fails, the
    * message HAD been handed over — what it produced is not used, and the product is stopped at once.
    */
-  selfCheck: "Claude Code 的启动检查没有通过，这次没有回复。这条消息在检查之前已经交给了 Claude Code；Claude Code 输出的内容一概没有采用，进程已经停止。请确认 Claude Code 是正常安装的版本。",
+  selfCheck: (product: string) =>
+    `${product} 的启动检查没有通过，这次没有回复。这条消息在检查之前已经交给了 ${product}；${product} 输出的内容一概没有采用，进程已经停止。请确认 ${product} 是正常安装的版本。`,
   /** A refused key (D6) this computer remembered — deleted now (EXTK-K2: only one that WAS the refused key; review B6: only when it really was). */
-  keyRefused:
-    "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的 key 已删除。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。",
-  /** (EXTK-K2) The refused key was the window's own ANTHROPIC_API_KEY: nothing this computer remembers is touched. */
-  keyRefusedEnv:
-    "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这个 key 是这个窗口里设置的 ANTHROPIC_API_KEY。要换 key：在这个窗口里按 Ctrl+C 停下，改好 ANTHROPIC_API_KEY，再运行那一行。",
+  keyRefused: (v: Vendor) =>
+    `${v.name} 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的 key 已删除。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。`,
+  /** (EXTK-K2) The refused key was the window's own variable: nothing this computer remembers is touched. */
+  keyRefusedEnv: (v: Vendor) =>
+    `${v.name} 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这个 key 是这个窗口里设置的 ${v.envVar}。要换 key：在这个窗口里按 Ctrl+C 停下，改好 ${v.envVar}，再运行那一行。`,
   /** (EXTK-K2) A typed key not saved yet: nothing of it is on this computer. */
-  keyRefusedUnsaved:
-    "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这个 key 没有保存在这台电脑上。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。",
+  keyRefusedUnsaved: (v: Vendor) =>
+    `${v.name} 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这个 key 没有保存在这台电脑上。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。`,
   /** (Review B6) The refused key was the one remembered, but it was no longer saved here (another window deleted it): never 「已删除」. */
-  keyRefusedGone:
-    "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上已经没有保存这个 key 了。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。",
+  keyRefusedGone: (v: Vendor) =>
+    `${v.name} 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上已经没有保存这个 key 了。要换 key：在这个窗口里按 Ctrl+C 停下，再运行那一行，粘贴新的 key。`,
   /** (EXTK-K3) The refused, remembered key could not be deleted (a locked keychain): never 「已删除」. */
-  keyRefusedKept:
-    "Anthropic 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的这个 key 没能删除（系统钥匙串可能锁着）。要换 key：在这个窗口里按 Ctrl+C 停下，把那一行里的 --key 换成 --forget-key 运行一次，再运行带 --key 的那一行，粘贴新的 key。",
+  keyRefusedKept: (v: Vendor) =>
+    `${v.name} 没有接受这个窗口里的 API key（可能填错了，或额度用完了），别人找你的 Agent 会先变成给你的留言。这台电脑上保存的这个 key 没能删除（系统钥匙串可能锁着）。要换 key：在这个窗口里按 Ctrl+C 停下，把那一行里的 --key 换成 --forget-key 运行一次，再运行带 --key 的那一行，粘贴新的 key。`,
   stopped: "已停止，你的 Agent 现在不在线。",
-  killFailed:
-    "有一次回复用到的 Claude Code 进程没能确认全部结束。请打开任务管理器（Mac 上是活动监视器），结束名为 claude 的进程；之后 Agent 照常工作。",
+  killFailed: (product: string, process: string) =>
+    `有一次回复用到的 ${product} 进程没能确认全部结束。请打开任务管理器（Mac 上是活动监视器），结束名为 ${process} 的进程；之后 Agent 照常工作。`,
   /**
    * (Security S4-3) The folder runs are made in could not be made this account's alone — another account of this computer made it first,
    * or left an entry of its own on it: nothing is run there, and nothing is connected.
@@ -259,12 +351,13 @@ export const ON_LINE = {
   rootInGit: (root: string) => `回复要在文件夹 ${root} 里运行，但它在一个 git 仓库里面，为了安全这次没有连接。请在 git 仓库以外的地方运行这一行。`,
   /** One of several connections of this window ended; the others go on (review #5: several Agents paired on this computer). */
   oneEnded: "这个窗口里有一个 Agent 的连接停止了（被另一个 haiyo-connect 窗口接管，或在网页上断开、重新连接过）。其他 Agent 照常在线；要再连接那个 Agent，请在 Haiyo 上重新点「连接 Agent」。",
+  /** (§2) A product this window serves is not on this computer: its Agents' replies end so; the others work. Said once, at the start. */
+  productMissing: (product: string) =>
+    `这台电脑上没有找到 ${product}，用 ${product} 的 Agent 现在不能回复（其他 Agent 照常）。装好 ${product} 后，在这个窗口里按 Ctrl+C 停下，再运行这一行。`,
+  /** (§2) The site's `ready` named another product than the one this computer paired: that connection stopped before anything ran. */
+  productMismatch: "这台电脑保存的一个连接和 Haiyo 上的对不上（不是同一个 AI 产品），为了安全这个连接已经停止，没有运行任何东西。要再连接那个 Agent，请在 Haiyo 上重新点「连接 Agent」。",
 };
 
-/**
- * Stays connected (the real program): one client per kept key — each Agent paired on this computer has its own connection — all with
- * Claude Code, plain sentences on what happens; Ctrl+C stops them all. The window ends when every connection has ended.
- */
 /**
  * How old a run folder must be to be an earlier window's leftover (runroot.ts `removeLeftovers`): longer than any run lives here — the
  * site's reply time, twice for a run that falls to the key once (key billing D3), and as much again to spare.
@@ -272,14 +365,17 @@ export const ON_LINE = {
 export const LEFTOVER_AFTER_MS = 3 * REPLY_MS;
 
 /**
- * What the window does with its key as its runs end (K7): a key the owner typed is remembered after the FIRST launch on it the product
+ * What the window does with its key of `vendor` as its runs end (K7; §5: each vendor's events its own — the window routes a connection's
+ * events to the keeper of its product's vendor alone): a key the owner typed is remembered after the FIRST launch on it the product
  * accepted (an answer whose launch was on the key) — never one that was not, and never once its site's key was deleted (`--forget-key`)
  * since this window started (EXTK-K3) — said with where it is kept, or why not; a REFUSED key forgets only what it was (EXTK-K2): the one
- * this computer remembered (used from it, or saved by this window), never another — the window's own `ANTHROPIC_API_KEY`, or a typed one
- * not saved yet, leaves what is remembered alone — each said as it went; and when this computer's last connection to the site is revoked,
- * the remembered key goes too — a computer no longer connected keeps nothing.
+ * this computer remembered (used from it, or saved by this window), never another — the window's own variable, or a typed one not saved
+ * yet, leaves what is remembered alone — each said as it went; and when this computer's last connection to the site is revoked, the
+ * remembered key goes too — a computer no longer connected keeps nothing. `vendor` absent: the one whose key the window held before keys
+ * were per vendor.
  */
-export function keyKeeper(o: { site: string; apiKeys: ApiKeyStore; key: string | null; from: KeyFrom; print: (l: string) => void; now?: () => number }) {
+export function keyKeeper(o: { site: string; apiKeys: ApiKeyStore; vendor?: Vendor; key: string | null; from: KeyFrom; print: (l: string) => void; now?: () => number }) {
+  const vendor = o.vendor ?? VENDOR_BEFORE_VENDORS;
   const startedAt = (o.now ?? Date.now)();
   let pending = o.from === "typed" ? o.key : null;
   /** Whether what this computer remembers for the site is this window's key: used from there, or saved here. */
@@ -289,29 +385,30 @@ export function keyKeeper(o: { site: string; apiKeys: ApiKeyStore; key: string |
       if (e.type === "answered" && e.seen === "key" && pending !== null) {
         const key = pending;
         pending = null;
-        if (o.apiKeys.forgotSince(o.site, startedAt)) return o.print(SAY.keyForgottenElsewhere);
-        const saved = o.apiKeys.where !== null && o.apiKeys.save(o.site, key);
+        if (o.apiKeys.forgotSince(o.site, startedAt, vendor.id)) return o.print(SAY.keyForgottenElsewhere);
+        const saved = o.apiKeys.where !== null && o.apiKeys.save(o.site, key, vendor.id);
         rememberedIsMine ||= saved;
         o.print(saved ? SAY.keySaved(o.apiKeys.where!) : SAY.keyNotKept);
       } else if (e.type === "run_failed" && e.code === "key_refused") {
         pending = null;
-        if (!rememberedIsMine) return o.print(o.from === "env" ? ON_LINE.keyRefusedEnv : ON_LINE.keyRefusedUnsaved);
-        const done = o.apiKeys.forget(o.site);
+        if (!rememberedIsMine) return o.print(o.from === "env" ? ON_LINE.keyRefusedEnv(vendor) : ON_LINE.keyRefusedUnsaved(vendor));
+        const done = o.apiKeys.forget(o.site, vendor.id);
         rememberedIsMine = done === "failed";
-        o.print(done === "failed" ? ON_LINE.keyRefusedKept : done === "deleted" ? ON_LINE.keyRefused : ON_LINE.keyRefusedGone);
+        o.print(done === "failed" ? ON_LINE.keyRefusedKept(vendor) : done === "deleted" ? ON_LINE.keyRefused(vendor) : ON_LINE.keyRefusedGone(vendor));
       }
     },
     lastConnectionGone(): void {
       pending = null;
-      o.apiKeys.forget(o.site);
+      o.apiKeys.forget(o.site, vendor.id);
     },
   };
 }
 
 /**
- * The window's start once it knows its key (key billing F7): whether this computer's product has a login is asked only when the window
- * holds a key (without one every run is on the login anyway), and the connections start only if the program was not stopped meanwhile —
- * Ctrl+C during that question never connects afterwards. Whether they started.
+ * The window's start once it knows its keys (key billing F7): whether this computer's products have a login is asked only when the window
+ * holds a key (`apiKey`: one it holds, or null — only whether there is one is read; without one every run is on the login anyway), and the
+ * connections start only if the program was not stopped meanwhile — Ctrl+C during that question never connects afterwards. Whether they
+ * started.
  */
 export async function beginWindow(o: { apiKey: string | null; probe: () => Promise<unknown>; stopped: () => boolean; start: () => void }): Promise<boolean> {
   if (o.apiKey !== null) await o.probe();
@@ -320,13 +417,39 @@ export async function beginWindow(o: { apiKey: string | null; probe: () => Promi
   return true;
 }
 
+/** (§2) A product not on this computer: every run of its connections ends `product_missing` at once — nothing launched, nothing spent. */
+export function missingProduct(): BuiltProduct {
+  const end: RunEnd = { ok: false, code: "product_missing", costUsd: 0 };
+  return { start: () => ({ done: Promise.resolve(end), kill: () => {} }) };
+}
+
+/**
+ * (§6) A product as the window runs it: one whose record says it cannot bound a key launch and report its cost never takes a `key` offer
+ * with a budget (a run of others' words on the owner's key) — whatever the site offers; the site's one rule gives such a product no form
+ * that would ask it. Any other product is run as built.
+ */
+export function bounded(record: ProductRecord, product: BuiltProduct): BuiltProduct {
+  if (record.boundsKeyLaunch) return product;
+  return {
+    start: (run) => product.start(run),
+    canLaunch: (billing, budgetUsd) => !(billing === "key" && budgetUsd !== null && budgetUsd !== undefined) && (product.canLaunch?.(billing, budgetUsd) ?? true),
+    ...(product.probeLogin === undefined ? {} : { probeLogin: () => product.probeLogin!() }),
+  };
+}
+
+/**
+ * Stays connected (the real program): one client per kept key — each Agent paired on this computer has its own connection — each with
+ * the window's ONE instance of its product (§4), plain sentences on what happens; Ctrl+C stops them all. The window ends when every
+ * connection has ended. (`open`: how a socket is opened — the real one unless a test stands in for the site.)
+ */
 export function connectForReal(
   print: (l: string) => void,
   store?: Pick<KeyStore, "forget" | "load">,
   root: string = defaultRoot(),
   apiKeys: ApiKeyStore = lazyApiKeys(),
+  open?: OpenSocket,
 ): MainIo["connect"] {
-  return ({ site, keys, binary, model, apiKey, keyFrom }) =>
+  return ({ site, keys, served, held }) =>
     new Promise<number>((resolve) => {
       const u = new URL(site);
       const url = `${u.protocol === "https:" ? "wss:" : "ws:"}//${u.host}/api/connector/ws`;
@@ -338,8 +461,19 @@ export function connectForReal(
         return resolve(1);
       }
       removeLeftovers(root, LEFTOVER_AFTER_MS);
-      const product = new ClaudeProduct({ binary, root, site, model, apiKey });
-      const keeper = keyKeeper({ site, apiKeys, key: apiKey, from: keyFrom, print });
+      // (§4, §5) ONE instance of each product this window serves, shared by its connections of that product, built with its own vendor's
+      // key alone; a product not on this computer: its connections' runs end `product_missing` (said once), the others work.
+      const instances = new Map<string, { record: ProductRecord; product: BuiltProduct; key: string | null }>();
+      for (const s of served) {
+        const key = s.record.vendor === null ? null : (held[s.record.vendor.id]?.key ?? null);
+        if (s.binary === null) print(ON_LINE.productMissing(s.record.name));
+        const product = s.binary === null ? missingProduct() : bounded(s.record, s.record.build({ binary: s.binary, root, site, model: s.model, apiKey: key }));
+        instances.set(s.record.id, { record: s.record, product, key });
+      }
+      // (K7, §5) What becomes of each vendor's key as its own products' runs end.
+      const keepers = new Map(
+        vendorsOf(served.map((s) => s.record)).map((v) => [v.id, keyKeeper({ site, apiKeys, vendor: v, key: held[v.id]?.key ?? null, from: held[v.id]?.from ?? null, print })] as const),
+      );
       const end = (code: number): void => {
         removeRootIfEmpty(root);
         resolve(code);
@@ -347,53 +481,71 @@ export function connectForReal(
       let everReady = false;
       let rootSaid = false;
       let live = keys.length;
-      const clients = keys.map((key) => {
+      const clients = keys.flatMap((key) => {
+        const own = instances.get(key.product ?? PRODUCT_BEFORE_PRODUCTS);
+        // (main.ts hands only keys of products this window serves: one without an instance is never connected.)
+        if (own === undefined) {
+          live -= 1;
+          return [];
+        }
+        const keeper = own.record.vendor === null ? undefined : keepers.get(own.record.vendor.id);
         let wasReady = false;
         let away = false;
-        return new ConnectorClient({
-          url,
-          key,
-          product,
-          version: VERSION,
-          // (Key billing D4) Whether this window holds the owner's key — presence only.
-          capabilities: { ...CAPABILITIES, key: apiKey !== null },
-          onEvent: (e: ClientEvent) => {
-            keeper.onEvent(e);
-            if (e.type === "ready") {
-              if (!everReady) print(ON_LINE.ready);
-              else if (away) print(ON_LINE.back);
-              everReady = wasReady = true;
-              away = false;
-            } else if (e.type === "socket_closed" && wasReady && !away) {
-              away = true;
-              if (e.code !== CLOSE.replaced && e.code !== CLOSE.unauthenticated && e.code !== CLOSE.upgradeRequired) print(ON_LINE.lost);
-            } else if (e.type === "run_failed" && e.code === "self_check_failed") {
-              print(ON_LINE.selfCheck);
-            } else if (e.type === "run_failed" && e.code === "run_root" && !rootSaid) {
-              rootSaid = true;
-              print(ON_LINE.rootLost(root));
-            } else if (e.type === "kill_failed") {
-              print(ON_LINE.killFailed);
-            } else if (e.type === "stopped") {
-              live -= 1;
-              // The site no longer knows this key (its Agent deleted, disconnected or paired again): nothing of it is kept here. A
-              // connection another window took over (`replaced`) keeps its key — that window is using it.
-              if (e.code === CLOSE.unauthenticated) {
-                try {
-                  store?.forget(site, key.connectionId);
-                  // (K7) This computer's last connection to the site gone: the remembered API key goes too.
-                  if (store !== undefined && store.load(site).length === 0) keeper.lastConnectionGone();
-                } catch {
-                  /* a key that could not be removed is only a dead key */
+        return [
+          new ConnectorClient({
+            url,
+            key,
+            product: own.product,
+            pairedProduct: own.record.id,
+            version: VERSION,
+            ...(open === undefined ? {} : { open }),
+            // (Key billing D4; §5) Whether this window holds the key of THIS connection's product's vendor — presence only; and (§3) that
+            // this connector understands products.
+            capabilities: { ...CAPABILITIES, key: own.key !== null, ...UNDERSTANDS_PRODUCTS },
+            onEvent: (e: ClientEvent) => {
+              keeper?.onEvent(e);
+              if (e.type === "ready") {
+                if (!everReady) print(ON_LINE.ready);
+                else if (away) print(ON_LINE.back);
+                everReady = wasReady = true;
+                away = false;
+              } else if (e.type === "socket_closed" && wasReady && !away) {
+                away = true;
+                if (e.code !== CLOSE.replaced && e.code !== CLOSE.unauthenticated && e.code !== CLOSE.upgradeRequired) print(ON_LINE.lost);
+              } else if (e.type === "run_failed" && e.code === "self_check_failed") {
+                print(ON_LINE.selfCheck(own.record.name));
+              } else if (e.type === "run_failed" && e.code === "run_root" && !rootSaid) {
+                rootSaid = true;
+                print(ON_LINE.rootLost(root));
+              } else if (e.type === "kill_failed") {
+                print(ON_LINE.killFailed(own.record.name, own.record.process));
+              } else if (e.type === "stopped") {
+                live -= 1;
+                // The site no longer knows this key (its Agent deleted, disconnected or paired again): nothing of it is kept here. A
+                // connection another window took over (`replaced`) keeps its key — that window is using it; so does one whose `ready`
+                // named another product (§2: the owner pairs again).
+                if (e.code === CLOSE.unauthenticated) {
+                  try {
+                    store?.forget(site, key.connectionId);
+                    // (K7) This computer's last connection to the site gone: every remembered API key of the site goes too.
+                    if (store !== undefined && store.load(site).length === 0) {
+                      for (const k of keepers.values()) k.lastConnectionGone();
+                      for (const v of VENDORS) if (!keepers.has(v.id)) apiKeys.forget(site, v.id);
+                    }
+                  } catch {
+                    /* a key that could not be removed is only a dead key */
+                  }
                 }
+                const product = e.why === "product";
+                if (live > 0) return print(product ? ON_LINE.productMismatch : ON_LINE.oneEnded);
+                print(product ? ON_LINE.productMismatch : e.code === CLOSE.replaced ? ON_LINE.replaced : e.code === CLOSE.upgradeRequired ? ON_LINE.tooOld : ON_LINE.revoked);
+                end(1);
               }
-              if (live > 0) return print(ON_LINE.oneEnded);
-              print(e.code === CLOSE.replaced ? ON_LINE.replaced : e.code === CLOSE.upgradeRequired ? ON_LINE.tooOld : ON_LINE.revoked);
-              end(1);
-            }
-          },
-        });
+            },
+          }),
+        ];
       });
+      if (clients.length === 0) return end(1);
       let stopped = false;
       const stop = (): void => {
         stopped = true;
@@ -403,9 +555,11 @@ export function connectForReal(
       };
       process.once("SIGINT", stop);
       process.once("SIGTERM", stop);
+      // (Key billing D3, F7) Whether this computer has each keyed product's login, asked once before the connections start.
+      const probing = [...instances.values()].filter((i) => i.key !== null && i.product.probeLogin !== undefined);
       void beginWindow({
-        apiKey,
-        probe: () => product.probeLogin(),
+        apiKey: probing[0]?.key ?? null,
+        probe: () => Promise.all(probing.map((i) => i.product.probeLogin!())),
         stopped: () => stopped,
         start: () => {
           for (const c of clients) void c.start();
@@ -416,8 +570,8 @@ export function connectForReal(
 
 /** The program as `bin/haiyo-connect.mjs` runs it. */
 export async function run(argv: string[]): Promise<number> {
-  // FIRST (key billing F7): the window's key out of this process's environment, before the key store or any child is made.
-  const fromEnv = takeApiKey();
+  // FIRST (key billing F7; §5): every supported vendor's key out of this process's environment, before the key store or any child is made.
+  const fromEnv = takeApiKeys(VENDORS);
   const print = (l: string): void => void process.stdout.write(`${l}\n`);
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const store = keyStore();
@@ -426,7 +580,7 @@ export async function run(argv: string[]): Promise<number> {
     return await main(argv, {
       print,
       ask: (q) => rl.question(q),
-      takeKey: () => fromEnv,
+      takeKeys: () => fromEnv,
       apiKeys,
       askKey: (prompt) => {
         // The line reader would echo what is typed: closed first, the key read raw.
@@ -435,7 +589,7 @@ export async function run(argv: string[]): Promise<number> {
       },
       store,
       platform: process.platform,
-      findClaude: () => findClaude(),
+      find: (p) => p.find(),
       connect: (o) => {
         rl.close();
         return connectForReal(print, store, defaultRoot(), apiKeys)(o);

@@ -2,7 +2,6 @@ import type { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { z } from "zod";
 import { aboutPoints, formatPoints } from "../accounts/store.ts";
-import { V1_PRODUCTS } from "../agents/external/contracts.ts";
 import { PRODUCTS } from "../agents/external/kind.ts";
 import { externalOffersOf } from "../agents/external/profile.ts";
 import { siteOffersWebSearch } from "../agents/tools/web/engine.ts";
@@ -72,8 +71,9 @@ const modelsResponse = z.object({
   /** External Agents (wiring 2026-12-08): present (`true`) only while the site accepts new ones (`EXTERNAL.enabled`) — the entry 接入 shows by it. */
   external: z.literal(true).optional(),
   /**
-   * With it (key billing D8): what the connect card may offer — each product of this pass with the billings `FORMS` lists for it and the
-   * form each is given (agents/external/profile.ts `externalOffersOf`), so the card and creation read ONE table.
+   * With it (key billing D8): what the connect card may offer — each product with the billings `FORMS` lists for it and the form each is
+   * given (agents/external/profile.ts `externalOffersOf`, through `formOf`), so the card and creation read ONE table; `FORMS` is the one
+   * gate for opening a product (docs/design/2026-12-10-connector-several-products.md §9): every product is asked, only those it lists come.
    */
   externalOffers: z
     .array(z.object({ product: z.enum(PRODUCTS), forms: z.object({ subscription: z.enum(["full", "owner_only", "unconfined"]).optional(), key: z.enum(["full", "owner_only", "unconfined"]).optional() }) }))
@@ -143,7 +143,7 @@ export function registerModelRoutes(app: FastifyInstance): void {
         othersOwnKeyPoints: formatPoints(OWN_KEY_NOMINAL_MICRO),
         providerDefaults: { contextTokens: config.providerDefaultContextTokens, maxOutputTokens: config.providerDefaultMaxOutputTokens },
         proactiveAvailable: config.judge !== null,
-        ...(config.externalSwitch.enabled ? { external: true as const, externalOffers: externalOffersOf(V1_PRODUCTS) } : {}),
+        ...(config.externalSwitch.enabled ? { external: true as const, externalOffers: externalOffersOf(PRODUCTS) } : {}),
         ...(web ? { webSearchAvailable: true as const, webSearchPoints: aboutPoints(searchMicro!) } : {}),
         // Pictures in chat: only while the site draws — the pipeline is built (`deps.pictures`: the switch on, one picture priced, the
         // key there). Then about what one costs, which model draws and who its description is sent to; absent otherwise.

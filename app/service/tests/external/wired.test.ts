@@ -86,21 +86,24 @@ function computer(scenario: Parameters<typeof fakeClaude>[0]) {
     main(["--site", SITE, "--pair"], {
       print: (l) => void printed.push(l),
       ask: async (q) => (q.includes("配对码") ? code : "书房的电脑"),
-      // (Key billing) This computer's window holds no Anthropic key: nothing taken, nothing asked.
-      takeKey: () => null,
+      // (Key billing) This computer's window holds no key of any vendor: nothing taken, nothing asked.
+      takeKeys: () => ({}),
       askKey: async () => ({ kind: "typed" as const, value: "" }),
       store,
       apiKeys: NO_API_KEYS,
       platform: process.platform,
-      findClaude: () => fake.command,
+      // (Claude Code alone is the record shipped: its binary is the fake.)
+      find: () => fake.command,
       pollEveryMs: 50,
-      connect: ({ site, keys, binary, model }) =>
+      connect: ({ site, keys, served }) =>
         new Promise<number>((resolve) => {
-          const product = new ClaudeProduct({ binary, root: join(root, "runs"), site, model, replyMs: 20_000 });
+          const product = new ClaudeProduct({ binary: served[0]!.binary!, root: join(root, "runs"), site, model: served[0]!.model, replyMs: 20_000 });
           client = new ConnectorClient({
             url: `ws://127.0.0.1:${PORT}/api/connector/ws`,
             key: keys[0]!,
             product,
+            // (Connector-several-products §2) The product the pairing kept: the site's `ready` must name it before anything is accepted.
+            pairedProduct: keys[0]!.product,
             version: VERSION,
             onEvent: (e) => {
               events.push(e);

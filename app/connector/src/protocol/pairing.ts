@@ -36,7 +36,11 @@ export interface Claim {
 }
 /** `not_found`: any refusal (unknown, expired, used, claimed already — the site answers them alike); `check_mismatch`: digits not this key's. */
 export type Claimed = { ok: true; check: string } | { ok: false; why: "not_found" | "check_mismatch" | "unreachable" };
-export type PairState = { state: "waiting" } | { state: "confirmed"; connectionId: string; generation: number } | { state: "void" } | { state: "expired" };
+/**
+ * How a claim stands. `confirmed`: the connection, and the product the site bound it to (connector-several-products §2) — as the site said
+ * it, absent from a site that says none (main.ts reads that as `PRODUCT_BEFORE_PRODUCTS`).
+ */
+export type PairState = { state: "waiting" } | { state: "confirmed"; connectionId: string; generation: number; product?: string } | { state: "void" } | { state: "expired" };
 
 async function post(site: string, path: string, body: unknown): Promise<{ status: number; json: unknown } | null> {
   try {
@@ -67,8 +71,10 @@ export async function pairingStatus(site: string, code: string, key: KeyObject):
   const sig = sign(null, pairingStatusMessage(code, nonce), key).toString("base64");
   const r = await post(site, CONNECTOR_STATUS_PATH, { code, nonce, sig });
   if (r === null || r.status !== 200) return null;
-  const s = r.json as Partial<{ state: string; connectionId: string; generation: number }> | null;
-  if (s?.state === "confirmed" && typeof s.connectionId === "string" && Number.isSafeInteger(s.generation)) return { state: "confirmed", connectionId: s.connectionId, generation: s.generation! };
+  const s = r.json as Partial<{ state: string; connectionId: string; generation: number; product: unknown }> | null;
+  if (s?.state === "confirmed" && typeof s.connectionId === "string" && Number.isSafeInteger(s.generation)) {
+    return { state: "confirmed", connectionId: s.connectionId, generation: s.generation!, ...(typeof s.product === "string" ? { product: s.product } : {}) };
+  }
   if (s?.state === "waiting" || s?.state === "void" || s?.state === "expired") return { state: s.state };
   return null;
 }

@@ -25,7 +25,7 @@ export declare function claim(
 
 export type StubState =
   | { ok: true; state: "waiting" }
-  | { ok: true; state: "confirmed"; connectionId: string; generation: number }
+  | { ok: true; state: "confirmed"; connectionId: string; generation: number; product?: string }
   | { ok: true; state: "void" }
   | { ok: true; state: "expired" }
   | { ok: false; status?: number };

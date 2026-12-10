@@ -8,8 +8,8 @@ import { dataDir, privateEmpty, type CommandRunner } from "./protocol/key.ts";
 
 /**
  * THE REMEMBERED API KEY (docs/design/2026-12-08-external-key-billing.md K7; the owner's decision of 2026-12-07: he should not paste it at
- * every start). ONE key per site origin — it belongs to the owner's vendor account, not to a connection — kept ONLY in the operating
- * system's own protected store, never a plain file:
+ * every start). ONE key per site origin and vendor — it belongs to the owner's vendor account, not to a connection — kept ONLY in the
+ * operating system's own protected store, never a plain file:
  *  - macOS: the login keychain (`/usr/bin/security`), the secret in the command it reads on stdin, never argv;
  *  - Linux: the secret service (`secret-tool`), the secret on stdin — when it answers;
  *  - Windows: DPAPI bound to this account (`ProtectedData`, `CurrentUser`), through the system's own PowerShell by absolute path, the key
@@ -20,24 +20,33 @@ import { dataDir, privateEmpty, type CommandRunner } from "./protocol/key.ts";
 /** What a forget did (`ApiKeyStore.forget`). */
 export type ForgetOutcome = "deleted" | "absent" | "failed";
 
+/**
+ * KEYS ARE PER VENDOR (docs/design/2026-12-10-connector-several-products.md §5): every call names the vendor whose key it is (products/
+ * product.ts `Vendor.id`). The vendor this store kept before vendors — `anthropic`, the one a call naming none means — keeps EXACTLY its
+ * entry, payload and forget marker of then; any other vendor has entries of its own beside it.
+ */
+export const VENDOR_ID_BEFORE_VENDORS = "anthropic";
+/** A vendor's id as an entry names it (a keychain field, a file name): never anything else. */
+const VENDOR_ID = /^[a-z][a-z0-9_]{0,31}$/;
+
 export interface ApiKeyStore {
   /** Where a key is kept here, in words for the owner (null: nowhere — nothing is remembered). */
   readonly where: string | null;
-  /** The key remembered for `site`, or null (none, or unreadable: then the window asks again). */
-  load(site: string): string | null;
-  /** Remembers `key` for `site`; whether it was. Never a plain file. */
-  save(site: string, key: string): boolean;
+  /** The key remembered for `site` and `vendor`, or null (none, or unreadable: then the window asks again). */
+  load(site: string, vendor?: string): string | null;
+  /** Remembers `key` for `site` and `vendor`; whether it was. Never a plain file. */
+  save(site: string, key: string, vendor?: string): boolean;
   /**
-   * Forgets what is remembered for `site`, and says what happened (review B6: 「已删除」 only for a key really deleted): `deleted` — a key
-   * was there and is gone; `absent` — none was there (nothing happens); `failed` — the store did not do it (a locked keychain, a file it
-   * may not remove; EXTK-K3). The time of the forget is noted either way (`forgotSince`).
+   * Forgets what is remembered for `site` and `vendor`, and says what happened (review B6: 「已删除」 only for a key really deleted):
+   * `deleted` — a key was there and is gone; `absent` — none was there (nothing happens); `failed` — the store did not do it (a locked
+   * keychain, a file it may not remove; EXTK-K3). The time of the forget is noted either way (`forgotSince`).
    */
-  forget(site: string): ForgetOutcome;
+  forget(site: string, vendor?: string): ForgetOutcome;
   /**
-   * (EXTK-K3) Whether `site`'s key was forgotten at or after `at` (a window's start), by any window of this computer: a key that window
-   * holds, typed and not saved yet, is then never saved — the owner asked this computer to keep none.
+   * (EXTK-K3) Whether `site`'s key of `vendor` was forgotten at or after `at` (a window's start), by any window of this computer: a key that
+   * window holds, typed and not saved yet, is then never saved — the owner asked this computer to keep none.
    */
-  forgotSince(site: string, at: number): boolean;
+  forgotSince(site: string, at: number, vendor?: string): boolean;
 }
 
 /** The operating system's words for where the key is kept (K7's copy; the card says the same per system). */
@@ -50,35 +59,49 @@ export const KEPT_WHERE = Object.freeze({
 /** Nothing can be kept protected here: nothing is. */
 export const NO_API_KEYS: ApiKeyStore = { where: null, load: () => null, save: () => false, forget: () => "absent", forgotSince: () => false };
 
-/** The entry of a site's key (a digest of its origin: no URL characters in a keychain field or a file name). */
-const entryOf = (site: string): string => `apikey-${createHash("sha256").update(site).digest("hex").slice(0, 16)}`;
+/**
+ * The entry of a site's key of `vendor` (a digest of its origin: no URL characters in a keychain field or a file name): the vendor kept
+ * before vendors has the entry of then, `apikey-<digest>`; any other `apikey-<vendor>-<digest>`.
+ */
+function entryOf(site: string, vendor: string = VENDOR_ID_BEFORE_VENDORS): string {
+  const digest = createHash("sha256").update(site).digest("hex").slice(0, 16);
+  if (vendor === VENDOR_ID_BEFORE_VENDORS) return `apikey-${digest}`;
+  if (!VENDOR_ID.test(vendor)) throw new Error("apikey: not a vendor");
+  return `apikey-${vendor}-${digest}`;
+}
 
 /**
  * (EXTK-K3) When a site's key was last forgotten on this computer: a file of this account's temporary folder holding a time and nothing
  * else (no key, no site: its name is the entry's digest) — what another window, holding a typed key not saved yet, reads before it saves.
  * Not in the data folder: a computer no longer connected keeps nothing there (EXT-KEY-LEFT), and the mark only matters while windows run.
+ * One per vendor's entry (the one kept before vendors: its mark of then).
  */
-const markOf = (dir: string, site: string): string => join(dir, `haiyo-connect-forgot-${entryOf(site)}`);
-function markForgotten(dir: string, site: string, at: number): void {
+const markOf = (dir: string, site: string, vendor?: string): string => join(dir, `haiyo-connect-forgot-${entryOf(site, vendor)}`);
+function markForgotten(dir: string, site: string, at: number, vendor?: string): void {
   try {
-    writeFileSync(markOf(dir, site), String(at), { mode: 0o600 });
+    writeFileSync(markOf(dir, site, vendor), String(at), { mode: 0o600 });
   } catch {
     // (A folder that cannot be written: another window's typed key may be saved later — the next --forget-key removes it.)
   }
 }
-function forgottenSince(dir: string, site: string, at: number): boolean {
+function forgottenSince(dir: string, site: string, at: number, vendor?: string): boolean {
   try {
-    const t = Number(readFileSync(markOf(dir, site), "utf8").trim());
+    const t = Number(readFileSync(markOf(dir, site, vendor), "utf8").trim());
     return Number.isFinite(t) && t >= at;
   } catch {
     return false;
   }
 }
-/** What is kept: the site and the key, as one base64 line (no quoting anywhere; a key for another site is no key). */
-const encode = (site: string, key: string): string => Buffer.from(JSON.stringify({ site, key }), "utf8").toString("base64");
-function decode(text: string, site: string): string | null {
+/**
+ * What is kept: the site and the key, as one base64 line (no quoting anywhere; a key for another site is no key) — for the vendor kept
+ * before vendors exactly that, as then; for any other the vendor too (a key kept for another vendor is no key).
+ */
+const encode = (site: string, key: string, vendor: string = VENDOR_ID_BEFORE_VENDORS): string =>
+  Buffer.from(JSON.stringify(vendor === VENDOR_ID_BEFORE_VENDORS ? { site, key } : { site, vendor, key }), "utf8").toString("base64");
+function decode(text: string, site: string, vendor: string = VENDOR_ID_BEFORE_VENDORS): string | null {
   try {
-    const o = JSON.parse(Buffer.from(text.trim(), "base64").toString("utf8")) as { site?: unknown; key?: unknown };
+    const o = JSON.parse(Buffer.from(text.trim(), "base64").toString("utf8")) as { site?: unknown; key?: unknown; vendor?: unknown };
+    if (vendor !== VENDOR_ID_BEFORE_VENDORS && o.vendor !== vendor) return null;
     return o.site === site && typeof o.key === "string" && o.key.trim() !== "" ? o.key : null;
   } catch {
     return null;
@@ -117,38 +140,38 @@ export class KeychainApiKeys implements ApiKeyStore {
     this.marks = marks;
     this.where = KEPT_WHERE[platform];
   }
-  load(site: string): string | null {
+  load(site: string, vendor?: string): string | null {
     const r =
       this.platform === "darwin"
-        ? this.run("/usr/bin/security", ["find-generic-password", "-s", SERVICE, "-a", entryOf(site), "-w"])
-        : this.run("secret-tool", ["lookup", "service", SERVICE, "account", entryOf(site)]);
-    return r.ok ? decode(r.stdout, site) : null;
+        ? this.run("/usr/bin/security", ["find-generic-password", "-s", SERVICE, "-a", entryOf(site, vendor), "-w"])
+        : this.run("secret-tool", ["lookup", "service", SERVICE, "account", entryOf(site, vendor)]);
+    return r.ok ? decode(r.stdout, site, vendor) : null;
   }
-  save(site: string, key: string): boolean {
-    const secret = encode(site, key);
+  save(site: string, key: string, vendor?: string): boolean {
+    const secret = encode(site, key, vendor);
     return (
       this.platform === "darwin"
-        ? this.run("/usr/bin/security", ["-i"], `add-generic-password -U -s ${SERVICE} -a ${entryOf(site)} -w ${secret}\n`)
-        : this.run("secret-tool", ["store", `--label=${SERVICE} API key`, "service", SERVICE, "account", entryOf(site)], secret)
+        ? this.run("/usr/bin/security", ["-i"], `add-generic-password -U -s ${SERVICE} -a ${entryOf(site, vendor)} -w ${secret}\n`)
+        : this.run("secret-tool", ["store", `--label=${SERVICE} API key`, "service", SERVICE, "account", entryOf(site, vendor)], secret)
     ).ok;
   }
   /**
    * Deleted when the helper says so (EXTK-K3): a locked keychain's refusal is no 「已删除」; on macOS "not found" is nothing there. Linux's
    * `secret-tool clear` says 0 whether or not there was an entry, so whether there was one is asked first (review B6).
    */
-  forget(site: string): ForgetOutcome {
-    markForgotten(this.marks, site, Date.now());
+  forget(site: string, vendor?: string): ForgetOutcome {
+    markForgotten(this.marks, site, Date.now(), vendor);
     if (this.platform === "darwin") {
-      const r = this.run("/usr/bin/security", ["delete-generic-password", "-s", SERVICE, "-a", entryOf(site)]);
+      const r = this.run("/usr/bin/security", ["delete-generic-password", "-s", SERVICE, "-a", entryOf(site, vendor)]);
       return r.ok ? "deleted" : r.status === SECURITY_NOT_FOUND ? "absent" : "failed";
     }
-    const found = this.run("secret-tool", ["lookup", "service", SERVICE, "account", entryOf(site)]);
+    const found = this.run("secret-tool", ["lookup", "service", SERVICE, "account", entryOf(site, vendor)]);
     const there = found.ok && found.stdout.trim() !== "";
-    if (!this.run("secret-tool", ["clear", "service", SERVICE, "account", entryOf(site)]).ok) return "failed";
+    if (!this.run("secret-tool", ["clear", "service", SERVICE, "account", entryOf(site, vendor)]).ok) return "failed";
     return there ? "deleted" : "absent";
   }
-  forgotSince(site: string, at: number): boolean {
-    return forgottenSince(this.marks, site, at);
+  forgotSince(site: string, at: number, vendor?: string): boolean {
+    return forgottenSince(this.marks, site, at, vendor);
   }
 }
 
@@ -178,11 +201,11 @@ export class DpapiApiKeys implements ApiKeyStore {
     this.run = run;
     this.marks = marks;
   }
-  private file(site: string): string {
-    return join(this.dir, entryOf(site));
+  private file(site: string, vendor?: string): string {
+    return join(this.dir, entryOf(site, vendor));
   }
-  load(site: string): string | null {
-    const file = this.file(site);
+  load(site: string, vendor?: string): string | null {
+    const file = this.file(site, vendor);
     if (!existsSync(file)) return null;
     let blob: string;
     try {
@@ -192,13 +215,13 @@ export class DpapiApiKeys implements ApiKeyStore {
     }
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(blob)) return null;
     const r = this.run(POWERSHELL(), [...PS_ARGS, DPAPI("Unprotect")], blob);
-    return r.ok ? decode(r.stdout, site) : null;
+    return r.ok ? decode(r.stdout, site, vendor) : null;
   }
-  save(site: string, key: string): boolean {
-    const r = this.run(POWERSHELL(), [...PS_ARGS, DPAPI("Protect")], encode(site, key));
+  save(site: string, key: string, vendor?: string): boolean {
+    const r = this.run(POWERSHELL(), [...PS_ARGS, DPAPI("Protect")], encode(site, key, vendor));
     const blob = r.stdout.trim();
     if (!r.ok || !/^[A-Za-z0-9+/]+={0,2}$/.test(blob)) return false;
-    const file = this.file(site);
+    const file = this.file(site, vendor);
     const tmp = `${file}.new`;
     try {
       // Owner-only BEFORE a byte is in it (the pairing key's own path), then moved over the old one (a move keeps its access list).
@@ -212,9 +235,9 @@ export class DpapiApiKeys implements ApiKeyStore {
     }
   }
   /** Deleted when the blob's file was there and is removed; failed when it could not be removed (EXTK-K3). */
-  forget(site: string): ForgetOutcome {
-    markForgotten(this.marks, site, Date.now());
-    const file = this.file(site);
+  forget(site: string, vendor?: string): ForgetOutcome {
+    markForgotten(this.marks, site, Date.now(), vendor);
+    const file = this.file(site, vendor);
     if (!existsSync(file)) return "absent";
     try {
       rmSync(file);
@@ -223,8 +246,8 @@ export class DpapiApiKeys implements ApiKeyStore {
       return (e as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "failed";
     }
   }
-  forgotSince(site: string, at: number): boolean {
-    return forgottenSince(this.marks, site, at);
+  forgotSince(site: string, at: number, vendor?: string): boolean {
+    return forgottenSince(this.marks, site, at, vendor);
   }
 }
 
@@ -253,9 +276,9 @@ export function lazyApiKeys(make: () => ApiKeyStore = apiKeyStore): ApiKeyStore 
     get where() {
       return get().where;
     },
-    load: (site) => get().load(site),
-    save: (site, key) => get().save(site, key),
-    forget: (site) => get().forget(site),
-    forgotSince: (site, at) => get().forgotSince(site, at),
+    load: (site, vendor) => get().load(site, vendor),
+    save: (site, key, vendor) => get().save(site, key, vendor),
+    forget: (site, vendor) => get().forget(site, vendor),
+    forgotSince: (site, at, vendor) => get().forgotSince(site, at, vendor),
   };
 }

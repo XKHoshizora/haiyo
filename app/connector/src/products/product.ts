@@ -56,9 +56,72 @@ export interface RunHandle {
 /** A product the connector runs an accepted run with. */
 export interface Product {
   start(run: RunInput): RunHandle;
-  /** Whether a run of `billing` could be launched here at all (a `key` run needs a key in this window); absent: every one. */
-  canLaunch?(billing: LaunchBilling): boolean;
+  /**
+   * Whether a run of `billing` could be launched here at all (a `key` run needs a key in this window); absent: every one. `budgetUsd`: the
+   * offer's budget for a key launch (null: none) — a product that cannot bound a key launch takes none with a budget (main.ts `bounded`).
+   */
+  canLaunch?(billing: LaunchBilling, budgetUsd?: number | null): boolean;
 }
 
 /** The design's output cap (§4.5: "output capped at 8 000 characters"), counted in characters (code points). */
 export const ANSWER_MAX_CHARS = 8_000;
+
+/** sweep.ts `DEADLINES.replySeconds`: the site's reply time after acceptance — every product's. */
+export const REPLY_MS = 300_000;
+
+/** How a product is started: a command and the arguments before its launch block (tests: node and a fake's script). */
+export interface Binary {
+  command: string;
+  args: string[];
+}
+
+/**
+ * A vendor whose API key a product's launches can be paid with (docs/design/2026-12-10-connector-several-products.md §5): its `id` names
+ * its entry in this computer's protected store (apikey.ts — `anthropic` is the entry kept before keys were per vendor, unchanged), `name`
+ * is how the owner reads it, `envVar` the variable a window may hold its key in (taken out of the environment first: secret.ts).
+ */
+export interface Vendor {
+  id: string;
+  name: string;
+  envVar: string;
+}
+
+/** What a product is built with for one window (one instance a window, shared by its connections of that product: §4). */
+export interface BuildOptions {
+  binary: Binary;
+  /** The short root runs are made under (runroot.ts `defaultRoot`). */
+  root: string;
+  /** The paired site's origin. */
+  site: string;
+  /** The model it launches with (`--model`, else the record's safe default). */
+  model: string;
+  /** Its own vendor's key this window holds (null: none) — never another vendor's. */
+  apiKey: string | null;
+}
+
+/** A product as built: it runs runs, and may ask once at the window's start whether this computer has its login (key billing D3). */
+export interface BuiltProduct extends Product {
+  probeLogin?(): Promise<unknown>;
+}
+
+/**
+ * ONE PRODUCT, DESCRIBED (connector-several-products §1): everything the program needs of it, so that main.ts reads the list
+ * (products/index.ts `PRODUCTS`) and names none.
+ */
+export interface ProductRecord {
+  /** As the site names it (`external_agents.product`, `external_connections.product`). */
+  id: string;
+  /** As the owner reads it ("Claude Code"). */
+  name: string;
+  /** Its process's name, as the owner finds it in the task manager (said when a run's processes could not be seen gone). */
+  process: string;
+  /** Its binary on this computer, or null: not installed. */
+  find(): Binary | null;
+  build(o: BuildOptions): BuiltProduct;
+  /** Whose API key its launches can be paid with; null: none (never on a key). */
+  vendor: Vendor | null;
+  /** How a `--model` for it must look (an explicit name that is not one is refused, never replaced), and its safe default. */
+  model: { check(name: string): boolean; safe: string; rule: string };
+  /** Whether it bounds a key launch (turns, budget) and reports its cost: one that does not is never offered others' runs on a key (§6). */
+  boundsKeyLaunch: boolean;
+}

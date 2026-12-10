@@ -6,6 +6,7 @@ import type { Db, Queryable } from "../../db.ts";
 import { disabledSql } from "../../principals/active.ts";
 import { CLOSE_TRY_LATER, SEEN_BILLINGS } from "./contracts.ts";
 import { SLOTS, type ExternalHub, type Session } from "./hub.ts";
+import { PRODUCT_BEFORE_PRODUCTS } from "./kind.ts";
 
 /**
  * External Agents (design 2026-12-01 revision 4, §4.2 The protocol; task S2): THE SOCKET ROUTE haiyo-connect and the native plugins speak —
@@ -15,8 +16,11 @@ import { SLOTS, type ExternalHub, type Session } from "./hub.ts";
  * capabilities}` — `sig` its Ed25519 signature (the key pairing bound, `external_connections.public_key`: the raw 32 bytes, base64) over
  * `authMessage(nonce, connectionId, generation)`; then ONE statement raises the connection's `socket_seq` (this socket's fence, §4.2) and
  * records the client's version and capabilities, the hub takes the socket (a second socket of the same key closes the first, 4409) and
- * the site answers `ready {socketSeq, agents}`. Anything else closes the socket: 4401 (not authenticated: no such live connection, an older
- * generation, a bad signature, no `auth` in time), 4426 (the client's version is below `minVersion`, or not this subprotocol).
+ * the site answers `ready {socketSeq, product, agents}` — `product` the one the connection was bound to at pairing, which the connector
+ * checks against its own before it accepts anything (docs/design/2026-12-10-connector-several-products.md §2). Anything else closes the
+ * socket: 4401 (not authenticated: no such live connection, an older generation, a bad signature, no `auth` in time), 4426 (the client's
+ * version is below `minVersion`, or not this subprotocol — or (§3) the connection is bound to a product other than Claude Code and the
+ * client does not declare it understands products: an old connector never runs Claude Code for another product's Agent).
  * After `ready`, the run frames go to the hub (`run.accept`, `heartbeat`, `run.result`, `run.failed`), each fenced there by one statement.
  * A socket that sends nothing for 45 s is terminated and detached at once (the Agent offline, §2.2; wiring F1). Nothing is logged but
  * codes and ids.
@@ -75,11 +79,15 @@ const authFrame = z.strictObject({
   capabilities: z.unknown().optional(),
 });
 
-/** What a connector declares that the site reads (§4.4 `slots`; ruling W1 `sessions`; key billing D4 `key`). */
+/**
+ * What a connector declares that the site reads (§4.4 `slots`; ruling W1 `sessions`; key billing D4 `key`; connector-several-products §3
+ * `products`: it understands products — it checks the `ready`'s against the one it paired, and runs that product).
+ */
 export interface Capabilities {
   slots?: number;
   sessions?: boolean;
   key?: boolean;
+  products?: boolean;
 }
 /**
  * SECURITY S4-2: the capabilities as they are STORED (`external_connections.capabilities`) — `slots` an integer within the hub's own
@@ -95,6 +103,7 @@ export function capabilitiesOf(raw: unknown): Capabilities {
   if (typeof c.slots === "number" && Number.isInteger(c.slots) && c.slots >= SLOTS.min && c.slots <= SLOTS.max) out.slots = c.slots;
   if (typeof c.sessions === "boolean") out.sessions = c.sessions;
   if (typeof c.key === "boolean") out.key = c.key;
+  if (typeof c.products === "boolean") out.products = c.products;
   return out;
 }
 const runRef = z.object({ offerId: z.uuid(), runId: z.uuid().optional(), attempt: z.number().int().min(1).optional() });
@@ -269,8 +278,8 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps,
     if (!auth.success) return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
     const a = auth.data;
     if (!versionAtLeast(a.version, deps.minVersion)) return void socket.close(CONNECTOR_CLOSE.upgradeRequired, "version");
-    const found = await db.query<{ public_key: string | null; generation: string; owner_disabled: boolean }>(
-      `select public_key, generation::text as generation, ${disabledSql("external_connections.owner_id")} as owner_disabled
+    const found = await db.query<{ public_key: string | null; generation: string; owner_disabled: boolean; product: string }>(
+      `select public_key, generation::text as generation, ${disabledSql("external_connections.owner_id")} as owner_disabled, product
          from external_connections where id = $1 and kind in ('connector', 'plugin') and revoked_at is null`,
       [a.connectionId],
     );
@@ -287,8 +296,15 @@ export function handleConnectorSocket(socket: Socket, deps: ConnectorSocketDeps,
       log.info({ metric: "connector_auth_refused", why: "account_disabled" }, "connector socket: its owner is disabled");
       return void socket.close(CLOSE_TRY_LATER, "account_disabled");
     }
+    const capabilities = capabilitiesOf(a.capabilities);
+    // (Connector-several-products §3) A connection bound to any product but Claude Code is attached only for a connector that says it
+    // understands products: an older one would run Claude Code for it. Told as too old (it says so and stops); nothing raised.
+    if (c.product !== PRODUCT_BEFORE_PRODUCTS && capabilities.products !== true) {
+      log.info({ metric: "connector_auth_refused", why: "products" }, "connector socket: its connection is of a product this connector does not know");
+      return void socket.close(CONNECTOR_CLOSE.upgradeRequired, "product");
+    }
     // THE socket fence (§4.2): raised for this socket, proving the connection still live at this generation — with what pays its key Agents.
-    const r = await raiseSocket(db, { ...a, capabilities: capabilitiesOf(a.capabilities) });
+    const r = await raiseSocket(db, { ...a, capabilities });
     if (!r) return void socket.close(CONNECTOR_CLOSE.unauthenticated, "auth");
     // (EXT-27) Closed while its fence was raised: never attached — the hub would believe a dead socket live until its 45 s.
     if (closed) return;

@@ -2367,11 +2367,15 @@ bound to the owner AND this session; `agentId` pairs that external Agent of the 
 {machine, os, products, check} | null, connectionId}` — `check` the six digits the connector shows too.
 
 #### `POST /api/external/pairings/:code/confirm`
-`{check, contextChoice?}` (session; 30 a minute) → the view, `confirmed`, with the new
+`{check, contextChoice?, product?}` (session; 30 a minute) → the view, `confirmed`, with the new
 `connectionId`. Binds, in one statement that also makes the connection, only for the code's owner and session, the claim whose check
 it is, neither void nor confirmed nor expired; a wrong check voids the code. Pairing an Agent again moves it onto the new connection and
 revokes the old one (unless another Agent is on it), its running runs cancelled. Every refusal of a code (another session or owner,
-unknown, expired, used, void, a wrong check) is the same 404 `not_found` with one `message`.
+unknown, expired, used, void, a wrong check) is the same 404 `not_found` with one `message`. The connection is BOUND to `product`, the
+owner's choice on the card (docs/design/2026-12-10-connector-several-products.md §2; migration 125, `external_connections.product`, never
+changed): absent — a page from before products — the Agent's own when one is paired again, else `claude_code`. Refused with a `message`
+and nothing bound: 409 `product_not_found` (not among the products the connector claimed), `not_offered` (a new connection of a product
+`FORMS` does not open), `product_own` (an Agent paired again keeps its product).
 
 #### `POST /api/connector/pair`
 `{code, publicKey, machine, os, products}` (no session; 60 a minute per client address, as sign-in's) → 200
@@ -2379,7 +2383,8 @@ unknown, expired, used, void, a wrong check) is the same 404 `not_found` with on
 
 #### `POST /api/connector/pair/status`
 `{code, nonce, sig}` (no session; 60 a minute per address) → `{state: "waiting"}`, `{state:
-"confirmed", connectionId, generation}`, `{state: "void"}` or `{state: "expired"}` — `sig` the claimed key's Ed25519 signature of
+"confirmed", connectionId, generation, product}` (the product the connection is bound to: the connector keeps it with the pairing),
+`{state: "void"}` or `{state: "expired"}` — `sig` the claimed key's Ed25519 signature of
 `haiyo-pair-status\n{code}\n{nonce}`; anyone else is answered 404. Every refusal on the connector's side is the same 404 `not_found`.
 Both connector routes are constant paths with the code in the body: the code is never in a URL a proxy or an access log keeps (the
 connector asks for it at a prompt, never on its command line).
@@ -2389,7 +2394,10 @@ connector asks for it at a prompt, never on its command line).
 `{id, handle, name, intro, field, conversationId, createdAt, external: {product, billing, form, connectionId}}`: made by the same code as
 `POST /api/agents` (403 `agent_limit`, 409 `handle_taken`) on a live connection of the caller's (else 404), with no model and web
 search, proactive replies and whispers elsewhere off; its form is the site's for (product, billing) — a pair not offered is 409
-`not_offered` with a `message` (in this pass: Claude Code on a subscription, `full` — others' calls are 留言 its owner releases).
+`not_offered` with a `message` (in this pass: Claude Code on a subscription, `full` — others' calls are 留言 its owner releases). `product`
+is any of §9's — `FORMS` (`profile.ts`, through `formOf`) is the one gate that opens one — and must be the product the connection is
+bound to (else 409 `product_mismatch` with a `message`), read under the connection's lock. A product whose key launch cannot be bounded
+and reported (`BOUNDS_KEY_LAUNCH`) is never `full` on a key: `formOf` makes it `owner_only` (connector-several-products §6).
 
 #### `POST /api/external/agents/:id/test`
 (session; 30 a minute) → 201 `{runId}`: the test turn, a run of the Agent's own conversation
@@ -2426,7 +2434,8 @@ At close the hub stops first (sockets closed 1001, what was under way waited for
 
 #### `GET /api/connector/ws`
 The connector's WebSocket (subprotocol `haiyo-connector.1`; `src/agents/external/socket.ts`): `hello {nonce, serverTime, minVersion}`,
-the client's `auth` signed by its connection's key, `ready`, then `run.offer` / `run.accept` / `heartbeat` / `run.result` /
+the client's `auth` signed by its connection's key, `ready {socketSeq, product, agents}` (`product`: the one the connection is bound to,
+which the connector checks against what it stored at pairing before it accepts anything), then `run.offer` / `run.accept` / `heartbeat` / `run.result` /
 `run.failed` / `run.cancel`, each fenced by one statement. Frames up to 1 MiB (the envelope); `/api/ws` keeps its own 4096 bytes on the
 same app (1009). Key billing (docs/design/2026-12-08-external-key-billing.md): `auth.capabilities.key` says whether the window holds its
 owner's Anthropic API key (presence only; absent is false) — at `ready` a key-declared Agent's `billing_seen` reads `key` or
@@ -2435,7 +2444,8 @@ first) and, for `key`, `budgetUsd` (what is left of the owner's one daily number
 carry `seen` and `costUsd` (the run's `billing` corrected to the payer seen, `agent_runs.external_cost_micro` kept), `run.failed`
 `costUsd`; `run.failed {code: "key_refused"}` turns the run's strangers' calls into one 留言, sets `billing_seen` to `unknown` and keeps
 the refusal on the connection until a result. Closed 4401 (not this connection any more: 断开, paired again), 4409 (another window of the key took over), 4426
-(client below `minVersion`, 1.2.0), 1013 (the site's switch is off). A plain `GET` is 404.
+(client below `minVersion`, 1.2.0 — or a connection bound to any product but Claude Code while the client's `auth.capabilities.products`
+is not true: a connector from before products never runs another product's Agents), 1013 (the site's switch is off). A plain `GET` is 404.
 
 #### `POST /api/mcp/run`
 The run tools of ONE external run (`src/mcp/server.ts`): JSON-RPC 2.0 over HTTP, `Authorization: Bearer hyr_…` — the run's token,
