@@ -27,6 +27,12 @@ export interface MailSettings {
    * still expire at their own time).
    */
   apiKey: KeySource;
+  /**
+   * The key the deployment itself carries (`RESEND_API_KEY`), when `apiKey` may be another (the back office's): once the provider
+   * refuses `apiKey`, mail goes with this one until `apiKey` changes — so a wrong key typed in the back office cannot stop the mail
+   * an operator needs to get back in. Absent, or the same key: no spare.
+   */
+  spareKey?: KeySource;
   from: string;
   replyTo?: string | undefined;
 }
@@ -132,6 +138,8 @@ export function createMailSender(opts: { db: Db; settings: MailSettings | undefi
   let refusedUntil: number | undefined;
   /** A digest of the key that was refused (never the key, never logged): another key ends the wait at once — it is probed now. */
   let refusedKey: string | undefined;
+  /** A digest of the main key the provider refused while there was a spare: the spare is used in its place until the main one changes. */
+  let setAside: string | undefined;
   const digest = (key: string): string => createHash("sha256").update(key).digest("hex");
   let timer: NodeJS.Timeout | undefined;
   let inFlight: Promise<number> | undefined;
@@ -160,7 +168,10 @@ export function createMailSender(opts: { db: Db; settings: MailSettings | undefi
       );
       if (closed.rowCount) log.warn({ expired: closed.rowCount }, "mail went past its expiry without being sent");
       while (calls < BATCH && !closing.signal.aborted) {
-        const apiKey = keyNow(settings.apiKey);
+        const main = keyNow(settings.apiKey);
+        const spare = settings.spareKey === undefined ? null : keyNow(settings.spareKey);
+        if (main !== null && setAside !== undefined && setAside !== digest(main)) setAside = undefined;
+        const apiKey = main === null || (setAside !== undefined && spare !== null) ? (spare ?? main) : main;
         // No key anywhere (app.ts said so at start; the back office shows it): nothing is claimed, the rows wait for one.
         if (apiKey === null) break;
         // The refused key was replaced (the back office's 外部服务): the new one is probed now, not after the pause.
@@ -173,6 +184,13 @@ export function createMailSender(opts: { db: Db; settings: MailSettings | undefi
         // Stopping abandons a call that has not answered (the row stays leased and is tried again, same key, after the lease), but
         // a success that has just arrived is recorded.
         if (closing.signal.aborted && !outcome.ok) break;
+        // The main key refused and the deployment carries another: the main one is set aside (said once) and this mail goes again now.
+        if (!outcome.ok && outcome.urgent && apiKey === main && spare !== null && spare !== main) {
+          setAside = digest(main);
+          await db.query("update mail_outbox set last_error = $2, next_attempt_at = now() where id = $1 and status = 'queued'", [row.id, outcome.code]);
+          log.error({ code: outcome.code }, "the mail provider refuses the mail key set in the back office; mail goes with the deployment's key until that one is changed");
+          continue;
+        }
         await record(row, outcome, apiKey);
       }
     } catch (err) {

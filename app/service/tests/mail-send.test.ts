@@ -478,6 +478,35 @@ describe("mail is really sent", () => {
     }
   });
 
+  test("a refused back-office key does not stop the mail while the deployment carries a key: that mail goes with the spare at once, and so do the next, until the main key changes", async () => {
+    const said: string[] = [];
+    const log = { info: () => {}, warn: () => {}, error: (_: unknown, m: string) => void said.push(m) };
+    let key = "re_typed_wrong_00000000";
+    const own = createMailSender({ db: app.deps.db, settings: { ...app.deps.config.mail!, apiKey: () => key, spareKey: () => "re_deployment_key_0000" }, apiUrl, log });
+    const keysSent = () => seen.map((s) => (s.headers.authorization ?? "").replace(/^Bearer /, ""));
+    try {
+      script = [{ status: 401 }];
+      const first = await queue("a");
+      expect(await own.runOnce()).toBe(2);
+      expect(keysSent()).toEqual(["re_typed_wrong_00000000", "re_deployment_key_0000"]);
+      expect((await row(first)).status).toBe("sent");
+      // The next mail does not meet the wrong key again.
+      const second = await queue("b");
+      expect(await own.runOnce()).toBe(1);
+      expect(keysSent().at(-1)).toBe("re_deployment_key_0000");
+      expect((await row(second)).status).toBe("sent");
+      // The main key changed: it is the one used again.
+      key = "re_typed_right_00000000";
+      await queue("c");
+      expect(await own.runOnce()).toBe(1);
+      expect(keysSent().at(-1)).toBe("re_typed_right_00000000");
+      expect(said).toHaveLength(1);
+      expect(said.join("\n")).not.toMatch(/re_typed|re_deployment/);
+    } finally {
+      await own.stop();
+    }
+  });
+
   test("a refused key that is replaced is tried at once, not after the pause; the same key stays paused", async () => {
     const said: string[] = [];
     const log = { info: (_: unknown, m: string) => void said.push(`info ${m}`), warn: (_: unknown, m: string) => void said.push(`warn ${m}`), error: (_: unknown, m: string) => void said.push(`error ${m}`) };

@@ -137,3 +137,10 @@ owner thinks in is uses.
   with every new key. A key replaced on the page without its id is refused by Apple until the variable is changed and the service
   restarted, so "更换, live at once" cannot hold with one value per slot. Moving it needs a slot that holds the key with its id, or
   the id in a settings table of its own: a design decision, left open. (Also: no APNs call proves a key without addressing a device.)
+
+### Revision 4, addendum (controller, 2026-12-10) — a wrong mail key cannot lock the operator out
+
+The reason mail was put off in revision 1: a wrong key typed on the page would also stop the mail an operator needs to get back in.
+Answered in the sender, not by a rule on the page: when the provider refuses the back office's key and the deployment still carries
+`RESEND_API_KEY`, that mail goes again at once with the deployment's key, and so does every next one until the back office's key is
+changed (one error line says so). With no deployment key there is no spare, and 测试 on the row is what catches a bad key first.

@@ -89,7 +89,7 @@ import { addressKey, clientIp, perPrincipalLimit } from "./limits.ts";
 import { appOriginCheck } from "./origin.ts";
 import { applyConnectTuning } from "./net-tuning.ts";
 import { createSiteKeyTester, type SiteKeyTester } from "./site-key-test.ts";
-import { createSiteKeys, keyNow, siteKey, type SiteKeys, type WithSiteKeys } from "./site-keys.ts";
+import { createSiteKeys, keyNow, MAIL_KEY_VARIABLE, siteKey, useVariableKey, type SiteKeys, type WithSiteKeys } from "./site-keys.ts";
 import { createSlots, type Slots } from "./slots.ts";
 import type { Hub } from "./sync/hub.ts";
 import { registerSync } from "./sync/routes.ts";
@@ -1148,7 +1148,7 @@ export async function buildApp(overrides: Partial<Deps> = {}, options: BuildOpti
   // office is used by the next mail, with no restart.
   const mailSender = createMailSender({
     db: deps.db,
-    settings: config.mailMode === "resend" && config.mail ? { ...config.mail, apiKey: () => siteKey(config, "mail") } : undefined,
+    settings: config.mailMode === "resend" && config.mail ? { ...config.mail, apiKey: () => siteKey(config, "mail"), spareKey: () => useVariableKey({ purpose: "mail", variable: MAIL_KEY_VARIABLE }) } : undefined,
     ...(options.mail?.apiUrl === undefined ? {} : { apiUrl: options.mail.apiUrl }),
     ...(options.mail?.callTimeoutMs === undefined ? {} : { callTimeoutMs: options.mail.callTimeoutMs }),
     ...(options.mail?.refusedPauseMs === undefined ? {} : { refusedPauseMs: options.mail.refusedPauseMs }),
