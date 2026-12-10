@@ -40,7 +40,8 @@ env:
 jobs:
   typecheck:
     name: service typecheck
-    runs-on: ubuntu-latest
+    # Pinned (2026-12-11): ubuntu-latest began handing out 26.04, where `playwright install --with-deps` of the old root project finds no font packages.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
       run:
@@ -57,7 +58,7 @@ jobs:
 
   service:
     name: service tests (shard ${{ matrix.shard }}/6)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -112,7 +113,7 @@ jobs:
 
   calibrate:
     name: memory calibration check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
@@ -131,7 +132,7 @@ jobs:
 
   web:
     name: web lint, tests, build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
       run:
@@ -150,7 +151,7 @@ jobs:
 
   e2e:
     name: browser suite (Chromium, part ${{ matrix.shard }}/4)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -208,7 +209,7 @@ jobs:
   e2e-webkit:
     name: browser suite (WebKit)
     if: github.event_name == 'workflow_dispatch' && inputs.webkit
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       E2E_WEBKIT: "1"
@@ -260,7 +261,7 @@ jobs:
   # still builds it). Unchanged from before, so a change to it is still checked; remove with the old project.
   legacy-root:
     name: old root project
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
