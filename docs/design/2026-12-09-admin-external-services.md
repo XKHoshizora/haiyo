@@ -144,3 +144,44 @@ The reason mail was put off in revision 1: a wrong key typed on the page would a
 Answered in the sender, not by a rule on the page: when the provider refuses the back office's key and the deployment still carries
 `RESEND_API_KEY`, that mail goes again at once with the deployment's key, and so does every next one until the back office's key is
 changed (one error line says so). With no deployment key there is no spare, and 测试 on the row is what catches a bad key first.
+
+## Revision 5 (2026-12-10) — push moved in: the signing key and its id are ONE stored value
+
+Design only, for review. The owner: do it (2026-12-10).
+
+**Why push was left out of revision 4.** Apple's push takes two things that belong together: the signing key (the `.p8` file's text)
+and that key's id (ten characters, sent in every token's header). A page with two rows — or one row holding the key while the id
+stays a deployment variable — has a moment, and a mistake, in which the new key is signed under the old id: Apple answers 403
+`InvalidProviderToken` and every phone goes silent. The team id and the bundle id are not secrets and do not change when a key is
+rotated; they stay deployment variables.
+
+**The whole of it**
+
+1. **One slot, `push`**, row 手机推送（iOS 通知）, there while Apple's settings are present. What is sealed is one value: the JSON
+   `{"keyId","p8"}`. There is no way to store one without the other, so they cannot disagree. Same table, sealing, audit and
+   last-four rule as every slot (the last four shown are the **key id's** — it is not a secret and it is what the owner sees in
+   Apple's console; nothing of the `.p8` is ever shown).
+2. **更换** asks for both in one dialog: the key id and the `.p8` (pasted, or the file chosen — read in the browser, sent once, kept
+   nowhere there, as revision 2 §1). Before anything is stored the command checks what start-up checks today (`APPLE_ID_SHAPES`,
+   `apnsKeyPem`: ten capitals and digits; a P-256 private key). A pair that fails is refused with which of the two is wrong, and
+   nothing is stored.
+3. **Read at each use.** The push sender takes the pair through the lookup when it signs a token instead of once at start. A changed
+   pair drops the token held in memory, so the next push is signed with the new one (Apple allows a new token at most every 20
+   minutes per key — a change is one new token; nothing here re-signs in a loop).
+4. **测试** signs a token with the pair as it would be used and sends one request for a device token that cannot exist. Apple checks
+   the token first: `400 BadDeviceToken` means the pair, the team id and the topic are accepted (works); `403 InvalidProviderToken`
+   / `ExpiredProviderToken` means refused; no answer means unreachable. Nothing reaches a phone, nothing costs.
+5. **A wrong pair cannot silence the site** (as revision 4's addendum for mail): when Apple refuses the back office's pair with
+   `InvalidProviderToken` and the deployment carries a pair of its own, that push and every next one is signed with the deployment's
+   until the back office's is changed; one log line (`site_key_refused`, slot only), and the page shows 被拒绝，正在用部署变量.
+   Without a deployment pair, pushes pause as they do today on that answer.
+6. **清除** means "use the deployment variables again" (`APNS_KEY_ID` + `APNS_KEY_P8`), live at once.
+
+**What stays out.** The team id, bundle id and which Apple environment a device registered with: unchanged. No second key kept "for
+overlap": Apple lets the old and the new key both sign until the old one is revoked in its console, so the order is — make the new
+key at Apple, 更换 here, 测试, then revoke the old one there. The page says that in one line.
+
+**Tests.** A pair set on the page signs the next push without a restart (the token's `kid` is the new id); a key id with a foreign
+`.p8` cannot be stored apart (the command takes both or neither); a refused back-office pair falls back to the deployment's and says
+so once; neither the `.p8` nor the token appears in any log line, audit row, receipt or error; 测试 against a fake Apple that answers
+400 / 403 / nothing gives works / refused / unreachable.
